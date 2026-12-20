@@ -3350,7 +3350,7 @@ states:
     gates:
       roadmap_held_take_verdict:
         type: command
-        command: 'T=$("{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --seal) || exit $?; exec "{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_take --capture "$T"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --verdict'
         timeout: 120
         overridable: false
     transitions:
@@ -3373,7 +3373,7 @@ states:
     gates:
       roadmap_held_check_verdict:
         type: command
-        command: 'T=$("{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --seal) || exit $?; exec "{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_check --capture "$T"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --verdict'
         timeout: 120
         overridable: false
     transitions:
@@ -3411,7 +3411,7 @@ states:
     gates:
       roadmap_held_close_verdict:
         type: command
-        command: 'T=$("{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --seal) || exit $?; exec "{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_close --capture "$T"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --verdict'
         timeout: 120
         overridable: false
     transitions:

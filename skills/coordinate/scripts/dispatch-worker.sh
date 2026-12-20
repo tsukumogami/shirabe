@@ -2967,7 +2967,7 @@ case "$ENTRY" in
     scope | deliver)
         if [ -s "$WORK/unit-facts.json" ] \
             && [ "$(bash "$HERE/../../../scripts/held-setting.sh" </dev/null 2>/dev/null)" = held=on ] \
-            && "$KOTO" context exists "$SESSION" coord/held.json </dev/null >/dev/null 2>&1; then
+            && "$KOTO" context exists "$SESSION" coord/held.json </dev/null >/dev/null; then
             ctx coord/held.json >"$WORK/held.json" || die 2 "cannot read coord/held.json, the pull requests this run holds units by"
             HELD_ISSUE=$(jq -r --slurpfile f "$WORK/unit-facts.json" '
                 ($f[0].issue // "" | tostring) as $i

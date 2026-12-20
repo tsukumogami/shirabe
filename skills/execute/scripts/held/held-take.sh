@@ -143,7 +143,7 @@ onto_held_branch() {
     local pr="$1" held_branch mapped own
     held_branch=$(gh pr view "${pr##*#}" --repo "${pr%%#*}" --json headRefName --jq .headRefName </dev/null) \
         || failed "reading the head branch of $pr failed" "check gh auth status and the network, then run held-take.sh again"
-    git check-ref-format --branch "$held_branch" >/dev/null 2>&1 \
+    git check-ref-format --branch "$held_branch" >/dev/null \
         || failed "$pr names a head branch that isn't a branch name" "a person checks $pr"
     mapped="$BRANCH"
     case "$BRANCH" in session/*) [ -z "$TOPIC" ] || mapped="docs/$TOPIC" ;; esac

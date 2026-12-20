@@ -103,11 +103,11 @@
 #              is touched.
 #
 # Usage:
-#   roadmap-held.sh take    --session S [--seal]
-#   roadmap-held.sh check   --session S [--seal]
+#   roadmap-held.sh take    --session S [--seal|--verdict]
+#   roadmap-held.sh check   --session S [--seal|--verdict]
 #   roadmap-held.sh refresh --session S
-#   roadmap-held.sh close-out --session S [--seal]
-#   roadmap-held.sh hand-back --session S [--seal]
+#   roadmap-held.sh close-out --session S [--seal|--verdict]
+#   roadmap-held.sh hand-back --session S [--seal|--verdict]
 #
 # Output: key=value lines on stdout, held=<word> first; every non-zero exit
 # prints one next= line. With --seal the lines go to stderr, the detail to
@@ -124,7 +124,10 @@
 #                               held-declined included
 #   hand-back roadmap_hand_back held-clear, held-blocked
 # A token is the word, then the pull request as owner/repo/n when there is
-# one (a koto capture can't hold `#`).
+# one (a koto capture can't hold `#`). --verdict does what --seal does, then
+# hands the sealed token to coord-verdict.sh and exits with its code, so a
+# command gate runs this one script and needs no shell variable to carry the
+# token between two.
 #
 # Exit codes: 0 success; 2 a read failed or a value didn't check, nothing
 # written; 3 declined; 4 refused, or a state a person must restore; 5 a
@@ -167,7 +170,7 @@ POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
 # and lib_emit read them under set -u: they must be set before it is sourced.
 SESSION= SCOPE= NAME= REPO= DEFAULT_BRANCH=
-NO_SEAL=1 SEAL=0
+NO_SEAL=1 SEAL=0 VERDICT=0
 SUB=${1-}
 [ $# -gt 0 ] && shift
 
@@ -180,6 +183,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --seal) SEAL=1; shift ;;
+        --verdict) SEAL=1 VERDICT=1; shift ;;
         *) usage ;;
     esac
 done
@@ -227,7 +231,7 @@ fail() {
 # finish <word> <rc> [<next>]: the verdict. Plainly, the lines and the exit
 # code; with --seal, the lines on stderr and the sealed token on stdout.
 finish() {
-    local word=$1 rc=$2 tok
+    local word=$1 rc=$2 tok sealed
     { printf 'held=%s\n' "${word#held-}"; cat "$T/out"; } > "$T/lines"
     [ -n "${3-}" ] && printf 'next=%s\n' "$3" >> "$T/lines"
     if [ "$SEAL" = 0 ]; then
@@ -245,6 +249,13 @@ finish() {
     tok=$word
     [ -n "$PR" ] && tok="$word ${PR%#*}/${PR##*#}"
     NO_SEAL=0
+    if [ "$VERDICT" = 1 ]; then
+        ctx_put coord/roadmap_held.json "$T/detail.json"
+        sealed=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state "$STATE" --token "$tok") \
+            || fail "cannot seal the verdict" "check koto and tick again"
+        bash "$HERE/coord-verdict.sh" --session "$SESSION" --state "$STATE" --capture "$sealed"
+        exit $?
+    fi
     lib_emit "$STATE" "$tok" coord/roadmap_held.json "$T/detail.json"
 }
 

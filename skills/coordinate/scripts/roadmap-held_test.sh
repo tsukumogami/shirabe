@@ -242,6 +242,20 @@ bash "$CL" check --session "$S" --state roadmap_held_take --sealed "$TOK" > /dev
 eq "  ... the lines on stderr" taken "$(sed -n 's/^held=//p' "$T/err")"
 eq "  ... and the detail in coord/roadmap_held.json" "take held-taken" "$(ctx coord/roadmap_held.json | jq -r '"\(.subcommand) \(.verdict)"')"
 
+# The command gate's form: one script, sealed and routed, with no shell
+# variable carrying the token between two commands.
+fresh
+stand held-open 0 "$OPENED"
+log_to "$S" take_roadmap_write roadmap_held_take
+run take --verdict
+eq "--verdict exits with coord-verdict.sh's code for held-taken" 111 "$RC"
+eq "  ... and leaves the detail in coord/roadmap_held.json" "take held-taken" "$(ctx coord/roadmap_held.json | jq -r '"\(.subcommand) \(.verdict)"')"
+fresh
+put coord/roadmap_issue acme/gadgets#100
+log_to "$S" take_roadmap_write roadmap_held_take
+run take --verdict
+eq "--verdict keeps a refused read's 2, unsealed" 2 "$RC"
+
 echo "== discipline =="
 SD=coordinate-discipline-ci-health-20260926T070000Z
 found_session "$SD" "$(discipline_vars ci-health)"
@@ -755,8 +769,8 @@ gate_twice() { # gate_twice <state>: RC1 and RC2, the two runs' exits
 }
 for st in roadmap_held_take roadmap_held_check roadmap_held_close; do
     case "$(gate_cmd "$st")" in
-        *roadmap-held.sh*--seal*coord-verdict.sh*) ok "gate $st: runs roadmap-held.sh and routes its sealed token" ;;
-        *) bad "gate $st: runs roadmap-held.sh and routes its sealed token" "$(gate_cmd "$st")" ;;
+        *roadmap-held.sh*--verdict) ok "gate $st: runs roadmap-held.sh, which seals and routes its own token" ;;
+        *) bad "gate $st: runs roadmap-held.sh, which seals and routes its own token" "$(gate_cmd "$st")" ;;
     esac
     eq "gate $st: ... with a 120-second limit" 120 \
         "$(awk -v st="  $st:" '$0 == st { f = 1; next } f && /^  [a-z_0-9]+:$/ { exit } f && /^        timeout: / { print $2; exit }' "$TPL")"
