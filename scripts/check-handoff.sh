@@ -200,7 +200,7 @@ if [ ! -f "$ROUTES" ]; then
     echo "FAIL: handoff $FROM -> $TO: routes: scripts/check-handoff.routes.tsv does not exist"
     routes_ok=0
 elif [ -z "$SUITES" ]; then
-    echo "FAIL: handoff $FROM -> $TO: routes: no route suites are declared for this hand-off in scripts/check-handoff.routes.tsv (a row is three tab-separated fields: from, to, suite)"
+    echo "FAIL: handoff $FROM -> $TO: routes: no route suites are declared for this hand-off in scripts/check-handoff.routes.tsv (a row is tab-separated: from, to, suite and, for a sliced suite, <VARIABLE>/<slices>)"
     routes_ok=0
 fi
 
