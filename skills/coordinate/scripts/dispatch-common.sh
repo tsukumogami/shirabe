@@ -648,7 +648,7 @@ dc_lock_take() {
         *[!0-9]*) return 1 ;;
         *)
             if kill -0 "$DC_LOCK_OWNER" >/dev/null 2>&1; then
-                et=$(ps -p "$DC_LOCK_OWNER" -o etime= 2>/dev/null | tr -d ' ')
+                et=$(ps -p "$DC_LOCK_OWNER" -o etime= | tr -d ' ')
                 m=$(awk -v e="$et" 'BEGIN {
                         if (e !~ /^([0-9]+-)?[0-9:]+$/) exit 1
                         d = 0; if (index(e, "-")) { d = substr(e, 1, index(e, "-") - 1); e = substr(e, index(e, "-") + 1) }
