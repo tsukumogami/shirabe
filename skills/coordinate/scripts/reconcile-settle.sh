@@ -44,10 +44,12 @@
 # plans only when the record read finds it `dispatching` or `dispatched`. It
 # takes the run's successor lock, `.niwa/dispatch-briefs/.successor.<S>.lock`
 # under the workspace root (dispatch-common.sh dc_workspace_root), with the
-# same noclobber create dispatch-worker.sh --successor uses, so a settle and
-# a successor dispatch of the run never run at once. A held lock is never
-# taken over, whoever holds it: the settle writes nothing and the next pass
-# reads again. Under the lock it runs dc_successor_settle, the dispatch's own
+# same take dispatch-worker.sh --successor uses (dispatch-common.sh
+# dc_lock_take), so a settle and a successor dispatch of the run never run at
+# once. A lock a live process holds is never taken over, whoever holds it:
+# the settle writes nothing and the next pass reads again. One whose owner is
+# gone (its pid no longer runs, or is now a process that started after the
+# lock was written) is taken over, as the dispatch takes it. Under the lock it runs dc_successor_settle, the dispatch's own
 # rule: a listed `dispatching` row becomes `dispatched`, an unlisted
 # `dispatched` row becomes `stranded` only after a listing that was read,
 # and every other row stays. The lock it made is removed when it ends.
@@ -99,8 +101,9 @@ if [ "$SUCCESSOR" = 1 ]; then
     ROOT=$(dc_workspace_root) || succ_fact not_verified "" "" false "" "" "no workspace root found from $(pwd)"
     LOCK="$ROOT/.niwa/dispatch-briefs/.successor.$SESSION.lock"
     mkdir -p "$ROOT/.niwa/dispatch-briefs" 2>/dev/null
-    # The lock dispatch-worker.sh --successor takes; one held is left as it is.
-    (set -C && printf '%s\n' "$$" >"$LOCK") 2>/dev/null ||
+    # The lock dispatch-worker.sh --successor takes; one a live process holds
+    # is left as it is, and one a killed dispatch left is taken over.
+    dc_lock_take "$LOCK" ||
         succ_fact not_verified "" "" false "" "" "another process holds the run's successor lock ($LOCK); nothing written"
     trap 'rm -f "$LOCK"' EXIT
     succ_row() {

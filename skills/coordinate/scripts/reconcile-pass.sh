@@ -55,7 +55,8 @@
 # (PRD R15). A Run `successor` row the record read finds `dispatching` or
 # `dispatched` is settled by `reconcile-settle.sh --successor`, under the
 # run's successor lock (.niwa/dispatch-briefs/.successor.<run>.lock, the one
-# dispatch-worker.sh --successor takes, never taken over when held), with
+# dispatch-worker.sh --successor takes, never taken over from a live
+# owner), with
 # dispatch-worker.sh's own rule (dispatch-common.sh dc_successor_settle).
 # Each of those three is launched like a re-check once the facts it needs
 # are in, one write at a time and only when its whole budget fits; a pending
@@ -856,6 +857,7 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
     + (if $succ == null then {} else {successor: $succ} end)
     + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)
     + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)
+    + (if (($rec.set_aside // []) | length) == 0 then {} else {set_aside: $rec.set_aside} end)
     + (if .first_report == true then {grant_first_notice: true} else {} end)' > "$T/facts.json" <<< "$WJ" \
     || die "the facts could not be assembled"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" json < "$T/facts.json" > "$W/report.json" || die "the report could not be built"

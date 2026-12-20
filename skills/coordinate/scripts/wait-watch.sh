@@ -24,6 +24,10 @@
 #                                  request's checks (below), not yet in
 #                                  wait/checks_seen
 #   cause=bound cursor=<c>         the bound (two hours) passed with nothing
+#   cause=handover cursor=<c>      the run handed over, and its successor
+#                                  hasn't taken it over by the deadline the
+#                                  dispatch recorded (coord/handover_by):
+#                                  handover-settle.sh settles it
 #   cause=superseded cursor=<c>    koto refused the watch: another session has
 #                                  taken the run over
 #
@@ -91,7 +95,14 @@
 #                                  the last wake line when there was one)
 #   armed=extra pids=<p1>,<p2>...  more than one, oldest first; the next line
 #                                  is `stop: <command>`, the --stop-extra call
-#   armed=not-needed               no holding in flight
+#   armed=not-needed               no holding in flight, and no hand-over
+#                                  waiting on its successor
+#
+# and, while a hand-over waits on its successor, `handover=waiting
+# left=<seconds>`, or past its deadline `handover=expired` and
+# `settle: <command>`, the handover-settle.sh call. The deadline is in the
+# run's context, so it stands when a restart has killed the watcher: the next
+# --check arms a watcher for the time left, or says the hand-over expired.
 #
 # A watcher is a process owned by the current user whose command runs a file
 # named wait-watch.sh (directly, or as the script of bash or sh) in blocking
@@ -121,7 +132,7 @@
 # pattern, or koto's answer couldn't be read; 64 usage.
 #
 # Reads: state-holding.sh --list; koto request watch; koto context exists and
-# get (wait/checks_seen); gh api GET (checks-read.sh); ps. Writes nothing; --stop-extra's
+# get (wait/checks_seen, coord/handover_by); gh api GET (checks-read.sh); ps. Writes nothing; --stop-extra's
 # signals are its only effect.
 set -uo pipefail
 
@@ -148,6 +159,7 @@ RE_CURSOR='^[A-Za-z0-9:._/+=-]*$'
 [[ $SINCE =~ $RE_CURSOR ]] || usage
 . "$HERE/state-common.sh"
 . "$HERE/checks-read.sh"
+. "$HERE/dispatch-common.sh"
 
 # secs <value> <default>: a positive whole number of seconds, or the default.
 secs() { if [[ ${1:-} =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else echo "$2"; fi; }
@@ -247,13 +259,19 @@ read_holdings() {
     done
 }
 
+# read_handover: HANDOVER_BY, the epoch second the run's hand-over waits
+# until, empty when no hand-over waits. Exits 2 when it can't be read.
+read_handover() {
+    HANDOVER_BY=$(KOTO=${KOTO_BIN:-koto}; dc_handover_by "$SESSION") || lib_die2 "cannot read coord/handover_by"
+}
+
 # ---- output ------------------------------------------------------------------
 
 # emit <cause> [unit pr head result|detail]: check every field, print the
 # line, exit 0.
 emit() {
     local cause=$1 line
-    case "$cause" in ring|bound|superseded|checks|checks-error) ;; *) echo "$PROG: cause $cause is not one of ring, checks, checks-error, bound, superseded" >&2; exit 3 ;; esac
+    case "$cause" in ring|bound|handover|superseded|checks|checks-error) ;; *) echo "$PROG: cause $cause is not one of ring, checks, checks-error, bound, handover, superseded" >&2; exit 3 ;; esac
     [[ $CURSOR =~ $RE_CURSOR ]] || { echo "$PROG: the cursor fails its pattern" >&2; exit 3; }
     if [ "$cause" = checks ] || [ "$cause" = checks-error ]; then
         [[ $2 =~ $RE_TOPIC ]] || { echo "$PROG: the unit fails its pattern" >&2; exit 3; }
@@ -278,7 +296,17 @@ emit() {
 
 if [ "$MODE" = check ]; then
     read_holdings
-    if [ "$IN_FLIGHT" -eq 0 ]; then echo "armed=not-needed"; exit 0; fi
+    read_handover
+    LEFT=
+    [ -z "$HANDOVER_BY" ] || LEFT=$((HANDOVER_BY - $(date +%s)))
+    # handover_lines: what --check adds while a hand-over waits.
+    handover_lines() {
+        [ -n "$LEFT" ] || return 0
+        if [ "$LEFT" -gt 0 ]; then echo "handover=waiting left=$LEFT"; return; fi
+        echo "handover=expired"
+        echo "settle: bash $HERE/handover-settle.sh --session $SESSION"
+    }
+    if [ "$IN_FLIGHT" -eq 0 ] && { [ -z "$LEFT" ] || [ "$LEFT" -le 0 ]; }; then echo "armed=not-needed"; handover_lines; exit 0; fi
     PIDS=$(watcher_pids "$SESSION")
     COUNT=$(printf '%s' "$PIDS" | grep -c . || true)
     case "$COUNT" in
@@ -287,6 +315,7 @@ if [ "$MODE" = check ]; then
         *) echo "armed=extra pids=$(printf '%s\n' "$PIDS" | tr '\n' ',' | sed 's/,$//')"
            echo "stop: bash $SELF --stop-extra --session $SESSION" ;;
     esac
+    handover_lines
     exit 0
 fi
 
@@ -397,17 +426,32 @@ EOF
 START=$SECONDS
 DEADLINE=$((START + BOUND))
 read_holdings
+read_handover
 NEXT_REREAD=$((START + REREAD))
 INTERVAL=$READ_BASE
 NEXT_READ=$START
 while :; do
     LEFT=$((DEADLINE - SECONDS))
     [ "$LEFT" -gt 0 ] || emit bound
+    if [ -n "$HANDOVER_BY" ]; then
+        H_LEFT=$((HANDOVER_BY - $(date +%s)))
+        if [ "$H_LEFT" -le 0 ]; then
+            # One last watch, so a takeover that has landed is what's told,
+            # and one last read, since the hand-over may be settled by now.
+            slice 1
+            [ "$WOKE" = true ] && emit ring
+            read_handover
+            [ -z "$HANDOVER_BY" ] || [ "$HANDOVER_BY" -gt "$(date +%s)" ] || emit handover
+            continue
+        fi
+        [ "$H_LEFT" -ge "$LEFT" ] || LEFT=$H_LEFT
+    fi
     [ "$LEFT" -lt "$SLICE" ] && S=$LEFT || S=$SLICE
     slice "$S"
     [ "$WOKE" = true ] && emit ring
     if [ "$SECONDS" -ge "$NEXT_REREAD" ]; then
         read_holdings
+        read_handover
         NEXT_REREAD=$((SECONDS + REREAD))
     fi
     if [ "$SECONDS" -ge "$NEXT_READ" ] && [ "$SECONDS" -lt "$DEADLINE" ]; then
