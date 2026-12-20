@@ -463,7 +463,10 @@ limit of 2 start two. A group of one runs as a step always has, in this
 checkout on the shared branch, and `--max-concurrent-steps=1` makes every
 group one step, in PLAN order. The next group starts only after `koto status`
 shows every child of the previous one terminal and that group has landed; the
-step agent's report never decides that.
+step agent's report never decides that. `next` prints each step with its
+child's session name, read from koto's list: that name isn't always
+`execute-<topic>.<step>`, so never build it. A step that is due and has no child
+is printed as `unlisted=<step>`, and another tick of the session starts it.
 
 **Per-step worktrees.** In a group of two or more, each step works in its own
 worktree on its own step branch. `scripts/step-group.sh cut` makes the

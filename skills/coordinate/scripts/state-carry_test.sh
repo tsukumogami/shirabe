@@ -318,6 +318,25 @@ eq "  ... and its entry names the old role, the new one and the source" \
     "$(RS_SESSION=$RDST bash "$HERE/state-entry.sh" --scope roadmap --name lanes --repo "$REPO" --list | jq -r '.[-1] | "\(.kind)|\(.text)"')"
 eq "  ... the source run left as it was" "director" "$(koto context get "$RSRC" record/run | jq -r '.[] | select(.key == "role") | .value')"
 
+echo "== a takeover carries the authority entries =="
+# record/authority.jsonl is a record key: core_carry copies it as it found it,
+# byte for byte, while coord/authority_read.json, a context key, stays behind.
+ASRC=coordinate-roadmap-grants-20260926T070000Z
+ADST=coordinate-roadmap-grants-20260926T080000Z
+rm -rf "$KOTO_STORE/context/$ASRC" "$KOTO_STORE/context/$ADST"
+seed_session "$ASRC" "$(record_json roadmap grants)"
+printf '%s\n' '{"read_at":"2026-09-26T07:00:00Z","kind":"start","authority":"merge-pr","since":"2026-09-26T06:00:00Z"}' \
+    '{"read_at":"2026-09-26T07:00:00Z","kind":"start","level":"autonomous"}' | koto context add "$ASRC" record/authority.jsonl
+echo '{"latest":{"read_at":"2026-09-26T07:00:00Z","lookup":"answered","state":"bound"}}' | koto context add "$ASRC" coord/authority_read.json
+log_new "$ADST" "$(roadmap_vars grants)"
+( PROG=carry SCOPE=roadmap NAME=grants
+  . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; RS_RETRY_PAUSE=0
+  core_carry "$ASRC" "$ADST" ) > /dev/null 2>"$T/err"
+eq "a carry of a run holding authority entries lands" 0 $?
+cmp -s "$KOTO_STORE/context/$ASRC/record/authority.jsonl" "$KOTO_STORE/context/$ADST/record/authority.jsonl" \
+    && ok "  ... with record/authority.jsonl copied as it was" || bad "  ... with record/authority.jsonl copied as it was" "$(cat "$T/err")"
+eq "  ... and the baseline, a context key, left behind" 1 "$([ ! -e "$KOTO_STORE/context/$ADST/coord/authority_read.json" ] && echo 1)"
+
 echo "== state-open.sh --carry --role =="
 # A discipline rotation that carries its predecessor: P, an ended rotation
 # holding the given Run rows, and S, the next rotation, its find sealed

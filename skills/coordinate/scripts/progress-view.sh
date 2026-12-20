@@ -152,6 +152,13 @@
 #                            surface_check's need carries, and the row is not
 #                            looked up in the question queue. --dispatcher
 #                            wins when both are given
+#   --held KEY=CAUSE         the gate table denies KEY's reserved merge, close
+#                            or release (coord/need.json's `cause`, `held by
+#                            the gate table: ...`), so that one row is a
+#                            person's whatever --dispatcher, --root or
+#                            --reports-to says of the others: the cell reads
+#                            `reserved for a person (CAUSE)`, the words
+#                            surface_check's need carries (repeatable)
 #   --session NAME           the run whose coord/pick.json this is: date the
 #                            facts and say when they may be stale (below)
 #
@@ -175,6 +182,16 @@
 # record/meta write after them>.` and every row's Status cell ends `(may be
 # stale)`. A tie is never stale. Without --session the table is printed as
 # before, undated, and stderr says so.
+#
+# With --session the view also says what the run holds and since when, from
+# the baseline authority-refresh.sh keeps (coord/authority_read.json), with one
+# more read of the run's own session, `koto context get <session>
+# coord/authority_read.json`. Below the dated line it prints `Authority: <name>
+# held since <YYYY-MM-DD HH:MM UTC>` for each authority of the last bound read
+# and `Authority: level <level> since <time>`, the time followed by ` or
+# earlier` when niwa could say only that, and `unknown` when niwa gave none;
+# and, when the newest read failed, `Authority: latest read failed at <time>
+# (<how>)`. A baseline that can't be read, or that isn't there, prints none.
 #
 # The decision rows come from the facts' `decisions`, the record's unsettled
 # entries that pick-facts.sh adds, and from koto's view of each one's
@@ -218,7 +235,7 @@ PROG=progress-view
 HERE=$(cd "$(dirname "$0")" && pwd)
 usage() { sed -n '/^# Flags/,/^# Exit codes/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 KOTO=${KOTO_BIN:-koto}
-IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' DISPATCHER='' REPORTS_TO='' SESSION='' QUEUE='' ROOT=0
+IN=/dev/stdin ORDER='' BLOCKED='{}' NEXT='{}' CALLED='{}' HELD='{}' DISPATCHER='' REPORTS_TO='' SESSION='' QUEUE='' ROOT=0
 pair() { # pair <json-object> <KEY=TEXT>: the object with KEY set to TEXT
     case "$2" in *=*) ;; *) usage ;; esac
     [ -n "${2%%=*}" ] || usage
@@ -229,6 +246,9 @@ while [ $# -gt 0 ]; do
         --merge-order) [ $# -ge 2 ] || usage; ORDER=$2; shift 2 ;;
         --blocked) [ $# -ge 2 ] || usage; BLOCKED=$(pair "$BLOCKED" "$2") || exit 64; shift 2 ;;
         --next) [ $# -ge 2 ] || usage; NEXT=$(pair "$NEXT" "$2") || exit 64; shift 2 ;;
+        --held) [ $# -ge 2 ] || usage
+            [[ ${2#*=} == "held by the gate table: "?* ]] && [[ ${2#*=} != *[[:cntrl:]]* ]] || usage
+            HELD=$(pair "$HELD" "$2") || exit 64; shift 2 ;;
         --called) [ $# -ge 2 ] || usage; [[ ${2#*=} =~ ^[0-9a-f]{40}$ ]] || usage
             CALLED=$(pair "$CALLED" "$2") || exit 64; shift 2 ;;
         --dispatcher)
@@ -266,7 +286,7 @@ cat "$IN" > "$F" 2> /dev/null || refuse "the input can't be read"
 # The facts' date and staleness, from the run's own log (header). DATED is
 # the line printed above the table; STALE is 1 when the record moved past
 # the facts.
-DATED='' STALE=0
+DATED='' STALE=0 AUTH=''
 if [ -n "$SESSION" ]; then
     PH=$("$KOTO" context history "$SESSION" coord/pick.json </dev/null) || refuse "koto can't read $SESSION's coord/pick.json history"
     MH=$("$KOTO" context history "$SESSION" record/meta </dev/null) || refuse "koto can't read $SESSION's record/meta history"
@@ -283,6 +303,29 @@ if [ -n "$SESSION" ]; then
           else "1\tPick facts as of \($snap.timestamp | stamp), may be stale: record changed after it, at \($moved.timestamp | stamp)." end
     ' 2> "$T") || refuse "$(sed -n 's/^jq: error ([^)]*): //p' "$T" | head -1)"
     STALE=${DATING%%	*} DATED=${DATING#*	}
+    # What the run holds and since when, from the baseline authority-refresh.sh
+    # keeps: one more read of the run's own session. A baseline that can't be
+    # read, or that the run never wrote, prints no Authority line.
+    AUTH=$("$KOTO" context get "$SESSION" coord/authority_read.json </dev/null 2>/dev/null | jq -r '
+        def epoch: if type != "string" then null else
+            (capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:[0-9]{2})$")? // null)
+            | if . == null then null else
+                ((.d + "Z") | fromdateiso8601)
+                - (if .z == "Z" then 0 else (.z[0:1]) as $sg | ((.z[1:3] | tonumber) * 3600 + (.z[4:6] | tonumber) * 60)
+                    | if $sg == "-" then -. else . end end)
+              end end;
+        def when($s; $ab): ($s | epoch) as $e
+            | if $e == null then "unknown"
+              else ($e | todate | sub("T"; " ") | sub(":[0-9]{2}Z$"; " UTC")) + (if $ab == true then " or earlier" else "" end) end;
+        def plain: tostring | gsub("[[:cntrl:]]"; " ");
+        select(type == "object")
+        | (.accepted // null) as $a
+        | (if $a then
+             ($a.held // [])[] | "Authority: \(.authority | plain) held since \(when(.since; .since_at_or_before))"
+           else empty end),
+          (if $a and $a.level then "Authority: level \($a.level | plain) since \(when($a.level_since; $a.level_since_at_or_before))" else empty end),
+          (if .latest.lookup == "failed" then "Authority: latest read failed at \(when(.latest.read_at; false)) (\(.latest.how // "no reason given" | plain))" else empty end)
+    ' 2>/dev/null) || AUTH=
 else
     echo "$PROG: the table is undated: pass --session <session> to date its pick facts" >&2
 fi
@@ -314,7 +357,12 @@ while IFS= read -r k; do
             STEP="$STEP at $CH"
         fi
         CELL="$STEP, reserved for a person"
-        if [ -n "$DISPATCHER" ] && ! need_workspace_step "$NSTEP"; then
+        HC=$(jq -r --arg k "$k" '.[$k] // empty' <<< "$HELD")
+        if [ -n "$HC" ]; then
+            case "$NSTEP" in merge|close|release) ;; *) refuse "$k: --held goes with a reserved-step merge, close or release" ;; esac
+            not_a_decision "$k's cause" "$HC"
+            CELL="$CELL ($HC)"
+        elif [ -n "$DISPATCHER" ] && ! need_workspace_step "$NSTEP"; then
             OWNER_BOUND=0
             if [ "$DISPATCHER" = - ]; then CELL="$STEP, for the dispatcher"; else CELL="$STEP, for dispatcher $DISPATCHER"; fi
         elif [ "$ROOT" = 1 ] && ! need_workspace_step "$NSTEP"; then
@@ -426,7 +474,7 @@ while read -r qi qsub; do
     jq -c --argjson i "$qi" --argjson k "$QF" '.decisions[$i].koto = $k' "$F" > "$T" && cat "$T" > "$F" \
         || refuse "koto's read of decision entry $((qi + 1))'s question could not be attached"
 done <<< "$QREADS"
-OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson backing "$BACKING" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg rt "$REPORTS_TO" --arg dated "$DATED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
+OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson backing "$BACKING" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg rt "$REPORTS_TO" --arg dated "$DATED" --arg auth "$AUTH" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
     include "state-schema";
     def cell: tostring | gsub("\n"; " ") | gsub("\\|"; "\\|");
     # The dispatcher is an instance name, whose suffix reads like a hash: it
@@ -541,9 +589,10 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     | (.host // "") as $host
     | (.orphans // [] | if type == "array" then . else [] end) as $orphans
     | (if $dated != "" then $dated else empty end),
+      (if $auth != "" then ($auth | split("\n")[]) else empty end),
       (if ($pz | length) > 0 then "Paused: " + ([$pz[] | pause_clause] | join("; ")) else empty end),
       (if ($held | length) > 0 then "Held elsewhere: " + ([$held[] | held_clause($login; $host)] | join("; ")) else empty end),
-      (if $dated != "" or ($pz | length) > 0 or ($held | length) > 0 then "" else empty end),
+      (if $dated != "" or $auth != "" or ($pz | length) > 0 or ($held | length) > 0 then "" else empty end),
       "| Kind | Unit | Session | PR | Status | Next or needs |",
       "|---|---|---|---|---|---|",
       ($mo | to_entries[] | .key as $i | .value as $w | [$ready[] | select(.worker == $w)][0]
