@@ -847,7 +847,9 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
    writes nothing to the issue.
 7. **A fleet with no record.** `held-read.sh` classes every closing pull request
    by the fleet's login as `cant-tell`; the skill prints them and takes another
-   unit or reports that nothing is free.
+   unit or reports that nothing is free. A run that declines a unit for one says
+   in its own reason that it can't tell whether the pull request is its own,
+   since a run that lost its record may be looking at one it opened.
 
 ### How each outcome is seen
 

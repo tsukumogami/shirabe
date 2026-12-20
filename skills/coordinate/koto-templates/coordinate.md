@@ -4243,8 +4243,9 @@ unit's issue fresh, with the roadmap's issue as its parent. Free goes to the
 write; already the login's goes to `dispatch`; held elsewhere, closed, or a
 unit pick did not list goes back to `pick_facts`. With held pull requests on
 (`SHIRABE_HELD_PR=on`), held elsewhere also means an open pull request that
-closes the issue and isn't this fleet's, named in `failure_reason`; a silent
-one is left for a person to look at.
+closes the issue and isn't this fleet's, named in `failure_reason`, which also
+says when the run can't tell whether it is its own; a silent one is left for a
+person to look at.
 
 <!-- details -->
 

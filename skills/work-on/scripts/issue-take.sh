@@ -89,6 +89,13 @@ held_on() {
         || { echo "the held pull request setting can't be read; next=set SHIRABE_HELD_PR to on or off" >&2; exit 2; }
     [ "$s" = held=on ]
 }
+# cant_tell <owner/repo#n>: when the held read classed that pull request
+# cant-tell, the words that say the run can't tell whether it is its own.
+cant_tell() {
+    grep -qF -- "pr=$1 class=cant-tell " <<< "$HOUT" \
+        && printf '%s' ", and this run can't tell whether that pull request is its own: the run's login opened it, and the run's record doesn't list it"
+    return 0
+}
 # release_held: close $HELD_PR (held-release.sh) once nothing else is owed.
 # 0 or 3 (released, or no longer held) pass; anything else stops the gate.
 release_held() {
@@ -144,12 +151,12 @@ case "$MODE" in
                 BY=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) silent=yes.*/\1/p' <<< "$HOUT" | sed -n 1p)
                 REASON=""
                 if [ -n "$BY" ]; then
-                    REASON="take_issue: $REF is held by $BY, which is silent; next: a person checks $BY, and nothing is taken, closed or edited"
+                    REASON="take_issue: $REF is held by $BY, which is silent$(cant_tell "$BY"); next: a person checks $BY, and nothing is taken, closed or edited"
                 else
                     case "$(line holder "$HOUT")" in
                         other)
                             BY=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) .*/\1/p' <<< "$HOUT" | sed -n 1p)
-                            REASON="take_issue: $REF is held by $BY; next: take another issue, or a person checks $BY"
+                            REASON="take_issue: $REF is held by $BY$(cant_tell "$BY"); next: take another issue, or a person checks $BY"
                             ;;
                         assigned-elsewhere) REASON="take_issue: $REF is assigned to another account; next: take another issue" ;;
                         mine|free) ;;

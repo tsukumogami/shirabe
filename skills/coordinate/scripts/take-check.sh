@@ -160,6 +160,14 @@ held_on() {
     [ "$s" = held=on ]
 }
 
+# cant_tell <owner/repo#n>: when the held read classed that pull request
+# cant-tell, the words that say the run can't tell whether it is its own.
+cant_tell() {
+    grep -qF -- "pr=$1 class=cant-tell " "$T/held" \
+        && printf '%s' ", and this run can't tell whether that pull request is its own: the run's login opened it, and the run's record doesn't list it"
+    return 0
+}
+
 # held_gate <issue>: with the setting on, held-read.sh decides whether the
 # take goes on; another's claim, or a silent one, finishes take-held.
 held_gate() {
@@ -173,7 +181,7 @@ held_gate() {
     holder=$(line holder "$T/held")
     by=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) silent=yes.*/\1/p' "$T/held" | sed -n 1p)
     if [ -n "$by" ]; then
-        printf '%s\n' "$STATE: $1 is held by $by, which is silent; next: a person checks $by, and nothing is taken, closed or edited" > "$T/reason"
+        printf '%s\n' "$STATE: $1 is held by $by, which is silent$(cant_tell "$by"); next: a person checks $by, and nothing is taken, closed or edited" > "$T/reason"
         ctx_put failure_reason "$T/reason"
         finish "take-held $1"
     fi
@@ -181,7 +189,7 @@ held_gate() {
         mine|free) return 0 ;;
         other)
             by=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) .*/\1/p' "$T/held" | sed -n 1p)
-            printf '%s\n' "$STATE: $1 is held by $by; next: take another unit, or a person checks $by" > "$T/reason"
+            printf '%s\n' "$STATE: $1 is held by $by$(cant_tell "$by"); next: take another unit, or a person checks $by" > "$T/reason"
             ;;
         assigned-elsewhere)
             printf '%s\n' "$STATE: $1 is assigned to another account; next: take another unit" > "$T/reason"

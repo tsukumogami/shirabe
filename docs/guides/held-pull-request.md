@@ -149,6 +149,15 @@ You don't have to clean it up: any fleet can take the unit again.
 
 Nothing here deletes a branch or force-pushes.
 
+## When a session can't tell whose a pull request is
+
+A session knows its own pull requests by its record on the machine it runs on.
+If that record is gone, a pull request it opened looks like another session's
+of the same login. It then leaves the unit alone and says it can't tell whether
+the pull request is its own. Check the pull request: if a session is still
+working on it, do nothing. If nobody is, close it and start the session on the
+unit again; the section above says what happens to its branch.
+
 ## When two sessions take the same unit
 
 The pull request with the lower number keeps the unit. The other session closes

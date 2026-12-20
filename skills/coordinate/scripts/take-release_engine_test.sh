@@ -246,7 +246,7 @@ held_start held-other '["coord"]'
 printf 'holder=other\npr=acme/widgets#7 class=cant-tell silent=no\n' > "$FX/read-101"
 to_milestone_write > /dev/null
 from_to take_milestone pick_facts && ok "take_milestone reads it held and goes back to pick_facts" || bad "take_milestone reads it held and goes back to pick_facts" "$(now_at)"
-case "$(ctx failure_reason)" in *"acme/widgets#101 is held by acme/widgets#7; next: "*) ok "  ... naming the pull request" ;; *) bad "  ... naming the pull request" "$(ctx failure_reason)" ;; esac
+case "$(ctx failure_reason)" in *"acme/widgets#101 is held by acme/widgets#7, and this run can't tell whether that pull request is its own"*"; next: "*) ok "  ... naming the pull request, and saying the run can't tell whose it is" ;; *) bad "  ... naming the pull request, and saying the run can't tell whose it is" "$(ctx failure_reason)" ;; esac
 eq "  ... with no write and nothing opened" "0 0" "$(grep -c '^issue edit' "$GH_DB.calls") $(held_calls '^held-open')"
 keep_writes
 
@@ -263,7 +263,7 @@ echo "== H4. held=on: a roadmap issue held elsewhere declines the run =="
 held_start held-roadmap '[]'
 printf 'holder=other\npr=acme/widgets#8 class=cant-tell silent=no\n' > "$FX/read-100"
 eq "the start ends at done_declined" done_declined "$(at)"
-case "$(ctx failure_reason)" in *"acme/widgets#100 is held by acme/widgets#8"*) ok "  ... naming the pull request" ;; *) bad "  ... naming the pull request" "$(ctx failure_reason)" ;; esac
+case "$(ctx failure_reason)" in *"acme/widgets#100 is held by acme/widgets#8, and this run can't tell whether that pull request is its own"*) ok "  ... naming the pull request, and saying the run can't tell whose it is" ;; *) bad "  ... naming the pull request, and saying the run can't tell whose it is" "$(ctx failure_reason)" ;; esac
 eq "  ... with no write" 0 "$(grep -c '^issue edit' "$GH_DB.calls")"
 keep_writes
 
