@@ -4451,17 +4451,14 @@ write makes the check read `conflict`: the run goes to `record_conflict` with
 
 ## wait
 
-First, every time you are here, check that this run has reconciled on this
-host: `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/reconcile-report-get.sh" --session {{SESSION_NAME}} --check`.
-Exit 3 means it was imported to this host and hasn't reconciled here since:
-tick `moved` before anything else, and take the event you came with on the
-tick after the reconcile. Then run
+First, each time, check that this run has reconciled on this host:
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/reconcile-report-get.sh" --session {{SESSION_NAME}} --check`.
+Exit 3 means it was imported here and hasn't reconciled since: tick `moved`
+first, and take the event you came with on the tick after that. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
 for owed answers, and `shirabe question recheck --in {{SESSION_NAME}}`, which
-withdraws a need you raised that is already met. Under `asks` it lists each
-open question or need of yours that names a pull request or issue: where
-`withdraw` gives a command, that has merged or closed, so run the command if
-the answer is no longer needed.
+withdraws a need of yours already met. Run any `withdraw` it prints whose
+answer you no longer need.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
 
 Tick on each message or notification and name the `event`, with the `unit` it is
