@@ -843,8 +843,10 @@ core_carry() {
 #     required cell), and a holding's malformed pushed_head by itself;
 #   - a section that isn't a list, and a record/ key this version doesn't
 #     know. A decisions section keeps a `next` above every id it named;
-#   - a leg key that isn't the object dispatch-common.sh's dc_leg_put writes,
-#     and a wait_target wait-target.sh can't read, with leg_consumed.
+#   - a leg key that isn't an object, or names another request or leg than its
+#     own key, an unknown state, or a field that isn't a string (a field it
+#     lacks is no reason: dispatch-common.sh's dc_leg_get serves it); and a
+#     wait_target wait-target.sh can't read, with leg_consumed.
 # An absent cell the schema lets be blank reads as blank, and an absent
 # section as one with no rows, as everywhere. record/meta gets this scope, a
 # `written` time and `pending: false` when it lacks them: no writer is left to
@@ -854,7 +856,8 @@ core_carry() {
 # The set-aside key is written first and record/meta last, so one cut short is
 # finished by the next call, which keeps what the first set aside. Prints
 # everything set aside for this session, `<section>:<name>` comma-separated,
-# or nothing. Only coordinate-open.sh calls it. Exits 12 another writer holds
+# or nothing. Only coordinate-open.sh calls it, with dispatch-common.sh sourced
+# for a leg key's states and fields. Exits 12 another writer holds
 # the record; 65 the record still doesn't read; 11 a write failed; 2 a read
 # failed.
 core_fit_carried() {
@@ -871,7 +874,8 @@ core_fit_carried() {
         "$KOTO" context get "$s" "$k" < /dev/null > "$d/v" 2> "$d/k.err" || { rm -rf "$d"; lib_die2 "cannot read $k: $(lib_scrub < "$d/k.err")"; }
         jq -c -Rs --arg k "$k" '{key: $k, value: (. as $t | try fromjson catch $t)}' "$d/v" >> "$d/all" || { rm -rf "$d"; lib_die2 "jq failed"; }
     done < "$d/keys"
-    jq -c -s -L "$HERE" --arg kind "$SCOPE" --arg name "$NAME" --arg now "$(lib_now)" --arg secs "$RS_SECTIONS" '
+    jq -c -s -L "$HERE" --arg kind "$SCOPE" --arg name "$NAME" --arg now "$(lib_now)" --arg secs "$RS_SECTIONS" \
+        --arg re "$DC_RE_LEG_STATE" --arg lf "$DC_LEG_FIELDS" '
         include "state-schema";
         def base: {scope: {kind: $kind, name: $name}, written: $now};
         def good: try (normalize_state([]) | true) catch false;
@@ -933,9 +937,9 @@ core_fit_carried() {
               elif $key | startswith("record/") then .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}]
               elif $key | test("^legs/[^/]+/[^/]+$") then
                 ($key | split("/")) as $n
-                | (if ($v | type) == "object" and $v.request == $n[1] and $v.leg == $n[2]
-                       and ($v.state // "" | type == "string" and test("^(open|taken|spent|replaced|releg-pending|relegged|unwatchable)$"))
-                       and all($v | (.topic, .child, .rebriefed, .opened, .harness_id, .dispatch_id, .origin_answer); . == null or type == "string")
+                | (if ($v | type) == "object" and ($v.request // $n[1]) == $n[1] and ($v.leg // $n[2]) == $n[2]
+                       and ($v.state // "" | type == "string" and test($re))
+                       and all(("topic", ($lf | split(" ")[])) as $f | $v[$f]; . == null or type == "string")
                    then . else .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}] end)
               elif $key == "wait_target" then
                 (if ($v | type) == "object" and ($v.path | type) == "string"

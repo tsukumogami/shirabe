@@ -413,12 +413,12 @@ echo "== a fenced record is made readable: core_fit_carried =="
 FIT=coordinate-roadmap-fit-20260926T090000Z
 fit() { # the opener's call; its output in $T/fit.out
     ( PROG=fit SCOPE=roadmap NAME=fit SESSION=$FIT SKIP_CHECKS=0 REPO=$REPO
-      . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; RS_RETRY_PAUSE=0
+      . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; . "$HERE/dispatch-common.sh"; RS_RETRY_PAUSE=0
       core_fit_carried "$FIT" ) > "$T/fit.out" 2> "$T/err"
 }
 fkey() { printf '%s' "$2" | koto context add "$FIT" "$1" > /dev/null; }
 fget() { koto context get "$FIT" "$1"; }
-freads() { RS_SESSION=$FIT bash "$HERE/state-read.sh" --session "$FIT" --run > /dev/null 2>&1; echo $?; }
+freads() { RS_SESSION=$FIT bash "$HERE/state-read.sh" --session "$FIT" --record > /dev/null 2>&1; echo $?; }
 fnames() { tr ',' '\n' < "$T/fit.out" | sort | tr '\n' ' ' | sed 's/^ *//; s/ *$//'; }
 fseed() {
     rm -rf "$KOTO_STORE/context/$FIT"
@@ -426,6 +426,7 @@ fseed() {
         '.holdings = [$a, $b] | .run = [{key: "role", value: "manager", set_by: "the human", set: "2026-09-26T07:00Z"}]')"
     log_new "$FIT" "$(roadmap_vars fit)"
     fkey legs/req-1/work-on '{"request":"req-1","leg":"work-on","topic":"feat-a","state":"open"}'
+    fkey legs/req-0/work-on '{"request":"req-0","worker":"feat-a"}'
     fkey record/entries/000001 '{"n":1,"stamp":"2026-09-26T08:00:00Z","kind":"entry","text":"a note"}'
 }
 fseed; SNAP=$(session_snapshot "$FIT")
@@ -447,8 +448,8 @@ eq "  ... each value kept whole" '"plugins" {"not":"a list"} "later" "another" [
     "$(fget coord/set-aside.json | jq -r '(map({(.name + " " + .key): .value}) | add) as $v
         | [$v["feat-b record/holdings"].lane, $v["all record/deferrals"], $v["all record/notes"], $v["all legs/req-2/work-on"].request, $v["all wait_target"]] | map(tojson) | join(" ")')"
 eq "  ... the row that reads left as it was" "[$A_ROW]" "$(fget record/holdings | jq -cS .)"
-eq "  ... the keys that don't read gone, the rest kept" "legs/req-1/work-on" \
-    "$(for k in record/deferrals record/notes legs/req-1/work-on legs/req-2/work-on wait_target leg_consumed; do koto context exists "$FIT" "$k" && echo "$k"; done)"
+eq "  ... the keys that don't read gone, the rest kept" "legs/req-0/work-on legs/req-1/work-on " \
+    "$(for k in record/deferrals record/notes legs/req-0/work-on legs/req-1/work-on legs/req-2/work-on wait_target leg_consumed; do koto context exists "$FIT" "$k" && printf '%s ' "$k"; done)"
 eq "  ... the cut-short write marked over" false "$(fget record/meta | jq -r .pending)"
 eq "  ... and the record reads" 0 "$(freads)"
 SNAP=$(session_snapshot "$FIT"); WAS=$(fnames)

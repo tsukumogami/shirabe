@@ -1953,7 +1953,7 @@ read_rows() {
     # A run this session was handed, or whose takeover it already began, is
     # taken over whatever its record reads as: its role is then the start's
     # own --role, or asked for.
-    if [ -z "${2:-}" ] && "$KOTO" context get "$1" record/run < /dev/null > /dev/null 2>&1 && mine_to_finish "$1"; then
+    if [ -z "${2:-}" ] && [ $rc -ne 3 ] && "$KOTO" context exists "$1" record/run < /dev/null > /dev/null 2>&1 && mine_to_finish "$1"; then
         echo "coordinate-open: $1's Run section isn't one this plugin can read, so no role is taken from it" >&2
         ROWS='[]'
         return 0

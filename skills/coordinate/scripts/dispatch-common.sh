@@ -845,6 +845,8 @@ dc_leg_put() {
     jq -c . <<<"$4" | "${KOTO:-koto}" context add "$1" "$key" >/dev/null || return 2
 }
 
+# The leg key fields dc_leg_field reads and writes, each a string.
+DC_LEG_FIELDS="child rebriefed opened harness_id dispatch_id origin_answer"
 dc_leg_field() {
     case "$2" in
         child | rebriefed | opened | harness_id | dispatch_id | origin_answer) ;;

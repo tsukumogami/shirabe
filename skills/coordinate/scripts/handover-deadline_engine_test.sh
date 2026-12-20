@@ -141,7 +141,7 @@ RUN_ROWS='[{"key":"arguments","value":"--roadmap","set_by":"the human","set":"20
  {"key":"reports-to","value":"the human","set_by":"the human","set":"2026-10-07T10:00Z"}]'
 # hrun <name>: a manager run of a one-milestone roadmap, opened by A under a
 # lane's own anchor, held at wait with nothing in flight, its scripts those of
-# PR. Sets S and WD.
+# PR. With HRUN_CLEAR set the milestone owes no verdict. Sets S and WD.
 hrun() {
     export CLAUDE_CODE_SESSION_ID=$A_ID
     WD=$T/work
@@ -152,7 +152,7 @@ hrun() {
     KOTO_ANCHOR=$L_OLD OPEN_ROLE=manager open_run "$1" &&
         [ "$(at)" = reconcile ] &&
         write_as_agent state-stored-set.sh --run role manager --by "the human" &&
-        write_as_agent roadmap-status.sh --unit MV1 &&
+        { [ -n "${HRUN_CLEAR-}" ] || write_as_agent roadmap-status.sh --unit MV1; } &&
         [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] &&
         [ "$(at --with-data '{"choice":"hold"}')" = wait ] && { lane_ask "$1"; return 0; }
     bad "$1: the run reaches wait" "$(cat "$T/open.err" "$T/tick.err" "$T/w.err" 2>/dev/null)"
@@ -380,13 +380,13 @@ if wanted 8 && hrun finished; then
     eq "8: the run's own end is a stop, not a hand-over" stopped "$(kctx "$A" outcome)"
     finished_refused 8 finished "$A"
 fi
-if wanted 8 && hrun complete; then
+if wanted 8 && HRUN_CLEAR=1 hrun complete; then
     A=$S
     successor complete-successor-1
     late_claim "$A" > /dev/null
     # Every milestone done: the run closes its roadmap, its scope complete.
     db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-complete.md"] |= sub("\\*\\*Status:\\*\\* In progress"; "**Status:** Done")'
-    st=$(at --with-data '{"event":"quiet"}'); n=0
+    st=$(at --with-data '{"event":"resume"}'); n=0
     while [ $n -lt 8 ]; do
         case "$st" in
             reconcile) st=$(at --with-data '{"reconciled":"reported"}') ;;
@@ -397,6 +397,7 @@ if wanted 8 && hrun complete; then
         n=$((n + 1))
     done
     eq "8: a run whose roadmap is done ends closed" closed "$(kctx "$A" outcome)"
+    [ "$(kctx "$A" outcome)" = closed ] || echo "     at $(now_at) $(kctx "$A" coord/closeout.json) $(cat "$T/tick.err")"
     finished_refused 8 complete "$A"
 fi
 
@@ -434,7 +435,7 @@ if wanted 10 && from_other hrun shape; then
     printf '{"path":"leg","request":7}' | raw wait_target
     kctx "$A" record/meta | jq -c '.pending = true | del(.standing_used)' > "$T/meta.json"
     raw record/meta < "$T/meta.json"
-    (cd "$T/work2" && bash "$PS/state-read.sh" --session "$A" --run > /dev/null 2>&1)
+    (cd "$T/work2" && bash "$PS/state-read.sh" --session "$A" --record > /dev/null 2>&1)
     eq "10: the old run's record doesn't read here" 1 "$(($? != 0))"
     opener_from shape "$B_ID" --dispatched-by "$A"
     eq "10: the successor takes it over all the same" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
@@ -451,7 +452,7 @@ if wanted 10 && from_other hrun shape; then
         "$(jq -r '([.holdings[].worker] | join(",")) + " " + ([.run[] | select(.key == "reports-to") | .value][0])' <<< "$SR")"
     eq "10: ... the leg that reads too, and the one that doesn't is gone" '["legs/req-new/work-on"]' \
         "$(cd "$T/work2" && koto context list "$SB" --prefix legs/ 2>/dev/null | jq -c .)"
-    eq "10: the new run's record reads whole" 0 "$(cd "$T/work2" && bash "$PS/state-read.sh" --session "$SB" --run > /dev/null 2>"$T/r.err"; echo $?)"
+    eq "10: the new run's record reads whole" 0 "$(cd "$T/work2" && bash "$PS/state-read.sh" --session "$SB" --record > /dev/null 2>"$T/r.err"; echo $?)"
     grep -q 'coord/set-aside.json' "$T/open.err" <(printf '%s' "$OUT") && ok "10: ... and the start says where they are and what to do" || bad "10: ... and the start says where they are and what to do" "$OUT"
     eq "10: ... the predecessor's own copy untouched" '"plugins"' "$(kctx "$A" record/holdings | jq -c '.[1].lane')"
     eq "10: the run goes on to reconcile" reconcile "$(S=$SB WD=$T/work2; st=$(at); n=0; while [ "$st" != reconcile ] && [ $n -lt 6 ]; do st=$(at); n=$((n + 1)); done; echo "$st")"
