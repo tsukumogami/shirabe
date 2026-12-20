@@ -208,7 +208,10 @@ case "\$1" in
     close-out) st=roadmap_held_close w=held-off ;; hand-back) st=roadmap_hand_back w=held-clear ;;
     *) exit 64 ;;
 esac
-exec bash "$REPO_ROOT/skills/coordinate/scripts/coord-log.sh" seal --session "\$3" --state "\$st" --token "\$w"
+sealed=\$(bash "$REPO_ROOT/skills/coordinate/scripts/coord-log.sh" seal --session "\$3" --state "\$st" --token "\$w") || exit 2
+# --verdict is the command gates' form: route the token as the real script does.
+[ "\${4-}" = --verdict ] || { printf '%s\n' "\$sealed"; exit 0; }
+exec bash "$REPO_ROOT/skills/coordinate/scripts/coord-verdict.sh" --session "\$3" --state "\$st" --capture "\$sealed"
 EOS
 chmod +x "$HP/skills/coordinate/scripts/roadmap-held.sh"
 held_calls() { grep -c -- "$1" "$FX/calls"; }
