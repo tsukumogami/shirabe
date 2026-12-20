@@ -102,11 +102,11 @@ records_dir_make() {
         RECORDS_WHY="cannot make $RECORDS_HOME/.claude/projects"
         return 1
     fi
-    if ! RECORDS=$(mktemp -d "$RECORDS_HOME/.claude/projects/$1.XXXXXX"); then
+    RECORDS=$(mktemp -d "$RECORDS_HOME/.claude/projects/$1.XXXXXX") || {
         RECORDS=""
         RECORDS_WHY="cannot make a record folder under $RECORDS_HOME/.claude/projects"
         return 1
-    fi
+    }
     # Never an empty folder: Claude Code's periodic cleanup seems to remove
     # empty folders under .claude/projects, and the first record may come late.
     : >"$RECORDS/placeholder"
