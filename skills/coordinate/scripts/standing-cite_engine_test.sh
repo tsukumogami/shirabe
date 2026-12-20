@@ -65,7 +65,9 @@
 #
 # The owner's answers come from recorded harness sessions, as
 # standing-provenance_engine_test.sh records them, in a folder of their own
-# under the account's .claude/projects/, removed at exit.
+# under .claude/projects/ in the account home scripts/lib/test-account-home.sh
+# picks, removed at exit. Where it picks none, each case that needs a record
+# prints a SKIP line.
 #
 # Needs koto, jq, git and, for criteria 7 and 8, a shirabe with `question
 # answer` (SHIRABE_BIN, else the tree's target/release/shirabe, else PATH);
@@ -91,13 +93,22 @@ ORIG_PATH=$PATH
 # suite needs the real koto, so PATH is rebuilt below.
 . "$HERE/testdata/test-lib.sh"
 T=$(cd -P "$T" && pwd -P) || exit 1
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=
+. "$REPO_ROOT/scripts/lib/test-account-home.sh"
 ktg_on_exit '[ -z "$RECORDS" ] || { chmod -R u+rwx "$RECORDS"; rm -rf "$RECORDS"; }; case "$T" in */coordinate-test.*) rm -rf "$T" ;; esac'
 SHIRABE=
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
 elif [ -x "$REPO_ROOT/target/release/shirabe" ]; then SHIRABE="$REPO_ROOT/target/release/shirabe"
 else SHIRABE=$(command -v shirabe); fi
+# Where the owner's harness records go: scripts/lib/test-account-home.sh.
+records_home_choose "$T" "$REAL_KOTO" "$SHIRABE"
+case $? in
+    0) ;;
+    1) bad "the harness records" "$RECORDS_WHY" ;;
+    *) echo "FAIL: $RECORDS_WHY; no case ran"; exit 1 ;;
+esac
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-standing-cite-test || { echo "FAIL: $RECORDS_WHY; no case ran"; exit 1; }
+fi
 unset KOTO_STORE KOTO_COMPILED_HASH NIWA_BIN CLAUDE_CODE_SESSION_ID NIWA_LOOKUP_SECONDS FORGE_READ_SECONDS KOTO_BIN
 export HOME="$T/home" KOTO_HOME="$T/home/.koto" GIT_CEILING_DIRECTORIES="$T"
 mkdir -p "$HOME" "$T/bin" "$T/fake" "$T/kbin" "$T/mode"
@@ -361,11 +372,7 @@ harness_id() {
 oanswer() {
     local h now
     ANS_S='' ANS_ID=''
-    if [ -z "$RECORDS" ]; then
-        mkdir -p "$ACCOUNT_HOME/.claude/projects" || { needf "cannot make $ACCOUNT_HOME/.claude/projects"; return 1; }
-        RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-standing-cite-test.XXXXXX") \
-            || { RECORDS=; needf "mktemp under the account's .claude/projects failed"; return 1; }
-    fi
+    [ -n "$RECORDS" ] || { needf "no folder for the harness records"; return 1; }
     "$SHIRABE" question render "$1" > "$T/render.out" 2> "$T/render.err" || { needf "render $1: $(cat "$T/render.err")"; return 1; }
     # The call must come no earlier than the question was raised.
     sleep 1
@@ -613,9 +620,11 @@ written "a What equal to the whole reason but for case, whitespace and a trailin
 crit "6. a session decision is cited by its whole 300-byte reason under the normalized match: that What writes, and its first 200 characters are refused, 65, nothing written"
 
 # ---- the owner's answers -----------------------------------------------------
-ANS_OK='' ANS_OK_ID='' HANDLE=''
+ANS_OK='' ANS_OK_ID='' HANDLE='' OWNER_SKIP=''
 if [ -z "$SHIRABE" ] || ! "$SHIRABE" question answer --help > /dev/null 2> "$T/probe.err"; then
     OWNER_WHY="no shirabe with \`question answer\` (SHIRABE_BIN, target/release/shirabe or PATH); build the branch's (cargo build --release)"
+elif [ -z "$RECORDS" ]; then
+    OWNER_WHY='' OWNER_SKIP=1
 else
     OWNER_WHY=
     if oraise cite-marked && oanswer "$QID" Yes "$A"; then
@@ -629,6 +638,7 @@ else
 fi
 
 # ---- 7 ----------------------------------------------------------------------
+SKIPS7=$RECORD_SKIPS
 empty_standing "$M"
 wtry "$M" --standing go-ahead --on "Feature 1" --what "$REASON_D" --owner "$D" --source "decision $D $DID"
 written "a go-ahead citing D's decision, its Owner D"
@@ -637,7 +647,9 @@ need "  ... it reads owner D" "$D" "$(view -r .owner)"
 empty_standing "$M"
 wtry "$M" --standing go-ahead --on "Feature 1" --what "$REASON_D" --owner "the human" --source "decision $D $DID"
 refused "  ... with another Owner" 65 "the Owner isn't koto's decider of $D $DID, $D:"
-if [ -n "$OWNER_WHY" ]; then
+if [ -n "$OWNER_SKIP" ]; then
+    skip_record "7. the go-ahead citing the owner's verified answer, its Owner the handle koto records"
+elif [ -n "$OWNER_WHY" ]; then
     needf "the person decision's half: $OWNER_WHY"
 else
     empty_standing "$M"
@@ -655,9 +667,10 @@ for src in inferred "inferred brief worker sha256:$(printf '%064d' 1)" "pinned w
     wtry "$M" --standing go-ahead --on "Feature 1" --what "$REASON_D" --owner "$D" --source "$src"
     need "a go-ahead with the uncited Source ${src%% *}: a usage error" "64|yes" "$RC|$NOTHING"
 done
-crit "7. a go-ahead citing a decision writes when its Owner is koto's decider, the deciding session or the owner's handle, and reads that owner; another Owner exits 65 naming the decider; an uncited Source form on an event kind exits 64"
+crit "7. a go-ahead citing a decision writes when its Owner is koto's decider, the deciding session or the owner's handle, and reads that owner; another Owner exits 65 naming the decider; an uncited Source form on an event kind exits 64$(records_skipped_since "$SKIPS7")"
 
 # ---- 8 ----------------------------------------------------------------------
+SKIPS8=$RECORD_SKIPS
 empty_standing "$M"
 readrow "$M" "decision $O $OJ" "$RULE_YES"
 OJ_WHY=$(view -r .why)
@@ -669,7 +682,9 @@ if [ "$XS" = 1 ]; then
     wtry "$M" --standing rule --what "$REASON_REV" --source "decision $D $DREV"
     refused "D's decision D2 reversed" 65 "reads dispatcher-said, but koto reads it reversed, not in effect"
 fi
-if [ -n "$OWNER_WHY" ]; then
+if [ -n "$OWNER_SKIP" ]; then
+    skip_record "8. the owner's verified answer to a marked question, written owner-said"
+elif [ -n "$OWNER_WHY" ]; then
     needf "the owner's answer's regression line: $OWNER_WHY"
 else
     wtry "$M" --standing rule --what "$RULE_YES" --source "decision $ANS_OK $ANS_OK_ID"
@@ -677,7 +692,7 @@ else
     rules "$M" --id "$(last_id "$M")" > "$T/view.json" 2> "$T/view.err"
     need "  ... it reads owner-said" owner-said "$(view -r .class)"
 fi
-crit "8. the writer accepts only owner-said or dispatcher-said in effect: a person judgment (inferred), a decision koto doesn't hold (unreadable) and a dispatcher-said decision koto reads reversed exit 65 naming the class and the why; the owner's verified marked answer still writes, owner-said"
+crit "8. the writer accepts only owner-said or dispatcher-said in effect: a person judgment (inferred), a decision koto doesn't hold (unreadable) and a dispatcher-said decision koto reads reversed exit 65 naming the class and the why; the owner's verified marked answer still writes, owner-said$(records_skipped_since "$SKIPS8")"
 
 # ---- 9 ----------------------------------------------------------------------
 empty_standing "$M"
