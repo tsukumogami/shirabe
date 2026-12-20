@@ -4,8 +4,9 @@
 #
 # The test counts work and reads no clock, so the host's load can't move it.
 # `compute --cut 1` runs over three transcripts whose first interval holds
-# 12, 24 and 48 Read calls, each with a koto next tick, with a jq on PATH that runs the breakdown (the
-# call given -f) under jq's --debug-trace. Its work is the number of
+# 12, 24 and 48 Read calls, each with a koto next tick, with a jq on PATH
+# that runs the breakdown (the call given -f) under jq's --debug-trace. No
+# koto runs: the ticks are lines of a transcript. Its work is the number of
 # operations jq executes, plus the size of every growing value an append
 # copies. jq prints one `_plus` for `.out += [x]` whether it adds to the
 # array in place or copies it whole, so a plain count would miss a fold that
@@ -25,6 +26,7 @@
 # What it doesn't count: the shell, awk and grep work around the breakdown,
 # and a copy made by an operation other than an append, which counts as one.
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 CC="$HERE/cut-capture.sh"
@@ -32,7 +34,7 @@ GEN="$HERE/testdata/cuts/gen-large.sh"
 LIMIT_X100=220
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/cut-capture-perf.XXXXXX") || { echo "FAIL a temporary directory"; exit 1; }
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); echo "ok   $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL $1${2:+: $2}"; }
