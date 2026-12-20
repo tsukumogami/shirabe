@@ -80,8 +80,12 @@ manager sessions on that host between 12 and 19 December put a tick's chain at
 4 to 10 seconds at the median. The tail is what breaks: in the busiest session
 the step that picks the next unit (`pick_facts`) took 10.8 seconds at the
 median and 20 at the 90th percentile, was killed at 30 seconds seven times, and
-finished between 29.7 and 31.6 seconds four more times. So most steps fit in a
-tick, a tail doesn't, and which step lands in the tail depends on the host.
+finished between 29.7 and 31.6 seconds four more times. Over twelve manager
+session logs on the same host, the check before a merge (`land`, 90 runs) took
+6.7 seconds at the median and 14.9 at the 90th percentile, and was killed twice
+in a row on 19 December. The board check before it (`verify_board`, 100 runs)
+took 8.5 and 14.2, and was killed once, just before those two. So most steps fit
+in a tick, a tail doesn't, and which step lands in the tail depends on the host.
 
 A hung read has no distinct report. Every action has a generic fallback ("fix
 the cause and tick again"), a gate killed at its limit exits -1, which no
@@ -223,9 +227,11 @@ The launcher itself still runs under koto's 30 seconds. A forced kill was tried
 on koto 0.58.0 at load 24 to 30, with the launcher stalled for 45 seconds on a
 first visit. That tick failed at 31 seconds with `capture_unset`; the detached
 run survived, the next tick attached to it and named its read, and the third
-advanced. The run was started once. How often a launcher passes 30 seconds on a
-normally loaded host isn't measured yet, so the first phase measures it before
-any template change. If it fails, the wait is shortened first.
+advanced. The run was started once. How long a launch takes on a loaded host
+isn't measured yet, so that is measured, at a load average of 25 or more, before
+anything is built on the runner. The wait can be shortened if launch and wait
+together come near 30 seconds. A launch that passes 30 seconds without any wait
+can't be fixed that way, and the work on the runner stops there.
 
 #### Alternatives Considered
 
@@ -297,14 +303,35 @@ turn it on.
 #### Chosen: turn the existing cache on across the path and delete the unused reads
 
 The cache goes on in the pick, dispatch check, dispatch, confirm, merge and
-teardown handoff scripts, and also holds the run's variables, its run facts and
-the whole `claude agents` listing, so a child script doesn't read them again.
-`state-confirm.sh` reads only the sections its arrival uses. `quiet-check.sh`
-asks GitHub only when the log shows no recent activity, `land-check.sh` reads the
-roadmap only when it is a milestone roadmap, and the Claude Code listing is read
-only when a worker's state file doesn't already decide. Inside a run,
-`coord-log.sh` finds the session's log from the directory koto gave the command
-instead of asking koto for it on every call.
+teardown handoff scripts. It also holds the directory of the session's log, the
+run's variables, its run facts and the whole `claude agents` listing, so a child
+script doesn't read them again. The directory matters most: every log read asks
+koto for it today, 18 times in one `land`. `state-confirm.sh` reads only the
+sections its arrival uses. `quiet-check.sh` asks GitHub only when the log shows
+no recent activity, the Claude Code listing is read only when a worker's state
+file doesn't already decide, and the roadmap is read at the default branch's head
+without first asking GitHub for the branch's name.
+
+Three steps have been killed in the logs, and their calls were counted on the
+suites' stand-ins, before and after these changes on a scratch copy of the
+scripts:
+
+| Step | Script | Calls today | Calls after |
+|------|--------|-------------|-------------|
+| `pick_facts`, five open units | `pick-facts.sh` | 36: koto 27, GitHub 3, niwa 1, Claude Code 5 | 19: koto 16, GitHub 2, niwa 1 |
+| `land`, unit on a roadmap without milestones | `land-check.sh` | 37: koto 32, GitHub 5 | 16: koto 12, GitHub 4 |
+| `verify_board`, two workflow runs | `board-record.sh` | 21: koto 13, GitHub 8 | 13: koto 6, GitHub 7 |
+
+Where a grant lookup applies, `land` makes one more call, to niwa, before and
+after. What is left of its GitHub reads is needed: the head is read twice so that
+a push during the check is seen, one read gives the merge state, body and files,
+and the roadmap has to be read to know whether it has milestones. A merge-in since
+the review adds four reads each. `verify_board` drops the list of changed files,
+which feeds one note in the step's detail file that no directive or script uses.
+It keeps the read per workflow run, because only the list of a run's jobs shows
+whether they really ran. So these two steps lose one GitHub call each, and the
+rest of what they lose is koto calls. A slow GitHub can still take either past 30
+seconds, and only the runner protects them from that.
 
 This needs no new mechanism, shortens the tail directly, and changes nothing a
 helper decides: the same inputs are read once instead of two or three times.
@@ -501,8 +528,9 @@ that an action left a key behind (`pick_input`, `pick_slice_input`,
 they would read as corrective while the run is still going. Each directive gains
 one line that shows its state's captured token. The waiting state runs no
 command and isn't touched. The template's structure changes, so
-`coordinate.compat.json` moves from 18 to 19, and a run opened before the change
-is carried by the start that the compatibility check already does.
+`coordinate.compat.json` moves to the next number after main's, and a run opened
+before the change is carried by the start that the compatibility check already
+does.
 
 **Reordered scripts.** Seven scripts can't be run again safely today. Each is
 changed so that a repeat finishes what the first run left, or so that its work
@@ -648,23 +676,23 @@ it unfinished, and holds.
 
 ## Implementation Approach
 
-### Phase 1: The runner and the stand-ins
+The change lands as two pull requests in shirabe, the second after the first has
+merged.
 
-Nothing calls them yet. First comes the measurement the choice rests on: about
-200 launches at the host's ordinary load, with the longest recorded. If any
-passes 30 seconds, the wait is shortened before going on.
+The first holds what doesn't need the runner: the scripts made safe to run again
+and the reads that go. It helps by itself. Under today's 30-second limit a step
+that reads less is killed less often, and a script that was killed can be run
+again without a person repairing the record. It names nothing of the runner,
+removes no budget, and leaves the template as it is. `coordinate.compat.json`
+gets only the new digest of the scripts, at the same number.
 
-Deliverables:
+The second holds the runner and everything that depends on it. It needs the
+first merged, because a lost run is started again from the top, so a script has
+to be repeatable before it runs detached.
 
-- `step-run.sh`, `bounded/` and their suites: a forced kill of the launcher, two
-  ticks at once, a lost run, a stale visit, a read just under and just over its
-  bound, a stand-in that never answers for GitHub, niwa and the record, and calls
-  in a shape the stand-in can't parse
-- rows for the new suites in `skills/coordinate/check-skill.tsv`
+### First pull request
 
-### Phase 2: Scripts that can be run again
-
-Independent of Phase 1, and needed before any of these scripts is detached.
+#### Phase 1: Scripts that can be run again
 
 Deliverables:
 
@@ -674,7 +702,50 @@ Deliverables:
 - a case that holds a change to the record between two of its keys, checks that
   no reader takes the record for whole, and lets the change finish
 
-### Phase 3: Budgets
+#### Phase 2: Reads
+
+Deliverables:
+
+- the cache and the deletions of Decision 3, with `pick-facts.sh`,
+  `land-check.sh` and `board-record.sh` first
+- the read inventory and its counting suite, which holds those three to the
+  counts in Decision 3's table
+
+### Second pull request
+
+#### Phase 3: The launch, measured under load
+
+The choice rests on a launcher that finishes inside koto's 30 seconds on a loaded
+host, so this is settled before anything uses it. It takes the sandbox described
+below and the launcher's claim, detach and wait, run by koto on a template of its
+own.
+
+200 launches are timed at a load average of 25 or more, and the longest is
+recorded beside the load at that moment. A launch is everything the launcher does
+except wait.
+
+- If the longest launch is 30 seconds or more, the step stops and reports.
+  Nothing is built on the runner, and the choice in Decision 1 is open again.
+- If the longest launch plus the 20-second wait comes to 30 or more, the wait is
+  shortened until it doesn't, and the launches are timed again.
+- If the longest launch is over the 3 seconds that the tick's ceiling allows each
+  launcher, the ceiling is worked out with the measured figure, and the shared
+  wait is shortened if a chain would reach 90.
+
+#### Phase 4: The runner and the stand-ins
+
+Only the quiet-worker check, which just reads, goes through the runner in this
+phase.
+
+Deliverables:
+
+- `step-run.sh`, `bounded/` and their suites: a forced kill of the launcher, two
+  ticks at once, a lost run, a stale visit, a read just under and just over its
+  bound, a stand-in that never answers for GitHub, niwa and the record, and calls
+  in a shape the stand-in can't parse
+- rows for the new suites in `skills/coordinate/check-skill.tsv`
+
+#### Phase 5: Budgets
 
 Needs the stand-ins, whose bound replaces the deadlines inside a run.
 
@@ -686,20 +757,28 @@ Deliverables:
   the skipped write of `report-facts.sh` removed
 - `cut-capture.sh` with a cap derived from its own work, and a lock per session
 
-Until Phase 4 lands, a step could be killed where it used to give up, so
-Phases 3 and 4 merge together.
+Until Phase 6 is done, a step could be killed where it used to give up, so the
+budgets never go to main without the template.
 
-### Phase 4: The template
+#### Phase 6: The template
+
+Four other open pull requests edit the template, and one of them raises the
+compatibility number too. This phase starts by merging main and checking where
+they stand.
 
 Deliverables:
 
 - every template command through the runner, the `note` actions, the pending
   codes in `coord-verdict.sh`, and the capture lines in the directives
-- compatibility 19 in `coordinate.compat.json`
+- the next compatibility number after main's in `coordinate.compat.json`
 - the suite for the tick's ceiling, and one that compares the waiting state's
-  transitions with today's
+  transitions with main's
+- `references/default-action-conversion.md` and the coordinate skill's
+  `MAINTAINING.md`, which today say that a failing action exits non-zero and that
+  a state doesn't show its own capture
+- evals for the held step
 
-### Phase 5: The manager's commands
+#### Phase 7: The manager's commands
 
 Deliverables:
 
@@ -711,24 +790,32 @@ Deliverables:
 `wait-watch.sh` is left out, since it is meant to run in the background. Single
 calls to `koto`, `gh` or `shirabe` in a directive aren't covered.
 
-### Phase 6: Reads
+#### Phase 8: Acceptance under load
 
 Deliverables:
 
-- the cache and the deletions of Decision 3
-- the read inventory and its counting suite
+- the manual acceptance run in the sandbox, with its log
 
-### Phase 7: Documentation and acceptance
+### The loaded sandbox
 
-Deliverables:
+The hosts where managers run are shared, so nobody loads them on purpose. The
+launch measurement and the acceptance run use a virtual machine whose own load
+average is raised. A container on Linux won't do: it reads its host's load
+average and would put the load on that host.
 
-- `references/default-action-conversion.md` and the coordinate skill's
-  `MAINTAINING.md`, which today say that a failing action exits non-zero and that
-  a state doesn't show its own capture
-- evals for the held step
-- the manual acceptance run in a sandbox workspace, with its log
+The machine is a macOS guest, like the hosts where the steps were killed, with 4
+CPUs and 8 GB. The cap is what keeps the load off the host, which gives up at
+most those 4 CPUs while a run lasts. Inside it, a stress tool with many CPU
+workers and one small disk worker is adjusted to hold the load average between 25
+and 35.
 
-The whole change fits one pull request in shirabe, in this order.
+Three things can't be shown there. The load is made by a tool and the sandbox's
+own workers, not by other people's sessions. It falls on 4 CPUs, where the hosts
+have 12, so a pass is the stricter result and a failure has to be read with the
+CPU count beside it. And Linux isn't shown under load: there the suites run in CI
+only. If a macOS guest doesn't fit on the machine available, a Linux one is used,
+and then how long a launch takes on a loaded macOS host stays unshown and the
+report says so.
 
 ## Security Considerations
 
@@ -830,7 +917,7 @@ which belongs with how a coordinator is taken over and not with this change.
   once.
 - A run can outlive its tick, its session and its manager, so a process may be
   asleep on the host for up to a day.
-- Every command of a 7,000-line template changes in one release.
+- Every command of a 7,000-line template changes in one pull request.
 - A worker removal cut by a reboot between the removal and its result still
   can't be repeated, as today.
 - A write that hangs isn't read back or repeated. It is named, and it holds the
@@ -843,11 +930,13 @@ which belongs with how a coordinator is taken over and not with this change.
 ### Mitigations
 
 - The supervisor is one file behind one prefix, so it can move to koto if koto
-  gains a command for it. The launch measurement and the forced-kill case run
-  before anything depends on it.
+  gains a command for it. The launch measurement, taken under load, and the
+  forced-kill case run before anything depends on it.
 - The visit check limits a late write to one already in flight, and a new visit
   waits for that write before it starts.
 - Held runs end after 24 hours and run directories are swept after seven days.
+- The template changes in groups of states, in path order, with the engine suites
+  passing after each group.
 - The compatibility check carries runs opened before the change, and suites check
   that every command is wrapped, that the waiting state is unchanged and that no
   chain reaches 90 seconds.
