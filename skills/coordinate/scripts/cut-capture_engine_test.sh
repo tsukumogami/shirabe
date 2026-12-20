@@ -1253,22 +1253,40 @@ EOF
     WATCH_PID=$!
 }
 # watch_stop: when a check failed since watch_start, print the processes
-# listed, the trace's longest silence and its last lines.
+# listed, the trace's longest silence and its last lines, at most
+# WATCH_LINES lines of 200 characters. No variable's value is printed: a
+# NAME=value in a process's arguments loses its value, and a traced command
+# shows only its time, pid, script line and first word.
+WATCH_LINES=120
 watch_stop() {
     kill "$WATCH_PID" 2>/dev/null
     wait "$WATCH_PID" 2>/dev/null
     [ "$FAIL" -gt "$WATCH_FAIL" ] || return 0
-    echo "     the pass's processes, listed while it ran (pid ppid pgid stat wchan etime args):"
-    [ -s "$WATCH/procs" ] && cut -c1-200 "$WATCH/procs" "$WATCH/files" | sed 's/^/       /' \
-        || echo "       none listed: the pass ended first"
+    watch_report | cut -c1-200 | awk -v max="$WATCH_LINES" '
+        NR <= max { print "     " $0 }
+        END { if (NR > max) print "     (" NR - max " more lines left out)" }'
+}
+watch_report() {
     if [ -s "$WATCH/trace" ]; then
-        echo "     the trace before and after its longest silence:"
-        awk '{ t = $1; gsub(/^\++/, "", t); line[NR] = $0 }
-            t + 0 > 0 { if (last && t - last > gap) { gap = t - last; at = NR }; last = t }
-            END { for (i = at - 12; i < at + 4; i++) if (i in line) print line[i] }' "$WATCH/trace" \
-            | cut -c1-240 | sed 's/^/       /'
-        echo "     the trace's last lines:"
-        tail -n 12 "$WATCH/trace" | cut -c1-240 | sed 's/^/       /'
+        awk '/^\++[0-9]+\.[0-9]+ [0-9]+ [^ ]*:[0-9]+ / {
+                t = $1; sub(/^\++/, "", t); w = $4; sub(/=.*/, "=", w)
+                line[++n] = "  " t " " $2 " " $3 " " w
+                if (n > 1 && t - last > gap) { gap = t - last; at = n }
+                last = t
+            }
+            END {
+                print "the trace around its longest silence (time pid script:line command):"
+                for (i = at - 12; i < at + 4; i++) if (i in line) print line[i]
+                print "the last commands traced:"
+                for (i = n - 11; i <= n; i++) if (i in line) print line[i]
+            }' "$WATCH/trace"
+    fi
+    if [ -s "$WATCH/procs" ]; then
+        echo "this suite's processes while the pass ran (pid ppid pgid stat wchan etime args):"
+        sed -e 's/\([A-Za-z_][A-Za-z0-9_]*\)=[^ ]*/\1=/g' -e 's/^/  /' "$WATCH/procs"
+        sed 's/^/  /' "$WATCH/files"
+    else
+        echo "no processes listed: the pass ended first"
     fi
 }
 FIRST='"base":0,'                                      # the window of a session's first cut
