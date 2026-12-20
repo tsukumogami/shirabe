@@ -227,7 +227,8 @@ def handoff_parts(frm, to, root=ROOT):
     The parts are the third arguments scripts/check-handoff.sh takes for it:
     `contract`, then one per suite HANDOFF_ROUTES gives the hand-off, or one
     per slice of a suite whose row declares slices. Together they run what the
-    command runs with no third argument.
+    command runs with no third argument. The script reads the same rows itself,
+    so a change to their format goes in both.
     """
     try:
         with open(os.path.join(root, HANDOFF_ROUTES), encoding="utf-8") as fh:

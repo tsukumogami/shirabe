@@ -1,7 +1,9 @@
 # check-handoff.routes.tsv -- the caller's suites that walk each hand-off,
 # run by the routes check of scripts/check-handoff.sh. scripts/check-handoff.sh
 # and scripts/check-handoff_test.sh both read this file, so a new edge or a
-# new suite is one row here and no edit to either script.
+# new suite is one row here and no edit to either script. handoff_parts in
+# scripts/lib/script-cases.py reads it too, for the parts an eval case may
+# name: change the row format there and in check-handoff.sh together.
 #
 # One record per line, three tab-separated fields and an optional fourth:
 #
@@ -18,8 +20,13 @@
 # case of its own. The variable is the one the suite reads to run only the
 # section of that title. The suite must be able to run any section alone, and
 # write each one `if section "<routes>" "<title>"; then` at the start of a
-# line. When the slices grow long, raise the number; the evals shape check
-# then names the cases to add.
+# line. When the slices grow long, raise the number. Sections are dealt out
+# in turn, not by cost, so slices differ in length: with four, the longest came
+# close to the limit on a loaded host.
+#
+# A hand-off whose cases run it part by part needs a case for every part. After
+# a new row for it or a new slice count, the evals shape check names each `run`
+# to add, and scripts/check-skill_test.sh lists those cases by id and name.
 deliver	execute	skills/deliver/scripts/deliver-engine_test.sh
 deliver	execute	skills/deliver/scripts/deliver-execute-leg_test.sh
 deliver	execute	skills/deliver/scripts/deliver-template-structure_test.sh

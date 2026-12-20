@@ -113,7 +113,8 @@ done
 # scripts/check-handoff.routes.tsv (from, to, suite and, for a sliced suite,
 # <selector variable>/<slices>; the suite relative to the repository). The
 # suites that take HANDOFF_ROUTE run only that route's sections under it; the
-# others run whole.
+# others run whole. handoff_parts in scripts/lib/script-cases.py reads the same
+# rows to tell which parts an eval case may name, so the two must agree.
 ROUTES="$REPO_ROOT/scripts/check-handoff.routes.tsv"
 TAB=$(printf '\t')
 SUITES=""
