@@ -58,11 +58,11 @@
 #                                     refuses where the plan expects a state)
 #   held elsewhere, sweep can't finish  not a parent here: adopted=none
 #   own prefix failing, every listing failing, whole bucket failing, on both
-#                                     parents; with every listing failing and
-#                                     object writes landing, adopt of the
-#                                     parent held here reports it and stores
-#                                     chain/parent; with every request
-#                                     failing, it fails closed (koto_error)
+#                                     parents: koto can't confirm adopt's
+#                                     write, so adopt fails closed
+#                                     (koto_error); once the bucket answers,
+#                                     the next adopt works, and the parent
+#                                     held here is in the bucket
 #   reads write nothing               no PUT, POST or DELETE from a read-only
 #                                     call, adopt's writes to its own child
 #                                     excepted
@@ -779,6 +779,26 @@ case_held_elsewhere_sweep() {
     case_end
 }
 
+# adopt_owed <topic>, adopt_again <topic> <want>: adopt on a bucket that fails this session's
+# listing. koto lists the session before it writes, and when that listing fails
+# it keeps the write on this host, sends the bucket no PUT, and exits 3
+# push_owed, for a removed key as for an added one. So adopt fails closed
+# rather than report a parent the bucket never recorded. Once the bucket
+# answers again, the next adopt settles what is owed and exits 0 with <want>.
+adopt_owed() {
+    sread "design-$1" "design-$1" adopt design "$1"
+    expect_rc 1 "skill-session.sh adopt design $1"
+    expect_line "failed=koto_error" "skill-session.sh adopt design $1"
+    if grep -q '^adopted=' <<<"$OUT"; then
+        bad "skill-session.sh adopt design $1: printed an adopted= line for a write the bucket never got; stdout [$(oneline "$OUT")]"
+    fi
+}
+adopt_again() {
+    sread "design-$1" "design-$1" adopt design "$1"
+    expect_rc 0 "skill-session.sh adopt design $1, the bucket answering again"
+    expect_line "adopted=$2" "skill-session.sh adopt design $1, the bucket answering again"
+}
+
 # case_widened <mode> <label>: the two shapes the releases refuse with
 # session_lookup_failed, on the parent held elsewhere and the one held here.
 case_widened() {
@@ -787,12 +807,13 @@ case_widened() {
     set_mode "$1"
     kread "scope-$TE" status "scope-$TE"
     is_slf || bad "koto status scope-$TE: exit $RC code [$(jget "$OUT" code)], want 3 session_lookup_failed; stdout [$(oneline "$OUT")]"
-    sread "design-$TE" "design-$TE" adopt design "$TE"
-    expect_rc 0 "skill-session.sh adopt design $TE"
-    expect_line "adopted=none" "skill-session.sh adopt design $TE"
+    adopt_owed "$TE"
     sread "" "scope-$TE" status "scope-$TE"
     expect_not_absent "skill-session.sh status scope-$TE"
     set_mode pass
+    adopt_again "$TE" none
+    kread "design-$TE" context exists "design-$TE" chain/parent
+    expect_rc 1 "koto context exists design-$TE chain/parent"
     case_end
 
     case_start "$2, held here"
@@ -802,44 +823,25 @@ case_widened() {
         bad "koto status scope-$TH: exit 3 session_lookup_failed for a session held on this host"
     fi
     expect_rc 0 "koto status scope-$TH"
-    mark=$(log_lines)
-    sread "design-$TH" "design-$TH" adopt design "$TH"
-    if [ "$1" = all ]; then
-        # The proxy's `all` mode fails every request, object writes included,
-        # so adopt's write of chain/parent can't land. koto refuses a context
-        # write whose upload isn't confirmed since 0.39.0 (koto#730), where 0.37.x
-        # warned and exited 0, and adopt then fails closed rather than report
-        # a parent it never recorded.
-        expect_rc 1 "skill-session.sh adopt design $TH"
-        expect_line "failed=koto_error" "skill-session.sh adopt design $TH"
-        if grep -q '^adopted=' <<<"$OUT"; then
-            bad "skill-session.sh adopt design $TH: printed an adopted= line with every request failing; stdout [$(oneline "$OUT")]"
-        fi
-    else
-        expect_rc 0 "skill-session.sh adopt design $TH"
-        expect_line "adopted=scope-$TH" "skill-session.sh adopt design $TH"
-    fi
-    if [ "$1" = listings ]; then
-        # Every listing fails but object reads and writes still reach the
-        # bucket, so adopt's write of chain/parent has to land: the bucket
-        # answers its PUT with a 2xx (the query, if any, left off the path).
-        key="/$CONTRACT_S3_BUCKET/$PREFIX_A/design-$TH/ctx/chain/parent"
-        if ! tail -n +"$((mark + 1))" "$PLOG" | awk -v k="$key" '
-            $1 == "PUT" { p = $2; sub(/\?.*$/, "", p); if (p == k && $3 ~ /^2/) found = 1 }
-            END { exit !found }'; then
-            bad "skill-session.sh adopt design $TH: no PUT of $key answered 2xx with every listing failing; proxy log since adopt [$(oneline "$(tail -n +"$((mark + 1))" "$PLOG")")]"
-        fi
-    fi
+    adopt_owed "$TH"
     sread "" "scope-$TH" status "scope-$TH"
     expect_not_absent "skill-session.sh status scope-$TH"
     set_mode pass
-    if [ "$1" = listings ]; then
-        # And it reads back as the parent adopt reported.
-        kread "design-$TH" context get "design-$TH" chain/parent
-        expect_rc 0 "koto context get design-$TH chain/parent"
-        [ "$OUT" = "scope-$TH" ] ||
-            bad "koto context get design-$TH chain/parent: printed [$(oneline "$OUT")], want [scope-$TH]"
+    mark=$(log_lines)
+    adopt_again "$TH" "scope-$TH"
+    # The write reached the bucket, which answered its PUT with a 2xx (the
+    # query, if any, left off the path), and it reads back as the parent adopt
+    # reported.
+    key="/$CONTRACT_S3_BUCKET/$PREFIX_A/design-$TH/ctx/chain/parent"
+    if ! tail -n +"$((mark + 1))" "$PLOG" | awk -v k="$key" '
+        $1 == "PUT" { p = $2; sub(/\?.*$/, "", p); if (p == k && $3 ~ /^2/) found = 1 }
+        END { exit !found }'; then
+        bad "skill-session.sh adopt design $TH: no PUT of $key answered 2xx with the bucket answering again; proxy log since adopt [$(oneline "$(tail -n +"$((mark + 1))" "$PLOG")")]"
     fi
+    kread "design-$TH" context get "design-$TH" chain/parent
+    expect_rc 0 "koto context get design-$TH chain/parent"
+    [ "$OUT" = "scope-$TH" ] ||
+        bad "koto context get design-$TH chain/parent: printed [$(oneline "$OUT")], want [scope-$TH]"
     case_end
 }
 
