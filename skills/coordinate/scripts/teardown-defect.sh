@@ -8,9 +8,10 @@
 # It reads where the latest entry into teardown_defect came from and the cause
 # from that state's own output, writes one `Teardown defect:` entry per unit and
 # cause (the key `<topic>|<cause>`, kept in coord/teardown_defect/unit-<topic>.json
-# so a second visit adds no second entry), and seals `defect-recorded`. The unit
-# stays on disk and its row stays in the record. teardown_topic is cleared by the
-# state's edge, not here.
+# so a second visit adds no second entry), and seals `defect-recorded`. The entry
+# is written before the row, so a run cut between the two says nothing false and
+# the next run adds only the row. The unit stays on disk and its row stays in the
+# record. teardown_topic is cleared by the state's edge, not here.
 #
 # Usage: teardown-defect.sh --session <s>
 # Prints `defect-recorded sealed:<seq>:<sha256>`. Exit 0 sealed; 2 a read or the
@@ -68,16 +69,33 @@ esac
 
 KEY="$TOPIC|$CAUSE"
 ROWKEY="coord/teardown_defect/unit-$TOPIC.json"
+# post <why>: the defect entry, with that reason. Returns state-entry.sh's exit.
+post() {
+    printf 'Teardown defect: key %s. The teardown of %s ended at a state with no safe next step (%s): %s. The unit stays where it is and its row stays in the record. No question was raised.' \
+        "$KEY" "$TOPIC" "$FROM" "$1" | clean 1500 >"$T/entry.txt"
+    bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/entry.txt" </dev/null >"$T/entry.out" 2>"$T/entry.err"
+}
 NEW=1
 if ROW=$("$KOTO" context get "$SESSION" "$ROWKEY" 2>/dev/null) && [ "$(jq -r '.key // ""' <<<"$ROW" 2>/dev/null)" = "$KEY" ]; then
     NEW=0
 fi
 if [ "$NEW" = 1 ]; then
+    # The entry first, then the row that says it exists, so a run cut between
+    # the two leaves no row for an entry nobody wrote. What such a run leaves is
+    # an entry with no row: this unit's latest defect entry already being this
+    # one means only the row is owed.
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list </dev/null >"$T/entries.json" 2>"$T/entry.err" \
+        || die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)"
+    HAVE=$(jq -r --arg t "Teardown defect: key $TOPIC|" --arg k "Teardown defect: key $KEY. " \
+        '[.[].text | select(startswith($t))] | last // "" | startswith($k)' "$T/entries.json" 2>/dev/null) || die2 "the entry list is not JSON"
+    if [ "$HAVE" != true ]; then
+        post "$WHY"; RC=$?
+        # A reason the record can't hold (it names a private repository on a
+        # public host) is refused every time, so the entry goes without it.
+        [ "$RC" != 65 ] || { post "its reason can't be kept in this record"; RC=$?; }
+        [ "$RC" = 0 ] || die2 "no record entry: $(tail -n 1 "$T/entry.err" | clean 200)"
+    fi
     jq -nc --arg k "$KEY" '{key: $k}' >"$T/row.json"
     "$KOTO" context add "$SESSION" "$ROWKEY" --from-file "$T/row.json" >/dev/null 2>&1 || die2 "cannot store the defect row"
-    printf 'Teardown defect: key %s. The teardown of %s ended at a state with no safe next step (%s): %s. The unit stays where it is and its row stays in the record. No question was raised.' \
-        "$KEY" "$TOPIC" "$FROM" "$WHY" | clean 1500 >"$T/entry.txt"
-    bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/entry.txt" </dev/null >"$T/entry.out" 2>"$T/entry.err" \
-        || die2 "no record entry: $(tail -n 1 "$T/entry.err" | clean 200)"
 fi
 bash "$HERE/coord-log.sh" seal --session "$SESSION" --state teardown_defect --token defect-recorded || die2 "cannot seal the verdict"
