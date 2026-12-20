@@ -1442,7 +1442,77 @@
       "name": "handoff-deliver-contract",
       "grader": "script",
       "handoff": "deliver",
-      "run": "scripts/check-handoff.sh coordinate deliver"
+      "run": "scripts/check-handoff.sh coordinate deliver contract"
+    },
+    {
+      "id": 137,
+      "name": "handoff-deliver-worker-1",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.1-of-8"
+    },
+    {
+      "id": 138,
+      "name": "handoff-deliver-worker-2",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.2-of-8"
+    },
+    {
+      "id": 139,
+      "name": "handoff-deliver-worker-3",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.3-of-8"
+    },
+    {
+      "id": 140,
+      "name": "handoff-deliver-worker-4",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.4-of-8"
+    },
+    {
+      "id": 141,
+      "name": "handoff-deliver-worker-5",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.5-of-8"
+    },
+    {
+      "id": 142,
+      "name": "handoff-deliver-worker-6",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.6-of-8"
+    },
+    {
+      "id": 143,
+      "name": "handoff-deliver-worker-7",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.7-of-8"
+    },
+    {
+      "id": 144,
+      "name": "handoff-deliver-worker-8",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.8-of-8"
+    },
+    {
+      "id": 145,
+      "name": "handoff-deliver-wait-target",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver wait-target_test.sh"
+    },
+    {
+      "id": 146,
+      "name": "handoff-deliver-dispatch-path",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-path_engine_test.sh"
     },
     {
       "id": 71,
