@@ -370,6 +370,14 @@ cat > "$SC/owed-answer.sh" <<'STUB'
 echo "$*" >> "$STUB_DIR/oweds"
 cat "$STUB_DIR/owed.out" 2>/dev/null || echo '{"kind":"owed","status":"ok","state":"owed","tries":1,"cause":"koto_timeout","reason":"","read_at":"t"}'
 STUB
+# The start's authority record (authority-refresh.sh --from-start): logs its
+# arguments, and whether the pass's record-read cache reached it, to
+# <case>/authority.
+cat > "$SC/authority-refresh.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "$* once=${RS_ONCE:+set}" >> "$STUB_DIR/authority"
+echo 'authority: 0 entries, latest answered'
+STUB
 chmod +x "$SC"/*.sh "$T/bin/koto" "$T/bin/git"
 
 SESSION=coordinate-plugin-system-20260927T000000Z
@@ -1016,6 +1024,11 @@ pass
 case "$LINE" in "reconciled "*" sealed:9:"*) ok "a new visit starts its own reads" ;; *) bad "a new visit starts its own reads" "$LINE" ;; esac
 has_ctx reconcile/reasoning.md && bad "a new visit removes the old visit's reconcile/ keys" || ok "a new visit removes the old visit's reconcile/ keys"
 [ "$(grep -c '^read ' "$CASE/log")" = 2 ]; check "and reads the record again" $?
+eq_a() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "want [$2], got [$3]"; }
+eq_a "the start's pass records the start's authority read once, outside the record-read cache" \
+    "--session $SESSION --from-start once=" "$(cat "$CASE/authority" 2>/dev/null)"
+pass
+eq_a "  ... and a new visit while a report is held, and its later passes, record none" 1 "$(grep -c . "$CASE/authority")"
 new_case planted
 record "[$(hold with-pr "$PR12")]"
 # Read results left in the session directory, as an earlier pass's layout

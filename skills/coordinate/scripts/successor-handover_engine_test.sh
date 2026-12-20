@@ -119,6 +119,10 @@ cat > "$NS/niwa" <<'EOF'
 case "${1-}" in
     list) [ ! -f "$NS/list-fail" ] || exit 1
           cat "$NS/sessions.json" 2>/dev/null || echo '[]' ;;
+    # The fresh read a successor's `grant: own` dispatch makes (posture-read.sh
+    # finds niwa on PATH, so the dispatch puts $NS first): a coordinator niwa
+    # didn't dispatch, so the successor is passed no named authority.
+    authority) printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' ;;
     dispatch)
         if [ "${2-}" = --help ]; then
             printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --skill string\n'
@@ -239,7 +243,7 @@ succ_input() {
 successor() {
     succ_input "$1"
     : > "$T/work/.niwa/workspace.toml"
-    SO=$(cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" --successor 2> "$T/succ.err"); SRC=$?
+    SO=$(cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" --successor 2> "$T/succ.err"); SRC=$?
     SE=$(cat "$T/succ.err")
     rm -f "$T/work/.niwa/workspace.toml"
 }
@@ -253,7 +257,7 @@ worker() {
         koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null &&
         koto context add "$S" coord/dispatch_check.json --from-file "$T/sealed" > /dev/null)
     : > "$T/work/.niwa/workspace.toml"
-    WO=$(cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" 2> "$T/wk.err"); WRC=$?
+    WO=$(cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" 2> "$T/wk.err"); WRC=$?
     WE=$(cat "$T/wk.err")
     rm -f "$T/work/.niwa/workspace.toml"
 }
@@ -565,7 +569,7 @@ for c in ci-noopen:noopen ci-paused:paused ci-parked:parked; do
             koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null &&
             koto context add "$S" coord/dispatch_check.json --from-file "$T/sealed" > /dev/null)
         : > "$T/work/.niwa/workspace.toml"
-        (cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" > /dev/null 2> "$T/wk.err"); WRC=$?
+        (cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" > /dev/null 2> "$T/wk.err"); WRC=$?
         rm -f "$T/work/.niwa/workspace.toml"
         eq "8 pause: a worker dispatch of #12 exits 10" 10 "$WRC"
         case "$(cat "$T/wk.err")" in *"pause s"[0-9]*" holds this unit"*) ok "8 pause: ... naming the pause" ;; *) bad "8 pause: ... naming the pause" "$(cat "$T/wk.err")" ;; esac
@@ -922,7 +926,7 @@ succ_input_goal() { # succ_input_goal <topic> <goal suffix>: succ_input with the
 successor_goal() { # successor_goal <topic> <goal suffix>: the mode with that input
     succ_input_goal "$1" "$2"
     : > "$T/work/.niwa/workspace.toml"
-    SO=$(cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" --successor 2> "$T/succ.err"); SRC=$?
+    SO=$(cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" --successor 2> "$T/succ.err"); SRC=$?
     SE=$(cat "$T/succ.err")
     rm -f "$T/work/.niwa/workspace.toml"
 }

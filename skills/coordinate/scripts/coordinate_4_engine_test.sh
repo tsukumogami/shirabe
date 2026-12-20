@@ -76,7 +76,7 @@ if snap_load unit-pick && [ "$(at --with-data '{"choice":"hold"}')" = wait ]; th
         *) bad "16: the refusal names the field, the value and what it takes" "$(cd "$WD" && koto context get "$S" coord/merged_facts.json 2>&1)" ;;
     esac
     tick --with-data '{"event":"quiet"}' >/dev/null
-    from_to wait quiet_check && ok "16: back at wait, the next event is taken" || bad "16: back at wait, the next event is taken" "$(now_at)"
+    from_to resume_read quiet_check && ok "16: back at wait, the next event is taken" || bad "16: back at wait, the next event is taken" "$(now_at)"
 else
     bad "16: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
@@ -266,7 +266,7 @@ if snap_load nover-wait; then
         *) bad "24: the reason says to verify it first" "$(cd "$WD" && koto context get "$S" coord/merged_facts.json 2>&1)" ;;
     esac
     tick --with-data '{"event":"quiet"}' >/dev/null
-    from_to wait quiet_check && ok "24: back at wait, the next event is taken" || bad "24: back at wait, the next event is taken" "$(now_at)"
+    from_to resume_read quiet_check && ok "24: back at wait, the next event is taken" || bad "24: back at wait, the next event is taken" "$(now_at)"
 fi
 rm -rf "$GH_BOARD_DIR" && mkdir -p "$GH_BOARD_DIR"
 

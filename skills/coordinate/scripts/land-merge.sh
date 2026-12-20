@@ -114,7 +114,15 @@ if [ -z "$REPO" ]; then
     REPO=$(bl_unit_repo "$SESSION" "$PR" "$ROWS") || refuse "can't tell pull request #$PR's repository from the record"
 fi
 
-P=$(bl_merge_posture "$SESSION") || refuse "the posture re-read failed"
+# The read's detail goes to AUTH for the authority record below. When no temp
+# file can be made, AUTH is empty: bl_merge_posture then keeps no detail, the
+# merge goes on, and the read just goes unrecorded.
+AUTH=$(mktemp "${TMPDIR:-/tmp}/land-merge-authority.XXXXXX") || AUTH=""
+P=$(bl_merge_posture "$SESSION" "$AUTH") || { [ -z "$AUTH" ] || rm -f "$AUTH"; refuse "the posture re-read failed"; }
+# What that read held and since when goes on the run's authority entries
+# (authority-refresh.sh --from-detail, which asks niwa nothing more). A side
+# record: its failure never changes the merge.
+[ -z "$AUTH" ] || { bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$AUTH" < /dev/null > /dev/null 2>&1; rm -f "$AUTH"; }
 [ "$P" = permit ] || refuse "the merge posture is $P now; hand the merge to the human"
 
 # The holds, re-read now as the posture is: one recorded after the land check

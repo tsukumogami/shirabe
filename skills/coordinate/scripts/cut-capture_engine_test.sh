@@ -584,7 +584,7 @@ if [ "$R7" = reconcile ]; then
     gate_again 3 "$T/again7.out" "$P_ID" "$S"
     eq "7: the loop's passes send P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
     eq "7: end goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
-    from_to wait rotation_end && ok "7: wait took its rotation_end transition" || bad "7: wait took its rotation_end transition"
+    from_to resume_read rotation_end && ok "7: wait took its rotation_end transition, through resume_read" || bad "7: wait took its rotation_end transition, through resume_read"
     eq "7: the sender received one more record, P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(sent_ids)"
     eq "7: P:3 is a finish captured at close, with no successor's context" "finish finish close none" \
         "$(sent_by_id "$P_ID:3" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.capture") \(."cut.context_after" // "none")"')"
