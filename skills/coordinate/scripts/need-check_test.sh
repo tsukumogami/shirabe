@@ -761,7 +761,7 @@ echo "== a parentless session, and a gate's refusal =="
 # A parentless session (niwa's answer has a launcher object and no parent):
 # a step its grant doesn't hold goes to the person running the sessions,
 # raised, never to the launcher or a dispatcher.
-LAUNCHED=$(jq -c 'del(.grant_check.parent) | .grant_check.launcher = {session_id: "0f0e0d0c-aaaa-bbbb-cccc-000000000009", session_name: "launcher-coord", relation: "parentless"}' <<<"$HELD_MERGE")
+LAUNCHED=$(jq -c 'del(.grant_check.parent) | .grant_check.launcher = {session_id: "launcher-session-9", session_name: "launcher-coord", relation: "parentless"}' <<<"$HELD_MERGE")
 fresh "$LAUNCHED"
 : > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$LAUNCHED")" "reserved-step close acme/widgets#34"
 eq "parentless: a step the grant doesn't hold goes to the person, raised" \

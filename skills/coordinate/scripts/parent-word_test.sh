@@ -70,9 +70,9 @@ bound() {
          points: [("merge-pr", "close-issue", "cut-release") | {point: ., decider: "session", author_exclusion: "off"}]}
         + (if $p == null then {} else {parent: $p} end)'
 }
-CHILD=$(bound '{"dispatch_id":"parent-dispatch","instance":"lead-inst","session_id":"0f0e0d0c-aaaa-bbbb-cccc-000000000001","session_name":"lead-coord","session_source":"keyed"}')
-IDONLY=$(bound '{"dispatch_id":"parent-dispatch","session_id":"0f0e0d0c-aaaa-bbbb-cccc-000000000001","session_source":"keyed"}')
-PARENTLESS=$(bound null | jq -c '. + {launcher: {session_id: "0f0e0d0c-aaaa-bbbb-cccc-000000000009", session_name: "launcher-coord", dispatch_id: "dispatch-under-test", relation: "parentless"}}')
+CHILD=$(bound '{"dispatch_id":"parent-dispatch","instance":"lead-inst","session_id":"parent-session-1","session_name":"lead-coord","session_source":"keyed"}')
+IDONLY=$(bound '{"dispatch_id":"parent-dispatch","session_id":"parent-session-1","session_source":"keyed"}')
+PARENTLESS=$(bound null | jq -c '. + {launcher: {session_id: "launcher-session-9", session_name: "launcher-coord", dispatch_id: "dispatch-under-test", relation: "parentless"}}')
 ROOT='{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
 
 # in_inst <cmd...>: run from inside the instance, the stub niwa first on PATH.
@@ -84,7 +84,7 @@ echo "== who the parent is =="
 answer "$CHILD"
 eq "a child: the parent's session name is its address" "niwa child lead-coord parent parent lead-coord" \
     "$(pr_read | jq -r '"\(.source) \(.relation) \(.address) \(.escalation) \(.report_to)"')"
-eq "  ... the Parent line names it, its session and link" '"lead-coord" (session 0f0e0d0c-aaaa-bbbb-cccc-000000000001, link keyed)' \
+eq "  ... the Parent line names it, its session and link" '"lead-coord" (session parent-session-1, link keyed)' \
     "$(pr_read | jq -r .parent_line)"
 G1=$(in_inst env -u GH_TOKEN bash "$PR" 2>/dev/null)
 G2=$(in_inst env GH_TOKEN=ghp_another_account_token_000000 bash "$PR" 2>/dev/null)
@@ -248,7 +248,7 @@ for which in child parentless; do
     bash "$PR" --from-detail "$T/pd.json" > "$T/parent.json" 2>"$T/err" || bad "parent-read reads a sealed detail" "$(cat "$T/err")"
     LINE=$(jq -r .parent_line "$T/parent.json")
     case $which in
-        child) eq "--from-detail reads the parent from a detail, asking nothing" '"lead-coord" (session 0f0e0d0c-aaaa-bbbb-cccc-000000000001, link keyed)' "$LINE" ;;
+        child) eq "--from-detail reads the parent from a detail, asking nothing" '"lead-coord" (session parent-session-1, link keyed)' "$LINE" ;;
         parentless) eq "a parentless session's start report Parent line names the person" \
             'none -- the person running the sessions (started with no parent by "launcher-coord", which gives this session no direction)' "$LINE" ;;
     esac

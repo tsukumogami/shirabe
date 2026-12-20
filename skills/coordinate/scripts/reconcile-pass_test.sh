@@ -1338,7 +1338,7 @@ echo "== the Parent line and the parent's word since the last start =="
 # every one on the first.
 new_case parent-word
 record "[]"
-jq -nc '{grant_check: {lookup: "answered", state: "bound", grant: [], launcher: {session_name: "launcher-coord", session_id: "0f0e0d0c-aaaa-bbbb-cccc-000000000009"}}}' \
+jq -nc '{grant_check: {lookup: "answered", state: "bound", grant: [], launcher: {session_name: "launcher-coord", session_id: "launcher-session-9"}}}' \
     > "$CASE/ctx/coord%posture.json"
 jq -c '.parent_words = [{standing: "s4", on: "lift s1", what: "Merge it.", source: "parent lead-coord", set: "2000-01-01T00:05Z"}]' \
     "$CASE/read.out" > "$CASE/read.x" && mv "$CASE/read.x" "$CASE/read.out"
