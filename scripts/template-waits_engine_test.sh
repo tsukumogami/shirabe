@@ -26,10 +26,12 @@
 # The /coordinate walk uses the shipped template unedited, with PLUGIN_ROOT
 # pointing at a stand-in plugin tree. koto refuses a directed `--to` past a
 # gate that isn't overridable, and the real scripts need a whole coordinator
-# record, so each script the walk runs is a stub that prints a line (the
-# actions capture their stdout) and exits with the code the template routes
-# on: start > start_posture > record_find > reconcile_pass > reconcile >
-# pick_facts > wait > take_report > origin_hold. A route that changes in the
+# record, so each script the walk runs but resume-route.sh is a stub that
+# prints a line (the actions capture their stdout) and exits with the code the
+# template routes on: start > start_posture > record_find > reconcile_pass >
+# reconcile > pick_facts > wait > resume_read > take_report > origin_hold.
+# resume-route.sh is the shipped script: it needs no record, only the event
+# wait's edge wrote to the session. A route that changes in the
 # template stops the walk early, and the state assertion names where.
 #
 # A wait in effect is one whose `ended_at` is null. Leaving a state ends its
@@ -174,7 +176,8 @@ eq "control: koto wait show reports no wait" none "$got"
 
 # --- /coordinate: origin_hold -----------------------------------------------
 
-# The stand-in plugin tree. Every script the walk runs is a stub: an action
+# The stand-in plugin tree. Every script the walk runs is a stub, apart from
+# the shipped resume-route.sh, which routes on the event alone: an action
 # prints a line for its capture, coord-verdict.sh exits with the code each
 # state routes on, report-source.sh exits 5 (a message whose request isn't on
 # this host goes to origin_hold), and origin-hold.sh's answer gate exits 1 (no
@@ -182,9 +185,10 @@ eq "control: koto wait show reports no wait" none "$got"
 CP="$T/coord-plugin"
 CS="$CP/skills/coordinate/scripts"
 mkdir -p "$CS" || exit 1
-for f in start-check.sh posture-read.sh state-find.sh reconcile-pass.sh pick-facts.sh; do
+for f in start-check.sh posture-read.sh state-find.sh reconcile-pass.sh pick-facts.sh authority-refresh.sh; do
     printf '#!/bin/sh\necho stub\n' >"$CS/$f"
 done
+cp "$REPO/skills/coordinate/scripts/resume-route.sh" "$CS/resume-route.sh" || exit 1
 for f in cut-capture.sh state-handover.sh reconcile-report-get.sh; do
     printf '#!/bin/sh\nexit 0\n' >"$CS/$f"
 done

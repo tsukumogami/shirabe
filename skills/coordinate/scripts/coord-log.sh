@@ -288,7 +288,11 @@
 #       wait->checks_facts and checks_facts->wait (stale, closed or
 #       unreadable) or wait->quiet_check and quiet_check->wait (quiet-none),
 #       or the window has no transition; those are the only edges from the
-#       three states back to wait. Writes nothing. Exit 0; 2 read failure.
+#       three states back to wait. An event leaves wait through resume_read,
+#       which reads the run's authority and goes on to the event's state, so
+#       wait->resume_read, resume_read to each of the three and
+#       resume_read->wait don't count as acting either; the direct edges are
+#       those of a log from before resume_read. Writes nothing. Exit 0; 2 read failure.
 #   coord-log.sh result-line --session S --unit TOPIC --line KEY
 #       A line of a message-path worker's result block, as its report
 #       carried it. Of the `wait` evidence whose event is report or progress
@@ -1251,7 +1255,10 @@ wake-record)
         | close
         | .out[]
         | select($cut == null or ((.time | secs) > $cut))
-        | ["wait>leg_pick", "leg_pick>wait", "wait>checks_facts", "checks_facts>wait", "wait>quiet_check", "quiet_check>wait"] as $noop
+        | ["wait>resume_read", "resume_read>wait",
+           "wait>leg_pick", "resume_read>leg_pick", "leg_pick>wait",
+           "wait>checks_facts", "resume_read>checks_facts", "checks_facts>wait",
+           "wait>quiet_check", "resume_read>quiet_check", "quiet_check>wait"] as $noop
         | (if .ev == "checks" or .wake == "checks" then "checks"
            elif .wake == "bound" then "bound"
            elif .wake == "ring" then (if .questions then "question" else "report" end)

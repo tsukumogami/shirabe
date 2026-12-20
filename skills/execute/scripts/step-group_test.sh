@@ -52,6 +52,17 @@
 #              review_facts.json's floor);
 #   stopped    a child at another terminal than done is recorded as stopped
 #              and lands nothing;
+#   renamed    a run rewound out of its batch state and given the same tasks
+#              again, whose second children koto 0.59.0 and later name
+#              <session>.<step>-2: next, cut, land, check and the binding back
+#              all act on the child koto lists for the step, with a step
+#              called step-2-2 in the same plan; an older koto uses the plain
+#              names again, and the same cases hold it to those;
+#   unlisted   a due step koto lists no child for is reported by next, with
+#              the tick that starts it, and refused by cut and land before
+#              they write anything; so is the step koto leaves out when a
+#              finished child of an earlier run holds its name, and the steps
+#              behind it wait for it;
 #   usage      an unknown subcommand and a bad session name exit 64; land
 #              refuses a step whose child is still running, and check waits
 #              on a step that is still verifying;
@@ -214,7 +225,8 @@ SESSION=""
 TASKS=""
 
 # setup <name> <tasks json>: a repository on $SHARED with one commit, and a
-# parent session named <name> whose first tick submitted the tasks.
+# parent session named <name> whose first tick submitted the tasks. PARENT
+# names another parent template.
 setup() {
     REPO="$WORK/$1/repo"
     SESSION="$1"
@@ -227,19 +239,27 @@ setup() {
     git commit -q -m base
     printf '%s\n' "$2" > "$TASKS"
     jq -c '{tasks: .}' "$TASKS" > "$WORK/$1/evidence.json"
-    koto init "$SESSION" --template "$TPL/parent.md" >/dev/null 2>&1
+    koto init "$SESSION" --template "${PARENT:-$TPL/parent.md}" >/dev/null 2>&1
     koto next "$SESSION" --with-data @"$WORK/$1/evidence.json" --no-cleanup >/dev/null 2>&1
     koto status "$SESSION" >/dev/null 2>&1 \
         || { echo "FAIL: could not open session $SESSION -- no case below can be trusted" >&2; exit 1; }
     stub_reset
 }
 
+# child_of <step>: the child koto's own list names for the step, read here
+# without step-group.sh's help.
+child_of() {
+    (cd "$REPO" && koto workflows --children "$SESSION" 2>/dev/null) | jq -r --arg s "$1" '.[] | select(.task_name == $s) | .name'
+}
+
 # finish <step> [<dir>] [<status>]: tick the step's child to a terminal from
 # <dir> (the checkout by default), then tick the parent so koto lists the
 # children that waited on it.
 finish() {
+    local child
+    child=$(child_of "$1")
     (cd "${2:-$REPO}" && printf '{"status": "%s"}\n' "${3:-ok}" > "$WORK/ev.json" \
-        && koto next "$SESSION.$1" --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1)
+        && koto next "$child" --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1)
     (cd "$REPO" && koto next "$SESSION" --no-cleanup >/dev/null 2>&1)
 }
 
@@ -696,6 +716,209 @@ expect "stopped: the group lands without it" 0 "outcome=landed" "step=step-3"
 check "stopped: its commit is not on the shared branch" '! git -C "$REPO" merge-base --is-ancestor "$SHARED--step-2" "$SHARED"'
 sg landed "$SESSION"
 expect "stopped: a stopped step does not hold the gate; the batch's own gate routes it" 0 "landed=all"
+
+# --- a child koto named otherwise ---------------------------------------------------
+#
+# The same plan given to one run twice: a parent rewound out of its batch state
+# and given the tasks again. From 0.59.0 koto keeps the first children and
+# starts the second ones as <session>.<step>-2; an older koto moves the first
+# ones aside and uses the plain names again. Every command has to act on the
+# child the list names either way. Each case reads that name itself and holds
+# it to what this koto should have used, so a koto that stops making -2
+# children can't leave these cases green and empty.
+
+TWICE_PARENT="$TPL/parent-twice.md"
+awk '
+    $0 == "initial_state: spawn" { print "initial_state: before"; next }
+    $0 == "states:" { print; print "  before:"; print "    accepts:"; print "      ready:"; print "        type: enum"
+                      print "        values: [\"yes\"]"; print "        required: true"; print "    transitions:"
+                      print "      - target: spawn"; print "        when:"; print "          ready: \"yes\""; next }
+    $0 == "## spawn" { print "## before"; print ""; print "Submit `ready`."; print "" }
+    { print }
+' "$TPL/parent.md" > "$TWICE_PARENT"
+
+KOTO_VERSION=$(koto version | head -n 1 | sed -n 's/^koto v\{0,1\}\([0-9][0-9.]*\).*$/\1/p')
+KOTO_MINOR=${KOTO_VERSION#*.}
+KOTO_MINOR=${KOTO_MINOR%%.*}
+if [ "${KOTO_VERSION%%.*}" -gt 0 ] || [ "$KOTO_MINOR" -ge 59 ]; then SECOND=-2; else SECOND=""; fi
+echo "# koto ${KOTO_VERSION:-unknown}: a second child of step-1 is named <session>.step-1$SECOND"
+
+# submit_tasks: tick the parent into its batch state and submit the tasks.
+submit_tasks() {
+    (cd "$REPO" && koto next "$SESSION" --with-data '{"ready": "yes"}' --no-cleanup >/dev/null 2>&1
+        koto next "$SESSION" --with-data @"$WORK/$SESSION/evidence.json" --no-cleanup >/dev/null 2>&1)
+}
+# twice <name> <tasks json>: a run whose steps 1, 2 and 3 all had a child, then
+# rewound and given the same tasks again. Step 1's first child ended at done;
+# the others were left at work.
+twice() {
+    PARENT="$TWICE_PARENT" setup "$1" "$2"
+    submit_tasks
+    finish step-1
+    (cd "$REPO" && koto rewind "$SESSION" >/dev/null 2>&1)
+    submit_tasks
+}
+
+# step-2-2 is a step of its own, whose name is what koto calls step-2's second
+# child: reading a step out of a child's name would take one for the other.
+DECOY='[{"name":"step-1","waits_on":[]},{"name":"step-2","waits_on":["step-1"]},{"name":"step-3","waits_on":["step-1"]},{"name":"step-2-2","waits_on":["step-2"]}]'
+twice twice-a "$DECOY"
+check "renamed: step 1's second child has the name this koto gives it" '[ "$(child_of step-1)" = "twice-a.step-1$SECOND" ]'
+sg next "$SESSION" 2 "$TASKS"
+expect "renamed: next names the child koto lists for step 1" 0 "group=1 mode=checkout" "step=step-1 child=twice-a.step-1$SECOND"
+lacks "renamed: no step is reported unlisted" "unlisted="
+finish step-1
+sg next "$SESSION" 2 "$TASKS"
+expect "renamed: next names the children koto lists for steps 2 and 3" 0 "group=1 mode=worktrees" \
+    "step=step-2 child=twice-a.step-2$SECOND" "step=step-3 child=twice-a.step-3$SECOND"
+BASE=$(head_of HEAD)
+sg cut "$SESSION" step-2 "$SHARED"
+expect "renamed: cut keeps the plain worktree and branch names" 0 "worktree=$(wt_of step-2)" "branch=$SHARED--step-2" "cut=new"
+sg cut "$SESSION" step-3 "$SHARED"
+sg next "$SESSION" 2 "$TASKS"
+expect "renamed: an open group names the children too" 0 "group=1 mode=open" "step=step-2 child=twice-a.step-2$SECOND state=cut"
+printf '{"status": "ok"}\n' > "$WORK/ev.json"
+check "renamed: cut bound that child, so a tick of it from the checkout is refused" \
+    '(cd "$REPO" && koto next "twice-a.step-2$SECOND" --with-data @"$WORK/ev.json" --no-cleanup 2>/dev/null) | jq -e ".error.code == \"execution_anchor_mismatch\"" >/dev/null'
+if [ -n "$SECOND" ]; then
+    check "renamed: cut left the first child bound to the checkout" \
+        '(cd "$REPO" && koto next twice-a.step-2 --no-cleanup 2>/dev/null) | jq -e ".state == \"work\" and .error == null" >/dev/null'
+fi
+printf 'ONE\ntwo\nthree\nfour\nfive\n' > "$(wt_of step-2)/shared.txt"
+git -C "$(wt_of step-2)" commit -q -am "step 2"
+printf 'one\ntwo\nthree\nfour\nFIVE\n' > "$(wt_of step-3)/shared.txt"
+git -C "$(wt_of step-3)" commit -q -am "step 3"
+sg land "$SESSION" step-2 "$SHARED"
+expect "renamed: land reads that child's state, still at work" 1
+check "renamed: and names it" 'grep -q "twice-a.step-2$SECOND is at work" "$ERR"'
+finish step-2 "$(wt_of step-2)"
+finish step-3 "$(wt_of step-3)"
+sg land "$SESSION" step-2 "$SHARED"
+expect "renamed: land stages step 2 once that child is at done" 0 "outcome=staged"
+: > "$STUB/log"
+sg land "$SESSION" step-3 "$SHARED"
+expect "renamed: land re-checks and stages step 3" 0 "outcome=staged"
+check "renamed: the re-check ran against that child" \
+    'grep -q "^review-level facts twice-a.step-3$SECOND --shared-branch" "$STUB/log" && grep -q "^run-verification --start --session twice-a.step-3$SECOND cwd" "$STUB/log"'
+echo full > "$STUB/floor"
+sg check "$SESSION" "$SHARED"
+expect "renamed: check answers round on a floor above every level" 5 "outcome=round" "reason=group-floor:full"
+check "renamed: the fix round starts from that child" 'grep -q "fix-round.sh start --from twice-a.step-3$SECOND --fresh" "$ERR"'
+# The round, as fix-round.sh records it on the child it was started from.
+(cd "$REPO" && koto init twice-a.step-3-fix-1 --parent "$SESSION" --template "$TPL/child.md" >/dev/null 2>&1 \
+    && koto next twice-a.step-3-fix-1 --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1 \
+    && jq -nc --arg b "$BASE" '{round: 1, session: "twice-a.step-3-fix-1", base: $b}' \
+        | koto context add "twice-a.step-3$SECOND" fix_rounds.jsonl >/dev/null 2>&1)
+git -C "$REPO" merge -q --ff-only "$SHARED--step-3"
+sg check "$SESSION" "$SHARED"
+expect "renamed: check lands the group on the round that child records" 0 "outcome=landed" "step=step-2" "step=step-3"
+check "renamed: landing bound both children back to the checkout" \
+    '! grep -q "warning:" "$ERR" && (cd "$REPO" && koto next "twice-a.step-2$SECOND" --no-cleanup 2>/dev/null) | jq -e ".error == null" >/dev/null'
+sg next "$SESSION" 2 "$TASKS"
+expect "renamed: step-2-2 is the next step, under its own child" 0 "group=2 mode=checkout" "step=step-2-2 child=$(child_of step-2-2)"
+check "renamed: step-2-2's child is not step 2's" '[ -n "$(child_of step-2-2)" ] && [ "$(child_of step-2-2)" != "$(child_of step-2)" ]'
+
+# The levels check compares the floor with are read from those children.
+twice twice-b "$FOUR"
+finish step-1
+sg next "$SESSION" 2 "$TASKS"
+sg cut "$SESSION" step-2 "$SHARED"
+sg cut "$SESSION" step-3 "$SHARED"
+commit_in "$(wt_of step-2)" a.txt alpha "step 2"
+commit_in "$(wt_of step-3)" b.txt beta "step 3"
+finish step-2 "$(wt_of step-2)"
+finish step-3 "$(wt_of step-3)" blocked
+sg land "$SESSION" step-2 "$SHARED"
+sg land "$SESSION" step-3 "$SHARED"
+expect "renamed: land stops a step whose child ended elsewhere" 7 "outcome=stopped" "state=blocked"
+check "renamed: and binds that child back to the checkout" \
+    '(cd "$REPO" && koto next "twice-b.step-3$SECOND" --no-cleanup 2>/dev/null) | jq -e ".error == null" >/dev/null'
+
+twice twice-c "$FOUR"
+finish step-1
+sg next "$SESSION" 2 "$TASKS"
+sg cut "$SESSION" step-2 "$SHARED"
+sg cut "$SESSION" step-3 "$SHARED"
+commit_in "$(wt_of step-2)" a.txt alpha "step 2"
+commit_in "$(wt_of step-3)" b.txt beta "step 3"
+finish step-2 "$(wt_of step-2)"
+finish step-3 "$(wt_of step-3)"
+sg land "$SESSION" step-2 "$SHARED"
+sg land "$SESSION" step-3 "$SHARED"
+echo full > "$STUB/floor"
+echo full > "$STUB/level-twice-c.step-2$SECOND"
+sg check "$SESSION" "$SHARED"
+expect "renamed: check reads each step's level from its child and lands the group" 0 "outcome=landed" "step=step-2" "step=step-3"
+
+# --- a step koto lists no child for ------------------------------------------------
+
+# Step 1 has ended and the parent hasn't been ticked since, so koto has not
+# started steps 2 and 3 yet: they are due, and koto lists no child for either.
+setup unlisted-a "$FOUR"
+(cd "$REPO" && printf '{"status": "ok"}\n' > "$WORK/ev.json" \
+    && koto next unlisted-a.step-1 --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1)
+sg next "$SESSION" 2 "$TASKS"
+expect "unlisted: a due step with no child is reported, not skipped" 0 "group=none" "unlisted=step-2" "unlisted=step-3"
+lacks "unlisted: a step that still waits on one is not" "unlisted=step-4"
+check "unlisted: stderr says to tick the session again" 'grep -q "for step step-2; tick the session again (koto next unlisted-a --no-cleanup)" "$ERR"'
+(cd "$REPO" && koto next "$SESSION" --no-cleanup >/dev/null 2>&1)
+sg next "$SESSION" 2 "$TASKS"
+expect "unlisted: the tick starts them" 0 "group=1 mode=worktrees" "step=step-2 child=unlisted-a.step-2" "step=step-3 child=unlisted-a.step-3"
+lacks "unlisted: and nothing is reported any more" "unlisted="
+
+# The other commands refuse such a step, naming it and the same way out. The
+# list is koto's own with step 2's row taken out.
+REAL_KOTO=$(command -v koto)
+mkdir -p "$WORK/hidebin"
+cat > "$WORK/hidebin/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \${2-}" = "workflows --children" ]; then
+    "$REAL_KOTO" "\$@" | jq 'map(select(.task_name != "step-2"))'
+    exit "\${PIPESTATUS[0]}"
+fi
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$WORK/hidebin/koto"
+REAL_PATH=$PATH
+PATH="$WORK/hidebin:$PATH"
+sg cut "$SESSION" step-2 "$SHARED"
+expect "unlisted: cut refuses the step" 1
+check "unlisted: cut says why and what to do" 'grep -q "lists no child of unlisted-a for step step-2; tick the session again" "$ERR"'
+check "unlisted: cut made no worktree, branch or record line" \
+    '[ ! -d "$(wt_of step-2)" ] && [ -z "$(git -C "$REPO" branch --list "*--step-2")" ] && [ "$(ledger | jq -s length)" = 1 ]'
+PATH=$REAL_PATH
+sg cut "$SESSION" step-2 "$SHARED"
+PATH="$WORK/hidebin:$PATH"
+sg next "$SESSION" 2 "$TASKS"
+expect "unlisted: an open group reports the step" 0 "group=1 mode=open" "step=step-2 state=cut" "unlisted=step-2"
+sg land "$SESSION" step-2 "$SHARED"
+expect "unlisted: land refuses the step" 1
+check "unlisted: land says why and what to do" 'grep -q "for step step-2; tick the session again" "$ERR"'
+PATH=$REAL_PATH
+
+# A finished child left over from an earlier run of the same name. An older
+# koto takes it for this run's child; from 0.59.0 the tick that submits the
+# tasks leaves the step out, though it starts the steps behind it, and the next
+# tick starts the step under another name.
+setup leftover-a "$THREE"
+(cd "$REPO" && koto next leftover-a.step-1 --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1 \
+    && koto session cleanup "$SESSION" >/dev/null 2>&1 \
+    && koto init "$SESSION" --template "$TPL/parent.md" >/dev/null 2>&1 \
+    && koto next "$SESSION" --with-data @"$WORK/$SESSION/evidence.json" --no-cleanup >/dev/null 2>&1)
+sg next "$SESSION" 2 "$TASKS"
+if [ -n "$SECOND" ]; then
+    expect "leftover: the step koto left out is reported" 0 "group=none" "unlisted=step-1"
+    lacks "leftover: a step behind it is not started early" "step=step-2"
+    (cd "$REPO" && koto next "$SESSION" --no-cleanup >/dev/null 2>&1)
+    sg next "$SESSION" 2 "$TASKS"
+    expect "leftover: the next tick starts it, and next names its child" 0 "group=1 mode=checkout" "step=step-1 child=leftover-a.step-1-2"
+    lacks "leftover: the steps behind it still wait for it" "step=step-2"
+    finish step-1
+    sg next "$SESSION" 2 "$TASKS"
+    expect "leftover: they start once it has ended" 0 "group=1 mode=worktrees" "step=step-2 child=$(child_of step-2)" "step=step-3 child=$(child_of step-3)"
+else
+    lacks "leftover: this koto takes the leftover for step 1's child, so nothing is unlisted" "unlisted="
+fi
 
 # --- the gate, as execute.md ships it -----------------------------------------------
 

@@ -12,6 +12,7 @@ cost	entry-floor-coordinate@3	741
 cost	entry-floor-coordinate@4	740
 cost	entry-floor@work-on	564
 cost	entry-floor@execute	215
+cost	entry-floor@execute-steps	150
 cost	entry-floor@scope	114
 cost	entry-floor@deliver	100
 cost	entry-floor@shared	15
