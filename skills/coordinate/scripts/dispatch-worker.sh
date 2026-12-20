@@ -947,14 +947,19 @@ authority_read() {
 }
 
 # grant_refused: the fresh read doesn't allow the grant, and the reason is on
-# stderr. The run ends here, before it takes a lock or writes anything, unless
-# the topic's holding reads `dispatching` or `dispatched`: an earlier run may
-# have launched the worker and been cut before it finished, and finishing
-# passes no authority on. Such a run goes on holding no authority, reads the
-# holding again, and ends, exit 1 (grant_ok), at the first point that would
-# launch a worker, send a scoping worker its execution or find nothing owed.
-# Before that point it only creates the briefs directory and takes the topic's
-# own lock, which its exit releases; it writes nothing to the record.
+# stderr. The run ends here, exit 1, before it takes a lock or writes to the
+# holding (authority_read has already recorded the fresh read on the run's
+# authority entries), unless the topic's holding reads `dispatching` or
+# `dispatched`: an earlier run may have launched the worker and been cut
+# before it finished, and finishing passes no authority on. Such a run goes
+# on holding no authority: it makes its scratch and briefs directories, takes
+# the topic's own lock (its exit releases it) and reads the holding again
+# (under "read the holding"). When the cut run's worker is found launched, it
+# finishes what that run owed, writing the row, its identity and the
+# dispatched event, and exits 0 (grant_finishes says so on stderr).
+# Otherwise it ends, exit 1 (grant_ok), with nothing written to the holding,
+# at the first point that would launch a worker, send a scoping worker its
+# execution or find nothing owed.
 GRANT_REFUSED=0
 grant_refused() {
     local row
@@ -2540,8 +2545,8 @@ grant_finishes() {
     [ "$GRANT_REFUSED" = 0 ] ||
         printf '%s: %s was launched by a run cut before it finished: what that run owed is done now, and nothing is launched or passed on\n' "$PROG" "$TOPIC" >&2
 }
-# The holding is read again above, after grant_refused read it: a row gone in
-# between leaves nothing to finish.
+# The holding is read again under "read the holding", after grant_refused
+# read it: a row gone in between leaves nothing to finish.
 [ -n "$STATUS" ] || grant_ok
 case "$STATUS" in
     dispatched)
