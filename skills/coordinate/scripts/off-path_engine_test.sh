@@ -137,7 +137,7 @@ if to_pick offpath "$(record_json roadmap offpath | jq -c --argjson h "$(land_ro
     BEFORE=$(ctx worker_report)$(ctx report_topic)
     eq "off-path from wait reaches off_path_facts, which reads landed and goes on to record" record \
         "$(at --with-data "$(jq -nc --arg r "$REASON" '{event: "off-path", unit: "feat-1", report: $r}')")"
-    from_to wait off_path_facts && ok "off-path from wait reaches off_path_facts" || bad "off-path from wait reaches off_path_facts"
+    from_to wait resume_read && from_to resume_read off_path_facts && ok "off-path from wait reaches off_path_facts" || bad "off-path from wait reaches off_path_facts"
     from_to off_path_facts record && ok "the route was off_path_facts -> record" || bad "the route was off_path_facts -> record"
     eq "the off-path edge writes teardown_topic" feat-1 "$(ctx teardown_topic)"
     eq "and nothing else wait writes" "$BEFORE" "$(ctx worker_report)$(ctx report_topic)"
@@ -187,9 +187,9 @@ if to_pick offpath "$(record_json roadmap offpath | jq -c --argjson h "$(land_ro
     V=$(visited)
     echo "     visited: wait $V"
     eq "the states from wait: off_path_facts, record, the teardown pass, record, pick_facts" \
-        "off_path_facts record teardown teardown_handoff destroy teardown_confirm record pick_facts" "$V"
+        "resume_read off_path_facts record teardown teardown_handoff destroy teardown_confirm record pick_facts" "$V"
     N=$(printf '%s\n' $V | sed '/^pick_facts$/,$d' | wc -l | tr -d ' ')
-    eq "seven states between wait and pick_facts, from one wait event" 7 "$N"
+    eq "eight states between wait and pick_facts, resume_read first, from one wait event" 8 "$N"
     eq "the run ticked wait once" 1 "$(entered wait)"
     eq "no directed transition" 0 "$(directed)"
 else
