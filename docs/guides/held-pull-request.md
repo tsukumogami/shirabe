@@ -106,6 +106,23 @@ you edit the body yourself, keep it too: without it every fleet reads the unit
 as free, and the merge leaves the issue open. `/execute` checks for it before it
 finishes the pull request, and stops with the line to add when it's gone.
 
+## The title and body
+
+A held pull request opens with the issue's title and a body that only closes
+the issue, so a repository that checks titles or bodies fails it while it's a
+draft. Both are written before it's marked ready. `/scope` sets a title when it
+publishes its documents, `/execute` writes the title and body when it finishes
+the work, and closing out a roadmap writes both for the roadmap's own pull
+request. What you wrote there yourself stays.
+
+A milestone worked on outside `/execute` is the one case you write by hand.
+`roadmap-status.sh --confirm` stops on the early text and prints what's missing:
+a Conventional Commits title, or a body with what the change does, the
+`Closes #<n>.` line and a line holding only `---`. Write it and confirm again.
+
+When a roadmap's close-out leaves its pull request for a person to merge and a
+check is failing on it, the run names the check.
+
 ## Taking a unit that was handed back
 
 Handing a unit back closes its pull request and leaves the branch on GitHub.

@@ -131,7 +131,8 @@ roadmap() { # roadmap <status> <ms1> <ms2>
 }
 file_at() { db '.files["acme/widgets"][$k] = $t' --arg k "$1:$2" --arg t "$3"; }
 pr_add() { # pr_add <n> <state> <draft> [<head-branch>]
-    db '.prs += [{repo: "acme/widgets", number: $n, title: "Plugin system", body: "Closes #100.", state: $s, isDraft: $d,
+    db '.prs += [{repo: "acme/widgets", number: $n, title: "Plugin system", state: $s,
+        body: "Closes #100.\n\nThe description is written when there is work to show.\n", isDraft: $d,
         isCrossRepository: false, baseRefName: "main", headRefName: $h, headRefOid: $o, author: "coord", editor: null}]
         | .branches["acme/widgets"][$h] = $o | .history["acme/widgets"] = [$m]' \
         --argjson n "$1" --arg s "$2" --argjson d "$3" --arg h "${4:-docs/roadmap-100}" --arg o "$SHA_HEAD" --arg m "$SHA_MAIN"
@@ -157,8 +158,16 @@ OPENED='pr=acme/widgets#200
 url=https://github.com/acme/widgets/pull/200
 state=held
 '
-# held: the take has recorded #200 for the roadmap's issue.
-held() { put coord/held.json '{"acme/widgets#100":"acme/widgets#200"}'; }
+# held: the take has recorded #200 for the roadmap's issue, in the run and in
+# its fleet's record, which the real held-body.sh reads.
+HF=0123456789abcdef0123456789abcdef
+held() {
+    put coord/held.json '{"acme/widgets#100":"acme/widgets#200"}'
+    put fleet_id "$HF"
+    mkdir -p "$KOTO_STORE/context/fleet-$HF/held/acme/widgets"
+    jq -nc '{branch: "docs/roadmap-100", issue: "acme/widgets#100", number: 200, plan: null, repo: "acme/widgets", state: "held"}' \
+        > "$KOTO_STORE/context/fleet-$HF/held/acme/widgets/200.json"
+}
 LINKED='holder=mine
 pr=acme/widgets#200 class=mine silent=no
 '
@@ -392,6 +401,16 @@ eq "  ... and the record marks it merged" 1 "$(held_calls "^held-mark --pr acme/
 eq "  ... through merge-exec.sh, given the repository, the pull request and that head" \
     "acme/widgets 200 $(pr200 .headRefOid)" "$(cat "$MX/merge-exec.calls")"
 eq "  ... with the fixed message" "Mark the roadmap done" "$(cat "$MX/merge-exec.msg")"
+eq "  ... its title a Conventional Commits one" "docs(roadmap): mark plugin-system done" "$(pr200 .title)"
+printf '%s\n' "$(pr200 .body)" > "$T/pr-body.md"
+PART1=$(sed '/^---$/,$d' "$T/pr-body.md")
+case "$PART1" in *"Marks the plugin-system roadmap as done."*"Closes #100."*) ok "  ... its body describes the change and closes the roadmap's issue, above the ---" ;; *) bad "  ... its body describes the change and closes the roadmap's issue, above the ---" "$(cat "$T/pr-body.md")" ;; esac
+eq "  ... with one --- line, and the opening text gone" "1 0" "$(grep -c '^---$' "$T/pr-body.md") $(grep -c 'description is written when' "$T/pr-body.md")"
+eq "  ... written before it was marked ready" "edit ready" "$(sed -n -E 's/^pr (edit|ready) .*/\1/p' "$GH_DB.calls" | tr '\n' ' ' | sed 's/ $//')"
+if command -v shirabe > /dev/null && shirabe validate --help 2>&1 | grep -q -- --pr-body; then
+    shirabe validate --pr-body "$T/pr-body.md" --pr-title "$(pr200 .title)" > "$T/v" 2>&1 \
+        && ok "  ... and shirabe validate passes both" || bad "  ... and shirabe validate passes both" "$(cat "$T/v")"
+fi
 rm -f "$MX/merge-exec.calls"
 N=$(writes | wc -l | tr -d ' ')
 run close-out
@@ -426,6 +445,42 @@ posture permit
 run close-out
 eq "  ... and the grant on a later run merges it" "0 merged" "$RC $(out held)"
 eq "  ... without a second Done commit" 1 "$(jq '[.commits[] | select(.message == "Mark the roadmap done")] | length' "$GH_DB")"
+
+
+# Text a person wrote stays; a body with no --- gets the part below it.
+closing confirm
+db '(.prs[] | select(.number == 200)) |= (.title = "docs: close the plugin roadmap" | .body = "All of it shipped.\n\nCloses #100.\n\n---\n\nNotes.")'
+run close-out
+eq "a title and body someone wrote are left alone" "10 docs: close the plugin roadmap 0" "$RC $(pr200 .title) $(grep -c '^pr edit' "$GH_DB.calls")"
+closing confirm
+db '(.prs[] | select(.number == 200)).body = "All of it shipped.\n\nCloses #100."'
+run close-out
+eq "  ... and a body with no --- keeps its words above one" "All of it shipped.|Closes #100.|---" "$(pr200 .body | grep -v '^$' | head -3 | tr '\n' '|' | sed 's/|$//')"
+closing confirm
+db '.fail = [{match: "pr edit", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+run close-out
+eq "a title and body that can't be written: 5, still a draft" "5 true" "$RC $(pr200 .isDraft)"
+
+# A failing check is named, beside whoever merges.
+closing confirm
+db '.pr_checks = {"acme/widgets#200": [{name: "title-lint", bucket: "fail"}, {name: "build", bucket: "pass"}, {name: "docs", bucket: "pending"}]}'
+run close-out
+eq "ready and waiting with a failing check: 10, the check named" "10 title-lint" "$RC $(sed -n 's/^failing=//p' "$T/out" | tr '\n' ' ' | sed 's/ $//')"
+case "$(out next)" in "these checks fail on https://github.com/acme/widgets/pull/200: title-lint."*"merges https://github.com/acme/widgets/pull/200") ok "  ... next= names it first, then who merges" ;; *) bad "  ... next= names it first, then who merges" "$(cat "$T/out")" ;; esac
+
+# GitHub shows the pull request's new head some reads after the commit.
+export ROADMAP_HELD_WAIT_SECONDS=3 ROADMAP_HELD_POLL_SECONDS=1
+closing
+db '.pr_lag = 2'
+run close-out
+eq "a pull request that shows the Done commit late: the close-out waits and merges" "0 merged" "$RC $(out held)"
+eq "  ... with one Done commit" 1 "$(jq '[.commits[] | select(.message == "Mark the roadmap done")] | length' "$GH_DB")"
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
+closing
+db '.pr_lag = 9'
+run close-out
+eq "one that doesn't show it in the wait: 11, and not blocked on its own commit" "11 refresh-pending OPEN" "$RC $(out held) $(pr200 .state)"
+eq "  ... the merge not called" "" "$(cat "$MX/merge-exec.calls" 2>/dev/null)"
 
 closing
 db '.fail = [{match: "pr merge", rc: 1, stderr: "gh: Merge method squash merging is not allowed on this repository (HTTP 405)"}]'

@@ -955,7 +955,7 @@ held_setup() {
     git -C "$R" push -q origin "$SC:refs/heads/docs/topic"
     jq '. + [{url: "https://github.com/acme/widgets/pull/7", number: 7, state: "OPEN", isCrossRepository: false,
               author: {login: "me"}, baseRefName: "main", headRefName: "docs/topic", isDraft: true,
-              body: "Closes #12.\n\nThe description is written when there is work to show."}]' \
+              title: "Widgets load lazily", body: "Closes #12.\n\nThe description is written when there is work to show."}]' \
         "$GHF/prs.json" >"$GHF/prs.new" && mv "$GHF/prs.new" "$GHF/prs.json"
     held_entry 7
     mkdir -p "$STORE/$1"
@@ -969,7 +969,8 @@ hrun --topic topic --exit full-run --intent continue --session s-hm
 eq "held: exit 0" "0" "$RC"
 eq "held: pr= is the held pull request" "https://github.com/acme/widgets/pull/7" "$(line pr)"
 eq "held: no pr create" "0" "$(calls create)"
-eq "held: one pr edit" "1" "$(calls edit)"
+eq "held: one edit for the body, one for the title" "2" "$(calls edit)"
+eq "held: the issue's title gives way to the run's" "docs(scope): topic (full-run)" "$(jq -r '.[0].title' "$GHF/prs.json")"
 eq "held: held-check ran on the pull request" "--pr acme/widgets#7 --session s-hm" "$(cat "$GHF/held-check.calls" 2>/dev/null)"
 if git -C "$R" merge-base --is-ancestor "$SC" HEAD; then ok "held: HEAD was rebased onto the start commit"; else bad "held: HEAD was rebased onto the start commit" "$(git -C "$R" log --oneline)"; fi
 eq "held: origin's docs/topic is HEAD" "$(git -C "$R" rev-parse HEAD)" "$(remote_sha docs/topic)"
@@ -982,11 +983,23 @@ hrun --topic topic --exit full-run --intent continue --session s-hm
 eq "held: a re-run exits 0" "0" "$RC"
 eq "held: a re-run still creates nothing" "0" "$(calls create)"
 
+jq '.[0].title = "feat: load widgets lazily"' "$GHF/prs.json" >"$GHF/prs.new" && mv "$GHF/prs.new" "$GHF/prs.json"
+hrun --topic topic --exit full-run --intent continue --session s-hm
+eq "held: a Conventional Commits title someone wrote stays" "feat: load widgets lazily" "$(jq -r '.[0].title' "$GHF/prs.json")"
+
+held_setup s-hm-nodocs
+git -C "$R" rm -q -r docs/briefs docs/prds docs/designs >/dev/null 2>&1
+git -C "$R" commit -q -m "docs: fold the scoping documents"
+hrun --topic topic --exit full-run --intent continue --session s-hm-nodocs
+eq "no scoping document left: exit 0" "0" "$RC"
+eq "no scoping document left: no empty Documents heading" "0" "$(jq -r '.[0].body' "$GHF/prs.json" | grep -c '^## Documents')"
+
 held_setup s-hm-multi multi-pr
 hrun --topic topic --exit full-run --intent continue --session s-hm-multi
 eq "held, multi-pr: exit 0" "0" "$RC"
 eq "held, multi-pr: one pr ready" "1" "$(calls ready)"
 eq "held, multi-pr: marked ready" "false" "$(jq -r '.[0].isDraft' "$GHF/prs.json")"
+eq "held, multi-pr: titled before it was marked ready" "title ready" "$(awk '/^pr edit .*--title/ { print "title" } /^pr ready/ { print "ready" }' "$GHF/calls" | paste -sd ' ' -)"
 eq "held, multi-pr: no pr create" "0" "$(calls create)"
 
 held_setup s-hm-none

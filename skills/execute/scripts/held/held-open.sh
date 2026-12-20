@@ -493,7 +493,7 @@ fi
 
 # --- 6 and 7. the draft, the record, the re-check ---------------------------
 
-printf 'Closes #%s.\n\nThe description is written when there is work to show.\n' "$NUMBER" >"$T/body"
+printf 'Closes #%s.\n\n%s\n' "$NUMBER" "$HL_OPENING_LINE" >"$T/body"
 URL=$(gh pr create --draft --repo "$SLUG" --base "$DEF" --head "$TARGET" --title "$TITLE" --body-file "$T/body" </dev/null 2>"$T/create.err") || {
     cat "$T/create.err" >&2
     # Another take opened its pull request on this branch first. Left pending,

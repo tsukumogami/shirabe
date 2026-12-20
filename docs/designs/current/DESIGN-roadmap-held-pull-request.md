@@ -304,19 +304,30 @@ no issue, is a pass-through for every subcommand (`held=off`, exit 0).
   (11 otherwise). It then writes the Done move with `hl_contents_commit`
   and the fixed message `Mark the roadmap done`, pinned to the blob at the
   held head, skipping the write when the head already carries it, and checks
-  the pull request's diff against the default branch is exactly that move:
-  one file, the roadmap, whose content at the head is the default branch's
-  with the status moved. Then `gh pr ready`, then, when the run's posture
+  that commit's diff against the default branch is exactly that move:
+  one file, the roadmap, whose content at that commit is the default branch's
+  with the status moved. The diff is read between commits
+  (`repos/<r>/compare/<default>...<commit>`), never from the pull request:
+  GitHub lists a pull request's files from a head it updates some seconds
+  after a push, so a list read there right after the commit can refuse the
+  close-out's own work. Then `held-body.sh describe` writes the title and body
+  the merge needs (see "What the held pull request carries on GitHub"), then
+  `gh pr ready`, then, when the run's posture
   reads `merge:permit` (`posture-read.sh --no-seal`), the merge through
   `skills/execute/scripts/merge-exec.sh <repo> <pr> <the checked head>
-  <message file>`, with the fixed message `Mark the roadmap done`.
+  <message file>`, with the fixed message `Mark the roadmap done`. Before
+  that call it waits, bounded, for the pull request to show the commit it
+  checked, and exits 11 when it doesn't.
   merge-exec.sh is the repository's one `gh pr merge` call: it computes its
   own merge verdict at that head and merges pinned to it with
   `--match-head-commit`. Its `merge-called` isn't read as merged; a live
   read of `MERGED` comes first, then `held-mark.sh --state merged`, and
   `held=merged`. Without the grant, when merge-exec.sh refuses, or when the
   pull request doesn't read merged after the call, it exits 10
-  (`held=ready-waiting`) with `next=` naming why. A
+  (`held=ready-waiting`) with `next=` naming why. Each check failing on the
+  pull request is printed first as a `failing=` line and named in `next=`,
+  since no person can merge past a required one (`pr-checks.sh`; a read that
+  fails adds nothing). A
   pull request already merged with the roadmap reading Done on the default
   branch is the merge a person made: it is marked merged and reads
   `held=merged`.
@@ -402,7 +413,26 @@ handed back leaves that branch behind. The next take reuses it when it changes
 no file, and opens on `docs/roadmap-<n>-2` when it carries commits, as the
 fleet design's "A branch left by an earlier hold" says. The two commits
 this work writes carry fixed plain messages, `Mark the roadmap done` and
-`Return the roadmap to active`, and no line of its own goes into any body.
+`Return the roadmap to active`.
+
+The early title and body hold the issue and nothing more: an issue's title is
+rarely a Conventional Commits one and the body has no `---`, so a repository
+that checks either (`references/pr-body-conformance.md`) would refuse the
+merge. Whoever marks a held pull request ready makes sure both are written
+first, through `skills/execute/scripts/held/held-body.sh`:
+
+- The close-out knows what the roadmap's pull request does, so it writes both:
+  `describe` sets the title `docs(roadmap): mark <name> done` and a body that
+  says so, with the closing line kept. A title or body someone already wrote
+  stays; a body with no `---` gets only the part it lacks.
+- A milestone's pull request can be described only by whoever did the work, so
+  `roadmap-status.sh --confirm` asks with `described` before it commits the
+  done edit, and exits 3 with `next=` saying what to write when the early text
+  is still there. Nothing is committed and the pull request stays a draft.
+- `/scope` sets its own title when it publishes into a held pull request whose
+  title isn't a Conventional Commits one.
+
+Neither names a tool, a run or a fleet.
 
 **The Done move.** The frontmatter `status: Active` becomes
 `status: Done`, and the first line of the `## Status` section, when the
@@ -481,7 +511,7 @@ carries `expected_head_sha`, the Done and revert commits carry the file's
 blob sha, the merge goes through merge-exec.sh, which carries
 `--match-head-commit`. No write uses a force
 option, and nothing it writes deletes a branch. Anyone with write access can
-push to the held branch, so close-out checks the diff is exactly the Done
+push to the held branch, so close-out checks the commit's diff is exactly the Done
 move before it marks the pull request ready and merges the head it checked.
 The run's posture is the only authority for the manager to merge.
 

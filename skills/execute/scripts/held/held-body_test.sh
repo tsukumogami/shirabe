@@ -155,6 +155,59 @@ eq "a branch the record holds nothing on: closes=none" "0 closes=none" "$RC $OUT
 # shellcheck disable=SC2086
 SHIRABE_HELD_PR=off run check $A_UNIT
 eq "held pull requests off: closes=none, and GitHub isn't read" "0 closes=none 0" "$RC $OUT $(wc -l <"$GH_DB.calls" | tr -d ' ')"
+
+# --- describe and described: a real title and body before it is marked ready ---
+
+# text <title> <body>: the live pull request's text. got_title, got_body read it.
+text() { jq --arg t "$1" --arg b "$2" '.prs |= map(if .number == 20 then .title = $t | .body = $b else . end)' "$GH_DB" >"$GH_DB.n" && mv "$GH_DB.n" "$GH_DB"; }
+got_title() { jq -r '.prs[] | select(.number == 20) | .title' "$GH_DB"; }
+got_body() { jq -r '.prs[] | select(.number == 20) | .body' "$GH_DB"; }
+edits() { grep -c '^pr edit' "$GH_DB.calls"; }
+OPENED=$'Closes #5.\n\nThe description is written when there is work to show.\n'
+printf 'Adds the parser.\n\n---\n\nNotes.\n' >"$F"
+
+text "A parser is missing" "$OPENED"
+run described --pr 'o/r#20' --session "$S"
+eq "described, the text it was opened with: 1" 1 "$RC"
+eq "  ... next= says what to write, where" 'next=write a Conventional Commits title and a body: what the change does, the line "Closes #5.", a line holding only ---, then notes for the reviewer on https://github.com/o/r/pull/20 with gh pr edit, then run the step again' "$OUT"
+
+: >"$GH_DB.calls"
+run describe --pr 'o/r#20' --session "$S" --title "feat: add the parser" --body "$F"
+eq "describe gives it a title and a body" "0 text=written 1" "$RC $OUT $(edits)"
+eq "  ... the title" "feat: add the parser" "$(got_title)"
+eq "  ... the body, the closing line kept above the ---" $'Adds the parser.\n\nCloses #5.\n\n---\n\nNotes.' "$(got_body)"
+[ "$(state "$OTHER")" != free ] && ok "  ... and the unit is still held against another fleet" || bad "still held" "$(got_body)"
+run described --pr "$URL" --session "$S"
+eq "  ... and described passes" "0 text=ok" "$RC $OUT"
+: >"$GH_DB.calls"
+run describe --pr 'o/r#20' --session "$S" --title "feat: something else" --body "$F"
+eq "describe again writes nothing" "0 text=kept 0" "$RC $OUT $(edits)"
+
+text "fix(parser): read tabs" $'Reads tabs.\n\nCloses #5.'
+run describe --pr 'o/r#20' --session "$S" --title "feat: add the parser" --body "$F"
+eq "text a person wrote keeps its title and its words, and gets the part it lacks" $'fix(parser): read tabs\nReads tabs.\n\nCloses #5.\n\n---\n\nNotes.' "$(got_title)
+$(got_body)"
+for t in "Add the parser" "feat(#5): add the parser" "feature: add the parser" "feat:add the parser"; do
+    text "$t" "$(cat "$F")"
+    run described --pr 'o/r#20' --session "$S"
+    eq "described, the title [$t]: 1" 1 "$RC"
+    case "$OUT" in *"a body"*) bad "  ... asks only for a title" "$OUT" ;; *) ok "  ... asks only for a title" ;; esac
+done
+text "feat!: drop the old parser" "$(cat "$F")"
+run described --pr 'o/r#20' --session "$S"
+eq "described, a breaking change's title: ok" "0 text=ok" "$RC $OUT"
+run described --pr 'o/r#99' --session "$S"
+eq "described, a pull request the record doesn't hold: none" "0 text=none" "$RC $OUT"
+: >"$GH_DB.calls"
+SHIRABE_HELD_PR=off run describe --pr 'o/r#20' --session "$S" --title "feat: add the parser" --body "$F"
+eq "held pull requests off: describe reads and writes nothing" "0 text=none 0" "$RC $OUT $(wc -l <"$GH_DB.calls" | tr -d ' ')"
+run describe --pr 'o/r#20' --session "$S" --title "Add the parser" --body "$F"
+eq "describe with a title that isn't a Conventional Commits one: 64" 64 "$RC"
+text "A parser is missing" "$OPENED"
+jq '.fail = [{match: "pr edit", rc: 1, stderr: "boom", once: true}]' "$GH_DB" >"$GH_DB.n" && mv "$GH_DB.n" "$GH_DB"
+run describe --pr 'o/r#20' --session "$S" --title "feat: add the parser" --body "$F"
+[ "$RC" -eq 2 ] && grep -q '^next=' <<<"$OUT" && ok "a failed write: exit 2 with next=" || bad "failed write" "rc=$RC [$OUT]"
+
 jq '.fail = [{match: "pr view", rc: 1, stderr: "boom"}]' "$GH_DB" >"$GH_DB.n" && mv "$GH_DB.n" "$GH_DB"
 # shellcheck disable=SC2086
 run check $A_UNIT

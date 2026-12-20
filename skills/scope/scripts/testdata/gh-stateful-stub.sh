@@ -14,7 +14,8 @@
 #   gh pr create --head --base --title --body-file [--draft]
 #                                     appends an owned OPEN PR (fails with the
 #                                     status in $GHF/pr-create.rc when present)
-#   gh pr edit <url> --body-file <f>  replaces that PR's body
+#   gh pr edit <url> [--title <t>] [--body-file <f>]
+#                                     replaces that PR's title, body or both
 #   gh pr ready <url>                 marks that PR ready (isDraft false)
 #
 # Every call's argument list is appended to $GHF/calls first. A key file
@@ -78,21 +79,25 @@ case "${1:-} ${2:-}" in
         head=$(argval --head "$@") || exit 2
         base=$(argval --base "$@") || exit 2
         bodyf=$(argval --body-file "$@") || exit 2
+        title=$(argval --title "$@") || title=""
         draft=false; has_flag --draft "$@" && draft=true
         n=$(( $(jq 'length' "$PRS") + 100 ))
         url="https://github.com/$REPO/pull/$n"
         jq --arg u "$url" --arg h "$head" --arg b "$base" --arg l "$LOGIN" \
            --rawfile body "$bodyf" --argjson d "$draft" \
-           --argjson n "$n" \
+           --argjson n "$n" --arg t "$title" \
            '. + [{url: $u, number: $n, state: "OPEN", isCrossRepository: false, author: {login: $l},
-                  baseRefName: $b, headRefName: $h, body: $body, isDraft: $d}]' \
+                  baseRefName: $b, headRefName: $h, title: $t, body: $body, isDraft: $d}]' \
            "$PRS" >"$PRS.new" && mv "$PRS.new" "$PRS"
         printf '%s\n' "$url"
         ;;
     "pr edit")
         url="${3:-}"
-        bodyf=$(argval --body-file "$@") || exit 2
-        jq --arg u "$url" --rawfile body "$bodyf" 'map(if .url == $u then .body = $body else . end)' \
+        has_flag --body-file "$@" || has_flag --title "$@" || exit 2
+        bodyf=$(argval --body-file "$@") || bodyf=/dev/null
+        title=$(argval --title "$@") || title=""
+        jq --arg u "$url" --rawfile body "$bodyf" --arg t "$title" 'map(if .url == $u
+                then (if $body == "" then . else .body = $body end) | (if $t == "" then . else .title = $t end) else . end)' \
             "$PRS" >"$PRS.new" && mv "$PRS.new" "$PRS"
         ;;
     "pr ready")

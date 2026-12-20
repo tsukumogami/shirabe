@@ -1256,7 +1256,9 @@ section_blank() {
 # the file's blob read with it (held-lib.sh hl_contents_commit, never a
 # force) only when that changes the file; a roadmap whose difference from the
 # default branch's would then reach outside TAG's section is refused (3, one
-# next= line, nothing committed). A draft is marked ready, `held-edit <url>`
+# next= line, nothing committed), and so is a pull request that still has the
+# title or body it was opened with (held-body.sh described), since only
+# whoever did the work can describe it. A draft is marked ready, `held-edit <url>`
 # is printed, and it exits 1: the default branch doesn't show the edit yet,
 # and nothing is synced. A merged one sets HELD_MERGED, which lets --confirm
 # go on with no pending row. With the setting off, no issue, no fleet, or no
@@ -1333,6 +1335,17 @@ held_confirm() {
         printf 'next=keep the changes to %s on %s inside %s'"'"'s section, then run --confirm %s again\n' "$ROADMAP_READ" "$branch" "$HEAD_TAG" "$TAG"
         exit 3
     fi
+    # Its title and body become the commit the merge writes.
+    next=$(bash "$HERE/../../execute/scripts/held/held-body.sh" described --pr "$REPO#$num" --session "${RS_SESSION:-$SESSION}" < /dev/null 2> "$WD/w.err")
+    case $? in
+        0) ;;
+        1)
+            echo "$PROG: $(lib_scrub < "$WD/w.err" | head -1); $TAG's done edit is not committed" >&2
+            printf '%s\n' "$next" | sed "s/, then run the step again\$/, then run --confirm $TAG again/"
+            exit 3
+            ;;
+        *) lib_die2 "cannot read the title and body of $url" ;;
+    esac
     if ! cmp -s "$WD/held.md" "$WD/held.new"; then
         next=$(hl_contents_commit "$REPO" "$branch" "$ROADMAP_READ" "$WD/held.new" "docs(roadmap): mark $HEAD_TAG $want" "$BLOB" 2> "$WD/w.err")
         case $? in

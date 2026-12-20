@@ -214,7 +214,7 @@ case "${POS[0]-} ${POS[1]-}" in
         n=${POS[2]-} r=$REPO
         case "$n" in https://github.com/*/pull/*) r=$(sed -E 's#^https://github.com/([^/]+/[^/]+)/pull/[0-9]+$#\1#' <<<"$n"); n=${n##*/} ;; esac
         jq -ce --arg r "$r" --argjson n "$n" '.prs[] | select(.repo == $r and .number == $n)
-            | {url: ("https://github.com/" + .repo + "/pull/" + (.number | tostring)), state, body: (.body // ""), isDraft: (.isDraft // false)}' "$DB" | emit || exit 1
+            | {url: ("https://github.com/" + .repo + "/pull/" + (.number | tostring)), state, title: (.title // ""), body: (.body // ""), isDraft: (.isDraft // false)}' "$DB" | emit || exit 1
         ;;
     "pr create")
         body=$(cat "$BODYFILE")
@@ -240,12 +240,19 @@ case "${POS[0]-} ${POS[1]-}" in
             then .state = "CLOSED" | (if $o == "" then . else .headRefOid = $o end) else . end)'
         ;;
     "pr edit"|"pr ready")
-        # By URL, as /scope's publish names the pull request.
-        u=${POS[2]-}
-        r=$(sed -E 's#^https://github.com/([^/]+/[^/]+)/pull/[0-9]+$#\1#' <<<"$u")
+        # By URL, as /scope's publish names the pull request, or by number
+        # with --repo. An edit changes what it was given, title or body.
+        u=${POS[2]-} r=$REPO
+        case "$u" in https://*) r=$(sed -E 's#^https://github.com/([^/]+/[^/]+)/pull/[0-9]+$#\1#' <<<"$u") ;; esac
         n=${u##*/}
-        [[ $n =~ ^[0-9]+$ ]] || { echo "gh stub: pr ${POS[1]} needs a pull request URL" >&2; exit 9; }
-        if [ "${POS[1]}" = edit ]; then
+        [[ $n =~ ^[0-9]+$ ]] || { echo "gh stub: pr ${POS[1]} needs a pull request URL or number" >&2; exit 9; }
+        if [ "${POS[1]}" = edit ] && [ -n "$TITLE" ]; then
+            printf 'pr-title %s\n' "$TITLE" >>"$DB.writes"
+            put --arg r "$r" --argjson n "$n" --arg t "$TITLE" '.prs |= map(if .repo == $r and .number == $n then .title = $t else . end)'
+        fi
+        if [ "${POS[1]}" = edit ] && [ -z "$BODYFILE" ]; then
+            :
+        elif [ "${POS[1]}" = edit ]; then
             body=$(cat "$BODYFILE")
             printf 'pr-body %s\n' "$body" >>"$DB.writes"
             # The closing links follow the body, as GitHub's do.

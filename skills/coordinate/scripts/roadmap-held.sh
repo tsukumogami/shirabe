@@ -66,10 +66,16 @@
 #              already carries it. The move changes the frontmatter `status:
 #              Active` to Done and the first line of `## Status`, when it
 #              reads Active, to Done; a held head carrying any other change
-#              is refused (4). The pull request's diff against the default
+#              is refused (4). The held commit's diff against the default
 #              branch must be exactly that move: one file, the roadmap,
-#              whose content at the head is the default branch's with the
-#              status moved (4 otherwise). Then `gh pr ready`, then, when
+#              whose content at that commit is the default branch's with the
+#              status moved (4 otherwise). The diff is read by commit, never
+#              from the pull request, which GitHub shows late after a write.
+#              Then held-body.sh describe gives the pull request a title and
+#              a body in place of the ones it opened with, its closing line
+#              kept, since they become the commit the merge writes. Then
+#              `gh pr ready`, then, once the pull request shows the commit
+#              (11 when it doesn't in the wait) and when
 #              the run's posture reads merge:permit (posture-read.sh
 #              --no-seal), skills/execute/scripts/merge-exec.sh <repo> <pr>
 #              <head it checked> <message file "Mark the roadmap done">,
@@ -78,7 +84,8 @@
 #              held-mark.sh --state merged, and held=merged. Without the
 #              grant, with merge-exec's refusal, or with the pull request
 #              not yet reading merged, it exits 10 (held=ready-waiting) with
-#              next= naming why. A pull request already merged with the
+#              next= naming why, and one failing= line for each check that
+#              is failing on it. A pull request already merged with the
 #              roadmap Done on the default branch is a person's merge: it is
 #              marked merged and reads held=merged; merged with the roadmap
 #              not Done is 7. check's reads can decline it (3).
@@ -127,12 +134,13 @@
 # they are, so the state's fallback names the failure.
 #
 # GitHub: gh pr view (state, draft, head, url); GET repos/R (default branch)
-# and repos/R/compare/<default>...<head>; PUT repos/R/pulls/N/update-branch
+# and repos/R/compare/<default>...<commit> (status, files); PUT
+# repos/R/pulls/N/update-branch
 # with expected_head_sha; the roadmap's contents at a ref and, for the Done
 # move, PUT repos/R/contents/<path> (hl_contents_commit); GET
-# repos/R/pulls/N/files; GET repos/R/issues/N/sub_issues; gh pr ready and
-# gh pr ready --undo; and what the held scripts and
-# skills/execute/scripts/merge-exec.sh call. hand-back calls none of them.
+# repos/R/issues/N/sub_issues; gh pr ready and gh pr ready --undo; and what
+# the held scripts, skills/execute/scripts/merge-exec.sh and
+# skills/work-on/scripts/pr-checks.sh call. hand-back calls none of them.
 #
 # Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
 # held-read.sh, held-check.sh and held-mark.sh; ROADMAP_HELD_POSTURE_BIN
@@ -150,6 +158,8 @@ POSTURE=${ROADMAP_HELD_POSTURE_BIN:-"$HERE/posture-read.sh"}
 # The one merge call, always the sibling skill's: nothing in the environment
 # names another.
 MERGE_EXEC="$HERE/../../execute/scripts/merge-exec.sh"
+HELD_BODY="$HERE/../../execute/scripts/held/held-body.sh"
+PR_CHECKS="$HERE/../../work-on/scripts/pr-checks.sh"
 WAIT=${ROADMAP_HELD_WAIT_SECONDS:-60}
 POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
@@ -517,10 +527,52 @@ back_to_draft() {
 }
 
 # ---- close-out --------------------------------------------------------------
+# describe_pr: the title and body the pull request merges with, written over
+# the ones it opened with. Text a person wrote there stays.
+describe_pr() {
+    local name rc=0
+    name=$(basename "$ROADMAP_READ" .md); name=${name#ROADMAP-}
+    {
+        printf 'Marks the %s roadmap as done. Every milestone in it has landed or\nwas dropped, so nothing is left to build from it.\n\nCloses #%s.\n\n---\n\n' "$name" "$RMN"
+        printf 'The only change is the status in `%s`,\nfrom Active to Done.\n' "$ROADMAP_READ"
+    } > "$T/describe.md"
+    bash "$HELD_BODY" describe --pr "$PR" --session "$SESSION" --title "docs(roadmap): mark $name done" \
+        --body "$T/describe.md" > "$T/described" 2> "$T/described.err" < /dev/null || rc=$?
+    [ "$rc" = 0 ] || fail "writing $PR's title and body failed: $(lib_scrub < "$T/described.err" | tr '\n' ' ')" "$(line next "$T/described")" 5
+    case "$(line text "$T/described")" in
+        none) fail "$PR isn't in the fleet's record, so its title and body weren't written" "take the roadmap again so its pull request is in the fleet's record, then run the close-out again" ;;
+    esac
+}
+
+# ready_waiting <why>: the pull request waits for a person. Each check failing
+# on it is named first, since no person can merge past a required one.
+ready_waiting() {
+    local failing
+    bash "$PR_CHECKS" "$PRN" --repo "$REPO" --json name,bucket \
+        --jq '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | .[]' \
+        > "$T/checks" 2> /dev/null < /dev/null
+    lib_scrub < "$T/checks" | cut -c1-120 | head -10 | sed 's/^/failing=/' >> "$T/out"
+    failing=$(sed -n 's/^failing=//p' "$T/out" | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+    finish held-ready-waiting 10 "${failing:+these checks fail on $PR_URL: $failing. Fix what each one names first. }$1"
+}
+
+# head_shows <sha>: wait for the pull request to show the commit just made.
+head_shows() {
+    local waited=0
+    while :; do
+        pr_view
+        [ "$PR_HEAD" = "$1" ] && return 0
+        [ "$POLL" -gt 0 ] && [ "$waited" -lt "$WAIT" ] || break
+        sleep "$POLL"
+        waited=$((waited + POLL))
+    done
+    finish held-refresh-pending 11 "$PR_URL doesn't show the commit $1 yet; the close-out runs again and goes on once it does"
+}
+
 # The roadmap is read on the default branch through lib_roadmap_at, and every
 # read and write after it uses the path it found, $ROADMAP_READ.
 do_close() {
-    local rc blob files posture why mline
+    local rc blob files posture why mline commit
     [ -n "$RMI" ] || finish held-off 0
     check_reads
     lib_default_branch || fail "cannot read $REPO's default branch" "check gh's access to $REPO and tick again"
@@ -567,20 +619,22 @@ do_close() {
         rc=0
         hl_contents_commit "$REPO" "$PR_HEADREF" "$ROADMAP_READ" "$T/done.md" "Mark the roadmap done" "$blob" > "$T/commit" 2> "$T/commit.err" || rc=$?
         case "$rc" in
-            0) say "$(sed -n 1p "$T/commit")" ;;
+            0) say "$(sed -n 1p "$T/commit")"; PR_HEAD=$(line commit "$T/commit") ;;
             3) fail "$PR's branch moved under the Done commit" "run the close-out again: it reads the branch fresh" 5 ;;
             *) fail "the Done commit on $PR failed: $(lib_scrub < "$T/commit.err" | tr '\n' ' ')" "run the close-out again: it finishes the commit" 5 ;;
         esac
-        pr_view
     fi
-    # The diff the merge would land: exactly the move to Done.
-    files=$(gh api --method GET "repos/$REPO/pulls/$PRN/files" --paginate --jq '.[].filename' 2> /dev/null < /dev/null) \
-        || fail "cannot read $PR's changed files" "tick again"
+    commit=$PR_HEAD
+    # The diff the merge would land: exactly the move to Done. Read between
+    # commits: the pull request itself shows a commit some seconds after it.
+    files=$(gh api --method GET "repos/$REPO/compare/$DEFAULT_BRANCH...$commit" --jq '.files[].filename' 2> /dev/null < /dev/null) \
+        || fail "cannot read the files $commit changes" "tick again"
     lib_file_at "$ROADMAP_READ" "$PR_HEAD" "$T/check.md" || fail "cannot read $ROADMAP_READ at $PR's head" "tick again"
     if [ "$files" != "$ROADMAP_READ" ] || ! cmp -s "$T/check.md" "$T/done.md"; then
         say "blocker=$PR's diff is not exactly the roadmap's move to Done"
         finish held-blocked 4 "a person removes every other change from $PR_URL's branch, with no force push, and the close-out runs again"
     fi
+    describe_pr
     if [ "$PR_DRAFT" = true ]; then
         gh pr ready "$PRN" --repo "$REPO" > /dev/null 2> "$T/ready.err" < /dev/null \
             || fail "marking $PR ready failed: $(lib_scrub < "$T/ready.err" | tr '\n' ' ')" "run the close-out again: it marks it ready" 5
@@ -591,9 +645,10 @@ do_close() {
         *" merge:permit "*) ;;
         *)
             why=$(printf '%s\n' "$posture" | tr ' ' '\n' | sed -n 's/^merge:\([a-z]*\)$/\1/p' | sed -n 1p)
-            finish held-ready-waiting 10 "the run's posture reads merge:${why:-unread}, so a person who merges roadmap changes merges $PR_URL"
+            ready_waiting "the run's posture reads merge:${why:-unread}, so a person who merges roadmap changes merges $PR_URL"
             ;;
     esac
+    head_shows "$commit"
     # The merge goes through merge-exec.sh, the repository's one merge call:
     # it computes its own verdict at the head checked above and merges pinned
     # to it, with the fixed message below.
@@ -609,10 +664,10 @@ do_close() {
             elif grep -Eiq 'HTTP 409|modified' "$T/merge.err"; then why="$PR's head moved after the close-out checked it"
             elif grep -Eiq 'protected|required|review' "$T/merge.err"; then why="a branch rule on $DEFAULT_BRANCH holds the merge"
             fi
-            finish held-ready-waiting 10 "$why; a person who merges roadmap changes merges $PR_URL"
+            ready_waiting "$why; a person who merges roadmap changes merges $PR_URL"
             ;;
         0:merge-refused:*)
-            finish held-ready-waiting 10 "the merge verdict reads ${mline#merge-refused:}; a person who merges roadmap changes merges $PR_URL"
+            ready_waiting "the merge verdict reads ${mline#merge-refused:}; a person who merges roadmap changes merges $PR_URL"
             ;;
         *) fail "the merge of $PR failed: $(lib_scrub < "$T/merge.err" | tr '\n' ' ')" "tick again" ;;
     esac

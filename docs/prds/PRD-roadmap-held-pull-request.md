@@ -208,7 +208,10 @@ opened from one commit that changes no file. Its title, body, branch name
 and commit messages contain none of the content the per-unit work forbids:
 no HTML comment, none of the words shirabe, koto or niwa, no run, session or
 fleet identifier, and no `key=value` line. Until R10 its diff against the
-default branch is empty.
+default branch is empty. The early title and body are replaced before it, or
+a milestone's held pull request, is marked ready: a Conventional Commits
+title, and a body that says what the pull request does, keeps the closing
+line, and has the `---` separator. Text a person already wrote there stays.
 
 **R8. Progress lands while the roadmap is held.** A milestone's status on the
 default branch changes only through its checked verdict, never through a
@@ -390,8 +393,16 @@ record file.
   ready with a diff that is only the roadmap's status move to Done; once it
   merges, the roadmap on the default branch reads Done and the roadmap's
   issue is closed.
+- [ ] When close-out marks the held pull request ready, its title passes a
+  Conventional Commits check and its body passes `shirabe validate --pr-body`
+  and still closes the roadmap's issue.
+- [ ] A milestone whose held pull request still has its early title or body
+  isn't marked ready: the confirm commits nothing and says what to write.
+- [ ] Close-out whose pull request doesn't show the Done commit yet waits for
+  it and never reports its own commit as someone else's change.
 - [ ] Without a recorded merge grant, close-out leaves the pull request ready
-  and unmerged and prints that it waits for whoever merges roadmap changes.
+  and unmerged and prints that it waits for whoever merges roadmap changes,
+  after naming each check that is failing on it.
 - [ ] A reopen that lands while the held pull request is ready leaves it in
   draft with an empty diff, and the manager's next dispatch still runs.
 - [ ] A required check made to fail on the Done commit leaves the held pull

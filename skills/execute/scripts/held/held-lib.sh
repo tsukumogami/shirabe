@@ -599,6 +599,21 @@ held_push_from() {
     return 4
 }
 
+# The sentence an opening body carries until there is work to describe
+# (held-open.sh writes it). A body that still has it hasn't been written yet.
+HL_OPENING_LINE='The description is written when there is work to show.'
+
+# hl_conventional_title <title> -- 0 when the title is a Conventional Commits
+# one whose scope is not an issue number (references/pr-body-conformance.md,
+# PB1), so it can be a squash commit's subject.
+HL_RE_TITLE='^(feat|fix|docs|style|refactor|perf|test|chore|ci|build|revert)(\(([^()]+)\))?!?: +[^ ].*$'
+HL_RE_ISSUE_SCOPE='^([Ii][Ss][Ss][Uu][Ee][-_]?)?#?[0-9]+$'
+hl_conventional_title() {
+    [[ ${1-} =~ $HL_RE_TITLE ]] || return 1
+    local scope="${BASH_REMATCH[3]-}"
+    ! [[ $scope =~ $HL_RE_ISSUE_SCOPE ]]
+}
+
 # ---- a commit through the contents API ----------------------------------------
 #
 # The git data API writer in held-open.sh makes a branch and its start commit

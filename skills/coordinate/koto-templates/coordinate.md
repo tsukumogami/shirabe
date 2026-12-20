@@ -3621,14 +3621,15 @@ line says what to fix, and the next tick runs the check again.
 Closing out the roadmap's held pull request. koto runs `roadmap-held.sh
 close-out` itself: once every milestone closes and every sub-issue of the
 roadmap's issue is closed, it commits the roadmap's move to Done on the held
-branch, checks the diff is only that move, marks the pull request ready and,
-where the posture permits merging, merges it. Merged goes on to the close.
+branch, checks the diff is only that move, writes the pull request's title and
+body, marks it ready and, where the posture permits merging, merges it. Merged
+goes on to the close.
 
 <!-- details -->
 
 Ready but not merged (`held-ready-waiting`) stops at `roadmap_held_blocked`: a
 person who merges roadmap changes merges it, and the next close runs again
-and reads it merged. Every other stop names its blockers in
+and reads it merged. A check failing on it is named there too, and comes first. Every other stop names its blockers in
 `coord/roadmap_held.json`. A failed read or a write that failed part way
 seals nothing and the run stays here: fix what the action's `next=` line
 names and tick again, which finishes the write.
@@ -3649,7 +3650,9 @@ Report what blocks the roadmap's held pull request, the `lines` of
 coord/roadmap_held.json`), and submit `noted: noted`; the loop goes on, and
 the next check or close reads it again. Its `next=` line names who acts: a
 pull request to restore or reopen, a setting to put back, or one ready and
-waiting for a person who merges roadmap changes.
+waiting for a person who merges roadmap changes. A `failing=` line names a
+check failing on that pull request: report it by name, since nobody can merge
+past a required one, and say what it asks for.
 
 ## start_posture
 

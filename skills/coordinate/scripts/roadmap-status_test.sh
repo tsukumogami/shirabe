@@ -1008,7 +1008,7 @@ held_seed() {
     db '.files["acme/widgets"]["main:" + $p] = $r' --arg p "$HRM" \
         --arg r "$(printf '%s\n' "$MVI" | awk -v s="$1" '!d && /^\*\*Status:\*\* In progress$/ { print "**Status:** " s; d = 1; next } { print }')"
     db '.branches["acme/widgets"][$b] = "c000000000000000000000000000000000000009" | .files["acme/widgets"][$b + ":" + $p] = $r
-        | .prs += [{repo: "acme/widgets", number: 9, title: "docs: plugin system", body: "x", state: "OPEN", isDraft: true,
+        | .prs += [{repo: "acme/widgets", number: 9, title: "feat: load plugins", body: "Loads plugins by name.\n\nCloses #41.\n\n---\n\nNotes.", state: "OPEN", isDraft: true,
                     isCrossRepository: false, baseRefName: "main", headRefName: $b, headRefOid: "c000000000000000000000000000000000000009", author: "coord"}]' \
         --arg b "$HB" --arg p "$HRM" --arg r "$MVI"
     mkdir -p "$KOTO_STORE/context/$SR" "$KOTO_STORE/context/fleet-$HF/held/acme/widgets"
@@ -1043,6 +1043,18 @@ held_confirm
 eq "--confirm exits 3 with one next= line" "3 1" "$rc $(grep -c '^next=' <<<"$OUT")"
 eq "  ... nothing committed and the draft left a draft" "0 true" \
     "$(grep -c 'PUT repos' "$GH_DB.calls") $(jq -r '.prs[] | select(.number == 9) | .isDraft' "$GH_DB")"
+
+echo "== --confirm, held: one that still has its opening title and body isn't marked ready =="
+held_seed "In progress"
+db '(.prs[] | select(.number == 9)) |= (.title = "Plugins load by name" | .body = "Closes #41.\n\nThe description is written when there is work to show.\n")'
+held_confirm
+eq "--confirm exits 3, nothing committed, still a draft" "3 0 true" \
+    "$rc $(grep -c 'PUT repos' "$GH_DB.calls") $(jq -r '.prs[] | select(.number == 9) | .isDraft' "$GH_DB")"
+eq "  ... next= says what to write and to confirm again" \
+    "next=write a Conventional Commits title and a body: what the change does, the line \"Closes #41.\", a line holding only ---, then notes for the reviewer on https://github.com/acme/widgets/pull/9 with gh pr edit, then run --confirm MV1 again" "$OUT"
+db '(.prs[] | select(.number == 9)) |= (.title = "feat: load plugins" | .body = "Loads plugins by name.\n\nCloses #41.\n\n---\n\nNotes.")'
+held_confirm
+eq "  ... once written, --confirm goes on" "1|held-edit https://github.com/acme/widgets/pull/9" "$rc|$OUT"
 
 echo "== --confirm, held: a held pull request from another repository is refused =="
 held_seed "In progress"

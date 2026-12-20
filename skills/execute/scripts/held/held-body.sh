@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# held-body.sh -- keep a held pull request's closing line through a body
-# rewrite.
+# held-body.sh -- a held pull request's text: its closing line kept through a
+# body rewrite, and a real title and body before it is marked ready.
 #
 # A held pull request holds its unit because its body closes the unit's
 # issue. A rewrite that drops the line lets go of the unit: GitHub lists no
@@ -10,9 +10,17 @@
 # live body with `check` after. Which issue a pull request closes comes from
 # the fleet's record, never from the old body.
 #
+# A held pull request opens with the issue's title and a body that only closes
+# the issue (held-open.sh). Neither can be a squash commit's message, so the
+# step that marks one ready runs `describe` first when it knows what the pull
+# request does, and `described` when only its author does
+# (references/pr-body-conformance.md has the rule both follow).
+#
 # Usage:
 #   held-body.sh keep  --pr <owner/repo#n | pull request URL> --session <name> --body <file>
 #   held-body.sh check (--pr <owner/repo#n | pull request URL> | --repo <owner/repo> --head <branch>) --session <name>
+#   held-body.sh describe  --pr <owner/repo#n | pull request URL> --session <name> --title <title> --body <file>
+#   held-body.sh described --pr <owner/repo#n | pull request URL> --session <name>
 #
 #   keep   when the record holds the pull request for an issue and <file>
 #          doesn't close that issue, add `Closes #<n>.` (the issue's full
@@ -22,9 +30,17 @@
 #   check  the same question about the live body, read with `gh pr view`. With
 #          --repo and --head the pull request is the one the record holds on
 #          that branch.
+#   describe  give the live pull request the text it lacks. <title> replaces a
+#          title that isn't a Conventional Commits one; <file>, a whole body
+#          with its `---`, replaces the opening body; a body someone wrote
+#          keeps its words and gets <file>'s part from the `---` down when it
+#          has no separator. The closing line is kept as `keep` keeps it. Text
+#          that is already there is left as it is.
+#   described  whether the live title is a Conventional Commits one and the
+#          body is written and has its separator. Writes nothing.
 #
-# With held pull requests off (scripts/held-setting.sh) both answer none and
-# read nothing.
+# With held pull requests off (scripts/held-setting.sh) every mode answers
+# none and reads nothing.
 #
 # A closing line is GitHub's: a closing keyword, an optional colon, and the
 # issue. One inside a code block, a code span or an HTML comment doesn't
@@ -33,15 +49,20 @@
 # Output and exit codes:
 #   0   keep: line=added, line=kept, or line=none when the record holds no
 #       issue for this pull request (it isn't held, or the session has no
-#       fleet). check: closes=<owner/repo#n>, or closes=none
+#       fleet). check: closes=<owner/repo#n>, or closes=none. describe:
+#       text=written, text=kept or text=none. described: text=ok or text=none
 #   1   check: the live body doesn't close the issue; one next= line and a
-#       koto finding
+#       koto finding. described: the title or the body isn't written yet; one
+#       next= line saying what to write
 #   2   a read or a write failed; one next= line
 #   64  usage error
 #
-# Exact gh invocation: gh pr view <n> --repo <owner/repo> --json body --jq .body
+# Exact gh invocations:
+#   gh pr view <n> --repo <owner/repo> --json body --jq .body
+#   gh pr view <n> --repo <owner/repo> --json title,body
+#   gh pr edit <n> --repo <owner/repo> [--title <title>] [--body-file <file>]
 #
-# Requires: bash 3.2+, jq, awk, koto; gh for check.
+# Requires: bash 3.2+, jq, awk, koto; gh for every mode but keep.
 set -uo pipefail
 
 PROG=held-body
@@ -53,22 +74,24 @@ usage_error() {
     echo "$PROG: $*" >&2
     echo "usage: held-body.sh keep --pr <owner/repo#n | URL> --session <name> --body <file>" >&2
     echo "       held-body.sh check (--pr <owner/repo#n | URL> | --repo <owner/repo> --head <branch>) --session <name>" >&2
+    echo "       held-body.sh describe --pr <owner/repo#n | URL> --session <name> --title <title> --body <file>" >&2
+    echo "       held-body.sh described --pr <owner/repo#n | URL> --session <name>" >&2
     exit 64
 }
 
 MODE="${1-}"
-case "$MODE" in keep|check) shift ;; *) usage_error "the first argument is keep or check" ;; esac
-PR=""; SESSION=""; BODY=""; REPO=""; HEAD=""
+case "$MODE" in keep|check|describe|described) shift ;; *) usage_error "the first argument is keep, check, describe or described" ;; esac
+PR=""; SESSION=""; BODY=""; REPO=""; HEAD=""; TITLE=""
 SEEN=" "
 while [ $# -gt 0 ]; do
     case "$1" in
-        --pr|--session|--body|--repo|--head)
+        --pr|--session|--body|--repo|--head|--title)
             [ $# -ge 2 ] || usage_error "$1 needs a value"
             case "$SEEN" in *" $1 "*) usage_error "$1 given more than once" ;; esac
             SEEN="$SEEN$1 "
             case "$1" in
                 --pr) PR="$2" ;; --session) SESSION="$2" ;; --body) BODY="$2" ;;
-                --repo) REPO="$2" ;; --head) HEAD="$2" ;;
+                --repo) REPO="$2" ;; --head) HEAD="$2" ;; --title) TITLE="$2" ;;
             esac
             shift 2
             ;;
@@ -85,10 +108,14 @@ else
     hl_valid_ref "$PR" || usage_error "--pr is not <owner/repo#n> or a pull request URL"
 fi
 [[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || usage_error "--session is not a valid session name"
-if [ "$MODE" = keep ]; then
-    [ -f "$BODY" ] || usage_error "--body names no file"
+case "$MODE" in
+    keep|describe) [ -f "$BODY" ] || usage_error "--body names no file" ;;
+    *) [ -z "$BODY" ] || usage_error "--body is for keep and describe" ;;
+esac
+if [ "$MODE" = describe ]; then
+    hl_conventional_title "$TITLE" || usage_error "--title is not a Conventional Commits title"
 else
-    [ -z "$BODY" ] || usage_error "--body is for keep"
+    [ -z "$TITLE" ] || usage_error "--title is for describe"
 fi
 
 failed() { # failed <message> <next>
@@ -96,7 +123,10 @@ failed() { # failed <message> <next>
     printf 'next=%s\n' "$2"
     exit 2
 }
-none() { if [ "$MODE" = keep ]; then echo "line=none"; else echo "closes=none"; fi; exit 0; }
+none() {
+    case "$MODE" in keep) echo "line=none" ;; check) echo "closes=none" ;; *) echo "text=none" ;; esac
+    exit 0
+}
 
 SETTING=$(bash "$SELF_DIR/../../../../scripts/held-setting.sh" </dev/null 2>/dev/null) || SETTING=""
 [ "$SETTING" = held=on ] || none
@@ -192,21 +222,73 @@ if [ "$MODE" = check ]; then
     exit 1
 fi
 
-if closes "$BODY"; then echo "line=kept"; exit 0; fi
-awk -v line="Closes $REF." '
-    {
-        text[NR] = $0; t = $0; sub(/\r$/, "", t)
-        if (fence != "") { if (t ~ ("^ ? ? ?" fence "+[ \t]*$")) fence = ""; next }
-        if (t ~ /^ ? ? ?(```|~~~)/) { fence = (t ~ /^ *`/) ? "```" : "~~~"; next }
-        if (!at && t ~ /^---[ \t]*$/) at = NR
-    }
-    END {
-        last = at ? at - 1 : NR
-        while (last > 0 && text[last] ~ /^[ \t\r]*$/) last--
-        for (i = 1; i <= last; i++) print text[i]
-        if (last) print ""
-        print line
-        if (at) { print ""; for (i = at; i <= NR; i++) print text[i] }
-    }' "$BODY" >"$T/new" && cat "$T/new" >"$BODY" \
-    || failed "could not write $BODY" "write the body again with the line \"Closes $REF.\" in it"
-echo "line=added"
+# separator <file> -- the line number of its first `---` outside a code
+# block, 0 when it has none.
+separator() {
+    awk '
+        { t = $0; sub(/\r$/, "", t) }
+        fence != "" { if (t ~ ("^ ? ? ?" fence "+[ \t]*$")) fence = ""; next }
+        t ~ /^ ? ? ?(```|~~~)/ { fence = (t ~ /^ *`/) ? "```" : "~~~"; next }
+        t ~ /^---[ \t]*$/ { print NR; found = 1; exit }
+        END { if (!found) print 0 }' "$1"
+}
+
+# add_line <file> -- write the closing line into it, as Part 1's last
+# paragraph.
+add_line() {
+    awk -v line="Closes $REF." -v at="$(separator "$1")" '
+        { text[NR] = $0 }
+        END {
+            last = at ? at - 1 : NR
+            while (last > 0 && text[last] ~ /^[ \t\r]*$/) last--
+            for (i = 1; i <= last; i++) print text[i]
+            if (last) print ""
+            print line
+            if (at) { print ""; for (i = at; i <= NR; i++) print text[i] }
+        }' "$1" >"$T/new" && cat "$T/new" >"$1"
+}
+
+if [ "$MODE" = keep ]; then
+    if closes "$BODY"; then echo "line=kept"; exit 0; fi
+    add_line "$BODY" || failed "could not write $BODY" "write the body again with the line \"Closes $REF.\" in it"
+    echo "line=added"
+    exit 0
+fi
+
+gh pr view "$NUM" --repo "$SLUG" --json title,body </dev/null >"$T/live.json" 2>"$T/err" \
+    && LIVE_TITLE=$(jq -er '.title | strings' "$T/live.json") \
+    && jq -er '.body | strings' "$T/live.json" >"$T/live" || {
+    cat "$T/err" >&2
+    failed "could not read the title and body of $PR" "check gh auth status and the network, then run the step again"
+}
+OPENING=0
+! grep -qF "$HL_OPENING_LINE" "$T/live" || OPENING=1
+AT=$(separator "$T/live")
+
+if [ "$MODE" = described ]; then
+    WANT=""
+    hl_conventional_title "$LIVE_TITLE" || WANT="a Conventional Commits title"
+    if [ "$OPENING" -eq 1 ] || [ "$AT" -eq 0 ]; then
+        WANT="${WANT:+$WANT and }a body: what the change does, the line \"Closes $REF.\", a line holding only ---, then notes for the reviewer"
+    fi
+    [ -n "$WANT" ] || { echo "text=ok"; exit 0; }
+    echo "$PROG: $PR still has the text it was opened with, or text that can't be its squash commit's message" >&2
+    printf 'next=write %s on https://github.com/%s/pull/%s with gh pr edit, then run the step again\n' "$WANT" "$SLUG" "$NUM"
+    exit 1
+fi
+
+set --
+hl_conventional_title "$LIVE_TITLE" || set -- --title "$TITLE"
+if [ "$OPENING" -eq 1 ] || ! grep -q '[^[:space:]]' "$T/live"; then
+    cat "$BODY" >"$T/want"
+elif [ "$AT" -eq 0 ]; then
+    { cat "$T/live"; printf '\n'; tail -n "+$(separator "$BODY")" "$BODY"; } >"$T/want"
+else
+    cat "$T/live" >"$T/want"
+fi
+closes "$T/want" || add_line "$T/want" || failed "could not write the body of $PR" "make TMPDIR writable, then run the step again"
+cmp -s "$T/live" "$T/want" || set -- "$@" --body-file "$T/want"
+[ $# -gt 0 ] || { echo "text=kept"; exit 0; }
+gh pr edit "$NUM" --repo "$SLUG" "$@" </dev/null >&2 \
+    || failed "could not write the title and body of $PR" "check gh auth status and the login's access to $SLUG, then run the step again"
+echo "text=written"
