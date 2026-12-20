@@ -7,6 +7,10 @@
 # task name plan-to-tasks.sh gives it (`step-<N>` for a step plan) and the
 # value is the question's identity, `<session id>/<decision id>`.
 
+# Which child is which step's: koto's list says, never the child's name.
+# shellcheck source=step-child.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/step-child.sh" || exit 2
+
 # pk_tasks <plan>: the PLAN's tasks as plan-to-tasks.sh emits them, one JSON
 # object a line.
 pk_tasks() {
@@ -69,16 +73,39 @@ pk_answer() {
     bash "$self/../../work-on/scripts/decide-first-gate.sh" --answer "$1" "$2"
 }
 
-# pk_children <session>: `<task> <state> <terminal> <failure>` for each
-# child koto lists, the task being the child's name after `<session>.`.
+# pk_label <session> <list> <child>: what a child is parked under. That is
+# the step it belongs to, as <list> (`koto workflows --children`) says; a
+# child that is no step's own (a fix round) goes by its name after
+# `<session>.`.
+pk_label() {
+    local step
+    step=$(sc_step "$2" "$3") || return 2
+    printf '%s\n' "${step:-${3#"$1".}}"
+}
+
+# pk_child_of <session> <list> <label>: the child pk_label gives that label,
+# empty when koto lists none.
+pk_child_of() {
+    local child
+    child=$(sc_child "$2" "$3") || return 2
+    if [ -z "$child" ]; then
+        child=$(printf '%s\n' "$2" | jq -r --arg c "$1.$3" \
+            'first(.[] | select(.name == $c and (has("task_name") | not)) | .name) // ""') || return 2
+    fi
+    printf '%s\n' "$child"
+}
+
+# pk_children <session>: `<label> <state> <terminal> <failure> <child>` for
+# each child koto lists, the label as pk_label gives it.
 pk_children() {
-    local list names name st
+    local list names name label st
     list=$(koto workflows --children "$1") || return 2
     names=$(printf '%s\n' "$list" | jq -r '.[].name') || return 2
     for name in $names; do
+        label=$(pk_label "$1" "$list" "$name") || return 2
         st=$(koto status "$name") || return 2
-        printf '%s\n' "$st" | jq -r --arg t "${name#"$1".}" \
-            '"\($t) \(.current_state) \(.is_terminal) \(.result.status // "none")"' || return 2
+        printf '%s\n' "$st" | jq -r --arg t "$label" --arg c "$name" \
+            '"\($t) \(.current_state) \(.is_terminal) \(.result.status // "none") \($c)"' || return 2
     done
 }
 
@@ -110,7 +137,7 @@ pk_cites() {
 # `.open == false`, and an answer only when decide-first-gate.sh --answer
 # accepts it.
 pk_open_questions() {
-    local parked children q h out="" step
+    local parked children q h out="" child
     parked=$(pk_parked "$1") || return 2
     children=$(pk_children "$1") || return 2
     for q in $(printf '%s\n' "$parked" | awk 'NF == 2 { print $2 }'); do
@@ -118,8 +145,8 @@ pk_open_questions() {
         printf '%s\n' "$h" | jq -e '.open == true' > /dev/null || continue
         case " $out " in *" $q "*) ;; *) out="${out:+$out }$q" ;; esac
     done
-    for step in $(printf '%s\n' "$children" | awk '$2 == "done_waiting" { print $1 }'); do
-        q=$(pk_child_question "$1.$step") || return 2
+    for child in $(printf '%s\n' "$children" | awk '$2 == "done_waiting" { print $5 }'); do
+        q=$(pk_child_question "$child") || return 2
         [ -n "$q" ] || continue
         h=$(pk_history "$q") || return 2
         printf '%s\n' "$h" | jq -e '.open == true' > /dev/null || continue

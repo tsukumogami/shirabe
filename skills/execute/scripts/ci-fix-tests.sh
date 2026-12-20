@@ -45,6 +45,8 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=step-child.sh
+. "$HERE/step-child.sh" || exit 2
 PLUGIN_ROOT_SELF=$(cd "$HERE/../../.." && pwd)
 REVIEW_LEVEL="$PLUGIN_ROOT_SELF/skills/work-on/scripts/review-level.sh"
 COUNTED_KEY=counted_head
@@ -116,8 +118,9 @@ while IFS= read -r child; do
         || undecided "koto context get $child $COUNTED_KEY failed: $(tail -n 1 "$WORK/koto.err")"
     sha=$(printf '%s' "$sha" | tr -d '[:space:]')
     hex40 "$child" "$sha"
-    step=${child#"$SESSION".}
-    if [ "$step" != "$child" ] && [ -s "$WORK/group.jsonl" ]; then
+    step=$(sc_step "$(cat "$WORK/children.json")" "$child") \
+        || undecided "could not read which step $child belongs to"
+    if [ -n "$step" ] && [ -s "$WORK/group.jsonl" ]; then
         last=$(jq -rs --arg s "$step" '[.[] | select(.step == $s and (.event == "landed" or .event == "stopped"))]
             | (.[-1] // {}) | "\(.event // "")=\(.head // "")"' "$WORK/group.jsonl") \
             || undecided "could not read step $step's record in $GROUP_KEY"

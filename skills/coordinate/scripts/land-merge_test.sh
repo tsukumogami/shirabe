@@ -84,6 +84,20 @@ at_land "readable merge:deny close:permit teardown:permit release:permit"
 OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
 eq "the re-read decides: a deny sealed at start, a permit now, merges" "0 acme/widgets 12 $H" "$rc $(cat "$CALLS" 2>/dev/null)"
 
+echo "== the merge's read goes on the authority entries =="
+# The re-read's detail is recorded by authority-refresh.sh --from-detail, which
+# reads nothing more: the merge's one posture read stays its only one.
+at_land
+printf '%s\n' '{"grant_check":{"lookup":"answered","state":"bound","level":"autonomous","grant":["merge-pr"],
+    "held":[{"authority":"merge-pr","since":"2026-09-26T08:00:00Z"}],"level_since":"2026-09-26T07:00:00Z"}}' > "$BT_STATE/posture.json"
+rm -f "$BT_STATE/posture.calls"
+OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
+eq "a merge with the read recorded still merges" "0 acme/widgets 12 $H" "$rc $(cat "$CALLS" 2>/dev/null)"
+eq "  ... with one posture read in all" 1 "$(wc -l < "$BT_STATE/posture.calls" | tr -d ' ')"
+eq "  ... and the read's start entries in the record" "start merge-pr 2026-09-26T08:00:00Z|start autonomous" \
+    "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r '"\(.kind) \(.authority // .level)\(if .authority then " \(.since)" else "" end)"' | jq -Rrs 'split("\n") | map(select(length > 0)) | join("|")')"
+rm -f "$BT_STATE/posture.json"
+
 echo "== never merges =="
 at_land; printf '%s\n' "readable merge:deny close:permit teardown:permit release:permit" > "$BT_STATE/posture"
 never "the posture re-read denies" 10

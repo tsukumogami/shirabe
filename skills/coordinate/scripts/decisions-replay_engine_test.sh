@@ -3,7 +3,7 @@
 # real koto, against records held in each run's own session.
 #
 # The skeleton template holds the decision states and the states whose edges
-# they change (wait, report_facts), cut from STATES_FROM, and a record_find
+# they change (wait, resume_read, report_facts), cut from STATES_FROM, and a record_find
 # state that seals `found` so the run has a record as a real run does; the
 # record itself is seeded into the run's keys (testdata/engine-session.sh).
 # Every state they route to that isn't under test is a terminal, or a
@@ -100,7 +100,7 @@ mkdir -p "$PR/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$P
 
 # --- the skeleton template ---------------------------------------------------------------
 
-UNDER="wait report_facts report_questions decision_next decision_carry decision_take decision_verdict
+UNDER="wait resume_read report_facts report_questions decision_next decision_carry decision_take decision_verdict
 decision_open decision_raise decision_answer decision_evidence escalate escalate_send decision_withdraw
 decision_withdraw_send decision_reply decision_reply_send decision_redirect decision_redirect_send"
 PASSTHROUGH="take_report pick_facts classify_report"
