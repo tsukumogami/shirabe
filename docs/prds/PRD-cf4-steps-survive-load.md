@@ -234,10 +234,13 @@ count as external reads too.
 
 ## Acceptance Criteria
 
-The first five criteria are a manual acceptance run in a sandbox workspace,
-separate from CI, with the host held between load average 25 and 35 by a
-CPU and disk stress tool plus the manager's own dispatched workers, and the
-load average sampled every 30 seconds into the run's log.
+The first five criteria are checked twice, on a host whose own work holds its load
+average at 25 or more; nobody loads a shared host on purpose, and a sample above 35
+counts. Before merge, the real template and koto take one unit through the whole path
+with stubs for GitHub, niwa and Claude Code, and GitHub is blocked for the process
+under test alone. After release, a real manager with five open units makes the full
+run. The load average is sampled every 30 seconds into each run's log, and the pull
+request says what the run before merge doesn't show.
 
 - [ ] A manager with five open units takes one unit from dispatch to worker
       removal, including the teardown steps, and no step produces a timeout
@@ -247,7 +250,7 @@ load average sampled every 30 seconds into the run's log.
       returned within 90 seconds or returned at once, and the session log
       shows no coordinate command moved to the background for running too
       long (R2, R3).
-- [ ] With the host's access to GitHub blocked during a step that reads it,
+- [ ] With access to GitHub blocked during a step that reads it,
       the tick returns within 90 seconds, its directive names GitHub and the
       read, koto reports a temporal condition or a running action rather
       than a corrective one, and the session is still in that state (R2, R4,
@@ -274,7 +277,7 @@ load average sampled every 30 seconds into the run's log.
       directives that cite the 30-second action limit finds none, and setting
       `BOARD_DEADLINE_SECS` and every other formerly capped override above its
       old cap takes effect (R8).
-- [ ] In the manual run, no response carries a pending marker for a budget
+- [ ] In both runs, no response carries a pending marker for a budget
       reason, and no state is visited twice in a row except to wait on a
       worker or a delayed niwa re-read (R9).
 - [ ] Tests that count each unit-path step's external reads with stubs show

@@ -717,14 +717,13 @@ Deliverables:
 #### Phase 3: The launch, measured under load
 
 The choice rests on a launcher that finishes inside koto's 30 seconds on a loaded
-host, so this is settled before anything uses it. It takes the sandbox described
-below and the launcher's claim, detach and wait, run by koto on a template of its
-own. The launcher, its suite and the timing script come first, because they need no
-sandbox.
+host, so this is settled before anything uses it. It takes the launcher's claim,
+detach and wait, run by koto on a template of its own, and a manager's host during
+its own busy spells, as described below.
 
-200 launches are timed at a load average of 25 or more, and the longest is
-recorded beside the load at that moment. A launch is everything the launcher does
-except wait.
+200 launches are timed at a load average of 25 or more, each with the load recorded
+beside it. The longest is reported with its load, the CPU count and the macOS
+version. A launch is everything the launcher does except wait.
 
 - If the longest launch is 30 seconds or more, the step stops and reports.
   Nothing is built on the runner, and the choice in Decision 1 is open again.
@@ -798,34 +797,31 @@ calls to `koto`, `gh` or `shirabe` in a directive aren't covered.
 
 Deliverables:
 
-- the manual acceptance run in the sandbox, with its log, its load and the koto and
-  shirabe versions it ran on
+- one unit taken from dispatch to worker removal by the real template and koto, with
+  stubs for GitHub, niwa and Claude Code, on a busy host, with its log, its load and
+  the koto and shirabe versions it ran on
 
-### The loaded sandbox
+### Measuring on a busy host
 
-The hosts where managers run are shared, so nobody loads them on purpose. The
-launch measurement and the acceptance run use a virtual machine whose own load
-average is raised. A container on Linux won't do: it reads its host's load
-average and would put the load on that host.
+The hosts where managers run are shared, so nobody loads them on purpose. They don't
+need it: their own work takes them past a load average of 25 for long spells. The
+launch measurement and the acceptance run wait for such a spell and never raise the
+load themselves. That is also the load that killed the steps, from other people's
+sessions on 12 CPUs, which a stress tool in a virtual machine would only imitate.
 
-The machine is a macOS guest, like the hosts where the steps were killed, with 4
-CPUs and 8 GB. The cap is what keeps the load off the host, which gives up at
-most those 4 CPUs while a run lasts. Inside it, a stress tool with many CPU
-workers and one small disk worker is adjusted to hold the load average between 25
-and 35.
+The timing script reads the one-minute load before each batch, launches one at a time
+while it is 25 or more, and otherwise waits. It collects its 200 launches over as many
+spells as that takes.
 
-The launch measurement needs only koto, `jq`, git, the branch and the stress tool in
-the guest. Its template runs the launcher on a script that sleeps, so it needs no niwa
-instance and no sign-in. The acceptance run needs niwa, Claude Code and `gh` as well,
-and its instances are made inside the guest.
+The acceptance run before merge needs nobody's sign-in. The real template and the real
+koto take one unit from dispatch to worker removal, with stubs that take as long as the
+real reads do under load. GitHub is blocked for the process under test alone, with a
+`gh` that never returns; the host's network and firewall stay as they are.
 
-Three things can't be shown there. The load is made by a tool and the sandbox's
-own workers, not by other people's sessions. It falls on 4 CPUs, where the hosts
-have 12, so a pass is the stricter result and a failure has to be read with the
-CPU count beside it. And Linux isn't shown under load: there the suites run in CI
-only. If a macOS guest doesn't fit on the machine available, a Linux one is used,
-and then how long a launch takes on a loaded macOS host stays unshown and the
-report says so.
+That run doesn't show real workers, real reads under load, or whether a manager's
+session would move a command to the background. The full run does, with a real manager
+and five open units, and it is made after release. Linux isn't shown under load in
+either: there the suites run in CI only.
 
 ## Security Considerations
 

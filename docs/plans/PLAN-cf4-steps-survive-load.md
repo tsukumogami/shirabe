@@ -157,38 +157,34 @@ of seconds, because seconds depend on the host.
 **Group**: step-runner
 
 **Goal**: The choice of a shell runner rests on one number: how long its launcher
-takes, apart from its wait, when the host is loaded. This issue gets that number in
-the sandbox, before anything is built on it. It makes the launcher part of
-`step-run.sh` and what times it, which need no sandbox, and then takes the figure in
-one. koto runs the launcher on a template of its own.
+takes, apart from its wait, when the host is loaded. This issue gets that number
+before anything is built on it. It makes the launcher part of `step-run.sh` and the
+script that times it, then takes the figure on a manager's host while that host is
+busy with its own work. koto runs the launcher on a template of its own.
 
 **Acceptance Criteria**:
 
-- [ ] Before any sandbox is used, a suite shows the launcher right on an ordinary
-  host: one run for two launchers at once, a run that outlives its killed launcher,
-  and a wait that ends on time. The timing script has gone through ten launches there,
-  whose figures count for nothing
-- [ ] The timing needs a guest with bash, `jq`, git, koto, this branch and a load tool,
-  and nothing else: no niwa, no niwa instance, no Claude Code, no `gh`, no sign-in
-- [ ] The sandbox is the capped guest the DESIGN describes, its own one-minute load
-  average held at 25 or more; the shared host is neither loaded nor measured, and a host
-  that happens to be busy doesn't count
-- [ ] 200 launches are timed there, each one an action koto runs in a `koto next`,
-  and the pull request gives the longest, the load average at that moment, the CPU
-  count and the guest's system
+- [ ] A suite shows the launcher right whatever the load: one run for two launchers at
+  once, a run that outlives its killed launcher, and a wait that ends on time
+- [ ] The timing script reads the one-minute load average before each batch, launches
+  one at a time and only while it reads 25 or more, and otherwise waits. It never
+  raises the load itself, and it keeps its tally between busy spells
+- [ ] 200 launches are timed that way, each one an action koto runs in a `koto next`,
+  with the load average recorded beside each. Launches made below 25 aren't counted
+- [ ] The pull request gives the longest launch with its load, the CPU count and the
+  macOS version
 - [ ] The launcher timed is the one that ships. If its claim, detach or wait changes
   in a later issue, the 200 launches are timed again before the pull request is
   ready
 - [ ] The launch's share and the wait's share are timed apart, and the detached
   script is still running after its launcher has returned
-- [ ] If the longest launch alone takes 30 seconds or more, the work stops and
-  reports: issues 4 to 9 aren't started, because a shorter wait can't fix it
+- [ ] If any launch alone takes 30 seconds or more, the work stops and reports the
+  figures: nothing is built on the runner, because a shorter wait can't fix it
 - [ ] If only the longest launch and the wait together reach 30 seconds, the wait is
   shortened and 200 launches are timed again until they don't
 - [ ] If the longest launch is over 3 seconds, the measured figure replaces the 3 that
   the tick's ceiling allows each launcher, and issue 7's suite uses it
-- [ ] Without a sandbox the issue isn't done: it ends blocked, naming what is
-  missing, and no figure from another host stands in for it
+- [ ] No figure taken on a quiet host stands in for the 200
 
 **Dependencies**: Blocked by <<ISSUE:1>>
 
@@ -393,37 +389,47 @@ they wait for and exit 75, and the same command run again gives the result.
 
 **Type**: code
 
-### Issue 9: test(coordinate): a manager on a loaded host takes a unit from dispatch to worker removal with no step timing out
+### Issue 9: test(coordinate): one unit goes from dispatch to worker removal on a busy host with no step timing out
 
 **Repo**: tsukumogami/shirabe
 
 **Group**: step-runner
 
-**Goal**: The acceptance run, by hand, in the sandbox of issue 3, with five open units
-and the one-minute load average held between 25 and 35 and sampled every 30
-seconds.
+**Goal**: A run before merge that needs nobody's sign-in. The real template and the
+real koto take one unit from dispatch to worker removal, with five units open in the
+record and stubs in place of GitHub, niwa and Claude Code, on a manager's host during
+a busy spell. The full run, a real manager with five real workers, is made after
+release and isn't part of this plan.
 
 **Acceptance Criteria**:
 
-- [ ] One unit goes from dispatch to worker removal, teardown steps included, and
-  the session's log holds no koto timeout, no gate exit of -1, no failure from a
-  budget running out and no exit code that no transition matches
-- [ ] Every `koto next` and every manager command returned within 90 seconds, and no
-  coordinate command was moved to the background for running too long
+- [ ] The run starts only while the one-minute load average reads 25 or more, and
+  samples it every 30 seconds. A run with a sample below 25 is done again, not
+  counted; one above 35 counts. Nothing is started to raise the load
+- [ ] One unit goes from dispatch to worker removal, teardown steps included, with
+  stubs that take as long as the real reads do on a loaded host, and the session's log
+  holds no koto timeout, no gate exit of -1, no failure from a budget running out and
+  no exit code that no transition matches
+- [ ] Every `koto next` and every manager command returned within 90 seconds
 - [ ] No state was visited twice in a row except to wait on a worker, a delayed niwa
   listing or a read still running, and no step was run again by hand to repair it
-- [ ] With the guest's traffic to GitHub dropped during a step that reads it, the tick
-  returns within 90 seconds, names GitHub and the read, and reports a condition to
-  wait on, with the session in the same state
+- [ ] With a `gh` that never returns, given to the process under test alone, during a
+  step that reads GitHub, the tick returns within 90 seconds, names GitHub and the
+  read, and reports a condition to wait on, with the session in the same state. The
+  host's network and firewall aren't touched
 - [ ] Five more ticks while it is blocked change neither the state nor one byte of the
   holdings record, and raise no question
-- [ ] After access is back, one prompt carries the run on, with no override, evidence
+- [ ] Once `gh` answers again, one tick carries the run on, with no override, evidence
   or record edit
+- [ ] A practice niwa workspace on the host is used only for what the stubs can't show,
+  and the pull request says what that was, or that none was needed
 - [ ] The pull request gives the load samples' lowest and highest value and, beside
-  them, the koto and shirabe versions the run used, then the CPU count, the longest
-  tick, the longest manager command, and what the sandbox can't show
-- [ ] Every load sample of the run lies between 25 and 35; a run with one outside is
-  done again, not counted
+  them, the koto and shirabe versions, the CPU count, the longest tick and the longest
+  manager command
+- [ ] The pull request says plainly what the run doesn't show: real workers, real
+  GitHub, niwa and Claude Code reads under load, a manager session deciding by itself
+  whether to background a command, and Linux under load. It says the full run after
+  release covers the first three
 
 **Dependencies**: Blocked by <<ISSUE:2>>, <<ISSUE:7>>, <<ISSUE:8>>
 
@@ -479,11 +485,12 @@ graph TD
 ### Order
 
 Issue 1, then 2, in the first pull request. In the second: 3, 4, 5, 6, then 7 and 8,
-then 9. Only two points need the sandbox: the second half of 3, and 9. Issue 3 starts
-with what doesn't, the launcher, its suite and the timing script, so that the sandbox
-is asked for once there is something to time. Nothing else moves ahead of the figure:
-the stand-ins, the template and the hand-over are all built on the runner, and the
-figure can end the work. Issues 4 to 8 run on stubs and need no sandbox.
+then 9. Only two points need a busy host: the 200 launches of issue 3, and 9. The
+runner, the template and the hand-over wait for the figure, because it can end the
+work. If the host stays quiet for long, what would serve any runner goes ahead
+meanwhile: the rules by which the stand-ins tell a read from a write, and the suite
+that works out each chain's ceiling, each with its tests. Issues 4 to 8 run on stubs
+at any load.
 
 Issues 7 and 8 don't need each other, and everything else is the critical path. Issues 6
 and 7 must reach main together: with the budgets gone and a state
@@ -501,7 +508,7 @@ does little when GitHub is. Only the second protects them from being killed.
 
 ### While the first pull request is open
 
-It waits for nobody: not for the sandbox, and not for #2793, #2862, #2883 or #2896.
+It waits for nobody: not for a busy host, and not for #2793, #2862, #2883 or #2896.
 Where it meets them in a script (`dispatch-worker.sh`, `coord-log.sh`,
 `land-merge.sh`, `land-check.sh`), whichever lands later merges main.
 
@@ -509,43 +516,24 @@ Nothing of the second is built meanwhile. Its branch is cut from main once the f
 is merged, because it needs the scripts of issue 1. `/execute` run without `--merge`
 from this worktree opens the first pull request and the coordination one, then ends
 at `paused-awaiting-merges` and prints the command that resumes it. Whoever merges
-runs that command afterwards. The first pull request needs no sandbox and no niwa
+runs that command afterwards. The first pull request needs no niwa
 instance: its checks are suites with stubs, run where the repository's other suites
 run.
 
-### The sandbox
+### The busy host
 
-Issues 3 and 9 need a host at a load average of 25 or more, and nobody loads a shared
-one on purpose. Both run in the capped guest the DESIGN describes: macOS, 4 CPUs, 8
-GB, its own load raised inside it. A machine nobody else is using is the better place
-for it. On a shared one it takes at most those 4 CPUs, at a quiet hour.
+Issues 3 and 9 need a load average of 25 or more. A manager's host reaches that often
+by its own work, and nobody raises it on purpose: both issues watch the load and work
+only while it is there.
 
-For issue 3 it needs little:
+For issue 3 that takes bash, `jq`, git, koto and a checkout of the second pull
+request's branch. Its template runs the launcher on a script that sleeps, so it reads
+neither GitHub, niwa nor Claude Code. Launches go one at a time, so the measurement
+adds next to nothing to the load it measures.
 
-- a tool that runs a capped guest, installed on the machine with its owner's
-  agreement
-- bash, `jq`, git and koto in the guest, and a checkout of the second pull request's
-  branch, which holds the launcher, its template and the timing script
-- a stress tool with CPU workers and one small disk worker, adjusted to hold the load
-- the load average written to a log every 30 seconds
-
-It needs no niwa and no niwa instance. The template only runs the launcher on a script
-that sleeps, so nothing in it reads GitHub, niwa or Claude Code, and nobody signs in.
-
-For issue 9 it needs as well:
-
-- niwa, Claude Code and `gh`, with sign-ins a person makes inside the guest; no
-  credential is copied in or logged
-- a niwa workspace inside the guest, where the manager and its five workers get their
-  instances; none is made on the machine that runs the guest
-- a repository to practise on, where the manager may merge, and five small units
-- a firewall rule in the guest that drops GitHub's traffic instead of refusing it, so
-  that a read hangs
-
-The guest can't show contention from other people's sessions, or the behaviour on 12
-CPUs: the same load average on 4 is the harder case. Linux under load isn't shown
-either, or macOS if only a Linux guest fits; the pull request says which. If no guest
-can be had, the second pull request stops at issue 3.
+Issue 9 uses the suites' stubs, the real template and the real koto, in a record and a
+session of its own. GitHub is blocked for the process under test alone, with a `gh`
+that never returns.
 
 ### Keeping issue 7 reviewable
 
