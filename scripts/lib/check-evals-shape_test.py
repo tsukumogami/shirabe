@@ -220,6 +220,9 @@ class Fixture:
         self.skill = skill
         write(self.path("scripts/check-handoff.sh"), "#!/bin/sh\nexit 0\n", 0o755)
         write(self.path("scripts/release-eval-check.sh"), "#!/bin/sh\nexit 0\n", 0o755)
+        write(self.path("scripts/check-handoff.routes.tsv"), "# from, to, suite\n"
+              "deliver\texecute\tskills/deliver/scripts/a_test.sh\n"
+              "deliver\texecute\tskills/deliver/scripts/b_test.sh\tB_SECTION/2\n")
         os.makedirs(self.path("scripts/lib"))
         shutil.copy(RUNNER, self.path("scripts/lib/script-cases.py"))
         write(self.path("skills/%s/SKILL.md" % skill), "# %s\n" % skill)
@@ -395,10 +398,16 @@ class ContainmentTest(unittest.TestCase):
             "scripts/check-handoff.sh --all execute",
             "scripts/check-handoff.sh deliver;id execute",
             "scripts/check-handoff.sh deliver nosuchskill",
+            "scripts/check-handoff.sh deliver",
+            "scripts/check-handoff.sh deliver execute contract contract",
+            "scripts/check-handoff.sh deliver execute nosuchpart",
+            "scripts/check-handoff.sh deliver execute b_test.sh",
+            "scripts/check-handoff.sh deliver execute b_test.sh.3-of-2",
         ]
         for run in runs:
             with self.subTest(run=run):
-                handoff = run.split(" ")[-1] if run.startswith("scripts/check-handoff.sh") \
+                words = run.split(" ")
+                handoff = words[2] if words[0] == "scripts/check-handoff.sh" and len(words) > 2 \
                     else "execute"
                 rc, out = self.fx.check([script_case(handoff=handoff, run=run)])
                 self.assertEqual(rc, 1, out)
@@ -412,6 +421,52 @@ class ContainmentTest(unittest.TestCase):
     def test_a_contained_run_passes_both(self):
         rc, out = self.fx.check([script_case()])
         self.assertEqual(rc, 0, out)
+
+
+class HandoffPartsTest(unittest.TestCase):
+    """A hand-off split over cases by part has a case for every part."""
+
+    PARTS = ("contract", "a_test.sh", "b_test.sh.1-of-2", "b_test.sh.2-of-2")
+
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(self.fx.close)
+
+    def check(self, *parts):
+        return self.fx.check([
+            script_case("case-%d" % i, id=i,
+                        run=" ".join(["scripts/check-handoff.sh deliver execute", part]).strip())
+            for i, part in enumerate(parts)])
+
+    def test_a_case_per_part_passes(self):
+        rc, out = self.check(*self.PARTS)
+        self.assertEqual(rc, 0, out)
+
+    def test_each_missing_part_is_named(self):
+        for part in self.PARTS:
+            with self.subTest(part=part):
+                rc, out = self.check(*[p for p in self.PARTS if p != part])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("none runs its part `%s`; add a case whose `run` is "
+                              "`scripts/check-handoff.sh deliver execute %s`" % (part, part), out)
+                self.assertEqual(out.count("none runs its part"), 1, out)
+
+    def test_a_case_with_no_part_runs_them_all(self):
+        rc, out = self.check("", "a_test.sh")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_table_the_parts_cant_be_read_from_is_refused(self):
+        row = "deliver\texecute\tskills/deliver/scripts/%s\n"
+        for table, rule in (
+                (row % "a_test.sh\tB_SECTION", "is not from, to, suite and an optional"),
+                (row % "a_test.sh\tB_SECTION/0", "is not from, to, suite and an optional"),
+                (row % "a_test.sh" + row % "x/a_test.sh", "two suites of one file name"),
+                ("# none\n", "from deliver to execute no suite")):
+            with self.subTest(table=table):
+                write(self.fx.path("scripts/check-handoff.routes.tsv"), table)
+                rc, out = self.check("contract")
+                self.assertEqual(rc, 1, out)
+                self.assertIn(rule, out)
 
 
 class OneLimitTest(unittest.TestCase):

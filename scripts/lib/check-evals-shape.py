@@ -24,8 +24,13 @@ skill. It checks the file the eval harness reads without running it:
     applies before it executes a case, checked by the same function
     (containment) against the repository two directories above the skill's
     directory, so both refuse a case with the same rule text;
-  - a script entry whose `run` is `scripts/check-handoff.sh <from> <to>`
-    has <from> the skill whose file holds it and <to> its `handoff`;
+  - a script entry whose `run` is `scripts/check-handoff.sh <from> <to>`,
+    with or without a <part>, has <from> the skill whose file holds it and
+    <to> its `handoff`;
+  - a hand-off whose cases name a <part> has a case for every part of it
+    (`contract` and each suite or slice scripts/check-handoff.routes.tsv gives
+    it), or one that names none and so runs them all: splitting a hand-off
+    over cases, or adding a suite to a split one, leaves nothing unrun;
   - `tier`, when present, is 1 or 2, so the field holds one of two values;
   - every tier-2 entry (`tier` other than 1) names the behaviour it exercises
     in `behaviour`, a kebab-case slug, and each behaviour has exactly one entry
@@ -249,6 +254,22 @@ class Repo:
         _, problem = self._cases.containment(run, self._index, self.root)
         return problem
 
+    def unrun_parts(self, frm, to, parts):
+        """The parts of a hand-off that none of `parts`, the ones its cases name, runs."""
+        if None in parts:
+            return []
+        known, problem = self._cases.handoff_parts(frm, to, self.root)
+        # A problem has been reported on each case already, by containment().
+        return [] if problem is not None else [p for p in known if p not in parts]
+
+
+def handoff_run(run):
+    """(from, to, part or None) for a `run` of the hand-off check, else None."""
+    words = [w for w in run.split(" ") if w] if non_empty_string(run) else []
+    if len(words) not in (3, 4) or os.path.normpath(words[0]) != HANDOFF_SCRIPT:
+        return None
+    return words[1], words[2], words[3] if len(words) == 4 else None
+
 
 def check_script_case(where, entry, skill, repo):
     problems = []
@@ -264,9 +285,9 @@ def check_script_case(where, entry, skill, repo):
         problem = repo.containment(run)
         if problem is not None:
             problems.append("%s: %s" % (where, problem))
-        words = [w for w in run.split(" ") if w]
-        if os.path.normpath(words[0]) == HANDOFF_SCRIPT and len(words) == 3:
-            frm, to = words[1], words[2]
+        checked = handoff_run(run)
+        if checked is not None:
+            frm, to, _ = checked
             if frm != skill:
                 problems.append("%s: its `run` checks the hand-off from `%s`, a skill other than "
                                 "`%s`, whose file holds the case" % (where, frm, skill))
@@ -298,6 +319,7 @@ def check(path, skill_md):
     root = os.path.dirname(os.path.dirname(skill_dir))
     repo = Repo(root)
     handoffs = {}
+    edges = {}
     ids = {}
 
     for index, entry in enumerate(evals):
@@ -323,6 +345,9 @@ def check(path, skill_md):
             problems.extend(check_script_case(where, entry, skill, repo))
             if non_empty_string(entry.get("handoff")):
                 handoffs.setdefault(entry["handoff"], []).append(where)
+            checked = handoff_run(entry.get("run"))
+            if checked is not None:
+                edges.setdefault(checked[:2], set()).add(checked[2])
             if not tier_ok(entry):
                 problems.append("%s: `tier` is 1 or 2 (absent means 1), not %s"
                                 % (where, json.dumps(entry.get("tier"))))
@@ -348,6 +373,11 @@ def check(path, skill_md):
     problems.extend(check_release_subset(path, evals))
     target_problems, targets = check_targets(path, skill_dir, root, handoffs)
     problems.extend(target_problems)
+    for frm, to in sorted(edges):
+        for part in repo.unrun_parts(frm, to, edges[frm, to]):
+            problems.append("%s: the hand-off from `%s` to `%s` is split over cases, and none runs "
+                            "its part `%s`; add a case whose `run` is `%s %s %s %s`"
+                            % (path, frm, to, part, HANDOFF_SCRIPT, frm, to, part))
     return problems, targets
 
 
