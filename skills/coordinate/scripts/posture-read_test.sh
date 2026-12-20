@@ -987,6 +987,13 @@ eq "  ... a credential-shaped reason is withheld, naming only its authority" '["
 if grep -q ghp_abcdefghij "$T/d.json"; then bad "  ... and its text is nowhere in the detail" "$(cat "$T/d.json")"; else ok "  ... and its text is nowhere in the detail"; fi
 eq "  ... held and grant are as before" "merge-pr,close-issue,cut-release|merge-pr,close-issue,cut-release" \
     "$(jq -r '.grant_check | "\([.held[].authority] | join(","))|\(.grant | join(","))"' "$T/d.json")"
+# A token the 200-character cut would split is still caught: the credential
+# test reads the whole reason before the cut.
+STRADDLE=$(jq -nr '("y" * 190) + " ghp_abcdefghijklmnopqrstuvwxyz0123"')
+answer "$(gate_doc | jq -c --arg h "$STRADDLE" '.grant |= map(if .authority == "merge-pr" then .reason = $h | .reason_source = "dispatch" else . end)')"
+eq "reasons: a token straddling the cut is withheld" 'readable merge:permit close:permit teardown:confirm release:permit|null|["merge-pr"]' \
+    "$(read_s "$GF")|$(jq -c '.grant_check.reasons' "$T/d.json")|$(jq -c '.grant_check.reasons_withheld' "$T/d.json")"
+if grep -q ghp_abc "$T/d.json"; then bad "  ... and no part of it is in the detail" "$(cat "$T/d.json")"; else ok "  ... and no part of it is in the detail"; fi
 for patch in '.grant[0].reason = 7 | .grant[0].reason_source = "dispatch"' '.grant[0].reason = "x" | .grant[0].reason_source = "telepathy"' \
              '.grant[0].reason = "\u0007\u0008 " | .grant[0].reason_source = "dispatch"' '.grant[0].reason_source = "dispatch"'; do
     answer "$(gate_doc "$patch")"
