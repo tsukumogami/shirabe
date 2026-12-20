@@ -4263,7 +4263,8 @@ session's login, then back to `pick_facts`; a dropped write goes to `wait`
 with the way forward in `failure_reason`. With held pull requests
 on, a confirmed take also opens the milestone's draft pull request on
 `docs/milestone-<n>` and records it in `coord/held.json`; a branch another
-holds or contests goes to `release_milestone` the same way.
+holds or contests goes to `release_milestone` the same way, where the login
+stays on the issue when the other session works under it too.
 
 ## dispatch
 
@@ -6987,8 +6988,10 @@ Nothing owed passes at once.
 Another account took the roadmap's issue at the same time, or another
 session holds its pull request (`coord/roadmap_held.json`). Run the command in
 `coord/release.json`'s `remove`, which removes only this session's login, and
-tick again with no evidence. The run then ends declined, naming the other
-account.
+tick again with no evidence. When the session that holds it works under this
+same login, nothing is owed and the state passes on its own: the assignment is
+theirs too, so leave it. The run then ends declined, naming the other account
+or the pull request.
 
 ## release_milestone
 
@@ -6997,7 +7000,9 @@ account took it at the same time, or it stands paused with no worker. Run the
 command in `coord/release.json`'s `remove` and tick again with no evidence;
 once the read-back shows the login gone, the run goes back to `pick_facts`.
 With held pull requests on, the draft `coord/held.json` records for the
-issue is closed then too.
+issue is closed then too. When this run yielded to another session of the same
+login, nothing is owed and the state passes on its own: that session holds the
+issue by the same assignment, so don't remove it.
 
 ## done
 

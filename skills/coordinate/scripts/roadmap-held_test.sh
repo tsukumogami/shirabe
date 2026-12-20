@@ -302,6 +302,16 @@ next=acme/widgets#150 holds acme/widgets#100; hand the roadmap back
 '
 run check
 eq "held-check's withdraw declines: 3" "3 declined acme/widgets#150" "$RC $(out held) $(out yielded_to)"
+put coord/takes.json '[{"issue":"acme/widgets#100","action":"took","login":"coord","time":"t"}]'
+run check
+eq "  ... and the login is still owed back" took "$(ctx coord/takes.json | jq -r 'last | .action')"
+stand held-check 4 'login=keep
+state=withdrawn
+yielded_to=acme/widgets#150
+next=acme/widgets#150 holds acme/widgets#100; hand the roadmap back
+'
+run check
+eq "a withdraw to the login's own pull request declines and keeps the login" "3 kept coord" "$RC $(ctx coord/takes.json | jq -r 'last | .action + " " + .login')"
 stand held-check 3 'next=the record does not hold acme/widgets#200
 '
 run check

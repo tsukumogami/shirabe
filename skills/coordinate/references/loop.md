@@ -277,7 +277,8 @@ run the add-assignee command `coord/take.json` names, which adds only this
 session's login, and submit `write: ran`; the state reads it back. Held or
 closed goes back to `pick_facts` with no write, and another account taking it
 at the same time sends the run through `release_milestone`, which removes this
-session's login. The run's takes and hand-backs are in `coord/takes.json`;
+session's login. A run that yields to another session of its own login removes
+nothing, since the assignment is that session's too. The run's takes and hand-backs are in `coord/takes.json`;
 the roadmap's own issue is taken the same way at `take_roadmap`, and handed
 back before the run stops or hands over.
 

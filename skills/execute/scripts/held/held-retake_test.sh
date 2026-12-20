@@ -226,6 +226,10 @@ for way in local api; do
     db --arg b "$BR" '.prs += [{repo: "o/r", number: 30, state: "OPEN", author: "octo", baseRefName: "main", headRefName: $b, closes: []}]'
     open --fleet "$B" --next-name
     check "$way: a branch a live pull request uses stays contested, and next= names it" '[ "$RC" = 3 ] && one_next && grep -q "^next=.*o/r#30" <<<"$OUT" && ! grep -q "delete" <<<"$OUT" && [ "$(tip "$BR")" = "$OLD" ]'
+    check "$way: the login stays while its own pull request uses the branch" 'has login=keep'
+    db '(.prs[] | select(.number == 30)).author = "alice"'
+    open --fleet "$B" --next-name
+    check "$way: and doesn't when the pull request is another account's" '[ "$RC" = 3 ] && has "contested=$BR" && ! has login=keep'
 done
 
 # --- two takes of one leftover ----------------------------------------------
@@ -240,7 +244,17 @@ for way in local api; do
     db --arg b "$BR" '.race = [{repo: "o/r", number: 19, state: "OPEN", author: "octo", baseRefName: "main", headRefName: $b, closes: ["o/r#5"]}]'
     open --fleet "$B"
     check "$way race: the second take yields to the first's pull request" '[ "$RC" = 4 ] && has "yielded_to=o/r#19" && one_next'
+    check "$way race: the login stays assigned, since the winner uses it" 'has login=keep'
     check "$way race: and leaves no pending entry that would adopt it later" '! [ -e "$KST/sessions/fleet-$B/ctx/pending/o/r/$BR.json" ]'
+done
+
+# The same race lost to another account: the login holds nothing, so it isn't kept.
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "race-other-$way" "$way"
+    db --arg b "$BR" '.race = [{repo: "o/r", number: 19, state: "OPEN", author: "alice", baseRefName: "main", headRefName: $b, closes: ["o/r#5"]}]'
+    open --fleet "$B"
+    check "$way race: a take lost to another account doesn't keep the login" '[ "$RC" = 4 ] && has "yielded_to=o/r#19" && ! has login=keep'
 done
 
 # at_once <way> <args...> -- fleet B takes the unit, and fleet A's whole take
@@ -293,6 +307,7 @@ for way in local api; do
         MID=$(tip "$BR$name")
         open --fleet "$B" --next-name
         check "$way just pushed: $BR$name is contested, not a leftover" '[ "$RC" = 3 ] && has "contested=$BR$name" && [ "$(tip "$BR$name")" = "$MID" ] && [ -z "$(open_prs)" ]'
+        check "$way just pushed: the login stays, as the other take may be its own" 'has login=keep'
         open --fleet "$A" --next-name
         check "$way just pushed: and the take that pushed $BR$name finishes" '[ "$RC" = 0 ] && [ "$(open_prs)" = "$BR$name" ]'
     done

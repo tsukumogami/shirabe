@@ -417,6 +417,16 @@ removes its `pending` entry, reads the issue again and yields to the pull
 request it finds (exit 4). The same holds on a numbered name, so `<branch>` and
 `<branch>-2` don't both end up held.
 
+**The login stays with the winner.** The assignment names an account, not a
+fleet, so on one login the fleet that yields and the fleet that won share it,
+and removing it would unassign the winner. `held-open.sh` and `held-check.sh`
+print `login=keep` on exit 3 or 4 when the pull request that holds the unit,
+or the one using a contested branch, was opened by the fleet's own login, and
+when a contested branch has no open pull request, since another take may be
+about to open one. The caller then withdraws its own pull request and leaves
+the assignment. When another account won, the line is absent and the caller
+removes its login as before.
+
 `held-check.sh --pr owner/repo#n` is the same re-read, run before the unit's
 first work push. `held-release.sh --pr owner/repo#n` closes a held pull request
 unmerged and marks it `released`. Every read also reconciles: a record entry
@@ -832,7 +842,9 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
    Each node pull request is added with `held-plan.sh add`. `coord-merge.sh`
    asks `held-plan.sh merge-ready` before marking the held pull request ready
    and merging it.
-6. **Release.** The assignment work's release step calls `held-release.sh`.
+6. **Release.** The assignment work's release step calls `held-release.sh`. A
+   run that yielded with `login=keep` owes no unassignment, so its release step
+   writes nothing to the issue.
 7. **A fleet with no record.** `held-read.sh` classes every closing pull request
    by the fleet's login as `cant-tell`; the skill prints them and takes another
    unit or reports that nothing is free.

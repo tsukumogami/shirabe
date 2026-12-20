@@ -334,6 +334,7 @@ check_reads() {
         0) ;;
         3|4)
             [ -n "$(line yielded_to "$T/check")" ] && say "yielded_to=$(line yielded_to "$T/check")"
+            if [ "$(line login "$T/check")" = keep ]; then takes_keep "$RMI"; fi
             finish held-declined 3 "$(line next "$T/check")"
             ;;
         *) fail "the race check of $PR failed: $(lib_scrub < "$T/check.err" | tr '\n' ' ')" "$(line next "$T/check")" ;;
@@ -478,6 +479,7 @@ do_take() {
         3|4)
             [ -n "$(line yielded_to "$T/open")" ] && say "yielded_to=$(line yielded_to "$T/open")"
             [ -n "$(line contested "$T/open")" ] && say "contested=$(line contested "$T/open")"
+            if [ "$(line login "$T/open")" = keep ]; then takes_keep "$RMI"; fi
             finish held-declined 3 "$(line next "$T/open")"
             ;;
         *) fail "held-open.sh failed for $RMI: $(lib_scrub < "$T/open.err" | tr '\n' ' ')" "$(line next "$T/open")" ;;

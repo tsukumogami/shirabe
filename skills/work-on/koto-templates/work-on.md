@@ -5167,7 +5167,9 @@ koto context get {{SESSION_NAME}} work/release_write
 ```
 
 That prints `gh issue edit <n> --repo <owner/repo> --remove-assignee <login>`.
-Run it once; remove no other account and write nothing else to the issue.
+Run it once; remove no other account and write nothing else to the issue. Run
+it only when this state stopped for you: a run whose unit went to another
+session of the same login passes through without stopping, and the login stays.
 Then tick again (`koto next {{SESSION_NAME}} --no-cleanup`): the `release`
 gate reads the issue back and the run ends at done_blocked once your login is
 gone. If it still shows your login, or the read failed, do what the gate's
@@ -5264,7 +5266,9 @@ pull request: a free unit's draft is opened on this branch and recorded as
 `work/held_pr`, and a unit this fleet already holds is reused. When it printed
 `held=bail` or `held=failed`, submit your status with `detail` set to its
 `holder=`, `pr=` and `next=` lines as printed: koto routes the run to
-`release_issue` rather than on, and those lines are the reason.
+`release_issue` rather than on, and those lines are the reason. When the unit
+went to another session of the same login, `release_issue` leaves the login on
+the issue, since it's how that session holds it.
 
 ## setup_free_form
 

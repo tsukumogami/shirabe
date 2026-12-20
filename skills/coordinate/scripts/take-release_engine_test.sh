@@ -280,6 +280,18 @@ from_to release_milestone pick_facts && ok "  ... and once the login is gone goe
 eq "  ... nothing to close: no pull request was opened" 0 "$(held_calls '^held-release')"
 keep_writes
 
+echo "== H5a. held=on: a milestone yielded to the login's own other session keeps the login =="
+held_start held-same-login '["coord"]'
+printf 'yielded_to=acme/widgets#150\nlogin=keep\nnext=acme/widgets#150 holds acme/widgets#101; take another unit\n' > "$FX/open.out"; echo 4 > "$FX/open.rc"
+to_milestone_write > /dev/null
+run_cmd coord/take.json add
+at --with-data '{"write":"ran"}' > /dev/null
+from_to release_milestone pick_facts && ok "the run passes release_milestone on its own" || bad "the run passes release_milestone on its own" "$(now_at)"
+eq "  ... with no command that removes the login" "" "$(ctx coord/release.json | jq -r '.remove // empty')"
+eq "  ... the login still assigned, recorded as kept" '["coord"] #100:adopted #101:took #101:kept' "$(assignees 101) $(takes)"
+case "$(ctx failure_reason)" in *"it yielded to acme/widgets#150"*) ok "  ... the reason names the winner" ;; *) bad "  ... the reason names the winner" "$(ctx failure_reason)" ;; esac
+keep_writes
+
 echo "== H6. held=on: a hand-back closes the held pull request =="
 held_start held-release '["coord"]'
 to_milestone_write > /dev/null

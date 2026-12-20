@@ -10,9 +10,11 @@
 #   R1. a roadmap issue already the login's opens the roadmap's held pull
 #       request at roadmap_held_take, on docs/roadmap-100, recorded in
 #       coord/held.json, and the start goes on to reconcile;
-#   R2. held-open's yield to another session's pull request declines the run
+#   R2. held-open's yield to another account's pull request declines the run
 #       at release_roadmap_declined, which hands the issue back and ends
 #       declined;
+#   R2a. a yield to a pull request of the same login (login=keep) ends the run
+#       declined with the login still assigned and no command to remove it;
 #   R3. a dispatch passes roadmap_held_check between dispatch_check and
 #       take_milestone while the held pull request is open and linked;
 #   R4. a closed held pull request stops the dispatch at
@@ -132,7 +134,7 @@ eq "  ... and coord/held.json maps the issue to its pull request" '{"acme/widget
 eq "  ... the detail reads held-taken" held-taken "$(ctx coord/roadmap_held.json | jq -r .verdict)"
 keep_writes
 
-echo "== R2. a yield to another session's pull request declines the run =="
+echo "== R2. a yield to another account's pull request declines the run =="
 held_start r2 Planned
 printf 'yielded_to=acme/widgets#150\nnext=acme/widgets#150 holds acme/widgets#100; take another roadmap\n' > "$FX/open.out"; echo 4 > "$FX/open.rc"
 eq "the start holds at release_roadmap_declined" release_roadmap_declined "$(at)"
@@ -140,6 +142,15 @@ case "$(ctx failure_reason)" in *"acme/widgets#150"*) ok "  ... the reason names
 run_cmd coord/release.json remove
 eq "  ... and once the login is gone ends declined" done_declined "$(at)"
 eq "  ... nothing recorded in coord/held.json" "" "$(ctx coord/held.json | jq -r '.["acme/widgets#100"] // empty' 2>/dev/null)"
+keep_writes
+
+echo "== R2a. a yield to the login's own other session leaves the login assigned =="
+held_start r2a Planned
+printf 'yielded_to=acme/widgets#150\nlogin=keep\nnext=acme/widgets#150 holds acme/widgets#100; take another roadmap\n' > "$FX/open.out"; echo 4 > "$FX/open.rc"
+eq "the start ends declined at once" done_declined "$(at)"
+eq "  ... with no command that removes the login" "" "$(ctx coord/release.json | jq -r '.remove // empty')"
+eq "  ... the login still assigned, recorded as kept" '["coord"] adopted kept' \
+    "$(jq -c '.issues[] | select(.number == 100) | .assignees' "$GH_DB") $(ctx coord/takes.json | jq -r 'map(.action) | join(" ")')"
 keep_writes
 
 echo "== R3. a dispatch passes the held check =="

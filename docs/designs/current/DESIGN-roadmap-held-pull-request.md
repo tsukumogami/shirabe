@@ -378,8 +378,10 @@ four check states, each a default action running `roadmap-held.sh <sub>
   `take_roadmap`'s take-own, which both went to `start_posture` before:
   `held-off` and `held-taken` go to `start_posture`; `held-declined` goes to
   `release_roadmap_declined` (outcome `held`), which hands the assignment
-  back and ends at `done_declined`. Take-done keeps its route: a roadmap
-  already Done has nothing to hold.
+  back and ends at `done_declined`. When the holder works under the same
+  login, `held-open.sh` or `held-check.sh` prints `login=keep` and the run
+  records nothing owed, so the assignment the holder depends on stays.
+  Take-done keeps its route: a roadmap already Done has nothing to hold.
 - `roadmap_held_check`, after `dispatch_check`'s ok: `held-off` and
   `held-ok` go to `take_milestone`; `held-declined` to
   `release_roadmap_declined`; `held-closed`, `held-merged-early`,

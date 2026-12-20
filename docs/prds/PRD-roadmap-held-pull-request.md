@@ -181,8 +181,10 @@ success.
 **R3. A roadmap held elsewhere is declined.** When a closing pull request of
 the roadmap's issue isn't listed as held in the fleet's record, the manager
 declines the roadmap, prints the pull request's URL, and drives nothing: it
-assigns nothing, opens nothing, and dispatches nothing. A closed, unmerged
-pull request doesn't hold the roadmap.
+assigns nothing, opens nothing, and dispatches nothing. A manager that had
+already assigned the issue when it lost the race removes its login only when
+the holder is another account: on a shared login the assignment is the
+holder's too. A closed, unmerged pull request doesn't hold the roadmap.
 
 **R4. A roadmap held by this fleet is resumed.** When the fleet's record
 lists a closing pull request of the roadmap's issue as held, a manager of

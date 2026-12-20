@@ -313,6 +313,17 @@ tick
 eq "held release: done_blocked once the login is gone" done_blocked "$(state)"
 eq "  ... held-release closed the held pull request once" 1 "$(held_calls "^held-release --pr acme/widgets#9 --session $SESS$")"
 only_own_writes "held release"
+
+echo "== held=on: a run that yielded to the login's other session stops blocked =="
+held_read holder=free
+open_run '{}'
+agent_runs work/take_write
+submit '{"write":"ran"}'
+printf yes | k context add "$SESS" work/held_keep >/dev/null 2>&1
+submit '{"status":"blocked","detail":"holder=other"}'
+eq "held keep: done_blocked with no hold" done_blocked "$(state)"
+eq "  ... no --remove-assignee" 0 "$(log_has 'remove-assignee')"
+eq "  ... the login stays assigned" '["me"]' "$(jq -c '[.data.repository.issue.assignees.nodes[].login]' "$GHD/claim.json")"
 unset SHIRABE_HELD_PR
 
 finish

@@ -417,13 +417,20 @@ check "take: a second take reuses the held pull request and opens nothing" eval 
 take_case take-other ".here = \"o/r\" | .prs = [$(pr o/r 9 alice)]"
 take on --topic export --repo o/r
 check "take: another's claim is a bail naming it, nothing opened" eval 'rc_is 3 && has held=bail && grep -q "^pr=o/r#9 class=other" <<<"$OUT" && grep -q "^next=" <<<"$OUT" && [ "$(ctx work/held_take)" = bail ] && ! [ -e "$KST/sessions/$S/ctx/work/held_pr" ] && not_called "pr create"'
+check "take: another account's claim keeps no assignment" eval '! [ -e "$KST/sessions/$S/ctx/work/held_keep" ]'
 take_case take-canttell ".here = \"o/r\" | .prs = [$(pr o/r 9 octo)]"
 take on --topic export --repo o/r
 check "take: a claim the fleet can't tell is its own is a bail saying so" eval 'rc_is 3 && has held=bail && grep -q "^next=the fleet can.t tell o/r#9 is its own" <<<"$OUT" && not_called "pr create"'
+check "take: a claim of the login's own keeps the assignment" eval '[ "$(ctx work/held_keep)" = yes ]'
 
 take_case take-withdrew ".here = \"o/r\" | .race = [$(pr o/r 19 octo)]"
 take on --topic export --repo o/r
 check "take: a lower-numbered claim that appears as the draft opens makes it withdraw: a bail" eval 'rc_is 3 && has held=bail && has yielded_to=o/r#19 && [ "$(ctx work/held_take)" = bail ] && ! [ -e "$KST/sessions/$S/ctx/work/held_pr" ] && called "pr close 20 --repo o/r"'
+check "take: and the login, which the winner uses, stays" eval 'has login=keep && [ "$(ctx work/held_keep)" = yes ]'
+take_case take-keep-cleared '.here = "o/r"'
+held_seed "$S" work/held_keep yes
+take on --topic export --repo o/r
+check "take: a ready take clears an earlier bail's keep" eval 'rc_is 0 && has held=ready && ! [ -e "$KST/sessions/$S/ctx/work/held_keep" ]'
 
 take_case take-cross-free '.here = "o/other"'
 take on --topic export --repo o/other

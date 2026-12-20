@@ -149,6 +149,14 @@ You don't have to clean it up: any fleet can take the unit again.
 
 Nothing here deletes a branch or force-pushes.
 
+## When two sessions take the same unit
+
+The pull request with the lower number keeps the unit. The other session closes
+its own, names the one it yielded to and works on something else. When both
+sessions run under one login, the issue stays assigned to that login, because
+the session that kept the unit holds it by the same assignment. When another
+account kept it, the session that yields removes its own login.
+
 ## When the last push of a plan fails
 
 `/execute` ends a plan with one commit that deletes the PLAN and updates the

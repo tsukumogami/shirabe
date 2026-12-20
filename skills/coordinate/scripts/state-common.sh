@@ -1287,3 +1287,31 @@ lib_findings_owed() {
 # The one reader of the record's state, whichever store the run is on
 # (state-read.sh); every script that sources this file gets it.
 [ -n "${RS_LOADED:-}" ] || . "$HERE/state-read.sh"
+
+# The run's own takes, coord/takes.json: take-check.sh's header has its shape.
+# These need the caller's ctx_get, ctx_put and $T.
+takes_load() { ctx_get coord/takes.json "$T/takes.json" || echo '[]' > "$T/takes.json"; }
+# takes_add <issue> <action> <login>: append an entry, unless the issue's
+# latest entry already records the same action.
+takes_add() {
+    takes_load
+    jq -c --arg i "$1" --arg a "$2" --arg l "$3" --arg t "$(lib_now)" '
+        if ([.[] | select(.issue == $i)] | last | .action) == $a then .
+        else . + [{issue: $i, action: $a, login: $l, time: $t}] end' "$T/takes.json" > "$T/takes.new" \
+        || lib_die2 "coord/takes.json is not a JSON array"
+    ctx_put coord/takes.json "$T/takes.new"
+}
+# owed <issue>: the login this run took or adopted <issue> under, when no
+# later entry released or kept it; prints nothing otherwise.
+owed() {
+    takes_load
+    jq -r --arg i "$1" '[.[] | select(.issue == $i and (.action | IN("took", "adopted", "released", "kept")))] | last
+        | if . != null and (.action | IN("took", "adopted")) then .login else empty end' "$T/takes.json" || lib_die2 "coord/takes.json is not a JSON array"
+}
+# takes_keep <issue>: the login's assignment is another session's now, so
+# nothing is owed back for it.
+takes_keep() {
+    local l
+    l=$(owed "$1") || exit 2
+    [ -z "$l" ] || takes_add "$1" kept "$l"
+}

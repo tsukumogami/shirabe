@@ -48,9 +48,11 @@
 #   waiting                  the state holds for its evidence
 #
 # coord/takes.json is a JSON array of {issue, action, login, time}, action one
-# of took, adopted, crowded, released. A release acts only on an issue whose
-# latest took, adopted or released entry is took or adopted, so a run that
-# never reached a take releases nothing.
+# of took, adopted, crowded, released, kept. A release acts only on an issue
+# whose latest entry, crowded ones aside, is took or adopted, so a run that
+# never reached a take releases nothing. `kept` says the login stays assigned
+# because another of its sessions holds the issue: a login is assigned once,
+# so removing it would unassign that session too.
 #
 # Held pull requests (scripts/held-setting.sh prints held=on) add three steps
 # to the take and the hand-back, and nothing else; with the setting off none
@@ -67,7 +69,9 @@
 #     held-open.sh on branch docs/milestone-<n>: exit 0 records the pull
 #     request in coord/held.json and confirms the take; exit 3 or 4 (another
 #     holds the unit, or the branch is contested) is take-crowded, so
-#     release_milestone hands the assignment back and the pick moves on.
+#     release_milestone hands the assignment back and the pick moves on. When
+#     held-open.sh prints login=keep the assignment is recorded as kept, and
+#     release_milestone passes with nothing to hand back.
 #   - a hand-back confirmed by its read-back runs held-release.sh on the pull
 #     request coord/held.json holds for the issue, after the unassign.
 #
@@ -130,25 +134,6 @@ roadmap_issue() {
     ctx_get coord/roadmap_issue "$T/rmi" && RMI=$(tr -d '\n\r' < "$T/rmi")
     [ "$RMI" = none ] && RMI=
     [ -z "$RMI" ] || [[ $RMI =~ $RE_REF ]] || lib_die2 "the roadmap's frontmatter issue [$RMI] is not owner/repo#n"
-}
-
-takes_load() { ctx_get coord/takes.json "$T/takes.json" || echo '[]' > "$T/takes.json"; }
-# takes_add <issue> <action> <login>: append an entry, unless the issue's
-# latest entry already records the same action.
-takes_add() {
-    takes_load
-    jq -c --arg i "$1" --arg a "$2" --arg l "$3" --arg t "$(lib_now)" '
-        if ([.[] | select(.issue == $i)] | last | .action) == $a then .
-        else . + [{issue: $i, action: $a, login: $l, time: $t}] end' "$T/takes.json" > "$T/takes.new" \
-        || lib_die2 "coord/takes.json is not a JSON array"
-    ctx_put coord/takes.json "$T/takes.new"
-}
-# owed <issue>: the login this run took or adopted <issue> under, when no
-# later entry released it; prints nothing otherwise.
-owed() {
-    takes_load
-    jq -r --arg i "$1" '[.[] | select(.issue == $i and (.action == "took" or .action == "adopted" or .action == "released"))] | last
-        | if . != null and .action != "released" then .login else empty end' "$T/takes.json" || lib_die2 "coord/takes.json is not a JSON array"
 }
 
 # tok <token>: the token with each issue written owner/repo/n, since koto's
@@ -224,6 +209,7 @@ held_open() {
             ctx_put coord/held.json "$T/held.new"
             ;;
         3|4)
+            if [ "$(line login "$T/open")" = keep ]; then takes_keep "$1"; fi
             printf '%s\n' "$STATE: $1 is not this fleet's to hold$(sed -n 's/^yielded_to=/: it yielded to /p; s/^contested=/: the branch is contested, /p' "$T/open" | sed -n 1p); next: $(line next "$T/open")" > "$T/reason"
             ctx_put failure_reason "$T/reason"
             finish "take-crowded $1"

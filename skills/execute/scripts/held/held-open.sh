@@ -92,6 +92,13 @@
 #       its own pull request was closed) and one next= line
 #   64  usage (one next= line)
 #
+# On 3 and 4 the output also carries login=keep when the fleet's login goes
+# on holding the issue although this open doesn't: the pull request that holds
+# it is the login's (class cant-tell), or the branch is contested and the
+# login's, or nobody's yet, as when another session of the login is about to
+# open. A login is assigned once however many sessions use it, so a caller
+# that reads it leaves the assignment on the issue.
+#
 # Every next= line carries only checked values: repositories, numbers and
 # branch names. No title or body is printed.
 #
@@ -183,6 +190,12 @@ trap 'rm -rf "$T"' EXIT
 pr_url() {
     gh pr view "$1" --repo "$SLUG" --json url --jq .url </dev/null
 }
+# read_login: the fleet's login into LOGIN, or exit 2.
+read_login() {
+    LOGIN=$(gh api user --jq .login </dev/null) || fail "gh api user failed" 2 "$NEXT_RETRY"
+    [[ $LOGIN =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]] || fail "gh api user returned an unusable login" 2 "$NEXT_RETRY"
+}
+
 # finish_held <n>: record, drop the pending entry, re-check, and report.
 finish_held() {
     local n="$1" url rc=0 out
@@ -220,8 +233,7 @@ done
 case "$RC" in
     0)
         AT=$(printf '%s' "$PENDING" | jq -r '.created_at')
-        LOGIN=$(gh api user --jq .login </dev/null) || fail "gh api user failed" 2 "$NEXT_RETRY"
-        [[ $LOGIN =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]] || fail "gh api user returned an unusable login" 2 "$NEXT_RETRY"
+        read_login
         LIST=$(gh pr list --repo "$SLUG" --head "$TARGET" --state open \
             --json number,author,createdAt,isCrossRepository,headRefName --limit 100 </dev/null) \
             || fail "gh pr list failed for $SLUG head $TARGET" 2 "$NEXT_RETRY"
@@ -236,6 +248,7 @@ case "$RC" in
             1) finish_held "$MATCH" ;;
             *)
                 say "several open pull requests on $SLUG head $TARGET match the pending entry"
+                printf 'login=keep\n'
                 while IFS= read -r m; do printf 'pr=%s#%s\n' "$SLUG" "$m"; done <<<"$MATCH"
                 printf 'next=close all but one of the pull requests on %s head %s, then run held-open.sh again\n' "$SLUG" "$TARGET"
                 exit 3
@@ -263,6 +276,12 @@ claimants() {
         | sort -n -k1,1 -k2,2 | awk '{ print $3 }'
 }
 
+# keep_for <owner/repo#n>: login=keep when the read classes that pull request
+# as the login's own.
+keep_for() {
+    awk -v p="pr=$1" '$1 == p && $2 == "class=cant-tell" && $NF != "via=roadmap" { f = 1 } END { if (f) print "login=keep" }' <<<"$READ"
+}
+
 read_issue
 HOLDER=$(sed -n 's/^holder=//p' <<<"$READ" | sed -n 1p)
 MINE=$(awk '/^pr=/ && !/ via=roadmap/ && / class=mine / { sub(/^pr=/, "", $1); print $1; exit }' <<<"$READ")
@@ -281,6 +300,7 @@ case "$HOLDER" in
         HELD_BY=$(awk '/^pr=/ && / class=(other|cant-tell) / { sub(/^pr=/, "", $1); print $1 }' <<<"$READ" | sed -n 1p)
         say "$ISSUE is not free ($HOLDER)"
         if [ -n "$HELD_BY" ]; then
+            keep_for "$HELD_BY"
             printf 'next=%s holds %s; take another unit\n' "$HELD_BY" "$ISSUE"
         else
             printf 'next=another account is assigned to %s; take another unit\n' "$ISSUE"
@@ -312,13 +332,22 @@ contested() {
     if [ -n "$win" ]; then
         say "$TARGET is contested and $win holds $ISSUE"
         printf 'yielded_to=%s\n' "$win"
+        keep_for "$win"
         printf 'next=%s holds %s; take another unit\n' "$win" "$ISSUE"
         exit 4
     fi
     say "origin's $TARGET is a branch this fleet doesn't hold"
     printf 'contested=%s\n' "$TARGET"
     branch_prs
-    open=$(printf '%s' "$PRS" | jq -r '[.[] | select(.state == "OPEN") | .number] | sort | .[0] // empty')
+    open=$(printf '%s' "$PRS" | jq -r '[.[] | select(.state == "OPEN")] | sort_by(.number) | .[0] // empty | "\(.number) \(.author.login // "")"')
+    case "$(sed -n 's/^holder=//p' <<<"$READ" | sed -n 1p)" in
+        assigned-elsewhere) ;;
+        *)
+            [ -z "$open" ] || read_login
+            [ -n "$open" ] && [ "${open#* }" != "$LOGIN" ] || printf 'login=keep\n'
+            ;;
+    esac
+    open=${open%% *}
     if [ -n "$open" ]; then
         printf "next=origin's %s is a branch this fleet can't tell is its own: the open pull request %s#%s uses it; a person checks whose it is, and the take moves to another unit\n" "$TARGET" "$SLUG" "$open"
     else
@@ -331,7 +360,7 @@ contested() {
 # TARGET, into PRS.
 branch_prs() {
     PRS=$(gh pr list --repo "$SLUG" --head "$TARGET" --state all \
-        --json number,state,headRefOid,headRefName,isCrossRepository --limit 100 </dev/null) \
+        --json number,state,author,headRefOid,headRefName,isCrossRepository --limit 100 </dev/null) \
         || fail "gh pr list failed for $SLUG head $TARGET" 2 "$NEXT_RETRY"
     PRS=$(printf '%s' "$PRS" | jq -c --arg h "$TARGET" 'if type != "array" then error("not an array") else . end
         | map(select(.isCrossRepository == false and .headRefName == $h and (.number | type) == "number"))' 2>/dev/null) \

@@ -39,6 +39,9 @@
 #       assign the issue itself (no work/took_issue key: a free-form or
 #       plan-backed run, or one that found the issue already its own) or when
 #       it opened a pull request (pr_url is set): the assignment is kept.
+#       With the setting on it is kept too when the run yielded to another
+#       session of the same login (held-take.sh's work/held_keep): the login
+#       is assigned once, so removing it would unassign that session.
 #       Otherwise it runs `unit-claim.sh verify-release` and exits with its
 #       code: 0 the login is gone, 13 still assigned, 2 the read failed.
 #
@@ -191,6 +194,10 @@ case "$MODE" in
             [ -z "$HELD_PR" ] || release_held
             echo "this run did not assign the issue; nothing to hand back"; exit 0; }
         koto context exists "$S" pr_url >/dev/null && { echo "this run opened a pull request; the assignment stays"; exit 0; }
+        if held_on && koto context exists "$S" work/held_keep >/dev/null; then
+            [ -z "$HELD_PR" ] || release_held
+            echo "another session of this login holds the issue; the assignment stays"; exit 0
+        fi
         need_uc
         OUT=$(bash "$UC" verify-release --issue "$ISSUE" 2>&1)
         RC=$?

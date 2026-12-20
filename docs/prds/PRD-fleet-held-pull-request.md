@@ -218,7 +218,9 @@ without finishing.
   either read shows another closing pull request with a lower number, the
   fleet closes its own, marks it withdrawn in its record, reports which pull
   request it yielded to, and doesn't work that issue. The lower number keeps
-  the unit.
+  the unit. The issue's assignment stays when the fleet that keeps the unit
+  works under the same login, since removing it would unassign that fleet too;
+  a fleet that yields to another account removes its own login.
 - **R10.** The early pull request carries only ordinary content: a title taken
   from the unit's issue title, a body saying it closes that issue and that the
   description is written when there is work to show, and a branch whose only

@@ -24,6 +24,11 @@
 #     else is bail, printing the read's holder= and pr= lines and a next=
 #     line naming the take in the issue's own repository.
 #
+# A bail also records work/held_keep when the login goes on holding the issue
+# through another session's pull request (held-open's login=keep, or in the
+# other repository a claim of class cant-tell). /work-on's release_issue then
+# leaves the assignment on the issue. A ready take clears it.
+#
 # A claim of class cant-tell (the fleet's login, a pull request the record
 # doesn't list) is never taken: it reads as another holder, and next= says the
 # fleet can't tell that pull request is its own.
@@ -102,6 +107,16 @@ failed() {
     exit 2
 }
 
+# keep <yes|"">: record or clear work/held_keep.
+keep() {
+    if [ -n "$1" ]; then
+        put work/held_keep yes || failed "could not record work/held_keep in session $SESSION" "check that the session store can write session $SESSION, then run held-take.sh again"
+    elif "$KOTO_CMD" context exists "$SESSION" work/held_keep >/dev/null 2>&1; then
+        "$KOTO_CMD" context remove "$SESSION" work/held_keep >/dev/null 2>&1 \
+            || failed "could not clear work/held_keep in session $SESSION" "check that the session store can write session $SESSION, then run held-take.sh again"
+    fi
+}
+
 SETTING=$(bash "$TOP/scripts/held-setting.sh" 2>/dev/null) \
     || failed "the held pull request setting can't be read" "set SHIRABE_HELD_PR to on or off in the environment the session starts with"
 if [ -z "$ISSUE" ]; then
@@ -148,10 +163,12 @@ if [ "$ISSUE_REPO" = "$REPO" ]; then
             [ -n "$PR" ] || failed "held-open.sh named no pull request" "run held-take.sh again"
             put work/held_pr "$PR" \
                 || failed "could not record work/held_pr in session $SESSION" "check that the session store can write session $SESSION, then run held-take.sh again"
+            keep ""
             store ready
             printf 'held=ready\n%s\n' "$OUT"
             exit 0 ;;
         3|4)
+            keep "$(grep -x 'login=keep' <<<"$OUT")"
             store bail
             # held-open names the refusal; the read names who holds it. A
             # read that fails here adds nothing: the refusal stands.
@@ -178,10 +195,12 @@ RC=0
 OUT=$(bash "$READ_BIN" --issue "$ISSUE" --session "$SESSION") || RC=$?
 [ "$RC" -eq 0 ] || { put work/held_take failed || true; printf 'held=failed\n%s\n' "$OUT"; exit 2; }
 if awk '/^pr=/ && / class=mine / && !/ via=roadmap/ { f = 1 } END { exit !f }' <<<"$OUT"; then
+    keep ""
     store ready
     printf 'held=ready\n%s\n' "$OUT"
     exit 0
 fi
+keep "$(grep -E '^pr=[^ ]+ class=cant-tell ' <<<"$OUT" | grep -v ' via=roadmap$')"
 store bail
 printf 'held=bail\n%s\n' "$OUT"
 CT=$(awk '/^pr=/ && / class=cant-tell / { sub(/^pr=/, "", $1); print $1; exit }' <<<"$OUT")
