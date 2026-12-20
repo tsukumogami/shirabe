@@ -298,14 +298,27 @@
 # its branch is set (Done; on v4 the word the status table gives `finished`)
 # and committed through the contents API with the blob read with it (no
 # force), only when that changes the file. A change to the roadmap that would
-# then reach outside TAG's section, against the default branch's copy, exits
-# 3 with one next= line and commits nothing. A draft is marked ready, it
+# then reach outside TAG's section, against the copy the branch started from,
+# exits 3 with one next= line and commits nothing; what landed on the default
+# branch since isn't the pull request's change. A draft is marked ready, it
 # prints `held-edit <url>` and exits 1, with nothing synced. Once that pull
 # request has merged, --confirm needs no pending row: the default branch must
 # read TAG done, the verdict-owed and rework rows go, the record is written,
 # and the issue sync runs. With the setting off, no issue, no fleet, or no
 # entry for the issue, --confirm is as above. Test hook: RS_HELD_READ names a
 # stand-in for held-read.sh.
+# A held pull request changes only its milestone's section, so landing it
+# leaves the roadmap's generated table and graph (and on v4 its Progress rows)
+# as they were. With the setting on, a --confirm that finds TAG done and no
+# other roadmap edit pending regenerates them from the default branch's copy,
+# and when that changes anything opens a roadmap pull request with only that
+# change, on coordinate/roadmap-status-<tag>-<second>, prints `table-edit
+# <url>` and writes it as TAG's Side effects row, Action `roadmap-status`.
+# --confirm TAG removes that row once the pull request merged (1 while it's
+# open, or closed unmerged, which --drop removes) and looks again, since
+# another milestone may have landed meanwhile. A failure only warns: the
+# confirmation stands, and the next --confirm or the roadmap's close-out
+# corrects the table.
 # --owe-completed is the reconcile pass's write (reconcile-owe.sh): it reads
 # the roadmap at the default branch's head and, on a roadmap/v4 roadmap,
 # writes a verdict-owed Work row, Who and Next as --unit writes them, for
@@ -355,7 +368,10 @@
 #           gh api --method GET repos/R/issues/comments/<id>               (--confirm)
 #           gh api --method GET repos/R/contents/<roadmap>?ref=<default>    (--confirm)
 #           gh api user --jq .login                                        (--confirm, a pull request's comment)
-#           gh pr view N --repo R --json state,headRefName                 (--verdict, --reopen, run again)
+#           gh pr view N --repo R --json state,headRefName                 (--verdict, --reopen, run again;
+#                                                                          --confirm of a table edit)
+#           gh api --method GET repos/R/compare/<default>...<held branch>  (--confirm, held: the merge base)
+#           gh api --method GET repos/R/contents/<roadmap>?ref=<that base> (--confirm, held)
 #           gh api --method GET repos/R/contents/CLAUDE.md --jq .content   (--verdict, --reopen: the opt-in)
 #           gh api --method GET repos/R/contents/<roadmap>?ref=<branch>    (the Progress commit)
 #           gh pr view N --repo R --json state,headRefName                 (--unit on v4: a pending edit)
@@ -565,6 +581,13 @@ open_pr() {
         || { echo "$PROG: opening the pull request failed: $(lib_scrub < "$WD/w.err")" >&2; exit 11; }
     PR_NUM=${PR_URL##*/}
     [[ $PR_NUM =~ $RE_NUM ]] || lib_die2 "gh pr create printed no pull request URL"
+}
+# pr_state <n>: PR_ST, pull request N's state (OPEN, MERGED, CLOSED), read
+# with its branch into $WD/fold-pr.json.
+pr_state() {
+    gh pr view "$1" --repo "$REPO" --json state,headRefName > "$WD/fold-pr.json" 2> "$WD/pv.err" < /dev/null \
+        || lib_die2 "cannot read pull request #$1: $(lib_scrub < "$WD/pv.err")"
+    PR_ST=$(jq -r '.state // ""' "$WD/fold-pr.json")
 }
 # pending_refuse: one roadmap pull request at a time, since two would
 # conflict in the generated sections.
@@ -1113,58 +1136,6 @@ block_edit() {
             if (inprog) { more = 0; flush_progress() }
         }' > "$1" || lib_die2 "awk failed"
 }
-# status_row_edit <src> <out> <status>: SRC with TAG's milestone moved to
-# STATUS on a roadmap/v4 roadmap, and nothing else: its block's **Status:**
-# reads STATUS, and so does the Status cell of each row naming TAG in the
-# first table under `## Progress` with a Status column (its first cell the
-# milestone's tag, `Feature N` and `Milestone N` naming each other, followed
-# by its end, `:` or a space). The one edit of a v4 status that --unit,
-# --verdict and --reopen share. Values reach awk through the environment,
-# which takes them as written. TAG's block is HEAD_TAG under RM_SECTION (call
-# words_read first). OUT has LF endings; the caller restores CRLF ones.
-status_row_edit() {
-    local mnum=
-    [[ $HEAD_TAG =~ ^(Feature|Milestone)\ ([0-9]+)$ ]] && mnum=${BASH_REMATCH[2]}
-    tr -d '\r' < "$1" | RS_TAG="$HEAD_TAG" RS_NUM="$mnum" RS_SECTION="## $RM_SECTION" RS_STATUS="$3" awk '
-        BEGIN { tag = ENVIRON["RS_TAG"]; num = ENVIRON["RS_NUM"]; sect = ENVIRON["RS_SECTION"]; status = ENVIRON["RS_STATUS"] }
-        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-        # names(cell): the row names TAG.
-        function names(c,   t, rest) {
-            c = trim(c)
-            if (num != "" && match(c, /^(Feature|Milestone) [0-9]+/)) {
-                t = substr(c, 1, RLENGTH); rest = substr(c, RLENGTH + 1)
-                if (substr(t, index(t, " ") + 1) != num) return 0
-            } else {
-                if (index(c, tag) != 1) return 0
-                rest = substr(c, length(tag) + 1)
-            }
-            return (rest == "" || rest ~ /^[: \t]/)
-        }
-        /^## / {
-            h = $0; sub(/[ \t]+$/, "", h); infeat = (h == sect); inblock = 0
-            inprog = (h == "## Progress") && !tabled; intable = 0; col = 0
-            print; next
-        }
-        infeat && /^### / { inblock = (index($0, "### " tag ": ") == 1); print; next }
-        inblock && /^\*\*Status:\*\*/ { print "**Status:** " status; next }
-        inprog && /^\|/ {
-            n = split($0, c, "|")
-            if (!intable) {
-                intable = 1
-                for (i = 2; i < n; i++) if (trim(c[i]) == "Status") col = i
-                if (col) tabled = 1
-                print; next
-            }
-            if (col && col < n && trim(c[2]) !~ /^:?-+:?$/ && names(c[2])) {
-                c[col] = " " status " "
-                line = c[1]; for (i = 2; i <= n; i++) line = line "|" c[i]
-                print line; next
-            }
-            print; next
-        }
-        inprog && intable { intable = 0; if (col) inprog = 0 }
-        { print }' > "$2" || lib_die2 "awk failed"
-}
 # v4_move <status> <trigger>: V4_TO, the word the status table moves TAG
 # from STATUS to on TRIGGER (lib_status_move). A move the table doesn't list
 # is refused (65) naming the milestone, its status and the trigger, before
@@ -1255,19 +1226,25 @@ section_blank() {
 # word the table gives `finished`), committed through the contents API with
 # the file's blob read with it (held-lib.sh hl_contents_commit, never a
 # force) only when that changes the file; a roadmap whose difference from the
-# default branch's would then reach outside TAG's section is refused (3, one
-# next= line, nothing committed), and so is a pull request that still has the
+# copy the branch started from (the one at its merge base with the default
+# branch) would then reach outside TAG's section is refused (3, one next=
+# line, nothing committed), and so is a pull request that still has the
 # title or body it was opened with (held-body.sh described), since only
 # whoever did the work can describe it. A draft is marked ready, `held-edit <url>`
 # is printed, and it exits 1: the default branch doesn't show the edit yet,
 # and nothing is synced. A merged one sets HELD_MERGED, which lets --confirm
 # go on with no pending row. With the setting off, no issue, no fleet, or no
-# record entry for the issue, it returns and --confirm is unchanged.
+# record entry for the issue, it returns and --confirm is unchanged; so it is
+# while a roadmap pull request of TAG's verdict, its reopen or the table and
+# graph is pending, since that one, not the held one, is what to confirm.
 HELD_MERGED=0
 held_confirm() {
-    local line issue fleet read list entry num state view cross draft url branch crlf=0 next
+    local line issue fleet read list entry num state view cross draft url branch crlf=0 next base
     line=$(bash "$HERE/../../../scripts/held-setting.sh" < /dev/null 2> /dev/null) || line=""
     [ "$line" = held=on ] || return 0
+    jq -e --arg t "$TAG" --arg h "$(refresh_how)" "$JQ_TAG_KEY"'
+        any(.[]; (.unit | tag_key) == ($t | tag_key) and ((.action | startswith("milestone-")) or .how_to_confirm == $h))' \
+        "$WD/pending.json" > /dev/null && return 0
     lib_roadmap_at "$DEFAULT_BRANCH" "$WD/roadmap.md"
     case $? in 0) ;; 1) lib_die2 "$(lib_roadmap_where) is not on $DEFAULT_BRANCH" ;; *) lib_die2 "cannot read $ROADMAP_READ" ;; esac
     issue=$(bash "$HERE/../../roadmap/scripts/roadmap-issues.sh" resolve "$WD/roadmap.md" "$TAG" 2> /dev/null)
@@ -1326,9 +1303,20 @@ held_confirm() {
         [ "$crlf" = 1 ] && { sed 's/$/\r/' "$WD/held.new" > "$WD/held.crlf" && mv "$WD/held.crlf" "$WD/held.new"; }
     fi
     # The whole pull request's change to the roadmap stays inside TAG's
-    # section: the default branch's copy and the edited one compare equal
-    # with that section blanked.
-    section_blank "$WD/roadmap.md" "$WD/base.blank"
+    # section: the copy the branch started from and the edited one compare
+    # equal with that section blanked. That copy is the one at the merge base,
+    # not the default branch's head, so another milestone landing meanwhile
+    # isn't read as this pull request's change; the merge keeps what landed.
+    base=$(gh api --method GET "repos/$REPO/compare/$DEFAULT_BRANCH...$branch" --jq '.merge_base_commit.sha // ""' 2> "$WD/c.err" < /dev/null) \
+        || lib_die2 "cannot compare $branch with $DEFAULT_BRANCH: $(lib_scrub < "$WD/c.err")"
+    [[ $base =~ $RE_SHA ]] || lib_die2 "the merge base of $branch and $DEFAULT_BRANCH is not a sha"
+    lib_file_at "$ROADMAP_READ" "$base" "$WD/base.md"
+    case $? in
+        0) ;;
+        1) refuse "$ROADMAP_READ is not at $base, where $branch started; merge $DEFAULT_BRANCH into $branch, then run --confirm $TAG again" ;;
+        *) lib_die2 "cannot read $ROADMAP_READ at $base" ;;
+    esac
+    section_blank "$WD/base.md" "$WD/base.blank"
     section_blank "$WD/held.new" "$WD/held.blank"
     if ! cmp -s "$WD/base.blank" "$WD/held.blank"; then
         echo "$PROG: $url changes $ROADMAP_READ outside $HEAD_TAG's section; its done edit is not committed" >&2
@@ -1363,6 +1351,64 @@ held_confirm() {
     exit 1
 }
 
+# refresh_how: the How to confirm of the Side effects row a refresh writes,
+# which tells its row from a milestone's own roadmap-status edit.
+refresh_how() { printf 'the roadmap on %s gives each milestone the same status in its table and graph as in its section' "$DEFAULT_BRANCH"; }
+
+# refresh_open: with held pull requests on, a pull request that brings the
+# roadmap's generated table and graph, and on v4 its Progress rows, in line
+# with the milestones' own Status lines, when the default branch's copy has
+# them behind. A milestone's held pull request changes only that milestone's
+# section, so landing it leaves them as they were, and this corrects them.
+# Run by refresh in a subshell, with WD a directory of its own; prints `<n>
+# <url>` when it opened one, and nothing when the roadmap already agrees.
+refresh_open() {
+    local crlf=0
+    # One edit can follow another within the minute.
+    BRANCH_STAMP=%Y%m%d%H%M%S
+    head_read
+    grep -q $'\r$' "$WD/roadmap.md" && crlf=1
+    mkdir -p "$WD/doc" || lib_die2 "cannot make a temporary directory"
+    DOC="$WD/doc/$(basename "$ROADMAP")"
+    lib_roadmap_regen "$WD/roadmap.md" "$WD/new.md" "$(basename "$ROADMAP")" || lib_die2 "$ROADMAP wasn't regenerated"
+    cmp -s "$WD/roadmap.md" "$WD/new.md" && return 0
+    tr -d '\r' < "$WD/new.md" > "$DOC" || lib_die2 "cannot copy the roadmap"
+    populate_and_commit "$DOC" "$crlf" coordinate/roadmap-status "docs(roadmap): bring the table and graph up to date"
+    {
+        printf 'Regenerates the roadmap'"'"'s table and dependency graph so they give each milestone the status its own section has. The pull request that lands a milestone changes only that section, so these were behind. No milestone'"'"'s section changes.\n\n---\n\n'
+        printf 'Review it against the Status lines already on %s.\n' "$DEFAULT_BRANCH"
+    } > "$WD/prbody.md"
+    open_pr "docs(roadmap): bring the table and graph up to date"
+    printf '%s %s\n' "$PR_NUM" "$PR_URL"
+}
+# refresh <next-json>: run refresh_open once the record NEXT holds no pending
+# roadmap edit (two would conflict in the generated sections; the one pending
+# comes back here when it's confirmed). The pull request it opens becomes
+# TAG's Side effects row in NEXT. Sets REFRESH_URL, empty when nothing was
+# opened. A failure never fails the confirmation: it warns, and the next
+# --confirm or the roadmap's close-out finds the same thing to do.
+REFRESH_URL=
+refresh() {
+    local line n out
+    line=$(bash "$HERE/../../../scripts/held-setting.sh" < /dev/null 2> /dev/null) || line=""
+    [ "$line" = held=on ] || return 0
+    jq -e -L "$HERE" 'include "state-schema"; pending_rows == []' "$1" > /dev/null || return 0
+    mkdir -p "$WD/refresh" || return 0
+    if ! out=$(WD="$WD/refresh"; refresh_open 2> "$WD/err"); then
+        echo "$PROG: $TAG is confirmed, but the roadmap's table and graph weren't checked or corrected: $(lib_scrub < "$WD/refresh/err" | tail -1)" >&2
+        return 0
+    fi
+    [ -n "$out" ] || return 0
+    n=${out%% *} REFRESH_URL=${out#* }
+    jq --arg t "$TAG [#$n]($REFRESH_URL)" --arg at "$(date -u +%Y-%m-%dT%H:%MZ)" --arg h "$(refresh_how)" '
+        .side_effects += [{action: "roadmap-status", target: $t, verified_head: "", attempted: $at, how_to_confirm: $h}]' \
+        "$1" > "$1.r" && mv "$1.r" "$1" || lib_die2 "jq failed"
+}
+# refresh_said: what the record's entry says of REFRESH_URL, or nothing.
+refresh_said() { [ -z "$REFRESH_URL" ] || printf ' Its table and graph were behind; the roadmap pull request %s corrects them.' "$REFRESH_URL"; }
+# refresh_line: the line --confirm prints for REFRESH_URL, or nothing.
+refresh_line() { [ -z "$REFRESH_URL" ] || printf 'table-edit %s\n' "$REFRESH_URL"; }
+
 case "$MODE" in
 confirm|drop)
     [ "$MODE" = confirm ] && held_confirm
@@ -1376,9 +1422,11 @@ confirm|drop)
         feature_read "$WD/roadmap.md"
         ST=$(printf '%s' "$FEATURE" | jq -r '.status // empty')
         [ "$(printf '%s' "$FEATURE" | jq -r '(.done == true) or (.satisfies == true)')" = true ] \
-            || { echo "$PROG: $TAG reads ${ST:-no status} on $DEFAULT_BRANCH; its held pull request merged without its done edit" >&2; exit 1; }
+            || { echo "$PROG: $TAG reads ${ST:-no status} on $DEFAULT_BRANCH; its held pull request merged without its done edit, so open the edit from its recorded verdict: roadmap-status.sh --verdict \"$TAG\" --entry <n>" >&2; exit 1; }
         without_row "$WD/next.json" true
-        write_record "$WD/next.json" "$TAG reads $ST on $DEFAULT_BRANCH; its held pull request merged with its done edit, and the record no longer holds $TAG's verdict owed."
+        refresh "$WD/next.json"
+        write_record "$WD/next.json" "$TAG reads $ST on $DEFAULT_BRANCH; its held pull request merged with its done edit, and the record no longer holds $TAG's verdict owed.$(refresh_said)"
+        refresh_line
         issue_sync
         printf '%s\n' "$ES"
         exit 0
@@ -1388,6 +1436,24 @@ confirm|drop)
     PRL=$(printf '%s' "$ROW" | jq -r .pull_request)
     # The roadmap pull request's number, where an --entry edit posted its entry.
     ROW_PR=$(printf '%s' "$PRL" | sed -n 's/^\[#\([1-9][0-9]*\)\](.*$/\1/p')
+    if [ "$MODE" = confirm ] && [ "$(printf '%s' "$ROW" | jq -r .how_to_confirm)" = "$(refresh_how)" ]; then
+        # A refresh's row: TAG already reads done, so its pull request, not
+        # TAG's status, says whether it landed. The table can be behind again
+        # once it has, when another milestone landed while it was open.
+        [ -n "$ROW_PR" ] || lib_die2 "$TAG's row names no pull request: $PRL"
+        pr_state "$ROW_PR"
+        case "$PR_ST" in
+            MERGED) ;;
+            OPEN) echo "$PROG: the roadmap pull request $PRL, which corrects the table and graph, hasn't merged" >&2; exit 1 ;;
+            *) echo "$PROG: the roadmap pull request $PRL, which corrects the table and graph, was closed without merging; run --drop \"$TAG\" --reason <why>" >&2; exit 1 ;;
+        esac
+        without_row "$WD/next.json"
+        refresh "$WD/next.json"
+        write_record "$WD/next.json" "The roadmap pull request $PRL, which corrects the table and graph, landed, and the record no longer holds it.$(refresh_said)"
+        refresh_line
+        printf '%s\n' "$ES"
+        exit 0
+    fi
     if [ "$MODE" = confirm ]; then
         lib_roadmap_at "$DEFAULT_BRANCH" "$WD/roadmap.md"
         case $? in 0) ;; 1) lib_die2 "$(lib_roadmap_where) is not on $DEFAULT_BRANCH" ;; *) lib_die2 "cannot read $ROADMAP_READ" ;; esac
@@ -1520,11 +1586,14 @@ confirm|drop)
                 write_record "$WD/next.json" "$TAG reads In progress on $DEFAULT_BRANCH; its reopen pull request $PRL landed, and the record no longer holds it. Evidence clause $RL_CLAUSE failed after $TAG read Done ($URL), so $TAG goes back to pick with a rework row its next brief quotes: $REWORK" ;;
             milestone-*)
                 without_row "$WD/next.json" true
-                write_record "$WD/next.json" "$TAG reads $ST on $DEFAULT_BRANCH; its verdict's roadmap pull request $PRL landed, and the record no longer holds it or $TAG's verdict owed." ;;
+                refresh "$WD/next.json"
+                write_record "$WD/next.json" "$TAG reads $ST on $DEFAULT_BRANCH; its verdict's roadmap pull request $PRL landed, and the record no longer holds it or $TAG's verdict owed.$(refresh_said)" ;;
             *)
                 without_row "$WD/next.json"
-                write_record "$WD/next.json" "$TAG reads $ST on $DEFAULT_BRANCH; its roadmap pull request $PRL landed, and the record no longer holds it." ;;
+                refresh "$WD/next.json"
+                write_record "$WD/next.json" "$TAG reads $ST on $DEFAULT_BRANCH; its roadmap pull request $PRL landed, and the record no longer holds it.$(refresh_said)" ;;
         esac
+        refresh_line
         issue_sync
     else
         without_row "$WD/next.json"
@@ -1852,7 +1921,7 @@ if [ "$MODE" = reopen ]; then
     # On v4 the block's Status and its Progress row move together.
     if [ "$V4" = 1 ]; then
         block_edit "$DOC.1" "" 0 "" "$PROGRESS"
-        status_row_edit "$DOC.1" "$DOC" "$V4_TO"
+        status_row_edit "$DOC.1" "$DOC" "$V4_TO" || lib_die2 "awk failed"
     else
         block_edit "$DOC" "In progress" 0 "" "$PROGRESS"
     fi
@@ -2004,7 +2073,7 @@ completed_edit() {
         inblock && /^\*\*Status:\*\*/ { print; if (!hasdel) print "**Delivered:** " deliver; next }
         { print }
         END { flush_delivered() }' "$2.in" "$2.in" > "$2.mid" || lib_die2 "awk failed"
-    status_row_edit "$2.mid" "$2" "$V4_TO"
+    status_row_edit "$2.mid" "$2" "$V4_TO" || lib_die2 "awk failed"
     rm -f "$2.in" "$2.mid"
 }
 # completed_check <edited>: the edit took: TAG reads V4_TO there and its
@@ -2084,13 +2153,6 @@ pending_open() {
     done <<EOF
 $(jq -r 'reverse | .[].pull_request' "$WD/pending.json")
 EOF
-}
-# pr_state <n>: PR_ST, pull request N's state (OPEN, MERGED, CLOSED), read
-# with its branch into $WD/fold-pr.json.
-pr_state() {
-    gh pr view "$1" --repo "$REPO" --json state,headRefName > "$WD/fold-pr.json" 2> "$WD/pv.err" < /dev/null \
-        || lib_die2 "cannot read pull request #$1: $(lib_scrub < "$WD/pv.err")"
-    PR_ST=$(jq -r '.state // ""' "$WD/fold-pr.json")
 }
 # branch_head <branch>: the branch's head commit.
 branch_head() {

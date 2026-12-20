@@ -104,14 +104,20 @@ RS="$HERE/roadmap-status.sh"
 RA="$HERE/state-entry.sh"
 
 # A stand-in shirabe: `roadmap populate <file>` is logged and leaves the file
-# as it is, so the test sees exactly the three lines the script changes.
+# as it is, so the test sees exactly the three lines the script changes. A file
+# with a `Table:` line has that line regenerated from the milestones' Status
+# lines, as the real one regenerates the table and graph; $T/populate.fail
+# makes it fail.
 mkdir -p "$T/bin"
 cat > "$T/bin/shirabe" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$T/shirabe.calls"
 [ "\${1-} \${2-}" = "roadmap populate" ] || { echo "stand-in shirabe: unexpected call: \$*" >&2; exit 9; }
 [ -f "\${3-}" ] || { echo "stand-in shirabe: no such roadmap: \${3-}" >&2; exit 2; }
-exit 0
+[ ! -e "$T/populate.fail" ] || { echo "populate failed" >&2; exit 2; }
+grep -q '^Table:' "\$3" || exit 0
+awk 'NR == FNR { if (/^### /) t = substr(\$2, 1, length(\$2) - 1); if (/^\*\*Status:\*\* / && t != "") { s = s " " t "=" substr(\$0, 13); t = "" } next }
+     /^Table:/ { print "Table:" s; next } { print }' "\$3" "\$3" > "\$3.new" && mv "\$3.new" "\$3"
 EOF
 chmod +x "$T/bin/shirabe"
 # A stand-in date: roadmap-status.sh dates a verdict-owed row with
@@ -1075,6 +1081,89 @@ held_confirm
 eq "--confirm closes the issue after the merge and prints the session" "0|closed acme/widgets#41 completed|$SR" "$rc|${OUT//$'\n'/|}"
 [ $rc = 0 ] || cat "$T/err"
 eq "  ... the verdict-owed row is cleared, no pull request opened" "none 0" "$(owed MV1) $(grep -c 'pr create' "$GH_DB.calls")"
+
+echo "== --confirm, held: another milestone landed since the branch started =="
+# set_status <tag> <status>: the roadmap on stdin with TAG's Status line set.
+set_status() { awk -v t="### $1: " -v s="$2" '/^### / { b = index($0, t) == 1 } b && /^\*\*Status:\*\* / { print "**Status:** " s; next } { print }'; }
+main_rm() { jq -r --arg k "main:$HRM" '.files["acme/widgets"][$k]' "$GH_DB"; }
+BASE_AT=b000000000000000000000000000000000000001
+held_seed "In progress"
+db '.files["acme/widgets"][$b + ":" + $p] = $r | .files["acme/widgets"]["main:" + $p] = $m | .merge_base["acme/widgets"]["main..." + $h] = $b' \
+    --arg b "$BASE_AT" --arg h "$HB" --arg p "$HRM" --arg r "$MVI" --arg m "$(printf '%s\n' "$MVI" | set_status MV2 Done)"
+held_confirm
+eq "MV2's landing isn't read as the pull request's own change" "1|held-edit https://github.com/acme/widgets/pull/9" "$rc|$OUT"
+eq "  ... the commit on the held branch changes MV1's Status line alone" "$(printf '%s\n' "$MVI" | set_status MV1 Done)" "$(held_branch)"
+printf '%s\n' "$MVI" > "$T/m.base"; held_branch > "$T/m.ours"; main_rm > "$T/m.theirs"
+git merge-file -p "$T/m.ours" "$T/m.base" "$T/m.theirs" > "$T/m.out"; rc=$?
+eq "  ... and the merge keeps both milestones Done" "0 $(printf '%s\n' "$MVI" | set_status MV1 Done | set_status MV2 Done | cksum)" "$rc $(cksum < "$T/m.out")"
+db '.files["acme/widgets"][$k] |= sub("The host answers on its public name."; "The host answers on any name.")' --arg k "$HB:$HRM"
+reset_calls
+held_confirm
+eq "a change of its own outside MV1's section is still refused" "3 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
+
+echo "== --confirm, held: the table and graph follow the landed milestone =="
+# The roadmap has a generated line (the stand-in populate's `Table:`), which
+# the held pull request left as it was.
+MVT=$(printf '%s\n\n## Implementation Issues\n\nTable: MV1=In progress MV2=Not started MV3=Done\n\n## Dependency Graph\n' "$(printf '%s\n' "$MVI" | set_status MV2 "Not started")")
+main_is() { db '.files["acme/widgets"]["main:" + $p] = $r' --arg p "$HRM" --arg r "$1"; }
+# pending_row: the record's roadmap edits, each as `action|target|how`.
+pending_row() { live | jq -r '[.side_effects[] | "\(.action)|\(.target)|\(.how_to_confirm)"] | join(";")'; }
+HOW="the roadmap on main gives each milestone the same status in its table and graph as in its section"
+landed_seed() {
+    held_seed Done
+    main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done)"
+    db '(.prs[] | select(.number == 9) | .state) = "MERGED"'
+}
+landed_seed
+held_confirm
+TURL=$(sed -n 's/^table-edit //p' <<<"$OUT"); TN=${TURL##*/}
+eq "--confirm clears the verdict and names the pull request that corrects the table" "0 none https://github.com/acme/widgets/pull/$TN" "$rc $(owed MV1) $TURL"
+eq "  ... it changes the generated line and nothing else" \
+    "$(printf '%s\n' "$MVT" | set_status MV1 Done | sed 's/^Table:.*/Table: MV1=Done MV2=Not started MV3=Done/')" "$(on_branch "$(jq -r --argjson n "${TN:-0}" '.prs[] | select(.number == $n) | .headRefName' "$GH_DB")")"
+eq "  ... it's the record's one pending edit" "roadmap-status|MV1 [#$TN]($TURL)|$HOW" "$(pending_row)"
+eq "  ... its title and body can be its squash commit" "docs(roadmap): bring the table and graph up to date 1" \
+    "$(jq -r --argjson n "${TN:-0}" '.prs[] | select(.number == $n) | "\(.title) \([.body | split("\n")[] | select(. == "---")] | length)"' "$GH_DB")"
+held_confirm
+eq "while it's open, --confirm waits for it" "1 roadmap-status|MV1 [#$TN]($TURL)|$HOW" "$rc $(pending_row)"
+# MV2 lands before the correction does: the merge leaves MV2's entry behind.
+main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done | set_status MV2 Done | sed 's/^Table:.*/Table: MV1=Done MV2=Not started MV3=Done/')"
+db '(.prs[] | select(.number == $n) | .state) = "MERGED"' --argjson n "${TN:-0}"
+sleep 1
+held_confirm
+TURL2=$(sed -n 's/^table-edit //p' <<<"$OUT"); TN2=${TURL2##*/}
+eq "once it merged, --confirm finds what landed meanwhile" "0 roadmap-status|MV1 [#$TN2]($TURL2)|$HOW" "$rc $(pending_row)"
+eq "  ... in a second pull request" "yes" "$([ -n "$TN2" ] && [ "$TN2" != "$TN" ] && echo yes)"
+db '(.prs[] | select(.number == $n) | .state) = "CLOSED"' --argjson n "${TN2:-0}"
+held_confirm
+eq "closed unmerged, --confirm says to drop it" "1 1" "$rc $(grep -c -- '--drop "MV1" --reason' "$T/err")"
+main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done | set_status MV2 Done | sed 's/^Table:.*/Table: MV1=Done MV2=Done MV3=Done/')"
+db '(.prs[] | select(.number == $n) | .state) = "MERGED"' --argjson n "${TN2:-0}"
+reset_calls
+held_confirm
+eq "a roadmap that agrees ends it: no row, no pull request" "0||0" "$rc|$(pending_row)|$(grep -c 'pr create' "$GH_DB.calls")"
+
+echo "== --confirm, held: when the table is left alone =="
+landed_seed
+: > "$T/populate.fail"
+held_confirm
+eq "a populate that fails is a warning, and the confirmation stands" "0 none 1" "$rc $(owed MV1) $(grep -c "table and graph weren't checked or corrected" "$T/err")"
+rm -f "$T/populate.fail"
+held_seed Done "$(record_json roadmap plugin-system | jq -c --arg d "$TODAY" '.work = [{item: "MV1", kind: "verdict-owed", who: "none", next: ("verdict owed since " + $d), wakes: "0", updated: "2026-09-26T07:00Z"}]
+    | .side_effects = [{action: "milestone-done", target: "MV2 [#5](https://github.com/acme/widgets/pull/5)", verified_head: "", attempted: "2026-09-26T07:00Z", how_to_confirm: "the roadmap on main reads MV2 Done (entry 1)"}]')"
+main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done)"
+db '(.prs[] | select(.number == 9) | .state) = "MERGED"'
+held_confirm
+eq "with another roadmap edit pending nothing is opened" "0 none 0" "$rc $(owed MV1) $(grep -c 'pr create' "$GH_DB.calls")"
+mvi_seed Done
+main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done)"
+reset_calls
+OUT=$(SHIRABE_HELD_PR=off bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "with the setting off nothing is opened" "0 0" "$rc $(grep -c 'pr create' "$GH_DB.calls")"
+
+echo "== --confirm, held: a verdict's own roadmap pull request is the one to confirm =="
+held_seed "In progress" "$(record_json roadmap plugin-system | jq -c '.side_effects = [{action: "milestone-done", target: "MV1 [#5](https://github.com/acme/widgets/pull/5)", verified_head: "", attempted: "2026-09-26T07:00Z", how_to_confirm: "the roadmap on main reads MV1 Done (entry 1)"}]')"
+held_confirm
+eq "no second done edit goes on the held pull request" "1 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
 
 echo "== --confirm, held on: a milestone the record doesn't hold is unchanged =="
 held_seed "In progress"

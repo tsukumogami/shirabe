@@ -161,7 +161,38 @@ nothing; only the held pull request closes the unit's issue. The held pull
 request stays a draft while any node pull request is open. Once every node
 pull request has merged, it's marked ready and merges last.
 
+## Landing a roadmap milestone
+
 A roadmap milestone held the same way gets its done edit on its held pull
-request: `--confirm` commits the milestone's Status line to that branch,
-touching nothing outside the milestone's section, and marks it ready. The
-milestone's issue is closed only after that pull request merges.
+request. The coordinator does it in this order:
+
+1. At the verdict step, once the verdict entry passes its check, run
+   `roadmap-status.sh --session <run> --confirm "<tag>"`. It commits the
+   milestone's Status line to the held branch, touching nothing outside the
+   milestone's section, marks the pull request ready, prints `held-edit <url>`
+   and exits 1. That exit is expected: the default branch doesn't show the
+   edit yet.
+2. Submit `verdict: deferred`. The verdict stays owed, and the run goes back to
+   waiting.
+3. When the pull request has merged, run the same `--confirm` again. It exits
+   0, clears the verdict and closes the milestone's issue.
+
+A run that submitted `verdict: recorded` at step 2 waits in `record` until
+step 3 is done, then goes on.
+
+`--verdict` is still the command for a verdict that asks for changes or names
+follow-ups, and for every verdict on a `roadmap/v4` roadmap. It's also the
+command when the held pull request merged without its done edit.
+
+Two milestones can be in flight at once. The done edit is checked against the
+roadmap the held branch started from, so another milestone landing first
+doesn't get in the way, and merging keeps both.
+
+A held pull request changes only its own milestone's section, so right after it
+merges the roadmap's table and dependency graph still show the old status. Step
+3 regenerates them. If anything changed, it opens a roadmap pull request with
+only that change and prints `table-edit <url>`. Have it reviewed and merged
+like any roadmap edit, then run `--confirm "<tag>"` once more to clear it. The
+roadmap's own close-out regenerates them too, in the commit that marks the
+roadmap done. The roadmap's Progress section gets no line for a milestone
+landed this way: the verdict stays in the run's record.

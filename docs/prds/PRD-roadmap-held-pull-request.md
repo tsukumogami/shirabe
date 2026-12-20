@@ -221,10 +221,15 @@ milestone's held pull request merges, beside the roadmap's held pull request
 in the same repository; the manager's other roadmap edits (a reopen, a drop)
 keep landing as their own pull requests. All of them merge while the
 roadmap's held pull request is open. The roadmap's held pull request never
-carries a milestone's status, Delivered line, Progress row or any other
-milestone edit: it changes only the roadmap's own status, and a milestone's
-held pull request changes only that milestone's section, so neither can
-conflict with the other.
+changes a milestone's section: it changes the roadmap's own status and, at
+close-out, the table, graph and Progress rows that repeat each milestone's
+status, and a milestone's held pull request changes only that milestone's
+section, so neither can conflict with the other. Two milestones can be in
+flight at once: one landing first never blocks the other's done edit.
+The table and graph on the default branch agree with the milestones' Status
+lines soon after each landing: the confirmation that finds a milestone's held
+pull request merged opens a roadmap pull request correcting them when they're
+behind.
 
 **R9. The held pull request stays mergeable.** Before each dispatch, and
 again at close-out just before R10's commit, the manager merges the default
@@ -243,7 +248,8 @@ Dropped milestone's issue as not planned, so an all-Dropped roadmap still
 qualifies) and no roadmap edit is pending does the
 manager commit the
 roadmap's own move to Done onto the held pull request's branch and mark the
-pull request ready. Its diff is then that move and nothing else. It merges
+pull request ready. Its diff is then that move and the roadmap's table and
+graph brought in line with its milestones, and nothing else. It merges
 through the same merge-last step the capstone pull request takes: merged
 only at the head it was checked at, by a merge commit or a squash, never a
 rebase. The manager merges it only when the run holds a recorded merge grant
@@ -378,6 +384,14 @@ record file.
   both milestone issues are closed, and the roadmap's held pull request is
   open, its diff still empty, with GitHub's merge state not
   `DIRTY` and no failing required check.
+- [ ] With two milestones in flight, the second one's done edit goes on its
+  held pull request after the first has landed, and merging it leaves both
+  done on the default branch.
+- [ ] After a milestone's held pull request merges and its landing is
+  confirmed, a roadmap pull request corrects the table and graph, and the
+  finished roadmap shows no landed milestone as "Not started".
+- [ ] A coordinator following the verdict step's own words takes a held
+  milestone from its landing back to waiting with no forced transition.
 - [ ] With every milestone at Done on the default branch but one milestone's
   held pull request still open, close-out refuses, names that pull request,
   and writes nothing.
@@ -391,7 +405,8 @@ record file.
   edit, refuses, names each milestone or edit, and changes nothing; with all
   milestones Dropped it proceeds.
 - [ ] When every milestone closes, close-out leaves the held pull request
-  ready with a diff that is only the roadmap's status move to Done; once it
+  ready with a diff that is only the roadmap's status move to Done, with the
+  table and graph corrected when they were behind; once it
   merges, the roadmap on the default branch reads Done and the roadmap's
   issue is closed.
 - [ ] When close-out marks the held pull request ready, its title passes a

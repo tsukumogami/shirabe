@@ -107,8 +107,9 @@ reading has nothing to read. The requirements this design answers:
   parallel.
 - **Narrow template changes.** `koto-templates/coordinate.md` gains states;
   it removes or renames no state, evidence field or script output line, and
-  `pick-facts.sh`, `roadmap-status.sh`, `take-check.sh` and
-  `closeout-read.sh` are not edited.
+  `pick-facts.sh`, `take-check.sh` and `closeout-read.sh` keep their
+  interfaces. `roadmap-status.sh --confirm` gains the table edit described
+  under **What a reader sees on the default branch**.
 - **Progress stays on the default branch.** The milestones' held pull
   requests and the reopen edits keep their flow; the roadmap's held pull
   request must not delay them, and it shares their repository.
@@ -436,9 +437,56 @@ Neither names a tool, a run or a fleet.
 
 **The Done move.** The frontmatter `status: Active` becomes
 `status: Done`, and the first line of the `## Status` section, when the
-roadmap has one and it reads Active, becomes Done. Nothing else changes, so
-the milestones' held pull requests, which touch only their own sections,
-never meet a conflict with it.
+roadmap has one and it reads Active, becomes Done. The same commit
+regenerates the table and graph, so a finished roadmap never shows a landed
+milestone as "Not started"; when they're already right, only the status
+changes. No milestone's section changes, so the milestones' held pull
+requests, which touch only their own sections, never meet a conflict with it.
+A regeneration that fails stops the close-out with the command to run. When a
+milestone reopens after the commit, the branch goes back to the copy it last
+had from the default branch, table and graph included.
+
+**What a reader sees on the default branch.** A milestone's held pull request
+changes only its own section, so its merge updates that milestone's Status
+line and nothing else. The table, the dependency graph and a v4 roadmap's
+Progress rows repeat the status, and they'd stay behind for good if every
+milestone landed this way. So the `--confirm` that finds the held pull request
+merged runs the regeneration (`state-common.sh lib_roadmap_regen`) on the
+default branch's copy. When the result differs it opens a status pull request
+with only that difference, prints `table-edit <url>`, and records it as a
+pending roadmap edit under the milestone's tag, confirmed and dropped like any
+other. The Status lines are right from the landing; the table and graph follow
+once that pull request merges.
+
+- It's a separate pull request because a held one may change only its own
+  section. Two held pull requests that both regenerated the table would
+  conflict with each other.
+- One is open at a time. A landing confirmed while another roadmap edit is
+  pending opens nothing; confirming that edit looks again, and so corrects
+  every milestone that landed in between.
+- A failure only warns. The landing is confirmed either way, and the next
+  confirmation or the close-out finds the same thing to do.
+- While it's pending it holds the close-out, as any pending roadmap edit does.
+- The Progress section gets no verdict line for a milestone landed this way.
+  The verdict entry is in the run's record, and the pull request's history
+  shows the landing. The hand-kept Progress table on v1 to v3 roadmaps isn't
+  touched either (shirabe#822).
+
+**Landing a milestone, step by step.** `milestone_verdict` runs `--confirm`
+before any `--verdict`. `held-edit <url>` means the done edit is on the held
+pull request, and the answer is `deferred`: the run goes back to `wait` with
+the verdict owed, the pull request lands as any other, and a second
+`--confirm` settles the verdict. `record` also accepts `recorded` once the
+verdict is settled: no verdict-owed row for the milestone, and the entry
+`--confirm` wrote at or after the step began. So a run that submitted it early
+waits and goes on, with no forced transition.
+
+**Two milestones in flight.** The check that a held pull request changes only
+its milestone's section compares its roadmap with the copy at the merge base,
+not with the default branch's current one. What landed on the default branch
+since the branch started isn't this pull request's change, and the merge is a
+three-way one that keeps it. A change of its own outside the section is still
+refused.
 
 **Reference updates.** `skills/coordinate/references/landing-milestone-roadmap.md`
 says the milestones' held pull requests keep merging while the roadmap's is

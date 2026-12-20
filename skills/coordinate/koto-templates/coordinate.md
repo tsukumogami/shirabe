@@ -2785,7 +2785,10 @@ states:
     # Evidence-closed, as roadmap_status is: the coordinator checks the
     # milestone against its Evidence, records the checked verdict entry, and
     # roadmap-status.sh --verdict opens the roadmap edit and writes its row
-    # before `recorded`; the record step confirms the row. `deferred` leaves
+    # before `recorded`; the record step confirms the row. A milestone this
+    # fleet holds a pull request for takes --confirm instead, which puts the
+    # done edit on that pull request, and `deferred` until it merges;
+    # `recorded` also passes once --confirm settled the verdict. `deferred` leaves
     # the verdict-owed row standing, so pick still passes over the milestone
     # and a later `landed` tick comes back here
     # (docs/designs/DESIGN-milestone-verdicts.md, Decision 1).
@@ -2794,7 +2797,7 @@ states:
         type: enum
         values: [recorded, deferred]
         required: true
-        description: recorded after the checked verdict entry was recorded and roadmap-status.sh --verdict opened its roadmap edit; deferred when the verdict can't be given now.
+        description: recorded after the checked verdict entry was recorded and roadmap-status.sh --verdict opened its roadmap edit, or --confirm found the milestone landed by its held pull request; deferred when the verdict can't be given now, or when --confirm printed held-edit and that pull request hasn't merged.
       unit:
         type: string
         description: With recorded, the milestone's heading tag (MV2, Feature 7).
@@ -6595,7 +6598,10 @@ roadmap on the default branch reads it Done (annotated or not), run `roadmap-sta
 `--drop "<tag>" --reason "<why>"`. Only one roadmap pull request is pending at
 a time, since two would conflict in the generated sections: the script refuses
 a second until the first is confirmed or dropped. A feature that landed as
-several pull requests is sent once, after the last.
+several pull requests is sent once, after the last. On a milestone roadmap
+with held pull requests on, a `roadmap-status` row can also be the edit that
+corrects the table and graph after a held milestone landed
+(`references/landing-milestone-roadmap.md`): handle it the same way.
 
 ## milestone_verdict
 
@@ -6603,9 +6609,12 @@ A milestone's verdict is owed. Check the shipped work against each Evidence
 clause, write the verdict entry, check it with `milestone.sh check-verdict`,
 record it with `state-entry.sh --kind milestone-verdict --on none`, run
 `roadmap-status.sh --verdict` with the entry number it printed, and submit
-`verdict: recorded` with the milestone's tag as `unit`. When the verdict can't
-be given now, submit `verdict: deferred`: the milestone stays verdict-owed and
-pick passes over it.
+`verdict: recorded` with the milestone's tag as `unit`. With held pull requests
+on, a verified verdict's done edit goes on the milestone's held pull request
+instead: run `roadmap-status.sh --confirm "<tag>"` first, and when it prints
+`held-edit <url>` submit `verdict: deferred`, then run it again once that pull
+request has merged. When the verdict can't be given now, submit
+`verdict: deferred`: the milestone stays verdict-owed and pick passes over it.
 
 <!-- details -->
 
@@ -6670,6 +6679,28 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
 5. Record it: `"$S/state-entry.sh" --session {{SESSION_NAME}} --kind milestone-verdict --on none --text-file <entry file>`,
    which writes it into the record and prints `record/entries/<n>`; it posts
    nothing yet.
+   **With held pull requests on** (`SHIRABE_HELD_PR`), on a `roadmap/v2` or
+   `roadmap/v3` roadmap, when the verdict is `verified` with no follow-up, run
+   `"$S/roadmap-status.sh" --session {{SESSION_NAME}} --confirm "<tag>"`
+   before step 6, and take the step it answers:
+
+   - `held-edit <url>`, exit 1: the milestone's done edit is on its held pull
+     request, which is ready. Don't run `--verdict`: that would open a second
+     edit. Submit `verdict: deferred`. The verdict stays owed until that pull
+     request merges through the land path as any other; then run the same
+     `--confirm` again, from `wait` or wherever the run is, and it clears the
+     verdict and moves the milestone's issue. If a `landed` tick brings the
+     run back here first, run `--confirm` again: give no second verdict.
+   - exit 0: that pull request had merged with the done edit, and the verdict
+     is settled. Submit `verdict: recorded` with `unit`.
+   - exit 3, with a `next=` line: nothing was committed. Do what the line says
+     and run it again, or submit `verdict: deferred` when it can't be done now.
+   - exit 65, "no roadmap pull request is pending", or exit 1 saying the held
+     pull request merged without its done edit: go on to step 6.
+
+   A changes-needed verdict, one with follow-ups, and any verdict on
+   `roadmap/v4` always take step 6, since their edit reaches past the
+   milestone's Status line.
 6. Open the roadmap edit:
    `"$S/roadmap-status.sh" --session {{SESSION_NAME}} --verdict "<tag>" --entry <n>`.
    It reads the entry from the record, requires the default branch to
@@ -6725,7 +6756,10 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    changes needed. An `issue-sync-failed <tag> <reason> -- <command>` line
    means the confirmation still landed but the issue didn't move: run the
    printed command once GitHub answers, since a second `--confirm` finds no
-   row (`references/landing-milestone-roadmap.md`).
+   row (`references/landing-milestone-roadmap.md`). A `table-edit <url>` line,
+   with held pull requests on, names a roadmap pull request that corrects the
+   table and graph the landing left behind: put it in front of your reviewer
+   as step 6 says, and run `--confirm "<tag>"` again once it merges.
 
 Submit `deferred` instead when a clause can't be checked yet (it needs a
 release, or a person's walkthrough), or when the script refuses because

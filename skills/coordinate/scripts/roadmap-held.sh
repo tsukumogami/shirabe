@@ -65,11 +65,13 @@
 #              blob at the held head, and skips the write when the head
 #              already carries it. The move changes the frontmatter `status:
 #              Active` to Done and the first line of `## Status`, when it
-#              reads Active, to Done; a held head carrying any other change
-#              is refused (4). The held commit's diff against the default
-#              branch must be exactly that move: one file, the roadmap,
-#              whose content at that commit is the default branch's with the
-#              status moved (4 otherwise). The diff is read by commit, never
+#              reads Active, to Done, and regenerates the table and graph
+#              (state-common.sh lib_roadmap_regen), which a milestone's
+#              landing can leave behind; a regeneration that fails is 2. A
+#              held head carrying any other change is refused (4). The held
+#              commit's diff against the default branch must be exactly that
+#              move: one file, the roadmap, whose content at that commit is
+#              the default branch's with the move made (4 otherwise). The diff is read by commit, never
 #              from the pull request, which GitHub shows late after a write.
 #              Then held-body.sh describe gives the pull request a title and
 #              a body in place of the ones it opened with, its closing line
@@ -413,6 +415,16 @@ status_move() {
         { print }' "$3" > "$4"
 }
 
+# done_move <in> <out>: the close-out's own edit, the status moved from Active
+# to Done and the table and graph (on v4 its Progress rows too) regenerated
+# from the milestones' sections, so the finished roadmap doesn't say two
+# things about one milestone. Fails like status_move, or 2 when the
+# regeneration fails, its reason in $T/regen.err.
+done_move() {
+    status_move Active Done "$1" "$2.plain" || return 1
+    (lib_roadmap_regen "$2.plain" "$2" "$(basename "$ROADMAP_READ")") 2> "$T/regen.err" || return 2
+}
+
 # blocked_milestones <roadmap.md>: one blocker= line per item that doesn't
 # close; returns 1 when there is none.
 blocked_milestones() {
@@ -491,7 +503,7 @@ do_check() {
 # default branch is read through lib_roadmap_at, which sets $ROADMAP_READ to
 # the path it found, so its diagnostics name that path.
 back_to_draft() {
-    local rc=0 blob
+    local rc=0 blob base
     lib_file_at "$ROADMAP" "$PR_HEAD" "$T/head.md"
     case $? in
         0) ;;
@@ -516,6 +528,14 @@ back_to_draft() {
         PR_DRAFT=true
     fi
     status_move Done Active "$T/head.md" "$T/active.md" || fail "cannot move $ROADMAP back to Active" "tick again"
+    # The close-out's commit may have corrected the table and graph too. When
+    # the head is that commit's content, it goes back to the copy the branch
+    # last had from the default branch, so nothing is left to conflict with it.
+    base=$(gh api --method GET "repos/$REPO/compare/$DEFAULT_BRANCH...$PR_HEAD" --jq .merge_base_commit.sha 2> /dev/null < /dev/null) || base=
+    if [[ $base =~ $RE_SHA ]] && lib_file_at "$ROADMAP" "$base" "$T/base.md" \
+        && (done_move "$T/base.md" "$T/base.done") 2> /dev/null && cmp -s "$T/head.md" "$T/base.done"; then
+        cp "$T/base.md" "$T/active.md"
+    fi
     blob=$(gh api --method GET "repos/$REPO/contents/$ROADMAP?ref=$PR_HEAD" --jq .sha 2> /dev/null < /dev/null) || blob=
     [[ $blob =~ $RE_SHA ]] || fail "cannot read $ROADMAP's blob at $PR's head" "tick again" 5
     hl_contents_commit "$REPO" "$PR_HEADREF" "$ROADMAP" "$T/active.md" "Return the roadmap to active" "$blob" > "$T/commit" 2> "$T/commit.err" || rc=$?
@@ -534,7 +554,11 @@ describe_pr() {
     name=$(basename "$ROADMAP_READ" .md); name=${name#ROADMAP-}
     {
         printf 'Marks the %s roadmap as done. Every milestone in it has landed or\nwas dropped, so nothing is left to build from it.\n\nCloses #%s.\n\n---\n\n' "$name" "$RMN"
-        printf 'The only change is the status in `%s`,\nfrom Active to Done.\n' "$ROADMAP_READ"
+        if cmp -s "$T/done.md" "$T/done.md.plain"; then
+            printf 'The only change is the status in `%s`,\nfrom Active to Done.\n' "$ROADMAP_READ"
+        else
+            printf 'The status in `%s`\nmoves from Active to Done, and its table and graph now give each milestone\nthe status its own section has. No milestone'"'"'s section changes.\n' "$ROADMAP_READ"
+        fi
     } > "$T/describe.md"
     bash "$HELD_BODY" describe --pr "$PR" --session "$SESSION" --title "docs(roadmap): mark $name done" \
         --body "$T/describe.md" > "$T/described" 2> "$T/described.err" < /dev/null || rc=$?
@@ -601,8 +625,13 @@ do_close() {
         11) finish held-refresh-pending 11 "$RF_NEXT" ;;
     esac
     pr_view
-    status_move Active Done "$T/main.md" "$T/done.md" \
-        || { say "blocker=$ROADMAP_READ reads $(fm_status "$T/main.md") on $DEFAULT_BRANCH, not Active"; finish held-blocked 4 "a person sets the roadmap Active on $DEFAULT_BRANCH, or closes $PR_URL"; }
+    rc=0
+    done_move "$T/main.md" "$T/done.md" || rc=$?
+    case "$rc" in
+        0) ;;
+        1) say "blocker=$ROADMAP_READ reads $(fm_status "$T/main.md") on $DEFAULT_BRANCH, not Active"; finish held-blocked 4 "a person sets the roadmap Active on $DEFAULT_BRANCH, or closes $PR_URL" ;;
+        *) fail "regenerating $ROADMAP_READ's table and graph failed: $(lib_scrub < "$T/regen.err" | tr '\n' ' ')" "run shirabe roadmap populate on $ROADMAP_READ, fix what it names on $DEFAULT_BRANCH, and run the close-out again" ;;
+    esac
     lib_file_at "$ROADMAP_READ" "$PR_HEAD" "$T/head.md"
     case $? in
         0) ;;
@@ -610,7 +639,7 @@ do_close() {
         *) fail "cannot read $ROADMAP_READ at $PR's head" "check gh's access to $REPO and tick again" ;;
     esac
     if ! cmp -s "$T/head.md" "$T/done.md"; then
-        cmp -s "$T/head.md" "$T/main.md" || {
+        cmp -s "$T/head.md" "$T/main.md" || cmp -s "$T/head.md" "$T/done.md.plain" || {
             say "blocker=the held branch carries a change to $ROADMAP_READ other than the move to Done"
             finish held-blocked 4 "a person restores $PR_URL's branch to $DEFAULT_BRANCH's content, with no force push"
         }
@@ -625,7 +654,7 @@ do_close() {
         esac
     fi
     commit=$PR_HEAD
-    # The diff the merge would land: exactly the move to Done. Read between
+    # The diff the merge would land: exactly done_move's. Read between
     # commits: the pull request itself shows a commit some seconds after it.
     files=$(gh api --method GET "repos/$REPO/compare/$DEFAULT_BRANCH...$commit" --jq '.files[].filename' 2> /dev/null < /dev/null) \
         || fail "cannot read the files $commit changes" "tick again"

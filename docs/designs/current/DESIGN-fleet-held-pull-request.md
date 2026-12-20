@@ -502,7 +502,12 @@ pull request of its own, marks it ready, and it merges then, closing the
 issue. The edit is one commit through GitHub's contents API on the held
 branch, given the branch's current blob so it can't overwrite another
 change, and only when the pull request is class `mine` with its head in the
-roadmap's repository. `--confirm`'s issue sync (the issue work's
+roadmap's repository. Whether it touches anything outside the section is
+judged against the roadmap at the merge base, so another milestone that landed
+since the branch started isn't counted as this one's change. The table and
+graph follow in a roadmap pull request of their own, opened once the landing
+is confirmed (DESIGN-roadmap-held-pull-request.md, What a reader sees on the
+default branch). `--confirm`'s issue sync (the issue work's
 `roadmap-issues.sh sync --confirmed`) runs after that merge rather than
 before it, since the Status reaches the default branch only then; the merge
 itself closes the issue.

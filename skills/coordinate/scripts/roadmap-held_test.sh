@@ -364,6 +364,26 @@ eq "no call forces or rebases" "" "$(grep -iE 'force|rebase|\+refs' "$GH_DB.call
 bash "$RH" refresh --session "$S" --seal > /dev/null 2>&1; eq "refresh has no sealed form" 64 $?
 unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
 
+# A stand-in shirabe: `roadmap populate <file>` regenerates the file's Table:
+# line from its milestones' Status lines, as the real one regenerates the
+# table and graph, and fails while $T/populate.fail exists. Anything else goes
+# to the host's shirabe, when there is one.
+REAL_SHIRABE=$(command -v shirabe || true)
+mkdir -p "$T/shbin"
+cat > "$T/shbin/shirabe" <<EOS
+#!/usr/bin/env bash
+if [ "\${1-} \${2-}" = "roadmap populate" ]; then
+    [ ! -e "$T/populate.fail" ] || { echo "the graph can't be drawn" >&2; exit 2; }
+    awk 'NR == FNR { if (/^### /) t = \$2 substr(\$3, 1, length(\$3) - 1); if (/^\*\*Status:\*\* / && t != "") { s = s " " t "=" substr(\$0, 13); t = "" } next }
+         /^Table:/ { print "Table:" s; next } { print }' "\$3" "\$3" > "\$3.new" && mv "\$3.new" "\$3"
+    exit
+fi
+[ -n "$REAL_SHIRABE" ] && exec "$REAL_SHIRABE" "\$@"
+exit 127
+EOS
+chmod +x "$T/shbin/shirabe"
+PATH="$T/shbin:$PATH"
+
 echo "== close-out =="
 export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
 POST="$T/posture"
@@ -542,6 +562,50 @@ TOK=$(cat "$T/out")
 eq "--seal prints held-merged with the pull request" "held-merged acme/widgets/200" "${TOK% sealed:*}"
 bash "$CL" check --session "$S" --state roadmap_held_close --sealed "$TOK" > /dev/null \
     && ok "  ... sealed to roadmap_held_close" || bad "  ... sealed to roadmap_held_close" "$TOK"
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
+
+echo "== the close-out's table and graph =="
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
+# tabled <status> <ms1> <ms2> <table ms1> <table ms2>: a roadmap with the
+# generated sections, the table possibly behind.
+tabled() { printf '%s\n\n## Implementation Issues\n\nTable: Milestone1=%s Milestone2=%s\n\n## Dependency Graph\n' "$(roadmap "$1" "$2" "$3")" "$4" "$5"; }
+closing
+file_at main "$RP" "$(tabled Active Done Done Done 'Not started')"
+file_at docs/roadmap-100 "$RP" "$(tabled Active Done Done Done 'Not started')"
+run close-out
+eq "a table left behind is corrected with the move to Done, and merged" "0 merged" "$RC $(out held)"
+eq "  ... the finished roadmap agrees with itself, and nothing else changed" "$(tabled Done Done Done Done Done)" "$(main_rm)"
+eq "  ... in the one commit" "Mark the roadmap done" "$(jq -r '[.commits[] | .message // empty] | join(",")' "$GH_DB")"
+eq "  ... which the pull request's text says" 1 "$(pr200 .body | grep -c 'its table and graph now give each milestone')"
+# The status alone was committed (an earlier version's close-out, or one a
+# person made): the close-out finishes it.
+closing
+file_at main "$RP" "$(tabled Active Done Done Done 'Not started')"
+file_at docs/roadmap-100 "$RP" "$(tabled Done Done Done Done 'Not started')"
+run close-out
+eq "a head with the status moved and the table behind is finished" "0 merged" "$RC $(out held)"
+eq "  ... to the same end" "$(tabled Done Done Done Done Done)" "$(main_rm)"
+closing
+file_at main "$RP" "$(tabled Active Done Done Done 'Not started')"
+file_at docs/roadmap-100 "$RP" "$(tabled Active Done Done Done 'Not started')"
+: > "$T/populate.fail"
+run close-out
+eq "a table that can't be regenerated stops the close-out: 2, nothing written" "2 " "$RC $(writes)"
+case "$(out next)" in *"shirabe roadmap populate"*) ok "  ... next= names the command" ;; *) bad "  ... next= names the command" "$(cat "$T/out")" ;; esac
+rm -f "$T/populate.fail"
+# The held head carries the whole close-out commit and Milestone 2 reopens:
+# the branch goes back to what it had from the default branch.
+BASE_AT=b000000000000000000000000000000000000001
+fresh; held
+file_at main "$RP" "$(tabled Active Done 'In progress' Done 'In progress')"
+file_at "$BASE_AT" "$RP" "$(tabled Active Done Done Done 'Not started')"
+file_at docs/roadmap-100 "$RP" "$(tabled Done Done Done Done Done)"
+pr_add 200 OPEN false
+db '.merge_base["acme/widgets"] = {($k): $b, ($h): $b}' --arg k "main...$SHA_HEAD" --arg h "main...docs/roadmap-100" --arg b "$BASE_AT"
+stand held-read 0 "$LINKED"
+run check
+eq "a milestone reopened after it: held=ok, draft=back" "0 ok back" "$RC $(out held) $(out draft)"
+eq "  ... and the branch's table goes back with the status" "$(tabled Active Done Done Done 'Not started')" "$(head_rm)"
 unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
 
 echo "== back to draft =="

@@ -1607,6 +1607,15 @@ and whoever in the chain holds a merge grant merges at the approved head.
 
 ### Confirming, and the rework row
 
+With held pull requests on, the same `--confirm` first puts a held milestone's
+done edit on its pull request (`held-edit <url>`, exit 1), and once that has
+merged clears the verdict-owed row with no roadmap row involved. When the
+table or graph on the default branch is then behind, it opens a pull request
+correcting them and adds a Side effects row for it, Action `roadmap-status`,
+targeting the same tag (`table-edit <url>`). That row is confirmed by its pull
+request having merged, and dropped like any other
+(`landing-milestone-roadmap.md`).
+
 `roadmap-status.sh --confirm "<tag>"` removes the row once the default branch
 shows it, by its Action: Done for `milestone-done`, the entry's URL in
 Progress for `milestone-verdict` (the comment's URL kept in
