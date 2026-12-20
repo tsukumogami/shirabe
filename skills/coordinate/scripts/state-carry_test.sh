@@ -424,7 +424,7 @@ fseed() {
     rm -rf "$KOTO_STORE/context/$FIT"
     seed_session "$FIT" "$(record_json roadmap fit | jq -c --argjson a "$(holding feat-a)" --argjson b "$(holding feat-b '{"unit":"Feature 3"}')" \
         '.holdings = [$a, $b] | .run = [{key: "role", value: "manager", set_by: "the human", set: "2026-09-26T07:00Z"}]')"
-    log_new "$FIT" "$(roadmap_vars fit)"
+    found_session "$FIT" "$(roadmap_vars fit)"
     fkey legs/req-1/work-on '{"request":"req-1","leg":"work-on","topic":"feat-a","state":"open"}'
     fkey legs/req-0/work-on '{"request":"req-0","worker":"feat-a"}'
     fkey record/entries/000001 '{"n":1,"stamp":"2026-09-26T08:00:00Z","kind":"entry","text":"a note"}'

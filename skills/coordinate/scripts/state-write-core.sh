@@ -938,7 +938,7 @@ core_fit_carried() {
               elif $key | test("^legs/[^/]+/[^/]+$") then
                 ($key | split("/")) as $n
                 | (if ($v | type) == "object" and ($v.request // $n[1]) == $n[1] and ($v.leg // $n[2]) == $n[2]
-                       and ($v.state // "" | type == "string" and test($re))
+                       and ($v.state | . == null or (type == "string" and test($re)))
                        and all(("topic", ($lf | split(" ")[])) as $f | $v[$f]; . == null or type == "string")
                    then . else .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}] end)
               elif $key == "wait_target" then

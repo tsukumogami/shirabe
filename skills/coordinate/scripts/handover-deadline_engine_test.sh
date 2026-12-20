@@ -305,7 +305,12 @@ if wanted 5 && from_other hrun gone; then
     SHIRABE_HANDOVER_BOUND_SECS=4 from_other successor gone-successor-1
     echo '[]' > "$NS/sessions.json"
     SECONDS=0
-    W=$(cd "$WD" && WAIT_WATCH_BOUND_SECS=60 bash "$T/other/skills/coordinate/scripts/wait-watch.sh" --session "$A" 2> "$T/watch.err"); WS=$SECONDS
+    # A watcher that knows no deadline waits for good, so it gets 90 seconds.
+    (cd "$WD" && WAIT_WATCH_BOUND_SECS=60 exec bash "$T/other/skills/coordinate/scripts/wait-watch.sh" --session "$A") > "$T/watch.out" 2> "$T/watch.err" &
+    WP=$!
+    while kill -0 "$WP" 2>/dev/null && [ "$SECONDS" -lt 90 ]; do sleep 0.5; done
+    kill "$WP" 2>/dev/null; wait "$WP" 2>/dev/null
+    W=$(cat "$T/watch.out"); WS=$SECONDS
     case "$W" in "cause=handover cursor="*) ok "5: a watcher started after the dispatch ends at the deadline (${WS}s)" ;; *) bad "5: a watcher started after the dispatch ends at the deadline" "${WS}s [$W] $(cat "$T/watch.err")" ;; esac
     eq "5: the check says it expired, with the settle to run" \
         "armed=not-needed|handover=expired|settle: bash $T/other/skills/coordinate/scripts/handover-settle.sh --session $A" "$(from_other check "$A" | tr '\n' '|' | sed 's/|$//')"
