@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   Every command in the coordinate template runs inside `koto next`, and all
   but three of its 99 run under a 30-second limit: an ordinary action can't be
@@ -33,7 +33,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
