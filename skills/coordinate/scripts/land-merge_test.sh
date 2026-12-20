@@ -21,6 +21,11 @@
 # read; a refused merge sends none; and a helper that exits non-zero or is
 # missing leaves the exit code, stdout and stderr as they were.
 #
+# Cut just before or just after the merge call, or after the event, and run
+# again, with the real merge-exec.sh: one merge call and one event over the
+# runs, and the pull request reported landed. One merged at another commit than
+# the verified one, or whose state can't be read, is still refused.
+#
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
 # Usage: bash skills/coordinate/scripts/land-merge_test.sh
 set -uo pipefail
@@ -234,6 +239,72 @@ at_emit; mv "$T/plugin/scripts/emit-event.sh" "$T/emit-event.aside"
 OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
 mv "$T/emit-event.aside" "$T/plugin/scripts/emit-event.sh"
 eq "a missing helper: the same exit, output and stderr" "$WANT" "$rc|$OUT|$(cat "$T/err")"
+
+echo "== cut after the merge and run again =="
+# The real merge-exec.sh over a stand-in verdict, and a gh that keeps the pull
+# request's state: `pr merge` is logged and merges it at the head it was given.
+. "$HERE/testdata/test_cut.sh"
+cp "$HERE/../../execute/scripts/merge-exec.sh" "$T/plugin/skills/execute/scripts/merge-exec.sh"
+cat > "$T/plugin/skills/execute/scripts/merge-verdict.sh" <<'EOF'
+#!/usr/bin/env bash
+for head; do :; done
+if grep -q MERGED "$BT_STATE/pr-state" 2>/dev/null; then echo merged; else echo "mergeable:squash:$head"; fi
+EOF
+rm -f "$T/bin/gh"
+cat > "$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    "pr merge "*)
+        printf '%s\n' "$*" >> "$BT_STATE/gh-merges"
+        jq -nc --arg h "$8" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state" ;;
+    "pr view 12 --repo acme/widgets --json state,headRefOid")
+        [ ! -e "$BT_STATE/view-fails" ] || exit 1
+        cat "$BT_STATE/pr-state" ;;
+    *) exec "$TD_GH" "$@" ;;
+esac
+EOF
+chmod +x "$T/bin/gh"
+ln -sf "$TD/board/koto" "$T/bin/koto"
+export TD_GH="$TD/gh-board" KOTO_BIN=koto
+at_cut() { at_emit; rm -f "$BT_STATE/gh-merges" "$BT_STATE/pr-state" "$BT_STATE/view-fails"; }
+merges() { grep -c . "$BT_STATE/gh-merges" 2>/dev/null || true; }
+landed() { grep -c '^landed$' "$EMIT_CALLS" 2>/dev/null || true; }
+again() { OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?; }
+
+at_cut
+cut_run before 'gh pr merge *' bash "$LM" --session "$S" --repo acme/widgets
+cut_hit && ok "cut just before gh pr merge" || bad "cut just before gh pr merge" "$(cat "$T/cut/err")"
+eq "  ... nothing was merged" "" "$(merges)"
+again
+eq "  ... and run again: one gh pr merge over both runs, landed, one event" "0 merge-called:squash:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+at_cut
+cut_run after 'gh pr merge *' bash "$LM" --session "$S" --repo acme/widgets
+cut_hit && ok "cut just after gh pr merge" || bad "cut just after gh pr merge" "$(cat "$T/cut/err")"
+eq "  ... merged, with no event sent" "1 " "$(merges) $(landed)"
+again
+eq "  ... and run again: landed, one gh pr merge over both runs, one event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+again
+eq "  ... and a third run sends no second event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+at_cut
+cut_run after 'koto context add * coord/land_merge.json *' bash "$LM" --session "$S" --repo acme/widgets
+cut_hit && ok "cut after the event" || bad "cut after the event" "$(cat "$T/cut/err")"
+again
+eq "  ... and run again: landed, one merge, one event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+at_cut
+bash "$LM" --session "$S" --repo acme/widgets >"$T/out" 2>/dev/null; rc=$?
+eq "a run that isn't cut prints what it printed" "0 merge-called:squash:$H 1 1" "$rc $(cat "$T/out") $(merges) $(landed)"
+
+at_cut
+jq -nc --arg h "$MOVED" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"
+again
+eq "merged at another commit than the verified one: refused, no event" "11 merge-refused:merged  " "$rc $OUT $(merges) $(landed)"
+at_cut
+jq -nc --arg h "$H" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"; : > "$BT_STATE/view-fails"
+again
+eq "merged at a head that can't be read: refused, no event" "11 merge-refused:merged  " "$rc $OUT $(merges) $(landed)"
 
 echo
 echo "land-merge: $PASS passed, $FAIL failed"

@@ -49,9 +49,17 @@
 # the scope slug its name carries, and the topic and request of the Holdings
 # row linking the pull request, taken from the holdings the repository lookup
 # already read (none with --repo). A field the script doesn't have is left
-# out; nothing is sent for a merge that didn't happen.
+# out; nothing is sent for a merge that didn't happen. coord/land_merge.json
+# keeps which merge's event went out ({landed: "<repo>#<pr>", sha}).
 #
-# Exit codes: 0 merge-exec.sh reported merge-called (its line on stdout);
+# Run again after a cut: when merge-exec.sh finds the pull request already
+# merged, its state and head are read from GitHub. Merged at the verified head,
+# it has landed: `already-merged:<sha>` is printed, the event is sent unless the
+# kept row says it was, and nothing is merged twice. Merged at any other commit,
+# it is refused as merge-exec.sh's other refusals are.
+#
+# Exit codes: 0 merge-exec.sh reported merge-called (its line on stdout), or the
+# pull request was already merged at the verified head (`already-merged:<sha>`);
 # 10 refused; 11 merge-exec.sh refused or failed (its line, if any, on
 # stdout); 12 refused because a pause holds the pull request (the pause on
 # stderr); 64 usage.
@@ -167,11 +175,38 @@ EOF
     bash "$EMIT" event --scope unit-cost --kind landed ${f[@]+"${f[@]}"} </dev/null >/dev/null 2>&1 || :
 }
 
+# SENT_KEY says which merge's event went out, so a run repeated after a cut
+# sends the event only when the cut lost it. It is written after the event: a
+# cut between the two sends it twice, where the other order would lose it.
+SENT_KEY=coord/land_merge.json
+keep_sent() {
+    jq -nc --arg p "$REPO#$PR" --arg s "$SHA" '{landed: $p, sha: $s}' >"$MS.sent" 2>/dev/null \
+        && "$KOTO" context add "$SESSION" "$SENT_KEY" --from-file "$MS.sent" </dev/null >/dev/null 2>&1 || :
+}
+was_sent() {
+    "$KOTO" context get "$SESSION" "$SENT_KEY" </dev/null 2>/dev/null \
+        | jq -e --arg p "$REPO#$PR" --arg s "$SHA" '.landed == $p and .sha == $s' >/dev/null 2>&1
+}
+# landed_already: whether GitHub has the pull request merged at the verified
+# head. A read that fails, or a merge at another head, is not that.
+landed_already() {
+    bl_gh "$MS.live" pr view "$PR" --repo "$REPO" --json state,headRefOid \
+        && jq -e --arg s "$SHA" '.state == "MERGED" and .headRefOid == $s' "$MS.live" >/dev/null 2>&1
+}
+
 OUT=$(bash "$HERE/../../execute/scripts/merge-exec.sh" "$REPO" "$PR" "$SHA" "$MS.msg")
 RC=$?
+# A pull request already merged when this run asked: an earlier run of this
+# state was cut after its merge call, or someone else merged it. At the
+# verified head it has landed either way.
+if [ "$RC" -eq 0 ] && [ "$OUT" = merge-refused:merged ] && landed_already; then
+    printf 'already-merged:%s\n' "$SHA"
+    was_sent || { send_landed; keep_sent; }
+    exit 0
+fi
 [ -n "$OUT" ] && printf '%s\n' "$OUT"
 if [ "$RC" -eq 0 ]; then
-    case "$OUT" in merge-called:*) send_landed; exit 0 ;; esac
+    case "$OUT" in merge-called:*) send_landed; keep_sent; exit 0 ;; esac
 fi
 echo "$PROG: merge-exec.sh exited $RC" >&2
 exit 11
