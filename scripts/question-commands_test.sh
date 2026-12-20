@@ -99,27 +99,16 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/question-commands-test.XXXXXX") || { fail "mktemp
 # Kept answers go under the run's own state directory, never the account's.
 export XDG_STATE_HOME="$T/state"
 # Harness records go under a stand-in account home in the run's directory,
-# never the real ~/.claude/projects, which other tools read. koto and shirabe
-# read the account home from the user database, and only their debug builds
-# read KOTO_TEST_ACCOUNT_HOME first; a release build carries no trace of the
-# name. When either binary lacks it, the record cases run against the real
-# account home only on a GitHub-hosted Actions runner, whose home is thrown
-# away with the job (CI installs a released koto); a self-hosted runner may run
-# under a developer's own user, so it doesn't count. Anywhere else every case that
-# needs a harness record is skipped, saying so.
-export KOTO_TEST_ACCOUNT_HOME="$T/account"
-mkdir -p "$KOTO_TEST_ACCOUNT_HOME/.claude/projects" || { fail "cannot make the stand-in account home"; finish; }
-reads_test_home() { LC_ALL=C grep -a -q KOTO_TEST_ACCOUNT_HOME "$1" 2>/dev/null; }
-RECORDS_HOME=""
-RECORDS=""
-if reads_test_home "$(command -v koto)" && reads_test_home "$SHIRABE"; then
-    RECORDS_HOME="$KOTO_TEST_ACCOUNT_HOME"
-elif [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${RUNNER_TEMP:-}" ] \
-    && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-    unset KOTO_TEST_ACCOUNT_HOME
-    RECORDS_HOME=$(eval echo "~$(id -un)")
-    echo "NOTE: release builds on a GitHub-hosted Actions runner -- harness records go under the runner's own account home ($RECORDS_HOME)"
-fi
+# never the real ~/.claude/projects, which other tools read:
+# scripts/lib/test-account-home.sh decides where they may go, and every case
+# that needs one is skipped, saying so, when there is nowhere.
+. "$REPO/scripts/lib/test-account-home.sh"
+records_home_choose "$T" "$(command -v koto)" "$SHIRABE"
+case $? in
+    0) ;;
+    1) fail "$RECORDS_WHY" ;;
+    *) fail "$RECORDS_WHY"; finish ;;
+esac
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
@@ -321,9 +310,7 @@ if [ -n "$RECORDS_HOME" ]; then
 # koto records an answer in the session that gives it, never in the asker's:
 # the owner answers solo's questions from manager.
 
-mkdir -p "$RECORDS_HOME/.claude/projects" || { fail "cannot make $RECORDS_HOME/.claude/projects"; finish; }
-RECORDS=$(mktemp -d "$RECORDS_HOME/.claude/projects/shirabe-question-commands-test.XXXXXX") \
-    || { fail "mktemp under $RECORDS_HOME/.claude/projects failed"; finish; }
+records_dir_make shirabe-question-commands-test || { fail "$RECORDS_WHY"; finish; }
 
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
@@ -630,7 +617,7 @@ else
 fi
 
 else
-    echo "SKIP: koto ($(command -v koto)) or shirabe ($SHIRABE) is not a debug build reading KOTO_TEST_ACCOUNT_HOME and this is not a GitHub-hosted Actions runner -- the answer and typed-answer cases did not run, since they would write harness records under the real account home"
+    skip_record "the answer and typed-answer cases"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

@@ -10,9 +10,11 @@
 # An owner's answer comes from a recorded harness session, never a live
 # prompt: each answer writes a record built from
 # scripts/fixtures/question-commands/accepted.jsonl with the rendered question
-# put in it, in a folder of its own under .claude/projects/ in the account's
-# home (where koto reads it), removed at exit. Harness session ids are made
-# up and not UUID-shaped.
+# put in it, in a folder of its own under .claude/projects/ in the account
+# home scripts/lib/test-account-home.sh chooses (where koto reads it),
+# removed at exit. Where it chooses none, each case that needs a record
+# prints a SKIP line and the rest run to their own result. Harness session
+# ids are made up and not UUID-shaped.
 #
 # Cases:
 #   listing: `shirabe question pending` reads koto's combined read of each
@@ -141,7 +143,7 @@ finish() {
         cat "$T/stderr.log"
     fi
     echo
-    echo "pending_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    echo "pending_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed, ${RECORD_SKIPS:-0} skipped"
     [ "$FAIL_COUNT" -eq 0 ]
     exit $?
 }
@@ -158,17 +160,29 @@ for tool in koto jq; do
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/pending-test.XXXXXX") || { fail "mktemp failed"; finish; }
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=""
+. "$REPO/scripts/lib/test-account-home.sh"
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
     return 0
 }
 ktg_on_exit cleanup
-mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
-RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-pending-test.XXXXXX") \
-    || { fail "mktemp under the account's .claude/projects failed"; finish; }
+records_home_choose "$T" "$(command -v koto)" "$SHIRABE"
+case $? in
+    0) ;;
+    1) fail "$RECORDS_WHY" ;;
+    *) fail "$RECORDS_WHY"; finish ;;
+esac
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-pending-test || { fail "$RECORDS_WHY"; finish; }
+fi
+# records_or_skip <case>: true when there is a folder for harness records;
+# otherwise prints the case's SKIP line and is false.
+records_or_skip() {
+    [ -n "$RECORDS" ] && return 0
+    skip_record "$1"
+    return 1
+}
 
 q() { "$SHIRABE" question "$@"; }
 
@@ -454,7 +468,7 @@ done
 fi
 
 # --- a person attending a turn they didn't type ---------------------------------
-if want attending; then
+if want attending && records_or_skip "attending: the owner's pick in a turn a background notice began, and the late refusal"; then
 
 # turns <file> <minutes since the person last typed> [skill]: a harness record
 # where a person typed twice, the last time <minutes> ago (asking for their
@@ -545,6 +559,7 @@ if [ "$RC" -eq 0 ] && [ "$SIZES" = "[4,2]" ] && [ "$GOT" = "$ORDER" ] \
 else
     fail "render --person owner: exit $RC, sizes $SIZES, got $GOT, pending order $ORDER, held $(jq -c .held "$T/r6.out" 2>>"$T/stderr.log"): $(cat "$T/r6.err")"
 fi
+if records_or_skip "four then two: the held seventh presented once the question it waits on is answered"; then
 answer_in "$Q3" manager SQLite
 q render --person owner --in solo >"$T/r7.out" 2>>"$T/stderr.log"
 if [ "$RC" -eq 0 ] && jq -e --arg q "$Q7" '[.prompts[].identities[]] | index($q) != null' "$T/r7.out" >/dev/null \
@@ -553,12 +568,14 @@ if [ "$RC" -eq 0 ] && jq -e --arg q "$Q7" '[.prompts[].identities[]] | index($q)
 else
     fail "after answering q3: exit $RC: $(cat "$T/a.out" "$T/a.err"; jq -c '{held, ids: [.prompts[].identities[]]}' "$T/r7.out")"
 fi
+fi
 
 fi
 
 # --- a session no workflow drives ----------------------------------------------
 if want bare; then
 
+if records_or_skip "bare: the owner's answer in a bare harness session's anchor, and that anchor's end of life"; then
 answer_in "$QS" "" SQLite
 HB_ANSWER=$AH
 AN=$(jq -r '.recorded_in // empty' "$T/a.out")
@@ -666,6 +683,7 @@ else
 fi
 q withdraw "$QE" --in solo --reason "end-of-life case done" >/dev/null 2>>"$T/stderr.log" \
     || fail "withdraw the end-of-life question: $(tail -3 "$T/stderr.log")"
+fi
 
 # A bare harness session raises a question: nothing dispatched its anchor,
 # and koto reads that origin as none, not unrecorded. So the question goes to
@@ -689,7 +707,7 @@ fi
 fi
 
 # --- the owner answers where they are ------------------------------------------
-if want answer; then
+if want answer && records_or_skip "answer: the owner's answers to qw, qe, qf and qo where they are"; then
 
 # answered_everywhere <identity> <raiser> <question id> <sessions above, space-separated>
 # The answer closed the question in every listing and koto's open read, the
@@ -840,6 +858,7 @@ if [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/rr.out")" = '["Co
 else
     fail "review prompt: $(jq -c '.prompts[0].questions[0].options' "$T/rr.out")"
 fi
+if records_or_skip "provisional: the owner's Overturn and Confirm, and a second review of a reviewed decision"; then
 answer_in "$R1" "" Overturn
 RC1=$RC
 q provisional --review "worker:$P2" --in manager >"$T/rv3.out" 2>>"$T/stderr.log"
@@ -864,6 +883,7 @@ q provisional --review "worker:$P1" --in manager >"$T/rv4.out" 2>>"$T/stderr.log
 RC=$?
 [ "$RC" -eq 1 ] && pass "--review of a decision already reviewed is refused (exit 1)" \
     || fail "--review of a reviewed decision: exit $RC: $(cat "$T/rv4.out")"
+fi
 
 # Only the owner's answer reviews a decision: a session's settle of the
 # review question is refused, and its withdrawal leaves the decision
@@ -956,6 +976,7 @@ else
 fi
 
 # A reply carrying a secret's shape is refused before koto is called.
+if records_or_skip "need: a reply carrying a secret's shape"; then
 SECRET="AKIA$(printf 'ZQXEXAMPLE%06d' 0)"
 sleep 1
 h=$(hid)
@@ -969,6 +990,7 @@ if [ "$RC" -eq 1 ] && [ "$(jq -r .error.code "$T/sx.out")" = refused ] \
     pass "a reply carrying a secret's shape is refused, not printed and not recorded"
 else
     fail "secret reply: exit $RC: $(jq -c '.error | {code, field}' "$T/sx.out" 2>>"$T/stderr.log")"
+fi
 fi
 
 # Before needs carried options: a need stored the old way, with no options
@@ -1007,6 +1029,7 @@ fi
 # After: the owner picks one of the need's own options. koto checks the
 # prompt against the options stored with the need and records the pick,
 # verified; the need closes, and the raiser reads which option was picked.
+if records_or_skip "need: the owner's pick on a need, recorded as the option picked"; then
 QN_ID=${QN##*/}
 sleep 1
 h=$(hid)
@@ -1027,11 +1050,12 @@ if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/na.out")" = verified ] \
 else
     fail "need answer: exit $RC, listed $(in_list "$T/pn.out" "$QN"): $(cat "$T/na.out" "$T/na.err"); tick $(jq -c '.questions' "$T/nt.out" 2>/dev/null); show $(cut -c1-600 "$T/ns.out")"
 fi
+fi
 
 fi
 
 # --- a kept answer and its relay -------------------------------------------------
-if want kept; then
+if want kept && records_or_skip "kept: the owner's pick koto refuses and shirabe keeps, and its relay"; then
 
 raise worker "kept store" "Which store should the kept case use?"
 QK=$RID QK_ID=$RQID
