@@ -183,11 +183,14 @@
 # A retirement can be cut after the row is gone and before its leg is released
 # or its entry written. So --retire first keeps what is still owed, in context
 # key coord/retired/<topic>.json ({owed, at, row, check, outside_text,
-# nopr_end, offpath_end, entry}), and sets its `owed` to false at the end. Run
-# again with no row for T: `owed` true finishes what is left (the request is
-# abandoned only while it is still open, the entry written only when it isn't
-# there), and `owed` false, a unit this run already retired, exits 0 and
-# writes nothing. With no trace T was never retired here, and is refused (65).
+# nopr_end, offpath_end, entry}), and sets its `owed` to false at the end. A
+# retirement with nothing to do after the row (no leg to release, no entry)
+# writes `owed` false at once, and nothing at the end. Run again with no row
+# for T: `owed` true finishes what is left (the request is abandoned only
+# while it is still open, the entry written only when it isn't there), and
+# `owed` false, a unit this run already retired, exits 0 and writes nothing,
+# unless a cut inside the record's write left its mark, which it writes again
+# to clear. With no trace T was never retired here, and is refused (65).
 #
 # --off-path is the manager's one write at `record` after off_path_facts
 # (docs/designs/current/DESIGN-cf2-off-path-exit.md). It reads the facts the latest
@@ -404,8 +407,10 @@ trap 'rm -rf "$T"' EXIT
 RETIRE_S=${RS_SESSION:-$SESSION} RETIRE_KEY="coord/retired/$TOPIC.json" RETIRE_RESUMED=0 RETIRE_ROW_GONE=0
 retire_keep() { "$KOTO" context add "$RETIRE_S" "$RETIRE_KEY" --from-file "$T/retired.json" < /dev/null > /dev/null; }
 # retire_done: nothing is owed. A trace that can't be marked is said and
-# changes nothing else: the next run finds each step done and marks it.
+# changes nothing else: the next run finds each step done and marks it. A
+# trace that already says so is left as it is.
 retire_done() {
+    jq -e '.owed == true' "$T/retired.json" > /dev/null 2>&1 || return 0
     { jq -c '.owed = false' "$T/retired.json" > "$T/retired.next" && mv "$T/retired.next" "$T/retired.json" && retire_keep; } \
         || echo "$PROG: the holding was retired, but $RETIRE_KEY couldn't be marked so" >&2
 }
@@ -516,8 +521,14 @@ strand|retire)
             *) lib_die2 "cannot read $RETIRE_KEY: $(lib_scrub < "$T/retired.json.err" | head -1)" ;;
         esac
         if [ "$RETIRE_OWED" = false ]; then
-            printf '%s\n' "$RETIRE_S"
-            exit 0
+            rs_key "$RETIRE_S" record/meta "$T/retired.meta" || lib_die2 "cannot read record/meta"
+            if ! jq -e '.pending == true' "$T/retired.meta" > /dev/null; then
+                printf '%s\n' "$RETIRE_S"
+                exit 0
+            fi
+            # Cut inside the record's write: written again below, as an owed
+            # retirement is, with nothing after it.
+            RETIRE_OWED=true
         fi
         if [ "$RETIRE_OWED" = true ]; then
             lib_write_guard
@@ -709,7 +720,7 @@ strand|retire)
         [ -e "$T/retire-entry" ] || : > "$T/retire-entry"
         jq -nc --argjson row "$ROW" --arg at "$RETIRE_AT" --arg check "${CHECK_OUT:-}" --arg ot "$OUTSIDE_TEXT" \
             --argjson np "$NOPR_END" --arg oe "$OFFPATH_END" --rawfile entry "$T/retire-entry" \
-            '{owed: true, at: $at, row: $row, check: $check, outside_text: $ot, nopr_end: $np, offpath_end: $oe, entry: $entry}' \
+            '{owed: ($ot != "" or $entry != ""), at: $at, row: $row, check: $check, outside_text: $ot, nopr_end: $np, offpath_end: $oe, entry: $entry}' \
             > "$T/retired.json" || lib_die2 "jq failed"
         retire_keep || lib_die2 "cannot keep what $TOPIC's retirement owes in $RETIRE_KEY; nothing was retired"
     fi

@@ -680,9 +680,23 @@ SNAP=$(session_snapshot "$SR")
 hr --topic omega --retire >/dev/null 2>"$T/err"; eq "a unit that was never held is still refused" 65 $?
 grep -q "no holding's Worker is omega" "$T/err" && ok "  ... and says why" || bad "  ... and says why" "$(cat "$T/err")"
 eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
-# A stranded holding owes nothing after its row.
-seed "$(record_json roadmap plugin-system | jq -c --argjson g "$(holding gamma '{"dispatch_status": "stranded"}')" '.holdings = [$g]')"
-hw --topic gamma --retire >/dev/null 2>"$T/err"; eq "--retire removes a stranded row" 0 $?
+# A stranded holding owes nothing after its row: its trace says so from the
+# start, so the retirement writes it once, and a cut at any of its writes,
+# run again, ends retired.
+n=1
+while [ "$n" -le 10 ]; do
+    seed "$(record_json roadmap plugin-system | jq -c --argjson g "$(holding gamma '{"dispatch_status": "stranded"}')" '.holdings = [$g]')"
+    : >"$KOTO_STORE/calls"
+    CUT_NTH=$n RS_SESSION=$SR cut_run after 'koto context add *' bash "$H" "${W_RM[@]}" --topic gamma --retire
+    cut_hit || break
+    hw --topic gamma --retire >/dev/null 2>"$T/err"; rc=$?
+    eq "a stranded row's retirement cut after write $n and run again: retired" "0 " "$rc $(live | jq -r '.holdings | map(.worker) | join(" ")')"
+    n=$((n + 1))
+done
+[ "$n" -ge 3 ] && ok "the cuts covered the trace's and the row's writes" || bad "the cuts covered the trace's and the row's writes" "$n: $(cat "$T/cut/err")"
+eq "--retire removes a stranded row" "0 " "$CUT_RC $(live | jq -r '.holdings | map(.worker) | join(" ")')"
+eq "  ... writing its trace once, owing nothing" "1 false" \
+    "$(grep -c "^context add $SR coord/retired/gamma.json" "$KOTO_STORE/calls") $(koto context get "$SR" coord/retired/gamma.json | jq -r .owed)"
 SNAP=$(session_snapshot "$SR")
 hw --topic gamma --retire >/dev/null 2>"$T/err"; eq "  ... and asked again succeeds" 0 $?
 eq "  ... and writes nothing" "$SNAP" "$(session_snapshot "$SR")"
