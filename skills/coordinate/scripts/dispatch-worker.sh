@@ -1488,7 +1488,11 @@ if [ "$SUCCESSOR" = 1 ]; then
                 # of a rotation_end run ends it now (rot_end_finish). A run that
                 # drives on after an earlier deadline keeps none, so it gets a
                 # new one: without it the wait the caller goes back to would
-                # have no end.
+                # have no end. A run the successor has taken over can keep no
+                # deadline, and has nothing left to wait for: a dispatch run
+                # again names the run that took over (successor_fenced), as the
+                # confirm does, instead of failing on the deadline.
+                successor_fenced "$SLISTED"
                 case "$(run_state)" in
                     rotation_end | roadmap_close_step | done_*) ;;
                     *) SBY=$(dc_handover_by "$SESSION") && { [ -n "$SBY" ] || dc_handover_arm "$SESSION"; } ||

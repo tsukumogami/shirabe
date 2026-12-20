@@ -680,8 +680,16 @@ if wanted 15 && hrun redo; then
     eq "15: the check counts it down" "armed=no 1" "$(check "$A" | head -1) $(check "$A" | grep -c '^handover=waiting left=')"
     BY=$(kctx "$A" coord/handover_by); successor redo-successor-1
     eq "15: run once more it keeps that deadline" "$BY" "$(kctx "$A" coord/handover_by)"
+    eq "15: that deadline expires too, the successor still listed" "handover=still_listed" "$(late_claim "$A")"
     opener_from redo "$B_ID" --dispatched-by "$A"
     eq "15: the successor takes the run over when it comes" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
+    # The run, now taken over, can keep no new deadline: the dispatch run
+    # again says who took it over, every time, instead of a deadline error.
+    N=$(grep -c '^dispatch$' "$NS/calls.log")
+    successor redo-successor-1
+    eq "15: the dispatch run again after the takeover names the run that took over" "0 $SB $N" "$SRC $(sed -n 's/^taken_over=//p' <<< "$SO") $(grep -c '^dispatch$' "$NS/calls.log")"
+    successor redo-successor-1
+    eq "15: ... and again" "0 $SB" "$SRC $(sed -n 's/^taken_over=//p' <<< "$SO")"
 fi
 
 echo; echo "handover-deadline engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]
