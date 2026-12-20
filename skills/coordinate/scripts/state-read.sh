@@ -162,9 +162,10 @@ RS_FIELDS_ALL="holdings deferrals side_effects reversals decisions holds run sta
 # How long a reader waits before re-reading a session record a write is part way
 # through, in seconds; tests set 0.
 RS_RETRY_PAUSE=${RS_RETRY_PAUSE:-1}
-# The age, in seconds, past which a record write lock is stale whatever its
-# holder (rs_write_locked).
-RS_LOCK_MAX_SECONDS=${RS_LOCK_MAX_SECONDS:-300}
+# How many seconds after a record write lock was taken a process may read as
+# started and still be its holder (rs_lock_live): `ps` and the lock both keep
+# whole seconds, and the host's clock can step.
+RS_LOCK_SLACK=5
 
 # The record's write lock (shirabe#2059). Every write that changes record/meta
 # or a section key (state-write-core.sh core_lock) holds it from its read of
@@ -181,19 +182,35 @@ rs_write_lock_path() {
     printf '%s/record-write.lock\n' "$d"
 }
 
-# rs_lock_live <lock path>: 0 when the lock is held by a live process younger
-# than RS_LOCK_MAX_SECONDS, or names no owner yet (its holder has made it and
-# not written it, for at most a moment); 1 when there is no lock, or its
-# holder is gone or older.
+# rs_pid_started <pid>: the epoch second the process started, from how long ps
+# says it has run ([[dd-]hh:]mm:ss). The clock is read before ps, so a slow ps
+# never makes a start read late. Returns 1 when ps can't say.
+rs_pid_started() {
+    local now e re='^(([0-9]+)-)?(([0-9]+):)?([0-9]+):([0-9]+)$'
+    now=$(date +%s)
+    e=$(ps -o etime= -p "$1" 2> /dev/null) || return 1
+    e=${e//[[:space:]]/}
+    [[ $e =~ $re ]] || return 1
+    echo $((now - (10#${BASH_REMATCH[2]:-0} * 86400 + 10#${BASH_REMATCH[4]:-0} * 3600 + 10#${BASH_REMATCH[5]} * 60 + 10#${BASH_REMATCH[6]})))
+}
+
+# rs_lock_live <lock path>: 0 when the lock is held by a live process, however
+# long it has held it, or names no owner yet (its holder has made it and not
+# written it, for at most a moment); 1 when there is no lock, or its holder is
+# gone: no process has its id, or the one that has it started after the lock
+# was taken, so the id was given out again. A start ps can't tell leaves the
+# lock held: taking a live writer's lock would mix two writes, and waiting
+# costs the caller a retry.
 rs_lock_live() {
-    local own pid at
+    local own pid at start
     [ -e "$1" ] || return 1
     own=$(cat -- "$1" 2> /dev/null) || own=
     [ -n "$own" ] || return 0
     pid=${own%% *} at=${own##* }
     case "$pid$at" in '' | *[!0-9]*) return 1 ;; esac
     kill -0 "$pid" 2> /dev/null || return 1
-    [ $(( $(date +%s) - at )) -le "$RS_LOCK_MAX_SECONDS" ]
+    start=$(rs_pid_started "$pid") || return 0
+    [ "$start" -le $((10#$at + RS_LOCK_SLACK)) ]
 }
 
 # rs_write_locked <session>: 0 when a writer holds the session's record write
