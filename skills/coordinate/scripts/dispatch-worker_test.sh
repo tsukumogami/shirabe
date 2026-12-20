@@ -3155,7 +3155,8 @@ cut_dispatch() { # cut_dispatch before|after <call>
 ids() { lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"'; }
 origin() { (KOTO=koto; export KOTO; bash "$DW/skills/coordinate/scripts/leg-origin.sh" "$CS" req_1:deliver 2>/dev/null); }
 launches() { grep -c '^niwa dispatch' "$ST/calls.log"; }
-if section "deliver" "a dispatch cut part way and run again"; then
+# On no route: it tests the recovery of a dispatch, not a hand-off.
+if section "" "a dispatch cut part way and run again"; then
 . "$HERE/testdata/test_cut.sh"
 for help in json lineage; do
     # What a run that isn't cut sends and keeps.
