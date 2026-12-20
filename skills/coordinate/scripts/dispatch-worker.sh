@@ -257,6 +257,12 @@
 #      doesn't have is left out. Nothing that launches no worker (already
 #      dispatched, --rebrief, --releg, --releg-imported, a sent execution)
 #      sends it.
+#      Before the row reads `dispatched`, what comes after it (the ids niwa
+#      printed, the time the leg was opened, the roadmap) is kept in context
+#      key coord/dispatch_owed/<topic>.json (owed_keep), and marked done at the
+#      end. A run cut in between and started again finds the row `dispatched`
+#      and the marker still owed: it does those steps from the marker, launches
+#      nothing and prints `already-dispatched`.
 #
 # A holding's worker is found in niwa's listing as worker-join.sh pairs it
 # (find_worker): by its kept identity, or before one is kept by its topic's
@@ -2399,6 +2405,62 @@ pick_sends_execution() {
     [ "$choice" = send_execution ] && [ "$unit" = "$TOPIC" ]
 }
 
+# What a confirmed launch still owes once its row reads `dispatched` (the ids
+# beside the holding and on the leg key, the rows it replaces, the event) is
+# kept in context key coord/dispatch_owed/<topic>.json before that row is
+# written: niwa's output is the run's own and a cut loses it. `owed` is true
+# until all of it is done. The marker names the return path and the session it
+# was written for, so one left by another dispatch of the topic is never used.
+# A marker that can't be written or read is never fatal: the worker is
+# launched either way, as keep_identity treats a key it can't write.
+OWED_KEY="coord/dispatch_owed/$TOPIC.json"
+OWED_NAME="" FINISH=0
+# owed_keep <session name>: write the marker from what this run holds.
+owed_keep() {
+    local had=false rm=""
+    if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then had=true; fi
+    if [ -n "${UNITS_FILE:-}" ] && [ -f "$UNITS_FILE" ]; then
+        rm=$(jq -r 'select(.scope == "roadmap") | .name // empty | strings' "$UNITS_FILE") || rm=""
+    fi
+    jq -nc --argjson row "$ROW" --arg n "$1" --arg doc "$LAUNCH_DOC" --arg h "$LAUNCH_HID" --arg d "$LAUNCH_DID" \
+        --argjson had "$had" --arg at "$OPENED_AT" --arg rm "$rm" '
+        {owed: true, return_path: ($row.return_path // ""), name: $n, harness_id: $h, dispatch_id: $d, launched: $had,
+         opened_at: $at, roadmap: $rm,
+         document: (if $doc == "" then null else ($doc | fromjson
+             | {dispatch_id, session_name, instance_name, session_id, workspace_root}) end)}' >"$WORK/owed.json" &&
+        "$KOTO" context add "$SESSION" "$OWED_KEY" --from-file "$WORK/owed.json" </dev/null >/dev/null ||
+        printf '%s: could not keep what the dispatch of %s owes: a run cut from here on loses it\n' "$PROG" "$TOPIC" >&2
+}
+# owed_load [<session name>]: take what the marker holds as this run's own
+# launch reported it. 1 when nothing is owed for this row (and this session).
+owed_load() {
+    "$KOTO" context exists "$SESSION" "$OWED_KEY" </dev/null >/dev/null 2>&1 || return 1
+    ctx "$OWED_KEY" >"$WORK/owed.json" || return 1
+    jq -e --argjson row "$ROW" --arg n "${1:-}" '.owed == true and .return_path == ($row.return_path // "")
+        and ($n == "" or .name == $n)' "$WORK/owed.json" >/dev/null || return 1
+    OWED_NAME=$(jq -r '.name' "$WORK/owed.json")
+    LAUNCH_DOC=$(jq -c '.document // empty' "$WORK/owed.json")
+    LAUNCH_HID=$(jq -r '.harness_id' "$WORK/owed.json")
+    LAUNCH_DID=$(jq -r '.dispatch_id' "$WORK/owed.json")
+    OPENED_AT=$(jq -r '.opened_at' "$WORK/owed.json")
+    UNITS_FILE="$WORK/owed-units.json"
+    jq -c 'if .roadmap == "" then {} else {scope: "roadmap", name: .roadmap} end' "$WORK/owed.json" >"$UNITS_FILE"
+    # niwa's output, down to the one line read from it after the launch.
+    if [ "$(jq -r '.launched' "$WORK/owed.json")" = true ]; then
+        LOG="$WORK/niwa.out"
+        if [ -n "$LAUNCH_HID" ]; then printf 'Dispatched session %s\n' "$LAUNCH_HID"; fi >"$LOG"
+    fi
+    return 0
+}
+# owed_paid: nothing is owed any more. Left standing, the marker only has the
+# next run of this dispatch do the same steps again.
+owed_paid() {
+    [ -s "$WORK/owed.json" ] || return 0
+    jq -c '{owed: false, return_path}' "$WORK/owed.json" >"$WORK/paid.json" &&
+        "$KOTO" context add "$SESSION" "$OWED_KEY" --from-file "$WORK/paid.json" </dev/null >/dev/null ||
+        printf '%s: could not mark the dispatch of %s as done\n' "$PROG" "$TOPIC" >&2
+}
+
 case "$STATUS" in
     dispatched)
         PHASE=$(printf '%s' "$ROW" | jq -r '.phase // "" | strings')
@@ -2423,8 +2485,14 @@ case "$STATUS" in
             rebind "$WORK/execution.json" "$TOPIC is sent its execution; its scoping leg is done" \
                 '.entry_point = $ep | .mode = $mode | .phase = "executing" | .return_path = $rp | .dispatched = $d' no
         fi
-        printf 'already-dispatched\n'
-        exit 0
+        # An earlier run may have been cut after this row was written: what it
+        # still owed is done below, once the stranded row it replaces is read.
+        if owed_load; then
+            FINISH=1
+        else
+            printf 'already-dispatched\n'
+            exit 0
+        fi
         ;;
     dispatch-failed)
         die 3 "the dispatch of $TOPIC already failed; dispatch the unit under a new topic"
@@ -2438,14 +2506,23 @@ ENTRY=$(jq -r '.entry_point // "" | strings' "$INPUT")
 REPO=$(jq -r '.repo // "" | strings' "$INPUT")
 
 confirm() {
+    owed_keep "$1"
     write_row "$(with_status "$ROW" dispatched)"
+    after_dispatched "$1"
+    printf 'session=%s\n' "$1"
+    exit 0
+}
+# after_dispatched <session name>: everything a confirmed launch does once its
+# row reads `dispatched`. Each step can be done again without harm but the
+# event, which goes last: a run cut between it and the marker sends it twice,
+# where the other order would lose it.
+after_dispatched() {
     keep_identity "$1"
     clear_rework "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     clear_follow_up "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     retire_stranded
     send_dispatched
-    printf 'session=%s\n' "$1"
-    exit 0
+    owed_paid
 }
 # keep_identity: write the launched worker's identity into the leg key its
 # holding names (shirabe#2678), before the run exits, so the key holds it
@@ -2741,11 +2818,20 @@ if [ "$STRANDED" != '[]' ]; then
         die 2 "cannot add the stranded worker's branch to the brief input"
 fi
 
+if [ "$FINISH" = 1 ]; then
+    after_dispatched "$OWED_NAME"
+    printf 'already-dispatched\n'
+    exit 0
+fi
+
 open_step
 if [ "$STATUS" = dispatching ]; then
     NAME=$(find_worker)
     case "$?" in
-        0) confirm "$NAME" ;;
+        # The marker, when the run that launched it got that far, still holds
+        # the ids niwa printed; the listing alone names no harness id.
+        0) owed_load "$NAME" || :
+           confirm "$NAME" ;;
         1) RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')") ;;
         3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled" ;;
         *) die 6 "an earlier run left $TOPIC dispatching and niwa list can't be read to settle it" ;;
