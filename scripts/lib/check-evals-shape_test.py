@@ -414,6 +414,18 @@ class ContainmentTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
 
 
+class OneLimitTest(unittest.TestCase):
+    """The suites on coordinate's hand-off to /deliver don't share a case's limit."""
+
+    def test_no_case_runs_every_suite_of_the_edge(self):
+        with open(os.path.join(ROOT, "skills", "coordinate", "evals", "evals.json"),
+                  encoding="utf-8") as fh:
+            runs = [c.get("run") for c in json.load(fh)["evals"] if c.get("handoff") == "deliver"]
+        self.assertNotIn("scripts/check-handoff.sh coordinate deliver", runs,
+                         "one case runs all the suites of the hand-off to /deliver, so they "
+                         "share one 300 s limit")
+
+
 DIRECTIVE_BODY = "\n## work\n\nRun `/shirabe:review --koto-leg={{REQ}}:review`.\n"
 SOURCES = {
     "gate": ("---\nname: demo\ninitial_state: work\nstates:\n  work:\n    gates:\n"
