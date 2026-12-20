@@ -257,7 +257,7 @@ guided "1: stderr carries the takeover's block once, its watch line naming B" \
 ALOG="$(koto session dir "$A")/koto-$A.state.jsonl"
 eq "2: A is not cancelled" 0 "$(jq -s '[.[] | select(.type == "workflow_cancelled")] | length' "$ALOG")"
 grep -q "^cancelled=" <<< "$OUT" && bad "2: the opener cancels nothing" "$OUT" || ok "2: the opener cancels nothing"
-(cd "$T/work2" && koto session hierarchy "$B") | grep -qx "continues: $A" && ok "2: koto session hierarchy shows B continuing A" \
+grep -qx "continues: $A" <<< "$(cd "$T/work2" && koto session hierarchy "$B")" && ok "2: koto session hierarchy shows B continuing A" \
     || bad "2: koto session hierarchy shows B continuing A" "$( (cd "$T/work2" && koto session hierarchy "$B") 2>&1)"
 AFTER=$(keyset "$B" "$T/work2")
 # grep, not comm: run-tests.sh's PATH has no comm, and a comparison that
