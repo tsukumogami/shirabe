@@ -385,6 +385,32 @@ repository authored by the fleet's login and created after the entry was
 written. Exactly one is recorded as `held`; none means the create never
 happened and the open continues; more than one exits 3 and names them.
 
+**A branch left by an earlier hold.** Handing a unit back, or withdrawing
+after a race, closes the pull request and leaves its branch on origin: nothing
+here deletes a branch. The next take of the unit wants the same name, so
+`held-open.sh` looks at origin's branch before it writes. The branch is a
+*leftover* only when both hold:
+
+- no open pull request of the repository has it as its head;
+- a closed or merged pull request of the repository ends exactly at its tip
+  (`headRefOid`).
+
+A take that has pushed and not yet opened its pull request always has a start
+commit past any closed pull request's head, so it's never read as a leftover.
+What happens next depends on what the branch holds:
+
+| Origin's branch | What the take does |
+|---|---|
+| a leftover that changes no file against its merge base with the default branch | Reuses the name. The new start commit has the old tip as a parent, so the push, or the `PATCH` of the ref with `force=false`, is an ordinary fast-forward. GitHub refuses it if another take moved the branch first |
+| a leftover that carries changes | Never writes to it. A roadmap's or milestone's take passes `--next-name` and opens on `<branch>-2`, then `-3`, up to 20, since those names carry no meaning of their own. Any other take goes on only when its local branch already contains the leftover's commits. Otherwise it exits 3 with `contested=` and a `next=` line giving the fetch and merge to run, or the choice of another name |
+| anything else | Contested, as before: exit 3. The `next=` line names the open pull request using the branch. When there is none, it says to run the take again in a few minutes, since another take may be between its push and its pull request, and what a person checks and runs if the answer doesn't change |
+
+Two takes can reach one leftover at once. GitHub accepts one open pull request
+per head and base, so the second create fails with `already exists`; that take
+removes its `pending` entry, reads the issue again and yields to the pull
+request it finds (exit 4). The same holds on a numbered name, so `<branch>` and
+`<branch>-2` don't both end up held.
+
 `held-check.sh --pr owner/repo#n` is the same re-read, run before the unit's
 first work push. `held-release.sh --pr owner/repo#n` closes a held pull request
 unmerged and marks it `released`. Every read also reconciles: a record entry
@@ -397,6 +423,12 @@ a pull request; the four states a recorded pull request can be in are `held`,
 
 #### Alternatives Considered
 
+- **Deleting the branch at the hand-back.** Rejected: the fleet would delete a
+  branch that may carry someone's commits, GitHub couldn't reopen the pull
+  request, and a hand-back that failed between the close and the delete would
+  leave the same branch behind anyway.
+- **A new branch name at every take.** Rejected: an empty leftover is the usual
+  case, and reusing it keeps one branch per unit.
 - **Opening after the first work commit.** Rejected: it leaves the window in
   which a second fleet takes the same unit.
 - **A label or a claim comment.** Rejected: a protocol on GitHub, which the
@@ -727,7 +759,7 @@ what a person does.
 |---|---|---|
 | `held-setting.sh` | `held=on\|off` | 0; 2 bad value |
 | `held-read.sh --issue R#N` | `holder=`, one `pr=` per closing pull request (`via=roadmap` when inherited from the parent issue) | 0; 2 read failed |
-| `held-open.sh --issue R#N --branch B` | `pr=`, `url=`, `state=held` | 0; 2 read or write failed; 3 holder not free; 4 withdrew (`yielded_to=`) |
+| `held-open.sh --issue R#N --branch B [--next-name]` | `pr=`, `url=`, `state=held` | 0; 2 read or write failed; 3 holder not free, or the branch is contested (`contested=`); 4 withdrew (`yielded_to=`) |
 | `held-check.sh --pr R#n` | `state=held` | 0; 2 read failed; 4 withdrew |
 | `held-withdraw.sh --pr R#n --to R#m` | `state=withdrawn`, `yielded_to=` | 4; 2 close failed |
 | `held-release.sh --pr R#n` | `state=released` | 0; 2 write failed; 3 not ours |
@@ -792,6 +824,11 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
 - Of two pull requests, the later fleet closes its own: `held-open.sh` exits 4
   with `yielded_to=` naming the lower number, and the higher-numbered pull
   request is closed unmerged.
+- A unit handed back can be taken again: `held-retake_test.sh` runs the real
+  open and release over a local origin, through a checkout and through the
+  GitHub API, and shows another fleet with an empty record taking the unit, a
+  leftover with commits left untouched, and one holder when two fleets take it
+  at once.
 - A two-repository plan holds one pull request that merges last: the issue's
   closing links show one pull request from pickup; the node pull requests close
   nothing of the unit's; `held-plan.sh merge-ready` prints `ready=no` until

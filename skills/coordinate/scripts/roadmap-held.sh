@@ -437,7 +437,7 @@ open_sub_issues() {
 do_take() {
     local rc=0 pr url
     [ -n "$RMI" ] && [ "$SETTING_ON" = 1 ] || finish held-off 0
-    bash "$HELD_DIR/held-open.sh" --issue "$RMI" --branch "docs/roadmap-$RMN" --session "$SESSION" \
+    bash "$HELD_DIR/held-open.sh" --issue "$RMI" --branch "docs/roadmap-$RMN" --next-name --session "$SESSION" \
         > "$T/open" 2> "$T/open.err" < /dev/null || rc=$?
     case "$rc" in
         0)

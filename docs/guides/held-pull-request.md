@@ -81,6 +81,26 @@ dispatches as `--fleet=<id>` on the invocation line. The id is local state: it
 names the koto session that holds the fleet's record (`fleet-<id>`), and it
 never appears in a pull request, issue, comment or branch name.
 
+## Taking a unit that was handed back
+
+Handing a unit back closes its pull request and leaves the branch on GitHub.
+You don't have to clean it up: any fleet can take the unit again.
+
+- When the old branch changes no file, the next take reuses it and adds a new
+  start commit.
+- When it carries commits, nothing writes to it. A roadmap or a milestone is
+  taken on the next name, such as `docs/roadmap-5-2`. For other work the take
+  stops and prints the closed pull request and two ways on: bring the commits
+  into your branch with the `git fetch` and `git merge` it shows and take the
+  unit again, or take it on another branch name.
+- When the take can't tell whose the branch is, it stops. If an open pull
+  request uses the branch, the message names it. If none does, another session
+  may be opening one right now, so run the take again in a few minutes. If it
+  still stops, read the branch's commits, delete the branch with the command in
+  the message when nobody needs them, and take the unit again.
+
+Nothing here deletes a branch or force-pushes.
+
 ## A plan across repositories
 
 For a coordinated plan, the held pull request is the plan's coordination pull

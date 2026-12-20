@@ -270,7 +270,7 @@ no issue, is a pass-through for every subcommand (`held=off`, exit 0).
 
 - `take`: with the setting off, prints `held=off` and exits 0. Otherwise it
   runs `held-open.sh --issue <roadmap issue> --branch docs/roadmap-<n>
-  --session <s>`, which reuses a pull request the record holds and runs the
+  --next-name --session <s>`, which reuses a pull request the record holds and runs the
   race read itself. Exit 0 records the pull request in `coord/held.json`
   in `held_open`'s shape and prints `held=taken pr=<ref> url=<url>`; exit 3
   or 4 is declined (exit 3).
@@ -397,7 +397,10 @@ retargeted to the new states.
 **What the held pull request carries on GitHub.** Its title, body, head
 branch and start commit are `held-open.sh`'s early content: the issue's
 title, the body `Closes #N.` with its fixed second line, the branch
-`docs/roadmap-<n>` and the commit `chore: start work on #N`. The two commits
+`docs/roadmap-<n>` and the commit `chore: start work on #N`. A roadmap
+handed back leaves that branch behind. The next take reuses it when it changes
+no file, and opens on `docs/roadmap-<n>-2` when it carries commits, as the
+fleet design's "A branch left by an earlier hold" says. The two commits
 this work writes carry fixed plain messages, `Mark the roadmap done` and
 `Return the roadmap to active`, and no line of its own goes into any body.
 

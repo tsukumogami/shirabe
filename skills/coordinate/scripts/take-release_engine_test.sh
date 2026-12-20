@@ -237,7 +237,7 @@ eq "  ... held-read read the roadmap's issue and the milestone" "1 1" "$(held_ca
 eq "  ... and nothing is opened before the assignment is written" 0 "$(held_calls '^held-open')"
 run_cmd coord/take.json add
 eq "a confirmed read-back opens the draft and reaches dispatch" dispatch "$(at --with-data '{"write":"ran"}')"
-eq "  ... held-open ran once, on the milestone's branch" 1 "$(held_calls "^held-open --issue acme/widgets#101 --branch docs/milestone-101 --session $S$")"
+eq "  ... held-open ran once, on the milestone's branch" 1 "$(held_calls "^held-open --issue acme/widgets#101 --branch docs/milestone-101 --next-name --session $S$")"
 eq "  ... and coord/held.json maps the issue to its pull request" '{"acme/widgets#101":"acme/widgets#201"}' "$(ctx coord/held.json | jq -c .)"
 keep_writes
 

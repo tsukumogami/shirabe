@@ -123,7 +123,7 @@ eq "the start goes on to reconcile" reconcile "$(at)"
 from_to take_roadmap roadmap_held_take && from_to roadmap_held_take start_posture \
     && ok "  ... through roadmap_held_take" || bad "  ... through roadmap_held_take" "$(now_at)"
 eq "  ... held-open ran once, on the roadmap's issue and docs/roadmap-100" 1 \
-    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --session $S$")"
+    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --next-name --session $S$")"
 eq "  ... and coord/held.json maps the issue to its pull request" '{"acme/widgets#100":"acme/widgets#200"}' "$(ctx coord/held.json | jq -c .)"
 eq "  ... the detail reads held-taken" held-taken "$(ctx coord/roadmap_held.json | jq -r .verdict)"
 keep_writes

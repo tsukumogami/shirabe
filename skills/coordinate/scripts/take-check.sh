@@ -213,7 +213,7 @@ held_gate() {
 # contested.
 held_open() {
     local rc=0 pr
-    bash "$HELD_DIR/held-open.sh" --issue "$1" --branch "docs/milestone-${1##*#}" --session "$SESSION" \
+    bash "$HELD_DIR/held-open.sh" --issue "$1" --branch "docs/milestone-${1##*#}" --next-name --session "$SESSION" \
         > "$T/open" 2> "$T/open.err" || rc=$?
     case "$rc" in
         0)

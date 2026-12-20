@@ -208,6 +208,11 @@ without finishing.
 - **R8.** Taking a unit opens a draft pull request that closes the unit's issue
   before any of the unit's work is pushed, and writes it to the fleet's record
   as held before the fleet acts on the claim.
+  A branch left on origin by an earlier hold, closed at a hand-back or a lost
+  race, doesn't stop the next take, by the same fleet or another. A branch
+  that carries changes, or that an open pull request uses, is never written
+  to, deleted or forced; when a person has to step in, the message says
+  exactly what to do.
 - **R9.** The fleet reads the issue's closing pull requests again right after
   opening its own, and once more before it pushes the unit's first work. If
   either read shows another closing pull request with a lower number, the
@@ -315,6 +320,9 @@ The reading rule and taking:
   its own record, asked for its next unit, picks a different milestone or
   reports that nothing is free, and names the held milestone's pull request as
   one it can't tell is its own.
+- [ ] A roadmap or milestone handed back by one fleet is taken by a second
+  fleet with an empty record, with no branch deleted by hand; when two fleets
+  take it at once, one holds it and the other yields.
 - [ ] A milestone assigned to the login by hand with no closing pull request is
   taken by a fleet asked for work; so is an unassigned one whose roadmap's issue
   has no open closing pull request.

@@ -25,7 +25,10 @@
 #               are then not used for it,
 #    "race": [<pr>, ...]   added to prs when the next pr create runs
 #    "fail": [{"match": "<substring of the call>", "rc": 1, "stderr": "...",
-#              "stdout": "...", "once": true}]}
+#              "stdout": "...", "once": true},
+#             {"match": "...", "run": "<script path>"}]}
+#               a "run" entry runs the script once, then serves the call: what
+#               another session did just before it
 #
 # Served: api graphql (held-read.sh's one query), api user, api repos/R,
 # api repos/R/git/ref/heads/B, api repos/R/git/commits/SHA, api -X POST
@@ -46,6 +49,12 @@ for i in $(jq -r '.fail // [] | keys[]' "$DB"); do
     m=$(jq -r ".fail[$i].match" "$DB")
     case "$*" in
         *"$m"*)
+            hook=$(jq -r ".fail[$i].run // empty" "$DB")
+            if [ -n "$hook" ]; then
+                jq "del(.fail[$i])" "$DB" >"$DB.tmp" && mv "$DB.tmp" "$DB"
+                bash "$hook" </dev/null >/dev/null 2>&1
+                break
+            fi
             out=$(jq -r ".fail[$i].stdout // empty" "$DB")
             err=$(jq -r ".fail[$i].stderr // empty" "$DB")
             rc=$(jq -r ".fail[$i].rc // 1" "$DB")

@@ -187,7 +187,7 @@ stand held-open 0 "$OPENED"
 run take
 eq "take opens the held pull request: held=taken, exit 0" "0 taken acme/widgets#200" "$RC $(out held) $(out pr)"
 eq "  ... through held-open.sh on the roadmap's issue and docs/roadmap-100" 1 \
-    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --session $S$")"
+    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --next-name --session $S$")"
 eq "  ... and coord/held.json maps the issue to it" '{"acme/widgets#100":"acme/widgets#200"}' "$(ctx coord/held.json | jq -c .)"
 eq "  ... printing its url" https://github.com/acme/widgets/pull/200 "$(out url)"
 put coord/held.json '{"acme/widgets#101":"acme/widgets#201"}'

@@ -19,7 +19,10 @@
 #   not proven    a branch no closed pull request ends at, or with an open
 #                 one, stays contested and untouched, and next= says exactly
 #                 what to do
-#   races         two takes of one leftover: one wins, the other yields
+#   races         two fleets take one handed-back unit at once, on the old
+#                 branch and on the next name: one holds it, the other yields
+#   just pushed   a branch whose pull request isn't open yet is never read as
+#                 a leftover
 #   recovery      a take that died after its pending entry finishes
 #   a short #n    held-take.sh reads #n as this checkout's repository
 #
@@ -52,6 +55,18 @@ ktg_on_exit 'rm -rf "$WORK"'
 BIN="$WORK/bin"
 mkdir -p "$BIN"
 held_koto_stub "$BIN"
+# git runs $PUSH_HOOK once, just before the first push.
+REAL_GIT=$(command -v git)
+cat >"$BIN/git" <<STUB
+#!/usr/bin/env bash
+if [ "\${1-}" = push ] && [ -n "\${PUSH_HOOK-}" ]; then
+    hook="\$PUSH_HOOK"
+    unset PUSH_HOOK
+    bash "\$hook" </dev/null >/dev/null 2>&1
+fi
+exec "$REAL_GIT" "\$@"
+STUB
+chmod +x "$BIN/git"
 export PATH="$HERE/testdata:$BIN:$PATH"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export GIT_CONFIG_NOSYSTEM=1 HELD_RETRY_DELAY=0 SHIRABE_HELD_PR=on
@@ -228,6 +243,61 @@ for way in local api; do
     check "$way race: and leaves no pending entry that would adopt it later" '! [ -e "$KST/sessions/fleet-$B/ctx/pending/o/r/$BR.json" ]'
 done
 
+# at_once <way> <args...> -- fleet B takes the unit, and fleet A's whole take
+# runs after B chose its branch and just before B writes it.
+at_once() {
+    local way="$1"; shift
+    git clone -q "$CASE/origin.git" "$CASE/clone-a" 2>/dev/null
+    printf 'cd "%s" && bash "%s/held-open.sh" --issue o/r#5 --branch %s --fleet %s %s >"%s/a.out" 2>&1\n' \
+        "$CASE/clone-a" "$HERE" "$BR" "$A" "$*" "$CASE" >"$CASE/a.sh"
+    if [ "$way" = local ]; then
+        export PUSH_HOOK="$CASE/a.sh"
+    else
+        db --arg s "$CASE/a.sh" '.fail = [{match: "-X POST repos/o/r/git/commits", run: $s}]'
+    fi
+    open --fleet "$B" "$@"
+    unset PUSH_HOOK
+}
+open_prs() { jq -r '[.prs[] | select(.state == "OPEN") | .headRefName] | join(" ")' "$GH_DB"; }
+
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "at-once-$way" "$way"
+    open --fleet "$A"
+    run held-release.sh --pr o/r#20 --fleet "$A"
+    at_once "$way" --next-name
+    check "$way at once: on the old branch, the first take holds the unit" 'grep -qx "pr=o/r#21" "$CASE/a.out" && [ "$(state_of "$A" 21)" = held ]'
+    check "$way at once: the second yields to it and opens nothing" '[ "$RC" = 4 ] && has "yielded_to=o/r#21" && [ "$(open_prs)" = "$BR" ] && [ -z "$(tip "$BR-2")" ]'
+
+    new_case "at-once-next-$way" "$way"
+    open --fleet "$A"
+    add_commit "$BR" notes
+    run held-release.sh --pr o/r#20 --fleet "$A"
+    at_once "$way" --next-name
+    check "$way at once: on the next name, the first take holds the unit" 'grep -qx "pr=o/r#21" "$CASE/a.out" && [ "$(state_of "$A" 21)" = held ]'
+    check "$way at once: the second yields, and only $BR-2 is held" '[ "$RC" = 4 ] && has "yielded_to=o/r#21" && [ "$(open_prs)" = "$BR-2" ] && [ -z "$(tip "$BR-3")" ]'
+done
+
+# --- pushed, its pull request not open yet -----------------------------------
+
+for way in local api; do
+    for name in "" -2; do
+        BR=docs/roadmap-5
+        new_case "just-pushed-$way$name" "$way"
+        open --fleet "$A"
+        [ -z "$name" ] || add_commit "$BR" notes
+        run held-release.sh --pr o/r#20 --fleet "$A"
+        # Fleet A's take pushes, then stops before its pull request opens.
+        db '.fail = [{match: "pr create", rc: 1, stderr: "HTTP 502", once: true}]'
+        open --fleet "$A" --next-name
+        MID=$(tip "$BR$name")
+        open --fleet "$B" --next-name
+        check "$way just pushed: $BR$name is contested, not a leftover" '[ "$RC" = 3 ] && has "contested=$BR$name" && [ "$(tip "$BR$name")" = "$MID" ] && [ -z "$(open_prs)" ]'
+        open --fleet "$A" --next-name
+        check "$way just pushed: and the take that pushed $BR$name finishes" '[ "$RC" = 0 ] && [ "$(open_prs)" = "$BR$name" ]'
+    done
+done
+
 # --- recovery ----------------------------------------------------------------
 
 for way in local api; do
@@ -240,6 +310,19 @@ for way in local api; do
     check "$way recovery: a failed create exits 2 and keeps the pending entry" '[ "$RC" = 2 ] && [ -e "$KST/sessions/fleet-$B/ctx/pending/o/r/$BR.json" ]'
     open --fleet "$B" --next-name
     check "$way recovery: the next run finishes the take" '[ "$RC" = 0 ] && has "pr=o/r#21" && [ "$(state_of "$B" 21)" = held ]'
+done
+
+# A take died before its push; another took the name, worked and ended there.
+for way in local api; do
+    BR=docs/roadmap-5
+    new_case "stale-pending-$way" "$way"
+    open --fleet "$A"
+    add_commit "$BR" notes
+    run held-release.sh --pr o/r#20 --fleet "$A"
+    OLD=$(tip "$BR")
+    held_seed "fleet-$B" "pending/o/r/$BR.json" '{"branch":"'"$BR"'","created_at":"2025-12-31T00:00:00Z","issue":"o/r#5","repo":"o/r"}'
+    open --fleet "$B" --next-name
+    check "$way stale: the take moves on to $BR-2 and drops the old entry" '[ "$RC" = 0 ] && [ -n "$(tip "$BR-2")" ] && [ "$(tip "$BR")" = "$OLD" ] && ! [ -e "$KST/sessions/fleet-$B/ctx/pending/o/r/$BR.json" ]'
 done
 
 # --- held-take.sh with a short issue reference -------------------------------
