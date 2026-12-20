@@ -735,7 +735,9 @@ except wait.
 #### Phase 4: The runner and the stand-ins
 
 Only the quiet-worker check, which just reads, goes through the runner in this
-phase.
+phase. That is the first change to the template, so the phase starts by merging
+main and checking where the four other open pull requests that edit it stand; one
+of them raises the compatibility number too.
 
 Deliverables:
 
@@ -744,6 +746,7 @@ Deliverables:
   bound, a stand-in that never answers for GitHub, niwa and the record, and calls
   in a shape the stand-in can't parse
 - rows for the new suites in `skills/coordinate/check-skill.tsv`
+- the next compatibility number after main's in `coordinate.compat.json`
 
 #### Phase 5: Budgets
 
@@ -762,15 +765,14 @@ budgets never go to main without the template.
 
 #### Phase 6: The template
 
-Four other open pull requests edit the template, and one of them raises the
-compatibility number too. This phase starts by merging main and checking where
-they stand.
+This phase starts by merging main again and checking where the other pull
+requests stand.
 
 Deliverables:
 
 - every template command through the runner, the `note` actions, the pending
   codes in `coord-verdict.sh`, and the capture lines in the directives
-- the next compatibility number after main's in `coordinate.compat.json`
+- the compatibility number moved again, if main's has risen since phase 4
 - the suite for the tick's ceiling, and one that compares the waiting state's
   transitions with main's
 - `references/default-action-conversion.md`, which today says that a failing
