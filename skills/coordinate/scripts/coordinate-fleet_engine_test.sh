@@ -19,8 +19,10 @@
 #   F4. so does a run that takes a live one over, and resuming it changes
 #       neither;
 #   F5. a predecessor with no fleet id leaves its successor a new one;
-#   F6. with the setting off, the start's output is the same and the take
-#       opens nothing.
+#   F6. a milestone whose issue is already the login's and that nothing holds
+#       gets its held pull request before the run reaches dispatch;
+#   F7. with the setting off, the start's output is the same, the run holds no
+#       fleet id, and the take opens nothing.
 #
 # Needs koto, jq and git; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure.
@@ -150,11 +152,37 @@ if live_run bare; then
         || bad "the run that carries it gets its own" "[$(fleet "$S")] $(cat "$T/open.err")"
 fi
 
-echo "== F6. the setting off =="
+echo "== F6. a milestone already assigned to the login =="
+# The claim read has its own suites and its own GitHub stand-in; here it says
+# the issue is already the login's.
+cat > "$T/unit-claim" <<'EOS'
+#!/usr/bin/env bash
+printf 'verdict=take-own\nissue=acme/widgets#101\nlogin=coord\nclaim=own\n'
+EOS
+chmod +x "$T/unit-claim"
+db '.issues += [100, 101, 102 | {repo: "acme/widgets", number: ., title: "i", body: "", state: "open", author: "alice", editor: null, assignees: ["coord"]}]'
+ROADMAP_TEXT=$(roadmap_text Active | awk 'NR == 2 { print "issue: acme/widgets#100" } { print }') seed_roadmap own
+seed_record own; origin_for own api
+jq '.issues["acme/widgets#101"] = {title: "Milestone", assignees: ["coord"], parent: "acme/widgets#100"}' "$HDB" > "$HDB.new" && mv "$HDB.new" "$HDB"
+if start own "$A_ID"; then
+    (   export SHIRABE_HELD_PR=off
+        at > /dev/null; at --with-data '{"reconciled":"reported"}' > /dev/null
+        at --with-data '{"choice":"dispatch","unit":"feat-1"}' > /dev/null )
+    eq "the run stops at take_milestone for the unit" take_milestone "$(now_at)"
+    UNIT_CLAIM_BIN="$T/unit-claim" as_held koto next "$S" --with-data '{"unit":"Feature 1"}' --no-cleanup
+    eq "the unit reaches dispatch" dispatch "$(now_at)"
+    eq "  ... with one draft open, closing the milestone's issue" "1 true OPEN yes" \
+        "$(creates) $(jq -r '.prs[0] | "\(.isDraft) \(.state) \(if (.body | contains("#101")) then "yes" else "no" end)"' "$HDB")"
+    eq "  ... recorded in coord/held.json" "acme/widgets#200" "$(ctx "$S" coord/held.json | jq -r '.["acme/widgets#101"] // empty')"
+    eq "  ... and the assignment as adopted" adopted "$(ctx "$S" coord/takes.json | jq -r '[.[] | select(.issue == "acme/widgets#101")] | last | .action')"
+else bad "the run opens" "$(cat "$T/open.err")"; fi
+
+echo "== F7. the setting off =="
 unset SHIRABE_HELD_PR
 seed_roadmap off; origin_for off api
 if start off "$A_ID"; then
     eq "the start prints no fleet line" "" "$(grep -i fleet <<< "$OPEN_OUT")$(grep -i 'fleet id' "$T/open.err")"
+    (cd "$WD" && koto context exists "$S" fleet_id > /dev/null 2>&1) && bad "  ... and records no fleet id" "$(fleet "$S")" || ok "  ... and records no fleet id"
     take; eq "the take opens nothing" "0 off 0" "$? $(held_line held) $(creates)"
 else bad "the run opens with the setting off" "$(cat "$T/open.err")"; fi
 

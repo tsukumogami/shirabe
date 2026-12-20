@@ -277,7 +277,7 @@ or the workflow session (`scope-`, `deliver-`, `execute-`, `work-on`) of a
 session working on its own. The root keeps it as context key `fleet_id` and
 carries it across a replace of a finished session, as `scope-open.sh` already
 carries `review_round.json`. `coordinate-open.sh` records the coordinator's at
-every start, before the run takes a roadmap or a milestone, which is earlier
+every start with the setting on, before the run takes a roadmap or a milestone, which is earlier
 than its first dispatch. A run that continues another, through a takeover or
 a carry of its record, takes the predecessor's id and its `coord/held.json`,
 so the pull requests it finds open are its own; when the predecessor's id
@@ -861,7 +861,11 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
   fleet's pull request, and the second fleet's output names it.
 - A hand-assigned unit with no pull request is taken: `held-read.sh` prints
   `holder=free` for an issue assigned to the login with no closing pull
-  request.
+  request, and the take opens its held pull request before the worker is
+  dispatched, as it does for an unassigned one. The assignment stays and is
+  recorded as adopted; only the pull request is new. Without it nothing on
+  GitHub would say which fleet holds the unit, and a second fleet of the login
+  would read the same issue as its own.
 - A hand-opened draft keeps both fleets off: it is in neither record, so both
   print `holder=other`.
 - Of two pull requests, the later fleet closes its own: `held-open.sh` exits 4

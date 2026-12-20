@@ -291,7 +291,10 @@ Between `dispatch_check` and `dispatch`, `take_milestone` reads the one issue
 again, fresh, with the roadmap's issue as its parent, for the unit you submit
 (its tag in `coord/pick.json`). A free issue goes to `take_milestone_write`:
 run the add-assignee command `coord/take.json` names, which adds only this
-session's login, and submit `write: ran`; the state reads it back. Held or
+session's login, and submit `write: ran`; the state reads it back. An issue
+already the login's goes to `dispatch` with no write; with held pull requests
+on, one that nothing holds gets its held pull request first, so another fleet
+of the login reads it as held rather than as its own. Held or
 closed goes back to `pick_facts` with no write, and another account taking it
 at the same time sends the run through `release_milestone`, which removes this
 session's login. A run that yields to another session of its own login removes

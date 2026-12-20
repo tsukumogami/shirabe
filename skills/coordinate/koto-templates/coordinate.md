@@ -4402,7 +4402,9 @@ unit pick did not list goes back to `pick_facts`. With held pull requests on
 (`SHIRABE_HELD_PR=on`), held elsewhere also means an open pull request that
 closes the issue and isn't this fleet's, named in `failure_reason`, which also
 says when the run can't tell whether it is its own; a silent one is left for a
-person to look at.
+person to look at. An issue already the login's that nothing holds gets its
+held pull request here before `dispatch`, and one another session wins goes
+back to `pick_facts` with the assignment left alone.
 
 <!-- details -->
 

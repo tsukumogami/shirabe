@@ -330,7 +330,8 @@ The reading rule and taking:
   fleet with an empty record, with no branch deleted by hand; when two fleets
   take it at once, one holds it and the other yields.
 - [ ] A milestone assigned to the login by hand with no closing pull request is
-  taken by a fleet asked for work; so is an unassigned one whose roadmap's issue
+  taken by a fleet asked for work, which opens its held pull request before
+  the worker starts, so a second fleet of the login reads it as held; so is an unassigned one whose roadmap's issue
   has no open closing pull request.
 - [ ] A milestone assigned to a different account is not taken, with or without
   a closing pull request.

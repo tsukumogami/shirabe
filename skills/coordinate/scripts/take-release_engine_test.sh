@@ -292,6 +292,55 @@ eq "  ... the login still assigned, recorded as kept" '["coord"] #100:adopted #1
 case "$(ctx failure_reason)" in *"it yielded to acme/widgets#150"*) ok "  ... the reason names the winner" ;; *) bad "  ... the reason names the winner" "$(ctx failure_reason)" ;; esac
 keep_writes
 
+# own_milestone: #101 is already the login's, as a person left it.
+own_milestone() { db '(.issues[] | select(.number == 101)).assignees = ["coord"]'; }
+
+echo "== H5b. held=on: a milestone already the login's that nothing holds gets its held pull request =="
+held_start held-own-free '["coord"]'
+own_milestone
+eq "it reaches dispatch with no write to make" "dispatch 0" "$(to_milestone_write) $(grep -c '^issue edit' "$GH_DB.calls")"
+eq "  ... held-open ran once, on the milestone's branch" 1 "$(held_calls "^held-open --issue acme/widgets#101 --branch docs/milestone-101 --next-name --session $S$")"
+eq "  ... coord/held.json maps the issue to its pull request" '{"acme/widgets#101":"acme/widgets#201"}' "$(ctx coord/held.json | jq -c .)"
+eq "  ... and the assignment is recorded as adopted" "#100:adopted #101:adopted" "$(takes)"
+keep_writes
+
+echo "== H5c. held=on: one this fleet's pull request holds gets no second =="
+held_start held-own-mine '["coord"]'
+own_milestone
+printf 'holder=mine\npr=acme/widgets#201 class=mine silent=no\n' > "$FX/read-101"
+eq "it reaches dispatch, and nothing is opened" "dispatch 0" "$(to_milestone_write) $(held_calls '^held-open')"
+keep_writes
+
+echo "== H5d. held=on: an open lost to another session leaves the assignment =="
+held_start held-own-lost '["coord"]'
+own_milestone
+printf 'yielded_to=acme/widgets#150\nlogin=keep\nnext=acme/widgets#150 holds acme/widgets#101; take another unit\n' > "$FX/open.out"; echo 4 > "$FX/open.rc"
+to_milestone_write > /dev/null
+from_to take_milestone pick_facts && ok "take_milestone goes back to pick_facts" || bad "take_milestone goes back to pick_facts" "$(now_at)"
+case "$(ctx failure_reason)" in *"it yielded to acme/widgets#150"*) ok "  ... the reason names the winner" ;; *) bad "  ... the reason names the winner" "$(ctx failure_reason)" ;; esac
+eq "  ... the login still assigned, nothing recorded for a release" '["coord"] #100:adopted' "$(assignees 101) $(takes)"
+keep_writes
+
+echo "== H5e. held=on: an open that failed partway is finished by the next tick =="
+held_start held-own-retry '["coord"]'
+own_milestone
+printf 'next=run held-open.sh again\n' > "$FX/open.out"; echo 2 > "$FX/open.rc"
+eq "the failed open holds at take_milestone" take_milestone "$(to_milestone_write)"
+# The pull request is open by now, so the issue reads as this fleet's.
+printf 'holder=mine\npr=acme/widgets#201 class=mine silent=no\n' > "$FX/read-101"
+printf 'pr=acme/widgets#201\nurl=https://github.com/acme/widgets/pull/201\nstate=held\n' > "$FX/open.out"; echo 0 > "$FX/open.rc"
+eq "the next tick reaches dispatch" dispatch "$(at --with-data '{"unit":"Feature 1"}')"
+eq "  ... with the pull request in coord/held.json" '{"acme/widgets#101":"acme/widgets#201"}' "$(ctx coord/held.json | jq -c .)"
+keep_writes
+
+echo "== H5f. held=off: a milestone already the login's goes to dispatch as before =="
+SHIRABE_HELD_PR=off
+held_start held-own-off '["coord"]'
+own_milestone
+eq "it reaches dispatch, and no held script runs" "dispatch 0" "$(to_milestone_write) $(held_calls '^held-')"
+SHIRABE_HELD_PR=on
+keep_writes
+
 echo "== H6. held=on: a hand-back closes the held pull request =="
 held_start held-release '["coord"]'
 to_milestone_write > /dev/null

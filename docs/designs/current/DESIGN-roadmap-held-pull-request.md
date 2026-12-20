@@ -506,7 +506,8 @@ with `--seal` its sealed token. It relies on:
 
 - `coord/roadmap_issue` (stored by `start-check.sh`) and `coord/held.json`
   (written by `take-check.sh`'s `held_open` and by `take`);
-- the run's `fleet_id`, recorded by `coordinate-open.sh` at every start, so a
+- the run's `fleet_id`, recorded by `coordinate-open.sh` at every start with
+  held pull requests on (with them off it records none), so a
   fresh manager can take its roadmap before it dispatches anything; a run that
   takes another over, or carries its record, keeps that run's id and
   `coord/held.json`;

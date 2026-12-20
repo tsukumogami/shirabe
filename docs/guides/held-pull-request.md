@@ -158,6 +158,14 @@ the pull request is its own. Check the pull request: if a session is still
 working on it, do nothing. If nobody is, close it and start the session on the
 unit again; the section above says what happens to its branch.
 
+## A unit you assigned by hand
+
+Assigning a milestone's issue to the login is a way to point a manager at it.
+With the setting on, the manager that takes it still opens its held pull
+request before it starts a worker, because the assignment alone doesn't say
+which session holds the unit: every session of the login would read it as its
+own. The assignment stays as you made it.
+
 ## When two sessions take the same unit
 
 The pull request with the lower number keeps the unit. The other session closes

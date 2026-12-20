@@ -393,6 +393,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
+HELD_SETTING_SH="$HERE/../../../scripts/held-setting.sh"
 KOTO_OPEN="$HERE/../../../scripts/koto-open.sh"
 WORDING="$HERE/coordinate-open.wording.tsv"
 KOTO="${KOTO_BIN:-koto}"
@@ -872,9 +873,12 @@ brief_store() {
 # requests the predecessor held its units through, so it still knows them as
 # its own; any other run is its fleet's root and gets a new one. Both are
 # local. A step that fails is said and the start goes on: held-open.sh then
-# stops the take with the command to run.
+# stops the take with the command to run. With held pull requests off it does
+# nothing, so a start writes what it always did; a run whose setting is
+# turned on later gets its id at its next start.
 fleet_ensure() {
-    local id= rc=0 f
+    local id= rc=0 f=
+    [ "$(bash "$HELD_SETTING_SH" < /dev/null 2> /dev/null)" = held=on ] || return 0
     if [ -n "${2-}" ] && ! bash "$FLEET_ID_SH" get "$1" < /dev/null > /dev/null 2>&1; then
         id=$(bash "$FLEET_ID_SH" get "$2" < /dev/null 2> /dev/null) || rc=$?
         id=${id#fleet_id=}
