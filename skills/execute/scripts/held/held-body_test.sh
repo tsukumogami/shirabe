@@ -113,11 +113,12 @@ rm "$KST/sessions/fleet-$FLEET/ctx/held/o/r/11.json"
 # --- check, over a unit the real scripts took -----------------------------------
 
 TREE=$(printf 'a%.0s' $(seq 40)); BASE=$(printf 'b%.0s' $(seq 40))
-jq -n --arg t "$TREE" --arg b "$BASE" '{login: "octo", now: "2026-01-01T00:00:00Z", here: "o/r", next_pr: 20,
+jq -n --arg t "$TREE" --arg b "$BASE" '{login: "octo", now: "2026-01-01T00:00:00Z", here: "o/elsewhere", next_pr: 20,
     repos: {"o/r": {default_branch: "main"}}, issues: {"o/r#5": {title: "the parser", assignees: [], parent: null}},
     prs: [], branches: {"o/r": {main: $b}}, commits: {($b): {tree: $t}}}' >"$GH_DB"
 rm -rf "$KST/sessions/fleet-$FLEET"
-TAKE=$(PATH="$BIN:$PATH" bash "$HERE/held-open.sh" --issue 'o/r#5' --branch feat/unit --fleet "$FLEET" </dev/null 2>"$WORK/err"); RC=$?
+# Outside any checkout and on the API path, so the take can reach no origin.
+TAKE=$(cd "$WORK" && PATH="$BIN:$PATH" bash "$HERE/held-open.sh" --issue 'o/r#5' --branch feat/unit --fleet "$FLEET" </dev/null 2>"$WORK/err"); RC=$?
 eq "held-open.sh takes the unit" 0 "$RC"
 [ "$RC" -eq 0 ] || { echo "$TAKE"; cat "$WORK/err"; }
 URL=https://github.com/o/r/pull/20
