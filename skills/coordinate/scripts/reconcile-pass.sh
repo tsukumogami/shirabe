@@ -55,7 +55,8 @@
 # (PRD R15). A Run `successor` row the record read finds `dispatching` or
 # `dispatched` is settled by `reconcile-settle.sh --successor`, under the
 # run's successor lock (.niwa/dispatch-briefs/.successor.<run>.lock, the one
-# dispatch-worker.sh --successor takes, never taken over when held), with
+# dispatch-worker.sh --successor takes, never taken over from a live
+# owner), with
 # dispatch-worker.sh's own rule (dispatch-common.sh dc_successor_settle).
 # Each of those three is launched like a re-check once the facts it needs
 # are in, one write at a time and only when its whole budget fits; a pending

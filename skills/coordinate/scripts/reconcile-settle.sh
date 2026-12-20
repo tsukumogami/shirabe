@@ -44,10 +44,12 @@
 # plans only when the record read finds it `dispatching` or `dispatched`. It
 # takes the run's successor lock, `.niwa/dispatch-briefs/.successor.<S>.lock`
 # under the workspace root (dispatch-common.sh dc_workspace_root), with the
-# same noclobber create dispatch-worker.sh --successor uses, so a settle and
-# a successor dispatch of the run never run at once. A held lock is never
-# taken over, whoever holds it: the settle writes nothing and the next pass
-# reads again. Under the lock it runs dc_successor_settle, the dispatch's own
+# same take dispatch-worker.sh --successor uses (dispatch-common.sh
+# dc_lock_take), so a settle and a successor dispatch of the run never run at
+# once. A lock a live process holds is never taken over, whoever holds it:
+# the settle writes nothing and the next pass reads again. One whose owner is
+# gone (its pid no longer runs, or is now a process that started after the
+# lock was written) is taken over, as the dispatch takes it. Under the lock it runs dc_successor_settle, the dispatch's own
 # rule: a listed `dispatching` row becomes `dispatched`, an unlisted
 # `dispatched` row becomes `stranded` only after a listing that was read,
 # and every other row stays. The lock it made is removed when it ends.

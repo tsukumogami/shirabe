@@ -4739,10 +4739,12 @@ tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
 `references/loop.md`, "The Wait", has the rest.
 
 **Taken over.** When `koto next`, a write script or a watch on this run answers
-`session_superseded`, another session has taken the run over; the refusal names
-the newest one (`newest`).
-Stop: tick nothing more, write nothing, don't re-arm the watch. Report that
-name to whoever launched this session, and end your turn.
+`session_superseded`, another session has taken the run over and koto refuses
+every write to it; the refusal names the newest session (`newest`). The
+takeover rings this run's wake file once, so a watch that wakes with no
+worker's message behind it may be that ring: the tick it brings is refused. Stop: tick
+nothing more, write nothing, and don't re-arm the watch or arm a new one. Report
+the newest session's name to whoever launched this session, and end your turn.
 
 **Handing over** (a worker's `cant_continue` too): you compact in place; hand
 over only as `references/loop.md`, "Handing over", says. Add
