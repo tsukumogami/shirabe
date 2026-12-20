@@ -16,18 +16,28 @@
 #            for a reserved-step need need-check.sh routed up; `hook-stop`
 #            for a step the session took itself that a workspace hook
 #            stopped, such as its own lease force push, carrying the hook's
-#            message so the escalation target sees why)
+#            message so the escalation target sees why; `direction` for
+#            direction that isn't the parent's word, quoted with its
+#            sender; `gate-refusal` for a step the parent directed that a
+#            workspace gate refused, carrying the gate's message)
 #   step     the step the item is about (merge, close, release, teardown, ...),
-#            the same shape
+#            the same shape; for a direction item, what the direction asks:
+#            `stop`, `hand-over`, `undo` or `direct` (anything else)
 #   target   what the step acts on (a pull request, issue or comment link),
-#            one line
+#            one line; for a direction item, the session name its sender
+#            label shows, or `none` when it carried no sender
 #   message  the words the report gives the item (need-check.sh: the need's
 #            cell), one line
 #   for      the seat the report goes to: --for when it is given (need-check.sh
 #            passes the seat it routed the need to, `dispatcher <instance>`,
 #            `the dispatcher` or `the person who started this run`), else
 #            state-common.sh's lib_escalation_target, `coordinator <name>`
-#            or `a person`, from the reports-to row and REPORTS_TO
+#            or `a person`, from the reports-to row and REPORTS_TO. A
+#            direction or gate-refusal item with no --for goes to the seat
+#            parent-read.sh names (`parent <address>`, `the parent (no
+#            recorded address)` or, for a parentless session, `the person
+#            running the sessions`), and to lib_escalation_target's seat
+#            when niwa gave no answer
 #   at       when the item was added, UTC (YYYY-MM-DDTHH:MM:SSZ)
 #
 # add appends one item and prints `added`; an item with the same kind, step,
@@ -38,7 +48,7 @@
 # that is empty, holds a control or format character (a line break or a
 # bidi override among them), or is over 500 characters is a usage error;
 # characters are counted as Unicode code points by jq, so the check reads
-# the same under any locale. A hook-stop item is the one exception for the
+# the same under any locale. A hook-stop item is an exception for the
 # message: a hook's message is often several lines, so its control, format
 # and separator characters and its whitespace runs each become one space,
 # its ends are trimmed and it is cut to 500 characters; one left empty is
@@ -46,6 +56,13 @@
 # and teardown, the steps a workspace hook stops, and its target is a link:
 # a pull request, issue, comment or release link on github.com, a comment
 # carrying any anchor GitHub gives one, owner/repo#n, or #n.
+# A gate-refusal item takes its message the same way, a step of merge,
+# close, release or teardown, and a link as its target. A direction item's
+# message is the direction as it arrived, made one line the same way; its
+# step is stop, hand-over, undo or direct, and its target a session name or
+# `none`. A direction asking the session to stop, hand over or undo work
+# prints `added urgent` (or `exists urgent`): that report goes at once,
+# not at the next scheduled report.
 #
 # --message-file PATH reads the message from a regular file instead (its
 # first 64 KiB; final line breaks dropped), so text a hook or a worker wrote
@@ -110,9 +127,18 @@ if [ "$MODE" = add ]; then
         MESSAGE=$(tmp_input_read "$PROG" --message-file "$MSG_FILE") || exit 64
     fi
     [[ $KIND =~ ^[a-z][a-z-]{0,31}$ ]] && [[ $STEP =~ ^[a-z][a-z-]{0,31}$ ]] || usage
-    if [ "$KIND" = hook-stop ]; then
-        case "$STEP" in force-push|merge|close|release|teardown) ;; *) usage ;; esac
-        [[ $ON =~ $RE_LINK ]] || usage
+    if [ "$KIND" = hook-stop ] || [ "$KIND" = gate-refusal ] || [ "$KIND" = direction ]; then
+        case "$KIND/$STEP" in
+            hook-stop/force-push|hook-stop/merge|hook-stop/close|hook-stop/release|hook-stop/teardown) ;;
+            gate-refusal/merge|gate-refusal/close|gate-refusal/release|gate-refusal/teardown) ;;
+            direction/stop|direction/hand-over|direction/undo|direction/direct) ;;
+            *) usage ;;
+        esac
+        if [ "$KIND" = direction ]; then
+            [ "$ON" = none ] || [[ $ON =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || usage
+        else
+            [[ $ON =~ $RE_LINK ]] || usage
+        fi
         # A hook's message as one line: each run of control, format or
         # separator characters and whitespace becomes one space, the ends
         # are trimmed, and it is cut to 500 code points.
@@ -154,17 +180,27 @@ case "$MODE" in
         echo cleared
         ;;
     add)
-        if [ "$FOR_GIVEN" = 1 ]; then TARGET=$FOR; else lib_escalation_target; fi
+        TARGET=
+        if [ "$FOR_GIVEN" = 1 ]; then
+            TARGET=$FOR
+        elif [ "$KIND" = direction ] || [ "$KIND" = gate-refusal ]; then
+            # The parent, or for a parentless session the person running
+            # the sessions, as niwa's check answer names them.
+            TARGET=$(bash "$HERE/parent-read.sh" < /dev/null 2> /dev/null | jq -r '.report_to // "" | strings' 2> /dev/null) || TARGET=
+        fi
+        [ -n "$TARGET" ] || lib_escalation_target
+        URGENT=
+        case "$KIND/$STEP" in direction/stop|direction/hand-over|direction/undo) URGENT=" urgent" ;; esac
         items
         if jq -e --arg k "$KIND" --arg s "$STEP" --arg t "$ON" --arg f "$TARGET" \
             'any(.[]; .kind == $k and .step == $s and .target == $t and .for == $f)' "$T/items" > /dev/null 2>&1; then
-            echo exists
+            echo "exists$URGENT"
             exit 0
         fi
         jq -c --arg k "$KIND" --arg s "$STEP" --arg t "$ON" --arg m "$MESSAGE" --arg f "$TARGET" --arg at "$(lib_now)" \
             '. + [{kind: $k, step: $s, target: $t, message: $m, for: $f, at: $at}]' "$T/items" > "$T/new" \
             || lib_die2 "cannot build $KEY"
         store "$T/new"
-        echo added
+        echo "added$URGENT"
         ;;
 esac

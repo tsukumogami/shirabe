@@ -44,7 +44,7 @@ mkdir -p "$T/tmp" && export TMPDIR="$T/tmp"
 
 SC="$T/tree/skills/coordinate/scripts"
 mkdir -p "$SC" "$T/tree/skills/execute/scripts" "$T/bin"
-for f in reconcile-pass.sh reconcile-deps.sh state-read.sh reconcile-report.sh reconcile-report-get.sh dispatch-common.sh worker-join.sh; do cp "$HERE/$f" "$SC/"; done
+for f in reconcile-pass.sh reconcile-deps.sh state-read.sh reconcile-report.sh reconcile-report-get.sh dispatch-common.sh worker-join.sh parent-read.sh state-schema.jq; do cp "$HERE/$f" "$SC/"; done
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree/skills/execute/scripts/"
 P="$SC/reconcile-pass.sh"
 G="$SC/reconcile-report-get.sh"
@@ -1332,6 +1332,34 @@ grep -q 'Grant-first rule in force' <<< "$MD" && bad "the second start report ca
 jq -e 'has("grant_first_notice") | not' >/dev/null <<< "$(ctx reconcile/report.json)"; check "  ... and its JSON has no key" $?
 get --check; check "  ... and the reader accepts it" $?
 
+echo "== the Parent line and the parent's word since the last start =="
+# The Parent line comes from the start read's sealed coord/posture.json; the
+# parent-word rows listed are those set since the previous start report,
+# every one on the first.
+new_case parent-word
+record "[]"
+jq -nc '{grant_check: {lookup: "answered", state: "bound", grant: [], launcher: {session_name: "launcher-coord", session_id: "0f0e0d0c-aaaa-bbbb-cccc-000000000009"}}}' \
+    > "$CASE/ctx/coord%posture.json"
+jq -c '.parent_words = [{standing: "s4", on: "lift s1", what: "Merge it.", source: "parent lead-coord", set: "2000-01-01T00:05Z"}]' \
+    "$CASE/read.out" > "$CASE/read.x" && mv "$CASE/read.x" "$CASE/read.out"
+pass
+MD=$(ctx reconcile/report.md)
+grep -qxF 'Parent: none -- the person running the sessions (started with no parent by "launcher-coord", which gives this session no direction)' <<< "$MD"
+check "a parentless session's start report names the person as its parent" $? "$MD"
+eq "  ... and the first report lists every parent-word row" "s4" "$(ctx reconcile/report.json | jq -r '[.parent_words[]?.standing] | join(" ")')"
+# The pass stamps its report with the wall clock: the earlier row predates it,
+# the later one (set at the end of time) comes after it.
+echo 8 > "$CASE/visit"
+jq -c '.parent_words += [{standing: "s5", on: "hold s1", what: "Hold merges.", source: "parent lead-coord", set: "9999-12-31T23:59Z"}]' \
+    "$CASE/read.out" > "$CASE/read.x" && mv "$CASE/read.x" "$CASE/read.out"
+pass
+eq "the next report lists only the rows set since the last one" "s5" "$(ctx reconcile/report.json | jq -r '[.parent_words[]?.standing] | join(" ")')"
+rm -f "$CASE/ctx/coord%posture.json"
+echo 9 > "$CASE/visit"
+pass
+grep -q '^Parent: ' <<< "$(ctx reconcile/report.md)" && bad "no sealed posture read: no Parent line" "$(ctx reconcile/report.md)" \
+    || ok "no sealed posture read: no Parent line"
+
 echo "== a leg this host's store doesn't hold (PRD R15) =="
 new_case legs
 record "[$(hold legged "$PR12" '{"return_path": "leg req_1:deliver"}'),$(hold watched "" '{"return_path": "leg req_2:deliver", "branch": ""}')]"
@@ -1397,12 +1425,12 @@ eq "  ... in two koto calls: the listing and its progress" 2 "$(kcalls)"
 grep -q '^koto context remove' "$CASE/log" && bad "  ... and removes no key that isn't there" "$(cat "$CASE/log")" || ok "  ... and removes no key that isn't there"
 tick 31; : > "$CASE/log"; pass
 case "$LINE" in "reconciled "*) ok "the next tick seals" ;; *) bad "the next tick seals" "$LINE" ;; esac
-eq "  ... in five: the listing, progress removed, the report and its rendering, the read back" 5 "$(kcalls)"
+eq "  ... in six: the listing, progress removed, the start read's posture, the report and its rendering, the read back" 6 "$(kcalls)"
 : > "$CASE/log"; pass
 eq "a tick in a sealed visit makes three: the listing and the report put back" 3 "$(kcalls)"
 echo 8 > "$CASE/visit"; : > "$CASE/log"; pass
 case "$LINE" in "reconciled "*" sealed:8:"*) ok "a new visit reads again and seals" ;; *) bad "a new visit reads again and seals" "$LINE" ;; esac
-eq "  ... in six: the listing, the old report's two keys removed, the new one's two written and read back" 6 "$(kcalls)"
+eq "  ... in seven: the listing, the old report's two keys removed, the start read's posture, the new one's two written and read back" 7 "$(kcalls)"
 new_case calls-late-read
 record "[]"; echo 20 > "$CASE/read.cost"
 : > "$CASE/log"; pass
@@ -1410,7 +1438,7 @@ case "$LINE" in pending:7:1:*) ok "a visit whose record read ends late ends its 
 eq "  ... in two koto calls: the listing and its progress" 2 "$(kcalls)"
 rm -f "$CASE/read.cost"; : > "$CASE/log"; pass
 case "$LINE" in "reconciled "*) ok "the next tick seals" ;; *) bad "the next tick seals" "$LINE" ;; esac
-eq "  ... in five, without reading the record again" 5 "$(kcalls)"
+eq "  ... in six, without reading the record again" 6 "$(kcalls)"
 
 echo "== the clock =="
 # #481: the stand-ins advance the clock while the pass reads it. Four writers

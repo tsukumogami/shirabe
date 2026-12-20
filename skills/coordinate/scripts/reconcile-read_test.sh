@@ -145,6 +145,13 @@ printf '[%s,%s,%s,%s,%s]' "$(SROW s1 "Keep one lane per feature." "inferred brie
 read_rec --session "$S"
 expect "the unreviewed inferred rule rows are listed for the start report, a reviewed one and a narrowing row not" \
     '.inferred_review == [{standing: "s1", what: "Keep one lane per feature.", rule_kind: "standing"}, {standing: "s2", what: "Rebase before the cut.", rule_kind: "snapshot"}]'
+expect "a record with no parent-word row gives no parent_words key" 'has("parent_words") | not'
+jq -nc --arg dg "$DG" '[{standing: "s5", kind: "narrowing", on: "merge", until: "", what: "Keep merges for the dispatcher.", owner: "", relayed_by: "", set: "2026-09-26T10:00Z", source: "pinned worker \($dg)"},
+    {standing: "s6", kind: "parent-word", on: "lift s5", until: "", what: "Merge your own pull requests.", owner: "", relayed_by: "", set: "2026-09-26T11:00Z", source: "parent lead-coord"}]' \
+    | koto context add "$S" record/standing
+read_rec --session "$S"
+expect "the parent-word rows are carried for the start report" \
+    '.parent_words == [{standing: "s6", on: "lift s5", what: "Merge your own pull requests.", source: "parent lead-coord", set: "2026-09-26T11:00Z"}]'
 jq -nc '{source_workspace: "ws-old", source_session: "coordinate-roadmap-plugin-system-20260901T000000Z", template_hash: "abc123"}' \
     | koto context add "$S" record/host
 read_rec --session "$S"

@@ -239,6 +239,16 @@ list_keys
 # work file with the visit, so later passes of the visit make no extra call.
 PRIOR_REPORT=0
 { has_key reconcile/report.json || [ -f "$W/report.json" ]; } && PRIOR_REPORT=1
+# When that report was reconciled: the parent-word rows set since then are
+# the ones the new report lists (all of them on the first report). Read with
+# the same fact, before the discard removes it; empty when it can't be read.
+PRIOR_AT=
+if [ -f "$W/report.json" ]; then
+    PRIOR_AT=$(jq -r '.header.reconciled_at // "" | strings' "$W/report.json" 2> /dev/null) || PRIOR_AT=
+elif has_key reconcile/report.json; then
+    PRIOR_AT=$(koto context get "$SESSION" reconcile/report.json < /dev/null 2> /dev/null | jq -r '.header.reconciled_at // "" | strings' 2> /dev/null) || PRIOR_AT=
+fi
+[[ $PRIOR_AT =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2} ]] || PRIOR_AT=
 # A refusal belongs to the pass that wrote it; progress stays until this pass
 # says pending again (rewriting it), seals or blocks.
 ctx_rm reconcile/refusal
@@ -371,9 +381,10 @@ if [ -z "$WJ" ]; then
     # the 128 KiB one argument may hold on Linux (shirabe#2042).
     printf '%s' "$REC" > "$T/rec.json" || die "the record could not be stored"
     NEW=$(jq -c -n --slurpfile recs "$T/rec.json" --arg v "$VISIT" --arg rs "$RUN_START" --arg b "$BOUND" --argjson place "$PLACE" --argjson owe "$OWE" \
-            --arg prior "$PRIOR_REPORT" \
+            --arg prior "$PRIOR_REPORT" --arg pat "$PRIOR_AT" \
         '$recs[0] as $rec | {visit: $v, record: $rec, run_start: $rs, chain_start: (if $b == "" then $rs else null end),
-          plugin_root: $place, facts: {}, owe: $owe, done: false, first_report: ($prior == "0")}
+          plugin_root: $place, facts: {}, owe: $owe, done: false, first_report: ($prior == "0"),
+          prior_reconciled_at: (if $pat == "" then null else $pat end)}
          + (if $b == "" then {} else {chain_back_to: $b, chain_cursor: null} end)') \
         || die "the record could not be stored"
     save "$NEW"
@@ -817,8 +828,16 @@ case "${SREAD%% *}" in
         ;;
 esac
 
+# The Parent line: who the parent is, read from the start read's sealed
+# coord/posture.json (parent-read.sh --from-detail asks niwa nothing). A key
+# that can't be read gives no line.
+PARENT=null
+if koto context get "$SESSION" coord/posture.json < /dev/null > "$T/posture.json" 2> /dev/null && [ -s "$T/posture.json" ]; then
+    PARENT=$("${RUNBASH[@]}" "$HERE/parent-read.sh" --from-detail "$T/posture.json" 2> /dev/null < /dev/null) || PARENT=null
+    jq -e 'type == "object"' > /dev/null 2>&1 <<< "$PARENT" || PARENT=null
+fi
 # Every re-check is done: the facts, the report, the seal.
-jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
+jq -c --arg at "$(iso)" --argjson succ "$SUCC" --argjson parent "$PARENT" '
     .facts as $f | .record as $rec
     | def strip: del(.t);
       def get($id): if $f[$id] == null then empty else $f[$id] | strip end;
@@ -856,7 +875,14 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
     + (if $succ == null then {} else {successor: $succ} end)
     + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)
     + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)
-    + (if .first_report == true then {grant_first_notice: true} else {} end)' > "$T/facts.json" <<< "$WJ" \
+    + (if .first_report == true then {grant_first_notice: true} else {} end)
+    + (if $parent == null then {} else {parent: {line: $parent.parent_line, relation: $parent.relation, source: $parent.source}} end)
+    # The parent-word rows set since the last start report, compared by the
+    # minute (a row'"'"'s Set is YYYY-MM-DDTHH:MMZ); every one when there was
+    # no earlier report.
+    + ((.prior_reconciled_at // null) as $since
+       | [($rec.parent_words // [])[] | select($since == null or ((.set // "") >= ($since[0:16] + "Z")))]
+       | if length == 0 then {} else {parent_words: .} end)' > "$T/facts.json" <<< "$WJ" \
     || die "the facts could not be assembled"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" json < "$T/facts.json" > "$W/report.json" || die "the report could not be built"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" md < "$W/report.json" > "$W/report.md" || die "the report could not be rendered"

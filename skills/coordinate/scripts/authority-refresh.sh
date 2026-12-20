@@ -8,7 +8,7 @@
 #   - coord/authority_read.json, the baseline: {accepted, latest}. `accepted`
 #     is the last bound read, {read_at, state, held: [{authority, since?,
 #     since_at_or_before?}], level, level_since?, level_since_at_or_before?,
-#     gate_table?, parent?}; `latest` is the newest read whatever it said,
+#     gate_table?, parent?, launcher?}; `latest` is the newest read whatever it said,
 #     {read_at, lookup: answered|failed|skipped, state?, how?}. Only a bound
 #     read replaces `accepted`; every read replaces `latest`. Not carried on
 #     a takeover: the successor's own start read begins afresh.
@@ -139,7 +139,7 @@ jq -c --slurpfile b "$A/base" --arg now "$NOW" '
         ($g.held // [($g.grant // [])[] | {authority: .}]) as $held
         | ({read_at: $now, state: "bound", held: $held, level: $g.level}
            + ({level_since: $g.level_since, level_since_at_or_before: $g.level_since_at_or_before,
-               gate_table: $g.gate_table, parent: $g.parent} | with_entries(select(.value != null)))) as $acc
+               gate_table: $g.gate_table, parent: $g.parent, launcher: $g.launcher} | with_entries(select(.value != null)))) as $acc
         | ($base.accepted // null) as $old
         | {baseline: {accepted: $acc, latest: {read_at: $now, lookup: "answered", state: "bound"}},
            entries: (if $old == null then

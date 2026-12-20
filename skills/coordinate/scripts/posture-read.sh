@@ -118,6 +118,12 @@
 # without it close is `deny` only when both are refused. Every refused
 # operation under the three points is listed in grant_check.gate_denies.
 #
+# The parent. The answer's `parent` object (session_name, session_id,
+# session_source, instance, ...) and, for a session started with no parent
+# (`niwa dispatch --no-parent`), its `launcher` object are carried into
+# grant_check as niwa wrote them; parent-read.sh reads the parent's address
+# from them, and nothing here decides on either.
+#
 # Held-since times. The answer's `since` (and `since_at_or_before`) for each
 # held authority, and `level_since` (and `level_since_at_or_before`) for the
 # level, are carried into grant_check: `held` lists {authority, since?,
@@ -666,7 +672,7 @@ else
     CHECK_JSON=$(jq -c '
         def text: gsub("[[:cntrl:]]"; " ") | .[0:200];
         . as $d
-        | {lookup: "answered", state, reason, binding, dispatch_id, parent, level,
+        | {lookup: "answered", state, reason, binding, dispatch_id, parent, launcher, level,
            grant: [.grant[]?.authority]}
         + (if $d.state != "bound" then {} else
             {held: [$d.grant[] | {authority, since, since_at_or_before} | with_entries(select(.value != null))],
