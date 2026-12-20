@@ -638,6 +638,13 @@ EOF
 # from. Two takers that find the same dead owner at the same moment can both
 # take the lock: the second's rm removes the first's new lock
 # (dispatch-worker.sh, the per-topic lock, says why that is left as is).
+#
+# Two limits stay. A pid reused within about two to three minutes of the lock
+# being written can't be told from its owner, and holds the lock for as long
+# as that process lives. And etime and the file's mtime come from different
+# clocks on Linux: a forward jump of the wall clock by more than two minutes
+# while a dispatch holds the lock makes its process look newer than the file,
+# so a settle can take a lock that is still held.
 DC_LOCK_OWNER=""
 dc_lock_take() {
     local et m
