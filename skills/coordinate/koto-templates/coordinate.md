@@ -4738,21 +4738,19 @@ the first watcher on the `session=` the opener printed, before the first
 tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
 `references/loop.md`, "The Wait", has the rest.
 
-**Taken over.** When `koto next`, a write script or a watch on this run answers
-`session_superseded`, another session has taken the run over and koto refuses
-every write to it; the refusal names the newest session (`newest`). The
+**Taken over.** When `koto next`, a write script or a watch answers
+`session_superseded`, another session has taken the run over; koto refuses
+every write and names the newest (`newest`). The
 takeover rings this run's wake file once, so a watch that wakes with no
-worker's message behind it may be that ring: the tick it brings is refused. Stop: tick
-nothing more, write nothing, and don't re-arm the watch or arm a new one. Report
-the newest session's name to whoever launched this session, and end your turn.
+worker's message behind it may be that ring: the tick it brings is refused.
+Stop: tick and write nothing, arm no watch, report the newest session's name
+to whoever launched you, and end your turn.
 
 **Handing over** (a worker's `cant_continue` too): you compact in place; hand
 over only as `references/loop.md`, "Handing over", says. Add
-`successor_input.json` to the run's context and run `dispatch-worker.sh
---session {{SESSION_NAME}} --successor`, needing no unit. Then arm
-the watcher and tick nothing, `end` included: the successor takes this run over.
-On `cause=handover`, or the check's `handover=expired`, run its `settle:` line
-and follow the `next:`.
+`successor_input.json` to the run's context, run `dispatch-worker.sh
+--session {{SESSION_NAME}} --successor` (no unit), arm the watcher and tick
+nothing, `end` included. On `cause=handover`, run the check's `settle:` line.
 
 **A usage-limit stop is not a pause.** Nobody sets it and nobody resumes it:
 the account's reset does, so write no Standing row for one. It shows as a
