@@ -525,6 +525,9 @@ if [ "$CMD" = publish ] || [ "$CMD" = bind ]; then
             ROWNER=${RNAME%%/*} RREPO=${RNAME#*/}
             esc() { printf '%s' "$1" | sed 's/[].[\*^$+?(){}|]/\\&/g'; }
             B='[^A-Za-z0-9._-]'
+            # The name's end: a character no name holds, or a full stop that
+            # ends the sentence rather than joining a suffix (widgets.io).
+            E="($B|\\.[^A-Za-z0-9_-])"
             for part in title body; do
                 if [ "$part" = title ]; then f=$TITLE_FILE; else f=$BODY_FILE; fi
                 # Each match is read whole and cut to its first line, so no
@@ -532,8 +535,8 @@ if [ "$CMD" = publish ] || [ "$CMD" = bind ]; then
                 flat=" $(tr '\n' ' ' < "$f") "
                 hit=$(grep -oiE -- "$(esc "$ROWNER")/$(esc "$RREPO")" <<< "$flat"); hit=${hit%%$'\n'*}
                 [ -z "$hit" ] || refuse "text -- the $part names the roadmap's repository: \"$hit\""
-                hit=$(grep -oiE -- "$B$(esc "$RREPO")$B" <<< "$flat"); hit=${hit%%$'\n'*}
-                hit=$(sed -E "s/^$B//; s/$B\$//" <<< "$hit")
+                hit=$(grep -oiE -- "$B$(esc "$RREPO")$E" <<< "$flat"); hit=${hit%%$'\n'*}
+                hit=$(sed -E "s/^$B//; s/$E\$//" <<< "$hit")
                 [ -z "$hit" ] || refuse "text -- the $part names the roadmap's repository: \"$hit\""
                 hit=$(grep -oiE -- '[^[:space:]]*\.md[^A-Za-z0-9_-]' <<< "$flat"); hit=${hit%%$'\n'*}
                 hit=$(sed -E 's/[^A-Za-z0-9_-]$//' <<< "$hit")

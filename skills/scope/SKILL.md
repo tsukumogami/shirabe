@@ -218,6 +218,11 @@ session keeps a replaced run's `fleet_id`, or mints one, as its fleet's root.
 A malformed or repeated value exits 2 with a `next=` line and opens nothing.
 The id stays local: no pull request, issue or branch name carries it.
 
+With held pull requests on, the `next=/execute ...` line a finished run prints
+ends with `--fleet=<id>`. Run `/execute` with it: the pull request this run
+published is in that fleet's record, and an `/execute` started without it is
+another fleet, which stops at `execute:pr-adopt` instead of going on in it.
+
 `--issue=<owner/repo#N>` names the issue the unit is held by, when a
 coordinator or `/deliver` hands this run one. `scope-open.sh` takes it out the
 same way, checks it against GitHub's owner, repository and number grammar, and

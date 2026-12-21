@@ -23,7 +23,9 @@
 #
 # Output and exit codes:
 #   0   state=held (or state=merged once the record says it merged)
-#   4   withdrew: state=withdrawn and yielded_to=<owner/repo#m>
+#   4   withdrew: state=withdrawn and yielded_to=<owner/repo#m>, with
+#       login=keep when the winner is the login's own pull request (class
+#       mine or cant-tell): the caller leaves the assignment on the issue
 #   2   a bad value, a failed read, or a failed close: one next= line
 #   3   the record doesn't hold the pull request, or it was closed: one
 #       next= line, no write
@@ -126,6 +128,7 @@ WIN=$(awk -v slug="$SLUG" -v n="$N" '
     END { if (best != "") print best; else if (away != "") print away }' <<<"$OUT")
 if [ -n "$WIN" ]; then
     hl_valid_ref "$WIN" || fail "the re-read named an unusable pull request" 2 "run held-check.sh --pr $PR again"
+    awk -v p="pr=$WIN" '$1 == p && ($2 == "class=mine" || $2 == "class=cant-tell") { f = 1 } END { if (f) print "login=keep" }' <<<"$OUT"
     exec bash "$SELF_DIR/held-withdraw.sh" --pr "$PR" --to "$WIN" --fleet "$FLEET"
 fi
 printf 'state=held\n'

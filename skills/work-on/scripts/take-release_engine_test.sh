@@ -278,9 +278,23 @@ echo "== held=on: another fleet's pull request holds it =="
 held_read holder=other "pr=acme/widgets#7 class=cant-tell silent=no"
 open_run '{}'
 eq "held other: done_blocked at take_issue" done_blocked "$(state)"
-case "$(ctx failure_reason)" in *"held by acme/widgets#7"*"next: "*) pass "  ... failure_reason names the pull request and next=" ;;
+case "$(ctx failure_reason)" in *"held by acme/widgets#7, and this run can't tell whether that pull request is its own"*"; next: take another issue, or a person checks acme/widgets#7"*) pass "  ... failure_reason names the pull request, says the run can't tell whose it is, and next=" ;;
     *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
 eq "  ... no write" "" "$(gh_issue_writes "$GHD")"
+
+echo "== held=on: another account's pull request holds it =="
+held_read holder=other "pr=acme/widgets#7 class=other silent=no"
+open_run '{}'
+eq "held by another account: done_blocked" done_blocked "$(state)"
+case "$(ctx failure_reason)" in *"held by acme/widgets#7; next: "*) pass "  ... failure_reason doesn't say the run can't tell" ;;
+    *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
+
+echo "== held=on: a silent claim of the login's own =="
+held_read holder=other "pr=acme/widgets#7 class=cant-tell silent=yes"
+open_run '{}'
+eq "held silent, can't tell: done_blocked" done_blocked "$(state)"
+case "$(ctx failure_reason)" in *"which is silent, and this run can't tell whether that pull request is its own"*"; next: a person checks acme/widgets#7"*) pass "  ... failure_reason says both" ;;
+    *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
 
 echo "== held=on: assigned to another account =="
 held_read holder=assigned-elsewhere
@@ -313,6 +327,17 @@ tick
 eq "held release: done_blocked once the login is gone" done_blocked "$(state)"
 eq "  ... held-release closed the held pull request once" 1 "$(held_calls "^held-release --pr acme/widgets#9 --session $SESS$")"
 only_own_writes "held release"
+
+echo "== held=on: a run that yielded to the login's other session stops blocked =="
+held_read holder=free
+open_run '{}'
+agent_runs work/take_write
+submit '{"write":"ran"}'
+printf yes | k context add "$SESS" work/held_keep >/dev/null 2>&1
+submit '{"status":"blocked","detail":"holder=other"}'
+eq "held keep: done_blocked with no hold" done_blocked "$(state)"
+eq "  ... no --remove-assignee" 0 "$(log_has 'remove-assignee')"
+eq "  ... the login stays assigned" '["me"]' "$(jq -c '[.data.repository.issue.assignees.nodes[].login]' "$GHD/claim.json")"
 unset SHIRABE_HELD_PR
 
 finish

@@ -30,6 +30,7 @@ crates/shirabe-validate/src/checks.rs	observed == IssueState::Closed	a GitHub is
 crates/shirabe-validate/src/lifecycle.rs	e.message.contains("expected status 'Done'")	a lifecycle test asserting the text of an L01 message about a BRIEF document's status
 crates/shirabe/src/migrate.rs	if doc.status.trim() == "Done" {	migrate refuses a roadmap whose document status is Done; a document status, not a milestone's
 crates/shirabe/src/migrate.rs	v.starts_with("verified") => "Verified".to_string()	migrate compares the verdict word (verified) and writes Verified; the old status is read through table.props above it
+skills/coordinate/scripts/milestone-verdict_engine_test.sh	print "**Status:** Done"; next } { print }	writes a fixture: the roadmap as GitHub's merge of the held pull request leaves it, with the landed milestone's Status line set; compares nothing
 skills/coordinate/scripts/pick-facts_test.sh	select(.status == "Done" and .done != true and .holding == null)	asserts the decider fixtures hold no row pick-facts.sh would have collapsed; reads fixture data, not a roadmap
 skills/coordinate/scripts/reconcile-report.sh	elif .what == "verdict owed" then "verdict owed: the roadmap reads it Completed	compares the change kind (verdict owed); Completed is in the message text
 skills/coordinate/scripts/roadmap-status-v4_test.sh	test("verdict is owed.*sets it Completed")	asserts the text of the roadmap edit's message
