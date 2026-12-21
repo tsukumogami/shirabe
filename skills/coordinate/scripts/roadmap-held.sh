@@ -572,6 +572,19 @@ back_to_draft() {
     pr_view
 }
 
+# not_taken_over: stops when another session has taken the run over
+# (coord-log.sh fence, the check land-merge.sh makes), or when that can't be
+# read: its successor closes the roadmap out, so this session writes no more.
+not_taken_over() {
+    local f
+    f=$(bash "$HERE/coord-log.sh" fence --session "$SESSION" 2> /dev/null < /dev/null)
+    case $? in
+        1) ;;
+        0) fail "$(jq -r '.by' <<< "$f") has taken the run over, so $PR is its to close out" "stop: tick nothing more on $SESSION" ;;
+        *) fail "whether another session has taken $SESSION over couldn't be read" "tick again" ;;
+    esac
+}
+
 # ---- close-out --------------------------------------------------------------
 # describe_pr: the title and body the pull request merges with, written over
 # the ones it opened with. Text a person wrote there stays.
@@ -694,6 +707,7 @@ do_close() {
     fi
     describe_pr
     if [ "$PR_DRAFT" = true ]; then
+        not_taken_over
         gh pr ready "$PRN" --repo "$REPO" > /dev/null 2> "$T/ready.err" < /dev/null \
             || fail "marking $PR ready failed: $(lib_scrub < "$T/ready.err" | tr '\n' ' ')" "run the close-out again: it marks it ready" 5
     fi
@@ -711,6 +725,7 @@ do_close() {
     # it computes its own verdict at the head checked above and merges pinned
     # to it, with the fixed message below.
     printf 'Mark the roadmap done\n' > "$T/merge.msg"
+    not_taken_over
     rc=0
     mline=$(bash "$MERGE_EXEC" "$REPO" "$PRN" "$PR_HEAD" "$T/merge.msg" 2> "$T/merge.err" < /dev/null) || rc=$?
     case "$rc:$mline" in

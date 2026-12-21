@@ -52,6 +52,11 @@
 #   to execute.md (git log -S). With no such commit in the clone these two
 #   cases skip, saying so, and under CI (GITHUB_ACTIONS) they fail instead.
 #
+# The owner's answer in both walks comes from a harness record, written where
+# scripts/lib/test-account-home.sh says. Where it says nowhere, each walk
+# prints a SKIP line at the answer and leaves the rest of that walk out; the
+# other cases run to their own result.
+#
 # Usage: bash skills/execute/scripts/park-walk_test.sh
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
 #   PATH; it must have `question precedent`. koto on PATH; jq.
@@ -77,7 +82,7 @@ pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 finish() {
     echo
-    echo "park-walk_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    echo "park-walk_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed, ${RECORD_SKIPS:-0} skipped"
     [ "$FAIL_COUNT" -eq 0 ]
     exit $?
 }
@@ -101,8 +106,7 @@ if [ -z "$SHIRABE" ] || ! "$SHIRABE" question precedent --help > /dev/null; then
 fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/park-walk-test.XXXXXX") || { fail "mktemp failed"; finish; }
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=""
+. "$REPO/scripts/lib/test-account-home.sh"
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
@@ -110,6 +114,12 @@ cleanup() {
 }
 ktg_on_exit cleanup
 cd "$T" || { fail "cd $T"; finish; }
+records_home_choose "$T" "$(command -v koto)" "$SHIRABE"
+case $? in
+    0) ;;
+    1) fail "$RECORDS_WHY" ;;
+    *) fail "$RECORDS_WHY"; finish ;;
+esac
 
 mkdir -p "$T/bin"
 ln -s "$SHIRABE" "$T/bin/shirabe"
@@ -318,9 +328,9 @@ finish_child() {
 
 # The owner's verified answer, from a recorded prompt, as the gate's suite
 # makes one.
-mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
-RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-park-walk-test.XXXXXX") \
-    || { fail "mktemp under the account's .claude/projects failed"; finish; }
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-park-walk-test || { fail "$RECORDS_WHY"; finish; }
+fi
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
         | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/'
@@ -530,6 +540,11 @@ walk() {
         *) fail "c stands at $c_state while a is parked" ;;
     esac
 
+    if [ -z "$RECORDS" ]; then
+        if [ "$1" = walk ]; then w="the walk"; else w="the walk again"; fi
+        skip_record "$w: the owner's answer to a's question, and the rest of the walk from it"
+        return 0
+    fi
     owner_answers "$QA"
 
     # Re-invocation: execute-open.sh rewinds a run at done_waiting once its

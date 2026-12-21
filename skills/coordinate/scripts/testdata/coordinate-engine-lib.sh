@@ -199,6 +199,26 @@ tick() { # tick [koto next args...]: one advance of $S from $WD; stdout is koto'
 }
 
 at() { tick "$@" | jq -r '.state // empty'; }            # the state an advance lands on
+# run_why: where $S stands and why, for a failed check: the last advance's
+# stderr, then each action and gate result the log holds since the run entered
+# its state (exit code, time taken, stderr). An action that failed or timed out
+# leaves the run where it was, and only these say so. The log's first line is a
+# header with no type.
+run_why() {
+    local log
+    [ -n "${S:-}" ] || return 0
+    log=$(logf 2>/dev/null)
+    [ -f "$log" ] || return 0
+    printf '     %s is at [%s]\n' "$S" "$(now_at)"
+    [ ! -s "$T/tick.err" ] || tail -n 5 "$T/tick.err" | cut -c1-500 | sed 's/^/     koto: /'
+    jq -rs '
+        (map((.type // "") | . == "transitioned" or . == "directed_transition") | rindex(true) // -1) as $in
+        | .[$in + 1:][]
+        | select((.type // "") | . == "default_action_executed" or . == "gate_evaluated")
+        | "     \(.type) \(.timestamp // "") \(.payload | del(.command) | tojson | .[0:700])"' "$log" 2>&1 | tail -n 8
+}
+# bad replaces test-lib.sh's: the same FAIL line, then run_why.
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; run_why; }
 now_at() { koto status "$S" 2>/dev/null | jq -r '.current_state // .state // empty'; }
 logf() { printf '%s/koto-%s.state.jsonl' "$(koto session dir "$S")" "$S"; }
 entered() { # entered <state>: how many times the run entered it

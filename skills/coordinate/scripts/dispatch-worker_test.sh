@@ -211,6 +211,14 @@ case "$1 $2" in
         mkdir -p "$(dirname "$ST/ctx/$4")"
         if [ "${5-}" = --from-file ]; then cat "$6" >"$ST/ctx/$4"; else cat >"$ST/ctx/$4"; fi
         ;;
+    "context remove")
+        rm "$ST/ctx/$4" || exit 1
+        ;;
+    # A case that sets KOTO_STATE puts the run at that state.
+    "status "*)
+        [ -n "${KOTO_STATE:-}" ] || exit 64
+        printf '{"name":"%s","current_state":"%s","is_terminal":false}\n' "$2" "$KOTO_STATE"
+        ;;
     "context list")
         p=""; [ "${4-}" = --prefix ] && p=$5
         (cd "$ST/ctx" && find . -type f | sed 's#^\./##') | awk -v p="$p" 'index($0, p) == 1' | jq -R . | jq -sc .
@@ -3792,6 +3800,28 @@ OUT=$(srun 2>"$T/err"); RC=$?
 eq  "successor kept, id write fails: still dispatched" "0 session=$SUCC_S" "$RC $OUT"
 if [ -e "$ST/ctx/coord/successor" ] || [ -e "$ST/ctx/coord/successor_id" ]; then bad "successor kept, id write fails: neither key written" "$(ls "$ST/ctx/coord")"; else ok "successor kept, id write fails: neither key written"; fi
 unset KOTO_ADD_FAIL_KEY
+
+# The hand-over's deadline (shirabe#2844): kept in the run before the launch,
+# so a run whose dispatch is cut off has one, and told on stderr only.
+sreset; export KOTO_STATE=wait; H0=$(date +%s)
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "handover: stdout is the session line alone" "0 session=$SUCC_S" "$RC $OUT"
+HBY=$(cat "$ST/ctx/coord/handover_by" 2>/dev/null)
+if [ "${HBY:-0}" -ge $((H0 + 1800)) ] && [ "$HBY" -le "$(($(date +%s) + 1800))" ]; then ok "handover: the run keeps a deadline half an hour after the launch"; else bad "handover: the run keeps a deadline half an hour after the launch" "$H0 ${HBY:-none}"; fi
+has "handover: stderr names the check that arms the watcher" "$(cat "$T/err")" "wait-watch.sh --check --session coord"
+sreset; export KOTO_ADD_FAIL_KEY=coord/handover_by
+srun >/dev/null 2>"$T/err"; eq "handover: a deadline that can't be kept exits 2" 2 "$?"
+eq  "handover: ... launching nothing" "" "$(grep '^niwa dispatch' "$ST/calls.log")"
+has "handover: ... the row dispatch-failed" "$(calls)" "--successor dispatch-failed plugin-system-successor-1 --by coord"
+unset KOTO_ADD_FAIL_KEY
+sreset; export NIWA_MODE=fail
+srun >/dev/null 2>"$T/err"
+if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover: a failed launch waits for nothing" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover: a failed launch waits for nothing"; fi
+sreset; export KOTO_STATE=roadmap_close_step
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "handover: a run that is closing still dispatches" "0 session=$SUCC_S" "$RC $OUT"
+if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover: ... and keeps no deadline, since it ends" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover: ... and keeps no deadline, since it ends"; fi
+unset KOTO_STATE
 
 # The successor input's launch profile reaches niwa as --profile <name> when
 # the help lists it, and is dropped with a stderr line when it doesn't.

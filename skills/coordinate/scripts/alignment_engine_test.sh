@@ -290,7 +290,7 @@ $(bt_result "$(bt_round 1313131313131313131313131313131313131313)" issue_13 | se
         "$(at --with-data '{"predicted":"recorded","prediction":"every job green"}')"
     case "$(land_cap)" in
         "permit 12 $MOVED "*) ok "4: LAND is the sealed permit at the new head" ;;
-        *) bad "4: LAND is the sealed permit at the new head" "$(land_cap) $(jq -sc '[.[] | select(.type == "transitioned" or .type == "directed_transition") | "\(.payload.from)>\(.payload.to)"] | .[-6:]' "$(logf)") $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) $(jq -sc '[.[] | select(.type | test("gate|action"))] | .[-3:] | map(.payload) ' "$(logf)" | cut -c1-1500)" ;;
+        *) bad "4: LAND is the sealed permit at the new head" "$(land_cap) $(jq -sc '[.[] | select(.type == "transitioned" or .type == "directed_transition") | "\(.payload.from)>\(.payload.to)"] | .[-6:]' "$(logf)") $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) $(jq -sc '[.[] | select((.type // "") | test("gate|action"))] | .[-3:] | map(.payload) ' "$(logf)" | cut -c1-1500)" ;;
     esac
     # Past the newer report from feat-2, every read is of the lifted pull request.
     case " $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) " in
