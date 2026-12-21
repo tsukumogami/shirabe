@@ -1146,7 +1146,8 @@ echo "== --confirm, held: when the table is left alone =="
 landed_seed
 : > "$T/populate.fail"
 held_confirm
-eq "a populate that fails is a warning, and the confirmation stands" "0 none 1" "$rc $(owed MV1) $(grep -c "table and graph weren't checked or corrected" "$T/err")"
+populate_warn="table and graph weren't checked or corrected"
+eq "a populate that fails is a warning, and the confirmation stands" "0 none 1" "$rc $(owed MV1) $(grep -c "$populate_warn" "$T/err")"
 rm -f "$T/populate.fail"
 held_seed Done "$(record_json roadmap plugin-system | jq -c --arg d "$TODAY" '.work = [{item: "MV1", kind: "verdict-owed", who: "none", next: ("verdict owed since " + $d), wakes: "0", updated: "2026-09-26T07:00Z"}]
     | .side_effects = [{action: "milestone-done", target: "MV2 [#5](https://github.com/acme/widgets/pull/5)", verified_head: "", attempted: "2026-09-26T07:00Z", how_to_confirm: "the roadmap on main reads MV2 Done (entry 1)"}]')"

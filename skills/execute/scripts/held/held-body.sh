@@ -217,7 +217,8 @@ if [ "$MODE" = check ]; then
     if closes "$T/live"; then printf 'closes=%s\n' "$ISSUE"; exit 0; fi
     echo "$PROG: the body of $PR no longer closes $ISSUE, so nothing holds it and the merge would leave it open" >&2
     printf 'next=add the line "Closes %s." to the body of %s with gh pr edit, then tick again\n' "$REF" "$PR"
-    printf '::koto-finding::%s\n' "$(jq -nc --arg m "the pull request's body has no line closing $ISSUE; add \"Closes $REF.\"" \
+    msg="the pull request's body has no line closing $ISSUE; add \"Closes $REF.\""
+    printf '::koto-finding::%s\n' "$(jq -nc --arg m "$msg" \
         '{rule_id: "pr-body/held-closing-line", level: "error", message: $m}')"
     exit 1
 fi
