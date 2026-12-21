@@ -79,6 +79,7 @@ set -uo pipefail
 ONLY=" $* "
 wanted() { [ "$ONLY" = "  " ] || case "$ONLY" in *" $1 "*) ;; *) return 1 ;; esac; }
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 . "$HERE/testdata/takeover-flags.sh"
@@ -99,7 +100,7 @@ mkdir -p "$T/work2/.niwa" "$T/work2/.claude"
 cp "$T/work/.niwa/instance.json" "$T/work2/.niwa/"; cp "$T/work/.claude/settings.json" "$T/work2/.claude/"
 # The workspace root holds both directories, as niwa's instances sit under one.
 mkdir -p "$T/.niwa" && : > "$T/.niwa/workspace.toml"
-TODAY=$(date -u +%Y-%m-%d)
+TODAY=$SHIRABE_TEST_DAY
 
 # The niwa stand-in: `list --json` fails with NS/list-fail and hangs with
 # NS/list-hang; a launch logs itself, lists its session, and runs NS/on-launch
@@ -252,7 +253,7 @@ opener_from() {
 # kctx <run> <key>: the key's value, empty when the run has none (koto puts
 # its error on stdout).
 kctx() { local v; v=$(cd "$WD" && koto context get "$1" "$2" 2>/dev/null) && printf '%s\n' "$v"; }
-succ_value() { (cd "$WD" && bash "$PS/state-read.sh" --session "$1" --run) | jq -r '[.[] | select(.key == "successor") | .value] | join(",")'; }
+succ_value() { (cd "$WD" && bash "$PS/state-read.sh" --session "$1" --run) | jq -r '[.[] | select(.key == "successor") | .value] | join(",")' | day_fold; }
 check() { (cd "$WD" && bash "$PS/wait-watch.sh" --check --session "$1"); }
 settle() { (cd "$WD" && bash "$PS/handover-settle.sh" --session "$1") 2> "$T/settle.err"; }
 expire() { printf 1 | (cd "$WD" && koto context add "$1" coord/handover_by > /dev/null); }
