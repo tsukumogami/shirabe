@@ -117,7 +117,8 @@
 #   - skill-paths: scripts/ci/skill-paths.tsv, the table the skill gate's
 #     suites part selects skills by, holds what it replaced. Each row's skill
 #     is a directory under skills/, with one row at most; its runner is `-`
-#     or a file of the tree; each job it names is in the record; its globs
+#     or a file of the tree; each job it names is in the record (a jobs
+#     field of `-` names none, for a skill no workflow of its own ran); its globs
 #     are no narrower than the recorded pull_request filter of every job it
 #     names (and the push filter where that differs), compared as list-paths
 #     compares an entry; and every workflow that runs scripts/skill-gate.sh
@@ -1038,7 +1039,9 @@ def read_tree(root, lists_path):
     tree = {"lists": [], "record": [], "suites": [], "floor_lists": [],
             "skill_paths": [], "skills": set(), "root": root}
     # The skill gate's path table, when the tree has one: skill, runner, the
-    # former jobs the row answers for, and the path globs.
+    # former jobs the row answers for, and the path globs. A jobs field of
+    # `-` is a row that answers for no former job: a skill no workflow of its
+    # own ran, whose row is there for the paths alone.
     table_path = os.path.join(root, "scripts", "ci", "skill-paths.tsv")
     if os.path.isfile(table_path):
         with open(table_path, encoding="utf-8") as fh:
@@ -1051,7 +1054,8 @@ def read_tree(root, lists_path):
                            "(skill, runner, jobs, paths)")
                 tree["skill_paths"].append({
                     "skill": fields[0], "runner": fields[1],
-                    "jobs": [j for j in fields[2].split(",") if j],
+                    "jobs": ([] if fields[2] == "-"
+                             else [j for j in fields[2].split(",") if j]),
                     "paths": [p for p in fields[3].split(",") if p]})
     skills_dir = os.path.join(root, "skills")
     if os.path.isdir(skills_dir):
