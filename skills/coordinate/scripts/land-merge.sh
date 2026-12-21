@@ -59,7 +59,9 @@
 # merged, its state and head are read from GitHub. Merged at the verified head,
 # it has landed: `already-merged:<sha>` is printed, the event is sent unless the
 # kept row says it was, and nothing is merged twice. Merged at any other commit,
-# it is refused as merge-exec.sh's other refusals are.
+# it is refused as merge-exec.sh's other refusals are. A run another session
+# has taken over since the cut stops at the fence first (exit 10), so it prints
+# no `already-merged` line and sends no event.
 #
 # Exit codes: 0 merge-exec.sh reported merge-called (its line on stdout), or the
 # pull request was already merged at the verified head (`already-merged:<sha>`);
