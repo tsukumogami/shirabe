@@ -2194,6 +2194,78 @@ else
     fail "--list, slice 1/2 (rc=$RC) listed [$LISTED]: $OUT"
 fi
 
+# An own-slice row: s5 takes slice 4 of 4 to itself, and slices 1 to 3 split
+# the other five, each exactly once.
+slice_tree
+printf 'own-slice\ts5_test.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+run_part suites 4/4
+if [ "$RC" = 0 ] && [ "$(ran_suites)" = "s5" ] && out_has "check-skill: 1 of 6 suites (slice 4/4)"; then
+    pass "own-slice: the last slice runs the own-slice suite alone"
+else
+    fail "own-slice: slice 4/4 (rc=$RC) ran [$(ran_suites)]: $OUT"
+fi
+ALL_SEEN=""
+for i in 1 2 3; do
+    : > "$SLICE_MARKS"
+    run_part suites "$i/4"
+    [ "$RC" = 0 ] || fail "own-slice: slice $i/4 exited $RC: $OUT"
+    ALL_SEEN="$ALL_SEEN $(ran_suites)"
+done
+ALL_SEEN=$(printf '%s\n' $ALL_SEEN | sort | tr '\n' ' ' | sed 's/ $//')
+if [ "$ALL_SEEN" = "heavy s1 s2 s3 s4" ]; then
+    pass "  ... and slices 1 to 3 run every other suite exactly once"
+else
+    fail "  ... slices 1 to 3 ran [$ALL_SEEN], want heavy s1 s2 s3 s4 once each"
+fi
+
+slice_tree
+printf 'own-slice\tgone_test.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+run_part suites 1/4
+expect "own-slice: a row naming no suite exits 2" 2 "names [gone_test.sh], which is not one of"
+[ -s "$SLICE_MARKS" ] && fail "  ... but a suite ran"
+
+# The real coordinate skill, sliced as the skill gate slices it (the slice
+# count from check-skill-gate.yml): the takeover load suite raises the host's
+# load to 25 or more, and an engine suite driving a run through land can then
+# run past land-check.sh's 30 seconds. Its slice lists no other coordinate
+# suite, and the slices together list every suite exactly once.
+LOAD_SUITE=skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh
+GATE_N=$(sed -n 's/^ *SUITE_SLICE: \${{ matrix\.slice }}\/\([0-9][0-9]*\)$/\1/p' \
+    "$REPO_ROOT/.github/workflows/check-skill-gate.yml" | head -n 1)
+if [ -z "$GATE_N" ]; then
+    fail "coordinate own slice: no SUITE_SLICE line in check-skill-gate.yml to read the slice count from"
+else
+    GATE_ALL=""
+    LOAD_SLICES=""
+    i=1
+    while [ "$i" -le "$GATE_N" ]; do
+        OUT=$(cd "$REPO_ROOT" && PATH="$STUBS:$PATH" SUITE_SLICE="$i/$GATE_N" SKILL_GATE_PART=suites \
+            "$BASH_BIN" "$CHECK_SH" --list coordinate 2>&1)
+        RC=$?
+        LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort)
+        [ "$RC" = 0 ] || fail "coordinate own slice: slice $i/$GATE_N --list exited $RC"
+        if printf '%s\n' "$LISTED" | grep -qxF "$LOAD_SUITE"; then
+            LOAD_SLICES="$LOAD_SLICES $i"
+            if [ "$LISTED" != "$LOAD_SUITE" ]; then
+                fail "coordinate own slice: slice $i/$GATE_N holds the load suite beside: $(printf '%s\n' "$LISTED" | grep -vxF "$LOAD_SUITE" | tr '\n' ' ')"
+            fi
+        fi
+        GATE_ALL="$GATE_ALL $(printf '%s\n' "$LISTED" | tr '\n' ' ')"
+        i=$((i + 1))
+    done
+    if [ "$LOAD_SLICES" = " $GATE_N" ]; then
+        pass "coordinate own slice: the load suite is alone on slice $GATE_N of $GATE_N"
+    else
+        fail "coordinate own slice: the load suite is on slice(s) [$LOAD_SLICES], want $GATE_N alone"
+    fi
+    GATE_ALL=$(printf '%s\n' $GATE_ALL | sort | tr '\n' ' ' | sed 's/ $//')
+    if [ "$GATE_ALL" = "$COORD_ALL" ]; then
+        pass "  ... and the $GATE_N slices list every coordinate suite exactly once"
+    else
+        fail "  ... the $GATE_N slices do not list every coordinate suite exactly once"
+    fi
+fi
+
 # -- What a suite starts with, and the runner it starts through -------------------
 # A suite is a background job of the check, and a bash without job control
 # starts one with SIGINT and SIGQUIT ignored; bash 3.2 and 5.3 hand the

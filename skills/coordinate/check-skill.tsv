@@ -302,3 +302,11 @@ cost	handover-deadline_engine_test.sh	480
 cost	authority-refresh_test.sh	5
 cost	resume-route_test.sh	1
 cost	authority-resume_engine_test.sh	47
+
+# own-slice <suite>: the suite takes the last skill-gate slice to itself, so no
+# other suite of this skill runs on its runner. The takeover load suite raises
+# the host's load average to 25 or more for minutes, and a suite sharing its
+# runner can run past a time limit: land-check.sh's 30 seconds, reached by
+# every engine suite that drives a run through land. Re-weighting its cost row
+# only moves which suite lands beside it.
+own-slice	coordinate-takeover-load_engine_test.sh

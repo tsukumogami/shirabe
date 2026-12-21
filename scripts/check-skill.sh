@@ -134,7 +134,7 @@
 # where it stood.
 #
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
-# `#` comments, and has four kinds of row:
+# `#` comments, and has five kinds of row:
 #   shared <file under scripts/>   a change to it runs what it reaches, engine
 #                                  suites included, not only its unit suites
 #   all <file under scripts/>      the file runs every suite (a test runner),
@@ -153,6 +153,16 @@
 #   cost <suite file name> <secs>  the suite's measured CPU seconds; suites
 #                                  launch costliest first, unlisted ones last
 #                                  in glob order
+#   own-slice <suite file name>    under SUITE_SLICE i/n with n of 2 or more,
+#                                  the suite takes slice n to itself: when it
+#                                  is among the suites that would launch,
+#                                  slice n runs the own-slice suites only and
+#                                  slices 1 to n-1 split the rest, balanced
+#                                  as before. For a suite that loads the whole
+#                                  host, so no other suite of the skill runs
+#                                  on its runner. A row naming no suite of the
+#                                  skill is refused (exit 2) whenever a slice
+#                                  is taken
 # .claude/shirabe-extensions/README.md has the rule for keeping it current.
 #
 # The suite runner (step 4). A skill's row of scripts/ci/skill-paths.tsv may
@@ -222,7 +232,9 @@
 #   SUITE_SLICE        i/n: step 4 runs only slice i of n of the suites it
 #                      would otherwise launch (after --changed's selection),
 #                      chosen by scripts/lib/suite-slice.sh, so the n slices of
-#                      a CI matrix run every suite exactly once. The run says
+#                      a CI matrix run every suite exactly once (a suite on an
+#                      own-slice row of check-skill.tsv takes slice n to
+#                      itself, and the rest split over 1 to n-1). The run says
 #                      `check-skill: k of N suites (slice i/n)`. Unset or
 #                      empty runs every suite. --list lists the slice.
 #   SUITE_SLICE_COSTS  The cost table the slices are balanced on; unset, the
@@ -1049,9 +1061,53 @@ run_part suites || suites=()
 # The selector is this script's own copy, like the shape helper. An empty list
 # is left alone: the selector refuses one, and a skill with no suites has
 # nothing to slice.
+#
+# A suite on an own-slice row of check-skill.tsv takes the last slice to
+# itself when it would launch: slice n of n runs the own-slice suites only, and
+# slice i < n is slice i of n-1 of the rest. A malformed SUITE_SLICE skips this
+# and reaches the selector, which refuses it.
 if [ -n "$SLICE" ] && [ "${#suites[@]}" -gt 0 ]; then
     [ -n "$SLICE_COSTS" ] || { [ -f "$MAP" ] && SLICE_COSTS=$MAP; }
-    if ! sliced=$(printf '%s\n' "${suites[@]}" \
+    own_names=$(map_rows own-slice | cut -f1)
+    while IFS= read -r t; do
+        [ -n "$t" ] || continue
+        case "$t" in
+            */*|.*|*[!A-Za-z0-9._-]*) t_ok=0 ;;
+            *_test.sh) t_ok=1 ;;
+            *) t_ok=0 ;;
+        esac
+        if [ "$t_ok" = 0 ] || [ ! -f "$SKILL_DIR/scripts/$t" ]; then
+            echo "check-skill: an own-slice row of check-skill.tsv names [$t], which is not one of $SKILL_DIR's suites" >&2
+            exit 2
+        fi
+    done <<EOF
+$own_names
+EOF
+    own=()
+    rest=()
+    for t in "${suites[@]}"; do
+        if [ -n "$own_names" ] && in_list "$(basename "$t")" "$own_names"; then
+            own+=("$t")
+        else
+            rest+=("$t")
+        fi
+    done
+    slice_i=${SLICE%/*}
+    slice_n=${SLICE#*/}
+    if [ "${#own[@]}" -gt 0 ] \
+        && grep -Eq '^[1-9][0-9]?/[1-9][0-9]?$' <<<"$SLICE" \
+        && [ "$slice_n" -ge 2 ] && [ "$slice_n" -le 16 ] && [ "$slice_i" -le "$slice_n" ]; then
+        if [ "$slice_i" = "$slice_n" ]; then
+            sliced=$(printf '%s\n' "${own[@]}")
+        elif [ "${#rest[@]}" -eq 0 ]; then
+            sliced=""
+        elif ! sliced=$(printf '%s\n' "${rest[@]}" \
+            | SUITE_SLICE="$slice_i/$((slice_n - 1))" SUITE_SLICE_COSTS="$SLICE_COSTS" \
+                bash "$SCRIPT_DIR/lib/suite-slice.sh" "check-skill.sh $SKILL"); then
+            echo "check-skill: cannot take slice $SLICE of $SKILL's suites" >&2
+            exit 2
+        fi
+    elif ! sliced=$(printf '%s\n' "${suites[@]}" \
         | SUITE_SLICE="$SLICE" SUITE_SLICE_COSTS="$SLICE_COSTS" \
             bash "$SCRIPT_DIR/lib/suite-slice.sh" "check-skill.sh $SKILL"); then
         echo "check-skill: cannot take slice $SLICE of $SKILL's suites" >&2
