@@ -124,6 +124,17 @@
 # since_at_or_before?}, beside `level_since` and `level_since_at_or_before`;
 # `grant` stays the list of names.
 #
+# A since-when member that isn't an RFC 3339 time, an at-or-before mark or
+# `refused` that isn't a boolean, an operation outside niwa's catalog, a
+# gate-table `source` or `reason` that isn't a string, or a `gate_table`
+# other than `unreadable` makes the whole answer a failed lookup.
+# Whenever the answer isn't a usable bound one, the detail's grant_check
+# carries `note: "grant lookup skipped: <reason>"`, reason one of `niwa not
+# found`, `no session id` (none, or a malformed one), `no instance root` or
+# `niwa error` (a non-zero exit, the time bound, output that doesn't parse,
+# a value outside niwa's vocabularies, a missing key, another session's id,
+# or a well-formed answer whose state isn't bound). The token never carries it.
+#
 # Dispatch reasons. A held authority whose answer gives `reason_source:
 # dispatch` and a string `reason` (niwa dispatch --grant-reason) has that
 # reason carried into grant_check.reasons, keyed by authority, so the
@@ -135,22 +146,13 @@
 # space; trimmed; cut at 200 characters), and one that cleans to nothing is
 # no reason. A reason that looks like a credential (a known token shape, a
 # private key block, a JWT, a bearer token, a password or secret assignment)
-# isn't kept at all (it is tested on the whole reason, before the cut): its authority is listed in grant_check.reasons_withheld
-# with no text, so neither the detail nor any record it reaches holds it.
-# Reasons are advisory, as niwa's own reader treats them: a missing, wrongly
-# typed or unknown reason or reason_source is no reason, never a failed
-# lookup. With no dispatch reason both keys are left out.
-#
-# A since-when member that isn't an RFC 3339
-# time, an at-or-before mark or `refused` that isn't a boolean, an operation
-# outside niwa's catalog, a `source` or `reason` that isn't a string, or a
-# `gate_table` other than `unreadable` makes the whole answer a failed lookup.
-# Whenever the answer isn't a usable bound one, the detail's grant_check
-# carries `note: "grant lookup skipped: <reason>"`, reason one of `niwa not
-# found`, `no session id` (none, or a malformed one), `no instance root` or
-# `niwa error` (a non-zero exit, the time bound, output that doesn't parse,
-# a value outside niwa's vocabularies, a missing key, another session's id,
-# or a well-formed answer whose state isn't bound). The token never carries it.
+# isn't kept at all; the test reads the whole reason, before the cut. Its
+# authority is listed in grant_check.reasons_withheld with no text, so
+# neither the detail nor any record it reaches holds it. Unlike a gate-table
+# `reason` above, a dispatch reason is advisory, as niwa's own reader treats
+# it: a missing, wrongly typed or unknown reason or reason_source is no
+# reason, never a failed lookup. With no dispatch reason both keys are left
+# out.
 #
 # Narrowing rows. With --session, whatever niwa answered and with no niwa at
 # all, the run record's Standing rows of kind `narrowing`
