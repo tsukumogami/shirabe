@@ -660,11 +660,14 @@ def brief_outside_rules:
 #   says_not_taken($step)
 #                      within one clause (split at ; , : and sentence ends,
 #                      and at "but"), the denial governs the step's verb: a
-#                      negation (don't, do not, never, not, no, hold no, ...)
-#                      right before it (or before `close or merge`), past at
-#                      most two of a fixed list of adverbs and `try to`
-#                      ("don't ever merge"), so "do not hesitate to merge"
-#                      and "do not skip merging" don't count; the step kept,
+#                      negation (don't, do not, never, not, no, nothing, hold
+#                      no, ...) right before it (or before `close or merge`),
+#                      past at most two of a fixed list of adverbs and `try
+#                      to` ("don't ever merge", "nothing merges"), so "do not
+#                      hesitate to merge", "do not skip merging" and "there
+#                      is nothing to merge" don't count; `nothing is` or
+#                      `nothing gets` before the step's past form ("nothing
+#                      is released"); the step kept,
 #                      left or reserved for a party (the dispatcher, the repo
 #                      owner, whoever, ...), handed,
 #                      sent, routed or passed to one, or going or belonging
@@ -710,7 +713,8 @@ def says_not_taken($step):
     | "(((the|your|a|an|another|other)\\s+)?([a-z-]+\\s+){0,2}?(dispatcher|manager|coordinator|owners?|parent|person|people|human|humans|maintainers?|reviewers?|lead|team|someone|somebody|sessions?)\\b|(whoever|anyone else|someone else)\\b)" as $party
     | "((ever|automatically|directly|manually|yourself|itself|just|also|then|actually|try to|attempt to|go ahead and|go and)\\s+){0,2}" as $adv
     | any(step_clauses[];
-        test("\\b(don't|do not|doesn't|does not|didn't|won't|will not|never|not|no|nor|cannot|can't|hold no|holds no)\\s+" + $adv + "(\\S+\\s+(or|nor|and)\\s+)?" + $s)
+        test("\\b(don't|do not|doesn't|does not|didn't|won't|will not|never|not|no|nor|nothing|cannot|can't|hold no|holds no)\\s+" + $adv + "(\\S+\\s+(or|nor|and)\\s+)?" + $s)
+        or test("\\bnothing\\s+(is|gets|will be|will get|should be|may be|can be)\\s+" + $adv + $s)
         or test("\\b(keep|keeps|kept|leave|leaves|left|reserve|reserves|reserved)\\s+(the\\s+|all\\s+|any\\s+)?" + $s + $gap + "(for|to)\\s+" + $party)
         or test("\\b(hand|hands|send|sends|route|routes|pass|passes)\\s+(the\\s+|all\\s+|any\\s+)?" + $s + $gap + "(to|back to|up to)\\s+" + $party)
         or test("\\b" + $s + $gap + "(is|are)\\s+(kept|left|reserved)\\s+(for|to)\\s+" + $party)

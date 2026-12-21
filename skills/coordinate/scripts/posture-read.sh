@@ -128,16 +128,37 @@
 # held authority, and `level_since` (and `level_since_at_or_before`) for the
 # level, are carried into grant_check: `held` lists {authority, since?,
 # since_at_or_before?}, beside `level_since` and `level_since_at_or_before`;
-# `grant` stays the list of names. A since-when member that isn't an RFC 3339
-# time, an at-or-before mark or `refused` that isn't a boolean, an operation
-# outside niwa's catalog, a `source` or `reason` that isn't a string, or a
-# `gate_table` other than `unreadable` makes the whole answer a failed lookup.
+# `grant` stays the list of names.
+#
+# A since-when member that isn't an RFC 3339 time, an at-or-before mark or
+# `refused` that isn't a boolean, an operation outside niwa's catalog, a
+# gate-table `source` or `reason` that isn't a string, or a `gate_table`
+# other than `unreadable` makes the whole answer a failed lookup.
 # Whenever the answer isn't a usable bound one, the detail's grant_check
 # carries `note: "grant lookup skipped: <reason>"`, reason one of `niwa not
 # found`, `no session id` (none, or a malformed one), `no instance root` or
 # `niwa error` (a non-zero exit, the time bound, output that doesn't parse,
 # a value outside niwa's vocabularies, a missing key, another session's id,
 # or a well-formed answer whose state isn't bound). The token never carries it.
+#
+# Dispatch reasons. A held authority whose answer gives `reason_source:
+# dispatch` and a string `reason` (niwa dispatch --grant-reason) has that
+# reason carried into grant_check.reasons, keyed by authority, so the
+# coordinator can pass it to its successor the same way (dispatch-worker.sh).
+# A reason from a role isn't carried: it resolves live from the role in the
+# successor's own check. Before it is kept, the reason is cleaned (ANSI
+# escapes, control and format characters dropped, which takes the
+# bidirectional overrides; whitespace runs and line breaks collapsed to one
+# space; trimmed; cut at 200 characters), and one that cleans to nothing is
+# no reason. A reason that looks like a credential (a known token shape, a
+# private key block, a JWT, a bearer token, a password or secret assignment)
+# isn't kept at all; the test reads the whole reason, before the cut. Its
+# authority is listed in grant_check.reasons_withheld with no text, so
+# neither the detail nor any record it reaches holds it. Unlike a gate-table
+# `reason` above, a dispatch reason is advisory, as niwa's own reader treats
+# it: a missing, wrongly typed or unknown reason or reason_source is no
+# reason, never a failed lookup. With no dispatch reason both keys are left
+# out.
 #
 # Narrowing rows. With --session, whatever niwa answered and with no niwa at
 # all, the run record's Standing rows of kind `narrowing`
@@ -669,13 +690,29 @@ else
     GRANT_STATE=$(jq -r .state "$T/check.json")
     # A gate table's source and reason reach a why only as plain text: control
     # characters become spaces and each is cut at 200 characters.
+    # A dispatch reason (the header's): cleaned, and kept only when it holds
+    # nothing shaped like a credential. The credential test reads the whole
+    # reason, raw and cleaned, before the cut, so a secret the cut would split
+    # is still caught.
     CHECK_JSON=$(jq -c '
         def text: gsub("[[:cntrl:]]"; " ") | .[0:200];
+        def reason_clean: gsub("\u001b\\[[0-?]*[ -/]*[@-~]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?"; "")
+            | gsub("[\\s\u0085\u2028\u2029]+"; " ") | gsub("[\\p{Cc}\\p{Cf}]"; "")
+            | sub("^ +"; "") | sub(" +$"; "");
+        def credential: test("gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|(AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|AIza[0-9A-Za-z_-]{35}|(sk|rk)_live_[0-9A-Za-z]{20,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.|bearer +[A-Za-z0-9._~+/-]{16,}|(password|passwd|secret|token|api[_-]?key) *[:=] *[^ ]{6,}"; "i");
         . as $d
         | {lookup: "answered", state, reason, binding, dispatch_id, parent, launcher, level,
            grant: [.grant[]?.authority]}
         + (if $d.state != "bound" then {} else
-            {held: [$d.grant[] | {authority, since, since_at_or_before} | with_entries(select(.value != null))],
+            ([$d.grant[] | select(.reason_source == "dispatch" and (.reason | type) == "string")
+                | {authority, raw: .reason, full: (.reason | reason_clean)} | select(.full != "")
+                | .secret = ((.raw | credential) or (.full | credential))
+                | {authority, secret, reason: (.full | .[0:200] | sub(" +$"; ""))}]) as $r
+            | ([$r[] | select(.secret | not)] | map({key: .authority, value: .reason}) | from_entries) as $kept
+            | ([$r[] | select(.secret) | .authority] | unique) as $withheld
+            | (if ($kept | length) > 0 then {reasons: $kept} else {} end)
+            + (if ($withheld | length) > 0 then {reasons_withheld: $withheld} else {} end)
+            + {held: [$d.grant[] | {authority, since, since_at_or_before} | with_entries(select(.value != null))],
              level_since: $d.level_since, level_since_at_or_before: $d.level_since_at_or_before,
              gate_table: $d.gate_table,
              gate_denies: [$d.points[] | .point as $p | (.operations // [])[] | select(.refused == true)
