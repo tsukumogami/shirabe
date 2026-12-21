@@ -62,7 +62,11 @@ KOTO_HOME (a fresh koto state directory), and SHIRABE_BIN, the shirabe the
 cases run, which resolve_shirabe() picks before any case runs (its docstring
 has the order). A SHIRABE_BIN that isn't an executable file, or shirabe's
 source tree with no build it can make, stops the runner with exit 2. A tree
-that isn't shirabe's source gets no SHIRABE_BIN.
+that isn't shirabe's source gets no SHIRABE_BIN. Three caller variables are
+kept when set, GITHUB_ACTIONS, RUNNER_ENVIRONMENT and RUNNER_TEMP: the suites
+the cases run read them to tell they are on a GitHub-hosted runner, where a
+check they would skip elsewhere has to run or fail. No other GITHUB_ or
+RUNNER_ variable, and no CI, reaches a case.
 
 Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
@@ -427,6 +431,13 @@ def resolve_shirabe():
     return chosen
 
 
+# The caller variables a case keeps when they are set: the three a suite reads
+# to tell it is on a GitHub-hosted runner, where a check it would skip
+# elsewhere has to run or fail (scripts/lib/test-account-home.sh). None holds
+# a credential.
+RUNNER_KEEP = ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "RUNNER_TEMP")
+
+
 def closed_environment(scratch):
     env = {
         "PATH": os.environ.get("PATH") or os.defpath,
@@ -435,6 +446,9 @@ def closed_environment(scratch):
         "HOME": os.path.join(scratch, "home"),
         "KOTO_HOME": os.path.join(scratch, "koto"),
     }
+    for key in RUNNER_KEEP:
+        if os.environ.get(key):
+            env[key] = os.environ[key]
     shirabe = resolve_shirabe()
     if shirabe is not None:
         env["SHIRABE_BIN"] = shirabe

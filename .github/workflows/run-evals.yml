@@ -54,9 +54,13 @@ jobs:
   run-evals:
     runs-on: ubuntu-latest
     steps:
+      # Full history: the decide-first routes and park-walk suites some cases
+      # run compare against older commits, and on a runner they fail rather
+      # than skip when the clone lacks them, as in the skill gate's suite jobs.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.ref || github.ref }}
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
