@@ -294,7 +294,7 @@ def check_holds($h; $private):
 # rules that bind the coordinator until they are ended:
 #   Standing s<n>, unique
 #   Kind     pause | go-ahead | approval | answer | assignment | rule |
-#            narrowing. A rule row holds nothing: no reader of pauses,
+#            narrowing | parent-word. A rule row holds nothing: no reader of pauses,
 #            go-aheads or assignments reads it, whatever its What says. A
 #            narrowing row is a brief line that narrows the session's grant:
 #            it names a covered step and says the session doesn't take it or
@@ -304,7 +304,18 @@ def check_holds($h; $private):
 #            <label> sha256:<64 hex>`, the brief a Run `briefs` row pins; its
 #            Owner and Relayed by are blank. Only a narrowing row holds a
 #            covered step: an inferred rule row, a one-time step, a citation
-#            or a snapshot never does
+#            or a snapshot never does. A parent-word row is a message from
+#            the session's parent, read from niwa's check answer, or from a
+#            session the parent named to direct in its place
+#            (state-stored-set.sh --parent-word). Its What is the message,
+#            quoted; its Source is `parent <address>`, the session name the
+#            message came from; its On is what the message does: `lift
+#            s<n>[ s<m>...]` (the narrowing or rule rows it lifts), `hold
+#            s<n>[ s<m>...]` (rows it puts back in force) or `name
+#            <address>` (the session the parent names to direct in its
+#            place, until the parent or a person revokes it); its Owner,
+#            Relayed by and Until are blank. The latest parent-word row that
+#            names a row decides it (parent_word_effects)
 #   On       a pause's or go-ahead's scope: `all` (a pause only: the whole
 #            coordinator) or one unit as pick lists it (`Feature 2`, `ED1`,
 #            `#12`, `owner/repo#12`); required on a pause, optional on a
@@ -414,7 +425,22 @@ def run_keys: ["arguments", "cap", "parked-bound", "silent-hours", "coordinator"
 def re_successor: "^(dispatching|dispatched|dispatch-failed|stranded) [a-z0-9][a-z0-9-]{0,63} [0-9]{4}-[0-9]{2}-[0-9]{2}$";
 def run_roles: ["manager", "director"];
 def re_label: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$";
-def standing_kinds: ["pause", "go-ahead", "approval", "answer", "assignment", "rule", "narrowing"];
+def standing_kinds: ["pause", "go-ahead", "approval", "answer", "assignment", "rule", "narrowing", "parent-word"];
+# A session's address as a message's sender label shows it, and as niwa's
+# check answer names a parent: a session name, at most 128 characters.
+def re_session_addr: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$";
+# pw_on_problem: over a parent-word row's On, null when it is `lift s<n>...`,
+# `hold s<n>...` or `name <address>`, else what is wrong with it.
+def pw_on_problem:
+  split(" ") as $p
+  | if ($p[0] == "lift" or $p[0] == "hold") then
+      (if ($p | length) < 2 then "names no row"
+       elif any($p[1:][]; test("^s[1-9][0-9]*$") | not) then "names a row that isn't s<n>"
+       elif ($p[1:] | unique | length) != ($p | length) - 1 then "names a row twice"
+       else null end)
+    elif $p[0] == "name" then
+      (if ($p | length) != 2 or ($p[1] | test(re_session_addr) | not) then "is not `name <address>`, one session name" else null end)
+    else "is not `lift s<n>...`, `hold s<n>...` or `name <address>`" end;
 # The steps a narrowing row can hold, a closed set: the three named
 # authorities and the teardown of the session's own workers. A brief line
 # never holds a lease force push.
@@ -437,6 +463,11 @@ def review_marks: ["confirmed", "changed"];
 #   inferred [brief <label> sha256:<64 hex>]
 #                                         the coordinator's own reading, with
 #                                         the brief it read it from
+#   parent <address>                      a parent-word row's sender: the
+#                                         parent's session name as niwa's
+#                                         check answer records it, or a
+#                                         session the parent named in its
+#                                         place
 #   imported <owner/repo>#<n>             a rule row the legacy importer read
 #                                         from the GitHub record <n>, written
 #                                         before rule rows had a Source; only
@@ -472,7 +503,9 @@ def source_problem:
        else label_digest($p[2]; $p[3]) end)
     elif $p[0] == "imported" then
       (if $n != 2 or ($p[1] | test(re_pr_ref) | not) then "is not `imported <owner/repo>#<n>`" else null end)
-    else "is not one of `decision <session> <id>`, `skill <owner/repo> <path> <commit>`, `doc <owner/repo> <path> <commit>`, `pinned <label> sha256:<64 hex>`, `inferred [brief <label> sha256:<64 hex>]` or `imported <owner/repo>#<n>`" end;
+    elif $p[0] == "parent" then
+      (if $n != 2 or ($p[1] | test(re_session_addr) | not) then "is not `parent <address>`, one session name" else null end)
+    else "is not one of `decision <session> <id>`, `skill <owner/repo> <path> <commit>`, `doc <owner/repo> <path> <commit>`, `pinned <label> sha256:<64 hex>`, `inferred [brief <label> sha256:<64 hex>]`, `parent <address>` or `imported <owner/repo>#<n>`" end;
 # The repository a `skill` or `doc` Source names, or nothing.
 def source_repo: (.source // "") | split(" ") | select(.[0] == "skill" or .[0] == "doc") | .[1] // empty;
 # A cited file's candidate sentences, which a `skill` or `doc` row's What must
@@ -774,10 +807,14 @@ def check_srow($sec; $private):
   # A narrowing row's Owner is blank too, and its On is a covered step, never
   # a unit.
   | reduce $sec.cols[] as $c ({}; .[$c[0]] = (($row[$c[0]] // "") as $v
-      | if $sec.key == "standing" and $c[0] == "owner" and $v == "" and ($row.kind == "rule" or $row.kind == "narrowing") then $v
+      | if $sec.key == "standing" and $c[0] == "owner" and $v == "" and ($row.kind == "rule" or $row.kind == "narrowing" or $row.kind == "parent-word") then $v
         elif $sec.key == "standing" and $c[0] == "on" and $row.kind == "narrowing" then
           (if ($v | type) == "string" and any(covered_steps[]; . == $v) then $v
            else refuse("standing.\($row.standing // "?"): a narrowing row's On is one covered step: \(covered_steps | join(", "))") end)
+        elif $sec.key == "standing" and $c[0] == "on" and $row.kind == "parent-word" then
+          (if ($v | type) != "string" then refuse("standing.\($row.standing // "?"): a parent-word row's On isn't a string")
+           else ($v | pw_on_problem) as $why
+             | if $why != null then refuse("standing.\($row.standing // "?"): a parent-word row's On \($why)") else $v end end)
         else $v | check_scell($sec.key; $c[0]; $private) end))
   | if $sec.key == "run" then
       (if .key == "cap" then (if .value | test("^[1-9][0-9]?$") then . else refuse("run.value: a cap is a number from 1 to 99") end)
@@ -836,6 +873,12 @@ def check_srow($sec; $private):
           elif .relayed_by != "" then refuse("standing.\(.standing): a narrowing row's Relayed by must be blank, but it reads `\(.relayed_by)`")
           elif .until != "" then refuse("standing.\(.standing): a narrowing row has no Until; it binds until it is ended")
           elif (.source | split(" ")[0]) != "pinned" then refuse("standing.\(.standing): a narrowing row's Source is `pinned <label> sha256:<64 hex>`, the brief its line is quoted from")
+          else . end)
+       elif .kind == "parent-word" then
+         (if .owner != "" then refuse("standing.\(.standing): a parent-word row's Owner must be blank, but it reads `\(.owner)`; its Source names the sender")
+          elif .relayed_by != "" then refuse("standing.\(.standing): a parent-word row's Relayed by must be blank, but it reads `\(.relayed_by)`")
+          elif .until != "" then refuse("standing.\(.standing): a parent-word row has no Until; it binds until a later word or an end")
+          elif (.source | split(" ")[0]) != "parent" then refuse("standing.\(.standing): a parent-word row's Source is `parent <address>`, the session its message came from")
           else . end)
        elif .kind == "pause" then
          (if .on == "" or .until == "" then refuse("standing.\(.standing): a pause names its On and its Until") else . end)
@@ -1006,6 +1049,7 @@ def rule_class:
     elif $f == "inferred" or $f == "imported" then "inferred"
     elif $f == "skill" then "skill-says"
     elif $f == "doc" or $f == "pinned" then "charter"
+    elif $f == "parent" then "dispatcher-said"
     elif $f == "decision" then
       (.cited // null) as $c
       | if ($c | type) != "object" or $c.status == "unreadable" then "unreadable"
@@ -1193,7 +1237,12 @@ def rule_awaits_review:
 #   citation        the What's trailing parenthesised citation, its source
 #                   as the brief gave it (citation_of), or null
 #   step, quote     a narrowing row's covered step (its On) and the brief
-#                   line it quotes (its What); null on any other kind
+#                   line it quotes (its What); a parent-word row's quote is
+#                   the message it quotes; null on any other kind
+#   parent_word     a parent-word row's {action, from, rows} (lift or hold)
+#                   or {action, from, named} (name); null on any other kind
+# state-stored-set.sh --rules then applies rule_lifted, so a row a
+# parent-word row lifts reads status `lifted` with `lifted_by`.
 def rule_view($session; $entries):
   . as $r
   | rule_class as $c
@@ -1203,6 +1252,7 @@ def rule_view($session; $entries):
   | {standing: $r.standing, kind: $r.kind, class: $c, what: $r.what,
      owner: (if $c == "relayed" then $r.owner
              elif $p[0] == "decision" and $r.kind != "rule" and ($r.owner // "") != "" then $r.owner
+             elif $p[0] == "parent" then $p[1]
              elif $c == "dispatcher-said" then $r.cited.decider.session
              elif $c == "owner-said" then "owner"
              else null end),
@@ -1230,7 +1280,36 @@ def rule_view($session; $entries):
      review: rule_awaits_review,
      citation: (($r.what // "") | citation_of),
      step: (if $r.kind == "narrowing" then $r.on else null end),
-     quote: (if $r.kind == "narrowing" then $r.what else null end)};
+     quote: (if $r.kind == "narrowing" or $r.kind == "parent-word" then $r.what else null end),
+     parent_word: (if $r.kind == "parent-word" then
+                     (($r.on // "") | split(" ")) as $o
+                     | {action: $o[0], from: $p[1]}
+                       + (if $o[0] == "name" then {named: $o[1]} else {rows: $o[1:]} end)
+                   else null end)};
+# parent_word_effects($rows): over a Standing value, an object keyed by each
+# row id a parent-word row's `lift` or `hold` names, holding {action, by}:
+# the latest such row decides, rows read in id order (ids only grow), so a
+# parent's later word on the same row wins over an earlier one.
+def parent_word_effects($rows):
+  reduce ([$rows[] | select(.kind == "parent-word")] | sort_by(.standing[1:] | tonumber)[]
+          | ((.on // "") | split(" ")) as $o | select($o[0] == "lift" or $o[0] == "hold")
+          | {a: $o[0], ids: $o[1:], by: .standing}) as $w
+    ({}; reduce $w.ids[] as $i (.; .[$i] = {action: $w.a, by: $w.by}));
+# rule_lifted($effects): over one rule_view object, the same view with status
+# `lifted` and `lifted_by` the parent-word row, when the latest parent-word
+# row naming it lifts it and it would otherwise be in force or unconfirmed; a
+# lifted narrowing row holds no step (posture-read.sh reads in-force rows
+# only). Any other view as it is.
+def rule_lifted($effects):
+  ($effects[.standing] // null) as $e
+  | if $e != null and $e.action == "lift" and (.kind == "narrowing" or .kind == "rule")
+       and (.status == "in-force" or .status == "unconfirmed")
+    then .status = "lifted" | .lifted_by = $e.by else . end;
+# parent_named($rows): the address the latest parent-word `name` row names,
+# or null: the session the parent named to direct in its place.
+def parent_named($rows):
+  [$rows[] | select(.kind == "parent-word" and ((.on // "") | startswith("name ")))]
+  | sort_by(.standing[1:] | tonumber) | last | if . == null then null else (.on | split(" ")[1]) end;
 
 # Whether a row may grant, over one rule_view object
 # (docs/designs/DESIGN-coordinator-standing-rule-provenance.md). shirabe keeps
@@ -1242,10 +1321,11 @@ def rule_view($session; $entries):
 # unconfirmed) and a row with a reversal (an `asserted` one leaves it in force
 # but never lets it grant).
 # A narrowing row is on the floor by its kind, whatever its Source says: it
-# only takes a step away, never stands under the grant.
+# only takes a step away, never stands under the grant. So is a parent-word
+# row: it lifts or puts back other rows, and grants nothing itself.
 def rule_floor:
   ((.source // "") | split(" ")[0] // "") as $f
-  | .kind == "pause" or .kind == "narrowing" or .class == "inferred" or .class == "unreadable" or $f == "pinned"
+  | .kind == "pause" or .kind == "narrowing" or .kind == "parent-word" or .class == "inferred" or .class == "unreadable" or $f == "pinned"
     or .status != "in-force" or .reversal != null;
 # rule_anchored($facts): false for a `skill` row citing any repository but the
 # one the installed plugin's manifest names ($facts.plugin_repo, null when it

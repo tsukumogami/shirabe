@@ -118,6 +118,12 @@
 # without it close is `deny` only when both are refused. Every refused
 # operation under the three points is listed in grant_check.gate_denies.
 #
+# The parent. The answer's `parent` object (session_name, session_id,
+# session_source, instance, ...) and, for a session started with no parent
+# (`niwa dispatch --no-parent`), its `launcher` object are carried into
+# grant_check as niwa wrote them; parent-read.sh reads the parent's address
+# from them, and nothing here decides on either.
+#
 # Held-since times. The answer's `since` (and `since_at_or_before`) for each
 # held authority, and `level_since` (and `level_since_at_or_before`) for the
 # level, are carried into grant_check: `held` lists {authority, since?,
@@ -695,7 +701,7 @@ else
             | sub("^ +"; "") | sub(" +$"; "");
         def credential: test("gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|(AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|AIza[0-9A-Za-z_-]{35}|(sk|rk)_live_[0-9A-Za-z]{20,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.|bearer +[A-Za-z0-9._~+/-]{16,}|(password|passwd|secret|token|api[_-]?key) *[:=] *[^ ]{6,}"; "i");
         . as $d
-        | {lookup: "answered", state, reason, binding, dispatch_id, parent, level,
+        | {lookup: "answered", state, reason, binding, dispatch_id, parent, launcher, level,
            grant: [.grant[]?.authority]}
         + (if $d.state != "bound" then {} else
             ([$d.grant[] | select(.reason_source == "dispatch" and (.reason | type) == "string")

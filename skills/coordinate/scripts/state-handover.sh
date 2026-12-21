@@ -19,11 +19,12 @@
 # missing (the workers niwa listed no instance for), each only when there is
 # one, so a record with no such row reads as it did before the row existed),
 # work (every
-# Work row, local agents included), standing (every Standing row but a `rule`
-# or `narrowing` row, so a record holding rules hands over the same events it
+# Work row, local agents included), standing (every Standing row but a `rule`,
+# `narrowing` or `parent-word` row, so a record holding rules hands over the same events it
 # did before it held any; both are read through state-stored-set.sh --rules.
 # Nothing copies the predecessor's narrowing rows: a successor's own intake
-# writes narrowing rows from the briefs it pins, and it holds only those), holds
+# writes narrowing rows from the briefs it pins, and it holds only those; nor
+# its parent-word rows, which are its own parent's word), holds
 # (the Holds section as it stands) and gaps. It also prints the crash set (PRD
 # R17): each worker's pushed_head when kept, reports_to (the row, or null),
 # rules and briefs (their rows' values), friction, and host (record/host).
@@ -478,7 +479,7 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
                          # it did.
                          | .worker as $w | if ($pending | index($w)) != null then .pending = true else . end
                          | if ($missing | index($w)) != null then .missing = true else . end],
-       work: (.work // []), standing: [(.standing // [])[] | select(.kind != "rule" and .kind != "narrowing")], holds: (.holds // [])}
+       work: (.work // []), standing: [(.standing // [])[] | select(.kind != "rule" and .kind != "narrowing" and .kind != "parent-word")], holds: (.holds // [])}
     | if ($pending | length) > 0 then .pending = $pending else . end
     | if ($missing | length) > 0 then .missing = $missing else . end
     | .workers |= map(.worker as $w | if $pushed[0][$w] then . + {pushed_head: $pushed[0][$w]} else . end)

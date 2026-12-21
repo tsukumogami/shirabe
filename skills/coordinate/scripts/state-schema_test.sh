@@ -289,6 +289,17 @@ same "  ... and one whose Relayed by is filled" "$(STS "$(RULE inferred | jq -c 
 same "an event row's Source is held to the same forms" "$(STS "$(ST approval "" "" | jq -c '.source = "decision s 7"')")" "standing.s1: the Source"
 same "a Source naming a repository that isn't public" "$(STS "$(RULE "skill acme/secret skills/x/SKILL.md $SHA40")")" "standing.s3: the Source names acme/secret" acme/secret
 same "an event row's empty Owner is still refused" "$(STS "$(ST approval "" "" | jq -c '.owner = ""')")" "standing.owner: empty"
+# Parent-word rows: a message from the parent, `parent <address>` its Source.
+PW() { jq -nc --arg on "$1" --arg s "${2:-parent lead-coord}" '{standing: "s4", kind: "parent-word", on: $on, until: "", what: "Merge your own pull requests.", owner: "", relayed_by: "", set: "2026-10-20T09:00Z", source: $s}'; }
+passes "a parent-word lift row passes" "$(STS "$(PW "lift s1 s2")")"
+passes "  ... and a hold and a naming" "$(STS "$(PW "hold s1"),$(PW "name deputy-coord" | jq -c '.standing = "s5"')")"
+same "a parent-word row whose On is no action" "$(STS "$(PW "allow merges")")" "standing.s4: a parent-word row's On"
+same "  ... one lifting the same row twice" "$(STS "$(PW "lift s1 s1")")" "standing.s4: a parent-word row's On"
+same "  ... one naming an address that isn't a session name" "$(STS "$(PW "name ../x")")" "standing.s4: a parent-word row's On"
+same "a parent-word row with another Source" "$(STS "$(PW "lift s1" "inferred")")" "standing.s4: a parent-word row's Source is"
+same "  ... or an Owner" "$(STS "$(PW "lift s1" | jq -c '.owner = "the human"')")" "standing.s4: a parent-word row's Owner must be blank"
+eq "parent_word_effects: the latest row naming a row decides it" '{"s1":{"action":"hold","by":"s5"},"s2":{"action":"lift","by":"s4"}}' \
+    "$(jq -nc -L "$HERE" --argjson a "$(PW "lift s1 s2")" --argjson b "$(PW "hold s1" | jq -c '.standing = "s5"')" 'include "state-schema"; parent_word_effects([$b, $a])')"
 # normal <standing-json>: the Standing rows normalize_state gives back.
 normal() { full_record | jq -c --argjson s "$1" '.standing = $s' | jq -c -L "$HERE" 'include "state-schema"; normalize_state([]) | .standing'; }
 eq "an empty Source is left out of the normal form" "$(jq -c '[.[0] | del(.source)] + [.[1]]' "$SD/standing-empty-source.json")" \

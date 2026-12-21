@@ -89,7 +89,7 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `record/entries/<n>`, `record/posted/<n>` | the account, one entry each, and the URL of an outward entry's comment | `state-entry.sh` |
 | `record/archive/<n>` | `{n}`, the marker beside a `decisions` entry, so the archived rows are read without listing every entry | `state-entry.sh`; the legacy importer |
 | `legs/<request>/<leg>` | a worker leg (see Where State Lives) | `dispatch-worker.sh`, `wait-target.sh`, `reconcile-legs.sh` |
-| `coord/authority_read.json` | `{accepted, latest}`: the last bound read of niwa's answer (`read_at`, `state`, `held`, `level`, `level_since`, `gate_table`, `parent`) and the newest read whatever it said (`read_at`, `lookup`, `state` or `how`); the baseline the entries are compared with. Not a record key, so a carry doesn't copy it | `authority-refresh.sh`, for the same callers; read by `progress-view.sh --session`, which shows what the run holds and since when and a failed latest read, and by `need-check.sh`, which routes a held step from `latest` when its own fresh read fails, and to a person naming it when no baseline is recorded |
+| `coord/authority_read.json` | `{accepted, latest}`: the last bound read of niwa's answer (`read_at`, `state`, `held`, `level`, `level_since`, `gate_table`, `parent`, and a parentless session's `launcher`) and the newest read whatever it said (`read_at`, `lookup`, `state` or `how`); the baseline the entries are compared with. Not a record key, so a carry doesn't copy it | `authority-refresh.sh`, for the same callers; read by `progress-view.sh --session`, which shows what the run holds and since when and a failed latest read, and by `need-check.sh`, which routes a held step from `latest` when its own fresh read fails, and to a person naming it when no baseline is recorded |
 | `resume_event`, `resume_unit` | the event a `wait` edge matched, written on that edge as it goes to `resume_read`, and on the failure edge that event's unit; `resume-route.sh` turns them into the exit code `resume_read` routes on, so the run goes on to the handler the event reached from `wait`. Each resume overwrites them, and no other state reads them | `coordinate.md`'s `wait` edges, as context assignments |
 | `coord/start_brief.json` | `{label, path, digest}`: the brief a fresh start was given with `--brief`, as the opener checked it, kept for the seed because a fresh run holds no record yet; not a record key, so a carry doesn't copy it | `coordinate-open.sh`, on a fresh start; read by `state-open.sh` after each seed it makes, which passes the stored label, path and digest unchanged to `state-stored-set.sh --host`, and that writes `record/host`'s `briefs:<label>` and `briefs-digest:<label>` |
 | `coord/predecessor`, `chain/parent` | the name of the run this one carried, took over, or was started from by a brief naming a run of its own scope, written whole with no newline; `chain/parent` is koto's hierarchy join, so koto keeps the run while the earlier run's hierarchy is alive, and the earlier run is never a dispatched-by link, which is kept for the run's route (the one session a question it passes up goes to) | `coordinate-open.sh` (`join_pred`); read by `state-read.sh --predecessors`, `coord-log.sh chain-start` and `state-open.sh`'s successor settle, which also accept a run opened before the join, whose dispatched-by link names a run of its own scope |
@@ -675,6 +675,33 @@ reviewed: record a person's word on one with `--review <id>
 confirm|change|retire` (`change` with `--what-file`, the person's words
 written to a file the same way, or `--rule-kind`), and its kind with `--classify <id>
 standing|one-time|snapshot`.
+
+**Parent-word rows.** A Standing row of kind `parent-word` is a message from
+the session's parent that changes what a brief row says. Its What is the
+message, quoted; its Source is `parent <address>`, the session name the
+message's sender label showed; its On is what the message does: `lift s<n>
+[s<m> ...]` (narrowing or rule rows it lifts), `hold s<n> ...` (rows it puts
+back in force) or `name <address>` (a session the parent names to direct in
+its place); Owner, Relayed by and Until are blank. The latest parent-word row
+naming a row decides it, so the parent's later word wins over its earlier
+one. A lifted row reads status `lifted` in `--rules`, with `lifted_by`, and a
+lifted narrowing row stops holding its step at the next posture read.
+
+Write one with `state-stored-set.sh --parent-word lift|hold --id s<n> ...`,
+`--parent-word name --named <address>` or `--parent-word revoke`, each with
+`--from <sender address> --what-file <file> --by <you>`, the message written
+to a file with the Write tool as for a narrowing line. The writer reads the
+parent's address fresh from niwa's check answer (`parent-read.sh`) and
+refuses an empty quote, a session with no recorded parent address (niwa
+absent, no answer, a parent with no session name, or a session started with
+no parent, whose launcher is no parent), and a sender that is neither the
+parent's address nor the address the latest `name` row names. The named
+session may lift or hold; only the parent names or revokes, and a new naming
+ends the old one. A person revokes a naming with `--end <its id>`. A refused
+write is direction that isn't the parent's: report it
+(`references/loop.md`). Parent-word rows aren't handed over, and the start
+report lists those set since the last start under "Parent's word since the
+last start", after the Parent line.
 
 A `decision` row's class is read from the decision it cites, through
 `standing-provenance.sh`, which makes read calls only (`koto decisions show`,

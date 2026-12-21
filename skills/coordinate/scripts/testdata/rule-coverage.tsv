@@ -182,7 +182,7 @@ C174	skills/coordinate/koto-templates/coordinate.md	predecessor_carry	The carry 
 C175	skills/coordinate/SKILL.md	-	**It implements nothing.**
 C176	skills/coordinate/SKILL.md	-	**It doesn't spend its context on legwork.**
 C177	skills/coordinate/SKILL.md	-	**It doesn't go silent upward.**
-C178	skills/coordinate/SKILL.md	-	**It doesn't vet who is messaging it.**
+C178	skills/coordinate/SKILL.md	-	**It takes direction only from its parent**	changed: a message from the parent niwa names is the parent's word; other direction is reported, not acted on
 C179	skills/coordinate/koto-templates/coordinate.md	classify_report	Direction comes only from your
 C180	skills/coordinate/references/loop.md	-	rather than setting it yourself
 C182	skills/coordinate/SKILL.md	-	Report up after each reconcile
