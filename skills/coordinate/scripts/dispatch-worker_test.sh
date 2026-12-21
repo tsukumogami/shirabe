@@ -106,6 +106,7 @@
 # sections for. Needs jq. bash 3.2.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 
 ROUTE=${HANDOFF_ROUTE:-}
 case "$ROUTE" in
@@ -587,7 +588,7 @@ exec bash "$COORD_LOG_COPY" "$@"
 EOF
 chmod +x "$CL_RUN"
 run() { (cd "$W/inst" && DC_COORD_LOG="$CL_RUN" bash "$S" --session coord "$@"); }
-row() { jq -r ".$1" "$ST/rows/plugin-api.json"; }
+row() { jq -r ".$1" "$ST/rows/plugin-api.json" | day_fold; }
 calls() { cat "$ST/calls.log"; }
 
 # --- a fresh dispatch: /deliver, which answers a leg ---------------------------------------
@@ -617,7 +618,7 @@ eq  "row: phase" executing "$(row phase)"
 eq  "row: unit" "Feature 2: the plugin API" "$(row unit)"
 eq  "row: branch empty" "" "$(row branch)"
 eq  "row: pull request empty (the record's none yet)" "" "$(row pull_request)"
-eq  "row: date" "$(date -u +%Y-%m-%d)" "$(row dispatched)"
+eq  "row: date" "$SHIRABE_TEST_DAY" "$(row dispatched)"
 ROWTXT=$(cat "$ST/rows/plugin-api.json")
 lacks "row: no session name" "$ROWTXT" "plugin_api-1a2b3c4d"
 lacks "row: no instance path" "$ROWTXT" "/p\""
@@ -1675,7 +1676,7 @@ has "rebrief: new goal" "$B" "tolerates a missing manifest"
 has "rebrief: repository from the row, not the input" "$B" "in acme/widgets"
 lacks "rebrief: the input's repository ignored" "$B" "evil/elsewhere"
 eq  "rebrief: row still dispatched" dispatched "$(row dispatch_status)"
-eq  "rebrief: row's date updated" "$(date -u +%Y-%m-%d)" "$(row dispatched)"
+eq  "rebrief: row's date updated" "$SHIRABE_TEST_DAY" "$(row dispatched)"
 
 jq -c '.run_mode = "--interactive"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 run --rebrief >/dev/null 2>&1; RC=$?
@@ -1822,7 +1823,7 @@ has "rebrief, /work-on: prints the new leg" "$OUT" "leg=req_2:work-on"
 has "rebrief, /work-on: and the brief" "$OUT" "brief=$W/.niwa/dispatch-briefs/plugin-api.md"
 eq  "rebrief, /work-on: the holding names the new leg" "leg req_2:work-on" "$(row return_path)"
 eq  "rebrief, /work-on: and stays dispatched" dispatched "$(row dispatch_status)"
-eq  "rebrief, /work-on: its date is updated" "$(date -u +%Y-%m-%d)" "$(row dispatched)"
+eq  "rebrief, /work-on: its date is updated" "$SHIRABE_TEST_DAY" "$(row dispatched)"
 has "rebrief, /work-on: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
 has "rebrief, /work-on: a new request is opened" "$(calls)" "koto request create"
 has "rebrief, /work-on: the brief's invocation carries the new leg" "$B" "--koto-leg=req_2:work-on"
@@ -3985,11 +3986,11 @@ rm -f "$W/.niwa/dispatch-briefs/.successor.coord.lock"
 # listed dispatching row becomes dispatched, an unlisted dispatched one
 # stranded. Then a dispatching or dispatched row under another topic exits
 # 12, and a re-run with the row's own topic confirms or re-launches it.
-SDAY=$(date -u +%Y-%m-%d)
+SDAY=$SHIRABE_TEST_DAY
 S2_INPUT=$(jq -c '.topic = "plugin-system-successor-2"' <<<"$SUCC_INPUT")
 S2_S=plugin_system_successor_2-""5e6f7a8b
 S2_BRIEF="$W/.niwa/dispatch-briefs/plugin-system-successor-2.md"
-succ_row() { cat "$ST/succ_row" 2>/dev/null || printf '%s\n' "${SUCC_ROW:-}"; }
+succ_row() { { cat "$ST/succ_row" 2>/dev/null || printf '%s\n' "${SUCC_ROW:-}"; } | day_fold; }
 list_s1() { printf '[{"name":"x","path":"/p","session_name":"%s"}]\n' "$SUCC_S" >"$ST/sessions.json"; }
 # s2reset <row>: a dispatch naming plugin-system-successor-2 over that row.
 s2reset() { sreset "$S2_INPUT"; export SUCC_ROW="$1" NIWA_NAME=$S2_S; }

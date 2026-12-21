@@ -37,6 +37,7 @@
 # Usage: bash skills/coordinate/scripts/discipline-session_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
@@ -44,7 +45,7 @@ command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 db_init
 
 day() { jq -rn --argjson n "$1" 'now + ($n * 86400) | strftime("%Y-%m-%d")'; }
-TODAY=$(date -u +%Y-%m-%d)
+TODAY=$SHIRABE_TEST_DAY
 YESTERDAY=$(day -1)
 WEEK_AGO=$(day -7)
 TOMORROW=$(day 1)
@@ -297,7 +298,7 @@ eq "  ... the Work row" "cache audit" "$(key "$S" record/work | jq -r '.[0].item
 eq "  ... the cap" "2" "$(key "$S" record/run | jq -r '.[] | select(.key == "cap") | .value')"
 eq "  ... and the legacy store session row as the predecessor held it" "session" "$(key "$S" record/run | jq -r '.[] | select(.key == "store") | .value')"
 eq "  ... the unsettled decision only, under the same next number" "5 3" "$(key "$S" record/decisions | jq -r '"\(.next) \([.entries[].decision] | join(" "))"')"
-eq "  ... the window from today, naming the predecessor" "$TODAY $P" "$(key "$S" record/rotation | jq -r '"\(.start) \(.predecessor)"')"
+eq "  ... the window from today, naming the predecessor" "$TODAY $P" "$(key "$S" record/rotation | jq -r '"\(.start) \(.predecessor)"' | day_fold)"
 eq "  ... and reports the holds and Standing rows" "after-release|s1:approval:the human s2:go-ahead:the human" \
     "$(key "$S" coord/predecessor_carry.json | jq -r '"\([.holds[].hold] | join(" "))|\([.standing[] | "\(.standing):\(.kind):\(.owner)"] | join(" "))"')"
 grep -Eq '^(pr create|pr ready|api --method (POST|DELETE|PUT))' "$GH_DB.calls" && bad "  ... with no GitHub write" "$(calls)" || ok "  ... with no GitHub write"

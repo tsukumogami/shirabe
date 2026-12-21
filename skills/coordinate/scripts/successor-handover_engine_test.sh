@@ -83,6 +83,7 @@
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 . "$(dirname "$0")/../../../scripts/lib/case-disabled.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 . "$HERE/testdata/takeover-flags.sh"
@@ -103,7 +104,7 @@ mkdir -p "$T/work2/.niwa" "$T/work2/.claude"
 (cd "$T/work2" && git init -q && git remote add origin https://github.com/acme/widgets.git)
 cp "$T/work/.niwa/instance.json" "$T/work2/.niwa/"; cp "$T/work/.claude/settings.json" "$T/work2/.claude/"
 BRIEFS="$T/work/.niwa/dispatch-briefs"
-TODAY=$(date -u +%Y-%m-%d)
+TODAY=$SHIRABE_TEST_DAY
 
 # The niwa stand-in. `dispatch --help` lists the flags the launch reads;
 # `list --json` prints the sessions launched so far; a launch logs its
@@ -261,7 +262,7 @@ worker() {
     WE=$(cat "$T/wk.err")
     rm -f "$T/work/.niwa/workspace.toml"
 }
-run_rows() { (cd "${2:-$WD}" && bash "$PS/state-read.sh" --session "${1:-$S}" --run); }
+run_rows() { (cd "${2:-$WD}" && bash "$PS/state-read.sh" --session "${1:-$S}" --run) | day_fold; }
 succ_row() { run_rows "$@" | jq -c '[.[] | select(.key == "successor")]'; }
 # shape: what a refusal must leave as it was: the Run section, the
 # Holdings, the legs/ keys, the brief directory and niwa's call log.
@@ -317,7 +318,7 @@ if mrun handover owed; then
     eq "1: niwa was called once" 1 "$(grep -c '^niwa dispatch' "$NS/calls.log")"
     eq "1: at the call, the Run section holds one successor row, dispatching, set by the run" \
         "[{\"value\":\"dispatching handover-successor-1 $TODAY\",\"set_by\":\"$A\"}]" \
-        "$(jq -c '[.[] | select(.key == "successor") | {value, set_by}]' "$NS/run-at-call.json" 2>/dev/null)"
+        "$(jq -c '[.[] | select(.key == "successor") | {value, set_by}]' "$NS/run-at-call.json" 2>/dev/null | day_fold)"
     eq "1: afterwards it reads dispatched" "[{\"value\":\"dispatched handover-successor-1 $TODAY\",\"set_by\":\"$A\"}]" \
         "$(run_rows | jq -c '[.[] | select(.key == "successor") | {value, set_by}]')"
     ENTRIES=$(cd "$WD" && bash "$PS/state-entry.sh" --session "$A" --list 2>/dev/null)
@@ -772,7 +773,7 @@ for c in ci-after-clear:clear ci-after-hand:hand ci-after-other:other; do
     if [ "$kind" = clear ]; then
         eq "13 clear: the carried successor row is cleared" "[]" "$(succ_row "$SN" "$WD")"
         eq "13 clear: ... told as an entry" 1 "$( (cd "$WD" && bash "$PS/state-entry.sh" --session "$SN" --list 2>/dev/null) \
-            | jq --arg v "dispatched $name-successor-1 $TODAY" '[.[] | select(.text | startswith("Run successor \($v) cleared by"))] | length')"
+            | day_fold | jq --arg v "dispatched $name-successor-1 $TODAY" '[.[] | select(.text | startswith("Run successor \($v) cleared by"))] | length')"
     else
         eq "13 $kind: the carried successor row is kept, its value and Set by unchanged" "$ROW" "$(succ_row "$SN" "$WD" | jq -c 'map({value, set_by})')"
     fi
@@ -853,7 +854,7 @@ rpass() {
     sd=$(koto session dir "$S")
     PLINE=$(cd "$WD" && NIWA="$NS/niwa" bash "$PS/reconcile-pass.sh" --session "$S" --session-dir "$sd" 2> "$T/rp.err"); PRC=$?
     rm -f "$T/work/.niwa/workspace.toml"
-    REP=$(cd "$WD" && bash "$PS/reconcile-report-get.sh" --session "$S" --md 2>&1)
+    REP=$(cd "$WD" && bash "$PS/reconcile-report-get.sh" --session "$S" --md 2>&1 | day_fold)
     [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] \
         || bad "15: the run goes back to pick after the pass" "$(now_at) $(cat "$T/tick.err")"
 }

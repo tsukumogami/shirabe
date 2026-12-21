@@ -35,6 +35,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$SCRIPT_DIR/review-level.sh"
@@ -2297,7 +2298,7 @@ runs() {
     done
 }
 # line_of <label>: the summary line that starts with the label and a space.
-line_of() { awk -v l="$1" '$1 == l { print; exit }' <<<"$OUT"; }
+line_of() { awk -v l="$1" '$1 == l { print; exit }' <<<"$OUT" | day_fold; }
 summ() {
     # shellcheck disable=SC2086
     rq --summary $NAMES "$@"
@@ -2310,7 +2311,7 @@ expect_rc "summary of the shape fixtures" 0
 GOT=$(printf '%s\n' "$OUT" | awk '{ print $1 }' | tr '\n' ' ')
 EXP="window rules rules runs light escalated light_finished light_blocking light_per_run light_seat_blocking light_security small_reference audit light_abandoned widen_gate trip "
 [ "$GOT" = "$EXP" ] && pass "the summary prints the design's lines in order" || fail "summary lines are [$GOT], expected [$EXP]"
-[ "$(line_of window)" = "window      -  $(date -u +%Y-%m-%d)" ] && pass "window reads - and today with no --since" \
+[ "$(line_of window)" = "window      -  $SHIRABE_TEST_DAY" ] && pass "window reads - and today with no --since" \
     || fail "window is [$(line_of window)]"
 [ "$(line_of small_reference)" = "small_reference  docs,test,executable 1/50 (2%), 2026-10-10 to 2026-11-30" ] \
     && pass "small_reference is the fixed line" || fail "small_reference is [$(line_of small_reference)]"
@@ -2444,7 +2445,7 @@ summ
 # --since in the summary, and the exit after an unreadable ledger.
 NAMES="ab-a1 ab-a2 ab-b1"
 summ --since 2026-11-21
-[ "$(line_of window)" = "window      2026-11-21  $(date -u +%Y-%m-%d)" ] && pass "window names the --since date" || fail "window is [$(line_of window)]"
+[ "$(line_of window)" = "window      2026-11-21  $SHIRABE_TEST_DAY" ] && pass "window names the --since date" || fail "window is [$(line_of window)]"
 [ "$(line_of runs)" = "runs        1" ] && pass "--since drops the earlier sessions from the summary" || fail "runs is [$(line_of runs)]"
 # shellcheck disable=SC2086
 OUT=$(cd "$RQ_DIR" && SHIM_FAIL_GET=review_level.jsonl PATH="$SHIM_BIN:$PATH" "$SCRIPT" report --summary $NAMES 2>/dev/null)
