@@ -1532,11 +1532,13 @@ handover_line() {
         "$PROG" "$SESSION" "$(jq -rn --argjson t "$by" '$t | todate')" "$HERE" "$SESSION" >&2
 }
 
-# successor_failed: the launch never ran or failed: the row says so and
-# nothing is waited for.
+# successor_failed: the launch never ran or failed: nothing is waited for and
+# the row says so. The deadline goes first: a run cut between the two leaves
+# the row `dispatching`, which a run again launches under the same row, rather
+# than a `dispatch-failed` row with a deadline still waiting on it.
 successor_failed() {
-    successor_write dispatch-failed
     "${KOTO:-koto}" context remove "$SESSION" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1 || :
+    successor_write dispatch-failed
 }
 
 if [ "$SUCCESSOR" = 1 ]; then

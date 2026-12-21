@@ -3987,6 +3987,21 @@ unset KOTO_ADD_FAIL_KEY
 sreset; export NIWA_MODE=fail
 srun >/dev/null 2>"$T/err"
 if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover: a failed launch waits for nothing" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover: a failed launch waits for nothing"; fi
+# The same failed launch cut just before and just after it drops the deadline,
+# then run again: it ends as a run that isn't cut does, exit 4 with the row
+# dispatch-failed and no deadline left waiting on a successor that never ran.
+. "$HERE/testdata/test_cut.sh"
+for when in before after; do
+    sreset; export NIWA_MODE=fail
+    cd "$W/inst" || exit 1
+    DC_COORD_LOG="$T/coord-log-succ.sh" DC_RECORD_STATE="$T/state-stored-set-succ.sh" \
+        cut_run "$when" "koto context remove coord coord/handover_by" bash "$S" --session coord --successor
+    cd "$HERE" || exit 1
+    if cut_hit; then ok "handover, cut $when dropping the deadline: the run was cut"; else bad "handover, cut $when dropping the deadline: the run was cut" "$(cat "$T/cut/err")"; fi
+    srun >/dev/null 2>"$T/err"; eq "handover, cut $when dropping the deadline: run again, it exits 4" 4 "$?"
+    eq  "handover, cut $when dropping the deadline: ... the row dispatch-failed" "dispatch-failed plugin-system-successor-1" "$(cut -d' ' -f1,2 "$ST/succ_row" 2>/dev/null)"
+    if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover, cut $when dropping the deadline: ... no deadline left" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover, cut $when dropping the deadline: ... no deadline left"; fi
+done
 sreset; export KOTO_STATE=roadmap_close_step
 OUT=$(srun 2>"$T/err"); RC=$?
 eq  "handover: a run that is closing still dispatches" "0 session=$SUCC_S" "$RC $OUT"
