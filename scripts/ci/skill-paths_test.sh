@@ -9,20 +9,21 @@
 # skill, or the change passes with the suite never run. This suite fails when
 # it wouldn't.
 #
-# For each row of the table it reads every skills/<skill>/scripts/*_test.sh
-# (the suites scripts/check-skill.sh runs for the skill) and collects the
+# For each skill with a skills/<skill>/scripts/ directory, row or no row, it
+# reads every skills/<skill>/scripts/*_test.sh (the suites
+# scripts/check-skill.sh runs for the skill) and collects the
 # scripts/lib/<file> each one sources: a `.` or `source` line naming
 # scripts/lib/<file>, and then each such helper's own `.` or `source` lines,
 # naming scripts/lib/<file> or a file beside it through
 # `$(dirname "${BASH_SOURCE[0]}")/<file>`, followed until none is new. A
-# helper is listed when a glob of the row matches it, `*` crossing `/` as the
-# gate matches. A helper the tree doesn't have is left out, since the suite
-# that sources it fails on its own, and so is a commented-out line.
+# helper is listed when a glob of the skill's row matches it, `*` crossing `/`
+# as the gate matches. A skill with no row lists nothing, so one whose suites
+# source a helper needs a row. A helper the tree doesn't have is left out,
+# since the suite that sources it fails on its own, and so is a commented-out
+# line.
 #
-# What it doesn't cover: a skill with no row (its suites are selected by its
-# own directory, or by a suite-list entry that runs them), a helper a suite
-# runs as a program instead of sourcing it, and a helper sourced through a
-# variable that holds the path.
+# What it doesn't cover: a helper a suite runs as a program instead of
+# sourcing it, and a helper sourced through a variable that holds the path.
 #
 # The cases below run the check on throwaway trees; the last runs it on this
 # repository.
@@ -48,8 +49,8 @@ pass() { PASSED=$((PASSED + 1)); printf 'PASS: %s\n' "$1"; }
 fail() { FAILED=$((FAILED + 1)); printf 'FAIL: %s\n      %s\n' "$1" "${2-}"; }
 
 # The check, written out once: python3 check.py <root> exits 0 when every
-# helper is listed, 1 with one line per row and helper that isn't, 2 when the
-# table can't be read.
+# helper is listed, 1 with one line per skill and helper that isn't, 2 when
+# the table can't be read.
 cat >"$T/check.py" <<'PY'
 import os
 import re
@@ -104,7 +105,7 @@ def matches(glob, path):
     return re.fullmatch(pattern, path) is not None
 
 
-rows = []
+rows = {}
 with open(os.path.join(root, TABLE), encoding="utf-8") as fh:
     for number, line in enumerate(fh.read().split("\n"), 1):
         if not line.strip() or line.startswith("#"):
@@ -113,14 +114,17 @@ with open(os.path.join(root, TABLE), encoding="utf-8") as fh:
         if len(fields) != 4:
             print(f"{TABLE}:{number}: not a row of 4 tab-separated fields")
             sys.exit(2)
-        rows.append((fields[0], [g for g in fields[3].split(",") if g]))
+        rows[fields[0]] = [g for g in fields[3].split(",") if g]
 
+skills_dir = os.path.join(root, "skills")
+skills = sorted(os.listdir(skills_dir)) if os.path.isdir(skills_dir) else []
 missing = 0
 sources = 0
-for skill, globs in rows:
-    scripts = os.path.join(root, "skills", skill, "scripts")
+for skill in skills:
+    scripts = os.path.join(skills_dir, skill, "scripts")
     if not os.path.isdir(scripts):
         continue
+    globs = rows.get(skill)
     by_helper = {}
     for name in sorted(os.listdir(scripts)):
         if not name.endswith("_test.sh"):
@@ -129,7 +133,7 @@ for skill, globs in rows:
             sources += 1
             by_helper.setdefault("scripts/lib/" + helper, []).append(name)
     for path in sorted(by_helper):
-        if any(matches(g, path) for g in globs):
+        if globs is not None and any(matches(g, path) for g in globs):
             continue
         missing += 1
         suites = by_helper[path]
@@ -137,8 +141,14 @@ for skill, globs in rows:
             who = f"skills/{skill}/scripts/{suites[0]} and {len(suites) - 1} more source"
         else:
             who = f"skills/{skill}/scripts/{suites[0]} sources"
-        print(f"{TABLE}: no glob of the row of {skill} matches {path}, which {who}, "
-              "so a change to it alone doesn't run the skill's suites")
+        if globs is None:
+            print(f"{TABLE}: {skill} has no row, and {path}, which {who}, is a shared "
+                  "helper, so a change to it alone doesn't run the skill's suites; "
+                  f"give {skill} a row whose paths column names it")
+        else:
+            print(f"{TABLE}: no glob of the row of {skill} matches {path}, which {who}, "
+                  "so a change to it alone doesn't run the skill's suites; add it to "
+                  "the row's paths column")
 if missing:
     sys.exit(1)
 print(f"skill-paths: {len(rows)} rows, {sources} helper sources, every helper listed")
@@ -180,6 +190,7 @@ fi
 root=$(tree direct 'skills/plan/**,scripts/lib/skip.sh')
 check "$root"
 if [ "$RC" = 1 ] && grep -qF "no glob of the row of plan matches scripts/lib/guard.sh, which skills/plan/scripts/a_test.sh sources," <<<"$OUT" \
+    && grep -qF "add it to the row's paths column" <<<"$OUT" \
     && [ "$(grep -c 'no glob' <<<"$OUT")" = 1 ]; then
     pass "a helper a suite sources that the row misses fails, naming the row, the helper and the suite"
 else
@@ -216,7 +227,8 @@ else
 fi
 
 # Not counted: a commented-out source line, a helper the tree doesn't have, a
-# file that isn't a suite, and a suite of a skill with no row.
+# file that isn't a suite, and a skill with no row whose suites source no
+# helper.
 root=$(tree not-counted 'skills/plan/**,scripts/lib/guard.sh,scripts/lib/skip.sh')
 cat >>"$root/skills/plan/scripts/a_test.sh" <<'SH'
 # . "$(dirname "$0")/../../../scripts/lib/commented.sh"
@@ -225,12 +237,27 @@ SH
 printf 'true\n' >"$root/scripts/lib/commented.sh"
 printf '. "$(dirname "$0")/../../../scripts/lib/commented.sh"\n' >"$root/skills/plan/scripts/helper.sh"
 mkdir -p "$root/skills/pending/scripts"
-printf '. "$(dirname "$0")/../../../scripts/lib/commented.sh"\n' >"$root/skills/pending/scripts/p_test.sh"
+printf '#!/usr/bin/env bash\ntrue\n' >"$root/skills/pending/scripts/p_test.sh"
 check "$root"
 if [ "$RC" = 0 ]; then
-    pass "a commented-out line, an absent helper, a non-suite file and a skill with no row aren't counted"
+    pass "a commented-out line, an absent helper, a non-suite file and a rowless skill sourcing nothing aren't counted"
 else
     fail "what isn't counted" "exit $RC: $OUT"
+fi
+
+# A skill with no row: the gate selects it by its own directory alone, so a
+# helper its suites source, directly or through another, has no row to list it.
+root=$(tree rowless 'skills/plan/**,scripts/lib/guard.sh,scripts/lib/skip.sh')
+mkdir -p "$root/skills/pending/scripts"
+cp "$root/skills/plan/scripts/a_test.sh" "$root/skills/pending/scripts/p_test.sh"
+check "$root"
+if [ "$RC" = 1 ] && grep -qF "skill-paths.tsv: pending has no row, and scripts/lib/guard.sh, which skills/pending/scripts/p_test.sh sources, is a shared helper" <<<"$OUT" \
+    && grep -qF "pending has no row, and scripts/lib/skip.sh, which" <<<"$OUT" \
+    && grep -qF "give pending a row whose paths column names it" <<<"$OUT" \
+    && [ "$(grep -c 'has no row' <<<"$OUT")" = 2 ] && [ "$(grep -c 'of the row of plan' <<<"$OUT")" = 0 ]; then
+    pass "a skill with no row whose suites source a helper fails, one line per helper, naming the skill and suite"
+else
+    fail "a skill with no row whose suites source a helper fails" "exit $RC: $OUT"
 fi
 
 root=$(tree bad-row 'skills/plan/**')
@@ -244,9 +271,9 @@ fi
 
 check "$REPO"
 if [ "$RC" = 0 ]; then
-    pass "every row of this repository's table lists the helpers its suites source"
+    pass "every skill of this repository whose suites source a helper has a row that lists it"
 else
-    fail "every row of this repository's table lists the helpers its suites source" "exit $RC:
+    fail "every skill of this repository whose suites source a helper has a row that lists it" "exit $RC:
 $OUT"
 fi
 
