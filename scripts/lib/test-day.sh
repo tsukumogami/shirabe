@@ -6,7 +6,7 @@
 # two reads: the script stamped the new day and the suite still expected the
 # old one. No script these suites drive takes its day from a variable, so the
 # clock can't be pinned; instead the suite reads the day again after the
-# write and accepts either of the two days.
+# write and accepts a stamp of the start day or of the day it reads then.
 #
 # Source it; never run it:
 #
@@ -26,8 +26,12 @@
 #     UTC day again; when that differs from SHIRABE_TEST_DAY, the run crossed
 #     midnight since it started, and it rewrites every occurrence of the later
 #     day to SHIRABE_TEST_DAY, so an expected value built from the start day
-#     matches a stamp of either day. A stamp of any other day still differs.
-#     When the two reads agree it passes the value through unchanged.
+#     matches a stamp of either day. The rewrite doesn't know which field is
+#     the stamp: any other date in the value that equals the later day is
+#     rewritten too, so fold only values whose dates are stamps or start-day
+#     values. A stamp of any other day still differs, and a run that crosses
+#     midnight twice isn't covered. When the two reads agree it passes the
+#     value through unchanged.
 
 : "${SHIRABE_TEST_DAY:=$(date -u +%Y-%m-%d)}"
 [[ $SHIRABE_TEST_DAY =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || {
