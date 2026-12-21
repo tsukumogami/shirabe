@@ -107,46 +107,21 @@ ktg_on_exit 's3_stop; rm -rf "$T"'
 
 PASS=0
 FAIL=0
-SKIP=0
 pass() { PASS=$((PASS + 1)); echo "PASS: $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
-# skip_record <case>: a case that needs a harness record, with nowhere to
-# write one.
-skip_record() { SKIP=$((SKIP + 1)); echo "SKIP: $1: it needs a harness record, and there is nowhere to write one"; }
 
-# Where harness records go, as in scripts/question-commands_test.sh. koto and
-# shirabe find a record under the account home the user database names, and
-# only their debug builds read KOTO_TEST_ACCOUNT_HOME first; a release build
-# doesn't hold the name. The real account home is written to only on a
-# GitHub-hosted runner, whose home goes with the job. A self-hosted runner may
-# run under a developer's own user, so it doesn't count.
-export KOTO_TEST_ACCOUNT_HOME="$T/account"
-mkdir -p "$KOTO_TEST_ACCOUNT_HOME" || { echo "FAIL: cannot make the stand-in account home"; exit 1; }
-reads_test_home() { LC_ALL=C grep -a -q KOTO_TEST_ACCOUNT_HOME "$1" 2>/dev/null; }
-RECORDS=""
-RECORDS_HOME=""
-if reads_test_home "$(command -v koto)" && reads_test_home "$SH"; then
-    RECORDS_HOME=$KOTO_TEST_ACCOUNT_HOME
-    echo "NOTE: debug builds of koto and shirabe -- harness records go under a stand-in account home"
-elif [ "${GITHUB_ACTIONS:-}" = true ] && [ -n "${RUNNER_TEMP:-}" ] \
-    && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-    unset KOTO_TEST_ACCOUNT_HOME
-    RECORDS_HOME=$(eval echo "~$(id -un)")
-    echo "NOTE: release builds on a GitHub-hosted runner -- harness records go under the runner's own account home ($RECORDS_HOME)"
-else
-    echo "NOTE: koto ($(command -v koto)) or shirabe ($SH) is not a debug build and this is not a GitHub-hosted runner -- the cases that need a harness record are skipped, since they would write under the real account home"
-    [ "${GITHUB_ACTIONS:-}" != true ] || fail "the cases that need a harness record can't run on this Actions runner, and CI has to run them"
-fi
+# Where harness records go: scripts/lib/test-account-home.sh decides, and
+# skip_record prints a case that needs one when there is nowhere to write it.
+. "$ROOT/scripts/lib/test-account-home.sh"
+records_home_choose "$T" "$(command -v koto)" "$SH"
+case $? in
+    0) ;;
+    1) fail "$RECORDS_WHY" ;;
+    *) echo "FAIL: $RECORDS_WHY"; exit 1 ;;
+esac
 if [ -n "$RECORDS_HOME" ]; then
-    # A fresh home has no .claude/projects until something makes it.
-    mkdir -p "$RECORDS_HOME/.claude/projects" \
-        || { echo "FAIL: cannot make $RECORDS_HOME/.claude/projects"; exit 1; }
-    RECORDS=$(mktemp -d "$RECORDS_HOME/.claude/projects/shirabe-lifecycle-test.XXXXXX") \
-        || { echo "FAIL: cannot make a record folder under $RECORDS_HOME/.claude/projects"; exit 1; }
+    records_dir_make shirabe-lifecycle-test || { echo "FAIL: $RECORDS_WHY"; exit 1; }
     ktg_on_exit 's3_stop; rm -rf "$T" "$RECORDS"'
-    # Never an empty folder: Claude Code's periodic cleanup seems to remove
-    # empty folders under .claude/projects, and the first record comes late.
-    : >"$RECORDS/placeholder"
 fi
 
 # How long a case waits for a complete listing, in seconds. When the bucket
@@ -815,5 +790,5 @@ else
 fi
 
 echo "listings: $LISTINGS waited for, $LISTINGS_REREAD read more than once, the slowest complete or given up after ${LISTINGS_SLOWEST}s"
-echo "question-lifecycle engine: $PASS passed, $FAIL failed, $SKIP skipped"
+echo "question-lifecycle engine: $PASS passed, $FAIL failed, $RECORD_SKIPS skipped"
 [ "$FAIL" -eq 0 ]

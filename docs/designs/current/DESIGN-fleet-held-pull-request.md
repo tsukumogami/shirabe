@@ -276,10 +276,41 @@ fleet's root session: the coordinator's own session for a coordinated fleet,
 or the workflow session (`scope-`, `deliver-`, `execute-`, `work-on`) of a
 session working on its own. The root keeps it as context key `fleet_id` and
 carries it across a replace of a finished session, as `scope-open.sh` already
-carries `review_round.json`. A coordinator hands it to every session it
+carries `review_round.json`. `coordinate-open.sh` records the coordinator's at
+every start with the setting on, before the run takes a roadmap or a milestone, which is earlier
+than its first dispatch. A run that continues another, through a takeover or
+a carry of its record, takes the predecessor's id and its `coord/held.json`,
+so the pull requests it finds open are its own; when the predecessor's id
+can't be read the start says so and mints none, since a new one would make
+them another fleet's. A coordinator hands it to every session it
 dispatches as `--fleet=<id>` on the invocation line, beside `--koto-leg`; each
-skill's entry script records it. One key per pull request means two sessions of
-a fleet never rewrite the same key.
+skill's entry script records it. When the coordinator has already opened the
+unit's held pull request, a `/scope` or `/deliver` worker also gets
+`--issue=<owner/repo#n>` for the unit's issue, and a `/work-on` worker gets the
+issue as its argument. The worker's take finds that pull request through the
+fleet's record and moves its checkout onto the pull request's branch, so its
+pushes land there and it opens nothing of its own. A worker branch that
+already carries commits the pull request lacks isn't moved: the take stops and
+names the steps to bring them across, since moving would strand them.
+A milestone's held pull request that a worker carried its work in is that
+unit's pull request, so it lands at `land` like any unit's, under the merge
+grant or through the reviewer. That's before the milestone's verdict, which
+checks the milestone's Evidence on the default branch, where the work is only
+after the merge. Its done edit then goes the after-merge route,
+`roadmap-status.sh --verdict`, which opens a roadmap pull request of its own
+(`--confirm` names that route when it finds the held pull request merged
+without the edit). The done edit rides the held pull request only when the
+milestone's work landed elsewhere. One key per pull request means two
+sessions of a fleet never rewrite the same key.
+
+The record only grows: an ended entry stays as the audit of what the fleet
+held. A read that koto runs as a gate or an action has a time limit, and on a
+remote session store each koto call can take a second or more, longest on a
+record that doesn't exist yet. So the reads that run on every take cost the
+same however many names or entries there are: `held-read.sh` lists a
+repository's keys once and reads only the entries of the pull requests GitHub
+returned, and `held-open.sh` lists the pending keys once to find an
+unfinished take under any of its names.
 
 #### Alternatives Considered
 
@@ -385,6 +416,42 @@ repository authored by the fleet's login and created after the entry was
 written. Exactly one is recorded as `held`; none means the create never
 happened and the open continues; more than one exits 3 and names them.
 
+**A branch left by an earlier hold.** Handing a unit back, or withdrawing
+after a race, closes the pull request and leaves its branch on origin: nothing
+here deletes a branch. The next take of the unit wants the same name, so
+`held-open.sh` looks at origin's branch before it writes. The branch is a
+*leftover* only when both hold:
+
+- no open pull request of the repository has it as its head;
+- a closed or merged pull request of the repository ends exactly at its tip
+  (`headRefOid`).
+
+A take that has pushed and not yet opened its pull request always has a start
+commit past any closed pull request's head, so it's never read as a leftover.
+What happens next depends on what the branch holds:
+
+| Origin's branch | What the take does |
+|---|---|
+| a leftover that changes no file against its merge base with the default branch | Reuses the name. The new start commit has the old tip as a parent, so the push, or the `PATCH` of the ref with `force=false`, is an ordinary fast-forward. GitHub refuses it if another take moved the branch first |
+| a leftover that carries changes | Never writes to it. A roadmap's or milestone's take passes `--next-name` and opens on `<branch>-2`, then `-3`, up to 20, since those names carry no meaning of their own. Any other take goes on only when its local branch already contains the leftover's commits. Otherwise it exits 3 with `contested=` and a `next=` line giving the fetch and merge to run, or the choice of another name |
+| anything else | Contested, as before: exit 3. The `next=` line names the open pull request using the branch. When there is none, it says to run the take again in a few minutes, since another take may be between its push and its pull request, and what a person checks and runs if the answer doesn't change |
+
+Two takes can reach one leftover at once. GitHub accepts one open pull request
+per head and base, so the second create fails with `already exists`; that take
+removes its `pending` entry, reads the issue again and yields to the pull
+request it finds (exit 4). The same holds on a numbered name, so `<branch>` and
+`<branch>-2` don't both end up held.
+
+**The login stays with the winner.** The assignment names an account, not a
+fleet, so on one login the fleet that yields and the fleet that won share it,
+and removing it would unassign the winner. `held-open.sh` and `held-check.sh`
+print `login=keep` on exit 3 or 4 when the pull request that holds the unit,
+or the one using a contested branch, was opened by the fleet's own login, and
+when a contested branch has no open pull request, since another take may be
+about to open one. The caller then withdraws its own pull request and leaves
+the assignment. When another account won, the line is absent and the caller
+removes its login as before.
+
 `held-check.sh --pr owner/repo#n` is the same re-read, run before the unit's
 first work push. `held-release.sh --pr owner/repo#n` closes a held pull request
 unmerged and marks it `released`. Every read also reconciles: a record entry
@@ -397,6 +464,12 @@ a pull request; the four states a recorded pull request can be in are `held`,
 
 #### Alternatives Considered
 
+- **Deleting the branch at the hand-back.** Rejected: the fleet would delete a
+  branch that may carry someone's commits, GitHub couldn't reopen the pull
+  request, and a hand-back that failed between the close and the delete would
+  leave the same branch behind anyway.
+- **A new branch name at every take.** Rejected: an empty leftover is the usual
+  case, and reusing it keeps one branch per unit.
 - **Opening after the first work commit.** Rejected: it leaves the window in
   which a second fleet takes the same unit.
 - **A label or a claim comment.** Rejected: a protocol on GitHub, which the
@@ -428,7 +501,12 @@ its first step and never creates a second pull request for the unit:
 - `/scope` (and so `/deliver`) opens it at `setup`, on the session's branch, or
   on `docs/<topic>` when the session sits on the default branch. Its publish
   step finds it through the record and rewrites its body; it never creates.
-- `/execute` single-pr adopts it from the record in `orchestrator_setup`.
+- `/execute` single-pr adopts it from the record in `orchestrator_setup`. It
+  can read that record only as a session of the same fleet, so `/deliver` hands
+  it the run's fleet id along with the plan (`deliver-execute-leg.sh
+  handover`). A person who runs the two by hand carries the id: `/scope`'s
+  closing `next=` line has it. Without it `/execute` is its own fleet's root,
+  can't tell whose the pull request is, and stops before building.
 - For a coordinated plan the held pull request is the coordination pull
   request. `/deliver` passes it with `--coordination-pr` as today, and
   `record-coord-setup.sh` checks it against the record's `plan` entry, stopping
@@ -459,7 +537,12 @@ pull request of its own, marks it ready, and it merges then, closing the
 issue. The edit is one commit through GitHub's contents API on the held
 branch, given the branch's current blob so it can't overwrite another
 change, and only when the pull request is class `mine` with its head in the
-roadmap's repository. `--confirm`'s issue sync (the issue work's
+roadmap's repository. Whether it touches anything outside the section is
+judged against the roadmap at the merge base, so another milestone that landed
+since the branch started isn't counted as this one's change. The table and
+graph follow in a roadmap pull request of their own, opened once the landing
+is confirmed (DESIGN-roadmap-held-pull-request.md, What a reader sees on the
+default branch). `--confirm`'s issue sync (the issue work's
 `roadmap-issues.sh sync --confirmed`) runs after that merge rather than
 before it, since the Status reaches the default branch only then; the merge
 itself closes the issue.
@@ -711,11 +794,23 @@ side.
 - **Skill entry points.** `scope-open.sh`, `deliver-open.sh`,
   `execute-open.sh` and work-on's setup accept `--fleet=<id>`, record it, and
   mint one when they are a fleet's root. `dispatch-worker.sh` adds `--fleet=`
-  to every invocation it composes.
+  to every invocation it composes, and `--issue=` to a scope or deliver one
+  whose unit has a held pull request in `coord/held.json`. `/deliver` hands it on as two words,
+  `--fleet <id>`, because koto refuses a captured value holding `=`;
+  `fleet-id.sh take` reads both forms.
 - **Body writers.** `adopt-or-create-pr.sh`, `node-push.sh`,
   `publish-scoping-pr.sh`, `coord-render.sh` and work-on's `pr_creation` write
   plain bodies: a description a person would write, the closing line when the
   pull request is held, and nothing else.
+- **`held-body.sh keep|check`** keeps that closing line through a rewrite. The
+  line is what holds the unit on GitHub, so a writer that replaces a body
+  whole would otherwise free the unit mid-run and leave its issue open after
+  the merge. `keep` takes the new text as a file and adds the line when the
+  text doesn't close the issue, which it reads from the record, not from the
+  old body. `/execute`'s finalization and `coord-render.sh` run it before they
+  post; `publish-scoping-pr.sh` writes the line itself. `check` reads the live
+  body, and the finalization's `held_closing_line` gate holds the run until it
+  passes, so an edit made some other way is caught too.
 
 ### Key Interfaces
 
@@ -727,11 +822,13 @@ what a person does.
 |---|---|---|
 | `held-setting.sh` | `held=on\|off` | 0; 2 bad value |
 | `held-read.sh --issue R#N` | `holder=`, one `pr=` per closing pull request (`via=roadmap` when inherited from the parent issue) | 0; 2 read failed |
-| `held-open.sh --issue R#N --branch B` | `pr=`, `url=`, `state=held` | 0; 2 read or write failed; 3 holder not free; 4 withdrew (`yielded_to=`) |
+| `held-open.sh --issue R#N --branch B [--next-name]` | `pr=`, `url=`, `state=held` | 0; 2 read or write failed; 3 holder not free, or the branch is contested (`contested=`); 4 withdrew (`yielded_to=`) |
 | `held-check.sh --pr R#n` | `state=held` | 0; 2 read failed; 4 withdrew |
 | `held-withdraw.sh --pr R#n --to R#m` | `state=withdrawn`, `yielded_to=` | 4; 2 close failed |
 | `held-release.sh --pr R#n` | `state=released` | 0; 2 write failed; 3 not ours |
 | `held-mark.sh --pr R#n --state merged` | `state=merged` | 0; 2 write failed; 3 not ours |
+| `held-body.sh keep --pr R#n --body F` | `line=added\|kept\|none` | 0; 2 read or write failed |
+| `held-body.sh check --pr R#n` (or `--repo R --head B`) | `closes=<issue>\|none` | 0; 1 the body doesn't close it; 2 read failed |
 | `held-own.sh --repo R --head B [--state S]` | the URL, or nothing when none | 0; 2 read failed; 3 several; 5 can't tell |
 | `held-adopt.sh --repo R --head B` | `adopted=<url>\|none` | 0; 2 read failed |
 | `held-plan.sh add --pr R#n --node R#m` | `nodes=<count>` | 0; 2 write failed |
@@ -771,10 +868,14 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
    Each node pull request is added with `held-plan.sh add`. `coord-merge.sh`
    asks `held-plan.sh merge-ready` before marking the held pull request ready
    and merging it.
-6. **Release.** The assignment work's release step calls `held-release.sh`.
+6. **Release.** The assignment work's release step calls `held-release.sh`. A
+   run that yielded with `login=keep` owes no unassignment, so its release step
+   writes nothing to the issue.
 7. **A fleet with no record.** `held-read.sh` classes every closing pull request
    by the fleet's login as `cant-tell`; the skill prints them and takes another
-   unit or reports that nothing is free.
+   unit or reports that nothing is free. A run that declines a unit for one says
+   in its own reason that it can't tell whether the pull request is its own,
+   since a run that lost its record may be looking at one it opened.
 
 ### How each outcome is seen
 
@@ -786,12 +887,21 @@ Exit 5 from `held-own.sh` keeps the meaning `owned-pr.sh` gives it today
   fleet's pull request, and the second fleet's output names it.
 - A hand-assigned unit with no pull request is taken: `held-read.sh` prints
   `holder=free` for an issue assigned to the login with no closing pull
-  request.
+  request, and the take opens its held pull request before the worker is
+  dispatched, as it does for an unassigned one. The assignment stays and is
+  recorded as adopted; only the pull request is new. Without it nothing on
+  GitHub would say which fleet holds the unit, and a second fleet of the login
+  would read the same issue as its own.
 - A hand-opened draft keeps both fleets off: it is in neither record, so both
   print `holder=other`.
 - Of two pull requests, the later fleet closes its own: `held-open.sh` exits 4
   with `yielded_to=` naming the lower number, and the higher-numbered pull
   request is closed unmerged.
+- A unit handed back can be taken again: `held-retake_test.sh` runs the real
+  open and release over a local origin, through a checkout and through the
+  GitHub API, and shows another fleet with an empty record taking the unit, a
+  leftover with commits left untouched, and one holder when two fleets take it
+  at once.
 - A two-repository plan holds one pull request that merges last: the issue's
   closing links show one pull request from pickup; the node pull requests close
   nothing of the unit's; `held-plan.sh merge-ready` prints `ready=no` until

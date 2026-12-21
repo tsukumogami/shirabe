@@ -106,6 +106,7 @@
 # sections for. Needs jq. bash 3.2.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 
 ROUTE=${HANDOFF_ROUTE:-}
 case "$ROUTE" in
@@ -143,6 +144,8 @@ cp -R "$HERE/../references" "$HERE/../koto-templates" "$DW/skills/coordinate/" |
 mkdir -p "$DW/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$DW/scripts/lib/" || exit 1
 # The fleet id a worker joins comes from the repository's one helper.
 cp "$HERE/../../../scripts/fleet-id.sh" "$DW/scripts/" || exit 1
+# So does the held pull request setting, which decides whether --issue= goes on.
+cp "$HERE/../../../scripts/held-setting.sh" "$DW/scripts/" || exit 1
 S="$DW/skills/coordinate/scripts/dispatch-worker.sh"
 G="$DW/skills/coordinate/scripts/holding-recorded.sh"
 # The copied skill's decision-next.sh is a stand-in: it logs its arguments to
@@ -208,6 +211,14 @@ case "$1 $2" in
         [ -n "${KOTO_ADD_FAIL_KEY:-}" ] && [ "$4" = "$KOTO_ADD_FAIL_KEY" ] && exit 1
         mkdir -p "$(dirname "$ST/ctx/$4")"
         if [ "${5-}" = --from-file ]; then cat "$6" >"$ST/ctx/$4"; else cat >"$ST/ctx/$4"; fi
+        ;;
+    "context remove")
+        rm "$ST/ctx/$4" || exit 1
+        ;;
+    # A case that sets KOTO_STATE puts the run at that state.
+    "status "*)
+        [ -n "${KOTO_STATE:-}" ] || exit 64
+        printf '{"name":"%s","current_state":"%s","is_terminal":false}\n' "$2" "$KOTO_STATE"
         ;;
     "context list")
         p=""; [ "${4-}" = --prefix ] && p=$5
@@ -275,7 +286,9 @@ case "$1" in
         # `bound` (default) holding NIWA_AUTH_GRANT (default all three),
         # `root` a well-formed answer that isn't bound, `hang` past every
         # bound. A worker's answer (the session id its launch printed) holds
-        # what its launch passed as --grant.
+        # what its launch passed as --grant. NIWA_AUTH_REASONS, a JSON object
+        # of authority to {reason, reason_source}, gives the coordinator's
+        # held entries their reasons, as niwa's check answer carries them.
         echo "niwa $*" >>"$ST/authority.calls"
         sid=; prev=
         for a in "$@"; do [ "$prev" = --session ] && sid=$a; prev=$a; done
@@ -289,9 +302,10 @@ case "$1" in
             hang) sleep 8; exit 1 ;;
             root) printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' ;;
             bound)
-                jq -nc --arg h "$held" '{schema: "niwa.authority.check/v1", state: "bound", binding: "mapping",
+                r='{}'; [ "$sid" = "$CLAUDE_CODE_SESSION_ID" ] && r=${NIWA_AUTH_REASONS:-'{}'}
+                jq -nc --arg h "$held" --argjson r "$r" '{schema: "niwa.authority.check/v1", state: "bound", binding: "mapping",
                     dispatch_id: "dispatch-under-test", parent: {instance: "ws+root-coord"},
-                    grant: [$h | splits(" ") | select(. != "") | {authority: ., since: "2026-09-26T05:00:00Z", sources: ["dispatch"]}],
+                    grant: [$h | splits(" ") | select(. != "") | {authority: ., since: "2026-09-26T05:00:00Z", sources: ["dispatch"]} + ($r[.] // {})],
                     level: "autonomous",
                     points: [("merge-pr", "close-issue", "cut-release") | {point: ., decider: "session", author_exclusion: "off"}]}' ;;
         esac
@@ -304,6 +318,10 @@ case "$1" in
             case "${NIWA_HELP:-lineage}" in
                 lineage) printf 'Flags:\n      --brief string\n      --detach\n      --name string\n      --skill string\n' ;;
                 grant) printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --skill string\n' ;;
+                # `reason` adds --grant-reason to `grant`; `reasonprose`
+                # names it only inside --grant's text.
+                reason) printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --grant-reason stringArray   <authority>=<text>\n      --name string\n      --parent-from string\n      --skill string\n' ;;
+                reasonprose) printf 'Flags:\n      --brief string\n      --detach\n      --grant strings   pair with --grant-reason in a later niwa\n      --name string\n      --parent-from string\n      --skill string\n' ;;
                 # `launch` adds --model, --permission-mode and
                 # --accept-session-messages to `lineage`.
                 launch) printf 'Flags:\n      --accept-session-messages   accept messages\n      --brief string\n      --detach\n      --model string\n      --name string\n      --permission-mode string\n      --skill string\n' ;;
@@ -546,7 +564,7 @@ reset() {
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
     unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID RECORD_IDENTITY_MODE
     unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
-    unset NIWA_AUTH NIWA_AUTH_GRANT NIWA_LOOKUP_SECONDS DISPATCH_POSTURE_SECONDS
+    unset NIWA_AUTH NIWA_AUTH_GRANT NIWA_AUTH_REASONS NIWA_LOOKUP_SECONDS DISPATCH_POSTURE_SECONDS
 }
 # auth_calls: how many `niwa authority check` calls the run made.
 auth_calls() { if [ -f "$ST/authority.calls" ]; then wc -l <"$ST/authority.calls" | tr -d ' '; else echo 0; fi; }
@@ -579,7 +597,7 @@ exec bash "$COORD_LOG_COPY" "$@"
 EOF
 chmod +x "$CL_RUN"
 run() { (cd "$W/inst" && DC_COORD_LOG="$CL_RUN" bash "$S" --session coord "$@"); }
-row() { jq -r ".$1" "$ST/rows/plugin-api.json"; }
+row() { jq -r ".$1" "$ST/rows/plugin-api.json" | day_fold; }
 calls() { cat "$ST/calls.log"; }
 
 # --- a fresh dispatch: /deliver, which answers a leg ---------------------------------------
@@ -609,7 +627,7 @@ eq  "row: phase" executing "$(row phase)"
 eq  "row: unit" "Feature 2: the plugin API" "$(row unit)"
 eq  "row: branch empty" "" "$(row branch)"
 eq  "row: pull request empty (the record's none yet)" "" "$(row pull_request)"
-eq  "row: date" "$(date -u +%Y-%m-%d)" "$(row dispatched)"
+eq  "row: date" "$SHIRABE_TEST_DAY" "$(row dispatched)"
 ROWTXT=$(cat "$ST/rows/plugin-api.json")
 lacks "row: no session name" "$ROWTXT" "plugin_api-1a2b3c4d"
 lacks "row: no instance path" "$ROWTXT" "/p\""
@@ -1667,7 +1685,7 @@ has "rebrief: new goal" "$B" "tolerates a missing manifest"
 has "rebrief: repository from the row, not the input" "$B" "in acme/widgets"
 lacks "rebrief: the input's repository ignored" "$B" "evil/elsewhere"
 eq  "rebrief: row still dispatched" dispatched "$(row dispatch_status)"
-eq  "rebrief: row's date updated" "$(date -u +%Y-%m-%d)" "$(row dispatched)"
+eq  "rebrief: row's date updated" "$SHIRABE_TEST_DAY" "$(row dispatched)"
 
 jq -c '.run_mode = "--interactive"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 run --rebrief >/dev/null 2>&1; RC=$?
@@ -1814,7 +1832,7 @@ has "rebrief, /work-on: prints the new leg" "$OUT" "leg=req_2:work-on"
 has "rebrief, /work-on: and the brief" "$OUT" "brief=$W/.niwa/dispatch-briefs/plugin-api.md"
 eq  "rebrief, /work-on: the holding names the new leg" "leg req_2:work-on" "$(row return_path)"
 eq  "rebrief, /work-on: and stays dispatched" dispatched "$(row dispatch_status)"
-eq  "rebrief, /work-on: its date is updated" "$(date -u +%Y-%m-%d)" "$(row dispatched)"
+eq  "rebrief, /work-on: its date is updated" "$SHIRABE_TEST_DAY" "$(row dispatched)"
 has "rebrief, /work-on: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
 has "rebrief, /work-on: a new request is opened" "$(calls)" "koto request create"
 has "rebrief, /work-on: the brief's invocation carries the new leg" "$B" "--koto-leg=req_2:work-on"
@@ -3953,6 +3971,28 @@ eq  "successor kept, id write fails: still dispatched" "0 session=$SUCC_S" "$RC 
 if [ -e "$ST/ctx/coord/successor" ] || [ -e "$ST/ctx/coord/successor_id" ]; then bad "successor kept, id write fails: neither key written" "$(ls "$ST/ctx/coord")"; else ok "successor kept, id write fails: neither key written"; fi
 unset KOTO_ADD_FAIL_KEY
 
+# The hand-over's deadline (shirabe#2844): kept in the run before the launch,
+# so a run whose dispatch is cut off has one, and told on stderr only.
+sreset; export KOTO_STATE=wait; H0=$(date +%s)
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "handover: stdout is the session line alone" "0 session=$SUCC_S" "$RC $OUT"
+HBY=$(cat "$ST/ctx/coord/handover_by" 2>/dev/null)
+if [ "${HBY:-0}" -ge $((H0 + 1800)) ] && [ "$HBY" -le "$(($(date +%s) + 1800))" ]; then ok "handover: the run keeps a deadline half an hour after the launch"; else bad "handover: the run keeps a deadline half an hour after the launch" "$H0 ${HBY:-none}"; fi
+has "handover: stderr names the check that arms the watcher" "$(cat "$T/err")" "wait-watch.sh --check --session coord"
+sreset; export KOTO_ADD_FAIL_KEY=coord/handover_by
+srun >/dev/null 2>"$T/err"; eq "handover: a deadline that can't be kept exits 2" 2 "$?"
+eq  "handover: ... launching nothing" "" "$(grep '^niwa dispatch' "$ST/calls.log")"
+has "handover: ... the row dispatch-failed" "$(calls)" "--successor dispatch-failed plugin-system-successor-1 --by coord"
+unset KOTO_ADD_FAIL_KEY
+sreset; export NIWA_MODE=fail
+srun >/dev/null 2>"$T/err"
+if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover: a failed launch waits for nothing" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover: a failed launch waits for nothing"; fi
+sreset; export KOTO_STATE=roadmap_close_step
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "handover: a run that is closing still dispatches" "0 session=$SUCC_S" "$RC $OUT"
+if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover: ... and keeps no deadline, since it ends" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover: ... and keeps no deadline, since it ends"; fi
+unset KOTO_STATE
+
 # The successor input's launch profile reaches niwa as --profile <name> when
 # the help lists it, and is dropped with a stderr line when it doesn't.
 sreset "$(jq -c '.launch = {"profile": "lean-worker"}' <<<"$SUCC_INPUT")"; export NIWA_HELP=profile
@@ -4117,11 +4157,11 @@ rm -f "$W/.niwa/dispatch-briefs/.successor.coord.lock"
 # listed dispatching row becomes dispatched, an unlisted dispatched one
 # stranded. Then a dispatching or dispatched row under another topic exits
 # 12, and a re-run with the row's own topic confirms or re-launches it.
-SDAY=$(date -u +%Y-%m-%d)
+SDAY=$SHIRABE_TEST_DAY
 S2_INPUT=$(jq -c '.topic = "plugin-system-successor-2"' <<<"$SUCC_INPUT")
 S2_S=plugin_system_successor_2-""5e6f7a8b
 S2_BRIEF="$W/.niwa/dispatch-briefs/plugin-system-successor-2.md"
-succ_row() { cat "$ST/succ_row" 2>/dev/null || printf '%s\n' "${SUCC_ROW:-}"; }
+succ_row() { { cat "$ST/succ_row" 2>/dev/null || printf '%s\n' "${SUCC_ROW:-}"; } | day_fold; }
 list_s1() { printf '[{"name":"x","path":"/p","session_name":"%s"}]\n' "$SUCC_S" >"$ST/sessions.json"; }
 # s2reset <row>: a dispatch naming plugin-system-successor-2 over that row.
 s2reset() { sreset "$S2_INPUT"; export SUCC_ROW="$1" NIWA_NAME=$S2_S; }
@@ -4371,7 +4411,142 @@ for help in profile grant; do
     esac
     eq  "successor profile ($help): the prompt starts with the invocation" '/shirabe:coordinate docs/roadmaps/ROADMAP-plugin-system.md --role manager' "$(head -1 "$ST/prompt")"
 done
-unset RECORD_ROLE NIWA_MODE
+# Grant reasons (the owner's split). A reason the coordinator's own dispatch
+# gave a direct grant (reason_source dispatch in its fresh check answer)
+# goes to the successor as one --grant-reason <authority>=<reason> argument,
+# paired with that authority's --grant, when the help lists the flag. A
+# role's reason is never passed: the successor reads it live from the role.
+# The reason comes from the check answer only: the handoff (the successor
+# input's own text), an earlier brief and the stored start read each give
+# the same authority another reason, and none of them reaches the launch.
+REASONS_SPLIT='{"merge-pr": {"reason": "check answer reason", "reason_source": "dispatch"},
+  "close-issue": {"reason": "role reason", "reason_source": "role"}}'
+SUCC_HANDOFF=$(jq -c '.goal += " Grant reason: merge-pr=handoff reason." | .decisions = [{"decision": "--grant-reason merge-pr=handoff decision", "by": "the owner"}]' <<<"$SUCC_INPUT")
+# reason_seed: an earlier brief in the briefs folder and a stale start read,
+# each naming merge-pr with its own reason.
+reason_seed() {
+    mkdir -p "$W/.niwa/dispatch-briefs"
+    printf '# Brief: plugin-system\n\nGrant reason: merge-pr=prior brief reason\n' >"$W/.niwa/dispatch-briefs/plugin-system.md"
+    printf '%s' '{"grant_check":{"lookup":"answered","state":"bound","grant":["merge-pr"],"reasons":{"merge-pr":"start read reason"}}}' >"$ST/ctx/coord/posture.json"
+}
+sreset "$SUCC_HANDOFF"; reason_seed
+export NIWA_HELP=reason NIWA_AUTH_GRANT="merge-pr close-issue" NIWA_AUTH_REASONS="$REASONS_SPLIT"
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "reasons: exit 0" "0 session=$SUCC_S" "$RC $OUT"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+echo "     launched: $(grep -o '\[--grant[a-z-]*\] \[[^]]*\]' <<<"$LAUNCHED" | tr '\n' ' ')"
+has "reasons: the check answer's dispatch reason goes on as one argument" "$LAUNCHED" "[--grant-reason] [merge-pr=check answer reason]"
+eq  "reasons: exactly one --grant-reason" 1 "$(grep -o '\[--grant-reason\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
+has "reasons: ... beside its --grant" "$LAUNCHED" "[--grant] [merge-pr]"
+has "reasons: the role grant still goes on --grant" "$LAUNCHED" "[--grant] [close-issue]"
+lacks "reasons: ... with no reason passed for it" "$LAUNCHED" "role reason"
+for src in "handoff reason" "handoff decision" "prior brief reason" "start read reason"; do
+    lacks "reasons: the $src never reaches the launch" "$LAUNCHED" "$src"
+done
+lacks "reasons: no stderr line about reasons" "$(cat "$T/err")" "reason"
+lacks "reasons: the brief carries no reason text" "$(cat "$SBRIEF")" "check answer reason"
+lacks "reasons: ... and no unpassed line" "$(cat "$SBRIEF")" "Grant reasons:"
+eq  "reasons: the successor's own check holds the grant passed" "bound close-issue,merge-pr" \
+    "$(niwa authority check --json --session 0 -C "$W/inst" --point merge-pr | jq -r '"\(.state) \([.grant[].authority] | join(","))"')"
+
+# reasons_unpassed is this script's alone: an input's own is dropped, so a
+# successor whose reasons did go on gets no unpassed line.
+sreset "$(jq -c '.reasons_unpassed = true' <<<"$SUCC_INPUT")"; reason_seed
+export NIWA_HELP=reason NIWA_AUTH_GRANT="merge-pr close-issue" NIWA_AUTH_REASONS="$REASONS_SPLIT"
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "reasons: an input's own reasons_unpassed: exit 0" "0 session=$SUCC_S" "$RC $OUT"
+has "reasons: ... the reason still goes on" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--grant-reason] [merge-pr=check answer reason]"
+lacks "reasons: ... and the brief has no unpassed line" "$(cat "$SBRIEF")" "Grant reasons:"
+
+# A niwa whose help doesn't list --grant-reason (only names it in prose):
+# the successor is dispatched as before, stderr says so, and the brief says it
+# holds no reason for its direct grants.
+for help in grant reasonprose; do
+    sreset "$SUCC_HANDOFF"; reason_seed
+    export NIWA_HELP=$help NIWA_AUTH_GRANT="merge-pr close-issue" NIWA_AUTH_REASONS="$REASONS_SPLIT"
+    OUT=$(srun 2>"$T/err"); RC=$?
+    eq  "reasons, no flag ($help): exit 0" "0 session=$SUCC_S" "$RC $OUT"
+    LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+    lacks "reasons, no flag ($help): no --grant-reason" "$LAUNCHED" "--grant-reason"
+    has "reasons, no flag ($help): the grant goes on as before" "$LAUNCHED" "[--grant] [merge-pr]"
+    has "reasons, no flag ($help): stderr says so" "$(cat "$T/err")" "takes no --grant-reason, so the successor is dispatched holding no reason for its direct grants"
+    has "reasons, no flag ($help): the brief says it holds no reason" "$(cat "$SBRIEF")" "Grant reasons: the niwa that dispatched you couldn't pass a reason with a --grant, so you hold no reason for your direct grants"
+    lacks "reasons, no flag ($help): ... and carries no reason text" "$(cat "$SBRIEF")" "check answer reason"
+done
+
+# No reason at all, or only a role's: nothing passed, nothing said, under a
+# niwa with or without the flag.
+for help in reason grant; do
+    for r in '{}' '{"merge-pr": {"reason": "role reason", "reason_source": "role"}}' '{"merge-pr": {"reason": "", "reason_source": "none"}}'; do
+        sreset; export NIWA_HELP=$help NIWA_AUTH_GRANT="merge-pr" NIWA_AUTH_REASONS="$r"
+        OUT=$(srun 2>"$T/err"); RC=$?
+        eq  "reasons, none to pass ($help, $r): exit 0" "0 session=$SUCC_S" "$RC $OUT"
+        lacks "reasons, none to pass ($help, $r): no --grant-reason" "$(grep '^niwa dispatch' "$ST/calls.log")" "--grant-reason"
+        lacks "reasons, none to pass ($help, $r): nothing said" "$(cat "$T/err")" "reason"
+        lacks "reasons, none to pass ($help, $r): no brief line" "$(cat "$SBRIEF")" "Grant reasons:"
+    done
+done
+
+# A hostile reason: newlines, escape sequences, a bidirectional override,
+# quotes, a command substitution and 5000 characters. The launch carries it
+# as one argument, cleaned to one line of at most 200 characters, its quotes
+# and shell text kept as inert text, and nothing ran.
+HOSTILE=$(jq -nr '"it'"'"'s \"fine\"\n\u001b[2J\u001b]0;title\u0007$(touch '"$T"'/pwned) `touch '"$T"'/pwned2` \u202eevil\u202c;rm -rf / " + ("y" * 5000)')
+sreset; export NIWA_HELP=reason NIWA_AUTH_GRANT="merge-pr" \
+    NIWA_AUTH_REASONS="$(jq -nc --arg h "$HOSTILE" '{"merge-pr": {reason: $h, reason_source: "dispatch"}}')"
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "reasons, hostile: exit 0" "0 session=$SUCC_S" "$RC $OUT"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+ARG=$(grep -o '\[--grant-reason\] \[merge-pr=[^]]*\]' <<<"$LAUNCHED" | sed 's/^\[--grant-reason\] \[merge-pr=//; s/\]$//')
+eq  "reasons, hostile: one --grant-reason" 1 "$(grep -o '\[--grant-reason\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
+# The text it should be, written out by hand: $HOSTILE as cleaning leaves
+# it (the newline becomes one space, the escape sequences and the
+# bidirectional override gone), then cut at 200 with a trailing space
+# trimmed. Compared whole rather than by prefix, since $T's length (long
+# on macOS) moves where the cut falls; for the same reason the cut can
+# leave 199 characters when it lands on a space.
+WANT=$(jq -nr --arg t "$T" '"it'"'"'s \"fine\" $(touch \($t)/pwned) `touch \($t)/pwned2` evil;rm -rf / " + ("y" * 5000) | .[0:200] | sub(" +$"; "")')
+eq  "reasons, hostile: cut at 200 characters" "$(printf '%s' "$WANT" | jq -Rr 'length')" "$(printf '%s' "$ARG" | jq -Rr 'length')"
+eq  "reasons, hostile: one line, quotes and shell text kept as text" "$WANT" "$ARG"
+eq  "reasons, hostile: no control or format character on the command line" 0 \
+    "$(printf '%s' "$ARG" | jq -Rr '[test("[\\p{Cc}\\p{Cf}]")] | map(select(.)) | length')"
+if [ -e "$T/pwned" ] || [ -e "$T/pwned2" ]; then bad "reasons, hostile: nothing it names ran" "$(ls "$T")"; else ok "reasons, hostile: nothing it names ran"; fi
+lacks "reasons, hostile: the brief carries none of it" "$(cat "$SBRIEF")" "pwned"
+
+# A credential-shaped reason is never passed, and its text appears in no
+# output, brief or detail: stderr names only its authority. The token is
+# split in the source ('"p_"') so the file holds no token-shaped literal.
+sreset; export NIWA_HELP=reason NIWA_AUTH_GRANT="merge-pr close-issue" \
+    NIWA_AUTH_REASONS='{"merge-pr": {"reason": "use gh'"p_"'abcdefghijklmnopqrstuvwxyz0123456789", "reason_source": "dispatch"},
+      "close-issue": {"reason": "triage owner", "reason_source": "dispatch"}}'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "reasons, credential: exit 0" "0 session=$SUCC_S" "$RC $OUT"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+lacks "reasons, credential: not passed" "$LAUNCHED" "merge-pr=use"
+has "reasons, credential: the other reason still goes on" "$LAUNCHED" "[--grant-reason] [close-issue=triage owner]"
+has "reasons, credential: stderr names its authority" "$(cat "$T/err")" "the reason for merge-pr looks like a credential, so it isn't passed to the successor"
+lacks "reasons, credential: its text is in no output, brief or recorded detail" "$OUT$(cat "$T/err" "$SBRIEF" "$ST/recorded.json" "$ST/calls.log")" "ghp_abcdefghij"
+
+# The guard that pairs each reason with a --grant: a fresh read whose detail
+# gives a reason for an authority the launch doesn't pass on --grant (here a
+# stand-in posture-read.sh, since niwa's own answer only carries a reason on
+# a held entry) emits no --grant-reason for it.
+PR_REAL="$DW/skills/coordinate/scripts/posture-read.sh"
+mv "$PR_REAL" "$PR_REAL.real"
+cat >"$PR_REAL" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" = --detail ] && d=$2; shift; done
+printf '%s' '{"grant_check":{"lookup":"answered","state":"bound","grant":["merge-pr"],"reasons":{"merge-pr":"paired","cut-release":"unpaired"},"reasons_withheld":["close-issue"]}}' >"$d"
+EOF
+sreset; export NIWA_HELP=reason NIWA_AUTH_GRANT="merge-pr"
+OUT=$(srun 2>"$T/err"); RC=$?
+mv "$PR_REAL.real" "$PR_REAL"
+eq  "reasons, unpaired: exit 0" "0 session=$SUCC_S" "$RC $OUT"
+LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
+has "reasons, unpaired: the paired reason goes on" "$LAUNCHED" "[--grant-reason] [merge-pr=paired]"
+lacks "reasons, unpaired: none for an authority not on --grant" "$LAUNCHED" "cut-release"
+lacks "reasons, unpaired: a withheld authority not on --grant isn't named" "$(cat "$T/err")" "close-issue"
+unset RECORD_ROLE NIWA_MODE NIWA_AUTH_REASONS
 fi
 
 if section "deliver execute scope work-on" "the fleet id on the invocation"; then
@@ -4429,6 +4604,40 @@ unset KOTO_ADD_FAIL_KEY
 LEAK=""
 for id in $FLEET_IDS; do grep -qF -- "$id" "$T/ghgit.log" && LEAK="$LEAK $id"; done
 eq "fleet: no gh or git call carried a fleet id" "" "$LEAK"
+fi
+
+if section "deliver scope work-on" "the held issue on the invocation"; then
+# With held pull requests on, take_milestone opened the unit's held pull
+# request and recorded it in coord/held.json. A /deliver or /scope worker is
+# handed the issue as --issue=, so its take continues in that pull request
+# rather than opening its own; /work-on names the issue as its argument.
+held_pick() { # held_pick <issue form>: Feature 2 with that issue in pick
+    printf '%s' "$PICK_ROADMAP" | jq -c --arg i "$1" '.units |= map(if .unit == "Feature 2" then .issue = $i else . end)' >"$ST/ctx/coord/pick.json"
+    printf '{"acme/widgets#12":"acme/widgets#200","acme/widgets#100":"acme/widgets#150"}' >"$ST/ctx/coord/held.json"
+}
+inv() { sed -n 's/^[^`]*`\([^`]*\)`.*/\1/p' "$ST/prompt" | head -1; }
+export SHIRABE_HELD_PR=on
+for ep in deliver scope; do
+    case $ep in deliver) IN=$INPUT_DELIVER ;; scope) IN=$INPUT_SCOPE ;; esac
+    reset "$IN"; held_pick acme/widgets#12
+    run >/dev/null 2>"$T/err"; eq "held /$ep: dispatched" 0 "$?"
+    case "$(inv)" in
+        *" --fleet=$FLEET_FIXED --issue=acme/widgets#12") ok "held /$ep: the invocation ends --issue=<the held issue>" ;;
+        *) bad "held /$ep: the invocation ends --issue=<the held issue>" "$(inv)" ;;
+    esac
+done
+reset "$INPUT_DELIVER"; held_pick "#12"
+run >/dev/null 2>&1; has "held: pick's short form finds the same issue" "$(inv)" "--issue=acme/widgets#12"
+reset "$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")"; held_pick acme/widgets#12
+run >/dev/null 2>&1; lacks "held /work-on: its argument names the issue, so no --issue=" "$(inv)" "--issue="
+reset "$INPUT_DELIVER"; held_pick acme/widgets#13
+run >/dev/null 2>&1; lacks "held: an issue coord/held.json doesn't record adds nothing" "$(inv)" "--issue="
+reset "$INPUT_DELIVER"; held_pick acme/widgets#12; rm -f "$ST/ctx/coord/held.json"
+run >/dev/null 2>&1; lacks "held: no coord/held.json adds nothing" "$(inv)" "--issue="
+export SHIRABE_HELD_PR=off
+reset "$INPUT_DELIVER"; held_pick acme/widgets#12
+run >/dev/null 2>&1; lacks "held off: the invocation is as before" "$(inv)" "--issue="
+unset SHIRABE_HELD_PR
 fi
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"

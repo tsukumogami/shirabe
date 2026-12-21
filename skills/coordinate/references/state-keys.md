@@ -435,7 +435,14 @@ listing that can't be read writes nothing. Reconcile settles the row too:
 the pass runs `reconcile-settle.sh --successor` when the record read finds
 it `dispatching` or `dispatched`, under the run's successor lock, with the
 same rule, and the report names a row still pending on its
-`Successor pending:` line. `--successor clear --by <who>`
+`Successor pending:` line. While a run handed over from `wait` waits for its
+successor, its context key `coord/handover_by` holds the deadline in epoch
+seconds (30 minutes after the launch was confirmed): `dispatch-worker.sh
+--successor` writes it, `wait-watch.sh` ends its wait then, and
+`handover-settle.sh` settles the row and drops it. A row written `stranded`
+also drops `coord/successor` and `coord/successor_id`. A successor that is
+late but not known to be gone has its id moved to `coord/successor_late`,
+which lets it take the run over only while the run is live. `--successor clear --by <who>`
 removes the row; the successor's opener runs it when it takes the run over
 with `--dispatched-by` naming the run in the row's Set by, and any other
 takeover keeps the row, carried with the rest of the record.
@@ -1251,6 +1258,15 @@ since it was read (12), or when it changes a section its writer doesn't own
 (65). A person reads the keys through koto's session view, `koto context get
 <session> <key>`.
 
+What a takeover copied that the new run's version can't read is moved out of
+the record into `coord/set-aside.json`, an array of `{key, name, value}`
+(`core_fit_carried` in `state-write-core.sh`): rows `state-schema.jq` refuses,
+`record/` keys it doesn't know, malformed leg keys and a malformed
+`wait_target`. No reader takes it for state. Every reconcile report names the
+items still there, every takeover and carry copies the key on, and the
+coordinator settles each from GitHub and the host and drops it with
+`set-aside.sh --settle`, its one other writer.
+
 Two more things live only in the session. `record/host` holds host facts, never
 sent to GitHub: where the crash set's files are
 (`rules:<label>`, `briefs:<label>` and `friction`, each an absolute path) and,
@@ -1614,6 +1630,15 @@ the review is the control on Done. Someone other than the author approves,
 and whoever in the chain holds a merge grant merges at the approved head.
 
 ### Confirming, and the rework row
+
+With held pull requests on, the same `--confirm` first puts a held milestone's
+done edit on its pull request (`held-edit <url>`, exit 1), and once that has
+merged clears the verdict-owed row with no roadmap row involved. When the
+table or graph on the default branch is then behind, it opens a pull request
+correcting them and adds a Side effects row for it, Action `roadmap-status`,
+targeting the same tag (`table-edit <url>`). That row is confirmed by its pull
+request having merged, and dropped like any other
+(`landing-milestone-roadmap.md`).
 
 `roadmap-status.sh --confirm "<tag>"` removes the row once the default branch
 shows it, by its Action: Done for `milestone-done`, the entry's URL in

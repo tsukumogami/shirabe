@@ -94,9 +94,10 @@
 #                           refused branch or argument; 2 a read failed; 4
 #                           the push failed otherwise. Details at the
 #                           function.
-#   held_push_from <source> <target-branch> [<owner/repo> <fleet-id|""> [recover]]
+#   held_push_from <source> <target-branch> [<owner/repo> <fleet-id|""> [<recover|""> [<left>]]]
 #                           held_push with the commit taken from <source>,
-#                           HEAD or a local refs/heads/<branch>
+#                           HEAD or a local refs/heads/<branch>; <left> is the
+#                           tip of a leftover branch the caller may build on
 #   hl_contents_commit <owner/repo> <branch> <path> <file> <message> [<blob>]
 #                           one commit of <file> as <path> on <branch> through
 #                           GitHub's contents API, given the file's current
@@ -327,6 +328,23 @@ hl_read() {
     printf '%s' "$json" | jq -cS .
 }
 
+# hl_list_keys <id> <prefix> -- the fleet record's keys under <prefix>, one
+# per line, in one koto call (two when the record session doesn't exist yet,
+# which holds none). rc 0 listed, possibly nothing; rc 2 a koto call failed or
+# its answer is not a key list.
+hl_list_keys() {
+    local id="${1-}" prefix="${2-}" s out
+    s=$(hl_session "$id") || { hl_say "the fleet id is not 32 lowercase hexadecimal characters"; return 2; }
+    if ! out=$(hl_koto context list "$s" --prefix "$prefix" </dev/null 2>/dev/null); then
+        hl_koto status "$s" </dev/null >/dev/null 2>&1 || return 0
+        hl_say "could not list the fleet record's keys under $prefix"
+        return 2
+    fi
+    printf '%s' "$out" | jq -r --arg p "$prefix" \
+        'if type == "array" and all(.[]; type == "string") then .[] | select(startswith($p)) else error("not a key list") end' \
+        || { hl_say "the fleet record's key list is not a list of keys"; return 2; }
+}
+
 # hl_remove <id> <key> -- drop one entry (a pending/ entry once its pull
 # request is recorded). rc 0 removed or already absent, rc 1 a refused key,
 # rc 2 a koto call failed.
@@ -490,13 +508,15 @@ hl_holds_branch() {
             states=$(printf '%s' "$list" | jq -r --arg b "$branch" 'select(.branch == $b) | .state') || return 2
             if [ -n "$states" ]; then
                 grep -Eqx 'held|pending' <<<"$states" && return 0
-                return 1
             fi
+            # A take being recovered is newer than any ended entry: the fleet
+            # may have handed the unit back and begun to take it again.
             if [ "$recover" = recover ]; then
                 rc=0
                 hl_read "$id" "$(hl_key_pending "$owner" "$repo" "$branch")" >/dev/null || rc=$?
                 case "$rc" in 0) return 0 ;; 1) ;; *) return 2 ;; esac
             fi
+            [ -z "$states" ] || return 1
         fi
     fi
     setting=$(bash "$HL_SETTING" </dev/null 2>/dev/null) || return 2
@@ -538,12 +558,15 @@ held_push() {
     held_push_from HEAD "$@"
 }
 
-# held_push_from <source> <target-branch> [<owner/repo> <fleet-id|""> [recover]]
+# held_push_from <source> <target-branch> [<owner/repo> <fleet-id|""> [<recover|""> [<left>]]]
 # -- held_push with the commit taken from <source> (HEAD or a local
 # refs/heads/<branch>) instead of HEAD: held-open.sh pushes a branch it built
-# without checking it out. Exits and output as held_push.
+# without checking it out. <left> is the tip held-open.sh proved to be a
+# leftover of a closed pull request: while origin's branch is still there, the
+# push goes on although the fleet doesn't hold the branch, and git refuses it
+# unless <source> contains that tip. Exits and output as held_push.
 held_push_from() {
-    local src="${1-}" target="${2-}" slug="${3-}" id="${4-}" recover="${5-}" oid remote hold=0
+    local src="${1-}" target="${2-}" slug="${3-}" id="${4-}" recover="${5-}" left="${6-}" oid remote hold=0
     case "$src" in
         HEAD) ;;
         refs/heads/*) hl_valid_branch "${src#refs/heads/}" || { hl_say "the source is not HEAD or a local branch"; return 1; } ;;
@@ -559,7 +582,7 @@ held_push_from() {
     remote=$(git ls-remote origin "refs/heads/$target" </dev/null) \
         || { hl_say "git ls-remote origin failed"; return 2; }
     remote=$(printf '%s\n' "$remote" | awk 'NR == 1 { print $1 }')
-    if [ -n "$remote" ]; then
+    if [ -n "$remote" ] && [ "$remote" != "$left" ]; then
         hl_holds_branch "$slug" "$id" "$target" "$recover" || hold=$?
         case "$hold" in
             0) ;;
@@ -591,6 +614,21 @@ held_push_from() {
     fi
     hl_say "the push of HEAD to origin's $target failed"
     return 4
+}
+
+# The sentence an opening body carries until there is work to describe
+# (held-open.sh writes it). A body that still has it hasn't been written yet.
+HL_OPENING_LINE='The description is written when there is work to show.'
+
+# hl_conventional_title <title> -- 0 when the title is a Conventional Commits
+# one whose scope is not an issue number (references/pr-body-conformance.md,
+# PB1), so it can be a squash commit's subject.
+HL_RE_TITLE='^(feat|fix|docs|style|refactor|perf|test|chore|ci|build|revert)(\(([^()]+)\))?!?: +[^ ].*$'
+HL_RE_ISSUE_SCOPE='^([Ii][Ss][Ss][Uu][Ee][-_]?)?#?[0-9]+$'
+hl_conventional_title() {
+    [[ ${1-} =~ $HL_RE_TITLE ]] || return 1
+    local scope="${BASH_REMATCH[3]-}"
+    ! [[ $scope =~ $HL_RE_ISSUE_SCOPE ]]
 }
 
 # ---- a commit through the contents API ----------------------------------------

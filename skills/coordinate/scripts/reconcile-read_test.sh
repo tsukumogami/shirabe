@@ -127,6 +127,15 @@ expect "an owed-answer Work row is carried with its question" \
 expect "a Standing answer is carried with the question it cites, and marked owed when a row retries it" \
     '[.answers[] | {identity, owed}] == [{identity: "raiser-a/000000000003", owed: true}, {identity: "raiser-a/000000000004", owed: false}]'
 expect "a record with no inferred rule row gives no inferred_review key" 'has("inferred_review") | not'
+# What a takeover set aside is named until it is settled.
+expect "a run with nothing set aside gives no set_aside key" 'has("set_aside") | not'
+printf '[{"key":"record/holdings","name":"moved-1","value":{"lane":"x"}},{"key":"record/notes","name":"all","value":1}]' | koto context add "$S" coord/set-aside.json
+read_rec --session "$S"
+expect "a run with items set aside names them" '.set_aside == ["holdings:moved-1", "notes:all"]'
+printf '{"not":"a list"}' | koto context add "$S" coord/set-aside.json
+read_rec --session "$S"
+expect "a set-aside key that can't be read is a failed read, not nothing" '.status == "failed" and (.reason | test("set aside"))' 5
+koto context remove "$S" coord/set-aside.json
 # The inferred rule rows no person has reviewed, for the start report: an
 # inferred row with no Reviewed mark is listed (a blank Rule kind reads
 # standing); a confirmed or changed one, a rule row with another Source and a

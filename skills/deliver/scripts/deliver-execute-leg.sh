@@ -24,6 +24,13 @@
 #              why nothing else gets them). On any other PLAN it prints
 #                none
 #              which the directive reads as "append nothing".
+#              With held pull requests on (scripts/held-setting.sh), the
+#              flags end with ` --fleet <id>`, this session's fleet_id, and a
+#              single-pr PLAN prints `--fleet <id>` in place of `none`: the
+#              pull request /scope published is in this fleet's record, and
+#              /execute adopts it only as a session of the same fleet. With
+#              the setting off no line names a fleet. The id is its own word
+#              because koto refuses a captured value holding `=`.
 #   lost       execute_lost's default action, on the way to done_error when
 #              the execute leg was refused or its request isn't in this host's
 #              request store. It reads `koto status execute-<topic>` (read
@@ -68,11 +75,13 @@
 #   66  handover: a `koto context` read failed, or on a coordinated PLAN the
 #       session holds no checked_pr or one outside the PR-URL pattern
 #       (scoped_check's gate guarantees one, so this is a broken run, stopped
-#       loudly rather than handed to /execute without its PR); lost: the
+#       loudly rather than handed to /execute without its PR), or the held
+#       setting is neither on nor off, or it is on and the session has no
+#       fleet_id (a next= line on stderr says how to set it); lost: the
 #       `koto context add` failed; waiting: a `koto context add` failed
 #
-# Reads koto's context, status and decision history and the PLAN's
-# frontmatter; writes only this session's execute_state, execute_waiting and
+# Reads koto's context, status and decision history, the held setting and the
+# PLAN's frontmatter; writes only this session's execute_state, execute_waiting and
 # question. bash 3.2.
 set -uo pipefail
 
@@ -80,6 +89,8 @@ PROG=deliver-execute-leg
 HERE=$(cd "$(dirname "$0")" && pwd)
 PLUGIN=$(cd "$HERE/../../.." && pwd)
 PLAN_MODE="$PLUGIN/scripts/plan-mode.sh"
+HELD_SETTING="$PLUGIN/scripts/held-setting.sh"
+FLEET_ID="$PLUGIN/scripts/fleet-id.sh"
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]*$'
@@ -129,8 +140,31 @@ case "$MODE" in
 handover)
     rc=0
     "$BASH" "$PLAN_MODE" "docs/plans/PLAN-$TOPIC.md" </dev/null >/dev/null || rc=$?
+    # FLEET_ARG is ` --fleet <id>` with held pull requests on, else empty. A
+    # multi-pr PLAN, or one with no mode, never starts /execute.
+    FLEET_ARG=""
+    if [ "$rc" -eq 0 ] || [ "$rc" -eq 10 ]; then
+        HELD=$("$BASH" "$HELD_SETTING" </dev/null) || {
+            printf '%s: the held pull request setting could not be read\n%s\n' "$PROG" "$HELD" >&2
+            exit 66
+        }
+        if [ "$HELD" = held=on ]; then
+            frc=0
+            FOUT=$("$BASH" "$FLEET_ID" get "$SESSION" </dev/null) || frc=$?
+            if [ "$frc" -eq 3 ]; then
+                printf '%s: held pull requests are on and this session has no fleet id, so /execute could not tell that the pull request /scope published is its own\n' "$PROG" >&2
+                printf 'next=print the id /scope used with fleet-id.sh get scope-%s, store it with fleet-id.sh set %s <id>, and tick again\n' "$TOPIC" "$SESSION" >&2
+                exit 66
+            elif [ "$frc" -ne 0 ]; then
+                printf '%s: the session'"'"'s fleet id could not be read\n%s\n' "$PROG" "$FOUT" >&2
+                exit 66
+            fi
+            FLEET_ARG=" --fleet ${FOUT#fleet_id=}"
+        fi
+    fi
     if [ "$rc" -ne 10 ]; then
-        printf 'none\n'
+        FLEET_ARG=${FLEET_ARG# }
+        printf '%s\n' "${FLEET_ARG:-none}"
         exit 0
     fi
     # Only `exists` answering 1 means the key is absent; any other answer is
@@ -153,9 +187,9 @@ handover)
         exit 66
     }
     if [ -n "$STORE" ]; then
-        printf -- '--coordination-pr %s --store %s\n' "$PR" "$STORE"
+        printf -- '--coordination-pr %s --store %s%s\n' "$PR" "$STORE" "$FLEET_ARG"
     else
-        printf -- '--coordination-pr %s\n' "$PR"
+        printf -- '--coordination-pr %s%s\n' "$PR" "$FLEET_ARG"
     fi
     exit 0
     ;;

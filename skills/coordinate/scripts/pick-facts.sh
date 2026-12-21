@@ -762,7 +762,7 @@ if [ "$VERDICT" = pick ] && [ "$SCOPE" = roadmap ]; then
     OWED=$(jq -r --slurpfile tk "$T/takes.json" '
         [.units[] | select(.issue != null and .claim == "own" and .claim_via == "assignee" and .holding == null and .paused != null)
          | .issue as $i
-         | select(([$tk[0][] | select(.issue == $i and (.action | IN("took", "adopted", "released")))] | last | .action // "") | IN("took", "adopted"))
+         | select(([$tk[0][] | select(.issue == $i and (.action | IN("took", "adopted", "released", "kept")))] | last | .action // "") | IN("took", "adopted"))
          | $i][0] // empty' "$T/pick.json") || lib_die2 "jq failed"
     if [ -n "$OWED" ]; then
         VERDICT="release-owed ${OWED/\#//}"

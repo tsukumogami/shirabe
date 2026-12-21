@@ -208,16 +208,25 @@ without finishing.
 - **R8.** Taking a unit opens a draft pull request that closes the unit's issue
   before any of the unit's work is pushed, and writes it to the fleet's record
   as held before the fleet acts on the claim.
+  A branch left on origin by an earlier hold, closed at a hand-back or a lost
+  race, doesn't stop the next take, by the same fleet or another. A branch
+  that carries changes, or that an open pull request uses, is never written
+  to, deleted or forced; when a person has to step in, the message says
+  exactly what to do.
 - **R9.** The fleet reads the issue's closing pull requests again right after
   opening its own, and once more before it pushes the unit's first work. If
   either read shows another closing pull request with a lower number, the
   fleet closes its own, marks it withdrawn in its record, reports which pull
   request it yielded to, and doesn't work that issue. The lower number keeps
-  the unit.
+  the unit. The issue's assignment stays when the fleet that keeps the unit
+  works under the same login, since removing it would unassign that fleet too;
+  a fleet that yields to another account removes its own login.
 - **R10.** The early pull request carries only ordinary content: a title taken
   from the unit's issue title, a body saying it closes that issue and that the
   description is written when there is work to show, and a branch whose only
-  commit beyond the default branch is one empty commit.
+  commit beyond the default branch is one empty commit. Whatever later rewrites
+  that body, the line closing the issue stays until the pull request merges or
+  is released: without it the unit would read as free.
 - **R11.** Releasing a unit closes its held pull request without merging and
   marks it released in the record. A held pull request that merges is marked
   merged. Neither stays held.
@@ -227,8 +236,10 @@ without finishing.
 - **R12.** A unit delivered from scoping to merge, or a plan executed as a
   whole, holds one pull request for its whole life. The scoping documents and,
   for a plan landing in one pull request, the implementation land on it. It
-  turns from draft to ready when the work is done, as today. A milestone is
-  held as R25 says.
+  turns from draft to ready when the work is done, as today. Going from
+  scoping to execution doesn't change whose unit it is: one command that does
+  both stays on the pull request by itself, and someone who starts the second
+  step by hand is given the command that does. A milestone is held as R25 says.
 - **R13.** A plan landing in several repositories holds one pull request,
   opened when the unit is taken, that closes the unit's issue and merges after
   every other pull request of the plan. The plan's other pull requests don't
@@ -315,9 +326,16 @@ The reading rule and taking:
   its own record, asked for its next unit, picks a different milestone or
   reports that nothing is free, and names the held milestone's pull request as
   one it can't tell is its own.
+- [ ] A roadmap or milestone handed back by one fleet is taken by a second
+  fleet with an empty record, with no branch deleted by hand; when two fleets
+  take it at once, one holds it and the other yields.
 - [ ] A milestone assigned to the login by hand with no closing pull request is
-  taken by a fleet asked for work; so is an unassigned one whose roadmap's issue
+  taken by a fleet asked for work, which opens its held pull request before
+  the worker starts, so a second fleet of the login reads it as held; so is an unassigned one whose roadmap's issue
   has no open closing pull request.
+- [ ] A worker a fleet dispatches for a milestone whose held pull request the
+  fleet already opened, through `/scope`, `/deliver` or `/work-on`, pushes its
+  work to that pull request and opens no pull request of its own.
 - [ ] A milestone assigned to a different account is not taken, with or without
   a closing pull request.
 - [ ] With a pull request closing a roadmap's issue held in one fleet's record,
@@ -349,6 +367,9 @@ One pull request for a unit's life:
   moment it's taken: it closes the unit's issue, it is the only open pull
   request of the run in its repository at setup, the plan's other pull
   requests don't close the issue, and it merges after both.
+- [ ] After every step that rewrites a held pull request's body, up to the
+  merge, the body still closes the unit's issue and another fleet still reads
+  the unit as held.
 - [ ] A plan worked by independent sessions has one pull request per issue and
   none closing the plan's own issue.
 

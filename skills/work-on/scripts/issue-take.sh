@@ -39,6 +39,9 @@
 #       assign the issue itself (no work/took_issue key: a free-form or
 #       plan-backed run, or one that found the issue already its own) or when
 #       it opened a pull request (pr_url is set): the assignment is kept.
+#       With the setting on it is kept too when the run yielded to another
+#       session of the same login (held-take.sh's work/held_keep): the login
+#       is assigned once, so removing it would unassign that session.
 #       Otherwise it runs `unit-claim.sh verify-release` and exits with its
 #       code: 0 the login is gone, 13 still assigned, 2 the read failed.
 #
@@ -85,6 +88,13 @@ held_on() {
     s=$(bash "$hs" </dev/null) \
         || { echo "the held pull request setting can't be read; next=set SHIRABE_HELD_PR to on or off" >&2; exit 2; }
     [ "$s" = held=on ]
+}
+# cant_tell <owner/repo#n>: when the held read classed that pull request
+# cant-tell, the words that say the run can't tell whether it is its own.
+cant_tell() {
+    grep -qF -- "pr=$1 class=cant-tell " <<< "$HOUT" \
+        && printf '%s' ", and this run can't tell whether that pull request is its own: the run's login opened it, and the run's record doesn't list it"
+    return 0
 }
 # release_held: close $HELD_PR (held-release.sh) once nothing else is owed.
 # 0 or 3 (released, or no longer held) pass; anything else stops the gate.
@@ -141,12 +151,12 @@ case "$MODE" in
                 BY=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) silent=yes.*/\1/p' <<< "$HOUT" | sed -n 1p)
                 REASON=""
                 if [ -n "$BY" ]; then
-                    REASON="take_issue: $REF is held by $BY, which is silent; next: a person checks $BY, and nothing is taken, closed or edited"
+                    REASON="take_issue: $REF is held by $BY, which is silent$(cant_tell "$BY"); next: a person checks $BY, and nothing is taken, closed or edited"
                 else
                     case "$(line holder "$HOUT")" in
                         other)
                             BY=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) .*/\1/p' <<< "$HOUT" | sed -n 1p)
-                            REASON="take_issue: $REF is held by $BY; next: take another issue, or a person checks $BY"
+                            REASON="take_issue: $REF is held by $BY$(cant_tell "$BY"); next: take another issue, or a person checks $BY"
                             ;;
                         assigned-elsewhere) REASON="take_issue: $REF is assigned to another account; next: take another issue" ;;
                         mine|free) ;;
@@ -191,6 +201,10 @@ case "$MODE" in
             [ -z "$HELD_PR" ] || release_held
             echo "this run did not assign the issue; nothing to hand back"; exit 0; }
         koto context exists "$S" pr_url >/dev/null && { echo "this run opened a pull request; the assignment stays"; exit 0; }
+        if held_on && koto context exists "$S" work/held_keep >/dev/null; then
+            [ -z "$HELD_PR" ] || release_held
+            echo "another session of this login holds the issue; the assignment stays"; exit 0
+        fi
         need_uc
         OUT=$(bash "$UC" verify-release --issue "$ISSUE" 2>&1)
         RC=$?
