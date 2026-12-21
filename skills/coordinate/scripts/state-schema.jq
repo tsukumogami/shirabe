@@ -41,6 +41,10 @@ def sections: [
 
 def refuse($m): error("refused: " + $m);
 
+# An item of coord/set-aside.json ({key, name, value}) as `<section>:<name>`,
+# the name set-aside.sh, the opener and the reconcile report give it.
+def aside_label: "\(.key | ltrimstr("record/")):\(.name)" | gsub("[^A-Za-z0-9._:#/-]+"; "-");
+
 def re_time_min: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z$";
 def re_date: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
 def re_repo: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$";

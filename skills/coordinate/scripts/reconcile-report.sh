@@ -178,6 +178,8 @@
 #   answers[]      optional: Standing answer rows citing a question,
 #                  {identity, what, owed (an owed-answer row covers it),
 #                  koto: the question read, as for decisions}
+#   set_aside[]    optional: what a takeover couldn't read and nobody has
+#                  settled yet, <section>:<name> (coord/set-aside.json)
 #   inferred_review[] optional: the inferred rule rows no person has
 #                  reviewed (state-schema.jq's rule_awaits_review),
 #                  {standing, what, rule_kind}
@@ -243,6 +245,9 @@
 #   owner_answers[] one line per owed answer this pass found koto holding
 #                  (recorded by its retry, or already there); the text
 #                  prints them under "Owner answers", only when there are any
+#   set_aside[]    optional: the facts' set-aside items, present only when
+#                  there are any; the text lists them with the command that
+#                  settles one
 #   inferred_review[] optional: {standing, what, rule_kind}, the facts'
 #                  unreviewed inferred rule rows, present only when there are
 #                  any; the text lists them under "Inferred rules awaiting
@@ -688,6 +693,8 @@ def changes_of($written):
   # The one-time notice that the grant-first rule is in force, on the first
   # start report of the run only. No flag, no key, so the report reads as before.
   + (if $in.grant_first_notice == true then {grant_first_notice: $grant_first_line} else {} end)
+  # What a takeover set aside and nobody has settled.
+  + ([$in.set_aside[]? | strings] | if length == 0 then {} else {set_aside: .} end)
   # The inferred rule rows no person has reviewed, each until a confirm,
   # change or retire marks it. None, no key, so the report reads as before.
   # The parent, as the start read found it. None, no key.
@@ -875,6 +882,11 @@ def prcell: if . == null or . == "" then "N/A" elif startswith("[") then . else 
 "| Waiting to be assigned | N/A | N/A | N/A | not read by reconcile | the scope read after this report lists it, in assignment order |",
 "",
 (if ((.owner_answers // []) | length) > 0 then section("Owner answers"; [.owner_answers[] | "- " + . + "."]) else empty end),
+(if ((.set_aside // []) | length) > 0 then
+   section("Set aside at a takeover, not settled yet";
+     ["This version couldn'"'"'t read each item below, so it is in no section above; its value is in `coord/set-aside.json`. Settle each from GitHub and this host before any dispatch, merge or close: a holding'"'"'s worker may still be running, so look in `niwa list` before its unit is dispatched again. Then `set-aside.sh --session <run> --settle <item>`; a settled item is not listed again.", ""]
+     + [.set_aside[] | "- \(code)"])
+ else empty end),
 (if ((.inferred_review // []) | length) > 0 then
    section("Inferred rules awaiting review";
      ["Each row below was inferred from a brief and no person has reviewed it. Confirm, change or retire each with `state-stored-set.sh --review <id> confirm|change|retire --by <who>`; a reviewed row is not listed again, and confirming one grants nothing.", ""]

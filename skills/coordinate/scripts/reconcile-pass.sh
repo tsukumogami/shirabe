@@ -55,7 +55,8 @@
 # (PRD R15). A Run `successor` row the record read finds `dispatching` or
 # `dispatched` is settled by `reconcile-settle.sh --successor`, under the
 # run's successor lock (.niwa/dispatch-briefs/.successor.<run>.lock, the one
-# dispatch-worker.sh --successor takes, never taken over when held), with
+# dispatch-worker.sh --successor takes, never taken over from a live
+# owner), with
 # dispatch-worker.sh's own rule (dispatch-common.sh dc_successor_settle).
 # Each of those three is launched like a re-check once the facts it needs
 # are in, one write at a time and only when its whole budget fits; a pending
@@ -875,6 +876,7 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" --argjson parent "$PARENT" '
     + (if $succ == null then {} else {successor: $succ} end)
     + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)
     + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)
+    + (if (($rec.set_aside // []) | length) == 0 then {} else {set_aside: $rec.set_aside} end)
     + (if .first_report == true then {grant_first_notice: true} else {} end)
     + (if $parent == null then {} else {parent: {line: $parent.parent_line, relation: $parent.relation, source: $parent.source}} end)
     # The parent-word rows set since the last start report, compared by the

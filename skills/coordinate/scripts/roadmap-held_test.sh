@@ -399,6 +399,23 @@ eq "run again after the merge: held=merged, no second write" "0 merged $N" "$RC 
 eq "  ... the record marked again, which it takes" 2 "$(held_calls '^held-mark ')"
 eq "  ... and merge-exec.sh isn't called again" "" "$(cat "$MX/merge-exec.calls" 2>/dev/null)"
 
+# Another session took the run over: nothing is marked ready or merged, the
+# second time with the takeover coming after the pull request was made ready.
+closing
+FENCED='{"by":"coordinate-roadmap-plugin-system-20260926T115900Z"}'
+log_ev "$S" session_superseded "$FENCED"
+run close-out
+eq "a run taken over marks nothing ready and merges nothing" "2 true OPEN" "$RC $(pr200 .isDraft) $(pr200 .state)"
+case "$(cat "$T/err")" in *"coordinate-roadmap-plugin-system-20260926T115900Z has taken the run over"*) ok "  ... naming the run that holds it" ;; *) bad "  ... naming the run that holds it" "$(cat "$T/err")" ;; esac
+closing
+log_ev "$S" session_superseded "$FENCED"
+LOGF="$KOTO_STORE/sessions/$S/koto-$S.state.jsonl"
+tail -1 "$LOGF" > "$T/fence.line"; sed '$d' "$LOGF" > "$T/log" && cp "$T/log" "$LOGF"
+printf '#!/usr/bin/env bash\ncat "%s" >> "%s"\necho "readable merge:permit close:permit teardown:permit release:deny"\n' "$T/fence.line" "$LOGF" > "$POST"
+run close-out
+eq "  ... nor when the takeover comes after it was made ready: no merge" "2 false OPEN" "$RC $(pr200 .isDraft) $(pr200 .state)"
+eq "  ... merge-exec.sh never called" "" "$(cat "$MX/merge-exec.calls" 2>/dev/null)"
+
 # merge-exec.sh's own verdict refuses: 10, naming the verdict; nothing marked.
 closing
 echo "merge-refused:not-mergeable:checks-pending" > "$MX/merge-exec.out"
