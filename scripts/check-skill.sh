@@ -162,7 +162,7 @@
 #                                  host, so no other suite of the skill runs
 #                                  on its runner. A row naming no suite of the
 #                                  skill is refused (exit 2) whenever a slice
-#                                  is taken
+#                                  of a non-empty suite list is taken
 # .claude/shirabe-extensions/README.md has the rule for keeping it current.
 #
 # The suite runner (step 4). A skill's row of scripts/ci/skill-paths.tsv may
@@ -1077,7 +1077,7 @@ if [ -n "$SLICE" ] && [ "${#suites[@]}" -gt 0 ]; then
             *) t_ok=0 ;;
         esac
         if [ "$t_ok" = 0 ] || [ ! -f "$SKILL_DIR/scripts/$t" ]; then
-            echo "check-skill: an own-slice row of check-skill.tsv names [$t], which is not one of $SKILL_DIR's suites" >&2
+            echo "check-skill: an own-slice row of check-skill.tsv names [$(printf '%s' "$t" | tr -cd 'A-Za-z0-9._/ -')], which is not one of $SKILL_DIR's suites" >&2
             exit 2
         fi
     done <<EOF
@@ -1092,11 +1092,16 @@ EOF
             rest+=("$t")
         fi
     done
+    # The bounds mirror suite-slice.sh's (1 <= i <= n <= 16): a SUITE_SLICE
+    # outside them goes to the selector below, which refuses it. Change both
+    # together, or an own-slice suite above the bound shares a slice again.
+    slice_ok=0
+    case "$SLICE" in
+        [1-9]/[2-9]|[1-9]/1[0-6]|1[0-6]/1[0-6]) slice_ok=1 ;;
+    esac
     slice_i=${SLICE%/*}
     slice_n=${SLICE#*/}
-    if [ "${#own[@]}" -gt 0 ] \
-        && grep -Eq '^[1-9][0-9]?/[1-9][0-9]?$' <<<"$SLICE" \
-        && [ "$slice_n" -ge 2 ] && [ "$slice_n" -le 16 ] && [ "$slice_i" -le "$slice_n" ]; then
+    if [ "${#own[@]}" -gt 0 ] && [ "$slice_ok" = 1 ] && [ "$slice_i" -le "$slice_n" ]; then
         if [ "$slice_i" = "$slice_n" ]; then
             sliced=$(printf '%s\n' "${own[@]}")
         elif [ "${#rest[@]}" -eq 0 ]; then

@@ -2262,7 +2262,7 @@ else
     if [ "$GATE_ALL" = "$COORD_ALL" ]; then
         pass "  ... and the $GATE_N slices list every coordinate suite exactly once"
     else
-        fail "  ... the $GATE_N slices do not list every coordinate suite exactly once"
+        fail "  ... the $GATE_N slices do not list every coordinate suite exactly once; missing or repeated: $(printf '%s\n' $GATE_ALL $COORD_ALL | sort | uniq -u | tr '\n' ' ')$(printf '%s\n' $GATE_ALL | sort | uniq -d | tr '\n' ' ')"
     fi
 fi
 

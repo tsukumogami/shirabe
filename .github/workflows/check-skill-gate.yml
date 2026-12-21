@@ -245,9 +245,9 @@ jobs:
   # suites, so each slice runs a cost-balanced eighth of each selected
   # skill's suites (scripts/lib/suite-slice.sh, on the skill's
   # check-skill.tsv) and the eight together run every suite exactly once.
-  # A suite on an own-slice row of its skill's check-skill.tsv takes slice 8
-  # to itself (coordinate's takeover load suite, which loads the whole
-  # runner), and that skill's other suites split over slices 1 to 7.
+  # A suite on an own-slice row of its skill's check-skill.tsv takes the last
+  # slice to itself (coordinate's takeover load suite, which loads the whole
+  # runner), and that skill's other suites split over the slices before it.
   # Eight rather than four so a ready pull request's macOS legs, about
   # twice as slow as Linux, finish near its Linux time. On
   # macOS the skill-gate floor list passes the slice through (`slice: pass`),
