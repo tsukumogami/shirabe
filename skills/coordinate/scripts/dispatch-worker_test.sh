@@ -4335,10 +4335,11 @@ LAUNCHED=$(grep '^niwa dispatch' "$ST/calls.log")
 ARG=$(grep -o '\[--grant-reason\] \[merge-pr=[^]]*\]' <<<"$LAUNCHED" | sed 's/^\[--grant-reason\] \[merge-pr=//; s/\]$//')
 eq  "reasons, hostile: one --grant-reason" 1 "$(grep -o '\[--grant-reason\]' <<<"$LAUNCHED" | wc -l | tr -d ' ')"
 eq  "reasons, hostile: cut at 200 characters" 200 "$(printf '%s' "$ARG" | jq -Rr 'length')"
-case "$ARG" in
-    "it's \"fine\" \$(touch $T/pwned) \`touch $T/pwned2\` evil;rm -rf / yyy"*) ok "reasons, hostile: one line, quotes and shell text kept as text" ;;
-    *) bad "reasons, hostile: one line, quotes and shell text kept as text" "$ARG" ;;
-esac
+# The text it should be: the hostile reason cleaned, then cut at 200. Built
+# the same way rather than matched by prefix, since $T's length (long on
+# macOS) moves where the cut falls.
+WANT=$(jq -nr --arg t "$T" '"it'"'"'s \"fine\" $(touch \($t)/pwned) `touch \($t)/pwned2` evil;rm -rf / " + ("y" * 5000) | .[0:200] | sub(" +$"; "")')
+eq  "reasons, hostile: one line, quotes and shell text kept as text" "$WANT" "$ARG"
 eq  "reasons, hostile: no control or format character on the command line" 0 \
     "$(printf '%s' "$ARG" | jq -Rr '[test("[\\p{Cc}\\p{Cf}]")] | map(select(.)) | length')"
 if [ -e "$T/pwned" ] || [ -e "$T/pwned2" ]; then bad "reasons, hostile: nothing it names ran" "$(ls "$T")"; else ok "reasons, hostile: nothing it names ran"; fi
