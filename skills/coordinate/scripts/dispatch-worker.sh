@@ -148,7 +148,8 @@
 # The run, in order, under a per-topic lock:
 #
 #   1. Read the topic's holding. `dispatched`: print already-dispatched, exit
-#      0. `dispatch-failed` or `stranded`: exit 3 (such a topic is
+#      0, first finishing what a cut run owed when its marker is still owed
+#      (step 7). `dispatch-failed` or `stranded`: exit 3 (such a topic is
 #      re-dispatched under a new topic, by the coordinator's choice).
 #      `dispatching`: an earlier run
 #      stopped partway. When `niwa list --json` shows the topic's session, go
@@ -273,15 +274,17 @@
 #      A confirmed launch also sends one `dispatched` event through
 #      scripts/emit-event.sh (docs/designs/DESIGN-fleet-cost-emit.md), run as
 #      a child whose output and status are ignored: the leg's request and
-#      leg, the time this run opened it (none on a resumed run), the topic,
-#      the scope slug the session name carries, this session, the roadmap
-#      pick_facts names (a new dispatch only), the Unit's milestone tag, the
+#      leg, the time this run opened it (none on a resumed run, unless it
+#      finishes an owed marker), the topic, the scope slug the session name
+#      carries, this session, the roadmap pick_facts names (a new dispatch,
+#      or the one an owed marker kept), the Unit's milestone tag, the
 #      holding's entry point, repository and mode, the agent session id
 #      niwa's `Dispatched session` line names, and the dispatch_id of the
 #      listing row when the confirm came from the listing. A field the run
 #      doesn't have is left out. Nothing that launches no worker (already
 #      dispatched, --rebrief, --releg, --releg-imported, a sent execution)
-#      sends it.
+#      sends it, except a run that finishes an owed marker: it sends the
+#      event the cut run owed.
 #      Before the row reads `dispatched`, what comes after it (the ids niwa
 #      printed, the time the leg was opened, the roadmap) is kept in context
 #      key coord/dispatch_owed/<topic>.json (owed_keep), and marked done at the
@@ -2703,7 +2706,8 @@ after_dispatched() {
 # Each is kept only when it matches DC_RE_HARNESS_ID or DC_RE_DISPATCH_ID;
 # any other value is kept as absent and never printed. A launch whose output
 # has no `Dispatched session` line is reported, and its key keeps no harness
-# id. A resumed run has no niwa output to read. A holding on the message path
+# id. A resumed run has no niwa output to read, unless it finishes an owed
+# marker, from which owed_load rebuilds the one line read here. A holding on the message path
 # has no key, and a key that can't be read or written is reported, never
 # fatal: the worker is launched either way. A launch that printed niwa's
 # niwa.dispatch/v1 document (--json) gives both ids from its `session` object
@@ -2809,7 +2813,8 @@ keep_identity() {
 # Each field the run doesn't have is left out, and the helper runs as a child
 # with no stream of this script's, its status ignored, so the confirm's output
 # and exit code are the same whatever it does. A resumed run reaches confirm
-# before UNITS_FILE and LOG are set.
+# before UNITS_FILE and LOG are set, unless it finishes an owed marker, from
+# which owed_load sets both.
 RE_MILESTONE_TAG='^[A-Za-z0-9][A-Za-z0-9 _.#/-]{0,63}$'
 RE_ISSUE_REF='^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*#[1-9][0-9]*$'
 send_dispatched() {
