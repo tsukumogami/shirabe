@@ -293,6 +293,9 @@ cost	worker-join_test.sh	5
 # 21.5 user plus 34.2 system CPU seconds), rounded up.
 cost	roadmap-held_test.sh	35
 cost	coordinate-roadmap-held_engine_test.sh	56
+# handover-deadline_engine_test.sh was measured in one run beside several other
+# suites (215.5 user plus 257.3 system CPU seconds), rounded up.
+cost	handover-deadline_engine_test.sh	480
 # authority-refresh_test.sh, resume-route_test.sh and
 # authority-resume_engine_test.sh were each measured alone in one run on a
 # lightly loaded host, rounded.

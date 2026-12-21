@@ -796,6 +796,16 @@ eq_s "  ... and is listed under not verified with its reason" \
 eq_s "  ... and the text says it was not read" "- Not read: misbehavior.sh read --open exited 2: gh: Server Error (HTTP 502) (not verified)." \
     "$(printf '%s' "$got" | render | sed -n '/^## Misbehavior findings$/{n;p;}')"
 
+echo "== set aside at a takeover =="
+got=$(facts '[]' | jq -c '.set_aside = ["holdings:moved-1", "notes:all"]' | report)
+eq_s "the report names what nobody has settled" '["holdings:moved-1","notes:all"]' "$(printf '%s' "$got" | jq -c '.set_aside')"
+md=$(printf '%s' "$got" | render)
+grep -qx '## Set aside at a takeover, not settled yet' <<<"$md" && grep -qxF -- '- `holdings:moved-1`' <<<"$md" && grep -qF 'set-aside.sh --session <run> --settle <item>' <<<"$md" \
+  && ok "  ... and the text lists it with the command that settles one" || bad "  ... and the text lists it with the command that settles one" "$md"
+got=$(facts '[]' | report)
+eq_s "facts with nothing set aside give no key" "absent" "$(printf '%s' "$got" | jq -r 'if has("set_aside") then "present" else "absent" end')"
+grep -q 'Set aside at a takeover' <<<"$(printf '%s' "$got" | render)" && bad "  ... and no heading" || ok "  ... and no heading"
+
 echo "== inferred rules awaiting review =="
 # The start report lists the inferred rule rows no person has reviewed, under
 # their own heading with the --review command; facts with none give no key
