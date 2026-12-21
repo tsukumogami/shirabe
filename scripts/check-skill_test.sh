@@ -2244,7 +2244,7 @@ else
         RC=$?
         LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort)
         [ "$RC" = 0 ] || fail "coordinate own slice: slice $i/$GATE_N --list exited $RC"
-        if printf '%s\n' "$LISTED" | grep -qxF "$LOAD_SUITE"; then
+        if grep -qxF -- "$LOAD_SUITE" <<<"$LISTED"; then
             LOAD_SLICES="$LOAD_SLICES $i"
             if [ "$LISTED" != "$LOAD_SUITE" ]; then
                 fail "coordinate own slice: slice $i/$GATE_N holds the load suite beside: $(printf '%s\n' "$LISTED" | grep -vxF "$LOAD_SUITE" | tr '\n' ' ')"
