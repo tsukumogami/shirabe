@@ -46,19 +46,22 @@
 # merge-exec.sh is always the sibling skill's, found from this script's own
 # directory; nothing in the environment can name another one.
 #
-# Once merge-exec.sh reports merge-called, one `landed` event goes through
+# Once merge-exec.sh reports merge-called, or a run again finds the merge
+# already made (below), one `landed` event goes through
 # scripts/emit-event.sh (docs/designs/DESIGN-fleet-cost-emit.md), run as a
 # child whose output and status are ignored: the pull request, this session,
 # the scope slug its name carries, and the topic and request of the Holdings
 # row linking the pull request, taken from the holdings the repository lookup
 # already read (none with --repo). A field the script doesn't have is left
 # out; nothing is sent for a merge that didn't happen. coord/land_merge.json
-# keeps which merge's event went out ({landed: "<repo>#<pr>", sha}).
+# keeps which merge's event went out ({landed: "<repo>#<pr>", sha}). It is
+# written after the event, so a run cut between the two sends the event again
+# when run again: an event may go out twice, never not at all.
 #
 # Run again after a cut: when merge-exec.sh finds the pull request already
 # merged, its state and head are read from GitHub. Merged at the verified head,
-# it has landed: `already-merged:<sha>` is printed, the event is sent unless the
-# kept row says it was, and nothing is merged twice. Merged at any other commit,
+# it has landed: `already-merged:<sha>` is printed, the event is sent unless
+# coord/land_merge.json says it was, and nothing is merged twice. Merged at any other commit,
 # it is refused as merge-exec.sh's other refusals are. A run another session
 # has taken over since the cut stops at the fence first (exit 10), so it prints
 # no `already-merged` line and sends no event.

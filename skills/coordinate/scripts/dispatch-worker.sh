@@ -1243,7 +1243,9 @@ JSON_ARGS=()
 # the `session` object of the niwa.dispatch/v1 document, compact
 # (LAUNCH_DOC), and the session name, session id and dispatch id it names,
 # or, with no document, the name and id from niwa's report lines. All empty
-# before a launch and on a resumed run, which launches nothing.
+# before a launch and on a resumed run, which launches nothing, unless that run
+# finishes an owed marker: owed_load then sets LAUNCH_DOC, LAUNCH_HID and
+# LAUNCH_DID from it (LAUNCH_NAME stays empty).
 LAUNCH_DOC="" LAUNCH_NAME="" LAUNCH_HID="" LAUNCH_DID=""
 launch_read() {
     local _ out line name=0 hid=0 re_name='^[[:space:]]*session name: (.*)$'

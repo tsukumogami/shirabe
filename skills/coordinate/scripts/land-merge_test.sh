@@ -22,9 +22,10 @@
 # read; a refused merge sends none; and a helper that exits non-zero or is
 # missing leaves the exit code, stdout and stderr as they were.
 #
-# Cut just before or just after the merge call, or after the event, and run
-# again, with the real merge-exec.sh: one merge call and one event over the
-# runs, and the pull request reported landed. One merged at another commit than
+# Cut just before or just after the merge call, or after the event's marker,
+# and run again, with the real merge-exec.sh: one merge call and one event over
+# the runs, and the pull request reported landed. Cut between the event and its
+# marker, the run again sends the event a second time, never none. One merged at another commit than
 # the verified one, or whose state can't be read, is still refused.
 #
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
@@ -327,9 +328,18 @@ eq "  ... and a third run sends no second event" "0 already-merged:$H 1 1" "$rc 
 
 at_cut
 cut_run after 'koto context add * coord/land_merge.json *' bash "$LM" --session "$S" --repo acme/widgets
-cut_hit && ok "cut after the event" || bad "cut after the event" "$(cat "$T/cut/err")"
+cut_hit && ok "cut after the event's marker" || bad "cut after the event's marker" "$(cat "$T/cut/err")"
 again
 eq "  ... and run again: landed, one merge, one event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+at_cut
+cut_run before 'koto context add * coord/land_merge.json *' bash "$LM" --session "$S" --repo acme/widgets
+cut_hit && ok "cut between the event and its marker" || bad "cut between the event and its marker" "$(cat "$T/cut/err")"
+eq "  ... merged, the event sent" "1 1" "$(merges) $(landed)"
+again
+eq "  ... and run again: landed, one merge, the event sent again" "0 already-merged:$H 1 2" "$rc $OUT $(merges) $(landed)"
+again
+eq "  ... and a third run sends no third" "0 already-merged:$H 1 2" "$rc $OUT $(merges) $(landed)"
 
 at_cut
 bash "$LM" --session "$S" --repo acme/widgets >"$T/out" 2>/dev/null; rc=$?

@@ -199,9 +199,11 @@
 # stops a later visit seeing the drift; a visit that finds that entry already
 # the holding's latest of its kind writes only the row. merged-outside writes
 # only its entry, once, unless a Side effects merge row says the run merged it.
-# A write that fails
-# is said on stderr and leaves the facts on the stored cell; nothing else
-# about the visit changes.
+# A row write that fails is said on stderr and leaves the facts on the stored
+# cell (its entry may already be in the record; a later visit that finds it
+# the latest of its kind writes only the row). An entry write that fails is
+# said on stderr and the row is written all the same. Nothing else about the
+# visit changes.
 # decisions is the record's unsettled entries (state-decision.sh --list),
 # the rows the progress table renders.
 # Their slice goes to context key coord/pick_slice.json, pick's decider input:
@@ -436,8 +438,9 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
         fi
     done < "$T/drift.lines"
 fi
-# A link or replace that wasn't written leaves the record as it was: the
-# facts show the stored cell, and the next visit tries again.
+# A link or replace whose row wasn't written leaves the holding row as it was
+# (its entry may already be in the record): the facts show the stored cell,
+# and the next visit tries again.
 if [ -s "$T/drift.unwritten" ]; then
     jq -c --rawfile u "$T/drift.unwritten" '($u | split("\n") | map(select(. != ""))) as $ws
         | map(if (.worker | IN($ws[])) and (.refresh.verdict | IN("link", "replace"))
