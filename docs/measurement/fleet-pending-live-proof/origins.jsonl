@@ -1,0 +1,5 @@
+{"session":"lane A successor","via":"lane A successor","origin":{"state":"dispatched","dispatcher":"top coordinator","dispatcher_kind":"anchor","dispatcher_prefix":"6941ab898722dbc4","changed_by":"correction"}}
+{"session":"lane A worker","via":"lane A worker","origin":{"state":"dispatched","dispatcher":"lane A manager","dispatcher_kind":"anchor"}}
+{"session":"lane A manager","via":"lane A manager","origin":{"state":"dispatched","dispatcher":"top coordinator","dispatcher_kind":"anchor"}}
+{"session":"lane B worker","via":"lane B worker","origin":{"state":"dispatched","dispatcher":"lane B manager","dispatcher_kind":"anchor"}}
+{"session":"lane B archived worker","via":"lane B archived worker","origin":{"state":"dispatched","dispatcher":"lane B manager","dispatcher_kind":"anchor"}}

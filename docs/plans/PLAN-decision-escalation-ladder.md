@@ -1248,19 +1248,43 @@ Local builds: turn incremental compilation and debug info off (`CARGO_INCREMENTA
 
 ### Step 14: The dogfooding run shows the five events on released versions
 
-**Status (2026-12-05)**: Open. The owner redefined this step's proof as
-`/shirabe:pending`, typed at the top coordinator, at any manager or at any
-worker on either machine, listing exactly the pending questions in that
-session's scope.
+**Status (2026-12-22)**: Closed on the `/shirabe:pending` listing, and on nothing
+more. The owner redefined this step's proof as `/shirabe:pending`, typed at the
+top coordinator, at any manager or at any worker on either machine, listing
+exactly the pending questions in that session's scope. The check departed from
+that in two ways, which the first two points below the table give.
 
-Getting there needed a fleet-wide session tree first. That work is planned in
-`docs/plans/PLAN-fleet-pending-scope.md`. Its Issues 1 to 8 have landed: koto
-v0.48.0, tsukumogami/niwa#682 and #2594. Still to come are its Issue 9, the
-fleet release and its Issue 10. Issue 10 is the owner's live check, which
-closes this step.
+**Result**: on koto 0.59.1, niwa 0.67.7 and shirabe v0.75.0, five questions were
+seeded in a three-level tree, and three sessions were compared with lists written
+beforehand. All three matched:
 
-The five events below are checked during that same live check. The check runs
-at a real `/shirabe:coordinate` manager.
+| Session | Expected and listed | Result |
+|---------|---------------------|--------|
+| Top coordinator | all five questions | match |
+| A lane's manager, after a hand-over | the three from its lane | match |
+| A worker in that lane | its own two | match |
+
+- **One machine.** The owner dropped the second machine on 2026-12-16, so the
+  check says nothing about listing across machines.
+- **Who ran it.** The owner typed `/shirabe:pending` twice, in the session one
+  level above the tree, where it listed exactly the five. That
+  session, which managed the check, ran `shirabe question pending` at the three
+  sessions itself. Asked in a prompt whether that counts, with the difference
+  spelled out, the owner chose "Count it".
+- **An earlier run didn't match.** The lane's worker questions were missing at the
+  manager that had taken the lane over. tsukumogami/niwa#1351 fixed the cause in
+  niwa v0.64.0, and the link in the test tree was repaired by hand.
+- **The five events below weren't shown.** This check didn't run them, so their
+  boxes stay unticked, and this record doesn't settle whether they are still
+  owed. Of the criteria below it covers only the versions one. The tree was
+  staged for the check rather than real work, so the chain criterion stays
+  unticked too.
+
+**Findings**: the [live proof record](../measurement/fleet-pending-live-proof/README.md)
+lists each one with the commit or issue that settles it, beside the versions, the
+tree, the five questions and the three outputs. Two have neither: how long the top
+session's listing takes, and test questions that look real to the owner. That
+leaves the findings criteria unticked as well.
 
 **Goal**: On the released koto and shirabe that carry steps 1 to 13, real work in the tsukumogami organization is run through one reporting chain (a worker under a manager under a director) and one unattended worker with no coordinator, and the decision record shows the five events R34 names. Every finding from the run is fixed or filed before the work is closed.
 
@@ -1270,7 +1294,7 @@ This step changes no behaviour. It lands in the shirabe repository as the run's 
 
 The run's setup
 
-- [ ] The versions in use are released ones: `koto --version` and the installed shirabe plugin version on every host in the run are at or above the releases that carry steps 1 to 6 and steps 7 to 13, and the record states both versions.
+- [x] The versions in use are released ones: `koto --version` and the installed shirabe plugin version on every host in the run are at or above the releases that carry steps 1 to 6 and steps 7 to 13, and the record states both versions.
 - [ ] The chain is three sessions deep on real work: `koto session origin` for the worker names the manager, and for the manager names the director, and the work each does is a unit the organization would have run anyway, named in the record by its pull request or issue.
 - [ ] The solo worker is unattended and has no coordinator: `koto session origin` for it reports none, and it was started by a brief and not by a typed prompt.
 
