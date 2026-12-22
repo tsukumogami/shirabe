@@ -145,7 +145,7 @@
 #not-a-call-site	skills/work-on/scripts/fix-round.sh	koto	--execution-dir	The remedy in the error for a parent whose directory is gone names the command for the operator to run; the round never runs it.
 #not-a-call-site	skills/work-on/references/red-first.md	koto	--execution-dir	Prose naming how a run handed to a new checkout is pointed there; the gate itself only reads koto session list.
 #
-# The koto floor. /work-on needs koto 0.59.0, shirabe's koto minimum
+# The koto floor. /work-on needs koto 0.59.1, shirabe's koto minimum
 # (scripts/assert-koto-floor.sh). 0.37.0 is the release whose `overrides
 # record` takes a decider (`--by`, `--surface`, `--link`, declared below).
 # 0.15.0 is the release whose value routing and

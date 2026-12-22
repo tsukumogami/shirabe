@@ -37,7 +37,7 @@
 # has none for that reason. Its CI-only skip fires only when CI is unset, so
 # no CI run takes it, and its no-takeover skip fires only on a koto without
 # `init --supersede`, while the entry floor (scripts/assert-koto-floor.sh,
-# 0.59.0) has both --continues and --supersede, so entry-floor-coordinate runs
+# 0.59.1) has both --continues and --supersede, so entry-floor-coordinate runs
 # it in full. If the floor drops below a koto with those flags, that skip
 # needs a check-skill:coordinate row here.
 scripts/bash-floor/execute.list	skills/execute/scripts/settled-branch-record_test.sh	koto not on PATH	the macOS bash 3.2 floor runs execute.list (check-execute-scripts.yml, macos-floor.yml) with no koto installed; the Linux skill gate runs this suite with koto

@@ -420,7 +420,7 @@ fn a_koto_without_the_combined_read_is_refused_naming_the_release() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        assert!(all.contains("0.59.0"), "{args:?}: {all}");
+        assert!(all.contains("0.59.1"), "{args:?}: {all}");
     }
     assert!(
         !s.log().iter().any(|l| l.starts_with("decisions open")),

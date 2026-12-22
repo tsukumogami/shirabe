@@ -47,7 +47,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # A koto without init --supersede can't take a run over at all, and
 # coordinate-outcome_engine_test.sh proves its koto-too-old refusal there,
 # so this suite skips itself; under CI the skip fails unless
-# scripts/ci/declared-skips.tsv declares it. The entry floor (0.59.0) has the
+# scripts/ci/declared-skips.tsv declares it. The entry floor (0.59.1) has the
 # flags, so CI's entry-floor job runs this suite and no row declares the skip
 # (the note in declared-skips.tsv says why). This suite_skip can't
 # pass the engine job that runs the load case in full: that job fails

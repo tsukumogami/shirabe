@@ -5,7 +5,7 @@
 # the records a case needs without a koto store.
 #
 # Files a test may write under $KOTO_STANDIN (all optional):
-#   version            the version `koto version` reports (default 0.59.0, the minimum)
+#   version            the version `koto version` reports (default 0.59.1, the minimum)
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
@@ -220,7 +220,7 @@ next_id() {
 
 case "${1:-} ${2:-}" in
     "version "*)
-        printf 'koto %s (standin)\n' "$(cat "$D/version" 2>/dev/null || echo 0.59.0)"
+        printf 'koto %s (standin)\n' "$(cat "$D/version" 2>/dev/null || echo 0.59.1)"
         ;;
     "session origin")
         if [ -f "$D/origin/$3" ]; then cat "$D/origin/$3"

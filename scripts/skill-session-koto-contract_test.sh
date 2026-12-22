@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # skill-session-koto-contract_test.sh -- runs scripts/skill-session.sh's reply
-# table and parent_state against real koto 0.59.0, on a scratch S3
+# table and parent_state against real koto 0.59.1, on a scratch S3
 # bucket, through a local proxy that can fail chosen listings. Each release is
 # opened through skill-session.sh, which refuses a koto below shirabe's koto
 # floor (scripts/assert-koto-floor.sh), so each must be at or above it.
@@ -13,7 +13,7 @@
 #
 # Inputs, read after the guard line above (the guard clears KOTO_SESSION_*
 # and AWS_*, not these):
-#   CONTRACT_KOTO_0_59_0
+#   CONTRACT_KOTO_0_59_1
 #                           absolute path of the release binary
 #   CONTRACT_KOTO_PREINDEX  the 0.34.0 binary, the last release before the
 #                           bucket's name index; it writes the parent sessions,
@@ -41,7 +41,7 @@
 # main, so neither has a name-index entry. The release then opens design-h<r>
 # and design-e<r> on host A. Topics: n (never opened), h (parent held on this
 # host), e (parent held only under host B's prefix); <r> is the release with
-# the dots dropped (0590 for 0.59.0).
+# the dots dropped (0591 for 0.59.1).
 #
 # The cases, per release, each counted once:
 #   setup, then
@@ -100,7 +100,7 @@ die() {
     exit 1
 }
 
-for _v in CONTRACT_KOTO_0_59_0 CONTRACT_KOTO_PREINDEX \
+for _v in CONTRACT_KOTO_0_59_1 CONTRACT_KOTO_PREINDEX \
     CONTRACT_S3_ENDPOINT CONTRACT_S3_BUCKET CONTRACT_S3_ACCESS_KEY CONTRACT_S3_SECRET_KEY; do
     [ -n "${!_v:-}" ] || skip "$_v is not set"
 done
@@ -204,7 +204,7 @@ check_version() {
     fi
 }
 check_version "$CONTRACT_KOTO_PREINDEX" 0.34.0
-check_version "$CONTRACT_KOTO_0_59_0" 0.59.0
+check_version "$CONTRACT_KOTO_0_59_1" 0.59.1
 
 # --- the proxy -------------------------------------------------------------------
 
@@ -875,9 +875,9 @@ run_release() {
     [ "$FAILED" -eq 0 ] || ANY_FAILED=1
 }
 
-for VER in 0.59.0; do
+for VER in 0.59.1; do
     case "$VER" in
-        0.59.0) BIN=$CONTRACT_KOTO_0_59_0 ;;
+        0.59.1) BIN=$CONTRACT_KOTO_0_59_1 ;;
     esac
     run_release
 done
