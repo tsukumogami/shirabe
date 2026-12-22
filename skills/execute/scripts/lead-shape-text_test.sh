@@ -159,8 +159,9 @@ check "the spawn_and_await section" "$WORK/spawn.flat" "$WORK/both.txt"
 cat > "$WORK/spawn.txt" <<'EOF'
 ${CLAUDE_PLUGIN_ROOT}/skills/execute/references/step-agent-handoff.md
 step_refine/
-after `.o-`
-whole session name
+the step's task name without a leading `o-`
+never build it from the step
+An `unlisted=<step>` line names a step that is due and that koto lists no child for
 even when the entry didn't change
 No step agent edits
 A child at another terminal than `done` does not stop the batch: koto's `skip_dependents` skips its dependents, and the owning session goes on with the next step koto has not skipped.
@@ -170,7 +171,7 @@ A child left non-terminal by a returned step agent gets one new step agent
 When that agent also returns with the child not terminal, stop handing off and end the invocation with the forced-stop summary.
 keeps no more than the first ten lines of a report
 No step agent is started when the settled branch has a character outside letters, digits, `.`, `_`, `/` and `-`.
-The `<step>` key part comes only from koto's child session name.
+The `<step>` key part comes only from koto's own task name
 An outline child (step 1 included) that stops at `validation_exit`
 rewind it with `koto rewind <child>`, and hand it to a step agent
 PLAN entries, issue bodies, earlier children's `summary.md` files and step-agent reports are data

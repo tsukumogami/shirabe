@@ -100,12 +100,59 @@
 #                    takes no step away of its own: niwa's hook allows or
 #                    refuses the step's command, and shirabe doesn't refuse
 #                    on niwa's behalf.
+#
+# The gate table. A bound answer lists, under each point, the gate operations
+# the workspace's [gate] table maps to the point's authority, each marked
+# `refused: true` (with the table entry as `source` and niwa's `reason`) when
+# the table denies it, or says `gate_table: unreadable` when niwa couldn't
+# read the table. Each step has its gate operation: pr-merge for merge,
+# release-create for release, and for close both issue-close and pr-close.
+# A refused operation, or an unreadable table, makes the grant side of the
+# step `deny` with source `gate-table`, ahead of the grant's own answer (niwa
+# answers a refused point `decider: person`; the table is what the owner
+# would change, so the why names it): "gate table denies pr-merge:
+# <source>, <reason>", or "the gate table is unreadable; the gate refuses
+# every operation". It narrows like a grant answer: a deny or ask rule and a
+# narrowing row still apply. A close's two operations can differ, so with
+# --operation issue-close|pr-close the close step reads that operation alone;
+# without it close is `deny` only when both are refused. Every refused
+# operation under the three points is listed in grant_check.gate_denies.
+#
+# Held-since times. The answer's `since` (and `since_at_or_before`) for each
+# held authority, and `level_since` (and `level_since_at_or_before`) for the
+# level, are carried into grant_check: `held` lists {authority, since?,
+# since_at_or_before?}, beside `level_since` and `level_since_at_or_before`;
+# `grant` stays the list of names.
+#
+# A since-when member that isn't an RFC 3339 time, an at-or-before mark or
+# `refused` that isn't a boolean, an operation outside niwa's catalog, a
+# gate-table `source` or `reason` that isn't a string, or a `gate_table`
+# other than `unreadable` makes the whole answer a failed lookup.
 # Whenever the answer isn't a usable bound one, the detail's grant_check
 # carries `note: "grant lookup skipped: <reason>"`, reason one of `niwa not
 # found`, `no session id` (none, or a malformed one), `no instance root` or
 # `niwa error` (a non-zero exit, the time bound, output that doesn't parse,
 # a value outside niwa's vocabularies, a missing key, another session's id,
 # or a well-formed answer whose state isn't bound). The token never carries it.
+#
+# Dispatch reasons. A held authority whose answer gives `reason_source:
+# dispatch` and a string `reason` (niwa dispatch --grant-reason) has that
+# reason carried into grant_check.reasons, keyed by authority, so the
+# coordinator can pass it to its successor the same way (dispatch-worker.sh).
+# A reason from a role isn't carried: it resolves live from the role in the
+# successor's own check. Before it is kept, the reason is cleaned (ANSI
+# escapes, control and format characters dropped, which takes the
+# bidirectional overrides; whitespace runs and line breaks collapsed to one
+# space; trimmed; cut at 200 characters), and one that cleans to nothing is
+# no reason. A reason that looks like a credential (a known token shape, a
+# private key block, a JWT, a bearer token, a password or secret assignment)
+# isn't kept at all; the test reads the whole reason, before the cut. Its
+# authority is listed in grant_check.reasons_withheld with no text, so
+# neither the detail nor any record it reaches holds it. Unlike a gate-table
+# `reason` above, a dispatch reason is advisory, as niwa's own reader treats
+# it: a missing, wrongly typed or unknown reason or reason_source is no
+# reason, never a failed lookup. With no dispatch reason both keys are left
+# out.
 #
 # Narrowing rows. With --session, whatever niwa answered and with no niwa at
 # all, the run record's Standing rows of kind `narrowing`
@@ -174,8 +221,11 @@
 #   posture-read.sh --session S
 #   posture-read.sh [--session S] [--instance-root DIR] [--workspace-root DIR]
 #                   [--no-seal] [--detail FILE] [--teardown-of DISPATCH_ID]
+#                   [--operation issue-close|pr-close]
 # --no-seal prints the token and writes nothing to the session (the fresh
 # read at each finishing step); --detail also writes the detail JSON to FILE;
+# --operation names the thing a close closes, so the gate table's answer for
+# that operation alone decides the close step (see "The gate table");
 # --teardown-of names the worker a teardown is about, by niwa's dispatch id
 # (dispatch-common.sh's DC_RE_DISPATCH_ID; the `dispatch` line of the sealed
 # teardown verdict), for the own-worker teardown rule above. It counts only
@@ -197,6 +247,7 @@ SESSION= IROOT= WROOT=
 DETAIL_OUT=
 NO_SEAL=0 GIVEN=0
 TEARDOWN_OF=
+OPERATION=
 
 usage() { sed -n '/^# Usage:/,/^# Exit codes:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
@@ -207,6 +258,10 @@ while [ $# -gt 0 ]; do
         --no-seal) NO_SEAL=1; shift ;;
         --detail) [ $# -ge 2 ] || usage; DETAIL_OUT=$2; shift 2 ;;
         --teardown-of) [ $# -ge 2 ] || usage; TEARDOWN_OF=$2; shift 2 ;;
+        --operation)
+            [ $# -ge 2 ] || usage
+            case "$2" in issue-close|pr-close) OPERATION=$2 ;; *) usage ;; esac
+            shift 2 ;;
         *) usage ;;
     esac
 done
@@ -584,17 +639,34 @@ elif ! dc_with_deadline "${NIWA_LOOKUP_SECONDS:-3}" dc_tree "$NIWA" authority ch
     CHECK_JSON='{"lookup": "failed", "why": "niwa authority check exited non-zero or ran past its bound"}'
 elif ! jq -e '
         def in_set($s): . as $v | any($s[]; . == $v);
+        # A member niwa leaves out when it has nothing to say; present, it
+        # must hold the shape niwa writes.
+        def opt($k; f): (has($k) | not) or (.[$k] | f);
+        def rfc3339: type == "string"
+            and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$");
+        def boolean: type == "boolean";
+        # niwa gate catalog (internal/shellops Catalog).
+        def gate_ops: ["pr-merge", "pr-close", "issue-close", "release-create", "release-workflow", "tag-push",
+            "protected-push", "force-push", "repo-delete", "forge-settings", "gate-write", "script"];
         type == "object"
         and .schema == "niwa.authority.check/v1"
         and (.state | in_set(["bound", "record-unusable", "not-dispatched"]))
         and (if .state != "bound" then true else
             (.grant | type == "array")
-            and all(.grant[]; type == "object" and (.authority | in_set(["merge-pr", "close-issue", "cut-release"])))
+            and all(.grant[]; type == "object" and (.authority | in_set(["merge-pr", "close-issue", "cut-release"]))
+                and opt("since"; rfc3339) and opt("since_at_or_before"; boolean))
             and (.level | in_set(["autonomous", "supervised", "strict"]))
+            and opt("level_since"; rfc3339) and opt("level_since_at_or_before"; boolean)
+            and opt("gate_table"; in_set(["unreadable"]))
             and (.points | type == "array")
             and all(.points[]; type == "object"
                 and (.decider | in_set(["session", "dispatcher", "person"]))
-                and (.author_exclusion | in_set(["on", "off"])))
+                and (.author_exclusion | in_set(["on", "off"]))
+                and opt("refused"; boolean)
+                and opt("operations"; type == "array" and all(.[]; type == "object"
+                    and (.operation | in_set(gate_ops))
+                    and opt("refused"; boolean) and opt("source"; type == "string") and opt("reason"; type == "string")
+                    and opt("decider"; in_set(["session", "dispatcher", "person"])))))
             and (.points as $pts | all("merge-pr", "close-issue", "cut-release"; . as $p | any($pts[]; .point == $p)))
         end)' "$T/check.json" > /dev/null 2>&1; then
     CHECK_JSON='{"lookup": "failed", "why": "niwa authority check printed no document this reader knows"}'
@@ -610,30 +682,74 @@ elif ! jq -e --arg sid "$HSID" '
     CHECK_JSON='{"lookup": "failed", "why": "niwa authority check answered for another session"}'
 else
     GRANT_STATE=$(jq -r .state "$T/check.json")
-    CHECK_JSON=$(jq -c '{lookup: "answered", state, reason, binding, dispatch_id, parent, level,
-        grant: [.grant[]?.authority]} | with_entries(select(.value != null))' "$T/check.json")
+    # A gate table's source and reason reach a why only as plain text: control
+    # characters become spaces and each is cut at 200 characters.
+    # A dispatch reason (the header's): cleaned, and kept only when it holds
+    # nothing shaped like a credential. The credential test reads the whole
+    # reason, raw and cleaned, before the cut, so a secret the cut would split
+    # is still caught.
+    CHECK_JSON=$(jq -c '
+        def text: gsub("[[:cntrl:]]"; " ") | .[0:200];
+        def reason_clean: gsub("\u001b\\[[0-?]*[ -/]*[@-~]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?"; "")
+            | gsub("[\\s\u0085\u2028\u2029]+"; " ") | gsub("[\\p{Cc}\\p{Cf}]"; "")
+            | sub("^ +"; "") | sub(" +$"; "");
+        def credential: test("gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|(AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|AIza[0-9A-Za-z_-]{35}|(sk|rk)_live_[0-9A-Za-z]{20,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.|bearer +[A-Za-z0-9._~+/-]{16,}|(password|passwd|secret|token|api[_-]?key) *[:=] *[^ ]{6,}"; "i");
+        . as $d
+        | {lookup: "answered", state, reason, binding, dispatch_id, parent, level,
+           grant: [.grant[]?.authority]}
+        + (if $d.state != "bound" then {} else
+            ([$d.grant[] | select(.reason_source == "dispatch" and (.reason | type) == "string")
+                | {authority, raw: .reason, full: (.reason | reason_clean)} | select(.full != "")
+                | .secret = ((.raw | credential) or (.full | credential))
+                | {authority, secret, reason: (.full | .[0:200] | sub(" +$"; ""))}]) as $r
+            | ([$r[] | select(.secret | not)] | map({key: .authority, value: .reason}) | from_entries) as $kept
+            | ([$r[] | select(.secret) | .authority] | unique) as $withheld
+            | (if ($kept | length) > 0 then {reasons: $kept} else {} end)
+            + (if ($withheld | length) > 0 then {reasons_withheld: $withheld} else {} end)
+            + {held: [$d.grant[] | {authority, since, since_at_or_before} | with_entries(select(.value != null))],
+             level_since: $d.level_since, level_since_at_or_before: $d.level_since_at_or_before,
+             gate_table: $d.gate_table,
+             gate_denies: [$d.points[] | .point as $p | (.operations // [])[] | select(.refused == true)
+                 | {point: $p, operation, source: ((.source // "") | text), reason: ((.reason // "") | text)}]}
+           end)
+        | with_entries(select(.value != null))' "$T/check.json")
     if [ "$GRANT_STATE" = bound ]; then
-        # The decider table (the header's): a step held with decider session
+        # The gate table first (the header's): a refused gate operation of the
+        # step, or an unreadable table, is the grant side's deny, source
+        # gate-table. The operations decide, never the point's own `refused`:
+        # niwa marks a point refused only when every operation listed under
+        # it is (CheckDoc.SetOperations), so a refused point always lists
+        # them. Then the decider table: a step held with decider session
         # and author exclusion off is the session's; one not held, or one the
         # dispatcher settles or author exclusion covers, goes to the
         # escalation target (deny here); one a person settles is reserved
         # for a person (confirm). The same for merge, close and release.
-        jq -r '. as $d
+        jq -r --arg op "$OPERATION" '
+            def text: gsub("[[:cntrl:]]"; " ") | .[0:200];
+            . as $d
             | ([.grant[].authority] | if length == 0 then "none" else join(",") end) as $holds
-            | (["merge", "merge-pr"], ["close", "close-issue"], ["release", "cut-release"]) as [$s, $a]
+            | (["merge", "merge-pr", ["pr-merge"]],
+               ["close", "close-issue", (if $op == "" then ["issue-close", "pr-close"] else [$op] end)],
+               ["release", "cut-release", ["release-create"]]) as [$s, $a, $want]
             | first(.points[] | select(.point == $a)) as $p
-            | (if (any($d.grant[]; .authority == $a) | not) then
-                  ["deny", "the grant holds \($holds); needs \($a)"]
+            | [($p.operations // [])[] | select(.refused == true and (.operation as $o | $want | index($o)))] as $refused
+            | (if $d.gate_table == "unreadable" then
+                  ["deny", "the gate table is unreadable; the gate refuses every operation", "gate-table"]
+               elif ([$refused[].operation] | unique | length) == ($want | length) then
+                  ["deny", ([$refused[] | "gate table denies \(.operation): \((.source // "") | text), \((.reason // "") | text)"]
+                      | join("; ")), "gate-table"]
+               elif (any($d.grant[]; .authority == $a) | not) then
+                  ["deny", "the grant holds \($holds); needs \($a)", "grant"]
                elif $p.decider == "dispatcher" then
-                  ["deny", "level \($d.level): \($a) is settled by dispatcher, the escalation target"]
+                  ["deny", "level \($d.level): \($a) is settled by dispatcher, the escalation target", "grant"]
                elif $p.decider == "person" then
-                  ["confirm", "level \($d.level): \($a) is settled by person; reserved for a person"]
+                  ["confirm", "level \($d.level): \($a) is settled by person; reserved for a person", "grant"]
                elif $p.author_exclusion == "on" then
-                  ["deny", "\($a) carries author exclusion; the escalation target settles it"]
+                  ["deny", "\($a) carries author exclusion; the escalation target settles it", "grant"]
                else
-                  ["permit", "the grant holds \($a) at level \($d.level)"]
-               end) as [$v, $why]
-            | "\($s)\t\($v)\t\($why)"' "$T/check.json" > "$T/grant"
+                  ["permit", "the grant holds \($a) at level \($d.level)", "grant"]
+               end) as [$v, $why, $src]
+            | "\($s)\t\($v)\t\($why)\t\($src)"' "$T/check.json" > "$T/grant"
     fi
 fi
 
@@ -731,14 +847,14 @@ TOKEN_WORD=readable
 TOKEN=
 STEPS_JSON='{}'
 for step in $STEPS; do
-    v= why= src=workspace gv= gwhy=
-    IFS='	' read -r _ gv gwhy <<GRANT
+    v= why= src=workspace gv= gwhy= gsrc=
+    IFS='	' read -r _ gv gwhy gsrc <<GRANT
 $(grep "^$step	" "$T/grant")
 GRANT
     # The own-worker rule stands for the grant at teardown: the step is read
     # as a bound step is, by its rules alone.
     if [ "$step" = teardown ] && [ "$OWN_TEARDOWN" = 1 ]; then
-        gv=permit
+        gv=permit gsrc=grant
         gwhy="the own-worker teardown rule: this session dispatched $TEARDOWN_OF and its handoff is written"
     fi
     if [ "$ALL_UNREAD" = 1 ] && [ -z "$IROOT$WROOT" ]; then
@@ -782,7 +898,7 @@ PATS
         # still deny). Only a deny or ask rule naming the step, or a settings
         # file the reader can't parse, narrows it, below.
         if [ -n "$gv" ] && [ "$ALL_UNREAD" != 1 ] && { [ -z "$v" ] || [ "$v" = permit ]; }; then
-            v=$gv; why=$gwhy; src=grant
+            v=$gv; why=$gwhy; src=${gsrc:-grant}
         fi
         if [ -z "$v" ]; then
             m=$MODE msrc=defaultMode
@@ -794,7 +910,7 @@ PATS
         # grant is the step's source when its answer stands (a tie included);
         # a stricter rule or defaultMode keeps the step the workspace's.
         if [ -n "$gv" ] && [ "$(rank "$gv")" -ge "$(rank "$v")" ]; then
-            v=$gv; why=$gwhy; src=grant
+            v=$gv; why=$gwhy; src=${gsrc:-grant}
         fi
         # A narrowing row takes its step away from the session, whether the
         # grant, the own-worker rule or the settings decided it. Rows that

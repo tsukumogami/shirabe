@@ -172,18 +172,33 @@ FACTS=$(printf '%s' "$OUT" | jq -c --arg slug "$SLUG" '
 LOGIN=$(printf '%s' "$FACTS" | jq -r '.login')
 [[ $LOGIN =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]] || fail "the read of $ISSUE returned an unusable login" "$NEXT_RETRY"
 
-# The record's held and pending entries on every repository a read pull
-# request is in, as "<owner/repo>#<n> <state>" lines.
+# The record's entries for the pull requests the read returned, as
+# "<owner/repo>#<n> <state>" lines. Each repository's keys are listed once
+# and only those pull requests' entries are read, so the cost follows the
+# read, not the record: koto runs this under a time limit, and a record keeps
+# an entry for every pull request the fleet ever held.
 RECORD=""
 if [ -n "$FLEET" ]; then
+    READ_FAIL="check that the session store can read the fleet's record session, then run held-read.sh --issue $ISSUE again"
     REPOS=$(printf '%s' "$FACTS" | jq -r '[.own[], (.parent // [])[] | .repository.nameWithOwner] | unique | .[]')
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         hl_valid_slug "$r" || continue
-        LIST=$(hl_list_held "$FLEET" "${r%%/*}" "${r#*/}") \
-            || fail "could not read the fleet record" "check that the session store can read the fleet's record session, then run held-read.sh --issue $ISSUE again"
-        [ -z "$LIST" ] || RECORD="$RECORD$(printf '%s\n' "$LIST" | jq -r '"\(.repo)#\(.number) \(.state)"')
-"
+        KEYS=$(hl_list_keys "$FLEET" "held/${r%%/*}/${r#*/}/") || fail "could not read the fleet record" "$READ_FAIL"
+        [ -n "$KEYS" ] || continue
+        NUMS=$(printf '%s' "$FACTS" | jq -r --arg r "$r" \
+            '[.own[], (.parent // [])[] | select(.repository.nameWithOwner == $r) | .number] | unique | .[]')
+        for n in $NUMS; do
+            KEY=$(hl_key_held "${r%%/*}" "${r#*/}" "$n") || continue
+            grep -qxF -- "$KEY" <<<"$KEYS" || continue
+            RC=0
+            ENTRY=$(hl_read "$FLEET" "$KEY") || RC=$?
+            case "$RC" in
+                0) RECORD="$RECORD$(printf '%s' "$ENTRY" | jq -r '"\(.repo)#\(.number) \(.state)"')"$'\n' ;;
+                1) ;;
+                *) fail "could not read the fleet record" "$READ_FAIL" ;;
+            esac
+        done
     done <<EOF
 $REPOS
 EOF

@@ -196,8 +196,10 @@ static PR_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SKILL_NAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{0,63}(:[a-z0-9][a-z0-9-]{0,63})?$").unwrap());
+// `#` is in the set for a dispatched worker's --issue=<owner>/<repo>#<n>;
+// scripts/handoff-brief.sh writes the line with the same set.
 static SKILL_ARG_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._/=:@+,-]{1,200}$").unwrap());
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9._/=:@+,#-]{1,200}$").unwrap());
 static SKILL_PATH_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^/[A-Za-z0-9._/+@-]+/skills/[A-Za-z0-9._+@-]+/SKILL\.md$").unwrap()
 });
@@ -1317,6 +1319,27 @@ skill: shirabe:scope handoff-brief /opt/plugins/shirabe/0.50.0/skills/scope/SKIL
         assert_eq!(e.skills[0].name, "shirabe:deliver");
         assert_eq!(e.skills[0].args, vec!["handoff-brief", "--no-merge"]);
         assert!(e.skills[1].path.ends_with("/scope/SKILL.md"));
+    }
+
+    #[test]
+    fn reads_a_dispatched_workers_issue_argument() {
+        // The line a coordinator's /deliver worker records: its topic, the
+        // fleet id and the held issue, as dispatch-worker.sh writes them.
+        let t = GOOD.replace(
+            "shirabe:deliver handoff-brief --no-merge",
+            "shirabe:deliver milestone-12 --fleet=0123456789abcdef0123456789abcdef --issue=acme/widgets#12",
+        );
+        let e = parse_entry(&t).expect("parses");
+        assert_eq!(
+            e.skills[0].args,
+            vec![
+                "milestone-12",
+                "--fleet=0123456789abcdef0123456789abcdef",
+                "--issue=acme/widgets#12"
+            ]
+        );
+        let bad = GOOD.replace("--no-merge", "--issue=acme/widgets#12;id");
+        assert!(parse_entry(&bad).is_none());
     }
 
     #[test]

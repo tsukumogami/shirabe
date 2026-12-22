@@ -693,7 +693,7 @@ states:
         type: enum
         values: [sent, failed, paused]
         required: true
-        description: sent once dispatch-worker.sh dispatched the worker and wrote its holding; failed when the dispatch did not start; paused when it exited 10 because a pause holds the unit or a decision parks it, with nothing written.
+        description: sent once dispatch-worker.sh dispatched the worker and wrote its holding; failed when the dispatch did not start; paused when it exited 10 because a pause holds the unit or a decision parks it, or refused the dispatch because its fresh authority read failed, with nothing written either way.
       topic:
         type: string
         required: true
@@ -746,8 +746,11 @@ states:
           gates.record_verdict.exit_code: 55  # off-path-closed
 
   wait:
-    # The hub. No action, no gate and no details: an idle tick appends nothing,
-    # and every edge lands on a state that starts with a read. The check for a
+    # The hub. No action and no details: an idle tick appends nothing, and
+    # every edge goes to resume_read, which reads authority once and goes on
+    # to the edge's handler, a state that starts with a read. Each edge writes
+    # resume_event (and the failure edge resume_unit), which resume_read routes
+    # on; the assignments each handler reads stay on these edges. The check for a
     # reconcile still owed after an import is the directive's, not a gate's: a
     # gate-only edge here could match beside an event's edge and take the run
     # away with the event unhandled. The directive asks it on every visit, and
@@ -802,48 +805,61 @@ states:
       # copy is recorded at director_hold. Its unit is the Worker topic of the
       # holding that links the pull request, empty when none does, written
       # to report_topic as a report's is.
-      - target: director_hold
+      - target: resume_read
         when:
           event: director-hold
         context_assignments:
           worker_report: ""
           report_topic: "${evidence.unit}"
+          resume_event: director-hold
       # A message report: its text and topic are written on this edge, fresh
       # each time, and take_report checks both before report_facts reads on.
-      - target: take_report
+      - target: resume_read
         when:
           event: report
         context_assignments:
           worker_report: "${evidence.report}"
           report_topic: "${evidence.unit}"
           report_source: message
+          resume_event: report
       # A checkpoint report: progress, never a result, from a worker on
       # either return path. report_facts sends it back here unclassified.
-      - target: take_report
+      - target: resume_read
         when:
           event: progress
         context_assignments:
           worker_report: "${evidence.report}"
           report_topic: "${evidence.unit}"
           report_source: progress
-      - target: leg_pick
+          resume_event: progress
+      - target: resume_read
         when:
           event: leg
-      - target: quiet_check
+        context_assignments:
+          resume_event: leg
+      - target: resume_read
         when:
           event: quiet
-      - target: decision_apply
+        context_assignments:
+          resume_event: quiet
+      - target: resume_read
         when:
           event: decision
-      - target: decision_apply
+        context_assignments:
+          resume_event: decision
+      - target: resume_read
         when:
           event: deferral
-      - target: merged_facts
+        context_assignments:
+          resume_event: deferral
+      - target: resume_read
         when:
           event: merged
+        context_assignments:
+          resume_event: merged
       # A misbehavior finding: the issue, the entry and who it is about are
       # written on this edge, fresh each time, and finding_facts reads them.
-      - target: finding_facts
+      - target: resume_read
         when:
           event: misbehavior
         context_assignments:
@@ -851,78 +867,100 @@ states:
           finding_input: "${evidence.report}"
           finding_topic: "${evidence.unit}"
           finding_ref: "${evidence.ref}"
-      - target: teardown
+          resume_event: misbehavior
+      - target: resume_read
         when:
           event: retire
         context_assignments:
           teardown_topic: "${evidence.unit}"
+          resume_event: retire
       # A unit that ended some way the workflow doesn't list (a pull request
       # merged by hand, an instance gone): off_path_facts reads what GitHub
       # and niwa say it came to. teardown_topic is written here, so the
       # teardown the close ends in tears down this unit's instance.
-      - target: off_path_facts
+      - target: resume_read
         when:
           event: off-path
         context_assignments:
           teardown_topic: "${evidence.unit}"
-      - target: decision_answer
+          resume_event: off-path
+      - target: resume_read
         when:
           event: answer
           evidence.decision: present
           evidence.round: present
-      - target: decision_evidence
+        context_assignments:
+          resume_event: answer
+      - target: resume_read
         when:
           event: evidence
           evidence.decision: present
-      - target: decision_raise
+        context_assignments:
+          resume_event: evidence
+      - target: resume_read
         when:
           event: raise
+        context_assignments:
+          resume_event: raise
       # A roadmap feature whose last pull request landed: its Status and
       # Delivered line go back to the roadmap as a pull request. On a
       # milestone roadmap, a milestone whose work is finished, pull request
       # or not: roadmap-status.sh marks its verdict owed instead, and the run
       # goes on to the verdict. A roadmap event; at discipline scope no edge
       # takes it.
-      - target: roadmap_status
+      - target: resume_read
         when:
           event: landed
           vars.ROADMAP:
             is_set: true
+        context_assignments:
+          resume_event: landed
       # A failure reported against a milestone that reads Done: its failure
       # entry is checked and recorded, and roadmap-status.sh --reopen opens the
       # edit that sets it In progress. Not the `failure` state, which a held
       # re-dispatch reaches through `redispatch`. A roadmap event; at
       # discipline scope no edge takes it.
-      - target: milestone_reopen
+      - target: resume_read
         when:
           event: failure
           evidence.unit: present
           vars.ROADMAP:
             is_set: true
+        context_assignments:
+          resume_event: failure
+          resume_unit: "${evidence.unit}"
       # A pause ended, or its condition may be met: pick reads the pauses
       # again. A paused loop with nothing in flight has no other way back.
-      - target: pick_facts
+      - target: resume_read
         when:
           event: resume
+        context_assignments:
+          resume_event: resume
       # The run was imported to this host and hasn't reconciled here (the
       # directive's check exits 3): a new visit to the pass reads this host's
       # workers, inventory and legs, as a start does, before anything acts on
       # the record. A stray moved tick costs one more reconcile and nothing
       # else.
-      - target: reconcile_pass
+      - target: resume_read
         when:
           event: moved
+        context_assignments:
+          resume_event: moved
       # A re-dispatch a pause held at dispatch_check, taken up again after the
       # resume: the failure branch resolves the unit from this evidence.
-      - target: failure
+      - target: resume_read
         when:
           event: redispatch
-      - target: rotation_end
+        context_assignments:
+          resume_event: redispatch
+      - target: resume_read
         when:
           event: end
           vars.DISCIPLINE:
             is_set: true
-      - target: release_roadmap_stopped
+        context_assignments:
+          resume_event: end
+      - target: resume_read
         when:
           event: end
           vars.DISCIPLINE:
@@ -930,15 +968,17 @@ states:
           gates.successor_kept.exists: false
         context_assignments:
           outcome: stopped
+          resume_event: end
       # A checks finish the watcher (wait-watch.sh) saw: the tick carries the
       # watcher's line as report and its unit as unit, and checks_facts reads
       # both from the log, never from context.
-      - target: checks_facts
+      - target: resume_read
         when:
           event: checks
         context_assignments:
           report_topic: "${evidence.unit}"
-      - target: done_succeeded
+          resume_event: checks
+      - target: resume_read
         when:
           event: end
           vars.DISCIPLINE:
@@ -946,6 +986,121 @@ states:
           gates.successor_kept.exists: true
         context_assignments:
           outcome: handed_over
+          resume_event: end
+
+  resume_read:
+    # Every event that leaves wait passes through here first: the action
+    # reads niwa's answer once and records it (authority-refresh.sh, the
+    # baseline coord/authority_read.json and the record's authority entries),
+    # and the run goes on to the handler the event reached from wait, so it
+    # keeps its place. The read never routes: authority-refresh.sh exits 0
+    # whatever the read said, and no edge here reads what it wrote. The route
+    # is resume-route.sh's exit code for the resume_event (and, for a failure,
+    # the resume_unit) wait's edge wrote, one arm per wait edge with that
+    # edge's variable conditions and gates; the structure test compares the
+    # two edge sets, since a missing arm would hold the run here with no
+    # evidence to submit. A failure whose unit is blank goes back to wait.
+    # No accepts: an idle tick at wait never gets here, so it reads nothing.
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/authority-refresh.sh" --session "{{SESSION_NAME}}"'
+      fallback: >-
+        The authority record couldn't be written; the action's own output above says why (a koto error, the record's write lock held too long). Fix the cause and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+    gates:
+      resume_route:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/resume-route.sh" --session "{{SESSION_NAME}}"'
+        overridable: false
+      successor_kept:
+        type: context-exists
+        key: coord/successor_id
+        overridable: false
+    transitions:
+      - target: director_hold
+        when:
+          gates.resume_route.exit_code: 31  # director-hold
+      - target: take_report
+        when:
+          gates.resume_route.exit_code: 10  # report
+      - target: take_report
+        when:
+          gates.resume_route.exit_code: 11  # progress
+      - target: leg_pick
+        when:
+          gates.resume_route.exit_code: 12  # leg
+      - target: quiet_check
+        when:
+          gates.resume_route.exit_code: 13  # quiet
+      - target: decision_apply
+        when:
+          gates.resume_route.exit_code: 14  # decision
+      - target: decision_apply
+        when:
+          gates.resume_route.exit_code: 15  # deferral
+      - target: merged_facts
+        when:
+          gates.resume_route.exit_code: 16  # merged
+      - target: finding_facts
+        when:
+          gates.resume_route.exit_code: 17  # misbehavior
+      - target: teardown
+        when:
+          gates.resume_route.exit_code: 18  # retire
+      - target: off_path_facts
+        when:
+          gates.resume_route.exit_code: 19  # off-path
+      - target: decision_answer
+        when:
+          gates.resume_route.exit_code: 20  # answer
+      - target: decision_evidence
+        when:
+          gates.resume_route.exit_code: 21  # evidence
+      - target: decision_raise
+        when:
+          gates.resume_route.exit_code: 22  # raise
+      - target: roadmap_status
+        when:
+          gates.resume_route.exit_code: 23  # landed
+          vars.ROADMAP:
+            is_set: true
+      - target: milestone_reopen
+        when:
+          gates.resume_route.exit_code: 24  # failure
+          vars.ROADMAP:
+            is_set: true
+      # A failure whose unit is blank names no milestone to reopen: back to
+      # wait, as though the event had been refused there.
+      - target: wait
+        when:
+          gates.resume_route.exit_code: 25  # failure-no-unit
+      - target: pick_facts
+        when:
+          gates.resume_route.exit_code: 26  # resume
+      - target: reconcile_pass
+        when:
+          gates.resume_route.exit_code: 27  # moved
+      - target: failure
+        when:
+          gates.resume_route.exit_code: 28  # redispatch
+      - target: rotation_end
+        when:
+          gates.resume_route.exit_code: 29  # end
+          vars.DISCIPLINE:
+            is_set: true
+      - target: release_roadmap_stopped
+        when:
+          gates.resume_route.exit_code: 29  # end
+          vars.DISCIPLINE:
+            is_set: false
+          gates.successor_kept.exists: false
+      - target: checks_facts
+        when:
+          gates.resume_route.exit_code: 30  # checks
+      - target: done_succeeded
+        when:
+          gates.resume_route.exit_code: 29  # end
+          vars.DISCIPLINE:
+            is_set: false
+          gates.successor_kept.exists: true
 
   leg_pick:
     # Which worker's request leg to watch: wait-target.sh reads every
@@ -2785,7 +2940,10 @@ states:
     # Evidence-closed, as roadmap_status is: the coordinator checks the
     # milestone against its Evidence, records the checked verdict entry, and
     # roadmap-status.sh --verdict opens the roadmap edit and writes its row
-    # before `recorded`; the record step confirms the row. `deferred` leaves
+    # before `recorded`; the record step confirms the row. A milestone this
+    # fleet holds a pull request for takes --confirm instead, which puts the
+    # done edit on that pull request, and `deferred` until it merges;
+    # `recorded` also passes once --confirm settled the verdict. `deferred` leaves
     # the verdict-owed row standing, so pick still passes over the milestone
     # and a later `landed` tick comes back here
     # (docs/designs/DESIGN-milestone-verdicts.md, Decision 1).
@@ -2794,7 +2952,7 @@ states:
         type: enum
         values: [recorded, deferred]
         required: true
-        description: recorded after the checked verdict entry was recorded and roadmap-status.sh --verdict opened its roadmap edit; deferred when the verdict can't be given now.
+        description: recorded after the checked verdict entry was recorded and roadmap-status.sh --verdict opened its roadmap edit, or --confirm found the milestone landed by its held pull request; deferred when the verdict can't be given now, or when --confirm printed held-edit and that pull request hasn't merged.
       unit:
         type: string
         description: With recorded, the milestone's heading tag (MV2, Feature 7).
@@ -3159,7 +3317,7 @@ states:
       take_roadmap_write_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_roadmap_write'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       write:
@@ -3189,15 +3347,11 @@ states:
   # session's held pull request for the issue declines the run, which hands
   # the issue back.
   roadmap_held_take:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_TAKE
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_take_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_take --capture "{{ROADMAP_HELD_TAKE}}"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --verdict'
+        timeout: 120
         overridable: false
     transitions:
       - target: start_posture
@@ -3216,15 +3370,11 @@ states:
   # the issue and still this session's; one carrying Done while a milestone
   # reopened goes back to a draft; the branch is refreshed.
   roadmap_held_check:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_CHECK
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_check_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_check --capture "{{ROADMAP_HELD_CHECK}}"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --verdict'
+        timeout: 120
         overridable: false
     transitions:
       - target: take_milestone
@@ -3258,15 +3408,11 @@ states:
   # and merges under the merge grant. Ready and waiting for a person goes to
   # roadmap_held_blocked, not on to a hand-back, whose release would close it.
   roadmap_held_close:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_CLOSE
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_close_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_close --capture "{{ROADMAP_HELD_CLOSE}}"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --verdict'
+        timeout: 120
         overridable: false
     transitions:
       - target: roadmap_close_step
@@ -3348,7 +3494,7 @@ states:
       take_milestone_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" milestone --session "{{SESSION_NAME}}"'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       unit:
@@ -3377,7 +3523,7 @@ states:
       take_milestone_write_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_milestone_write'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       write:
@@ -3597,7 +3743,8 @@ held pull request for the issue declines the run, which hands the issue back.
 <!-- details -->
 
 The detail is `coord/roadmap_held.json`. A failed read or write never counts
-as a take: fix what the action's next= line names and tick again.
+as a take: the gate runs the take, so fix what its next= line names and tick
+again, and the take runs again and finishes what it started.
 
 ## roadmap_held_check
 
@@ -3613,7 +3760,7 @@ GitHub's update-branch, never a force push.
 Any other answer stops the dispatch at `roadmap_held_blocked`, its reason in
 `coord/roadmap_held.json`'s lines. A refresh GitHub hasn't finished is a
 note, not a stop: the next check runs it again. An exit of 2, 5 or 64 seals
-nothing and matches no route, so the run stays here: the action's `next=`
+nothing and matches no route, so the run stays here: the gate's `next=`
 line says what to fix, and the next tick runs the check again.
 
 ## roadmap_held_close
@@ -3621,16 +3768,17 @@ line says what to fix, and the next tick runs the check again.
 Closing out the roadmap's held pull request. koto runs `roadmap-held.sh
 close-out` itself: once every milestone closes and every sub-issue of the
 roadmap's issue is closed, it commits the roadmap's move to Done on the held
-branch, checks the diff is only that move, marks the pull request ready and,
-where the posture permits merging, merges it. Merged goes on to the close.
+branch, checks the diff is only that move, writes the pull request's title and
+body, marks it ready and, where the posture permits merging, merges it. Merged
+goes on to the close.
 
 <!-- details -->
 
 Ready but not merged (`held-ready-waiting`) stops at `roadmap_held_blocked`: a
 person who merges roadmap changes merges it, and the next close runs again
-and reads it merged. Every other stop names its blockers in
+and reads it merged. A check failing on it is named there too, and comes first. Every other stop names its blockers in
 `coord/roadmap_held.json`. A failed read or a write that failed part way
-seals nothing and the run stays here: fix what the action's `next=` line
+seals nothing and the run stays here: fix what the gate's `next=` line
 names and tick again, which finishes the write.
 
 ## roadmap_hand_back
@@ -3649,7 +3797,9 @@ Report what blocks the roadmap's held pull request, the `lines` of
 coord/roadmap_held.json`), and submit `noted: noted`; the loop goes on, and
 the next check or close reads it again. Its `next=` line names who acts: a
 pull request to restore or reopen, a setting to put back, or one ready and
-waiting for a person who merges roadmap changes.
+waiting for a person who merges roadmap changes. A `failing=` line names a
+check failing on that pull request: report it by name, since nobody can merge
+past a required one, and say what it asks for.
 
 ## start_posture
 
@@ -3683,9 +3833,11 @@ of a worker this session dispatched, once its handoff is written, is yours too
 under a bound grant, unless a deny or ask rule or a narrowing row holds it.
 Teardown reads the mode this session was launched in, when Claude Code records
 it, ahead of the settings' default mode, so a session launched in bypass mode
-tears down the workers it dispatched. The same answer, kept in
-`coord/posture.json`, is the grant a successor gets and the dispatcher a need
-names.
+tears down the workers it dispatched. This start read, kept in
+`coord/posture.json`, is not the grant a successor gets or the dispatcher a
+need names: `dispatch-worker.sh` and `need-check.sh` each read niwa fresh, and
+need-check.sh falls back to the baseline `coord/authority_read.json`, never to
+this read.
 
 Read a settings file for the keys you need (its permission lists and hooks) and
 never print one whole: its `env` block can hold credentials, and whatever a
@@ -4237,8 +4389,11 @@ unit's issue fresh, with the roadmap's issue as its parent. Free goes to the
 write; already the login's goes to `dispatch`; held elsewhere, closed, or a
 unit pick did not list goes back to `pick_facts`. With held pull requests on
 (`SHIRABE_HELD_PR=on`), held elsewhere also means an open pull request that
-closes the issue and isn't this fleet's, named in `failure_reason`; a silent
-one is left for a person to look at.
+closes the issue and isn't this fleet's, named in `failure_reason`, which also
+says when the run can't tell whether it is its own; a silent one is left for a
+person to look at. An issue already the login's that nothing holds gets its
+held pull request here before `dispatch`, and one another session wins goes
+back to `pick_facts` with the assignment left alone.
 
 <!-- details -->
 
@@ -4257,7 +4412,8 @@ session's login, then back to `pick_facts`; a dropped write goes to `wait`
 with the way forward in `failure_reason`. With held pull requests
 on, a confirmed take also opens the milestone's draft pull request on
 `docs/milestone-<n>` and records it in `coord/held.json`; a branch another
-holds or contests goes to `release_milestone` the same way.
+holds or contests goes to `release_milestone` the same way, where the login
+stays on the issue when the other session works under it too.
 
 ## dispatch
 
@@ -4322,6 +4478,26 @@ brief's authority line names exactly what the launch asked for, or says the
 worker holds none. niwa refuses a grant wider than yours: the script exits 11
 with the row dispatch-failed. Report that refusal; never dispatch the unit
 again asking for more.
+
+A `grant` of `own` or a named list makes the script read your authority
+fresh first (`posture-read.sh`, recorded with `authority-refresh.sh
+--from-detail`), and `own` passes what that read shows; a dispatch with no
+grant, or through a niwa that takes no `--grant`, reads nothing and records
+no entry. Two refusals come from that read, each exit 1 before any leg,
+holding or launch, told apart by the message, and neither is a `dispatched:
+failed`, since there is no dispatch to act on. `fresh authority read doesn't
+hold <authority>` means a bound read lacks it: drop it from `grant`,
+so that landing step stays yours at your land step, and run the script
+again. `fresh authority read failed` means the read failed or ran past its
+bound, and nothing is passed on a grant you can't see: submit
+`dispatched: paused` with the topic, and the run goes back to `wait` with
+nothing written. `wait` starts no pass by itself, so tick it with
+`event: resume` once nothing else is due: the run picks again and dispatches
+the unit on a new read. For a re-dispatch, which pick doesn't offer, tick
+`redispatch` with its unit instead. When the second read in a row fails for
+the same unit, stop retrying: say in the report up that the dispatch waits on
+niwa answering, with the failure's words, and try again when something else
+wakes the run. Never fall back to the start read or the baseline for a grant.
 
 Before anything is written, the script checks the unit's targets against the
 entry point's requirement in `references/entry-points.tsv`: an entry point
@@ -4561,18 +4737,19 @@ the first watcher on the `session=` the opener printed, before the first
 tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
 `references/loop.md`, "The Wait", has the rest.
 
-**Taken over.** When `koto next`, a write script or a watch on this run answers
-`session_superseded`, another session has taken the run over and koto refuses
-every write to it; the refusal names the newest session (`newest`). The
+**Taken over.** When `koto next`, a write script or a watch answers
+`session_superseded`, another session has taken the run over; koto refuses
+every write and names the newest (`newest`). The
 takeover rings this run's wake file once, so a watch that wakes with no
-worker's message behind it may be that ring: the tick it brings is refused. Stop: tick
-nothing more, write nothing, and don't re-arm the watch or arm a new one. Report
-the newest session's name to whoever launched this session, and end your turn.
+worker's message behind it may be that ring: the tick it brings is refused.
+Stop: tick and write nothing, don't re-arm the watch, report that name to
+whoever launched you, and end your turn.
 
 **Handing over** (a worker's `cant_continue` too): you compact in place; hand
 over only as `references/loop.md`, "Handing over", says. Add
-`successor_input.json` to the run's context and run `dispatch-worker.sh
---session {{SESSION_NAME}} --successor`, needing no unit.
+`successor_input.json` to the run's context, run `dispatch-worker.sh
+--session {{SESSION_NAME}} --successor` (no unit), arm the watcher and tick
+nothing, `end` included. On `cause=handover`, run the check's `settle:` line.
 
 **A usage-limit stop is not a pause.** Nobody sets it and nobody resumes it:
 the account's reset does, so write no Standing row for one. It shows as a
@@ -4609,6 +4786,13 @@ or blocked, is a `report`.
 
 Each wake counts for its holding's Work row (`references/loop.md`, "Counting
 Wakes"): name the `unit` on each event when there is one.
+## resume_read
+
+Reading authority once on the way out of wait, then going on to the event's
+handler. koto runs this itself; tick with no evidence if you are shown it. If
+it holds here with the action's fallback, the authority record couldn't be
+written: fix the cause the output names and tick again.
+
 ## leg_pick
 
 Picking the request leg to read. koto runs this itself; tick with no evidence
@@ -5158,7 +5342,8 @@ in `worker_report` and the facts about it in `coord/report.json`.
 A `blocked` report also names who resolves it, as `resolve`. When the step the
 worker waits on is one your grant holds (a merge, close or release, or a
 teardown of your own worker), submit `resolve: own_grant` with the step as
-`need` (`reserved-step <merge|release|close|teardown> <link>`), before taking
+`need` (`reserved-step <merge|release|close|teardown> <link>`, a close by its
+full `.../issues/<n>` or `.../pull/<n>` link), before taking
 it. `surface_check` reads the posture fresh: when it permits the step, the
 step is yours, the run goes back to `wait`, and nothing reaches `surface`, the
 owner's pending list or a "Blocked on you" row; take the step then and message
@@ -5971,9 +6156,13 @@ merge-order table from `references/verification-checklist.md`
 in front of your reviewer, once, with the reason for the order and your own reading of each pull request (`surfaced: merge_table`); under it,
 for each pull request, paste the block `merge-order-entry.sh` printed at that
 pull request's own surface visit, as it is (it prints only for the pull
-request the latest land visit judged). For a blocked worker, show the
+request the latest land visit judged). One whose block reads `held by the gate
+table:` is a person's to merge, even when your reviewer is the coordinator that
+dispatched you: say so beside it, so it goes on to a person. For a blocked worker, show the
 human nothing yet: name what it needs as `need`, one of `credential <name>`,
-`reserved-step <merge|release|close|teardown> <link>`, `reserved-step
+`reserved-step <merge|release|close|teardown> <link>` (a close by its full
+link, `.../issues/<n>` or `.../pull/<n>`, since the gate can deny one kind and
+not the other), `reserved-step
 transition <session> <state>` (a wedged run's way forward, naming the state it
 skips), `reserved-step host <path>` (a host change teardown refused) or
 `access <owner/repo>`, and submit `surfaced: blocker`. Once `surface_check`
@@ -6016,7 +6205,11 @@ reads `for the person who started this run`: pass `--root`, and the row is
 that person's, raised in the question queue. When it reads `for <name>
 (reports-to)`, pass `--reports-to <name>`, so the row isn't read as a
 person's need. A host change stays reserved for a person, as does a step
-`surface_check` words `reserved for a person`.
+`surface_check` words `reserved for a person`. One whose stored need has a
+`cause` starting `held by the gate table:` is a person's whatever your grant
+says: pass that row `--held <session>=<the cause>` beside any of the flags
+above, and the row names the table. For any other hand-off with a `cause`, say
+it in the report up, in its own words.
 
 A wedged run is one whose workflow refuses every next step it offers: no
 evidence it can submit moves it, and no gate it waits on will pass. Its way
@@ -6592,7 +6785,10 @@ roadmap on the default branch reads it Done (annotated or not), run `roadmap-sta
 `--drop "<tag>" --reason "<why>"`. Only one roadmap pull request is pending at
 a time, since two would conflict in the generated sections: the script refuses
 a second until the first is confirmed or dropped. A feature that landed as
-several pull requests is sent once, after the last.
+several pull requests is sent once, after the last. On a milestone roadmap
+with held pull requests on, a `roadmap-status` row can also be the edit that
+corrects the table and graph after a held milestone landed
+(`references/landing-milestone-roadmap.md`): handle it the same way.
 
 ## milestone_verdict
 
@@ -6600,9 +6796,12 @@ A milestone's verdict is owed. Check the shipped work against each Evidence
 clause, write the verdict entry, check it with `milestone.sh check-verdict`,
 record it with `state-entry.sh --kind milestone-verdict --on none`, run
 `roadmap-status.sh --verdict` with the entry number it printed, and submit
-`verdict: recorded` with the milestone's tag as `unit`. When the verdict can't
-be given now, submit `verdict: deferred`: the milestone stays verdict-owed and
-pick passes over it.
+`verdict: recorded` with the milestone's tag as `unit`. With held pull requests
+on, a verified verdict's done edit goes on the milestone's held pull request
+instead: run `roadmap-status.sh --confirm "<tag>"` first, and when it prints
+`held-edit <url>` submit `verdict: deferred`, then run it again once that pull
+request has merged. When the verdict can't be given now, submit
+`verdict: deferred`: the milestone stays verdict-owed and pick passes over it.
 
 <!-- details -->
 
@@ -6667,6 +6866,28 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
 5. Record it: `"$S/state-entry.sh" --session {{SESSION_NAME}} --kind milestone-verdict --on none --text-file <entry file>`,
    which writes it into the record and prints `record/entries/<n>`; it posts
    nothing yet.
+   **With held pull requests on** (`SHIRABE_HELD_PR`), on a `roadmap/v2` or
+   `roadmap/v3` roadmap, when the verdict is `verified` with no follow-up, run
+   `"$S/roadmap-status.sh" --session {{SESSION_NAME}} --confirm "<tag>"`
+   before step 6, and take the step it answers:
+
+   - `held-edit <url>`, exit 1: the milestone's done edit is on its held pull
+     request, which is ready. Don't run `--verdict`: that would open a second
+     edit. Submit `verdict: deferred`. The verdict stays owed until that pull
+     request merges through the land path as any other; then run the same
+     `--confirm` again, from `wait` or wherever the run is, and it clears the
+     verdict and moves the milestone's issue. If a `landed` tick brings the
+     run back here first, run `--confirm` again: give no second verdict.
+   - exit 0: that pull request had merged with the done edit, and the verdict
+     is settled. Submit `verdict: recorded` with `unit`.
+   - exit 3, with a `next=` line: nothing was committed. Do what the line says
+     and run it again, or submit `verdict: deferred` when it can't be done now.
+   - exit 65, "no roadmap pull request is pending", or exit 1 saying the held
+     pull request merged without its done edit: go on to step 6.
+
+   A changes-needed verdict, one with follow-ups, and any verdict on
+   `roadmap/v4` always take step 6, since their edit reaches past the
+   milestone's Status line.
 6. Open the roadmap edit:
    `"$S/roadmap-status.sh" --session {{SESSION_NAME}} --verdict "<tag>" --entry <n>`.
    It reads the entry from the record, requires the default branch to
@@ -6722,7 +6943,10 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    changes needed. An `issue-sync-failed <tag> <reason> -- <command>` line
    means the confirmation still landed but the issue didn't move: run the
    printed command once GitHub answers, since a second `--confirm` finds no
-   row (`references/landing-milestone-roadmap.md`).
+   row (`references/landing-milestone-roadmap.md`). A `table-edit <url>` line,
+   with held pull requests on, names a roadmap pull request that corrects the
+   table and graph the landing left behind: put it in front of your reviewer
+   as step 6 says, and run `--confirm "<tag>"` again once it merges.
 
 Submit `deferred` instead when a clause can't be checked yet (it needs a
 release, or a person's walkthrough), or when the script refuses because
@@ -6865,9 +7089,13 @@ Report what still blocks the roadmap's close ({{ROADMAP_CLOSE}}) and submit
 
 The roadmap is clear ({{ROADMAP_CLOSE}}). Read the posture fresh with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/posture-read.sh" --session
-"{{SESSION_NAME}}" --no-seal`; where it permits closing, submit `step: closed`
+"{{SESSION_NAME}}" --no-seal --detail <file>`, and record what it held with
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/authority-refresh.sh" --session
+"{{SESSION_NAME}}" --from-detail <file> > /dev/null || true`, which reads
+nothing more; where the read permits closing, submit `step: closed`
 and the run ends; otherwise hand the close over
-(`step: handed_over`): to the coordinator that dispatched you when your session
+(`step: handed_over`), quoting the `why` and `source` of `.steps.close` in
+`<file>`: to a person when that source is `gate-table`, else to the coordinator that dispatched you when your session
 is bound, and to a person only when you are a root coordinator.
 
 <!-- details -->
@@ -6950,8 +7178,10 @@ Nothing owed passes at once.
 Another account took the roadmap's issue at the same time, or another
 session holds its pull request (`coord/roadmap_held.json`). Run the command in
 `coord/release.json`'s `remove`, which removes only this session's login, and
-tick again with no evidence. The run then ends declined, naming the other
-account.
+tick again with no evidence. When the session that holds it works under this
+same login, nothing is owed and the state passes on its own: the assignment is
+theirs too, so leave it. The run then ends declined, naming the other account
+or the pull request.
 
 ## release_milestone
 
@@ -6960,7 +7190,9 @@ account took it at the same time, or it stands paused with no worker. Run the
 command in `coord/release.json`'s `remove` and tick again with no evidence;
 once the read-back shows the login gone, the run goes back to `pick_facts`.
 With held pull requests on, the draft `coord/held.json` records for the
-issue is closed then too.
+issue is closed then too. When this run yielded to another session of the same
+login, nothing is owed and the state passes on its own: that session holds the
+issue by the same assignment, so don't remove it.
 
 ## done
 

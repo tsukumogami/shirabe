@@ -559,11 +559,9 @@ render_body() {
         # A held pull request closes its issue, so Part 1 ends with the line.
         [ -z "$HELD_N" ] || printf 'Closes #%s.\n\n' "$HELD_N"
         printf -- '---\n\n'
-        if [ "$records" = 1 ]; then
-            printf '## Artifact Chain\n\n'
-        else
-            printf '## Documents\n\n'
-        fi
+        # The heading goes above the documents the checkout holds. A held pull
+        # request leaves it out when there are none (each was folded into
+        # another and removed).
         for p in "docs/briefs/BRIEF-${TOPIC}.md" "docs/prds/PRD-${TOPIC}.md" \
                  "docs/designs/DESIGN-${TOPIC}.md" "docs/designs/current/DESIGN-${TOPIC}.md" \
                  "docs/plans/PLAN-${TOPIC}.md"; do
@@ -571,10 +569,18 @@ render_body() {
             [ "$EXIT" = abandonment-forced ] && [ "$p" = "$PLAN" ] && continue
             [ "$records" = 0 ] && [ "$p" = "$PLAN" ] && continue
             [ -f "$p" ] && printf -- '- %s\n' "$p"
-        done
+        done >"$f.docs"
         for p in docs/decisions/DECISION-*-"${TOPIC}"-*.md; do
             [ -f "$p" ] && printf -- '- %s\n' "$p"
-        done
+        done >>"$f.docs"
+        if [ -s "$f.docs" ] || [ -z "$HELD_N" ]; then
+            if [ "$records" = 1 ]; then
+                printf '## Artifact Chain\n\n'
+            else
+                printf '## Documents\n\n'
+            fi
+            cat "$f.docs"
+        fi
         if [ -f "$PLAN" ] && [ "$EXIT" != abandonment-forced ]; then
             # Issue numbers from the Implementation Issues table (the first
             # cell of each row), else the outline IDs.
@@ -697,6 +703,17 @@ if [ -n "$URL" ]; then
         check_coord_body "$BODY"
         gh pr edit "$URL" --body-file "$BODY" </dev/null >&2 \
             || fail scope:pr-create "gh pr edit --body-file failed"
+    fi
+    # A held pull request opens with its issue's title, which can't be the
+    # squash commit's subject. It gets this run's, unless the live title is a
+    # Conventional Commits one already: /execute's or a person's.
+    if [ -n "$HELD_N" ]; then
+        LIVE_TITLE=$(gh pr view "$URL" --json title --jq .title </dev/null) \
+            || fail scope:pr-create "the held pull request's title cannot be read"
+        if ! hl_conventional_title "$LIVE_TITLE"; then
+            gh pr edit "$URL" --title "$TITLE" </dev/null >&2 \
+                || fail scope:pr-create "gh pr edit --title failed"
+        fi
     fi
     # A held pull request opened as a draft; a multi-pr full-run is meant to
     # merge, so it is marked ready.

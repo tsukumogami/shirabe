@@ -85,7 +85,11 @@
 #                   evidence's unit (a milestone's tag) and the verdict's
 #                   roadmap pull request: roadmap-status.sh --verdict writes it
 #                   before the evidence, compared with the step's start
-#                   (docs/designs/DESIGN-milestone-verdicts.md)
+#                   (docs/designs/DESIGN-milestone-verdicts.md). Or, with the
+#                   milestone's done edit on its held pull request, no
+#                   verdict-owed row for it and the entry roadmap-status.sh
+#                   --confirm writes once that pull request merged, at or after
+#                   the step's start
 #   milestone_reopen  (`opened`) a Side effects row with Action
 #                   milestone-reopen whose Target names the evidence's unit
 #                   and the reopen's roadmap pull request: roadmap-status.sh
@@ -545,8 +549,16 @@ milestone_verdict)
     # and wrote its row before `recorded` was submitted.
     MV_UNIT=$(printf '%s' "$EV" | jq -r '.fields.unit // ""')
     [ -n "$MV_UNIT" ] || { VERDICT=conflict; REASON="milestone_verdict's evidence names no unit"; finish; }
-    EXPECT="a Side effects row, Action milestone-done or milestone-verdict, whose Target names $MV_UNIT and its roadmap pull request"
-    holds "any(.side_effects[]; (.action == \"milestone-done\" or .action == \"milestone-verdict\") and (.target | startswith(\$u + \" [#\")))" --arg u "$MV_UNIT" || OKX=0
+    EXPECT="a Side effects row, Action milestone-done or milestone-verdict, whose Target names $MV_UNIT and its roadmap pull request; or, when $MV_UNIT's done edit is on its held pull request, the verdict settled by roadmap-status.sh --confirm \"$MV_UNIT\" once that has merged"
+    if ! holds "any(.side_effects[]; (.action == \"milestone-done\" or .action == \"milestone-verdict\") and (.target | startswith(\$u + \" [#\")))" --arg u "$MV_UNIT"; then
+        # A milestone landed through its held pull request has no roadmap
+        # pull request of its own: --confirm clears its verdict-owed row and
+        # writes an entry saying what the default branch reads.
+        ENTRIES=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2> /dev/null) || lib_die2 "cannot list the entries"
+        { holds "$JQ_TAG_KEY"'any((.work // [])[]; .kind == "verdict-owed" and (.item | tag_key) == ($u | tag_key)) | not' --arg u "$MV_UNIT" \
+            && printf '%s' "$ENTRIES" | jq -e --arg u "$MV_UNIT" --arg c "${EVT:0:19}Z" "$JQ_TAG_KEY"'
+                any(.[]; .kind == "roadmap-status" and (.text | contains(" reads ")) and (.text | split(" reads ")[0] | tag_key) == ($u | tag_key) and (.stamp // "") >= $c)' > /dev/null; } || OKX=0
+    fi
     ;;
 milestone_reopen)
     # roadmap-status.sh --reopen opened the reopen's roadmap pull request

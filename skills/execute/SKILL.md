@@ -143,7 +143,9 @@ Two more flags, on both paths:
   until the shared PR's body records it. Whatever the setting,
   `pr_finalization` also holds until the shared PR's body carries each
   child's re-run lines, one per verification attempt the child archived
-  (`rerun_recorded`, through `shared-rerun-record.sh`). On a
+  (`rerun_recorded`, through `shared-rerun-record.sh`), and, when the PR holds
+  an issue (held pull requests on), until the body still closes it
+  (`held_closing_line`, through `held/held-body.sh check`). On a
   coordinated PLAN, whatever the setting, the dispatch step gives both to every
   work item's child on every node; `node-push.sh` writes the section into each node PR it opens
   and refuses to push to a node PR already open that doesn't carry it (exit
@@ -217,8 +219,8 @@ Two more flags, on both paths:
   `/execute` answers; both are checked before any koto call. It changes nothing
   but where the result goes: the run, its prints, and its exit lines are the same
   as without it.
-- `--fleet=<id>` — the fleet a dispatching coordinator runs this session in, 32
-  lowercase hexadecimal characters. `execute-open.sh` takes it out of the
+- `--fleet=<id>`, or `--fleet <id>` — the fleet a dispatching coordinator or
+  `/deliver` runs this session in, 32 lowercase hexadecimal characters. `execute-open.sh` takes it out of the
   tokens before anything else reads them and records it as the session's
   `fleet_id`; without it the session keeps a replaced run's `fleet_id`, or
   mints one as its fleet's root. A malformed or repeated value exits 2 with a
@@ -461,7 +463,10 @@ limit of 2 start two. A group of one runs as a step always has, in this
 checkout on the shared branch, and `--max-concurrent-steps=1` makes every
 group one step, in PLAN order. The next group starts only after `koto status`
 shows every child of the previous one terminal and that group has landed; the
-step agent's report never decides that.
+step agent's report never decides that. `next` prints each step with its
+child's session name, read from koto's list: that name isn't always
+`execute-<topic>.<step>`, so never build it. A step that is due and has no child
+is printed as `unlisted=<step>`, and another tick of the session starts it.
 
 **Per-step worktrees.** In a group of two or more, each step works in its own
 worktree on its own step branch. `scripts/step-group.sh cut` makes the
@@ -621,7 +626,8 @@ MERGED, a follow-up recorded or removed, the cascade pushed or failed) and
 before every terminal, and posts it only when it differs from the live body, so a change in live state alone (checks finishing, a ready toggle)
 posts nothing. The body is plain, a body a person would write: it keeps the
 live Part 1 (everything above its first top-level `---`) byte for byte, or
-composes one sentence when there is none (`/scope`'s body is replaced whole),
+composes one sentence when there is none (`/scope`'s body is replaced whole;
+a held coordination PR keeps the line closing its issue),
 then lists one line per recorded node and follow-up PR under `## Node pull
 requests` (`- <owner/repo>#<n> (<state>)`, where `<state>` is `open`, `merged`,
 `closed` or `unknown`). It carries no declaration, no `store=` or `run=` line,

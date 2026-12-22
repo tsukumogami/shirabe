@@ -375,6 +375,16 @@ grep -q 'no v4 transition list' "$T/err" && ok "  ... naming the table" || bad "
 eq "the written block and row read it" "Completed Completed" \
     "$(sed -n '/^### Milestone 1:/,/^### Milestone 2:/p' "$T/written-new.md" | sed -n 's/^\*\*Status:\*\* //p') $(grep '^| Milestone 1: Loader |' "$T/written-new.md" | cut -d'|' -f3 | tr -d ' ')"
 
+# A milestone landed through its held pull request has its Status line moved
+# and its Progress row left behind: lib_roadmap_regen moves the row, and
+# populate runs on the same copy.
+sed 's/^\(| Milestone 1: Loader |\)[^|]*|/\1 In progress |/' "$T/written-new.md" > "$T/behind.md"
+: > "$T/shirabe.calls"
+(PROG=regen; . "$HERE/state-common.sh"; lib_roadmap_regen "$T/behind.md" "$T/regen.md" ROADMAP-x.md) 2> "$T/err"
+eq "lib_roadmap_regen brings a v4 Progress row in line with its milestone" "0 Completed 1" \
+    "$? $(grep '^| Milestone 1: Loader |' "$T/regen.md" | cut -d'|' -f3 | tr -d ' ') $(grep -c '^roadmap populate ROADMAP-x.md$' "$T/shirabe.calls")"
+eq "  ... changing that row alone" 2 "$(diff "$T/behind.md" "$T/regen.md" | grep -c '^[<>]')"
+
 # With SHIRABE_VALIDATE naming a shirabe that reads roadmap/v4 (a build of
 # this tree), each written roadmap validates; run-tests.sh's PATH has none.
 if [ -n "${SHIRABE_VALIDATE:-}" ]; then

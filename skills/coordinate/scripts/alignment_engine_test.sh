@@ -290,7 +290,7 @@ $(bt_result "$(bt_round 1313131313131313131313131313131313131313)" issue_13 | se
         "$(at --with-data '{"predicted":"recorded","prediction":"every job green"}')"
     case "$(land_cap)" in
         "permit 12 $MOVED "*) ok "4: LAND is the sealed permit at the new head" ;;
-        *) bad "4: LAND is the sealed permit at the new head" "$(land_cap) $(jq -sc '[.[] | select(.type == "transitioned" or .type == "directed_transition") | "\(.payload.from)>\(.payload.to)"] | .[-6:]' "$(logf)") $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) $(jq -sc '[.[] | select(.type | test("gate|action"))] | .[-3:] | map(.payload) ' "$(logf)" | cut -c1-1500)" ;;
+        *) bad "4: LAND is the sealed permit at the new head" "$(land_cap) $(jq -sc '[.[] | select(.type == "transitioned" or .type == "directed_transition") | "\(.payload.from)>\(.payload.to)"] | .[-6:]' "$(logf)") $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) $(jq -sc '[.[] | select((.type // "") | test("gate|action"))] | .[-3:] | map(.payload) ' "$(logf)" | cut -c1-1500)" ;;
     esac
     # Past the newer report from feat-2, every read is of the lifted pull request.
     case " $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) " in
@@ -951,6 +951,10 @@ cat > "$NS/niwa" <<'EOF'
 #!/usr/bin/env bash
 case "${1-}" in
     list) cat "$NS/sessions.json" ;;
+    # The fresh read a successor's `grant: own` dispatch makes (posture-read.sh
+    # finds niwa on PATH, so the dispatch puts $NS first): a coordinator niwa
+    # didn't dispatch, so the successor is passed no named authority.
+    authority) printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' ;;
     dispatch)
         if [ "${2-}" = --help ]; then
             printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --skill string\n'
@@ -1112,7 +1116,7 @@ else
                     acceptance: ["The first report names this run."]}' > "$T/succ.json"
                 (cd "$WD" && koto context add "$S" successor_input.json --from-file "$T/succ.json" > /dev/null)
                 : > "$WD/.niwa/workspace.toml"
-                (cd "$WD" && NIWA="$NS/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor > "$T/succ.out" 2> "$T/succ.err"); SRC=$?
+                (cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor > "$T/succ.out" 2> "$T/succ.err"); SRC=$?
                 rm -f "$WD/.niwa/workspace.toml"
                 eq "13 successor: B dispatches its successor" 0 "$SRC"
                 grep '^Run `/shirabe:coordinate ' "$WD/.niwa/dispatch-briefs/dstart-successor-1.md" \

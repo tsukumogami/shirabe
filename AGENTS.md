@@ -59,6 +59,12 @@ header of `scripts/lib/script-cases.py` before it runs: its command is
 `scripts/check-handoff.sh` or a tracked script under `scripts/cases/`, and it
 runs in a closed environment from the repository root.
 
+Each case has 300 seconds. When a hand-off's route suites take a large share of
+that, split the hand-off: give it a case per part
+(`scripts/check-handoff.sh <from> <to> <part>`: `contract`, each suite, or each
+slice of a suite whose row in `scripts/check-handoff.routes.tsv` declares
+slices). The shape check names any part without a case.
+
 ## Running Evals
 
 `scripts/run-evals.sh` runs script-graded cases, through

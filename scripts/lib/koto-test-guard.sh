@@ -1,5 +1,6 @@
 # koto-test-guard.sh -- sourced by every test suite that runs koto, so no
-# suite can write to the caller's koto store or cloud bucket.
+# suite can write to the caller's koto store or cloud bucket, or push to a
+# real repository.
 #
 # A scratch HOME alone doesn't keep koto off the caller's sessions:
 # KOTO_SESSIONS_BASE names a store outright, a run under a koto session
@@ -36,6 +37,10 @@
 #     KOTO_TEST_GUARD_DIR. With no koto on PATH there is nothing to ask, and
 #     the cleared environment and HOME are what a koto found later sees.
 #
+#   - GIT_ALLOW_PROTOCOL is `file`, so git refuses every fetch and push whose
+#     remote isn't a local path, in the suite and in every script it runs. A
+#     suite that runs a pushing script from the checkout, by mistake, fails
+#     there instead of writing to the checkout's origin;
 #   - suite_skip and suite_skip_verdict are defined: this file sources
 #     scripts/lib/suite-skip.sh from its own directory, so a suite skips
 #     itself with `suite_skip "<reason>"` and no further source line.
@@ -165,6 +170,7 @@ case "$KOTO_TEST_GUARD_DIR" in
     *) _ktg_fail "could not resolve $_ktg_dir" ;;
 esac
 trap _ktg_cleanup EXIT
+export GIT_ALLOW_PROTOCOL=file
 export HOME="$KOTO_TEST_GUARD_DIR/home"
 mkdir "$HOME" || _ktg_fail "could not make $HOME"
 

@@ -451,7 +451,7 @@ and uploads a new record.
 | Component | Change | Runs on | Calls a model |
 |---|---|---|---|
 | `skills/*/evals/evals.json` | Optional `grader`, `run`, `handoff` per case | (data) | no |
-| `scripts/check-handoff.sh <from> <to>` | New: routes, rendered directive, receiving-side contract, real attach | PR gate, harness, release | no |
+| `scripts/check-handoff.sh <from> <to> [<part>]` | New: routes, rendered directive, receiving-side contract, real attach; with a part, one piece of them | PR gate, harness, release | no |
 | `scripts/lib/script-cases.py` | New: runs one skill's or every skill's `grader: script` cases; writes a per-skill summary with per-case verdicts; no path to `claude` | PR gate, harness, release | no |
 | `scripts/lib/check-evals-shape.py` | Accepts the new keys; derives hand-off targets from templates; requires a script case per target | PR gate | no |
 | `scripts/check-skill.sh` | Runs the skill's script cases, and other skills' cases that target it | PR gate, work-on map | no |
@@ -484,7 +484,9 @@ file that isn't a symlink and is either `scripts/check-handoff.sh` or under
 `[A-Za-z0-9][A-Za-z0-9._-]*`, with an argument in a skill position naming a
 directory under `skills/`; the shape check refuses anything else, and the
 runner checks again before executing. Each case gets a timeout (300 seconds
-by default) and the limits in Security Considerations. A `grader: script`
+by default) and the limits in Security Considerations. A hand-off too long for
+one case is split over several, each naming a part as the third argument; the
+shape check then requires a case for every part. A `grader: script`
 case has no `prompt` or `expectations`.
 
 **Script measurement** in the `eval-pass-rates/v1` record, per skill:

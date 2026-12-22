@@ -32,7 +32,10 @@
 #   5. the squash message: scripts/lib/squash-message.sh over the pull
 #      request's live title and body (gh pr view --json title,body) must
 #      build, so the commit carries Part 1 and never the reviewer context
-#      below it.
+#      below it;
+#   6. the run's fence, last: a run another session has taken over
+#      (coord-log.sh fence) merges nothing. A successor that takes over
+#      between the land check and this script has the merge to make or not.
 # Then it runs merge-exec.sh <repo> <pr> <sha> <message-file>, which
 # recomputes its own verdict and merges with --match-head-commit <sha>, so
 # GitHub refuses a head that moved after the check, and with the message as
@@ -114,7 +117,15 @@ if [ -z "$REPO" ]; then
     REPO=$(bl_unit_repo "$SESSION" "$PR" "$ROWS") || refuse "can't tell pull request #$PR's repository from the record"
 fi
 
-P=$(bl_merge_posture "$SESSION") || refuse "the posture re-read failed"
+# The read's detail goes to AUTH for the authority record below. When no temp
+# file can be made, AUTH is empty: bl_merge_posture then keeps no detail, the
+# merge goes on, and the read just goes unrecorded.
+AUTH=$(mktemp "${TMPDIR:-/tmp}/land-merge-authority.XXXXXX") || AUTH=""
+P=$(bl_merge_posture "$SESSION" "$AUTH") || { [ -z "$AUTH" ] || rm -f "$AUTH"; refuse "the posture re-read failed"; }
+# What that read held and since when goes on the run's authority entries
+# (authority-refresh.sh --from-detail, which asks niwa nothing more). A side
+# record: its failure never changes the merge.
+[ -z "$AUTH" ] || { bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$AUTH" < /dev/null > /dev/null 2>&1; rm -f "$AUTH"; }
 [ "$P" = permit ] || refuse "the merge posture is $P now; hand the merge to the human"
 
 # The holds, re-read now as the posture is: one recorded after the land check
@@ -167,6 +178,12 @@ EOF
     bash "$EMIT" event --scope unit-cost --kind landed ${f[@]+"${f[@]}"} </dev/null >/dev/null 2>&1 || :
 }
 
+FENCE=$(bash "$HERE/coord-log.sh" fence --session "$SESSION" 2>/dev/null)
+case $? in
+    1) ;;
+    0) refuse "$(jq -r '.by' <<<"$FENCE") has taken the run over; stop, and merge nothing" ;;
+    *) refuse "whether another session has taken the run over couldn't be read" ;;
+esac
 OUT=$(bash "$HERE/../../execute/scripts/merge-exec.sh" "$REPO" "$PR" "$SHA" "$MS.msg")
 RC=$?
 [ -n "$OUT" ] && printf '%s\n' "$OUT"

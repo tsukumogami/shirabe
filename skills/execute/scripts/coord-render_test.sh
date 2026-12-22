@@ -123,6 +123,43 @@ else
     pass "the composed body replaces /scope's heading and artifact chain"
 fi
 
+# --- a held coordination PR keeps its closing line ------------------------------------
+
+# held_coord <seed body file|""> -- #10 is the unit the fleet holds for issue #5.
+held_coord() {
+    local d="$CASE/ctx/fleet-$CT_FLEET/held/${CT_REPO%%/*}/${CT_REPO#*/}"
+    mkdir -p "$d"
+    jq -nc --arg r "$CT_REPO" --arg b "$CT_CB" \
+        '{branch: $b, issue: ($r + "#5"), number: 10, plan: null, repo: $r, state: "held"}' > "$d/10.json"
+    if [ -n "$1" ]; then ct_write_db "$1"; else ct_write_db; fi
+}
+printf 'Ships the parser in two steps.\n\n---\n\nold list\n' > "$CT_WORK/lost.md"
+for seed in "" "$CT_WORK/lost.md"; do
+    if [ -n "$seed" ]; then what="a Part 1 that lost the line"; base_case held-lost
+    else what="a body with no Part 1"; base_case held-none; fi
+    held_coord "$seed"
+    SHIRABE_HELD_PR=on run_render
+    FIRST=$OUT
+    live_body > "$CASE/after.md"
+    SHIRABE_HELD_PR=on run_render
+    LINES=$(grep -cxF 'Closes #5.' "$CASE/after.md")
+    AT=$(grep -nxF 'Closes #5.' "$CASE/after.md" | cut -d: -f1)
+    SEP=$(grep -nx -- '---' "$CASE/after.md" | head -1 | cut -d: -f1)
+    if [ "$FIRST $OUT $LINES" = "body=posted body=unchanged 1" ] && [ "$AT" -lt "$SEP" ]; then
+        pass "held, $what: the render closes the issue once, in Part 1, and a second render posts nothing"
+    else
+        fail "held, $what [$FIRST] [$OUT] lines=$LINES: $(head -8 "$CASE/after.md") $(cat "$CASE/stderr")"
+    fi
+done
+base_case held-off
+held_coord "$CT_WORK/lost.md"
+SHIRABE_HELD_PR=off run_render
+if [ "$OUT" = body=posted ] && ! live_body | grep -q 'Closes #5'; then
+    pass "held pull requests off: the render adds no closing line"
+else
+    fail "held off [$OUT]: $(live_body | head -5)"
+fi
+
 # --- a person's Part 1 holding a list is kept ---------------------------------------
 
 base_case part1

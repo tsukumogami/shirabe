@@ -477,6 +477,24 @@ eq "the command wrote nothing to the log" "$BEFORE_LOG" "$(cat "$KOTO_STORE/sess
 eq "  ... nor to the session's context" "$BEFORE_CTX" "$(session_snapshot "$WR")"
 eq "wake-record on a run with no wakes prints nothing" "" "$(bash "$CL" wake-record --session "$WR" --after-time 2026-09-26T10:00:00Z)"
 bash "$CL" wake-record > /dev/null 2>&1; eq "wake-record with no --session: usage" 64 $?
+# The path events take now: wait, resume_read, the event's state. The hop
+# through resume_read is no act, on a wake that did nothing or on one that did.
+WN=coordinate-roadmap-wakeread-20260926T080000Z
+log_new "$WN" "$(roadmap_vars wakeread)"
+wn_wake() { # wn_wake <minute> <wait evidence> <state>...: one wake's whole tick
+    local ts="2026-09-26T08:$1:00.000Z" prev=wait s
+    log_evidence "$WN" wait "$2" "$ts"; shift 2
+    for s in "$@"; do log_to "$WN" "$prev" "$s" "$ts"; prev=$s; done
+}
+wn_wake 10 '{"event":"leg","wake":"ring"}' resume_read leg_pick wait
+wn_wake 20 '{"event":"checks","unit":"beta","wake":"checks"}' resume_read checks_facts wait
+wn_wake 30 '{"event":"quiet","wake":"bound"}' resume_read quiet_check wait
+wn_wake 35 '{"event":"failure","unit":"","wake":"message"}' resume_read wait
+wn_wake 40 '{"event":"checks","unit":"beta","wake":"checks"}' resume_read checks_facts checks_notify wait
+wn_wake 50 '{"event":"quiet","wake":"bound"}' resume_read quiet_check status_message wait
+wn_wake 55 '{"event":"resume","wake":"message"}' resume_read pick_facts
+eq "through resume_read: a ring, a checks finish, a bound and a refused failure that found nothing didn't act; the ones that went on did" \
+    "false false false false true true true" "$(bash "$CL" wake-record --session "$WN" | jq -r .acted | tr '\n' ' ' | sed 's/ $//')"
 # The holdings can't be read: a ring's unit falls back to leg <request>.
 mv "$KOTO_STORE/context/$WR/record" "$T/wr-record"
 eq "with no readable holdings a ring's unit is leg <request>" "leg req_a" \

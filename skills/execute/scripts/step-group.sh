@@ -67,11 +67,11 @@
 #   next    prints the group that starts next. <tasks-file> is
 #           plan-to-tasks.sh's output for the PLAN, whose order is the PLAN's
 #           and whose `waits_on` say what each step waits on. A step is ready
-#           when koto lists its child, the child is not terminal, and no step
-#           it waits on is still on its way in: each was never cut, or is
-#           recorded as landed or as stopped. (koto lists a child only once
-#           the children it waits on are terminal, and skips the dependents
-#           of a failed one itself.) The first <limit> ready steps are the
+#           when koto lists its child, the child is not terminal, the
+#           children of the steps it waits on have all ended, and none of
+#           those steps is still on its way in: each was never cut, or is
+#           recorded as landed or as stopped. (koto skips the dependents of a
+#           failed child itself.) The first <limit> ready steps are the
 #           group. Output, one key=value line each:
 #             group=none                    nothing is ready (<n> below numbers
 #                                           the groups; it is not a size)
@@ -81,8 +81,15 @@
 #                                           land (the last one, or an earlier
 #                                           one whose held step is in a fix
 #                                           round); finish it first
-#             step=<step> child=<session>.<step> [state=<record>]
+#             step=<step> child=<child> [state=<record>]
+#                                           <child> is the name koto gave it,
+#                                           <session>.<step> unless that name
+#                                           was taken (then -2 and so on is
+#                                           added); pass it on as printed
 #             held=<step>                   a step stopped at a conflict
+#             unlisted=<step>               koto should have started the step
+#                                           and lists no child for it; stderr
+#                                           says to tick the session again
 #           A step that waits on a held step is not ready.
 #           A worktrees group is recorded, with the checkout's HEAD when it
 #           was picked; a checkout group is not, so a run at limit 1 writes
@@ -137,8 +144,8 @@
 #                               default ../../work-on/scripts.
 #
 # Exit codes: 0 done, 1 refused (a bad id or value, a step that is not in the
-# group, a child that is not at done, a dirty worktree, steps not landed), 2 a
-# koto or git call failed, 3 to 7 as `land` and `check` list them, 64 usage.
+# group, a step koto lists no child for, a child that is not at done, a dirty
+# worktree, steps not landed), 2 a koto or git call failed, 3 to 7 as `land` and `check` list them, 64 usage.
 #
 # Bash 3.2: no associative arrays, no mapfile.
 set -uo pipefail
@@ -149,6 +156,8 @@ RE_BRANCH='^[A-Za-z0-9._/][A-Za-z0-9._/-]*$'
 KEY=step_group.jsonl
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+# shellcheck source=step-child.sh
+. "$SCRIPT_DIR/step-child.sh" || exit 2
 WORK_ON="${STEP_GROUP_WORK_ON_SCRIPTS:-$SCRIPT_DIR/../../work-on/scripts}"
 
 usage() { sed -n '/^# Usage:/,/^#   limit   prints/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -226,6 +235,29 @@ had_conflict() {
         | .[($c // 0):] | any(.event == "conflict")')" = true ]
 }
 
+# --- the steps' children ----------------------------------------------------------
+
+# CHILDREN holds koto's list of the session's children, read once a run.
+CHILDREN=""
+load_children() {
+    [ -z "$CHILDREN" ] || return 0
+    CHILDREN=$(koto workflows --children "$1") || die 2 "could not list the children of $1"
+}
+# find_child <session> <step>: CHILD is the step's child as koto names it
+# (step-child.sh), empty when koto lists none. Sets a variable rather than
+# printing, so a failed koto call ends the script and not a subshell.
+CHILD=""
+find_child() {
+    load_children "$1"
+    CHILD=$(sc_child "$CHILDREN" "$2") || die 2 "could not read the children of $1"
+}
+# need_child <session> <step>: as find_child, and a step koto lists no child
+# for ends the script.
+need_child() {
+    find_child "$1" "$2"
+    [ -n "$CHILD" ] || die 1 "$(sc_unlisted "$1" "$2")"
+}
+
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 # child_state <child>: prints "<current_state> <is_terminal>".
@@ -266,8 +298,13 @@ release() {
     local wt top
     wt=$(field_of "$2" cut worktree)
     top=$(git rev-parse --show-toplevel) || return 0
-    koto session update "$1.$2" --execution-dir "$top" >/dev/null \
-        || echo "step-group: warning: could not set $1.$2 back to run in $top" >&2
+    find_child "$1" "$2"
+    if [ -z "$CHILD" ]; then
+        echo "step-group: warning: no child to set back to run in $top: koto lists none of $1 for step $2" >&2
+    else
+        koto session update "$CHILD" --execution-dir "$top" >/dev/null \
+            || echo "step-group: warning: could not set $CHILD back to run in $top" >&2
+    fi
     [ -d "$wt" ] || return 0
     git worktree remove "$wt" \
         || echo "step-group: warning: left the worktree $wt in place" >&2
@@ -304,9 +341,31 @@ cmd_limit() {
 
 # --- next -----------------------------------------------------------------------
 
+# deps_of <step> <tasks-file>: the steps it waits on.
+deps_of() { jq -r --arg s "$1" '.[] | select(.name == $s) | (.waits_on // [])[]' "$2"; }
+
+# say_ready <session> <steps>: one line a step, naming its child.
+say_ready() {
+    local s
+    for s in $2; do
+        need_child "$1" "$s"
+        echo "step=$s child=$CHILD"
+    done
+}
+
+# say_unlisted <session> <steps>: the steps koto should have started and
+# lists no child for, on stdout and, with what to do, on stderr.
+say_unlisted() {
+    local s
+    for s in $2; do
+        echo "unlisted=$s"
+        echo "step-group: $(sc_unlisted "$1" "$s")" >&2
+    done
+}
+
 cmd_next() {
     local session=$1 limit=$2 tasks=$3
-    local names children n s st open=0 ready="" count=0 held="" dep ok c cs
+    local names n s st open=0 ready="" count=0 held="" unlisted="" dep ok cs
     case "$limit" in [1-6]) ;; *) die 1 "refused limit [$limit]: 1 to 6" ;; esac
     [ -r "$tasks" ] || die 1 "cannot read the tasks file [$tasks]"
     names=$(jq -r '.[].name' "$tasks") || die 1 "the tasks file [$tasks] is not plan-to-tasks.sh output"
@@ -329,19 +388,37 @@ cmd_next() {
     fi
     if [ "$open" -eq 1 ]; then
         echo "group=$n mode=open"
-        for s in $(group_steps); do echo "step=$s child=$session.$s state=$(state_of "$s")"; done
+        for s in $(group_steps); do
+            st=$(state_of "$s")
+            find_child "$session" "$s"
+            echo "step=$s${CHILD:+ child=$CHILD} state=$st"
+            # A step that has landed or stopped needs nothing more of its child.
+            case "$st" in landed|stopped) continue ;; esac
+            [ -n "$CHILD" ] || unlisted="$unlisted $s"
+        done
+        say_unlisted "$session" "$unlisted"
         return 0
     fi
 
-    children=$(koto workflows --children "$session") || die 2 "could not list the children of $session"
     for s in $names; do
-        c="$session.$s"
         [ "$(state_of "$s")" = conflict ] && held="$held $s"
-        printf '%s' "$children" | jq -e --arg c "$c" 'any(.[]; .name == $c)' >/dev/null || continue
-        cs=$(child_state "$c")
-        [ "${cs##* }" = false ] || continue
+        find_child "$session" "$s"
+        # Until the children it waits on have ended, a step isn't due: koto
+        # lists no child for it yet, or, after a leftover of an earlier run
+        # stood in for one of them, lists its child too early. Once they have
+        # ended, a step with no child is reported.
         ok=1
-        for dep in $(jq -r --arg s "$s" '.[] | select(.name == $s) | (.waits_on // [])[]' "$tasks"); do
+        for dep in $(deps_of "$s" "$tasks"); do
+            sc_ended "$CHILDREN" "$dep" || ok=0
+        done
+        [ "$ok" -eq 1 ] || continue
+        if [ -z "$CHILD" ]; then
+            unlisted="$unlisted $s"
+            continue
+        fi
+        cs=$(child_state "$CHILD") || exit $?
+        [ "${cs##* }" = false ] || continue
+        for dep in $(deps_of "$s" "$tasks"); do
             case "$(state_of "$dep")" in ""|landed|stopped) ;; *) ok=0 ;; esac
         done
         [ "$ok" -eq 1 ] || continue
@@ -354,7 +431,7 @@ cmd_next() {
         echo "group=none"
     elif [ "$count" -eq 1 ]; then
         echo "group=$((n + 1)) mode=checkout"
-        for s in $ready; do echo "step=$s child=$session.$s"; done
+        say_ready "$session" "$ready"
     else
         local base steps_json
         base=$(git rev-parse HEAD) || die 2 "not in a git work tree"
@@ -364,9 +441,10 @@ cmd_next() {
             --arg base "$base" --argjson limit "$limit" --arg at "$(now)" \
             '{event: "group", group: $n, steps: $steps, base: $base, limit: $limit, at: $at}')"
         echo "group=$((n + 1)) mode=worktrees"
-        for s in $ready; do echo "step=$s child=$session.$s"; done
+        say_ready "$session" "$ready"
     fi
     for s in $held; do echo "held=$s"; done
+    say_unlisted "$session" "$unlisted"
     return 0
 }
 
@@ -384,6 +462,7 @@ cmd_cut() {
     load "$session"
     in_group "$step" || die 1 "step $step is not in the current group; run next first"
     base=$(git rev-parse --verify --quiet "refs/heads/$shared") || die 1 "no branch $shared"
+    need_child "$session" "$step"
     top=$(git rev-parse --show-toplevel) || die 2 "not in a git work tree"
     root="$(dirname -- "$top")/$(basename -- "$top")-step-worktrees"
     wt="$root/$session.$step"
@@ -405,8 +484,8 @@ cmd_cut() {
         fi
     fi
     wt=$(CDPATH='' cd -- "$wt" && pwd -P) || die 2 "the worktree $wt is not a directory"
-    koto session update "$session.$step" --execution-dir "$wt" >/dev/null \
-        || die 2 "could not set $session.$step to run in $wt"
+    koto session update "$CHILD" --execution-dir "$wt" >/dev/null \
+        || die 2 "could not set $CHILD to run in $wt"
     if [ "$(state_of "$step")" != cut ] || [ "$(field_of "$step" cut worktree)" != "$wt" ]; then
         append "$session" "$(jq -nc --arg s "$step" --arg wt "$wt" --arg b "$branch" --arg base "$base" \
             --arg at "$(now)" '{event: "cut", step: $s, worktree: $wt, branch: $b, base: $base, at: $at}')"
@@ -438,9 +517,10 @@ to_round() {
 }
 
 say_round() {
+    need_child "$1" "$2"
     echo "outcome=round"
     echo "reason=$3"
-    echo "step-group: step $2 lands through a fix round: in the checkout, fix-round.sh start --from $1.$2 --fresh, whose implementation is git merge --ff-only $(field_of "$2" cut branch)" >&2
+    echo "step-group: step $2 lands through a fix round: in the checkout, fix-round.sh start --from $CHILD --fresh, whose implementation is git merge --ff-only $(field_of "$2" cut branch)" >&2
     exit 5
 }
 
@@ -455,7 +535,9 @@ to_staged() {
 # the verification at the rebased head, in the step's worktree.
 recheck() {
     local session=$1 step=$2 shared=$3 wt=$4 sha=$5 started=$6
-    local child="$session.$step" rc=0
+    local child rc=0
+    need_child "$session" "$step"
+    child=$CHILD
     if [ "$started" -eq 0 ]; then
         (cd -- "$wt" && "$WORK_ON/review-level.sh" facts "$child" --shared-branch "$shared" --no-check-line) >&2 \
             || die 2 "review-level.sh facts failed for $child at $sha"
@@ -499,7 +581,7 @@ recheck() {
 
 cmd_land() {
     local session=$1 step=$2 shared=$3
-    local child="$session.$step" st s es wt branch tip old_sha old_base sha cs dirty
+    local child st s es wt branch tip old_sha old_base sha cs dirty
     load "$session"
     view_group_of "$step"
     in_group "$step" || die 1 "step $step is in no recorded group"
@@ -513,16 +595,18 @@ cmd_land() {
         landed) echo "outcome=landed"; exit 0 ;;
         staged) echo "outcome=staged"; exit 0 ;;
         stopped) echo "outcome=stopped"; exit 7 ;;
-        round)
-            sha=$(field_of "$step" round head)
-            if round_done "$child" "$sha"; then
-                echo "outcome=landed"
-                mark_landed "$session" "$step"
-                exit 0
-            fi
-            say_round "$session" "$step" "$(field_of "$step" round reason)"
-            ;;
     esac
+    need_child "$session" "$step"
+    child=$CHILD
+    if [ "$st" = round ]; then
+        sha=$(field_of "$step" round head)
+        if round_done "$child" "$sha"; then
+            echo "outcome=landed"
+            mark_landed "$session" "$step"
+            exit 0
+        fi
+        say_round "$session" "$step" "$(field_of "$step" round reason)"
+    fi
 
     # PLAN order: every earlier step of the group is rebased, held or landed.
     for s in $(group_steps); do
@@ -619,7 +703,8 @@ cmd_check() {
     # A round that finished lands its step, and every rebased step under it.
     for s in $(group_steps); do
         [ "$(state_of "$s")" = round ] || continue
-        if round_done "$session.$s" "$(field_of "$s" round head)"; then
+        need_child "$session" "$s"
+        if round_done "$CHILD" "$(field_of "$s" round head)"; then
             mark_landed "$session" "$s" > "$TMP/marked"
             done_steps="$done_steps$(cat "$TMP/marked")"$'\n'
         else
@@ -647,7 +732,8 @@ cmd_check() {
 
     if [ "$counted" -ge 2 ]; then
         wt=$(field_of "$last" cut worktree)
-        child="$session.$last"
+        need_child "$session" "$last"
+        child=$CHILD
         (cd -- "$wt" && "$WORK_ON/review-level.sh" facts "$child" --shared-branch "$shared" --no-check-line) >&2 \
             || die 2 "review-level.sh facts failed for $child at $top"
         facts=$(koto context get "$child" review_facts.json) || die 2 "could not read review_facts.json from $child"
@@ -655,7 +741,8 @@ cmd_check() {
         [ "$(rank "$floor")" -gt 0 ] || die 2 "review_facts.json in $child has no floor"
         for s in $(group_steps); do
             case "$(state_of "$s")" in staged|landed) ;; *) continue ;; esac
-            lvl=$("$WORK_ON/review-level.sh" level "$session.$s") || die 2 "could not read the level of $session.$s"
+            need_child "$session" "$s"
+            lvl=$("$WORK_ON/review-level.sh" level "$CHILD") || die 2 "could not read the level of $CHILD"
             r=$(rank "$lvl")
             [ "$r" -gt "$max" ] && max=$r
         done

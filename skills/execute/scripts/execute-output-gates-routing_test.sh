@@ -10,7 +10,7 @@
 #   pr_finalization     final_owned_pr          the same lookup (routing)
 #                       owned_pr_body_conformant, settled_commits,
 #                       settled_docs_visibility, deferral_recorded
-#                       rerun_recorded
+#                       rerun_recorded, held_closing_line
 #                                               the output the state presents
 #                       finalization_status: updated, vars.PAUSE_BEFORE_FINALIZE
 #                                               the pause, routed by koto once
@@ -242,6 +242,13 @@ cat > "$FAKE_ROOT/skills/execute/scripts/held/held-own.sh" <<'EOF'
 #!/usr/bin/env bash
 echo https://github.com/acme/widgets/pull/12
 EOF
+cat > "$FAKE_ROOT/skills/execute/scripts/held/held-body.sh" <<EOF
+#!/usr/bin/env bash
+f="$RC_DIR/held-body.sh--\$1"
+rc=0
+[ -f "\$f" ] && rc=\$(cat "\$f")
+exit "\$rc"
+EOF
 cat > "$FAKE_ROOT/skills/execute/scripts/shared-deferral-record.sh" <<EOF
 #!/usr/bin/env bash
 f="$RC_DIR/shared-deferral-record.sh\$1"
@@ -254,7 +261,7 @@ EOF
 # when a child has no stored copy (`review-level.sh rules`), against real
 # sessions.
 mkdir -p "$FAKE_ROOT/scripts/lib" "$FAKE_ROOT/skills/work-on/references"
-cp "$SCRIPT_DIR/ci-fix-tests.sh" "$FAKE_ROOT/skills/execute/scripts/"
+cp "$SCRIPT_DIR/ci-fix-tests.sh" "$SCRIPT_DIR/step-child.sh" "$FAKE_ROOT/skills/execute/scripts/"
 cp "$REAL_ROOT/scripts/lib/test-classify.sh" "$REAL_ROOT/scripts/lib/default-merge.sh" "$FAKE_ROOT/scripts/lib/"
 cp "$REAL_ROOT/skills/work-on/scripts/review-level.sh" "$FAKE_ROOT/skills/work-on/scripts/"
 cp "$REAL_ROOT/skills/work-on/references/review-level-rules.tsv" "$FAKE_ROOT/skills/work-on/references/"
@@ -453,6 +460,7 @@ expect "updated, every gate passing, PAUSE_BEFORE_FINALIZE false" plan_completio
 for key in check-pr-output.sh--pr-body:owned_pr_body_conformant check-branch-output.sh--commits:settled_commits \
            check-branch-output.sh--docs-visibility:settled_docs_visibility \
            shared-rerun-record.sh--session:rerun_recorded \
+           held-body.sh--check:held_closing_line \
            shared-deferral-record.sh--session:deferral_recorded; do
     for rc in 1 2; do
         for p in true false; do

@@ -92,6 +92,10 @@ START_WRITER=0
 # importer"); only skills/coordinate/legacy-import/import.sh sets it, and a
 # structure test holds every script here to that.
 IMPORT_WRITER=0
+# AUTHORITY_WRITER=1 opens core_write_authority, the append to
+# record/authority.jsonl; only authority-refresh.sh sets it, and a structure
+# test holds every script here to that.
+AUTHORITY_WRITER=0
 # A holding's last pushed head (Decision 9; PRD R17) lives beside its row in
 # record/holdings and never in the state a reader is handed: every Holdings write
 # carries each row's value forward by Worker, and only state-write.sh
@@ -431,6 +435,42 @@ core_write_host() {
     rm -rf "$d"
 }
 
+# core_write_authority <lines-file>: append the JSON lines in <lines-file> to
+# the run's record/authority.jsonl, the entries of what the run held and since
+# when (DESIGN-coordinator-authority-on-resume.md, Decision 4). Append-only:
+# the key is read and written whole under the record's write lock, so two
+# appends never lose one another, and no line already there is changed. Needs
+# AUTHORITY_WRITER=1, which only authority-refresh.sh sets (exit 65 without
+# it). An empty file writes nothing. Exits 10 when the session holds no record
+# (no record/meta), 12 when the lock isn't had within CORE_LOCK_WAIT, 11 when
+# the write fails, 2 when a read fails.
+core_write_authority() {
+    local s=${RS_SESSION:-$SESSION} d
+    [ "$AUTHORITY_WRITER" = 1 ] || { echo "$PROG: refused: record/authority.jsonl changes only through authority-refresh.sh" >&2; exit 65; }
+    [ -n "$s" ] || lib_die2 "record/authority.jsonl needs the run's session"
+    [ -s "$1" ] || return 0
+    jq -e . "$1" > /dev/null 2>&1 || lib_die2 "the authority entries aren't JSON lines"
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-authority.XXXXXX") || lib_die2 "mktemp failed"
+    rs_key "$s" record/meta "$d/meta"
+    case $? in
+        0) ;;
+        1) rm -rf "$d"; echo "$PROG: refused: session $s holds no record" >&2; exit 10 ;;
+        *) rm -rf "$d"; lib_die2 "cannot read session $s's record/meta" ;;
+    esac
+    core_lock "$s"
+    rs_key "$s" record/authority.jsonl "$d/old"
+    case $? in
+        0) ;;
+        1) : > "$d/old" ;;
+        *) core_unlock; rm -rf "$d"; lib_die2 "cannot read session $s's record/authority.jsonl" ;;
+    esac
+    { grep . "$d/old"; cat "$1"; } > "$d/next"
+    "$KOTO" context add "$s" record/authority.jsonl --from-file "$d/next" < /dev/null > /dev/null 2> "$d/k.err" \
+        || { echo "$PROG: the record/authority.jsonl write failed: $(lib_scrub < "$d/k.err")" >&2; core_unlock; rm -rf "$d"; exit 11; }
+    core_unlock
+    rm -rf "$d"
+}
+
 # core_compat_meta <session>: the run's template_compat and
 # template_fingerprint as a JSON object for record/meta, from coord-log.sh
 # compat: the compat the table beside the run's plugin lists its fingerprint
@@ -697,7 +737,8 @@ core_koto_why() {
 
 # core_carry <from> <to> [<carrier>] [<chain>]: copy a record, its state and its
 # account, from run <from> into the new run <to> on this host: every record/
-# and legs/ key (PRD R12; Decision 6), but two. record/meta is written fresh
+# and legs/ key (PRD R12; Decision 6), and what an earlier takeover set aside
+# (coord/set-aside.json), but two. record/meta is written fresh
 # (below), with <chain>'s `sessions` and `lineage` (a JSON object, the run
 # chain the opener reads from the source) when given, so the chain lands in
 # that one write. And given <carrier>, the name of the Claude session carrying it,
@@ -752,9 +793,9 @@ core_carry() {
         0) rm -rf "$d"; echo "$PROG: refused: session $to already holds a record" >&2; exit 65 ;;
         *) rm -rf "$d"; lib_die2 "cannot read session $to's record/meta" ;;
     esac
-    rs_list "$from" record/ "$d/rk" && rs_list "$from" legs/ "$d/lk" || { rm -rf "$d"; lib_die2 "cannot list session $from's keys"; }
+    rs_list "$from" record/ "$d/rk" && rs_list "$from" legs/ "$d/lk" && rs_list "$from" coord/set-aside.json "$d/ak" || { rm -rf "$d"; lib_die2 "cannot list session $from's keys"; }
     secs=" $(for p in $RS_SECTIONS; do printf 'record/%s ' "${p#*:}"; done)"
-    jq -r '.[]' "$d/rk" "$d/lk" > "$d/keys" || { rm -rf "$d"; lib_die2 "jq failed"; }
+    jq -r '.[]' "$d/rk" "$d/lk" "$d/ak" > "$d/keys" || { rm -rf "$d"; lib_die2 "jq failed"; }
     # standing_used for the new run, from the entries the carry reads anyway:
     # each one's leading Standing id is collected as it is checked. Key n's
     # value is kept in $d/v.n until the writes below.
@@ -763,8 +804,9 @@ core_carry() {
     while IFS= read -r k; do
         case "$k" in
             record/meta) continue ;;
-            # A rotation's window and its reasoning go with it on a restart.
-            record/host|record/rotation|record/reasoning) ;;
+            # A rotation's window and its reasoning go with it on a restart,
+            # and so do the entries of what the run held and since when.
+            record/host|record/rotation|record/reasoning|record/authority.jsonl) ;;
             record/entries/*|record/posted/*|record/archive/*) [[ $k =~ ^record/(entries|posted|archive)/[0-9]{6}$ ]] || { rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k" >&2; exit 65; } ;;
             record/*) case "$secs" in *" $k "*) ;; *) rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k, not one of the session store's" >&2; exit 65 ;; esac ;;
             legs/*) [[ $k =~ ^legs/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || { rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k" >&2; exit 65; } ;;
@@ -827,6 +869,174 @@ core_carry() {
         || { echo "$PROG: the carry into $to failed at record/meta: $(lib_scrub < "$d/k.err")" >&2; rm -rf "$d"; exit 11; }
     rm -rf "$d"
     [ -z "$crow" ] || printf 'carrier_row=%s\n' "$crow"
+}
+
+# core_fit_carried <session>: make what koto's fence copied into this
+# successor readable here. The fence copies the predecessor's keys as they
+# are, without the checks core_carry makes, and by then the predecessor drives
+# no more, so a record one row of which this version can't read would leave
+# the takeover stuck halfway with the predecessor's questions behind it
+# (tsukumogami/shirabe#2844). Each row and key this version reads stays as
+# written; each one it can't is moved out of the record into the context key
+# coord/set-aside.json, an array of {key, name, value}, never dropped and never
+# reinterpreted:
+#   - a section's row that state-schema.jq refuses, alone or beside the rows
+#     kept before it (an unknown column, a value of another shape, a missing
+#     required cell), and a holding's malformed pushed_head by itself;
+#   - a section that isn't a list, and a record/ key this version doesn't
+#     know. A decisions section keeps a `next` above every id it named;
+#   - a leg key that isn't an object, or names another request or leg than its
+#     own key, an unknown state, or a field that isn't a string (a field it
+#     lacks is no reason: dispatch-common.sh's dc_leg_get serves it); and a
+#     wait_target wait-target.sh can't read, with leg_consumed.
+# An absent cell the schema lets be blank reads as blank, and an absent
+# section as one with no rows, as everywhere. record/meta gets this scope, a
+# `written` time and `pending: false` when it lacks them: no writer is left to
+# finish a write the fence cut short, and `meta:pending` says the last one may
+# be half made. The entries, the rotation, the reasoning, the authority
+# entries, the brief input and telemetry/ are left alone: their readers take
+# each as it stands.
+# The set-aside key is written first and record/meta last, so one cut short is
+# finished by the next call, which keeps what the first set aside. Prints
+# everything set aside for this session, `<section>:<name>` comma-separated,
+# or nothing. Only coordinate-open.sh calls it, with dispatch-common.sh sourced
+# for a leg key's states and fields. Exits 12 another writer holds
+# the record; 65 the record still doesn't read; 11 a write failed; 2 a read
+# failed.
+core_fit_carried() {
+    local s=$1 d k n=0 p
+    d=$(mktemp -d "${TMPDIR:-/tmp}/state-fit.XXXXXX") || lib_die2 "mktemp failed"
+    core_lock "$s"
+    : > "$d/keys"
+    for p in record/ legs/ wait_target coord/set-aside.json; do
+        rs_list "$s" "$p" "$d/list" && jq -r '.[] | select(test("^record/(entries|posted|archive)/") | not)' "$d/list" >> "$d/keys" \
+            || { rm -rf "$d"; lib_die2 "cannot list session $s's $p keys"; }
+    done
+    : > "$d/all"
+    while IFS= read -r k; do
+        "$KOTO" context get "$s" "$k" < /dev/null > "$d/v" 2> "$d/k.err" || { rm -rf "$d"; lib_die2 "cannot read $k: $(lib_scrub < "$d/k.err")"; }
+        jq -c -Rs --arg k "$k" '{key: $k, value: (. as $t | try fromjson catch $t)}' "$d/v" >> "$d/all" || { rm -rf "$d"; lib_die2 "jq failed"; }
+    done < "$d/keys"
+    jq -c -s -L "$HERE" --arg kind "$SCOPE" --arg name "$NAME" --arg now "$(lib_now)" --arg secs "$RS_SECTIONS" \
+        --arg re "$DC_RE_LEG_STATE" --arg lf "$DC_LEG_FIELDS" '
+        include "state-schema";
+        def base: {scope: {kind: $kind, name: $name}, written: $now};
+        def good: try (normalize_state([]) | true) catch false;
+        def bare($f): if $f == "holdings" then map(if type == "object" then del(.pushed_head, .identity) else . end) else . end;
+        def reads($f): . as $v | base + {($f): ($v | bare($f))} | good;
+        def rowname($f): (if type == "object"
+            then [{holdings: (.worker // .unit), run: .key, standing: .standing, work: .item, decisions: .decision,
+                   deferrals: .deferral, side_effects: .action, reversals: .reversed, holds: .on}[$f] | strings, (numbers | tostring)][0]
+            else null end) // "";
+        # A row list, each row kept when it reads beside those kept before it.
+        def fit_rows($f; reads_with): . as $rows
+            | reduce range(length) as $i ({keep: [], drop: []};
+                ($rows[$i]) as $r
+                | (if $f == "holdings" and ($r | type) == "object" and ($r | has("pushed_head"))
+                       and ($r.pushed_head // "" | type == "string" and test("^([0-9a-f]{40})?$") | not)
+                   then {row: ($r | del(.pushed_head)), part: $r.pushed_head} else {row: $r} end) as $c
+                | (.keep + [$c.row]) as $try
+                | if ($try | reads_with)
+                  then .keep = $try | if $c | has("part") then .drop += [{name: "\($r | rowname($f)).pushed_head", value: $c.part}] else . end
+                  else .drop += [{name: (($r | rowname($f)) | if . == "" then "row\($i + 1)" else . end), value: $r}] end);
+        def ids: [.. | objects | .decision? | (numbers, (strings | select(test("^[0-9]{1,6}$")) | tonumber))];
+        def fit_decisions: . as $d
+            | ([$d | if type == "object" then .next else empty end | numbers | floor | select(. < 1000000)] + [$d | ids[] + 1] + [1] | max) as $next
+            | ([$d | if type == "object" then .entries else empty end | arrays][0] // []) as $rows
+            | ($rows | fit_rows("decisions"; . as $e | base + {decisions: {next: $next, entries: $e}} | good)) as $f
+            | ({next: $next, entries: $f.keep}) as $plain
+            | if ($d | type) != "object" then {value: $plain, drop: [{name: "all", value: $d}]}
+              else ($plain + ($d | with_entries(select(.key == "archived" or .key == "kept")))) as $whole
+                | (if base + {decisions: $whole} | good then $whole else $plain end) as $value
+                | {$value, drop: ($f.drop + (if ($value | del(.entries)) == ($d | del(.entries)) then []
+                    else [{name: "fields", value: ($d | del(.entries))}] end))} end;
+        ($secs | split(" ") | map(split(":") | {("record/" + .[1]): .[0]}) | add) as $field
+        | (map({(.key): .value}) | add // {}) as $in
+        | reduce (.[] | select(.key != "coord/set-aside.json")) as $k ({set: {}, drop: [], aside: []};
+            $k.key as $key | $k.value as $v | $field[$key] as $f
+            | if $f == "decisions" then
+                (if $v | reads($f) then . else ($v | fit_decisions) as $r
+                    | .set[$key] = $r.value | .aside += [$r.drop[] | . + {key: $key}] end)
+              elif $f != null then
+                (if ($v | type) != "array" then .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}]
+                 elif ($v | reads($f)) and ($f != "holdings"
+                     or all($v[]; (.pushed_head // "") | type == "string" and test("^([0-9a-f]{40})?$"))) then .
+                 else ($v | fit_rows($f; reads($f))) as $r
+                    | .set[$key] = $r.keep | .aside += [$r.drop[] | . + {key: $key}] end)
+              elif $key == "record/meta" then
+                (if ($v | type) == "object" then $v else {} end) as $m
+                | ($m + {scope: base.scope, pending: false}
+                    | if (.written | type) == "string" then . else .written = $now end
+                    | if (.standing_used | type) == "number" then .
+                      else .standing_used = ([0] + [$in["record/standing"] | arrays[] | objects | .standing | strings
+                          | select(test("^s[0-9]{1,6}$")) | .[1:] | tonumber] | max) end) as $n
+                | if $n == $v or $n == ({pending: false} + $m + {standing_used: $n.standing_used}) then .
+                  else .set[$key] = $n
+                    | .aside += [(if ($v | type) != "object" then {name: "all"} elif $m.scope != $n.scope then {name: "scope"}
+                          elif $m.pending == true then {name: "pending"} else {name: "fields"} end) + {key: $key, value: $v}] end
+              elif $key == "record/host" then
+                (if ($v | type) == "object" then . else .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}] end)
+              elif $key == "record/rotation" or $key == "record/reasoning" or $key == "record/authority.jsonl" then .
+              elif $key | startswith("record/") then .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}]
+              elif $key | test("^legs/[^/]+/[^/]+$") then
+                ($key | split("/")) as $n
+                | (if ($v | type) == "object" and ($v.request // $n[1]) == $n[1] and ($v.leg // $n[2]) == $n[2]
+                       and ($v.state | . == null or (type == "string" and test($re)))
+                       and all(("topic", ($lf | split(" ")[])) as $f | $v[$f]; . == null or type == "string")
+                   then . else .drop += [$key] | .aside += [{key: $key, name: "all", value: $v}] end)
+              elif $key == "wait_target" then
+                (if ($v | type) == "object" and ($v.path | type) == "string"
+                       and ($v.path != "leg" or (($v.request | type == "string" and test("^[a-z0-9_][a-z0-9_-]{0,63}$"))
+                            and ($v.leg | type == "string" and test("^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$"))))
+                   then . else .drop += ["leg_consumed", $key] | .aside += [{key: $key, name: "all", value: $v}] end)
+              else . end)
+        | . as $out
+        # Every section together, as a reader takes them.
+        | if (reduce ($field | to_entries[]) as $e (base;
+                ($out.set[$e.key] // (if ($out.drop | index($e.key)) then null else $in[$e.key] end)) as $v
+                | if $v == null then . else .[$e.value] = ($v | if $e.value == "holdings" then bare("holdings") else . end) end) | good)
+          then . else error("the fitted record does not read") end
+        # What an earlier takeover set aside and nobody has settled stays, and
+        # each item keeps a label of its own, which set-aside.sh settles it by.
+        | def item: type == "object" and (.key | type) == "string" and (.name | type) == "string";
+          $in["coord/set-aside.json"] as $was
+        | .aside += (if $was == null then [] elif ($was | type) != "array" then [{key: "coord/set-aside.json", name: "all", value: $was}]
+                     else [$was[] | select(item | not) | {key: "coord/set-aside.json", name: "item", value: .}] end)
+        | .all = (reduce (.aside[] | .name |= .[0:80]) as $a ([$was | arrays[] | select(item)]; . as $have
+                | if any($have[]; .key == $a.key and .value == $a.value and (.name == $a.name or (.name | startswith($a.name + "-")))) then .
+                  else . + [first(($a.name, (range(2; 10000) | "\($a.name)-\(.)")) as $n | ($a + {name: $n})
+                      | aside_label as $l | select(any($have[]; aside_label == $l) | not))] end) | sort)
+        | .names = [.all[] | aside_label]' \
+        "$d/all" > "$d/fit" 2> "$d/k.err" \
+        || { echo "$PROG: refused: session $s's carried record couldn't be made readable: $(lib_scrub < "$d/k.err" | head -3)" >&2; rm -rf "$d"; exit 65; }
+    if [ "$(jq '.aside | length' "$d/fit")" != 0 ]; then
+        jq -c '.all' "$d/fit" > "$d/v"
+        core_fit_put "$s" coord/set-aside.json "$d"
+        while IFS= read -r k; do
+            "$KOTO" context exists "$s" "$k" < /dev/null > /dev/null 2>&1 || continue
+            "$KOTO" context remove "$s" "$k" < /dev/null > /dev/null 2> "$d/k.err" \
+                || { echo "$PROG: $k, set aside, couldn't be removed: $(lib_scrub < "$d/k.err")" >&2; rm -rf "$d"; exit 11; }
+        done <<EOF
+$(jq -r '.drop[]' "$d/fit")
+EOF
+        while IFS= read -r k; do
+            [ -n "$k" ] || continue
+            jq -c --arg k "$k" '.set[$k]' "$d/fit" > "$d/v"
+            core_fit_put "$s" "$k" "$d"
+        done <<EOF
+$(jq -r '.set | (keys - ["record/meta"])[], (if has("record/meta") then "record/meta" else empty end)' "$d/fit")
+EOF
+    fi
+    core_unlock
+    jq -r '.names | join(",")' "$d/fit"
+    rm -rf "$d"
+}
+# core_fit_put <session> <key> <dir>: core_fit_carried's write of <dir>/v.
+core_fit_put() {
+    "$KOTO" context add "$1" "$2" --from-file "$3/v" < /dev/null > /dev/null 2> "$3/k.err" && return 0
+    echo "$PROG: the write of $2 into $1 failed: $(lib_scrub < "$3/k.err")" >&2
+    rm -rf "$3"
+    exit 11
 }
 
 # core_validate <state-file> [<out>]: the state's JSON checked by

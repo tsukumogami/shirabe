@@ -313,7 +313,7 @@ fi
 # --- the scripts, against the stand-in -----------------------------------------------
 
 mkdir -p "$WORK/tree/skills/execute/scripts" "$WORK/tree/skills/plan/scripts" "$WORK/tree/skills/work-on/scripts" "$WORK/bin"
-for f in park.sh park-lib.sh parked-state.sh; do cp "$SCRIPT_DIR/$f" "$WORK/tree/skills/execute/scripts/"; done
+for f in park.sh park-lib.sh step-child.sh parked-state.sh; do cp "$SCRIPT_DIR/$f" "$WORK/tree/skills/execute/scripts/"; done
 # The authority rule is /work-on's decide-first-gate.sh --answer, which reads
 # koto's decision records this stand-in koto does not keep; its stand-in prints
 # what the case wrote to authority/<identity>. The rule itself is walked with
@@ -370,10 +370,10 @@ children() {
         IFS=: read -r st term rs q <<EOF
 ${c#*=}
 EOF
-        # koto's own list carries each child's outcome; parked-state.sh's
-        # cheap path reads it.
-        list=$(printf '%s' "$list" | jq -c --arg n "$name" --arg r "$rs" --argjson t "$term" \
-            '. + [{name: $n, outcome: (if $t | not then "running" elif $r == "failure" then "failure" elif $r == "success" then "success" else "skipped" end)}]')
+        # koto's own list carries each child's step and outcome;
+        # parked-state.sh reads both.
+        list=$(printf '%s' "$list" | jq -c --arg n "$name" --arg s "${c%%=*}" --arg r "$rs" --argjson t "$term" \
+            '. + [{name: $n, task_name: $s, outcome: (if $t | not then "running" elif $r == "failure" then "failure" elif $r == "success" then "success" else "skipped" end)}]')
         jq -cn --arg s "$st" --argjson t "$term" --arg r "$rs" --arg q "${q:-}" \
             '{current_state: $s, is_terminal: $t}
              + (if $r == "none" then {} else {result: ({status: $r} + (if $q == "" then {} else {payload: {outcome: "waiting", question: $q}} end))} end)' \

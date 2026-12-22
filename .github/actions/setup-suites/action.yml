@@ -15,7 +15,7 @@ description: >-
 # often the action runs there: the first install exports a marker through
 # GITHUB_ENV (SHIRABE_CI_TSUKU, SHIRABE_CI_KOTO), and a later run of this
 # action, or of setup-floor-koto, sees it and skips the step. A job that
-# installed the newest koto here can't then install the floor release: one
+# installed koto here can't then install the floor release: one
 # job runs its suites on one koto, and setup-floor-koto refuses the mix.
 #
 # Retried downloads. A command download (the yq fetch with its checksum
@@ -285,7 +285,7 @@ runs:
         set -euo pipefail
         . "$GITHUB_ACTION_PATH/retry-download.sh"
         retry_download koto latest tsuku install -y
-        echo "SHIRABE_CI_KOTO=newest" >> "$GITHUB_ENV"
+        echo "SHIRABE_CI_KOTO=suites" >> "$GITHUB_ENV"
 
     # The suites skip their engine cases with exit 0 when koto is absent.
     # This fails the job instead, and also when koto is older than the floor.
