@@ -24,14 +24,20 @@ The check closes step 14 of
 - **The owner didn't type the command in the three sessions.** The plan had the
   owner type `/shirabe:pending` at the top coordinator, at a lane's manager and
   at a worker. The owner typed it twice, both times in the session one level
-  above the tree, where it listed exactly the five questions. That
-  session is the manager that ran this check. It ran
+  above the tree. The first time, the session followed the skill and listed at
+  its coordinate run: a complete list with no questions. It then read again at
+  its own anchor and got exactly the five. The second time it went straight to
+  the anchor and got the five. The empty first list is
+  [#2942](https://github.com/tsukumogami/shirabe/issues/2942), still open.
+
+  That session is the manager that ran this check. It ran
   `shirabe question pending` at each of the three sessions itself. Those three
-  outputs are the ones kept here; the owner's two aren't.
+  outputs are the ones kept here; the lists from the owner's two tries aren't.
 - **The owner accepted that as the check.** Asked in a question prompt whether it
-  counts, with the difference spelled out, the owner chose "Count it". koto reads
-  that answer as verified. The three outputs kept here were taken a few minutes
-  after that question was raised.
+  counts, with the difference spelled out, the owner chose "Count it". They had
+  been told in chat about the empty first list before that. koto reads the answer
+  as verified. The three outputs kept here were taken a few minutes after that
+  question was raised.
 - **The five dogfooding events of step 14 weren't run.** This check says nothing
   about them.
 
@@ -184,7 +190,7 @@ for the lists above didn't have.
 | Cleaning up a superseded run quietly reopened questions its successor had answered ([koto#1101](https://github.com/tsukumogami/koto/issues/1101)). | Closed by [koto#1151](https://github.com/tsukumogami/koto/pull/1151), `c733f8b02`; not in 0.59.1 |
 | Three smaller points left from the review of koto#1151. | Open: [koto#1160](https://github.com/tsukumogami/koto/issues/1160) |
 | Another host still lists a question that a lane's successor answered. | Open: [koto#1124](https://github.com/tsukumogami/koto/issues/1124) |
-| A listing taken at a coordinator's run misses questions below the session's anchor and still reads complete. It didn't change the three lists above. | Open: [#2942](https://github.com/tsukumogami/shirabe/issues/2942) |
+| A listing taken at a coordinator's run misses questions below the session's anchor and still reads complete. The owner's first typed `/shirabe:pending` hit it and listed no questions. It didn't change the three lists above. | Open: [#2942](https://github.com/tsukumogami/shirabe/issues/2942) |
 
 ### Handing a lane over
 
@@ -203,14 +209,14 @@ for the lists above didn't have.
 | Finding | Settled by |
 |---------|------------|
 | Listing and prompting for the owner's questions timed out at 25 seconds on a busy store ([#2746](https://github.com/tsukumogami/shirabe/issues/2746)). | Closed. [#2747](https://github.com/tsukumogami/shirabe/pull/2747), `58d74cf84`, lists what is readable when the read stops at its cap. |
-| The top session's listing took 16.7 to 23.5 seconds early on, and 18.9 seconds on 2026-12-20. | Not settled. [koto#954](https://github.com/tsukumogami/koto/issues/954) and [koto#889](https://github.com/tsukumogami/koto/issues/889), about the same slow read, are closed, and no open issue tracks the time. |
+| The top session's listing took 16.7 to 23.5 seconds early on, and 18.9 seconds on 2026-12-20. | Open: [koto#1166](https://github.com/tsukumogami/koto/issues/1166). [koto#954](https://github.com/tsukumogami/koto/issues/954) and [koto#889](https://github.com/tsukumogami/koto/issues/889), earlier issues about slow decision reads, are closed. |
 | `shirabe question answer` couldn't record the owner's pick, because the same slow read used up the time all its reads share. | Open: [#2941](https://github.com/tsukumogami/shirabe/issues/2941) |
 
 ### How the questions look to the owner
 
 | Finding | Settled by |
 |---------|------------|
-| The seeded questions looked like real ones to the owner in other tools. The text of a test question should start "TEST FIXTURE, don't answer". | Not settled; no issue filed |
+| The seeded questions looked like real ones to the owner in other tools. | Settled by [#2943](https://github.com/tsukumogami/shirabe/pull/2943), which adds this record: the [question commands guide](../../guides/question-commands.md#shirabe-question-raise) now has a test question's text start with "TEST FIXTURE, don't answer". |
 | bunki, the desktop app, lists the owner's questions but can't answer them from the screen. | Open: [bunki#186](https://github.com/tsukumogami/bunki/issues/186) |
 | bunki shows a finished asker as unknown, and links a carried question to the earlier manager. | Open: [bunki#187](https://github.com/tsukumogami/bunki/issues/187) |
 | bunki shows a question whose pull request has merged as still waiting, because koto's record still holds it open. | Open: [bunki#191](https://github.com/tsukumogami/bunki/issues/191) |

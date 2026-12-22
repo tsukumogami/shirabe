@@ -1267,10 +1267,13 @@ beforehand. All three matched:
 - **One machine.** The owner dropped the second machine on 2026-12-16, so the
   check says nothing about listing across machines.
 - **Who ran it.** The owner typed `/shirabe:pending` twice, in the session one
-  level above the tree, where it listed exactly the five. That
-  session, which managed the check, ran `shirabe question pending` at the three
-  sessions itself. Asked in a prompt whether that counts, with the difference
-  spelled out, the owner chose "Count it".
+  level above the tree. The first time, the session listed at its coordinate run
+  and got a complete list with no questions, which is #2942; it then read again
+  at its own anchor and got exactly the five. The second time it went straight to
+  the anchor and got the five. That session, which managed the check, ran
+  `shirabe question pending` at the three sessions itself. Told in chat about the
+  empty first list, then asked in a prompt whether the check counts, with the
+  difference spelled out, the owner chose "Count it".
 - **An earlier run didn't match.** The lane's worker questions were missing at the
   manager that had taken the lane over. tsukumogami/niwa#1351 fixed the cause in
   niwa v0.64.0, and the link in the test tree was repaired by hand.
@@ -1281,10 +1284,11 @@ beforehand. All three matched:
   unticked too.
 
 **Findings**: the [live proof record](../measurement/fleet-pending-live-proof/README.md)
-lists each one with the commit or issue that settles it, beside the versions, the
-tree, the five questions and the three outputs. Two have neither: how long the top
-session's listing takes, and test questions that look real to the owner. That
-leaves the findings criteria unticked as well.
+lists each one with the change that fixes it or the issue filed for it, beside the
+versions, the tree, the five questions and the three outputs. Both findings
+criteria stay unticked all the same. The first wants the list in the issue that
+tracks the run, and it is in that record instead. The second wants a verdict on
+each criterion marked (observed), and this check gave none.
 
 **Goal**: On the released koto and shirabe that carry steps 1 to 13, real work in the tsukumogami organization is run through one reporting chain (a worker under a manager under a director) and one unattended worker with no coordinator, and the decision record shows the five events R34 names. Every finding from the run is fixed or filed before the work is closed.
 

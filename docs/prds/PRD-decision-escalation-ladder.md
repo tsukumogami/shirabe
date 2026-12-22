@@ -336,8 +336,9 @@ depending on another pending question is held until that one is answered, and
 a dependency that would form a cycle is refused when it is recorded.
 
 **R20. Ask any session.** The person can ask any session what is pending at
-and below it, and what is pending for them, and resolve those questions in
-that session.
+and below it, questions waiting on them included, and resolve those questions
+in that session. A question from another tree isn't listed;
+[PRD-fleet-pending-scope](PRD-fleet-pending-scope.md) sets the scope.
 
 **R20a. One command, in any session.** A single command runs the whole
 procedure on demand in any session, whether or not a workflow drives that
