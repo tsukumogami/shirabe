@@ -389,8 +389,8 @@ directive text that states the old rules changes with them, which is not a
 structural change.
 
 The on-demand command is a small skill whose body is a single shared command
-(Decision 5): read what is open at and below this session and what is open for
-the person, apply settle-or-pass-up to each question addressed to this
+(Decision 5): read what is open at and below this session, the questions there for
+the person included, apply settle-or-pass-up to each question addressed to this
 session, and present the rest when the person started the turn. It needs no
 koto session of its own: a session with no workflow is still a position
 through its dispatch anchor. A template-driven coordinator reaches the same
@@ -684,8 +684,8 @@ shirabe wraps those in one command family, `shirabe question`, which is the
 only writer and the only renderer. `raise` validates the content and refuses a
 question with a part missing or over the size bound; `pass-up`, `settle`,
 `withdraw` and `answer` record the matching entries; `pending` lists what is
-open at and below a session, the owner's questions there included; `render` turns a recorded
-question into the text and options of a question prompt, and because it is a
+open at and below a session, the owner's questions there included; `render`
+turns a recorded question into the text and options of a question prompt, and because it is a
 pure function of the stored bytes, a question presented after a context loss is
 identical to the one that would have been presented before. `answer` records
 the owner's choice as `person:owner` only when given the call pointer of the
@@ -817,7 +817,7 @@ decide when those run. Nothing above koto stores a question, and nothing but
 | `settle` | For a question addressed to this session, writes an `answer` with outcome `answered` and a session decider. For the raiser's own question, writes an `answer` with outcome `settled`, citing an earlier answer or evidence. A provisional decision on a contested call that raised no question is a `judgment` with `result` `provisional`, carrying the cheap-or-costly judgment in its text. |
 | `withdraw` | Records the raiser's withdrawal with a reason. |
 | `answer` | Records the owner's answer as `person:owner`. Requires the call pointer of an answered question prompt and an attended run, and hands the pointer to koto, which verifies it before writing (see the koto components). Copies the question, option labels and answer; cites the owner's earlier answer when one exists. Without a pointer it refuses and names `settle` with an owner note as the way to record a relayed claim. |
-| `pending` | Lists open questions at and below the session and those for `owner`, ordered by recorded waiting work items, then age, then identity, with dependent questions held. Also lists the owner's answers given at and below the session that it has not marked seen. |
+| `pending` | Lists open questions at and below the session, those for `owner` included, ordered by recorded waiting work items, then age, then identity, with dependent questions held. Also lists the owner's answers given at and below the session that it has not marked seen. |
 | `render` | Produces the prompt text and options for up to four questions from their stored content. Deterministic. |
 | `seen` | Records that this session has read an owner answer given below it, as a `judgment` in this session whose basis names the answer. Ratifies nothing. An owner answer is unseen by a session while no decision in that session's run names it as a basis. |
 | `precedent` | Lists the owner's answers in the session's chain, optionally by label. |

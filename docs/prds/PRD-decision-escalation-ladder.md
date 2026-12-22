@@ -328,8 +328,8 @@ recorded question: its context, the problem, the question, the recommendation
 first, and each alternative with its reason. The prompt can be understood
 without any text printed before it.
 
-**R19. Together, by impact.** A session presents everything pending for the
-person, up to four questions per prompt, and continues until none are left.
+**R19. Together, by impact.** A session presents every question waiting on
+the person at and below it, up to four per prompt, until none are left.
 Questions are ordered by the number of work items recorded as waiting on each,
 most first, then oldest first, then by identity. A question recorded as
 depending on another pending question is held until that one is answered, and
@@ -603,8 +603,8 @@ that record or list must show.
   two, in descending order of recorded waiting work items, then oldest first,
   then by identity; a question recorded as depending on another is not
   presented before that one is answered; recording a dependency that would
-  form a cycle is refused; presenting continues until the read of what is open
-  for the person returns nothing. (R19)
+  form a cycle is refused; presenting continues until no question at or below
+  the session is waiting on the person. (R19)
 - [ ] (checked) A session asked for what is pending returns the open
   questions at and below it, those waiting on the person included, and none
   from another tree. (R20)
@@ -762,8 +762,8 @@ provisionally and costly ones are raised.
 
 **Everything pending, four at a time, by impact.** One at a time, the current
 coordinator rule, takes many round trips for a long list. R19 requires
-everything pending for the person to be presented. Impact is the count of work items recorded as
-waiting, so the order is a fact and not an estimate.
+everything pending for the person at and below the session to be presented.
+Impact is the count of work items recorded as waiting, so the order is a fact and not an estimate.
 
 **Needs share the record.** Keeping needs apart, as today, gives the person
 two places to look for what is waiting on them.
