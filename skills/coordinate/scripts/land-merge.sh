@@ -192,7 +192,7 @@ EOF
 }
 
 # SENT_KEY says which merge's event went out, so a run repeated after a cut
-# sends the event only when the cut lost it. It is written after the event: a
+# skips the event once this key records it. It is written after the event: a
 # cut between the two sends it twice, where the other order would lose it.
 SENT_KEY=coord/land_merge.json
 keep_sent() {

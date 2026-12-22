@@ -264,7 +264,8 @@
 # no row for the topic (--read and --merge-row only; --check-row: the row
 # stands), or no holding keeps the session name (--by-session); 3 two or more
 # holdings keep it (--by-session); 2 a read failed, --retire's teardown
-# check couldn't run, or its worker listing couldn't be read; 10 refused (no found
+# check couldn't run, its worker listing couldn't be read, or its trace
+# (coord/retired/<topic>.json) couldn't be kept or isn't one it wrote; 10 refused (no found
 # record, the session holds no record of this scope, provenance, a directed
 # transition, or a writing session that isn't the record's driver); 12 the record changed
 # between this script's read and its write (record-changed: run it again); 11
@@ -527,7 +528,8 @@ strand|retire)
                 exit 0
             fi
             # Cut inside the record's write: written again below, as an owed
-            # retirement is, with nothing after it.
+            # retirement is; the leg and entry steps after it find what is
+            # already done.
             RETIRE_OWED=true
         fi
         if [ "$RETIRE_OWED" = true ]; then

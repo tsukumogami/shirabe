@@ -4,8 +4,8 @@
 #
 # cut_run <before|after> <glob> <command> [args...]
 #     Runs the command in a process group of its own with a shim for koto, gh
-#     and niwa (or for each word of CUT_CMDS) first on PATH. Each shim passes
-#     its call on to the command PATH named before, until the call whose line
+#     and niwa first on PATH. Each shim passes its call on to the command PATH
+#     named before, until the call whose line
 #     (`koto context add s k ...`, one space between words) matches <glob>:
 #     then it kills the whole group with SIGKILL, before the call is made or
 #     after it returned, as a cut session would. CUT_NTH=<n> takes the nth
@@ -23,7 +23,7 @@ cut_run() {
     shift 2
     mkdir -p "$T/cut/bin"
     rm -f "$T/cut/hit" "$T/cut/n" "$T/cut/pid"
-    for c in ${CUT_CMDS:-koto gh niwa}; do
+    for c in koto gh niwa; do
         [ -x "$T/cut/bin/$c" ] && continue
         cat >"$T/cut/bin/$c" <<'SHIM'
 #!/usr/bin/env bash

@@ -153,7 +153,8 @@
 #      re-dispatched under a new topic, by the coordinator's choice).
 #      `dispatching`: an earlier run
 #      stopped partway. When `niwa list --json` shows the topic's session, go
-#      to step 7 and confirm; otherwise re-check and re-render the brief
+#      to step 7 and confirm, with the ids niwa printed taken from the cut
+#      run's owed marker when it got as far as writing one; otherwise re-check and re-render the brief
 #      (steps 3 and 4, reusing the recorded return path, so no second leg) and
 #      launch at step 6. This applies within the dispatch of the same topic
 #      in the same run; once dispatch_check has seen the row, it refuses the
@@ -283,8 +284,10 @@
 #      listing row when the confirm came from the listing. A field the run
 #      doesn't have is left out. Nothing that launches no worker (already
 #      dispatched, --rebrief, --releg, --releg-imported, a sent execution)
-#      sends it, except a run that finishes an owed marker: it sends the
-#      event the cut run owed.
+#      sends it, except a run that finishes what a cut run left, which sends
+#      the event the cut run owed: one on a `dispatched` holding with an owed
+#      marker, or one on a `dispatching` holding whose session niwa lists,
+#      with or without a marker.
 #      Before the row reads `dispatched`, what comes after it (the ids niwa
 #      printed, the time the leg was opened, the roadmap) is kept in context
 #      key coord/dispatch_owed/<topic>.json (owed_keep), and marked done at the
@@ -561,7 +564,10 @@
 #      execution's, a /shirabe:deliver or /shirabe:scope brief for a unit
 #      whose scoping landed (pick's follow_up), a new dispatch of a roadmap
 #      unit that records no issue (pick's `"issue": null`), or a new dispatch whose
-#      `continues` names no stranded holding of its unit; nothing written
+#      `continues` names no stranded holding of its unit; nothing written.
+#      A plain dispatch whose grant is refused exits 0 instead when the
+#      topic's holding reads `dispatching` or `dispatched` and it finishes
+#      what a cut run owed for a worker that run launched (grant_refused)
 #   2  usage, mismatched topic, no workspace root, a failed read or write,
 #      or, on the worker path, coord-log.sh run-facts that can't be read
 #      (names its exit) where a coordinate brief or a role_change needs it
@@ -975,7 +981,8 @@ authority_read() {
 # grant_refused: the fresh read doesn't allow the grant, and the reason is on
 # stderr. The run ends here, exit 1, before it takes a lock or writes to the
 # holding (authority_read has already recorded the fresh read on the run's
-# authority entries), unless the topic's holding reads `dispatching` or
+# authority entries), unless this is a plain dispatch (not --successor,
+# --rebrief or --releg) and the topic's holding reads `dispatching` or
 # `dispatched`: an earlier run may have launched the worker and been cut
 # before it finished, and finishing passes no authority on. Such a run goes
 # on holding no authority: it makes the briefs directory, takes the topic's
@@ -1704,7 +1711,8 @@ STATUS=""
 # as the rationale) and a one-leg request is opened, admitting the entry
 # point's templates and pinning its inputs; otherwise the open requests are
 # abandoned all the same and the return path is `message`. OPENED_AT is the Unix time the request was opened, for the
-# dispatched event; a run that opens none leaves it empty.
+# dispatched event; a run that opens none leaves it empty, unless it finishes
+# an owed marker, from which owed_load sets it.
 OPENED_AT=""
 
 # dispatch_leg <entry> <positional>: print the leg a worker on <entry> is
@@ -2574,7 +2582,9 @@ pick_sends_execution() {
 # kept in context key coord/dispatch_owed/<topic>.json before that row is
 # written: niwa's output is the run's own and a cut loses it. `owed` is true
 # until all of it is done. The marker names the return path and the session it
-# was written for, so one left by another dispatch of the topic is never used.
+# was written for: a run confirming a listed session uses it only when both
+# match, and a run on a `dispatched` holding only when the return path matches
+# the row's.
 # A marker that can't be written or read is never fatal: the worker is
 # launched either way, as keep_identity treats a key it can't write.
 OWED_KEY="coord/dispatch_owed/$TOPIC.json"
@@ -2811,12 +2821,15 @@ keep_identity() {
 }
 # send_dispatched: the dispatched event (the header's step 7), from what the
 # run already holds: the holding row, the leg this run opened, niwa's output,
-# the listing row find_session kept and coord/pick.json. It reads nothing new.
+# the listing row find_worker or find_session kept, and coord/pick.json. It
+# reads nothing new.
 # Each field the run doesn't have is left out, and the helper runs as a child
 # with no stream of this script's, its status ignored, so the confirm's output
-# and exit code are the same whatever it does. A resumed run reaches confirm
-# before UNITS_FILE and LOG are set, unless it finishes an owed marker, from
-# which owed_load sets both.
+# and exit code are the same whatever it does. A resumed run that finds its
+# worker listed reaches confirm with UNITS_FILE and LOG unset, unless owed_load
+# set them from an owed marker (LOG only when the cut run had niwa's output);
+# a run finishing an owed marker on a `dispatched` holding has them the same
+# way and reaches this through after_dispatched alone.
 RE_MILESTONE_TAG='^[A-Za-z0-9][A-Za-z0-9 _.#/-]{0,63}$'
 RE_ISSUE_REF='^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*#[1-9][0-9]*$'
 send_dispatched() {
