@@ -684,7 +684,7 @@ shirabe wraps those in one command family, `shirabe question`, which is the
 only writer and the only renderer. `raise` validates the content and refuses a
 question with a part missing or over the size bound; `pass-up`, `settle`,
 `withdraw` and `answer` record the matching entries; `pending` lists what is
-open at and below a session and for the owner; `render` turns a recorded
+open at and below a session, the owner's questions there included; `render` turns a recorded
 question into the text and options of a question prompt, and because it is a
 pure function of the stored bytes, a question presented after a context loss is
 identical to the one that would have been presented before. `answer` records

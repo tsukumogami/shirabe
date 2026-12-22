@@ -1285,10 +1285,11 @@ beforehand. All three matched:
 
 **Findings**: the [live proof record](../measurement/fleet-pending-live-proof/README.md)
 lists each one with the change that fixes it or the issue filed for it, beside the
-versions, the tree, the five questions and the three outputs. Both findings
-criteria stay unticked all the same. The first wants the list in the issue that
-tracks the run, and it is in that record instead. The second wants a verdict on
-each criterion marked (observed), and this check gave none.
+versions, the tree, the five questions and the three outputs. All three
+findings criteria stay unticked all the same. The first wants the list in the
+issue that tracks the run, and it is in that record instead. The second wants a
+verdict on each criterion marked (observed), and this check gave none. The third
+wants the run's cost to the owner, which this check didn't measure.
 
 **Goal**: On the released koto and shirabe that carry steps 1 to 13, real work in the tsukumogami organization is run through one reporting chain (a worker under a manager under a director) and one unattended worker with no coordinator, and the decision record shows the five events R34 names. Every finding from the run is fixed or filed before the work is closed.
 

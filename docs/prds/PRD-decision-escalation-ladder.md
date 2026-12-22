@@ -606,7 +606,8 @@ that record or list must show.
   form a cycle is refused; presenting continues until the read of what is open
   for the person returns nothing. (R19)
 - [ ] (checked) A session asked for what is pending returns the open
-  questions at and below it and those addressed to the person. (R20)
+  questions at and below it, those waiting on the person included, and none
+  from another tree. (R20)
 - [ ] (checked) The command of R20a, run in a session that no workflow
   drives, lists the open questions at and below it, records a settle or a
   pass-up for each one addressed to that session, and presents the remainder
