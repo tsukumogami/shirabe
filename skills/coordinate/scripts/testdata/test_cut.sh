@@ -1,6 +1,10 @@
 # test_cut.sh -- stops a script part way through, for a suite's cases that cut a
-# script and run it again. Sourced by a *_test.sh after testdata/test-lib.sh or
-# testdata/board/helpers.sh, which set $T. Not shipped behaviour.
+# script and run it again. Not shipped behaviour. Sourced by a *_test.sh, which
+# must have set $T, its scratch directory, first. testdata/test-lib.sh sets it
+# for pick-facts, state-holding and teardown-defect, and for
+# checks-route_engine through testdata/coordinate-engine-lib.sh;
+# dispatch-worker, land-merge and teardown-pass set their own
+# (testdata/board/helpers.sh sets none).
 #
 # cut_run <before|after> <glob> <command> [args...]
 #     Runs the command in a process group of its own with a shim for koto, gh
