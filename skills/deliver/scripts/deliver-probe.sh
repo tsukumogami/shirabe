@@ -26,10 +26,11 @@
 # The head branch is the topic branch /scope published, named from the
 # checked-out one with held-lib.sh's held_branch_name, the rule
 # publish-scoping-pr.sh pushes under: a niwa worktree's local session/<hex> is
-# docs/<topic> on origin, and any other branch keeps its own name. On a
-# /deliver run /execute adopts that branch's PR for a single-pr PLAN (no
-# impl/<slug> branch is cut), and a coordinated PLAN's coordination PR is the
-# same branch's PR, so every mode finds its PR there.
+# docs/<topic> on origin, and any other branch keeps its own name. When
+# /execute adopts that branch's PR for a single-pr PLAN (no impl/<slug> branch
+# is cut), or a coordinated PLAN's coordination PR is the same branch's PR,
+# every mode finds its PR there. When /execute cuts impl/<slug> instead, that
+# is the checked-out branch from then on, and the later modes look there.
 #
 # Modes and the context keys each owns (cleared first, the verdict written
 # last):
