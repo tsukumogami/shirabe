@@ -151,7 +151,7 @@ the same authority as before, and a manager without it hands up the step with
 its decision made.
 
 **A question about one of the six leaves the lane only for a person's
-matter.** Both lists below are a person's matters, and there are no others.
+matter.** The next two lists are a person's matters, and there are no others.
 These go to a person:
 
 - a credential or an access;
@@ -159,6 +159,9 @@ These go to a person:
   session nor any coordinator that dispatched it, at any level, may take, or
   one refused in a way only a person can lift;
 - reversing an answer the owner gave that is still in effect;
+- spending money: buying something, or starting a paid plan or service the work
+  doesn't already use. Hosted checks and agent sessions the lane already runs
+  don't count;
 - an outward-facing action, or one that can't be taken back, other than the
   merge or close itself.
 
@@ -182,8 +185,9 @@ Only a person can lift these refusals:
 Any other refusal goes to the dispatcher of the session it refused. These
 limits are for the six decisions; every other question keeps the grounds below.
 
-**A failing check is fixed, never asked about.** The one exception is a check
-that billing or access keeps from starting: only the account's holder can clear
+**A failing check is fixed, never asked about.** One that ran and
+failed is always fixed, whatever the cause. The one exception is a check that
+never started, for billing or access say: only the account's holder can clear
 it.
 
 **A worker names the unit its question is about**, in the question's
@@ -236,7 +240,9 @@ answers it nor passes it up: it returns it. Until a command does this:
 
 Only the six decisions are returned. A person's matter never is, even when the
 question is about a merge. When a reserved ground is true of it, or you're
-unsure whether it is a person's matter, leave the question where it is.
+unsure whether it is a person's matter, don't return it. It keeps the route it
+has today: one waiting on you is passed up (step 4) unless it's yours to handle
+first, and one already waiting on a person stays there.
 
 Where another of shirabe's own texts still sends one of the six up or has a
 session wait for its answer (the loop or state-key reference, the command
@@ -262,8 +268,13 @@ one of these:
 
 A manager whose `settle` is refused over such a ground tells the raiser to
 correct it. When the manager raised the question itself, it withdraws it as in
-step 1 and decides, unless the decision is outside its own brief: then it
-raises the question again to its director.
+step 1 and records its own decision (`shirabe question attempt --result
+decided`). If the decision is outside its own brief, it follows steps 2 and 3
+instead, raising the question again to its director.
+
+In an unattended run, a choice outside the raiser's own brief that is cheap to
+undo can't take this route, since the attempt in step 2 would be refused. The
+raiser withdraws nothing and does as for a refused command, below.
 
 The route, all of it run by the raiser:
 
@@ -272,9 +283,7 @@ The route, all of it run by the raiser:
    costly` when that is true. The old attempt can't be used again, since it
    carries its ground. In an unattended run, a choice inside the
    raiser's own brief that is cheap to undo is decided provisionally instead
-   (step 1), and the route ends here. One outside that brief that is cheap to
-   undo can't be recorded this way: don't withdraw the question, and treat it
-   as a refused command, below.
+   (step 1), and the route ends here.
 3. Raise the question again to the manager on the new attempt. Give
    `outside-scope` as the content's `ground` when the decision really is
    outside the raiser's own brief.

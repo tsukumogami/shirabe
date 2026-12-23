@@ -54,8 +54,8 @@ here are in `scripts/`.
 `/shirabe:coordinate <roadmap-path>` coordinates one Active roadmap's
 features. One that isn't Active stops the run: say its status, and don't
 offer scoping, delivery or skipping the check. `/shirabe:coordinate --discipline <name> --host <owner/repo>`
-runs one rotation of a discipline. The host is the human's decision: when the
-invocation names none, ask once, with a recommendation, and never fall back
+runs one rotation of a discipline. The host is the human's decision: if
+given none, ask once, with a recommendation, and never fall back
 to the repository you started in.
 
 Settings: `--cap <n>` active workers (default 5), `--parked-bound <n>` parked
@@ -95,7 +95,7 @@ host; add `--trust-template` only when the operator says so.
   `state-stored-set.sh --standing pause` first. An `answer`
   row holds nothing.
 - Asked why you follow something, answer from `state-stored-set.sh --rules`.
-  Write one it doesn't list as an `inferred` rule row first.
+  Write a behavior it doesn't list as an `inferred` rule row first.
 - A finding on any session's behavior goes through the `misbehavior`
   event, never closed by a rule row or a brief line alone.
 - At `"action": "done"`, print the closing lines verbatim:
@@ -138,7 +138,7 @@ shared list and your role's.
 - Dispatch and brief managers, one lane each.
 - Be the reviewer of each manager you dispatched.
 - Read a manager's finished work yourself and send your own reading up,
-  never its report.
+  never its report passed through.
 - Read for alignment across the pull requests your managers author and the
   worker pull requests they report. It isn't a correctness review
   (loop.md, "A Director's Start"). When two lanes diverge,
@@ -168,7 +168,7 @@ human goes in "Blocked on you" rows, never a free-text section.
 The first report, at reconcile, precedes the first pick and has no
 progress table; a start told to stop after it stops before submitting
 `reconciled`. End every later report with the progress table
-`progress-view.sh` prints, run as loop.md says. In tables, pull requests are links `[#<n>](<URL>)`,
+`progress-view.sh` prints, per loop.md. In tables, pull requests are links `[#<n>](<URL>)`,
 sessions inline code, no commit hash.
 
 Source asks: loop.md.
