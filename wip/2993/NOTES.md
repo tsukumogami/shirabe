@@ -7,14 +7,23 @@ Working notes and figures. This branch never becomes a pull request; the notes s
 - `perf/2993-coordinate-suite-hour`: the change. It holds new tests for the runner (they fail until the runner edits land), the hand-over suite split into four, and the refreshed cost rows.
 - `perf/2993-check-skill-runner` (this one): the runner edits in `scripts/check-skill.sh` and `scripts/lib/script-cases.py`, on top of the test commit. They wait for #3016, which edits the same file. 296 checks of `scripts/check-skill_test.sh` pass with them.
 
-## Redoing the runner edits after #3016 merges
+## The redo on #3016, tried 2026-12-23
 
-Everything goes in one pull request, so it waits for #3016. No `wip/` file or mention may be on the change branch (checked at ab46372e8: none). Run `scripts/check-pipe-readers.sh` before each push.
+`scratch/2993-on-3016-not-for-pr` (8e9c7851b, never a pull request) is the change branch, #3016 at 612591b06 and the runner edits. Git reported no conflict. Two things still broke and are fixed there:
 
-1. Take main into the change branch, then apply this branch's runner commit by hand.
-2. Keep #3016's failure output at a stop. Its pattern matches lines starting `FAIL` or `not ok`, so a script case that failed before a stop has to be named `FAIL` there too; `script case ended: ...: fail` doesn't match.
-3. Count jobs with `jobs -rp`. Plain `jobs -r` prints several lines per job once the wrapper has a `case` in it, and the pool then runs one suite at a time.
-4. Run `scripts/check-skill_test.sh`, `skill-gate_test.sh`, `release-eval-check_test.sh`, `eval-workflows_test.sh` and `run-evals_test.sh`.
+- Script cases now run side by side, and a `FAIL` line waits for the cases before it. A case that failed behind a running one was lost at a stop. `script-cases.py` now writes a failing case's `script case ended: ...: fail` line to the log at once, and `report_stopped_check` in `check-skill.sh` names it `FAIL: script case:`, with the reason once that is there.
+- #3016's own stop test counted on one case at a time. It now waits for the failure and runs two jobs, and there is a new test for a failure behind a running case.
+
+`scripts/check-skill_test.sh`: 304 passed, 0 failed. Without the `script-cases.py` line both stop tests fail. `check-pipe-readers.sh` passes.
+
+Once #3016 is on main:
+
+1. Look at what changed in it since 612591b06.
+2. Take main into the change branch. Take `scripts/check-skill.sh`, `scripts/check-skill_test.sh` and `scripts/lib/script-cases.py` from the scratch branch, if main holds nothing newer in them. Don't merge the scratch branch.
+3. Keep `jobs -rp`: plain `jobs -r` prints several lines per job, and the pool then runs one suite at a time.
+4. Run `check-skill_test.sh`, `skill-gate_test.sh`, `release-eval-check_test.sh`, `eval-workflows_test.sh`, `run-evals_test.sh` and `check-pipe-readers.sh`. Check there is no `wip/` file or mention.
+
+`proof.sh <commit>` is the proof run for a host that reaches the limit, macOS included. It was tried on Linux with a stand-in for cargo and the brief skill, not on macOS.
 
 ## Files here
 
