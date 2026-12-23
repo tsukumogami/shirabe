@@ -1063,6 +1063,47 @@ case "$(cat "$T/moe.err")" in
     *) bad "  ... naming the recovery too" "$(cat "$T/moe.err")" ;;
 esac
 
+echo "== a workflow change's second look =="
+# wf <ordinary|removal>: #12 changes .github/workflows/ci.yml, by one added
+# test step or one removed line; its worker's own session wrote it.
+wf() {
+    printf 'on:\n  pull_request:\njobs:\n  t:\n    runs-on: x\n    steps:\n      - name: One\n        run: bash a_test.sh\n' > "$T/wf.a"
+    if [ "$1" = ordinary ]; then { cat "$T/wf.a"; printf '      - name: Two\n        run: bash b_test.sh\n'; } > "$T/wf.b"
+    else sed '$d' "$T/wf.a" > "$T/wf.b"; fi
+    git diff --no-index --no-color "$T/wf.a" "$T/wf.b" | sed -n '/^@@/,$p' > "$T/wf.p"
+    jq -n --rawfile p "$T/wf.p" '[{filename: ".github/workflows/ci.yml", status: "modified", patch: ($p | rtrimstr("\n")),
+        additions: ([$p | split("\n")[] | select(startswith("+"))] | length), deletions: ([$p | split("\n")[] | select(startswith("-"))] | length)}]' > "$GH_BOARD_DIR/files.out"
+    jq -n --arg c "$(base64 < "$T/wf.b" | tr -d '\n')" '{type: "file", encoding: "base64", content: $c}' > "$GH_BOARD_DIR/contents-$H-.github__workflows__ci.yml.out"
+    jq -c '.files = [{path: ".github/workflows/ci.yml", additions: 1, deletions: 0}]' "$GH_BOARD_DIR/prview-12.out" > "$T/p" && mv "$T/p" "$GH_BOARD_DIR/prview-12.out"
+    bt_authored issue_12 author; bt_held "$S" mgr
+}
+DIR=coordinate-discipline-demo-20260926T080000Z
+bt_session "$DIR"; bt_held "$DIR" dir
+workflow() { landjson | jq -r '.workflow | "\(.class) \(.state)"'; }
+moe12() { bt_capture "$S" LAND "$(bash "$LC" --session "$S" --repo acme/widgets 2>/dev/null)"; bash "$PS/merge-order-entry.sh" --session "$S" --repo acme/widgets 2>&1; }
+scenario "$PERMIT" "$PERMIT"
+eq "a pull request with no workflow file says nothing" "permit 12 $H null" "$(token) $(landjson | jq -c .workflow)"
+scenario "$PERMIT" "$PERMIT"; wf ordinary
+eq "an ordinary change with no look yet goes on to the coordinator's reading" "permit 12 $H" "$(token)"
+eq "  ... and the detail says the look is missing" "ordinary look" "$(workflow)"
+bt_decided "$S" mgr pass
+eq "with one, it says so" "permit 12 $H ordinary cleared" "$(token) $(workflow)"
+scenario "$PERMIT" "$PERMIT"; wf removal; bt_dispatched "$S" "$DIR"
+eq "a removed check waits on the director: held" "held 12 $H" "$(token)"
+eq "  ... and the detail says so" "director director" "$(workflow)"
+case "$(moe12)" in *"held; its workflow change needs a director's recorded decision"*) ok "  ... as does the hand-over block" ;; *) bad "  ... as does the hand-over block" "$(moe12)" ;; esac
+bt_decided "$DIR" dir pass
+eq "the director's decision lets it go on" "permit 12 $H director cleared" "$(token) $(workflow)"
+rm -f "$KOTO_BOARD_DIR/sessions/$DIR/decisions.json"
+scenario "$PERMIT" "$PERMIT"; wf removal
+eq "with no director it goes back to its author" "unready 12 $H workflow-no-director" "$(token) $(reason)"
+scenario "$PERMIT" "$PERMIT"; wf removal
+jq -c '.reviewDecision = "APPROVED"' "$GH_BOARD_DIR/prview-12.out" > "$T/p" && mv "$T/p" "$GH_BOARD_DIR/prview-12.out"
+eq "a GitHub approval needs no look" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; wf removal
+echo 'HTTP 502' > "$GH_BOARD_DIR/files.err"; echo 1 > "$GH_BOARD_DIR/files.rc"
+bash "$LC" --session "$S" --repo acme/widgets >/dev/null 2>&1; eq "a file list that can't be read: exit 2" 2 $?
+
 echo "== land: the koto calls don't grow with the entries (shirabe#1315) =="
 # The check reads the four sections it judges (Holdings, Holds, Reversals,
 # Standing), each directly, and never lists record/, which names every entry:

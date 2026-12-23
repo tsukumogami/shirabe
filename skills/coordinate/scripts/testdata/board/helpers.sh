@@ -22,7 +22,7 @@ bt_setup() {
     for f in board-lib.sh board-verdict.sh board-record.sh land-check.sh land-merge.sh merge-confirm.sh \
              merged-facts.sh coord-log.sh coord-verdict.sh state-common.sh state-read.sh state-schema.jq \
              panel-evidence.sh merge-order-entry.sh pause-read.sh milestone.sh dispatch-common.sh state-entry.sh \
-             authority-refresh.sh state-write-core.sh; do
+             authority-refresh.sh state-write-core.sh workflow-class.sh workflow-look.sh; do
         cp "$HERE/$f" "$S/$f"
     done
     cp "$HERE/../../../scripts/lib/squash-message.sh" "$T/plugin/scripts/lib/squash-message.sh"
@@ -276,4 +276,38 @@ bt_reach() {
         fail) echo 'gh: Server Error (HTTP 502)' > "$GH_BOARD_DIR/$k.err"; echo 1 > "$GH_BOARD_DIR/$k.rc" ;;
         *) jq -nc --arg s "$1" '{status: $s}' > "$GH_BOARD_DIR/$k.out" ;;
     esac
+}
+
+# The second look on a workflow change (workflow-look.sh). An agent session
+# <name> is the harness id h-<name> and the anchor anchor-h-<name>.
+# bt_held <S> <name>...: <S> is held by each.
+bt_held() {
+    local s=$1 n
+    shift
+    mkdir -p "$KOTO_BOARD_DIR/sessions/$s/ctx"
+    for n in "$@"; do echo '{}' > "$KOTO_BOARD_DIR/sessions/$s/ctx/koto__links__held-by__anchor-h-$n"; done
+}
+# bt_dispatched <S> <run>: <S> was dispatched by the workflow run <run>.
+bt_dispatched() {
+    jq -nc --arg d "$2" '{state: "dispatched", dispatcher: $d, dispatcher_kind: "workflow"}' > "$KOTO_BOARD_DIR/sessions/$1/origin.json"
+}
+# bt_authored <child> <name> [reviewed-head]: pull request #12's holding
+# returns on a leg bound to <child>, held by <name>, whose session recorded a
+# round at <reviewed-head> ($H).
+bt_authored() {
+    bt_leg_round req-1 work-on "$1" "$(bt_round "${3:-$H}")"
+    bt_held "$1" "$2"
+    jq -c --arg n "$2" '.legs["work-on"].bound_by = {harness_id: "h-\($n)", anchor: "anchor-h-\($n)", label: "observed"}' \
+        "$KOTO_BOARD_DIR/requests/req-1.json" > "$T/req" && mv "$T/req" "$KOTO_BOARD_DIR/requests/req-1.json"
+}
+# bt_decided <S> <name> <pass|fail> [jq filter on the decision]: <name>'s
+# recorded look at pull request #12 at $H, in <S>.
+bt_decided() {
+    local f="$KOTO_BOARD_DIR/sessions/$1/decisions.json"
+    [ -f "$f" ] || echo '[]' > "$f"
+    jq -c --arg n "$2" --arg o "$3" --arg h "$H" '. + [{status: "in-effect", decision: ({
+        kind: "verdict", outcome: $o, log_seq: (length + 1), written_by: "anchor-h-\($n)",
+        subject: {what: "workflow change, pull request #12", repository: "acme/widgets", commit: $h},
+        decider: {kind: "session", harness: {source: "observed", value: "h-\($n)"}, anchor: {source: "observed", value: "anchor-h-\($n)"}}}
+        | '"${4:-.}"')}]' "$f" > "$T/dec" && mv "$T/dec" "$f"
 }

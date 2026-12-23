@@ -253,6 +253,11 @@ OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
 mv "$T/emit-event.aside" "$T/plugin/scripts/emit-event.sh"
 eq "a missing helper: the same exit, output and stderr" "$WANT" "$rc|$OUT|$(cat "$T/err")"
 
+echo "== the landing session goes with the call, for a workflow change's look =="
+at_land
+bash "$LM" --session "$S" --repo acme/widgets >/dev/null 2>&1
+eq "merge-exec gets the run to read the look from" "look-session=$S" "$(cat "$BT_STATE/merge-exec.look")"
+
 echo
 echo "land-merge: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

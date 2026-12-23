@@ -3,7 +3,9 @@
 # Serves hand-written session logs from $KOTO_BOARD_DIR/sessions/<S>/, keeps
 # context keys as files beside them (add, get, exists, and list with
 # --prefix; a get of a record/ key past the count in $KOTO_BOARD_DIR/get-fail-after
-# fails), serves `request get` from $KOTO_BOARD_DIR/requests/, and answers
+# fails), serves `request get` from $KOTO_BOARD_DIR/requests/, a session's
+# `session origin` and `decisions list` from files beside its log, logs a
+# `decisions record`, and answers
 # `template compile` with a
 # path whose name is $KOTO_BOARD_HASH, which is what coord-log.sh provenance
 # compares with the header's template_hash. Anything else exits 9.
@@ -44,6 +46,23 @@ case "${1-} ${2-}" in
         [ -e "$D/requests/${3-}.gone" ] && { echo "koto stand-in: request_not_found" >&2; exit 2; }
         [ -e "$D/requests/${3-}.fail" ] && { echo "koto stand-in: store unreadable" >&2; exit 1; }
         cat "$D/requests/${3-}.json" 2>/dev/null || exit 1 ;;
+    "session origin")
+        # $D/sessions/<S>/origin.json holds the `origin` object; none without it.
+        [ -d "$D/sessions/${3-}" ] || exit 1
+        o='{"state":"none"}'
+        [ -f "$D/sessions/$3/origin.json" ] && o=$(cat "$D/sessions/$3/origin.json")
+        jq -nc --arg s "$3" --argjson o "$o" '{session: $s, via: null, origin: $o}' ;;
+    "decisions list")
+        # $D/sessions/<S>/decisions.json holds the `--format v1` rows.
+        [ -d "$D/sessions/${3-}" ] || exit 1
+        [ -f "$D/sessions/$3/decisions.fail" ] && exit 1
+        [ "${4-} ${5-}" = "--format v1" ] || exit 9
+        jq -c '{decisions: .}' "$D/sessions/$3/decisions.json" 2>/dev/null || echo '{"decisions":[]}' ;;
+    "decisions record")
+        # Logs its arguments, one per line, to $D/record.args.
+        [ -d "$D/sessions/${3-}" ] || exit 1
+        shift 2; printf '%s\n' "$@" > "$D/record.args"
+        echo '{"id":"000000000009"}' ;;
     "template compile") printf '%s\n' "$D/cache/${KOTO_BOARD_HASH:-none}.json" ;;
     *) echo "koto stand-in: unexpected: $*" >&2; exit 9 ;;
 esac
