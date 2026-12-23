@@ -146,7 +146,8 @@
 #           skipped exit 0, none timed out), `timed out` (one timed out) or
 #           `failed`. A command is skipped when its outcome is
 #           skipped-no-signoff, which the verdict counts as neither a pass nor
-#           a failure. With neither, only the ids and the reason are asked for;
+#           a failure. With neither source, only the ids and the reason are
+#           asked for;
 #         - when the next result passed with commands skipped, each of them
 #           appears as a code span holding its id followed by `skipped`, so
 #           the line never lets a skipped check read as a passed one. That
@@ -842,6 +843,7 @@ def hexes: [scan("[0-9A-Fa-f]{7,}") | ascii_downcase];
 def abspath:
     test("(^|[\\s`(\\[=\"'"'"'])(~/|/)[^\\s]")
     or test("(^|[\\s`(\\[=\"'"'"'])[A-Za-z]:[\\\\/]");
+# The same test as skipped_rec in verification-eligibility.sh: keep the two in step.
 def skipped: .outcome == "skipped-no-signoff" and .runaway != true and .not_started != true;
 def word:
     if ((.commands // []) | any(.[]; .timed_out == true)) then "timed out"

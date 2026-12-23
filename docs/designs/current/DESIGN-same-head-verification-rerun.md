@@ -463,9 +463,11 @@ All paths are under `skills/work-on/`.
   `skipped-no-signoff` counts neither way), with no command left unstarted
   by a budget stop and fewer than two ledger lines at this head and merge-base.
   Ineligible: any `runaway` or `not_started` command, a budget stop that left
-  commands unstarted, `attended`, `dirty-tree`, `no-map`, `bad-map` and
-  `supervisor-error`. The ledger's line count at the head and merge-base is the
-  one counter: it sets the cap and the "attempt k" every message shows.
+  commands unstarted, `attended`, `dirty-tree`, `no-map`, `bad-map`,
+  `supervisor-error`, and a result where nothing failed or timed out and
+  something was skipped (`ineligible skipped-no-signoff`). The ledger's
+  line count at the head and merge-base is the one counter: it sets the cap and
+  the "attempt k" every message shows.
 - **`scripts/run-verification.sh`.**
   - The supervisor writes each command's log into `<head>/attempts/<n>/`, where n is
     the next free folder number at that head. The number names storage only; each

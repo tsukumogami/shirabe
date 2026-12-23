@@ -32,15 +32,15 @@
 #                 timed out (the timed-out hold). Returns 1, printing nothing,
 #                 when jq can't read the file
 #
-# A command record is one of three kinds, read the way check-verification.sh
+# A command record is one of four kinds, read the way check-verification.sh
 # ranks it. A record with `outcome` timed out when the outcome is
 # timed-out-limit or timed-out-inside; one without timed out when timed_out
-# is true. A failure is any other record that did not pass, did not grow past
-# max_procs, did start, and has a numeric exit_status (a stop at the limit
-# whose suite summary lists a finished-failed suite is `outcome: failed`, so a
-# failure). A pass exits 0 with every flag false.
+# is true. A failure is any other record that did not pass, was not skipped,
+# did not grow past max_procs, did start, and has a numeric exit_status (a stop
+# at the limit whose suite summary lists a finished-failed suite is `outcome:
+# failed`, so a failure). A pass exits 0 with every flag false.
 #
-# A command check-verification.sh skipped is a fourth kind: `outcome:
+# The fourth kind is a skipped command: `outcome:
 # skipped-no-signoff`, a sign-off-only command the local runner couldn't run on
 # this host. It is neither a pass, a failure nor a timeout, so it counts
 # neither for nor against a re-run: eligibility is judged on the commands that
