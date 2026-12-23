@@ -24,7 +24,7 @@ source_issue: 2977
 
 Draft
 
-Covers #2977 with its comments on held results and on the scope ground, #2971, #2501, #2956, the part of #2834 about
+Covers #2977 with its comments on held results and on the scope ground, #2982, #2971, #2501, #2956, the part of #2834 about
 who approves a verdict pull request, and the parts of #2665 about who a manager
 reports to, what its review covers, and its merge, close and teardown posture.
 
@@ -214,7 +214,9 @@ actions.
   session adds is stored after that statement and marked as the session's words.
 - **R12.** Closing or moving a question the owner was asked never reads as the
   owner's answer, whichever command did it: return, withdrawal, moot or carry.
-  Each names the session that acted and leaves the owner's answer empty. If the
+  Each names the session that acted and leaves the owner's answer empty. Who may
+  withdraw, moot or carry stays as koto has it today: the raiser withdraws, and
+  the raiser or a session on its dispatcher chain moots or carries. If the
   owner's own verified answer arrives afterwards, the owner's answer stands, and
   the raiser and the lane's manager are told of it. A step already taken by then
   isn't undone by any command. The manager reports it to its director.
@@ -229,7 +231,8 @@ actions.
   manager as the one who decides, and the manager is told as well. The manager
   records its decision and sends it to the worker, which waits for it as it does
   for any answer. A manager can't return its own worker's question: that
-  decision is the manager's, and it settles it.
+  decision is the manager's. It settles it, or takes a route in R39 when a
+  reserved ground stops the settle.
 - **R15.** A question whose stated person's matter passes the check in the table
   can't be returned. The refusal names the matter and says to pass the question
   up. A question that states a denied step, an earlier answer or scope outside
@@ -244,13 +247,15 @@ actions.
 - **R16.** A question put to a person, whether raised or passed up, declares
   which of the six tactical decisions it asks for, or that it asks for none.
   Without the declaration it is refused, with the missing part named. A
-  credential or access request needs no declaration.
+  credential or access request needs no declaration. The person's prompt and
+  listing show the matter a question declares and what it states.
 - **R17.** A question put to a person that declares a tactical decision is
   refused unless it also states a person's matter that passes the check in the
-  table. The refusal names the lane's manager as the one who decides and says to
-  decide it, or to hand up the step. The same rule holds where a run checks what
-  it is about to surface to a person. A question to a manager or a director
-  isn't refused by this rule.
+  table. Needing a credential isn't a reason to ask for a decision: the
+  credential is requested on its own. The refusal names the lane's manager as
+  the one who decides and says to decide it, or to hand up the step. The same
+  rule holds where a run checks what it is about to surface to a person. A
+  question to a manager or a director isn't refused by this rule.
 - **R18.** The check reads what the question declares, never its prose. When a
   question to a person states a denied step with no such refusal quoted, and the
   authority reading is unavailable, the question is refused, and the refusal
@@ -258,20 +263,23 @@ actions.
   is accepted for the person. Both say the reading failed. A failed reading
   touches no other question. No command redirects a question by itself. A failed
   reading is never read as permission.
-- **R19.** A run refuses to surface a merge request for a pull request whose
-  latest check result, as the run read it from GitHub, is anything but passing:
-  failing, still running, or unread. It names the check. What counts as passing
-  is what the run's own merge check, `board-verdict.sh`, reads as verified
-  today. A job GitHub never started, over billing or a missing runner, still
-  goes to a person as today: as an access request, not as a merge.
+- **R19.** A run refuses to surface to a person a merge request for a pull
+  request whose latest check result, as the run read it from GitHub, is anything
+  but passing: failing, still running, or unread. It names the check. Raising or
+  passing up a question reads no checks. What counts as passing is what the
+  run's own merge check, `board-verdict.sh`, reads as verified today. A job
+  GitHub never started, over billing or a missing runner, still goes to a person
+  as today: as an access request, not as a merge.
 - **R20.** The owner's prompt leaves out an already open request whose recorded
   need names a merge or close step, when the live authority reading shows that
-  the asking session or one that dispatched it, at any level, may take that step
-  and the request records no refusal, no owner's answer it would reverse and no
-  other reason for a person. It names such a request to the session as one to
-  return. In every other case, a failed reading included, the request is shown.
-  An omitted request stays in every listing. Any other open question that has no
-  declaration is shown as today.
+  the asking session or one that dispatched it, at any level, may take that
+  step. It is left out only when it records none of these: a quoted refusal, an
+  owner's answer it would reverse, a change outside the lane, or a review of the
+  manager's own work or of a result that can't be tied to its worker. The
+  session is told to withdraw such a request if it raised it, or to return it if
+  it may. When it may do neither, or in any other case, a failed reading
+  included, the request is shown. An omitted request stays in every listing. Any
+  other open question that has no declaration is shown as today.
 - **R21.** A credential request, an access request and a step the gate table
   denies to everyone each reach the owner in no more commands than today.
 
@@ -329,13 +337,20 @@ actions.
 - **R31.** A manager that took the lane over counts as the one that dispatched
   the raiser only when koto's record shows the takeover. The manager's own
   statement, or a link it wrote itself, isn't enough. Without that record the
-  settle is refused and the question goes to the manager's director, not the
-  owner. No command records a handover where no takeover happened
-  (tsukumogami/niwa#1666), so that case stays refused until one does.
+  settle is refused and the question goes to the manager's director. The
+  director has the manager record its decision, then closes the question as in
+  the second route of R39, citing that entry, which koto allows when the
+  director is on the raiser's dispatcher chain. The owner gets it only when no
+  session dispatched the manager and the owner is the person who started it. No
+  command records a handover where no takeover happened (tsukumogami/niwa#1666),
+  so that case stays refused until one does.
 - **R32.** After a recorded takeover, a ground recorded below the manager that
   was replaced still counts. The new manager may settle a question that carries
   the scope ground when R28 is met, and none that carries another reserved
-  ground. Today it can settle a question that carries any of them.
+  ground. An entry with a reserved ground that can't be tied to the settling
+  session is refused and named, never skipped. Today such an entry is skipped,
+  so the new manager can settle a question that carries any of the grounds
+  (#2982). This ships on its own, right after the wording and before R27.
 
 ### A step the gate refused a worker
 
@@ -385,13 +400,17 @@ actions.
   <session> --moot`, giving one fixed reason that says a session returned it as
   the lane's own decision and the owner gave no answer, and then to message the
   manager, through the manager's own director when that is another session. That
-  works at every level, the owner's queue included. The wording limits it to the
-  six decisions, forbids it for a person's matter, and says it wins over any
-  text R5 covers that hasn't changed yet.
-- **R39.** The same wording gives two routes for a worker's question that
-  `settle` refuses today because of the scope ground. Both are only for a
-  question wholly inside the manager's own lane. When it reaches outside, or the
-  manager is unsure, it goes to the manager's director and stays open.
+  works at every level, the owner's queue included. For returns, the wording
+  limits it to the six decisions, forbids it for a person's matter, and says it
+  wins over any text R5 covers that hasn't changed yet. The wording also says
+  that a manager that took a run over reads the grounds recorded on a question
+  itself before it settles, since `settle` doesn't stop it yet. The change for
+  R32 removes that sentence.\n- **R39.** The same wording gives two routes for a
+  worker's question that `settle` refuses today because of the scope ground.
+  They also serve a worker's question about one of the six decisions that
+  carries another reserved ground and states no person's matter. Both are only
+  for a question wholly inside the manager's own lane. When it reaches outside,
+  or the manager is unsure, it goes to the manager's director and stays open.
   1. **The raiser corrects the ground.** It withdraws the question, saying the
      ground was wrong. It records a new undecided attempt with no reserved
      ground, marked costly to undo when that is true. It raises the question
@@ -401,13 +420,14 @@ actions.
      it carries its ground. No ground is ever picked to pass a check.
   2. **The manager withdraws it**, when the raiser has stopped or can't raise it
      again. The manager records its decision first, citing the question, then
-     runs the command in R38. The reason says the question was the manager's to
-     decide and names the entry that holds the decision. It doesn't say the
-     question stopped mattering, and it never stands for the owner's answer. The
-     manager uses the one of its own two names that dispatched the worker, and
-     never another session's. When that is refused, as it is today after any
-     takeover or handover, the manager stops and takes the refusal to its
-     director.
+     runs `shirabe question withdraw` with `--moot`. This is a use of its own,
+     with its own reason and not the fixed one in R38. The reason says the
+     question was the manager's to decide and names the entry that holds the
+     decision. It doesn't say the question stopped mattering, and it never
+     stands for the owner's answer. The manager uses the one of its own two
+     names that dispatched the worker, and never another session's. When that is
+     refused, as it is today after any takeover or handover, the manager stops
+     and takes the refusal to its director.
 - **R40.** A coordinator that reports, rather than acts on, direction from any
   address but its parent's (the rule in #2926) still acts on a returned
   question. The changes work whichever of the two lands first.
@@ -443,10 +463,9 @@ by what it drives may live in a new or an existing suite.
   at least "Review comes before every merge", "A merge you may not take goes up
   with your own reading", "such as a merge your posture denies you" and
   "dispatch nothing new until the human has worked through the merge-order
-  table". A second list holds, for each file, a phrase that gives the decision
-  to the lane's manager; the pull request description lists both, and a reviewer
-  compares the second with R1 to R4. The suite passes when every phrase in the
-  second list is present and none in the first is left in `references/loop.md`,
+  table". A second list holds, for each file, a phrase that names the manager as
+  the one who decides. The suite passes when every phrase in the second list is
+  present and none in the first is left in `references/loop.md`,
   `references/state-keys.md`, `koto-templates/coordinate.md`,
   `scripts/coordinate-open.wording.tsv` or `docs/guides/question-commands.md` at
   the repository root.
@@ -523,9 +542,10 @@ by what it drives may live in a new or an existing suite.
   unconfirmed result. They refuse one naming an answer that doesn't exist, isn't
   the owner's or is no longer in effect, one that claims scope outside the lane
   without saying what changes, one for a step the chain may take with no refusal
-  quoted, and a dispatched manager's own-work review. A question whose prose
-  names a credential but whose declaration is a merge with no matter is refused.
-  A merge question raised to a manager or a director is accepted.
+  quoted or with one that needs no person, one that gives a missing credential
+  as its reason, and a dispatched manager's own-work review. A question whose
+  prose names a credential but whose declaration is a merge with no matter is
+  refused. A merge question raised to a manager or a director is accepted.
 - [ ] **AC16** (R17, R18). The run's check on what it surfaces refuses a merge
   or close request whose authority reading shows that the session, or a
   coordinator one or two levels above, may take the step. It accepts one whose
@@ -547,8 +567,10 @@ by what it drives may live in a new or an existing suite.
   shows it. The fixture's request carries the step in its recorded need. The
   same request is shown when the reading fails, when no session on the chain may
   take the step, when it records GitHub's refusal for want of a human review,
-  and when it names an owner's answer it would reverse. An open question on
-  another subject with no declaration is in the prompt.
+  when it names an owner's answer it would reverse, when it states a change
+  outside the lane, and when it asks for review of an undispatched manager's own
+  work. A request the session raised itself is named as one to withdraw. An open
+  question on another subject with no declaration is in the prompt.
 - [ ] **AC19** (R21). A credential request, an access request and a step the
   gate table denies each reach the owner's listing in no more commands than on
   `main` before the change.
@@ -562,8 +584,10 @@ by what it drives may live in a new or an existing suite.
   unconfirmed, and the unit's evidence names the merge and not the result. The
   unit doesn't close when only the unconfirmed result names the pull request,
   when the head is a fork's, and when one of two pull requests is still open.
-  When the merge is seen after the director passed the result up, the unit
-  closes and the open question is withdrawn with the merge named.
+  When the merge is seen after the director passed the result up, and again
+  after a person had it, the unit closes and the open question is withdrawn with
+  the merge named. The unit doesn't close on a head from another branch than the
+  one dispatched.
 - [ ] **AC21** (R23). With GitHub stubbed to fail, the unit stays held and no
   question is raised. The next time the run looks for reports it reads again,
   and its report names the unit and how long it has been held.
@@ -601,9 +625,13 @@ by what it drives may live in a new or an existing suite.
 - [ ] **AC27** (R31, R32). After a takeover koto recorded, with the ground
   recorded by a worker of the manager that was replaced, the new manager settles
   a `changes-scope` question that meets R28, and is refused one carrying each of
-  `reserved-step`, `contradicts-answer` and `outward-facing`. A manager with no
-  recorded takeover is refused, including after it links the worker to itself,
-  and the refusal names its director.
+  `reserved-step`, `contradicts-answer` and `outward-facing`. The refusal is the
+  one the replaced manager gets. A ground recorded by a session off the settling
+  session's chain is refused and its entry named. A question with no reserved
+  ground is settled after a takeover. A manager with no recorded takeover is
+  refused, including after it links the worker to itself, and the refusal names
+  its director. The director then closes that question citing the manager's
+  recorded decision.
 - [ ] **AC28** (R33, R34). A test gives a coordinator a worker's refused merge.
   With the grant for that repository the coordinator is told to take the step
   and its report carries the refusal. With no grant, a grant for another
@@ -611,8 +639,9 @@ by what it drives may live in a new or an existing suite.
   reading that fails, and its own attempt refused, the step goes up with the
   refusal quoted and isn't tried again. A coordinator nobody dispatched sends
   its own refused step to the person who started it, and the check accepts it. A
-  step handed up in a report for want of authority is taken at the decided head,
-  and is sent back when the head moved or a check isn't passing.
+  step that reaches a person this way is declared as a denied step. A step
+  handed up in a report for want of authority is taken at the decided head, and
+  is sent back when the head moved or a check isn't passing.
 - [ ] **AC29** (R34). The rule, with its ban on another way and on another
   session at the same level, appears once in `references/brief-template.md` and
   once in `references/loop.md`. `scripts/render-brief_test.sh` finds the
@@ -633,7 +662,8 @@ by what it drives may live in a new or an existing suite.
 - [ ] **AC32** (R37). The design has one entry per change that names the check
   still deciding the step. `scripts/need-check_test.sh`,
   `scripts/posture-read_test.sh` and `scripts/land-merge_test.sh` pass, and no
-  case in them that expected a refusal of a step now expects permission.
+  case in them that expected a refusal of a step now expects permission, is
+  removed or is disabled.
 - [ ] **AC33** (R38). The first pull request changes no file under
   `koto-templates/` but the recorded script digest. An isolated run of the
   command it names closes a question waiting on the director, one passed up, and
@@ -642,8 +672,9 @@ by what it drives may live in a new or an existing suite.
   reason, tells the director to message the manager, limits the command to the
   six decisions, forbids it for a person's matter, routes the message through
   the manager's own director when that is another session, and says it wins over
-  text that hasn't changed yet. `references/loop.md` names the director as
-  approver of a dispatched manager's verdict and the person who started it
+  text that hasn't changed yet. It tells a manager that took a run over to read
+  a question's grounds before settling. `references/loop.md` names the director
+  as approver of a dispatched manager's verdict and the person who started it
   otherwise.
 - [ ] **AC34** (R39). `references/question-procedure.md` states both routes in
   that order, which name the manager uses, what the reason says, and the three
@@ -651,7 +682,8 @@ by what it drives may live in a new or an existing suite.
   route on a worker's `changes-scope` question ends with the manager's answer in
   effect. An isolated run of the second closes it, and the history shows the
   manager's decision, then the withdrawal naming that entry, with no answer. The
-  second is repeated for a worker dispatched under the manager's anchor.
+  second is repeated for a worker dispatched under the manager's anchor, and for
+  a merge question that carries `reserved-step`.
 - [ ] **AC35** (R40). `references/loop.md` says a manager decides a returned
   question that arrives from its dispatcher's address or as the outcome of a
   question it raised, and records that decision citing the question. When #2926
@@ -683,7 +715,7 @@ by what it drives may live in a new or an existing suite.
 | #2971: an accepted result is processed for its own unit | R26; AC24 |
 | #2834, in part: who approves and merges a verdict pull request | R35; AC30 |
 | #2501: a dispatcher settles a question about its brief | R27 to R32; AC25 to AC27 |
-| #2956: what a coordinator does with a refused step | R33, R34; AC28, AC29 |
+| #2982: a reserved ground still holds after a takeover | R32; AC27 |\n| #2956: what a coordinator does with a refused step | R33, R34; AC28, AC29 |
 | #2665: reporting, review coverage and posture | R36; AC31 |
 
 ## Out of Scope
