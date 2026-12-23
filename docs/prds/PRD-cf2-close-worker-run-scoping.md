@@ -625,7 +625,11 @@ if it has one, is left open.
   the reviewer removes its instance. The third is AC1's. The fourth is
   alive with its run partway when the reviewer says its unit is over. After
   the manager has been prompted once for each, `koto session list --state`
-  shows exactly one of the four runs as `cancelled`: the third worker's.
+  shows exactly one of the four runs as `cancelled`: the third worker's. A
+  worker removed while its run is partway (AC7a) isn't one of the four. Its
+  run is cancelled too, and rightly, so with it here the count would be two
+  and would no longer show that the manager cancels only where a session is
+  gone and its run isn't finished. It has a check of its own.
 
 **A teardown that fails (O5, O6)**
 
