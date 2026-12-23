@@ -1,0 +1,16 @@
+commit 6439fdefedce113e92d5d506ec7b6ba54786cab8, 0 uncommitted
+cores 12
+MemTotal:       129447840 kB
+MemAvailable:   124904788 kB
+TMPDIR $BENCH_DIR/q/721f
+tool rustc: rustc 1.95.0 (59807616e 2026-04-14)
+tool cargo: cargo 1.95.0 (f2d3ce0bd 2026-03-21)
+tool cargo-nextest: cargo-nextest 0.9.154 (9849ad241 2026-12-14)
+tool jq: jq-1.7
+tool git: git version 2.43.0
+tool python3: Python 3.12.3
+tool bash: GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)
+tool koto: koto 0.60.1 (89ea10b 2026-12-23T14:25:19Z)
+start 21:41:32Z load 3.71 7.67 7.57
+rc 0 wall 1257
+end 22:02:29Z load 3.78 5.22 6.27

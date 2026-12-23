@@ -2,19 +2,24 @@ A full local `scripts/check-skill.sh coordinate` could reach its one-hour limit 
 
 - The runner picks its job count from the host: half the processors, at least 4 and at most 16, and no more than one per GiB of memory available. `CHECK_SKILL_JOBS` still overrides it.
 - The script cases run side by side, up to the same job count. They ran one at a time before.
-- `successor-handover_engine_test.sh` was the longest suite, at 613 s. Its cases now sit in four suites that share one setup file. The longest of them took 139 s.
+- `successor-handover_engine_test.sh` was the longest suite, at 435 s in the before run. Its cases now sit in four suites that share one setup file. Side by side, the longest of them took 125 s.
 - The `cost` rows, which set the launch order and balance the hosted slices, come from one survey of every suite.
 
 Part of #2993.
 
 ## Time for a full run
 
-| | jobs | suites | script cases | whole run | load at start / end | |
+| | jobs | suites | script cases | whole run | load, mean / peak | |
 |---|---|---|---|---|---|---|
-| Before, 32 cores, 123 GiB | 4 | TBD | TBD | TBD | TBD | measured |
+| Before, 32 cores, 123 GiB | 4 | 1786 s | 428 s | 2217 s | 3.8 / 5.8 | measured |
 | After, 32 cores, 123 GiB | 16 | TBD | TBD | TBD | TBD | measured |
+| After, held to 12 of the 32 cores, 123 GiB | 6 | 1145 s | 109 s | 1257 s | 6.2 / 7.6 | measured, before main was taken in |
 | After, 32 cores, 31 GiB | TBD | TBD | TBD | TBD | | inferred |
-| After, 12 cores | 6 | TBD | TBD | TBD | | inferred |
+| After, a 12-core machine | 6 | TBD | TBD | TBD | | inferred |
+
+The old code finished inside the hour here, so these runs don't reproduce the timeout. The before and after runs differ in job count as well as code: the drop measures the split, the runner changes and the extra jobs together.
+
+`coordinate-import-takeover_engine_test.sh` is now the longest suite, at about 390 s with 16 jobs, and more jobs can't take the suites below that.
 
 No timing was taken on macOS.
 

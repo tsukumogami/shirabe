@@ -26,9 +26,28 @@ Working notes and figures. This branch never becomes a pull request; the notes s
 
 The survey is good for ordering the rows. Don't compare its times with a run on different hardware.
 
+## Results, 2026-12-23, 20:51Z to 22:02Z (measured, nothing else heavy running)
+
+Records in `runs/<name>/`. Same tools and the same shirabe binary in all three; each passed, with 19 of 19 script cases.
+
+| run | commit | cores | jobs | suites | script cases | whole | load mean / peak |
+|---|---|---|---|---|---|---|---|
+| before | 9d9f7d931 | 32 | 4 | 1786 s | 428 s | 2217 s | 3.8 / 5.8 |
+| change-only | 6439fdefe | 32 | 16 | 555 s | 101 s | 658 s | 14.5 / 18.8 |
+| change-12 | 6439fdefe | 12 of the 32 | 6 | 1145 s | 109 s | 1257 s | 6.2 / 7.6 |
+
+- The old code finished inside the hour, so the timeout was not reproduced. The pull request says so.
+- before to change-only measures the split, the runner edits and four times the jobs together, not the split alone. Always give both job counts.
+- change-12 was held with `taskset -c 0-11` (one thread per core); memory was not held down. It is not a 12-core machine.
+- All three totals hold for 6439fdefe, which includes the runner edits. A pull request without them can't claim 658 s or 1257 s.
+- The hand-over suite took 435 s before; its four parts took 86, 103, 123 and 125 s side by side (`t3/times.tsv`). `coordinate-import-takeover_engine_test.sh` is now the longest suite: 366, 388 and 363 s in the three runs. It sets the floor for the suites step.
+- The rest of `retakes.list` wasn't timed again: the before run gives quiet times for it. The committed cost rows stay: the retakes move four rows by 3 or 4 s and no order changes.
+- No other suite needs splitting: the hour is met with room to spare.
+- Still to take: the after run, at the finished change.
+
 ## The before run
 
-No full run has been timed yet. Nothing else heavy may run beside it, and it can take an hour or more, so start it in the background.
+It is done; these are the steps it used. Nothing else heavy may run beside it, and it can take an hour or more, so start it in the background.
 
 Run everything from a checkout of shirabe with a clean tree. `BENCH_DIR` has to be short, and nothing at or above it may be writable by other users (check with `ls -ld`), or `cut-capture_engine_test.sh` stops at once. `/tmp` won't do.
 

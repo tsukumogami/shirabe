@@ -1,0 +1,374 @@
+    0 check-skill: coordinate, load 0.66 at start
+    1 check-skill: skills/coordinate
+    1 check-skill: each suite starts through bash skills/coordinate/scripts/run-tests.sh --suite
+    1 check-skill: validating with $BENCH_DIR/bench/shirabe (SHIRABE_BIN)
+    1 ok: shirabe validate (25 files)
+    1 ok: koto template compile skills/coordinate/koto-templates/coordinate.md
+    1 check-skill: started bash skills/coordinate/scripts/driver-check_engine_test.sh (1 of 180)
+    1 check-skill: started bash skills/coordinate/scripts/handover-deadline_engine_test.sh (2 of 180)
+    1 check-skill: started bash skills/coordinate/scripts/alignment_engine_test.sh (3 of 180)
+    1 check-skill: started bash skills/coordinate/scripts/coordinate_1_engine_test.sh (4 of 180)
+   53 check-skill: started bash skills/coordinate/scripts/state-carry_test.sh (5 of 180)
+  144 check-skill: started bash skills/coordinate/scripts/coordinate_2_engine_test.sh (6 of 180)
+  208 check-skill: started bash skills/coordinate/scripts/coordinate_3_engine_test.sh (7 of 180)
+  213 check-skill: started bash skills/coordinate/scripts/coordinate_4_engine_test.sh (8 of 180)
+  224 check-skill: started bash skills/coordinate/scripts/decision-next_test.sh (9 of 180)
+  261 check-skill: started bash skills/coordinate/scripts/deferral-check_test.sh (10 of 180)
+  263 check-skill: started bash skills/coordinate/scripts/pick-facts_test.sh (11 of 180)
+  294 check-skill: started bash skills/coordinate/scripts/decision-archive_test.sh (12 of 180)
+  307 check-skill: started bash skills/coordinate/scripts/state-decision_test.sh (13 of 180)
+  310 check-skill: started bash skills/coordinate/scripts/decisions-replay_engine_test.sh (14 of 180)
+  343 check-skill: started bash skills/coordinate/scripts/unit-cost_test.sh (15 of 180)
+  374 check-skill: started bash skills/coordinate/scripts/state-confirm_test.sh (16 of 180)
+  381 check-skill: started bash skills/coordinate/scripts/findings-owed_test.sh (17 of 180)
+  415 check-skill: started bash skills/coordinate/scripts/land-check_test.sh (18 of 180)
+  433 check-skill: started bash skills/coordinate/scripts/roadmap-status_test.sh (19 of 180)
+  465 check-skill: started bash skills/coordinate/scripts/successor-handover_engine_test.sh (20 of 180)
+  518 check-skill: started bash skills/coordinate/scripts/pause_engine_test.sh (21 of 180)
+  524 check-skill: started bash skills/coordinate/scripts/reconcile-check_test.sh (22 of 180)
+  541 check-skill: started bash skills/coordinate/scripts/state-stored-set_test.sh (23 of 180)
+  561 check-skill: started bash skills/coordinate/scripts/milestone-verdicts_test.sh (24 of 180)
+  570 check-skill: started bash skills/coordinate/scripts/cut-capture_engine_test.sh (25 of 180)
+  589 check-skill: started bash skills/coordinate/scripts/report-questions_test.sh (26 of 180)
+  628 check-skill: started bash skills/coordinate/scripts/state-narrowing_test.sh (27 of 180)
+  682 check-skill: started bash skills/coordinate/scripts/coordinate-fleet_engine_test.sh (28 of 180)
+  722 check-skill: started bash skills/coordinate/scripts/milestone-verdict_engine_test.sh (29 of 180)
+  783 check-skill: started bash skills/coordinate/scripts/roadmap-status-entry_test.sh (30 of 180)
+  806 check-skill: started bash skills/coordinate/scripts/report-facts_test.sh (31 of 180)
+  815 check-skill: started bash skills/coordinate/scripts/coordinate-import-takeover_engine_test.sh (32 of 180)
+  820 check-skill: started bash skills/coordinate/scripts/reconcile-pass_test.sh (33 of 180)
+  873 check-skill: started bash skills/coordinate/scripts/state-write_test.sh (34 of 180)
+  899 check-skill: started bash skills/coordinate/scripts/coordinate-outcome_engine_test.sh (35 of 180)
+  900 check-skill: started bash skills/coordinate/scripts/coordinate-roadmap-held_engine_test.sh (36 of 180)
+  926 check-skill: started bash skills/coordinate/scripts/dispatch-worker_test.sh (37 of 180)
+  935 check-skill: started bash skills/coordinate/scripts/discipline-session_engine_test.sh (38 of 180)
+  969 check-skill: started bash skills/coordinate/scripts/question-ladder_engine_test.sh (39 of 180)
+  975 check-skill: started bash skills/coordinate/scripts/teardown-pass_engine_test.sh (40 of 180)
+  994 check-skill: started bash skills/coordinate/scripts/land-merge_test.sh (41 of 180)
+  998 check-skill: started bash skills/coordinate/scripts/standing-rules_engine_test.sh (42 of 180)
+ 1016 check-skill: started bash skills/coordinate/scripts/take-release_engine_test.sh (43 of 180)
+ 1047 check-skill: started bash skills/coordinate/scripts/coordinate-finding_engine_test.sh (44 of 180)
+ 1072 check-skill: started bash skills/coordinate/scripts/holding-link_test.sh (45 of 180)
+ 1092 check-skill: started bash skills/coordinate/scripts/authority-resume_engine_test.sh (46 of 180)
+ 1094 check-skill: started bash skills/coordinate/scripts/board-land_engine_test.sh (47 of 180)
+ 1102 check-skill: started bash skills/coordinate/scripts/coordinate-watch-handover_engine_test.sh (48 of 180)
+ 1110 check-skill: started bash skills/coordinate/scripts/quiet-check_test.sh (49 of 180)
+ 1117 check-skill: started bash skills/coordinate/scripts/standing-cite-manager_engine_test.sh (50 of 180)
+ 1125 check-skill: started bash skills/coordinate/scripts/standing-cite_engine_test.sh (51 of 180)
+ 1126 check-skill: started bash skills/coordinate/scripts/standing-covers_engine_test.sh (52 of 180)
+ 1132 check-skill: started bash skills/coordinate/scripts/standing-rule-write_engine_test.sh (53 of 180)
+ 1134 check-skill: started bash skills/coordinate/scripts/decision-render_test.sh (54 of 180)
+ 1155 check-skill: started bash skills/coordinate/scripts/board-verdict_test.sh (55 of 180)
+ 1156 check-skill: started bash skills/coordinate/scripts/coordinate-question-leg_engine_test.sh (56 of 180)
+ 1174 check-skill: started bash skills/coordinate/scripts/coordinate-takeover_engine_test.sh (57 of 180)
+ 1178 check-skill: started bash skills/coordinate/scripts/discipline-session_test.sh (58 of 180)
+ 1181 check-skill: started bash skills/coordinate/scripts/owed-answer_test.sh (59 of 180)
+ 1194 check-skill: started bash skills/coordinate/scripts/legs-move_engine_test.sh (60 of 180)
+ 1195 check-skill: started bash skills/coordinate/scripts/alignment-call_test.sh (61 of 180)
+ 1202 check-skill: started bash skills/coordinate/scripts/roadmap-status-v4-verdict_test.sh (62 of 180)
+ 1213 check-skill: started bash skills/coordinate/scripts/brief-intake_engine_test.sh (63 of 180)
+ 1241 check-skill: started bash skills/coordinate/scripts/pause-cite_engine_test.sh (64 of 180)
+ 1241 ok: bash skills/coordinate/scripts/alignment-call_test.sh
+ 1243 check-skill: started bash skills/coordinate/scripts/roadmap-held_test.sh (65 of 180)
+ 1271 check-skill: started bash skills/coordinate/scripts/session-store_engine_test.sh (66 of 180)
+ 1297 check-skill: started bash skills/coordinate/scripts/state-holding_test.sh (67 of 180)
+ 1298 check-skill: started bash skills/coordinate/scripts/rule-files_engine_test.sh (68 of 180)
+ 1323 check-skill: started bash skills/coordinate/scripts/standing-counts_engine_test.sh (69 of 180)
+ 1327 check-skill: started bash skills/coordinate/scripts/checks-route_engine_test.sh (70 of 180)
+ 1351 check-skill: started bash skills/coordinate/scripts/closeout-read_test.sh (71 of 180)
+ 1360 check-skill: started bash skills/coordinate/scripts/cut-capture_perf_test.sh (72 of 180)
+ 1363 check-skill: started bash skills/coordinate/scripts/state-read_test.sh (73 of 180)
+ 1367 check-skill: started bash skills/coordinate/scripts/board-record_test.sh (74 of 180)
+ 1378 check-skill: started bash skills/coordinate/scripts/handover_engine_test.sh (75 of 180)
+ 1386 check-skill: started bash skills/coordinate/scripts/off-path-facts_test.sh (76 of 180)
+ 1392 check-skill: started bash skills/coordinate/scripts/roadmap-status-v4_test.sh (77 of 180)
+ 1400 check-skill: started bash skills/coordinate/scripts/teardown-act_test.sh (78 of 180)
+ 1404 check-skill: started bash skills/coordinate/scripts/writeback_engine_test.sh (79 of 180)
+ 1410 check-skill: started bash skills/coordinate/scripts/state-schema_test.sh (80 of 180)
+ 1414 check-skill: started bash skills/coordinate/scripts/discipline-carry_engine_test.sh (81 of 180)
+ 1424 check-skill: started bash skills/coordinate/scripts/legacy-import_test.sh (82 of 180)
+ 1432 check-skill: started bash skills/coordinate/scripts/rebrief-record_engine_test.sh (83 of 180)
+ 1440 check-skill: started bash skills/coordinate/scripts/rule-sources_engine_test.sh (84 of 180)
+ 1443 check-skill: started bash skills/coordinate/scripts/wait-watch_test.sh (85 of 180)
+ 1457 check-skill: started bash skills/coordinate/scripts/lib-status_test.sh (86 of 180)
+ 1464 check-skill: started bash skills/coordinate/scripts/cut-capture_test.sh (87 of 180)
+ 1467 check-skill: started bash skills/coordinate/scripts/read-once_test.sh (88 of 180)
+ 1478 check-skill: started bash skills/coordinate/scripts/reader-agreement_test.sh (89 of 180)
+ 1485 check-skill: started bash skills/coordinate/scripts/handover-classify_engine_test.sh (90 of 180)
+ 1493 check-skill: started bash skills/coordinate/scripts/render-brief_test.sh (91 of 180)
+ 1509 check-skill: started bash skills/coordinate/scripts/off-path_engine_test.sh (92 of 180)
+ 1509 check-skill: started bash skills/coordinate/scripts/legacy-import-takeover_engine_test.sh (93 of 180)
+ 1514 check-skill: started bash skills/coordinate/scripts/state-write-race_test.sh (94 of 180)
+ 1519 check-skill: started bash skills/coordinate/scripts/state-find_test.sh (95 of 180)
+ 1522 check-skill: started bash skills/coordinate/scripts/alignment-sources_test.sh (96 of 180)
+ 1524 check-skill: started bash skills/coordinate/scripts/dispatch-path_engine_test.sh (97 of 180)
+ 1537 check-skill: started bash skills/coordinate/scripts/merged-facts_test.sh (98 of 180)
+ 1549 check-skill: started bash skills/coordinate/scripts/state-hold_test.sh (99 of 180)
+ 1552 check-skill: started bash skills/coordinate/scripts/teardown-defect_test.sh (100 of 180)
+ 1555 check-skill: started bash skills/coordinate/scripts/reconcile-read_test.sh (101 of 180)
+ 1556 check-skill: started bash skills/coordinate/scripts/rule-grants_engine_test.sh (102 of 180)
+ 1562 check-skill: started bash skills/coordinate/scripts/state-entry_test.sh (103 of 180)
+ 1567 check-skill: started bash skills/coordinate/scripts/unit-cost-on_test.sh (104 of 180)
+ 1568 check-skill: started bash skills/coordinate/scripts/coord-log_test.sh (105 of 180)
+ 1568 check-skill: started bash skills/coordinate/scripts/reconcile-owe_test.sh (106 of 180)
+ 1571 check-skill: started bash skills/coordinate/scripts/roadmap-features_test.sh (107 of 180)
+ 1572 check-skill: started bash skills/coordinate/scripts/blocked-report_engine_test.sh (108 of 180)
+ 1574 check-skill: started bash skills/coordinate/scripts/unit-removed_test.sh (109 of 180)
+ 1575 check-skill: started bash skills/coordinate/scripts/posture-read_test.sh (110 of 180)
+ 1579 check-skill: started bash skills/coordinate/scripts/state-entry-on_test.sh (111 of 180)
+ 1580 check-skill: started bash skills/coordinate/scripts/teardown-three_test.sh (112 of 180)
+ 1585 check-skill: started bash skills/coordinate/scripts/coordinate-open-carry-window_engine_test.sh (113 of 180)
+ 1587 check-skill: started bash skills/coordinate/scripts/coordinate-open-guidance_engine_test.sh (114 of 180)
+ 1604 check-skill: started bash skills/coordinate/scripts/merge-confirm_test.sh (115 of 180)
+ 1606 check-skill: started bash skills/coordinate/scripts/skill-hygiene_test.sh (116 of 180)
+ 1607 check-skill: started bash skills/coordinate/scripts/state-open_test.sh (117 of 180)
+ 1609 check-skill: started bash skills/coordinate/scripts/teardown-pass_test.sh (118 of 180)
+ 1611 check-skill: started bash skills/coordinate/scripts/unit-prs_test.sh (119 of 180)
+ 1622 check-skill: started bash skills/coordinate/scripts/origin-hold_test.sh (120 of 180)
+ 1627 check-skill: started bash skills/coordinate/scripts/review-round-audit_engine_test.sh (121 of 180)
+ 1629 check-skill: started bash skills/coordinate/scripts/teardown-ask_test.sh (122 of 180)
+ 1632 check-skill: started bash skills/coordinate/scripts/teardown-rerun_test.sh (123 of 180)
+ 1633 check-skill: started bash skills/coordinate/scripts/reconcile-settle_test.sh (124 of 180)
+ 1636 check-skill: started bash skills/coordinate/scripts/alignment-read_test.sh (125 of 180)
+ 1636 check-skill: started bash skills/coordinate/scripts/decision-phrasings_test.sh (126 of 180)
+ 1638 check-skill: started bash skills/coordinate/scripts/milestone_test.sh (127 of 180)
+ 1641 check-skill: started bash skills/coordinate/scripts/need-check_test.sh (128 of 180)
+ 1641 check-skill: started bash skills/coordinate/scripts/progress-view_test.sh (129 of 180)
+ 1641 ok: bash skills/coordinate/scripts/alignment-read_test.sh
+ 1641 ok: bash skills/coordinate/scripts/alignment-sources_test.sh
+ 1641 ok: bash skills/coordinate/scripts/alignment_engine_test.sh
+ 1646 check-skill: started bash skills/coordinate/scripts/reconcile-legs_test.sh (130 of 180)
+ 1651 check-skill: started bash skills/coordinate/scripts/reconcile-pass_engine_test.sh (131 of 180)
+ 1651 check-skill: started bash skills/coordinate/scripts/authority-refresh_test.sh (132 of 180)
+ 1653 check-skill: started bash skills/coordinate/scripts/coordinate-open_engine_test.sh (133 of 180)
+ 1653 ok: bash skills/coordinate/scripts/authority-refresh_test.sh
+ 1653 ok: bash skills/coordinate/scripts/authority-resume_engine_test.sh
+ 1653 ok: bash skills/coordinate/scripts/blocked-report_engine_test.sh
+ 1653 ok: bash skills/coordinate/scripts/board-land_engine_test.sh
+ 1653 check-skill: started bash skills/coordinate/scripts/fresh-run-calls_engine_test.sh (134 of 180)
+ 1673 check-skill: started bash skills/coordinate/scripts/importer-call_engine_test.sh (135 of 180)
+ 1679 check-skill: started bash skills/coordinate/scripts/legacy-records_engine_test.sh (136 of 180)
+ 1684 check-skill: started bash skills/coordinate/scripts/reconcile-report_test.sh (137 of 180)
+ 1688 check-skill: started bash skills/coordinate/scripts/session-fixture_engine_test.sh (138 of 180)
+ 1700 check-skill: started bash skills/coordinate/scripts/session-start_engine_test.sh (139 of 180)
+ 1703 check-skill: started bash skills/coordinate/scripts/wait-target_test.sh (140 of 180)
+ 1710 check-skill: started bash skills/coordinate/scripts/worker-join_test.sh (141 of 180)
+ 1711 check-skill: started bash skills/coordinate/scripts/find-reads_test.sh (142 of 180)
+ 1711 check-skill: started bash skills/coordinate/scripts/leg-origin_test.sh (143 of 180)
+ 1711 check-skill: started bash skills/coordinate/scripts/standing-provenance_engine_test.sh (144 of 180)
+ 1713 check-skill: started bash skills/coordinate/scripts/state-handover_test.sh (145 of 180)
+ 1717 check-skill: started bash skills/coordinate/scripts/state-structure_test.sh (146 of 180)
+ 1718 check-skill: started bash skills/coordinate/scripts/teardown-handoff_test.sh (147 of 180)
+ 1720 check-skill: started bash skills/coordinate/scripts/coord-log-chain_engine_test.sh (148 of 180)
+ 1731 check-skill: started bash skills/coordinate/scripts/coord-log_engine_test.sh (149 of 180)
+ 1737 check-skill: started bash skills/coordinate/scripts/coord-verdict-table_test.sh (150 of 180)
+ 1739 check-skill: started bash skills/coordinate/scripts/directive-ceiling_engine_test.sh (151 of 180)
+ 1739 check-skill: started bash skills/coordinate/scripts/need-raise_engine_test.sh (152 of 180)
+ 1741 check-skill: started bash skills/coordinate/scripts/normalize_test.sh (153 of 180)
+ 1741 check-skill: started bash skills/coordinate/scripts/rule-coverage_test.sh (154 of 180)
+ 1742 check-skill: started bash skills/coordinate/scripts/state-file_test.sh (155 of 180)
+ 1743 check-skill: started bash skills/coordinate/scripts/coordinate-template-structure_engine_test.sh (156 of 180)
+ 1744 check-skill: started bash skills/coordinate/scripts/entry-ceiling_test.sh (157 of 180)
+ 1745 check-skill: started bash skills/coordinate/scripts/newest-member_engine_test.sh (158 of 180)
+ 1746 check-skill: started bash skills/coordinate/scripts/report-pr_test.sh (159 of 180)
+ 1746 check-skill: started bash skills/coordinate/scripts/start-check_test.sh (160 of 180)
+ 1746 check-skill: started bash skills/coordinate/scripts/teardown-questions_engine_test.sh (161 of 180)
+ 1747 check-skill: started bash skills/coordinate/scripts/cloud-hosts_engine_test.sh (162 of 180)
+ 1747 check-skill: started bash skills/coordinate/scripts/cut-records_test.sh (163 of 180)
+ 1747 check-skill: started bash skills/coordinate/scripts/dispatch-common_test.sh (164 of 180)
+ 1747 check-skill: started bash skills/coordinate/scripts/manager-role_test.sh (165 of 180)
+ 1748 check-skill: started bash skills/coordinate/scripts/panel-evidence_test.sh (166 of 180)
+ 1748 check-skill: started bash skills/coordinate/scripts/pause-read_test.sh (167 of 180)
+ 1748 check-skill: started bash skills/coordinate/scripts/report-item_test.sh (168 of 180)
+ 1749 check-skill: started bash skills/coordinate/scripts/resolve-coordinator_engine_test.sh (169 of 180)
+ 1750 check-skill: started bash skills/coordinate/scripts/resume-route_test.sh (170 of 180)
+ 1751 check-skill: started bash skills/coordinate/scripts/review-round_test.sh (171 of 180)
+ 1751 check-skill: started bash skills/coordinate/scripts/rule-files_test.sh (172 of 180)
+ 1752 check-skill: started bash skills/coordinate/scripts/board-lib_test.sh (173 of 180)
+ 1753 check-skill: started bash skills/coordinate/scripts/cloud-hosts-start_test.sh (174 of 180)
+ 1757 check-skill: started bash skills/coordinate/scripts/coordinate-report_test.sh (175 of 180)
+ 1757 ok: bash skills/coordinate/scripts/board-lib_test.sh
+ 1757 ok: bash skills/coordinate/scripts/board-record_test.sh
+ 1757 ok: bash skills/coordinate/scripts/board-verdict_test.sh
+ 1757 ok: bash skills/coordinate/scripts/brief-intake_engine_test.sh
+ 1757 ok: bash skills/coordinate/scripts/checks-route_engine_test.sh
+ 1757 ok: bash skills/coordinate/scripts/closeout-read_test.sh
+ 1758 check-skill: started bash skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh (176 of 180)
+ 1758 check-skill: started bash skills/coordinate/scripts/render-result_engine_test.sh (177 of 180)
+ 1759 check-skill: started bash skills/coordinate/scripts/review-round-telemetry_engine_test.sh (178 of 180)
+ 1760 check-skill: started bash skills/coordinate/scripts/skill-states_test.sh (179 of 180)
+ 1760 check-skill: started bash skills/coordinate/scripts/takeover-flags_test.sh (180 of 180)
+ 1787 ok: bash skills/coordinate/scripts/cloud-hosts-start_test.sh
+ 1787 ok: bash skills/coordinate/scripts/cloud-hosts_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coord-log-chain_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coord-log_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coord-log_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coord-verdict-table_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-finding_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-fleet_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-import-takeover_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-open-carry-window_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-open-guidance_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-open_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-outcome_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-question-leg_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-report_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-roadmap-held_engine_test.sh
+ 1787 skip: bash skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh: the load suite raises this host's load average to 25 and runs on CI only (CI is unset here) -- no case ran (reported, not failed: CI is unset or empty)
+ 1787 ok: bash skills/coordinate/scripts/coordinate-takeover_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-template-structure_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate-watch-handover_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate_1_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate_2_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate_3_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/coordinate_4_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/cut-capture_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/cut-capture_perf_test.sh
+ 1787 ok: bash skills/coordinate/scripts/cut-capture_test.sh
+ 1787 ok: bash skills/coordinate/scripts/cut-records_test.sh
+ 1787 ok: bash skills/coordinate/scripts/decision-archive_test.sh
+ 1787 ok: bash skills/coordinate/scripts/decision-next_test.sh
+ 1787 ok: bash skills/coordinate/scripts/decision-phrasings_test.sh
+ 1787 ok: bash skills/coordinate/scripts/decision-render_test.sh
+ 1787 ok: bash skills/coordinate/scripts/decisions-replay_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/deferral-check_test.sh
+ 1787 ok: bash skills/coordinate/scripts/directive-ceiling_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/discipline-carry_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/discipline-session_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/discipline-session_test.sh
+ 1787 ok: bash skills/coordinate/scripts/dispatch-common_test.sh
+ 1787 ok: bash skills/coordinate/scripts/dispatch-path_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/dispatch-worker_test.sh
+ 1787 ok: bash skills/coordinate/scripts/driver-check_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/entry-ceiling_test.sh
+ 1787 ok: bash skills/coordinate/scripts/find-reads_test.sh
+ 1787 ok: bash skills/coordinate/scripts/findings-owed_test.sh
+ 1787 ok: bash skills/coordinate/scripts/fresh-run-calls_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/handover-classify_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/handover-deadline_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/handover_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/holding-link_test.sh
+ 1787 ok: bash skills/coordinate/scripts/importer-call_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/land-check_test.sh
+ 1787 ok: bash skills/coordinate/scripts/land-merge_test.sh
+ 1787 ok: bash skills/coordinate/scripts/leg-origin_test.sh
+ 1787 ok: bash skills/coordinate/scripts/legacy-import-takeover_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/legacy-import_test.sh
+ 1787 ok: bash skills/coordinate/scripts/legacy-records_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/legs-move_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/lib-status_test.sh
+ 1787 ok: bash skills/coordinate/scripts/manager-role_test.sh
+ 1787 ok: bash skills/coordinate/scripts/merge-confirm_test.sh
+ 1787 ok: bash skills/coordinate/scripts/merged-facts_test.sh
+ 1787 ok: bash skills/coordinate/scripts/milestone-verdict_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/milestone-verdicts_test.sh
+ 1787 ok: bash skills/coordinate/scripts/milestone_test.sh
+ 1787 ok: bash skills/coordinate/scripts/need-check_test.sh
+ 1787 ok: bash skills/coordinate/scripts/need-raise_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/newest-member_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/normalize_test.sh
+ 1787 ok: bash skills/coordinate/scripts/off-path-facts_test.sh
+ 1787 ok: bash skills/coordinate/scripts/off-path_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/origin-hold_test.sh
+ 1787 ok: bash skills/coordinate/scripts/owed-answer_test.sh
+ 1787 ok: bash skills/coordinate/scripts/panel-evidence_test.sh
+ 1787 ok: bash skills/coordinate/scripts/pause-cite_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/pause-read_test.sh
+ 1787 ok: bash skills/coordinate/scripts/pause_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/pick-facts_test.sh
+ 1787 ok: bash skills/coordinate/scripts/posture-read_test.sh
+ 1787 ok: bash skills/coordinate/scripts/progress-view_test.sh
+ 1787 ok: bash skills/coordinate/scripts/question-ladder_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/quiet-check_test.sh
+ 1787 ok: bash skills/coordinate/scripts/read-once_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reader-agreement_test.sh
+ 1787 ok: bash skills/coordinate/scripts/rebrief-record_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reconcile-check_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reconcile-legs_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reconcile-owe_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reconcile-pass_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reconcile-pass_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reconcile-read_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reconcile-report_test.sh
+ 1787 ok: bash skills/coordinate/scripts/reconcile-settle_test.sh
+ 1787 ok: bash skills/coordinate/scripts/render-brief_test.sh
+ 1787 ok: bash skills/coordinate/scripts/render-result_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/report-facts_test.sh
+ 1787 ok: bash skills/coordinate/scripts/report-item_test.sh
+ 1787 ok: bash skills/coordinate/scripts/report-pr_test.sh
+ 1787 ok: bash skills/coordinate/scripts/report-questions_test.sh
+ 1787 ok: bash skills/coordinate/scripts/resolve-coordinator_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/resume-route_test.sh
+ 1787 ok: bash skills/coordinate/scripts/review-round-audit_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/review-round-telemetry_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/review-round_test.sh
+ 1787 ok: bash skills/coordinate/scripts/roadmap-features_test.sh
+ 1787 ok: bash skills/coordinate/scripts/roadmap-held_test.sh
+ 1787 ok: bash skills/coordinate/scripts/roadmap-status-entry_test.sh
+ 1787 ok: bash skills/coordinate/scripts/roadmap-status-v4-verdict_test.sh
+ 1787 ok: bash skills/coordinate/scripts/roadmap-status-v4_test.sh
+ 1787 ok: bash skills/coordinate/scripts/roadmap-status_test.sh
+ 1787 ok: bash skills/coordinate/scripts/rule-coverage_test.sh
+ 1787 ok: bash skills/coordinate/scripts/rule-files_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/rule-files_test.sh
+ 1787 ok: bash skills/coordinate/scripts/rule-grants_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/rule-sources_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/session-fixture_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/session-start_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/session-store_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/skill-hygiene_test.sh
+ 1787 ok: bash skills/coordinate/scripts/skill-states_test.sh
+ 1787 ok: bash skills/coordinate/scripts/standing-cite-manager_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/standing-cite_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/standing-counts_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/standing-covers_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/standing-provenance_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/standing-rule-write_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/standing-rules_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/start-check_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-carry_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-confirm_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-decision_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-entry-on_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-entry_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-file_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-find_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-handover_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-hold_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-holding_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-narrowing_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-open_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-read_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-schema_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-stored-set_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-structure_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-write-race_test.sh
+ 1787 ok: bash skills/coordinate/scripts/state-write_test.sh
+ 1787 ok: bash skills/coordinate/scripts/successor-handover_engine_test.sh
+ 1787     disabled 15 (tsukumogami/shirabe#2546)
+ 1787     disabled 15 (tsukumogami/shirabe#2546)
+ 1787 ok: bash skills/coordinate/scripts/take-release_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/takeover-flags_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-act_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-ask_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-defect_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-handoff_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-pass_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-pass_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-questions_engine_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-rerun_test.sh
+ 1787 ok: bash skills/coordinate/scripts/teardown-three_test.sh
+ 1787 ok: bash skills/coordinate/scripts/unit-cost-on_test.sh
+ 1787 ok: bash skills/coordinate/scripts/unit-cost_test.sh
+ 1787 ok: bash skills/coordinate/scripts/unit-prs_test.sh
+ 1787 ok: bash skills/coordinate/scripts/unit-removed_test.sh
+ 1787 ok: bash skills/coordinate/scripts/wait-target_test.sh
+ 1787 ok: bash skills/coordinate/scripts/wait-watch_test.sh
+ 1787 ok: bash skills/coordinate/scripts/worker-join_test.sh
+ 1787 ok: bash skills/coordinate/scripts/writeback_engine_test.sh
+ 1787 ok: eval shape (skills/coordinate/evals/evals.json)
+ 2215 ok: script cases (19 of 19 passed)
+ 2217 ok: pipe readers (skills/coordinate)
+ 2217 ok: mktemp guards (skills/coordinate)
+ 2217 
+ 2217 check-skill: coordinate passed
