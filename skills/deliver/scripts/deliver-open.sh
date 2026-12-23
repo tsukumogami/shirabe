@@ -183,6 +183,8 @@ KOTO_OPEN="$HERE/../../../scripts/koto-open.sh"
 REPORT="$HERE/deliver-report.sh"
 WORDING="$HERE/deliver-open.wording.tsv"
 KOTO="${KOTO_BIN:-koto}"
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$HERE/../../../scripts/lib/session-name.sh" || exit 64
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 
@@ -410,8 +412,11 @@ case "$(printf '%s' "$MAPPED" | jq '.legs | length')" in
 esac
 
 TOPIC=$(printf '%s' "$MAPPED" | jq -j '.topic')
-if [[ "$TOPIC" =~ $RE_TOPIC ]]; then
+if [[ "$TOPIC" =~ $RE_TOPIC ]] && session_name_ok "deliver-$TOPIC"; then
     SESSION="deliver-$TOPIC"
+elif (LC_ALL=C; [[ "$TOPIC" =~ $RE_TOPIC ]]); then
+    # koto takes this TOPIC, so under the placeholder it would open a session.
+    stop "error=usage" "the topic is too long: deliver-<topic> must be at most 255 bytes" 64
 else
     # koto refuses TOPIC before it looks at any session, so the placeholder
     # only has to be a name koto-open.sh accepts.

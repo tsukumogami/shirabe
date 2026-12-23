@@ -137,7 +137,7 @@ done
 [[ "$TOPIC" =~ $RE_TOPIC ]] || usage "--topic [$TOPIC] does not match $RE_TOPIC"
 [[ "$STORE" =~ $RE_STORE ]] || usage "--store [$STORE] is not github or session"
 SESSION="${KOTO_TICK_SESSION:-$SESSION_ARG}"
-[[ "$SESSION" =~ $RE_SESSION ]] || usage "no usable session: --session is empty or invalid and KOTO_TICK_SESSION is unset"
+[[ "$SESSION" =~ $RE_SESSION ]] && session_name_ok "$SESSION" || usage "no usable session: --session is empty or invalid and KOTO_TICK_SESSION is unset"
 
 case "$MODE" in
 handover)
@@ -205,7 +205,7 @@ lost)
         cur=$(printf '%s' "$ST" | jq -r 'if type == "object" and (.current_state | type) == "string" then .current_state else "" end') || cur=""
         [[ "$cur" =~ $RE_STATE ]] && STATE="$cur"
     elif [ "$?" -eq 2 ]; then
-        nf=$(printf '%s' "$ST" | jq -r --arg want "workflow 'execute-$TOPIC' not found" 'if type == "object" and (has("code") | not) and .error == $want then "yes" else "no" end') || nf=no
+        nf=$(printf '%s' "$ST" | jq -r 'if type == "object" and (.error | type) == "string" and (.error | test("not found")) then "yes" else "no" end') || nf=no
         [ "$nf" = yes ] && STATE=absent
     fi
     printf '%s' "$STATE" | koto context add "$SESSION" execute_state >/dev/null || {
