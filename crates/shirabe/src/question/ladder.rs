@@ -970,6 +970,11 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             // typed as a session. It takes the anchor's own name every time,
             // so the commands give that one. A moot close is refused for a
             // raiser (`moot_checks`), so none is given one.
+            //
+            // koto takes the anchor's name from any caller, so nothing but
+            // the message keeps an unrelated session from acting on it. The
+            // `moot_command` field carries no condition, so it is left out
+            // there, and the message says who may run the close.
             let waits_on_it = addressee == format!("session:{}", i.session)
                 || addressee == format!("anchor:{}", i.session);
             let leave = addressee.starts_with("person:") || (i.session == raiser && !waits_on_it);
@@ -980,7 +985,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             } else {
                 let holds = match anchor {
                     _ if waits_on_it => String::new(),
-                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that took over that anchor, or for the run that anchor drives, and either one acts in the anchor's name with --in {a}; any other session leaves it there. "),
+                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that took over that anchor, or for the run that anchor drives, and either one acts in the anchor's name with --in {a}. Any other session leaves it there. "),
                     None => format!("It waits on {addressee}, so what follows is only for a session that continues that one; otherwise leave it there. "),
                 };
                 let attempt = match anchor {
@@ -996,9 +1001,10 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
                 format!("{holds}Pass it up (shirabe question pass-up {identity} --in {acts_as} --ground {ground} --attempt {attempt})")
             };
             let moot = (!leave && acts_as != raiser).then(|| moot_command(identity, acts_as));
-            let close = match &moot {
-                Some(m) => format!("If the person ruled the question moot, close it choosing no option: {m}"),
-                None => format!("If it no longer needs an answer, its raiser withdraws it: shirabe question withdraw {identity} --in {raiser} --reason <why>"),
+            let close = match (&moot, anchor) {
+                (Some(m), Some(a)) => format!("If the person ruled the question moot, a session that took over {a} or the run it drives, and no other, closes it choosing no option: {m}"),
+                (Some(m), None) => format!("If the person ruled the question moot, close it choosing no option: {m}"),
+                (None, _) => format!("If it no longer needs an answer, its raiser withdraws it: shirabe question withdraw {identity} --in {raiser} --reason <why>"),
             };
             let f = Failure::refused(
                 "ground",
@@ -1006,7 +1012,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             )
             .with("ground", json!(ground))
             .with("recorded_by", json!(by));
-            return Err(match moot {
+            return Err(match moot.filter(|_| anchor.is_none()) {
                 Some(m) => f.with("moot_command", json!(m)),
                 None => f,
             });

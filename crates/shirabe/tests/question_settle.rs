@@ -1148,15 +1148,14 @@ fn a_session_that_took_over_an_anchor_is_told_to_act_as_the_anchor() {
             msg.contains("recorded with --in anchor-h1 --basis w2:000000000005"),
             "{msg}"
         );
-        let moot = e["moot_command"].as_str().unwrap();
         assert!(
-            moot.starts_with(&format!(
+            msg.contains(&format!(
                 "shirabe question settle {Q} --in anchor-h1 --moot "
             )),
-            "{moot}"
+            "{msg}"
         );
-        assert!(msg.contains(moot), "{msg}");
         assert!(!msg.contains("--in manager2"), "{msg}");
+        assert!(e.get("moot_command").is_none(), "{e}");
     }
 }
 
@@ -1167,10 +1166,31 @@ fn an_unrelated_session_is_told_to_leave_a_question_that_waits_on_an_anchor() {
     for kind in ["anchor", "session"] {
         let (msg, _) = refused_on_an_anchor(kind, "unrelated");
         let leave = msg
-            .find("any other session leaves it there")
+            .find(". Any other session leaves it there. ")
             .unwrap_or_else(|| panic!("an unrelated session isn't told to leave it: {msg}"));
         assert!(leave < msg.find("pass-up").unwrap(), "{msg}");
         assert!(!msg.contains("--in unrelated"), "{msg}");
+    }
+}
+
+#[test]
+fn an_unrelated_session_is_handed_no_moot_close_without_its_condition() {
+    // koto takes the anchor's name from any caller, so a command that names
+    // the anchor never stands alone: no field carries it, and the message
+    // says who may run it in the sentence that gives it.
+    for kind in ["anchor", "session"] {
+        let (msg, e) = refused_on_an_anchor(kind, "unrelated");
+        for (field, value) in e.as_object().unwrap() {
+            assert!(
+                field == "message" || !value.to_string().contains("shirabe question"),
+                "{field} hands over a command: {e}"
+            );
+        }
+        let close = msg.split(". ").find(|s| s.contains("--moot")).unwrap();
+        assert!(
+            close.contains("a session that took over anchor-h1 or the run it drives"),
+            "{close}"
+        );
     }
 }
 
@@ -1180,7 +1200,14 @@ fn a_question_on_an_anchor_is_passed_up_by_the_anchor_and_left_by_its_raiser() {
         let (msg, e) = refused_on_an_anchor(kind, "anchor-h1");
         assert!(msg.contains("Pass it up"), "{msg}");
         assert!(!msg.contains("leaves it there"), "{msg}");
-        assert!(e["moot_command"].is_string(), "{e}");
+        let moot = e["moot_command"].as_str().unwrap();
+        assert!(
+            moot.starts_with(&format!(
+                "shirabe question settle {Q} --in anchor-h1 --moot "
+            )),
+            "{moot}"
+        );
+        assert!(msg.contains(moot), "{msg}");
         let (msg, e) = refused_on_an_anchor(kind, "w2");
         assert!(msg.contains("leave it there until it is answered"), "{msg}");
         assert!(!msg.contains("pass-up"), "{msg}");

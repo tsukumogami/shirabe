@@ -831,8 +831,9 @@ settled "$ANCHORED" helm2
 if holds changes-scope "deck:$a" \
     && jq -e --arg up "shirabe question pass-up $ANCHORED --in anchor-qct --ground changes-scope" \
         --arg basis "--in anchor-qct --basis deck:${ANCHORED#*/}" \
-        '.error | (.message | contains($up) and contains($basis) and contains("any other session leaves it there"))
-            and (.moot_command | contains("--in anchor-qct --moot"))' "$T/settle.out" >/dev/null; then
+        '.error | (.message | contains($up) and contains($basis) and contains("Any other session leaves it there.")
+                and contains("--in anchor-qct --moot"))
+            and (has("moot_command") | not)' "$T/settle.out" >/dev/null; then
     pass "a session that took over an anchor is told to pass the question up in the anchor's name"
 else
     fail "helm2's settle of the anchor's question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
