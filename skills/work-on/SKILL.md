@@ -1198,7 +1198,9 @@ the reason and ends at `done_blocked`; it doesn't push to get past the check.
 `result_report` then holds until the brief is written, with
 `scripts/run-close.sh write <WF> <scratch>/reasoning.md`. A run stopped by its own
 verdict passes both at `exit_closing`, before `validation_exit`. A child of
-`/execute` passes at once: its parent checks the shared worktree.
+`/execute` passes at once: its parent checks the checkout the parent runs in. A
+child in a worktree of its own, a coordinated node's or a grouped step's, gets no
+check.
 `references/handoff-brief.md` (**Inside a /work-on or /execute run**) lists the
 endings that get no brief, and why.
 

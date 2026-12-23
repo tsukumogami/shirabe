@@ -8,15 +8,25 @@ stateDiagram-v2
     closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 2
     closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 3
     closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: -1
-    closing_check --> run_brief : closing_status: blocked, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 1
-    closing_check --> run_brief : closing_status: blocked, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 2
-    closing_check --> run_brief : closing_status: blocked, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 3
-    closing_check --> run_brief : closing_status: blocked, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: -1
+    closing_check --> run_brief : closing_status: blocked, gates.merge_unseen.matches: false, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 1
+    closing_check --> run_brief : closing_status: blocked, gates.merge_unseen.matches: false, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 2
+    closing_check --> run_brief : closing_status: blocked, gates.merge_unseen.matches: false, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 3
+    closing_check --> run_brief : closing_status: blocked, gates.merge_unseen.matches: false, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: -1
+    closing_check --> coord_merge_confirm : closing_status: blocked, gates.merge_unseen.matches: true, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 1
+    closing_check --> coord_merge_confirm : closing_status: blocked, gates.merge_unseen.matches: true, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 2
+    closing_check --> coord_merge_confirm : closing_status: blocked, gates.merge_unseen.matches: true, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 3
+    closing_check --> coord_merge_confirm : closing_status: blocked, gates.merge_unseen.matches: true, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: -1
     coord_loop --> coord_verdict : loop_exit: done
     coord_loop --> coord_verdict : loop_exit: pause
     coord_loop --> coord_verdict : loop_exit: error
-    coord_merge_confirm --> merged : gates.confirmed_merged.matches: true
-    coord_merge_confirm --> ready_awaiting_merge : gates.confirmed_merged.matches: false
+    coord_merge_confirm --> merged : gates.confirmed_merged.matches: true, gates.merge_unseen.matches: false
+    coord_merge_confirm --> merged : gates.confirmed_merged.matches: true, gates.left_named.matches: false, gates.merge_unseen.matches: true
+    coord_merge_confirm --> run_brief : gates.confirmed_merged.matches: true, gates.left_named.matches: true, gates.merge_unseen.matches: true
+    coord_merge_confirm --> merged : gates.confirmed_merged.matches: false, gates.merge_unseen.matches: false, gates.seen_here.matches: true
+    coord_merge_confirm --> ready_awaiting_merge : gates.confirmed_merged.matches: false, gates.merge_unseen.matches: false, gates.seen_here.matches: false
+    coord_merge_confirm --> ready_awaiting_merge : gates.brief_failed.matches: false, gates.confirmed_merged.matches: false, gates.left_named.matches: false, gates.merge_unseen.matches: true
+    coord_merge_confirm --> done_blocked : gates.confirmed_merged.matches: false, gates.left_named.matches: true, gates.merge_unseen.matches: true
+    coord_merge_confirm --> done_blocked : gates.brief_failed.matches: true, gates.confirmed_merged.matches: false, gates.left_named.matches: false, gates.merge_unseen.matches: true
     coord_setup --> coord_loop : gates.coord_branch_recorded.matches: true, gates.home_repo_recorded.matches: true, gates.repos_recorded.matches: true
     coord_setup --> done_error : gates.repos_recorded.matches: false, setup_status: blocked
     coord_setup --> done_error : gates.repos_recorded.matches: false, setup_status: store-mismatch
@@ -61,13 +71,28 @@ stateDiagram-v2
     paused_awaiting_merges --> [*]
     ready_awaiting_merge --> [*]
     note left of closing_check
+        gate: merge_unseen
+    end note
+    note left of closing_check
         gate: verdict_merged
     end note
     note left of closing_check
         gate: worktree_closed
     end note
     note left of coord_merge_confirm
+        gate: brief_failed
+    end note
+    note left of coord_merge_confirm
         gate: confirmed_merged
+    end note
+    note left of coord_merge_confirm
+        gate: left_named
+    end note
+    note left of coord_merge_confirm
+        gate: merge_unseen
+    end note
+    note left of coord_merge_confirm
+        gate: seen_here
     end note
     note left of coord_setup
         gate: coord_branch_recorded

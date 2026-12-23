@@ -635,9 +635,11 @@ R9 orders the closing step before the brief; R22 forbids a second format.
 Placement inside a run came later, with #3001 (R24): `scripts/run-close.sh`
 wraps both scripts, and `closing_check` with a brief gate behind it sits in
 front of each ending a finished /work-on or /execute run can reach, a pull
-request that had already merged included. Landed work never ends as blocked
-over a leftover: the brief and the run's result name it, and nothing is
-deleted, committed or pushed.
+request that had already merged included. A run that has seen its merge never
+ends as blocked over a leftover: the brief and the run's result name it, and
+nothing is deleted, committed or pushed. A coordinated run whose merge was
+called and not seen reads the pull request again first, at the confirm state
+that was there already, and ends as blocked when that read can't confirm it.
 
 These endings get no brief. A blocked run hands its reason back in its result,
 and whoever takes it up starts from that. A parked run (waiting or paused)

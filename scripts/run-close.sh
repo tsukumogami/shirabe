@@ -55,7 +55,9 @@
 # and check still passes.
 #
 # A child run (session-role.sh) passes check and brief at once: its parent
-# owns the shared worktree, checks it, and writes the brief. A run whose
+# checks the checkout the parent runs in, and writes the brief. A child in a
+# worktree of its own, a coordinated node's or a grouped step's, is checked by
+# nobody. A run whose
 # result_route is already_complete opened no pull request, so no head of its
 # has a CI result to hold it to.
 #
@@ -178,17 +180,22 @@ merged_here() {
 }
 
 # only_here: one `unpushed:` line per commit that no remote branch has and no
-# merged pull request held. With no upstream, closing-step.sh names none.
+# merged pull request held. With no upstream, closing-step.sh names none. A
+# merged head this clone doesn't have can't be compared, so each line says so.
 only_here() {
-    local oid out l
+    local oid out l note=""
     local not=(--remotes)
     while IFS= read -r oid; do
         [[ "$oid" =~ ^[0-9a-f]+$ ]] || continue
-        if g cat-file -e "$oid^{commit}" 2>/dev/null; then not+=("$oid"); fi
+        if g cat-file -e "$oid^{commit}" 2>/dev/null; then
+            not+=("$oid")
+        else
+            note=" (may have landed: this clone doesn't have the merged head $oid)"
+        fi
     done <<<"$MERGED"
     out=$(g log --format='%H %s' HEAD --not "${not[@]}") || fault "git log failed in [$TOP]"
     while IFS= read -r l; do
-        [ -z "$l" ] || printf 'unpushed: %s\n' "$(clean "$l")"
+        [ -z "$l" ] || printf 'unpushed: %s%s\n' "$(clean "$l")" "$note"
     done <<<"$out"
 }
 
@@ -310,7 +317,7 @@ case "$MODE" in
         ;;
     check)
         if is_child; then
-            echo "closing=not-ours (a child run: its parent checks the shared worktree)"
+            echo "closing=not-ours (a child run: its parent checks only the checkout the parent runs in)"
             exit 0
         fi
         closed

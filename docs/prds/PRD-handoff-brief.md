@@ -240,8 +240,9 @@ states them.
 - **R8. Brief on by default.** Every workflow that adopts the brief step
   writes a brief when a run finishes, and when a session parks or stops for
   R20 or R21, with no setting to turn it on or off. A run that ends blocked,
-  or that waits on an answer or a merge, writes none: its reason or its place
-  is in koto's record. A child run writes none: its parent's brief covers the
+  or that pauses for an answer or for another pull request to merge, writes
+  none: its reason or its place is in koto's record. A run that ends with its
+  own pull request ready and not merged has finished, and writes one. A child run writes none: its parent's brief covers the
   checkout the parent runs in, and not a worktree of the child's own; what is
   left in such a worktree isn't checked or named. A merged run that can't
   write one says why in its result. A workflow opts out only by not adopting
@@ -251,9 +252,14 @@ states them.
   done, a run's end goes: closing step, handoff brief, then build cleanup where
   turned on (other work). An unpushed commit or a stray file blocks the closing
   step, and the run stops with no brief until it's resolved; a refused brief
-  stops the run before done. Once the pull request has merged neither one
-  blocks the run: what is left stays in place, its result names it, and so
-  does its brief when it could write one, and the run ends as merged.
+  stops the run before done. Once the run has seen its pull request merged
+  neither one blocks it: what is left stays in place, its result names it, and
+  so does its brief when it could write one, and the run ends as merged, or,
+  when its last read of the pull request fails, as ready and awaiting its
+  merge. A merge that was called and not seen doesn't count. If one more read
+  can't confirm it, a run with something left, or with no brief, ends blocked
+  and says the pull request may still be open; a run with nothing left and its
+  brief written ends as ready and awaiting its merge.
   Serves: E4, E1.
 
 ### Compaction in place (every role)

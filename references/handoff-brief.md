@@ -558,13 +558,20 @@ request merged at HEAD closes the run even when the merge deleted its branch.
 
 A pull request can be merged before `/execute` reaches its end, and always is on
 a coordinated run with `--merge`, whose loop merges the coordination pull request
-first. The work has landed, so that run never ends as blocked. The agent moves its own
+first. A run that has seen its merge never ends as blocked: it ends as `merged`,
+or at `ready_awaiting_merge` when its last read of the pull request fails. The agent moves its own
 scratch away and commits and pushes nothing. Anything else stays where it is,
 and the brief and the result's `left` name it. `run-close.sh write` refuses while
 something is left, so there the brief is written with `handoff-brief.sh write`. It
 names the merged pull request only when it was merged at HEAD. When no brief can
 be written, as with GitHub down or the worktree gone, the result's `no_brief`
 says why.
+
+On a coordinated run a merge can be called and not seen to land. With nothing
+left, that run writes its brief and reads the pull request once more. With
+something left, or no brief to be had, that read comes first: merged, the run goes
+on as above; not confirmed, it ends at `done_blocked` with
+`reason=merge-not-observed`, since the pull request may still be open.
 
 The brief is written with `run-close.sh write <session> <reasoning-file>`,
 which runs the check again first. It has no `--keep-record`: with no path set,
@@ -575,7 +582,8 @@ These endings get neither, each for its own reason:
 - `done_blocked` and `done_error`: the run stopped on something it couldn't
   settle, which can be the closing check itself, and its reason is in its
   result. A brief there would have to be written over the stray file or the
-  unpushed commit it describes.
+  unpushed commit it describes. A run that wrote its brief and was blocked
+  after that keeps it; the result says why the run stopped.
 - `done_waiting`, `paused_for_review` and `paused_awaiting_merges`: the run
   isn't over. The same session or its successor goes on from koto's record.
 - `skipped_due_to_dep_failure`, and any child run: its parent checks the

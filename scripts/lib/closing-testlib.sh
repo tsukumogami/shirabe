@@ -10,6 +10,12 @@
 #       those two are put in place here. run-close_test.sh covers the real
 #       ones.
 #
+#   brief_asked <session>
+#       Run from the session's checkout, after a tick. Entering closing_check
+#       drops any earlier brief, so an /execute run stops at run_brief for its
+#       own. True when it stopped there, with the fixture's brief now written:
+#       tick again.
+#
 #   before_closing <execute template> > <copy>
 #       The template as it was before it had closing_check and run_brief, with
 #       each edge into closing_check back on the ending it led to. koto pins a
@@ -27,6 +33,11 @@ closed_run() {
     printf '%s\n' "$head" | koto context add "$1" closing_head >/dev/null || return 1
     printf 'event: end\n' | koto context add "$1" brief/brief.md >/dev/null || return 1
     printf '%s\n' "$head" | koto context add "$1" closing_brief_head >/dev/null
+}
+
+brief_asked() {
+    [ "$(koto status "$1" 2>/dev/null | jq -r '.current_state')" = run_brief ] || return 1
+    printf 'event: end\n' | koto context add "$1" brief/brief.md >/dev/null
 }
 
 before_closing() {
@@ -53,6 +64,10 @@ before_closing() {
         }
         fences >= 2 && /^## / { drop = ($2 == "closing_check" || $2 == "run_brief") }
         drop { next }
+        # The coordinated confirm read had no edge back to run_brief.
+        /^      - target: / { back = ($3 == "run_brief") }
+        back && /^ ? ? ? ? ? ?[^ ]/ && !/^      - target: / { back = 0 }
+        back { next }
         held && /^ ? ? ? ? ? ?[^ ]/ { release() }
         fences == 1 && /^      - target: closing_check$/ { held = 1; next }
         held {

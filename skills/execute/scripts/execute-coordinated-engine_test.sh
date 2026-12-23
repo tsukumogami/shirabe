@@ -28,7 +28,12 @@
 #                           recorded merge call: coord_merge_confirm routes to
 #                           ready_awaiting_merge with reason=merge-not-observed,
 #                           never merged
-#   done_error              coord_setup blocked: outcome=error,
+#   the same with a file left   still OPEN, or a confirm read that fails:
+#                           done_blocked with step=execute:closing and
+#                           reason=merge-not-observed; landed by then: on to
+#                           run_brief and merged, the file named in left, and
+#                           a failed read after that doesn't undo it. No brief and still OPEN: done_blocked too
+#   done_error             coord_setup blocked: outcome=error,
 #                           step=execute:coord_setup; a typed setup stop
 #                           (store-mismatch) assigns its code as the reason
 #   the body at each terminal  coord_verdict's default action renders the
@@ -246,6 +251,13 @@ finish() {
     # run-end brief is written.
     (cd "$REPO" && closed_run "$s") || fail "$s: could not leave the run closed"
     tick "$s" --with-data "{\"loop_exit\":\"$exit_kind\",\"loop_line\":\"$line\"}" ${flag:+"$flag"}
+    write_brief "$s" ${flag:+"$flag"}
+}
+
+# write_brief <session> [--no-cleanup] -- when the last tick stopped at
+# run_brief, write the brief it asks for and tick again.
+write_brief() {
+    if (cd "$REPO" && brief_asked "$1"); then tick "$@"; fi
 }
 
 # record <slug> <helper> [args...] -- seed the run record of execute-<slug>
@@ -367,6 +379,7 @@ else
 fi
 rm -f "$REPO/leftover.txt"
 tick execute-rstray --no-cleanup
+write_brief execute-rstray --no-cleanup
 expect_terminal rstray ready_awaiting_merge outcome=ready-awaiting-merge reason=merge-not-requested
 
 # A run opened before the template had the closing step keeps the states it was
@@ -494,6 +507,94 @@ elif grep -q '^note=the PR may still be queued' <<<"$OUT"; then
 else
     fail "the exit lines lack the may-still-be-queued note: [$OUT]"
 fi
+
+# The same merge call, with a file left in the coordination checkout. The
+# recorded verdict is `merged` though nobody saw the merge, so the confirm read
+# decides what the leftover does to the run.
+# unseen_run <slug> [clean] -- a run whose merge call was accepted and not seen,
+# with no brief yet and, unless clean, a stray file; its loop finished.
+unseen_run() {
+    fixture "$1"
+    ct_pr "$CT_REPO" 11 "impl/$1-$CT_CORE" 'state="MERGED"'
+    ct_pr "$CT_REPO" 12 "impl/$1-$CT_CLI" 'state="MERGED"'
+    CT_COORD_DRAFT=false
+    CT_COORD_MERGE=stays-open
+    ct_write_db
+    open_run "$1" true || return 1
+    record "$1" ct_record_node "$CT_CORE" "$CT_REPO" 11
+    record "$1" ct_record_node "$CT_CLI" "$CT_REPO" 12
+    record "$1" ct_record_cascade pushed "$CT_HEAD"
+    (cd "$REPO" && git rm -q "docs/plans/PLAN-$1.md" && git commit -q -m "chore: cascade" \
+        && closed_run "execute-$1") || return 1
+    printf '%s' "coordination:merge-not-observed" | k context add "execute-$1" merge_attempts
+    [ "${2:-}" = clean ] || echo x > "$REPO/leftover.txt"
+    tick "execute-$1" --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+}
+# at <slug> <state> <label>
+at() { if [ "$(state_of "$1")" = "$2" ]; then pass "$3"; else fail "$3: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"; fi; }
+# may_be_open <slug> -- the recorded reason says the merge wasn't confirmed.
+may_be_open() {
+    case "$(k context get "execute-$1" failure_reason 2>/dev/null)" in
+        *"could not be confirmed"*"may still be open"*) pass "$1: the reason says the merge wasn't confirmed and the pull request may still be open" ;;
+        *) fail "$1: failure_reason [$(k context get "execute-$1" failure_reason 2>&1)]" ;;
+    esac
+}
+has_brief() { k context exists "execute-$1" brief/brief.md >/dev/null 2>&1; }
+LEFTOVER='{"closing_status":"blocked","closing_detail":"stray: leftover.txt"}'
+
+ct_case unseen-left-open
+unseen_run uopen
+at uopen closing_check "an unseen merge with a stray file stops at closing_check"
+tick execute-uopen --with-data "$LEFTOVER" --no-cleanup
+expect_terminal uopen done_blocked outcome=error step=execute:closing reason=merge-not-observed "pr=$COORD_URL" waiting=+
+may_be_open uopen
+if [ "$(k context get execute-uopen closing_left 2>/dev/null)" = "closing_check: stray: leftover.txt" ]; then
+    pass "uopen: what was left is named in closing_left"
+else
+    fail "uopen: closing_left [$(k context get execute-uopen closing_left 2>&1)]"
+fi
+if has_brief uopen; then fail "uopen: a run that ended blocked has a brief"; else pass "uopen: a run that ended blocked has no brief"; fi
+
+ct_case unseen-left-merged
+unseen_run umerged
+at umerged closing_check "the same run, before its merge lands"
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+tick execute-umerged --with-data "$LEFTOVER" --no-cleanup
+at umerged run_brief "landed since: the confirm read sees it, and the run goes on to its brief"
+printf 'event: end\n' | k context add execute-umerged brief/brief.md >/dev/null
+tick execute-umerged --no-cleanup
+expect_terminal umerged merged outcome=merged "pr=$COORD_URL" "left=closing_check: stray: leftover.txt"
+if [ -z "$(payload umerged waiting)" ]; then pass "umerged: nothing is waited on"; else fail "umerged: waiting [$(payload umerged waiting)]"; fi
+
+ct_case unseen-left-merged-then-unreadable
+unseen_run uagain
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+tick execute-uagain --with-data "$LEFTOVER" --no-cleanup
+at uagain run_brief "the confirm read saw the merge"
+k context remove execute-uagain home_repo >/dev/null 2>&1
+write_brief execute-uagain --no-cleanup
+at uagain coord_merge_confirm "the read after the brief fails: the run holds"
+tick execute-uagain --with-data '{"confirm_status":"unreadable"}' --no-cleanup
+expect_terminal uagain merged outcome=merged "left=closing_check: stray: leftover.txt"
+
+ct_case unseen-left-unreadable
+unseen_run uread
+at uread closing_check "the same run, before a confirm read that fails"
+k context remove execute-uread home_repo >/dev/null 2>&1
+tick execute-uread --with-data "$LEFTOVER" --no-cleanup
+at uread coord_merge_confirm "a failed confirm read is neither merged nor not merged: the run holds"
+tick execute-uread --with-data '{"confirm_status":"unreadable"}' --no-cleanup
+expect_terminal uread done_blocked outcome=error step=execute:closing reason=merge-not-observed
+may_be_open uread
+
+ct_case unseen-no-brief
+unseen_run unobrief clean
+at unobrief run_brief "an unseen merge with nothing left asks for the brief"
+tick execute-unobrief --with-data '{"brief_status":"blocked","brief_detail":"gh is down"}' --no-cleanup
+expect_terminal unobrief done_blocked outcome=error step=execute:closing reason=merge-not-observed
+may_be_open unobrief
 
 # --- a render refusal, and a body that couldn't be posted -------------------------
 
@@ -680,6 +781,7 @@ if open_run cov2 true; then
     printf 'merged' | k context add execute-cov2 coord_verdict >/dev/null 2>&1
     k next execute-cov2 --to closing_check --rationale probe --no-cleanup >"$CASE/next.json" 2>&1
     k next execute-cov2 --no-cleanup >>"$CASE/next.json" 2>&1
+    write_brief execute-cov2 --no-cleanup
 fi
 if [ "$(state_of cov2)" = coord_merge_confirm ]; then
     k overrides record execute-cov2 --gate confirmed_merged --rationale probe >/dev/null 2>&1; r1=$?

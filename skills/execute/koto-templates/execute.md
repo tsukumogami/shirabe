@@ -1778,6 +1778,8 @@ states:
   # request already merged comes here too, but `blocked` then goes on to
   # run_brief with what is left named: landed work never ends as blocked.
   closing_check:
+    # A brief from an earlier lap names what was left then, not now.
+    clear_on_entry: [brief/brief.md]
     default_action:
       command: '"{{PLUGIN_ROOT}}/scripts/run-close.sh" enter "{{SESSION_NAME}}"'
       fallback: >-
@@ -1812,6 +1814,8 @@ states:
       - target: run_brief
         when:
           gates.worktree_closed.exit_code: 0
+        context_assignments:
+          closing_left: ""
       # The empty value makes enter record the head again on the next lap.
       - target: ci_monitor
         when:
@@ -1857,35 +1861,36 @@ states:
           step: "execute:closing"
           failure_reason: "closing_check blocked: ${evidence.closing_detail}"
       # The work has landed: what can't be cleared is named in the brief and in
-      # the result, and never ends the run as blocked.
+      # the result, and never ends the run as blocked. The literal prefix keeps
+      # closing_left non-empty when no detail was given.
       - target: run_brief
         when:
           closing_status: blocked
           gates.verdict_merged.matches: true
           gates.worktree_closed.exit_code: 1
         context_assignments:
-          closing_left: "${evidence.closing_detail}"
+          closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
         when:
           closing_status: blocked
           gates.verdict_merged.matches: true
           gates.worktree_closed.exit_code: 2
         context_assignments:
-          closing_left: "${evidence.closing_detail}"
+          closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
         when:
           closing_status: blocked
           gates.verdict_merged.matches: true
           gates.worktree_closed.exit_code: 3
         context_assignments:
-          closing_left: "${evidence.closing_detail}"
+          closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
         when:
           closing_status: blocked
           gates.verdict_merged.matches: true
           gates.worktree_closed.exit_code: -1
         context_assignments:
-          closing_left: "${evidence.closing_detail}"
+          closing_left: "closing_check: ${evidence.closing_detail}"
 
   # The run-end brief, then the ending the verdict chose: the verdict is still
   # in context, so its gates are read again here rather than carried. 3 means
@@ -1957,6 +1962,9 @@ states:
           gates.verdict_mergeable.matches: false
           gates.verdict_awaiting.matches: false
           gates.verdict_merged.matches: true
+        # The checkout is closed now, whatever was left earlier.
+        context_assignments:
+          closing_left: ""
       - target: done_blocked
         when:
           gates.brief_written.exit_code: 0
@@ -1992,28 +2000,28 @@ states:
           gates.left_named.matches: true
           gates.end_brief.matches: false
         context_assignments:
-          no_brief: "${evidence.brief_detail}"
+          no_brief: "run_brief: ${evidence.brief_detail}"
       - target: merge_confirm
         when:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: 1
         context_assignments:
-          no_brief: "${evidence.brief_detail}"
+          no_brief: "run_brief: ${evidence.brief_detail}"
       - target: merge_confirm
         when:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: 2
         context_assignments:
-          no_brief: "${evidence.brief_detail}"
+          no_brief: "run_brief: ${evidence.brief_detail}"
       - target: merge_confirm
         when:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: -1
         context_assignments:
-          no_brief: "${evidence.brief_detail}"
+          no_brief: "run_brief: ${evidence.brief_detail}"
       - target: done_blocked
         when:
           brief_status: blocked

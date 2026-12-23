@@ -1018,9 +1018,12 @@ against its chain shape:
      nothing stray, uncommitted or unpushed in this checkout. Both come before
      the merge or `ready_awaiting_merge`, or, when the pull request had merged
      by then (as in every coordinated run given `--merge`), before the confirm
-     read. A merged run never ends blocked on what is left: the result's `left`
-     names it, and so does the brief, written then with `handoff-brief.sh
-     write`. `no_brief` says why when none could be written. `closing_check`
+     read. A run that saw its merge never ends blocked on what is left: the
+     result's `left` names it, and so does the brief, written then with
+     `handoff-brief.sh write`. `no_brief` says why when none could be written.
+     A coordinated run whose merge was called and not seen, with something left
+     or no brief, reads the pull request again: still not seen, it ends at
+     `done_blocked` (`execute:closing`, `merge-not-observed`). `closing_check`
      deletes, commits and pushes nothing. No reviewer sees a commit made there,
      so only a leftover that changes no behaviour is committed. One that does,
      or a run told not to push, ends at `done_blocked` (`execute:closing`) with

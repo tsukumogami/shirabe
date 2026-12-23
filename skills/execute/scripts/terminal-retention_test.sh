@@ -625,6 +625,13 @@ at_ci_monitor() {
     (cd "$FIXREPO" && closed_run "execute-$1") || fail "execute-$1: could not leave the run closed"
 }
 
+# after_brief <session> <flag|""> — a tick that stopped for the run-end brief
+# gets it, and one more tick decides; sets RESP.
+after_brief() {
+    (cd "$FIXREPO" && brief_asked "$1") || return 0
+    if [ -n "$2" ]; then RESP=$(k next "$1" "$2" 2>/dev/null); else RESP=$(k next "$1" 2>/dev/null); fi
+}
+
 # decide <session> <json> <flag|""> — the deciding tick; sets RESP.
 decide() {
     if [ -n "$3" ]; then
@@ -632,6 +639,7 @@ decide() {
     else
         RESP=$(k next "$1" --with-data "$2" 2>/dev/null)
     fi
+    after_brief "$1" "$3"
 }
 
 # decide_plain <session> <flag|""> — the deciding tick with nothing submitted,
@@ -642,6 +650,7 @@ decide_plain() {
     else
         RESP=$(k next "$1" 2>/dev/null)
     fi
+    after_brief "$1" "$2"
 }
 
 # expect_payload <label> <session> <final state> <outcome> <step> <reason>
@@ -913,7 +922,7 @@ TPL="$NOW_TPL"
 # suite); what is under test is that merge_confirm alone leads to merged.
 gh_fixture merged
 at_ci_monitor payload-merged true
-k next execute-payload-merged --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-payload-merged '{"ci_outcome":"failing_fixed"}' --no-cleanup
 if [ "$(state_of execute-payload-merged)" = "merge_attempt" ]; then
     pass "a mergeable verdict with MERGE=true presents merge_attempt and asks for evidence"
 else
@@ -928,7 +937,7 @@ else
 fi
 gh_fixture merged-ctl
 at_ci_monitor payload-merged-ctl true
-k next execute-payload-merged-ctl --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-payload-merged-ctl '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k session cleanup execute-payload-merged-ctl.step-1 >/dev/null 2>&1
 decide execute-payload-merged-ctl '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' ""
 expect_control "merged" execute-payload-merged-ctl merged
@@ -940,7 +949,7 @@ expect_control "merged" execute-payload-merged-ctl merged
 gh_fixture stays-open
 echo '{"state":"OPEN"}' > "$GH_FIX/confirm.out"
 at_ci_monitor stays-open true
-k next execute-stays-open --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-stays-open '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k next execute-stays-open --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1
 expect_payload "merge called, PR still OPEN" execute-stays-open ready_awaiting_merge ready-awaiting-merge "" "merge-not-observed"
 
@@ -949,7 +958,7 @@ expect_payload "merge called, PR still OPEN" execute-stays-open ready_awaiting_m
 # ends ready-awaiting-merge with the edge's literal reason.
 gh_fixture squash-message
 at_ci_monitor squash-message true
-k next execute-squash-message --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-squash-message '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k next execute-squash-message --with-data '{"merge_exec":"squash-message","merge_line":"merge-refused:squash-message"}' --no-cleanup >/dev/null 2>&1
 expect_payload "a squash message refused" execute-squash-message ready_awaiting_merge ready-awaiting-merge "" "merge-refused:squash-message"
 if grep -q '^pr merge' "$GH_FIX/gh.log"; then
@@ -963,7 +972,7 @@ fi
 # fails before any evidence is asked for, and nothing merges.
 gh_fixture resume-without-merge
 at_ci_monitor resume-no-merge true
-k next execute-resume-no-merge --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-resume-no-merge '{"ci_outcome":"failing_fixed"}' --no-cleanup
 jq -nc --arg root "$PLUGIN_ROOT_VAR" '[["PLAN_DOC","docs/plans/PLAN-resume-no-merge.md"],["PLAN_SLUG","resume-no-merge"],
     ["PLUGIN_ROOT",$root],["PAUSE_BEFORE_FINALIZE","false"],["MERGE","false"]]' > "$ARGS_DIR/vars.json"
 OPEN_OUT=$(cd "$FIXREPO" && bash "$REPO_ROOT/scripts/koto-open.sh" execute-resume-no-merge "$TPL" "$ARGS_DIR/vars.json" \
@@ -1009,7 +1018,7 @@ fi
 # the lookup serves the verdict, then starts failing before the confirm read.
 gh_fixture confirm-held
 at_ci_monitor override-confirm true
-k next execute-override-confirm --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-override-confirm '{"ci_outcome":"failing_fixed"}' --no-cleanup
 rm -f "$GH_FIX/list.out"
 echo 1 > "$GH_FIX/list.rc"
 k next execute-override-confirm --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1

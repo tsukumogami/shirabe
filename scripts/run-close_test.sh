@@ -149,7 +149,7 @@ eq "execute: merge_attempt is entered only from run_brief" "run_brief " "$(edges
 eq "execute: the confirm read is entered only after the brief" "merge_attempt run_brief " "$(edges_to "$EX" merge_confirm)"
 eq "coordinated: what enters closing_check" "coord_verdict run_brief " "$(edges_to "$CO" closing_check)"
 eq "coordinated: ready_awaiting_merge" "coord_merge_confirm run_brief " "$(edges_to "$CO" ready_awaiting_merge)"
-eq "coordinated: the confirm read is entered only after the brief" "run_brief " "$(edges_to "$CO" coord_merge_confirm)"
+eq "coordinated: the confirm read is entered after the brief, or on a merge that wasn't seen" "closing_check run_brief " "$(edges_to "$CO" coord_merge_confirm)"
 for f in "$WO" "$EX" "$CO"; do
     n=$(grep -c 'scripts/run-close.sh" \(check\|brief\) ' "$f")
     m=$(grep -A2 'scripts/run-close.sh" \(check\|brief\) ' "$f" | grep -c 'overridable: false')
@@ -347,7 +347,7 @@ for e in work-on awaiting coordinated; do
     tick '{"go":"again"}'
     tick_data
     eq "$e: the brief of the old head doesn't count" "$WANTS" "$AT"
-    has "$e: saying why" "write it again" "$(said)"
+    has "$e: it is gone, not only stale" "the run-end brief is not written yet" "$(said)"
     write
     tick_data
     eq "$e: written again, it ends" "$END" "$AT"
@@ -544,7 +544,7 @@ for e in merged coord-merged; do
     tick
     eq "$e: it ends merged" "merged merged" "$AT $(result outcome)"
     has "$e: the brief names what is left" "app.sh is edited" "$(ctx brief/brief.md)"
-    eq "$e: and so does the result" "uncommitted: app.sh" "$(result left)"
+    eq "$e: and so does the result" "closing_check: uncommitted: app.sh" "$(result left)"
     eq "$e: the edit is still there" v2 "$(tail -1 "$REPO/app.sh")"
 
     new_repo
@@ -567,7 +567,7 @@ for e in merged coord-merged; do
     tick
     eq "$e: and it ends merged" "merged merged" "$AT $(result outcome)"
     has "$e: the brief ties no pull request to that commit" "pull_request: none" "$(ctx brief/brief.md)"
-    eq "$e: the result names the commit" "unpushed: $H" "$(result left)"
+    eq "$e: the result names the commit" "closing_check: unpushed: $H" "$(result left)"
     eq "$e: which is still there" "$H" "$(cd "$REPO" && git rev-parse HEAD)"
 
     new_repo
@@ -581,7 +581,7 @@ for e in merged coord-merged; do
     eq "$e: no brief can be written" "2 no" "$WRC $(brief)"
     tick "$NONE"
     eq "$e: it ends merged without one" "merged merged" "$AT $(result outcome)"
-    eq "$e: saying why" "could not tell: gh is down|gh is down" "$(result left)|$(result no_brief)"
+    eq "$e: saying why" "closing_check: could not tell: gh is down|run_brief: gh is down" "$(result left)|$(result no_brief)"
     rm "$WORKDIR/gh-down"
 
     # A clean checkout whose brief read fails: exit 1, nothing named before.
@@ -592,7 +592,7 @@ for e in merged coord-merged; do
     write
     tick "$NONE"
     eq "$e: closed, but no brief can be written, it ends merged" "merged merged" "$AT $(result outcome)"
-    eq "$e: with the reason" "gh is down" "$(result no_brief)"
+    eq "$e: with the reason" "run_brief: gh is down" "$(result no_brief)"
     rm "$WORKDIR/gh-down"
 
     # The worktree is gone: its directory is there and is no repository.
@@ -605,7 +605,61 @@ for e in merged coord-merged; do
     tick "${LEFT/DETAIL/the worktree is gone}"
     eq "$e: and goes on" run_brief "$AT"
     tick "$NONE"
-    eq "$e: to its merged ending" "merged merged the worktree is gone" "$AT $(result outcome) $(result left)"
+    eq "$e: to its merged ending" "merged merged closing_check: the worktree is gone" "$AT $(result outcome) $(result left)"
+
+    # Blocked with no detail: the run still can't loop between the two steps.
+    new_repo
+    ending "$e"
+    merge_pr
+    echo x >"$REPO/notes.txt"
+    tick "$GO"
+    tick '{"closing_status":"blocked"}'
+    eq "$e: blocked with no detail goes on" run_brief "$AT"
+    tick
+    eq "$e: and isn't sent back" run_brief "$AT"
+    brief_direct "notes.txt"
+    tick
+    eq "$e: it ends merged" "merged merged" "$AT $(result outcome)"
+    has "$e: and the result says something was left" "closing_check:" "$(result left)"
+
+    # Something left and named, then cleared: the result doesn't name it.
+    new_repo
+    ending "$e"
+    merge_pr
+    echo x >"$REPO/notes.txt"
+    tick "$GO"
+    tick "${LEFT/DETAIL/stray: notes.txt}"
+    rm "$REPO/notes.txt"
+    write
+    tick
+    eq "$e: cleared after it was named, nothing is left in the result" "merged merged " "$AT $(result outcome) $(result left)"
+
+    # A brief written before the file turned up doesn't name it.
+    new_repo
+    ending "$e"
+    merge_pr
+    tick "$GO"
+    write
+    eq "$e: the first brief is there" "0 yes" "$WRC $(brief)"
+    echo x >"$REPO/late.txt"
+    tick
+    eq "$e: a file after the brief goes back, and the old brief is gone" "closing_check no" "$AT $(brief)"
+    tick "${LEFT/DETAIL/stray: late.txt}"
+    tick
+    eq "$e: a new brief is asked for" run_brief "$AT"
+    brief_direct "late.txt"
+    tick
+    eq "$e: it ends merged, late.txt named" "merged closing_check: stray: late.txt" "$AT $(result left)"
+
+    # The pull request was merged at a head this clone never fetched.
+    new_repo
+    ending "$e"
+    merge_pr
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: local")
+    printf '%s\n' 0123456789012345678901234567890123456789 >"$WORKDIR/gh-merged"
+    tick "$GO"
+    has "$e: a merged head not in the clone: the commits are named as maybe landed" \
+        "(may have landed: this clone doesn't have the merged head 0123456789012345678901234567890123456789)" "$(said)"
 
     # GitHub hangs until the gate times out.
     new_repo
@@ -622,6 +676,25 @@ for e in merged coord-merged; do
     eq "$e: to its merged ending, timed out again" "merged merged" "$AT $(result outcome)"
     rm "$WORKDIR/gh-slow"
     SLOW=""
+done
+
+# --- a brief from an earlier lap ----------------------------------------------------------------
+
+# A file that turns up after the brief sends the run back; if it then ends
+# blocked, no brief that says nothing of the file is left behind.
+echo "--- a brief from an earlier lap"
+for e in work-on awaiting coordinated; do
+    new_repo
+    ending "$e"
+    tick "$GO"
+    write
+    eq "$e: the first brief is there" "0 yes" "$WRC $(brief)"
+    echo x >"$REPO/late.txt"
+    tick_data
+    eq "$e: a file after the brief goes back, and the old brief is gone" "closing_check no" "$AT $(brief)"
+    tick "${LEFT/DETAIL/stray: late.txt}"
+    case "$e" in work-on) W=release_issue ;; *) W=done_blocked ;; esac
+    eq "$e: it ends blocked with no brief" "$W no" "$AT $(brief)"
 done
 
 # --- a gate that timed out ---------------------------------------------------------------------
@@ -698,7 +771,7 @@ P=$S
 open workon "$P"
 echo x >"$REPO/other.txt"
 OUT=$(cd "$REPO" && "$RC" check "$S"); eq "a child passes the check" 0 $?
-has "saying whose worktree it is" "its parent checks the shared worktree" "$OUT"
+has "saying whose worktree it is" "its parent checks only the checkout the parent runs in" "$OUT"
 (cd "$REPO" && "$RC" brief "$S") >/dev/null; eq "a child passes the brief gate" 0 $?
 (cd "$REPO" && "$RC" check no-such-run) >/dev/null 2>&1; eq "a role that can't be read holds" 2 $?
 
@@ -710,6 +783,11 @@ open workon
 (cd "$REPO" && "$RC") >/dev/null 2>&1; eq "no arguments is a usage error" 2 $?
 (cd "$REPO" && "$RC" clean "$S") >/dev/null 2>&1; eq "an unknown mode is a usage error" 2 $?
 (cd "$WORKDIR" && "$RC" check "$S") >/dev/null 2>&1; eq "outside a work tree it can't tell" 2 $?
+write
+(cd "$REPO" && "$RC" brief "$S") >/dev/null; eq "a brief written at HEAD passes" 0 $?
+put closing_brief_head 0123456789012345678901234567890123456789
+OUT=$(cd "$REPO" && "$RC" brief "$S"); eq "one written at another head doesn't" 1 $?
+has "saying why" "write it again" "$OUT"
 (cd "$REPO" && git branch -q --unset-upstream)
 (cd "$REPO" && "$RC" check "$S") >/dev/null; eq "no upstream passes when a remote branch holds HEAD" 0 $?
 (cd "$REPO" && git commit -q --allow-empty -m "fix: local")

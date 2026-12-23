@@ -399,6 +399,9 @@ esac
 (cd "$WS_B" && B bash -c '. "$1" && closed_run "$2"' _ "$REPO_ROOT/scripts/lib/closing-testlib.sh" "$S") \
     || fail "B: could not leave the run closed"
 B koto next "$S" --with-data '{"loop_exit":"done","loop_line":"done:merged"}' --no-cleanup >"$CASE/next.json" 2>&1
+if (cd "$WS_B" && B bash -c '. "$1" && brief_asked "$2"' _ "$REPO_ROOT/scripts/lib/closing-testlib.sh" "$S"); then
+    B koto next "$S" --no-cleanup >"$CASE/next.json" 2>&1
+fi
 if [ "$(state_in B)" = merged ] && [ "$(payload_in B outcome)" = merged ] && [ "$(payload_in B pr)" = "$COORD_URL" ]; then
     pass "B: the run ends merged"
 else

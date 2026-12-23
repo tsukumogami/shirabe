@@ -5016,6 +5016,8 @@ states:
   # here deletes, commits or pushes. A run that can't clear it, or was told
   # not to push, ends at done_blocked with its reason, through release_issue.
   closing_check:
+    # A brief from an earlier lap describes the worktree as it was then.
+    clear_on_entry: [brief/brief.md]
     default_action:
       command: '"{{PLUGIN_ROOT}}/scripts/run-close.sh" enter "{{SESSION_NAME}}"'
       fallback: >-
