@@ -1523,7 +1523,7 @@ run)
             if [ "$HAD_ROW" = true ]; then
                 ! moves || refuse "the reports-to row ($OLD) names $(seat_words "$OLD_SEAT"), and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above, never by the coordinator's own rewrite"
             else
-                SENT=$(jq -r --arg t "$NEW_SEAT" '[(.decisions.entries // [])[] | (.target // "") | select(. != "" and . != $t)][0] // ""' "$P") || lib_die2 "jq failed"
+                SENT=$(jq -r --arg t "$NEW_SEAT" "$LIB_ENTRY_SEAT_JQ"'[(.decisions.entries // [])[] | entry_seat | select(. != "" and . != $t)][0] // ""' "$P") || lib_die2 "jq failed"
                 [ -z "$SENT" ] || refuse "the record has no reports-to row, an entry already went to ${SENT/#coordinator /the seat }, and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above"
                 if moves; then
                     [ "$OPEN_TARGET" = "a person" ] || refuse "the record has no reports-to row, the run opened reporting to ${OPEN_TARGET/#coordinator /the seat } (--reports-to), and this write names $(seat_words "$NEW_SEAT"); a first row names the seat the run opened with, and another takes a change from above, --intervention dispatcher|person with --reason"
