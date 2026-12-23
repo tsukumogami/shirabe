@@ -136,7 +136,7 @@ column is what a question or request declares.
 | Credential or access | what is needed and for what | nothing more; it goes through as today |
 | Denied step | the step and its link | the live authority reading shows that neither the asking session nor any coordinator that dispatched it, at any level, may take the step; or the request declares and quotes a refusal of this step that only a person can lift, and that quote counts even when the reading permits the step |
 | Owner's earlier answer | the answer it would reverse, by its identity | that answer exists, is the owner's and is in effect |
-| Outward-facing action | what becomes public or can't be taken back; a merge or close that the manager's grant covers doesn't count by itself | that the statement is there |
+| Outward-facing action | what becomes public or can't be taken back, other than the merge or close itself | that the statement is there |
 | Scope outside the lane | what outside the lane would change | that the statement is there |
 | Review of a manager's own work, or of a result that can't be tied to its worker | the pull request or the unit | for the manager's own work, no session dispatched the manager; for a result, no session dispatched the manager or the director has passed it up |
 
@@ -153,7 +153,8 @@ true of the question. `contradicts-answer` is an owner's earlier answer,
 `outward-facing` is an outward-facing action, and `reserved-step` is a denied step,
 each checked as the table says. `reserved-step` isn't true of a merge or close that
 the manager's grant covers, unless a refusal only a person can lift stands against
-it. A merge or close the grant doesn't cover is a denied step and goes up as that.
+it. A merge or close the grant doesn't cover is handed up as a step with
+the decision made. It is a denied step only when the table's check says so.
 
 A failing check is never a person's matter.
 
@@ -243,14 +244,14 @@ actions.
   settle, R39 says what happens.
 - **R15.** A question whose stated person's matter passes the check in the table
   can't be returned. The refusal names the matter and says to pass the question
-  up. A credential is the exception: stating one on a question about a tactical
-  decision doesn't block the return, since the credential is requested on its
-  own. A question that states a denied step, an earlier answer, an
-  outward-facing action or scope outside the lane can be returned when that
-  check fails. One that asks for review of a manager's own work, or of a result
-  that can't be tied to its worker, is never returned, since the manager can't
-  act on it: the director handles it. When a denied step's authority reading is
-  unavailable, the return is refused until it can be read.
+  up. A credential or access is the exception: stating one on a question about a
+  tactical decision doesn't block the return, since it's requested on its own. A
+  question that states a denied step, an earlier answer, an outward-facing
+  action or scope outside the lane can be returned when that check fails. One
+  that asks for review of a manager's own work, or of a result that can't be
+  tied to its worker, is never returned, since the manager can't act on it: the
+  director handles it. When a denied step's authority reading is unavailable,
+  the return is refused until it can be read.
 
 ### Before a question reaches the owner
 
@@ -261,20 +262,22 @@ actions.
   listing show the matter a question declares and what it states.
 - **R17.** A question put to a person that declares a tactical decision is
   refused unless it also states a person's matter that passes the check in the
-  table. Needing a credential isn't a reason to ask for a decision: the
-  credential is requested on its own. The refusal names the lane's manager as
-  the one who decides and says to decide it, or to hand up the step. The same
-  rule holds where a run checks what it is about to surface to a person. One
-  pass-up is accepted without a person's matter: the record shows that no
-  session dispatched the lane's manager, and the question states why the manager
-  can't close it. That reason is either that its reserved ground isn't true and
-  the raiser can't raise it again, or that no record shows the manager took the
-  lane over (R31). The person's prompt and listing show the reason. For the
-  first, the question says that the recorded ground looks wrong and that the
-  worker that raised it can't raise it again, so the person sees they're
-  clearing a stuck record and not being asked for a tactical decision. A manager
-  that has a director never reaches a person this way. A question to a manager
-  or a director isn't refused by this rule.
+  table. Needing a credential or access isn't a reason to ask for a decision:
+  it's requested on its own. The refusal names the lane's manager as the one who
+  decides and says to decide it, or to hand up the step. The same rule holds
+  where a run checks what it is about to surface to a person. One pass-up is
+  accepted without a person's matter: the record shows that no session
+  dispatched the lane's manager, and the question is a worker's, carries a
+  reserved ground, was refused by `settle`, and states why the manager can't
+  close it. That reason is one of two: a ground other than the scope ground
+  isn't true and the raiser can't raise the question again, or koto's record
+  shows that another session dispatched the raiser and no takeover is recorded
+  (R31). The person's prompt and listing show the reason. For the first, the
+  question says that the recorded ground looks wrong and that the worker that
+  raised it can't raise it again, so the person sees they're clearing a stuck
+  record and not being asked for a tactical decision. A manager that has a
+  director never reaches a person this way. A question to a manager or a
+  director isn't refused by this rule.
 - **R18.** The check reads what the question declares, never its prose. When a
   question to a person states a denied step with no such refusal quoted, and the
   authority reading is unavailable, the question is refused, and the refusal
@@ -285,13 +288,14 @@ actions.
 - **R19.** A run refuses to surface to a person a merge request for a pull
   request whose latest check result, as the run read it from GitHub, is anything
   but passing: failing, still running, or unread. It names the check. Raising or
-  passing up a question reads no checks. A merge question put to a person says
-  whether the session that raised it has read the checks at the pull request's
-  head, and is refused when it doesn't say. One raised on a head whose checks
-  nobody read shows that to its reader. What counts as passing is what the run's
-  own merge check, `board-verdict.sh`, reads as verified today. A job GitHub
-  never started, over billing or a missing runner, still goes to a person as
-  today: as an access request, not as a merge.
+  passing up a question reads no checks. A merge question raised straight to a
+  person says whether the session that raised it has read the checks at the pull
+  request's head, and is refused when it doesn't say. On a pass-up a missing
+  statement isn't refused: it's shown as "checks not read". One raised on a head
+  whose checks nobody read shows that to its reader. What counts as passing is
+  what the run's own merge check, `board-verdict.sh`, reads as verified today. A
+  job GitHub never started, over billing or a missing runner, still goes to a
+  person as today: as an access request, not as a merge.
 - **R20.** The owner's prompt leaves out an already open request whose recorded
   need names a merge or close step, when the live authority reading shows that
   the asking session or one that dispatched it, at any level, may take that
@@ -368,7 +372,11 @@ actions.
   dispatcher chain. When the director isn't on it, a coordinator that koto's
   record shows on that chain closes the question instead. It cites the manager's
   recorded decision and decides nothing itself. If no such coordinator is live,
-  the question stays open and the director reports it. A question that reaches
+  the question stays open and the director reports it. This is a known limit.
+  The raiser can still withdraw it. If the raiser has ended too, the question
+  stays listed until a command records the handover (tsukumogami/niwa#1666), and
+  the manager's recorded decision stands meanwhile. A question with any other
+  reserved ground that is true is passed up, not closed. A question that reaches
   outside the lane stays open, and the director decides it or takes it up. One
   inside the lane reaches the owner only when no session dispatched the manager
   and the owner is the person who started it, by the pass-up R17 accepts. No
@@ -557,46 +565,51 @@ by what it drives may live in a new or an existing suite.
   decision is sent to the worker. A return by that manager is refused, and the
   refusal says to settle it.
 - [ ] **AC13** (R15). A return is refused for a question stating each of the
-  person's matters other than a credential with its check passing, and for a
-  denied step whose authority reading fails. It is accepted for a merge question
-  that states a missing credential, and when the stated matter fails its check:
-  a step the chain may take, an answer that isn't the owner's, or a scope claim
-  with no statement. It is refused for a dispatched manager's own-work review
-  and for its unconfirmed result, and the refusal says the director handles it.
-  A quoted refusal that a person has to lift blocks the return, and one that
-  needs no person doesn't. Each refusal names the matter and says to pass the
-  question up, or that the reading must succeed first.
+  person's matters other than a credential or access with its check passing, and
+  for a denied step whose authority reading fails. It is accepted for a merge
+  question that states a missing credential or access, and when the stated
+  matter fails its check: a step the chain may take, an answer that isn't the
+  owner's, or a scope claim with no statement. It is refused for a dispatched
+  manager's own-work review and for its unconfirmed result, and the refusal says
+  the director handles it. A quoted refusal that a person has to lift blocks the
+  return, and one that needs no person doesn't. Each refusal names the matter
+  and says to pass the question up, or that the reading must succeed first.
 
 **Before a question reaches the owner**
 
 - [ ] **AC14** (R16). `shirabe question raise` and `shirabe question pass-up` to
   a person refuse a question with no declaration, naming the missing part. A
   merge question that doesn't say whether the head's checks were read is refused
-  too, and one that says they weren't shows it in the listing. The owner's
-  prompt and listing show the matter a question declares and what it states. The
-  commands accept a question that declares no tactical decision and has a
-  present ground, linked pull request or not. A credential request and an access
-  request that link a pull request and declare nothing are accepted.
+  too when raised straight to a person. On a pass-up it is accepted and shown as
+  "checks not read", and one that says they weren't read shows it in the
+  listing. The owner's prompt and listing show the matter a question declares
+  and what it states. The commands accept a question that declares no tactical
+  decision and has a present ground, linked pull request or not. A credential
+  request and an access request that link a pull request and declare nothing are
+  accepted.
 - [ ] **AC15** (R17). Both commands refuse a question declaring each of the six
   decisions with no person's matter. The refusal names the manager and says to
   decide it or hand up the step. Both accept a merge question that names a
   verified owner answer it would reverse, one that states what would change
-  outside the lane, one that states an outward-facing action other than a merge
-  the manager's grant covers, one for a step the authority reading denies the
-  whole chain, one that quotes a refusal only a person can lift, one that asks
-  for review of an undispatched manager's own pull request, and a director's
-  pass-up of an unconfirmed result. They refuse one naming an answer that
-  doesn't exist, isn't the owner's or is no longer in effect, one that claims
-  scope outside the lane without saying what changes, one for a step the chain
-  may take with no refusal quoted or with one that needs no person, one that
-  gives a missing credential as its reason, and a dispatched manager's own-work
+  outside the lane, one that states an outward-facing action other than the
+  merge or close itself, one for a step the authority reading denies the whole
+  chain, one that quotes a refusal only a person can lift, one that asks for
+  review of an undispatched manager's own pull request, and a director's pass-up
+  of an unconfirmed result. They refuse one naming an answer that doesn't exist,
+  isn't the owner's or is no longer in effect, one that claims scope outside the
+  lane without saying what changes, one for a step the chain may take with no
+  refusal quoted or with one that needs no person, one that gives a missing
+  credential or access as its reason, and a dispatched manager's own-work
   review. A question whose prose names a credential but whose declaration is a
   merge with no matter is refused. A merge question raised to a manager or a
   director is accepted. With no session recorded as the manager's dispatcher,
   both reasons R17 names are accepted without a person's matter and shown in the
   listing. For an untrue ground, the prompt says that the recorded ground looks
   wrong, that the worker can't raise the question again, and that no tactical
-  decision is asked for. The same question from a dispatched manager is refused.
+  decision is asked for. Each is refused from a dispatched manager, for a
+  question the manager raised itself, for one with no reserved ground, and for
+  one `settle` never refused. The first is refused when the only ground is the
+  scope ground, and the second when the manager dispatched the raiser.
 - [ ] **AC16** (R17, R18). The run's check on what it surfaces refuses a merge
   or close request whose authority reading shows that the session, or a
   coordinator one or two levels above, may take the step. It accepts one whose
