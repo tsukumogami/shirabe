@@ -4,9 +4,10 @@
 #
 # Usage: scripts/cases/review-plan-verdict-handoff.sh
 #
-# Everything compared is read from the two skills' own files, so this script
-# keeps no second copy of a key, a verdict or a field name. For each verdict,
-# proceed and loop-back, it opens /plan's session in a throwaway koto store and
+# The keys and field names compared are read from the two skills' own files. The
+# two verdicts and the headings they are written and read under are named here,
+# so renaming one means editing this script too. For each verdict, proceed and
+# loop-back, it opens /plan's session in a throwaway koto store and
 # runs the add command from /review-plan's Phase 5 with the template beside it
 # as the content. Then it reads the session as /plan does:
 #
@@ -97,8 +98,10 @@ rows=$(printf '%s\n' "$read_verdict" | sed -n 's/^if key \([^ ]*\) *exists *→ 
 logged=$(printf '%s\n' "$read_verdict" | block '^Phase 6 review complete' | sed -n 's/^ *\([a-z_]*\): .*/\1/p' | grep -vx advisory)
 logged="$logged $(printf '%s\n' "$read_verdict" | flat | grep -oE 'every entry of `[a-z_]+`' | sed 's/^[^`]*`\(.*\)`$/\1/')"
 wrapper=$(printf '%s\n' "$read_verdict" | flat | grep -oE 'Read the `[a-z_]+` YAML block' | sed 's/^[^`]*`\(.*\)`.*/\1/')
+# Five fields are logged today: fewer means the log block or the prose changed
+# shape, or a field was dropped on purpose, and then the 5 changes with it.
 [ -n "$open_cmd" ] && [ -n "$rows" ] && [ -n "$wrapper" ] && [ "$(printf '%s' "$logged" | wc -w)" -ge 5 ] \
-    || fail "/plan no longer states how it reads the verdict the way this case looks for it (open [$open_cmd], rows [$(printf '%s' "$rows" | flat)], block [$wrapper], fields [$(printf '%s' "$logged" | flat)])"
+    || fail "/plan no longer states how it reads the verdict the way this case looks for it, or logs fewer than the 5 fields it expects (open [$open_cmd], rows [$(printf '%s' "$rows" | flat)], block [$wrapper], fields [$(printf '%s' "$logged" | flat)])"
 
 # has_fields <label> <block text> <names>
 has_fields() {

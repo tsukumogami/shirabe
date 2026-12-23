@@ -181,7 +181,7 @@ body_key=$(section "$SETUP" '### 0.4 Read Issue Bodies' | flat | grep -oE 'manif
 get_cmds=$(section "$SETUP" '### 0.4 Read Issue Bodies' | session_cmds get)
 extracts=$(section "$SETUP" '### 0.3 Read Plan Artifacts')
 [ -n "$exists_cmd" ] && [ -n "$required" ] && [ -n "$body_key" ] && [ -n "$get_cmds" ] && [ -n "$extracts" ] && [ -n "$category_keys" ] \
-    || fail "keys: /review-plan's Phase 0 no longer states what it reads the way this case looks for it"
+    || fail "keys: /review-plan's Phase 0 or category phases no longer state what they read the way this case looks for it (exists [$exists_cmd], required [$(printf '%s' "$required" | flat)], category keys [$(printf '%s' "$category_keys" | flat)], body key [$body_key], get [$(printf '%s' "$get_cmds" | flat)], 0.3 $([ -n "$extracts" ] && echo found || echo missing))"
 
 # has <key>: /review-plan's own presence test for a key.
 has() {
@@ -196,7 +196,7 @@ body_name=${body_name##*/}
 
 # hand_off <topic> <Phase 3 heading>: one /plan run's writes, then the reads.
 hand_off() {
-    local key file missing=""
+    local key file files missing=""
     TOPIC=$1
     run_session "$1 open" "$(section "$PLAN/SKILL.md" '### Session and Keys' | session_cmds open)" || return
     add_text "$1 Phase 1" phase-1-analysis.md '### 1.4 Write Artifact'
@@ -215,12 +215,13 @@ hand_off() {
         || fail "$1: /review-plan requires keys /plan didn't write:$missing"
 
     missing=""
-    for file in $(jq -r '.[].file' "$WORKDIR/manifest.json" 2>/dev/null); do
+    files=$(jq -r '.[].file' "$WORKDIR/manifest.json" 2>/dev/null)
+    for file in $files; do
         key=$(printf '%s' "$body_key" | sed "s/<file>/$file/")
         has "$key" || missing="$missing $key"
     done
-    [ -s "$WORKDIR/manifest.json" ] && [ -z "$missing" ] && pass "$1: every issue body the manifest names is there to read" \
-        || fail "$1: the manifest names bodies /review-plan can't read:${missing:- (no manifest)}"
+    [ -n "$files" ] && [ -z "$missing" ] && pass "$1: every issue body the manifest names is there to read" \
+        || fail "$1: the manifest names bodies /review-plan can't read:${missing:- (the manifest block in Phase 4 names no file)}"
 
     new_scratch || { fail "$1: no scratch directory"; return; }
     run_session "$1 seat inputs" "$get_cmds" && pass "$1: /review-plan's get commands copy out every key they name"
@@ -247,12 +248,17 @@ fields() { # <key> <writer text> <names>
     [ -z "$missing" ] && pass "fields: /plan writes what Phase 0 extracts from $1 ($(printf '%s' "$3" | flat))" \
         || fail "fields: Phase 0 extracts fields /plan doesn't write to $1:$missing"
 }
+# snake: the field names Phase 0 puts in backticks. Only a name with an
+# underscore counts, since a single backticked word there is a value (`design`).
 snake() { grep -oE '`[a-z]+_[a-z_]+[`:]' | tr -d '`:' | sort -u; }
 fields work/analysis.md "$(section "$PLAN_PHASES/phase-1-analysis.md" '### 1.4 Write Artifact')" \
     "$(fields_from work/analysis.md | snake)"
 # phrase: the list items Phase 0 words as a phrase, as field names.
 phrase() { sed -n 's/^- \([A-Z][a-z]*\( [a-z][a-z]*\)*\).*/\1/p' | sed -e 's/^Full //' -e 's/ length$//' | tr 'A-Z ' 'a-z_'; }
-# A step plan carries the names in backticks; any other carries an issue count.
+# What each kind of decomposition has to hold. Phase 0 asks a step plan for
+# plan_version and step_count, and any other plan for the issue count: there,
+# having no plan_version is what says plan/v1. The complexity breakdown has no
+# field of its own to compare.
 decomp=$(fields_from work/decomposition.md)
 for h in '#### 3.5 Write Artifact' '### 3.R4 Write Artifact' '### 3.S5 Write Artifact'; do
     names=$(printf '%s\n' "$decomp" | phrase | grep -vxE 'plan_version|complexity_breakdown')
