@@ -472,8 +472,8 @@ is printed as `unlisted=<step>`, and another tick of the session starts it.
 worktree on its own step branch. `scripts/step-group.sh cut` makes the
 worktree `<top-level>-step-worktrees/<session>.<step>`, next to the checkout
 and outside every work tree, on the branch `<shared branch>--<step>` cut from
-the shared branch's head, and binds the step's child to it with `koto session
-rebind`, so no two steps share a tree or a koto session. The group's step
+the shared branch's head, and sets the step's child to run in it with `koto session
+update --execution-dir`, so no two steps share a tree or a koto session. The group's step
 agents are started together, each in its step's worktree. A child at `done`
 there was built, reviewed and verified on its step branch. It has not landed.
 
@@ -1033,8 +1033,8 @@ against its chain shape:
      `coord_branch`, `plan_abs` (fixed at setup, except that the opener
      re-roots it on a moved attach: when this checkout is on `coord_branch`
      with `home_repo` as its origin and the recorded PLAN is gone, or the old
-     checkout was kept and the session was rebound here (`koto session
-     rebind`) with the old PLAN the same file at the same commit, it becomes
+     checkout was kept and the session was set to run here (`koto session
+     update --execution-dir`) with the old PLAN the same file at the same commit, it becomes
      the PLAN here, through `record-coord-setup.sh --reroot-plan`),
      `merge_attempts` (`<id>:<result>` entries,
      the id a node, a follow-up's `<node>/follow-up-<n>` or `coordination`:

@@ -413,8 +413,8 @@ open_plan_child() { # <parent> <plan_abs or empty> <child PLAN_DOC>
     (cd "$c" && koto init "$1.kid" --parent "$1" --template "$W/child.md" \
         --var ARTIFACT_PREFIX=step-1 --var PLUGIN_ROOT=/nowhere \
         --var "PLAN_DOC=$3" >/dev/null) || { echo "could not init $1.kid" >&2; return 1; }
-    (cd "$c" && koto session rebind "$1.kid" --to "$REPO" >/dev/null) \
-        || { echo "could not rebind $1.kid to the node repository" >&2; return 1; }
+    (cd "$c" && koto session update "$1.kid" --execution-dir "$REPO" >/dev/null) \
+        || { echo "could not set $1.kid to run in the node repository" >&2; return 1; }
     in_repo tick "$1.kid" '{"pr_status":"shared"}'
     [[ $(in_repo state_of "$1.kid") == done ]] || { echo "$1.kid did not reach done" >&2; return 1; }
 }
@@ -475,7 +475,7 @@ else
 fi
 
 # A parent bound to a directory that is gone (the checkout moved and the parent
-# was not rebound) is refused: read from here it could look like a parent with
+# was not pointed at the new one) is refused: read from here it could look like a parent with
 # no plan_abs and leave the round on the old path.
 G="$W/gone"
 mkdir -p "$G"
@@ -483,7 +483,7 @@ if (cd "$G" && koto init gone --template "$W/parent.md" >/dev/null) \
    && printf '%s' "$NEW_PLAN" | (cd "$G" && koto context add gone plan_abs >/dev/null) \
    && (cd "$G" && koto init gone.kid --parent gone --template "$W/child.md" \
           --var ARTIFACT_PREFIX=step-1 --var PLUGIN_ROOT=/nowhere --var "PLAN_DOC=$OLD_PLAN" >/dev/null) \
-   && (cd "$G" && koto session rebind gone.kid --to "$REPO" >/dev/null); then
+   && (cd "$G" && koto session update gone.kid --execution-dir "$REPO" >/dev/null); then
     in_repo tick gone.kid '{"pr_status":"shared"}'
     rm -rf "$G"
     OUT=$(in_repo bash "$FIX_ROUND" start --from gone.kid 2>/dev/null); RC=$?
