@@ -46,11 +46,12 @@
 # director: a counted pass in the director's run, by a session that doesn't
 # hold the landing run. That run is the nearest one up the chain of dispatchers
 # (each one's newest member) whose recorded role is director: a manager that
-# dispatched a manager is passed over, and a run whose role can't be read stops
-# the search with no decision. A landing run whose recorded role is director
+# dispatched a manager is passed over, and a run that isn't on this machine, or
+# records no such role, stops the search with no decision; a read that fails
+# ends the check. A landing run whose recorded role is director
 # decides for itself, when the author is known. A standing `fail` in either run
 # holds both levels. An ordinary look doesn't need the director's run, so one
-# that can't be read here leaves it to stand.
+# that isn't here leaves it to stand.
 #
 # This ties a decision to a session. It is no proof against someone who
 # controls the machine the records are on.
@@ -285,7 +286,7 @@ else
         HOPS=$((HOPS + 1))
         [ "$HOPS" -le 8 ] && NEWEST=$(dc_newest_member "$BY") || { DIRECTOR=unreadable; break; }
         AT=${NEWEST%%	*}
-        ROLE=$(run_role "$AT") || ROLE=
+        ROLE=$(run_role "$AT") || fail "the role of $AT couldn't be read"
         case "$ROLE" in
             director) DIRECTOR=$AT; break ;;
             manager) ;;

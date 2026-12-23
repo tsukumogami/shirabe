@@ -562,9 +562,10 @@ or changes how releases are cut. So is a change whose author isn't known.
 **Whose run is the director's.** The nearest run up the chain of dispatchers
 whose recorded role is director. A manager can dispatch a manager, so the run
 that dispatched the landing one isn't enough: a manager's is passed over, and a
-run whose role can't be read ends the search with no decision. The director can
-then land the change from its own run. An ordinary look needs no director's run,
-so it stands when that run can't be read here.
+run that isn't on this machine, or records no such role, ends the search with no
+decision. The director can then land the change from its own run. An ordinary
+look needs no director's run, so it stands when that run isn't here. A read that
+fails answers nothing, and nothing merges on it.
 
 A run whose own role is director decides for itself at both levels when it
 didn't write the change. There the missing decision is the landing run's own

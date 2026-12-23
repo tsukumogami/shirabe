@@ -115,7 +115,10 @@ between; bt_dispatched "$MID" "$D"; bt_decided "$MID" mid pass; look director 1 
 bt_decided "$D" dir pass; look director 0 cleared "  ... whose own decision clears it"
 between; bt_dispatched "$MID" "$D"; bt_decided "$S" mgr pass; bt_decided "$D" dir fail; look ordinary 1 director "  ... and whose refusal holds an ordinary change too"
 between; bt_dispatched "$MID" "$MID"; look director 1 director "a chain of dispatchers that never ends is refused"
-landing; rm -f "$KOTO_BOARD_DIR/sessions/$D/ctx/record__"*; bt_decided "$D" dir pass; look director 1 director "a dispatcher whose role can't be read decides nothing"
+landing; rm -f "$KOTO_BOARD_DIR/sessions/$D/ctx/record__"*; bt_decided "$D" dir pass; look director 1 director "a dispatcher with no recorded role decides nothing"
+landing; echo '{' > "$KOTO_BOARD_DIR/sessions/$D/ctx/record__run"; bt_decided "$S" mgr pass; bt_decided "$D" dir fail
+bash "$LOOK" check --session "$S" --repo acme/widgets --pr 12 --head "$H" --level ordinary > "$T/out" 2>/dev/null; rc=$?
+eq "a dispatcher's role read that fails: exit 2, no answer" "2|" "$rc|$(cat "$T/out")"
 landing; bt_role "$D" observer; bt_decided "$D" dir pass; look director 1 director "  ... nor one whose role is neither"
 landing; rm -rf "${KOTO_BOARD_DIR:?}/sessions/$D"; bt_decided "$S" mgr pass; look ordinary 0 cleared "an ordinary look needs no director's run"
 
