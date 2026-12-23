@@ -32,6 +32,9 @@ The work lands as two pull requests. The first makes seven scripts safe to run a
 and cuts the reads, and leaves the template alone. The second adds the runner and
 everything that depends on it, and ends with a run on a loaded host.
 
+The first is delivered in two parts, one pull request for each of its issues; see
+"The first pull request in two parts" below.
+
 ## Decomposition Strategy
 
 Horizontal between the two pull requests, and a walking skeleton inside the second.
@@ -495,6 +498,35 @@ at any load.
 Issues 7 and 8 don't need each other, and everything else is the critical path. Issues 6
 and 7 must reach main together: with the budgets gone and a state
 still inside the tick, a step that used to give up would be killed.
+
+### The first pull request in two parts
+
+Issue 1 merges alone, and issue 2 follows in a small pull request of its own, cut
+from main once issue 1 has merged. Issue 1 is complete without issue 2: it makes the
+scripts safe to run again, changes no template line and keeps the compatibility
+number. Issue 2 builds on it, so the order stays. Splitting them lands the reviewed
+work sooner and gives issue 2 a diff a reviewer can read in one sitting.
+
+Both issues keep `reads-and-repeats` as their group, because `/execute` sealed the
+run's node list with that name before the split. Both pull requests are opened by
+hand. "The first pull request" in the rest of this plan means the two together, and
+the second is cut from main only after both have merged.
+
+### Before issue 2 is built
+
+The table's limit for `land-check.sh` has to be counted again. Since it was written,
+main made that script run `authority-refresh.sh --from-detail`, which reads and
+writes `coord/authority_read.json` and is started with the step's read cache turned
+off on purpose. The new limit is the old one plus the calls that script can't avoid.
+`pick-facts.sh` and `board-record.sh` gained no outside call on their ordinary path,
+by reading the changes. All three are counted on the suites' stand-ins first, and
+this plan and the DESIGN take the new figures before any script changes.
+
+### Before issue 3 is built
+
+The 200 launches wait for a load of 25 or more that the host reaches by itself, and
+they can be taken while issue 1 or 2 is under way. If they aren't done when issue 2
+merges, the runner isn't started until it is decided who carries the work on.
 
 ### What the first pull request does for each killed step
 
