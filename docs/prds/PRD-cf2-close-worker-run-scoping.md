@@ -15,7 +15,8 @@ goals: |
   while the manager dispatches its next unit. The record says what state each
   unit is in, and each of these can be checked in a sandbox by a reviewer who
   types nothing after one prompt.
-upstream: docs/briefs/BRIEF-cf2-close-worker-run-scoping.md
+absorbed:
+  - docs/briefs/BRIEF-cf2-close-worker-run-scoping.md
 ---
 
 # PRD: Closing a Worker's Run After Its Unit Ends
@@ -23,6 +24,41 @@ upstream: docs/briefs/BRIEF-cf2-close-worker-run-scoping.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-cf2-close-worker-run-scoping](docs/briefs/BRIEF-cf2-close-worker-run-scoping.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a coordinate manager that has recorded a unit as
+ended has no way to finish with its worker. The worker's koto run stays
+unfinished, a cancel from outside the worker stops the whole run for the
+owner, a removal niwa refuses never reaches the session that could act on
+it, and the record keeps showing a gone or landed unit as executing. This
+document's Problem Statement states that in full.
+
+The outcome it asked for is that an ended unit's worker run is closed by
+the worker when it is alive and by the manager when it is gone, niwa is
+asked to remove the worker, and a refusal costs a record entry and a report
+item while the manager dispatches its next unit. That is this document's
+Goals. Its six journeys (a worker that is gone, a worker that is alive, a
+removal refused under a dispatched manager, a removal refused for unique
+work, a worker removed while its pull request is open, and a unit handled
+outside the run) are the outcomes O1 to O6 and the User Stories.
+
+Its boundary kept the feature to shirabe's side: closing the run, what a
+cancellation does to the result the manager waits for, the amended cancel
+rule, a refused removal or stop, the record's wording, and a sandbox check
+for each. It left out changes to niwa and koto, forcing a removal, a unit
+scoped alone whose scoping pull request merges last, the count of landing
+records over a long run, the exit's own rules, and retiring the older
+per-case routes. Those are this document's Requirements and Out of Scope.
+
+The work continues from the off-path exit
+(`docs/prds/PRD-cf2-off-path-exit.md`,
+`docs/designs/current/DESIGN-cf2-off-path-exit.md`) and from how the
+teardown pass asks niwa and uses the answer
+(`docs/designs/current/DESIGN-coordinator-teardown-question.md`,
+`skills/coordinate/references/teardown-agent.md`).
 
 ## Problem Statement
 
