@@ -24,6 +24,7 @@ on:
       # The script reaches the session through skill-session.sh, which opens it
       # from the store template, through koto-open.sh and assert-koto-floor.sh.
       - 'scripts/skill-session.sh'
+      - 'scripts/lib/session-name.sh'
       - 'koto-templates/skill-session.md'
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'
@@ -44,6 +45,7 @@ on:
       - 'skills/comp/SKILL.md'
       - 'skills/comp/references/**'
       - 'scripts/skill-session.sh'
+      - 'scripts/lib/session-name.sh'
       - 'koto-templates/skill-session.md'
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'

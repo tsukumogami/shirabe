@@ -26,6 +26,9 @@ on:
       - 'scripts/assert-koto-floor.sh'
       # adopt and open --dispatched-by link through it.
       - 'scripts/lib/dispatch-link.sh'
+      # The names koto can't have are refused through it.
+      - 'scripts/lib/session-name.sh'
+      - 'scripts/lib/session-name_test.sh'
       - 'scripts/check-bash-floor.sh'
       # The runner reads the skips CI expects from this table, so declaring
       # one has to re-run the floor leg it is declared for.
@@ -44,6 +47,8 @@ on:
       - 'koto-templates/skill-session.md'
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'
+      - 'scripts/lib/session-name.sh'
+      - 'scripts/lib/session-name_test.sh'
       - 'scripts/check-bash-floor.sh'
       # The runner reads the skips CI expects from this table, so declaring
       # one has to re-run the floor leg it is declared for.

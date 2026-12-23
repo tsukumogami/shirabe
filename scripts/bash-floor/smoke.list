@@ -12,3 +12,4 @@ scripts/koto-minimum-consistency_test.sh
 scripts/check-koto-release_test.sh
 scripts/held-setting_test.sh
 scripts/fleet-id_test.sh
+scripts/lib/session-name_test.sh
