@@ -1333,8 +1333,9 @@ open_step() {
 }
 
 # find_worker: the holding's worker, as worker-join.sh wj_liveness reads it
-# from a fresh `niwa list --json`, for every check on a holding (a successor
-# has none, and keeps find_session). It prints the paired row's session name
+# from a fresh `niwa list --json`, for every check on a holding, and for a
+# successor, which has none and is paired by its topic, once find_session has
+# found no session of its name. It prints the paired row's session name
 # and leaves the row in $WORK/listed.json, as find_session does. The holding
 # is the topic's row with its kept identity (just the topic before one is
 # written), its dispatch status left out so a resumed `dispatching` row is

@@ -4316,7 +4316,20 @@ sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
 { left_row being-made; left_row being-made; } | jq -sc . >"$ST/at.json"
 srun >/dev/null 2>"$T/err"; eq "successor, two rows at the last read: exits 6" 6 "$?"
 lacks "successor, two rows at the last read: never dispatch-failed" "$(calls)" "--successor dispatch-failed"
+sreset; export NIWA_LIST_AT=2
+worker_row | jq -sc . >"$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, first listed at the second read: exits 5" 5 "$?"
+nothing_written "successor, first listed at the second read"
+sreset; export NIWA_LIST_AT=2
+{ left_row being-made; left_row being-made; } | jq -sc . >"$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, two rows before the launch: exits 5" 5 "$?"
+nothing_written "successor, two rows before the launch"
 sreset; unset NIWA_LIST_AT; rm -f "$ST/at.json"
+export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"
+left_row being-made | jq -sc . >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor, a resumed row still being made: exits 6" 6 "$?"
+eq "successor, a resumed row still being made: launches nothing" "" "$(grep '^niwa dispatch' "$ST/calls.log")"
+sreset
 left_row being-made | jq -sc . >"$ST/sessions.json"
 srun >/dev/null 2>"$T/err"; eq "successor, an instance still being made before the launch: exits 5" 5 "$?"
 nothing_written "successor, an instance still being made before the launch"
