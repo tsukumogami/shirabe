@@ -757,5 +757,14 @@ for n in a+b "$LONG" "$ACCENT"; do
     LC_ALL=$UTF8 KOTO_BIN="$T/never/koto" KOTO="$T/never/koto" bash "$RS" --run --workspace /srv/source-ws --session "$n" > /dev/null 2>&1
     eq "--run --workspace: such a name is a usage error: [${n:0:12}]" "64 []" "$? [$(cat "$T/never.log")]"
 done
+# A directory of links to the scripts has no scripts/lib beside it, so there
+# state-common.sh is what brings the name check to state-read.sh.
+mkdir -p "$T/links"
+ln -s "$HERE/state-common.sh" "$HERE/state-read.sh" "$T/links/"
+: > "$T/never.log"
+# shellcheck source=/dev/null
+O=$(HERE="$T/links"; PROG=links; . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; KOTO="$T/never/koto"
+    rs_list a+b record/ "$T/keys"; echo "$?")
+eq "rs_list through links to the scripts: the name check is there" "0 [] []" "$O $(cat "$T/keys") [$(cat "$T/never.log")]"
 
 done_tests state-read

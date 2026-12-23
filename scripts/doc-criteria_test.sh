@@ -681,15 +681,24 @@ fi
 mkdir -p "$WORKDIR/never"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$WORKDIR/never/koto"
 chmod +x "$WORKDIR/never/koto"
-# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
-# refuses in a name. A host where it doesn't runs these under C.
+# The letter outside ASCII gets past the topic pattern on some hosts only: a host
+# can have en_US.UTF-8 and still refuse it, as macOS does. Where the pattern
+# refuses it, the refusal is the pattern's; koto is never asked either way.
+NOT_A_NAME="doc-criteria: refused: the skill and topic together are not a koto session name"
 UTF8=C
-(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
-for t in "$(printf '%0256d' 0)" "$(printf 't\303\251')"; do
+LETTER_WANT='doc-criteria: refused: --topic must match ^[a-z0-9][a-z0-9-]*$'
+if (LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null; then
+    UTF8=en_US.UTF-8
+    LETTER_WANT=$NOT_A_NAME
+fi
+LETTER=$(printf 't\303\251')
+for t in "$(printf '%0256d' 0)" "$LETTER"; do
+    want=$NOT_A_NAME
+    [ "$t" != "$LETTER" ] || want=$LETTER_WANT
     for m in grade agreement; do
         : > "$WORKDIR/never.log"
         KOTO_BIN="$WORKDIR/never/koto" LC_ALL=$UTF8 "$m" brief "$t"
-        [ "$RC" -eq 0 ] && err_is "doc-criteria: refused: the skill and topic together are not a koto session name" && [ ! -s "$WORKDIR/never.log" ] \
+        [ "$RC" -eq 0 ] && err_is "$want" && [ ! -s "$WORKDIR/never.log" ] \
             && pass "$m: a topic of ${#t} characters no session can be named for is refused, koto never asked" \
             || fail "$m: a topic no session can be named for: rc=$RC err=[$(cat "$ERR")] koto=[$(cat "$WORKDIR/never.log")]"
     done
