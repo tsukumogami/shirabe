@@ -466,8 +466,9 @@ maker "$REASON"
 printf 'maker\tdone\tskills/maker/scripts/a_test.sh\n' > "$COVER/scripts/check-handoff.routes.tsv"
 refused_exemption "a row in check-handoff.routes.tsv" "check-handoff.routes.tsv"
 
-# The real skills: each one that hands work over leaves a mark, so none could
-# swap its script case for an exemption, and each declared exemption stands.
+# The real skills: each one that hands work over is given an exemption in place
+# of its script cases and must be refused it for the hand-off, and each declared
+# exemption stands.
 cat > "$T/real-exemptions.py" <<'EOF'
 import importlib.util, json, os, sys
 sys.dont_write_bytecode = True
@@ -488,8 +489,11 @@ for name in sorted(os.listdir(os.path.join(root, "skills"))):
                  for c in suite["evals"] if c.get("grader") == "script")
     if name in known or routed:
         seen.append(name)
-        if not sc.handoff_marks(name):
-            wrong.append("%s hands work over and leaves no mark" % name)
+        swapped = {"script_case_exemption": "It hands work to nothing.",
+                   "evals": [{"grader": "description", "name": "d"}]}
+        state, why = sc.coverage(name, swapped)
+        if state != "uncovered" or "the skill hands work to another one: " not in why:
+            wrong.append("%s hands work over, and an exemption on it is %s: %s" % (name, state, why))
     if "script_case_exemption" in suite:
         exempt.append(name)
         if sc.coverage(name, suite)[0] != "exempt":
@@ -501,7 +505,7 @@ EOF
 RC=0
 OUT=$(python3 "$T/real-exemptions.py" "$REPO_ROOT" 2>&1) || RC=$?
 if [ "$RC" -eq 0 ]; then
-  pass "exemption: refused for every skill here that hands work over, accepted where declared ($OUT)"
+  pass "exemption: each real skill that hands work over is refused one, and each declared one is accepted ($OUT)"
 else
   fail "exemption on the real skills: $OUT"
 fi
