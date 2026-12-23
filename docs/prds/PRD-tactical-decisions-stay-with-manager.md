@@ -290,7 +290,7 @@ actions.
   decides and says to decide it, or to hand up the step. The same rule holds where
   a run checks what it is about to surface to a person. One pass-up is accepted
   without a person's matter: the record shows that no session dispatched the
-  lane's manager, and the question is a worker's, was refused by `settle`, and
+  lane's manager, and the question is a worker's, is one `settle` refuses, and
   states that a reserved ground other than the scope ground isn't true and that
   the raiser can't raise the question again. It is never accepted for a question
   whose only reserved ground is the scope ground, which is a tactical question and
@@ -657,7 +657,7 @@ by what it drives may live in a new or an existing suite.
   that the recorded ground looks wrong, that the worker can't raise the question
   again, and that no tactical decision is asked for. It is refused from a
   dispatched manager, for a question the manager raised itself, for one with no
-  reserved ground, for one `settle` never refused, and for one whose only reserved
+  reserved ground, for one `settle` would accept, and for one whose only reserved
   ground is the scope ground, also when no takeover is recorded.
 - [ ] **AC16** (R17, R18). The run's check on what it surfaces refuses a merge
   or close request whose authority reading shows that the session, or a
