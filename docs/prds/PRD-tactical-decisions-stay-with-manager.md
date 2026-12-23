@@ -269,7 +269,10 @@ actions.
   session dispatched the lane's manager, and the question states why the manager
   can't close it. That reason is either that its reserved ground isn't true and
   the raiser can't raise it again, or that no record shows the manager took the
-  lane over (R31). The person's prompt and listing show the reason. A manager
+  lane over (R31). The person's prompt and listing show the reason. For the
+  first, the question says that the recorded ground looks wrong and that the
+  worker that raised it can't raise it again, so the person sees they're
+  clearing a stuck record and not being asked for a tactical decision. A manager
   that has a director never reaches a person this way. A question to a manager
   or a director isn't refused by this rule.
 - **R18.** The check reads what the question declares, never its prose. When a
@@ -591,7 +594,9 @@ by what it drives may live in a new or an existing suite.
   merge with no matter is refused. A merge question raised to a manager or a
   director is accepted. With no session recorded as the manager's dispatcher,
   both reasons R17 names are accepted without a person's matter and shown in the
-  listing. The same question from a dispatched manager is refused.
+  listing. For an untrue ground, the prompt says that the recorded ground looks
+  wrong, that the worker can't raise the question again, and that no tactical
+  decision is asked for. The same question from a dispatched manager is refused.
 - [ ] **AC16** (R17, R18). The run's check on what it surfaces refuses a merge
   or close request whose authority reading shows that the session, or a
   coordinator one or two levels above, may take the step. It accepts one whose
