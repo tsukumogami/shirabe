@@ -93,6 +93,8 @@ import sys
 root, mode, live = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 TABLE = "scripts/ci/macos-exemptions.tsv"
 LISTS = "scripts/bash-floor"
+# The floor lists' directive lines. scripts/check-bash-floor.sh owns the
+# format; a directive added there is added here too.
 DIRECTIVE = re.compile(r"(?:workflow|needs|cost|slice):")
 GATED = re.compile(r"skills/[a-z0-9][a-z0-9-]*/scripts/[^/]+_test\.sh")
 ARM = re.compile(r"\s*([A-Za-z0-9_-]+(?:\s*\|\s*[A-Za-z0-9_-]+)*)\)")
@@ -139,7 +141,8 @@ def starts(line, suite):
     a trailing comment, or a longer path ending the same doesn't count."""
     line = re.sub(r"(^|\s)#.*", "", line)
     root_dir = r"(?:\./|\$\w+/|\$\{\w+\}/|\$\(dirname \"\$0\"\)/(?:\.\./)+)?"
-    return re.search(r"(?:^|[\s;&|(])bash\s+\"?" + root_dir + re.escape(suite)
+    command = r"(?:^|[;&|()])\s*(?:(?:exec|if|then|do|!)\s+)*"
+    return re.search(command + r"bash\s+\"?" + root_dir + re.escape(suite)
                      + r"(?=[\"\s;&|)]|$)", line) is not None
 
 

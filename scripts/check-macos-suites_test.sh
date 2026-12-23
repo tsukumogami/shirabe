@@ -65,7 +65,7 @@ live() {
 tree() {
     new_root
     live demo skill-gate
-    put scripts/bash-floor/demo.list '# demo' 'workflow: demo.yml' scripts/alpha.sh scripts/alpha_test.sh
+    put scripts/bash-floor/demo.list '# demo' 'workflow: demo.yml' scripts/alpha.sh scripts/alpha_test.sh scripts/check-alpha.sh
     put scripts/bash-floor/skill-gate.list scripts/skill-gate.sh
     put scripts/alpha_test.sh
     put skills/web/scripts/fetch_test.sh
@@ -133,6 +133,8 @@ near() {
 }
 near scripts/alpha-extra_test.sh "the list naming a script that starts the same is suggested" \
     "most likely scripts/bash-floor/demo.list"
+near scripts/check-zeta_test.sh "but not on a leading check- alone" \
+    "most likely scripts/bash-floor/other.list"
 near scripts/zeta_test.sh "else the list with most of the directory's suites" \
     "most likely scripts/bash-floor/other.list"
 near scripts/sub/zeta_test.sh "else the nearest directory's above it" \
@@ -192,6 +194,7 @@ not_run() {
 not_run 'bash scripts/beta_test.sh.bak' "a longer path starting with the suite's is no route"
 not_run 'bash "$ROOT/skills/web/scripts/beta_test.sh"' "a longer path ending with the suite's is no route"
 not_run 'echo "FAIL: scripts/beta_test.sh"' "a message naming the suite is no route"
+not_run 'echo "rerun: bash scripts/beta_test.sh"' "a message saying how to run it is no route"
 not_run 'true # bash scripts/beta_test.sh' "a trailing comment is no route"
 script_case 'exec bash "$(dirname "$0")/../../scripts/beta_test.sh"'
 evals web script 'scripts/cases/run-it.sh'
