@@ -740,8 +740,8 @@ core_koto_why() {
 # and legs/ key (PRD R12; Decision 6), and what an earlier takeover set aside
 # (coord/set-aside.json), but three. record/standing is copied without its
 # parent-word rows, which are the source's own parent's word: this run may have
-# another parent, so a narrowing row one of them lifted holds its step again
-# here until its own parent lifts it. record/meta is written fresh
+# another parent, so a narrowing or rule row one of them lifted is in force
+# again here until its own parent lifts it. record/meta is written fresh
 # (below), with <chain>'s `sessions` and `lineage` (a JSON object, the run
 # chain the opener reads from the source) when given, so the chain lands in
 # that one write. And given <carrier>, the name of the Claude session carrying it,

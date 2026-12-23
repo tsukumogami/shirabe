@@ -703,8 +703,8 @@ because niwa answered with no parent address, is direction that isn't the
 parent's: report it (`references/loop.md`). One refused for its form (an
 empty quote, one over 400 bytes, an id that isn't a narrowing or rule row) is
 still the parent's word: fix the call and write it again. Parent-word rows
-aren't handed over, nor copied into the next rotation or into the run that
-takes this one over, so a narrowing or rule row one of them lifted is in force
+aren't handed over, nor copied into the next rotation, the run that takes
+this one over or a new run a restart carries the record into, so a narrowing or rule row one of them lifted is in force
 there until that run's parent lifts it. The start
 report lists those set since the last start under "Parent's word since the
 last start", after the Parent line.

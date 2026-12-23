@@ -420,7 +420,7 @@ if [ "$CARRY" = 1 ]; then
     # This rotation's first state: the predecessor's sections and its unsettled
     # decisions under the same next number. Its parent-word rows stay behind:
     # they are its own parent's word, and this run may have another parent. A
-    # narrowing row one of them lifted holds its step again here.
+    # narrowing or rule row one of them lifted is in force again here.
     jq -c --arg n "$NAME" '{scope: {kind: "discipline", name: $n},
             holdings: (.holdings // []), deferrals: (.deferrals // []),
             side_effects: (.side_effects // []), reversals: (.reversals // [])}
