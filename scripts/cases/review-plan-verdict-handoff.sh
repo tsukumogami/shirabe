@@ -18,7 +18,11 @@
 #            Phases 1, 3 and 4 take from it.
 #   keys     the resume rows, the loop-back phase, the phases it re-enters and
 #            Phase 7 all look for the key that was written.
-#   targets  each loop_target the verdict may name has a removal sequence.
+#   targets  each loop_target the verdict may name has a removal sequence, and
+#            each key one removes is in /plan's own table of keys.
+#   counter  every place that compares the verdict's round with the review
+#            counter names the round field, the counter Phase 1 writes and the
+#            two keys they are in, and so does the loop-back that updates it.
 #
 # A command, table or block that can't be found is a failure, never a skip.
 # No model runs. scripts/lib/script-cases.py runs it from the repository root
@@ -165,6 +169,29 @@ hand_back() {
 
 # names_in: the backticked field names on stdin.
 names_in() { grep -oE '`[a-z]+(_[a-z]+)*`' | tr -d '`' | sort -u; }
+# reads_round <label> <text>: its "R is `<field>` in ... key `<key>`" names the
+# round field, the loopback key and, where it names one, the block as they were
+# written.
+reads_round() {
+    local r in_block
+    r=$(printf '%s\n' "$2" | flat | grep -oE 'R is `[a-z_]+` in (the `[a-z_]+` block of )?key `[^`]*`' | head -1)
+    has_fields "$1: the verdict holds the round it compares" "$written" "$(printf '%s\n' "$r" | sed 's/^R is `\([a-z_]*\)`.*/\1/')"
+    in_block=$(printf '%s\n' "$r" | sed -n 's/.* the `\([a-z_]*\)` block of .*/\1/p')
+    [ -z "$in_block" ] || [ "$in_block" = "$wrapper" ] || fail "$1: reads its round from block $in_block; the verdict's is $wrapper"
+    looks_for "$1: its round" "$(printf '%s\n' "$r" | sed 's/.*key `\(.*\)`$/\1/')"
+}
+# uses_counter <label> <text>: every sentence that reads or sets the counter
+# names the one Phase 1 writes, in the key Phase 1 writes it to.
+uses_counter() {
+    local used bad
+    used=$(printf '%s\n' "$2" | flat \
+        | grep -oE '(N is `[a-z_]+`|N the stored `[a-z_]+`|(Sets?|raises|[Rr]ead|If|writes|last write,) `[a-z]+(_[a-z]+)+`)( (in|from) key `[^`]*`)?' \
+        | sed -e 's/^[^`]*`\([^`]*\)`/\1/' -e 's/ in key / from key /' | sort -u)
+    bad=$(printf '%s\n' "$used" | grep -vxF -e "$counter" -e "$counter from key \`$counter_key\`" | flat)
+    [ -n "$counter" ] && [ -n "$counter_key" ] && [ -n "$used" ] && [ -z "$bad" ] \
+        && pass "$1 uses the counter Phase 1 writes ($counter in $counter_key)" \
+        || fail "$1: Phase 1 writes the counter [$counter] to [$counter_key]; it names ${bad:-no counter}"
+}
 
 if hand_back proceed '## Output: Proceed'; then
     looks_for "proceed: Phase 6's Resume Check" "$(resume_key "$PLAN_REVIEW" '## Resume Check' 'skip to Phase 7')"
@@ -177,10 +204,23 @@ if hand_back loop-back '## Output: Loop-back'; then
     looks_for "loop-back: Phase 6's Resume Check" "$(resume_key "$PLAN_REVIEW" '## Resume Check' 'R == N \+ 1')"
     looks_for "loop-back: /plan's Resume Logic" "$(resume_key "$PLAN/SKILL.md" '### Resume Logic' 'R == N \+ 1')"
 
+    # The round and the counter, wherever the two are compared or updated.
+    p1=$(section "$PLAN_PHASES/phase-1-analysis.md" '### 1.4 Write Artifact')
+    counter=$(printf '%s\n' "$p1" | flat | grep -oE '`[a-z_]+: <round>`' | sed 's/^`\(.*\): .*/\1/')
+    counter_key=$(printf '%s\n' "$p1" | sed -n 's/^Write key `\([^`]*\)`.*/\1/p')
+    for where in "$PLAN_REVIEW:## Resume Check" "$PLAN/SKILL.md:### Resume Logic" "$ROOT_DIR/skills/review-plan/SKILL.md:## Resume Logic"; do
+        text=$(section "${where%%:*}" "${where#*:}")
+        label="loop-back: ${where#"$ROOT_DIR/"}"
+        reads_round "$label" "$text"
+        uses_counter "$label" "$text"
+    done
+    uses_counter "loop-back: Phase 6's Infinite-Loop Guard" "$(section "$PLAN_REVIEW" '## Infinite-Loop Guard')"
+
     # What Phase 6 does on a loop-back: its own summary, and the phase file it
     # hands over to, whose Steps read the key.
     on_loop=$(section "$PLAN_REVIEW" '## On "loop-back"')
     loop_file=$(printf '%s\n' "$on_loop" | grep -oE 'skills/review-plan/[A-Za-z0-9_./-]+\.md' | sort -u)
+    uses_counter "loop-back: Phase 6's own summary of it" "$on_loop"
     has_fields "loop-back: the verdict holds each field Phase 6 says the loop-back reads" "$written" \
         "$(printf '%s\n' "$on_loop" | flat | grep -oE 'Reads [^.]* from the loopback key|the verdict.s `[a-z_]+`|Re-enters `/plan` at `[a-z_]+`' | names_in)"
     if [ -n "$loop_file" ] && [ -f "$ROOT_DIR/$loop_file" ]; then
@@ -190,6 +230,15 @@ if hand_back loop-back '## Output: Loop-back'; then
             "$(printf '%s\n' "$step1" | flat | grep -oE 'Read key `[^`]*`' | sed 's/^[^`]*`\(.*\)`/\1/')"
         has_fields "loop-back: the verdict holds each field the loop-back phase takes" "$written" \
             "$(printf '%s\n' "$step1" | names_in) $(printf '%s\n' "$steps" | flat | grep -oE 'loopback key.s `[a-z_]+`' | names_in)"
+        uses_counter "loop-back: the loop-back phase" "$(cat "$ROOT_DIR/$loop_file")"
+        has_fields "loop-back: the verdict holds each field the hint injection takes" "$written" \
+            "$(section "$ROOT_DIR/$loop_file" '## Correction Hints and Phase 4 Injection' | names_in)"
+        plan_keys=$(section "$PLAN/SKILL.md" '### Session and Keys' | sed -n 's/^| `\(work\/[^`]*\)` |.*/\1/p')
+        removed=$(sed -n 's/^\(work\/[^ `]*\.[a-z]*\).*/\1/p' "$ROOT_DIR/$loop_file" | sort -u)
+        missing=$(printf '%s\n' "$removed" | grep -vxF -e "$plan_keys" | flat)
+        [ -n "$plan_keys" ] && [ -n "$removed" ] && [ -z "$missing" ] \
+            && pass "loop-back: each key a removal sequence names is one of /plan's ($(printf '%s' "$removed" | flat))" \
+            || fail "loop-back: the removal sequences name keys /plan's table doesn't have: ${missing:-(no keys found)}"
         targets=$(printf '%s\n' "$written" | sed -n 's/^ *loop_target: <\(.*\)>.*/\1/p' | tr -d '|')
         missing=""
         for n in $targets; do
@@ -204,7 +253,6 @@ if hand_back loop-back '## Output: Loop-back'; then
 
     # The phases a loop-back re-enters. Each says "key `<key>` exists" and then
     # names what it takes from it in backticks.
-    p1=$(section "$PLAN_PHASES/phase-1-analysis.md" '### 1.4 Write Artifact')
     p3=$(section "$PLAN_PHASES/phase-3-decomposition.md" '### Review Hints on a Loop-back')
     p4=$(awk '/^\*\*Loop-back round\*\*/ { on = 1 } on && /^#/ { exit } on' "$PLAN_PHASES/phase-4-agent-generation.md")
     key_in() { printf '%s\n' "$1" | flat | grep -oE 'key `[^`]*` exists' | head -1 | sed 's/^[^`]*`\(.*\)`.*/\1/'; }

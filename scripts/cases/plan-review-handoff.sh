@@ -114,10 +114,12 @@ modes=$(printf '%s' "$readers" | grep -oE 'args\.mode == "[^"]*"' | sed 's/^[^"]
     && pass "arguments: /review-plan tests for the mode /plan passes ($mode)" \
     || fail "arguments: /plan passes mode [$mode]; /review-plan tests for [$(printf '%s' "$modes" | flat)]"
 
-# /plan passes the topic its session is named for, and the round /review-plan
+# /plan passes the topic its session is named for, by position and by name, and the round /review-plan
 # works out for itself when nobody passes one.
-[ "$(arg plan_topic)" = "<topic>" ] && pass "arguments: plan_topic is the topic that names the session" \
-    || fail "arguments: plan_topic is [$(arg plan_topic)], not <topic>"
+positional=$(printf '%s\n' "$call" | sed -n 's|^/review-plan *||p')
+[ "$(arg plan_topic)" = "<topic>" ] && [ "$positional" = "<topic>" ] \
+    && pass "arguments: both topics are the one that names the session" \
+    || fail "arguments: /plan passes topic [$positional] and plan_topic [$(arg plan_topic)], not <topic>"
 round=$(arg round)
 round=${round#<}
 round=${round%>}
@@ -169,7 +171,7 @@ add_text() {
     local text
     text=$(section "$PLAN_PHASES/$2" "$3")
     printf '%s\n' "$text" > "$WORKDIR/content"
-    add "$1" "$text" "$WORKDIR/content"
+    add "$1 ($2, $3)" "$text" "$WORKDIR/content"
 }
 
 need=$(section "$SETUP" '### 0.2 Validate Required Artifacts Exist')
@@ -235,25 +237,29 @@ hand_off steps '### 3.S5 Write Artifact'
 # write each key. Markdown fields are `name:` or `Name:` at a line's start or in
 # backticks, or a heading; manifest fields are JSON members.
 fields_from() { printf '%s\n' "$extracts" | awk -v k="**From \`$1\`:**" 'index($0, "**From ") == 1 { on = (index($0, k) == 1); next } on'; }
-fields() { # <key> <writer text> <names>
-    local name re missing=""
-    [ -n "$3" ] || { fail "fields: Phase 0 extracts nothing by name from $1"; return; }
-    for name in $3; do
+fields() { # <key> <file under /plan's phases> <heading, or "" for all of it> <names>
+    local name re text missing=""
+    [ -n "$4" ] || { fail "fields: Phase 0 extracts nothing by name from $1"; return; }
+    if [ -n "$3" ]; then text=$(section "$PLAN_PHASES/$2" "$3"); else text=$(cat "$PLAN_PHASES/$2"); fi
+    for name in $4; do
         case "$1" in
             *.json) re="\"$name\":" ;;
             *) re=$(printf '%s' "$name" | sed 's/_/[_ ]/g'); re="(^|\`)$re:|^#+ $re\$" ;;
         esac
-        printf '%s\n' "$2" | grep -qiE "$re" || missing="$missing $name"
+        printf '%s\n' "$text" | grep -qiE "$re" || missing="$missing $name"
     done
-    [ -z "$missing" ] && pass "fields: /plan writes what Phase 0 extracts from $1 ($(printf '%s' "$3" | flat))" \
-        || fail "fields: Phase 0 extracts fields /plan doesn't write to $1:$missing"
+    [ -z "$missing" ] && pass "fields: $2 ${3:+($3) }writes what Phase 0 takes from $1 ($(printf '%s' "$4" | flat))" \
+        || fail "fields: Phase 0 takes fields from $1 that $2 ${3:+($3) }doesn't write:$missing"
 }
-# snake: the field names Phase 0 puts in backticks. Only a name with an
-# underscore counts, since a single backticked word there is a value (`design`).
-snake() { grep -oE '`[a-z]+_[a-z_]+[`:]' | tr -d '`:' | sort -u; }
-fields work/analysis.md "$(section "$PLAN_PHASES/phase-1-analysis.md" '### 1.4 Write Artifact')" \
-    "$(fields_from work/analysis.md | snake)"
-# phrase: the list items Phase 0 words as a phrase, as field names.
+# snake: the field names Phase 0 puts in backticks: one that opens a list item or
+# follows `plan/v2`, whatever its form, and elsewhere one with an underscore,
+# since a single backticked word there is a value (`design`).
+snake() { grep -oE '^- `[a-z_]+`|`plan/v2`, `[a-z_]+`|`[a-z]+_[a-z_]+[`:]' | sed 's/.*`\([a-z_]*\)[`:]$/\1/' | sort -u; }
+fields work/analysis.md phase-1-analysis.md '### 1.4 Write Artifact' \
+    "$( (fields_from work/analysis.md; printf '%s\n' "$need" | grep '^| `work/analysis.md`') | snake)"
+# phrase: the list items Phase 0 words as a phrase, as field names. "Full
+# dependency graph" and "Critical path length" lose the word that isn't in the
+# heading /plan writes.
 phrase() { sed -n 's/^- \([A-Z][a-z]*\( [a-z][a-z]*\)*\).*/\1/p' | sed -e 's/^Full //' -e 's/ length$//' | tr 'A-Z ' 'a-z_'; }
 # What each kind of decomposition has to hold. Phase 0 asks a step plan for
 # plan_version and step_count, and any other plan for the issue count: there,
@@ -265,11 +271,11 @@ for h in '#### 3.5 Write Artifact' '### 3.R4 Write Artifact' '### 3.S5 Write Art
     case "$h" in
         *3.S5*) names="$(printf '%s\n' "$names" | grep -vx issue_count) $(printf '%s\n' "$decomp" | snake)" ;;
     esac
-    fields work/decomposition.md "$(section "$PLAN_PHASES/phase-3-decomposition.md" "$h")" "$names"
+    fields work/decomposition.md phase-3-decomposition.md "$h" "$names"
 done
-fields work/dependencies.md "$(section "$PLAN_PHASES/phase-5-dependencies.md" '### 5.6 Write Artifact')" \
+fields work/dependencies.md phase-5-dependencies.md '### 5.6 Write Artifact' \
     "$(fields_from work/dependencies.md | phrase)"
-fields work/manifest.json "$(cat "$PLAN_PHASES/phase-4-agent-generation.md")" \
+fields work/manifest.json phase-4-agent-generation.md "" \
     "$(fields_from work/manifest.json | flat | grep -oE "entry's \`[a-z_]+\`" | sed 's/^[^`]*`\(.*\)`$/\1/' | sort -u)"
 
 echo ""
