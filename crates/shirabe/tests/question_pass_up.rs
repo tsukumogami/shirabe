@@ -759,6 +759,103 @@ fn an_incomplete_liveness_read_never_goes_past_the_link() {
     }
 }
 
+/// `koto session chain` for `members`, oldest first, each superseding the one
+/// before it, as koto prints it from any of `from`.
+fn superseded(s: &Standin, members: &[&str], from: &[&str]) {
+    let ms: Vec<Value> = members
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            json!({"name": m, "joined_by": if i == 0 { Value::Null } else { json!("supersede") },
+                   "newest": i + 1 == members.len()})
+        })
+        .collect();
+    let c = json!({"v": 1, "stretches": [{"complete": true, "stop": null, "members": ms}]});
+    for m in from {
+        s.write(&format!("chain/{m}"), c.to_string());
+    }
+}
+
+const NO_CHAIN: &str = r#"{"stretches":[{"complete":false,"members":[]}]}"#;
+
+#[test]
+fn past_the_link_a_superseded_dispatcher_needs_the_runs_own_chain_read() {
+    // `newer` took over from `old`, which the run also links to. Whether
+    // `newer` is the run's dispatcher or one of its own successors is in the
+    // run's own chain.
+    let taken_over = || {
+        let s = linked_to_a_seat();
+        link(&s, "dispatched-by", "old", "2026-12-20T10:00:09Z");
+        superseded(&s, &["old", "newer"], &["old", "newer"]);
+        s
+    };
+    assert_eq!(goes_to(&taken_over()), "session:newer");
+
+    let s = taken_over();
+    koto_fails(
+        &s,
+        "session chain manager",
+        "session_lookup_failed",
+        "the store could not be reached",
+    );
+    assert!(stops(&s, 4).contains("could not be reached"));
+
+    let s = taken_over();
+    s.write("chain/manager", NO_CHAIN);
+    let text = stops(&s, 1);
+    assert!(
+        text.contains("succession chain for manager came back incomplete"),
+        "{text}"
+    );
+}
+
+#[test]
+fn past_the_link_a_takeover_with_no_dispatcher_needs_its_chain_read() {
+    // `old` is cancelled and took over from `before`; neither has an origin,
+    // so the walk asks what `before` took over from.
+    let taken_over = || {
+        let s = linked_to_a_cancelled_run_too();
+        s.write(
+            "origin/old",
+            r#"{"session":"old","via":null,"origin":{"state":"none"}}"#,
+        );
+        superseded(&s, &["before", "old"], &["old"]);
+        s
+    };
+    assert!(stops(&taken_over(), 1).contains("no live dispatcher was found"));
+
+    let s = taken_over();
+    koto_fails(
+        &s,
+        "session chain before",
+        "session_lookup_failed",
+        "the store could not be reached",
+    );
+    assert!(stops(&s, 4).contains("could not be reached"));
+
+    let s = taken_over();
+    s.write("chain/before", NO_CHAIN);
+    let text = stops(&s, 1);
+    assert!(
+        text.contains("succession chain for before came back incomplete"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_carry_list_that_is_not_a_list_of_keys_never_goes_past_the_link() {
+    for name in ["old", "newer"] {
+        for body in [r#"{"keys": []}"#, "[1]"] {
+            let s = linked_to_a_cancelled_run_too();
+            s.write("context/old/coord/carried-by", "newer\n");
+            s.write("context/newer/other", "");
+            s.write(&format!("context-list/{name}"), body);
+            let text = stops(&s, 4);
+            assert!(text.contains("printed no list of keys"), "{name}: {text}");
+        }
+    }
+}
+
 #[test]
 fn a_dispatcher_kotos_origin_names_is_still_taken_when_its_liveness_is_unread() {
     let s = linked_to_a_seat();

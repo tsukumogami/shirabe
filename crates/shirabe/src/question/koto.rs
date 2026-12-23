@@ -940,7 +940,10 @@ pub fn carried_to_read(session: &str) -> Result<Option<String>, Refused> {
 fn context_name(session: &str, key: &str) -> Result<Option<String>, Refused> {
     let list = ["context", "list", "--", session];
     let keys = run(&list)?;
-    let Some(keys) = keys.as_array() else {
+    let Some(keys) = keys
+        .as_array()
+        .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+    else {
         return Err(Refused {
             code: "koto_output".into(),
             field: None,
@@ -948,7 +951,7 @@ fn context_name(session: &str, key: &str) -> Result<Option<String>, Refused> {
             error: format!("{} printed no list of keys", command_line(&list)),
         });
     };
-    if !keys.iter().any(|k| k.as_str() == Some(key)) {
+    if !keys.contains(&key) {
         return Ok(None);
     }
     let raw = run_raw(&["context", "get", "--", session, key])?;

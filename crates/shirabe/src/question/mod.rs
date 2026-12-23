@@ -1476,7 +1476,7 @@ fn holding_dispatcher(session: &str, anchors: &[&str]) -> Result<String, NoDispa
             }
             _ => {
                 return Err(NoDispatcher::Why(format!(
-                    "the origin of {a}, which holds {session}, names no dispatcher"
+                    "the origin of {a}, which holds {session}, names no anchor that dispatched it"
                 )))
             }
         }

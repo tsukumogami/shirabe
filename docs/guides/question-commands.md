@@ -966,8 +966,9 @@ default, read from `koto session origin`) or to `person:owner`, as a koto
 When koto answers that it holds no session or anchor of the dispatcher's name,
 and a link of the session's own is what named it (a harness session's name
 written by hand, say), the pass-up looks past that link. It goes to the one
-other dispatcher the session links to that koto holds (a cancelled or
-superseded one is stepped past, as for a raise), or, with no such link, to the
+other dispatcher the session links to that koto holds, since a session linked
+to a wrong name first and to its real dispatcher afterwards keeps both links (a
+cancelled or superseded one is stepped past, as for a raise), or, with no such link, to the
 dispatcher named by the origin of the anchor holding the session. It is
 refused when koto holds two or more of the other links, when anchors holding
 the session name different dispatchers, when no anchor holds the session or the

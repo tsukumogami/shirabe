@@ -668,6 +668,12 @@ if linked rightfirst lead-run gone-lead; then
         && pass "linked to them in the other order, it passes up to that dispatcher too" \
         || fail "rightfirst's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
 fi
+if linked toanchor gone-lead "$A_LEAD"; then
+    up toanchor
+    [ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = "session:$A_LEAD" ] \
+        && pass "linked to a name koto doesn't hold and then to an anchor, it passes up to that anchor" \
+        || fail "toanchor's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
+fi
 if linked twoheld gone-lead lead-run lead-other; then
     up twoheld
     [ "$RC" -eq 1 ] && [ "$(addressee "$QID")" = session:twoheld ] \
