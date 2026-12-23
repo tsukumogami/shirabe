@@ -500,7 +500,8 @@ into a message. Record your attempt to decide it with `shirabe question
 attempt --in <your session> --what "<the question>" --result undecided`
 (with `--undo cheap|costly --undo-reason "..."` in an unattended run), then
 raise it with `shirabe question raise --in <your session> --content <file>
---attempt <that id>`, following `references/question-procedure.md`. It goes
+--attempt <that id>`, following `references/question-procedure.md`, with
+`--about <its full URL>` when it is about one pull request or issue. It goes
 to whoever dispatched you and prints the question's identity; your report
 names that identity and doesn't restate the question. A need that isn't a
 choice (a credential, or a step reserved to the owner) takes no attempt and
