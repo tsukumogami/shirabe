@@ -284,8 +284,9 @@
 #       a failure is said on stderr and exits 0. It reads the plan's record
 #       first and the checks only when it could route: 3 is possible for a
 #       hosted-ci resolution with no `zero_checks` key, 5 for none, or for
-#       local with `zero_checks` recorded or an `entry_point`; anything else
-#       exits 0 unread. It reads the pull request for the branch
+#       local with `zero_checks` recorded or an `entry_point` (3 instead when
+#       that plan was made for another head: what ran here never saw this
+#       one); anything else exits 0 unread. It reads the pull request for the branch
 #       (`gh pr list --head`) and its checks (pr-checks.sh --json bucket).
 #       Any check: 0. None: the first read at a head records
 #       `zero_checks_seen` ({"head", "at"}) and exits 0; a later one exits 0
@@ -2166,7 +2167,8 @@ END { if (!bad) printf "%s", rows }'
 
 # Whether the on: lines above reach this change. They are put back into a
 # pull_request trigger and read by ci-argv-jobs.sh's `reaches`, the rule a
-# mapped job is held to, so both routes answer alike: a types filter has to
+# mapped job is held to, so both routes read a trigger alike (a job's own `if`
+# and `needs` aren't read here): a types filter has to
 # list opened and synchronize, or a push would leave the new head untested, and
 # a paths filter can't be judged past the files GitHub compares.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's
@@ -2188,10 +2190,10 @@ nomap_changed() {
 # on: block reaches this change through pull_request (NOMAP_REACH_JQ), or to ""
 # when none does. pull_request_target is passed over: its run usually checks
 # out the base branch, so its pass says nothing about the change. An on: block
-# the reader doesn't follow doesn't count either. A workflow directory that
-# can't be listed, a file that can't be read, and a root without
-# ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a
-# head that gets no checks comes back through ci_monitor's zero-checks edge.
+# the reader doesn't follow doesn't count either, and without ci-argv-jobs.sh
+# to read the filters none does. A workflow directory that can't be listed and a
+# file that can't be read count as reaching: the route then resolves hosted, and
+# a head that gets no checks comes back through ci_monitor's zero-checks edge.
 nomap_workflow() {
     local list path text lines target
     NOMAP_WF=""
@@ -2201,10 +2203,7 @@ nomap_workflow() {
     list=$(git -C "$ROOT" ls-tree --name-only "$MB" -- "$WORKFLOW_DIR/") \
         || { NOMAP_WF="$WORKFLOW_DIR (could not be listed)"; return 0; }
     nomap_changed || { NOMAP_WF="$WORKFLOW_DIR (the changed paths could not be listed)"; return 0; }
-    if [ -n "$list" ] && [ "$CIAJ_OK" -ne 1 ]; then
-        NOMAP_WF="$WORKFLOW_DIR (its filters could not be read)"
-        return 0
-    fi
+    [ "$CIAJ_OK" -eq 1 ] || return 0
     while IFS= read -r path; do
         case "$path" in
             *.yml|*.yaml) ;;
@@ -2858,7 +2857,11 @@ if [ "$MODE" = --zero-checks ]; then
     elif [ "$RES" = none ]; then
         ROUTE=5
     elif [ "$RES" = local ] && { [ "$ZERO_SET" -eq 1 ] || [ -n "$ENTRY" ]; }; then
+        # What ran here counts only for the head it was planned at. The new
+        # plan records this head, so the edge can't send the run back twice.
+        PLANNED=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.head | type) == "string" then .head else "" end')
         ROUTE=5
+        [ "$PLANNED" = "$HEAD_SHA" ] || ROUTE=3
     fi
     # Nothing to route on: no read of the checks at all.
     [ "$ROUTE" -ne 0 ] || exit 0

@@ -267,6 +267,20 @@ git add -A && git commit -q -m "a long change" || exit 2
 plan w-long
 eq "3,001 files and a paths filter: none (exit 3)" "3 none" "$RC $(recq .resolution)"
 
+echo "--- without ci-argv-jobs.sh no trigger can be judged, so none counts"
+mkrepo wf-nolib
+put .github/workflows/w.yml "on: pull_request\n"
+fork
+change top.txt
+mkdir -p "$WORKDIR/nolib/skills/work-on"
+cp -R "$SCRIPT_DIR" "$WORKDIR/nolib/skills/work-on/scripts"
+cp -R "$SCRIPT_DIR/../../../scripts" "$WORKDIR/nolib/scripts"
+rm "$WORKDIR/nolib/skills/work-on/scripts/ci-argv-jobs.sh"
+OUT=$("$WORKDIR/nolib/skills/work-on/scripts/run-verification.sh" --plan --session w-nolib 2>"$WORKDIR/plan.err")
+RC=$?
+REC_JSON=$(cat "$KOTO_STUB_STORE/w-nolib/verification_plan" 2>/dev/null)
+eq "no ci-argv-jobs.sh: none (exit 3)" "3 none" "$RC $(recq .resolution)"
+
 echo "--- a workflow file that is not YAML by name is not read"
 mkrepo wf-md
 put .github/workflows/notes.md "$WF_PR"
@@ -559,11 +573,37 @@ mode e-script --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode e-script --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "local from the entry point, past the window: exit 5" 5 "$RC"
 
+# A workflow that doesn't start on a push gives a pushed fix no checks, so what
+# ran here before the fix must not stand for it.
+mkrepo zero-moved
+put .github/workflows/w.yml "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n"
+put Makefile "test:\n\t@true\n"
+fork
+change top.txt
+plan z-moved
+eq "a workflow no push starts: local, from the entry point" "1 local" "$RC $(recq .resolution)"
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, the head it was planned at: exit 5" 5 "$RC"
+change top.txt
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, a fix pushed since: the window starts again" 0 "$RC"
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, a fix pushed since, past the window: exit 3 (back to the plan)" 3 "$RC"
+echo "no checks" > "$KOTO_STUB_STORE/z-moved/zero_checks"
+plan z-moved
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, planned again at the new head: exit 5" 5 "$RC"
+change top.txt
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, a second fix after zero_checks: exit 3" 3 "$RC"
+
 cd "$WORKDIR/r-zero-twin" || exit 2
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "no record at all: exit 0" 0 "$RC"
 mkdir -p "$KOTO_STUB_STORE/z-twin-local"
-jq -cn '{resolution: "local", reason: "x", started: [], carried: []}' > "$KOTO_STUB_STORE/z-twin-local/verification_plan"
+jq -cn --arg h "$(git rev-parse HEAD)" '{head: $h, resolution: "local", reason: "x", started: [], carried: []}' > "$KOTO_STUB_STORE/z-twin-local/verification_plan"
 rm -f "$GH_STUB/calls"
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "a local map run with no zero_checks: exit 0" 0 "$RC"

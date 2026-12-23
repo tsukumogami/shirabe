@@ -4338,9 +4338,11 @@ states:
       #      not decide) and zero_checks is not recorded yet: back to
       #      verification_plan, writing zero_checks, which --plan reads to
       #      resolve local (the map's commands, or the repository's own test
-      #      entry point) or none, never hosted again, so the edge can't loop
+      #      entry point) or none, never hosted again, so the edge can't loop.
+      #      Also a plan that resolved local, as under 5, for another head:
+      #      what ran here never saw this one, and the new plan records it
       #   5  the plan resolved none, or local after zero_checks or on an
-      #      inferred entry point: nothing hosted is coming, and the
+      #      inferred entry point, at this head: nothing hosted is coming, and the
       #      verification the run had is the record, so on to
       #      ci_pass_counting
       #   0  anything else: checks exist, the window is still open, another
@@ -4420,7 +4422,8 @@ states:
       # verification_plan with zero_checks written, and verifies there: the
       # map's commands or the repository's own test entry point run here, or
       # nothing does and the pull request says so. The key is never removed,
-      # so the plan can't resolve hosted again and the edge fires once.
+      # so the plan can't resolve hosted again. One that verified here at
+      # another head goes back the same way, once per head.
       - target: verification_plan
         when:
           gates.ci_passing.exit_code: 1
@@ -4428,7 +4431,7 @@ states:
           gates.zero_checks_route.exit_code: 3
         context_assignments:
           zero_checks: "the head got no hosted checks after the start window"
-      # One that verified here, or that nothing verifies, expects no hosted
+      # One that verified this head here, or that nothing verifies, expects no hosted
       # check: the verification it had is the record, and the run goes on as
       # green CI would, through the leak gate.
       - target: ci_pass_counting
@@ -6793,7 +6796,9 @@ when it first found no checks at this head and, 10 minutes after that, routes
 the run. A run its plan sent to hosted CI goes back to `verification_plan` with
 `zero_checks` written, and verifies there: the map's commands, or the
 repository's own test entry point, run here, or nothing does and the pull
-request says so. A run that already verified here, or that nothing verifies,
+request says so. A run that verified here for another head goes back the same
+way, since nothing has checked this one. A run that already verified this head
+here, or that nothing verifies,
 goes on to `ci_pass_counting`, since no hosted check is coming. Until then tick
 again; don't submit `failing_unresolvable` for a head with no checks. When the
 run comes back to `pr_creation` with its pull request open, edit that pull
