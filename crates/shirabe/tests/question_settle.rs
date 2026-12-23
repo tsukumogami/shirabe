@@ -666,24 +666,236 @@ fn a_moot_close_with_no_ruling_is_refused_before_koto() {
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
+// ---------------------------------------------------------------------------
+// A ground the settling session's chain doesn't reach
+
+/// The chain koto prints for `manager` and `manager2`, which superseded it.
+const TAKEN_OVER: &str = r#"{"stretches":[{"members":[{"name":"manager"},{"name":"manager2","joined_by":"supersede"}]}]}"#;
+
+/// `setup_with` after `manager2` took `manager`'s place through koto's fence:
+/// `w2`'s origin still names `manager`, and `manager2` has none of its own.
+fn taken_over(addressee: &str, entries: &str) -> Standin {
+    let s = setup_with(addressee, entries);
+    s.write("chain/manager", TAKEN_OVER);
+    s.write("chain/manager2", TAKEN_OVER);
+    s
+}
+
+fn settle_in(s: &Standin, session: &str) -> assert_cmd::Command {
+    settle(s, session, &["--chosen", "SQLite", "--reason", "r"])
+}
+
+fn origins(s: &Standin) -> Vec<String> {
+    s.log()
+        .into_iter()
+        .filter(|l| l.starts_with("session origin"))
+        .collect()
+}
+
 #[test]
-fn an_attempt_by_a_session_off_the_question_chains_is_skipped_without_a_read() {
-    // `sibling` sits under manager but never raised, held or passed up the
-    // question: its attempt is not how the question reached manager, so the
-    // walk neither reads its origin nor shows its entry.
+fn after_a_takeover_each_reserved_ground_refuses_the_new_coordinator_as_it_did_the_old() {
+    // The question waits on manager2 (raised after the takeover) or on
+    // manager (raised before it).
+    for addressee in ["session:manager2", "session:manager"] {
+        for ground in [
+            "contradicts-answer",
+            "changes-scope",
+            "outward-facing",
+            "reserved-step",
+        ] {
+            let s = taken_over(addressee, &entry("attempt", "w2", "000000000004"));
+            show_reason(&s, "w2", "000000000004", &format!("ground: {ground}"));
+            let of = |session: &str| {
+                let out = settle_in(&s, session).output().unwrap();
+                (out.status.code() == Some(1)).then(|| refused(&out, "ground")["error"].clone())
+            };
+            let old = of("manager").expect("settle refuses the old coordinator");
+            let new = of("manager2").unwrap_or_else(|| {
+                panic!("settle no longer refuses the new coordinator on {ground}, {addressee}")
+            });
+            for e in [&old, &new] {
+                assert_eq!(e["ground"], json!(ground), "{e}");
+                assert_eq!(e["recorded_by"], json!("w2:000000000004"), "{e}");
+            }
+            assert_eq!(old["code"], new["code"]);
+            assert_eq!(
+                old["moot_command"]
+                    .as_str()
+                    .unwrap()
+                    .replace("manager", "manager2"),
+                new["moot_command"].as_str().unwrap()
+            );
+            let msg = new["message"].as_str().unwrap();
+            assert!(msg.contains("w2:000000000004"), "{msg}");
+            assert!(
+                msg.contains(&format!("shirabe question pass-up {Q} --in manager2")),
+                "{msg}"
+            );
+            assert!(s.writes().is_empty(), "{:?}", s.writes());
+        }
+    }
+}
+
+#[test]
+fn after_a_takeover_the_old_coordinators_own_ground_refuses_the_new_one() {
+    let s = taken_over(
+        "session:manager2",
+        &entry("attempt", "manager", "000000000006"),
+    );
+    show_reason(&s, "manager", "000000000006", "ground: reserved-step");
+    let out = settle_in(&s, "manager2")
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    assert_eq!(
+        refused(&out, "ground")["error"]["recorded_by"],
+        json!("manager:000000000006")
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn after_a_takeover_a_question_with_no_reserved_ground_is_settled() {
+    for (kind, session, reason) in [
+        ("attempt", "w2", "undo: cheap: one file"),
+        ("pass-up", "manager", "ground: outside-scope"),
+        ("reversed-attempt", "w2", "ground: changes-scope"),
+    ] {
+        let s = taken_over("session:manager2", &entry(kind, session, "000000000004"));
+        show_reason(&s, session, "000000000004", reason);
+        settle_in(&s, "manager2").assert().success();
+        assert!(
+            the_write(&s).contains("--in manager2 --outcome answered"),
+            "{:?}",
+            s.writes()
+        );
+    }
+}
+
+#[test]
+fn after_a_takeover_a_moot_close_reads_no_ground() {
+    let s = taken_over("session:manager2", &entry("attempt", "w2", "000000000004"));
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    moot(
+        &s,
+        "manager2",
+        &[
+            "--owner-note",
+            RULING,
+            "--reason",
+            "the owner ruled it moot",
+        ],
+    )
+    .assert()
+    .success();
+    assert!(the_write(&s).contains("--text moot: no option chosen "));
+    assert!(!s.log().iter().any(|l| l.starts_with("decisions show")));
+}
+
+#[test]
+fn a_reserved_ground_by_a_session_off_the_question_chains_refuses_the_settle() {
+    // `sibling` never raised, held or passed up the question, so no chain
+    // that is walked ties it to manager. Its ground still holds.
     let s = setup_with(
         "session:manager",
         &entry("attempt", "sibling", "000000000009"),
     );
-    dispatched(&s, "sibling", "manager");
     show_reason(&s, "sibling", "000000000009", "ground: changes-scope");
-    plain_settle(&s).assert().success();
-    let log = s.log();
-    assert!(
-        !log.iter().any(|l| l.contains("sibling")),
-        "the off-chain session was read: {log:?}"
+    let out = plain_settle(&s).assert().code(1).get_output().clone();
+    let j = refused(&out, "ground");
+    assert_eq!(j["error"]["ground"], json!("changes-scope"));
+    assert_eq!(j["error"]["recorded_by"], json!("sibling:000000000009"));
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("doesn't tie to manager"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_session_off_the_question_chains_with_no_reserved_ground_is_read_and_never_walked() {
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "sibling", "000000000009"),
     );
+    show_reason(&s, "sibling", "000000000009", "undo: cheap: one file");
+    plain_settle(&s).assert().success();
+    assert!(s
+        .log()
+        .iter()
+        .any(|l| l.starts_with("decisions show sibling")));
+    assert_eq!(origins(&s), vec!["session origin w2"]);
     assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+}
+
+#[test]
+fn a_ground_above_the_session_refuses_once_the_session_that_recorded_it_was_replaced() {
+    // director recorded the ground and manager's origin names it, so while
+    // director stands there it is above manager and doesn't stop the settle
+    // (grounds_that_do_not_reserve_the_question_leave_the_settle_to_koto).
+    // A run another run took over from, or a cancelled one, may be the
+    // settling session's own predecessor, so its ground holds.
+    let cases = [
+        (
+            "superseded",
+            "chain/director",
+            r#"{"stretches":[{"members":[{"name":"director"},{"name":"manager","joined_by":"supersede"}]}]}"#,
+        ),
+        (
+            "continued",
+            "chain/director",
+            r#"{"stretches":[{"members":[{"name":"director"},{"name":"director2","joined_by":"continues"}]}]}"#,
+        ),
+        (
+            "cancelled",
+            "hierarchy/director",
+            r#"{"v":1,"root":"director","members":[{"name":"director","close_kind":"cancelled"}]}"#,
+        ),
+    ];
+    for (case, file, served) in cases {
+        let s = setup_with(
+            "session:manager",
+            &entry("attempt", "director", "000000000007"),
+        );
+        show_reason(&s, "director", "000000000007", "ground: changes-scope");
+        plain_settle(&s).assert().success();
+        s.write(file, served);
+        let before = s.writes().len();
+        let out = plain_settle(&s).assert().code(1).get_output().clone();
+        assert_eq!(
+            refused(&out, "ground")["error"]["recorded_by"],
+            json!("director:000000000007"),
+            "{case}"
+        );
+        assert_eq!(s.writes().len(), before, "{case}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn an_entry_that_cannot_be_read_for_a_ground_stops_the_settle_and_is_named() {
+    // koto refuses the read of the entry.
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "sibling", "000000000009"),
+    );
+    s.write(
+        "fail",
+        "decisions show sibling|decision_not_found|no such decision\n",
+    );
+    let out = plain_settle(&s).assert().code(4).get_output().clone();
+    let j = json(&out.stdout);
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("sibling:000000000009"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+
+    // The entry names no session koto could be asked about.
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "-sibling", "000000000009"),
+    );
+    let out = plain_settle(&s).assert().code(1).get_output().clone();
+    let msg = refused(&out, "ground")["error"]["message"].to_string();
+    assert!(msg.contains("-sibling"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
 #[test]

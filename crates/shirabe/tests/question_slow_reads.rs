@@ -420,6 +420,51 @@ fn a_settle_in_a_run_with_sixty_anchors_walks_only_the_question_chains() {
 }
 
 #[test]
+fn a_long_history_is_read_for_grounds_within_the_budget() {
+    // Sixty entries, half a second each to show: one after another that is
+    // 30 seconds, past the 20-second budget. No chain is walked for them.
+    let s = long_chain_store("0");
+    s.write("slow", "decisions show|0.5\n");
+    let t = Instant::now();
+    s.cmd(&SETTLE).assert().success();
+    assert!(
+        t.elapsed() < Duration::from_secs(15),
+        "settle took {:?}",
+        t.elapsed()
+    );
+    assert_eq!(origin_reads(&s), vec!["session origin w2"]);
+    let shown = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show anchor-"))
+        .count();
+    assert_eq!(shown, 60);
+}
+
+#[test]
+fn a_ground_at_the_end_of_a_long_history_is_found_with_no_walk_per_entry() {
+    let s = long_chain_store("0");
+    s.write(
+        "show/anchor-59_000000000004",
+        r#"{"v":1,"id":"000000000004","session":"anchor-59","status":"in-effect","decision":{"id":"000000000004","kind":"judgment","outcome":"settled","reason":"ground: reserved-step"}}"#,
+    );
+    let out = s.cmd(&SETTLE).assert().code(1).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("ground"), "{j}");
+    assert_eq!(
+        j["error"]["recorded_by"],
+        json!("anchor-59:000000000004"),
+        "{j}"
+    );
+    // The raiser's chain, then the settling session's own: never anchor-59's.
+    assert_eq!(
+        origin_reads(&s),
+        vec!["session origin w2", "session origin manager"]
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
 fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
     let s = settle_store();
     s.write("sleep", "session origin w2\n");
