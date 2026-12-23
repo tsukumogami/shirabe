@@ -258,10 +258,13 @@ fn answer_help_holds_no_option_for_text() {
             "--typed",
             "--option",
             "--words",
+            "--read-timeout",
             "-h"
         ],
         "{help}"
     );
+    // --read-timeout takes only a number of seconds.
+    assert!(help.contains("--read-timeout <SECONDS>"), "{help}");
     assert!(help.contains("--option <LABEL>"), "{help}");
     assert!(
         help.lines()

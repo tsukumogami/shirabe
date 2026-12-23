@@ -1688,7 +1688,9 @@ fn a_keyless_answer_to_an_unlisted_question_is_refused_when_part_of_the_tree_wen
         &[],
         &[json!({"machine": "host-b", "part": "anchor-far", "reason": "unreachable"})],
     );
-    assert_refused_naming(&s, &mut c, "couldn't reach anchor-far on host-b");
+    let e = not_recorded(&s, &mut c, "koto_partial");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("couldn't reach anchor-far on host-b"), "{msg}");
 }
 
 #[test]
@@ -1721,6 +1723,14 @@ fn the_answer(s: &Standin) -> String {
     w.remove(0)
 }
 
+/// How many combined reads were made.
+fn fleet_reads(s: &Standin) -> usize {
+    s.log()
+        .iter()
+        .filter(|l| l.starts_with("decisions open --person"))
+        .count()
+}
+
 /// What a keyless `answer` with no --in records when every read is quick.
 fn the_quick_answer() -> String {
     let s = Standin::new();
@@ -1729,23 +1739,22 @@ fn the_quick_answer() -> String {
 }
 
 /// The not-recorded error `c` exits 10 with, nothing written.
-fn not_recorded(s: &Standin, c: &mut assert_cmd::Command) -> Value {
+fn not_recorded(s: &Standin, c: &mut assert_cmd::Command, cause: &str) -> Value {
     let out = c.assert().code(10).get_output().clone();
     let e = json(&out.stdout)["error"].clone();
     assert_eq!(e["code"], json!("not_recorded"), "{e}");
-    assert_eq!(e["cause"]["code"], json!("koto_timeout"), "{e}");
-    assert_eq!(answers(s), 0, "{:?}", s.writes());
+    assert_eq!(e["cause"]["code"], json!(cause), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
     e
 }
 
-/// Run the error's `retry` from the same harness session.
+/// Run the error's `retry_command`, split as a shell splits it, from the same
+/// harness session and environment.
 fn retry_of(s: &Standin, c: &assert_cmd::Command, e: &Value) -> assert_cmd::assert::Assert {
-    let retry: Vec<&str> = e["retry"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap())
-        .collect();
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(!line.contains('\''), "{line}");
+    let retry: Vec<&str> = line.split(' ').collect();
+    assert_eq!(json!(retry), e["retry"], "{e}");
     assert_eq!(&retry[..3], ["shirabe", "question", "answer"], "{e}");
     let mut again = s.cmd(&retry[2..]);
     for (k, v) in c.get_envs() {
@@ -1780,7 +1789,7 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
     let mut c = answer_across(&s, "here", Value::Null);
     c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
     s.write("slow", "decisions open --person|4\n");
-    let e = not_recorded(&s, &mut c);
+    let e = not_recorded(&s, &mut c, "koto_timeout");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--read-timeout 8"), "{e}");
     let msg = e["message"].as_str().unwrap();
@@ -1788,10 +1797,114 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
         msg.contains("2-second cap") && msg.contains(line) && msg.contains("8 seconds"),
         "{msg}"
     );
+    // One combined read per run, never a second.
+    assert_eq!(fleet_reads(&s), 1);
     // koto is no quicker and the variable still says 2 seconds: the retry
     // works because of what it carries.
     retry_of(&s, &c, &e).success();
     assert_eq!(the_answer(&s), the_quick_answer());
+    assert_eq!(fleet_reads(&s), 2);
+}
+
+#[test]
+fn a_retry_with_a_longer_read_makes_the_same_check() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "there", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    s.write("slow", "decisions open --person|4\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let out = retry_of(&s, &c, &e).code(1).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+/// `solo`'s question in a tree koto's walk needs more than 80 seconds for:
+/// given less, it exits 0 with the question's part unread.
+fn answer_in_a_tree_read_in_part(s: &Standin) -> assert_cmd::Command {
+    let c = answer_across(s, "here", Value::Null);
+    s.write("deadline-flag", "");
+    s.write("fleet-needs", "81");
+    s.write(
+        "open-fleet-early.json",
+        json!({"v": 1, "items": [], "unread": [
+            {"machine": "here", "part": "solo", "reason": "the listing passed its 20 s deadline before this was read"}
+        ]})
+        .to_string(),
+    );
+    c
+}
+
+#[test]
+fn a_combined_read_koto_ended_early_names_a_retry_that_records_the_answer() {
+    let s = Standin::new();
+    let mut c = answer_in_a_tree_read_in_part(&s);
+    let e = not_recorded(&s, &mut c, "koto_partial");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("couldn't reach solo on here"), "{msg}");
+    assert!(msg.contains("koto owner trust"), "{msg}");
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--read-timeout 320"), "{e}");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_longer_read_that_still_leaves_the_question_out_is_owed_and_repeats() {
+    // A koto whose walk ignores the longer read: nothing is accepted, and
+    // the same command records the answer once the walk reaches the part.
+    let s = Standin::new();
+    let mut c = answer_in_a_tree_read_in_part(&s);
+    s.write("fleet-needs", "9999");
+    c.args(["--read-timeout", "320"]);
+    let e = not_recorded(&s, &mut c, "koto_partial");
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--read-timeout 320"), "{e}");
+    s.write("fleet-needs", "0");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn answers_combined_read_asks_koto_for_its_whole_cap_only_when_it_can() {
+    for offered in [true, false] {
+        let s = Standin::new();
+        let mut c = answer_across(&s, "here", Value::Null);
+        if offered {
+            s.write("deadline-flag", "");
+        }
+        c.assert().success();
+        let open: Vec<String> = s
+            .log()
+            .into_iter()
+            .filter(|l| l.starts_with("decisions open --person"))
+            .collect();
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert_eq!(open[0].contains("--deadline-secs 80"), offered, "{open:?}");
+    }
+}
+
+#[test]
+fn a_combined_read_koto_stops_at_its_deadline_leaves_the_answer_owed() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.args(["--read-timeout", "1"]);
+    s.write("deadline-flag", "");
+    s.write("sleep", "decisions open --person\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_read_timeout_outside_its_range_is_refused_before_any_koto_call() {
+    for bad in ["0", "541", "1.5", "soon"] {
+        let s = Standin::new();
+        let mut c = answer_across(&s, "here", Value::Null);
+        c.args(["--read-timeout", bad]).assert().code(2);
+        assert!(s.log().is_empty(), "{bad}: {:?}", s.log());
+    }
 }
 
 #[test]
@@ -1799,7 +1912,7 @@ fn a_trust_list_that_runs_out_of_time_leaves_the_answer_owed() {
     let s = Standin::new();
     let mut c = answer_across(&s, "here", Value::Null);
     s.write("sleep", "owner trust\n");
-    let e = not_recorded(&s, &mut c);
+    let e = not_recorded(&s, &mut c, "koto_timeout");
     assert!(!e["retry_command"]
         .as_str()
         .unwrap()
@@ -1818,7 +1931,7 @@ fn the_reads_after_a_slow_combined_read_keep_their_own_limit() {
     s.write("slow", "decisions open --person|3\n");
     s.write("sleep", "session list\n");
     let t = std::time::Instant::now();
-    let e = not_recorded(&s, &mut c);
+    let e = not_recorded(&s, &mut c, "koto_timeout");
     assert!(
         t.elapsed() < std::time::Duration::from_secs(45),
         "{:?}",

@@ -44,6 +44,11 @@
 #                      owner --at <x> --format v1` prints (default: no
 #                      items, no unread parts)
 #   open-fleet/<x>     the same for one position, ahead of open-fleet.json
+#   open-fleet-early.json  what the combined read prints instead when it
+#                      isn't given at least `fleet-needs` seconds with
+#                      --deadline-secs: a koto whose walk follows the flag,
+#                      and left parts unread
+#   fleet-needs        those seconds
 #   history/<key>      the JSON `decisions history <identity>` prints
 #   content/<key>      the bytes `decisions content read <identity>` prints
 #   answer.json        the JSON `decisions answer` (not a withdrawal) prints
@@ -334,6 +339,10 @@ case "${1:-} ${2:-}" in
     "decisions open")
         # The combined read: --person, --at and --format v1 together.
         if [ "$3" = --person ] && [ "${5:-}" = --at ]; then
+            if [ -f "$D/fleet-needs" ] && [ "${deadline:-0}" -lt "$(cat "$D/fleet-needs")" ]; then
+                cat "$D/open-fleet-early.json"
+                exit 0
+            fi
             cat "$D/open-fleet/$6" 2>/dev/null || cat "$D/open-fleet.json" 2>/dev/null \
                 || echo '{"v":1,"items":[],"unread":[]}'
             exit 0
