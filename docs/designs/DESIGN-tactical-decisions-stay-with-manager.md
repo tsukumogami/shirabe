@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   A coordinator has two ways to handle a question from below: settle it or pass
   it up. Nothing records "this is yours to decide", nothing reads whether a
@@ -30,7 +30,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 ## Context and Problem Statement
 
