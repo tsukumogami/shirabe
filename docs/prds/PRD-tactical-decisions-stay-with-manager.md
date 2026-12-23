@@ -24,9 +24,9 @@ source_issue: 2977
 
 Draft
 
-Covers #2977 with its first comment, #2971, #2834, #2501, #2956, and the parts
-of #2665 about who a manager reports to, what its review covers, and its merge,
-close and teardown posture.
+Covers #2977 with its first comment, #2971, #2501, #2956, the part of #2834 about
+who approves a verdict pull request, and the parts of #2665 about who a manager
+reports to, what its review covers, and its merge, close and teardown posture.
 
 ## Problem Statement
 
@@ -400,7 +400,7 @@ named here by what it drives may live in a new or an existing suite.
 | #2977, first comment: a merged unit closes with no owner question | R21, R23; AC18, AC20 |
 | #2977, first comment: who first reads an unmerged result | R25; AC22 |
 | #2971: an accepted result is processed for its own unit | R24; AC21 |
-| #2834: who approves and merges a verdict pull request | R31; AC27 |
+| #2834, in part: who approves and merges a verdict pull request | R31; AC27 |
 | #2501: a dispatcher settles a question about its brief | R26, R27, R28; AC23, AC24 |
 | #2956: what a coordinator does with a refused step | R29, R30; AC25 |
 | #2665: reporting, review coverage and posture | R32; AC26 |
@@ -414,6 +414,10 @@ named here by what it drives may live in a new or an existing suite.
   #2978. This document covers only what happens once that can't be done.
 - The exit from a long coordinator run that can hang (#2976). If the design uses
   that exit, it names the issue as a dependency.
+- The rest of #2834: letting a manager merge its own verdict without someone
+  else's approval. That approval is a control and stays, so #2834 stays open.
+- Accepting a result that can't be tied to its worker on a session's word. Only a
+  verified person accepts one, as today.
 - The rest of #2665: anything beyond reporting, review coverage and posture.
 - Changes to koto or niwa. Where one would help, the design names it.
 - `/execute` and `/deliver` leaving a ready pull request unmerged without their
