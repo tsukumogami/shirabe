@@ -530,26 +530,36 @@ chain is, and so is a run that koto's own record shows superseded such a session
 shared check answers this for the return and for reading a return back. A message, or a
 session's word that it took over, counts for nothing.
 
-koto doesn't count every such run's close. This comes from reading koto's source and
-hasn't been run yet, so the change that adds the return confirms it with an engine test
-before it builds on it. koto judges a moot by the anchor that holds the run that wrote
-it. The close counts when that anchor, or a run it continues, is the raiser's own or on
-its chain. So:
+koto doesn't count every such run's close. It judges a close by the name it was written
+under: the anchor that holds the writing run, or the run itself when no anchor holds it.
+We ran koto 0.59.2 to see which closes and which answers it takes. Each case had its own
+temporary home and store. A manager's run asked its director two questions, another run
+then replaced the director's run, and that run closed one question with `koto decisions
+moot` and answered the other with `koto decisions answer`. `koto decisions history` then
+showed what koto made of each:
 
-| The run that superseded the director | koto's answer to its close |
-|---|---|
-| held by no anchor, or by the one that held the replaced run | counts, and the question closes |
-| held by another anchor, as when another agent session opened it | written but not counted, and the question stays open |
+| The run that replaced the director's | Its close | Its answer |
+|---|---|---|
+| recorded takeover, held by the anchor that held the replaced run | counts, and the question closes | taken, under the name the question waits on |
+| recorded takeover, neither run held by an anchor | counts, and the question closes | taken |
+| recorded takeover, held by another anchor, as when another agent session opened it | written but not counted (`writer_not_allowed`), and the question stays open | taken |
+| recorded takeover, held by no anchor when the replaced run was | written but not counted, and the question stays open | taken |
+| no takeover on koto's record | written but not counted, and the question stays open | refused, nothing written |
+| no takeover on record, and a key in its own context that claims one | written but not counted, and the question stays open | refused, nothing written |
 
-In the second case the return is refused before anything is written. The refusal names
-the reason and the next step: ask the manager to withdraw its own question, or to have
-its worker withdraw one the worker raised. That is the route change 1 describes. If koto
-still answers that a close didn't count, the command exits non-zero, says the question
-wasn't returned and sends no notice.
+The engine tests of the changes that use these answers run the same cases against the
+koto that CI installs, so a later koto that answers otherwise fails them.
+
+Wherever koto wouldn't count the close, the return is refused before anything is
+written. The refusal names the reason and the next step: ask the manager to withdraw its
+own question, or to have its worker withdraw one the worker raised. That is the route
+change 1 describes. If koto still answers that a close didn't count, the command exits
+non-zero, says the question wasn't returned and sends no notice.
 
 koto lets a run that took an anchor over carry a question, and gives a moot no such
-allowance. Giving a moot the same one would lift the second case. That is a change to
-koto's rule and koto's to decide, so nothing here waits for it or works around it.
+allowance. Giving a moot the same one would lift the two cases where a recorded
+takeover's close isn't counted. That is a change to koto's rule and koto's to decide, so
+nothing here waits for it or works around it.
 
 A director replaced with no supersede on koto's record, as after a carry, isn't above
 the manager and is refused. koto has no link between the two, and a link a session
@@ -662,14 +672,41 @@ Those older keys, with `worker_report`, `report_source` and `report_topic`, aren
 what it carries, so a run that was already held keeps its hold, its question and its
 text when another session takes it over.
 
-The two answers count differently. `refuse` counts from a verified person or from a
-settle by the session that dispatched the manager. `accept` counts only from a verified
+The two answers count differently. `refuse` counts from a verified person, from a settle
+by the session that dispatched the manager, or from a settle by a run that koto's
+takeover record shows superseded it. For a dispatcher koto names by its anchor, that is
+a run that superseded the one the anchor held. `accept` counts only from a verified
 person's answer to this question, or from a settle whose basis is a verified person's
 `accept` of this same held result: the same unit, and the same leg or message. An accept
 of an earlier result of the unit doesn't count. The question it answered has to be one
-that the unit's present entry names. `settle` reads that entry from the run that raised
-the question, or from the run koto records as having taken that one over, since a
+that the unit's present entry names. The successor gets the refusal and nothing more:
+its `accept` is refused like any director's. `settle` reads that entry from the run that
+raised the question, or from the run koto records as having taken that one over, since a
 director may be the one settling.
+
+**The name a refusal is written under.** koto takes a session's answer only under the
+name the question waits on, or from a run continuing it. A question addressed to a
+session's anchor isn't taken from the run that anchor holds, for the original director
+as for a successor on the same anchor. So the settle step reads the question's
+`addressee` from koto's history first. When that is one of this session's own two names,
+it passes that name as `--in`. Otherwise it passes its run's name, which is what koto
+takes from a successor under another anchor. With the wrong name `settle` exits non-zero
+and writes nothing. It says which name the question waits on. When that name is this
+session's other one, it prints the same command with that name in place. When it isn't,
+it says the question waits on another session. `origin-hold.sh` reads the refusal the
+same under either of the dispatcher's names.
+
+**A director replaced with no takeover on record.** Its `refuse` stays refused, whatever
+it says about itself. The unit isn't stuck, because a verified person can release it, as
+today. The session the question waits on passes it up, and the person refuses or
+accepts. When that session is gone, the manager withdraws the question and raises it
+again to the session koto now names as its dispatcher, which passes it up. koto steps
+past a dispatcher that was superseded or cancelled, but still names one that ended with
+neither on record. The manager then gives `--to` with a live session above it in the
+same tree. If koto names none, `raise` refuses, as it does today, and asks for `--to`. A
+merge GitHub shows closes the unit too. Nobody gets a new power for this. The route is
+inferred from the present code and hasn't been run, so the change that holds a unit
+proves it with an engine test.
 
 `settle` knows a held-result question by the record and not by its options. It's one
 when an entry of `record/held-results` in that run names its identity, or, on an older

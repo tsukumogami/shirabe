@@ -364,12 +364,16 @@ actions.
   neither a merge nor a reason to ask the owner.
 - **R24.** A unit held for this reason doesn't stop the run from landing its
   other units.
-- **R25.** In every other case where GitHub can be read, including no pull
-  request and one closed without merging, the first reader of the held result is
-  the manager's director. The director refuses the result or passes it up with
-  its own reading, and can't accept it. A refusal releases the unit for a new
-  attempt. A manager that no session dispatched asks the person who started it.
-  Only a verified person accepts, as today.
+- **R25.** In every other case where GitHub can be read, including no pull request and
+  one closed without merging, the first reader of the held result is the manager's
+  director. The director refuses the result or passes it up with its own reading, and
+  can't accept it. A refusal releases the unit for a new attempt. A session that took
+  the director over may refuse too, when koto's own takeover record shows it, and gets
+  nothing beyond that. A message, or a session's claim that it took over, counts for
+  nothing. Without that record its refusal is refused, and a verified person releases
+  the unit, through a pass-up by the session the question waits on. A manager that no
+  session dispatched asks the person who started it. Only a verified person accepts, as
+  today.
 - **R26.** An accepted result is then processed for its own unit, whatever other workers
   reported in the meantime. This holds for a result that came on a request and for one
   that came by message. What is processed is the text that was held when the person was
@@ -722,13 +726,17 @@ by what it drives may live in a new or an existing suite.
   and its report names the unit and how long it has been held.
 - [ ] **AC22** (R24). With one unit held, a second unit's ready pull request
   lands in the same run.
-- [ ] **AC23** (R25). With the pull request open, with none, and with one closed
-  without merging, a dispatched manager sends the held result to its director
-  and raises nothing to the owner. An accept by the manager and one by the
-  director are refused. The director's refusal releases the unit for a new
-  attempt. Its pass-up reaches the owner with its reading attached. A manager
-  nobody dispatched raises it to the person who started it, and a verified
-  person's accept is taken as today.
+- [ ] **AC23** (R25). With the pull request open, with none, and with one closed without
+  merging, a dispatched manager sends the held result to its director and raises nothing
+  to the owner. An accept by the manager and one by the director are refused. The
+  director's refusal releases the unit for a new attempt, and so does one by a session
+  koto's record shows took the director over. A refusal by a session that replaced the
+  director with no such record, and by one that only claims it, is refused and the unit
+  stays held. A verified person's refusal then releases it, also when the session the
+  question waited on is gone. A refusal given under the wrong one of a session's two
+  names writes nothing and names the right one. The director's pass-up reaches the owner
+  with its reading attached. A manager nobody dispatched raises it to the person who
+  started it, and a verified person's accept is taken as today.
 - [ ] **AC24** (R26). After an accept, the result is classified for its own unit in
   three cases: the log already holds another worker's progress message, it holds another
   worker's report, and the accepted result itself came by message. In each case what is
@@ -922,9 +930,13 @@ by what it drives may live in a new or an existing suite.
   question up only when a person's matter is true of it. If the raiser has ended, the
   question can stay open.
 - After a takeover, the new director can't always return a question with the command.
-  koto doesn't count its close when another agent session opened its run. The manager
-  then withdraws the question itself, as it does before the command exists. If the
-  raiser has ended, the question can stay open.
+  koto doesn't count its close when another agent session opened its run, or when no
+  anchor holds its run and one held the old one. The manager then withdraws the question
+  itself, as it does before the command exists. If the raiser has ended, the question
+  can stay open.
+- A session that replaced a director with no takeover on koto's record can't refuse a
+  held result. The unit waits for a verified person, or for its pull request to be
+  merged.
 - A false statement of an outward-facing action, or of a change outside the lane, blocks
   a return while it stands. The raiser withdraws the question and raises it again
   without it. Only when it can't does the person read it.

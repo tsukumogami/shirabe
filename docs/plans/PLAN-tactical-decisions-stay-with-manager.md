@@ -332,11 +332,13 @@ decision is its own, and nobody has to withdraw the question by hand.
   director dispatched, from a worker below the manager and from an unrelated session.
   It's refused the same way for a question already answered, withdrawn or returned, and
   when `--decision` is missing or isn't one of the six. (AC8)
-- [ ] Before the return is built on it, an engine test in an isolated home shows which
-  closes koto counts from a run that superseded the manager's director: one whose run is
-  held by no anchor or by the replaced run's, and one whose run another agent session
-  opened. The design expects the first to count and the second not to. If koto answers
-  otherwise, the work stops and the design is corrected first. (AC8)
+- [ ] Before the return is built on it, an engine test in an isolated home, against the
+  koto CI installs, shows which closes koto counts from a run that replaced the
+  manager's director. With a recorded takeover, a close counts when the new run is held
+  by the replaced run's anchor and when neither run is held by one. It doesn't count
+  when another anchor holds the new run, or when none does and one held the replaced
+  run. With no takeover on record, and with only a claim of one, it doesn't count. If
+  koto answers otherwise, the work stops and the design is corrected first. (AC8)
 - [ ] A return from a superseding run whose close koto counts is accepted, the question
   closes, and the manager's run reads it as a return. (AC8)
 - [ ] A return from a superseding run whose close koto doesn't count is refused before
@@ -690,12 +692,34 @@ covers only what happens when that can't be done.
   dispatched manager sends one question about the held result to its director and raises
   nothing to the owner. A manager nobody dispatched raises it to the person who started it
   (AC23).
-- [ ] The director's refusal releases the unit for a new attempt. Its pass-up reaches the
-  owner with the director's reading attached. A verified person's refusal or accept is
-  taken as today (AC23).
-- [ ] A `refuse` settled by the manager itself, or by any session other than the one that
-  dispatched it, with no verified person's answer behind it, reads as no answer, and the
-  unit stays held.
+- [ ] The director's refusal releases the unit for a new attempt. Its pass-up reaches
+  the owner with the director's reading attached. A verified person's refusal or accept
+  is taken as today (AC23).
+- [ ] A `refuse` settled by the manager itself, or by any session other than the one
+  that dispatched it or one koto's takeover record shows superseded that one, with no
+  verified person's answer behind it, reads as no answer, and the unit stays held.
+- [ ] Engine tests replace the manager's director in three ways, against the koto CI
+  installs. With a takeover on koto's record, the new run's `refuse` releases the unit
+  and its `accept` is refused. This runs with the new run on the replaced run's anchor,
+  on another anchor and on none. With no takeover on record, the `refuse` is refused,
+  nothing is written and the unit stays held. The same holds for a session that only
+  claims it took over, in a message or in its own context. If koto answers otherwise,
+  the work stops and the design is corrected first (AC23).
+- [ ] The settle step gives the answer under the name the question waits on, read from
+  koto's history: the session's anchor or its run when it's one of those, and its run
+  otherwise. A test covers a question addressed to the anchor and one addressed to the
+  run, for the original director and for a successor on the same anchor. Given the wrong
+  name, `settle` exits non-zero, writes nothing, names the one the question waits on and
+  prints the command with it. When the question waits on another session, it says so and
+  prints no command to run (AC23).
+- [ ] An engine test proves how a unit is released after a replacement with no takeover
+  on record. The session the question waits on passes it up, and a verified person's
+  refusal releases the unit. In a second case that session is gone: the manager
+  withdraws the question and raises it again, it goes to the session koto now names as
+  the dispatcher, that session passes it up, and the person's refusal releases the unit.
+  That case runs with the gone session cancelled, and with it ended and still named by
+  koto, where the manager gives `--to` with a live session above it. If either case
+  doesn't work, the work stops and the design is corrected first (AC23).
 - [ ] An accept by the manager and one by the director are refused. `shirabe question
   settle` exits non-zero, writes nothing and says to pass the question up when an
   `accept` rests on no owner answer, or on an owner answer about anything but this same
