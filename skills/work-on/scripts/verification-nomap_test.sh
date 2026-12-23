@@ -599,6 +599,50 @@ mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "local, a second fix after zero_checks: exit 3" 3 "$RC"
 
+# The map selects nothing for the first commit and its check for the fix.
+mkrepo zero-none-moved
+put .github/workflows/w.yml "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n"
+put .claude/shirabe-extensions/verification-map.json '{"schema":"shirabe-verification-map/v1","commands":{"src":{"run":["true"]}},"entries":[{"paths":["src/**"],"commands":["src"]}]}\n'
+fork
+change top.txt
+plan z-none
+eq "a map that selects nothing, a workflow no push starts: none" "3 none" "$RC $(recq .resolution)"
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "none, the head it was planned at: exit 5" 5 "$RC"
+change src/f.txt
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "none, a fix the map covers pushed since: exit 3 (back to the plan)" 3 "$RC"
+echo "no checks" > "$KOTO_STUB_STORE/z-none/zero_checks"
+plan z-none
+eq "none, planned again at the new head: local" "1 local" "$RC $(recq .resolution)"
+case "$(recq .reason)" in
+    *"the commands the map selects run here") pass "none, planned again: the map's commands run here" ;;
+    *) fail "none, planned again: the reason is [$(recq .reason)]" ;;
+esac
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "none, once that head verified here: exit 5" 5 "$RC"
+
+echo "--- --zero-checks where every check was placed here"
+# placed <place>...: a local plan at HEAD with a check at each place.
+placed() {
+    jq -cn --arg h "$(git rev-parse HEAD)" \
+        '{head: $h, resolution: "local", reason: "x", started: [], carried: [],
+          placements: [$ARGS.positional[] | {check: ., place: .}]}' --args "$@" > "$KOTO_STUB_STORE/z-none/verification_plan"
+}
+rm -f "$KOTO_STUB_STORE/z-none/zero_checks" "$KOTO_STUB_STORE/z-none/zero_checks_seen"
+placed local_only local_only
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "every check here, past the window: exit 5" 5 "$RC"
+placed local_only hosted
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "one check left to a hosted job: exit 0, it waits" 0 "$RC"
+placed local_only unit
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "one check covered by a hosted unit: exit 0, it waits" 0 "$RC"
+
 cd "$WORKDIR/r-zero-twin" || exit 2
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "no record at all: exit 0" 0 "$RC"

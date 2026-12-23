@@ -284,9 +284,10 @@
 #       a failure is said on stderr and exits 0. It reads the plan's record
 #       first and the checks only when it could route: 3 is possible for a
 #       hosted-ci resolution with no `zero_checks` key, 5 for none, or for
-#       local with `zero_checks` recorded or an `entry_point` (3 instead when
-#       that plan was made for another head: what ran here never saw this
-#       one); anything else exits 0 unread. It reads the pull request for the branch
+#       local with `zero_checks` recorded, an `entry_point`, or placements
+#       that are all `local_only` (3 instead when that plan was made for
+#       another head: what it decided never saw this one); anything else
+#       exits 0 unread. It reads the pull request for the branch
 #       (`gh pr list --head`) and its checks (pr-checks.sh --json bucket).
 #       Any check: 0. None: the first read at a head records
 #       `zero_checks_seen` ({"head", "at"}) and exits 0; a later one exits 0
@@ -2843,6 +2844,8 @@ if [ "$MODE" = --zero-checks ]; then
         exit 0
     fi
     RES=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.resolution | type) == "string" then .resolution else "" end')
+    # Every check placed, and each one here: no hosted job was left any.
+    ALL_HERE=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.placements | type) == "array" and (.placements | length) > 0 and all(.placements[]; .place == "local_only") then "yes" else "" end')
     ENTRY=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.entry_point | type) == "object" then "yes" else "" end')
     koto context exists "$SESSION" "$ZERO_KEY"
     rc=$?
@@ -2854,11 +2857,11 @@ if [ "$MODE" = --zero-checks ]; then
     ROUTE=0
     if [ "$RES" = hosted-ci ] && [ "$ZERO_SET" -eq 0 ]; then
         ROUTE=3
-    elif [ "$RES" = none ]; then
-        ROUTE=5
-    elif [ "$RES" = local ] && { [ "$ZERO_SET" -eq 1 ] || [ -n "$ENTRY" ]; }; then
-        # What ran here counts only for the head it was planned at. The new
-        # plan records this head, so the edge can't send the run back twice.
+    elif [ "$RES" = none ] \
+        || { [ "$RES" = local ] && { [ "$ZERO_SET" -eq 1 ] || [ -n "$ENTRY" ] || [ -n "$ALL_HERE" ]; }; }; then
+        # What the plan decided, and what ran here, count only for the head it
+        # was made at: a later commit can select a check this one didn't. The
+        # new plan records this head, so the edge can't send the run back twice.
         PLANNED=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.head | type) == "string" then .head else "" end')
         ROUTE=5
         [ "$PLANNED" = "$HEAD_SHA" ] || ROUTE=3

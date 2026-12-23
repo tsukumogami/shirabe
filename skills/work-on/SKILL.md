@@ -265,9 +265,10 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   checks ten minutes after `ci_monitor` first read none at the head
   (`SHIRABE_ZERO_CHECKS_WINDOW`, in seconds) goes back to `verification_plan`,
   which records `zero_checks` and never resolves hosted again. A run that
-  resolved `none`, or verified here after that return or through an entry point,
-  goes on past `ci_monitor` with no checks, unless the head has moved since it
-  verified here: then it goes back and verifies the new head.
+  resolved `none`, or verified here after that return, through an entry point or
+  with every check placed here, goes on past `ci_monitor` with no checks, unless
+  the head has moved since it was planned: then it goes back and is planned, and
+  verified, at the new head.
 - **`local`, the opt-out.** `--verification=local` always runs the gate described
   above, here, and never asks where.
 - **`hosted-ci`, an explicit deferral.** Some hosts must not run a repository's
