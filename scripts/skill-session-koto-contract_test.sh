@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # skill-session-koto-contract_test.sh -- runs scripts/skill-session.sh's reply
-# table and parent_state against real koto 0.56.0, on a scratch S3
+# table and parent_state against real koto 0.59.1, on a scratch S3
 # bucket, through a local proxy that can fail chosen listings. Each release is
 # opened through skill-session.sh, which refuses a koto below shirabe's koto
 # floor (scripts/assert-koto-floor.sh), so each must be at or above it.
@@ -13,7 +13,7 @@
 #
 # Inputs, read after the guard line above (the guard clears KOTO_SESSION_*
 # and AWS_*, not these):
-#   CONTRACT_KOTO_0_56_0
+#   CONTRACT_KOTO_0_59_1
 #                           absolute path of the release binary
 #   CONTRACT_KOTO_PREINDEX  the 0.34.0 binary, the last release before the
 #                           bucket's name index; it writes the parent sessions,
@@ -41,7 +41,7 @@
 # main, so neither has a name-index entry. The release then opens design-h<r>
 # and design-e<r> on host A. Topics: n (never opened), h (parent held on this
 # host), e (parent held only under host B's prefix); <r> is the release with
-# the dots dropped (0560 for 0.56.0).
+# the dots dropped (0591 for 0.59.1).
 #
 # The cases, per release, each counted once:
 #   setup, then
@@ -58,15 +58,11 @@
 #                                     refuses where the plan expects a state)
 #   held elsewhere, sweep can't finish  not a parent here: adopted=none
 #   own prefix failing, every listing failing, whole bucket failing, on both
-#                                     parents; with every listing failing and
-#                                     object writes landing, adopt of the
-#                                     parent held here reports it and stores
-#                                     chain/parent; with every request
-#                                     failing, it fails closed (koto_error).
-#                                     From koto 0.54.0, where a failed
-#                                     listing keeps a context write from
-#                                     being sent, adopt fails closed in all
-#                                     three modes on both parents
+#                                     parents: koto can't confirm adopt's
+#                                     write, so adopt fails closed
+#                                     (koto_error); once the bucket answers,
+#                                     the next adopt works, and the parent
+#                                     held here is in the bucket
 #   reads write nothing               no PUT, POST or DELETE from a read-only
 #                                     call, adopt's writes to its own child
 #                                     excepted
@@ -104,7 +100,7 @@ die() {
     exit 1
 }
 
-for _v in CONTRACT_KOTO_0_56_0 CONTRACT_KOTO_PREINDEX \
+for _v in CONTRACT_KOTO_0_59_1 CONTRACT_KOTO_PREINDEX \
     CONTRACT_S3_ENDPOINT CONTRACT_S3_BUCKET CONTRACT_S3_ACCESS_KEY CONTRACT_S3_SECRET_KEY; do
     [ -n "${!_v:-}" ] || skip "$_v is not set"
 done
@@ -208,7 +204,7 @@ check_version() {
     fi
 }
 check_version "$CONTRACT_KOTO_PREINDEX" 0.34.0
-check_version "$CONTRACT_KOTO_0_56_0" 0.56.0
+check_version "$CONTRACT_KOTO_0_59_1" 0.59.1
 
 # --- the proxy -------------------------------------------------------------------
 
@@ -783,26 +779,24 @@ case_held_elsewhere_sweep() {
     case_end
 }
 
-# release_at_least <a.b.c>: the release under test, $VER, is <a.b.c> or later.
-release_at_least() {
-    awk -v a="$VER" -v b="$1" 'BEGIN {
-        n = split(a, x, "."); split(b, y, ".")
-        for (i = 1; i <= 3; i++) {
-            if (x[i] + 0 > y[i] + 0) exit 0
-            if (x[i] + 0 < y[i] + 0) exit 1
-        }
-        exit 0
-    }'
-}
-
-# expect_fail_closed <topic>: the last adopt refused to report a
-# parent: exit 1, failed=koto_error, and no adopted= line.
-expect_fail_closed() {
+# adopt_owed <topic>, adopt_again <topic> <want>: adopt on a bucket that fails this session's
+# listing. koto lists the session before it writes, and when that listing fails
+# it keeps the write on this host, sends the bucket no PUT, and exits 3
+# push_owed, for a removed key as for an added one. So adopt fails closed
+# rather than report a parent the bucket never recorded. Once the bucket
+# answers again, the next adopt settles what is owed and exits 0 with <want>.
+adopt_owed() {
+    sread "design-$1" "design-$1" adopt design "$1"
     expect_rc 1 "skill-session.sh adopt design $1"
     expect_line "failed=koto_error" "skill-session.sh adopt design $1"
     if grep -q '^adopted=' <<<"$OUT"; then
-        bad "skill-session.sh adopt design $1: printed an adopted= line though koto didn't confirm the write; stdout [$(oneline "$OUT")]"
+        bad "skill-session.sh adopt design $1: printed an adopted= line for a write the bucket never got; stdout [$(oneline "$OUT")]"
     fi
+}
+adopt_again() {
+    sread "design-$1" "design-$1" adopt design "$1"
+    expect_rc 0 "skill-session.sh adopt design $1, the bucket answering again"
+    expect_line "adopted=$2" "skill-session.sh adopt design $1, the bucket answering again"
 }
 
 # case_widened <mode> <label>: the two shapes the releases refuse with
@@ -821,16 +815,13 @@ case_widened() {
     set_mode "$1"
     kread "scope-$TE" status "scope-$TE"
     is_slf || bad "koto status scope-$TE: exit $RC code [$(jget "$OUT" code)], want 3 session_lookup_failed; stdout [$(oneline "$OUT")]"
-    sread "design-$TE" "design-$TE" adopt design "$TE"
-    if release_at_least 0.54.0; then
-        expect_fail_closed "$TE"
-    else
-        expect_rc 0 "skill-session.sh adopt design $TE"
-        expect_line "adopted=none" "skill-session.sh adopt design $TE"
-    fi
+    adopt_owed "$TE"
     sread "" "scope-$TE" status "scope-$TE"
     expect_not_absent "skill-session.sh status scope-$TE"
     set_mode pass
+    adopt_again "$TE" none
+    kread "design-$TE" context exists "design-$TE" chain/parent
+    expect_rc 1 "koto context exists design-$TE chain/parent"
     case_end
 
     case_start "$2, held here"
@@ -840,44 +831,25 @@ case_widened() {
         bad "koto status scope-$TH: exit 3 session_lookup_failed for a session held on this host"
     fi
     expect_rc 0 "koto status scope-$TH"
-    mark=$(log_lines)
-    sread "design-$TH" "design-$TH" adopt design "$TH"
-    if [ "$1" = all ] || release_at_least 0.54.0; then
-        # The proxy's `all` mode fails every request, object writes included,
-        # so adopt's write of chain/parent can't land. koto refuses a context
-        # write whose upload isn't confirmed since 0.39.0 (koto#730), where 0.37.x
-        # warned and exited 0, and adopt then fails closed rather than report
-        # a parent it never recorded. From 0.54.0 a failed listing alone
-        # keeps the write from being sent (above), so every mode fails closed.
-        expect_fail_closed "$TH"
-    else
-        expect_rc 0 "skill-session.sh adopt design $TH"
-        expect_line "adopted=scope-$TH" "skill-session.sh adopt design $TH"
-    fi
-    # Before 0.54.0, every listing fails but object reads and writes still
-    # reach the bucket, so adopt's write of chain/parent has to land: the
-    # bucket answers its PUT with a 2xx (the query, if any, left off the
-    # path). From 0.54.0 adopt fails closed above whatever reaches the
-    # bucket: koto may push a write an earlier mode left owed before its own
-    # listing fails, so which PUTs go out isn't part of adopt's contract.
-    if [ "$1" = listings ] && ! release_at_least 0.54.0; then
-        key="/$CONTRACT_S3_BUCKET/$PREFIX_A/design-$TH/ctx/chain/parent"
-        if ! tail -n +"$((mark + 1))" "$PLOG" | awk -v k="$key" '
-            $1 == "PUT" { p = $2; sub(/\?.*$/, "", p); if (p == k && $3 ~ /^2/) found = 1 }
-            END { exit !found }'; then
-            bad "skill-session.sh adopt design $TH: no PUT of $key answered 2xx with every listing failing; proxy log since adopt [$(oneline "$(tail -n +"$((mark + 1))" "$PLOG")")]"
-        fi
-    fi
+    adopt_owed "$TH"
     sread "" "scope-$TH" status "scope-$TH"
     expect_not_absent "skill-session.sh status scope-$TH"
     set_mode pass
-    if [ "$1" = listings ] && ! release_at_least 0.54.0; then
-        # And it reads back as the parent adopt reported.
-        kread "design-$TH" context get "design-$TH" chain/parent
-        expect_rc 0 "koto context get design-$TH chain/parent"
-        [ "$OUT" = "scope-$TH" ] ||
-            bad "koto context get design-$TH chain/parent: printed [$(oneline "$OUT")], want [scope-$TH]"
+    mark=$(log_lines)
+    adopt_again "$TH" "scope-$TH"
+    # The write reached the bucket, which answered its PUT with a 2xx (the
+    # query, if any, left off the path), and it reads back as the parent adopt
+    # reported.
+    key="/$CONTRACT_S3_BUCKET/$PREFIX_A/design-$TH/ctx/chain/parent"
+    if ! tail -n +"$((mark + 1))" "$PLOG" | awk -v k="$key" '
+        $1 == "PUT" { p = $2; sub(/\?.*$/, "", p); if (p == k && $3 ~ /^2/) found = 1 }
+        END { exit !found }'; then
+        bad "skill-session.sh adopt design $TH: no PUT of $key answered 2xx with the bucket answering again; proxy log since adopt [$(oneline "$(tail -n +"$((mark + 1))" "$PLOG")")]"
     fi
+    kread "design-$TH" context get "design-$TH" chain/parent
+    expect_rc 0 "koto context get design-$TH chain/parent"
+    [ "$OUT" = "scope-$TH" ] ||
+        bad "koto context get design-$TH chain/parent: printed [$(oneline "$OUT")], want [scope-$TH]"
     case_end
 }
 
@@ -911,9 +883,9 @@ run_release() {
     [ "$FAILED" -eq 0 ] || ANY_FAILED=1
 }
 
-for VER in 0.56.0; do
+for VER in 0.59.1; do
     case "$VER" in
-        0.56.0) BIN=$CONTRACT_KOTO_0_56_0 ;;
+        0.59.1) BIN=$CONTRACT_KOTO_0_59_1 ;;
     esac
     run_release
 done

@@ -84,8 +84,8 @@ guide.carry	A carry cut short or failing that check leaves the old run as it was
 guide.carry	A carried run reconciles before acting: the record is a snapshot dated by its written time, so the reconcile re-checks every holding against GitHub (pull request state and head, branch, issue, CI) and the host before anything acts on it, and GitHub wins where they disagree.
 guide.handover	A handover to a successor in another directory goes in this order:
 guide.handover	1. Stop the predecessor's coordinator session, so nothing ticks or writes the old run.
-guide.handover	2. From the successor's directory, let a start carry the old run, or, when it refuses bound-elsewhere, run `koto session rebind <old run> --to <the successor's directory>` and start again there.
-guide.handover	3. Reap the predecessor's instance only once the carry or the rebind has landed: a start printed session= with no refusal. Reaping first leaves a run nobody may read from where the successor stands.
+guide.handover	2. From the successor's directory, let a start carry the old run. When it refuses bound-elsewhere, upgrade koto, then start again there.
+guide.handover	3. Reap the predecessor's instance only once the carry has landed: a start printed session= with no refusal. Reaping first leaves a run nobody may read from where the successor stands.
 guide.handover	bound-elsewhere comes only from a koto older than 0.31.0, whose cloud backend answers a run only from the directory it is bound to. candidate-unreadable means a run of the scope, newer than every run holding a record, couldn't be read, so nothing was opened past a record the start couldn't see.
 guide.ask-host	Never fall back to the repository this session started in. When the human's decisions already name the host in words, that is their answer: pass it as --host without asking.
 guide.ask-role	A role this run's decisions state is passed as --role; a mention of another session's role doesn't count. A dispatched start passes the --role on its brief's invocation line and infers none.
