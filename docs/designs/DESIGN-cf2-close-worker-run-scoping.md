@@ -648,6 +648,7 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   `lib_ended`, the cap, and how they read. The last keeps a phase list of its
   own and reads one it doesn't know as `executing`, not verified.
   `scripts/reconcile-pass.sh`: phases for rows written by an earlier release.
+  `scripts/state-confirm.sh`, `scripts/state-stored-set.sh`: `scoped_alone`.
 - `scripts/dispatch-worker.sh`: `executing` on a replacement, and the
   identity it replaces kept.
 - `scripts/off-path-facts.sh`, `scripts/unit-prs.sh`,
@@ -979,6 +980,12 @@ a unit still open doesn't finish, the entry and the report item are written,
 the phase stays, and the unit counts against the cap by today's rules. How the unit ended stays readable from its merged pair
 or its off-path entry after the row reads `kept`.
 
+Two checks look for the phase `scoping` by name after a landing: the one at
+`record` that asks for the follow-up row (`state-confirm.sh`), and the one
+that keeps that row when the holding is written again (`state-stored-set.sh`).
+A new phase over the old would switch both off. So the write that replaces
+`scoping` also sets a field on the row, `scoped_alone`, and both read either.
+
 **The exit's outcomes, in order.** The new order of `off-path-facts.sh`:
 
 | Outcome | When |
@@ -997,9 +1004,11 @@ of the unit with unmerged commits and its head. When a merge didn't finish the
 unit, they also store what was still to come: `execution not sent`, the
 PLAN's path, or the coordination pull request's number. So a gone worker's half-done unit reads `ended` and not
 `landed`, and its report item says what nobody is doing. For a row at phase
-`scoping` the same write adds the follow-up Work row that the ordinary merge
+`scoping` that closes as `ended` after its pull request merged, the same write
+adds the follow-up Work row that the ordinary merge
 event would have added, and `state-confirm.sh` looks for it, so the next pick
-doesn't scope the unit again. The entry gains a last field,
+doesn't scope the unit again. One closed as `handled` gets no such row, since
+a person said the unit is over. The entry gains a last field,
 `left open: <...>|none`, which holds all of this. An entry from an earlier release has no such field
 and reads as `none`. `state-holding.sh --off-path` queues the report item in
 the same write.

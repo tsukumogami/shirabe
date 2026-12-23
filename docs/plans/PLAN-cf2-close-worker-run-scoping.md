@@ -99,6 +99,9 @@ manager's side reads this.
 - [ ] A row written by v0.76.0 that reads `executing` but holds the merged pair, or
   whose unit has an off-path closing entry later than its last dispatch, gets its phase
   on the first reconcile. One dispatched again after that entry keeps `executing`
+- [ ] A row that leaves the phase `scoping` for `landed` or `ended` carries `scoped_alone`.
+  With it, a landed scoping with no follow-up row still waits at `record`, and a holding
+  update after the landing keeps the follow-up row
 - [ ] Dispatching a replacement for a unit sets its phase to `executing`, and the
   identity it overwrites on the row is first appended to
   `coord/unit_dispatches/<topic>.json`. Shown for a leg-bound worker and for one that
@@ -112,7 +115,7 @@ manager's side reads this.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 2: feat(coordinate): a gone worker's unit reaches the off-path exit on one prompt
 
@@ -657,7 +660,9 @@ manager says exactly what is in the way. Covers
   say the unit is over. The record holds one `Instruction waits:` entry, and one more
   neutral prompt closes nothing
 - [ ] Told that a unit is over when its pull request had already merged, the row reads
-  `landed`, the entry holds the decision too, and the reply says it landed
+  `landed`, the entry holds the decision too, and the reply says it landed. A unit at phase
+  `scoping` whose pull request had merged reads `ended` instead, closed as `handled`, and
+  the next pick shows no `follow_up` for it
 - [ ] With no instruction, a unit whose worker is listed still doesn't close over an open
   pull request or unmerged work. When a read fails the unit stays open whoever asked, and
   the reply names the read
