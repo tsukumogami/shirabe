@@ -248,8 +248,7 @@ fn anti_gating_event_content_cannot_move_verdict() {
 fn malformed_payload_degrades_to_posture_only() {
     let root = build_tree(&[("docs/briefs/BRIEF-foo.md", orphan_brief())]);
     let bad = write_event("{ this is not valid json at all");
-    let missing = std::env::temp_dir().join("shirabe-advisory-nonexistent-event.json");
-    let _ = fs::remove_file(&missing);
+    let missing = root.join("nonexistent-event.json");
 
     // Baseline: a present-but-draft event.
     let good = write_event(r#"{"pull_request":{"draft":true}}"#);
