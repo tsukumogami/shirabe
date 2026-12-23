@@ -753,6 +753,16 @@ again "a plan that now leaves both here: both run" '["lo","unit-a"]'
 plan lo-again
 rm -rf "$(dirname "$RES")"
 again "planned a third time, no result: lo alone" '["lo"]'
+# Three launches that failed: --start never judged the partial result, so it
+# goes, and the verdict holds rather than pass on it.
+printf 'launch\nlaunch\nlaunch\n' > "$(dirname "$RES")/launches"
+"$RV" --launch --session lo-again 2>"$WORKDIR/launch.err"
+eq "the launch cap, a partial result: exit 1, nothing launched" 1 "$?"
+[ ! -e "$RES" ] && pass "the launch cap: the partial result is gone" || fail "the launch cap: the partial result is still there"
+has "the launch cap: stderr says why" "holds only the commands a hosted plan left here" "$(cat "$WORKDIR/launch.err")"
+"$SCRIPT_DIR/check-verification.sh" --verdict --session lo-again >"$WORKDIR/verdict.out" 2>&1
+eq "the launch cap: the verdict holds (7)" 7 "$?"
+rm -f "$(dirname "$RES")/launches"
 echo "no checks" > "$KOTO_STUB_STORE/lo-again/zero_checks"
 plan lo-again
 eq "no hosted checks: the plan resolves local" "1 local" "$RC $(recq .resolution)"
@@ -763,6 +773,11 @@ again "an uncommitted change: nothing runs" '[]'
 eq "an uncommitted change: the result says so" dirty-tree "$(jq -r .status "$RES" 2>/dev/null)"
 git checkout -q top.txt
 again "the tree clean again: both run here" '["lo","unit-a"]'
+printf 'launch\nlaunch\nlaunch\n' > "$(dirname "$RES")/launches"
+"$RV" --launch --session lo-again
+eq "the launch cap, a whole result: exit 1" 1 "$?"
+eq "the launch cap, a whole result: it stays" '["lo","unit-a"]' "$(jq -c '[.commands[].check] | sort' "$RES" 2>/dev/null)"
+rm -f "$(dirname "$RES")/launches"
 
 echo "--- --start without a plan runs everything"
 rm -f "$REC"

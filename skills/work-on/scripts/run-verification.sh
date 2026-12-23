@@ -151,6 +151,9 @@
 #       again on the next tick, with no limit and no template setting for
 #       one. So the launcher is tried at most 3 times, and then the action
 #       succeeds without launching, the gates run, and the verdict exits 7.
+#       At the cap it also removes a result that holds only the commands a
+#       hosted plan left here: --start decides whether one still stands, and
+#       it didn't get that far, so the verdict must not pass on it.
 #       The file lives in the head's own directory, so a new head starts at
 #       0; --start removes it once it has released a supervisor, and on every
 #       exit where none was needed (a result for the head stands, or a live
@@ -289,7 +292,8 @@
 #       local with `zero_checks` recorded, an `entry_point`, or a placement
 #       with a `declared` twin it wasn't left to (3 instead when that plan was
 #       made for another head: what it decided never saw this one; 0 when the
-#       result at this head skipped a sign-off check, which then ran nowhere); anything
+#       result at this head skipped a sign-off check, which then ran nowhere;
+#       3 when a local plan has no result at this head); anything
 #       else exits 0 unread, a run whose map keeps its checks here among them. It reads the pull request for the branch
 #       (`gh pr list --head`) and its checks (pr-checks.sh --json bucket).
 #       Any check: 0. None: the first read at a head records
@@ -448,29 +452,36 @@
 # when the base or no parent result at or before it can be read; each but
 # the first says so on stderr. koto runs this launcher in a cleared
 # environment, so SHIRABE_VERIFY_FULL=1 takes effect on a --start run by
-# hand. A koto failure reading the keys is exit 2, as in step 0. A result
-# already at this head stands either way: move it aside to run again.
+# hand. A koto failure reading the keys is exit 2, as in step 0. None of this
+# runs a result already at this head again: move it aside for that.
 #
 # When a result is reused, and when a run goes on with no hosted checks. Where
 # the answer isn't clear, the checks run here.
 #
 #   --start finds a result for this head and merge-base:
-#     of everything selected, or settled without a run     it stands
+#     of everything selected, or settled without a run     it stands, passed
+#                                                          or not
 #     dirty-tree                                           decided again
 #     of only what a hosted plan left here, and the plan,
 #     made for this head, still leaves the rest hosted     it stands
-#     the same, and the plan is another one now            everything runs here
-#   A result for another head or merge-base is never reused; a fix round
+#     the same, and that plan now leaves more here         all it leaves here
+#                                                          runs
+#     the same, and there is no such plan any more         everything runs here
+#   Three launches in a row that failed drop such a partial result, so the
+#   verdict holds. A result for another head or merge-base is never reused; a fix round
 #   carries single checks from one (above), never a skipped sign-off.
 #
 #   --zero-checks, once the start window has passed with no checks:
-#     the plan says hosted (twins, no map, undecided)      back, to run here
+#     the plan says hosted (twins, no map, undecided)      back, to run here;
+#                                                          once zero_checks is
+#                                                          set, the run waits
 #     it says none, or everything ran here because
 #     - no checks came before (zero_checks),
 #     - the repository's own test entry point ran, or
 #     - a row's hosted job isn't started, or can't be
 #       told to be                                         the run goes on
 #     the same, but the plan was made for another head     back, to plan again
+#     the same, but there is no result at this head        back, to run here
 #     the same, but a sign-off check was skipped here      the run waits
 #     any other local plan: the map keeps the checks here,
 #     no row names a job, a path class, a twin gone        the run waits
@@ -1888,7 +1899,14 @@ if [ "$MODE" = --launch ] || [ "$MODE" = --launch-check ]; then
         n=$(grep -c . "$HEAD_DIR/launches")
         [ -n "$n" ] || exit 2
     fi
-    [ "$n" -ge "$LAUNCH_CAP" ] && exit 1
+    if [ "$n" -ge "$LAUNCH_CAP" ]; then
+        if [ "$MODE" = --launch ] && [ -f "$RESULT" ] && [ -f "$HEAD_DIR/run.json" ] \
+            && ! jq -e '.placed_only != true' "$HEAD_DIR/run.json" >/dev/null; then
+            echo "run-verification: removing $RESULT: it holds only the commands a hosted plan left here, and no --start got far enough to say it still stands" >&2
+            rm -f "$RESULT" || exit 2
+        fi
+        exit 1
+    fi
     [ "$MODE" = --launch-check ] && exit 0
     (umask 077 && mkdir -p "$HEAD_DIR") || exit 2
     printf 'launch\n' >> "$HEAD_DIR/launches" || exit 2
@@ -2895,6 +2913,8 @@ if [ "$MODE" = --zero-checks ]; then
         PLANNED=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.head | type) == "string" then .head else "" end')
         ROUTE=5
         [ "$PLANNED" = "$HEAD_SHA" ] || ROUTE=3
+        # A local plan is the record only with a result to show for it.
+        [ "$RES" = none ] || [ -f "$RESULT" ] || ROUTE=3
         # A sign-off check this host couldn't run was skipped, and with no
         # hosted checks nothing else ran it either.
         if [ "$ROUTE" -eq 5 ] && [ -f "$RESULT" ] \

@@ -512,6 +512,14 @@ eq "twins: --resolved still reads hosted-ci" hosted-ci "$("$RV" --resolved --ses
 
 # --- --zero-checks ------------------------------------------------------------------
 
+# stored <session> <outcome>: the result at HEAD, holding one record.
+stored() {
+    local res
+    res=$("$RV" --locate --session "$1" | sed -n 3p)
+    mkdir -p "$(dirname "$res")"
+    jq -n --arg o "$2" '{status: "done", commands: [{check: "chk", outcome: $o}]}' > "$res"
+}
+
 echo "--- --zero-checks"
 cd "$WORKDIR/r-hosted" || exit 2
 HEAD_NOW=$(git rev-parse HEAD)
@@ -571,6 +579,9 @@ eq "none, past the window: exit 5 (on to ci_pass_counting)" 5 "$RC"
 cd "$WORKDIR/r-ep-script" || exit 2
 mode e-script --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode e-script --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local from the entry point, no result at this head: exit 3 (back to the plan)" 3 "$RC"
+stored e-script passed
+mode e-script --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "local from the entry point, past the window: exit 5" 5 "$RC"
 
 # A workflow that doesn't start on a push gives a pushed fix no checks, so what
@@ -582,6 +593,7 @@ fork
 change top.txt
 plan z-moved
 eq "a workflow no push starts: local, from the entry point" "1 local" "$RC $(recq .resolution)"
+stored z-moved passed
 mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "local, the head it was planned at: exit 5" 5 "$RC"
@@ -592,6 +604,7 @@ mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "local, a fix pushed since, past the window: exit 3 (back to the plan)" 3 "$RC"
 echo "no checks" > "$KOTO_STUB_STORE/z-moved/zero_checks"
 plan z-moved
+stored z-moved passed
 mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "local, planned again at the new head: exit 5" 5 "$RC"
 change top.txt
@@ -621,6 +634,7 @@ case "$(recq .reason)" in
     *"the commands the map selects run here") pass "none, planned again: the map's commands run here" ;;
     *) fail "none, planned again: the reason is [$(recq .reason)]" ;;
 esac
+stored z-none passed
 mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "none, once that head verified here: exit 5" 5 "$RC"
 
@@ -641,14 +655,7 @@ here_repo() {
 JOB=',\"hosted\":[{\"workflow\":\".github/workflows/ci.yml\",\"job\":\"gate\",\"runs\":\"chk\"}]'
 JOB=${JOB//\\/}
 here_repo here-left-out "$JOB"
-eq "a named job this change doesn't start: exit 5" 5 "$RC"
-# stored <session> <outcome>: the result at HEAD, holding one record.
-stored() {
-    local res
-    res=$("$RV" --locate --session "$1" | sed -n 3p)
-    mkdir -p "$(dirname "$res")"
-    jq -n --arg o "$2" '{status: "done", commands: [{check: "chk", outcome: $o}]}' > "$res"
-}
+eq "a named job this change doesn't start, no result: exit 3 (back to the plan)" 3 "$RC"
 stored here-left-out passed
 mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "a named job, its check passed here: exit 5" 5 "$RC"
@@ -686,6 +693,7 @@ fork
 change src/f.txt
 plan here-unread
 eq "a job that can't be read: the check runs here" "1 local local_only" "$RC $(recq .resolution) $(recq '.placements[0].place')"
+stored here-unread passed
 mode here-unread --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode here-unread --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "a job that can't be read, its check ran here: exit 5" 5 "$RC"
@@ -718,6 +726,7 @@ eq "a local map run with no zero_checks: exit 0" 0 "$RC"
 [ ! -e "$GH_STUB/calls" ] && pass "a local map run: no checks read" \
     || fail "a local map run: gh was called: $(cat "$GH_STUB/calls")"
 echo "no checks" > "$KOTO_STUB_STORE/z-twin-local/zero_checks"
+stored z-twin-local passed
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "a local run after zero_checks, past the window: exit 5" 5 "$RC"

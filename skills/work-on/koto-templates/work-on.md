@@ -4436,7 +4436,8 @@ states:
       # One that verified this head here, or whose plan at this head found
       # nothing to verify it, expects no hosted
       # check: the verification it had is the record, and the run goes on as
-      # green CI would, through the leak gate.
+      # green CI would, through the leak gate. One that skipped a sign-off
+      # check here answers 0 and waits.
       - target: ci_pass_counting
         when:
           gates.ci_passing.exit_code: 1
@@ -6804,10 +6805,22 @@ way, whether it verified here or nothing verified it, since nothing has checked
 this one. A run goes on to `ci_pass_counting` when its plan at this head found
 nothing to verify it, or when it verified this head here after that return,
 through an entry point or because the change doesn't start the job a map row
-names: no hosted check is coming. Any other run that verified here keeps waiting
-for the hosted checks. Until then tick
-again; don't submit `failing_unresolvable` for a head with no checks. When the
-run comes back to `pr_creation` with its pull request open, edit that pull
+names: no hosted check is coming. It doesn't go on when a sign-off check was
+skipped here, since nothing ran that check.
+
+Any other run waits here for its hosted checks: tick again. The wait ends when
+the pull request has had no checks for 10 minutes and the gate still answers 0.
+Count only reads you could make: each one in those 10 minutes has to answer
+`no checks reported`. A read that failed says nothing about the checks, so the
+10 minutes start again at the next one that answers. Then submit
+`ci_outcome: failing_unresolvable` with a rationale saying that no hosted check
+was reported on the head and since when, and what ran here. Say the checks
+passed here only when `verification_results.json` is for this head and every
+command in it passed. If one was skipped (`skipped-no-signoff`), didn't pass or
+didn't run, or there is no result for this head, name that instead. The run stops
+and the pull request stays open for a person to judge.
+
+When the run comes back to `pr_creation` with its pull request open, edit that pull
 request's body (`gh pr edit --body-file`) so its Verification section says what
 verified the change; never open a second one.
 

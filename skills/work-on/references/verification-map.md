@@ -777,8 +777,8 @@ The carry is also off, and everything selected runs, when the session has no
 `SHIRABE_VERIFY_FULL=1` is in the launcher's environment, when koto isn't on `PATH`, or
 when the parent has no result at `base` or at a `done` head before it. The launcher says
 on stderr why. koto runs the launcher in a cleared environment, so the variable takes
-effect on a `--start` run by hand; a result already at the head stands until it is moved
-aside.
+effect on a `--start` run by hand; to run again a check whose result is already at the
+head, move that result aside.
 
 ### Command records
 
