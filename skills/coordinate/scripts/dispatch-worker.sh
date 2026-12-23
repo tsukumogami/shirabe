@@ -2659,7 +2659,8 @@ confirm() {
 # holding names (shirabe#2678), before the run exits, so the key holds it
 # before the coordinator reaches wait_leg: harness_id, the id niwa's
 # `Dispatched session` line names, and dispatch_id, the dispatch id of the
-# listing row when the confirm came from the listing (kept for audit only).
+# listing row when the confirm came from the listing (compared by
+# dc_rebriefed_leg).
 # Each is kept only when it matches DC_RE_HARNESS_ID or DC_RE_DISPATCH_ID;
 # any other value is kept as absent and never printed. A launch whose output
 # has no `Dispatched session` line is reported, and its key keeps no harness

@@ -627,6 +627,12 @@ workers '{"harness_id": "aaaa1111", "dispatch_id": "d-1"}' '{"session_id": "bbbb
 eq "a same-day stamp of another worker is stale: no-evidence" no-evidence "$(token >/dev/null; reason)"
 workers '{"harness_id": "aaaa1111"}' '{"session_id": "bbbb2222", "dispatch_id": "d-2"}'
 eq "  ... told by the session ids when the key has no dispatch id" no-evidence "$(token >/dev/null; reason)"
+workers '{"harness_id": "aaaa1111", "dispatch_id": "d-1"}' '{"session_id": "aaaa1111", "dispatch_id": "d-2"}'
+eq "  ... told by the dispatch ids when the session ids agree" no-evidence "$(token >/dev/null; reason)"
+workers '{"harness_id": "aaaa1111", "dispatch_id": "d-1"}' '{"dispatch_id": "d-2"}'
+eq "  ... told by the dispatch ids when the holding has no session id" no-evidence "$(token >/dev/null; reason)"
+workers '{"harness_id": "aaaa1111", "dispatch_id": "d-1"}' '{"session_id": "bbbb2222", "dispatch_id": "d-1"}'
+eq "a same-day stamp with the holding's dispatch id is read, whatever the session ids" "permit 12 $H" "$(token)"
 workers '{"harness_id": "aaaa1111", "dispatch_id": "d-1"}' '{"session_id": "aaaa1111", "dispatch_id": "d-1"}'
 eq "a same-day stamp of the holding's own worker is read" "permit 12 $H" "$(token)"
 workers '{"harness_id": "aaaa1111"}' '{"dispatch_id": "d-2"}'
