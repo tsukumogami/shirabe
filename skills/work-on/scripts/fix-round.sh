@@ -158,7 +158,9 @@ while [ $# -gt 0 ]; do
         *) usage ;;
     esac
 done
-[[ $FROM =~ $RE_SESSION ]] || usage
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$PLUGIN_ROOT_SELF/scripts/lib/session-name.sh" || die 2 "cannot load scripts/lib/session-name.sh"
+{ [[ $FROM =~ $RE_SESSION ]] && session_name_ok "$FROM"; } || usage
 # koto takes a variable value only inside its allowlist, so a report outside
 # it is refused here, before anything starts, rather than by koto init.
 RE_REPORT='^[a-zA-Z0-9][a-zA-Z0-9._/:@+ -]*$'

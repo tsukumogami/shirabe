@@ -512,6 +512,9 @@ if [ "$MODE" != "--due-items" ]; then
     [ -n "$SEATS" ] || refuse 67 "unrecognised panel [$PANEL]: expected scrutiny, review, qa or light"
 fi
 [ -n "$SESSION" ] || refuse 67 "missing session argument for $MODE"
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$(dirname "$0")/../../../scripts/lib/session-name.sh" || refuse 64 "cannot load scripts/lib/session-name.sh"
+session_name_ok "$SESSION" || refuse 67 "[$SESSION] is not a session name"
 command -v jq >/dev/null || refuse 127 "jq not on PATH"
 
 HEAD=$(git rev-parse --verify -q "HEAD^{commit}") \

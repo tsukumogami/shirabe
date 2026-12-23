@@ -98,6 +98,8 @@ DEFAULT_FIX_LABELS=bug
 # canary's states are listed for a declare that lands while one of them holds.
 DECLARE_STATES=" analysis offload_canary offload_arm_withheld offload_arm_preloaded fix_determination "
 
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$PLUGIN_ROOT_SELF/scripts/lib/session-name.sh" || { echo "fix-kind: cannot load scripts/lib/session-name.sh" >&2; exit 64; }
 # shellcheck source=../../../scripts/lib/claude-md-header.sh
 . "$PLUGIN_ROOT_SELF/scripts/lib/claude-md-header.sh" || { echo "fix-kind: cannot load scripts/lib/claude-md-header.sh" >&2; exit 64; }
 
@@ -131,7 +133,7 @@ valid_session() {
     case "$1" in
         ""|-*|*[!A-Za-z0-9._-]*) return 1 ;;
     esac
-    return 0
+    session_name_ok "$1"
 }
 
 valid_kind() {

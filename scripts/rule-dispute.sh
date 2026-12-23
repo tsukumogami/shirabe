@@ -38,9 +38,9 @@
 # Exit codes:
 #   0    recorded; stdout is the one `dispute=` line
 #   2    refused: a missing or empty required argument, an unknown argument,
-#        --by other than agent or person, a session that starts with `-`, or a
-#        rule id that isn't an active registry entry (or a registry that can't
-#        be read)
+#        --by other than agent or person, a name no koto session can have, or
+#        a rule id that isn't an active registry entry (or a registry that
+#        can't be read)
 #   127  jq is needed for the fallback and isn't installed
 #   any other non-zero: koto's own exit, passed through; nothing is printed on
 #        stdout
@@ -102,6 +102,9 @@ fi
 case "$SESSION" in
     -*) refuse "a session name can't start with '-': $SESSION" ;;
 esac
+# shellcheck source=lib/session-name.sh
+. "$SCRIPT_DIR/lib/session-name.sh" || refuse "cannot load lib/session-name.sh"
+session_name_ok "$SESSION" || refuse "--session is not a session name: $SESSION"
 if [ "$HAVE_BY" -eq 1 ]; then
     case "$BY" in
         agent|person) ;;

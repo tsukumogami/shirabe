@@ -1512,7 +1512,9 @@ vr_main() {
         esac
     done
     [ -n "$VR_S" ] || { vr_usage; return 2; }
-    grep -Eq "$VR_SESSION_RE" <<<"$VR_S" && [ "$VR_S" != . ] && [ "$VR_S" != .. ] \
+    # shellcheck source=../../../scripts/lib/session-name.sh
+    . "$VR_HERE/../../../scripts/lib/session-name.sh" || { vr_say "cannot load scripts/lib/session-name.sh"; return 2; }
+    { grep -Eq "$VR_SESSION_RE" <<<"$VR_S" && session_name_ok "$VR_S"; } \
         || { vr_say "--session [$VR_S] is not a session name"; return 2; }
     if [ "$mode" = --record ] && [ -n "$VR_CHILDREN" ] && [ -z "$VR_HEAD_OPT" ]; then
         vr_say "--child needs --head, the shared or node pull request's head"

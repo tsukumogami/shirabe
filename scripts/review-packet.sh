@@ -180,6 +180,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 PLUGIN_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 # shellcheck source=lib/test-classify.sh
 . "$SCRIPT_DIR/lib/test-classify.sh" || { echo "review-packet: cannot load lib/test-classify.sh" >&2; exit 66; }
+# shellcheck source=lib/session-name.sh
+. "$SCRIPT_DIR/lib/session-name.sh" || { echo "review-packet: cannot load lib/session-name.sh" >&2; exit 66; }
 # shellcheck source=lib/default-merge.sh
 . "$SCRIPT_DIR/lib/default-merge.sh" || { echo "review-packet: cannot load lib/default-merge.sh" >&2; exit 66; }
 
@@ -338,6 +340,7 @@ check_scratch() {
 }
 
 # Validate before creating anything on disk.
+[ -z "$SESSION" ] || session_name_ok "$SESSION" || usage "--session [$SESSION] is not a session name"
 [ -n "$SCRATCH" ] || usage "$KIND needs --scratch <dir>, the run's scratch directory"
 SCRATCH=${SCRATCH%/}
 if [ "$KIND" = "doc" ]; then

@@ -26,7 +26,8 @@
 # Exit codes:
 #   0  the report and the question are whole: raise the question
 #   1  a part is missing or wrong; the line printed names it
-#   2  usage: wrong arguments, or a report key of neither shape
+#   2  usage: wrong arguments, a name no koto session can have, or a report
+#      key of neither shape
 #   3  the report is settled (a confirmed or assumed block with a Chosen
 #      section): the decision is complete and there is no question to raise
 #   4  koto is missing, could not read the session, or gave no answer within
@@ -47,6 +48,10 @@ report_key=$2
 case "$session" in
     ''|-*) usage "the session name is empty or starts with -" ;;
 esac
+case "$0" in */*) here=${0%/*} ;; *) here=. ;; esac
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$here/../../../scripts/lib/session-name.sh" || usage "cannot load scripts/lib/session-name.sh"
+session_name_ok "$session" || usage "$session is not a session name"
 case "$report_key" in
     work/report.md) key_dir=work ;;
     work/decision_*_report.md)
