@@ -1880,6 +1880,180 @@ lacks "rebrief, /work-on on the message path: no request opened" "$(calls)" "kot
 lacks "rebrief, /work-on on the message path: the brief names no fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
 fi
 
+if section "work-on" "--rebrief of a leg-bound /work-on worker: the new leg names its owner"; then
+# The new request names the session koto bound to the spent leg as owner_run
+# in its own inputs, which fix-round.sh checks (shirabe#2731). A spent leg
+# with no bound session opens an unowned request, as before.
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+for bound in issue_12 issue_12-fix-1 "" "bad name"; do
+    reset "$INPUT_WORKON"
+    run >/dev/null 2>&1
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -nc --arg c "$bound" '{request_id: "req_1", request_state: "open",
+        legs: {"work-on": {name: "work-on", disposition: "resolved", result_source: "promoted",
+                           bound_child: (if $c == "" then null else $c end)}}}' >"$ST/request_get.json"
+    : >"$ST/calls.log"
+    run --rebrief >/dev/null 2>&1; RC=$?
+    CREATE=$(grep '^koto request create' "$ST/calls.log" | sed 's/.*--with-data //; s/ --requested-by .*//')
+    eq  "rebrief, owner [$bound]: exit 0" 0 "$RC"
+    case "$bound" in
+        issue_12*) want="$bound" ;;
+        *) want="" ;;
+    esac
+    eq  "rebrief, owner [$bound]: the new request's owner_run" "$want" "$(jq -r '.inputs.owner_run // ""' <<<"$CREATE" 2>/dev/null)"
+    eq  "rebrief, owner [$bound]: the leg's own inputs stay empty" "{}" "$(jq -c '.legs[0].inputs' <<<"$CREATE" 2>/dev/null)"
+done
+rm -f "$ST/request_get.json"
+fi
+
+if section "work-on" "--rebrief of a leg-bound /work-on worker for a report only"; then
+# A re-brief that asks for a report and no change (name the pull request,
+# send the ready report again after a pause) takes no fix round: the
+# coordinator sets report_only, and the worker moves to the message path as
+# any other entry point's does, its spent leg's key stamped so the land step
+# still reads the round from the session bound to it (shirabe#2731).
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+reset "$INPUT_WORKON"
+run >/dev/null 2>&1
+printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c '.child = "issue_12"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+jq -c '.report_only = true' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>/dev/null); RC=$?
+B=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
+eq  "rebrief, report only: exit 0" 0 "$RC"
+lacks "rebrief, report only: prints no leg" "$OUT" "leg="
+eq  "rebrief, report only: the holding moves to the message path" message "$(row return_path)"
+lacks "rebrief, report only: no request opened" "$(calls)" "koto request create"
+has "rebrief, report only: the spent request is abandoned" "$(calls)" "koto request abandon-request req_1"
+lacks "rebrief, report only: the brief names no fix round" "$B" "fix-round.sh"
+lacks "rebrief, report only: and no leg" "$B" "--koto-leg"
+lacks "rebrief, report only: the field itself is not rendered" "$B" "report_only"
+has "rebrief, report only: the worker gets the report step" "$B" 'render-result.sh" --session <your session> --dispatcher coord`'
+eq  "rebrief, report only: the spent key keeps the bound session, stamped" "issue_12 yes" \
+    "$(jq -r '"\(.child) \(if (.rebriefed // "") != "" then "yes" else "no" end)"' "$ST/ctx/legs/req_1/work-on")"
+# Asked for a report again on a later day, the worker is already on the message
+# path. The holding's date moves, and the stamp moves with it: the land step
+# reads a stamp dated before the holding's date as stale (board-lib.sh
+# bl_rebriefed_round) and would stop reading the worker's session.
+# again_from <dispatched> <rebriefed>: the first re-brief dated in the past,
+# then the second one, today.
+again_from() {
+    jq -c --arg d "$1" '.dispatched = $d' "$ST/rows/plugin-api.json" >"$T/r" && mv "$T/r" "$ST/rows/plugin-api.json"
+    jq -c --arg a "$2" '.opened = "2026-01-01T09:00:00Z" | .rebriefed = $a' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    run --rebrief >/dev/null 2>&1; RC=$?
+    DAY=$(jq -r '.dispatched' "$ST/rows/plugin-api.json")
+    AT=$(jq -r '.rebriefed' "$ST/ctx/legs/req_1/work-on")
+}
+again_from 2026-01-01 2026-01-01T10:00:00Z
+eq  "rebrief, report only on a later day: exit 0" 0 "$RC"
+if [[ $DAY > 2026-01-01 ]]; then ok "rebrief, report only on a later day: the holding's date moves"; else bad "rebrief, report only on a later day: the holding's date moves" "$DAY"; fi
+if [[ ${AT:0:10} < $DAY ]]; then bad "rebrief, report only on a later day: the stamp moves with it" "stamped $AT, dispatched $DAY"; else ok "rebrief, report only on a later day: the stamp moves with it"; fi
+# A stamp already older than the holding's date names an earlier dispatch of
+# the topic, so it stays stale.
+again_from 2026-01-02 2026-01-01T10:00:00Z
+eq  "rebrief, report only, a stamp from an earlier dispatch: exit 0" 0 "$RC"
+eq  "rebrief, report only, a stamp from an earlier dispatch: left as it is" 2026-01-01T10:00:00Z "$AT"
+again_from 2026-01-01 2026-01-01T10:00:00Z
+# The same worker is then asked for a fix. Its round is a new session, so it
+# gets a new leg again, owned by the session the spent key keeps, and the land
+# step reads the round bound to that leg, not the one the stamped key names.
+printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c 'del(.report_only)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+jq -c '.harness_id = "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>"$T/ro.err"); RC=$?
+eq  "rebrief, a fix after report only: exit 0" 0 "$RC"
+LEG=$(sed -n 's/^leg=//p' <<<"$OUT")
+has "rebrief, a fix after report only: a new leg is opened" "$LEG" ":work-on"
+eq  "rebrief, a fix after report only: the holding returns on it" "leg $LEG" "$(row return_path)"
+CREATE=$(grep '^koto request create' "$ST/calls.log" | sed 's/.*--with-data //; s/ --requested-by .*//')
+eq  "rebrief, a fix after report only: owned by the moved worker's session" issue_12 "$(jq -r '.inputs.owner_run // ""' <<<"$CREATE" 2>/dev/null)"
+has "rebrief, a fix after report only: the brief names the fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
+eq  "rebrief, a fix after report only: the worker's identity follows" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d" \
+    "$(jq -r '.harness_id // ""' "$ST/ctx/legs/${LEG%%:*}/work-on" 2>/dev/null)"
+for bad in false '"true"' 1 null; do
+    reset "$INPUT_WORKON"
+    run >/dev/null 2>&1
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -c --argjson v "$bad" '.report_only = $v' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+    : >"$ST/calls.log"
+    run --rebrief >/dev/null 2>"$T/ro.err"; RC=$?
+    eq  "rebrief, report_only $bad: refused (exit 1)" 1 "$RC"
+    has "rebrief, report_only $bad: names the field" "$(cat "$T/ro.err")" "report_only: true or absent"
+    lacks "rebrief, report_only $bad: nothing abandoned or opened" "$(calls)" "koto request"
+    eq  "rebrief, report_only $bad: the holding keeps its leg" "leg req_1:work-on" "$(row return_path)"
+done
+fi
+
+if section "work-on" "--rebrief for a fix after the topic was dispatched again with no leg"; then
+# A report-only re-brief stamps the leg's key; the topic is then dispatched
+# again on a PLAN, which takes no leg, so no later leg supersedes the stamp. A
+# fix re-brief naming an issue must not take the stamped leg: its owner is the
+# earlier dispatch's run, and fix-round.sh would refuse the new worker's round
+# as another run's. The stamp is out of effect when it is dated before the
+# holding's date, or, inside one day, when its key and the holding name
+# different workers.
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+W1_HID=0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d W1_DID="0a1b2c3d-""0000-4000-8000-00000000000a"
+W2_HID=9f8e7d6c5b4a439281706f5e4d3c2b1a W2_DID="9f8e7d6c-""0000-4000-8000-00000000000b"
+# row_identity: the holding read back with the identity kept beside it, as
+# state-holding.sh --read prints it.
+row_identity() {
+    jq -c --slurpfile i "$ST/identity/plugin-api.json" '.identity = $i[0]' "$ST/rows/plugin-api.json" >"$T/r" && mv "$T/r" "$ST/rows/plugin-api.json"
+}
+# moved_off: a /work-on worker on leg req_1, moved to the message path by a
+# report-only re-brief today.
+moved_off() {
+    reset "$INPUT_WORKON"
+    export NIWA_HELP=json NIWA_HID=$W1_HID NIWA_DID=$W1_DID NIWA_INST="ws+$NIWA_NAME"
+    run >/dev/null 2>&1
+    row_identity
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -c '.child = "issue_12" | .opened = "2026-01-01T09:00:00Z"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+    jq -c '.report_only = true' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+    run --rebrief >/dev/null 2>&1
+    jq -c 'del(.report_only)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+}
+# on_plan <case>: the topic's holding ends and it is dispatched again on a PLAN.
+on_plan() {
+    rm -f "$ST/rows/plugin-api.json" "$ST/ctx/report_topic"; printf '[]' >"$ST/sessions.json"
+    jq -c '.entry_args = ["docs/plans/PLAN-plugin-api.md"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+    export NIWA_HID=$W2_HID NIWA_DID=$W2_DID
+    run >/dev/null 2>&1
+    eq  "$1: dispatched again, on the message path" "dispatched message" "$(row dispatch_status) $(row return_path)"
+}
+# fix_rebrief: the fix re-brief naming an issue; OWNER is the new leg's.
+fix_rebrief() {
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -c '.entry_args = ["#34"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+    : >"$ST/calls.log"
+    run --rebrief >"$T/o" 2>"$T/e"; RC=$?
+    OWNER=$(grep '^koto request create' "$ST/calls.log" | sed 's/.*--with-data //; s/ --requested-by .*//' | jq -r '.inputs.owner_run // ""' 2>/dev/null)
+}
+moved_off
+on_plan "a stamp from an earlier day"
+jq -c '.rebriefed = "2026-01-01T10:00:00Z"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+fix_rebrief
+eq  "a stamp from an earlier day: the fix re-brief goes out, exit 0" 0 "$RC"
+eq  "a stamp from an earlier day: the earlier run owns nothing" "" "$OWNER"
+eq  "a stamp from an earlier day: as with no stamp, the worker reports by message" message "$(row return_path)"
+moved_off
+on_plan "a stamp from the same day"
+row_identity
+fix_rebrief
+eq  "a stamp from the same day, another worker: the fix re-brief goes out, exit 0" 0 "$RC"
+eq  "a stamp from the same day, another worker: the earlier run owns nothing" "" "$OWNER"
+eq  "a stamp from the same day, another worker: the worker reports by message" message "$(row return_path)"
+# The same worker, never dispatched again: the stamp is in effect.
+moved_off
+fix_rebrief
+eq  "a current stamp: the fix re-brief goes out, exit 0" 0 "$RC"
+eq  "a current stamp: the new leg names the worker's run" issue_12 "$OWNER"
+unset NIWA_HELP NIWA_HID NIWA_DID NIWA_INST
+fi
+
 if section "work-on" "a leg-bound /work-on worker re-dispatched on a PLAN: the spent request is abandoned"; then
 # open_leg gives a /work-on worker on a PLAN path no leg. A request still open
 # under the topic is abandoned all the same, so a re-leg that lands on the

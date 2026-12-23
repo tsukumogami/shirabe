@@ -18,8 +18,11 @@
 #   executed_pr_state  on one: merged | open | closed
 #
 # The lookup is skills/execute/scripts/held/held-own.sh --state all on the
-# current branch, naming this session (--session). /scope maps its codes in one place, here and in
-# publish-scoping-pr.sh (see SKILL.md, "Owned-PR lookup"):
+# pushed branch, naming this session (--session). The pushed branch is named
+# with held-lib.sh's held_branch_name, the rule publish-scoping-pr.sh pushes
+# under: a niwa worktree's local session/<hex> is docs/<topic> on origin, and
+# any other branch keeps its own name. /scope maps held-own.sh's codes in one
+# place, here and in publish-scoping-pr.sh (see SKILL.md, "Owned-PR lookup"):
 #
 #   one URL, exit 0     -> one, then `gh pr view <url> --json state`
 #   empty, exit 0       -> none         (a foreign-only branch included)
@@ -56,6 +59,9 @@ set -uo pipefail
 PROG=record-executed-report
 HERE=$(cd "$(dirname "$0")" && pwd)
 OWN="$HERE/../../execute/scripts/held/held-own.sh"
+# held_branch_name: the pull request's head branch, named as the publish named it.
+# shellcheck source=../../execute/scripts/held/held-lib.sh disable=SC1091
+. "$HERE/../../execute/scripts/held/held-lib.sh"
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
@@ -109,6 +115,11 @@ if [ -z "$BRANCH" ]; then
     printf '%s: HEAD is not on a named branch\n' "$PROG" >&2
     verdict read-failed
 fi
+if ! BRANCH=$(held_branch_name "$TOPIC" "$BRANCH"); then
+    printf '%s: the pushed branch cannot be named\n' "$PROG" >&2
+    verdict read-failed
+fi
+BRANCH=${BRANCH#branch=}
 
 REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner </dev/null) || REPO=""
 if ! [[ "$REPO" =~ $RE_REPO ]]; then

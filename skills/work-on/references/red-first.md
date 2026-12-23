@@ -224,7 +224,7 @@ hold the acceptance lines that version wrote; the gate never reads them, and
 `record` lists them as legacy history.
 
 The header's work tree can move: a run handed over to a new checkout is
-rebound there (`koto session rebind`), and the old directory may or may not
+pointed there (`koto session update --execution-dir`), and the old directory may or may not
 still exist. Every call that reads the work tree to decide (`classify`,
 `status` and `covered`) asks `koto session list` where the run's session is
 bound. When that directory is in another work tree than the recorded one, the

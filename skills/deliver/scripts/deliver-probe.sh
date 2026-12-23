@@ -23,10 +23,14 @@
 # held pull requests off, a PR the record doesn't list is still matched on
 # the login-and-branch fallback.
 #
-# The head branch is the checked-out branch: the topic branch /scope
-# published. On a /deliver run /execute adopts that branch's PR for a
-# single-pr PLAN (no impl/<slug> branch is cut), and a coordinated PLAN's
-# coordination PR is the same branch's PR, so every mode finds its PR there.
+# The head branch is the topic branch /scope published, named from the
+# checked-out one with held-lib.sh's held_branch_name, the rule
+# publish-scoping-pr.sh pushes under: a niwa worktree's local session/<hex> is
+# docs/<topic> on origin, and any other branch keeps its own name. When
+# /execute adopts that branch's PR for a single-pr PLAN (no impl/<slug> branch
+# is cut), or a coordinated PLAN's coordination PR is the same branch's PR,
+# every mode finds its PR there. When /execute cuts impl/<slug> instead, that
+# is the checked-out branch from then on, and the later modes look there.
 #
 # Modes and the context keys each owns (cleared first, the verdict written
 # last):
@@ -91,6 +95,9 @@ PLUGIN=$(cd "$HERE/../../.." && pwd)
 OWN="$PLUGIN/skills/execute/scripts/held/held-own.sh"
 VERDICT="$PLUGIN/skills/execute/scripts/merge-verdict.sh"
 PUBLISH="$PLUGIN/skills/scope/scripts/publish-scoping-pr.sh"
+# held_branch_name: the pull request's head branch, named as the publish named it.
+# shellcheck source=../../execute/scripts/held/held-lib.sh disable=SC1091
+. "$PLUGIN/skills/execute/scripts/held/held-lib.sh"
 # shellcheck source=../../../scripts/lib/session-name.sh
 . "$PLUGIN/scripts/lib/session-name.sh" || exit 64
 
@@ -205,6 +212,8 @@ failing() {
 
 BRANCH=$(git symbolic-ref --quiet --short HEAD) || BRANCH=""
 [ -n "$BRANCH" ] || failing "HEAD is not on a named branch"
+BRANCH=$(held_branch_name "$TOPIC" "$BRANCH") || failing "the pushed branch cannot be named"
+BRANCH=${BRANCH#branch=}
 [[ "$BRANCH" =~ $RE_BRANCH ]] || failing "the branch name [$BRANCH] is outside the pattern"
 TOP=$(git rev-parse --show-toplevel) || failing "not inside a git work tree"
 cd "$TOP" || failing "cannot enter the work tree"

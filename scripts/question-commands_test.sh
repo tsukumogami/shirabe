@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# question-commands_test.sh -- `shirabe question raise`, `pending`, `render`
-# and `answer` against the real koto.
+# question-commands_test.sh -- `shirabe question raise`, `pending`, `render`,
+# `answer` and `settle` against the real koto.
 #
 # The Rust suites (crates/shirabe/tests/question_*.rs) drive the commands
 # against a koto stand-in. This one runs them against the koto on PATH, so
@@ -49,6 +49,12 @@
 #     shirabe); with release builds, under the real one only on a
 #     GitHub-hosted Actions runner, and otherwise all of them are skipped,
 #     saying so
+#   settle refuses a coordinator on each ground reserved for the owner, and
+#     refuses the run that took its place through koto's fence on the same
+#     ones, as it does after a second takeover; the new run settles a
+#     question with no such ground, and is refused on one a session of
+#     another tree recorded. A raiser may close its question past a ground
+#     its dispatcher passed it up on
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -618,6 +624,154 @@ fi
 
 else
     skip_record "the answer and typed-answer cases"
+fi
+
+# --- a ground reserved for the owner, across a takeover ----------------------
+
+# crew raises to boss, one question per reserved ground and one with none;
+# boss2 then takes boss's place through koto's fence. crew's origin still
+# names boss, so nothing on crew's chain leads to boss2.
+start() { # start <session> [koto init flags...]
+    local s=$1
+    shift
+    koto init "$s" --template "$T/two.md" "$@" >/dev/null 2>"$T/init.err" \
+        || { fail "koto init $s: $(cat "$T/init.err")"; finish; }
+}
+# grounded <session> <ground> [more args...] -> the id of its undecided attempt
+grounded() {
+    local s=$1 g=$2
+    shift 2
+    "$SHIRABE" question attempt --in "$s" --what "which store" --result undecided --ground "$g" "$@" 2>"$T/att.err" \
+        | jq -r '.id // empty'
+}
+# settled <identity> <session>: settle it there, output in $T/settle.out, exit in $RC
+settled() {
+    "$SHIRABE" question settle "$1" --in "$2" --chosen SQLite --reason "one file" >"$T/settle.out" 2>"$T/settle.err"
+    RC=$?
+}
+# holds <ground> <entry>: the last settle was refused on that ground and entry
+holds() {
+    [ "$RC" -eq 1 ] && jq -e --arg g "$1" --arg by "$2" \
+        '.error | .field == "ground" and .ground == $g and .recorded_by == $by and (.message | contains($by))' "$T/settle.out" >/dev/null
+}
+
+start top
+start boss --dispatched-by top
+start crew --dispatched-by boss
+RESERVED="contradicts-answer changes-scope outward-facing reserved-step"
+: > "$T/grounded.tsv"
+for g in $RESERVED; do
+    a=$(grounded crew "$g")
+    content "$T/g.json" "store $g" "Which store, on $g?"
+    raise crew "$T/g.json" --attempt "$a"
+    [ -n "$a" ] && [ "$RC" -eq 0 ] || { fail "crew's question on $g: $(cat "$T/att.err" "$T/raise.out")"; finish; }
+    printf '%s %s crew:%s\n' "$g" "$(jq -r '.identity' "$T/raise.out")" "$a" >> "$T/grounded.tsv"
+done
+content "$T/g.json" "store plain" "Which store, on no ground?"
+raise crew "$T/g.json" --attempt "$(attempt crew)"
+PLAIN=$(jq -r '.identity' "$T/raise.out")
+content "$T/g.json" "store aside" "Which store, with a bystander's ground?"
+raise crew "$T/g.json" --attempt "$(attempt crew)"
+ASIDE=$(jq -r '.identity' "$T/raise.out")
+content "$T/g.json" "store above" "Which store, with a ground above?"
+raise crew "$T/g.json" --attempt "$(attempt crew)"
+ABOVE=$(jq -r '.identity' "$T/raise.out")
+
+while read -r g q by; do
+    settled "$q" boss
+    if holds "$g" "$by"; then pass "before a takeover, settle refuses boss on $g"
+    else fail "before a takeover, boss's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+done < "$T/grounded.tsv"
+
+# A dispatcher passes a question up to top on a ground, and its raiser then
+# closes it on a decision of top's that covers it. The dispatcher's ground
+# doesn't stop the raiser once koto calls the dispatcher's chain complete,
+# which it does only for a session newer than the first successor the store
+# recorded. boss is older than that; lead isn't.
+C_TOP=$(koto decisions record top --kind judgment --outcome settled --subject what="which store" --by session 2>/dev/null \
+    | jq -r '.id // .decision.id // empty')
+# past <identity> <raiser> <dispatcher>: pass it up from one, settle it in the other
+past() {
+    PASSED=$(grounded "$3" changes-scope --basis "$2:${1#*/}")
+    "$SHIRABE" question pass-up "$1" --in "$3" --ground changes-scope --attempt "$PASSED" >"$T/up.out" 2>&1 \
+        || fail "$3's pass-up: $(cat "$T/up.out")"
+    "$SHIRABE" question settle "$1" --in "$2" --chosen SQLite --reason "top decided it" --basis "top:$C_TOP" \
+        >"$T/settle.out" 2>"$T/settle.err"
+    RC=$?
+}
+past "$ABOVE" crew boss
+if holds changes-scope "boss:$PASSED"; then
+    pass "a ground above the raiser holds while koto can't say its session was never replaced"
+else
+    fail "crew's settle past boss's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+start spare
+start spare2 --continues spare --supersede --expect-state "$(koto status spare 2>/dev/null | jq -r .current_state)"
+start lead --dispatched-by top
+start hand --dispatched-by lead
+content "$T/g.json" "store hand" "Which store, with lead's ground above?"
+raise hand "$T/g.json" --attempt "$(attempt hand)"
+past "$(jq -r '.identity' "$T/raise.out")" hand lead
+if [ "$RC" -eq 0 ]; then pass "a raiser closes its question past a ground its dispatcher passed it up on"
+else fail "hand's settle past lead's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+# lead2 records a ground on its worker's question and finishes; its name then
+# passes to a new run, whose own decision takes the same id. The old run's
+# ground still holds.
+start lead2 --dispatched-by top
+start hand2 --dispatched-by lead2
+content "$T/g.json" "store hand2" "Which store, with a ground by a run whose name was reused?"
+raise hand2 "$T/g.json" --attempt "$(attempt hand2)"
+REUSED=$(jq -r '.identity' "$T/raise.out")
+OLD=$(grounded lead2 outward-facing --basis "hand2:${REUSED#*/}")
+printf '{"done":"yes"}\n' > "$T/done.json"
+koto next lead2 --no-cleanup --with-data "@$T/done.json" >"$T/next.out" 2>&1 || fail "lead2's finish: $(cat "$T/next.out")"
+start lead2 --dispatched-by top --replace-terminal
+NEW=$(attempt lead2)
+settled "$REUSED" lead2
+if [ -n "$OLD" ] && [ "$OLD" = "$NEW" ] && [ "$RC" -eq 1 ] \
+    && jq -e --arg e "lead2:$OLD" '.error | .field == "ground" and .entry == $e' "$T/settle.out" >/dev/null; then
+    pass "a ground by a finished run holds after its name passed to a new one"
+else
+    fail "lead2's settle past the old lead2's ground (ids $OLD, $NEW) exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+BS=$(koto status boss 2>/dev/null | jq -r '.current_state')
+start boss2 --continues boss --supersede --expect-state "$BS"
+
+while read -r g q by; do
+    settled "$q" boss2
+    if holds "$g" "$by" && koto decisions history "$q" 2>/dev/null | jq -e '.open' >/dev/null; then
+        pass "after a takeover, settle refuses the new coordinator on $g, the question still open"
+    else
+        fail "after a takeover, boss2's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    fi
+done < "$T/grounded.tsv"
+
+settled "$PLAIN" boss2
+if [ "$RC" -eq 0 ] && [ "$(koto decisions history "$PLAIN" 2>/dev/null | jq -r '.open')" = false ]; then
+    pass "after a takeover, the new coordinator settles a question with no reserved ground"
+else
+    fail "boss2's settle of the plain question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# A second takeover on top of the first.
+BS=$(koto status boss2 2>/dev/null | jq -r '.current_state')
+start boss3 --continues boss2 --supersede --expect-state "$BS"
+while read -r g q by; do
+    settled "$q" boss3
+    if holds "$g" "$by"; then pass "after a second takeover, settle refuses the newest coordinator on $g"
+    else fail "after a second takeover, boss3's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+done < "$T/grounded.tsv"
+
+# solo is in another tree; its attempt names the question, which ties it.
+a=$(grounded solo outward-facing --basis "crew:${ASIDE#*/}")
+settled "$ASIDE" boss3
+if [ -n "$a" ] && holds outward-facing "solo:$a"; then
+    pass "a ground recorded by a session outside the settling session's chain refuses the settle and is named"
+else
+    fail "boss3's settle past solo's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

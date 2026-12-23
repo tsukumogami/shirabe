@@ -348,6 +348,72 @@ fn pending_from_a_driven_session_reads_its_anchor_once_and_lists_what_waits_ther
 }
 
 #[test]
+fn a_driven_run_an_earlier_session_ticked_is_listed_from_that_sessions_anchor_too() {
+    // koto links the run to the anchor of each harness session that ticked
+    // it. What the earlier one dispatched, and what waits on its anchor,
+    // hangs off that anchor alone.
+    let s = Standin::new();
+    let (below, mine) = driven_with_anchor_question(&s);
+    let anchor = format!("anchor-{HID}");
+    let link = |a: &str| json!({"holder": "worker", "target": a, "via": "held-by link"});
+    s.write(
+        "hierarchy/worker",
+        json!({"v": 1, "root": "worker", "members": [
+            {"name": "worker", "kind": "koto_session", "alive": true,
+             "joined_by": [link(&anchor), link("anchor-earlier")]},
+            {"name": anchor, "kind": "anchor", "alive": true, "joined_by": [link(&anchor)]},
+            {"name": "anchor-earlier", "kind": "anchor", "alive": false,
+             "joined_by": [link("anchor-earlier")]},
+        ]})
+        .to_string(),
+    );
+    let old = s.serve("elder", "000000000005", &stored_of(&good()), "");
+    s.fleet(
+        Some("anchor-earlier"),
+        &[item(&old, "elder", "this-host", "anchor:anchor-earlier")],
+        &[],
+    );
+    let list = || {
+        json(
+            &s.cmd(&["pending"])
+                .env("CLAUDE_CODE_SESSION_ID", HID)
+                .assert()
+                .success()
+                .get_output()
+                .stdout,
+        )
+    };
+    let p = list();
+    assert_eq!(p["resolved"], json!("driven"), "{p}");
+    assert_eq!(p["at"], json!(anchor), "{p}");
+    assert_eq!(p["also_at"], json!(["anchor-earlier"]), "{p}");
+    assert_eq!(p["listing"], json!("complete"), "{p}");
+    let mut listed: Vec<&str> = p["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["identity"].as_str().unwrap())
+        .collect();
+    listed.sort();
+    let mut all = vec![below.as_str(), mine.as_str(), old.as_str()];
+    all.sort();
+    assert_eq!(listed, all, "{p}");
+    // What waits on the earlier anchor waits on this session.
+    let up = p["groups"][1]["items"].as_array().unwrap();
+    assert!(up.contains(&json!(old)), "{p}");
+
+    // The earlier anchor's tree not read: said, never left out in silence.
+    s.write(
+        "fail",
+        "decisions open --person owner --at anchor-earlier\n",
+    );
+    let p = list();
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    let part = p["tree_unread"][0]["part"].as_str().unwrap();
+    assert!(part.contains("anchor-earlier"), "{p}");
+}
+
+#[test]
 fn pending_with_an_explicit_at_reads_there_not_at_the_anchor() {
     let s = Standin::new();
     driven_with_anchor_question(&s);
@@ -1753,7 +1819,7 @@ fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(msg.contains("0.47.0") && msg.contains("0.56.0"), "{msg}");
+    assert!(msg.contains("0.47.0") && msg.contains("0.59.1"), "{msg}");
     assert!(
         s.log().iter().all(|l| l.starts_with("version")),
         "{:?}",

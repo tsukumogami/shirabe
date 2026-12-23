@@ -831,10 +831,17 @@ asked() { # asked <label> <topic> <want: names koto was asked about>
 }
 asked "an over-long scope-<topic>" "$(printf '%0250d' 0)" ""
 asked "an over-long explore-<topic> alone" "$(printf '%0249d' 0)" "scope "
-if (LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null; then
-    LC_ALL=en_US.UTF-8 asked "a letter outside ASCII" "$(printf 'caf\303\251')" ""
+# A host can have en_US.UTF-8 and still refuse a letter outside ASCII, as macOS
+# does, so this asks the topic pattern itself.
+LETTER=$(printf 'caf\303\251')
+if LC_ALL=en_US.UTF-8 bash -c '[[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]' _ "$LETTER" 2>/dev/null; then
+    LC_ALL=en_US.UTF-8 asked "a letter outside ASCII" "$LETTER" ""
 else
-    echo "note: no en_US.UTF-8 here; the over-long names stand for both"
+    echo "note: the topic pattern refuses a letter outside ASCII here, so its case expects that"
+    repo; : >"$STUB_LOG"
+    out=$(cd "$R" && LC_ALL=en_US.UTF-8 KOTO_BIN="$STUB" TMPDIR="$PT" bash "$S" --topic "$LETTER" --intent none 2>/dev/null); rc=$?
+    got="$rc $out$(cat "$STUB_LOG")"
+    if [ "$got" = "2 row=2 cannot-tell" ]; then ok "a letter outside ASCII: refused by the pattern, koto not asked"; else bad "a letter outside ASCII: refused by the pattern, koto not asked" "got ${got:0:300}"; fi
 fi
 repo
 STUB_KEYS="scope-$(printf '%0249d' 0):work/state.md" KOTO_BIN="$STUB" expect "only the hand-off is absent: scope-<topic>'s state is still read" 25 "$(printf '%0249d' 0)" none

@@ -231,11 +231,15 @@ run lost --topic "$TOPIC" --session "$SESS"
 eq "an exit 2 that is not koto's not-found: unreadable" unreadable "$(key execute_state)"
 
 # A topic whose execute-<topic> no session can have: too long everywhere, and,
-# where the locale lets it past the topic pattern, a letter outside ASCII
-# (tsukumogami/shirabe#2953).
+# where the topic pattern lets it through, a letter outside ASCII
+# (tsukumogami/shirabe#2953). A host can have en_US.UTF-8 and still refuse the
+# letter, as macOS does, so LETTER_PASSES asks the pattern itself; refused, it is
+# the usage error and koto isn't asked.
 LONG=$(printf '%0300d' 0)
-UTF8=$(locale -a 2>/dev/null | grep -i -m1 -E '^en_us\.utf-?8$')
-[ -n "$UTF8" ] || echo "note: no en_US.UTF-8 here; the over-long name stands for both"
+LETTER=$(printf 'caf\303\251')
+LETTER_PASSES=""
+if LC_ALL=en_US.UTF-8 bash -c '[[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]' _ "$LETTER" 2>/dev/null; then LETTER_PASSES=1; fi
+[ -n "$LETTER_PASSES" ] || echo "note: the topic pattern refuses a letter outside ASCII here, so its cases expect the usage error"
 for guarded in "" 1; do
     on=${guarded:+a koto that refuses the name}
     on=${on:-a koto that answers not found}
@@ -243,10 +247,13 @@ for guarded in "" 1; do
     reset
     run lost --topic "$LONG" --session "$SESS"
     eq "an over-long name, $on: absent" "0 execute_state=absent absent" "$RC $OUT $(key execute_state)"
-    if [ -n "$UTF8" ]; then
-        reset
-        LC_ALL="$UTF8" run lost --topic "$(printf 'caf\303\251')" --session "$SESS"
+    reset
+    : >"$KOTO_STORE/calls"
+    LC_ALL=en_US.UTF-8 run lost --topic "$LETTER" --session "$SESS"
+    if [ -n "$LETTER_PASSES" ]; then
         eq "a letter outside ASCII, $on: absent" "0 execute_state=absent absent" "$RC $OUT $(key execute_state)"
+    else
+        eq "a letter outside ASCII, $on: refused by the pattern, koto not asked" "64 " "$RC $OUT$(cat "$KOTO_STORE/calls")"
     fi
 done
 unset KOTO_GUARDED

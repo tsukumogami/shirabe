@@ -67,15 +67,13 @@ tool. The Terms entry, R5 and their criteria say so.
   not-ignored file inside a repo's worktree; scratch is never stray.
 - **Remover, reap, keep record, kept set.** The remover is the niwa component
   (other work) that deletes finished instances. The keep record is a plain,
-  documented JSON file at a path the workspace chooses; the removal work may
-  read it where the workspace points it, and defines its own fields. The
-  brief script writes the record only when given that path, and never
+  documented JSON file at a path the workspace chooses, for a tool built to
+  read it. The remover defines its own record format and can't read this one.
+  The brief script writes the record only when given that path, and never
   assumes where any tool keeps its files. A hold is a record
   whose `protects` includes `instance`; a preserve instruction protects
-  `files` and not `instance`. The kept set is where the remover will move a
-  record and its named files at a reap. The record's `review_by` date is set
-  by the removal work's rules; after it passes, the removal work decides what
-  the record still protects.
+  `files` and not `instance`. The kept set is where the remover moves its own
+  record and the files that record names at a reap.
 - **Watch, re-arm command.** A watch is a long-running command a session
   starts so that it is woken when something arrives, such as a koto leg watch
   or a pull request check watch. Its re-arm command is the exact command line
@@ -153,8 +151,8 @@ A session that does stop writes one handoff brief. Whoever picks the work up,
 on the same host or another, reads the earlier session's reasoning, the
 pointers to its run, branch, pull request and pushed head, and the files it
 handed forward with matching hashes. A coordinator reads its worker's brief
-instead of writing one by hand, and the remover reads the brief and its keep
-record, with no model deciding.
+instead of writing one by hand, and a cleanup tool built to read the keep
+record uses it with no model deciding.
 
 ## User Stories
 
@@ -175,8 +173,9 @@ record, with no model deciding.
 - As a supervisor whose worker keeps compacting without getting anywhere, I
   want that detected and named as "can't continue", so that I hand it over
   instead of letting it thrash.
-- As the remover, I want a keep record naming exactly the handed-forward files
-  and a brief time, so that I reap only declared-disposable scratch.
+- As a cleanup tool built to read the keep record, I want it to name exactly
+  the handed-forward files and a brief time, so that I reap only
+  declared-disposable scratch.
 
 ## Requirements
 
@@ -215,9 +214,11 @@ states them.
   record's `files` (path, sha256, bytes), `brief` (koto session and key of the
   brief just written), `unit`, `written_by`, `written_at` and `protects`; the
   brief renders its list from the record and holds none of its own, and other
-  writers' fields stay intact. The rest of this requirement applies where a
-  record path is given. A park writes a hold; a resume mark voids that
-  hold but not the named files (R7). A brief at a
+  writers' fields stay intact. An existing record with a `schema` field is in
+  another tool's format: the script refuses it, leaves it as it was and stores
+  nothing. The rest of this requirement applies where a record path is given.
+  A park writes a hold; a resume mark voids that hold but not the named files
+  (R7). A brief at a
   run's end, or from a session that stops because it can't continue or is
   deliberately replaced, writes a preserve instruction when it names files.
   While the interim rule applies (R6), a file named by reference makes any
@@ -226,15 +227,16 @@ states them.
   Serves: E1.
 - **R6. The interim rule.** Until the kept set and the move into it exist, a
   file counts as handed forward only if it travels inside the brief. A file
-  named by reference keeps its unit through the hold R5 states and can't
-  reach a session on another host. Serves: E1.
+  named by reference keeps its unit through the hold R5 states, where a
+  cleanup tool reads that record, and can't reach a session on another host.
+  Serves: E1.
 - **R7. Disposability tied to the brief's time.** A brief records when it was
   written and declares disposable only the scratch that existed then and that
   it did not name. A scratch file created or changed later (by mtime or ctime,
   whichever is later) is unique and keeps the unit until a newer brief names
   it or declares it disposable. Named files stay named, entries as written,
-  until the session's next brief replaces the list or the record's `review_by`
-  date passes, including after a resume mark voids a park's hold. Serves: E1, E3.
+  until the session's next brief replaces the list, including after a resume
+  mark voids a park's hold. Serves: E1, E3.
 - **R8. Brief on by default.** Every workflow that adopts the brief step
   writes a brief at a run's end, a park, and a stop for R20 or R21, with no
   setting to turn it on or off. A workflow opts out only by not adopting the
@@ -449,8 +451,11 @@ unique string the test plants.
   `instance`. A park naming one inline file writes `protects` including
   `instance`; after a resume mark, `protects` drops
   `instance` and the `files` entry is unchanged, while a park that also names a
-  file by reference keeps `instance`. The remover acting on these waits on the
-  remover. (R5, R6, R7)
+  file by reference keeps `instance`. Acting on these is up to a cleanup tool
+  built to read the record. (R5, R6, R7)
+- [ ] `write` and `resume` given an existing record with a `schema` field,
+  whatever its value, refuse, leave the record byte-identical and store
+  nothing. (R5)
 - [ ] For a scratch file created one second after the brief, and one whose
   mtime is set back before the brief while its ctime falls after it, the
   brief's recorded time sorts before the later of mtime and ctime. Changing a
@@ -651,8 +656,9 @@ first tasks, not left open:
 - A file that existed at the brief and that the session wrongly left unnamed
   is removed at the reap. The checks are mechanical; what to name is the
   model's choice. Accepted untested.
-- Until the kept set exists, a file named by reference keeps its unit and
-  can't reach a session on another host.
+- Until the kept set exists, a file named by reference can't reach a session
+  on another host, and keeps its unit only where a cleanup tool reads the keep
+  record.
 - Reasoning is lost across a compaction too: what survives is the summary,
   the note and the record. A session that didn't keep its note current
   resumes from a summary that says so (R17), not from what it knew.
