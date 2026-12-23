@@ -256,7 +256,7 @@ states them.
   neither one blocks it: what is left stays in place, its result names it, and
   so does its brief when it could write one, and the run ends as merged, or,
   when its last read of the pull request fails, as ready and awaiting its
-  merge. A merge that was called and not seen doesn't count. If one more read
+  merge (#3070). A merge that was called and not seen doesn't count. If one more read
   can't confirm it, a run with something left, or with no brief, ends blocked
   and says the pull request may still be open; a run with nothing left and its
   brief written ends as ready and awaiting its merge.
