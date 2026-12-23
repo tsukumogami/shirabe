@@ -48,6 +48,11 @@ set -uo pipefail
 
 PROG=held-issue
 KOTO_CMD="${KOTO_BIN:-koto}"
+# shellcheck source=lib/session-name.sh
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd)/lib/session-name.sh" || {
+    printf 'next=reinstall the shirabe plugin: scripts/lib/session-name.sh is missing beside held-issue.sh\n'
+    exit 4
+}
 
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 RE_OWNER='^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$'
@@ -60,6 +65,10 @@ usage_error() {
     echo "usage: held-issue.sh take <args-file> | get <session> | set <session> <owner/repo#N> | check <owner/repo#N>" >&2
     printf 'next=run held-issue.sh with one of: take <args-file>, get <session>, set <session> <owner/repo#N>, check <owner/repo#N>\n'
     exit 64
+}
+
+check_session() {
+    [[ $1 =~ $RE_SESSION ]] && session_name_ok "$1" || usage_error "the session name is not a koto session name"
 }
 
 # valid_ref <ref> -- rc 0 for owner/repo#N in the grammar above.
@@ -123,7 +132,7 @@ case "$MODE" in
         ;;
     get)
         [ $# -eq 1 ] || usage_error "get takes one session"
-        [[ $1 =~ $RE_SESSION ]] || usage_error "the session name is not a koto session name"
+        check_session "$1"
         RC=0
         "$KOTO_CMD" context exists "$1" held_issue </dev/null >/dev/null 2>&1 || RC=$?
         case "$RC" in
@@ -142,7 +151,7 @@ case "$MODE" in
         ;;
     set)
         [ $# -eq 2 ] || usage_error "set takes a session and a reference"
-        [[ $1 =~ $RE_SESSION ]] || usage_error "the session name is not a koto session name"
+        check_session "$1"
         valid_ref "$2" || invalid
         printf '%s' "$2" | "$KOTO_CMD" context add "$1" held_issue >/dev/null 2>&1 \
             || koto_failed "could not record held_issue in session $1" "check that session $1 exists and koto can write to it, then run the open again"

@@ -406,6 +406,8 @@ WORDING="$HERE/coordinate-open.wording.tsv"
 KOTO="${KOTO_BIN:-koto}"
 # shellcheck source=../../../scripts/lib/dispatch-link.sh
 . "$HERE/../../../scripts/lib/dispatch-link.sh" || exit 64
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$HERE/../../../scripts/lib/session-name.sh" || exit 64
 
 usage() { echo "coordinate-open: $1" >&2; exit 64; }
 
@@ -2179,7 +2181,7 @@ takes_over() {
 # resumed as it is.
 if [ -n "$IMPORT" ]; then
     guide import
-    [[ $IMPORT =~ ^coordinate-$SLUG-[0-9]{8}T[0-9]{6}Z$ ]] \
+    [[ $IMPORT =~ ^coordinate-$SLUG-[0-9]{8}T[0-9]{6}Z$ ]] && session_name_ok "$IMPORT" \
         || refuse_import session-name "$IMPORT is not a run of $SLUG (coordinate-$SLUG-<YYYYMMDDTHHMMSSZ>)"
     not_self "$IMPORT"
     TAKES_OVER= IMPORTED_SAID=

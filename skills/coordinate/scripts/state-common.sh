@@ -38,8 +38,11 @@ while [ -L "$_sc_src" ]; do
     _sc_link=$(readlink "$_sc_src")
     case $_sc_link in /*) _sc_src=$_sc_link ;; *) _sc_src=$(dirname "$_sc_src")/$_sc_link ;; esac
 done
-. "$(CDPATH='' cd "$(dirname "$_sc_src")/../../../scripts/lib" && pwd)/claim-state.sh" || return 1 2>/dev/null || exit 2
-unset _sc_src _sc_link
+_sc_lib=$(CDPATH='' cd "$(dirname "$_sc_src")/../../../scripts/lib" && pwd)
+. "$_sc_lib/claim-state.sh" || return 1 2>/dev/null || exit 2
+# session_name_ok, for state-read.sh and the scripts that take --session.
+. "$_sc_lib/session-name.sh" || return 1 2>/dev/null || exit 2
+unset _sc_src _sc_link _sc_lib
 RE_NUM='^[1-9][0-9]*$'
 RE_SHA='^[0-9a-f]{40}$'
 KOTO=${KOTO_BIN:-koto}

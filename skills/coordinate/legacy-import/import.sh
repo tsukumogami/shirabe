@@ -91,7 +91,7 @@ while [ $# -gt 0 ]; do
 done
 . "$HERE/state-common.sh"
 case "$SCOPE" in roadmap|discipline) ;; *) usage ;; esac
-[[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [[ $NAME =~ $RE_NAME ]] && [[ $REPO =~ $RE_REPO ]] || usage
+[[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && session_name_ok "$SESSION" && [[ $NAME =~ $RE_NAME ]] && [[ $REPO =~ $RE_REPO ]] || usage
 if [ "$LOOKUP" = 1 ]; then [ -z "$REF" ] || usage; else [[ $REF =~ $RE_NUM ]] || usage; fi
 TITLE="Coordinator record: ROADMAP-$NAME"
 BRANCH="coordinate/discipline-$NAME"

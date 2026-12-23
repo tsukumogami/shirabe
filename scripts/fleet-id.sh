@@ -63,6 +63,11 @@ set -uo pipefail
 
 PROG=fleet-id
 KOTO_CMD="${KOTO_BIN:-koto}"
+# shellcheck source=lib/session-name.sh
+. "$(CDPATH='' cd "$(dirname "$0")" && pwd)/lib/session-name.sh" || {
+    printf 'next=reinstall the shirabe plugin: scripts/lib/session-name.sh is missing beside fleet-id.sh\n'
+    exit 4
+}
 
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 RE_ID='^[0-9a-f]{32}$'
@@ -75,7 +80,7 @@ usage_error() {
 }
 
 check_session() {
-    [[ $1 =~ $RE_SESSION ]] || usage_error "the session name is not a koto session name"
+    [[ $1 =~ $RE_SESSION ]] && session_name_ok "$1" || usage_error "the session name is not a koto session name"
 }
 
 invalid_id() {

@@ -312,6 +312,8 @@ set -uo pipefail
 # subcommand that needs another one's answer calls it in-process.
 case "$0" in */*) HERE=${0%/*}; HERE=$(cd "${HERE:-/}" && pwd) ;; *) HERE=$(pwd) ;; esac
 KOTO=${KOTO_BIN:-koto}
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$HERE/../../../scripts/lib/session-name.sh" || exit 2
 
 usage() { sed -n '/^# Usage:/,/^# Exit 64/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 die() { echo "coord-log: $*" >&2; exit 2; }
@@ -337,6 +339,7 @@ sha256() {
 FLAT_HEADER='^\{"schema_version":1(,"[^"\\[:cntrl:]]*":("[^"\\[:cntrl:]]*"|-?(0|[1-9][0-9]*)|true|false|null))*\}$'
 session_log() {
     local dir f v line=
+    session_name_ok "$1" || return 1
     dir=$("$KOTO" session dir "$1") || return 1
     f="$dir/koto-$1.state.jsonl"
     [ -r "$f" ] || return 1
