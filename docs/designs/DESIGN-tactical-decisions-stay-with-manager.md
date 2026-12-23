@@ -599,12 +599,16 @@ manager nobody dispatched sends its stuck scope question to nobody.
 
 **Held result.** Key `record/held-results`, a new key apart from the merge holds in
 `record/holds`, maps a unit's topic to its status, its leg when it came on one, the
-report's text as it was held, the time, and the identity of every question about it. A
-carry and a takeover both keep it. An accept puts that text back before `take_report`,
-since the run's one report key may hold another worker's report by then. When a new held
-result replaces an entry, any open question about the old one is withdrawn, naming the
-new result. A run that is on an older record, with `origin_hold` and `origin_question`
-set, is read as one held unit.
+report's text as it was held and where it came from, the time, and the identity of every
+question about it. It isn't a section of the record. A carry and a takeover both keep
+it. An accept puts the text and its source back before `take_report`, since the run's
+own report keys may hold another worker's by then. When a new held result replaces an
+entry, the manager's run, which raised them, first withdraws each open question the old
+entry names, and no other, naming the new result. Then it writes the new entry. If a
+withdrawal fails, the old entry stays and the next look tries again. The same leg read
+again, or a message with the same text, isn't a new result: the entry and its question
+stay. A run that is on an older record, with `origin_hold` and `origin_question` set, is
+read as one held unit.
 
 The two answers count differently. `refuse` counts from a verified person or from a
 settle by the session that dispatched the manager. `accept` counts only from a verified
@@ -612,10 +616,10 @@ person's answer to this question, or from a settle whose basis is a verified per
 `accept` of this same held result: the same unit, and the same leg or message. An accept
 of an earlier result of the unit doesn't count. The question it answered has to be one
 that the unit's present entry names. `settle` reads that entry from the run that raised
-the question, since a director may be the one settling. `settle` refuses an `accept`
-that rests on any other owner answer, or on none, writes nothing, and says to pass the
-question up. If one is written through koto directly, `origin-hold.sh` reads it as no
-answer and the unit stays held.
+the question, since a director may be the one settling, and refuses an `accept` when it
+can't read it. `settle` refuses an `accept` that rests on any other owner answer, or on
+none, writes nothing, and says to pass the question up. If one is written through koto
+directly, `origin-hold.sh` reads it as no answer and the unit stays held.
 
 ### Data Flow
 
@@ -658,9 +662,9 @@ unconfirmed and enters `origin_hold`, which writes the unit's hold and returns t
    undispatched manager. The director refuses the result or passes it up with its
    reading. An acceptance has to be a verified person's.
 
-A refusal frees the unit. An acceptance enters `take_report` with the held unit's
-topic and leg set, and `coord-log.sh unit` uses those before it looks at who reported
-last.
+A refusal frees the unit. An acceptance enters `take_report` with the held unit's topic,
+leg and held text set, and `coord-log.sh unit` uses those before it looks at who
+reported last.
 
 **A step the gate refused a worker.** `refused-step.sh` takes the refused step, its
 repository and the quoted refusal, reads this coordinator's authority through

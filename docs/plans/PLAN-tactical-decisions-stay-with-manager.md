@@ -636,15 +636,21 @@ this issue covers only what happens when that can't be done.
 **Acceptance Criteria**:
 
 - [ ] `origin_hold` writes the unit's status, its leg when it came on one, the report's
-  text, the time and the identity of every question about it to `record/held-results`
-  under the unit's topic, then returns to `wait`. With one unit held, a second unit's
-  ready pull request lands in the same run (AC22).
+  text and source, the time and the identity of every question about it to
+  `record/held-results` under the unit's topic, then returns to `wait`. With one unit
+  held, a second unit's ready pull request lands in the same run (AC22).
 - [ ] `record/held-results` is a new key, apart from the merge holds in `record/holds`,
-  which stay unchanged. A takeover and a carry both keep it, and a test covers each.
-- [ ] When a new held result replaces a unit's entry, any open question about the old
-  one is withdrawn with a reason that names the new result.
+  which stay unchanged. It isn't a section of the record. A takeover and a carry both
+  keep it, and a test covers each.
+- [ ] When a new held result replaces a unit's entry, the manager's run first withdraws
+  each open question the old entry names, and no other, with a reason that names the new
+  result. Then it writes the new entry. When a withdrawal fails, the old entry stays and
+  the next look tries again.
+- [ ] The same leg read again, or a message with the same text, leaves the entry and its
+  question as they are.
 - [ ] A run whose older record has `origin_hold` and `origin_question` set is read as
-  one held unit, with its status and its question kept.
+  one held unit, with its status, its question and the report text in `worker_report`
+  kept.
 - [ ] With GitHub showing the unit's pull request merged, the unit closes and no question
   is raised: once with the link in the unit's record before the result arrived, and once
   with only the head matching the branch recorded at dispatch, in the unit's own
@@ -681,13 +687,16 @@ this issue covers only what happens when that can't be done.
   result is taken (AC23).
 - [ ] An `accept` written through koto directly, without that basis, is read by
   `origin-hold.sh` as no answer, and the unit stays held.
+- [ ] `settle` reads the unit's entry from the run that raised the question, and refuses
+  an `accept` when it can't read it.
 - [ ] After a valid accept, `take_report` runs with the topic, leg and report text from
   the unit's `record/held-results` entry, also when another worker's report has replaced
-  `worker_report` since, and `coord-log.sh unit` uses those before it looks at who
-  reported last. The tests that came with the fix of #2971 still pass. The result is
-  classified for its own unit when the log already holds another worker's progress
-  message, when it holds another worker's report, and when the accepted result itself
-  came by message (AC24).
+  `worker_report` since. `report_source` and the leg that `report-source.sh` checks come
+  from the entry too, and `coord-log.sh unit` uses those before it looks at who reported
+  last. The tests that came with the fix of #2971 still pass. The result is classified
+  for its own unit when the log already holds another worker's progress message, when it
+  holds another worker's report, and when the accepted result itself came by message
+  (AC24).
 - [ ] If issue 4 has merged, the question about a held result, to the director or to a
   person, declares `asks: none` with the matter `own-review`, and names the unit. A return
   of it is refused, and `raise` accepts it.
@@ -716,7 +725,6 @@ rest, macOS included.
 `skills/coordinate/scripts/origin-hold.sh`, `skills/coordinate/scripts/coord-log.sh`,
 `skills/coordinate/scripts/report-facts.sh`,
 `skills/coordinate/scripts/state-write-core.sh`,
-`skills/coordinate/scripts/state-schema.jq`,
 `skills/coordinate/scripts/coordinate-template-structure_engine_test.sh`,
 `skills/coordinate/scripts/report-source.sh` (it reads the present `origin_hold` key),
 `skills/coordinate/references/state-keys.md`,
