@@ -909,6 +909,17 @@ refuses and the new head is verified afresh.
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.
 
+The run that took the route is the only reader of those jobs, once every five minutes. One
+read lists the head's runs once and each run's jobs once, however many recorded jobs share
+them, and leaves the key `hosted_read_wait` (`hosted_read_wait/<node>` for a node's record).
+A tick within four minutes of a read that found a job pending answers from that key, at the
+same head only; it never passes or fails a job. When GitHub refuses a call because a quota is
+used up, the next call waits until the time the reply names (`retry-after`, or
+`x-ratelimit-reset` when the hourly quota is gone), or, when it names none, 5 minutes, then
+10, 20 and 30 for each refusal in a row. The refusal is a wait, not a refused check, until the
+120 minutes are over: then the read exits 3 and says GitHub was still refusing. Marking the
+pull request ready and `--settled` always read afresh, and refuse while such a wait is on.
+
 A child of `/execute` takes the route like any run, and still ends with `pr_status: shared`:
 the pull request it would have read is `/execute`'s. `/execute` writes its own record for the
 pull request it owns (`--collect`), at that pull request's head, from the children's records:

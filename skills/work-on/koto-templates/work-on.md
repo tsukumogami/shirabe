@@ -4473,19 +4473,24 @@ states:
     #                    commit voids the route), a cross-repository pull
     #                    request, or an invalid record; one stderr line per
     #                    refusing job          verification_ready
-    #                 3  a job still pending 120 minutes after taken_at:
-    #                    the script wrote failure_reason itself
+    #                 3  a job still pending, or GitHub still refusing,
+    #                    120 minutes after taken_at: the script
+    #                    wrote failure_reason itself
     #                                          done_blocked
-    #                 75 a job is pending, queued or absent  waits
+    #                 75 a job is pending, queued or absent, or GitHub
+    #                    refused a call for quota: waits
     #                 2  the key can't be read or a write failed  holds
     #   hosted_ready  verification-route.sh --ready. 0 the record is settled,
     #                 the pull request is no longer a draft, and every body
     #                 line carries its run links; 1 otherwise; 2 can't read.
     #
     # The wait is measured from taken_at, not charged to verification's
-    # 7,200 s run budget. The poll covers it: 60 s between reads, 480 s
+    # 7,200 s run budget. The poll covers it: 300 s between reads, 480 s
     # inside one tick, and a deadline past the script's own 120 minutes, so
-    # the script's exit 3 decides the timeout. On read 0 the agent runs
+    # the script's exit 3 decides the timeout. koto also runs the gate once on
+    # every tick, so the script answers from the read it saved while that is
+    # under 240 s old, and makes no call before the time GitHub named in a
+    # refusal (its header, "The wait between reads"). On read 0 the agent runs
     # verification-route.sh --mark-ready, which re-reads the pull request's
     # head and runs `gh pr ready` only when it is still the record's and the
     # record is settled; with ready at 1 the state holds. There is no way past
@@ -4505,7 +4510,7 @@ states:
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --read --session "{{SESSION_NAME}}"'
         timeout: 180
         poll:
-          interval_secs: 60
+          interval_secs: 300
           timeout_secs: 7800
           hold_secs: 480
       hosted_ready:
@@ -6866,17 +6871,22 @@ API, for this pull request's own runs only:
   the pull request is no longer a draft and every line carries its run links,
   and the run returns to `ci_monitor`, which waits for the checks that run only
   on a ready pull request (the macOS legs, for example) before it goes on.
-- **exit 75**: a job is pending, queued or not started yet. The gate re-reads every
-  minute for up to eight minutes of one tick; tick again with nothing submitted.
+- **exit 75**: a job is pending, queued or not started yet, or GitHub refused a call
+  because the account's quota is used up. The gate re-reads every five minutes for
+  up to eight minutes of one tick; tick again with nothing submitted. Ticking
+  sooner reads nothing new: the script answers from its last read, or waits for the
+  time GitHub's refusal named, and its message says how old that read is. A refused
+  call is neither a failed check nor a passed one. Don't read the pull request's
+  checks beside this gate.
   The wait is measured from when the route was taken and isn't charged to the
   verification run budget.
-- **exit 3**: a job was still pending 120 minutes after the route was taken. The
-  run ends at `done_blocked`; `failure_reason` names the pending jobs and the
-  commit.
+- **exit 3**: a job was still pending, or GitHub was still refusing calls, 120
+  minutes after the route was taken. The run ends at `done_blocked`;
+  `failure_reason` names the pending jobs or the refusal, and the commit.
 - **exit 1**: the read refused: a job concluded anything but success (cancelled,
   failure, skipped, timed out, neutral, action required, stale), the response was
-  unreadable, the job name matched zero or two jobs, the pull request's head is no
-  longer the record's (a commit after the route voids it), or the record is
+  unreadable for a reason other than quota, the job name matched zero or two jobs,
+  the pull request's head is no longer the record's (a commit after the route voids it), or the record is
   invalid. stderr names each refusing job and the commit. The run returns to
   `verification_ready`, and on your go to `verification`: at the same head the
   reused result holds at 5 again, and at a new head the run verifies afresh.
