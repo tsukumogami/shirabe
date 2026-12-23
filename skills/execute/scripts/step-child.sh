@@ -32,9 +32,10 @@ sc_ended() {
 }
 
 # sc_unlisted <session> <step>: what to say about a step koto lists no child
-# for. koto can take two ticks to start one: when a finished child of an
+# for. koto 0.59.x can take two ticks to start one: when a finished child of an
 # earlier run holds the plain name, the tick that submits the tasks leaves the
-# step out, and the next starts it under another name.
+# step out, and the next starts it under another name. From 0.60.0 the first
+# tick starts it.
 sc_unlisted() {
     printf '%s' "koto lists no child of $1 for step $2; tick the session again (koto next $1 --no-cleanup), then run this again"
 }
