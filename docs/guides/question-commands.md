@@ -352,12 +352,15 @@ isn't listed, wherever it waits. With no position at all, `pending` fails
 owner in the tree.
 
 koto links a run to the anchor of every harness session that ticks it, so a
-run named with `--in` can have several. Each one's tree is read, with one koto
-call each, and a question in more than one is listed once. `at` names the
-calling harness session's own anchor when it is among them, and `also_at`,
-printed only then, the others. When the anchors can't be looked up, the
-listing reads from the run itself; that, and a further anchor whose tree isn't
-read, is named in `tree_unread`, and `listing` is `partial`.
+run, named with `--in` or resolved for the harness session, can have several.
+Each one's tree is read, with one koto call each, and a question in more than
+one is listed once. `at` names the calling harness session's own anchor when
+it is among them, and `also_at`, printed only then, the others. An anchor's
+whole tree is read, so other work the same harness session dispatched is
+listed too: nothing koto records says which run a session on the anchor was
+dispatched for. When the anchors can't be looked up, the listing reads from
+the one it has, else from the run itself; that, and a further anchor whose
+tree isn't read, is named in `tree_unread`, and `listing` is `partial`.
 
 A session that took an earlier run's place also lists what waits on it in
 that run's tree, since a worker the earlier run dispatched sits there: the
@@ -393,7 +396,7 @@ at the session.
 
 `groups` sorts every open question (from `questions`, `needs` and `held`)
 by who it waits on, in the order a reader is shown them: `owner` (waits on
-`person:owner`), `passed_up` (waits on this session or its anchor, so it was
+`person:owner`), `passed_up` (waits on this session or an anchor of it, so it was
 passed up to it) and `below` (waits on anyone else in the tree). A question
 is grouped by `waiting_on_now`: one waiting on a lane's superseded run, or on
 the anchor that run sat under, waits on the successor that took the lane

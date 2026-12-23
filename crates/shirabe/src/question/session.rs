@@ -334,18 +334,25 @@ pub struct Listing {
 }
 
 /// Where a listing stands, as [`for_read`] resolves it, with the anchors of
-/// a session `--in` names looked up too: a child hangs off its dispatcher's
-/// run or off its anchor, and only the anchor's tree holds both. koto links
-/// a run to the anchor of every harness session that ticks it, so there can
-/// be several, and what an earlier one dispatched stays below that one. The
+/// the run it is for looked up too, whether `--in` names the run or the
+/// harness session drives it: a child hangs off its dispatcher's run or off
+/// its anchor, and only the anchor's tree holds both. koto links a run to
+/// the anchor of every harness session that ticks it, so there can be
+/// several, and what an earlier one dispatched stays below that one. The
 /// calling harness session's own comes first. When the lookup fails the
-/// listing reads from the session itself, and says the rest is unread.
+/// listing reads from the anchor it has, else the session itself, and says
+/// the rest is unread. A listing that resolved to an anchor is for that
+/// anchor, and looks none up.
 pub fn for_listing(given: Option<&str>) -> Result<Listing, Failure> {
     let mut l = Listing {
         resolved: for_read(given)?,
         ..Listing::default()
     };
-    let Some(r) = l.resolved.as_mut().filter(|r| r.how == How::Given) else {
+    let Some(r) = l
+        .resolved
+        .as_mut()
+        .filter(|r| matches!(r.how, How::Given | How::Driven))
+    else {
         return Ok(l);
     };
     match anchors_of(&r.name) {
@@ -354,14 +361,19 @@ pub fn for_listing(given: Option<&str>) -> Result<Listing, Failure> {
                 // Stable, so the rest keep their order by name.
                 anchors.sort_by_key(|a| std::cmp::Reverse(anchor_rank(a, &id)));
             }
-            let mut anchors = anchors.into_iter();
-            r.anchor = anchors.next();
-            l.also = anchors.collect();
+            if r.anchor.is_none() {
+                r.anchor = anchors.first().cloned();
+            }
+            anchors.retain(|a| Some(a) != r.anchor.as_ref());
+            l.also = anchors;
         }
         Err(e) => l.unread.push(json!({
             "machine": "this machine",
-            "part": format!("the tree of {}'s anchor", r.name),
-            "reason": format!("its anchor could not be looked up: {}", e.error),
+            "part": match &r.anchor {
+                Some(a) => format!("the trees of {}'s anchors other than {a}", r.name),
+                None => format!("the tree of {}'s anchor", r.name),
+            },
+            "reason": format!("its anchors could not be looked up: {}", e.error),
         })),
     }
     Ok(l)

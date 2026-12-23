@@ -2815,11 +2815,10 @@ fn listing_position(
 /// in the order a reader is shown them: the owner, then this session (what
 /// was passed up to it), then everything else in its tree. Each group is
 /// there, marked `empty`, whatever it holds.
-fn groups(elements: &[&Value], here: Option<&str>, anchor: Option<&str>) -> Value {
+fn groups(elements: &[&Value], here: Option<&str>, anchors: &[&str]) -> Value {
     let to_here = |w: &str| {
-        [here, anchor]
-            .into_iter()
-            .flatten()
+        here.iter()
+            .chain(anchors)
             .any(|s| w == format!("session:{s}") || w == format!("anchor:{s}"))
     };
     let mut owner = Vec::new();
@@ -3098,9 +3097,15 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         elements(met),
     );
     let open_elements: Vec<&Value> = ready.iter().chain(&needs).chain(&held).collect();
+    // What waits on any anchor this session is held by waits on this session.
+    let anchors: Vec<&str> = anchor
+        .iter()
+        .chain(&listing.also)
+        .map(String::as_str)
+        .collect();
     out.insert(
         "groups".into(),
-        groups(&open_elements, Some(own.as_str()), anchor.as_deref()),
+        groups(&open_elements, Some(own.as_str()), &anchors),
     );
     out.insert("questions".into(), json!(ready));
     out.insert("needs".into(), json!(needs));

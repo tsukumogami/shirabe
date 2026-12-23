@@ -32,7 +32,7 @@
 #     questions, each once, and the listing is complete. Once a second
 #     harness session ticks coord and its anchor dispatches a third child,
 #     the listing gives all three, `at` naming one anchor and `also_at` the
-#     other
+#     other; so does the second session's own `pending` with no --in
 #   settle or pass up: manager settles one question addressed to it and
 #     passes another up after an undecided attempt; a pass-up with no attempt
 #     is refused
@@ -456,6 +456,15 @@ if [ "$RC" -eq 0 ] && lists_each_once "$T/an.out" "$ON_RUN" "$ON_ANCHOR" "$RID" 
     pass "a run two harness sessions ticked is listed from both anchors, each question once"
 else
     fail "pending at a run with two anchors: exit $RC: $(jq -c '{at, also_at, listing, questions: [.questions[]?.identity]}' "$T/an.out") $(cat "$T/an.err")"
+fi
+
+CLAUDE_CODE_SESSION_ID=${AN2#anchor-} q pending >"$T/an.out" 2>"$T/an.err"
+RC=$?
+if [ "$RC" -eq 0 ] && lists_each_once "$T/an.out" "$ON_RUN" "$ON_ANCHOR" "$RID" \
+    && jq -e --arg a "$AN1" --arg b "$AN2" '.resolved == "driven" and .in == "coord" and .listing == "complete" and .at == $b and .also_at == [$a]' "$T/an.out" >/dev/null; then
+    pass "the harness session now driving the run gets the same questions with --in left off"
+else
+    fail "pending with no --in in a session driving a run with two anchors: exit $RC: $(jq -c '{resolved, in, at, also_at, listing, questions: [.questions[]?.identity]}' "$T/an.out") $(cat "$T/an.err")"
 fi
 
 fi # anchors
