@@ -1,6 +1,6 @@
 {
   "skill_name": "comp",
-  "script_case_exemption": "It hands work to no other skill: it starts none and writes no key outside its own session. What it leaves its caller is a COMP document at a fixed path and a FINALIZED block on stdout, and no other skill reads the contents of either.",
+  "script_case_exemption": "It hands work to no other skill: it starts none and writes no key outside its own session. /charter and /explore run it, and no skill reads the document it writes. What it leaves its caller is that COMP document at a fixed path and a FINALIZED block on stdout, and no other skill reads the contents of either.",
   "evals": [
     {
       "grader": "description",
