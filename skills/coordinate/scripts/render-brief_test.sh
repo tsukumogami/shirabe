@@ -877,7 +877,7 @@ lacks "coordinate grant: a worker's line names no decision as its own" "$G1_LINE
 # "commit", not "head", on a coordinate brief's review round line; a worker
 # brief keeps "head" (its goldens).
 has "role: the review round line says commit" "$LB" "every verdict pass, at the commit you report ready."
-lacks "role: no worker's hand-back wording on the grant line" "$LB" "at a head it names"
+lacks "role: no worker's clearance wording on the grant line" "$LB" "at a head it names"
 has "role: a worker brief keeps head" "$(bash "$S" --input "$(variant role-worker-grant '.grant = ["merge-pr"]')" --stdout)" "at a head it names, and merge it pinned to that head."
 has "role: the brief says how to fill no-reports-to" "$(section "$LB" Goal)" \
     'fill it with `<the dispatcher'"'"'s name> at coord-alpha`, the address this brief reports to, never a bare name.'
