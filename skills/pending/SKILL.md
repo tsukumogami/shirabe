@@ -28,7 +28,9 @@ order and the commands, nothing more.
 Pass `--in <session>` to every command but `answer` when the argument names a
 session or this session runs a workflow session of its own. Leave it off
 otherwise: the command resolves the session for this harness session, and its
-output says where it recorded (`recorded_in`). `answer` never takes it: koto
+output says where it recorded (`recorded_in`). Name the run, never its
+anchor: a listing at a run reads the anchors that hold it too, so it gives
+what hangs off either, once. `answer` never takes `--in`: koto
 records an answer beside the session that raised the question, never in it,
 and the command picks that place itself.
 
@@ -44,7 +46,8 @@ stop the pass. Never say nothing is pending. With no session to list from
 does a koto too old for the combined read, naming the version it needs.
 
 The listing is koto's combined read of this session's tree (`at` names the
-position), across every machine koto reaches: a question raised on another
+position, the session's anchor when it has one, and `also_at` any further
+anchors read), across every machine koto reaches: a question raised on another
 machine is listed like one raised here.
 
 When `unread` names `tree` and `questions` is null, koto's combined read

@@ -147,6 +147,13 @@
       "run": "scripts/cases/pending.sh bare"
     },
     {
+      "id": 45,
+      "name": "run-and-anchor-children",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh anchors"
+    },
+    {
       "id": 10,
       "name": "provisional-review",
       "grader": "script",

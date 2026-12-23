@@ -26,6 +26,13 @@
 #     machine, waiting_on and raised_by, and the groups come owner, passed_up,
 #     below; the listing writes nothing (decisions, state and anchors
 #     unchanged); two runs match apart from ages
+#   anchors: coord is a run one harness session drives, with one child
+#     dispatched by the run and one by that session's anchor. `pending --in
+#     coord` and `render --person owner --in coord` give both children's
+#     questions, each once, and the listing is complete. Once a second
+#     harness session ticks coord and its anchor dispatches a third child,
+#     the listing gives all three, `at` naming one anchor and `also_at` the
+#     other
 #   settle or pass up: manager settles one question addressed to it and
 #     passes another up after an undecided attempt; a pass-up with no attempt
 #     is refused
@@ -94,9 +101,9 @@
 #
 # Usage: bash skills/pending/scripts/pending_test.sh [PART]
 #   PART runs the shared setup (the sessions, qw, qm and qs) and one group:
-#   listing, settle, no-prompt, attending, four-then-two, bare, answer,
-#   provisional, need, kept, stale or recheck. With none, every group runs, in that
-#   order.
+#   listing, anchors, settle, no-prompt, attending, four-then-two, bare,
+#   answer, provisional, need, kept, stale or recheck. With none, every group
+#   runs, in that order.
 #   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
 #   koto on PATH, at least the minimum assert-koto-floor.sh names; jq.
 #
@@ -108,7 +115,7 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
-PARTS="listing settle no-prompt attending four-then-two bare answer provisional need kept stale recheck"
+PARTS="listing anchors settle no-prompt attending four-then-two bare answer provisional need kept stale recheck"
 ONLY=${1:-}
 if [ -n "$ONLY" ]; then
     case " $PARTS " in
@@ -395,6 +402,63 @@ else
 fi
 
 fi
+
+# --- a run and its anchor ------------------------------------------------------
+if want anchors; then
+
+# open_anchor <harness id> -> the anchor's name
+open_anchor() { koto session anchor open --harness-session="$1" --source=startup 2>>"$T/stderr.log" | sed -n 's/^anchor=//p'; }
+# child <name> <dispatcher>: a session with one question for the owner -> $RID
+child() {
+    koto init "$1" --template "$T/two.md" --dispatched-by "$2" >/dev/null 2>"$T/init.err" \
+        || { fail "koto init $1: $(cat "$T/init.err")"; finish; }
+    content "$T/c.json" "$1 store" "Which store should $1 use?"
+    RID=$(q raise --in "$1" --content "$T/c.json" --attempt "$(attempt "$1" store)" --to person:owner 2>"$T/raise.err" | jq -r '.identity // empty')
+    [ -n "$RID" ] || { fail "raise in $1: $(cat "$T/raise.err")"; finish; }
+}
+# lists_each_once <file> <identity>...: the open questions are exactly these
+lists_each_once() {
+    local f=$1
+    shift
+    [ "$(jq -r '.questions[].identity' "$f" | sort)" = "$(printf '%s\n' "$@" | sort)" ]
+}
+
+AN1=$(open_anchor "$(hid)")
+[ -n "$AN1" ] || { fail "koto session anchor open: $(cat "$T/stderr.log")"; finish; }
+KOTO_ANCHOR=$AN1 koto init coord --template "$T/two.md" >/dev/null 2>"$T/init.err" || { fail "koto init coord: $(cat "$T/init.err")"; finish; }
+child via-run coord
+ON_RUN=$RID
+child via-anchor "$AN1"
+ON_ANCHOR=$RID
+q pending --in coord >"$T/an.out" 2>"$T/an.err"
+RC=$?
+if [ "$RC" -eq 0 ] && lists_each_once "$T/an.out" "$ON_RUN" "$ON_ANCHOR" \
+    && jq -e --arg a "$AN1" '.listing == "complete" and .in == "coord" and .at == $a and (has("also_at") | not)' "$T/an.out" >/dev/null; then
+    pass "a listing at a run gives the questions below the run and below its anchor, each once"
+else
+    fail "pending at a run with a child on its anchor: exit $RC: $(jq -c '{in, at, also_at, listing, questions: [.questions[]?.identity]}' "$T/an.out") $(cat "$T/an.err")"
+fi
+q render --person owner --in coord >"$T/an.out" 2>"$T/an.err"
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.prompts[].identities[]' "$T/an.out" | sort)" = "$(printf '%s\n' "$ON_RUN" "$ON_ANCHOR" | sort)" ]; then
+    pass "render --person owner at a run presents both children's questions, each once"
+else
+    fail "render at a run with a child on its anchor: exit $RC: $(jq -c '[.prompts[]?.identities]' "$T/an.out") $(cat "$T/an.err")"
+fi
+
+AN2=$(open_anchor "$(hid)")
+KOTO_ANCHOR=$AN2 koto next coord --no-cleanup >/dev/null 2>"$T/next.err" || fail "koto next coord: $(cat "$T/next.err")"
+child via-later "$AN2"
+q pending --in coord >"$T/an.out" 2>"$T/an.err"
+RC=$?
+if [ "$RC" -eq 0 ] && lists_each_once "$T/an.out" "$ON_RUN" "$ON_ANCHOR" "$RID" \
+    && jq -e --arg a "$AN1" --arg b "$AN2" '.listing == "complete" and ([.at] + .also_at | sort) == ([$a, $b] | sort)' "$T/an.out" >/dev/null; then
+    pass "a run two harness sessions ticked is listed from both anchors, each question once"
+else
+    fail "pending at a run with two anchors: exit $RC: $(jq -c '{at, also_at, listing, questions: [.questions[]?.identity]}' "$T/an.out") $(cat "$T/an.err")"
+fi
+
+fi # anchors
 
 # --- settle or pass up what is addressed to manager --------------------------
 if want settle; then

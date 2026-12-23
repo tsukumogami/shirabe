@@ -341,14 +341,23 @@ shirabe question pending [--in <session>] [--at <session-or-anchor>] [--person o
 `pending` lists what is open in one session's tree, across machines, from one
 koto call: `koto decisions open --person owner --at <position> --format v1`.
 It reads only, and never runs `koto next`. The position is the session or
-anchor `--at` names; without it, the harness session's anchor when it has
-one, else the session `--in` names or the one resolved for the harness
-session. koto's read walks down from the position, so an anchor, which sits
-above the workflow it drives, covers both. A question raised in another tree
+anchor `--at` names; without it, the anchor of the session `--in` names or of
+the one resolved for the harness session, else that session. koto's read
+walks down from the position, so an anchor, which sits above the workflow it
+drives, covers both: a child dispatched from the workflow and one dispatched
+from the anchor are listed alike. A question raised in another tree
 isn't listed, wherever it waits. With no position at all, `pending` fails
 (exit 1) naming `--in`; it never lists the whole store. `--person` takes only
 `owner`, and changes nothing: the combined read always lists what waits on the
 owner in the tree.
+
+koto links a run to the anchor of every harness session that ticks it, so a
+run named with `--in` can have several. Each one's tree is read, with one koto
+call each, and a question in more than one is listed once. `at` names the
+calling harness session's own anchor when it is among them, and `also_at`,
+printed only then, the others. When the anchors can't be looked up, the
+listing reads from the run itself; that, and a further anchor whose tree isn't
+read, is named in `tree_unread`, and `listing` is `partial`.
 
 A session that took an earlier run's place also lists what waits on it in
 that run's tree, since a worker the earlier run dispatched sits there: the

@@ -1918,20 +1918,61 @@ fn fleet_question(item: &Value) -> Option<(String, Value)> {
 /// right at both ends ([`with_succession`]): the successor also lists what
 /// its earlier runs' trees hold waiting on it, and the predecessor no longer
 /// lists what was carried on to a later run.
+///
+/// `also` names further anchors `own` is held by (`session::for_listing`).
+/// Their trees are read at the same time, each under `cap`, and added: a
+/// question in more than one is listed once (`gather_fleet`), and a tree
+/// that isn't read is named in `unread`, with the parts given in `unread`.
 fn read_fleet(
     position: &str,
     own: &str,
     cap: Duration,
+    also: &[String],
+    unread: Vec<Value>,
 ) -> Result<(Result<Value, koto::Refused>, Duration), Failure> {
     let started = Instant::now();
-    match koto::fleet_read(OWNER, position, cap) {
-        Ok(v) => {
+    let positions: Vec<&str> = std::iter::once(position)
+        .chain(also.iter().map(String::as_str))
+        .collect();
+    let mut reads = koto::pooled(&positions, koto::READ_POOL, |p| {
+        koto::fleet_read(OWNER, p, cap)
+    })
+    .into_iter();
+    match reads.next().expect("the position is read") {
+        Ok(mut v) => {
+            add_unread(&mut v, unread);
+            for (anchor, read) in also.iter().zip(reads) {
+                add_tree(&mut v, anchor, own, read);
+            }
             let v = with_succession(v, position, own, started, cap);
             Ok((Ok(v), started.elapsed()))
         }
         Err(r) if r.timed_out() => Ok((Err(r), started.elapsed())),
         Err(r) => Err(Failure::koto(&r)),
     }
+}
+
+/// Add the tree of `anchor`, another anchor of `own`, to the combined read
+/// `v`. A part both trees couldn't read is named once.
+fn add_tree(v: &mut Value, anchor: &str, own: &str, read: Result<Value, koto::Refused>) {
+    let parts = match read {
+        Ok(tree) => {
+            if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
+                items.extend(tree["items"].as_array().cloned().unwrap_or_default());
+            }
+            tree["unread"].as_array().cloned().unwrap_or_default()
+        }
+        Err(r) => vec![json!({
+            "machine": "this machine",
+            "part": format!("the tree of {anchor}, another anchor of {own}"),
+            "reason": r.error,
+        })],
+    };
+    let known = v["unread"].as_array().cloned().unwrap_or_default();
+    add_unread(
+        v,
+        parts.into_iter().filter(|p| !known.contains(p)).collect(),
+    );
 }
 
 /// How many of a session's earlier runs a listing reads for questions
@@ -2830,13 +2871,23 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // null with its own error, never an empty list.
     let mut deadline = Instant::now() + LISTING_BUDGET;
     // Without --in, the session resolved for the harness session.
-    let (resolved, in_error) = match koto::by(deadline, || session::for_read(a.in_.as_deref())) {
-        Ok(r) => (r, None),
+    // --at is the position whatever --in names, so then no anchor is looked
+    // up for it.
+    let found = koto::by(deadline, || match a.at {
+        Some(_) => session::for_read(a.in_.as_deref()).map(|resolved| session::Listing {
+            resolved,
+            ..Default::default()
+        }),
+        None => session::for_listing(a.in_.as_deref()),
+    });
+    let (listing, in_error) = match found {
+        Ok(l) => (l, None),
         // With no --at the position is this session, so without it there
         // is no listing.
         Err(f) if a.at.is_none() => return Err(f),
-        Err(f) => (None, Some(f)),
+        Err(f) => (session::Listing::default(), Some(f)),
     };
+    let resolved = listing.resolved;
     let here = resolved.as_ref().map(|r| r.name.clone());
     let anchor = resolved.as_ref().and_then(|r| r.anchor.clone());
     let position = listing_position(
@@ -2858,7 +2909,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // every list read from it null) and the other parts are still read.
     // The read runs outside the shared deadline, so its time is added to
     // it: a slow combined read never spends the other reads' budget.
-    let (fleet, took) = read_fleet(&position, &own, cap)?;
+    let (fleet, took) = read_fleet(&position, &own, cap, &listing.also, listing.unread)?;
     deadline += took;
     let mut g = Gathered::default();
     let origins = Origins::default();
@@ -2880,6 +2931,9 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     out.insert("in".into(), json!(here));
     out.insert("at".into(), json!(position));
     out.insert("anchor".into(), json!(anchor));
+    if !listing.also.is_empty() {
+        out.insert("also_at".into(), json!(listing.also));
+    }
     match (&here, &in_error) {
         (None, None) => {
             out.insert("provisional".into(), json!([]));
@@ -3330,9 +3384,9 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // combined read stopped at its cap presents nothing and says why in
         // `tree_error` and `tree_unread_words`. A read, so it opens nothing.
         let mut deadline = Instant::now() + READ_BUDGET;
-        let resolved = koto::by(deadline, || session::for_read(a.in_.as_deref()))?;
-        let here = resolved.as_ref().map(|r| r.name.clone());
-        let anchor = resolved.and_then(|r| r.anchor);
+        let listing = koto::by(deadline, || session::for_listing(a.in_.as_deref()))?;
+        let here = listing.resolved.as_ref().map(|r| r.name.clone());
+        let anchor = listing.resolved.and_then(|r| r.anchor);
         let position =
             listing_position(None, anchor.as_deref(), here.as_deref(), "render --person")?;
         // The session the presentation is for: what it raised or passed up
@@ -3343,7 +3397,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // The combined read runs outside the deadline, so its time is added
         // to it: a slow combined read never leaves the questions' own reads
         // with no time.
-        let (fleet, took) = read_fleet(&position, &own, cap)?;
+        let (fleet, took) = read_fleet(&position, &own, cap, &listing.also, listing.unread)?;
         deadline += took;
         let read = match fleet {
             Ok(read) => read,
