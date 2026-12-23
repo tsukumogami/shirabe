@@ -31,16 +31,15 @@ director as a relay for what its managers can't decide. Step 3 of
 `references/question-procedure.md` lists the grounds that send a question up and
 never says which questions shouldn't be asked.
 
-**The question commands.** `crates/shirabe/src/question/` can raise a question,
-settle it, pass it up and withdraw it. A director's decision step in the coordinate
-template offers `settle`, `escalate` and `hold`. Settling picks an option, so it
-can't say "decide this yourself" without a false answer, and koto refuses a
-session's answer once the question waits on a person. Passing up needs the
-director's own undecided attempt, which is false when it isn't in doubt. The one
-command that can close a question from above, `withdraw --moot`, leaves no answer,
-and `koto_facts` in `state-decision.sh` stops on a closed question with none. The
-run that holds the question then goes round between `decision_answer` and
-`decision_next` for good (#2835).
+**The question commands.** `crates/shirabe/src/question/` can raise a question, settle
+it, pass it up and withdraw it. A director's decision step in the coordinate template
+offers `settle`, `escalate` and `hold`. Settling picks an option, so it can't say
+"decide this yourself" without a false answer, and koto refuses a session's answer once
+the question waits on a person. Passing up needs the director's own undecided attempt,
+which is false when it isn't in doubt. The command that can close a question from above
+without a person's ruling, `withdraw --moot`, leaves no answer, and `koto_facts` in
+`state-decision.sh` stops on a closed question with none. The run that holds the
+question then goes round between `decision_answer` and `decision_next` for good (#2835).
 
 **The gate on the way up.** `need-check.sh` tests a need before the coordinate
 template surfaces it, but `shirabe question raise` and `pass-up` don't look at what
@@ -180,14 +179,16 @@ with its ground. A new module, `question/tactical.rs`, holds the one check. `rai
 `pass-up`, `return` and `render` call it directly, and `need-check.sh` calls it as
 `shirabe question check`.
 
-At raise and pass-up to a person, a missing declaration is refused, and so is a
-tactical decision with no matter that holds up. The refusal names the manager as the
-one who decides. A question to a coordinator is never refused by this rule. At render,
-an old request for a merge or close that someone on the chain may take is left out of
-the owner's prompt, and stays in every listing.
+At raise and pass-up to a person, a question that doesn't say which decision it asks for
+is refused, unless it's a credential request, and so is a tactical decision with no
+matter that holds up. The refusal names the manager as the one who decides. A question
+to a coordinator is never refused by this rule. At render, an old request for a merge or
+close that someone on the chain may take is left out of the owner's prompt when the
+session can withdraw or return it, and stays in every listing.
 
-A failed reading affects only a denied step with no refusal quoted. It's sent to the
-dispatcher, or accepted when there is none, and both say the reading failed.
+At raise and pass-up, a failed reading affects only a denied step with no refusal
+quoted. It's sent to the dispatcher, or accepted when there is none, and both say the
+reading failed.
 
 #### Alternatives Considered
 
@@ -235,18 +236,20 @@ leg, when it was held and any question open about it. Writing that record is all
 `origin_hold` does before the run goes back to `wait`. From there each look for new
 reports re-reads the held units.
 
-A held unit then ends in one of four ways. When GitHub shows every pull request of
-the unit merged, the manager closes the unit on that fact, the result stays marked
-unconfirmed, and any open question about it is withdrawn. When GitHub can't be read,
-the unit stays held and the next look tries again. In any other case the director
-reads it first: it refuses the result, which frees the unit for a new attempt, or
-passes the question up with its own reading. And a verified person can accept it, as
-today. A manager nobody dispatched asks the person who started it.
+A held unit then ends in one of four ways. When GitHub shows every pull request of the
+unit merged, the manager closes the unit on that fact, the result stays marked
+unconfirmed, and any open question about it is withdrawn. When GitHub can't be read, the
+unit stays held and the next look tries again. In any other case the director reads it
+first: it refuses the result, which frees the unit for a new attempt, or passes the
+question up with its own reading. A director's accept counts for nothing. And a verified
+person can accept it, as today. A manager nobody dispatched asks the person who started
+it.
 
-A pull request counts for a unit only when the unit's record named it before the
-result arrived, or its head is the branch recorded at dispatch in the unit's own
-repository and not in a fork. An accept goes to `take_report` with the held unit's
-own topic and leg, which fixes #2971 for results that came on a leg and by message.
+A pull request counts for a unit only when it was merged after the unit's current
+dispatch, and either the unit's record named it before the result arrived or its head is
+the branch recorded at dispatch, in the unit's own repository and not in a fork. An
+accept goes to `take_report` with the held unit's own topic and leg, which fixes #2971
+for results that came on a leg and by message.
 
 #### Alternatives Considered
 
@@ -284,12 +287,12 @@ Key assumptions:
 
 #### Chosen: a strict check inside `settle`, on facts koto and the record hold
 
-`settle` takes `--inside-lane <unit>` and `--touches <text>`. With both, a question
-whose only reserved ground is `changes-scope` is settled, when the settling session
-dispatched the raiser, nobody on the question's chain recorded that the change
-reaches outside the lane, and the question names that unit and the unit is in the
-manager's own record. The settle records the manager as the decider, the worker's
-ground by its entry, the unit, and what the change touches.
+`settle` takes `--inside-lane <unit>` and `--touches <text>`. With both, a question that
+waits on this session and whose only recorded ground, of any kind, is `changes-scope` is
+settled, when the settling session dispatched the raiser, nobody on the question's chain
+recorded that the change reaches outside the lane, and the question names that unit and
+the manager's record shows the raiser holding it. The settle records the manager as the
+decider, the worker's ground by its entry, the unit, and what the change touches.
 
 Any other ground refuses as today. So does each missing condition, by name, and every
 refusal says how a question inside the lane can still be resolved. A change that
@@ -338,9 +341,10 @@ Key assumptions:
 #### Chosen: wording, then the #2835 fix, then one change per behaviour
 
 The wording ships first and adds no instruction that needs the fix. The fix of #2835
-ships second, by itself. The return command follows at least one release later. Then
-the check before a person is asked, held results, the scope settle once #2982 is
-fixed, and last the remaining workflow text and a manager's standing.
+ships second, by itself. A small change that lets every release read the new declaration
+keys goes out with it or right after. The return command follows both by at least one
+release. Then the check before a person is asked, held results, the scope settle once
+#2982 is fixed, and last the remaining workflow text and a manager's standing.
 
 #### Alternatives Considered
 
@@ -385,11 +389,12 @@ question tells the manager to decide. If the decision is to merge, `land` reads 
 grant, the checks and GitHub's rules exactly as before. That is why the same design
 can move decisions down and leave every permission where it is.
 
-The assumptions were checked against each other. The return relies on moot closes
-being safe, and the order puts #2835 first. The check at render tells a session to
-return a request, and the return ships before it. The scope settle relies on grounds
-holding after a takeover, and it waits for #2982. A return refuses a question whose
-matter holds up, so the declaration format ships with the return and not after it.
+The assumptions were checked against each other. The return relies on moot closes being
+safe, and the order puts #2835 first. The check at render tells a session to return a
+request, and the return ships before it. The scope settle relies on grounds holding
+after a takeover, and it waits for #2982. A return refuses a question whose matter holds
+up, so the declaration format ships with the return and not after it, and every release
+in use has to be able to read it by then.
 
 ## Solution Architecture
 
@@ -405,9 +410,9 @@ authority, and GitHub stays the source of what merged.
 
 **Texts.** `render-brief.sh` writes one authority paragraph for a coordinator and
 another for a worker. The coordinator's says the six decisions are its own, that any
-grant named was true at dispatch, that `niwa authority check` gives the current one
-and wins, and that a step it can't take is handed up with the decision made. The
-worker's keeps today's line. The Manager and Director lists in
+grant named was true at dispatch, that `niwa authority check` gives the current one and
+wins, and that a step it can't take is handed up with the decision made. The worker's
+authority line stays as it is today. The Manager and Director lists in
 `skills/coordinate/SKILL.md`, `references/loop.md` and
 `references/question-procedure.md` say the same thing from each side.
 
@@ -421,6 +426,13 @@ present ones so that stored bytes of existing questions don't change:
 | `checks` | `read` or `not-read`, for a merge asked of a person |
 | `unit` | the unit's topic in the manager's record |
 
+The stored-content reader refuses a key it doesn't know, so a run on an older release
+couldn't read a question that carries these. Readers therefore learn the four keys at
+least one release before anything writes them. Until then `raise` refuses them as input.
+
+A question with the present key `need: credential`, which covers access, needs none of
+them. `need: reserved-step` counts as a denied step whose statement is its `needed` text.
+
 **`question/tactical.rs`.** New. It holds the table of six matters, reads the
 declaration, and returns one of `pass`, `tactical`, `incomplete` or `unavailable`,
 with the reason. It never reads the question's prose.
@@ -433,7 +445,12 @@ walks up using the parent's session and instance from each answer. The result is
 directory, or `not-dispatched` for a session koto shows as dispatched all give
 `unavailable`.
 
-**`question return`.** New subcommand, described under Key Interfaces.
+**`question return` and `question notice`.** New subcommands, under Key Interfaces. The
+`pending` skill, which serves a session no workflow drives, offers the return too.
+
+**Late answers.** When `question list` or `decision_next` reads a returned question that
+has since got a verified answer, it records a notice owed to the raiser and one to the
+manager. Both are delivered like the return's own.
 
 **`question settle --inside-lane`.** The scoped settle of Decision 4.
 
@@ -441,7 +458,9 @@ directory, or `not-dispatched` for a session koto shows as dispatched all give
 question with no answer. `decision_verdict` gains `return`. `need-raise.sh` fills in
 the declaration for a denied step from what `need-check.sh` already verified, so that
 request takes no extra command. `origin-hold.sh` keeps one record per unit.
-`coord-log.sh unit` takes a held unit's own leg.
+`coord-log.sh unit` takes a held unit's own topic, and its
+leg when it has one. A new `refused-step.sh` tells a coordinator what to do with a step
+the gate refused someone below it.
 
 ### Key Interfaces
 
@@ -449,39 +468,48 @@ request takes no extra command. `origin-hold.sh` keeps one record per unit.
 
 ```
 shirabe question return <identity> --in <session>
-    --decision <review|merge|close|leave-open|order|assign>
-    [--despite-ground <ground>] [--note <text>]
+    --decision <review|merge|close|leave-open|order|assign> [--note <text>]
 ```
 
 The lane's manager is the first session, from the raiser up, whose run is on the
 coordinate template. When none is, it's the raiser's dispatcher. The command refuses,
 and writes nothing, when:
 
-- the caller isn't above that manager on the raiser's dispatcher chain;
+- the caller isn't above that manager on the raiser's dispatcher chain, or is the manager
+  under its other name, or the manager's two names can't be read;
 - the question is closed;
 - `--decision` is missing or isn't one of the six;
 - the question states a matter that passes its check, other than a credential;
-- a denied step's authority can't be read;
-- the question asks for review of the manager's own work or of an unconfirmed result;
-- a reserved ground other than `changes-scope` is recorded with nothing stated for it,
-  and `--despite-ground` doesn't name it. The flag records that the returning session
-  judged the ground untrue.
+- a `reserved-step` ground is recorded, stated or not, and the live reading shows that
+  nobody on the chain may take the step, or the reading fails, or a refusal only a person
+  can lift is quoted;
+- a `contradicts-answer` or `outward-facing` ground is recorded with nothing stated for
+  it. The refusal says to pass the question up, or to have the raiser withdraw it and
+  raise it again without a ground that isn't true;
+- the question asks for review of the manager's own work or of an unconfirmed result.
 
-Otherwise it closes the question with koto's moot. The reason starts with this
-sentence, which the command writes:
+No flag sets a refusal aside. Otherwise the command closes the question with koto's moot.
+The reason starts with this sentence, which the command writes:
 
 ```
 Returned to its lane by a session: <decision> is the decision of <manager>. The owner gave no answer.
 ```
 
-A note follows under `Note from <session>:`. The command prints the manager, the
-raiser, whether each is live, and which session the caller has to notify.
+A note follows under `Note from <session>:`. Coordinate runs read a moot as a return only
+when its reason starts with that sentence and `closed_by` is a session above the manager.
+Any other moot settles the entry as withdrawn.
+
+**Notice.** The command also records, in the returning session, a notice owed to the next
+session down the chain. `shirabe question notice <identity> --in <session> --sent` clears
+it. A session that receives one and isn't the raiser records its own with `--owed-to
+<next>` and passes it on under its own name. The listing and the board show every notice
+that is still owed. In a coordinate run the reply step does both.
 
 **What the record shows when a question the owner was asked is closed or moved.**
 
 | Act | Who koto lets do it | What the record shows |
 |---|---|---|
-| Return, or any moot | the raiser, a session continuing it, or one on its dispatcher chain | `closed_by` with that session and the reason; `answer` is null |
+| Moot (a return is one, limited further to sessions above the manager) | the raiser, a session continuing it, or one on its dispatcher chain | `closed_by` with that session and the reason; `answer` is null |
 | Withdraw | the raiser or a session continuing it | an answer of `withdrawn` by that session, with no text |
 | Carry | the raiser, or a session on its dispatcher chain | the question still open, addressed elsewhere, with the session that moved it |
 | Owner's verified answer | a verified person | the owner's answer; it stands even after a moot |
@@ -493,43 +521,68 @@ are told of it. If the manager has already acted, it reports that to its directo
 
 **Check.** `shirabe question check --content <file> --to <target> --in <session>`
 prints the same verdict `raise` would reach and writes nothing. `need-check.sh` calls
-it. `pass-up` takes `--asks`, `--matter`, `--states`, `--refusal`, `--checks` and
-`--stuck-ground`, because it can't edit stored content. It records them as one
-`declares:` part of its reason, compact JSON with `;` escaped, written before any free
-text. Readers take the first such part.
+it. A question to a person passes when it has `need: credential` and no `asks`. Any other
+is refused without `asks`. One that asks for one of the six and states only a credential
+is refused, since a credential is requested on its own. A merge asked of a person is
+refused by `raise` without `checks`. `pass-up` accepts it, and it's shown as "checks not
+read". The prompt and the listings show the declared matter and what it states.
 
-`--stuck-ground` is the one pass-up accepted with a tactical decision and no matter.
-It needs all of these: no session dispatched the manager, the question is a worker's,
-`settle` refused it, and its record holds a reserved ground other than
-`changes-scope`. The prompt then says that the ground looks wrong, that the worker
-can't raise the question again, and that the person is clearing a stuck record.
+`pass-up` takes `--asks`, `--matter`, `--states`, `--refusal`, `--checks` and
+`--stuck-ground`, because it can't edit stored content. It always writes them as one
+`declares:` part of its reason, empty when nothing is declared: compact JSON, before any
+free text, with `;` escaped in every text it stores. Where the content and several
+pass-ups declare different matters, one that passes in any of them counts.
+
+`--stuck-ground <ground>` is the one pass-up accepted with a tactical decision and no
+matter. It states that the named ground isn't true and that the raiser can't raise the
+question again. It's accepted when no session dispatched the manager, the question is a
+worker's, the ground is recorded, reserved, and not `changes-scope`, and `settle`'s own
+ground check, run again here, refuses the question. The prompt then tells the person that
+they're clearing a stuck record.
 
 **Scoped settle.** `shirabe question settle <identity> --in <session> --inside-lane
-<unit> --touches <text>` with the usual answer. It passes only when the raiser's
-dispatcher is this session, under either of its two names or by a recorded takeover;
-`changes-scope` is the only reserved ground; no declaration on the chain says the
-change reaches outside the lane; the question names the unit; and the unit is in this
-run's `record/holdings`. A question from before the `unit` key passes when its
-`waiting` entry names the unit. The recorded reason begins `inside lane:` and not
-`ground:`, so later readers don't take it for a ground.
+<unit> --touches <text>` with the usual answer. It passes only when:
 
-**Held result.** Key `record/holds` maps a unit's topic to its status, leg, time, and
-the identity of any question about it. A run that is on an older record, with
-`origin_hold` and `origin_question` set, is read as one held unit.
+- the question waits on this session;
+- the raiser's dispatcher is this session, under either of its two names or by a recorded
+  takeover;
+- every ground on every entry of the chain has been read, and each is `changes-scope`. A
+  second ground of any kind, or an entry that can't be read or tied to this session,
+  refuses it;
+- no declaration on the chain says the change reaches outside the lane;
+- the question names the unit, and this run's `record/holdings` shows the raiser holding
+  it. A question from before the `unit` key passes when its `waiting` entry names it.
+
+The recorded reason begins `inside lane:` and not `ground:`, so later readers don't take
+it for a ground.
+
+After a handover with no recorded takeover, the settle is refused and the manager's
+director closes the question, as the question procedure's second route says: the manager
+records its decision, and the director's moot cites that entry. When the director isn't
+on the raiser's chain, a coordinator that is does the same and decides nothing itself.
+
+**Held result.** Key `record/holds` maps a unit's topic to its status, its leg when it
+came on one, the time, and the identity of any question about it. A run that is on an
+older record, with `origin_hold` and `origin_question` set, is read as one held unit.
+
+The two answers count differently. `refuse` counts from a verified person or from a
+settle by the session that dispatched the manager. `accept` counts as it does today: a
+verified person's answer, or a settle that relays one. A director's own `accept` is
+read as no answer, and the unit stays held.
 
 ### Data Flow
 
 **A merge question that reaches a director.** `decision_verdict` offers `return`. The
-script runs the command and records in the log which decision was returned. If the
-director is the raiser's dispatcher, it sends the notice through the reply step the
-workflow has. Otherwise it sends to the next session down, which passes it on. The
-notice counts as owed until it's sent, and the board shows it.
+script runs the command, records in the log which decision was returned, and sends the
+owed notice through the reply step the workflow has.
 
 At the manager, the closed question is read by `koto_facts`. If the manager raised it,
 its entry returns to `decision_verdict` with "returned: yours to decide" as evidence,
 and the manager decides. If a worker raised it, the manager opens an entry for the
-decision, settles it and sends the worker the result. Any other moot settles the
-entry as withdrawn, with the closing session and its reason.
+decision, settles it and sends the worker the result. A returned question is acted on
+when it arrives from the manager's dispatcher or as the outcome of the manager's own
+question. A notice from any other address is reported and not decided, which is #2926's
+rule.
 
 **A question on its way to a person.** `raise` or `pass-up` parses the declaration and
 calls the check. `incomplete` and `tactical` are refused with the missing part or the
@@ -539,19 +592,21 @@ the run itself surfaces, `need-check.sh` also asks `board-verdict.sh` for the ch
 at the head and refuses anything but verified, naming the check. A job GitHub never
 started goes up as an access request.
 
-`render` applies the check to old open requests that a recorded need ties to a merge
-or a close. When the authority is `held`, and the request states nothing that would
-keep it a person's, it's left out of the prompt and the output says whether to
-withdraw or return it. Every listing still shows it.
+`render` applies the check to old open requests that a recorded need ties to a merge or
+a close. It's left out of the prompt when the authority is `held`, the request states
+nothing that would keep it a person's, and the session may withdraw it or return it,
+which the output then says to do. When it may do neither, or the reading fails, it's
+shown. Every listing shows it either way.
 
 **A result that can't be tied to its worker.** `take_report` finds the origin
 unconfirmed and enters `origin_hold`, which writes the unit's hold and returns to
 `wait`. At each look, the run reads GitHub for each held unit:
 
-1. Every matching pull request is merged: the unit closes on that fact. Its result
-   stays unconfirmed, and any question about it is withdrawn, naming the merge.
-2. GitHub can't be read: nothing changes. The next report names the unit and how long
-   it has been held.
+1. At least one pull request matches, and every one that matches is merged: the unit
+   closes on that fact. Its result stays unconfirmed, and any question about it is
+   withdrawn, naming the merge.
+2. GitHub can't be read: nothing changes. Each report names the unit and how long it has
+   been held.
 3. Anything else: one question goes to the director, or to the person who started an
    undispatched manager. The director refuses the result or passes it up with its
    reading. An acceptance has to be a verified person's.
@@ -560,17 +615,29 @@ A refusal frees the unit. An acceptance enters `take_report` with the held unit'
 topic and leg set, and `coord-log.sh unit` uses those before it looks at who reported
 last.
 
-**A step the gate refused a worker.** The coordinator reads its own authority for that
-step and repository. If it holds it, the coordinator takes the step once and its next
-report quotes the worker's refusal. If it doesn't, if the reading fails, or if its own
-attempt is refused, the step goes up with the refusal quoted. A director that receives
-a step takes it at the head the manager decided on. If the head moved or a check isn't
-passing, it goes back to the manager.
+**A step the gate refused a worker.** `refused-step.sh` takes the refused step, its
+repository and the quoted refusal, reads this coordinator's authority through
+`posture-read.sh`, and prints one of three answers:
+
+- `take`: the reading names that step for that repository. The coordinator takes it once,
+  through its own gate and with no administrator or bypass option, and its next report
+  quotes the worker's refusal.
+- `up`: the reading doesn't name it or fails, this coordinator already tried, or only a
+  person can lift the refusal, such as a GitHub rule that wants a person's review. The
+  step goes up with the refusal quoted, as a denied step when it reaches a person.
+- `back`: the step was handed up with its decision made, and the head has moved or a check
+  isn't passing. It returns to the manager.
+
+Nobody hands the step to a session at the same level. A worker's brief gains the worker's
+half of this: report the refusal quoted, don't retry, don't ask another session.
 
 **A manager's verdict pull request.** `milestone_verdict` and `milestone_reopen` name
 the director as approver when one dispatched the manager, and otherwise the person who
-started it. A manager with the merge grant merges at the approved head. `posture_ask`
-is entered only when the authority can't be read.
+started it. A manager with the merge grant merges at the approved head. `posture_ask` is
+entered only when the authority can't be read. `loop.md` says that a manager nobody
+dispatched reports to the person who started it, that its review of a worker's pull
+request covers fit with the roadmap item and the lane's other work, and that it tears
+down each finished worker.
 
 ### Why No Change Widens a Grant or Weakens a Gate
 
@@ -578,12 +645,12 @@ is entered only when the authority can't be read.
 |---|---|
 | Texts and briefs | the gate reads the live grant, and `land` still wants verified checks at the head |
 | #2835 fix | nothing is taken; it reads a close koto already accepted |
-| Return | koto accepts the moot only from the chain that may write one today; the manager's step still meets the gate |
+| Return | koto accepts the moot only from the chain that may write one today; a true or unjudged reserved ground refuses it; the manager's step still meets the gate |
 | Check before a person | it only refuses; `unavailable` is never read as permission |
 | Leaving a request out of the prompt | the request stays open and listed, and nothing is answered |
-| Held result | a merge is GitHub's fact, not the result's; only a verified person accepts a result |
+| Held result | a merge is GitHub's fact, not the result's; a director can only refuse, and only a verified person accepts |
 | Scoped settle | it answers a question and grants no step; every other ground refuses as today |
-| Refused step | the coordinator's own live grant and its own gate, tried once |
+| Refused step | the coordinator's own live grant and its own gate, tried once, and never for a refusal only a person can lift |
 | Verdict approver | nobody approves what they wrote, and the merge needs the approved head |
 
 The scoped settle is the one change that lets a session answer something it can't
@@ -598,48 +665,55 @@ answer today. It covers only questions about the manager's own lane.
 
 ## Implementation Approach
 
-Seven changes, each one pull request. Every pull request that touches a file in the
-gate-script digest regenerates `coordinate.compat.json` after `main` is taken in,
-since other open work edits the same record.
+Eight changes, each one pull request. Each that touches a file in the gate-script digest
+regenerates `coordinate.compat.json` after `main` is taken in, since other open work edits
+the same record. Every engine test uses a temporary home and clears the variables that
+select a shared session store.
 
 **1. Wording.** `render-brief.sh`, the Manager and Director lists, `loop.md`,
 `references/question-procedure.md`, and the tests that pin them. It covers the six
-decisions, the person's matters, the narrower meaning of `changes-scope`, naming the
-unit, the interim return by the raiser's withdrawal, the first route for a wrong
-ground, reading grounds after a takeover, and the approver of a verdict. It says that a
-scope question no command can close stays open and goes to no person. It changes no
-workflow template, needs nothing else, and can be released alone.
+decisions, the person's matters, that a failing check is fixed and not asked about, when
+`reserved-step` isn't true of a merge or close (#2979), the narrower meaning of
+`changes-scope`, naming the unit, the interim return by the raiser's withdrawal, the first
+route for a wrong ground, reading grounds after a takeover, and the approver of a verdict.
+It says that it wins over text not yet changed, and that a scope question no command can
+close stays open and goes to no person. It changes no workflow template, needs nothing
+else, and can be released alone.
 
 **2. The #2835 fix.** `koto_facts` and `koto_settle` in `state-decision.sh` take the
-session, identity and reason from `closed_by` when a closed question has no answer,
-and settle the entry as withdrawn. Tests cover the script's exit and the loop between
+session, identity and reason from `closed_by` when a closed question has no answer, and
+settle the entry as withdrawn. Tests cover the script's exit and the loop between
 `decision_answer` and `decision_next`. The question procedure gains the second route,
-`withdraw --moot` for the scope ground.
+`withdraw --moot` for the scope ground, with the director's close.
 
-**3. The return.** The command, the declaration keys, `tactical.rs`, `authority.rs`,
-and `return` in the coordinate template's `decision_verdict` with its notice. It ships
-at least one release after change 2. The interim text in the question procedure gives
-way to the command.
+**3. Readers.** `content.rs` reads, stores and lists the four declaration keys. `raise`
+still refuses them. No coordinate file changes.
 
-**4. The check before a person.** `raise`, `pass-up`, `render`, the listings,
-`need-check.sh` and `need-raise.sh`. It builds on change 3 and on #2926's refusal in
+**4. The return.** `question return`, `question notice`, `tactical.rs`, `authority.rs`,
+the late-answer notice, the `pending` skill, and `return` in the coordinate template's
+`decision_verdict` with its notice, through `state-decision.sh` and `decision-next.sh`.
+It ships at least one release after changes 2 and 3. The interim text gives way to the
+command, and `loop.md` says which returned questions a manager acts on.
+
+**5. The check before a person.** `raise`, `pass-up`, `render`, the listings,
+`need-check.sh` and `need-raise.sh`. It builds on change 4 and on #2926's refusal in
 `need-check.sh`, which stays beside it.
 
-**5. Held results.** `origin-hold.sh`, `coord-log.sh`, `report-facts.sh`, and the
-template's `origin_hold`, `wait` and `take_report`. It closes #2971 and needs only
-the template to be free.
+**6. Held results.** `origin-hold.sh`, `coord-log.sh`, `report-facts.sh`, and the
+template's `origin_hold`, `wait` and `take_report`. It closes #2971.
 
-**6. The scoped settle.** `question settle`, its refusal texts, and the settle step in
-`state-decision.sh`. It waits for #2982 and for the `unit` key of change 3.
+**7. The scoped settle.** `question settle`, its refusal texts, and the settle step in
+`state-decision.sh`. It waits for #2982 and for change 4.
 
-**7. The remaining workflow text.** The directives that still name the owner or a
-coordinator's clearance, `milestone_verdict`, `milestone_reopen`, `posture_ask`, the
-refused-step rules in `loop.md` and `brief-template.md`, the state-key reference, the
-command guide, and the guidance for runs resumed on an older template.
+**8. The remaining workflow text.** The directives that still name the owner or a
+coordinator's clearance, `milestone_verdict`, `milestone_reopen`, `posture_ask`,
+`refused-step.sh` with its rule in `loop.md`, `brief-template.md` and the worker's brief,
+a manager's standing in `loop.md`, the state-key reference, the command guide, and the
+guidance for runs resumed on an older template.
 
-Changes 3 to 7 edit the coordinate template or its scripts. They start once the first
-code change and the second issue of the plan in draft PR #2901 have merged. Changes 1
-and 2 don't edit the template and don't wait for it.
+Changes 4 to 8 edit the coordinate template or its scripts. They start once both the
+first code pull request and the second issue of draft #2901's plan have merged. Changes 1
+to 3 don't edit the template and don't wait for it.
 
 ## Security Considerations
 
@@ -651,17 +725,22 @@ answer being faked, and a real request being lost.
 session on the raiser's dispatcher chain close a question as moot, whoever it's
 addressed to. The return adds conditions to that: the caller sits above the manager,
 names one of six decisions, and is refused when the question states a matter that
-holds up. The close carries the session's name and the sentence that the owner gave no
-answer. It lets no step through, because the step meets the gate afterwards. What
-remains is that `withdraw --moot` is still there without those conditions, as today.
+holds up. A recorded `reserved-step` ground is judged by the live reading and never by the
+caller. A recorded `contradicts-answer` or `outward-facing` ground with nothing stated
+refuses the return outright, because the merge gate wouldn't catch a wrong choice there.
+No flag sets a refusal aside. The manager can't return its own worker's question under
+either of its names. The close carries the session's name and the sentence that the owner
+gave no answer. A merge or close still meets the gate afterwards. What remains is that
+`withdraw --moot` is still there without those conditions, as today.
 
 **A close is read as the owner's answer.** `answer` stays null, and the sentence about
-the owner is written by the command, before the session's note. A note that imitates
-the sentence sits after `Note from <session>:`, and readers match only the start of the
-reason. A session could run `withdraw --moot` with a reason that starts the same way.
-The run would treat it as a return, which tells the manager to decide something and
-lets nothing through, and the record would still name the session. A verified answer
-that comes later stands.
+the owner is written by the command, before the session's note. A note that imitates the
+sentence sits after `Note from <session>:`, and readers match only the start of the
+reason. A session could run `withdraw --moot` with a reason that starts the same way. A
+run takes it for a return only when the closing session is above the manager, so neither
+the raiser nor the manager can forge one. A director could, and the record would name
+it. Free text can't add a `declares:` part or a ground, since the commands always write
+that part first and escape the separator. A verified answer that comes later stands.
 
 **A false declaration.** An asker can say `none`, or claim an outward-facing action
 that isn't one. The check doesn't judge truth. A person sees what was declared and
@@ -684,23 +763,30 @@ reading only decides who is asked. No step uses it in place of the gate's own re
 It passes a session id and a directory as separate arguments, never through a shell,
 and has a timeout.
 
-**A unit is closed on someone else's merge.** The pull request has to be one the unit's
-record named before the result arrived, or the branch recorded at dispatch, in the
-unit's own repository and not in a fork. A link inside the unconfirmed result counts
-for nothing. The result stays unconfirmed and isn't cited as evidence.
+**A unit is closed on no merge, an old one, or someone else's.** At least one pull
+request has to match, and it has to be merged after the unit's current dispatch. It's
+either one the manager's record named before the result arrived, or the branch recorded
+at dispatch, in the unit's own repository and not in a fork. A link inside the
+unconfirmed result counts for nothing. The result stays unconfirmed and isn't cited as
+evidence. A director can refuse a held result, which only sends the unit back to work.
+Its accept is ignored.
 
-**A manager settles a real change of scope as if it were inside its lane.** The raiser
-names the unit, the manager's record has to hold it, and any note on the chain that the
-change reaches outside stops the settle. A manager could still misjudge what a change
-touches. Its statement is recorded with the answer, so its director can check it. The
-session can't claim another manager's worker, because only koto's record of the
-dispatch or of a takeover counts. The change waits for #2982, without which grounds
-stop holding after a takeover.
+**A manager settles a real change of scope as if it were inside its lane.** The question
+has to wait on this manager. The raiser names the unit, the manager's record has to show
+the raiser holding it, and any note on the chain that the change reaches outside stops
+the settle. Every recorded ground is read, not only the first, so a second one can't
+hide behind `changes-scope`. A manager could still misjudge what a change touches. Its
+statement is recorded with the answer, so its director can check it. The session can't
+claim another manager's worker, because only koto's record of the dispatch or of a
+takeover counts. The change waits for #2982, without which grounds stop holding after a
+takeover.
 
 **A refused step is taken by a session with more authority.** That can be how the
 workspace is meant to work or a way round a gate. The coordinator reads its own live
-grant, uses its own gate, tries once and reports the refusal it was handed. It doesn't
-hand the step to a peer.
+grant, uses its own gate, tries once and reports the refusal it was handed. A refusal only
+a person can lift is never tried again by a session, even one whose token could get past
+the rule, and no administrator or bypass option is used. It doesn't hand the step to a
+peer.
 
 **Data and supply chain.** No new dependency, download or service. The new records hold
 what questions hold today: text, links and session names, in koto's store. A quoted
@@ -709,9 +795,13 @@ never a credential. Text from a question is shown as data and is never run. The
 declaration is parsed as JSON with a closed list of keys and values, inside the
 present 16 KiB limit.
 
-**What remains.** A wrong statement can be recorded, by the session named beside it. A
-few scope questions stay open with nobody able to close them. Neither lets a step
-through.
+**What remains.** Declarations and the statement of what a change touches are the
+session's own word, recorded under its name and not checked for truth. A session above a
+manager can take a question off the owner's queue on its own judgment that it's one of
+the six. The owner isn't told at that moment. The history shows it, with the session's
+name, and the owner can still answer. `withdraw --moot` can do the same with fewer
+conditions, as it can today. A few scope questions stay open with nobody able to close
+them. None of these lets a merge, a close or a release past its gate.
 
 ## Consequences
 
@@ -731,7 +821,7 @@ through.
 - Runs keep the release they started on, so old and new behaviour live side by side.
 - A few scope questions stay open with nobody able to close them, such as after a
   handover that no takeover recorded.
-- The coordinate template changes in three of the seven pull requests and its scripts
+- The coordinate template changes in three of the eight pull requests and its scripts
   in most of the others. Other work edits both too.
 
 ### Mitigations
