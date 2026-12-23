@@ -178,7 +178,7 @@
 #      the row is written, the topic's earlier leg keys still reading `open`
 #      whose request is no longer open are marked `replaced` (shirabe#1759).
 #   6. Launch: `niwa dispatch "<prompt>" --name <topic> --detach` from the
-#      workspace root, under a deadline (DISPATCH_DEADLINE_SECS, default 300).
+#      workspace root, under a deadline (DISPATCH_DEADLINE_SECS, default 480).
 #      For an entry point whose opener takes it (scope, deliver, execute,
 #      work-on), the invocation ends `--fleet=<id>`, beside any
 #      `--koto-leg=`: this coordinator session's fleet_id
@@ -246,6 +246,11 @@
 #      it launched (confirm it); not found means it didn't (rewrite the row
 #      `dispatch-failed`, abandon the request, exit 4); a listing that can't be
 #      read leaves `dispatching` and exits 6 for the next run or reconcile.
+#      An instance listed as `half-made` or `half-removed` holds no worker, so
+#      it is a failed launch too, and the message names each one left behind;
+#      nothing here removes it. One listed as `being-made` may still get its
+#      worker, so it leaves `dispatching` and exits 6. A launch the deadline
+#      stopped is reported as that, naming DISPATCH_DEADLINE_SECS.
 #      A confirmed launch writes the worker's identity into its leg key
 #      before the run exits (keep_identity, shirabe#2678): `harness_id`, the
 #      id niwa's `Dispatched session` line names, and `dispatch_id`, niwa's
@@ -564,8 +569,10 @@
 #      or, on the worker path, coord-log.sh run-facts that can't be read
 #      (names its exit) where a coordinate brief or a role_change needs it
 #   3  the topic already failed or is stranded; dispatch under a new topic
-#   4  the launch failed; the row says dispatch-failed
-#   5  a live session already uses the topic
+#   4  the launch failed; the row says dispatch-failed. stderr names an
+#      instance niwa left half made, and the deadline when it stopped niwa
+#   5  a live session already uses the topic, or niwa is still making an
+#      instance for it
 #   6  the launch outcome is unknown; the row stays dispatching (for a
 #      --successor re-run of the row's own topic, niwa list can't be read
 #      to settle it, and the row stays as it was)
@@ -616,7 +623,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
-DEADLINE="${DISPATCH_DEADLINE_SECS:-300}"
+# 480: a launch, the instance's setup included, takes four to five minutes on
+# a busy machine. A stop at 480, niwa's rollback and the listing read that
+# settles the row still fit the ten minutes a caller's shell may allow.
+DEADLINE="${DISPATCH_DEADLINE_SECS:-480}"
 RE_REQ="$DC_RE_REQ"
 # The repository's one event helper, found from this script's own directory;
 # nothing in the environment names another.
@@ -1331,10 +1341,12 @@ open_step() {
 # read rather than answered `dispatching`; the identities every other holding
 # keeps are passed as claimed, so a sibling whose topic shares its first 40
 # characters is never taken for this topic's worker. 0 live, 1 gone, 2 the
-# listing couldn't be read, 3 two or more rows pair (ambiguous).
+# listing couldn't be read, 3 two or more rows pair (ambiguous), 4 niwa is
+# still making the one instance that pairs. On 1, the rows of the instances
+# niwa left half made or half removed go to $WORK/left.json (left_behind).
 find_worker() {
     local rows claimed out verdict row name id keyed root
-    [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
+    rm -f "$WORK/listed.json" "$WORK/left.json"
     wj_open "$WORK" "$ROOT" || return 2
     wj_fresh
     rows=${ALL_ROWS:-}
@@ -1372,10 +1384,42 @@ find_worker() {
             [ -z "$name" ] || printf '%s\n' "$name"
             return 0
             ;;
+        gone\ *\ *)
+            verdict=${verdict#gone }
+            printf '%s\n' "${verdict#* }" >"$WORK/left.json"
+            return 1
+            ;;
         gone\ *) return 1 ;;
         'unknown ambiguous') return 3 ;;
+        'unknown being-made') return 4 ;;
         *) return 2 ;;
     esac
+}
+
+# left_behind: `; niwa left behind <name> (<state>, <path>)`, one per instance
+# the last find_worker set aside, or nothing when there was none.
+left_behind() {
+    [ -s "$WORK/left.json" ] || return 0
+    jq -r '"; niwa left behind " + (map("\(.name // "an unnamed instance") (\(.state), \(.path // "no path"))") | join(", "))
+        | gsub("[[:cntrl:]]"; "?")' "$WORK/left.json"
+}
+
+# launch_ended: how the launch ended, for a message.
+launch_ended() {
+    if [ "$RC" -eq 124 ]; then
+        printf 'niwa dispatch was stopped at its %s s deadline (DISPATCH_DEADLINE_SECS)' "$DEADLINE"
+    else
+        printf 'niwa dispatch exited %s' "$RC"
+    fi
+}
+
+# launch_failed <who>: why no worker started, and what niwa left behind.
+launch_failed() {
+    if [ "$RC" -eq 124 ]; then
+        printf '%s before a worker started for %s%s' "$(launch_ended)" "$1" "$(left_behind)"
+    else
+        printf 'niwa dispatch failed for %s (exit %s)%s' "$1" "$RC" "$(left_behind)"
+    fi
 }
 
 # write_row <json>: write the topic's row; maps the writer's refusal to exit 8.
@@ -1610,6 +1654,10 @@ if [ "$SUCCESSOR" = 1 ]; then
         1) ;;
         *) die 2 "niwa list can't be read to check $TOPIC is free" ;;
     esac
+    # find_session reads session names alone, and an instance still being
+    # made has none yet.
+    find_worker >/dev/null
+    [ "$?" != 4 ] || die 5 "niwa is still making an instance for $TOPIC: nothing launched beside it"
     bash "$HERE/render-brief.sh" --input "$INPUT" --stdout >/dev/null
     case "$?" in
         0) ;;
@@ -1642,13 +1690,15 @@ if [ "$SUCCESSOR" = 1 ]; then
     case "$?" in
         0) successor_confirm "$NAME" ;;
         1)
+            find_worker >/dev/null
+            [ "$?" != 4 ] || die 6 "$(launch_ended) and niwa is still making an instance for the successor $TOPIC, which stays dispatching"
             successor_failed
             if [ "$RC" -ne 0 ] && grep -q "is wider than the dispatcher's grant:" "$WORK/niwa.err"; then
                 die 11 "niwa refused the successor $TOPIC's grant as wider than this coordinator's own; report the refusal and don't dispatch it again asking for more"
             fi
-            die 4 "niwa dispatch failed for the successor $TOPIC (exit $RC)"
+            die 4 "$(launch_failed "the successor $TOPIC")"
             ;;
-        *) die 6 "niwa dispatch exited $RC and niwa list can't be read; the successor $TOPIC stays dispatching" ;;
+        *) die 6 "$(launch_ended) and niwa list can't be read; the successor $TOPIC stays dispatching" ;;
     esac
 fi
 
@@ -2956,6 +3006,7 @@ if [ "$STATUS" = dispatching ]; then
     case "$?" in
         0) confirm "$NAME" ;;
         1) RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')") ;;
+        4) die 6 "an earlier run left $TOPIC dispatching and niwa is still making an instance for it" ;;
         3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled" ;;
         *) die 6 "an earlier run left $TOPIC dispatching and niwa list can't be read to settle it" ;;
     esac
@@ -2966,6 +3017,7 @@ else
         1) ;;
         # Two rows pair with the topic: one of them may be its worker, so
         # nothing is launched beside it.
+        4) die 5 "niwa is still making an instance for $TOPIC: nothing launched beside it" ;;
         3) die 5 "two or more listed sessions pair with $TOPIC (ambiguous): nothing launched beside them" ;;
         *) die 2 "niwa list can't be read to check $TOPIC is free" ;;
     esac
@@ -3201,7 +3253,8 @@ open_step
 NAME=$(find_worker)
 case "$?" in
     0) confirm "$NAME" ;;
-    3) die 6 "niwa dispatch exited $RC and two or more listed sessions pair with $TOPIC (ambiguous); $TOPIC stays dispatching" ;;
+    4) die 6 "$(launch_ended) and niwa is still making an instance for $TOPIC, which stays dispatching" ;;
+    3) die 6 "$(launch_ended) and two or more listed sessions pair with $TOPIC (ambiguous); $TOPIC stays dispatching" ;;
     1)
         write_row "$(with_status "$ROW" dispatch-failed)"
         case "$RETURN_PATH" in
@@ -3216,9 +3269,9 @@ case "$?" in
         if [ "$RC" -ne 0 ] && grep -q "is wider than the dispatcher's grant:" "$WORK/niwa.err"; then
             die 11 "niwa refused $TOPIC's grant as wider than this coordinator's own; report the refusal and don't dispatch it again asking for more"
         fi
-        die 4 "niwa dispatch failed for $TOPIC (exit $RC)"
+        die 4 "$(launch_failed "$TOPIC")"
         ;;
     *)
-        die 6 "niwa dispatch exited $RC and niwa list can't be read; $TOPIC stays dispatching"
+        die 6 "$(launch_ended) and niwa list can't be read; $TOPIC stays dispatching"
         ;;
 esac

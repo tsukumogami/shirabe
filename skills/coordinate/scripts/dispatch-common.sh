@@ -635,7 +635,8 @@ dc_find_session() {
             return 0
         fi
     done <<EOF
-$(printf '%s' "$list" | jq -r '.[] | select((.session_name | type) == "string") | [.session_name, (.path // "")] | @tsv')
+$(printf '%s' "$list" | jq -r '.[] | select((.session_name | type) == "string")
+    | select(.state != "half-made" and .state != "half-removed") | [.session_name, (.path // "")] | @tsv')
 EOF
     return 1
 }

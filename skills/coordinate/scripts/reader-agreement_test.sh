@@ -200,6 +200,32 @@ eq "gone: the handover records it missing after its re-read" "missing feat-x" "$
 eq "gone: off-path records its instance gone" "0 landed gone" "$(offpath "$OPH")"
 eq "gone: the locator finds no instance" "5 absent instance - topic feat-x" "$(locate feat-x)"
 
+# Half made or half removed: niwa lists the instance with a state and no
+# session name, and it holds no worker. No reader counts it as one; the
+# locator still finds the directory to take down.
+for st in half-made half-removed; do
+    listing "$(jq -nc --arg n "ws+$SX" --arg p "$W/ws+$SX" --arg s "$st" '{name: $n, path: $p, ephemeral: false, accepts_session_messages: false, state: $s}')"
+    mkdir -p "$W/ws+$SX"
+    nojobs
+    new_run "[$HX]"
+    eq "$st: pick frees the slot" "gone stopped:false active:0" "$(pick feat-x)"
+    eq "$st: reconcile host misses it" "missed" "$(rc host feat-x "$HX" | jq -r .state)"
+    eq "$st: reconcile teardown is not confirmed, the directory on disk" "not_confirmed its instance directory is still on disk" \
+        "$(rc teardown feat-x "$HX" | jq -r '"\(.verdict) \(.reason)"')"
+    eq "$st: the handover records it missing after its re-read" "missing feat-x" "$(handover)"
+    eq "$st: off-path records its instance gone" "0 landed gone" "$(offpath "$OPH")"
+    eq "$st: the locator finds the directory left" "0 found instance $W/ws+$SX topic feat-x" "$(locate feat-x)"
+    rm -r "$W/ws+$SX"
+done
+# Still being made: nobody can tell yet, so no reader frees or confirms.
+listing "$(jq -nc --arg n "ws+$SX" --arg p "$W/ws+$SX" '{name: $n, path: $p, state: "being-made"}')"
+new_run "[$HX]"
+eq "being-made: pick reads it unknown and keeps the slot" "unknown stopped:false active:1" "$(pick feat-x)"
+eq "being-made: reconcile host is not verified, saying why" "not_verified niwa is still making its instance" \
+    "$(rc host feat-x "$HX" | jq -r '"\(.status) \(.reason)"')"
+eq "being-made: the handover records it pending" "pending feat-x" "$(handover)"
+listing "$(lrow other-0000eeee "$DID2")"
+
 # Unreadable: the listing fails; the directory still off the disk and no job,
 # so only the listing stands between a reader and a teardown.
 new_run "[$HX]"

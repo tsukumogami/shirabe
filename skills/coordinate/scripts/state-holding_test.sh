@@ -609,6 +609,18 @@ hf --topic delta --retire >/dev/null 2>"$T/err"; rc=$?
     || bad "  ... and one whose cwd is that instance's root" "exit $rc: $(cat "$T/err")"
 nojob 5c6d7e8f
 
+echo "== a dispatch-failed holding whose instance niwa left half made (shirabe#3040) =="
+for st in half-made half-removed; do
+    rm -rf "$T/claude/jobs"
+    retire_seed
+    jq -nc --arg s "$st" '[{name: "tsuku+delta-0123abcd", path: "/ws/tsuku+delta-0123abcd", state: $s}]' >"$NIWA_OUT"
+    hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire removes it with only a $st instance listed" 0 $?
+done
+retire_seed
+echo '[{"name": "tsuku+delta-0123abcd", "path": "/ws/tsuku+delta-0123abcd", "state": "being-made"}]' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire exits 2 while niwa is still making its instance" 2 $?
+echo '[]' >"$NIWA_OUT"
+
 echo "== a dispatch-failed holding retired through the session (shirabe#1612) =="
 # Its own roadmap, so no other live run of the same record is in the way.
 SF=coordinate-roadmap-retire-path-20260927T070000Z

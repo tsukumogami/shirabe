@@ -154,6 +154,27 @@ OUT=$(
 eq "rd_deadline with RD_OUT writes CMD's output there and prints nothing" "rc=0 file=to the file" "$OUT"
 rm -f "$T/rd-out"
 
+echo "== an instance niwa didn't finish making or removing =="
+# unmade <session name> <state>: its row, with no session name, as niwa lists it.
+unmade() { jq -nc --arg n "ws+$1" --arg s "$2" '{name: $n, path: ("/ws/" + $n), ephemeral: false, accepts_session_messages: false, state: $s}'; }
+for st in half-made half-removed; do
+    listing "$(unmade plugin_api-''0000abcd $st)"
+    eq "$st by topic: gone, the row set aside" \
+        "{\"liveness\":\"gone\",\"reason\":\"$st\",\"row\":null,\"left\":[$(unmade plugin_api-''0000abcd $st)]}" \
+        "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api)")"
+    eq "$st by its kept instance name: gone" "gone $st" \
+        "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api '{"instance_name":"ws+plugin_api-''0000abcd"}')" | jq -r '"\(.liveness) \(.reason)"')"
+    listing "$(unmade plugin_api-''0000abcd $st)" "$(row plugin_api-''0000beef)"
+    eq "$st beside a worker: the worker is live, not ambiguous" "live ws+plugin_api-""0000beef false" \
+        "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api)" | jq -r '"\(.liveness) \(.row.name) \(has("left"))"')"
+done
+listing "$(row plugin_api-''0000abcd | jq -c '.state = "half-removed"')"
+eq "a half-removed row that keeps its session name is no worker either" "gone half-removed" \
+    "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api)" | jq -r '"\(.liveness) \(.reason)"')"
+listing "$(unmade plugin_api-''0000abcd being-made)"
+eq "an instance still being made: unknown" '{"liveness":"unknown","reason":"being-made","row":null}' \
+    "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api)")"
+
 echo "== the lines form =="
 # lines <holding-json>: wj_liveness's lines form, each line in brackets.
 lines() {
@@ -172,6 +193,10 @@ eq "  ... the name after the + when the row has no session name" \
     '[live listed][{"name":"ws+plugin_api-''0000abcd","path":"/p"}][plugin_api-''0000abcd][.]' "$(lines "$(hold plugin-api)")"
 listing "$(row other-0000abcd)"
 eq "a gone answer gives a null row and no name" "[gone not-listed][null][][.]" "$(lines "$(hold plugin-api)")"
+listing "$(unmade plugin_api-''0000abcd half-made)"
+eq "a gone answer that set a row aside gives it on the first line" \
+    "[gone half-made [$(unmade plugin_api-''0000abcd half-made)]][null][][.]" "$(lines "$(hold plugin-api)")"
+listing "$(row other-0000abcd)"
 eq "an answer before any read does too" "[unknown dispatching][null][][.]" "$(lines "$(hold plugin-api null dispatching)")"
 eq "the JSON form of an answer before any read is unchanged" '{"liveness":"unknown","reason":"dispatching","row":null}' \
     "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api null dispatching)")"
@@ -404,6 +429,9 @@ eq "a row whose authority.parent_dispatch_id is the manager's dispatch id, and o
 eq "  ... each the identity its row gives" \
     "{\"dispatch_id\":\"$DID3\",\"session_name\":\"stray_disp-""0000c001\",\"instance_name\":\"ws+stray_disp-""0000c001\"}" \
     "$(wj_orphans "$L" "$MIDS" "$HS" | jq -c '.[0]')"
+listing "$(printf '%s' "$O_DISP" | jq -c '.state = "half-made"')" "$(printf '%s' "$O_SESS" | jq -c '.state = "half-removed"')"
+eq "an instance half made or half removed is nobody's worker, so no orphan" "" "$(orphans "$MIDS")"
+listing "$O_DISP" "$O_SESS" "$O_KEPT" "$O_TOPIC" "$O_OTHER" "$O_NONE"
 eq "with no holdings, every row of the manager's is an orphan" \
     "stray_disp-""0000c001 stray_sess-""0000c002 plugin_kept-""0000c003 plugin_topic-""0000c004" "$(orphans "$MIDS" '[]')"
 eq "a holding keeping the row's session name pairs with it" "stray_disp-""0000c001" \
