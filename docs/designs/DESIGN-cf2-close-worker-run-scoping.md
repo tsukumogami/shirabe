@@ -1369,7 +1369,7 @@ read it as they read the phase.
 
 | Outcome | When |
 |---|---|
-| `unknown-topic`, `unreadable`, `bad-decision` | as today. `unreadable` also when niwa's listing can't be read, which today holds the run there, and when a branch whose state the outcome needs can't be |
+| `unknown-topic`, `unreadable`, `bad-decision` | as today. `unreadable` also when niwa's listing can't be read, which today holds the run there, and when a branch whose state the outcome needs can't be. A row whose PLAN can't be determined isn't one of these, since no later read would settle it: its merge counts as one that doesn't finish the unit |
 | `not-landed` (new) | the event claims `landed`, and a pull request is open, none merged onto the default branch, or the one that merged doesn't finish the unit. Also without a claim in that last case, when the worker is listed and no decision is cited |
 | `open-pr` | a pull request is open, the worker is listed and no decision is cited |
 | `landed` | a pull request that finishes the unit merged onto the default branch. Another can still be open here, when the worker is gone or a decision is cited; it is stored as left open, and the decision with it |

@@ -204,7 +204,7 @@ manager's side reads this.
   says nothing else names: no match or several by Verified head, the same-day `/execute` row
   of a takeover, and a merge older than a passed `dispatch_check` that sent nothing. It names a
   row whose merge left its PLAN on the default branch the same way, with the PLAN's path, and one
-  whose PLAN can't be determined
+  whose PLAN can't be determined. The exit closes that last one as `ended` once its worker is gone
 - [ ] A landed or ended unit never appears as executing, in the progress view, in the
   pick facts or in the reconcile report, which keeps a phase list of its own and reads
   a phase it doesn't know as `executing`, not verified
