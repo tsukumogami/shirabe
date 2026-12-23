@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A coordinator has two ways to handle a question from below: settle it or pass
   it up. Nothing records "this is yours to decide", nothing reads whether a
@@ -8,14 +8,29 @@ problem: |
   make, and three workflow steps go to the owner by construction. The texts that
   brief and guide a manager also tell it to ask. So decisions about one lane
   reach the owner, who has less evidence than the manager that asked.
+decision: |
+  Decide in the lane, return what arrives, and check what goes to a person. The
+  brief and guidance name six decisions as the manager's. A new return command
+  closes such a question with no answer recorded. A question on its way to a
+  person declares what it asks and why only a person can answer, and one check
+  judges that on every path. An unconfirmed result is held on its own unit, and a
+  manager can settle a scope question about its own brief under a strict check.
+rationale: |
+  Wording removes most of these questions at the source but can't reach a brief
+  already sent, the return catches what still arrives, and the check catches what
+  nobody would notice. None of them takes a step: a merge still goes through the
+  grant, the checks and GitHub's rules as before, so decisions move down while
+  every permission stays where it is. The wording ships alone and first; the
+  return waits for the fix that lets a run survive a question closed as moot.
 upstream: docs/prds/PRD-tactical-decisions-stay-with-manager.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Tactical decisions stay with the manager
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
