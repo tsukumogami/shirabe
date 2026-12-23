@@ -105,6 +105,7 @@ landing; rm -rf "${KOTO_BOARD_DIR:?}/sessions/$D"; look director 1 director "a d
 says "land it from its own run"
 case "$WHY" in *approv*|*person*|*human*) bad "  ... and asks no person" "$WHY" ;; *) ok "  ... and asks no person" ;; esac
 landing; rm -f "$KOTO_BOARD_DIR/sessions/$S/origin.json"; look director 1 author "no director at all: back to the author"
+bt_decided "$S" mgr fail; look director 1 author "  ... and so when the landing session refused it"
 landing; bt_dispatched "$S" issue_12; bt_decided issue_12 author pass; look director 1 author "a run dispatched by something that isn't a coordinator has no director"
 # Only a run whose recorded role is director decides as one: a manager that
 # dispatched another manager is passed over for the director above it.

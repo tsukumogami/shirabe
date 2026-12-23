@@ -5918,10 +5918,10 @@ refusal; the pull request goes back through verify.
 
 The merge step reads the second look on a workflow change again for itself.
 `awaiting:workflow-change` means no look that counts is recorded at the head,
-and `awaiting:workflow-director` that the change needs your director's
-decision; its stderr says why. Submit `merge: failed` for either: the look is
-given at `goal_fit`, or the director's decision is asked for at `surface`, on
-the next pass. Neither is a merge to make by hand.
+and `awaiting:workflow-director` that the change needs a director's decision,
+or goes back to its author when no director can give one; its stderr says which.
+Submit `merge: failed` for either: the next pass gives the look at `goal_fit`,
+asks for the director's decision at `surface`, or re-briefs the worker. Neither is a merge to make by hand.
 
 ## merge_confirm
 

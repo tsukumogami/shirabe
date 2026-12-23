@@ -414,7 +414,7 @@ esac
 
 # 7b. The second look on a workflow change. GitHub's answer above lists at
 # most 100 files and only a rename's new path, so either of those reads the
-# complete list too.
+# complete list too. The paths are workflow-class.sh's, and row 14's.
 if jq -e '.reviewDecision != "APPROVED" and ((.files // []) | length >= 100 or any(.[]; .changeType == "RENAMED"
         or (.path | strings | startswith(".github/workflows/") or startswith(".github/actions/") or . == "CODEOWNERS" or endswith("/CODEOWNERS"))))' "$MS" > /dev/null; then
     bl_gh "$MS.wfpages" api --method GET "repos/$REPO/pulls/$PR/files?per_page=100" --paginate \

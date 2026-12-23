@@ -641,7 +641,8 @@ if [ "$REVIEW" != APPROVED ]; then
     [ "$FILE_COUNT" -eq "$CHANGED" ] \
         || status_read "the changed-file list has $FILE_COUNT entries but the PR reports $CHANGED"
     # A rename counts on both sides: moving a workflow out of .github/workflows/
-    # changes the gate as much as editing it does.
+    # changes the gate as much as editing it does. /coordinate's
+    # workflow-class.sh and land-check.sh hold the same test of a path.
     TOUCHES_GATE=$(jq '[.[] | .filename, (.previous_filename // empty)]
         | map(select(type == "string"))
         | any(startswith(".github/workflows/") or startswith(".github/actions/")

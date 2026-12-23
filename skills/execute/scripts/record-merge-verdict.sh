@@ -94,6 +94,8 @@ RE_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*
 RE_V_MERGED='^merged$'
 RE_V_PENDING='^pending:(checks|merge-state)$'
 RE_V_MERGEABLE='^mergeable:(squash|merge|rebase):[0-9a-f]{40}$'
+# merge-verdict.sh's grammar, whole: workflow-director comes only under
+# --look-session, which /execute doesn't pass.
 RE_V_AWAITING='^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|workflow-director|merge-method-unresolved)$'
 RE_V_AWAITING_STATE='^awaiting:merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?$'
 RE_V_ERROR='^error:execute:(pr-closed|ready|ci|ci-timeout|status-read)$'

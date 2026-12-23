@@ -60,6 +60,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/workflow-class.XXXXXX") || exit 2
 trap 'rm -rf "$T"' EXIT
 director() { printf 'director %s\n' "$*"; exit 0; }
 
+# The files the row covers. merge-verdict.sh's row 14 and land-check.sh's step
+# 7b hold the same test; a change to one is a change to all three.
 jq -c '.[] | select([.filename, (.previous_filename // empty)] | map(strings)
         | any(startswith(".github/workflows/") or startswith(".github/actions/")
               or . == "CODEOWNERS" or endswith("/CODEOWNERS")))' "$FILES" > "$T/covered" 2> /dev/null \
@@ -133,7 +135,6 @@ END {
         if (body ~ /^- /) { item = 1; body = substr(body, 3); col = in_ + 2; if (body ~ /^ /) no("line " i " is outside the YAML read here") }
         # Leave the keys this line closes.
         while (depth > 0 && (at[depth] > in_ || (at[depth] == in_ && !item))) depth--
-        if (item) while (depth > 0 && at[depth] > in_) depth--
         parent = depth ? path[depth] : ""
         if (match(body, /^[A-Za-z_][A-Za-z0-9_-]*:( |$)/)) {
             key = body; sub(/:.*$/, "", key)
@@ -141,7 +142,7 @@ END {
             nest(item ? in_ : col, item ? "item" : "key")
             if (item) { items++; parent = parent "/-" items; depth++; at[depth] = in_ + 1; path[depth] = parent }
             depth++; at[depth] = col; path[depth] = parent "/" key
-            kind[i] = "key"; where[i] = parent; name[i] = key; value[i] = val; first[i] = item
+            kind[i] = "key"; where[i] = parent; name[i] = key; value[i] = val
             if ((parent, key) in seen) no("line " i " repeats a key")
             seen[parent, key] = i; text[parent "/" key] = val
             if (item) { shape[parent] = "key"; at_col[parent] = col }

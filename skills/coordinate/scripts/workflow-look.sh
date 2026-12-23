@@ -23,7 +23,8 @@
 #   director <why>    the decision of a director above the landing run is
 #                     missing or was refused
 #   author <why>      a director's decision is needed and there is no director
-#                     to make it: the change goes back to its author
+#                     to make it, or the director landing the change can't be
+#                     told from its author: the change goes back to its author
 #
 # A record counts when it is in effect, names this repository, pull request
 # and exact head, was written by a session koto observed, that session holds
@@ -314,7 +315,7 @@ fi
 
 NEED="this change needs a director's recorded decision at this head"
 [ -z "$UNKNOWN" ] || NEED="who wrote the change at this head isn't known ($UNKNOWN), so it needs a director's recorded decision"
-[ "$OWN" != fail ] || [ "$DIRECTOR" = self ] || answer director "the landing session's own recorded look at this head refuses the change, and stands until that session records another"
+[ "$OWN" != fail ] || [ "$DIRECTOR" = self ] || [ "$DIRECTOR" = none ] || answer director "the landing session's own recorded look at this head refuses the change, and stands until that session records another"
 case "$DIRECTOR" in
     self)
         [ -z "$UNKNOWN" ] || answer author "who wrote the change at this head isn't known ($UNKNOWN), and the director landing it can't be told from its author; its worker records a review round at this head"

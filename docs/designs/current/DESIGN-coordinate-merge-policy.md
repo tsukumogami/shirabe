@@ -570,7 +570,10 @@ fails answers nothing, and nothing merges on it.
 A run whose own role is director decides for itself at both levels when it
 didn't write the change. There the missing decision is the landing run's own
 look to give, so the land check goes on to `goal_fit`, where it's recorded, and
-the merge step reads `awaiting:workflow-change` until it is. A standing `fail`
+the merge step reads `awaiting:workflow-change` until it is. When the author
+isn't known, the director landing it can't be told from the author, so its
+decision doesn't count: the change reads `workflow-no-director` until its worker
+records a review round at the head. A standing `fail`
 in either run refuses both levels. No route asks a person to approve a merge.
 `/execute` names no landing run, so it still stops at `workflow-change` and
 hands the pull request to the coordinator that dispatched it.
