@@ -18,9 +18,9 @@
 #            Phases 1, 3 and 4 take from it.
 #   keys     the resume rows, the loop-back phase, the phases it re-enters and
 #            Phase 7 all look for the key that was written.
-#   targets  /plan's Resume Logic has a row that enters each phase the verdict's
-#            loop_target may name, and each key a removal sequence names is in
-#            /plan's own table of keys.
+#   targets  each loop_target the verdict may name has a removal sequence and
+#            a row for that phase in /plan's Resume Logic, and each key a
+#            removal sequence names is in /plan's own table of keys.
 #   counter  every place that compares the verdict's round with the review
 #            counter names the round field, the counter Phase 1 writes and the
 #            two keys they are in, and so does the loop-back that updates it.
@@ -241,14 +241,21 @@ if hand_back loop-back '## Output: Loop-back'; then
             && pass "loop-back: each key a removal sequence names is one of /plan's ($(printf '%s' "$removed" | flat))" \
             || fail "loop-back: the removal sequences name keys /plan's table doesn't have: ${missing:-(no keys found)}"
         targets=$(printf '%s\n' "$written" | sed -n 's/^ *loop_target: <\(.*\)>.*/\1/p' | tr -d '|')
+        missing=""
+        for n in $targets; do
+            grep -q "^### loop_target: $n " "$ROOT_DIR/$loop_file" || missing="$missing $n"
+        done
+        [ -n "$targets" ] && [ -z "$missing" ] \
+            && pass "loop-back: each loop_target has a removal sequence ($(printf '%s' "$targets" | flat))" \
+            || fail "loop-back: no removal sequence for loop_target:${missing:- (the verdict names no targets)}"
         text=$(section "$PLAN/SKILL.md" '### Resume Logic' | grep -E '^(if|else) .*-> ')
         missing=""
         for n in $targets; do
             grep -qE -e "-> (Resume|Start) at Phase $n( |\$)" <<< "$text" || missing="$missing $n"
         done
         [ -n "$targets" ] && [ -z "$missing" ] \
-            && pass "loop-back: /plan's Resume Logic enters each phase loop_target may name ($(printf '%s' "$targets" | flat))" \
-            || fail "loop-back: no row of /plan's Resume Logic enters loop_target:${missing:- (the verdict names no targets)}"
+            && pass "loop-back: /plan's Resume Logic has a row for each phase loop_target may name ($(printf '%s' "$targets" | flat))" \
+            || fail "loop-back: /plan's Resume Logic has no row for loop_target:${missing:- (the verdict names no targets)}"
     else
         fail "loop-back: Phase 6 names no loop-back phase file that exists [$loop_file]"
     fi
