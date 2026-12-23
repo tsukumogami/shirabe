@@ -457,13 +457,20 @@ report_stopped() {
 CHECKS=("eval shape" "script cases" "pipe readers" "mktemp guards")
 CHECK_NOW=""
 CHECK_FAILED="|"
+CHECKS_OVER=0
 # report_stopped_check: on a stop during one of those checks, say which it was
-# and which never started, and print the script cases that had failed: the case
+# and which never started; on a stop before them, say that none started. The
+# summary lists them only once the first has begun. Print the script cases that had failed: the case
 # runner writes each as it ends to $LOG, which goes when this script exits. The
 # other checks print their own failure as they end.
 report_stopped_check() {
-    [ -n "$CHECK_NOW" ] || return 0
     local c later="" past=0 lines=""
+    if [ -z "$CHECK_NOW" ]; then
+        if [ "$CHECKS_OVER" = 1 ] || ! run_part checks; then return 0; fi
+        for c in "${CHECKS[@]}"; do later="$later${later:+, }$c"; done
+        echo "check-skill: stopped before the checks that follow the suites; never started: $later"
+        return 0
+    fi
     for c in "${CHECKS[@]}"; do
         [ "$past" = 0 ] || later="$later${later:+, }$c"
         [ "$c" != "$CHECK_NOW" ] || past=1
@@ -1669,6 +1676,7 @@ else
     fail "mktemp guards: $SKILL_DIR (scripts/check-mktemp-guards.sh)"
 fi
 CHECK_NOW=""
+CHECKS_OVER=1
 fi # the checks part, steps 5 to 8
 
 if [ -n "$FAILURES" ]; then

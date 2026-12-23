@@ -804,8 +804,8 @@ before it.
   `timeout_form` matches is passed over. A test that passes while printing such a line as
   data makes a stopped check `failed`: read the log it names.
   The log is read once the command is gone, so a failure line it printed because it was
-  being stopped counts too. The suite runners leave such lines out for the suites they
-  run. The supervisor can't tell them apart in a plain command's log, and counts them
+  being stopped counts too. The suite runners leave out most such lines for the suites
+  they run, but one a suite prints before its runner first reads the log is counted. The supervisor can't tell them apart in a plain command's log, and counts them
   rather than miss a real failure.
 
   A coverage unit whose local runner was stopped is read from the runner's log. It is
@@ -813,7 +813,8 @@ before it.
   failure; otherwise it is `timed-out-limit`, and `local_ci.reason` says whether the runner
   had passed it, was running it or never started it.
   A finding of the runner's drift check, which it makes before any unit, fails every unit,
-  as it does in a run that ends.
+  as it does in a run that ends with no unit failed. A unit whose definition the commit
+  changes is never started, and is recorded so.
 
 - `progress` — on a record whose `timed_out` is `true`: how far the check got, as `known`,
   the lists `passed`, `failed`, `cut_off` and `not_started` (and `self_skipped` when the

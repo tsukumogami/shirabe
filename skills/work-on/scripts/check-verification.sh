@@ -425,7 +425,7 @@ LINES=$(jq -r '
              elif .progress.known then "; passed: \(.progress.passed | length), cut off: \(.progress.cut_off | names), never started: \(.progress.not_started | names); \(.progress.note)"
              else "; \(.progress.note)" end;
     def stopped: "command \(.id) [\(argv)] ran past its timeout_secs or the total run budget and was killed\(logpart)\(far)";
-    def cause: if ((.suites.failed // []) | length) > 0 then "after suites finished failed: \(.suites.failed | join(", "))"
+    def cause: if ((.suites.failed // []) | length) > 0 then "with a failure in: \(.suites.failed | join(", "))"
                elif .local_ci.reason then "with a failure: \(.local_ci.reason)"
                else "and its log has a failure line" end;
     if .status == "done" or .status == "timed-out" then

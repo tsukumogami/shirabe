@@ -486,7 +486,8 @@
 #     exit, since hosted CI would fail the same way;
 #   - the runner stopped at its bound: it leaves no record, so its log says
 #     how each unit stood (unit_stood). A unit it had failed, or one it was
-#     running whose output already showed a failure: failed. One it had
+#     running whose output already showed a failure: failed, and so is
+#     every unit when its drift check had a finding. Otherwise one it had
 #     passed, was running or never started: timed-out-limit, with `progress`
 #     and `local_ci.reason` saying which. For a runaway, every unit is failed,
 #     as a command;
@@ -1467,8 +1468,10 @@ unit_stood() {
 }
 
 # drift_found: 0 when the runner's drift check, which it makes before it starts
-# any unit, had a finding. That fails every unit of a run that ends (exit 17),
-# so it fails every unit of a stopped one.
+# any unit, had a finding. It fails every unit of a run that ends with no unit
+# failed (exit 17), so it fails every unit of a stopped one, whose other units
+# nobody saw end. A unit whose definition the commit changes (exit 16) isn't
+# read here: the runner never starts it, and its record says so.
 drift_found() {
     LC_ALL=C awk '
         /^local-ci: running / { exit }

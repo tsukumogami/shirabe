@@ -2027,6 +2027,15 @@ else
     sed 's/^/    /' "$WORK/summary.out"
 fi
 
+# The checks that follow the suites aren't in the summary at that stop, so the
+# log says they never started.
+if grep -q '^check-skill: stopped before the checks that follow the suites; never started: eval shape, script cases, pipe readers, mktemp guards$' "$WORK/summary.out"; then
+    pass "a check stopped during its suites says the checks after them never started"
+else
+    fail "a check stopped during its suites is silent on the checks after them"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
 # Stopped after the suites, while the script cases run: a case that had failed
 # is in the log and the summary, and either way the summary says which check
 # was cut off and which never started.

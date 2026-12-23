@@ -1736,8 +1736,9 @@ run_unit() {
 
     echo "local-ci: running $shown" >&2
     CUT_OFF_UNIT=$shown CUT_OFF_LOG=$log
+    # The unit stays the one running until its result line is out, so a stop in
+    # between still reports a failure its output shows.
     unit_exec "$limit" "$maxp" "$log" "$image" "${cmd[@]}" "${argv[@]}"
-    CUT_OFF_UNIT=""
     CONTAINER=""
     if [ "$VL_TIMED_OUT" = true ]; then
         reason="timed out after ${limit}s"
@@ -1748,10 +1749,12 @@ run_unit() {
     else
         PASSED=$((PASSED + 1))
         unit_line "$shown" "$class" passed "$VL_DURATION_SECS" ""
+        CUT_OFF_UNIT=""
         return
     fi
     FAILED=$((FAILED + 1))
     unit_line "$shown" "$class" failed "$VL_DURATION_SECS" "$reason"
+    CUT_OFF_UNIT=""
     quote_tail "$shown" "of its output" "$log" >&2
 }
 
