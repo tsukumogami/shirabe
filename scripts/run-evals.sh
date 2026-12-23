@@ -41,8 +41,8 @@
 # Exit codes (a selection's are script-cases.py's):
 #   0  Every script case run passed, or the selection ran none, and no skill
 #      is uncovered; --list
-#   1  A script case failed or was refused, a skill is uncovered, a usage error in the arguments
-#      this script reads, or --help
+#   1  A script case failed or was refused, a skill is uncovered, a usage error
+#      in the arguments this script reads, or --help
 #   2  A usage error script-cases.py caught, a file it could not read or
 #      write, or no shirabe for the cases (a SHIRABE_BIN that isn't an
 #      executable, or shirabe's source tree with no build it can make)

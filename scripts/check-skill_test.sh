@@ -227,7 +227,7 @@ expect "an eval with neither list non-empty fails, naming it" 1 \
     "eval 'bare' (#2): needs a non-empty \`expectations\` or \`assertions\` list"
 
 new_tree
-write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
+write_evals '{"script_case_exemption": "It hands work to nothing.", "evals": [{"grader": "description", "name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
 run_check
 expect "assertions is accepted in place of expectations" 0
 
@@ -1244,6 +1244,25 @@ printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\
 run_check
 expect "a skill with no evals.json has no script cases of its own" 0 \
     "no case ran: demo: no script case of its own and none hands off to it"
+
+if out_has "exempt: demo: It hands work to nothing."; then
+    pass "  ... and shows the exemption it passes by"
+else
+    fail "  ... and shows the exemption it passes by"
+fi
+
+new_tree
+write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "expectations": ["e"]}]}'
+run_check
+expect "a skill with no script case and no exemption fails the check, named" 1 \
+    "FAIL: script cases: demo is uncovered: no script case and no exemption"
+
+new_tree
+echo 'Then invoke `/caller <topic>`.' >> "$ROOT/skills/demo/SKILL.md"
+mkdir -p "$ROOT/skills/caller"
+run_check
+expect "an exemption on a skill that makes a hand-off fails the check" 1 \
+    "FAIL: script cases: demo is uncovered: its exemption is refused" "skills/demo/SKILL.md:"
 
 new_tree
 rm "$ROOT/scripts/lib/script-cases.py"
