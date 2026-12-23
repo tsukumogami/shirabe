@@ -818,6 +818,34 @@ case "$usage_line" in
     *) bad "the usage line names --local-topic <stated|unstated>" "$usage_line" ;;
 esac
 
+echo "== names no koto session can have =="
+# Absent without asking koto (tsukumogami/shirabe#2953), so the ladder goes on.
+# 249 bytes leaves scope-<topic> possible and explore-<topic> not.
+asked() { # asked <label> <topic> <want: names koto was asked about>
+    local out rc got
+    repo; : >"$STUB_LOG"
+    expect "$1, on koto itself" 10 "$2" none
+    out=$(cd "$R" && KOTO_BIN="$STUB" TMPDIR="$PT" bash "$S" --topic "$2" --intent none 2>&1); rc=$?
+    got=$(sed -n 's/^context exists \([a-z]*\)-.*/\1/p' "$STUB_LOG" | sort -u | tr '\n' ' ')
+    if [ "$rc $got" = "10 $3" ]; then ok "$1: exit 10, asked about [$3]"; else bad "$1: exit 10, asked about [$3]" "got $rc, asked [$got]: ${out:0:300}"; fi
+}
+asked "an over-long scope-<topic>" "$(printf '%0250d' 0)" ""
+asked "an over-long explore-<topic> alone" "$(printf '%0249d' 0)" "scope "
+# A host can have en_US.UTF-8 and still refuse a letter outside ASCII, as macOS
+# does, so this asks the topic pattern itself.
+LETTER=$(printf 'caf\303\251')
+if LC_ALL=en_US.UTF-8 bash -c '[[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]' _ "$LETTER" 2>/dev/null; then
+    LC_ALL=en_US.UTF-8 asked "a letter outside ASCII" "$LETTER" ""
+else
+    echo "note: the topic pattern refuses a letter outside ASCII here, so its case expects that"
+    repo; : >"$STUB_LOG"
+    out=$(cd "$R" && LC_ALL=en_US.UTF-8 KOTO_BIN="$STUB" TMPDIR="$PT" bash "$S" --topic "$LETTER" --intent none 2>/dev/null); rc=$?
+    got="$rc $out$(cat "$STUB_LOG")"
+    if [ "$got" = "2 row=2 cannot-tell" ]; then ok "a letter outside ASCII: refused by the pattern, koto not asked"; else bad "a letter outside ASCII: refused by the pattern, koto not asked" "got ${got:0:300}"; fi
+fi
+repo
+STUB_KEYS="scope-$(printf '%0249d' 0):work/state.md" KOTO_BIN="$STUB" expect "only the hand-off is absent: scope-<topic>'s state is still read" 25 "$(printf '%0249d' 0)" none
+
 echo "== the probe's text =="
 if grep -nE 'pkill +-f|killall|pgrep +-f' "$S" | grep -v '^[0-9]*:[[:space:]]*#' >/dev/null; then
     bad "the kill never matches by name" "$(grep -nE 'pkill +-f|killall|pgrep +-f' "$S")"

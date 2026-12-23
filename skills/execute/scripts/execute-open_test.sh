@@ -13,6 +13,9 @@
 #     exit 64 and no koto call
 #     a multi-pr PLAN: error=multi-pr, exit 64, no koto call, /work-on named;
 #     a single-pr PLAN is not refused and reaches koto
+#     a slug too long for a session name is no session: no lock, no koto
+#     status and no `koto status ... failed` line, and the open goes to koto
+#     init, which refuses it
 #     the pairs a stub koto is handed: without the review-level flags exactly
 #     PLAN_DOC, PLAN_SLUG, PLUGIN_ROOT, MERGE and PAUSE_BEFORE_FINALIZE, as
 #     before the flags existed; --review-floor= and --review-ceiling= add one
@@ -220,6 +223,52 @@ rm -f "$FIXREPO/docs/plans/PLAN-multi.md" "$FIXREPO/docs/plans/PLAN-single.md"
 OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$PATH" bash "$OPEN" "$WORK/missing.json" 2>/dev/null)
 [ $? -eq 64 ] && [ ! -s "$WORK/stub.log" ] && pass "own refusal: a missing tokens file" \
     || fail "missing tokens file"
+
+# A slug whose execute-<slug> no session can have (tsukumogami/shirabe#2953),
+# against a koto that answers its status not found and one that refuses it. The
+# open runs under a time limit: it once waited forever for a lock file whose
+# name was too long to create. The script's slug check already refuses letters
+# outside ASCII, so length is the one way past it.
+LONG_BIN="$WORK/long-bin"
+mkdir -p "$LONG_BIN"
+cat > "$LONG_BIN/koto" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${KOTO_STUB_LOG:?}"
+if [ "${1-}" = status ]; then
+    if [ -n "${KOTO_STUB_GUARDED-}" ]; then
+        printf '{"code":"invalid_session","command":"status","error":"invalid session name: %s"}\n' "$2"
+    else
+        printf '{"command":"status","error":"workflow '"'%s'"' not found"}\n' "$2"
+    fi
+fi
+exit 2
+STUB
+chmod +x "$LONG_BIN/koto"
+LONG_SLUG=$(printf '%0300d' 0)
+for guarded in "" 1; do
+    label="an over-long slug, koto status ${guarded:+refusing the name}"
+    [ -n "$guarded" ] || label="${label}answering not found"
+    : > "$WORK/stub.log"
+    tokens '["docs/plans/PLAN-'"$LONG_SLUG"'.md"]'
+    (cd "$FIXREPO" && KOTO_STUB_GUARDED="$guarded" KOTO_STUB_LOG="$WORK/stub.log" PATH="$LONG_BIN:$PATH" \
+        exec bash "$OPEN" "$TOKENS" >"$WORK/long.out" 2>"$WORK/stderr") &
+    open_pid=$!
+    waited=0
+    while kill -0 "$open_pid" 2>/dev/null && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited + 1)); done
+    if kill "$open_pid" 2>/dev/null; then
+        wait "$open_pid" 2>/dev/null
+        fail "$label: still running after 30s, koto calls [$(cut -c1-60 "$WORK/stub.log")]"
+        continue
+    fi
+    wait "$open_pid"
+    RC=$?
+    if [ "$RC" -ne 0 ] && grep -q "^init execute-$LONG_SLUG " "$WORK/stub.log" \
+        && ! grep -q '^status ' "$WORK/stub.log" && ! grep -q 'koto status' "$WORK/stderr"; then
+        pass "$label: no session, no status read, and koto init refuses it"
+    else
+        fail "$label: exit $RC, out [$(cat "$WORK/long.out")], koto calls [$(cut -c1-60 "$WORK/stub.log")], stderr [$(cat "$WORK/stderr")]"
+    fi
+done
 
 # The pairs the tokens become, read from a stub that keeps a copy of the vars
 # file koto would have been handed (koto-open.sh removes the original). With

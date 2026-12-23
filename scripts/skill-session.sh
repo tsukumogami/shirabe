@@ -337,6 +337,8 @@ KOTO_OPEN="$SCRIPT_DIR/koto-open.sh"
 FLOOR_CHECK="$SCRIPT_DIR/assert-koto-floor.sh"
 # shellcheck source=lib/dispatch-link.sh
 . "$SCRIPT_DIR/lib/dispatch-link.sh" || exit 64
+# shellcheck source=lib/session-name.sh
+. "$SCRIPT_DIR/lib/session-name.sh" || exit 64
 # The nested scripts run under this same bash, so a run on the bash 3.2 floor
 # stays there.
 BASH_BIN="${BASH:-bash}"
@@ -581,6 +583,10 @@ check_area() {
 # A "not found" inside another error, or the exact text with a `code`, is not
 # the not-found reply.
 #
+# A name no koto session can have (scripts/lib/session-name.sh) is absent and
+# koto isn't asked, since some versions refuse it (tsukumogami/shirabe#2953).
+# SRC is then 2, as for the not-found reply, and SOUT is empty.
+#
 # A session koto removed at its terminal is absent. A koto that keeps finished
 # records (tsukumogami/koto#355) answers for one from the record: exit 0,
 # "removed": true, the final state and the result. An older koto answers "not
@@ -594,6 +600,10 @@ SSTATE=""; SERR=""; SRC=0; SOUT=""; SREFUSED=0
 session_state() {
     local out rc=0 term nf
     SSTATE=""; SERR=""; SREFUSED=0
+    if ! session_name_ok "$1"; then
+        SRC=2; SOUT=""; SSTATE=absent
+        return 0
+    fi
     out=$("$KOTO" status "$1" 2>/dev/null) || rc=$?
     SRC="$rc"; SOUT="$out"
     case "$rc" in
@@ -1576,6 +1586,11 @@ cmd_import() {
 $(import_templates "$set")
 EOF_TEMPLATES
     for name in $(import_names "$set" "$topic"); do
+        # No source holds a session under a name koto can't have.
+        if ! session_name_ok "$name"; then
+            printf 'skipped=%s reason=not-found\n' "$name"
+            continue
+        fi
         rc=0
         out=$("$KOTO" session import "$name" --from "$from" 2>/dev/null) || rc=$?
         if [ "$rc" -eq 0 ] \

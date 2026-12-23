@@ -18,7 +18,8 @@
 #             printed; a session koto removed at its terminal still reports
 #             its state; koto's not-found answer is `absent`; garbage, a state
 #             outside the pattern, and any other failure are `unreadable`; a
-#             failed context add exits 66
+#             name no session can have is `absent` on a koto that answers not
+#             found and on one that refuses it; a failed context add exits 66
 #   waiting   a session at done_waiting with outcome waiting and a question
 #             still open writes execute_waiting=yes and the open questions
 #             (closed ones left out) and prints them; every question closed,
@@ -56,11 +57,17 @@ cp "$STUBS/koto" "$BIN/koto-context"
 chmod +x "$BIN/koto-context"
 # The stand-in: `koto status <name>` from $STATUS_ANSWERS/<name> (first line
 # the exit code, the rest stdout); a name with no file answers as koto does
-# for one that never existed. Every other call is the context stand-in's.
+# for one that never existed. With KOTO_GUARDED set, a name over 255 bytes or
+# with a character outside koto's is refused, as koto does from
+# tsukumogami/koto#1169 on. Every other call is the context stand-in's.
 cat >"$BIN/koto" <<'STUB'
 #!/usr/bin/env bash
 if [ "${1:-}" = status ]; then
     printf '%s\n' "$*" >>"$KOTO_STORE/calls"
+    if [ -n "${KOTO_GUARDED:-}" ] && (LC_ALL=C; [ "${#2}" -gt 255 ] || case "$2" in *[!A-Za-z0-9._~-]*) ;; *) false ;; esac); then
+        printf '{"code":"invalid_session","command":"status","error":"invalid session name: %s"}\n' "$2"
+        exit 2
+    fi
     f="$STATUS_ANSWERS/${2:-}"
     if [ -f "$f" ]; then
         rc=$(sed -n 1p "$f")
@@ -223,6 +230,34 @@ status_answer execute-t1 2 '{"error":"permission denied"}'
 run lost --topic "$TOPIC" --session "$SESS"
 eq "an exit 2 that is not koto's not-found: unreadable" unreadable "$(key execute_state)"
 
+# A topic whose execute-<topic> no session can have: too long everywhere, and,
+# where the topic pattern lets it through, a letter outside ASCII
+# (tsukumogami/shirabe#2953). A host can have en_US.UTF-8 and still refuse the
+# letter, as macOS does, so LETTER_PASSES asks the pattern itself; refused, it is
+# the usage error and koto isn't asked.
+LONG=$(printf '%0300d' 0)
+LETTER=$(printf 'caf\303\251')
+LETTER_PASSES=""
+if LC_ALL=en_US.UTF-8 bash -c '[[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]' _ "$LETTER" 2>/dev/null; then LETTER_PASSES=1; fi
+[ -n "$LETTER_PASSES" ] || echo "note: the topic pattern refuses a letter outside ASCII here, so its cases expect the usage error"
+for guarded in "" 1; do
+    on=${guarded:+a koto that refuses the name}
+    on=${on:-a koto that answers not found}
+    export KOTO_GUARDED="$guarded"
+    reset
+    run lost --topic "$LONG" --session "$SESS"
+    eq "an over-long name, $on: absent" "0 execute_state=absent absent" "$RC $OUT $(key execute_state)"
+    reset
+    : >"$KOTO_STORE/calls"
+    LC_ALL=en_US.UTF-8 run lost --topic "$LETTER" --session "$SESS"
+    if [ -n "$LETTER_PASSES" ]; then
+        eq "a letter outside ASCII, $on: absent" "0 execute_state=absent absent" "$RC $OUT $(key execute_state)"
+    else
+        eq "a letter outside ASCII, $on: refused by the pattern, koto not asked" "64 " "$RC $OUT$(cat "$KOTO_STORE/calls")"
+    fi
+done
+unset KOTO_GUARDED
+
 reset
 OUT=$(cd "$R" && PATH="$BIN:$PATH" KOTO_TICK_SESSION= KOTO_FAIL_ADD=1 bash "$S" lost --topic "$TOPIC" --session "$SESS" 2>/dev/null)
 eq "a failed context add: exit 66" 66 "$?"
@@ -300,7 +335,7 @@ for args in "bogus --topic t1 --session s" "handover --session s" "handover --to
     "handover --topic t1 --session bad/name" "handover --topic t1 --session s --store bogus" \
     "lost --topic t1 --session s --store session" "waiting --topic t1 --session s --store session" \
     "handover --topic t1 --topic t1 --session s" \
-    "lost --topic t1 --extra x"; do
+    "lost --topic t1 --extra x" "handover --topic t1 --session $(printf '%0256d' 0)"; do
     : >"$KOTO_STORE/calls"
     # shellcheck disable=SC2086
     (cd "$R" && PATH="$BIN:$PATH" KOTO_TICK_SESSION= bash "$S" $args >/dev/null 2>&1)

@@ -545,8 +545,9 @@ scripts/handoff-brief.sh read [--session <name>]
 `write` stores one brief as `brief/brief.md` in the session's koto session,
 and the exact bytes of each named file that fits the inline size at
 `brief/files/<sha256>`. `end` is a run's end, `stop` a session stopping
-before its run ends, and `park` a stop that holds the instance until a later
-`resume`. The brief has a fixed layout:
+before its run ends, and `park` a stop until a later `resume`, which holds the
+instance where a cleanup tool reads the keep record. The brief has a fixed
+layout:
 
 ```markdown
 # Handoff brief
@@ -676,8 +677,8 @@ Each of these exits 1, names the cause, and writes no key:
   over the record cap;
 - a keep record path that is relative with no `--instance`, whose directory
   doesn't exist or is a symlink, or that is itself a symlink or not a regular
-  file, and an existing record that isn't one JSON object (left byte for byte
-  as it was);
+  file, and an existing record that isn't one JSON object or that has a
+  `schema` field (left byte for byte as it was);
 - a keep record lock another writer holds (see the keep record below).
 
 A 40-hex git commit id or a 64-hex sha256 is not a secret shape and is never
@@ -718,15 +719,53 @@ checks it against each rule's source.
 
 ### The keep record
 
-The keep record tells whatever removes instances what a brief still needs. It
-is optional and has no fixed place: `write` and `resume` touch one only when
-given a path, by `--keep-record <path>` or by `HANDOFF_KEEP_RECORD`, and the
-argument wins over the environment. A workspace opts in by setting
-`HANDOFF_KEEP_RECORD` once in its own configuration, for example to the file
-its instance cleanup reads. A relative path resolves against `--instance`,
-and is refused when there is no `--instance`. With no path, no record is
-written anywhere, the brief's Files section is the one list, and a park
-holds nothing outside koto.
+The keep record tells a cleanup tool that reads it what a brief still needs.
+It is optional and has no fixed place: `write` and `resume` touch one only
+when given a path, by `--keep-record <path>` or by `HANDOFF_KEEP_RECORD`, and
+the argument wins over the environment. A workspace opts in by setting
+`HANDOFF_KEEP_RECORD` once in its own configuration. A relative path resolves
+against `--instance`, and is refused when there is no `--instance`. With no
+path, no record is written anywhere, the brief's Files section is the one
+list, and a park holds nothing outside koto.
+
+The record has its own shape, shown below, and it works only with a tool
+written or configured to read that shape. Set a path only when your
+workspace's cleanup is such a tool, and test the pair before you rely on it:
+a tool that expects another format may refuse the record, and one that
+refuses it may keep every instance that holds one. We know of no released
+cleanup tool that reads it today.
+
+**niwa can't read this record.** niwa's instance cleanup reads
+`.niwa/keep.json` in its own format, `niwa.keep/v1` (as of niwa v0.67.12),
+and keeps an instance whose record it can't read, even after the work is
+finished. In a niwa workspace, leave `HANDOFF_KEEP_RECORD` unset. Don't point
+it at another file in the instance either: niwa counts a loose file there as
+work to keep. The brief still carries its inline files in koto. It doesn't
+carry a file it names by reference, and by default niwa may delete one in the
+job's scratch directory along with the session. Copy such a file somewhere
+durable, or name it in niwa's own record, which can also hold the whole
+instance. Neither lasts forever: niwa keeps a named file for a limited time
+after it removes the instance, and a hold ends once someone works in the
+session again after the record's `written_at`. See "The keep record" in
+niwa's `docs/guides/ephemeral-session-instances.md`.
+
+If an instance is already kept this way, look at its `.niwa/keep.json` before
+you change it:
+
+- **It has fields this script doesn't write**, such as `schema`, `owner` or
+  `reason`. Someone else wrote a record there first, and an earlier version of
+  this script may have replaced its `protects` and `files`. Copy any file under
+  `files` with `"inline": false` that you still need somewhere durable. Ask
+  whoever wrote the record, then correct it to niwa's format. If it held the instance, put
+  `"protects": ["instance"]` back and set `written_at` to the current time.
+  With an older time, niwa treats the hold as ended if someone has worked in
+  the session since.
+- **It has only this script's fields**, and `written_by` is
+  `handoff-brief.sh`. Before you delete it, check that you no longer need the
+  instance, any file under `files` with `"inline": false`, or anything else in
+  the job's scratch directory. niwa keeps all of that scratch while a record
+  is there. Once the record is gone, niwa judges the instance without it, and
+  by default it may delete the scratch.
 
 The record is a JSON object. These are the fields the script owns:
 
@@ -756,9 +795,12 @@ fields, keeping every other field another tool put there. It writes the
 result with jq to a temporary file in the record's own directory under
 `umask 077`, sets it to mode 0600 and renames it over the record, so a reader
 sees the old record or the new one and never a part. An existing record that
-isn't one JSON object is refused and left byte for byte as it was. jq and
-perl are needed only when a record path is given; without either on `PATH`
-that call exits 2.
+isn't one JSON object is refused and left byte for byte as it was. So is one
+with a top-level `schema` field: it declares another tool's format, and these
+fields could make it unreadable to that tool or release a hold it states. The
+whole call is refused, so rerun it with no record path (or another one) to
+store the brief. jq and perl are needed only when a record path is given;
+without either on `PATH` that call exits 2.
 
 The record lock is a directory, `<record>.lock`, made with `mkdir` beside the
 record (macOS has no `flock`). It holds one line, `<pid> <host>`, for the
@@ -801,7 +843,9 @@ session as working again:
   `protects` unless the record's `files` names a by-reference file, and
   leaves `files` as written, since the named files stay named after the work
   resumes. If the record write fails, `resume` exits 2 and puts
-  `brief/resumed` back as it was.
+  `brief/resumed` back as it was. A record with a `schema` field is refused
+  as `write` refuses it, and nothing is stored; run `resume` with no record
+  path to mark the session.
 
 The record isn't deleted to void a hold: that would drop the named files.
 
