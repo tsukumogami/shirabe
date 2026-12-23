@@ -353,8 +353,9 @@ lib_open_target() {
 # coordinator's word alone (shirabe#2726): state-stored-set.sh refuses a
 # rewrite naming another seat without --intervention dispatcher|person, a
 # change from above that its entry records. OPEN_TARGET is the seat from the
-# REPORTS_TO variable alone, fixed when the run opened: an entry recorded
-# with no target of its own falls back to it, never to a row written since.
+# REPORTS_TO variable alone, fixed when the run opened: an entry with no
+# target of its own, and no seat in its decided_by (entry_seat), falls back to
+# it, never to a row written since.
 lib_escalation_target() {
     local d row
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-target.XXXXXX") || lib_die2 "no scratch directory"

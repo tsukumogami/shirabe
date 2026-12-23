@@ -939,8 +939,9 @@ succession keeps while it rewrites the address, is what entries match on. A
 bare `<name>`, or no row, falls back to the REPORTS_TO variable
 (`coordinator <topic>`), and to `a person` without one. An answer's Decided by
 is that seat alone; a final decider further up is kept in its evidence line.
-An entry recorded with no Target falls back to the seat from REPORTS_TO
-alone, fixed when the run opened, never to the row.
+An entry recorded with no Target takes the seat its Decided by names, when it
+names one, and else the seat from REPORTS_TO, fixed when the run opened, never
+the row.
 
 The seat doesn't move on the coordinator's own rewrite. `state-stored-set.sh
 --run reports-to` refuses (65) a write that stands for another seat than the
@@ -951,9 +952,10 @@ call's succession) and a bare name renamed keep the seat and write. With no
 row yet, a first row naming a seat is refused when an entry was already
 escalated to another; when the run opened with `--reports-to` and the row
 names another seat; and when it opened reporting to a person with no
-dispatched-by link. A link added with `koto session link` once the run has left
-`start` closes a `reports-to-unsourced` gap but doesn't let a first row
-through, since the coordinator can write one itself. koto's log doesn't say who
+dispatched-by link. A link added once the run has left `start`, with
+`koto session link` or a restart's `--dispatched-by`, closes a
+`reports-to-unsourced` gap but doesn't let a first row through, since the
+coordinator can write one itself. koto's log doesn't say who
 wrote a link, so one added before the run's first tick counts as the opener's,
 and so does one a run added late, in the successor that carries it over with no
 row yet. The opener's link holds the dispatcher's
