@@ -1014,15 +1014,18 @@ with the command in `moot_command` (below). A question already waiting on a
 person is left there. So is a raiser's own question once it waits on another
 session: that session passes it up, not the raiser. A raiser closes its own by
 withdrawing it, so the refusal names `withdraw` to it, and for a question
-waiting on a person, and carries no `moot_command`. To a session that is neither
-the raiser nor the one the question waits on, the refusal says koto takes these
-commands only if it continues that one. `outside-scope` reserves nothing.
+waiting on a person, and carries no `moot_command`. When the question waits on
+one session and another that isn't its raiser tries to settle it, the refusal
+says these commands are only for a session that continues that one.
+`outside-scope` reserves nothing.
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to
 the new one (`koto session chain` links the two coordinators after a fenced
 takeover, not the raiser); the refusal then says koto doesn't show the entry's
-session standing above the settling one, and is otherwise the refusal the old
+session above the settling one and still running in its own place. While the
+question still waits on the old coordinator, it also says its commands are only
+for a session that continues that one. The rest is the refusal the old
 coordinator gets.
 
 One ground doesn't stop the settle: one recorded by a session above the
@@ -1072,7 +1075,7 @@ The limits: only a ground koto lists for the question can be found.
   all. `settle` skips the first and never receives the second, so a ground in
   either isn't seen.
 - A run replaced only by a brief, with no fence and no carry, leaves no record
-  of it. While the old run is still running and the new one was dispatched
+  of it that `settle` reads. While the old run is still running and the new one was dispatched
   under it, the old one's ground reads as recorded above.
 
 `--owner-note` records what was relayed as the owner's word inside the
@@ -1108,8 +1111,8 @@ Refusals:
   `verified` (with koto's `reading`); a ground reserved for the owner, recorded
   by any session but one koto shows above this one, still running and not taken
   over (field `ground`, with `moot_command` unless `--moot` would be refused
-  before koto is asked), or a history entry koto can't be asked about or doesn't show the decision of
-  (field `ground`);
+  before koto is asked), a history entry koto can't be asked about or doesn't
+  show the decision of, or a history with no list of entries (field `ground`);
   `--owner-note` on a question waiting on a person; `--what` with an
   identity, or a claim with no identity missing `--what` or `--owner-note`;
   `--moot` with no `--owner-note` (field `owner_note`), on a question waiting

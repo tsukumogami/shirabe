@@ -120,9 +120,9 @@ stays there, and a raiser whose question waits on another session leaves it to
 that session. It doesn't matter which session recorded the ground, so a
 coordinator that took over from another is refused as the old one was. Only a
 recorded ground is found. A ground nobody wrote down doesn't stop the settle.
-Neither does one recorded only above the settling session, and then only when
-koto shows that the session that recorded it is above and still running in its
-own place; when koto can't show both, the ground holds. So the sorting in step 3
+A ground recorded only above the settling session doesn't stop it either, but
+only when koto shows that the session that recorded it is above and still
+running in its own place; when koto can't show both, the ground holds. So the sorting in step 3
 still rests on the session applying it.
 
 A ground reserves the choice for the owner, not the question's closing. When

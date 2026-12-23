@@ -807,7 +807,10 @@ fn a_reserved_ground_by_a_session_off_the_question_chains_refuses_the_settle() {
     assert_eq!(j["error"]["ground"], json!("changes-scope"));
     assert_eq!(j["error"]["recorded_by"], json!("sibling:000000000009"));
     let msg = j["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("doesn't show standing above manager"), "{msg}");
+    assert!(
+        msg.contains("doesn't show above manager and still running"),
+        "{msg}"
+    );
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
@@ -1032,15 +1035,15 @@ fn a_raiser_closes_its_question_on_an_owner_answer_past_its_dispatchers_ground()
 
 #[test]
 fn a_raiser_refused_on_a_ground_is_told_to_leave_a_question_that_moved_up() {
-    // koto takes a pass-up only from the session a question waits on, so
-    // the raiser is told where it waits; a raiser still holding it passes it
-    // up. Nobody is told to pass up a question already waiting on a person,
+    // The session a question waits on is the one to pass it on, so its
+    // raiser is told where it waits; a raiser still holding it passes it up. Nobody is told to pass up a question already waiting on a person,
     // and nobody is given a moot close that settle would refuse.
     for (session, addressee, holds) in [
         ("w2", "person:owner", false),
         ("manager", "person:owner", false),
         ("w2", "session:manager", false),
         ("w2", "session:w2", true),
+        ("w2", "anchor:w2", true),
     ] {
         let s = setup_with(addressee, &entry("attempt", "w2", "000000000004"));
         show_reason(&s, "w2", "000000000004", "ground: changes-scope");
@@ -1061,6 +1064,42 @@ fn a_raiser_refused_on_a_ground_is_told_to_leave_a_question_that_moved_up() {
         assert!(j["error"].get("moot_command").is_none(), "{addressee}: {j}");
         assert!(s.writes().is_empty(), "{:?}", s.writes());
     }
+}
+
+#[test]
+fn a_session_the_question_waits_on_is_told_to_pass_it_up_by_name_or_as_an_anchor() {
+    for addressee in ["session:manager", "anchor:manager"] {
+        let s = setup_with(addressee, &entry("attempt", "w2", "000000000004"));
+        show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+        let out = plain_settle(&s).output().unwrap();
+        let j = refused(&out, "ground");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("Pass it up"), "{addressee}: {msg}");
+        assert!(!msg.contains("leave it there"), "{addressee}: {msg}");
+        assert!(j["error"]["moot_command"].is_string(), "{addressee}: {j}");
+    }
+}
+
+#[test]
+fn a_binding_ground_after_an_exempt_one_still_refuses_the_settle() {
+    // director stands above manager and is running, so its ground alone
+    // leaves the settle to koto. The raiser's, listed after it, does not.
+    let s = setup_with(
+        "session:manager",
+        &[
+            entry("attempt", "director", "000000000007"),
+            entry("attempt", "w2", "000000000004"),
+        ]
+        .join(","),
+    );
+    show_reason(&s, "director", "000000000007", "ground: changes-scope");
+    plain_settle(&s).assert().success();
+    let before = s.writes().len();
+    show_reason(&s, "w2", "000000000004", "ground: outward-facing");
+    let out = plain_settle(&s).output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    assert_eq!(e["recorded_by"], json!("w2:000000000004"), "{e}");
+    assert_eq!(s.writes().len(), before, "{:?}", s.writes());
 }
 
 #[test]
@@ -1086,11 +1125,13 @@ fn a_history_with_no_session_id_or_no_entries_stops_the_settle() {
     let s = setup("session:manager");
     let file = "history/sid-w2_000000000005";
     let with = std::fs::read_to_string(s.data.join(file)).unwrap();
-    s.write(file, with.replace(r#","entries":[]"#, ""));
-    let out = plain_settle(&s).output().unwrap();
-    let msg = refused(&out, "ground")["error"]["message"].to_string();
-    assert!(msg.contains("no list of entries"), "{msg}");
-    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    for entries in ["", r#","entries":null"#] {
+        s.write(file, with.replace(r#","entries":[]"#, entries));
+        let out = plain_settle(&s).output().unwrap();
+        let msg = refused(&out, "ground")["error"]["message"].to_string();
+        assert!(msg.contains("no list of entries"), "{entries}: {msg}");
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+    }
 }
 
 #[test]

@@ -423,15 +423,16 @@ fn a_settle_in_a_run_with_sixty_anchors_walks_only_the_question_chains() {
 fn a_long_history_is_read_for_grounds_within_the_budget() {
     // Sixty entries, half a second each to show: one after another that is
     // 30 seconds, past the 20-second budget. No chain is walked for them.
-    // Eight at once is eight rounds, so four seconds is the least it takes:
-    // less would mean more than eight ran together.
+    // Eight at once is eight rounds, four seconds, and the basis is one more
+    // read after them: 4.5 seconds is the least it takes, and less would mean
+    // more than eight ran together.
     let s = long_chain_store("0");
     s.write("slow", "decisions show|0.5\n");
     let t = Instant::now();
     s.cmd(&SETTLE).assert().success();
     let took = t.elapsed();
     assert!(took < Duration::from_secs(15), "settle took {took:?}");
-    assert!(took >= Duration::from_secs(4), "settle took {took:?}");
+    assert!(took >= Duration::from_millis(4500), "settle took {took:?}");
     assert_eq!(origin_reads(&s), vec!["session origin w2"]);
     let shown = s
         .log()

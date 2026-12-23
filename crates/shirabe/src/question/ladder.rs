@@ -646,8 +646,8 @@ fn shows_decision(shown: &Value, session: &str, session_id: &str, id: &str) -> b
 /// Every counted entry costs one read, at most [`koto::READ_POOL`] at a time,
 /// and none costs a walk: the settling session's own chain is walked once,
 /// and only when a ground was found that isn't at or below it on the
-/// question's chains. Each session above whose ground was found then costs `koto::in_place`'s reads, at most
-/// three, once. An entry that can't be read stops the settle, named, since it
+/// question's chains. Each session above whose ground was found then costs
+/// `koto::in_place`'s reads, at most three, once. An entry that can't be read stops the settle, named, since it
 /// may hold a ground; so does one koto answers for without its decision
 /// (`shows_decision`).
 fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failure> {
@@ -933,26 +933,29 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             let place = match unread {
                 _ if below => format!("at or below {}", i.session),
                 None => format!(
-                    "in a session koto doesn't show standing above {}",
+                    "in a session koto doesn't show above {} and still running in its own place",
                     i.session
                 ),
                 Some(e) => format!(
-                    "in a session koto doesn't show standing above {} (a read failed: {})",
+                    "in a session koto doesn't show above {} and still running in its own place (a read failed: {})",
                     i.session,
                     e.trim_end()
                 ),
             };
             // A question waiting on a person is where the ground sends it, and
-            // a pass-up could move it back down; koto takes none anyway from a
-            // raiser whose question moved up. A moot close is refused for both
+            // a pass-up could move it back down. koto would take a pass-up from
+            // the raiser even after the question moved up, so none is offered:
+            // the session it waits on is the one to pass it on. A moot close is refused for both
             // (`moot_checks`), and for every raiser. Any other session has both
-            // taken only when the question waits on it or on a run it continues.
-            let leave = addressee.starts_with("person:")
-                || (i.session == raiser && addressee != format!("session:{raiser}"));
+            // taken only when the question waits on it, by name or as an
+            // anchor, or on a run it continues.
+            let waits_on_it = addressee == format!("session:{}", i.session)
+                || addressee == format!("anchor:{}", i.session);
+            let leave = addressee.starts_with("person:") || (i.session == raiser && !waits_on_it);
             let next = if leave {
                 format!("It already waits on {addressee}: leave it there until it is answered")
             } else {
-                let holds = if addressee == format!("session:{}", i.session) {
+                let holds = if waits_on_it {
                     String::new()
                 } else {
                     format!("It waits on {addressee}, so what follows is only for a session that continues that one; otherwise leave it there. ")
