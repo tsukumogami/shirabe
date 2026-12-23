@@ -278,14 +278,15 @@ person's ruling (`settle --moot`, step 2).
 After the owner chose in the prompt:
 
 ```bash
-shirabe question answer <identity> --in <session>
+shirabe question answer <identity>
 ```
 
-`--in` is the session the prompt was opened from, never the one that raised
-the question: koto records an answer where it was given. Left off, or naming
-the raiser, the command records it in this harness session's anchor and says
-so (`redirected_from` names the raiser it stepped around), so a person in
-the raising session answers there too. It finds the
+Leave `--in` off: the command finds this harness session's own place to
+record the answer and says so (`recorded_in`). `answer` takes `--in` as the
+session the prompt was opened from, never the one that raised the question:
+koto records an answer where it was given. Naming the raiser records it in
+this harness session's anchor instead (`redirected_from` names the raiser it
+stepped around), so a person in the raising session answers there too. It finds the
 question-tool call in this harness session's record that carried
 the question's text and options and hands koto the pointer; koto checks the call against
 the stored question and records `person:owner` only if it matches. Nothing
@@ -321,10 +322,12 @@ relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
-the write ran out of time and nothing was written. The answer is owed, never
+the write ran out of time, or for `answer` that koto's combined read left out
+part of the tree, and nothing was written. The answer is owed, never
 done: tell the person their answer is kept and not yet recorded, keep the
-printed `retry_command`, and run it once koto answers, from the same session
-for `answer` (`retry_from: harness_session`). Don't ask the person again and
+printed `retry_command`, and run it as printed when the message says to: at
+once when it carries a longer `--read-timeout`, otherwise once koto answers,
+and from the same session for `answer` (`retry_from: harness_session`). Don't ask the person again and
 don't treat the question as answered until a retry exits 0. Exit 6 from the
 write itself is different: whether it landed is unknown, so read the
 question's history before anything else.
@@ -342,8 +345,8 @@ same message, and record a reply only for the questions that message named. Reco
 turn they typed it, before anything else starts a new turn:
 
 ```bash
-shirabe question answer <identity> --in <session> --typed --option <label>
-shirabe question answer <identity> --in <session> --typed --words
+shirabe question answer <identity> --typed --option <label>
+shirabe question answer <identity> --typed --words
 ```
 
 Map a reply to an option with `--option` only when:

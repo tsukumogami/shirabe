@@ -31,9 +31,10 @@ otherwise: the command resolves the session for this harness session, and its
 output says where it recorded (`recorded_in`). To list and to render, name
 the run: a listing at a run reads the anchors that hold it too, so it gives
 what hangs off either, once. A question that waits on one of those anchors is
-settled or passed up from that anchor (step 2). `answer` never takes `--in`: koto
-records an answer beside the session that raised the question, never in it,
-and the command picks that place itself.
+settled or passed up from that anchor (step 2). Leave `--in` off `answer`: it
+finds this session's own place to record the answer. It takes `--in` only as
+the session the prompt was opened from, never the one that raised the
+question, since koto never records an answer there.
 
 ## 1. List
 
@@ -331,11 +332,14 @@ won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again. Exit 10
-(`not_recorded`) means a koto read was too slow and nothing was written: the
+(`not_recorded`) means a koto read was too slow or came back in part, and
+nothing was written: the
 answer is owed, not done. Tell the person their answer is kept and not yet
-recorded, keep the printed `retry_command`, and run it once from this same
-session before the pass ends, or at the next pass; never ask the person
-again for an answer you hold. A `settle` in step 2 that exits 10 is owed the
+recorded, and run the printed `retry_command` as printed from this same
+session: in this same turn when the message says to run it now, since it
+carries a longer read (`--read-timeout`), and give the call the seconds the
+message names. If it exits 10 too, keep the command it prints for the next
+pass. Never ask the person again for an answer you hold. A `settle` in step 2 that exits 10 is owed the
 same way and is retried with its `retry_command`. While the pass goes on,
 run `render --person owner` again before the next prompt, since an answer can
 free a question `held` behind it and another session may have closed one.
