@@ -498,6 +498,9 @@ mkdir -p "$T/realgh"
 printf '#!/bin/sh\necho "$*" >> "%s/realgh/calls"\n' "$T" > "$T/realgh/gh"
 chmod +x "$T/realgh/gh"
 : > "$T/realgh/calls"
+# Under the suite runner this suite has a guard of its own, whose path to the
+# real gh a second guard keeps; these cases look for the pretend one's.
+unset SHIRABE_TEST_REAL_GH
 cat > "$LIST" <<EOF
 quiet | pr | * | - | gh auth status >/dev/null 2>&1; echo "quiet went on"
 cleared | pr | * | - | env -i PATH="\$PATH" sh -c 'gh api user' >/dev/null 2>&1; true

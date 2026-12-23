@@ -265,6 +265,8 @@ one makes a call.
 A suite or a test program you start directly has no guard: run it through
 `scripts/run-suites.sh <suite>` or `cargo test`. The guard is in
 `scripts/lib/suite-run.sh` and `scripts/lib/cargo-test-runner.sh`.
+The one exception is `bash scripts/lib/suite-run_test.sh`, the runner's own
+suite: its output says "command not found", which the runner reads as a failure.
 
 ## Suites That Ask the Owner
 
