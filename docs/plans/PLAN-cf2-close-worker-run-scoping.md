@@ -508,6 +508,9 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   log header can't be read, and the count in
   `excluded_remote_only`, go in the pass's output only. In each case niwa is still asked.
   A session listing that fails as a whole cancels nothing and ends the pass
+- [ ] The cancel step belongs to `run --cleanup`, the only form the template runs. The plain
+  form of `teardown-pass.sh`, which ends in `niwa destroy` and is there for the suites, is
+  out of scope: it cancels nothing, is never forced, and its cases don't change
 - [ ] Only runs anchored at the instance's path or below it are taken. A case with a
   sibling directory whose name starts with the instance's name cancels nothing there
 - [ ] Children go first, and the unit's request is abandoned before the first cancel, so

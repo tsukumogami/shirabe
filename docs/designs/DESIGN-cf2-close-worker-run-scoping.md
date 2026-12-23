@@ -922,7 +922,11 @@ listed, makes it return 2. Its callers (this pass, the handoff seal and the
 reconcile check) already take a 2 as a read that failed.
 
 niwa's listing isn't a source for the third. Its rows say an instance
-exists and carry no session state, so a listed instance is no sign of a live
+exists. The one field that touches the session is `keep_alive`: it is true
+when the worker was dispatched with a keep-alive and its Claude Code job entry still
+exists. So its absence says nothing, and its presence says there is a job
+entry, not that a session is running. `state` tells only an instance half made, being
+made or half removed. A listed instance is therefore no sign of a live
 worker. There is no log of dispatches to read for the first either; the kept
 identity is the only trace.
 
@@ -946,6 +950,11 @@ without a usable status doesn't:
 
 The pass goes on to niwa in each case. If niwa then holds the instance over
 such a run, that is a removal that didn't finish, kept and reported.
+
+**The plain form is out of scope.** `teardown-pass.sh run` without `--cleanup`
+still ends in `niwa destroy <instance>`. The template never runs that form; it
+is kept for the suites. It gets no cancel step, and nothing here adds
+a force to it, so a removal niwa refuses there stays refused.
 
 **A worker with no Claude Code job.** The pass archives nothing for one
 today, so the fourth fact could never hold and its run would stay running.
