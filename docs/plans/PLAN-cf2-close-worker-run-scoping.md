@@ -490,7 +490,8 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   manifest, its digest and a README that says there was no job. Then its run is
   cancelled. With no koto session either, no archive is made and nothing is cancelled
 - [ ] A run koto lists as `unreadable` isn't cancelled and gets a `Run not cancelled:`
-  entry with its name. A session koto leaves out over its log header, and the count in
+  entry with its name. koto's warning about a session it left out because its directory or
+  log header can't be read, and the count in
   `excluded_remote_only`, go in the pass's output only. In each case niwa is still asked.
   A session listing that fails as a whole cancels nothing and ends the pass
 - [ ] Only runs anchored at the instance's path or below it are taken. A case with a
@@ -550,12 +551,15 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   [#2996](https://github.com/tsukumogami/shirabe/pull/2996) change `SKILL.md` too
 - [ ] `skills/coordinate/requires.tsv` gives niwa 0.66.0 as the version a teardown needs,
   with the reason
+- [ ] shirabe's koto minimum is 0.59.2. `scripts/assert-koto-floor.sh` says why: 0.59.1
+  leaves an unreadable session out of `koto session list` with no warning. The places that
+  repeat the number, listed under Files, agree with it, and CI tests that release
 
 **Dependencies**: Blocked by <<ISSUE:6>>
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `scripts/assert-koto-floor.sh`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 8: test(coordinate): one ended unit goes from its last prompt to an empty instance
 

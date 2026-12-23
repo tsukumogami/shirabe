@@ -522,8 +522,9 @@ with what holds without it.
   field.
 
 The minimum versions are niwa 0.66.0, where a stopped worker's unfinished run
-stopped holding its instance, and koto 0.59.1, which shirabe already requires
-since v0.76.0.
+stopped holding its instance, and koto 0.59.2, where `koto session list` first
+says which sessions it left out because it couldn't read them. shirabe
+requires koto 0.59.1 today, so this work raises that minimum.
 
 ## Acceptance Criteria
 

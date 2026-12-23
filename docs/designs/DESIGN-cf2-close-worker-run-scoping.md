@@ -112,8 +112,8 @@ plan's, except the worker's side, which shares no file with it.
 - Ending a unit touches nothing on GitHub: open pull requests and pushed
   branches stay, and the record names them.
 - shirabe's side only: koto's cancel and niwa's removal are used as they
-  are today. Minimum versions are koto 0.59.1, which v0.76.0 already
-  requires, and niwa 0.66.0.
+  are today. Minimum versions are koto 0.59.2, one patch above what shirabe
+  requires today, and niwa 0.66.0.
 - One close route for the five templates of the four worker workflows, so a fifth workflow or a new
   state can't miss it, and an engine test can enforce it.
 - The manager's template grows as little as possible: every new state costs
@@ -230,10 +230,12 @@ Key assumptions:
 - `koto session list --execution-dir <instance>` lists every run anchored in
   an instance with its status: `running`, `terminal`, `cancelled`,
   `unreadable`, or `replaced` for a run an older koto closed that way, which
-  counts as finished. The command exists in the minimum koto. It also lists the
+  counts as finished. It also lists the
   sessions koto keeps for its own bookkeeping, one `anchor` for each agent
-  session, which never finish and are told apart only by a `kind` field. It leaves out, with
-  a warning on stderr, a session whose log header can't be read, and counts
+  session, which never finish and are told apart only by a `kind` field. It leaves out
+  a session whose directory or log header can't be read. koto 0.59.2 warns on
+  stderr when it does, naming the session; 0.59.1 says nothing, so a run could
+  go unseen with no trace. That is why the minimum is 0.59.2. It counts
   in `excluded_remote_only` the sessions it knows only from another host.
 - Ten minutes is long enough for a live worker to take one turn.
 
@@ -905,8 +907,8 @@ without a usable status doesn't:
 
 - a run listed as `unreadable`, or a session left out because its log header
   can't be read, isn't cancelled. The first gets a `Run not cancelled:` entry
-  with its name. The second has no known directory, so koto's warning goes in
-  the pass's output and no entry claims it;
+  with its name. The second has no known directory, so koto's warning
+  (0.59.2 and later) goes in the pass's output and no entry claims it;
 - sessions counted in `excluded_remote_only` belong to other hosts and have
   no known directory. The count goes in the pass's output and nothing is
   cancelled.
