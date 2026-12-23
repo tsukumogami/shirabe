@@ -69,6 +69,25 @@
 #     attempt (11, the code of the state the question names); cited, but
 #     answered by a dispatcher linked after the raise (1); and the check in a
 #     session whose decide_question that dispatcher answered (1)
+#   a dispatcher koto records as an anchor, in anchor-<id> sessions this suite
+#     opens with `koto session anchor open`:
+#     passes: a single run the anchor dispatched; a step whose parent run it
+#       dispatched, asked for the step and for the parent; --resume; a fresh
+#       run of an agent session that continued one before; a run handed over
+#       before its question, and one handed over after it; a workflow's answer
+#       in a run another of its coordinator's workers continued; the anchor
+#       above a workflow dispatcher
+#     refused: the anchor that holds the run, for a run, for a step, and
+#       linked as the run's own dispatcher; a dispatcher whose anchor joined
+#       the run after the raise; a step's parent run; the run itself and a
+#       session it continues (koto's own refusals); a predecessor's anchor and
+#       a successor worker's; a fresh run of a worker whose dispatcher changed
+#       by a takeover; the run, or its holding anchor, linked after the raise;
+#       the anchor's link at the raise's millisecond, with no time, and in
+#       another form; a corrected dispatcher; a lineage whose dispatcher
+#       changed from a workflow to an anchor, back, and between anchors; an
+#       anchor above the dispatching one; a dispatcher koto held no session
+#       for when it was linked
 #
 # Usage: bash skills/work-on/scripts/decide-first-gate_test.sh
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
@@ -826,5 +845,295 @@ expect "--answer with no identity" 2
 G=$(PATH="$T/badkoto:$PATH" bash "$GATE" --answer worker4 "$Q4" 2>"$T/gate.err")
 RC=$?
 expect "--answer with koto failing" 2
+
+# --- a dispatcher koto records as an anchor -------------------------------------------
+#
+# An agent session's anchor holds the runs it opens (KOTO_ANCHOR on their
+# init) and carries the dispatched-by link the runs don't: `boss` dispatched
+# the agent sessions `own` and `heir`, and `top` dispatched `boss`. koto lets
+# any session in that tree answer once the run readdresses its question, so
+# each refusal below is an answer koto itself took.
+
+# anchor <id> [koto session anchor open args...]: opens anchor-<id>.
+anchor() {
+    local id=$1
+    shift
+    koto session anchor open --harness-session "$id" --source startup "$@" > "$T/anchor.out" 2>"$T/anchor.err" \
+        || { fail "koto session anchor open $id: $(cat "$T/anchor.out" "$T/anchor.err")"; finish; }
+}
+# defers <session> [raise args...]: its first deferral, asked about; the
+# question's identity in $Q.
+defers() {
+    local s=$1
+    shift
+    at "$s" deferral_approval deferral_approval:1
+    attempt "$s" --result undecided --state deferral_approval:1
+    raise "$s" --content "$T/q.json" --attempt "$A" --state deferral_approval:1 "$@"
+}
+# readdress <raiser> <identity> <anchor:name|session:name>
+readdress() {
+    koto decisions readdress --in="$1" --to="$3" --by=session --reason "it decides" -- "$1" "${2##*/}" > "$T/readdress.out" 2>"$T/readdress.err" \
+        || fail "readdress $2 to $3: $(cat "$T/readdress.out" "$T/readdress.err")"
+}
+# judged <label> <code> <session> <answerer>: the session cites the
+# answerer's $ANS, and --approval exits <code>.
+judged() {
+    attempt "$3" --result decided --chosen "defer it" --basis "$4:$ANS" --state deferral_approval:1
+    gate --approval "$3"
+    expect "$1" "$2"
+}
+# prints <label> <raiser> <identity> <want>: --answer exits 0 printing <want>.
+prints() {
+    gate --answer "$2" "$3"
+    [ "$RC:$G" = "0:$4" ] && pass "$1" || fail "$1: --answer printed [$G], exit $RC, want [$4]: $(cat "$T/gate.err")"
+}
+# origin_is <session> <dispatcher> <kind> [<changed_by>]: what koto records,
+# so a case can't pass on a set-up koto reads some other way.
+origin_is() {
+    local got
+    got=$(koto session origin "$1" | jq -r '.origin | "\(.dispatcher) \(.dispatcher_kind) \(.changed_by // "-")"')
+    [ "$got" = "$2 $3 ${4:--}" ] || fail "the origin of $1 reads [$got], want [$2 $3 ${4:--}]"
+}
+# joins <session> <anchor>: a tick from that anchor's session, which koto
+# records as the anchor holding the run too.
+joins() {
+    KOTO_ANCHOR="$2" tick "$1" '{"step":"implementation"}'
+    koto context exists "$1" "koto/links/held-by/$2" > /dev/null || fail "$1 holds no held-by link to $2"
+}
+
+anchor top
+anchor boss --dispatched-by anchor-top
+anchor own --dispatched-by anchor-boss
+anchor heir --dispatched-by anchor-boss
+
+KOTO_ANCHOR=anchor-own open an1
+defers an1
+Q_AN1=$Q
+origin_is an1 anchor-boss anchor
+answers anchor-boss an1 "$Q_AN1"
+ANS_AN1=$ANS
+judged "an answer settled by the anchor that dispatched the run, linked before the question was raised, passes the gate" 0 an1 anchor-boss
+prints "--answer prints the dispatching anchor's answer" an1 "$Q_AN1" "anchor-boss:$ANS_AN1"
+
+# A step: a batch child is read against its parent run's dispatcher.
+KOTO_ANCHOR=anchor-own open anp
+KOTO_ANCHOR=anchor-own open anp.step --parent anp
+defers anp.step
+answers anchor-boss anp.step "$Q"
+judged "a step whose parent run an anchor dispatched: that anchor's answer" 0 anp.step anchor-boss
+prints "--answer, asked for the parent run, prints the dispatching anchor's answer to the step" anp "$Q" "anchor-boss:$ANS"
+KOTO_ANCHOR=anchor-own open anp.own --parent anp
+defers anp.own
+readdress anp.own "$Q" anchor:anchor-own
+answers anchor-own anp.own "$Q"
+judged "a step answered by the anchor that holds its run" 1 anp.own anchor-own
+prints "--answer prints nothing for a step answered by the anchor that holds its run" anp "$Q" ""
+KOTO_ANCHOR=anchor-own open anp.up --parent anp
+defers anp.up
+readdress anp.up "$Q" session:anp
+answers anp anp.up "$Q"
+judged "a step answered by its parent run" 1 anp.up anp
+
+# The run continued in the same agent session (--resume): koto marks the
+# anchor's origin changed_by continues, with the same dispatcher.
+KOTO_ANCHOR=anchor-heir open anr
+at anr implementation implementation:1
+attempt anr --result undecided --state implementation:1
+raise anr --content "$T/q.json" --attempt "$A" --state implementation:1
+answers anchor-boss anr "$Q"
+KOTO_ANCHOR=anchor-heir open anr2 --continues anr --supersede
+origin_is anr2 anchor-boss anchor continues
+put anr2 decide_question "$Q"
+attempt anr2 --result decided --chosen SQLite --basis "anchor-boss:$ANS"
+gate --resume anr2
+expect "--resume on the dispatching anchor's answer, in a run continued in the same agent session" 11
+KOTO_ANCHOR=anchor-heir open anr3
+origin_is anr3 anchor-boss anchor continues
+defers anr3
+answers anchor-boss anr3 "$Q"
+judged "a fresh run of an agent session that continued one before" 0 anr3 anchor-boss
+
+# A handed-over run: another agent session continues it, and its origin is
+# still the anchor that dispatched the first. `aide` opened `helper`, so only
+# the run it took over names `boss`.
+anchor aide --dispatched-by anchor-boss
+anchor helper --dispatched-by anchor-aide
+KOTO_ANCHOR=anchor-own open anh
+KOTO_ANCHOR=anchor-helper open anh2 --continues anh --supersede
+origin_is anh2 anchor-boss anchor continues
+defers anh2
+answers anchor-boss anh2 "$Q"
+judged "a handed-over run whose origin is an anchor: that anchor's answer" 0 anh2 anchor-boss
+KOTO_ANCHOR=anchor-own open anh3
+defers anh3
+answers anchor-boss anh3 "$Q"
+KOTO_ANCHOR=anchor-heir open anh4 --continues anh3 --supersede
+prints "--answer, in a run handed over after its question to a worker of the same dispatcher" anh4 "$Q" "anchor-boss:$ANS"
+# Every anchor that held the run, before or after it raised, is the run.
+KOTO_ANCHOR=anchor-own open anh5
+KOTO_ANCHOR=anchor-heir open anh6 --continues anh5 --supersede
+defers anh6
+readdress anh6 "$Q" anchor:anchor-own
+answers anchor-own anh6 "$Q"
+judged "a handed-over run answered by its predecessor's anchor" 1 anh6 anchor-own
+KOTO_ANCHOR=anchor-own open anh7
+defers anh7
+readdress anh7 "$Q" anchor:anchor-heir
+answers anchor-heir anh7 "$Q"
+KOTO_ANCHOR=anchor-heir open anh8 --continues anh7 --supersede
+prints "--answer prints nothing for the anchor of the worker that took the run over" anh8 "$Q" ""
+# A later run of `helper` reads `boss` as its origin too, but continues
+# nothing of boss's: no link shows when that began.
+KOTO_ANCHOR=anchor-helper open anh9
+origin_is anh9 anchor-boss anchor continues
+defers anh9
+answers anchor-boss anh9 "$Q"
+judged "a fresh run of a worker whose dispatcher changed by a takeover" 1 anh9 anchor-boss
+
+# The run's own anchor.
+KOTO_ANCHOR=anchor-own open ano1
+defers ano1
+readdress ano1 "$Q" anchor:anchor-own
+answers anchor-own ano1 "$Q"
+judged "the run's own anchor" 1 ano1 anchor-own
+KOTO_ANCHOR=anchor-own open ano2 --dispatched-by anchor-own
+origin_is ano2 anchor-own workflow
+defers ano2
+answers anchor-own ano2 "$Q"
+judged "the run's own anchor, linked as its dispatcher" 1 ano2 anchor-own
+finding_says "the run's own anchor, linked as its dispatcher" "approves nothing"
+KOTO_ANCHOR=anchor-own open ano3 --dispatched-by anchor-heir
+defers ano3
+answers anchor-heir ano3 "$Q"
+joins ano3 anchor-heir
+prints "--answer prints nothing for a dispatcher whose anchor joined the run after the raise" ano3 "$Q" ""
+
+# The run itself, and one it continues: koto takes no such answer.
+KOTO_ANCHOR=anchor-own open anl
+KOTO_ANCHOR=anchor-own open anl2 --continues anl --supersede
+defers anl2
+if koto decisions answer --in=anl2 --text=SQLite --by=session -- anl2 "${Q##*/}" > "$T/ans.out" 2>"$T/ans.err"; then
+    ANS=$(jq -r '.decision.id // .id // empty' "$T/ans.out")
+    judged "the run itself, under an anchor" 1 anl2 anl2
+else
+    pass "koto refuses an answer by the run itself, under an anchor"
+fi
+if koto decisions readdress --in=anl2 --to=session:anl --by=session --reason "it decides" -- anl2 "${Q##*/}" > "$T/readdress.out" 2>"$T/readdress.err" \
+    && koto decisions answer --in=anl --text=SQLite --by=session -- anl2 "${Q##*/}" > "$T/ans.out" 2>"$T/ans.err"; then
+    ANS=$(jq -r '.decision.id // .id // empty' "$T/ans.out")
+    judged "a session the run continues, under an anchor" 1 anl2 anl
+else
+    pass "koto refuses an answer by a session the run continues, under an anchor"
+fi
+
+# Linked after the raise: the run to the anchor, and the run to its holding
+# anchor.
+open anlate
+defers anlate
+koto session link anlate --dispatched-by anchor-boss > "$T/link.out" 2>"$T/link.err" || fail "link anlate: $(cat "$T/link.out" "$T/link.err")"
+readdress anlate "$Q" anchor:anchor-boss
+answers anchor-boss anlate "$Q"
+judged "an anchor the run was linked to after the raise" 1 anlate anchor-boss
+anchor joiner --dispatched-by anchor-boss
+open anheld
+defers anheld
+joins anheld anchor-joiner
+origin_is anheld anchor-boss anchor
+readdress anheld "$Q" anchor:anchor-boss
+answers anchor-boss anheld "$Q"
+prints "--answer prints nothing for the dispatcher of an anchor that held the run only after the raise" anheld "$Q" ""
+
+# The holding anchor's own link at the raise's millisecond, with no time, or
+# with one in another form: none of them shows it came first. The stand-in
+# changes only that link's time.
+KOTO_BIN=$(command -v koto)
+mkdir -p "$T/timekoto"
+cat > "$T/timekoto/koto" <<EOF
+#!/bin/sh
+case "\$1 \$2 \$4" in
+    "context history koto/links/dispatched-by/anchor-boss")
+        "$KOTO_BIN" "\$@" | jq --arg t "\$LINK_TIME" 'map(if \$t == "" then del(.timestamp) else .timestamp = \$t end)' ;;
+    *) exec "$KOTO_BIN" "\$@" ;;
+esac
+EOF
+chmod +x "$T/timekoto/koto"
+RAISED=$(koto decisions history -- "$Q_AN1" | jq -r '[.entries[] | select(.entry == "raise")][0].time')
+# timed <label> <time> <want>
+timed() {
+    G=$(LINK_TIME="$2" PATH="$T/timekoto:$PATH" bash "$GATE" --answer an1 "$Q_AN1" 2>"$T/gate.err")
+    RC=$?
+    [ "$RC:$G" = "0:$3" ] && pass "$1" || fail "$1: printed [$G], exit $RC, want [$3]: $(cat "$T/gate.err")"
+}
+timed "an anchor's link older than the raise counts through the stand-in" "2020-01-01T00:00:00.000Z" "anchor-boss:$ANS_AN1"
+timed "an anchor's link at the raise's own millisecond doesn't count" "$RAISED" ""
+timed "an anchor's link with no time doesn't count" "" ""
+timed "an anchor's link with a time in another form doesn't count" "2020-01-01" ""
+
+# A dispatcher changed: by a launcher's correction, which koto shows no time
+# for, and between the run and the one that continues it, each way.
+anchor fixed --dispatched-by anchor-top
+koto session anchor correct --anchor anchor-fixed --old anchor-top --new anchor-boss > "$T/correct.out" 2>"$T/correct.err" \
+    || fail "correct anchor-fixed: $(cat "$T/correct.out" "$T/correct.err")"
+KOTO_ANCHOR=anchor-fixed open anc
+origin_is anc anchor-boss anchor correction
+defers anc
+answers anchor-boss anc "$Q"
+judged "a dispatcher recorded by a correction" 1 anc anchor-boss
+# Each answer is read from the run that continues the raiser, whose dispatcher
+# is the one that changed.
+anchor rival --dispatched-by anchor-top
+anchor rivalhand --dispatched-by anchor-rival
+KOTO_ANCHOR=anchor-boss open lead
+open anw --dispatched-by lead
+defers anw
+answers lead anw "$Q"
+prints "a workflow dispatcher's answer, before the handover to another dispatcher's worker" anw "$Q" "lead:$ANS"
+KOTO_ANCHOR=anchor-rivalhand open anw2 --continues anw --supersede
+origin_is anw2 anchor-rival anchor
+prints "a lineage whose dispatcher changed from a workflow to an anchor" anw2 "$Q" ""
+KOTO_ANCHOR=anchor-own open anw3
+defers anw3
+answers anchor-boss anw3 "$Q"
+prints "a dispatching anchor's answer, before the handover to a workflow's run" anw3 "$Q" "anchor-boss:$ANS"
+open anw4 --continues anw3 --supersede --dispatched-by lead
+origin_is anw4 lead workflow
+prints "a lineage whose dispatcher changed from an anchor to a workflow" anw4 "$Q" ""
+KOTO_ANCHOR=anchor-own open anw5
+defers anw5
+answers anchor-boss anw5 "$Q"
+open anw6 --continues anw5 --supersede --dispatched-by anchor-rival
+prints "a lineage whose dispatcher changed from one anchor to another" anw6 "$Q" ""
+# Unchanged, though koto names it two ways: a run linked to the coordinator's
+# run and held by a worker of the coordinator's anchor, continued by another
+# worker of it, reads the anchor.
+KOTO_ANCHOR=anchor-own open anw7 --dispatched-by lead
+defers anw7 --to anchor:anchor-boss
+readdress anw7 "$Q" session:lead
+answers lead anw7 "$Q"
+KOTO_ANCHOR=anchor-heir open anw8 --continues anw7 --supersede
+origin_is anw8 anchor-boss anchor continues
+prints "a workflow dispatcher's answer, the run continued by another worker of the same coordinator" anw8 "$Q" "lead:$ANS"
+
+# Above the dispatcher: the walk counts an anchor when it reaches one, and
+# goes no further.
+KOTO_ANCHOR=anchor-own open anu
+defers anu
+readdress anu "$Q" anchor:anchor-top
+answers anchor-top anu "$Q"
+judged "an anchor above the anchor that dispatched the run" 1 anu anchor-top
+KOTO_ANCHOR=anchor-own open anu2 --dispatched-by lead
+defers anu2 --to anchor:anchor-top
+answers anchor-top anu2 "$Q"
+judged "the anchor that dispatched the workflow which dispatched the run" 0 anu2 anchor-top
+
+# A dispatcher name koto held no session for when it was linked: a session
+# opened under that name since isn't shown to be the one that dispatched.
+anchor orphan --dispatched-by anchor-ghost
+anchor ghost
+KOTO_ANCHOR=anchor-orphan open ang
+origin_is ang anchor-ghost anchor
+defers ang
+answers anchor-ghost ang "$Q"
+judged "a dispatcher koto held no session for when the link was written" 1 ang anchor-ghost
 
 finish
