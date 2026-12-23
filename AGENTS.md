@@ -241,6 +241,30 @@ refuses an echo, printf or heredoc that prints one by hand. Reviewers: read a
 change that adds, removes or edits a `case_disabled` call as a change to test
 policy, the same as a change to the case's assertions.
 
+## Tests and GitHub
+
+Tests don't depend on GitHub or on the caller's sign-in. A suite started by one
+of the suite runners, and a test program started by cargo, begins with the
+GitHub tokens unset and a `gh` that records its arguments and refuses. A
+recorded call fails the suite or the test program afterwards, even when every
+case passed, and the report names the call. `shirabe validate` runs
+`gh auth status` for every plan and roadmap it reads, so a test that validates
+one makes a call.
+
+- **A script suite** puts `scripts/lib/stand-in-gh` first on PATH, or a fake
+  of its own that gives the answers it needs.
+- **A Rust test** that starts the program sets its `PATH` to
+  `gh_support::stand_in_path()` (`crates/shirabe/tests/gh_support/mod.rs`).
+  One that calls the validator in its own process uses
+  `gh_support::reran_with_stand_in`.
+- **A test that needs the real `gh`** runs the one named in
+  `SHIRABE_TEST_REAL_GH` with the token in `SHIRABE_TEST_REAL_GH_TOKEN`, and
+  says beside the call why it needs it.
+
+A suite or a test program you start directly has no guard: run it through
+`scripts/run-suites.sh <suite>` or `cargo test`. The guard is in
+`scripts/lib/suite-run.sh` and `scripts/lib/cargo-test-runner.sh`.
+
 ## Suites That Ask the Owner
 
 A skill that puts questions to the owner, such as `/pending`, is tested

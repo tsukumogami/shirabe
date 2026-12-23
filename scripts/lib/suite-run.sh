@@ -204,6 +204,24 @@
 #   the suites has to run all of them. An entry whose paths are `*` always
 #   runs.
 #
+# The gh guard:
+#   Tests don't depend on GitHub or on the caller's sign-in. Every suite starts
+#   with a `gh` first on PATH that records its arguments and refuses, and with
+#   the GitHub tokens unset. A suite whose run left a record fails, whatever its
+#   own exit status: a program under test can take the refusal as "not signed
+#   in" and carry on. A suite with its own stand-in first on PATH never reaches
+#   the recorder. One that needs the real gh takes it from SHIRABE_TEST_REAL_GH
+#   (its path, empty when there is none) and the token from
+#   SHIRABE_TEST_REAL_GH_TOKEN, with the reason written beside the call.
+#   scripts/lib/cargo-test-runner.sh gives cargo's test programs the same guard.
+#
+#   suite_run_gh_guard <dir>
+#       Make the recorder in <dir>, a directory that doesn't exist yet, and
+#       change this shell's environment as above. Returns 1, with a reason on
+#       stderr, when the recorder can't be made or doesn't record.
+#   suite_run_gh_calls <dir>
+#       Print the recorded calls, one `gh <arguments>` line each.
+#
 # bash 3.2 floor: no associative arrays, no mapfile, no `wait -n`, no
 # `${var,,}`. Concurrency is a polling loop over the suites' status files.
 
@@ -563,6 +581,42 @@ suite_run_exec_default() {
     suite_run_direct env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash -o pipefail -c "$2"
 }
 
+suite_run_gh_guard() {
+    local dir=$1 real
+    if ! mkdir "$dir" || ! : > "$dir/calls"; then
+        echo "gh guard: cannot write in $dir" >&2
+        return 1
+    fi
+    # The recorder finds its record beside itself, so a test that clears its
+    # environment but keeps PATH is still recorded. Builtins only: PATH may
+    # hold nothing else.
+    cat > "$dir/gh" <<'EOF_GH'
+#!/bin/sh
+printf '%s\n' "gh $*" >> "${0%/*}/calls"
+echo "gh guard: a test reached the real gh; give it a stand-in" >&2
+exit 97
+EOF_GH
+    chmod +x "$dir/gh"
+    "$dir/gh" probe 2>/dev/null
+    if [ "$(cat "$dir/calls")" != "gh probe" ] || ! : > "$dir/calls"; then
+        echo "gh guard: the recorder in $dir does not record" >&2
+        return 1
+    fi
+    # Under another guard the first gh on PATH is that guard's recorder, so
+    # the values it exported stand.
+    if [ -z "${SHIRABE_TEST_REAL_GH+set}" ]; then
+        real=$(type -P gh) || real=""
+        export SHIRABE_TEST_REAL_GH="$real"
+        export SHIRABE_TEST_REAL_GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+    fi
+    unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+    export PATH="$dir:$PATH"
+}
+
+suite_run_gh_calls() {
+    [ ! -s "$1/calls" ] || cat "$1/calls"
+}
+
 # _sr_launch <index>: start one suite in the background. Its status file
 # appears whole (written, then renamed), so a reader never takes a suite as
 # finished before its status is there. SECONDS, not `date`: the wrapper needs
@@ -576,8 +630,12 @@ _sr_launch() {
         unset SUITE_JOBS SUITE_BASE SUITE_EVENT SUITE_READY GITHUB_STEP_SUMMARY
         unset SUITE_SIGNOFF SUITE_SIGNOFF_SHA SUITE_SIGNOFF_BASE SUITE_SIGNOFF_TOKEN SUITE_SIGNOFF_REPO
         started=$SECONDS
-        "$fn" "${SR_NAME[$i]}" "${SR_CMD[$i]}" </dev/null >"$SR_DIR/$i.log" 2>&1
-        rc=$?
+        if suite_run_gh_guard "$SR_DIR/$i.gh" >"$SR_DIR/$i.log" 2>&1; then
+            "$fn" "${SR_NAME[$i]}" "${SR_CMD[$i]}" </dev/null >"$SR_DIR/$i.log" 2>&1
+            rc=$?
+        else
+            rc=1
+        fi
         echo $((SECONDS - started)) > "$SR_DIR/$i.secs"
         echo "$rc" > "$SR_DIR/$i.rc.tmp" && mv "$SR_DIR/$i.rc.tmp" "$SR_DIR/$i.rc"
     ) &
@@ -651,6 +709,12 @@ EOF
         why="its output says \"command not found\""
         echo "$label: $name ran a command that isn't on PATH:"
         grep 'command not found' "$log" | sed 's/^/    /'
+    fi
+    if [ -s "$SR_DIR/$i.gh/calls" ]; then
+        bad=1
+        why="it reached the real gh"
+        echo "$label: $name reached the real gh; give it a stand-in (the gh guard, scripts/lib/suite-run.sh):"
+        suite_run_gh_calls "$SR_DIR/$i.gh" | sed 's/^/    /'
     fi
     if [ -n "${SUITE_RUN_AFTER:-}" ]; then
         SUITE_RUN_WHY=""

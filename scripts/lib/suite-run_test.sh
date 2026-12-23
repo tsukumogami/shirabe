@@ -489,6 +489,86 @@ else
     bad "with a python3 but no env --default-signal and no perl, the library takes no reset path and says so once (a python3 reset path can't keep an inherited SIGPIPE)" "got $out; $(cat "$T/err")"
 fi
 
+echo "== the gh guard =="
+# A suite that reaches the real gh fails even when it takes the refusal and
+# exits 0, as a program that reads it as "not signed in" does; a suite with a
+# stand-in of its own doesn't. The pretend real gh here records its calls too,
+# and must never get one.
+mkdir -p "$T/realgh"
+printf '#!/bin/sh\necho "$*" >> "%s/realgh/calls"\n' "$T" > "$T/realgh/gh"
+chmod +x "$T/realgh/gh"
+: > "$T/realgh/calls"
+cat > "$LIST" <<EOF
+quiet | pr | * | - | gh auth status >/dev/null 2>&1; echo "quiet went on"
+cleared | pr | * | - | env -i PATH="\$PATH" sh -c 'gh api user' >/dev/null 2>&1; true
+stands-in | pr | * | - | PATH="$REPO/scripts/lib/stand-in-gh:\$PATH"; if gh auth status 2>/dev/null; then exit 1; fi
+no-gh | pr | * | - | echo "tokens=[\${GH_TOKEN-}\${GITHUB_TOKEN-}] real=\$SHIRABE_TEST_REAL_GH token=\$SHIRABE_TEST_REAL_GH_TOKEN"
+EOF
+for jobs in 1 4; do
+    run_list SUITE_JOBS=$jobs PATH="$T/realgh:$PATH" GH_TOKEN=t-one GITHUB_TOKEN=t-two
+    got="$(result quiet),$(result cleared),$(result stands-in),$(result no-gh)"
+    if [ $RC -eq 1 ] && [ "$got" = "failed,failed,passed,passed" ] &&
+        grep -q 'quiet reached the real gh' "$T/out" && grep -q '^    gh auth status$' "$T/out" && grep -q '^    gh api user$' "$T/out"; then
+        ok "SUITE_JOBS=$jobs: a suite that calls gh and exits 0 fails, naming the call, with a cleared environment too; one with a stand-in passes"
+    else
+        bad "SUITE_JOBS=$jobs: a suite that calls gh and exits 0 fails, naming the call, with a cleared environment too; one with a stand-in passes" "exit $RC; $got; $(cat "$T/out")"
+    fi
+    if grep -qxF "tokens=[] real=$T/realgh/gh token=t-one" "$T/out"; then
+        ok "SUITE_JOBS=$jobs: a suite starts with no GitHub token, and with the real gh's path and the token under names of their own"
+    else
+        bad "SUITE_JOBS=$jobs: a suite starts with no GitHub token, and with the real gh's path and the token under names of their own" "$(grep 'tokens=' "$T/out")"
+    fi
+done
+if [ ! -s "$T/realgh/calls" ]; then
+    ok "no call got past the guard"
+else
+    bad "no call got past the guard" "$(cat "$T/realgh/calls")"
+fi
+
+# cargo's test programs go through the same guard. The runner tells one by the
+# hash its name ends in, so fixtures named that way stand in for cargo's.
+CTR="$HERE/cargo-test-runner.sh"
+mkdir -p "$T/progs"
+H=0123456789abcdef
+# prog <name> <line>: a program that runs <line>.
+prog() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$T/progs/$1"; chmod +x "$T/progs/$1"; }
+prog "clean-$H" 'echo "args=$*"; exit 0'
+prog "calls-$H" 'gh auth status 2>/dev/null; exit 0'
+prog "fails-$H" 'exit 101'
+prog "dies-$H" 'kill -TERM $$; sleep 5'
+prog "shirabe_validate-$H" 'gh auth status 2>/dev/null; [ -z "${1-}" ] || gh "$@" 2>/dev/null; exit 0'
+prog shirabe 'gh auth status; echo "token=$GH_TOKEN"; exit 7'
+# runner_case <label> <want rc> <want text> <program> [<argument>...]
+runner_case() {
+    local label=$1 want=$2 text=$3 p=$4
+    shift 4
+    : > "$T/realgh/calls"
+    env -u NEXTEST PATH="$T/realgh:$PATH" GH_TOKEN=t-one TMPDIR="$T" "$CTR" "$T/progs/$p" "$@" >"$T/out" 2>&1
+    RC=$?
+    if [ $RC -eq "$want" ] && { [ -z "$text" ] || grep -qF -- "$text" "$T/out"; }; then
+        ok "$label"
+    else
+        bad "$label" "exit $RC, wanted $want; $(cat "$T/out")"
+    fi
+}
+runner_case "cargo's runner: a test program that makes no call keeps its arguments and passes" 0 "args=a b" "clean-$H" a b
+runner_case "cargo's runner: one that calls gh and exits 0 fails, naming the call" 1 "gh auth status" "calls-$H"
+runner_case "cargo's runner: a failing test program keeps its exit status" 101 "" "fails-$H"
+runner_case "cargo's runner: one a signal ended ends the runner by that signal" 143 "" "dies-$H"
+runner_case "cargo's runner: shirabe-validate's unit tests may run gh auth status" 0 "" "shirabe_validate-$H"
+runner_case "cargo's runner: and nothing else" 1 "gh api user" "shirabe_validate-$H" api user
+if [ ! -s "$T/realgh/calls" ] && ! ls -d "$T"/cargo-test-gh.* >/dev/null 2>&1; then
+    ok "cargo's runner: no call got past the guard, and its scratch directory is gone"
+else
+    bad "cargo's runner: no call got past the guard, and its scratch directory is gone" "$(cat "$T/realgh/calls"; ls "$T")"
+fi
+runner_case "cargo's runner: cargo run's program is handed straight over, token and exit status kept" 7 "token=t-one" shirabe
+if [ "$(cat "$T/realgh/calls")" = "auth status" ]; then
+    ok "cargo's runner: and reaches the real gh"
+else
+    bad "cargo's runner: and reaches the real gh" "$(cat "$T/realgh/calls")"
+fi
+
 echo "== alone =="
 : > "$LIST"
 for n in b1 a1 b2 b3 a2 b4 b5; do
