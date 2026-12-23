@@ -101,11 +101,12 @@ message names the whole command: running it by hand shows how long koto
 takes and anything it prints. Set
 `SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds from 1 to 3600 to
 give it longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
-combined read's cap, `answer`'s included; every other bound above stays as it is. Anything else
-(zero, a negative number, a fraction, more than 3600, text, an empty value or
-one that isn't valid UTF-8) is refused with
-exit 2 and code `usage` before any koto read, rather than replaced by the
-default.
+combined read's cap, `answer`'s included; every other bound above stays as
+it is. Anything else (zero, a negative number, a fraction, more than 3600,
+text, an empty value or one that isn't valid UTF-8) is refused with exit 2
+and code `usage` before any koto read, rather than replaced by the default.
+`answer` reads the variable only once it needs the combined read, so it
+refuses there, with exit 1 and field `key`.
 
 **koto's own deadline.** koto takes a per-call read deadline,
 `--deadline-secs <n>`, on `decisions list`, `show`, `open` and `content read`

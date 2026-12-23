@@ -4662,7 +4662,8 @@ First, each time, check that this run has reconciled on this host:
 Exit 3 means it was imported here and hasn't reconciled since: tick `moved`
 first, and take the event you came with on the tick after that. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
-for owed answers, and `shirabe question recheck --in {{SESSION_NAME}}`, which
+for owed answers (seconds when none is owed; an owed one's retry can take up
+to ten minutes, so allow the call that), and `shirabe question recheck --in {{SESSION_NAME}}`, which
 withdraws a need of yours already met. Run any `withdraw` it prints whose
 answer you no longer need.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).

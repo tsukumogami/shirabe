@@ -37,9 +37,11 @@
 #      for a settle, and for an answer the time its combined read may take
 #      (its --read-timeout, else SHIRABE_KOTO_READ_TIMEOUT, else the 80 that
 #      `shirabe question answer` gives it) plus 35 for its other reads and
-#      its write, 575 at most (the flag's own limit is 540). Nothing waits
-#      this long unless an answer is owed. Only the question command's own exits are read,
-#      never koto's: 0 written, 7 already recorded, 10 still not recorded
+#      its write, 575 at most: the flag's own limit is 540, and a larger
+#      SHIRABE_KOTO_READ_TIMEOUT is held to it here, so one retry never
+#      holds the caller past ten minutes. Nothing waits this long unless an
+#      answer is owed. Only the question command's own exits are read, never
+#      koto's: 0 written, 7 already recorded, 10 still not recorded
 #      (its cause kept), 6 the write's outcome unknown, anything else a
 #      failure. Every one but 0 and 7 keeps the row as owed.
 #   4. after 0 or 7, the same bounded history read must show the question

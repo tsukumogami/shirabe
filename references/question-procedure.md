@@ -282,22 +282,23 @@ shirabe question answer <identity>
 ```
 
 Leave `--in` off: the command finds this harness session's own place to
-record the answer and says so (`recorded_in`). `answer` takes `--in` as the
-session the prompt was opened from, never the one that raised the question:
-koto records an answer where it was given. Naming the raiser records it in
-this harness session's anchor instead (`redirected_from` names the raiser it
-stepped around), so a person in the raising session answers there too. It finds the
-question-tool call in this harness session's record that carried
-the question's text and options and hands koto the pointer; koto checks the call against
-the stored question and records `person:owner` only if it matches. Nothing
-else can record the owner's answer: the command takes no answer text, and it
-records only a pick made in the session's latest turn, where `render` would
-have printed the prompt, and only while a person is attending, by the same
-rule as step 5. In a run it can tell is unattended, from
-`KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0` (a background
-session reads that way even while a person is attached), any pick is refused
-when the record can't be read. It doesn't read koto's recorded run mode, and it can't see a skill's own
-non-interactive flag (`--auto`), so a session run that way doesn't call
+record the answer and says so (`recorded_in`). Outside its `--relayed` form,
+`answer` takes `--in` as the session the prompt was opened from, never the
+one that raised the question: koto records an answer where it was given.
+Naming the raiser records it in this harness session's anchor instead
+(`redirected_from` names the raiser it stepped around), so a person in the
+raising session answers there too. It finds the question-tool call in this
+harness session's record that carried the question's text and options and
+hands koto the pointer; koto checks the call against the stored question and
+records `person:owner` only if it matches. Nothing else can record the
+owner's answer: the command takes no answer text, and it records only a pick
+made in the session's latest turn, where `render` would have printed the
+prompt, and only while a person is attending, by the same rule as step 5. In
+a run it can tell is unattended, from `KOTO_RUN_MODE=unattended` or
+`CLAUDE_CODE_SESSION_ATTENDED=0` (a background session reads that way even
+while a person is attached), any pick is refused when the record can't be
+read. It doesn't read koto's recorded run mode, and it can't see a skill's
+own non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,

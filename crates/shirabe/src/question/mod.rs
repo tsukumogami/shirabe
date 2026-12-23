@@ -83,8 +83,9 @@ const READ_BUDGET: Duration = Duration::from_secs(20);
 /// --read-timeout nor SHIRABE_KOTO_READ_TIMEOUT says. The read stands between
 /// the owner's pick and its record, so it gets four times the 20 seconds koto
 /// allows its own walk, where a listing gets `koto::FLEET_READ_TIMEOUT`. With
-/// READ_BUDGET and the write's `koto::CALL_TIMEOUT` the whole command still
-/// ends inside two minutes, a common limit on one tool call.
+/// READ_BUDGET and the write's `koto::CALL_TIMEOUT` the whole command comes
+/// to about 110 seconds, short of two minutes, a common limit on one tool
+/// call.
 const ANSWER_FLEET_READ_TIMEOUT: Duration = Duration::from_secs(80);
 
 /// The longest --read-timeout, in seconds. With READ_BUDGET and the write's
@@ -497,6 +498,9 @@ struct AnswerArgs {
     /// 540, in place of SHIRABE_KOTO_READ_TIMEOUT and the default of 80. The
     /// retry printed when that read ran out of time carries it. `answer`
     /// makes the read only on a machine with no enrolled owner key.
+    // A flag beside the variable because the retry is kept as an argv that
+    // starts `shirabe question answer <id>`, which can't carry an
+    // environment prefix.
     #[arg(
         long,
         value_name = "SECONDS",
@@ -4576,7 +4580,7 @@ fn cross_machine_key(
                 EXIT_KOTO_TIMEOUT,
                 "koto_partial",
                 format!(
-                    "koto's combined read at {at} doesn't list {identity} and couldn't reach {}, so {unknown}. With an owner key enrolled on this machine (`koto owner trust`), `answer` doesn't need this read",
+                    "koto's combined read at {at} doesn't list {identity} and couldn't reach {}, so {unknown}. With an owner key enrolled on this machine (`koto owner trust`), `answer` doesn't need this read; koto also has limits of its own on how far it reads, so a longer read may stop at the same place",
                     names.join(", ")
                 ),
             ));

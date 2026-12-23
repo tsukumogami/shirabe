@@ -1974,7 +1974,12 @@ fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
         ("CLAUDE_CODE_SESSION_ATTENDED", "1"),
         ("CLAUDE_CODE_SESSION_ID", HID),
     ];
-    let cases: Vec<(&str, Option<&str>, Vec<(&str, &str)>)> = vec![
+    type Case = (
+        &'static str,
+        Option<&'static str>,
+        Vec<(&'static str, &'static str)>,
+    );
+    let cases: Vec<Case> = vec![
         ("no variables at all", None, vec![]),
         (
             "attended, a harness id with no record",

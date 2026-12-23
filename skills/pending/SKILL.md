@@ -32,9 +32,10 @@ output says where it recorded (`recorded_in`). To list and to render, name
 the run: a listing at a run reads the anchors that hold it too, so it gives
 what hangs off either, once. A question that waits on one of those anchors is
 settled or passed up from that anchor (step 2). Leave `--in` off `answer`: it
-finds this session's own place to record the answer. It takes `--in` only as
-the session the prompt was opened from, never the one that raised the
-question, since koto never records an answer there.
+finds this session's own place to record the answer. Outside its `--relayed`
+form, which names the root, it takes `--in` only as the session the prompt
+was opened from, never the one that raised the question, since koto never
+records an answer there.
 
 ## 1. List
 
