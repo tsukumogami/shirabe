@@ -39,7 +39,8 @@
 #              its current_state when that matches ^[a-z][a-z0-9_]*$ (a
 #              session koto removed at its terminal still reports its state),
 #              `absent` when koto answers that no such session exists here,
-#              and `unreadable` for anything else. It prints
+#              or without asking when no session can have that name, and
+#              `unreadable` for anything else. It prints
 #                execute_state=<value>
 #   waiting    execute_returned's default action, when /execute returned and
 #              the execute leg is still open and unbound. /execute invoked on
@@ -91,6 +92,8 @@ PLUGIN=$(cd "$HERE/../../.." && pwd)
 PLAN_MODE="$PLUGIN/scripts/plan-mode.sh"
 HELD_SETTING="$PLUGIN/scripts/held-setting.sh"
 FLEET_ID="$PLUGIN/scripts/fleet-id.sh"
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$PLUGIN/scripts/lib/session-name.sh" || exit 64
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]*$'
@@ -194,14 +197,15 @@ handover)
     exit 0
     ;;
 lost)
-    src=0
-    ST=$(koto status "execute-$TOPIC" </dev/null) || src=$?
     STATE=unreadable
-    if [ "$src" -eq 0 ]; then
+    if ! session_name_ok "execute-$TOPIC"; then
+        # Some koto versions refuse such a name (tsukumogami/shirabe#2953).
+        STATE=absent
+    elif ST=$(koto status "execute-$TOPIC" </dev/null); then
         cur=$(printf '%s' "$ST" | jq -r 'if type == "object" and (.current_state | type) == "string" then .current_state else "" end') || cur=""
         [[ "$cur" =~ $RE_STATE ]] && STATE="$cur"
-    elif [ "$src" -eq 2 ]; then
-        nf=$(printf '%s' "$ST" | jq -r 'if type == "object" and (.error | type) == "string" and (.error | test("not found")) then "yes" else "no" end') || nf=no
+    elif [ "$?" -eq 2 ]; then
+        nf=$(printf '%s' "$ST" | jq -r --arg want "workflow 'execute-$TOPIC' not found" 'if type == "object" and (has("code") | not) and .error == $want then "yes" else "no" end') || nf=no
         [ "$nf" = yes ] && STATE=absent
     fi
     printf '%s' "$STATE" | koto context add "$SESSION" execute_state >/dev/null || {

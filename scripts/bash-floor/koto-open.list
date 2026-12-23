@@ -19,3 +19,5 @@ scripts/check-koto-release_test.sh
 scripts/held-setting_test.sh
 # The fleet id against a stand-in koto; every case runs on 3.2.
 scripts/fleet-id_test.sh
+# The held issue, the same way.
+scripts/held-issue_test.sh
