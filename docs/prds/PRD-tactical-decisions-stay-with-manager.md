@@ -378,10 +378,11 @@ actions.
   the manager's recorded decision stands meanwhile. A question with any other
   reserved ground that is true is passed up, not closed. A question that reaches
   outside the lane stays open, and the director decides it or takes it up. One
-  inside the lane reaches the owner only when no session dispatched the manager
-  and the owner is the person who started it, by the pass-up R17 accepts. No
-  command records a handover where no takeover happened (tsukumogami/niwa#1666),
-  so that case stays refused until one does.
+  inside the lane with no true reserved ground other than the scope ground
+  reaches the owner only when no session dispatched the manager and the owner is
+  the person who started it, by the pass-up R17 accepts. No command records a
+  handover where no takeover happened (tsukumogami/niwa#1666), so that case
+  stays refused until one does.
 - **R32.** After a recorded takeover, a ground recorded below the manager that
   was replaced still counts. The new manager may settle a question that carries
   the scope ground when R28 is met, and none that carries another reserved
@@ -821,6 +822,11 @@ by what it drives may live in a new or an existing suite.
 
 ## Known Limitations
 
+- A scope question can stay open after a recorded takeover when no session
+  dispatched the new manager, the worker that raised it has ended, and it names
+  no unit. `settle` refuses it for want of a unit, `--moot` is refused after a
+  takeover, and R17 doesn't pass the scope ground up. The manager's recorded
+  decision stands meanwhile.
 - The check on the way up reads declarations. A session that asks about a merge
   in prose and declares that it asks for no tactical decision gets through, and the
   director's return is what catches it.
