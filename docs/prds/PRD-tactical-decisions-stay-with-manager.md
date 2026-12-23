@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   Decisions about one lane (whether to review, merge, close or leave
   something open, what goes next, who does it) keep reaching the owner. A
@@ -22,7 +22,7 @@ source_issue: 2977
 
 ## Status
 
-Draft
+Accepted
 
 Covers #2977 with its comments on held results and on the scope ground, #2971, #2501, #2956, the part of #2834 about
 who approves a verdict pull request, and the parts of #2665 about who a manager
