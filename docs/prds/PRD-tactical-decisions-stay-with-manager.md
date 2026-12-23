@@ -405,12 +405,13 @@ actions.
   wins over any text R5 covers that hasn't changed yet. The wording also says
   that a manager that took a run over reads the grounds recorded on a question
   itself before it settles, since `settle` doesn't stop it yet. The change for
-  R32 removes that sentence.\n- **R39.** The same wording gives two routes for a
-  worker's question that `settle` refuses today because of the scope ground.
-  They also serve a worker's question about one of the six decisions that
-  carries another reserved ground and states no person's matter. Both are only
-  for a question wholly inside the manager's own lane. When it reaches outside,
-  or the manager is unsure, it goes to the manager's director and stays open.
+  R32 removes that sentence.
+- **R39.** The same wording gives two routes for a worker's question that
+  `settle` refuses today because of the scope ground. They also serve a worker's
+  question about one of the six decisions that carries another reserved ground
+  and states no person's matter. Both are only for a question wholly inside the
+  manager's own lane. When it reaches outside, or the manager is unsure, it goes
+  to the manager's director and stays open.
   1. **The raiser corrects the ground.** It withdraws the question, saying the
      ground was wrong. It records a new undecided attempt with no reserved
      ground, marked costly to undo when that is true. It raises the question
@@ -715,7 +716,8 @@ by what it drives may live in a new or an existing suite.
 | #2971: an accepted result is processed for its own unit | R26; AC24 |
 | #2834, in part: who approves and merges a verdict pull request | R35; AC30 |
 | #2501: a dispatcher settles a question about its brief | R27 to R32; AC25 to AC27 |
-| #2982: a reserved ground still holds after a takeover | R32; AC27 |\n| #2956: what a coordinator does with a refused step | R33, R34; AC28, AC29 |
+| #2982: a reserved ground still holds after a takeover | R32; AC27 |
+| #2956: what a coordinator does with a refused step | R33, R34; AC28, AC29 |
 | #2665: reporting, review coverage and posture | R36; AC31 |
 
 ## Out of Scope
