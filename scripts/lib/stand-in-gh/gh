@@ -8,7 +8,7 @@
 #
 # A Rust test does it through crates/shirabe/tests/gh_support/mod.rs. A test
 # that wants its own answers from gh puts its own fake in front of this one.
-# scripts/lib/suite-run.sh (The gh guard) fails a suite that reaches the real
-# one.
+# scripts/lib/suite-run.sh (The gh guard) says which suites fail when they reach
+# the real one.
 echo "stand-in gh: not signed in" >&2
 exit 1

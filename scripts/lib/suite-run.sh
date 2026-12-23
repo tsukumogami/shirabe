@@ -205,9 +205,10 @@
 #   runs.
 #
 # The gh guard:
-#   Tests don't depend on GitHub or on the caller's sign-in. Every suite starts
-#   with a `gh` first on PATH that records its arguments and refuses, and with
-#   the GitHub tokens unset. A suite whose run left a record fails, whatever its
+#   Tests don't depend on GitHub or on the caller's sign-in. Every suite the
+#   engine starts for scripts/run-suites.sh begins with a `gh` first on PATH
+#   that records its arguments and refuses, and with the GitHub tokens unset. A
+#   suite whose run left a record fails, whatever its
 #   own exit status: a program under test can take the refusal as "not signed
 #   in" and carry on. A suite with its own stand-in first on PATH never reaches
 #   the recorder. One that needs the real gh runs the one at
@@ -215,6 +216,13 @@
 #   written beside the call. It signs in with gh's stored sign-in, or with a
 #   token the person running it sets under a name that test chooses.
 #   scripts/lib/cargo-test-runner.sh gives cargo's test programs the same guard.
+#
+#   What it doesn't cover: suites that scripts/check-skill.sh and
+#   scripts/check-bash-floor.sh start with their own launchers have no guard.
+#   skills/coordinate/scripts/run-tests.sh replaces PATH, so its suites get that
+#   runner's own `gh`, which refuses and records nothing. And the guard sees only
+#   a `gh` found through the PATH it set: not one named by its full path, nor one
+#   found on a PATH the test sets itself.
 #
 #   suite_run_gh_guard <dir>
 #       Make the recorder in <dir>, a directory that doesn't exist yet, and

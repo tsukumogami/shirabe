@@ -251,8 +251,8 @@ policy, the same as a change to the case's assertions.
 
 ## Tests and GitHub
 
-Tests don't depend on GitHub or on the caller's sign-in. A suite started by one
-of the suite runners, and a test program started by cargo, begins with the
+Tests don't depend on GitHub or on the caller's sign-in. A suite started through
+`scripts/run-suites.sh`, and a test program started by cargo, begins with the
 GitHub tokens unset and a `gh` that records its arguments and refuses. A
 recorded call fails the suite or the test program afterwards, even when every
 case passed, and the report names the call. `shirabe validate` runs
@@ -271,11 +271,26 @@ one can pass on your machine without a stand-in and fail there.
   with gh's stored sign-in, or with a token the person running it sets for that
   one test under a name the test chooses.
 
-A suite or a test program you start directly has no guard: run it through
-`scripts/run-suites.sh <suite>` or `cargo test`. The guard is in
-`scripts/lib/suite-run.sh` and `scripts/lib/cargo-test-runner.sh`.
-The one exception is `bash scripts/lib/suite-run_test.sh`, the runner's own
-suite: its output says "command not found", which the runner reads as a failure.
+The guard is in `scripts/lib/suite-run.sh` and
+`scripts/lib/cargo-test-runner.sh`. These have no guard, so a call to the real
+`gh` there goes unreported:
+
+- A suite that `scripts/check-skill.sh` or `scripts/check-bash-floor.sh` starts
+  itself. A skill whose row in `scripts/ci/skill-paths.tsv` names
+  `scripts/run-suites.sh` as its runner is guarded under `check-skill.sh` too.
+- A suite or a test program you start directly. Use
+  `scripts/run-suites.sh <suite>` or `cargo test`.
+- `cargo test --manifest-path <path>` run from outside the checkout, where cargo
+  doesn't read `.cargo/config.toml`.
+- A `gh` that isn't found through the PATH the test was given: one named by its
+  full path, or found on a PATH the test sets itself, such as `/usr/bin:/bin`.
+
+`skills/coordinate/scripts/run-tests.sh` puts its own `gh` first. That one
+refuses but doesn't record, so a suite that ignores the refusal still passes.
+
+Run `scripts/lib/suite-run_test.sh`, the suite runner's own suite, directly with
+`bash` and not through `scripts/run-suites.sh`: its output says "command not
+found", which the runner reads as a failure.
 
 ## Suites That Ask the Owner
 

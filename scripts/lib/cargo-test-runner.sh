@@ -14,7 +14,9 @@
 # the one at SHIRABE_TEST_REAL_GH (empty when there is none), with the reason
 # written beside the call. It signs in with gh's stored sign-in, or with a token
 # the person running it sets under a name that test chooses. A test program
-# started without cargo (target/debug/deps/<name>-<hash>) has no guard.
+# started without cargo (target/debug/deps/<name>-<hash>) has no guard, and
+# neither has one started by `cargo test --manifest-path` from outside the
+# checkout, where cargo doesn't read .cargo/config.toml.
 #
 # `cargo run` comes through here too, and is handed straight over: this script
 # becomes the program, with the environment, arguments, exit status and signals
@@ -23,7 +25,8 @@
 #
 # Exit status: the test program's own, or 1 when it passed and a call was
 # recorded, or when the guard can't be set up. A test program that a signal
-# ended ends this script by the same signal. The test program is in this
+# ended ends this script by the same signal, and so does one that exits with 129
+# to 159 by itself, since bash reports both alike. The test program is in this
 # script's process group and keeps its stdin, so Ctrl-C and a signal to the
 # group reach it as before; a signal sent to this script alone does not.
 #
