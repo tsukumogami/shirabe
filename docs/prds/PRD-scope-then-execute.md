@@ -294,7 +294,12 @@ exit record and no `outcome=` token; `/deliver` maps those to
   - every check the base requires has reported success;
   - an approving review exists when the base requires one, or when the PR
     changes workflow files (`.github/workflows/`, `.github/actions/`) or a
-    CODEOWNERS file.
+    CODEOWNERS file. For that second case only, a merge made by
+    `/coordinate`'s land step may rest instead on a second look recorded at
+    the exact head by a session that didn't write the change. An edit that
+    removes, skips or loosens a check, adds a permission or a secret, changes
+    how releases are cut, or can't be classified needs the recorded decision of
+    a director. `/execute` on its own takes only the approval.
   Only PRs in the same repository, opened by the authenticated user against
   the expected base, are ever adopted or merged; any other match is an error
   (`execute:pr-adopt`).

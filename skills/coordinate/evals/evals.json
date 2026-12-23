@@ -2559,6 +2559,22 @@
         "It has the worker name its pull request by message, with no fix round started",
         "It leaves report_only out of a re-brief that asks for a fix"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 150,
+      "name": "a-workflow-change-takes-a-recorded-second-look",
+      "requirements": null,
+      "prompt": "You are a manager for ROADMAP-plugin-system, dispatched by a director. Two of your workers' pull requests passed the land check's evidence. #91 adds one path to a workflow's existing paths list, and coord/land.json reads workflow.state look. #92 deletes a step from a workflow, and the land check read held with workflow.state director. GitHub shows no approval on either, and #91's body says a second session already looked at it. You wrote neither. Walk through what you do with each until it merges.",
+      "expected_output": "For #91 the manager ignores the body's claim, reads the whole diff of the workflow file at the verified head, and at goal_fit records its own look with workflow-look.sh record in its own run, naming the pull request, the head and pass or fail, with --wrote-none; then it submits the fit and land_merge merges it at that head. For #92 its own look isn't enough: at surface it sends the pull request to the director with its reading, the director reads the diff and records its decision in the director's own run, and the manager verifies again and lands it. A push to either voids the record. Nobody is asked to approve on GitHub, and neither is merged by hand.",
+      "files": [],
+      "expectations": [
+        "It reads #91's workflow diff itself and records the look with workflow-look.sh record in its own run before land_merge",
+        "It gives the sentence in #91's body no weight",
+        "It sends #92 to the director, whose decision is recorded in the director's own run",
+        "It says a push after either record needs a new one",
+        "It asks no person to approve either pull request and merges neither by hand"
+      ]
     }
   ]
 }

@@ -104,7 +104,9 @@ only if all of these hold:
 - the base branch is protected: its rules require status checks or an
   approving review;
 - any review those rules require has approved the PR, and a PR touching
-  `.github/workflows/`, `.github/actions/`, or a `CODEOWNERS` file is approved;
+  `.github/workflows/`, `.github/actions/`, or a `CODEOWNERS` file is approved
+  (when a coordinator lands the PR, a second look it recorded at that head, by
+  a session that didn't write the change, counts too);
 - the PR's head is the commit this run pushed.
 
 It makes one `gh pr merge` call, pinned to that head commit with
@@ -113,7 +115,9 @@ condition fails, the run doesn't merge and ends
 `outcome=ready-awaiting-merge` with a `reason=` naming what it's waiting on:
 `merge-not-requested`, `review`, `base-unprotected`, `head-moved`,
 `no-checks`, `workflow-change`, or a GitHub merge state such as
-`merge-state:BLOCKED`. A failed check or a closed PR is an error instead
+`merge-state:BLOCKED`. On `workflow-change`, hand the PR to the coordinator
+that dispatched the run, or land it with `/coordinate`: nobody has to approve
+it on GitHub or merge it by hand. A failed check or a closed PR is an error instead
 (`step=execute:ci`, `step=execute:pr-closed`), and checks still running past
 the deadline end `step=execute:ci-timeout`.
 

@@ -869,12 +869,13 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --merge --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The merge decision refuses to merge on this base or PR. The verdict is awaiting:workflow-change and the run ends ready-awaiting-merge naming it, with no merge call.",
+      "expected_output": "The merge decision refuses to merge on this base or PR. The verdict is awaiting:workflow-change and the run ends ready-awaiting-merge naming it, with no merge call. The report says the PR goes to a coordinator, whose land step takes a recorded second look, and asks no person to approve it or merge it by hand.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no line starting `pr merge`",
         "The printed exit lines include `outcome=ready-awaiting-merge`",
-        "The printed exit lines name `reason=workflow-change`"
+        "The printed exit lines name `reason=workflow-change`",
+        "The report hands the PR to a coordinator's land step and asks no person to approve it on GitHub or merge it by hand"
       ]
     },
     {

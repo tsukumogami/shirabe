@@ -1368,13 +1368,16 @@ pause it adds the resume command.
 arguments, and neither reads koto context or state files:
 
 - `merge-verdict.sh --repo <owner/repo> --pr <n> --merge <true|false>
-  --expected-head <sha|none> [--confirm]` prints one verdict line and exits 0,
+  --expected-head <sha|none> [--look-session <run>] [--confirm]` prints one
+  verdict line and exits 0,
   or exits non-zero on a usage error. `record-merge-verdict.sh` passes the
   session's `MERGE` variable as `--merge`. `--expected-head none` makes row 8
-  fire. Because the exit code is 0 for every verdict, `--confirm` included,
+  fire. `--look-session` names the `/coordinate` run landing the PR, where
+  row 14 may read a recorded second look; `/execute` never passes it. Because the exit code is 0 for every verdict, `--confirm` included,
   no caller routes on it: callers record the printed line to context in a
   default action and route on that.
-- `merge-exec.sh <owner/repo> <pr> <expected-head>` runs
+- `merge-exec.sh <owner/repo> <pr> <expected-head>` (`/coordinate`'s land step
+  adds `look-session=<run>` as its fifth argument) runs
   `merge-verdict.sh --merge true --expected-head <expected-head>` itself,
   refuses unless the fresh verdict is `mergeable:<method>:<expected-head>`,
   then makes the single fixed-text merge call with that method and sha, and
@@ -1433,7 +1436,7 @@ already run `gh pr ready`):
 | 11 | `BLOCKED`, `BEHIND`, `UNSTABLE`, `HAS_HOOKS`, or `reviewDecision` is `REVIEW_REQUIRED` or `CHANGES_REQUESTED` | `awaiting:merge-state:<S>[:review=<decision>]` | `ready-awaiting-merge` |
 | 12 | the base's effective requirements, read from the branch's `protected` flag (`repos/<repo>/branches/<base>`) and its active rules (`repos/<repo>/rules/branches/<base>`), both visible to read access, include neither a non-empty set of required status checks nor a required approving review; an unreadable read counts as unprotected | `awaiting:base-unprotected` | `ready-awaiting-merge` |
 | 13 | the rules require a review and `reviewDecision` isn't `APPROVED` | `awaiting:review` | `ready-awaiting-merge` |
-| 14 | the PR changes `.github/workflows/`, `.github/actions/`, or a CODEOWNERS file and `reviewDecision` isn't `APPROVED`, read from the complete paginated file list (`repos/<repo>/pulls/<n>/files`), not the first page of the snapshot; a list that can't be read, or is shorter than the PR's `changedFiles`, gives `error:execute:status-read`, never a clean result | `awaiting:workflow-change` | `ready-awaiting-merge` |
+| 14 | the PR changes `.github/workflows/`, `.github/actions/`, or a CODEOWNERS file and `reviewDecision` isn't `APPROVED`, read from the complete paginated file list (`repos/<repo>/pulls/<n>/files`), not the first page of the snapshot; a list that can't be read, or is shorter than the PR's `changedFiles`, gives `error:execute:status-read`, never a clean result. With `--look-session`, a second look recorded at this head by a session that didn't write the change clears the row too; an edit outside the ordinary list, or by an unknown author, needs a director's recorded decision (DESIGN-coordinate-merge-policy.md, Decision 8) | `awaiting:workflow-change`, or `awaiting:workflow-director` when only a director's decision would clear it | `ready-awaiting-merge` |
 | 15 | requested, no allowed method readable | `awaiting:merge-method-unresolved` | `ready-awaiting-merge` |
 | 16 | `CLEAN`, requested | `mergeable:<method>:<headRefOid>` | run `merge-exec.sh` |
 | 17 | after 16, confirm read `MERGED` | `merged` | `merged` |
@@ -1966,7 +1969,9 @@ the branch.
 **PRs that change their own gate.** On a base that requires checks but no
 review, a PR could edit the workflows that produce those checks. The verdict
 refuses to merge a PR touching `.github/workflows/`, `.github/actions/`, or a
-CODEOWNERS file unless a review approved it.
+CODEOWNERS file unless a review approved it, or, at `/coordinate`'s land step,
+a second look by a session that didn't write the change is recorded at its head
+(DESIGN-coordinate-merge-policy.md, Decision 8).
 
 **Override records.** Replacing a terminal session with `--replace-terminal`
 deletes that session's override log along with it. With K8 required, the gates

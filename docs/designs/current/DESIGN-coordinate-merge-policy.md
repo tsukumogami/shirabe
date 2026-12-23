@@ -514,6 +514,75 @@ Alternatives considered:
 - **Folding it into `land_merge`.** A reserved merge never reaches `land_merge`,
   so the person would get it unjudged. Rejected.
 
+### Decision 8: A recorded second look on a workflow change
+
+Added 2026-12-23 (shirabe#2876).
+
+The merge table's row 14 (DESIGN-scope-then-execute.md) holds a pull request
+that changes `.github/workflows/`, `.github/actions/` or a CODEOWNERS file until
+GitHub reads `APPROVED`. The rule is deliberate: such an edit can change what CI
+checks, so green checks don't show it's safe. But GitHub lets no author approve
+their own pull request, so where every session works from one account the
+approval can't exist, and each such pull request was merged by hand.
+
+At `/coordinate`'s land step a recorded second look now stands in for that
+approval. It is a koto verdict in the run that lands the change, naming the
+repository, the pull request, the full head commit and the outcome.
+`workflow-look.sh` writes and checks it. A record counts when it is in effect at
+exactly the head being merged, koto observed the session that wrote it, that
+session holds the run it is in, and that session isn't an author of the change.
+A push makes a new head with no record. A GitHub approval still satisfies the
+row, and without a landing run named the row is unchanged.
+
+**Who wrote it.** The authors come from the landing run's holdings for the pull
+request: the session that holds the worker's run, the ones that bound and
+promoted its leg, and the one the dispatch recorded, followed down through
+coordinators below. A review seat the worker starts carries the worker's
+session, so it is an author. The author is known only when every holding names
+one and the worker's review round names this head. Nothing written in a pull
+request, an issue, a comment or a log is read.
+
+**Which look.** `workflow-class.sh` sorts the edit by an allow-list. Ordinary is
+an added comment or blank line, a path added to a `paths:` list the event
+already had, or a new step that runs one literal test script, in a file with no
+secret, write permission or release trigger and with no line removed. Everything
+else, and everything it can't read, is a director's: an edit that removes, skips
+or loosens a check, narrows when checks run, adds a permission or secret access,
+or changes how releases are cut. So is a change whose author isn't known.
+
+| Edit | Record that clears it | Without it |
+|------|-----------------------|------------|
+| ordinary, author known | a pass in the landing run by a session that didn't write it | `awaiting:workflow-change` |
+| anything else | a pass in the director's own run, by a session that neither wrote it nor holds the landing run | `awaiting:workflow-director`; the land check reads `held` and the pull request goes to the director |
+| anything else, with no director above the run | none | `awaiting:workflow-director`; the land check reads `unready` with `workflow-no-director`, back to the author |
+
+A run whose own role is director decides for itself at both levels when it
+didn't write the change. A standing `fail` in either run refuses both levels.
+A director's run this machine can't read is refused, and the director can land
+the change from its own run. No route asks a person to approve a merge.
+`/execute` names no landing run, so it still stops at `workflow-change` and
+hands the pull request to the coordinator that dispatched it.
+
+**What this doesn't show.** It ties a decision to a session. It is no proof
+against someone who controls the machine the records are on. And a review round
+at the head shows that the worker stood by that head, not that every commit
+under it is the worker's.
+
+Alternatives considered:
+
+- **A person's approval given in the session**, which the issue proposed. Pull
+  requests here are decided by the coordinator landing them and at most by its
+  director, and a person's word relayed through a session is text the merge step
+  can't tie to anyone. Rejected.
+- **Dropping the row when checks are green.** The edit can be what made them
+  green. Rejected.
+- **A deny-list of weakening edits.** One missed form would let a weakened check
+  through as ordinary. Rejected for the allow-list.
+- **Reading every `on.*.paths` addition as untouched by the row**, the issue's
+  smaller idea. It still takes an ordinary look: a first filter, a negated
+  pattern and `paths-ignore` all narrow when checks run, and telling them apart
+  is the classifier's work anyway.
+
 ## Decision Outcome
 
 The land step reads the worker's round from the body and never runs one;

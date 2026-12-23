@@ -2597,7 +2597,7 @@ test -x {{PLUGIN_ROOT}}/skills/execute/scripts/build-output-end.sh && {{PLUGIN_R
 
 ## ready_awaiting_merge
 
-The PR is ready, and the run did not merge it. The result's `reason` names why: the merge wasn't requested, a review or protection rule stands in the way, the head moved, the merge call failed, or a merge wasn't observed yet (the PR may still be queued and may merge later). Render the exit lines from the terminal result; don't compose them yourself:
+The PR is ready, and the run did not merge it. The result's `reason` names why: the merge wasn't requested, a review or protection rule stands in the way, the head moved, the merge call failed, or a merge wasn't observed yet (the PR may still be queued and may merge later). `workflow-change` means the PR changes a workflow, an action or a CODEOWNERS file and GitHub shows no approval: `/execute` never clears that itself. When a coordinator dispatched this run, hand the PR to that coordinator, whose land step takes a recorded second look in the approval's place; with no coordinator, say that a run of `/coordinate` can land it. Ask no person to approve it or to merge it by hand. Render the exit lines from the terminal result; don't compose them yourself:
 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh
