@@ -25,9 +25,13 @@
 #   - a record from before placements, and one the old plan wrote that left a
 #     check to a job this change never starts, still end, the second here;
 #   - GitHub not readable, or a window that isn't a number: 2;
-#   - --relevant leaves out a job the plan didn't leave its check to and one
-#     past its window at this head, so ci_passing doesn't wait on a job that
-#     can't come, and keeps an always_required one.
+#   - --relevant leaves out a job a filter keeps off this head and one past
+#     its window at this head, so ci_passing doesn't wait on a job that can't
+#     come, and keeps an always_required one;
+#   - a check that ran here because its job might not start still waits on the
+#     job when it does: a push that starts it, a condition that passes, a run a
+#     push event started. It is left out only once nothing at the head has been
+#     able to report it for the window, and never when its run failed.
 #
 # Usage: twins-reported_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -115,14 +119,38 @@ jobs:
   far: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
   always: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
 EOF
-jq -n --arg ci "$CI" --arg far .github/workflows/far.yml '{schema: "shirabe-verification-map/v1",
+# maybe: a job behind an if, so the plan can't tell whether it runs. pushed: a
+# job a push starts too, whatever its pull request filter leaves out.
+MAYBE=.github/workflows/maybe.yml
+PUSHED=.github/workflows/pushed.yml
+cat > $MAYBE <<'EOF'
+name: Maybe
+on:
+  pull_request:
+jobs:
+  maybe: {if: "${{ !github.event.pull_request.draft }}", runs-on: ubuntu-latest, steps: [{run: "true"}]}
+EOF
+cat > $PUSHED <<'EOF'
+name: Pushed
+on:
+  push:
+  pull_request:
+    paths: ['far/**']
+jobs:
+  pushed: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
+EOF
+jq -n --arg ci "$CI" --arg far .github/workflows/far.yml --arg maybe "$MAYBE" --arg pushed "$PUSHED" '{schema: "shirabe-verification-map/v1",
     commands: {
         one: {run: ["true"], hosted: [{workflow: $ci, job: "one", runs: "one"}]},
         legs: {run: ["true"], hosted: [{workflow: $ci, job: "legs", runs: "legs"}]},
         far: {run: ["true"], hosted: [{workflow: $far, job: "far", runs: "far"}]},
-        always: {run: ["true"], hosted: [{workflow: $far, job: "always", runs: "always"}]}},
+        always: {run: ["true"], hosted: [{workflow: $far, job: "always", runs: "always"}]},
+        maybe: {run: ["true"], hosted: [{workflow: $maybe, job: "maybe", runs: "maybe"}]},
+        pushed: {run: ["true"], hosted: [{workflow: $pushed, job: "pushed", runs: "pushed"}]}},
     entries: [{paths: ["legs/**"], commands: ["legs"]},
-              {paths: ["mixed/**"], commands: ["one", "far", "always"]}],
+              {paths: ["mixed/**"], commands: ["one", "far", "always"]},
+              {paths: ["maybe/**"], commands: ["maybe"]},
+              {paths: ["pushed/**"], commands: ["pushed"]}],
     default: ["one"],
     always_required: [{workflow: $far, job: "always"}]}' > .claude/shirabe-extensions/verification-map.json
 git add -A && git commit -q -m init
@@ -264,6 +292,58 @@ eq "and --twins sends the run back" 1 "$RC"
 echo more >> mixed/a; git commit -q -am more; twin_gh_reset
 rel mixed
 eq "at a new head it is waited on again" "always one " "$REL"
+
+echo "--- a check that ran here still waits on its job when the job starts"
+# age_rel <session> <seconds>: as age, for the window --relevant keeps.
+age_rel() { SEEN=verification_relevant_seen; age "$@"; SEEN=verification_twins_seen; }
+mkdir -p far; echo x > far/x; git add -A; git commit -q -m "fix: starts far"; twin_gh_reset
+rel mixed
+eq "a push that starts the job: it is waited on" "always far one " "$REL"
+twin_gh_run 1 .github/workflows/far.yml completed failure; twin_gh_job 1 far completed failure
+rel mixed
+eq "and when it fails there" "always far one " "$REL"
+
+plan maybe maybe/a
+eq "a job behind an if: the check runs here" "local_only" "$(jq -r '.placements[0].place' "$KOTO_STUB_STORE/maybe/verification_plan")"
+rel maybe
+eq "no run yet: the job is waited on" "always maybe " "$REL"
+age_rel maybe 590
+rel maybe
+eq "590 seconds on: still waited on" "always maybe " "$REL"
+age_rel maybe 20
+rel maybe
+eq "past ten minutes: it isn't" "always " "$REL"
+has "and that is said" "$MAYBE/maybe" "$ERR"
+twin_gh_run 1 $MAYBE queued
+rel maybe
+eq "its run turns up: waited on again" "always maybe " "$REL"
+twin_gh_reset; twin_gh_run 1 $MAYBE completed failure; twin_gh_job 1 maybe completed failure
+rel maybe
+eq "it failed: waited on" "always maybe " "$REL"
+twin_gh_reset; twin_gh_run 1 $MAYBE; twin_gh_job 1 maybe completed skipped
+rel maybe
+eq "skipped: waited on at first" "always maybe " "$REL"
+age_rel maybe 700
+rel maybe
+eq "skipped in a run that passed, past ten minutes: it isn't" "always " "$REL"
+twin_gh_reset; twin_gh_run 1 $MAYBE completed failure; twin_gh_job 1 maybe completed skipped
+rel maybe
+eq "skipped in a run that failed: waited on, however long" "always maybe " "$REL"
+twin_gh_reset; echo "head_sha=" > "$TWIN_GH/fail"
+rel maybe
+eq "GitHub can't be read: waited on" "always maybe " "$REL"
+
+plan pushed pushed/a
+twin_gh_run 1 $PUSHED completed failure "" push; twin_gh_job 1 pushed completed failure
+rel pushed
+eq "a run the push started failed: waited on" "always pushed " "$REL"
+twin_gh_reset; twin_gh_run 1 $PUSHED completed failure; twin_gh_job 1 pushed completed failure
+twin_gh_run 2 $PUSHED completed success "" push; twin_gh_job 2 pushed completed skipped
+rel pushed
+# Only a job read as out of reach has a window to age.
+[ ! -f "$KOTO_STUB_STORE/pushed/verification_relevant_seen" ] || age_rel pushed 700
+rel pushed
+eq "it failed on the pull request and a newer push run skipped it: waited on" "always pushed " "$REL"
 
 echo
 echo "twins-reported_test: $PASS_COUNT passed, $FAIL_COUNT failed"

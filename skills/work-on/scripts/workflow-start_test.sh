@@ -22,6 +22,8 @@
 #     only pull_request_target starts, and a reusable workflow's called job,
 #     read by the same rules: whatever isn't known to run is said not to, with
 #     what stops it;
+#   - a job no event can start at this head, told apart from one that only
+#     might not start: a doubt, or another trigger such as push, is not never;
 #   - the check names a twin is looked for by: a matrix job named bare covers
 #     every leg, one named with its values covers that leg.
 #
@@ -253,6 +255,14 @@ jobs:
   only-pr: {if: "github.event_name == 'pull_request'", runs-on: ubuntu-latest, steps: [{run: "true"}]}
 EOF
 printf 'on:\n  pull_request:\n    types: [labeled]\njobs:\n  l: {runs-on: ubuntu-latest, steps: [{run: "true"}]}\n' > .github/workflows/labeled.yml
+# on <file> <its on: block>: a workflow with one job, j.
+on() { printf 'on:\n%b\njobs:\n  j: {runs-on: ubuntu-latest, steps: [{run: "true"}]}\n' "$2" > ".github/workflows/$1.yml"; }
+on far '  pull_request:\n    paths: ["far/**"]'
+on far-labeled '  pull_request:\n    types: [labeled]\n    paths: ["far/**"]'
+on far-hand '  workflow_dispatch:\n  pull_request:\n    paths-ignore: ["*.txt"]'
+on far-push '  push:\n  pull_request:\n    paths: ["far/**"]'
+on other-branch '  pull_request:\n    branches: [release]'
+on hand '  workflow_dispatch:'
 git add -A && git commit -q -m init
 "$CIAJ" model "$REPO" HEAD .claude/map.json "$WORKDIR/jobs.m" >/dev/null 2>"$WORKDIR/err" \
     || { echo "the jobs' workflows could not be read: $(cat "$WORKDIR/err")" >&2; exit 2; }
@@ -293,6 +303,26 @@ job push p false "no pull request starts its workflow"
 job target plain true -
 job target only-pr false "its job \`only-pr\` has an \`if\`"
 job labeled l false "\`types\` filter"
+
+echo "--- a job no event can start, told from one that only might not start"
+# never <file> <job> <never> [<changed json>]
+never() {
+    eq "$1/$2: never starts" "$3" "$("$CIAJ" twins "$WORKDIR/jobs.m" \
+        "$(jq -cn --arg w ".github/workflows/$1.yml" --arg j "$2" '[{key: "k", workflow: $w, job: $j}]')" \
+        "${4:-[\"a.txt\"]}" main | jq -r '.[0].never')"
+}
+never ci plain false
+never ci only-ready false
+never labeled l false
+never push p false
+never far j true
+never far j false '["a.txt", "far/x"]'
+never far j false "$(big 3001)"
+never far-labeled j true
+never far-hand j true
+never far-push j false
+never other-branch j true
+never hand j true
 
 echo "--- the legs of a matrix a name covers"
 job ci legs true - '^(legs( \(.*\))?)$'

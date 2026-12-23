@@ -107,8 +107,8 @@
 #       place nothing. Returns 2 when jq fails.
 #   ciaj_twins <out dir> <twins json> <changed json> <default branch>
 #       Prints one JSON array, an entry per declared twin {key, workflow,
-#       job}: the twin with `present`, `starts`, `why` and `checks` added.
-#       A twin is `present` when
+#       job}: the twin with `present`, `starts`, `why`, `never` and `checks`
+#       added. A twin is `present` when
 #       its workflow (a path from the root, `./` set aside) is one of the
 #       ref's workflows and one of its jobs is the job: its id or its `name`
 #       equal to it, or, for a job with a matrix, to the part before a
@@ -125,7 +125,10 @@
 #       can't be read starts nothing. When a name may stand for several jobs,
 #       every one of them has to start. The runner's system and
 #       `continue-on-error` don't count: the map's author chose the job. `why`
-#       says what stops it, null when nothing does. `checks` is a regular
+#       says what stops it, null when nothing does. `starts` is false on a
+#       doubt; `never` is true only when no event can start the workflow at
+#       the head of this pull request, so there is no check to wait for.
+#       `checks` is a regular
 #       expression over the names GitHub reports the twin's checks by: every
 #       leg of a matrix the twin names bare, the one leg it names with its
 #       values. Returns 2 when jq fails.
@@ -176,23 +179,41 @@ def pr_on:
 def by_pull_request:
   (.on // .["true"] // null)
   | if type == "object" then has("pull_request") else (list | index(["pull_request"])) != null end;
-# Why the filters of the trigger keep this change from starting the workflow,
-# as words to print, or null when they admit it.
-def filter_stops($changed; $base):
+# The filter of the trigger that leaves this change out for certain, as words
+# to print, or null. Null too when there is only a doubt (a `types` filter, a
+# change past the files GitHub compares): filter_stops names those.
+def leaves_out($changed; $base):
   pr_on as $f
-  | if ($f | has("types")) and (($f.types | list) as $t | ($t | index(["opened"])) == null or ($t | index(["synchronize"])) == null) then
-      "its workflow\u0027s `types` filter does not list both `opened` and `synchronize`"
-    elif ($f | has("branches")) and ($f.branches | list | admits($base) | not) then
+  | if ($f | has("branches")) and ($f.branches | list | admits($base) | not) then
       "its workflow\u0027s `branches` filter leaves out `\($base)`"
     elif ($f | has("branches-ignore")) and ($f["branches-ignore"] | list | admits($base)) then
       "its workflow\u0027s `branches-ignore` filter lists `\($base)`"
-    elif (($f | has("paths")) or ($f | has("paths-ignore"))) and ($changed | length) > path_filter_files then
-      "its workflow filters on paths, and GitHub compares only the first \(path_filter_files) of the \($changed | length) changed files"
+    elif ($changed | length) > path_filter_files then null
     elif ($f | has("paths")) and (any($changed[]; . as $c | $f.paths | list | admits($c)) | not) then
       "its workflow\u0027s `paths` filter matches no changed file"
     elif ($f | has("paths-ignore")) and (any($changed[]; . as $c | $f["paths-ignore"] | list | admits($c) | not) | not) then
       "its workflow\u0027s `paths-ignore` filter matches every changed file"
     else null end;
+# Why the filters of the trigger keep this change from starting the workflow,
+# or may, as words to print, or null when they admit it.
+def filter_stops($changed; $base):
+  pr_on as $f
+  | if ($f | has("types")) and (($f.types | list) as $t | ($t | index(["opened"])) == null or ($t | index(["synchronize"])) == null) then
+      "its workflow\u0027s `types` filter does not list both `opened` and `synchronize`"
+    else leaves_out($changed; $base)
+      // (if (($f | has("paths")) or ($f | has("paths-ignore"))) and ($changed | length) > path_filter_files then
+            "its workflow filters on paths, and GitHub compares only the first \(path_filter_files) of the \($changed | length) changed files"
+          else null end) end;
+# Whether no event can start the workflow at the head of this pull request:
+# the filters leave the change out, or no pull request starts it, and it has
+# no trigger besides, such as `push`, that could. One started by hand or on a
+# schedule is not counted, nor is a call, which reports under its caller.
+def never_starts($changed; $base):
+  (.on // .["true"] // null)
+  as $on | ($on | if type == "object" then keys else list end) as $events
+  | ($events | length) > 0
+    and ($events - ["pull_request", "pull_request_target", "workflow_dispatch", "workflow_call", "schedule"]) == []
+    and (($events - ["pull_request", "pull_request_target"]) == $events or leaves_out($changed; $base) != null);
 def reaches($changed; $base): filter_stops($changed; $base) == null;
 # A job a pull request runs, by its if: none, or exactly
 # the comparison of github.event_name with the pull_request string (either
@@ -391,12 +412,12 @@ def check_re($docs; $doc; $m; $job; $deep):
    | ($t.workflow | bare) as $wf
    | ($docs[$wf] // null) as $doc
    | (if ($doc | type) == "object" then ($doc | named($t.job)) else [] end) as $found
-   | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, checks: null}
+   | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, never: false, checks: null}
            else ($doc | by_pull_request) as $pr
              | (if ($started | index([$wf])) == null then "no pull request starts its workflow"
                 else ($doc | filter_stops($changed; $base))
                      // ([$found[] as $m | job_stops($docs; $doc; $m; $pr; 0) | select(. != null)] | .[0]) end) as $why
-             | {present: true, starts: ($why == null), why: $why,
+             | {present: true, starts: ($why == null), why: $why, never: ($doc | never_starts($changed; $base)),
                 checks: ("^(" + ([$found[] as $m | check_re($docs; $doc; $m; $t.job; 0)] | join("|")) + ")$")} end)]
 '
 

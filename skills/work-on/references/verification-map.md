@@ -1099,7 +1099,9 @@ does. A skipped or neutral job ran nothing, so it isn't a pass. The run then:
 - goes on when every such job passed;
 - holds while a run of the workflow at the head is queued or in progress, however long that
   takes: a job isn't listed until the jobs it needs are done;
-- holds when the job failed, for a fix;
+- holds when the job failed, timed out or was cancelled, for a fix or a re-run. The one
+  exception is a job cancelled because the pull request merged, which counts as passed here
+  as it does for the other checks;
 - holds for ten minutes (`SHIRABE_ZERO_CHECKS_WINDOW`, in seconds) once nothing at the head
   can report the job any more, counted from the first read that finds it so and kept in
   `verification_twins_seen`, and after that goes back to local verification the same way as
@@ -1113,10 +1115,21 @@ A run opened before this check existed has it too, on the record it already has.
 `ci_monitor` waits on every check of the pull request unless the map at the merge-base
 carries `always_required`. With it, the run waits only on the checks the change can reach:
 the `hosted` twins of the commands the change selects, plus the `always_required` list.
-A twin the plan didn't leave its command to, because this change doesn't start the job, is
-not one of them, and nor is one that couldn't report at this head for its ten minutes (see
-[Resolution](#resolution)): neither will ever report, and the run would wait for good. Both
-are said on stderr, and an `always_required` entry is never left out.
+Two kinds of twin are left out, since the run would wait on them for good: one that couldn't
+report at this head for its ten minutes (see [Resolution](#resolution)), and one whose
+command the plan ran here and that can't report at this head either. The second is asked on
+every read, because the plan runs a command here on a doubt too, and a fix pushed since may
+start the job:
+
+- a job whose workflow no event starts at this head is left out at once: the trigger's
+  filters leave the change out, and the workflow has no other trigger, such as `push`;
+- any other is waited on until nothing at the head has been able to report it for ten
+  minutes, kept in `verification_relevant_seen`. A job skipped in a run that failed is still
+  waited on, since a job is skipped when one it needs failed.
+
+So a job that runs at the head is waited on, and its failure holds the run, wherever its
+command ran. Each twin left out is said on stderr. An `always_required` entry is always
+waited on.
 An empty `always_required` array counts as present, so the run then waits on the twins alone.
 A map without the key waits on every check, as before the key existed, so a repository whose
 code scanning or secret scanning isn't on any list keeps waiting on it.

@@ -339,10 +339,15 @@
 #       current map that is absent or doesn't parse adds nothing, and says
 #       so; the union never drops a merge-base entry. Two kinds of twin are
 #       left out, said on stderr, since nothing would ever report them: one
-#       the plan placed its command local_only over (`declared`, above), and
-#       one --twins found out of reach for its window at this head, which
-#       --twins then sends back to local. An always_required entry is never
-#       left out. Each check of the set is
+#       whose command the plan placed local_only over it (`declared`, above)
+#       and that can't report at this head, and one --twins found out of
+#       reach for its window at this head, which --twins then sends back to
+#       local. The first is asked again on every read (rel_unreportable): it
+#       goes at once when no event starts its workflow at this head, and
+#       otherwise only after nothing there could report it for the same
+#       window, kept in the koto key `verification_relevant_seen`. A job
+#       that does run is waited on, whatever the plan recorded. An
+#       always_required entry is never left out. Each check of the set is
 #       one line per display name its workflow file has at HEAD, the
 #       merge-base or the default branch (`name:`, or the file's path when it
 #       has none, which is what GitHub shows): `<workflow file>\t<job>\t
@@ -635,8 +640,10 @@ ZERO_WINDOW=${SHIRABE_ZERO_CHECKS_WINDOW:-600}
 # was first found out of reach. CANCELLED_KEY is ci-cancel-after-merge.sh's.
 TWINS_SEEN_KEY=verification_twins_seen
 CANCELLED_KEY=ci_cancelled_after_merge.txt
-# ci_monitor's relevant set (--relevant).
+# ci_monitor's relevant set (--relevant), and the window it keeps for a job
+# whose command ran here.
 REL_KEY=relevant_checks.txt
+REL_SEEN_KEY=verification_relevant_seen
 # The job of a relevant line that stands for every check of its workflow.
 REL_EVERY_JOB='*'
 PLAN_RISKY_CLASSES="ci security template engine"
@@ -2415,7 +2422,7 @@ place_twin_files() {
 # read), only the workflow file is checked: a missing one still holds, and a
 # present one's command is placed local_only too, as it is when not even the
 # files can be listed. Such a placement carries the twin it wasn't left to in
-# `declared`, which --relevant reads to stop waiting for that job. Only a row's first
+# `declared`, which --relevant reads to ask whether the job can still report. Only a row's first
 # `hosted` entry is checked, the one placement uses. A held plan's
 # placements keep the twin they name, for the record's reader to see which
 # one is missing; they place nothing, since a held run never leaves
@@ -2876,25 +2883,66 @@ if [ "$MODE" = --zero-checks ]; then
     exit "$ROUTE"
 fi
 
+# twin_windows <key> <twins json> [<twin-jobs.sh flag>...]: what each job did at
+# the pull request's head (twin-jobs.sh), and since when nothing there can
+# report it. Prints twin-jobs.sh's object, each twin with `since` (an epoch, or
+# null when the job isn't absent) and `expired` (absent for ZERO_WINDOW seconds)
+# added. Exits 2 when anything can't be read or recorded; run it in a command
+# substitution, which its traps and that exit then end.
+#
+# The window is per job and starts at the first read that finds nothing at the
+# head can still report it, so the time a workflow spends queued or running
+# never counts. The koto key <key> holds the start of each: {"head", "pr_head",
+# "absent": {"<workflow>/<job>": <epoch>}}. A job that turns up again, or a new
+# head, starts over. --twins and --relevant ask about different jobs, so each
+# keeps a key of its own.
+twin_windows() {
+    local key=$1 twins=$2 dir now seen absent_now
+    shift 2
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/run-verification-twins.XXXXXX") || die "could not create a temporary directory"
+    # shellcheck disable=SC2064 # the directory is this call's, so it is expanded now
+    trap "rm -rf '$dir'" EXIT
+    printf '%s\n' "$twins" > "$dir/twins.json" || die "could not write the twins"
+    ctx_read "$CANCELLED_KEY" || die "could not read $CANCELLED_KEY for session $SESSION"
+    printf '%s\n' "$CTX_VALUE" > "$dir/cancelled" || die "could not write $CANCELLED_KEY's copy"
+    "$HERE/twin-jobs.sh" --cancelled "$dir/cancelled" "$@" "$dir/twins.json" > "$dir/states.json" \
+        || die "the hosted jobs at the pull request's head could not be read"
+    now=$(date +%s)
+    ctx_read "$key" || die "could not read $key for session $SESSION"
+    ctx_malformed && echo "run-verification: $key is not one JSON object; it is recorded again" >&2
+    seen=$(printf '%s' "$CTX_VALUE" | jq -R -s -c --arg h "$HEAD_SHA" --slurpfile st "$dir/states.json" '
+        (try fromjson catch null)
+        | if type == "object" and .head == $h and .pr_head == $st[0].head and (.absent | type) == "object"
+          then .absent | with_entries(select(.value | type == "number")) else {} end') \
+        || die "could not read $key"
+    absent_now=$(jq -c --argjson seen "$seen" --argjson now "$now" --arg h "$HEAD_SHA" '
+        {head: $h, pr_head: .head,
+         absent: ([.twins[] | select(.state == "absent") | {key, value: ($seen[.key] // $now)}] | from_entries)}' \
+        "$dir/states.json") || die "could not read the jobs' states"
+    if [ "$(jq -c '.absent' <<<"$absent_now")" != "$seen" ]; then
+        printf '%s\n' "$absent_now" > "$dir/seen.json" \
+            && koto context add "$SESSION" "$key" --from-file "$dir/seen.json" >/dev/null \
+            || die "could not record $key"
+    fi
+    jq -c --argjson seen "$absent_now" --argjson now "$now" --argjson w "$ZERO_WINDOW" '
+        .twins |= map((if .state == "absent" then $seen.absent[.key] else null end) as $since
+            | . + {since: $since, expired: ($since != null and $now - $since >= $w)})' "$dir/states.json" \
+        || die "could not read the jobs' windows"
+}
+
 # twins_reported: whether every job this run left a check to reported at the
-# pull request's head and passed (twin-jobs.sh). Returns 0 when each did, 1
-# when one can't any more and has been out of reach for the start window, so
-# its check has to run here, and 2, which holds the run, for everything else: a job
-# still to come, one that failed, one inside its window, or a read that failed.
-# PLACED and CTX_VALUE are --twins' reads of the plan.
+# pull request's head and passed. Returns 0 when each did, 1 when one can't any
+# more and has been out of reach for the start window, so its check has to run
+# here, and 2, which holds the run, for everything else: a job still to come,
+# one that failed, one inside its window, or a read that failed. PLACED and
+# CTX_VALUE are --twins' reads of the plan.
 #
 # The jobs come from the placements: a declared twin is its row's first
 # `hosted` entry, the one placement used, and an inferred one its placement's
 # job. A record from before placements left every started command to its
 # declared twin.
-#
-# The window is per job and starts at the first read that finds nothing at the
-# head can still report it, so the time a workflow spends queued or running
-# never counts. TWINS_SEEN_KEY holds the start of each: {"head", "pr_head",
-# "absent": {"<workflow>/<job>": <epoch>}}. A job that turns up again, or a new
-# head, starts over.
 twins_reported() {
-    local dir twins targets now rc=0 seen absent_now expired held
+    local twins targets rc=0 states expired held
     twins=$(printf '%s' "$CTX_VALUE" | jq -c --argjson placed "$PLACED" '
         [.started // [] | .[] | . as $s
          | (first($placed[] | select(.check == $s.check)) // null) as $p
@@ -2915,37 +2963,12 @@ twins_reported() {
     else
         echo "run-verification: twins: $PLACE_WHY; each job is looked for by the name it was recorded with" >&2
     fi
-    dir=$(mktemp -d "${TMPDIR:-/tmp}/run-verification-twins.XXXXXX") || die "could not create a temporary directory"
-    # shellcheck disable=SC2064 # the directory is this call's, so it is expanded now
-    trap "rm -rf '$dir'" EXIT
-    printf '%s\n' "$twins" > "$dir/twins.json" || die "could not write the twins"
-    ctx_read "$CANCELLED_KEY" || die "could not read $CANCELLED_KEY for session $SESSION"
-    printf '%s\n' "$CTX_VALUE" > "$dir/cancelled" || die "could not write $CANCELLED_KEY's copy"
-    "$HERE/twin-jobs.sh" --cancelled "$dir/cancelled" "$dir/twins.json" > "$dir/states.json" \
+    states=$(twin_windows "$TWINS_SEEN_KEY" "$twins") \
         || die "the jobs this run left its checks to could not be read, so it holds"
-
-    now=$(date +%s)
-    ctx_read "$TWINS_SEEN_KEY" || die "could not read $TWINS_SEEN_KEY for session $SESSION"
-    ctx_malformed && echo "run-verification: $TWINS_SEEN_KEY is not one JSON object; it is recorded again" >&2
-    seen=$(printf '%s' "$CTX_VALUE" | jq -R -s -c --arg h "$HEAD_SHA" --slurpfile st "$dir/states.json" '
-        (try fromjson catch null)
-        | if type == "object" and .head == $h and .pr_head == $st[0].head and (.absent | type) == "object"
-          then .absent | with_entries(select(.value | type == "number")) else {} end') \
-        || die "could not read $TWINS_SEEN_KEY"
-    absent_now=$(jq -c --argjson seen "$seen" --argjson now "$now" --arg h "$HEAD_SHA" '
-        {head: $h, pr_head: .head,
-         absent: ([.twins[] | select(.state == "absent") | {key, value: ($seen[.key] // $now)}] | from_entries)}' \
-        "$dir/states.json") || die "could not read the twins' states"
-    if [ "$(jq -c '.absent' <<<"$absent_now")" != "$seen" ]; then
-        printf '%s\n' "$absent_now" > "$dir/seen.json" \
-            && koto context add "$SESSION" "$TWINS_SEEN_KEY" --from-file "$dir/seen.json" >/dev/null \
-            || die "could not record $TWINS_SEEN_KEY"
-    fi
-    held=$(jq -r '[.twins[] | select(.state == "failed" or .state == "waiting") | "\(.key): \(.why)"] | join("; ")' "$dir/states.json")
-    expired=$(jq -r --argjson seen "$absent_now" --argjson now "$now" --argjson w "$ZERO_WINDOW" '
-        [.twins[] | select(.state == "absent" and $now - $seen.absent[.key] >= $w) | "\(.key) (\(.why))"] | join("; ")' "$dir/states.json") \
-        || die "could not read the twins' windows"
-    if jq -e 'any(.twins[]; .state == "failed")' "$dir/states.json" >/dev/null; then
+    held=$(jq -r '[.twins[] | select(.state == "failed" or .state == "waiting") | "\(.key): \(.why)"] | join("; ")' <<<"$states") \
+        && expired=$(jq -r '[.twins[] | select(.expired) | "\(.key) (\(.why))"] | join("; ")' <<<"$states") \
+        || die "could not read the states of the jobs this run left its checks to"
+    if jq -e 'any(.twins[]; .state == "failed")' <<<"$states" >/dev/null; then
         echo "run-verification: twins: a job this run left a check to did not pass: $held" >&2
         rc=2
     elif [ -n "$expired" ]; then
@@ -2954,8 +2977,8 @@ twins_reported() {
     elif [ -n "$held" ]; then
         echo "run-verification: twins: a job this run left a check to has not reported yet: $held" >&2
         rc=2
-    elif [ "$(jq '.absent | length' <<<"$absent_now")" -gt 0 ]; then
-        echo "run-verification: twins: nothing at the head can report a job this run left a check to; the run waits ${ZERO_WINDOW}s from when that was first seen: $(jq -r '[.twins[] | select(.state == "absent") | "\(.key) (\(.why))"] | join("; ")' "$dir/states.json")" >&2
+    elif jq -e 'any(.twins[]; .state == "absent")' <<<"$states" >/dev/null; then
+        echo "run-verification: twins: nothing at the head can report a job this run left a check to; the run waits ${ZERO_WINDOW}s from when that was first seen: $(jq -r '[.twins[] | select(.state == "absent") | "\(.key) (\(.why))"] | join("; ")' <<<"$states")" >&2
         rc=2
     fi
     return "$rc"
@@ -3135,6 +3158,48 @@ wf_display() {
     printf '%s\n' "$name"
 }
 
+# rel_unreportable: sets REL_DROP to the declared twins the plan ran the command
+# of here (`declared`) and that can't report at this head. The plan's word isn't
+# enough: it placed the command here on a doubt too, and a fix pushed since may
+# start the job, whose failure must hold the run. So each is asked again:
+#
+#   - no event can start its workflow at this head, by the workflow at HEAD and
+#     the whole change: dropped at once;
+#   - otherwise nothing at the head has been able to report it for the window
+#     (twin_windows, over the newest run of every event), and none of those
+#     runs of its workflow failed: a job is skipped too when one it needs
+#     failed. When the names its checks report by can't be read, a
+#     workflow with a run is never enough to say the job isn't there.
+#
+# A read that fails drops nothing, so the run waits. Reads PLAN_VALUE, MB_MAP
+# and CHANGED.
+rel_unreportable() {
+    local twins states dropped
+    twins=$(printf '%s' "$PLAN_VALUE" | jq -c '
+        [(.placements // []) | if type == "array" then .[] else empty end
+         | select(.place == "local_only" and (.declared | type) == "string") | .declared
+         | {key: .} + capture("^(?<workflow>(\\./)?\\.github/workflows/[^/]+)/(?<job>.*)$")] | unique_by(.key)' 2>/dev/null) \
+        || return 0
+    [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
+    if place_lookup HEAD "$MB_MAP" "[]" "$CHANGED" "$twins"; then
+        twins=$PLACE_TWINS
+    else
+        echo "run-verification: relevant: $PLACE_WHY; a job whose command ran here is waited on while its workflow has a run" >&2
+    fi
+    REL_DROP=$(jq -c '[.[] | select(.never == true) | .key]' <<<"$twins") || { REL_DROP="[]"; return 0; }
+    twins=$(jq -c '[.[] | select(.never != true)]' <<<"$twins") || return 0
+    [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
+    if ! states=$(twin_windows "$REL_SEEN_KEY" "$twins" --any-event); then
+        echo "run-verification: relevant: so each job whose command ran here is waited on: $(jq -r '[.[].key] | join(", ")' <<<"$twins")" >&2
+        return 0
+    fi
+    dropped=$(jq -c --argjson drop "$REL_DROP" '
+        $drop + [.twins[] | select(.expired and (.ended == []
+            or (.checks != null and .ended - ["success", "skipped", "neutral"] == []))) | .key]' <<<"$states") \
+        && REL_DROP=$dropped
+    return 0
+}
+
 if [ "$MODE" = --relevant ]; then
     command -v koto >/dev/null || die "koto is not on PATH, so the relevant set can't be recorded"
     MB_ENTRY=$(git -C "$ROOT" ls-tree "$MB" -- "$MAP_PATH") || die "could not list $MAP_PATH at $MB"
@@ -3142,31 +3207,26 @@ if [ "$MODE" = --relevant ]; then
     MB_MAP=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "could not read $MAP_PATH at $MB"
     CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
         || die "could not list the changed paths"
-    # The twins with nothing to wait for: one the plan didn't leave its command
-    # to, because this change doesn't start the job (the command ran here), and
-    # one --twins found out of reach for its whole window at this head.
-    # Waiting on either would hold ci_passing for good, and the second kind
-    # keeps the edge that sends the run back to local verification shut.
-    # Dropping it turns nothing green: --twins judges the same job on its own.
-    # An always_required entry is never dropped.
+    # The twins with nothing to wait for at this head: one whose command the
+    # plan ran here and that rel_unreportable finds can't report, and one
+    # --twins found out of reach for its whole window. Waiting on either would
+    # hold ci_passing for good, and the second kind keeps the edge that sends
+    # the run back to local verification shut. Dropping the second turns
+    # nothing green: --twins judges the same job on its own. An always_required
+    # entry is never dropped.
     INFERRED="[]"
     REL_DROP="[]"
     ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
     PLAN_VALUE=$CTX_VALUE
     PLAN_PRESENT=$CTX_PRESENT
-    if [ "$PLAN_PRESENT" -eq 1 ]; then
-        REL_DROP=$(printf '%s' "$PLAN_VALUE" | jq -c '
-            [(.placements // []) | if type == "array" then .[] else empty end
-             | select(.place == "local_only" and (.declared | type) == "string") | .declared] | unique' 2>/dev/null) \
-            || REL_DROP="[]"
-    fi
+    [ "$PLAN_PRESENT" -eq 0 ] || rel_unreportable
     ctx_read "$TWINS_SEEN_KEY" || die "could not read $TWINS_SEEN_KEY for session $SESSION"
     if [ "$CTX_PRESENT" -eq 1 ]; then
         REL_DROP=$(printf '%s' "$CTX_VALUE" | jq -c --arg h "$HEAD_SHA" --argjson drop "$REL_DROP" --argjson w "$ZERO_WINDOW" '
             $drop + (if .head == $h then [.absent | to_entries[] | select(now - .value >= $w) | .key] else [] end) | unique' 2>/dev/null) \
             || die "$TWINS_SEEN_KEY for session $SESSION could not be read"
     fi
-    [ "$REL_DROP" = "[]" ] || echo "run-verification: relevant: not waited on, since this change's head doesn't run it: $(jq -r 'join(", ")' <<<"$REL_DROP")" >&2
+    [ "$REL_DROP" = "[]" ] || echo "run-verification: relevant: not waited on, since nothing at the head will report it: $(jq -r 'join(", ")' <<<"$REL_DROP")" >&2
     rel_set "$MB_MAP" 1 || rel_off "$MAP_PATH at the merge-base $MB: $REL_WHY"
     MB_SET=$REL_SET
 

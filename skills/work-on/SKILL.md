@@ -319,7 +319,9 @@ silent skip:
 at the merge-base carries `always_required` (`references/verification-map.md`,
 **Waiting only on relevant checks**). With it, `ci_passing` waits only on the
 checks the change can reach: the `hosted` twins of the commands the change selects
-(less a twin this change doesn't start, or one that can no longer report at the head),
+(less a twin that can't report at the head: no event starts its workflow there, or
+nothing there has been able to report it for ten minutes; one that does run is waited
+on, wherever its command ran),
 and the `always_required` list, read from the merge-base's map and again from the
 current default branch's on every read, keeping the union
 (`run-verification.sh --relevant`, recorded as `relevant_checks.txt`). Checks match
@@ -922,10 +924,11 @@ leg, since one leg answers one session.
   match a line of the relevant set, listing one not reported yet as pending;
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
-- `scripts/twin-jobs.sh [--cancelled <file>] <twins.json> [<pr>]` — run by
-  `run-verification.sh --twins`, never by the agent. Prints, for each hosted job a
-  run left a check to, whether it `passed`, `failed`, is still `waiting` or is
-  `absent` at the pull request's head, from the newest run of its workflow. Exit 2
+- `scripts/twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json> [<pr>]` —
+  run by `run-verification.sh --twins` and `--relevant`, never by the agent. Prints,
+  for each hosted job it is given, whether it `passed`, `failed`, is still `waiting`
+  or is `absent` at the pull request's head, from the newest run of its workflow
+  that the pull request started (`--any-event`: over the newest run of each event). Exit 2
   when GitHub can't be read. `scripts/twin-jobs_test.sh` and
   `scripts/twins-reported_test.sh` are its harnesses, and
   `scripts/workflow-start_test.sh` covers which jobs a change starts.

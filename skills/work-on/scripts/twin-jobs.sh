@@ -3,7 +3,7 @@
 # pull request's head, and pass?
 # Part of the work-on skill
 #
-# Usage: twin-jobs.sh [--cancelled <file>] <twins.json> [<pr>]
+# Usage: twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json> [<pr>]
 #
 # <twins.json> is an array of {key, workflow, job, checks}: a workflow file, a
 # job of it as the verification map or a placement names it, and `checks`, a
@@ -11,7 +11,9 @@
 # (ci-argv-jobs.sh twins); without one the job is matched by `job` itself.
 # Without <pr>, the current branch's pull request is read.
 #
-# Prints {"head": <sha>, "twins": [<the twin> + {state, why}]}, `state` one of:
+# Prints {"head": <sha>, "twins": [<the twin> + {state, why, ended}]}, `ended`
+# the conclusions of the completed runs of its workflow that were read, and
+# `state` one of:
 #
 #   passed    the job reported and every leg of it the twin names succeeded.
 #   waiting   nothing says so yet and a run of the workflow at the head is not
@@ -28,7 +30,11 @@
 #   - The workflow's runs at the head that pull_request or pull_request_target
 #     started. The newest, by creation time and then id, decides: marking a
 #     draft ready starts a second run at the same head, which may list legs
-#     the draft's run left out.
+#     the draft's run left out. With --any-event the newest run of each
+#     event is read, whatever the event, and the job is judged over all of
+#     them: a caller asks this way whether a check may still show up on the
+#     pull request, and a push run that skipped the job says nothing about
+#     the pull request's run that failed it.
 #   - The jobs of that run's current attempt. A partial re-run copies the jobs
 #     it kept into the new attempt, so one attempt is the whole run, and a job
 #     an earlier attempt skipped under its bare name, before its matrix was
@@ -62,7 +68,12 @@ if [ "${1-}" = --cancelled ]; then
     CANCELLED=$2
     shift 2
 fi
-[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: twin-jobs.sh [--cancelled <file>] <twins.json> [<pr>]"
+ANY=false
+if [ "${1-}" = --any-event ]; then
+    ANY=true
+    shift
+fi
+[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json> [<pr>]"
 TWINS=$1
 SEL=${2-}
 
@@ -98,19 +109,21 @@ read_api() {
 # The runs at the head. A listing shorter than its own count is a failed read:
 # a run left out of it could be the one that decides.
 read_api "$TMP/runs.raw" "repos/$PR_OWNER/$PR_REPO/actions/runs?head_sha=$HEAD&per_page=100"
-jq -sc --arg h "$HEAD" '
+jq -sc --arg h "$HEAD" --argjson any "$ANY" '
     (.[0].total_count) as $t | [.[].workflow_runs[]?] as $all
     | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) runs of \($t)")
       elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or (.path | type) != "string"
                        or (.event | type) != "string" or (.created_at | type) != "string") then error("a run outside its pattern")
-      else [$all[] | select(.head_sha == $h and (.event == "pull_request" or .event == "pull_request_target"))
-            | {id, status, conclusion, created_at, attempt: (.run_attempt // 1), path: (.path | split("@")[0])}] end' \
+      else [$all[] | select(.head_sha == $h and ($any or .event == "pull_request" or .event == "pull_request_target"))
+            | {id, status, conclusion, created_at, group: (if $any then .event else "" end), attempt: (.run_attempt // 1), path: (.path | split("@")[0])}] end' \
     "$TMP/runs.raw" >"$TMP/runs.json" 2>"$TMP/jqerr" \
     || die "the runs at $HEAD could not be read: $(head -n 1 "$TMP/jqerr")"
 
-# The newest run of each twin's workflow, and that run's jobs.
+# The newest run of each twin's workflow (of each event's, with --any-event),
+# and those runs' jobs.
 jq -c --slurpfile runs "$TMP/runs.json" '
-    [.[].workflow | ltrimstr("./")] | unique | map(. as $w | [$runs[0][] | select(.path == $w)] | max_by([.created_at, .id]) // empty)' \
+    [.[].workflow | ltrimstr("./")] | unique
+    | map(. as $w | [$runs[0][] | select(.path == $w)] | group_by(.group)[] | max_by([.created_at, .id]))' \
     "$TWINS" >"$TMP/newest.json" || die "the newest runs could not be picked"
 echo '[]' >"$TMP/jobs.json"
 for id in $(jq -r '.[].id' "$TMP/newest.json"); do
@@ -133,22 +146,22 @@ jq -c --arg head "$HEAD" --slurpfile runs "$TMP/runs.json" --slurpfile newest "$
       {head: $head, twins: [.[] | . as $t
         | (.workflow | ltrimstr("./")) as $w
         | ([$runs[0][] | select(.path == $w and .status != "completed")] | length > 0) as $open
-        | (first($newest[0][] | select(.path == $w)) // null) as $run
-        | (if $run == null then [] else [$jobs[0][] | select(.run == $run.id)] end) as $all
+        | [$newest[0][] | select(.path == $w)] as $read
+        | [$read[] as $run | $jobs[0][] | select(.run == $run.id) | . + {current: $run.attempt}] as $all
         # An attempt newer than the run listing: a re-run began in between.
-        | any($all[]; .attempt > $run.attempt) as $moved
-        | [$all[] | select(.attempt == $run.attempt)
+        | any($all[]; .attempt > .current) as $moved
+        | [$all[] | select(.attempt == .current)
            | select(if $t.checks == null then .name == $t.job else (.name | test($t.checks)) end)] as $legs
         | (($t.checks // "") | contains(".*") or contains("|")) as $many
         | [$legs[] | select(.status == "completed" and (ok | not))] as $bad
         | [$bad[] | select(.conclusion != "skipped" and .conclusion != "neutral")] as $broke
-        | $t + (
+        | $t + {ended: [$read[] | select(.status == "completed") | .conclusion]} + (
             if $moved then {state: "waiting", why: "its workflow is being run again"}
             elif ($broke | length) > 0 then {state: "failed", why: ($broke | words)}
             elif ($legs | length) > 0 and all($legs[]; .status == "completed" and ok)
-                 and (($many | not) or $run.status == "completed") then {state: "passed", why: ($legs | words)}
+                 and (($many | not) or all($read[]; .status == "completed")) then {state: "passed", why: ($legs | words)}
             elif $open then {state: "waiting", why: "a run of its workflow is not completed"}
-            elif $run == null then {state: "absent", why: "its workflow has no run at the head"}
+            elif ($read | length) == 0 then {state: "absent", why: "its workflow has no run at the head"}
             elif ($bad | length) > 0 then {state: "absent", why: ($bad | words)}
             else {state: "absent", why: "its workflow completed without reporting it"} end)]}' \
     "$TWINS" || die "the jobs could not be compared with the twins"

@@ -19,7 +19,9 @@
 #     counts as one that may report;
 #   - a re-run: the current attempt's jobs decide, and a job an earlier
 #     attempt skipped under its bare name is not read as a leg;
-#   - a run of another event, or of another workflow, reports nothing;
+#   - a run of another event, or of another workflow, reports nothing, unless
+#     --any-event asks for the newest run of every event; how each run read
+#     ended is printed;
 #   - a cancelled leg ci-cancel-after-merge.sh accepted counts as passed;
 #   - a read that fails, a listing shorter than its count, and a head that
 #     isn't a sha exit 2 and print no state.
@@ -139,6 +141,17 @@ is "an attempt newer than the run listing: waiting" t "$T" waiting
 echo "--- runs that report nothing for it"
 fresh; twin_gh_run 1 $CI completed success "" push; twin_gh_job 1 t
 is "a push run at the same commit: absent" t "$T" absent
+eq "and it isn't how the workflow ended" '[]' "$(jq -c '.twins[0].ended' <<<"$OUT")"
+state t "$T" --any-event
+eq "with --any-event the push run counts" passed "$GOT"
+fresh; twin_gh_run 1 $CI completed failure; twin_gh_job 1 t completed skipped
+is "skipped in a run that failed: absent" t "$T" absent
+eq "and how that run ended is printed" '["failure"]' "$(jq -c '.twins[0].ended' <<<"$OUT")"
+fresh; twin_gh_run 1 $CI completed failure; twin_gh_job 1 t completed failure
+twin_gh_run 2 $CI completed success "" push; twin_gh_job 2 t completed skipped
+state t "$T" --any-event
+eq "it failed on the pull request and a newer push run skipped it: failed" failed "$GOT"
+eq "and how each event's run ended is printed" '["failure","success"]' "$(jq -c '.twins[0].ended | sort' <<<"$OUT")"
 fresh; twin_gh_run 1 .github/workflows/other.yml; twin_gh_job 1 t
 is "a job of the same name in another workflow: absent" t "$T" absent
 
