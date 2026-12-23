@@ -586,6 +586,18 @@ ans 1 --outcome wait
 eq "--answer: an entry with no stored target doesn't fall back to a rewritten reports-to row" "settled|a person" "$(f 1 state)|$(f 1 decided_by)"
 case "$(f 1 evidence)" in *"answer for round 1 again: wait"*) ok "  ... the same answer again reads as the same" ;;
     *) bad "  ... the same answer again reads as the same" "$(f 1 evidence)" ;; esac
+# A settled entry's target is blanked once another entry is written, so the
+# seat is its own decided_by, whatever seat the row or the run names.
+RT_ROW="lead at lead-addr" setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "coordinator lead"}')]"
+ans 1 --outcome wait
+eq "--answer: a settled entry with its target blanked keeps the seat that decided it" "settled|coordinator lead" "$(f 1 state)|$(f 1 decided_by)"
+case "$(f 1 evidence)" in *"answer for round 1 again: wait"*) ok "  ... the same answer again doesn't reopen it" ;;
+    *) bad "  ... the same answer again doesn't reopen it" "$(f 1 evidence)" ;; esac
+# One the coordinator settled itself has no seat to keep: an answer to it is
+# new evidence, as before.
+RT_ROW="lead at lead-addr" setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "the coordinator"}')]"
+ans 1 --outcome wait
+eq "  ... and one the coordinator settled is reopened by an answer" "coordinator-verdict" "$(f 1 state)"
 setup "[$(E 1 escalated "$ESCALATED")]"
 to escalate_send
 log_evidence "$S" escalate_send '{"sent":"answered","decision":"1","round":"1"}'
