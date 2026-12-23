@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A coordinate manager records a unit as ended and has nothing that closes
   its worker's koto run. No worker workflow can end early on its manager's
@@ -9,14 +9,34 @@ problem: |
   never reach a report, a refused stop fits none of the teardown step's
   answers, and the off-path exit never rewrites the phase of the unit it
   closed or refused.
+decision: |
+  Every worker template gains one terminal, `unit_ended`, that a worker can
+  reach from any state by a directed transition. The row's phase says when a
+  unit is over, and one script names the units that need a visit. A new
+  `close_run` state asks a live worker to end its own run and gives it ten
+  minutes. The teardown pass then archives, cancels what is still running and
+  asks niwa to remove the instance. The leg check reads what a result says
+  before who wrote it, so a cancellation never waits on the owner. A stop or
+  a removal that can't finish is recorded with its reason, reported once and
+  frees the slot. A unit handled outside the run closes on a turn the owner
+  typed or a decision by the session that dispatched the manager.
+rationale: |
+  The parts share one fact, that the unit has ended, and read it from one
+  place, so the cap, the cancel, the leg check and the list of due units
+  can't disagree. The order archive, cancel, removal sits inside one script
+  that can be rerun. The cost is about 630 added conditions in the worker
+  templates that do nothing in normal use. It was preferred over a new koto
+  feature because it works on the koto version already required, and over
+  the stop routes that exist because most states have none.
 upstream: docs/prds/PRD-cf2-close-worker-run-scoping.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Closing a Worker's Run After Its Unit Ends
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
