@@ -141,7 +141,7 @@ hand_back() {
     cmd=$(printf '%s\n' "$text" | flat | grep -oE 'koto context add plan-<topic> [A-Za-z0-9_./-]+' | sort -u)
     printf '%s\n' "$text" | block '^---' > "$WORKDIR/verdict.md"
     written=$(awk -v w="$wrapper:" '$0 == "---" { n++; next } n == 1 && $0 == w { on = 1; next } n == 1 && on' "$WORKDIR/verdict.md")
-    [ -n "$cmd" ] && [ "$cmd" = "${cmd%%$'\n'*}" ] || { fail "$1: expected one add command under '$2', found [$(printf '%s' "$cmd" | flat)]"; return 1; }
+    [ -n "$cmd" ] && [ "$(printf '%s\n' "$cmd" | wc -l)" -eq 1 ] || { fail "$1: expected one add command under '$2', found [$(printf '%s' "$cmd" | flat)]"; return 1; }
     [ -n "$written" ] || { fail "$1: the content under '$2' has no $wrapper block"; return 1; }
     # shellcheck disable=SC2046,SC2091 # run the command lifted, word by word
     $(printf '%s\n' "$cmd" | fill) < "$WORKDIR/verdict.md" > "$OUT" 2>&1 || { fail "$1: $cmd: $(flat < "$OUT")"; return 1; }
