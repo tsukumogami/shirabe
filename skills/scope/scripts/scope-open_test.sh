@@ -1045,17 +1045,28 @@ hasnt "another code whose message names no_local_copy: read from the fields, not
 
 # A topic whose scope-<topic> no session can have has nothing waiting, on a
 # koto that answers not found and on one that refuses the name: koto init is
-# what refuses it (tsukumogami/shirabe#2953). The letter outside ASCII passes
-# the topic pattern only under some locales.
-UTF8=$(locale -a 2>/dev/null | grep -i -m1 -E '^en_us\.utf-?8$')
-[ -n "$UTF8" ] || echo "note: no en_US.UTF-8 here; the over-long topic stands for both"
+# what refuses it (tsukumogami/shirabe#2953). A letter outside ASCII passes
+# the topic pattern on some hosts only: a host can have en_US.UTF-8 and still
+# refuse it, as macOS does, so LETTER_PASSES asks the pattern itself. Refused, the
+# open goes to koto init under the placeholder name for an invalid topic.
+LETTER=$(printf 'caf\303\251')
+LETTER_PASSES=""
+if LC_ALL=en_US.UTF-8 bash -c '[[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]' _ "$LETTER" 2>/dev/null; then LETTER_PASSES=1; fi
+[ -n "$LETTER_PASSES" ] || echo "note: the topic pattern refuses a letter outside ASCII here, so its cases expect the placeholder name"
 for status in absent guarded; do
-    for case in "an over-long topic|$(printf '%0300d' 0)|C" "a letter outside ASCII|$(printf 'caf\303\251')|$UTF8"; do
+    for case in "an over-long topic|$(printf '%0300d' 0)|C" "a letter outside ASCII|$LETTER|en_US.UTF-8"; do
         label="${case%%|*}, koto status $status"
         loc=${case##*|}
-        [ -n "$loc" ] || continue
         WAIT_TOPIC=${case#*|}
         WAIT_TOPIC=${WAIT_TOPIC%|*}
+        if [ "$WAIT_TOPIC" = "$LETTER" ] && [ -z "$LETTER_PASSES" ]; then
+            # The placeholder is a name koto accepts, so no koto refuses it.
+            [ "$status" = absent ] || continue
+            wait_scope KOTO_STUB_STATUS="$status" LC_ALL="$loc"
+            has "$label: refused by the pattern, so init gets the placeholder name" "init scope-invalid-topic " "$(cat "$T/wait.log")"
+            hasnt "$label: refused by the pattern, so koto never sees the name" "scope-$LETTER" "$(cat "$T/wait.log")"
+            continue
+        fi
         wait_scope KOTO_STUB_STATUS="$status" LC_ALL="$loc"
         eq "$label: nothing about waiting is printed" "outcome=error
 step=scope:refused" "$(printf '%s\n' "$STDOUT" | tail -n 2)"

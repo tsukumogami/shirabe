@@ -1079,9 +1079,11 @@ assert_eq "status of a session koto can't place prints nothing" "" "$STDOUT"
 # From tsukumogami/koto#1169 on, koto refuses a name no session can have with
 # exit 2 and invalid_session; before, `status` answered not found. The
 # operations answer both the same: no such session (tsukumogami/shirabe#2953).
-# GUARD_INNER is the stand-in that answers when the name is a valid one. The
-# letter outside ASCII passes the topic pattern only under some locales, so the
-# over-long names stand in for it on a host without en_US.UTF-8.
+# GUARD_INNER is the stand-in that answers when the name is a valid one. A
+# letter outside ASCII passes the topic pattern on some hosts only: a host can
+# have en_US.UTF-8 and still refuse it, as macOS does. LETTER_PASSES asks the
+# pattern itself, and where it refuses the letter, each operation is a usage
+# error that never reaches koto.
 GUARD_STUB_DIR="$T/guardbin"
 mkdir -p "$GUARD_STUB_DIR"
 cat >"$GUARD_STUB_DIR/koto" <<'STUB'
@@ -1126,19 +1128,30 @@ run_named() {
 }
 
 rm -rf "$PARENT_ANSWERS" "$IMPORT_ANSWERS"
-UTF8=$(locale -a 2>/dev/null | grep -i -m1 -E '^en_us\.utf-?8$')
-[ -n "$UTF8" ] || echo "note: no en_US.UTF-8 on this host; the over-long names stand in for a letter outside ASCII"
+LETTER=$(printf 'caf\303\251')
+LETTER_PASSES=""
+if LC_ALL=en_US.UTF-8 "$BASH_BIN" -c '[[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]' _ "$LETTER" 2>/dev/null; then LETTER_PASSES=1; fi
+[ -n "$LETTER_PASSES" ] || echo "note: the topic pattern refuses a letter outside ASCII here, so its cases expect error=usage"
 # 248 characters: design-<topic> is 255 bytes, scope-<topic> 254, and
 # charter-<topic> 256, so only the last is a name no session can have.
 EDGE=$(printf '%0248d' 0)
 parent_answer "design-$EDGE" live
 for kind in old guarded; do
-    for case in "an over-long name|$(printf '%0300d' 0)|C" "a letter outside ASCII|$(printf 'caf\303\251')|$UTF8"; do
+    for case in "an over-long name|$(printf '%0300d' 0)|C" "a letter outside ASCII|$LETTER|en_US.UTF-8"; do
         label="${case%%|*}, $kind koto"
         loc="${case##*|}"
-        [ -n "$loc" ] || continue
         topic="${case#*|}"
         topic="${topic%|*}"
+        if [ "$topic" = "$LETTER" ] && [ -z "$LETTER_PASSES" ]; then
+            for args in "status design-$topic" "has-work design $topic" "close design-$topic done" \
+                "import comp $topic --from /src/ws"; do
+                # shellcheck disable=SC2086
+                run_named "$kind" "$loc" "$PARENT_STUB_DIR/koto" $args
+                assert_eq "${args%% *}, $label: refused by the pattern, koto not asked" "64 error=usage" \
+                    "$RC $STDOUT$(cat "$STUB_LOG" 2>/dev/null)"
+            done
+            continue
+        fi
 
         run_named "$kind" "$loc" "$PARENT_STUB_DIR/koto" status "design-$topic"
         assert_eq "status, $label: absent" "0 absent" "$RC $STDOUT"
