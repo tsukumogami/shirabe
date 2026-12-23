@@ -106,8 +106,8 @@ plan's, except the worker's side, which shares no file with it.
 - The worker closes first; the manager's cancel is for a worker that is
   stopped or gone, without asking, once the unit is ended (decided upstream).
 - No forced removal, and no question to a person for a teardown that
-  couldn't finish (decided upstream). A file, stash or commit that exists
-  nowhere else keeps its instance.
+  couldn't finish (decided upstream). What niwa names as existing nowhere
+  else keeps its instance.
 - Ending a unit touches nothing on GitHub: open pull requests and pushed
   branches stay, and the record names them.
 - shirabe's side only: koto's cancel and niwa's removal are used as they
@@ -227,8 +227,9 @@ follow the archive and come before niwa is asked to remove the instance.
 Key assumptions:
 
 - `koto session list --execution-dir <instance>` lists every run anchored in
-  an instance with its status: `running`, `terminal`, `cancelled` or
-  `unreadable`. The command exists in the minimum koto. It also lists the
+  an instance with its status: `running`, `terminal`, `cancelled`,
+  `unreadable`, or `replaced` for a run an older koto closed that way, which
+  counts as finished. The command exists in the minimum koto. It also lists the
   sessions koto keeps for its own bookkeeping, one `anchor` for each agent
   session, which never finish and are told apart only by a `kind` field. It leaves out, with
   a warning on stderr, a session whose log header can't be read, and counts
@@ -339,7 +340,9 @@ it leaves `teardown-ask.sh`. A held answer still gets one round of acts,
 since the acts only save work: they push commits, or commit
 and push a file the unit's record names. When one of them did something, niwa
 is asked once more. When none could, as for a stash or a file nobody
-recorded, the pass ends `kept` at once, where today it ends as a defect.
+recorded (the act's exit 1), the pass ends `kept` at once, where today it ends
+as a defect. The act's exit 13, a lineage that doesn't match, stays a defect,
+and its exit 5, a clone that can't be read, stays a pass to try again.
 Whatever niwa holds after that is kept and reported. With no forced ask there is nothing left to bundle or to
 account for, so the archive's `bundles/` and `coord/teardown_judgment.json`
 are no longer written.
@@ -463,7 +466,8 @@ off-path ending, writes the phase in the same write. It also writes the row
 for a refusal, which today changes nothing.
 
 The exit closes a unit with work left open in two cases. In the first niwa
-no longer lists the worker, and the outcome is `ended`. In the second the
+no longer lists the worker, and the outcome is `ended`, or `landed` when a
+pull request that finishes the unit had merged. In the second the
 event cites a decision by the owner or the dispatching session, and the
 outcome is `handled`, whether or not the worker is still there. The facts,
 the entry and one report item name each open pull request and each unmerged
@@ -551,7 +555,7 @@ niwa to remove the instance.
 If the stop is refused, or niwa won't remove the instance, the script that
 sees it writes niwa's reason to the record and queues one item for the next
 report. The ended unit's row reads `kept`, holds no slot, and the manager picks its next
-unit. A file that exists only in that instance is still there. A
+unit. What niwa named as existing only there is still there. A
 cancellation that somebody else made is recorded and never held for the
 owner.
 
@@ -741,15 +745,30 @@ sent. Prints a unit only when acting would change something:
 | Row | Line | Silent when |
 |---|---|---|
 | worker gone, unit open, and the row isn't one of a failed or stranded dispatch, which has its own route | `off-path <topic>` | the last `Unit waits:` entry names the same facts |
-| pull request merged outside the merge step, and that merge finishes the unit (`lib_link_merge_frees`: not the first of several, and not a scoping that waits for its execution) | `off-path <topic>` | the phase already says it ended, or the last `Unit waits:` entry names the same facts |
+| pull request merged outside the merge step, and that merge finishes the unit (below) | `off-path <topic>` | the phase already says it ended, or the last `Unit waits:` entry names the same facts |
 | unit open, no request leg, its run at `unit_ended` | `early <topic>` | the entry for that run is written |
 | `landed` or `ended` | `retire <topic>` | an ask or an attempt is less than ten minutes old, or a stopped worker still reads as running |
 | `kept` | `retire <topic>` | nothing in the next table has changed |
 
+A hand merge finishes its unit for every worker, still running or not,
+except in two cases: a scoping that waits for its execution (phase
+`scoping-ahead`), and a `/deliver` or `/execute` unit whose merged pull
+request added a PLAN that is still on the default branch, since the rest of
+that plan's pull requests are to come. When `lib_link_merge_frees` says yes,
+the merge finishes the unit and nothing more is read. Its no isn't an answer
+here: it was written
+for freeing a slot, and says no for every `/execute` row and for a `/deliver`
+row nobody verified. Then the script reads the merged pull request's files
+and, if one is a PLAN, whether the default branch still has it. While the
+unit waits, `merged-facts.sh` behaves as today. The unit is named once the
+PLAN is gone, when its worker is, or when someone says it is over.
+
 When niwa's listing can't be read it says so and names no unit. A pull
 request it can't read costs only that row's second line of the table: a gone
 worker is still named, the exit refuses as `unreadable`, and the row reads
-`worker-gone`.
+`worker-gone`. When the last `Unit waits:` entry names a failed read, the
+script makes that read again on each visit and names the unit once it
+succeeds.
 
 An instruction comes first. When the turn that woke the manager says
 something about a unit, the manager submits that before what this script
@@ -793,7 +812,7 @@ already recorded comes back.
 `teardown-handoff.sh` the time of the stop when it seals a stopped worker, and
 `teardown-defect.sh` the attempt for a refused stop and for the manager's own
 `kept`, which reach neither of the first two. Whichever writes the attempt
-writes whether the worker was alive. `unit-due.sh` goes from a unit to its
+writes whether the worker was alive and its instance listed. `unit-due.sh` goes from a unit to its
 files through the instance names of the unit's dispatches, below, and takes
 the latest attempt among them.
 
@@ -896,9 +915,12 @@ entry is `Run not cancelled: <run>; <koto's message>` and the pass goes on.
 whole archive and copies the koto sessions over the old copies, so today the
 copy taken before the cancel would be replaced by one that shows it. The pass
 now leaves an archived copy alone when koto lists that run as cancelled. That
-also lets a rerun repair a cut between the cancel and its entry: a run
-cancelled now, archived as running, and with no entry of either kind gets its
-entry.
+also lets a rerun repair a cut between the cancel and its entry. The pass
+stores a mark for the run in `coord/cancelling/<run>` just before
+`koto cancel`. A run cancelled now, archived as running, with neither a
+`Run cancelled:` nor a `Run cancelled elsewhere:` entry, gets the first when
+the mark stands and the second when it doesn't, since then someone else
+cancelled it.
 
 **`leg-origin.sh --gate` exit codes.** 0 confirmed, 2 unreadable, 3
 unchecked and 4 not confirmed keep their meaning. New: 5, a `unit-ended`
@@ -928,23 +950,31 @@ or its off-path entry after the row reads `kept`.
 | Outcome | When |
 |---|---|
 | `unknown-topic`, `unreadable`, `bad-decision` | as today. `unreadable` also when niwa's listing can't be read, which today holds the run there, and when a branch whose state the outcome needs can't be |
-| `not-landed` (new) | the event claims `landed`, and a pull request is open or none merged onto the default branch |
+| `not-landed` (new) | the event claims `landed`, and a pull request is open, none merged onto the default branch, or the one that merged doesn't finish the unit. Also without a claim in that last case, when the worker is listed and no decision is cited |
 | `open-pr` | a pull request is open, the worker is listed and no decision is cited |
-| `landed` | a pull request merged onto the default branch. Another can still be open here, when the worker is gone or a decision is cited; it is stored as left open, and the decision with it |
+| `landed` | a pull request that finishes the unit merged onto the default branch. Another can still be open here, when the worker is gone or a decision is cited; it is stored as left open, and the decision with it |
 | `unmerged-work` | as today, and only when no decision is cited |
 | `handled` | a decision is cited |
 | `ended` | none of the above |
 
 `landed`, `handled` and `ended` store what is left open: each open pull
 request with its number, whether it is a draft and its head, and each branch
-of the unit with unmerged commits and its head. The entry gains a last field,
-`left open: <...>|none`. An entry from an earlier release has no such field
+of the unit with unmerged commits and its head. When a merge didn't finish the
+unit, they also store what was still to come: `execution not sent`, or the
+PLAN's path. So a gone worker's half-done unit reads `ended` and not
+`landed`, and its report item says what nobody is doing. The entry gains a last field,
+`left open: <...>|none`, which holds all of this. An entry from an earlier release has no such field
 and reads as `none`. `state-holding.sh --off-path` queues the report item in
 the same write.
 
-A refusal is stored under the visit's key seal too, which today only a close
-is. `state-confirm.sh` at `record` reads it and holds until its `Unit waits:`
-entry stands, and the `worker-gone` phase where that applies.
+Two kinds of refusal write a `Unit waits:` entry: one for a worker niwa no
+longer lists, and one after a hand merge with the worker still listed. Those
+are stored under the visit's key seal too, which today only a close is, and
+`state-confirm.sh` at `record` holds until the entry stands, and the
+`worker-gone` phase where that applies. Every other refusal goes straight back
+to `wait`, as today, with nothing to confirm: `unknown-topic`, one for a unit
+already ended, an unreadable niwa listing, and those for a listed worker with
+no hand merge.
 
 **The write of the ending, and work left open.** `state-holding.sh
 --off-path` and `state-confirm.sh` read GitHub again and compare the word
@@ -961,7 +991,9 @@ refuse an open pull request or an unmerged branch today: both of
 `teardown-handoff.sh` when it seals, and `teardown-pass.sh` when it reads the
 branch again. Each now accepts what the unit's latest off-path entry
 names, by pull request number or branch name and not by head, since the
-pass's own act may push the worker's last commits there. An open pull
+pass's own act may push the worker's last commits there. `--retire` also
+refuses, today, a unit that reads `ended` after a merge onto the default
+branch; it accepts one whose entry says what was still to come. An open pull
 request the entry doesn't name still refuses. One it names that has merged or
 closed since doesn't hold the row, and the retiring entry says what became of
 it.
@@ -1038,9 +1070,11 @@ and otherwise names the first that doesn't:
 
 So the turn that asked for the work can't be cited to close it.
 `unit-prs.sh` calls it for every decision that names a person, and an answer
-other than yes is the refusal `not-typed` with that reason. A decision by a
+other than yes refuses the decision, with that answer as the reason. A decision by a
 session that neither dispatched the manager nor took over from the one that
-did is the refusal `not-dispatcher`.
+did is refused too. Both come out of the exit as the word it has today for a
+decision it can't take, `bad-decision`, with `not-typed` or `not-dispatcher`
+stored beside it as the reason, so no new word needs a route.
 
 **`unit-handled.sh`.** `owner --topic <t>` runs `ruling` and prints the
 citation. It serves both ways of saying it, that a unit is over and that it
@@ -1131,6 +1165,7 @@ Deliverables:
 - `close_run` and `worker-run-close.sh`, with `leg-origin.sh` code 5 and its
   edge
 - the due times in `wait-watch.sh`
+- the `cancelling` mark
 - the cancel step in `teardown-pass.sh`, the archive of a worker with no
   Claude Code job, the removed-worker rule, and one
   pass over every dispatch of a unit
@@ -1156,7 +1191,8 @@ Depends on Phase 2.
 Deliverables:
 - `shirabe question ruling` and its `--verify`
 - `unit-handled.sh`, and the evidence rule in `unit-prs.sh`
-- `handled` with work left open and a listed worker, and `claim: landed`
+- `handled` with work left open and a listed worker, and the reply to a claim
+  that a unit landed (the claim itself is in Phase 2)
 
 ### Phase 7: The whole path
 

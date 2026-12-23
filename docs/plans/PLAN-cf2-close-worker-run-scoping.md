@@ -26,8 +26,8 @@ Active
 When a unit ends, its worker's koto run ends too: the worker closes it when it is
 alive, and the manager cancels it when the worker is stopped or gone. A stop or a
 removal that can't finish is recorded with its reason, reported once, and frees the
-slot. Nothing is ever removed by force, so a file that exists nowhere else stays, with
-its instance. The record says by itself when a unit is over or its worker is gone. A
+slot. Nothing is ever removed by force, so what niwa names as existing nowhere else
+stays, with its instance. The record says by itself when a unit is over or its worker is gone. A
 unit whose worker is gone, or that the owner says is over or handled elsewhere, closes
 with its open pull request left as it is and named.
 
@@ -151,6 +151,10 @@ explaining what happened. Covers
   entry says it merged
 - [ ] With one pull request merged onto the default branch and another open, a gone
   worker's unit reads `landed` and the entry names the open one
+- [ ] When the merge doesn't finish the unit, a gone worker's unit reads `ended`, the entry
+  and one report item say what was still to come, and `--retire` accepts it: one case for
+  a scoping whose execution was never sent and one for a PLAN still on the default branch.
+  With the worker listed and no decision, the exit refuses as `not-landed`
 - [ ] The off-path event takes `claim: landed`. With it the exit refuses as `not-landed`
   while a pull request is open or when none merged onto the default branch, also with the
   worker gone. The off-path event's text says when to give it
@@ -164,8 +168,13 @@ explaining what happened. Covers
   on: settle it or
   send a replacement. A second prompt with the same facts adds no entry; a changed fact
   adds one
-- [ ] A refusal is stored under the visit's key seal, and `record` confirms its entry. It
-  never changes a row that reads `landed`, `ended` or `kept`
+- [ ] A refusal that writes a `Unit waits:` entry (a gone worker, or a hand merge with the
+  worker listed) is stored under the visit's key seal, and `record` confirms the entry.
+  Every other refusal goes back to `wait` with nothing to confirm: one case each for
+  `unknown-topic`, an unreadable niwa listing, a listed worker's `open-pr`, and a row that
+  already reads `landed`, `ended` or `kept`, which no refusal changes
+- [ ] When the last entry names a failed read, the next visit makes that read again, for a
+  branch and for a pull request search too, and names the unit once it succeeds
 - [ ] When the exit refuses and the worker is still listed, the phase stays as it was. If
   a pull request was merged by hand,
   the entry says `merged outside the merge step` and nothing about the worker being gone.
@@ -182,11 +191,17 @@ explaining what happened. Covers
   request that can't be read drops only that row's merge: a gone worker is still named, its
   row becomes `worker-gone`, and other units are named as usual
 - [ ] Neither `unit-due.sh` nor the new refusal in `merged-facts.sh` takes a merge that
-  doesn't finish its unit, by `lib_link_merge_frees`: one case for a multi-pr plan's first
-  pull request and one for a scoping that waits for its execution. A row of a failed or
+  doesn't finish its unit: one case for a `/deliver` unit whose merged pull request added a
+  PLAN the default branch still has, and one for a scoping that waits for its execution.
+  The first is named once the PLAN is gone. A row of a failed or
   stranded dispatch isn't named as a gone worker
+- [ ] A hand merge of the only pull request is named, and the ordinary event refused, for a
+  live worker whatever its entry point: one case each for `/work-on`, `/deliver` and
+  `/execute`, the last two with no verified head
 - [ ] Counted through stubs, one visit to `wait` adds one niwa listing and a GitHub read
-  only for rows with an open pull request
+  only for rows with a pull request the record doesn't show as merged or whose last entry
+  names a failed read, and the PLAN reads
+  only for a `/deliver` or `/execute` row whose pull request merged
 - [ ] The loop reference says what each line means, and a script-graded eval covers a
   gone worker with an open pull request
 - [ ] `wait` stays under its ceiling. To make room, the paragraph "A usage-limit stop is
@@ -353,7 +368,8 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
   "missing bundles are a defect and ask nothing" are removed. The forced-ask cases of
   `teardown-ask_test.sh` and `teardown-act_test.sh` go the same way
 - [ ] A held answer still gets one round of acts, and one more ask when an act did
-  something. When none could, the pass ends `kept` (exit 4), not as a defect. A merged
+  something. When none could (the act's exit 1), the pass ends `kept` (exit 4), not as a
+  defect; the act's exit 13 stays a defect and its exit 5 stays a pass to try again. A merged
   worker whose commits niwa finds on the default branch is removed with no act at all
 - [ ] The teardown agent's charter, the loop reference and `MAINTAINING.md` say what each
   outcome leaves behind, and the loop reference gives the command that stops a worker
@@ -468,7 +484,8 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 - [ ] Each cancelled run has one `Run cancelled:` entry with the manager as the one who
   did it and the reason that fits, one case for each: `worker gone`, `worker stopped`,
   `no close within 10 minutes`, `worker could not end it`, `worker not reachable`. A rerun after a cut between the cancel and
-  the entry writes the entry once
+  the entry writes the entry once, by the mark stored before the cancel. With no mark, a
+  run someone else cancelled after it was archived gets `Run cancelled elsewhere:`
 - [ ] After a whole pass that cancelled a run and was then kept, a second pass leaves the
   archived copy of that run as it was, with no cancel event in it
 - [ ] An `anchor` session in the instance isn't cancelled, gets no entry, and doesn't count
@@ -633,8 +650,9 @@ manager says exactly what is in the way. Covers
   unit and the record names that session
 - [ ] The same words from a worker or a sibling close nothing and are recorded as
   `Instruction not taken:` with the sender
-- [ ] `unit-prs.sh` refuses, as `not-typed`, a decision that names a person and fails
-  `ruling --verify`, wherever it was recorded, and as `not-dispatcher` one by a session
+- [ ] `unit-prs.sh` refuses, as `bad-decision` with the reason `not-typed`, a decision that
+  names a person and fails
+  `ruling --verify`, wherever it was recorded, and with the reason `not-dispatcher` one by a session
   that neither dispatched the manager nor took over from the one that did. A manager's
   own judgment closes nothing as handled
 - [ ] With a `shirabe` that has no `ruling`, `unit-handled.sh` closes nothing and names

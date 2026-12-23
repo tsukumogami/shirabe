@@ -286,7 +286,7 @@ outcome it serves.
   the worker left it. This holds for a worker removed before the teardown
   reached it: the archive holds what survived, and a run koto can still
   read is cancelled the same way. It holds too for a worker Claude Code
-  lists no job for: there is no transcript to keep, and its koto runs are
+  lists no job for: no transcript is looked for, and its koto runs are
   archived before the cancel like any other worker's. A run koto lists but
   can't read, or knows only from another host, isn't cancelled. The record
   says so and the removal goes on to niwa's answer.
@@ -379,8 +379,11 @@ outcome it serves.
   manager runs the off-path exit for that unit on the same prompt, without
   being told which unit. The exit closes the unit, and the record shows it
   ended with the reason read from niwa, whether or not a pull request of
-  the unit is open. If one had merged onto the default branch, it shows the
-  unit landed instead, with any other left open (R20a). A worker the manager
+  the unit is open. If one had merged onto the default branch and finished
+  the unit, it shows the
+  unit landed instead, with any other left open (R20a). If one had merged
+  and the unit had more to come (R23), it shows the unit ended, and names
+  what was still to come. A worker the manager
   is itself replacing, or whose dispatch failed, isn't one it found gone.
 - **R20a** (O1, O3, O4). When a unit ends with work left open, the record
   names each open pull request by number and each unmerged branch by name,
@@ -405,7 +408,10 @@ outcome it serves.
 - **R23** (O1;
   [#2958](https://github.com/tsukumogami/shirabe/issues/2958)). When the
   manager's own facts name the off-path route for a unit, the manager
-  submits the off-path event for it and not the ordinary merge event.
+  submits the off-path event for it and not the ordinary merge event. A
+  merge by hand names it for any worker, still running or not, unless the
+  unit has more to come: a scoping that waits for its execution, or a plan
+  the merge left on the default branch with pull requests still to open.
 - **R24** (O2, O3, O4;
   [#2959](https://github.com/tsukumogami/shirabe/issues/2959)). When the
   owner of the run, in a turn they typed to the manager, names a unit and
@@ -428,8 +434,9 @@ outcome it serves.
   manager is told to treat a unit as landed and a pull request of it is
   open and unmerged, the exit refuses, whether or not the worker is gone.
   It refuses too when no pull request of the unit merged onto the default
-  branch. The manager's reply names each open pull request by number, or
-  says that nothing merged, and says what
+  branch, or when the one that did leaves more to come (R23). The manager's
+  reply names each open pull request by number, or
+  says that nothing merged or what is still to come, and says what
   would settle it: merge it, or say the unit is over. The same reply names
   whatever else stopped an instruction (the decision R25 asks for, a read
   that failed). The record notes the instruction and that it waits, and the
@@ -771,8 +778,8 @@ if it has one, is left open.
   nothing.
 - **niwa decides what counts as work.** It removes files git ignores with
   the instance, except those the workspace lists as unique, and also
-  editor and tool leftovers outside the clones and commits only a reflog
-  still reaches. It names none of these to the manager. A worker's file
+  editor and tool leftovers outside the clones, files matching what the
+  workspace declares disposable, and commits only a reflog still reaches. It names none of these to the manager. A worker's file
   that matters and is ignored has to be on the workspace's list.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
