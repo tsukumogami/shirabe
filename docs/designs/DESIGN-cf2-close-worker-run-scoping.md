@@ -1200,6 +1200,13 @@ the teardown states and the scripts it later wraps, so they start after the
 rest of its code has merged, and `close_run` follows the pattern then on
 main. Phase 6 follows phase 2.
 
+The forced ask goes in Phase 2, ahead of the rest of what changes at the
+teardown. Phase 2 lets a gone worker's unit end with its work left open and
+Phase 6 lets the owner's word end one, so more instances reach the teardown
+after each. With the scratch rule still there, a file niwa counts as unique
+could be discarded in the time between. Removing it takes nothing the later
+phases add: a held instance ends `kept`, as an outcome the pass has today.
+
 Phases 2 to 5 go out in one release. Without the last two, a teardown that
 doesn't finish would be named on every visit.
 
@@ -1217,6 +1224,8 @@ Deliverables:
 Everything on the manager's side reads the phase, so it comes next.
 
 Deliverables:
+- the forced ask, its accounting and its scratch rule removed, before
+  anything here lets more units end
 - the four phases as values in the schema, the progress view and the
   reconcile report, and
   `state-holding.sh` writing `landed`, `ended` and `worker-gone`
@@ -1255,7 +1264,6 @@ Deliverables:
 Depends on Phase 2.
 
 Deliverables:
-- the forced ask, its accounting and its scratch rule removed
 - `niwa stop` named at `teardown`, `stop-refused`, and the scripts that write
   `kept`
 - niwa's reason in every entry of `teardown-ask.sh`, `teardown-pass.sh` and

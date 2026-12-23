@@ -5,14 +5,15 @@ execution_mode: coordinated
 split_mode_source: intent
 split_rationale: |
   Incremental Value. The first pull request makes the record say when a unit
-  is over and stops a cancelled run from waiting on the owner. The second lets
+  is over, ends the teardown's forced discard and stops a cancelled run from
+  waiting on the owner. The second lets
   the owner's word close a unit. The third closes or cancels a finished unit's
   run, removes its instance, and reports a removal that can't finish. A manager
   gains from each one alone.
 tracking_level: none
 upstream: docs/designs/DESIGN-cf2-close-worker-run-scoping.md
 milestone: "Closing a Worker's Run After Its Unit Ends"
-issue_count: 10
+issue_count: 11
 ---
 
 # PLAN: Closing a Worker's Run After Its Unit Ends
@@ -53,7 +54,7 @@ There are three pull requests, in the order they merge:
 
 | Group | Issues | What a manager gains when it lands alone |
 |---|---|---|
-| `record-truth` | 1, 2, 3 | The record and the progress view stop saying `executing` for a landed, ended or abandoned unit, a gone worker's unit closes on one prompt with its open work named, and a cancelled leg no longer waits on the owner |
+| `record-truth` | 1, 2, 3, 11 | The record and the progress view stop saying `executing` for a landed, ended or abandoned unit, a teardown never discards what niwa holds, a gone worker's unit closes on one prompt with its open work named, and a cancelled leg no longer waits on the owner |
 | `handled-outside` | 9, 10 | The owner types that a unit is over or handled elsewhere and it closes, with nobody recording a decision by hand |
 | `close-and-report` | 4 to 8 | A finished unit leaves no running run and no instance, or one line in the next report saying why it did |
 
@@ -63,8 +64,14 @@ every visit. Here the lines of `unit-due.sh` that name a teardown (`retire`) mov
 the DESIGN's phase 2 to issue 6, in the same pull request as the `kept` phase that
 silences them. The first pull request holds only the `off-path` lines, which go quiet
 once the record holds the same facts. So any release cut between the pull requests is
-sound, and nobody has to hold one back. Until the third lands, a teardown still treats an
-untracked file as scratch, as it does today; issue 5 ends that.
+sound, and nobody has to hold one back.
+
+**No release closes more units while a teardown can still discard work.** Today the
+teardown calls an untracked file scratch when the record doesn't name it, and forces the
+removal. Issues 2 and 10 make more units end, a unit with a gone worker first among them,
+so each would send more files down that path. Issue 11 takes the scratch rule and the
+forced ask out. It comes before issue 2 in the first pull request, so both are gone from
+main before any new way to end a unit is there.
 
 The worker's ending (issue 4) could be built first, since it touches nothing else.
 It isn't a pull request of its own, because an ending nothing asks for is of no use to
@@ -230,7 +237,7 @@ explaining what happened. Covers
   not a pause" (520 bytes) and "Handing over" (361) move to the loop reference and leave
   one line each
 
-**Dependencies**: Blocked by <<ISSUE:1>>
+**Dependencies**: Blocked by <<ISSUE:1>>, <<ISSUE:11>>
 
 **Type**: code
 
@@ -370,33 +377,13 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
 - [ ] With a second unit ready, an engine test shows it dispatched after each outcome,
   with no question and no hold in the log, for a manager another session dispatched and
   for one a person started
-- [ ] No path forces a removal niwa refused or deletes anything niwa named.
-  `--discard-unpushed`, the accounting behind it and its scratch rule are gone from the
-  scripts, and a search in the suite finds the flag nowhere under
-  `skills/coordinate/scripts/` but in that search and in the stub niwa, which fails the
-  test when it is called with it
-- [ ] For a landed unit whose worker's clone, on the unit's own branch, holds an untracked
-  file the record doesn't name, the pass ends `kept`: the file and the instance are still
-  there, and the entry and the item name the file. The same for a stash, and for a commit
-  on a branch whose pull request was closed unmerged
-- [ ] The cases of `teardown-defect_test.sh` that expect a forced ask are turned round or
-  go with what they test. "a fully accounted held unit is discarded and its row retired"
-  becomes the case above. "an item with no reason keeps the unit" and "a question still
-  held after the acts goes on to the accounting, never to cleanup" now end `kept` for
-  every held item. "a file list that can't be refreshed proves nothing scratch" and "a
-  file list that may be cut short proves nothing scratch" end `kept` on the first pass.
-  "a group/repo clone is bundled under its whole path", "a forced ask that niwa refuses
-  is a defect, once", "a lineage that doesn't match exits 13 and asks nothing" and
-  "missing bundles are a defect and ask nothing" are removed. The forced-ask cases of
-  `teardown-ask_test.sh` and `teardown-act_test.sh` go the same way
-- [ ] A held answer still gets one round of acts, and one more ask when an act did
-  something. When none could (the act's exit 1), the pass ends `kept` (exit 4), not as a
-  defect; the act's exit 13 stays a defect and its exit 5 stays a pass to try again. A merged
-  worker whose commits niwa finds on the default branch is removed with no act at all
+- [ ] A pass that ends `kept` over an untracked file, a stash or a commit on a branch whose
+  pull request was closed unmerged, which issue 11 makes it do, leaves the row at `kept`
+  and an item that names what was held
 - [ ] The teardown agent's charter, the loop reference and `MAINTAINING.md` say what each
   outcome leaves behind, and the loop reference gives the command that stops a worker
 
-**Dependencies**: Blocked by <<ISSUE:1>>
+**Dependencies**: Blocked by <<ISSUE:1>>, <<ISSUE:11>>
 
 **Type**: code
 
@@ -702,9 +689,56 @@ manager says exactly what is in the way. Covers
 
 **Files**: `skills/coordinate/scripts/unit-handled.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
+### Issue 11: fix(coordinate): a teardown never discards what niwa holds
+
+**Repo**: tsukumogami/shirabe
+
+**Group**: record-truth
+
+**Goal**: When niwa holds an instance, the teardown never asks again by force and never
+calls a file scratch. It ends `kept`, in the form that outcome has today, before any other
+issue here makes more units end.
+
+**Acceptance Criteria**:
+
+- [ ] No path forces a removal niwa refused or deletes anything niwa named.
+  `--discard-unpushed`, the accounting behind it and its scratch rule are gone from the
+  scripts, and a search in the suite finds the flag nowhere under
+  `skills/coordinate/scripts/` but in that search and in the stub niwa, which fails the
+  test when it is called with it
+- [ ] For a landed unit whose worker's clone, on the unit's own branch, holds an untracked
+  file the record doesn't name, the pass ends `kept` with exit 4: the file and the instance
+  are still there, and the `Teardown kept:` entry names the file. The same for a stash, and
+  for a commit on a branch whose pull request was closed unmerged
+- [ ] The cases of `teardown-defect_test.sh` that expect a forced ask are turned round or
+  go with what they test. "a fully accounted held unit is discarded and its row retired"
+  becomes the case above. "an item with no reason keeps the unit" and "a question still
+  held after the acts goes on to the accounting, never to cleanup" now end `kept` for
+  every held item. "a file list that can't be refreshed proves nothing scratch" and "a
+  file list that may be cut short proves nothing scratch" end `kept` on the first pass.
+  "a group/repo clone is bundled under its whole path", "a forced ask that niwa refuses
+  is a defect, once", "a lineage that doesn't match exits 13 and asks nothing" and
+  "missing bundles are a defect and ask nothing" are removed. The forced-ask cases of
+  `teardown-ask_test.sh` and `teardown-act_test.sh` go the same way
+- [ ] A held answer still gets one round of acts, and one more ask when an act did
+  something. When none could (the act's exit 1), the pass ends `kept` (exit 4), not as a
+  defect; the act's exit 13 stays a defect and its exit 5 stays a pass to try again. A merged
+  worker whose commits niwa finds on the default branch is removed with no act at all
+- [ ] `unit-files.sh` and `coord/unit_files/<topic>` stay, since the act that commits a
+  held unit's own files reads that list
+- [ ] The teardown agent's charter, the `destroy` state's text in the coordinate template,
+  `MAINTAINING.md` and the current design of the teardown question no longer describe a
+  forced ask, and the row for it in `references/tool-diagnostic-discards.md` is gone
+
+**Dependencies**: None
+
+**Type**: code
+
+**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/MAINTAINING.md`, `references/tool-diagnostic-discards.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`
+
 ### Gate: load-survival-first-issues
 
-**Before**: Issue 1
+**Before**: Issue 1, Issue 11
 
 **Condition**: issues 1 and 2 of the plan in tsukumogami/shirabe#2901 have merged to main, or that plan has been withdrawn.
 
@@ -724,6 +758,7 @@ graph TD
         I1["1: the row says a unit is over"]
         I2["2: gone worker, one prompt"]
         I3["3: cancelled leg not held"]
+        I11["11: nothing niwa holds is discarded"]
     end
     subgraph handled_outside["handled-outside"]
         I9["9: typed ruling"]
@@ -738,11 +773,14 @@ graph TD
     end
 
     G0 --> I1
+    G0 --> I11
     G1 --> I4
     G1 --> I5
     I1 --> I2
     I1 --> I3
     I1 --> I5
+    I11 --> I2
+    I11 --> I5
     I2 --> I6
     I3 --> I6
     I4 --> I6
@@ -764,7 +802,7 @@ graph TD
     classDef tracksPlan fill:#FFE0B2,stroke:#F57C00,color:#000
 
     class I9 ready
-    class I1,I2,I3,I4,I5,I6,I7,I8,I10 blocked
+    class I1,I2,I3,I4,I5,I6,I7,I8,I10,I11 blocked
 ```
 
 **Legend**: done (green), ready (blue), blocked (yellow), needsDesign (purple), needsPrd (light blue), needsSpike (red), needsDecision (lavender), tracksDesign and tracksPlan (orange)
@@ -781,12 +819,13 @@ Each pull request has its own start:
 | `handled-outside` | `record-truth` has merged |
 | `close-and-report` | `handled-outside` has merged, and so has the code of that plan's issues 3 to 9. Not #2901 itself, which merges last |
 
-Inside them: issue 1, then 2 and 3 in either order; 9, then 10; 4 and 5 in either order,
+Inside them: 1 and 11 in either order, then 2 and 3 in either order; 9, then 10; 4 and 5 in either order,
 then 6, 7 and 8. `close-and-report` comes after `handled-outside` because the whole-path
 test in issue 8 ends one of its units on the owner's word (issue 10). It costs little,
 since the runner's code is the longer wait. Both also change the coordinate template, its
 references and `requires.tsv`, and in this order neither has to take the other in halfway.
-The critical path is 1, 2, 6, 7, 8, with 3 and 5 beside 2, and 10 between 2 and 8.
+The critical path is 1, 2, 6, 7, 8, with 11 beside 1, 3 and 5 beside 2, and 10 between 2
+and 8.
 `coordinate.compat.json` is written again by each issue that changes what it covers, so
 the suites pass after every commit, and its number moves once per pull request.
 
@@ -815,17 +854,18 @@ these files too:
 |---|---|---|
 | 1, scripts can be run again | `dispatch-worker.sh`, `pick-facts.sh`, `teardown-defect.sh`, `state-holding.sh` | 1, 2, 5, 7, 10 |
 | 2, each outside read once | `pick-facts.sh`, `dispatch-worker.sh`, `teardown-handoff.sh`, `state-confirm.sh`, and the suites that count a step's reads | 1, 2, 3, 5, 6, 7, 10 |
-| 4, quiet check through the runner | `coordinate.md` and its compatibility number | 1, 2, 3, 5, 6, 7, 8, 10 |
-| 6, no 30-second budgets | `reconcile-pass.sh`, `state-common.sh`, `teardown-pass.sh`, `teardown-handoff.sh` | 1, 2, 5, 7 |
+| 4, quiet check through the runner | `coordinate.md` and its compatibility number | 1, 2, 3, 5, 6, 7, 8, 10, 11 |
+| 6, no 30-second budgets | `reconcile-pass.sh`, `state-common.sh`, `teardown-pass.sh`, `teardown-handoff.sh` | 1, 2, 5, 7, 11 |
 | 7, every state waits for a slow read | `wait_leg`, `off_path_facts`, `merged_facts`, `pick_facts` and the four teardown states in `coordinate.md`, `MAINTAINING.md`, and the skill's `evals.json` | 2, 3, 5, 6, 7, 10 |
-| 8, manager commands return in time | the start of each script the manager runs, the teardown ones included, the skill text and the teardown agent's | 1, 2, 5, 6, 7, 10 |
+| 8, manager commands return in time | the start of each script the manager runs, the teardown ones included, the skill text and the teardown agent's | 1, 2, 5, 6, 7, 10, 11 |
 
 Its issues 3, 5 and 9 share no file with this plan, but 3 and 5 build the runner that 7
 and 8 use, and all of 3 to 9 land in one pull request.
 
 `record-truth` and `handled-outside` don't wait for the runner. They add no state, and
 their new scripts (`unit-due.sh`, `unit-handled.sh`) are ones that plan's issues 7 and 8
-don't know. So whichever of the two efforts merges second hands those scripts to the
+don't know. Issue 11 takes code and one read out of two scripts that plan wraps later. So
+whichever of the two efforts merges second hands those scripts to the
 runner and adds their reads to that plan's read inventory. The suites that plan adds fail
 otherwise, so this needs no check of its own.
 
@@ -887,9 +927,10 @@ run after each release. The tests named above stand in for them before the merge
 | 2 | AC23, AC24, AC24a, AC24b, AC25, AC30 (unmerged work of a listed worker) |
 | 3 | AC8, AC9, AC31 (no private names) |
 | 4 | AC10, AC11 (the ending itself), AC30 (states that can't end) |
-| 5 | AC15 to AC21, AC17a and AC19a included, AC30 (refused stop, unable to check, defect) |
+| 5 | AC15 to AC17a (the row, the slot and the item), AC19 to AC21, AC19a included, AC30 (refused stop, unable to check, defect) |
 | 6 | AC10 to AC13, AC30 (can't end, no leg), AC31 |
 | 7 | AC1 to AC7b, AC13, AC22, AC30 (already cancelled, two runs), AC31 |
 | 8 | AC14, AC29, AC30 (the list as a whole), AC31 (no private names) |
 | 9 | AC26 (the record of the turn) |
 | 10 | AC3a (the owner's word), AC26, AC27, AC28, AC30 (sibling, own judgment), AC31 (no private names) |
+| 11 | AC17 and AC17a (the file, the stash and the instance stay, with niwa's reason on the record), AC18 |
