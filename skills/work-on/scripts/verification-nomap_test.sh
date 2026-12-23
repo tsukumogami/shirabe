@@ -246,7 +246,22 @@ wfcase both-mapping none 'on: {pull_request: {paths: ["src/**"]}, pull_request_t
 wfcase both-inline-filter none 'on:\n  pull_request: {paths: ["src/**"]}\n  pull_request_target:\n' top.txt
 wfcase inline-filter none 'on:\n  pull_request: {paths: ["src/**"]}\n' top.txt
 wfcase filter-lines none 'on:\n  pull_request:\n    paths: [\n      "src/**"\n    ]\n' top.txt
+wfcase anchor none 'on:\n  push:\n    paths-ignore: &skip\n      - "docs/**"\n  pull_request:\n    paths-ignore: *skip\n' docs/d.md
+wfcase anchor-own none 'on:\n  pull_request:\n    paths-ignore: &skip\n      - "docs/**"\n' docs/d.md
+wfcase anchor-item none 'on:\n  pull_request:\n    paths-ignore:\n      - *docs\n' docs/d.md
+wfcase filters-under none 'on:\n  pull_request:\n    {paths: ["src/**"]}\n' top.txt
+wfcase quoted-comma none 'on:\n  pull_request:\n    paths-ignore: ["docs,1/**"]\n' docs,1/d.md
+wfcase quoted-hash none 'on:\n  pull_request:\n    paths-ignore:\n      - "docs #1/**"\n' "docs #1/d.md"
 wfcase second-event none "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n" top.txt
+
+echo "--- a change longer than GitHub compares with a path filter"
+mkrepo wf-long
+put .github/workflows/w.yml "on:\n  pull_request:\n    paths: ['src/**']\n"
+fork
+mkdir -p src && (cd src && awk 'BEGIN { for (i = 1; i <= 3001; i++) { f = "f" i; print i > f; close(f) } }')
+git add -A && git commit -q -m "a long change" || exit 2
+plan w-long
+eq "3,001 files and a paths filter: none (exit 3)" "3 none" "$RC $(recq .resolution)"
 
 echo "--- a workflow file that is not YAML by name is not read"
 mkrepo wf-md
@@ -308,7 +323,7 @@ echo "--- the local record"
 cd "$WORKDIR/r-ep-script" || exit 2
 plan e-script
 case "$OUT" in
-    "local: no .claude/shirabe-extensions/verification-map.json at the merge-base "*", and no pull-request workflow at the merge-base reaches the change: the repository's own test entry point runs here, from scripts/test.sh: scripts/test.sh")
+    "local: no .claude/shirabe-extensions/verification-map.json at the merge-base "*", and no pull-request workflow at the merge-base is known to reach the change: the repository's own test entry point runs here, from scripts/test.sh: scripts/test.sh")
         pass "local: the reason names the entry point" ;;
     *) fail "local: printed [$OUT]" ;;
 esac

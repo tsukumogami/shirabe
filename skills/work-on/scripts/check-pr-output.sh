@@ -754,7 +754,7 @@ check_no_verification_record() {
     # CRLF and lone CRs become newlines, as --deferral-record reads them.
     jq -j '.body | gsub("\r\n?"; "\n")' "$WORK/pr.json" > "$WORK/body.md"
     if ! grep -Eq '^No verification:[[:space:]]*[^[:space:]]' "$WORK/body.md"; then
-        echo "check-pr-output: the PR body has no line saying the change was not verified: add one starting \`No verification: \` that says the repository has no verification map, no pull-request workflow that reaches the change and no test entry point, with gh pr edit" >&2
+        echo "check-pr-output: the PR body has no line saying the change was not verified: add one starting \`No verification: \` that says the repository has no verification map, no pull-request workflow known to reach the change and no test entry point, with gh pr edit" >&2
         exit 1
     fi
     echo "check-pr-output: the PR body says nothing verified the change" >&2

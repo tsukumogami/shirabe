@@ -3028,7 +3028,7 @@ states:
           vars.VERIFICATION: auto
           gates.deferral_reason.exit_code: 3
         context_assignments:
-          verification_deferral: "no verification: the repository has no verification map, no pull-request workflow that reaches the change and no test entry point"
+          verification_deferral: "no verification: the repository has no verification map, no pull-request workflow known to reach the change and no test entry point"
       - target: pass_counting
         when:
           vars.VERIFICATION: auto
@@ -6656,12 +6656,12 @@ deferral in Part 2, under a `Verification` heading, with the three lines
 hosted CI is the build of record for this change.
 
 A run whose plan resolved none (`run-verification.sh --resolved` prints `none`
-for this session: no verification map, no pull-request workflow that reaches
-the change, no test entry point) verified nothing, and the body says
+for this session: no verification map, no pull-request workflow known to
+reach the change, no test entry point) verified nothing, and the body says
 so under either setting, on a line of its own in the Verification section:
 
 ```text
-No verification: the repository has no verification map, no pull-request workflow that reaches this change, and no test entry point.
+No verification: the repository has no verification map, no pull-request workflow known to reach this change, and no test entry point.
 ```
 
 Any wording after `No verification: ` will do if it says why. The
@@ -6827,8 +6827,8 @@ checks, is what settles it. Never strip or swap the token to read checks.
 
 While checks are still running the state holds on `ci_passing`; tick again once
 they finish. If the gate fails, fix what you can. Before you push, run again here
-every check the change now selects that no hosted job covers, whatever
-`verification_plan` resolved to: a check that ran here counts only for the commit
+every check the change now selects that no hosted job covers (without a map, the
+repository's test entry point), whatever `verification_plan` resolved to: a check that ran here counts only for the commit
 it ran on, and no gate can tell that it didn't see the fix. Then push and submit
 `ci_outcome: failing_fixed`: the run comes back to this state, and the gates
 re-check CI on the new push.

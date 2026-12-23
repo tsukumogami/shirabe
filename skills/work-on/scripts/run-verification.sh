@@ -631,7 +631,7 @@ HOSTED_REASON="hosted twins cover every selected command"
 # read (see plan_nomap).
 NOMAP_HOSTED_REASON="no verification map: hosted CI is the build of record"
 UNDECIDED_REASON="the verification plan could not decide: hosted CI is the build of record"
-NONE_NOTICE="notice: nothing will verify this change. The repository has no $MAP_PATH at the merge-base, no pull-request workflow whose on: block reaches the change, and no test entry point (a Makefile test target, scripts/test.sh, go.mod, Cargo.toml, or a package.json test script). The run goes on to its pull request, whose body must say the repository has no verification. A one-line map names a command for the next run."
+NONE_NOTICE="notice: nothing will verify this change. The repository has no $MAP_PATH at the merge-base, no pull-request workflow known to reach the change, and no test entry point (a Makefile test target, scripts/test.sh, go.mod, Cargo.toml, or a package.json test script). The run goes on to its pull request, whose body must say the repository has no verification. A one-line map names a command for the next run."
 ENTRY_ID=entry-point
 WORKFLOW_DIR=.github/workflows
 # ci_monitor's zero-checks edge (--zero-checks): the key that edge writes, which
@@ -2063,8 +2063,9 @@ carry() {
 # for each value of its types, branches, branches-ignore, paths and
 # paths-ignore filters (a filter with no value yet is "<event>\t<filter>\t").
 # A shape this reader doesn't follow (a flow mapping, a tab indent, a
-# filter list spread over lines in brackets, an indentation it can't place)
-# prints nothing, so the workflow doesn't count as reaching: its filters may
+# filter list spread over lines in brackets, a YAML anchor or alias, a key that
+# is no filter, a quote it can't pair, an indentation it can't place) prints
+# nothing, so the workflow doesn't count as reaching: its filters may
 # leave the change out, and a green check of another workflow would then stand
 # for the tests nobody ran.
 # shellcheck disable=SC2016 # an awk program: its $names are awk's
@@ -2081,12 +2082,19 @@ function keyof(s) { sub(/:.*$/, "", s); return unq(s) }
 function valof(s) { if (index(s, ":") == 0) return ""; return trim(substr(s, index(s, ":") + 1)) }
 function isev(s) { return s == "pull_request" }
 function row(s) { rows = rows s "\n" }
+# A filter value as GitHub would read it. An anchor, an alias or a block scalar
+# stands for other text, and half a quoted value was cut at a comma or a #.
+function val(s,   v) {
+    s = trim(s); v = unq(s)
+    if (s ~ /^[&*|>{]/ || (v == s && (s ~ /^"/ || s ~ /"$/ || substr(s, 1, 1) == q || substr(s, length(s), 1) == q))) bad = 1
+    return v
+}
 function flow(s, e, k,   n, a, i, v) {
     s = trim(s)
     if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { bad = 1; return }
     n = split(substr(s, 2, length(s) - 2), a, ",")
     for (i = 1; i <= n; i++) {
-        v = unq(a[i])
+        v = val(a[i])
         if (v == "") continue
         if (k == "") { if (isev(v)) row(v "\ton\t") }
         else row(e "\t" k "\t" v)
@@ -2136,17 +2144,17 @@ BEGIN { rows = ""; bad = 0; inon = 0; onind = -1; ev = ""; evind = -1; key = "" 
     if (ind == evind && substr(body, 1, 2) != "- ") {
         key = ""
         k = keyof(body)
-        if (k != "branches" && k != "branches-ignore" && k != "paths" && k != "paths-ignore" && k != "types") next
+        if (k != "branches" && k != "branches-ignore" && k != "paths" && k != "paths-ignore" && k != "types") { bad = 1; next }
         row(ev "\t" k "\t")
         rest = valof(body)
         if (rest == "") { key = k; next }
         if (substr(rest, 1, 1) == "[") flow(rest, ev, k)
-        else row(ev "\t" k "\t" unq(rest))
+        else row(ev "\t" k "\t" val(rest))
         next
     }
     if (key == "") next
     if (substr(body, 1, 2) == "- ") {
-        v = unq(substr(body, 3))
+        v = val(substr(body, 3))
         if (v != "") row(ev "\t" key "\t" v)
         next
     }
@@ -2158,7 +2166,8 @@ END { if (!bad) printf "%s", rows }'
 # filter, or one listing an event a pull request from this run raises
 # (opened, synchronize, reopened, ready_for_review), whose branches filters
 # admit the target branch, and
-# whose paths filters admit at least one changed path. The patterns are read by
+# whose paths filters admit at least one changed path, of a change no longer
+# than GitHub compares with them. The patterns are read by
 # ci-argv-jobs.sh's `admits`, the one reading of GitHub's filter patterns.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's
 NOMAP_REACH_JQ="${CIAJ_FILTER_JQ:-}"'
@@ -2171,6 +2180,7 @@ split("\n") | map(select(length > 0) | split("\t")) as $rows
         | (($f | has("types") | not) or any($f.types[]; . as $t | raised | index([$t]) != null))
           and (($f | has("branches") | not) or ($f.branches | admits($target)))
           and (($f | has("branches-ignore") | not) or ($f["branches-ignore"] | admits($target) | not))
+          and ((($f | has("paths")) or ($f | has("paths-ignore")) | not) or ($changed | length) <= path_filter_files)
           and (($f | has("paths") | not) or any($changed[]; . as $c | $f.paths | admits($c)))
           and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | admits($c) | not)))'
 
@@ -2296,7 +2306,7 @@ plan_nomap() {
             PLAN_WORKFLOW=$NOMAP_WF
             return 0
         fi
-        why="$why, and no pull-request workflow at the merge-base reaches the change"
+        why="$why, and no pull-request workflow at the merge-base is known to reach the change"
     fi
     nomap_entry_point
     if [ -n "$NOMAP_ENTRY" ]; then
