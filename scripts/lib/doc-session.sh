@@ -57,6 +57,7 @@
 #
 # Written for the bash 3.2 floor.
 
+# session_name_ok, for this file and the scripts that source it.
 # shellcheck source=session-name.sh
 . "$PLUGIN_ROOT/scripts/lib/session-name.sh" || return 1
 

@@ -19,6 +19,7 @@ on:
       - 'skills/coordinate/scripts/coord-verdict.sh'
       # reconcile-deps.sh sources /execute's validators.
       - 'skills/execute/scripts/coord-common.sh'
+      - 'scripts/lib/session-name.sh'
       - 'scripts/check-bash-floor.sh'
       # The runner reads the skips CI expects from this table, so declaring
       # one has to re-run the floor leg it is declared for.
@@ -36,6 +37,7 @@ on:
       - 'skills/coordinate/scripts/coord-log.sh'
       - 'skills/coordinate/scripts/coord-verdict.sh'
       - 'skills/execute/scripts/coord-common.sh'
+      - 'scripts/lib/session-name.sh'
       - 'scripts/check-bash-floor.sh'
       # The runner reads the skips CI expects from this table, so declaring
       # one has to re-run the floor leg it is declared for.

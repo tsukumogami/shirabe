@@ -12,6 +12,7 @@ class	engine	scripts/fleet-id.sh
 class	engine	scripts/held-setting.sh
 class	engine	scripts/lib/claude-md-header.sh
 class	engine	scripts/lib/misbehavior.jq
+class	engine	scripts/lib/session-name.sh
 class	engine	scripts/lib/test-classify.sh
 class	engine	scripts/lib/tmp-input.sh
 class	engine	scripts/misbehavior.sh

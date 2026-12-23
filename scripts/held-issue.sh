@@ -38,7 +38,7 @@
 #   0   done
 #   2   a malformed or repeated --issue, refused before anything is written
 #   3   get: the session has no held_issue
-#   4   a koto context call failed
+#   4   a koto context call failed, or scripts/lib/session-name.sh is missing
 #   64  usage error
 #
 # koto is `${KOTO_BIN:-koto}`, as the entry scripts run it.

@@ -204,7 +204,7 @@ lost)
     elif ST=$(koto status "execute-$TOPIC" </dev/null); then
         cur=$(printf '%s' "$ST" | jq -r 'if type == "object" and (.current_state | type) == "string" then .current_state else "" end') || cur=""
         [[ "$cur" =~ $RE_STATE ]] && STATE="$cur"
-    elif [ "$?" -eq 2 ]; then
+    elif [ "$?" -eq 2 ]; then # the exit of koto status, just above
         nf=$(printf '%s' "$ST" | jq -r 'if type == "object" and (.error | type) == "string" and (.error | test("not found")) then "yes" else "no" end') || nf=no
         [ "$nf" = yes ] && STATE=absent
     fi

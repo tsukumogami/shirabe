@@ -53,7 +53,8 @@
 #   0   done
 #   2   an invalid <id> or --fleet value, refused before anything is written
 #   3   get: the session has no fleet_id
-#   4   a koto context call failed, or no id could be minted
+#   4   a koto context call failed, no id could be minted, or
+#       scripts/lib/session-name.sh is missing
 #   64  usage error
 #
 # koto is `${KOTO_BIN:-koto}`, as the entry scripts run it.
