@@ -4038,6 +4038,16 @@ states:
       hosted_record_line:
         type: command
         command: 'koto context exists "{{SESSION_NAME}}" hosted_of_record; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-output.sh" --hosted-record --session "{{SESSION_NAME}}"'
+      # ci_monitor and hosted_record declare a wait on the pull request that
+      # pr_url names, and a program reading that wait needs the exact URL.
+      # check-pr-url.sh reads this visit's latest created submission from the
+      # session log: 0 the exact URL, or no created submission yet (with the
+      # not-ready marker); 1 anything else, with a pr-url/not-exact finding
+      # saying what to submit; 2 the log couldn't be read. It gates the
+      # created edges only, so 1 and 2 hold here: submit again.
+      pr_url_exact:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-url.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-url.sh" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
     accepts:
       pr_status:
         type: enum
@@ -4047,7 +4057,7 @@ states:
         type: string
       pr_url:
         type: string
-        description: URL of the created pull request
+        description: The created pull request's exact URL, https://<host>/<owner>/<repo>/pull/<number>
       check_exit_reason:
         type: string
         description: >-
@@ -4065,8 +4075,8 @@ states:
           failure_reason: "check_exit at pr_creation: pr_body_conformant could not be satisfied: ${evidence.check_exit_reason}"
       # The run's one record of its pull request: done's and
       # done_already_complete's result maps read pr_url, and koto carries it
-      # to a caller's leg as `pr` (#995). A `created` sent without pr_url
-      # writes an empty value, which a caller reads as naming no pull request.
+      # to a caller's leg as `pr` (#995). pr_url_exact holds a `created` sent
+      # without it, or with anything but the pull request's exact URL.
       #
       # The edge is written once per probe_ack exit code that advances (koto
       # matches one value per condition): 0, 4, 5 and 6. Exit 1, a
@@ -4082,6 +4092,7 @@ states:
           gates.probe_ack.exit_code: 0
           gates.probe_value_absent.exit_code: 0
           gates.hosted_record_line.exit_code: 0
+          gates.pr_url_exact.exit_code: 0
         context_assignments:
           pr_url: "${evidence.pr_url}"
       - target: ci_monitor
@@ -4094,6 +4105,7 @@ states:
           gates.probe_ack.exit_code: 4
           gates.probe_value_absent.exit_code: 0
           gates.hosted_record_line.exit_code: 0
+          gates.pr_url_exact.exit_code: 0
         context_assignments:
           pr_url: "${evidence.pr_url}"
       - target: ci_monitor
@@ -4106,6 +4118,7 @@ states:
           gates.probe_ack.exit_code: 5
           gates.probe_value_absent.exit_code: 0
           gates.hosted_record_line.exit_code: 0
+          gates.pr_url_exact.exit_code: 0
         context_assignments:
           pr_url: "${evidence.pr_url}"
       - target: ci_monitor
@@ -4118,6 +4131,7 @@ states:
           gates.probe_ack.exit_code: 6
           gates.probe_value_absent.exit_code: 0
           gates.hosted_record_line.exit_code: 0
+          gates.pr_url_exact.exit_code: 0
         context_assignments:
           pr_url: "${evidence.pr_url}"
       # A closing run whose body lacks the keyword stops here, and so does a
@@ -4174,7 +4188,7 @@ states:
     wait:
       - kind: checks
         ref: "context:pr_url"
-        checks: ["ci"]
+        checks: ["*"]
     gates:
       # Gate on `bucket`, not `state`: gh folds check states into
       # pass / skipping / fail / cancel / pending, and buckets any state it
@@ -4436,12 +4450,13 @@ states:
           failure_reason: "ci_monitor: unresolvable CI failures: ${evidence.rationale}"
 
   hosted_record:
-    # The run waits on the hosted jobs of record on its pull request
-    # (references/template-waits.tsv).
+    # The run waits on the hosted jobs of record. Their check names aren't
+    # known here, so the marker names every check on the pull request
+    # (references/template-waits.tsv), and the read below settles the jobs.
     wait:
       - kind: checks
         ref: "context:pr_url"
-        checks: ["hosted-of-record"]
+        checks: ["*"]
     # The hosted read of the hosted-of-record route, entered from ci_monitor's
     # green edge while the record isn't settled. It settles each recorded
     # check on its declared jobs' latest attempt at the record's head, then
@@ -6587,9 +6602,12 @@ repository keeps failing, turn the reference the message names into plain text, 
 close that issue by hand if it should close. `references/phases/phase-6-pr.md` has
 the rule.
 
-Submit `pr_url`, the pull request's URL, with every `pr_status: created`. koto
-records it, and when this run answers a caller's leg it is the `pr` the caller
-reads from the run's result.
+Submit `pr_url`, the pull request's exact URL, with every `pr_status: created`:
+`https://<host>/<owner>/<repo>/pull/<number>` as `gh pr view --json url` prints it,
+with nothing after the number. koto records it, the waits at `ci_monitor` and
+`hosted_record` name the pull request by it, and when this run answers a caller's
+leg it is the `pr` the caller reads from the run's result. The `pr_url_exact` gate
+holds any other value, a missing one included: submit `created` again with the URL.
 
 `pr_status: created` advances only when the `pr_body_conformant` gate passes. It
 runs `check-pr-output.sh --pr-body`, which reads the pull request's title and body
