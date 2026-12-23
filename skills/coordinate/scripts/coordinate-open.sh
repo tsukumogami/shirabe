@@ -449,7 +449,8 @@ not_self() {
 # the run while the earlier one's hierarchy is alive.
 #
 # own_run <name>: whether <name> is a run of this scope,
-# coordinate-<slug>-<stamp>.
+# coordinate-<slug>-<stamp>. coord-log.sh's opened-links matches the same
+# shape; change the two together.
 own_run() { [[ $1 =~ ^coordinate-${SLUG}-[0-9]{8}T[0-9]{6}Z$ ]]; }
 # route_of <run>: the route <run> holds, "" for none: its first dispatched-by
 # link naming no run of this scope. A run with none is read through the run

@@ -211,12 +211,13 @@ Decisions `state` column needs no exemption.
 
 **Size.** `record-parse.sh` refuses a body over 65,536 bytes, and every write parses first.
 Two rules keep the section inside that. A settled entry that owes nothing is compacted at the
-next write to its identifier, round, question, options, state, source, outcome, decided by,
-updated time and any `redirect`-stamped Evidence lines, its other cells blanked (`Next
-decision` is what keeps its identifier from being reused). Options survive because evidence
-can reopen a settled entry, which then needs them to be escalated again; the redirect lines
-survive because a lost one would owe the redirect a second time. Evidence lines stamped by the
-run that is writing are kept too, for as long as that run lasts: the unrecorded-write rules
+next write to its identifier, round, question, options, target, state, source, outcome,
+decided by, updated time and any `redirect`-stamped Evidence lines, its other cells blanked
+(`Next decision` is what keeps its identifier from being reused). Options survive because
+evidence can reopen a settled entry, which then needs them to be escalated again; the target
+survives because an entry settled through koto names koto's decider, not the seat it went to;
+the redirect lines survive because a lost one would owe the redirect a second time. Evidence
+lines stamped by the run that is writing are kept too, for as long as that run lasts: the unrecorded-write rules
 read them to tell whether a write landed, and a later run compacts them away. And the
 write core refuses a body over 60,000 bytes with its own exit code, which `decision-next.sh`
 and the record states report as `record-full`, a stop for the human, rather than letting
@@ -665,7 +666,12 @@ needs to know which it is, and an answer has to reach the entry that asked, one 
 this one reports to; without it the run reports to a person. It reaches the template as the
 constrained variable `REPORTS_TO` (empty, or the topic grammar), checked at `koto init` like
 every other setting, and read by the scripts from `coord-log.sh vars`. The target is fixed per
-run.
+run. The record's Run reports-to row, once written, names the seat in its place (shirabe#1742),
+and that seat changes only through `state-stored-set.sh --run reports-to --intervention
+dispatcher|person --reason <why>`, a change from above that the run entry records with who and
+why: the coordinator's own rewrite of the row is refused, and so is a first row naming another
+seat in a run opened with `--reports-to` or in one that opened with no dispatched-by link
+(shirabe#2726).
 
 Answers arrive only on the dispatcher's channel: as a message the coordinator names at `wait`
 with `event: answer`, the `decision` and its `round`, or, when the person was asked in

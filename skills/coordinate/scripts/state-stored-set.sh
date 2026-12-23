@@ -8,6 +8,7 @@
 # Usage:
 #   state-stored-set.sh --session S --run KEY VALUE --by WHO
 #   state-stored-set.sh --session S --run reports-to|cap|parked-bound VALUE --inferred SENTENCE --by WHO
+#   state-stored-set.sh --session S --run reports-to VALUE --by WHO --intervention dispatcher|person --reason TEXT
 #   state-stored-set.sh --session S --run role manager|director --by WHO [--intervention dispatcher|person]
 #   state-stored-set.sh --session S --successor dispatching|dispatched|dispatch-failed|stranded TOPIC --by RUN
 #   state-stored-set.sh --session S --successor clear --by WHO
@@ -128,6 +129,30 @@
 # run yet), the path --rule-files takes below; without it --run role needs a
 # found record, as every other --run key does. The only other writer of the
 # row is state-open.sh's seed. Readers read it through state-read.sh --run.
+#
+# --run reports-to names the seat escalations go to (state-common.sh's
+# lib_escalation_target), so that seat is set, like the role, by a change from
+# above (shirabe#2726). The seat a row stands for is `coordinator <name>` for
+# `<name> at <address>` and, for a bare name, the one the run opened with
+# (REPORTS_TO, else a person). A write that stands for another seat than the
+# recorded row's is refused (65), naming both, and nothing is written;
+# --inferred doesn't change that. A new address for the same seat
+# (alignment-call.sh's succession) and a bare name renamed write as before.
+# With no row, a first row naming a seat is refused when an entry in the
+# Decisions section was already escalated to another target, when the run
+# opened with --reports-to and the row names another seat, and when it opened
+# reporting to a person with no dispatched-by link (coord-log.sh
+# opened-links). A link added once the run is under way doesn't count, since
+# the coordinator can write one itself with `koto session link`. The opener
+# writes the link with the dispatcher's koto run name, not its address, so a
+# row that differs from it isn't refused: a run opened with one names its
+# dispatcher by its own reading, once, and state-handover.sh reports an
+# address nothing names (reports-to-unsourced).
+# --intervention dispatcher|person takes the change, with --reason, one line
+# saying why (at most 400 bytes): the `run` entry names the old row, the new
+# one, WHO, the source, the reason and the target escalations now go to, which
+# for a bare name is the one the run opened with. It
+# doesn't take the before-find path --run role's does.
 #
 # --successor writes the run's one Run `successor` row, the successor this
 # run dispatched and how its dispatch stands, `<status> <topic>
@@ -561,6 +586,8 @@ RACTION= RKIND= HAS_RKIND=0
 CAP_KIND=rule
 # --intervention's source, and whether it was given.
 INTERVENTION= HAS_INTERVENTION=0
+# --reason's text, why a --run reports-to intervention moves the seat.
+REASON= HAS_REASON=0
 # --source's form, and whether it was given.
 SOURCE= HAS_SOURCE=0
 # --inferred's sentence, and whether it was given.
@@ -613,6 +640,7 @@ while [ $# -gt 0 ]; do
         --id) [ $# -ge 2 ] || usage; RIDS="$RIDS$2"$'\n'; shift 2 ;;
         --by) [ $# -ge 2 ] || usage; BY=$2; shift 2 ;;
         --intervention) [ $# -ge 2 ] && [ "$HAS_INTERVENTION" = 0 ] || usage; HAS_INTERVENTION=1; INTERVENTION=$2; shift 2 ;;
+        --reason) [ $# -ge 2 ] && [ "$HAS_REASON" = 0 ] || usage; HAS_REASON=1; REASON=$2; shift 2 ;;
         --what) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] || usage; WHAT=$2; WHAT_GIVEN=1; shift 2 ;;
         --what-file) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] && [ -n "$2" ] || usage; WHAT_FILE=$2; WHAT_GIVEN=1; shift 2 ;;
         --source) [ $# -ge 2 ] && [ "$HAS_SOURCE" = 0 ] || usage; HAS_SOURCE=1; SOURCE=$2; shift 2 ;;
@@ -709,11 +737,20 @@ if [ -n "$COVERS" ]; then
 $COVERS
 EOF
 fi
-# --intervention goes only with --run role, and names where the change comes
-# from: the dispatching session or a person.
+# --intervention goes only with --run role or --run reports-to, and names
+# where the change comes from: the dispatching session or a person.
 if [ "$HAS_INTERVENTION" = 1 ]; then
-    { [ "$MODE" = run ] && [ "$KEY" = role ]; } || { echo "$PROG: --intervention goes only with --run role" >&2; exit 64; }
+    { [ "$MODE" = run ] && { [ "$KEY" = role ] || [ "$KEY" = reports-to ]; }; } \
+        || { echo "$PROG: --intervention goes only with --run role or --run reports-to" >&2; exit 64; }
     case "$INTERVENTION" in dispatcher|person) ;; *) echo "$PROG: --intervention takes dispatcher or person" >&2; exit 64 ;; esac
+fi
+# A move of the escalation seat records why, one line, beside who and the source.
+if [ "$HAS_INTERVENTION" = 1 ] && [ "$KEY" = reports-to ]; then
+    [ -n "${REASON//[[:space:]]/}" ] || { echo "$PROG: --intervention on --run reports-to takes --reason, why the seat changed" >&2; exit 64; }
+    case "$REASON" in *[[:cntrl:]]*) echo "$PROG: refused: --reason is one line, with no line break or control character" >&2; exit 65 ;; esac
+    [ "$(printf %s "$REASON" | wc -c)" -le 400 ] || { echo "$PROG: refused: --reason is at most 400 bytes" >&2; exit 65; }
+elif [ "$HAS_REASON" = 1 ]; then
+    echo "$PROG: --reason goes only with --run reports-to and --intervention" >&2; exit 64
 fi
 # --source goes with --standing rule, which needs one and takes no --on or
 # --until; an event row takes a `decision <session> <id>` citation and no
@@ -890,7 +927,7 @@ if [ "$MODE" = rule-files ]; then
     done <<EOF
 $(jq -s -r '.[] | [.label, .path, .digest] | join("\u001f")' "$RFILE")
 EOF
-elif [ "$HAS_INTERVENTION" = 0 ]; then
+elif [ "$HAS_INTERVENTION" = 0 ] || [ "$KEY" != role ]; then
     # A role change from above (--intervention) may come before the run's
     # find, as the rule files' write does; the write core still needs the
     # session to hold a record (START_WRITER below). Every other write needs
@@ -1461,6 +1498,53 @@ run)
         fi
         PROG_JQ=$LIB_COORD_ROW_JQ
         ETEXT="The coordinator's address is now $VALUE, set by $BY. Nobody has been told it yet."
+    elif [ "$KEY" = reports-to ]; then
+        # The row names the seat escalations go to (state-common.sh's
+        # lib_escalation_target), so the seat changes only through
+        # --intervention, a change from above (shirabe#2726); the header has
+        # the rules.
+        OLD=$(jq -r '[(.run // [])[] | select(.key == "reports-to") | .value][0] // ""' "$P") || lib_die2 "jq failed"
+        HAD_ROW=$(jq -r 'any((.run // [])[]; .key == "reports-to")' "$P") || lib_die2 "jq failed"
+        # row_seat <row>: the seat it names, into ROW_SEAT. A name the target
+        # can't hold is compared as it is written, so this guard refuses
+        # nothing the row's grammar takes; lib_escalation_target refuses such
+        # a row when it reads it.
+        row_seat() { lib_row_seat "$1" || ROW_SEAT="coordinator ${1% at *}"; }
+        seat_words() { if [ -n "$1" ]; then printf 'the seat %s' "${1#coordinator }"; else printf 'no seat (REPORTS_TO, else a person)'; fi; }
+        row_seat "$VALUE"; NEW_SEAT=$ROW_SEAT
+        row_seat "$OLD"; OLD_SEAT=$ROW_SEAT
+        if [ "$HAS_INTERVENTION" = 0 ] && [ "$OLD_SEAT" != "$NEW_SEAT" ]; then
+            # moves: whether the two rows stand for different seats, a bare
+            # name standing for the one the run opened with.
+            moves() {
+                lib_open_target "${RS_SESSION:-$SESSION}"
+                [ "${OLD_SEAT:-$OPEN_TARGET}" != "${NEW_SEAT:-$OPEN_TARGET}" ]
+            }
+            if [ "$HAD_ROW" = true ]; then
+                ! moves || refuse "the reports-to row ($OLD) names $(seat_words "$OLD_SEAT"), and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above, never by the coordinator's own rewrite"
+            else
+                SENT=$(jq -r --arg t "$NEW_SEAT" "$LIB_ENTRY_SEAT_JQ"'[(.decisions.entries // [])[] | entry_seat | select(. != "" and . != $t)][0] // ""' "$P") || lib_die2 "jq failed"
+                [ -z "$SENT" ] || refuse "the record has no reports-to row, an entry already went to ${SENT/#coordinator /the seat }, and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above"
+                if moves; then
+                    [ "$OPEN_TARGET" = "a person" ] || refuse "the record has no reports-to row, the run opened reporting to ${OPEN_TARGET/#coordinator /the seat } (--reports-to), and this write names $(seat_words "$NEW_SEAT"); a first row names the seat the run opened with, and another takes a change from above, --intervention dispatcher|person with --reason"
+                    BY_LINKS=$(bash "$HERE/coord-log.sh" opened-links --session "${RS_SESSION:-$SESSION}") \
+                        || lib_die2 "cannot read the dispatched-by links the run opened with"
+                    [ -n "$BY_LINKS" ] \
+                        || refuse "the record has no reports-to row, and this write names $(seat_words "$NEW_SEAT"), but no session dispatched this run (it opened with no dispatched-by link), so it reports to a person; another seat takes a change from above, --intervention dispatcher|person with --reason"
+                fi
+            fi
+        fi
+        PROG_JQ='.run = ([(.run // [])[] | select(.key != $k)] + [{key: $k, value: $v, set_by: $b, set: $t}])'
+        if [ "$HAS_INTERVENTION" = 1 ]; then
+            # A bare name leaves escalations with the seat the run opened
+            # with, so the entry names that one, not the row's.
+            lib_open_target "${RS_SESSION:-$SESSION}"
+            GOES=${NEW_SEAT:-$OPEN_TARGET}
+            if [ "$OLD" != "$VALUE" ]; then CHANGED="changed from ${OLD:-no row} to $VALUE"; else CHANGED="kept as $VALUE"; fi
+            ETEXT="Run reports-to $CHANGED by $BY, an intervention from above; source: $INTERVENTION. Reason: ${REASON%.}. Escalations now go to ${GOES/#coordinator /the seat }."
+        else
+            ETEXT="Run $KEY set to $VALUE by $BY."
+        fi
     elif [ "$KEY" = rules ] || [ "$KEY" = briefs ]; then
         # One row per label: a new digest for a label replaces its row.
         PROG_JQ='($v | split(" ")[0]) as $l
@@ -1958,7 +2042,7 @@ if [ "$MODE" = rule-files ]; then
     [ "$HOST_CHANGED" = false ] || core_write_host "$WD/host.next"
 fi
 # A role change from above takes the same before-find path.
-if [ "$HAS_INTERVENTION" = 1 ]; then
+if [ "$HAS_INTERVENTION" = 1 ] && [ "$KEY" = role ]; then
     START_WRITER=1
     [ "$OVERRIDE" = 1 ] || EARGS+=(--before-find)
 fi

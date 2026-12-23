@@ -244,7 +244,8 @@ coordinator reads its duties from the skill's Roles list for that role. A
 coordinate brief says "commit" where a worker brief says "head" (the grant
 and review round lines), and tells the started coordinator to fill its
 `no-reports-to` gap with `<the dispatcher's name> at <reports_to>`, never a
-bare name.
+bare name. When the invocation carries `--reports-to <topic>`, the name is that
+topic: a first row naming another seat is refused.
 
 `launch` is how niwa starts the worker, and changes nothing in the brief.
 Give it one or more of `model`, `permission_mode`,

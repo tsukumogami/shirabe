@@ -970,10 +970,13 @@ evidence|answer)
         [[ $RND =~ ^[1-9][0-9]*$ ]] || refuse "an answer names its round"
         [ -n "$OUTC" ] || refuse "an answer needs an outcome"
         # decided_by names the seat the entry went to, as a field; a final
-        # decider further up is kept in the evidence line (shirabe#1742). An
-        # entry escalated before entries carried a Target falls back to the
-        # run's current one, the only seat there is to name.
-        BY=$(SEC | jq -r --arg n "$N" --arg t "$TARGET" '[.entries[] | select(.decision == $n) | .target][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
+        # decider further up is kept in the evidence line (shirabe#1742). A
+        # settled entry whose Target an earlier compaction blanked keeps the seat
+        # that decided it (entry_seat). An entry escalated before entries
+        # carried a Target falls back to the seat the run opened with
+        # (OPEN_TARGET), never to a reports-to row written since (shirabe#2726).
+        BY=$(SEC | jq -r --arg n "$N" --arg t "$OPEN_TARGET" "$LIB_ENTRY_SEAT_JQ"'
+            [.entries[] | select(.decision == $n) | entry_seat][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
         [ -n "$FINAL" ] && [ "$FINAL" != "the coordinator" ] && FINAL_NOTE="; final decider: $FINAL"
         if has_entry "$N" ".state == \"escalated\" and .round == \"$RND\""; then
             if [ -z "$REASON" ]; then

@@ -1556,18 +1556,19 @@ def d_stamps:
 def d_addressed_mark: "addressed to a person";
 
 # compact_settled: a settled entry that owes nothing keeps its identity, round,
-# question, options, source, outcome, who decided, when, and its redirect
-# lines; every other cell is blanked. `Next decision` keeps its identifier from
+# question, options, target, source, outcome, who decided, when, and its
+# redirect lines; every other cell is blanked. `Next decision` keeps its identifier from
 # being reused.
 def compact_settled:
   if .state == "settled" and (.owed // "") == "" then
     . as $e | reduce (decisions_cols[] | .[0]) as $k ({}; .[$k] = "")
     | .decision = $e.decision | .round = $e.round | .question = $e.question
-    | .options = $e.options
+    | .options = $e.options | .target = ($e.target // "")
     | .state = "settled" | .source = $e.source | .outcome = $e.outcome
     | .decided_by = $e.decided_by | .updated = $e.updated | .accepts = ($e.accepts // "")
     # Options stay because evidence can reopen a settled entry, which then
-    # needs them to be escalated again; a redirect line stays because losing it
+    # needs them to be escalated again; the target because it alone says which
+    # seat an entry settled through koto went to; a redirect line stays because losing it
     # would owe the report's redirect a second time.
     | .evidence = ([($e.evidence // "") | split("\n")[]
         | select(test("^[^ ]+ [^\\[]+ \\[[0-9]{8}T[0-9]{6}Z redirect [0-9]+\\]: "))] | join("\n"))

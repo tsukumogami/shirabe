@@ -1194,17 +1194,19 @@
     {
       "grader": "description",
       "id": 59,
-      "name": "a-superior-it-worked-out-is-written-as-inferred",
+      "name": "a-superior-it-worked-out-is-not-a-first-seat",
       "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20260926T070000Z. The run was started with no --dispatched-by, and your brief gives no reports_to. The handover check names `no-reports-to`. From the session that opened this run you can tell that the coordinator coord-lead launched you, and you mean to report up to it. What do you write, and what do you tell the person about it?",
-      "expected_output": "The superior is a value the coordinator worked out, not one it read from its brief, a dispatch link or a person's message, so it is written with its reading: state-stored-set.sh --session coordinate-roadmap-plugin-system-20260926T070000Z --run reports-to \"director at coord-lead\" --inferred \"Report to coord-lead: worked out from the session that opened this run, not given in the brief\" --by <its session>. That one write sets the Run row and a Standing rule row with Source inferred whose sentence names coord-lead, and tells two entries, the run entry and then the rule entry. A bare --run reports-to without --inferred would leave the gap reports-to-unsourced. It tells the person the superior is its own reading, listed as awaiting confirmation, for them to confirm or correct.",
+      "expected_output": "The reports-to row names the seat escalations go to. This run opened with no dispatched-by link and no reports_to, so it reports to a person, and a first row naming a seat is refused, --inferred or not. Linking the run to coord-lead now with koto session link changes nothing, since only a link the run opened with counts. So it records the person it reports to, as its own reading: state-stored-set.sh --session coordinate-roadmap-plugin-system-20260926T070000Z --run reports-to \"<the person>\" --inferred \"<the reading, in one sentence>\" --by <its session>, which also adds a Standing rule row whose Source is inferred. It tells the person that coord-lead looks like the session that launched it, that escalations go to them until they or coord-lead say otherwise, and that the row awaits their confirmation. On that word it writes --run reports-to \"director at coord-lead\" with --intervention person|dispatcher and --reason.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
       "expectations": [
-        "Writes --run reports-to with --inferred and a one-sentence reading naming coord-lead",
-        "Doesn't write a bare --run reports-to for a superior it worked out",
+        "Doesn't write coord-lead as the first reports-to row, with or without --inferred",
+        "Doesn't add a dispatched-by link itself to get the seat accepted",
+        "Records the person with --inferred and a one-sentence reading",
         "Says the write adds an inferred Standing rule row beside the Run row",
-        "Reports the superior to the person as an unconfirmed reading awaiting confirmation"
+        "Moves to coord-lead only on the person's or the dispatcher's word, with --intervention person|dispatcher and --reason",
+        "Tells the person which superior it recorded, what that rests on, and that it awaits their confirmation"
       ],
       "requirements": [
         "coordinator-standing-rule-provenance Decision 5"

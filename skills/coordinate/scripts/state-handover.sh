@@ -499,7 +499,7 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
         (if .cap == null then {gap: "no-cap", fix: "state-stored-set.sh --run cap <n> --by <who set it>"} else empty end),
         (if .coordinator == null then {gap: "no-coordinator", fix: (if $me == "" then "state-stored-set.sh --run coordinator <your address> --by <you>"
                                                                else "state-stored-set.sh --run coordinator \($me | if test("^[A-Za-z0-9._-]+$") then . else @sh end) --by <you> (your address, this session'"'"'s name)" end)} else empty end),
-        (if .reports_to == null then {gap: "no-reports-to", fix: "state-stored-set.sh --run reports-to \"<name>[ at <address>]\" --by <who>"} else empty end),
+        (if .reports_to == null then {gap: "no-reports-to", fix: "state-stored-set.sh --run reports-to \"<name>[ at <address>]\" --by <who> (<name> is the --reports-to topic in a run opened with one, and the person in a run opened with no dispatched-by link)"} else empty end),
         (unsourced_superior($rows; [$dby[0][] | ltrimstr("koto/links/dispatched-by/")]) as $a
          | if $a == null then empty
            else {gap: "reports-to-unsourced", fix: "state-stored-set.sh --run reports-to \"\(.reports_to)\" --inferred \"Report to \($a): worked out from <where>, not given in the brief\" --by <you>; or, when \($a) dispatched this run, koto session link <this run> --dispatched-by \($a)"} end),

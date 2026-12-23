@@ -4154,10 +4154,10 @@ confirmation; a refusal of either writes neither (the 60-inferred cap
 full), so don't act on that value then. A `reports-to` naming a session
 (`<name> at <address>`) whose address is neither one of this run's
 dispatched-by links nor named by a Standing row is a gap too
-(`reports-to-unsourced`): the `--inferred` write closes it when its sentence
-names the address, or `koto session link <this run> --dispatched-by
-<address>` when that session did dispatch the run. Don't rewrite the row to a
-person's name to clear it.
+(`reports-to-unsourced`): its `--inferred` rewrite closes it when
+the sentence names the address, or `koto session link <this run>
+--dispatched-by <address>` when that session dispatched the run. Naming
+another seat is refused (`references/state-keys.md`).
 
 A brief you started from goes in through the intake. The opener records a
 dispatched start's brief when its command passes the brief path; a
