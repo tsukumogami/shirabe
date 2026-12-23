@@ -12,11 +12,11 @@ outcome: |
   hears only about what needs a person, and a director that receives a
   lane's own decision returns it unanswered.
 motivating_context: |
-  A read of the owner's queue found merge and close questions from several
-  lanes, each passed up in good faith. Issue #2977 traces them to the
-  generated brief, the role lists, the question procedure and the coordinate
-  workflow, and five neighbouring issues describe the same decision going to
-  the wrong place at other steps.
+  Three directors, working separately, each passed merge and close questions
+  to the owner on the same day. Issue #2977 traces that to the generated
+  brief, the role lists, the question procedure and the coordinate workflow
+  rather than to any one session. Five neighbouring issues describe a
+  decision going to the wrong place at other steps.
 ---
 
 # BRIEF: Tactical decisions stay with the manager
