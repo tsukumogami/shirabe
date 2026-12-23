@@ -1116,12 +1116,14 @@ does. A skipped or neutral job ran nothing, so it isn't a pass. The run then:
   ten minutes over;
 - holds while the commit it verified isn't in the pull request, since no job has seen it:
   push it, or fetch the pull request's branch when that has moved on;
-- holds while the pull request has commits this checkout doesn't and some check ran here,
-  since that check never saw them.
+- holds while the pull request has commits this checkout doesn't, since no check that ran
+  here saw them: move the local branch to the pull request's head.
 
-Whenever the pull request's head isn't the local one because somebody else pushed, rebased or
-force-pushed, move the local branch to that head and run again the checks that ran here. The
-gate can tell that the branch moved, not that the checks ran again.
+A check that ran here counts only for the commit it ran on. Whenever the head is another
+commit, whoever added it, and after a rebase or a force-push too, run here again every check
+the change now selects that no hosted job covers. The gate compares the two heads; it can't
+tell whether those checks ran again. A run that left no check to a hosted job isn't read by
+this gate at all, so there nothing holds it for a commit somebody else pushed.
 
 Only runs that `pull_request` started count. One that `pull_request_target` started usually
 checks out the base branch, so its pass says nothing about the change, and it is neither a

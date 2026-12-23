@@ -4319,10 +4319,10 @@ states:
       # verification (the run never verified those commands anywhere else);
       # 2 such a job is still to come, failed or is inside its ten minutes, HEAD
       # isn't in the pull request (a commit not pushed yet, say), so no job
-      # has seen it, the pull request is ahead of HEAD and a check ran here
-      # that never saw its newer commits, or koto, the fetch, git or GitHub could not answer, and
-      # the green path holds. A twin that fails is a failing check like any other:
-      # ci_passing holds the run here for a fix.
+      # has seen it, the pull request is ahead of HEAD, so no check that ran
+      # here saw its newer commits, or koto, the fetch, git or GitHub could
+      # not answer, and the green path holds. A twin that fails is a failing
+      # check like any other: ci_passing holds the run here for a fix.
       #   test: skills/work-on/scripts/twins-reported_test.sh
       hosted_twins:
         type: command
@@ -6861,11 +6861,13 @@ on. It comes back here through finalization and `pr_creation`: edit the body's V
 no longer says hosted CI is the build of record. While such a job is still to
 come, or when the fetch, koto or GitHub can't be read (exit 2), the green path
 holds; tick again. It holds too while your HEAD isn't in the pull request, since
-no job has seen that commit, and while the pull request has commits you don't and
-some check ran here, since that check never saw them. stderr says which. Push your
-commit; or, when the pull request's branch moved without you (a push, a rebase or
-a force-push), move your branch to its head and run again the checks that ran here
-before you tick, since the gate can't tell whether you did. A failing twin is a failing check like
+no job has seen that commit, and while the pull request has commits you don't,
+since no check that ran here saw them. stderr says which. Push your commit; or,
+when the pull request's branch moved without you (a push, a rebase or a
+force-push), move your branch to its head. Either way, and after a fix you push
+here too, a check that ran here counts only for the commit it ran on: before you
+tick, run again every check the change now selects that no hosted job covers,
+since the gate can't tell whether you did. A failing twin is a failing check like
 any other, fixed here with `ci_outcome: failing_fixed`.
 
 ## hosted_record

@@ -221,8 +221,9 @@
 #         - a pull-request workflow at the merge-base reaches the change (its
 #           pull_request trigger admits the target branch and the changed
 #           paths, and raises the default activity types; a trigger it can't
-#           parse counts as reaching; pull_request_target doesn't count, since
-#           its run usually checks out the base branch):
+#           parse counts as reaching when it names pull_request and not
+#           pull_request_target, which never counts, since its run usually
+#           checks out the base branch):
 #           `hosted-ci` (exit 0), reason `no verification map: hosted CI is
 #           the build of record`, the workflow in the record's `workflow`;
 #         - otherwise, a test entry point (see --start step 4): `local`
@@ -316,14 +317,13 @@
 #       koto key `verification_twins_seen`; past it the check has nowhere
 #       hosted to run. While HEAD isn't in the pull request no job has seen
 #       it, so the run holds, whatever the jobs say. It holds too while the
-#       pull request is ahead of HEAD and a command was placed local_only,
-#       since that check never saw the newer commits.
+#       pull request is ahead of HEAD: no check that ran here saw the newer
+#       commits, and they may need one the plan never selected.
 #       Exit 1, naming each check or job on stderr, when a twin is gone (or
 #       the map is gone or isn't a map) or a job's window has passed, which
 #       sends the run back to local verification. Exit 2, which holds the
 #       run, for a job still to come, one that failed, one inside its window,
-#       a HEAD that isn't in the pull request or is behind it with a check
-#       that ran here, and when koto, the fetch, git or GitHub can't answer.
+#       a HEAD that isn't the pull request's head, and when koto, the fetch, git or GitHub can't answer.
 #   --relevant --session <s> [--ci-wait <all|>] [--base-ref <ref>]
 #       ci_monitor's relevant set: the checks the run waits on before its
 #       green edge (ci-relevant.sh runs this on every read of ci_passing).
@@ -2064,9 +2064,11 @@ carry() {
 # for each value of its types, branches, branches-ignore, paths and
 # paths-ignore filters (a filter with no value yet is "<event>\t<filter>\t").
 # A shape this reader doesn't follow (a flow mapping, a tab indent, an
-# indentation it can't place) prints "unparsed", which counts as reaching, when
-# the block names pull_request itself. One that doesn't, such as
-# `on: {pull_request_target: {}}`, prints nothing for it.
+# indentation it can't place) prints only "unparsed", which counts as reaching,
+# when the block names pull_request and not pull_request_target. Any other prints
+# nothing: `on: {pull_request_target: {}}` has no pull_request run, and beside a
+# pull_request whose filters can't be read, the pull_request_target run could be
+# the only one.
 # shellcheck disable=SC2016 # an awk program: its $names are awk's
 NOMAP_ON_AWK='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
@@ -2080,7 +2082,10 @@ function unq(s) {
 function keyof(s) { sub(/:.*$/, "", s); return unq(s) }
 function valof(s) { if (index(s, ":") == 0) return ""; return trim(substr(s, index(s, ":") + 1)) }
 function isev(s) { return s == "pull_request" }
-function names(s) { return s ~ /(^|[^A-Za-z0-9_-])pull_request([^A-Za-z0-9_-]|$)/ }
+function row(s) { rows = rows s "\n" }
+function has(s, w) { return s ~ ("(^|[^A-Za-z0-9_-])" w "([^A-Za-z0-9_-]|$)") }
+function names(s) { if (has(s, "pull_request")) named = 1; if (has(s, "pull_request_target")) target = 1 }
+function depth(s,   t, n) { t = s; n = gsub(/[[{]/, "", t); t = s; return n - gsub(/[]}]/, "", t) }
 function flow(s, e, k,   n, a, i, v) {
     s = trim(s)
     if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { bad = 1; return }
@@ -2088,17 +2093,23 @@ function flow(s, e, k,   n, a, i, v) {
     for (i = 1; i <= n; i++) {
         v = unq(a[i])
         if (v == "") continue
-        if (k == "") { if (isev(v)) print v "\ton\t" }
-        else print e "\t" k "\t" v
+        if (k == "") { if (isev(v)) row(v "\ton\t") }
+        else row(e "\t" k "\t" v)
     }
 }
-BEGIN { bad = 0; named = 0; inblk = 0; inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
+BEGIN { rows = ""; bad = 0; named = 0; target = 0; open = 0; inblk = 0; inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
 {
     line = $0
     sub(/\r$/, "", line)
     if (line ~ /^[ \t]*(#|$)/) next
+    raw = line
     sub(/[ \t]+#.*$/, "", line)
-    if (inblk && line ~ /^[ \t]/ && names(line)) named = 1
+    # A # inside quotes is no comment, so a quoted line is searched whole.
+    if (raw !~ /"/ && index(raw, q) == 0) raw = line
+    # Inside a flow collection the trigger line left open, which may go on
+    # in the first column.
+    if (open > 0) { names(raw); open += depth(line); next }
+    if (inblk && line ~ /^[ \t]/) names(raw)
     if (line ~ /^ *\t/) { if (inon) bad = 1; next }
     match(line, /^ */)
     ind = RLENGTH
@@ -2109,11 +2120,12 @@ BEGIN { bad = 0; named = 0; inblk = 0; inon = 0; onind = -1; ev = ""; evind = -1
         inblk = (k == "on" || k == "true")
         if (!inblk) next
         rest = valof(body)
-        if (names(rest)) named = 1
+        names(raw)
+        if (rest ~ /^[[{]/) open = depth(rest)
         if (rest == "") { inon = 1; onind = -1; next }
         if (substr(rest, 1, 1) == "[") flow(rest, "", "")
         else if (substr(rest, 1, 1) == "{") bad = 1
-        else if (isev(unq(rest))) print unq(rest) "\ton\t"
+        else if (isev(unq(rest))) row(unq(rest) "\ton\t")
         next
     }
     if (!inon) next
@@ -2122,13 +2134,13 @@ BEGIN { bad = 0; named = 0; inblk = 0; inon = 0; onind = -1; ev = ""; evind = -1
     if (ind == onind) {
         ev = ""; key = ""
         if (substr(body, 1, 2) == "- ") {
-            if (isev(unq(substr(body, 3)))) print unq(substr(body, 3)) "\ton\t"
+            if (isev(unq(substr(body, 3)))) row(unq(substr(body, 3)) "\ton\t")
             next
         }
         k = keyof(body)
         if (!isev(k)) next
         ev = k; evind = -1
-        print ev "\ton\t"
+        row(ev "\ton\t")
         rest = valof(body)
         if (rest != "" && rest != "null" && rest != "~" && rest != "{}") bad = 1
         next
@@ -2140,22 +2152,25 @@ BEGIN { bad = 0; named = 0; inblk = 0; inon = 0; onind = -1; ev = ""; evind = -1
         key = ""
         k = keyof(body)
         if (k != "branches" && k != "branches-ignore" && k != "paths" && k != "paths-ignore" && k != "types") next
-        print ev "\t" k "\t"
+        row(ev "\t" k "\t")
         rest = valof(body)
         if (rest == "") { key = k; next }
         if (substr(rest, 1, 1) == "[") flow(rest, ev, k)
-        else print ev "\t" k "\t" unq(rest)
+        else row(ev "\t" k "\t" unq(rest))
         next
     }
     if (key == "") next
     if (substr(body, 1, 2) == "- ") {
         v = unq(substr(body, 3))
-        if (v != "") print ev "\t" key "\t" v
+        if (v != "") row(ev "\t" key "\t" v)
         next
     }
     bad = 1
 }
-END { if (bad && named) print "unparsed" }'
+END {
+    if (!bad) printf "%s", rows
+    else if (named && !target) print "unparsed"
+}'
 
 # Whether the on: lines above reach this change: a trigger with no types
 # filter, or one listing an event a pull request from this run raises
@@ -2192,7 +2207,7 @@ nomap_changed() {
 # when none does. pull_request_target is passed over: its run usually checks
 # out the base branch, so its pass says nothing about the change. A workflow directory that can't
 # be listed, a file that can't be read, an on: block the reader doesn't
-# follow that names pull_request, and a root without ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a head that
+# follow that names pull_request alone of the two, and a root without ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a head that
 # gets no checks comes back through ci_monitor's zero-checks edge.
 nomap_workflow() {
     local list path text lines target
@@ -2994,13 +3009,13 @@ twins_reported() {
     # checkout has to fetch first.
     pr_head=$(jq -r '.head' <<<"$states") || die "could not read the pull request's head"
     if [ "$pr_head" != "$HEAD_SHA" ] && ! git -C "$ROOT" merge-base --is-ancestor "$HEAD_SHA" "$pr_head" 2>/dev/null; then
-        echo "run-verification: twins: HEAD $HEAD_SHA is not in the pull request, whose head is $pr_head, so no job has checked it: push it, or fetch the pull request's branch; when that branch was rebased or force-pushed, move this one to its head and run again the checks that ran here" >&2
+        echo "run-verification: twins: HEAD $HEAD_SHA is not in the pull request, whose head is $pr_head, so no job has checked it: push it, or fetch the pull request's branch and move this one to its head; then run again the checks no hosted job covers, when they last ran on another commit" >&2
         return 2
     fi
-    # The pull request has commits this checkout doesn't: the jobs saw them, and
-    # the checks placed here didn't.
-    if [ "$pr_head" != "$HEAD_SHA" ] && jq -e 'any(.[]; .place == "local_only")' <<<"$PLACED" >/dev/null; then
-        echo "run-verification: twins: the pull request's head $pr_head has commits HEAD $HEAD_SHA doesn't, and the checks that ran here never saw them: move this branch to that head and run those checks again" >&2
+    # The pull request has commits this checkout doesn't: the jobs saw them, no
+    # check that ran here did, and they may need one the plan never selected.
+    if [ "$pr_head" != "$HEAD_SHA" ]; then
+        echo "run-verification: twins: the pull request's head $pr_head has commits HEAD $HEAD_SHA doesn't, and no check that ran here saw them: move this branch to that head and run again the checks no hosted job covers" >&2
         return 2
     fi
     held=$(jq -r '[.twins[] | select(.state == "failed" or .state == "waiting") | "\(.key): \(.why)"] | join("; ")' <<<"$states") \

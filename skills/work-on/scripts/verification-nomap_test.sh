@@ -235,7 +235,13 @@ wfcase flow-mapping hosted-ci 'on: {pull_request: {branches: [nope]}}\n' top.txt
 wfcase target-mapping none 'on: {pull_request_target: {}}\n' top.txt
 wfcase target-mapping-lines none 'on: {\n  push: {},\n  pull_request_target: {}\n  }\njobs:\n  a:\n    if: github.event_name == '"'pull_request'"'\n' top.txt
 wfcase target-list-lines none 'on: [\n  pull_request_target\n  ]\n' top.txt
-wfcase mapping-lines hosted-ci 'on: {\n  pull_request_target: {},\n  pull_request: {}\n  }\n' top.txt
+wfcase mapping-lines hosted-ci 'on: {\n  push: {},\n  pull_request: {}\n  }\n' top.txt
+wfcase mapping-first-column hosted-ci 'on: {\npull_request: {}\n}\n' top.txt
+wfcase mapping-quoted-hash hosted-ci 'on: {push: {branches: ["a #b"]}, pull_request: {}}\n' top.txt
+wfcase target-value none 'on: {pull_request_target: {paths: ["ci/pull_request.sh"]}}\n' ci/pull_request.sh
+wfcase both-mapping none 'on: {pull_request: {paths: ["src/**"]}, pull_request_target: {}}\n' top.txt
+wfcase both-inline-filter none 'on:\n  pull_request: {paths: ["src/**"]}\n  pull_request_target:\n' top.txt
+wfcase inline-filter hosted-ci 'on:\n  pull_request: {paths: ["src/**"]}\n' top.txt
 wfcase second-event none "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n" top.txt
 
 echo "--- a workflow file that is not YAML by name is not read"

@@ -259,7 +259,8 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   reported at the head and passed, skipped and neutral not counting. The gate holds
   while a run of that job's workflow is queued or in progress; once nothing at the
   head can report the job, it holds ten minutes more and then sends the run back to
-  local verification the same way. A failing twin is a failing check, fixed at
+  local verification the same way. It holds too while HEAD isn't the pull request's
+  head. A failing twin is a failing check, fixed at
   `ci_monitor` like any other. A hosted resolution whose pull request still has no
   checks ten minutes after `ci_monitor` first read none at the head
   (`SHIRABE_ZERO_CHECKS_WINDOW`, in seconds) goes back to `verification_plan`,
