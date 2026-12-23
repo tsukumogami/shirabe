@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Accepted
+status: Done
 problem: |
   A person running a fleet of agent sessions across several machines cannot see,
   from any one session, the questions waiting on them in that session's part of
@@ -16,7 +16,7 @@ outcome: |
 
 ## Status
 
-Accepted
+Done
 
 ## Problem Statement
 
