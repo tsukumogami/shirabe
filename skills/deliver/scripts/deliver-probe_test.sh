@@ -249,6 +249,19 @@ db "[$(pr "$URL" OPEN)]"
 run scoped
 eq "control: pass again after the fixtures are restored" pass "$(key scoped_verdict)"
 
+# A niwa worktree: the local branch is session/<hex>, and the publish pushed it
+# as the topic branch, so the PR is on $BRANCH.
+WT_BRANCH=session/0a1b2c3d
+on_session() { G checkout -q -B "$WT_BRANCH"; }
+scoped_store
+db "[$(pr "$URL" OPEN)]"
+on_session
+run scoped
+G checkout -q "$BRANCH"
+eq "session/ branch: scoped passes" pass "$(key scoped_verdict)"
+eq "session/ branch: scoped finds the PR on the pushed branch" "$URL" "$(key checked_pr)"
+no_writes "session/ branch, scoped"
+
 echo "== executed =="
 MODE=executed
 G rm -q "docs/plans/PLAN-$TOPIC.md"
@@ -298,6 +311,14 @@ mv "$R/docs/designs/current/DESIGN-$TOPIC.md" "$T/design.bak"
 run executed
 failed "executed: no DESIGN under docs/designs/current/" fail
 mv "$T/design.bak" "$R/docs/designs/current/DESIGN-$TOPIC.md"
+
+reset_store
+db "[$(pr "$URL" OPEN)]"
+on_session
+run executed
+G checkout -q "$BRANCH"
+eq "session/ branch: executed reads open" open "$(key executed_verdict)"
+eq "session/ branch: executed finds the PR on the pushed branch" "$URL" "$(key checked_pr)"
 
 echo "== merged =="
 MODE=merged
@@ -353,6 +374,22 @@ db "[$(pr "$URL" MERGED)]" '{"pr view": 1}'
 run merged
 eq "merged: a failed confirm read is not-merged" not-merged "$(key merged_verdict)"
 eq "merged: ... with the PR it found" "$URL" "$(key pr)"
+
+reset_store
+db "[$(pr "$URL" MERGED)]"
+on_session
+run merged
+G checkout -q "$BRANCH"
+eq "session/ branch: merged reads merged" merged "$(key merged_verdict)"
+eq "session/ branch: merged finds the PR on the pushed branch" "$URL" "$(key checked_pr)"
+
+# /execute's own branch is checked out as itself, so it is looked up as itself.
+reset_store
+db "[$(pr "$URL" MERGED me false "impl/$TOPIC")]"
+G checkout -q -b "impl/$TOPIC"
+run merged
+G checkout -q "$BRANCH"
+eq "impl/ branch: looked up under its own name" "$URL" "$(key checked_pr)"
 
 echo "== failures and usage =="
 reset_store

@@ -63,6 +63,14 @@ rc=0; [ -f "$GHF/$key.rc" ] && rc=$(cat "$GHF/$key.rc")
 [ "$rc" = 0 ] || exit "$rc"
 jqf=""; prev=""
 for a in "$@"; do [ "$prev" = "--jq" ] && jqf="$a"; prev="$a"; done
+if [ "$key" = pr-list ]; then
+    # Only the PRs on --head, as GitHub answers: a lookup under the wrong
+    # branch name finds none.
+    head=""; prev=""
+    for a in "$@"; do [ "$prev" = "--head" ] && head="$a"; prev="$a"; done
+    jq -c --arg h "$head" '[.[] | select(.headRefName == $h)]' "$GHF/pr-list.json" >"$GHF/pr-list-head.json"
+    key=pr-list-head
+fi
 if [ -n "$jqf" ]; then jq -r "$jqf" "$GHF/$key.json"; else cat "$GHF/$key.json"; fi
 STUB
 chmod +x "$SHIM/koto" "$SHIM/gh"
@@ -209,6 +217,26 @@ fixture "[]"; echo 1 >"$GHF/pr-list.rc"
 run x-fail continue exit
 eq "a failed read: exit_record error" "error" "$(key x-fail exit_record)"
 eq "a failed read still exits 0" "0" "$RC"
+
+echo "== a niwa worktree: local session/<hex>, pushed as docs/<topic> =="
+# publish-scoping-pr.sh pushes a session/ branch as docs/<topic> and opens the
+# PR there, leaving the local name alone, so the lookup is on the pushed name.
+git -C "$R" symbolic-ref HEAD refs/heads/session/0a1b2c3d
+for intent in continue stop; do
+    fixture "[$(pr "$URL" false me)]"
+    run "x-session-$intent" "$intent" exit
+    if [ "$(key "x-session-$intent" exit_record)" = ok ]; then
+        ok "session/ branch, intent $intent: exit_record ok"
+    else
+        bad "session/ branch, intent $intent: exit_record ok" "$(cat "$T/err")"
+    fi
+    eq "session/ branch, intent $intent: the PR on the pushed branch" "$URL" "$(key "x-session-$intent" pr)"
+    if grep -q -- '--head docs/topic ' "$GHF/calls"; then ok "session/ branch, intent $intent: the lookup names docs/topic"; else bad "session/ branch, intent $intent: the lookup names docs/topic" "$(cat "$GHF/calls")"; fi
+done
+fixture "[]"
+run x-session-none continue exit
+eq "session/ branch with no PR: exit_record error" "error" "$(key x-session-none exit_record)"
+git -C "$R" symbolic-ref HEAD refs/heads/docs/topic
 
 echo "== stale keys are cleared =="
 rm -f "$R/docs/plans/PLAN-topic.md"
