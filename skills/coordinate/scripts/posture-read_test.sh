@@ -691,7 +691,13 @@ eq "a long record with a relayed row and no narrowing row leaves the grant to de
 # answer: the rows stay unread, never read as none.
 BADN=coordinate-plugin-system-20260926T092200Z
 UNREAD="unread merge:unread close:unread teardown:confirm release:unread the run record's narrowing rows couldn't be read"
-bad_rows() { # bad_rows <label>: $T/standing.bad as the record's rows
+good_row() { # good_row <label>: the undamaged row, read first, holds its step
+    koto context add "$BADN" record/standing < "$T/standing.good"
+    eq "before $1, the good row holds the merge" \
+        "readable merge:deny close:permit teardown:confirm release:permit" "$(read_s "$BADN")"
+}
+bad_rows() { # bad_rows <label>: the good row, then $T/standing.bad in its place
+    good_row "$1"
     koto context add "$BADN" record/standing < "$T/standing.bad"
     eq "$1 leaves the steps unread" "$UNREAD" "$(read_s "$BADN") $(jq -r .steps.merge.why "$T/d.json")"
 }
@@ -703,11 +709,16 @@ jq -c '.[0].source = "decision coordinate-roadmap-rules-20261001T100000Z 0000000
 bad_rows "a narrowing row citing a decision"
 printf '[{"standing":"s1","kind":"narr' > "$T/standing.bad"
 bad_rows "a record whose rows don't parse"
-koto context add "$BADN" record/standing < "$T/standing.good"
+good_row "a rows read koto fails"
 printf '#!/bin/sh\ncase "$*" in "context get "*record/standing*) exit 3 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/no-rows"
 chmod +x "$T/no-rows"
 eq "a rows read koto fails leaves the steps unread" "$UNREAD" \
     "$(KOTO_BIN="$T/no-rows" read_s "$BADN") $(jq -r .steps.merge.why "$T/d.json")"
+# The record lookup before the rows, failing outright rather than in time.
+printf '#!/bin/sh\n[ "$1 $2" = "session dir" ] && exit 3\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/no-lookup"
+chmod +x "$T/no-lookup"
+eq "a record lookup that fails outright leaves the steps unread" "$UNREAD" \
+    "$(KOTO_BIN="$T/no-lookup" read_s "$BADN") $(jq -r .steps.merge.why "$T/d.json")"
 # A rows read past the bound holds the steps as a failed one does, and its
 # why says it ran out of time.
 printf '#!/bin/sh\ncase "$*" in *record/standing*) sleep 6 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/slow-rows"

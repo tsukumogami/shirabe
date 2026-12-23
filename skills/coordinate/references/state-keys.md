@@ -653,8 +653,9 @@ narrowing row isn't in the handover's event list. `--rules` gives it with `step`
 and `quote`, and `--rules --kind narrowing` gives the narrowing rows alone,
 reading no entry and no cited decision, so it takes about as long on a long
 record as on a short one. The posture read uses it under its 10-second limit;
-a read that fails or runs past the limit leaves the steps unread, and the
-reason says which of the two it was.
+a read that fails or runs past the limit leaves unread every step the grant or
+the own-worker teardown rule would decide, and the reason says which of the
+two it was. A step the settings decide keeps its reading.
 
 Which lines narrow is the coordinator's reading at intake; there is no parser,
 and the writer's refusals are only a floor under that reading. A line narrows
