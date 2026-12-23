@@ -173,7 +173,10 @@ this way.
 Two closes come from elsewhere in the tree. A question no longer worth
 answering is closed as moot by its raiser or a session on the raiser's
 dispatcher chain, naming the question that replaces it when there is one;
-any other session is refused, naming the rule, and nothing is written:
+any other session is refused, naming the rule, and nothing is written. When
+the raiser hangs off an anchor this session's run is held by (the name `at`
+or `also_at` gives), that chain holds the anchor and not the run, so
+`<session>` is the anchor:
 
 ```bash
 shirabe question withdraw <identity> --in <session> --moot --reason <why> [--superseded-by <identity>]

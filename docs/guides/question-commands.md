@@ -519,8 +519,11 @@ prints the same bytes whenever it runs.
 
 ### When a read fails
 
-When koto refuses the combined read, the command fails (exit 4) and prints
-no listing. When the read runs past its cap (25 seconds unless
+When koto refuses the combined read at the position (`at`), the command
+fails (exit 4) and prints no listing. A read at a further anchor (`also_at`)
+that is refused or runs out of time leaves the listing `partial` instead, as
+the [pending](#shirabe-question-pending) section says. When the position's
+read runs past its cap (25 seconds unless
 `SHIRABE_KOTO_READ_TIMEOUT` says otherwise), the command still exits 0 with
 what else it read: `listing` is `partial`, `unread` names `tree`, and
 `groups`, `questions`, `needs`, `held`, `settled_on_intent`, `incomplete` and
