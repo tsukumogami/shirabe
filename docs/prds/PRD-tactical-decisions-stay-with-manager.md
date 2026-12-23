@@ -14,7 +14,8 @@ goals: |
   answering it, and the record says so. The owner is asked only for what a
   person alone can do or judge, and still gets every such request. No session
   gains a permission and no gate gets easier to pass.
-upstream: docs/briefs/BRIEF-tactical-decisions-stay-with-manager.md
+absorbed:
+  - docs/briefs/BRIEF-tactical-decisions-stay-with-manager.md
 source_issue: 2977
 ---
 
@@ -24,9 +25,30 @@ source_issue: 2977
 
 Accepted
 
-Covers #2977 with its comments on held results and on the scope ground, #2971, #2501, #2956, the part of #2834 about
-who approves a verdict pull request, and the parts of #2665 about who a manager
-reports to, what its review covers, and its merge, close and teardown posture.
+Absorbed [BRIEF-tactical-decisions-stay-with-manager](docs/briefs/BRIEF-tactical-decisions-stay-with-manager.md); carried in Absorbed Brief.
+
+Covers #2977 with its comments on held results and on the scope ground, #2971,
+#2501, #2956, the part of #2834 about who approves a verdict pull request, and the
+parts of #2665 about who a manager reports to, what its review covers, and its
+merge, close and teardown posture.
+
+## Absorbed Brief
+
+The feature exists because the owner keeps being asked questions that belong to
+the manager running a lane: may this merge, should this stay open, who does this
+next. The manager's own brief tells it to ask, every route it can take leads
+upward, and nobody above it has a way to send the question back. The owner answers
+with less evidence than the session that asked, and finished work waits.
+
+The outcome wanted is a manager that reads its brief and knows which decisions are
+its own, a director that stops being a relay, and an owner whose queue holds only
+what needs a person, with a credential request getting there as fast as before. No
+session gains a permission. The journeys behind it are a manager finishing a unit,
+a director receiving a lane's question, one that already reached the owner, a
+worker that needs a credential, a merged unit whose result can't be confirmed, a
+worker asking about its own brief, and a step the gate refused. They're the User
+Stories below, and the brief's boundary is the Requirements and the Out of Scope
+list.
 
 ## Problem Statement
 
