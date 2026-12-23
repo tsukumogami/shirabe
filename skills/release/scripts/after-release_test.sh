@@ -147,7 +147,7 @@ PUBLISHED='{"isDraft":false,"tagName":"v0.3.0"}'
 
 ar() { # ar <args...> -- run after-release.sh from the repository
     RC=0
-    (cd "$REPO" && unset NIWA_BIN NIWA_LOOKUP_SECONDS && KOTO_BIN="$STUB/koto" \
+    (cd "$REPO" && unset NIWA_BIN NIWA_LOOKUP_SECONDS && KOTO_BIN="${AR_KOTO:-$STUB/koto}" \
         CLAUDE_CODE_SESSION_ID="$GO_SID" PATH="$STUB:$SYS_PATH" \
         RELEASE_AFTER_WAIT_SECONDS="${WAIT:-5}" RELEASE_AFTER_POLL_SECONDS=0 \
         "$BASH_BIN" "$AR" "$@") >"$T/out" 2>"$T/err" || RC=$?
@@ -395,6 +395,21 @@ ar plan
 assert_eq "plan with no topic is a usage error" "64" "$RC"
 ar plan "Bad_Topic"
 assert_eq "a bad topic is a usage error" "64" "$RC"
+# A topic whose release-<topic> no koto session can have, refused before koto
+# (tsukumogami/shirabe#2953).
+LONG=$(printf '%0248d' 0)
+mkdir -p "$T/never"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"%s/never/calls"\nexit 1\n' "$T" >"$T/never/koto"
+chmod +x "$T/never/koto"
+for sub in plan run; do
+    : >"$T/never/calls"
+    AR_KOTO="$T/never/koto" ar "$sub" "$LONG"
+    assert_eq "$sub with an over-long topic is a usage error, no koto call" "64 " "$RC $(cat "$T/never/calls")"
+    if (LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null; then
+        LC_ALL=en_US.UTF-8 AR_KOTO="$T/never/koto" ar "$sub" "$(printf 'caf\303\251')"
+        assert_eq "$sub with a letter outside ASCII is a usage error, no koto call" "64 " "$RC $(cat "$T/never/calls")"
+    fi
+done
 ar run "$TOPIC" --local-approved x
 assert_eq "--local-approved takes a number" "64" "$RC"
 ar frobnicate

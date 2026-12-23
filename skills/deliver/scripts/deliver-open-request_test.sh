@@ -90,7 +90,12 @@ chmod +x "$BIN/koto-fail" "$BIN/koto-log"
 KOTO_BIN="$BIN/koto-fail" bash "$S" --topic t1 >/dev/null 2>&1
 eq "a failing koto exits 1" 1 "$?"
 
-for args in "" "--topic" "--topic -x" "--topic T1" "--topic t1 --topic t1" "--topic t1 extra"; do
+# The last two make deliver-<topic> a name no koto session can have
+# (tsukumogami/shirabe#2953); the accented one is refused by the topic pattern
+# instead where the locale doesn't take it for a letter.
+(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && export LC_ALL=en_US.UTF-8
+for args in "" "--topic" "--topic -x" "--topic T1" "--topic t1 --topic t1" "--topic t1 extra" \
+    "--topic $(printf '%0248d' 0)" "--topic $(printf 'caf\303\251')"; do
     : >"$T/koto.calls"
     # shellcheck disable=SC2086
     out=$(KOTO_BIN="$BIN/koto-log" bash "$S" $args 2>/dev/null)

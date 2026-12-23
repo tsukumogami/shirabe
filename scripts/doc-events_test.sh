@@ -260,6 +260,26 @@ lib() ( # <function> <args...>
     . "$PLUGIN_ROOT/scripts/lib/doc-session.sh" || exit 9
     "$@"
 )
+# A dispatch naming such a parent leaves the telemetry with the skill's own
+# session. skill-session.sh is a stand-in that prints the parent.
+mkdir -p "$WORKDIR/chain/scripts/lib"
+ln -s "$(cd "$(dirname "$EVENTS")" && pwd -P)/lib/session-name.sh" "$WORKDIR/chain/scripts/lib/session-name.sh"
+printf '#!/usr/bin/env bash\nprintf "parent=%%s\\n" "$PARENT"\n' >"$WORKDIR/chain/scripts/skill-session.sh"
+chmod +x "$WORKDIR/chain/scripts/skill-session.sh"
+# shellcheck disable=SC2034 # read by the sourced library
+parent_of() ( # <parent>: the session ds_record_session picks for prd-t
+    PROG=doc-session PLUGIN_ROOT="$WORKDIR/chain" KOTO=$KOTO_BIN PARENT=$1
+    export PARENT
+    . "$(dirname "$EVENTS")/lib/doc-session.sh" || exit 9
+    ds_record_session prd t
+    printf '%s' "$DS_RECORD_SESSION"
+)
+for n in scope-t "scope-$LONG" "scope-$ACCENT"; do
+    want=prd-t; [ "$n" != scope-t ] || want=scope-t
+    GOT=$(LC_ALL=$UTF8; export LC_ALL; parent_of "$n" 2>&1)
+    [ "$GOT" = "$want" ] && pass "ds_record_session: parent [${n:0:10}] (${#n} characters) records to $want" || fail "ds_record_session: parent [${n:0:10}]: [$GOT], want $want"
+done
+unasked "ds_record_session"
 for n in "$LONG" "prd-$ACCENT"; do
     LC_ALL=$UTF8 lib ds_state_read "$n" "$WORKDIR/state.out" 2> "$ERR"; RC=$?
     [ "$RC" -eq 0 ] && [ "$(cat "$WORKDIR/state.out")" = '{}' ] && pass "ds_state_read: no such session is no state" || fail "ds_state_read: rc=$RC [$(cat "$WORKDIR/state.out")]"

@@ -975,6 +975,9 @@ FIRST=$(cat "$B/first-hash" 2>/dev/null)
 check "written_at is no later than the first hash" '[ "$rc" -eq 0 ] && [ -n "$FIRST" ] && [ -n "$WA" ] && ! [[ "$WA" > "$FIRST" ]]'
 
 echo "== park and resume =="
+mkdir -p "$T/never"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/never.log"\nexit 1\n' "$T" >"$T/never/koto"
+chmod +x "$T/never/koto"
 mk_session run-park || exit 1
 PREC="$REC_DIR/park.json"
 OUT=$(WR_REC="$PREC" WR_KS=run-park wr --event park --reasoning "$SCR/reasoning.md" --file "$SCR/draft.md" 2>&1); rc=$?
@@ -992,6 +995,13 @@ check "files is left as written" '[ "$(jq -c .files "$PREC")" = "$FILES_BEFORE" 
 check "the lock is gone when resume ends" '[ ! -e "$PREC.lock" ]'
 R9=$(rd --session run-park 2>&1)
 check "read prints the resumed time" 'grep -qx "resumed_at: $RES" <<<"$R9"'
+# Names no koto session can have (tsukumogami/shirabe#2953), refused before koto.
+for v in WR_KS WR_JOB WR_SID; do
+    val=$ACCENT; [ "$v" != WR_JOB ] || { val="$B/$ACCENT"; mkdir -p "$val"; }
+    rm -f "$T/never.log"
+    OUT=$(LC_ALL=$UTF8; export LC_ALL; WR_JOB=""; WR_PATH="$T/never:$(bpath)"; printf -v "$v" %s "$val"; rs 2>&1); rc=$?
+    check "resume: $v with a letter outside ASCII is refused, koto never asked" '[ "$rc" -eq 1 ] && [ ! -e "$T/never.log" ]'
+done
 mk_session run-park2 || exit 1
 OUT=$(WR_REC="$REC_DIR/park2.json" WR_KS=run-park2 wr --event park --reasoning "$SCR/reasoning.md" \
     --file "$SCR/over-inline.txt" 2>&1)

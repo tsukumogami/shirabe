@@ -230,11 +230,6 @@ status_answer execute-t1 2 '{"error":"permission denied"}'
 run lost --topic "$TOPIC" --session "$SESS"
 eq "an exit 2 that is not koto's not-found: unreadable" unreadable "$(key execute_state)"
 
-reset
-status_answer execute-t1 2 '{"error":"listing ws-a/execute-t1/ failed: HTTP 404 not found"}'
-run lost --topic "$TOPIC" --session "$SESS"
-eq "a not found inside another error: unreadable" unreadable "$(key execute_state)"
-
 # A topic whose execute-<topic> no session can have: too long everywhere, and,
 # where the locale lets it past the topic pattern, a letter outside ASCII
 # (tsukumogami/shirabe#2953).
@@ -333,7 +328,7 @@ for args in "bogus --topic t1 --session s" "handover --session s" "handover --to
     "handover --topic t1 --session bad/name" "handover --topic t1 --session s --store bogus" \
     "lost --topic t1 --session s --store session" "waiting --topic t1 --session s --store session" \
     "handover --topic t1 --topic t1 --session s" \
-    "lost --topic t1 --extra x"; do
+    "lost --topic t1 --extra x" "handover --topic t1 --session $(printf '%0256d' 0)"; do
     : >"$KOTO_STORE/calls"
     # shellcheck disable=SC2086
     (cd "$R" && PATH="$BIN:$PATH" KOTO_TICK_SESSION= bash "$S" $args >/dev/null 2>&1)

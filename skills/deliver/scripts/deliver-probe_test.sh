@@ -361,7 +361,8 @@ OUT=$(cd "$R" && PATH="$BIN:$PATH" KOTO_FAIL_ADD=1 bash "$S" merged --topic "$TO
 eq "a failed koto context add exits 66" 66 "$?"
 
 for args in "bogus --topic t1 --session s" "merged --session s" "merged --topic -x --session s" \
-    "merged --topic t1 --topic t1 --session s" "merged --topic t1 --session bad/name" "merged --topic t1 --extra"; do
+    "merged --topic t1 --topic t1 --session s" "merged --topic t1 --session bad/name" "merged --topic t1 --extra" \
+    "merged --topic t1 --session $(printf '%0256d' 0)"; do
     : >"$KOTO_STORE/calls"
     # shellcheck disable=SC2086
     (cd "$R" && PATH="$BIN:$PATH" KOTO_TICK_SESSION= bash "$S" $args >/dev/null 2>&1)

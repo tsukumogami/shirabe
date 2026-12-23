@@ -206,6 +206,19 @@ run() {
     OUT=$(cd "$R" && PATH="$BIN:$PATH" bash "$SCRIPT" "$@" 2>"$W/err")
     RC=$?
 }
+# A name no koto session can have is refused before koto runs, so every koto
+# gives the same answer (tsukumogami/shirabe#2953). The stand-in logs each call.
+NK="$W/no-koto"
+mkdir -p "$NK"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexit 1\n' "$NK" > "$NK/koto"
+chmod +x "$NK/koto"
+for n in _x __a-b; do
+    rm -f "$NK/calls"
+    OUT=$(cd "$R" && PATH="$NK:$PATH" bash "$SCRIPT" status "$n" 2>&1); RC=$?
+    eq "status on the name [$n]: exit 64" 64 "$RC"
+    has "status on the name [$n]: names the refusal" "bad session name [$n]" "$OUT"
+    eq "status on the name [$n]: no koto call" "" "$(cat "$NK/calls" 2>/dev/null)"
+done
 ledger() { cat "$STORE/$1/test_change_ledger.jsonl" 2>/dev/null; }
 
 # start <session>: a branch off main and a session at fix_determination.
