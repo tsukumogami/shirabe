@@ -1280,6 +1280,32 @@ else
     fail "row runner (missing rc=$MISSING_RC: $MISSING_OUT; present rc=$RC: $OUT)"
 fi
 
+# A row whose jobs field is `-` answers for no former job: it needs no record
+# entry, the gate still has to start on its globs on a pull request, and
+# nothing asks the gate to start on a push for it.
+gated "$T/gated-no-job"
+mkdir -p "$T/gated-no-job/skills/review"
+printf 'review\t-\t-\tdocs/review.md\n' >>"$T/gated-no-job/scripts/ci/skill-paths.tsv"
+tree_guard "$T/gated-no-job"
+NO_JOB_RC=$RC
+NO_JOB_OUT=$OUT
+gated "$T/gated-no-job-filter"
+mkdir -p "$T/gated-no-job-filter/skills/review"
+printf 'review\t-\t-\tdocs/review.md\n' >>"$T/gated-no-job-filter/scripts/ci/skill-paths.tsv"
+gate_workflow "$T/gated-no-job-filter" "on:
+  pull_request:
+    paths: ['skills/**', 'scripts/lib/**']
+  push:
+    paths: ['skills/**', 'scripts/lib/**']"
+tree_guard "$T/gated-no-job-filter"
+if [ "$NO_JOB_RC" -eq 0 ] && grep -qF "6 recorded jobs, layout rules hold" <<<"$NO_JOB_OUT" \
+    && [ "$RC" -eq 1 ] && has "gate.yml: skill-paths: the pull_request path filter does not start the workflow on docs/review.md, a path of the row of review" \
+    && [ "$(count ': skill-paths: ')" -eq 1 ]; then
+    pass "a row with jobs - answers for no job and holds the gate to its globs on a pull request only"
+else
+    fail "row with jobs - (rc=$NO_JOB_RC: $NO_JOB_OUT; filter rc=$RC: $OUT)"
+fi
+
 gated "$T/gated-twice"
 printf 'plan\t-\tcheck-plan-scripts/test-plan\t%s\n' "$PLAN_GLOBS" >>"$T/gated-twice/scripts/ci/skill-paths.tsv"
 tree_guard "$T/gated-twice"

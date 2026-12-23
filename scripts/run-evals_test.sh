@@ -148,10 +148,13 @@ case_script scripts/cases/untracked.sh ': > "$PWD/ran-untracked"'
 
 # run_tree <runner args...>: the fixture tree's runner, with the failing stub
 # first on PATH and the billing and credential variables a caller might hold
-# set; sets OUT and RC.
+# set; sets OUT and RC. The three runner variables a case may keep are
+# dropped, so the environment checks below read the same on a developer's
+# machine and on a runner; "on a GitHub-hosted runner" at the end sets them.
 run_tree() {
   RC=0
-  OUT=$(cd "$T" && env ANTHROPIC_API_KEY=sk-test ANTHROPIC_AUTH_TOKEN=tok-test \
+  OUT=$(cd "$T" && env -u GITHUB_ACTIONS -u RUNNER_ENVIRONMENT -u RUNNER_TEMP \
+    ANTHROPIC_API_KEY=sk-test ANTHROPIC_AUTH_TOKEN=tok-test \
     ANTHROPIC_BASE_URL=https://example.invalid CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1 \
     GH_TOKEN=secret-token GITHUB_TOKEN=secret-token SSH_AUTH_SOCK="$T/agent.sock" \
     STUB_CLAUDE_RECORD="$RECORD" PATH="$FIXTURES/bin:$PATH" TMPDIR="$T" \
@@ -646,7 +649,11 @@ else
 
   run_real "$FIXTURES/bin:$PATH" ANTHROPIC_API_KEY=sk-test ANTHROPIC_AUTH_TOKEN=tok-test \
     ANTHROPIC_BASE_URL=https://example.invalid CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_USE_VERTEX=1
-  if [ "$RC" -eq 0 ] && [ "$OUT" = "$PLAIN_OUT" ] && record_empty; then
+  # The runner's `script-cases:` lines say which shirabe it used, and the
+  # first run builds one when the tree has none, so they are left out of the
+  # comparison.
+  if [ "$RC" -eq 0 ] && [ "$(printf '%s\n' "$OUT" | grep -v '^script-cases: ')" = "$(printf '%s\n' "$PLAIN_OUT" | grep -v '^script-cases: ')" ] \
+    && record_empty; then
     pass "deliver with every billing variable set: the same output and exit, no claude call"
   else
     fail "deliver with billing variables (rc=$RC): $OUT"
@@ -937,6 +944,52 @@ if record_empty; then
   pass "dispatch and arguments: no run started claude"
 else
   fail "dispatch or arguments started claude: $(cat "$RECORD")"
+fi
+
+# -- on a GitHub-hosted runner -------------------------------------------------
+
+# A suite a case runs decides from GITHUB_ACTIONS, RUNNER_ENVIRONMENT and
+# RUNNER_TEMP whether it is on a hosted runner, where a check it would skip
+# elsewhere has to run or fail (scripts/lib/test-account-home.sh, the
+# decide-first routes suites). The case keeps those three when the caller has
+# them, and nothing else: no other GITHUB_ or RUNNER_ variable, no CI, no token.
+# records.sh is test-account-home.sh's own choice with release-build stand-ins:
+# a skip exits 1. It only chooses; it writes nothing under the account home.
+mkdir -p "$TREE/skills/rec/evals"
+echo "# rec" > "$TREE/skills/rec/SKILL.md"
+printf '%s\n' '#!/usr/bin/env bash' \
+  '. "$PWD/scripts/lib/test-account-home.sh"' \
+  'printf "#!/bin/sh\n" > "$TMPDIR/koto"; printf "#!/bin/sh\n" > "$TMPDIR/shirabe"' \
+  'records_home_choose "$TMPDIR" "$TMPDIR/koto" "$TMPDIR/shirabe" || { echo "records_home_choose: $RECORDS_WHY"; exit 1; }' \
+  '[ -n "$RECORDS_HOME" ] || exit 1' > "$TREE/scripts/cases/records.sh"
+chmod +x "$TREE/scripts/cases/records.sh"
+cat > "$TREE/skills/rec/evals/evals.json" <<'EOF'
+{"skill_name": "rec", "evals": [
+  {"id": 1, "name": "records-hosted", "grader": "script", "handoff": "rec", "run": "scripts/cases/records.sh"},
+  {"id": 2, "name": "env-hosted", "grader": "script", "handoff": "rec", "run": "scripts/cases/env.sh"}
+]}
+EOF
+git_in "$TREE" add skills/rec scripts/cases/records.sh
+git_in "$TREE" commit -q -m "fixture: hosted runner"
+RT="$T/runner-temp"
+mkdir -p "$RT"
+rm -f "$ENV_FILE"
+RC=0
+OUT=$(cd "$T" && env GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted RUNNER_TEMP="$RT" \
+  RUNNER_OS=Linux CI=true GITHUB_REPOSITORY=acme/fixture GITHUB_TOKEN=secret-token \
+  STUB_CLAUDE_RECORD="$RECORD" PATH="$FIXTURES/bin:$PATH" TMPDIR="$T" \
+  bash "$TREE/scripts/run-evals.sh" rec 2>&1) || RC=$?
+if [ "$RC" -eq 0 ] && has "PASS 1 records-hosted"; then
+  pass "hosted runner: a case sees it is on one, so test-account-home.sh picks the runner's account home instead of skipping"
+else
+  fail "hosted runner: records-hosted (rc=$RC): $OUT"
+fi
+if [ -f "$ENV_FILE" ] && grep -qx 'GITHUB_ACTIONS=true' "$ENV_FILE" \
+  && grep -qx 'RUNNER_ENVIRONMENT=github-hosted' "$ENV_FILE" && grep -qx "RUNNER_TEMP=$RT" "$ENV_FILE" \
+  && ! env_has RUNNER_OS && ! env_has CI && ! env_has GITHUB_REPOSITORY && ! env_has GITHUB_TOKEN; then
+  pass "hosted runner: the case keeps GITHUB_ACTIONS, RUNNER_ENVIRONMENT and RUNNER_TEMP, and no other GITHUB_, RUNNER_ or CI variable"
+else
+  fail "hosted runner: case environment [$(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$ENV_FILE" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')]"
 fi
 
 rm -rf "$TREE"

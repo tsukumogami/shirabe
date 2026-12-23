@@ -2,9 +2,11 @@
 # assert-koto-floor.sh -- fail unless the koto on PATH is at least the release
 # shirabe requires.
 #
-# shirabe's CI gets koto through tsuku from the project manifest, which tracks
-# the newest koto 0.x rather than an exact release (an exact pin would make
-# `tsuku install` downgrade a newer koto a developer already has). Every suite
+# shirabe's CI gets koto through tsuku. The project manifest tracks the newest
+# koto 0.x rather than an exact release (an exact pin would make
+# `tsuku install` downgrade a newer koto a developer already has), and CI
+# installs that newest release except while .github/actions/setup-suites holds
+# it at an earlier one, for the reason that file gives. Every suite
 # that drives a real koto session skips itself (exit 87) when koto is absent, so a
 # workflow that installs koto runs this right after the install: it prints
 # `koto version`, and fails the job when koto is missing or older than the

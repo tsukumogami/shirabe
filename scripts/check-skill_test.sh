@@ -1753,12 +1753,13 @@ fi
 # What check 6 runs for each skill, read from --changed --list on an evals-only
 # change, the way the coordinate cases read the real tree: a skill's own cases,
 # then every other skill's whose handoff names it.
+DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-deliver-worker-1;coordinate 138 handoff-deliver-worker-2;coordinate 139 handoff-deliver-worker-3;coordinate 140 handoff-deliver-worker-4;coordinate 141 handoff-deliver-worker-5;coordinate 142 handoff-deliver-worker-6;coordinate 143 handoff-deliver-worker-7;coordinate 144 handoff-deliver-worker-8;coordinate 145 handoff-deliver-wait-target;coordinate 146 handoff-deliver-dispatch-path"
 for c in \
     "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;deliver 34 handoff-execute-contract" \
     "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
     "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
-    "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;coordinate 70 handoff-deliver-contract;coordinate 108 unpaired-unit-refused-at-dispatch" \
-    "coordinate|coordinate 70 handoff-deliver-contract;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request" \
+    "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
+    "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request" \
     "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
     "plan|"; do
     skill=${c%%|*}
@@ -1809,7 +1810,7 @@ elif ! { mkdir -p "$COPY" \
         | tar -xf - -C "$COPY"; }; then
     fail "real-tree copy: merged renamed to landed: could not copy the tree"
 else
-    for s in $(awk -F '\t' '$0 !~ /^#/ && NF == 3 { print $3 }' "$COPY/scripts/check-handoff.routes.tsv") \
+    for s in $(awk -F '\t' '$0 !~ /^#/ && NF >= 3 { print $3 }' "$COPY/scripts/check-handoff.routes.tsv") \
         "$COPY"/skills/execute/scripts/*_test.sh "$COPY"/skills/execute/scripts/held/*_test.sh \
         "$COPY"/skills/deliver/scripts/*_test.sh; do
         case "$s" in /*) ;; *) s="$COPY/$s" ;; esac

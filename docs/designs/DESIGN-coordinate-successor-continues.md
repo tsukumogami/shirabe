@@ -367,6 +367,29 @@ The successor also checks, before supersede, that the predecessor's current
 state name exists in its own template; a mismatch with equal compat is a
 defect in the fingerprint and refuses the same way.
 
+One run is taken over whatever its compat number or state: one its own
+coordinator handed to this session with `dispatch-worker.sh --successor`,
+which kept the session's id in `coord/successor_id`
+(tsukumogami/shirabe#2841, tsukumogami/shirabe#2844). That coordinator waits
+for this takeover, so a refusal would leave both stopped, and a carry would
+leave the lane and its waiting questions behind. It is safe because the
+successor starts at its own template's first state and reconciles the carried
+record, never entering the predecessor's state. The predecessor's variables
+are fitted to the shipped template before the fence, and a required one with
+no value refuses `variables-incompatible` with nothing written. The record
+and the legs, which the fence copies unchecked, are fitted right after it: a
+row or key the successor's version can't read is moved to
+`coord/set-aside.json`, named in the opener's output and counted in the
+takeover entry, and settled from GitHub and the host. Every reconcile report
+names an item until `set-aside.sh --settle` drops it, and the next hand-over
+carries what is left. Nothing is reinterpreted, and the questions move either
+way.
+
+A run that has ended is taken over only when it ended `handed_over` naming
+this session. A successor that missed its hand-over's deadline keeps its claim
+in `coord/successor_late`, good only while the run is live, so a scope its own
+coordinator finished isn't started again.
+
 #### Alternatives Considered
 
 **Structural diff at runtime, no declared number.** Continue when the two
@@ -568,6 +591,7 @@ successor agent
     (b) koto init S --continues P --supersede --expect-state s
           --carry record/ --carry legs/ --carry taken_legs --carry leg_children
           --carry brief_input.json --carry wait_target --carry leg_consumed
+          --carry telemetry/ --carry coord/set-aside.json
           1 check   P's log: fenced? by whom? state still s?
           2 fence   P log += session_superseded{by:S, id, actor}  (per-append flock /
                     conditional push: first wins; nothing written on failure)

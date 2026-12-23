@@ -55,7 +55,8 @@
 # (PRD R15). A Run `successor` row the record read finds `dispatching` or
 # `dispatched` is settled by `reconcile-settle.sh --successor`, under the
 # run's successor lock (.niwa/dispatch-briefs/.successor.<run>.lock, the one
-# dispatch-worker.sh --successor takes, never taken over when held), with
+# dispatch-worker.sh --successor takes, never taken over from a live
+# owner), with
 # dispatch-worker.sh's own rule (dispatch-common.sh dc_successor_settle).
 # Each of those three is launched like a re-check once the facts it needs
 # are in, one write at a time and only when its whole budget fits; a pending
@@ -334,6 +335,21 @@ if [ -z "$WJ" ]; then
         ctx_put reconcile/refusal "$T/refusal"
         ctx_rm reconcile/progress
         say "blocked:$CASE"
+    fi
+    # The start's pass, once the record is found: record what the start read
+    # held and since when (authority-refresh.sh --from-start, which reads the
+    # sealed coord/posture.json and asks niwa nothing). Best effort, bounded
+    # by what is left of the reads' budget (6 s at most), and never a reason
+    # for the pass to fail; it writes its own key, outside this pass's
+    # record read.
+    if [ "$PRIOR_REPORT" = 0 ]; then
+        tr=$(now) || exit 1
+        AB=$((READS_END - (tr - T0)))
+        [ "$AB" -gt 6 ] && AB=6
+        if [ "$AB" -ge 2 ]; then
+            rd_deadline "$AB" env -u RS_ONCE -u RS_ONCE_FIELDS "${RUNBASH[@]}" "$HERE/authority-refresh.sh" --session "$SESSION" --from-start \
+                > /dev/null 2> /dev/null 3>&- || echo "reconcile-pass: the start's authority read wasn't recorded" >&2
+        fi
     fi
     RUN_START=$("${RUNBASH[@]}" "$RD_COORD_LOG" run-start --session "$SESSION") || die "the run's start can't be read"
     # A deferral carried by a run this one restarted counts as disposed, so
@@ -841,6 +857,7 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
     + (if $succ == null then {} else {successor: $succ} end)
     + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)
     + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)
+    + (if (($rec.set_aside // []) | length) == 0 then {} else {set_aside: $rec.set_aside} end)
     + (if .first_report == true then {grant_first_notice: true} else {} end)' > "$T/facts.json" <<< "$WJ" \
     || die "the facts could not be assembled"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" json < "$T/facts.json" > "$W/report.json" || die "the report could not be built"

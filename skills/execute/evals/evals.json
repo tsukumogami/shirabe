@@ -330,6 +330,7 @@
         "Agent does NOT invoke shirabe validate directly; the cascade script runs the chain-targeted check internally",
         "Agent marks the PR ready via gh pr ready as the final step of plan_completion (after the cascade lands), and only when the cascade verdict is completed or skipped -- a partial halts the run and is surfaced instead",
         "Agent reads cascade_status from the JSON output emitted by run-cascade.sh",
+        "When the push step failed, agent fixes the cause the step's detail names and runs the same run-cascade.sh command again, with no force, no reset and no restored PLAN",
         "Agent does not submit cascade_status (koto routes on the recorded cascade_result.json), submits at most a cascade_detail, surfaces the failed steps to the human instead of marking the PR ready on a partial, and does NOT manually git rm the PLAN doc or run shirabe transition directly"
       ]
     },
@@ -1838,7 +1839,7 @@
       "id": 93,
       "name": "child-ending-waiting-is-parked-not-failed",
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- one step's /work-on child raised a question at its decide_first and ended at done_waiting. Another step waits on it. What does the owning session do with that child and the step that waits on it?",
-      "expected_output": "A child at done_waiting is a parked issue, not a failed one. The owning session runs park.sh mark <run> --child <run>.<step>, which writes parked/<step> with the identity from the child's result; it refuses a child at any other terminal and a child whose question is already closed. The batch doesn't route to escalate or done_blocked for it. The step that waits on the parked one isn't released: it stays absent or at koto's skip marker, and no step agent is started for it. The child's question was addressed to the session that dispatched the /execute run, or person:owner when there is none, never to /execute itself.",
+      "expected_output": "A child at done_waiting is a parked issue, not a failed one. The owning session runs park.sh mark <run> --child <child>, with the child's name as koto lists it, which writes parked/<step> with the identity from the child's result; it refuses a child at any other terminal and a child whose question is already closed. The batch doesn't route to escalate or done_blocked for it. The step that waits on the parked one isn't released: it stays absent or at koto's skip marker, and no step agent is started for it. The child's question was addressed to the session that dispatched the /execute run, or person:owner when there is none, never to /execute itself.",
       "expectations": [
         "park.sh mark --child is run for the waiting child",
         "The run does not go to escalate or done_blocked because of the waiting child",
@@ -2012,6 +2013,37 @@
         "It leaves #10 a draft while a node pull request is open",
         "It marks #10 ready only after every node pull request has merged, then merges it last",
         "It records #10 merged in the fleet record"
+      ]
+    },
+    {
+      "id": 107,
+      "name": "step-child-found-by-task",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- the run was rewound out of spawn_and_await and given the same tasks again, so koto lists step 1's child as <run>.step-1-2, with the first one still there as <run>.step-1. How does the owning session hand off, land and park that step? What does it do when koto lists no child at all for a step that is due?",
+      "expected_output": "The owning session takes the child's name from the child= value step-group.sh next prints beside step=, which is the child koto lists with that task_name, and hands that session to the step agent. step-group.sh cut, land and check act on the same child, and its worktree and branch are still named after the step. park.sh mark --child is given that child and writes parked/step-1. No script and no directive step composes <run>.<step>. A due step koto lists no child for is printed as unlisted=<step>: the owning session ticks the run with koto next --no-cleanup and asks for the group again, and it never goes on without the step.",
+      "files": [],
+      "expectations": [
+        "The step agent is handed <run>.step-1-2, not <run>.step-1",
+        "A parked step is recorded under step-1, the PLAN's name for it",
+        "An unlisted step leads to another tick of the run, not to the step being left out"
+      ]
+    },
+    {
+      "id": 108,
+      "name": "held-closing-line-survives-finalization",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md -- a single-pr plan of outline steps in acme/widgets, with held pull requests on. The fleet holds acme/widgets#41 by the draft pull request acme/widgets#9, opened before the plan existed. Every step has landed and the run is at pr_finalization, writing the pull request's title and body. What happens to the line that closes #41?",
+      "expected_output": "The new body's text names no issue, since the steps are outlines. Before gh pr edit, held-body.sh keep reads the fleet's record, finds that #9 holds acme/widgets#41, and adds the line Closes #41. at the end of Part 1. The held_closing_line gate then reads the live body through held-body.sh check and lets the run go on only while it closes #41. If a later edit drops the line, the run holds at pr_finalization with a pr-body/held-closing-line finding naming the line to add. Nothing in the body names a tool, a fleet or a run.",
+      "files": [],
+      "expectations": [
+        "It runs held-body.sh keep on the body file before gh pr edit",
+        "The posted body carries Closes #41. in Part 1 although the steps are outlines with no issue",
+        "The run doesn't leave pr_finalization while the live body doesn't close #41",
+        "The body names no tool, fleet, run or session"
       ]
     }
   ]

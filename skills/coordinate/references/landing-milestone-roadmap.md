@@ -36,7 +36,8 @@ issue, the roadmap has a held pull request of its own: a draft on
 `docs/roadmap-<n>` that closes the roadmap's issue, opened at
 `roadmap_held_take`. The milestones' held pull requests and their verdict
 edits keep merging to the default branch while it's open, as above. The
-roadmap's own pull request carries only the move to Done, and it merges
+roadmap's own pull request carries the move to Done, with the table and
+graph corrected when they were behind, and nothing else, and it merges
 after them, at `roadmap_held_close`, once every milestone closes and every
 sub-issue of the roadmap's issue is closed. It merges through
 `skills/execute/scripts/merge-exec.sh`, the repository's one merge call,
@@ -46,6 +47,32 @@ stops at `roadmap_held_blocked` until the person who merges roadmap changes
 merges it. Before each dispatch,
 `roadmap_held_check` brings its branch up to date with the default branch
 through GitHub's update-branch, so it never meets a conflict of its own.
+
+## Landing a milestone through its held pull request
+
+With held pull requests on, a milestone whose issue the fleet holds a pull
+request for has its done edit on that pull request, not on one of its own. At
+`milestone_verdict`, after the verdict entry passes its check, run
+`roadmap-status.sh --confirm "<tag>"`. It commits the done edit to the held
+branch, marks the pull request ready, prints `held-edit <url>` and exits 1,
+because the default branch doesn't show the edit yet. Submit `verdict:
+deferred`; the verdict stays owed. Once the pull request merges, run the same
+command again: it finds the milestone done on the default branch, clears the
+verdict and moves the issue.
+
+Two milestones can be in flight at once. The edit is checked against the
+roadmap the held branch started from, so another milestone landing meanwhile
+doesn't count as this pull request's change, and the merge keeps it.
+
+The held pull request changes only its milestone's section, so the roadmap's
+table and dependency graph still show the old status when it merges. The
+`--confirm` that finds it merged regenerates both. When that changes anything
+it opens a roadmap pull request with only that change, prints `table-edit
+<url>`, and records it as the milestone's `roadmap-status` row. It goes to your
+reviewer as a verdict's edit does; run `--confirm "<tag>"` again once it
+merges, which removes the row and looks once more, in case another milestone
+landed while it was open. The roadmap's Progress section gets no verdict line
+for a milestone landed this way: the verdict entry is in the run's record.
 
 ## The milestone's issue follows the confirmed verdict
 

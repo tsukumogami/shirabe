@@ -257,7 +257,7 @@ guided "1: stderr carries the takeover's block once, its watch line naming B" \
 ALOG="$(koto session dir "$A")/koto-$A.state.jsonl"
 eq "2: A is not cancelled" 0 "$(jq -s '[.[] | select(.type == "workflow_cancelled")] | length' "$ALOG")"
 grep -q "^cancelled=" <<< "$OUT" && bad "2: the opener cancels nothing" "$OUT" || ok "2: the opener cancels nothing"
-(cd "$T/work2" && koto session hierarchy "$B") | grep -qx "continues: $A" && ok "2: koto session hierarchy shows B continuing A" \
+grep -qx "continues: $A" <<< "$(cd "$T/work2" && koto session hierarchy "$B")" && ok "2: koto session hierarchy shows B continuing A" \
     || bad "2: koto session hierarchy shows B continuing A" "$( (cd "$T/work2" && koto session hierarchy "$B") 2>&1)"
 AFTER=$(keyset "$B" "$T/work2")
 # grep, not comm: run-tests.sh's PATH has no comm, and a comparison that
@@ -454,7 +454,7 @@ if to_reconciled unread "$(two_holdings unread)"; then
         RS_RUN=$A3 RS_ARM=$arm PATH="$T/rshim:$PATH" opener unread "$T/work2"
         eq "8 $arm: a refused read stops the start: failed=takeover_read, exit 1" "1 takeover_read" "$ORC $(line failed)"
         eq "8 $arm:   ... neither resumed nor taken over: no outcome=, no session=" "" "$(line outcome)$(line session)"
-        case $arm in status) what="$A3's state couldn't be read" ;; *) what="$A3's driver" ;; esac
+        case $arm in status) what="$A3's state couldn't be read" ;; meta) what="$A3's coord/successor_id couldn't be read" ;; *) what="$A3's driver" ;; esac
         grep -qF "$what" "$T/open.err" && grep -q 'no copy on this host' "$T/open.err" && grep -q 0123456789abcdef "$T/open.err" \
             && ok "8 $arm:   ... the message names the read and carries koto's reason and location" \
             || bad "8 $arm:   ... the message names the read and carries koto's reason and location" "$(cat "$T/open.err")"

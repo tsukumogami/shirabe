@@ -282,6 +282,31 @@ case_ "a non-string value is dropped" \
     '{outcome: "merged", pr: 42}' \
     "outcome=merged"
 
+echo "== /execute couldn't go on in the pull request /scope published =="
+ADOPT="message=/execute stopped because it couldn't find exactly one open pull request of this fleet's on the branch. Either the branch has a pull request this fleet can't tell is its own, or it has none or several. Close any pull request there that isn't this work's, then run /deliver again with the same topic: it goes on from the published PLAN."
+export SHIRABE_HELD_PR=on
+case_ "held pull requests on: the pull request /scope published and what to do" \
+    "{outcome: \"error\", step: \"execute:pr-adopt\", pr: \"\", checked_pr: \"$URL\"}" \
+    "outcome=error
+step=execute:pr-adopt
+$ADOPT
+pr=$URL"
+case_ "held pull requests on: /execute's own pull request is named when it has one" \
+    "{outcome: \"error\", step: \"execute:pr-adopt\", pr: \"$URL2\", checked_pr: \"$URL\"}" \
+    "outcome=error
+step=execute:pr-adopt
+$ADOPT
+pr=$URL2"
+case_ "held pull requests on: another step's error is as before" \
+    "{outcome: \"error\", step: \"execute:ci\", checked_pr: \"$URL\"}" \
+    "outcome=error
+step=execute:ci"
+unset SHIRABE_HELD_PR
+case_ "held pull requests off: pr-adopt prints as before" \
+    "{outcome: \"error\", step: \"execute:pr-adopt\", checked_pr: \"$URL\"}" \
+    "outcome=error
+step=execute:pr-adopt"
+
 echo "== input handling =="
 got=$(printf '%s' "{\"result\":{\"payload\":{\"outcome\":\"merged\",\"pr\":\"$URL\"}}}" | bash "$S")
 if [ "$got" = "outcome=merged

@@ -237,6 +237,27 @@ if section "execute" "the handover to /execute"; then
     start auto && to_execute_run
     START_EXTRA=()
     eq "a single-pr PLAN ignores --store: none" none "$(handover_line)"
+    # With held pull requests on, the setting reaches koto's cleared command
+    # environment (pass_env) and the run's fleet id goes to /execute.
+    HANDED_FLEET=0123456789abcdef0123456789abcdef
+    export SHIRABE_HELD_PR=on
+    for pair in "hand-held-single single-pr" "hand-held-coord coordinated"; do
+        fixture "${pair% *}" "${pair#* }"
+        start auto
+        printf '%s' "$HANDED_FLEET" | k context add "deliver-$TOPIC" fleet_id >/dev/null 2>&1
+        (cd "$R" && bash "$REPO_ROOT/skills/execute/scripts/held/held-record.sh" --repo acme/widgets --pr "$URL" \
+            --branch "docs/$TOPIC" --session "deliver-$TOPIC") >/dev/null 2>"$T/record.err" \
+            || fail "$TOPIC: the fleet records its pull request" "$(cat "$T/record.err")"
+        to_execute_run
+        [ "$(state)" = execute_run ] && pass "$TOPIC: at execute_run with held pull requests on" \
+            || fail "$TOPIC: at execute_run with held pull requests on" "at $(state): $(head -c 1500 "$T/next.json")"
+        if [ "$TOPIC" = hand-held-single ]; then
+            eq "held on, a single-pr PLAN: the handover is the run's fleet" "--fleet $HANDED_FLEET" "$(handover_line)"
+        else
+            eq "held on, a coordinated PLAN: the fleet follows --coordination-pr" "--coordination-pr https://github.com/acme/widgets/pull/42 --fleet $HANDED_FLEET" "$(handover_line)"
+        fi
+    done
+    unset SHIRABE_HELD_PR
 fi
 
 if section "execute" "a session isolated in one repository's worktree"; then
