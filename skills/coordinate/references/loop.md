@@ -425,7 +425,8 @@ carries everything needed to decide without asking back. You don't write the
 message: the question's content is what koto holds, stored when it was raised
 (`shirabe question raise`, by the worker or by you), with its context,
 problem, question, two to four options each with its reason (the
-recommendation first), its ground, the work waiting on it and its label. At
+recommendation first), its ground, the work waiting on it and its label, and
+with `--about` the pull request or issue it is about. At
 `decision_verdict` you pass the entry up on your own undecided attempt at it
 (`shirabe question attempt`, then `state-decision.sh --escalate --attempt`);
 a need takes no attempt.
@@ -1012,9 +1013,9 @@ successor its brief. A dispatch the launch can't confirm from niwa's output
 keeps no id, and the run closes as before.
 
 A parent whose nested coordinator was superseded by a session nobody
-dispatched sees the leg `superseded` (koto's `bound_superseded`, from koto
-0.49.0): `--releg` closes the request with the rationale `superseded` and
-opens a new leg whose key holds no identity. A new dispatch that `continues`
+dispatched sees the leg `superseded` (koto's `bound_superseded`, which every
+koto at shirabe's floor reports): `--releg` closes the request with the
+rationale `superseded` and opens a new leg whose key holds no identity. A new dispatch that `continues`
 a stranded holding closes that holding's open leg the same way before its
 own leg opens, so a result the stranded worker promotes later never passes
 the wait.

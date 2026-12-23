@@ -807,6 +807,10 @@ states:
           failure_reason: "claim_check blocked: ${evidence.detail}"
 
   spawn_and_await:
+    # The run waits on the /work-on children it spawned (references/template-waits.tsv).
+    wait:
+      - kind: session
+        children: true
     gates:
       batch_done:
         type: children-complete
@@ -957,6 +961,7 @@ states:
   # every terminal's map, with question added: the open identities, separated
   # by a space.
   done_waiting:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     result:
@@ -1421,6 +1426,12 @@ states:
           # holds it.
 
   plan_completion:
+    # The run waits on CI on the shared pull request, recorded once home_pr is
+    # set (references/template-waits.tsv).
+    wait:
+      - kind: checks
+        ref: "context:home_pr"
+        checks: ["ci"]
     # The completion cascade runs BEFORE gh pr ready so the chain is
     # at its strict-mode passing state when CI re-runs on the
     # ready_for_review event (#117 DRAFT-vs-READY discipline). The
@@ -1637,6 +1648,12 @@ states:
           failure_reason: "merge_readiness: no merge verdict could be recorded: ${evidence.detail}"
 
   merge_route:
+    # The run waits on CI on the shared pull request, recorded once home_pr is
+    # set (references/template-waits.tsv).
+    wait:
+      - kind: checks
+        ref: "context:home_pr"
+        checks: ["ci"]
     # Routes only on the recorded verdict, through anchored context-matches
     # gates that no override can stand in for. Each edge names every gate, so
     # the arms are exclusive by construction. A pending verdict, or none at all
@@ -1875,6 +1892,7 @@ states:
           step: "execute:escalate"
 
   paused_for_review:
+    # no wait: terminal (references/template-waits.md)
     # D2 (execute-friction): a non-failure terminal reached in interactive mode
     # after pr_finalization assembles the PR body but BEFORE the plan_completion
     # cascade. The chain is INTACT at this point: the PLAN is still present and
@@ -1908,6 +1926,7 @@ states:
       waiting: "${context.waiting}"
 
   ready_awaiting_merge:
+    # no wait: terminal (references/template-waits.md)
     # The PR is ready and green as far as the run could take it, and a human
     # (or a later /execute --merge) merges it. The `reason` names the
     # condition: merge not requested, a review, a protection rule, a moved
@@ -1938,6 +1957,7 @@ states:
       waiting: "${context.waiting}"
 
   done_blocked:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     accepts:
@@ -2232,7 +2252,7 @@ koto materializes one child per task using `work-on.md` with `failure_policy: sk
 
 - **Ready steps start together, up to the limit.** Steps start in groups. With no step agent running, write the PLAN's tasks (Tick 1's `plan-to-tasks.sh` output, passed through `claim-check.sh spawn`) to a `mktemp` file outside the work tree and ask for the next group: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" next {{SESSION_NAME}} "$("{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" limit "{{MAX_CONCURRENT_STEPS}}")" <tasks-file>`. The limit is `--max-concurrent-steps`, 1 to 6; empty is the default, 2. The group is the steps whose child koto lists, whose child is not terminal and whose `waits_on` have all landed, in the PLAN's order, up to the limit. Each `step=<step> child=<child>` line gives a step and its child's session name. Use that `<child>` wherever this state names one, and never build it from the step: koto names a child something other than `{{SESSION_NAME}}.<step>` when that name is taken. A bare `koto next {{SESSION_NAME}} --no-cleanup` lets koto materialize a step's child once the children it waits on are terminal, so tick before you ask. An `unlisted=<step>` line names a step that is due and that koto lists no child for: tick `{{SESSION_NAME}}` the same way and ask again. If the step is still unlisted, submit the same tasks again and ask once more; if that doesn't start it either, end the invocation with the forced-stop summary. Never go on without it. `group=none` means nothing is ready. `mode=open` means a group still has a step to land, the last group or an earlier one whose held step is in its fix round: finish "Landing a group" for the steps it lists first.
 - **One step (`mode=checkout`).** A group of one is handed off in this checkout, on the shared branch, and the next group is asked for only after `koto status` on its child shows a terminal. With the limit at 1 every group is one step, in PLAN order: `--max-concurrent-steps=1` is the run as it was before groups.
-- **A group in worktrees (`mode=worktrees`).** Two or more steps each work in their own worktree, on their own step branch. Detail every step of the group first ("Detail the next step" below), so each entry is committed on the shared branch. Then cut each step, in the group's order: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" cut {{SESSION_NAME}} <step> {{SETTLED_BRANCH}}` makes the worktree and the branch `{{SETTLED_BRANCH}}--<step>` at the shared branch's head, binds the step's child to that worktree (`koto session rebind`), and prints both. Start the group's step agents together, in one message, each in the foreground in its own step's worktree, with the hand-off's checkout filled with that worktree and its branch with the step branch. They run at the same time and return together. No two steps share a tree or a koto session, and no step agent works in this checkout while a group runs. Commit nothing on the shared branch until the group has landed.
+- **A group in worktrees (`mode=worktrees`).** Two or more steps each work in their own worktree, on their own step branch. Detail every step of the group first ("Detail the next step" below), so each entry is committed on the shared branch. Then cut each step, in the group's order: `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" cut {{SESSION_NAME}} <step> {{SETTLED_BRANCH}}` makes the worktree and the branch `{{SETTLED_BRANCH}}--<step>` at the shared branch's head, sets the step's child to run in that worktree (`koto session update --execution-dir`), and prints both. Start the group's step agents together, in one message, each in the foreground in its own step's worktree, with the hand-off's checkout filled with that worktree and its branch with the step branch. They run at the same time and return together. No two steps share a tree or a koto session, and no step agent works in this checkout while a group runs. Commit nothing on the shared branch until the group has landed.
 - **Landing a group.** A step's child at `done` in its worktree means the step was built, reviewed and verified on its step branch. It has not landed. Once every agent of the group has returned and `koto status` shows each child terminal, land the group in this checkout, one step at a time in the group's order, with `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" land {{SESSION_NAME}} <step> {{SETTLED_BRANCH}}`. It rebases the step branch onto the tip (the shared head, or the step of the group rebased before it) and prints `outcome=`:
   - `staged`: rebased, and re-checked when it had to be. Go on with the next step.
   - `landed`: the step is on the shared branch already (its fix round brought it in). Go on.

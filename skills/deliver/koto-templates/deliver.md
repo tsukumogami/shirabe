@@ -195,6 +195,13 @@ states:
     # into context (K2); /scope's `outcome` lands in `scope_outcome`, because
     # `outcome` is this run's own result key, and its `intent` in
     # `scope_intent`, which scoped_check reads beside `pr`.
+    #
+    # The run waits on the /scope session the leg's agent opens. On a fresh
+    # run's first tick that session doesn't exist yet, so koto records no
+    # wait until it does (references/template-waits.tsv).
+    wait:
+      - kind: session
+        sessions: ["scope-{{TOPIC}}"]
     gates:
       scope_leg:
         type: request-leg
@@ -683,7 +690,10 @@ states:
   confirm:
     # One confirmation, interactive only. With MODE auto the gate passes and
     # the run goes on to /execute with no question, ignoring any stray
-    # evidence; interactively the agent names the PLAN's mode and asks once.
+    # evidence; interactively the agent names the PLAN's mode and asks once,
+    # and the run waits on the author's reply.
+    wait:
+      - kind: next-instruction
     gates:
       mode_auto:
         type: command
@@ -720,6 +730,12 @@ states:
     # arm copies pr, repos, resume and waiting (and reason) from the payload.
     # `next` is cleared: /scope's next command no longer applies once
     # /execute ran.
+    #
+    # The run waits on the /execute session the leg's agent opens, recorded
+    # once that session exists (references/template-waits.tsv).
+    wait:
+      - kind: session
+        sessions: ["execute-{{TOPIC}}"]
     gates:
       exec_leg:
         type: request-leg
@@ -1120,6 +1136,7 @@ states:
   # `outcome: refused` is a payload value only: deliver-report.sh prints it
   # as outcome=error.
   done:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     result:
       outcome: "${context.outcome}"
@@ -1139,6 +1156,7 @@ states:
       question: "${context.question}"
 
   done_stopped:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     result:
       outcome: "${context.outcome}"

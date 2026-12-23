@@ -19,4 +19,5 @@ cost	entry-floor@shared	15
 cost	entry-floor@run-suites-test	1
 cost	entry-floor@check-koto-release	1
 cost	entry-floor@templates	1
+cost	entry-floor@template-waits	5
 cost	entry-floor@floor-koto	1
