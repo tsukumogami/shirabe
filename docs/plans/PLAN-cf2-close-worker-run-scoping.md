@@ -155,11 +155,13 @@ explaining what happened. Covers
   and one report item say what was still to come, and `--retire` accepts it: one case for
   a scoping whose execution was never sent, at phase `scoping-ahead` and at `scoping`, one
   for a `multi-pr` PLAN still on the default branch and
-  one for a node of a coordinated plan whose coordination pull request is open.
-  With the worker listed and no decision, the exit refuses as `not-landed`
-- [ ] The off-path event takes `claim: landed`. With it the exit refuses as `not-landed`
+  one for a node of a coordinated plan whose coordination pull request is open. At
+  `scoping` the next pick shows a `follow_up` for the unit.
+  With the worker listed and no decision, the exit refuses for the reason `not-landed`
+- [ ] The off-path event takes `claim: landed`. With it the exit refuses for the reason
+  `not-landed`
   while a pull request is open or when none merged onto the default branch, also with the
-  worker gone. The off-path event's text says when to give it
+  worker gone. The word the exit prints is `unit-waits` whenever the refusal writes an entry. The off-path event's text says when to give it
 - [ ] The handoff seal and the pass take a handoff link on an open pull request the entry
   names, and `handoff none` for a stopped worker whose unit has neither an issue nor a
   pull request
@@ -172,7 +174,8 @@ explaining what happened. Covers
   adds one
 - [ ] A refusal that writes a `Unit waits:` entry (a gone worker, or a hand merge with the
   worker listed) comes out as `unit-waits` with its reason, is stored under the visit's key
-  seal, and `record` confirms the entry.
+  seal, and `record` confirms the entry. `teardown_topic` is empty afterwards and the run
+  doesn't go to `teardown`.
   Every other refusal goes back to `wait` with nothing to confirm: one case each for
   `unknown-topic`, an unreadable niwa listing, a listed worker's `open-pr`, and a row that
   already reads `landed`, `ended` or `kept`, which no refusal changes
@@ -201,7 +204,8 @@ explaining what happened. Covers
   one each for a coordinated plan's node found through the worker's run and through the
   coordination pull request's body.
   The first is named once the PLAN is gone, the nodes once the coordination pull request
-  has merged, and a read that fails names neither. A row of a failed or
+  has merged, and a read that fails names neither. The `multi-pr` case and one node case
+  run again with a Verified head on the row. A row of a failed or
   stranded dispatch isn't named as a gone worker
 - [ ] A hand merge of the only pull request is named, and the ordinary event refused, for a
   live worker whatever its entry point: one case each for `/work-on`, `/deliver` and
@@ -503,7 +507,8 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   archived copy of that run as it was, with no cancel event in it
 - [ ] An `anchor` session in the instance isn't cancelled, gets no entry, and doesn't count
   as a session found when the worker had no job
-- [ ] When koto refuses, the entry gives koto's message and the pass goes on. With one
+- [ ] When koto refuses for any other reason, the entry gives koto's message and the pass
+  goes on. With one
   run finished and one still going in the same instance, only the second is cancelled
 - [ ] Retiring the unit afterwards doesn't abandon its request a second time
 - [ ] The order [#2843](https://github.com/tsukumogami/shirabe/issues/2843) reports ends

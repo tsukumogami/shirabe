@@ -769,12 +769,13 @@ unit's only pull request before its worker had finished. The unit has landed,
 and the entry and one report item name the PLAN left behind, since the work
 may be partial.
 
-The phase is tested first. After it, when `lib_link_merge_frees` says yes,
-the merge finishes the unit and nothing more is read. Its no isn't an answer
-here: it was written
-for freeing a slot, and says no for every `/execute` row and for a `/deliver`
-row nobody verified. Then the script reads the merged pull request's files
-and, if one is a PLAN, reads it from the default branch. If none is,
+The phase is tested first. After it, the merge of a `/work-on` row finishes
+its unit and nothing more is read. For every `/deliver` and `/execute` row,
+with a Verified head or without, the script reads the merged pull request's
+files. `lib_link_merge_frees` doesn't decide this. It says when a slot may be
+freed, and says yes for a verified `/deliver` row whose plan still has pull
+requests waiting for a person. If one of the files is a PLAN, the script
+reads it from the default branch. If none is,
 it looks for a coordinated plan in two places: the worker's koto runs, where
 one from the template `execute-coordinated.md` says so (the test
 `unit-cost.sh` uses) and names its coordination pull request, and the open
@@ -932,7 +933,8 @@ a running one is left to the cancel step's own checks.
 
 The reason is one of `worker gone`, `worker stopped`, `no close within 10
 minutes`, `worker could not end it`, `worker not reachable`. When koto refuses, the
-entry is `Run not cancelled: <run>; <koto's message>` and the pass goes on.
+entry is `Run not cancelled: <run>; <koto's message>` and the pass goes on,
+unless it refuses because the run is already cancelled (below).
 
 **A second pass over the same archive.** A pass that runs again reuses a
 whole archive and copies the koto sessions over the old copies, so today the
@@ -950,7 +952,7 @@ naming it gets one:
 - with no mark and archived as running, `Run cancelled elsewhere:`.
 
 When koto refuses because the run is already cancelled, the entry is
-`Run cancelled elsewhere:` too. A cancel by someone else that falls between
+`Run cancelled elsewhere:` instead of `Run not cancelled:`. A cancel by someone else that falls between
 the mark and a cut would be put down to this manager. koto's log names no
 caller, so that narrow case is accepted.
 
@@ -994,7 +996,10 @@ request with its number, whether it is a draft and its head, and each branch
 of the unit with unmerged commits and its head. When a merge didn't finish the
 unit, they also store what was still to come: `execution not sent`, the
 PLAN's path, or the coordination pull request's number. So a gone worker's half-done unit reads `ended` and not
-`landed`, and its report item says what nobody is doing. The entry gains a last field,
+`landed`, and its report item says what nobody is doing. For a row at phase
+`scoping` the same write adds the follow-up Work row that the ordinary merge
+event would have added, and `state-confirm.sh` looks for it, so the next pick
+doesn't scope the unit again. The entry gains a last field,
 `left open: <...>|none`, which holds all of this. An entry from an earlier release has no such field
 and reads as `none`. `state-holding.sh --off-path` queues the report item in
 the same write.
@@ -1009,7 +1014,10 @@ already ended, an unreadable niwa listing, and those for a listed worker with
 no hand merge. So that one word never needs two routes, a refusal that writes
 an entry comes out as the one new word `unit-waits`, which leads to `record`,
 with the word from the table stored beside it as the reason. The other words
-keep the edges they have today.
+keep the edges they have today. Like every refusal edge out of
+`off_path_facts`, the one for `unit-waits` clears `teardown_topic`, so no
+teardown takes a unit that is still open. `state-confirm.sh` takes the unit
+from the sealed facts for it and answers `confirmed`.
 
 **The write of the ending, and work left open.** `state-holding.sh
 --off-path` and `state-confirm.sh` read GitHub again and compare the word
@@ -1126,8 +1134,11 @@ turn itself when a person decided. For a unit that turned out to have landed
 it says that, and names what is left open. For a refusal it
 appends `Instruction waits: <unit>; from <owner or session>; <what is
 missing>` and prints each missing thing with what to do about it. For
-`not-landed` that is each open pull request by number, or that nothing
-merged, and the two ways on: merge it, or say the unit is over.
+the reason `not-landed` that is each open pull request by number, that nothing
+merged, or what is still to come (the execution not sent, the PLAN's path or
+the coordination pull request's number), and the two ways on: merge it, or say
+the unit is over. It goes by the stored reason, also when the word is
+`unit-waits`.
 
 ### Data Flow
 
