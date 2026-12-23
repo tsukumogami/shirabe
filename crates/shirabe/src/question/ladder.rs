@@ -32,7 +32,7 @@
 //! passed through as exit 4. What shirabe checks itself it checks before
 //! any koto write, exit 1.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde_json::{json, Map, Value};
 
@@ -40,7 +40,7 @@ use super::attempt::GROUNDS;
 use super::content::holds_secret;
 use super::koto::{self, History};
 use super::{
-    check_identity, check_name, check_recipient_resolves, default_recipient, name_ok,
+    check_identity, check_name, check_recipient_resolves, default_recipient, lifecycle, name_ok,
     parse_recipient, recipient_string, run_mode, Failure, Instead, OWNER,
 };
 
@@ -514,15 +514,19 @@ pub(crate) fn reached_from_below(
     at_or_below(&raiser, session, cache)
 }
 
-/// The sessions at or below `session` that may have recorded something
-/// about `h`'s question: the session itself and those on the dispatch
-/// chains of the question's raiser, its addressee and each session that
-/// passed it up, read up to `session`. A question reaches `session` only
-/// through those: it is raised by its raiser, held by each addressee in
-/// turn, and every attempt tied to it is the raiser's or a holder's before
-/// a pass-up. So the walk reads only their chains, never the chain of every
-/// session that left an entry in the history; a long-running run holds many
-/// of those, and one walk per entry did not finish within the read budget.
+/// Which sessions on `h`'s question's chains are at or below `session`
+/// (`true`): the session itself and those on the dispatch chains of the
+/// question's raiser, its addressee and each session that passed it up, read
+/// up to `session`. The answer settles where an entry stands, never whether
+/// it matters: a session missing here, or `false`, can still have recorded a
+/// reserved ground, as the raiser of a question a takeover left behind can.
+/// `reserved_ground` uses it to refuse a ground at or below `session`
+/// outright, with no look at the one exception it makes, and to say in the
+/// refusal where the ground was recorded.
+///
+/// Only those chains are walked, never the chain of every session that left
+/// an entry in the history; a long-running run holds many of those, and one
+/// walk per entry did not finish within the read budget.
 ///
 /// A koto call that fails stops the walk, and a timeout comes back carrying
 /// where: the session it was reading, how many origins it had read, and how
@@ -599,30 +603,6 @@ fn ground_in(shown: &Value) -> Option<&str> {
         .find(|g| GROUNDS.contains(g))
 }
 
-/// The sessions koto's record shows above `session` on its own dispatch
-/// chain. The walk ends at the first link that is missing or can't be read,
-/// so a session it doesn't reach isn't above.
-fn dispatchers_of(session: &str) -> BTreeSet<String> {
-    let mut above = BTreeSet::new();
-    let mut cur = session.to_string();
-    for _ in 0..MAX_CHAIN {
-        if !name_ok(&cur) {
-            break;
-        }
-        let Ok(o) = koto::run(&["session", "origin", "--", &cur]) else {
-            break;
-        };
-        if o.pointer("/origin/state").and_then(Value::as_str) != Some("dispatched") {
-            break;
-        }
-        match o.pointer("/origin/dispatcher").and_then(Value::as_str) {
-            Some(d) if d != session && above.insert(d.to_string()) => cur = d.to_string(),
-            _ => break,
-        }
-    }
-    above
-}
-
 /// A ground that reserves `h`'s question for the owner: the `ground: <g>`
 /// part of the reason of an attempt tied to the question or of a pass-up of
 /// it, read with `koto decisions show`. An attempt koto lists as reversed or
@@ -634,16 +614,16 @@ fn dispatchers_of(session: &str) -> BTreeSet<String> {
 /// exception: after a takeover the raiser's origin still names the run that
 /// was taken over, so the raiser's own ground is one of those. The one
 /// exception is a ground recorded by a session above `session`
-/// (`dispatchers_of`) that no run has replaced (`koto::in_place`), which
-/// leaves the settle to koto: a raiser may close its own question on an
-/// owner answer it already has, though its dispatcher passed the question up
-/// on a ground. A replaced run gets no exception, since it may be `session`'s
-/// own predecessor: a run can be dispatched by the one it takes over from.
+/// (`lifecycle::dispatch_chain`) that no run has replaced (`koto::in_place`),
+/// which leaves the settle to koto, whichever session below it is settling:
+/// a raiser, say, may close its own question on an owner answer it already
+/// has, though its dispatcher passed the question up on a ground. A replaced
+/// run gets no exception, since it may be `session`'s own predecessor: a run
+/// can be dispatched by the one it takes over from.
 /// Whatever koto can't show leaves the ground standing: a failed read, or a
-/// succession chain koto doesn't call complete, which is every chain in a
-/// store that never recorded a successor and in the cloud backend's mirror.
-/// The exception isn't limited to the raiser: any session below that one was
-/// left to koto before, and refusing it would guard nothing a takeover opens.
+/// succession chain koto doesn't call complete. koto calls none complete in
+/// the cloud backend's mirror, in a store that never recorded a successor, or
+/// for a session older than the first successor its store recorded.
 ///
 /// Every counted entry costs one read, at most [`koto::READ_POOL`] at a time,
 /// and none costs a walk: the settling session's own chain is walked once,
@@ -678,7 +658,8 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
     let shown = koto::pooled(&due, koto::READ_POOL, |(es, id)| {
         koto::run(&["decisions", "show", "--", es, id])
     });
-    let mut above = None;
+    let mut above: Option<Vec<String>> = None;
+    let mut in_place: BTreeMap<&str, bool> = BTreeMap::new();
     for ((es, id), shown) in due.into_iter().zip(shown) {
         let shown = shown.map_err(|r| {
             let mut f = Failure::from(r);
@@ -693,8 +674,14 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
         };
         let below = chains.get(es) == Some(&true);
         if !below {
-            let above = above.get_or_insert_with(|| dispatchers_of(session));
-            if above.contains(es) && koto::in_place(es).unwrap_or(false) {
+            // A walk that failed shows no session above this one.
+            let above =
+                above.get_or_insert_with(|| lifecycle::dispatch_chain(session).unwrap_or_default());
+            if above.iter().any(|a| a == es)
+                && *in_place
+                    .entry(es)
+                    .or_insert_with(|| koto::in_place(es).unwrap_or(false))
+            {
                 continue;
             }
         }

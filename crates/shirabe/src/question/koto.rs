@@ -830,10 +830,10 @@ fn close_kind(session: &str) -> Result<Option<Option<String>>, Refused> {
 }
 
 /// Whether koto shows `session` still in its own place: its chain is complete
-/// and no run continues or supersedes it, it is listed and not cancelled, and no carry names a run
-/// that took it over. `false` when koto's answers don't show it; an error
-/// when one of them can't be read. A caller that lets something through on
-/// this takes both as no.
+/// and no run continues or supersedes it, it is listed and not cancelled, and
+/// no carry names a run that took it over. `false` when koto's answers don't
+/// show it; an error when one of them can't be read. A caller that lets
+/// something through on this takes both as no.
 pub fn in_place(session: &str) -> Result<bool, Refused> {
     let chain = supersedes(session)?;
     if !chain.complete || chain.members.last().map(String::as_str) != Some(session) {
@@ -844,6 +844,7 @@ pub fn in_place(session: &str) -> Result<bool, Refused> {
         Some(k) if k.as_deref() == Some("cancelled") => return Ok(false),
         Some(_) => {}
     }
+    // Not `carried_by`, which reads a failed get as no carry.
     let keys = run(&["context", "list", "--", session])?;
     Ok(keys
         .as_array()
