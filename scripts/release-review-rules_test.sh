@@ -64,7 +64,7 @@ fixture() {
     mkdir -p "$T/root/skills/work-on/scripts" "$T/root/skills/work-on/references" \
         "$T/root/scripts/lib" "$T/root/.claude/shirabe-extensions" || exit 1
     cp "$SRC/skills/work-on/scripts/review-level.sh" "$T/root/skills/work-on/scripts/" || exit 1
-    cp "$SRC/scripts/lib/test-classify.sh" "$SRC/scripts/lib/default-merge.sh" "$T/root/scripts/lib/" || exit 1
+    cp "$SRC/scripts/lib/test-classify.sh" "$SRC/scripts/lib/default-merge.sh" "$SRC/scripts/lib/session-name.sh" "$T/root/scripts/lib/" || exit 1
     {
         cat "$SRC/$SHIPPED"
         printf '%s\n' "$ENGINE_A" "$ENGINE_B" "$HANDOFF" "$RULE"

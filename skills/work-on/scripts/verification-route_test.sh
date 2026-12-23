@@ -120,6 +120,23 @@ route() {
     OUT=$("$ROUTE" "$@" 2>"$ERR")
     RC=$?
 }
+# A name no koto session can have is refused before koto runs, so every koto
+# gives the same answer (tsukumogami/shirabe#2953). The stand-in logs each call.
+NK="$WORKDIR/no-koto"
+mkdir -p "$NK"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexit 1\n' "$NK" > "$NK/koto"
+chmod +x "$NK/koto"
+for n in .x _x a/b "$(printf '%0256d' 0)"; do
+    rm -f "$NK/calls"
+    NK_OUT=$(PATH="$NK:$PATH" "$ROUTE" --lines --session "$n" 2>&1)
+    NK_RC=$?
+    if [ "$NK_RC" -eq 2 ] && [ ! -e "$NK/calls" ] && grep -qF -- "--session [$n] is not a session name" <<<"$NK_OUT"; then
+        pass "--lines on the name [${n:0:8}] (${#n} bytes): exit 2, no koto call"
+    else
+        fail "--lines on the name [${n:0:8}] (${#n} bytes): exit $NK_RC (want 2), koto calls [$(cat "$NK/calls" 2>/dev/null)]: ${NK_OUT:0:300}"
+    fi
+done
+
 # expect <label> <exit> [<stderr fragment>]...
 expect() {
     local label=$1 want=$2 frag ok=1

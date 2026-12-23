@@ -198,6 +198,22 @@ own_refusal "--koto-leg on a plan-backed child" '["--","plan-backed","github","7
 own_refusal "--koto-leg on a PLAN path" '["docs/plans/PLAN-x.md","--koto-leg=r1:work-on"]'
 printf -- '---\nschema: plan/v1\n---\n# a plan\n' > "$FIXREPO/roadmap-plan.md"
 own_refusal "--koto-leg on a .md file with plan/v1 frontmatter" '["roadmap-plan.md","--koto-leg=r1:work-on"]'
+
+# A workflow name no koto session can have is this script's own refusal, before
+# the leg's level and kind are read (tsukumogami/shirabe#2953).
+for n in .x _x a/b "$(printf '%0256d' 0)"; do
+    : > "$WORK/stub.log"
+    tokens '["7","--koto-leg=r1:work-on"]'
+    OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$PATH" \
+        bash "$OPEN" --workflow "$n" --var ISSUE_NUMBER=7 "$TOKENS" 2>"$WORK/name.err")
+    RC=$?
+    if [ "$RC" -eq 64 ] && [ "$OUT" = "error=usage" ] && [ ! -s "$WORK/stub.log" ] && [ ! -e "$(dirname "$TOKENS")" ] \
+        && grep -qF -- "--workflow [$n] is not a session name" "$WORK/name.err"; then
+        pass "own refusal: --workflow [${n:0:8}] (${#n} bytes): exit 64, no koto call"
+    else
+        fail "own refusal: --workflow [${n:0:8}] (${#n} bytes): exit $RC, out [$OUT], koto calls [$(cat "$WORK/stub.log")]: $(head -c 300 "$WORK/name.err")"
+    fi
+done
 # A step plan is a plan too, by its frontmatter alone: the copy's name does not
 # start with PLAN-.
 cp "$SCRIPT_DIR/testdata/PLAN-v2-single-pr.md" "$FIXREPO/step-plan.md"
@@ -525,7 +541,7 @@ eq "the plain open: a malformed --dispatched-by is still refused" "64|error=usag
 MODE_TREE="$WORK/mode-tree"
 mkdir -p "$MODE_TREE/skills/work-on/scripts" "$MODE_TREE/skills/work-on/koto-templates" "$MODE_TREE/scripts/lib"
 cp "$OPEN" "$MODE_TREE/skills/work-on/scripts/work-on-open.sh"
-cp "$REPO_ROOT/scripts/lib/verification-deferral.sh" "$REPO_ROOT/scripts/lib/dispatch-link.sh" "$MODE_TREE/scripts/lib/"
+cp "$REPO_ROOT/scripts/lib/verification-deferral.sh" "$REPO_ROOT/scripts/lib/dispatch-link.sh" "$REPO_ROOT/scripts/lib/session-name.sh" "$MODE_TREE/scripts/lib/"
 # The claim read an issue-backed open makes first, answered free by the stand-in.
 cp "$REPO_ROOT/scripts/unit-claim.sh" "$MODE_TREE/scripts/" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$MODE_TREE/scripts/lib/"
 # The held-pull-request setting and the fleet id, read and recorded at entry.

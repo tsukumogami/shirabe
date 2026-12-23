@@ -96,6 +96,23 @@ git -C "$REPO" add b.txt
 git -C "$REPO" commit -q -m "feat: the child's work"
 DONE_HEAD=$(git -C "$REPO" rev-parse HEAD)
 
+# A name no koto session can have is refused before koto runs, so every koto
+# gives the same answer (tsukumogami/shirabe#2953). The stand-in logs each call.
+NK="$W/no-koto"
+mkdir -p "$NK"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\nexit 1\n' "$NK" > "$NK/koto"
+chmod +x "$NK/koto"
+for n in .x _x a/b "$(printf '%0256d' 0)"; do
+    rm -f "$NK/calls"
+    NK_OUT=$(cd "$REPO" && PATH="$NK:$PATH" bash "$FIX_ROUND" start --from "$n" 2>&1)
+    NK_RC=$?
+    if [ "$NK_RC" -eq 64 ] && [ ! -e "$NK/calls" ] && grep -qF -- "Usage:" <<<"$NK_OUT"; then
+        pass "start --from on the name [${n:0:8}] (${#n} bytes): exit 64, no koto call"
+    else
+        fail "start --from on the name [${n:0:8}] (${#n} bytes): exit $NK_RC (want 64), koto calls [$(cat "$NK/calls" 2>/dev/null)]: ${NK_OUT:0:300}"
+    fi
+done
+
 cat > "$W/parent.md" <<'EOF'
 ---
 name: parent

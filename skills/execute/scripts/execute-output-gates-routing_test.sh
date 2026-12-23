@@ -262,7 +262,7 @@ EOF
 # sessions.
 mkdir -p "$FAKE_ROOT/scripts/lib" "$FAKE_ROOT/skills/work-on/references"
 cp "$SCRIPT_DIR/ci-fix-tests.sh" "$SCRIPT_DIR/step-child.sh" "$FAKE_ROOT/skills/execute/scripts/"
-cp "$REAL_ROOT/scripts/lib/test-classify.sh" "$REAL_ROOT/scripts/lib/default-merge.sh" "$FAKE_ROOT/scripts/lib/"
+cp "$REAL_ROOT/scripts/lib/test-classify.sh" "$REAL_ROOT/scripts/lib/default-merge.sh" "$REAL_ROOT/scripts/lib/session-name.sh" "$FAKE_ROOT/scripts/lib/"
 cp "$REAL_ROOT/skills/work-on/scripts/review-level.sh" "$FAKE_ROOT/skills/work-on/scripts/"
 cp "$REAL_ROOT/skills/work-on/references/review-level-rules.tsv" "$FAKE_ROOT/skills/work-on/references/"
 cat > "$FAKE_ROOT/skills/execute/scripts/shared-rerun-record.sh" <<EOF
