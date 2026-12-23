@@ -8,8 +8,8 @@
 # state's or session's seal, an unsealed token), seal --file and check --key,
 # capture with and without --for and --state, directed-since, run-facts (the
 # found tokens it accepts, no record number, and no run-store subcommand),
-# run-start, vars, entered, entry, evidence (--where, --has), captures, unit
-# (the message and leg paths), count, slug, live-session --all, live-runs, wakes,
+# run-start, vars, entered, entry, evidence (--where, --has), captures,
+# keys-before, unit (the message and leg paths), count, slug, live-session --all, live-runs, wakes,
 # wake-record (each cause, a ring resolved to report or question, causes naming a
 # question that arrived beside a report, the unit
 # from the holding on the leg, every non-acting path, and that it writes nothing),
@@ -216,6 +216,25 @@ event_reads() { # event_reads <label>: entry, evidence, captures, unit, count, s
     eq "$L: captures carries each one's seq" "8 12" "$(bash "$CL" captures --session "$S" --name WAIT_REQ --before 15 | jq -r .seq | tr '\n' ' ' | sed 's/ $//')"
     eq "$L: captures --after bounds the window" 15 "$(bash "$CL" captures --session "$S" --name WAIT_REQ --after 12 | jq -r .seq)"
     bash "$CL" captures --session "$S" --name NOPE; eq "$L: no capture of the name is none" 1 $?
+    # keys-before: the keys whose every logged write is before a time, by the
+    # log's own times, whatever order they were written in. A key written
+    # again since, or in the time's own second, is left out.
+    local S4=coordinate-keys-20260926T080000Z
+    rm -rf "$KOTO_STORE/sessions/$S4" "$KOTO_STORE/context/$S4"
+    log_new "$S4" "$(roadmap_vars keys)"
+    log_ev "$S4" context_added '{"key":"record/entries/000001"}' 2026-09-26T09:00:00.000Z
+    log_ev "$S4" context_added '{"key":"record/entries/000002"}' 2026-09-26T09:00:00.000Z
+    log_ev "$S4" context_added '{"key":"record/entries/000004"}' 2026-09-26T10:00:00.100Z
+    log_ev "$S4" context_added '{"key":"record/entries/000003"}' 2026-09-26T09:59:59.900Z
+    log_ev "$S4" context_added '{"key":"record/entries/000001"}' 2026-09-26T10:01:00.000Z
+    log_ev "$S4" context_added '{"key":"record/meta"}' 2026-09-26T09:00:00.000Z
+    eq "$L: keys-before lists the keys last written before the time, under the prefix" "record/entries/000002 record/entries/000003" \
+        "$(bash "$CL" keys-before --session "$S4" --prefix record/entries/ --before-time 2026-09-26T10:00:00.500Z | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+    OUT=$(bash "$CL" keys-before --session "$S4" --prefix record/entries/ --before-time 2026-09-26T08:00:00Z); eq "$L: keys-before with none is empty, exit 0" "0 " "$? $OUT"
+    bash "$CL" keys-before --session "$S4" --prefix record/entries/ >/dev/null 2>&1; eq "$L: keys-before needs --before-time" 64 $?
+    bash "$CL" keys-before --session "$S4" --prefix record/entries/ --before-time yesterday >/dev/null 2>&1; eq "$L: keys-before refuses a time that isn't ISO-8601" 64 $?
+    printf '{"seq":9,"type":"context_added"\n' >> "$KOTO_STORE/sessions/$S4/koto-$S4.state.jsonl"
+    OUT=$(bash "$CL" keys-before --session "$S4" --prefix record/entries/ --before-time 2026-09-26T10:00:00Z 2>/dev/null); eq "$L: keys-before on a log with a broken line is a read failure, printing nothing" "2 " "$? $OUT"
     # count, slug, live-session --all.
     eq "$L: count is the events after the header" 18 "$(bash "$CL" count --session "$S")"
     eq "$L: slug lowercases, dashes and squeezes" discipline-ci-health "$(bash "$CL" slug --scope discipline --name CI_Health..)"
