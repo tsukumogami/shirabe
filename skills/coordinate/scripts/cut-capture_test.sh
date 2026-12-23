@@ -12,7 +12,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 CC="$HERE/cut-capture.sh"
 FX="$HERE/testdata/cuts/one-compaction"
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 PASS=0
 FAIL=0
@@ -483,6 +483,124 @@ out=$(cd "$T" && HOME="$T/rh" KOTO_BIN="$T/rbin/koto" NIWA_SESSION_ID=$P NIWA_IN
 [ "$rc" = 0 ] && [ -z "$out" ] && ok "reap whose koto fails exits 0 and prints nothing" \
     || bad "reap whose koto fails exits 0 and prints nothing" "rc=$rc out=$out"
 rm -f "$T/rh/koto-ran"
+
+echo "== reap, narrowed to the instance =="
+# reap asks koto for the sessions under the instance path and looks only at
+# the root coordinate runs among them; with none there it makes that one koto
+# call and no other. Through the koto stand-in, which logs every call.
+KS="$T/ks"
+RW=$(mkdir -p "$T/rw/inst" "$T/rw/other" && cd "$T/rw" && pwd -P)
+RI="$RW/inst"
+rrun() { # rrun <id> <execution_dir> <driver> [parent]: a session in the stand-in
+    mkdir -p "$KS/sessions/$1" "$KS/context/$1/record"
+    jq -nc --arg w "$1" --arg e "$2" '{schema_version: 1, workflow: $w, execution_dir: $e, created_at: "2026-09-26T08:00:00.000Z"}' \
+        >"$KS/sessions/$1/koto-$1.state.jsonl"
+    jq -nc '{seq: 1, timestamp: "2026-09-26T08:00:00.000Z", type: "workflow_initialized",
+        payload: {template_path: "x", variables: {SCOPE: "roadmap", ROADMAP: "docs/roadmaps/ROADMAP-demo.md", DISCIPLINE: "", HOST_REPO: "acme/widgets"}}}' \
+        >>"$KS/sessions/$1/koto-$1.state.jsonl"
+    jq -nc --arg d "$3" '{scope: "roadmap", store: "session", written: "2026-09-26T09:00:00Z", pending: false, driver: $d}' \
+        >"$KS/context/$1/record/meta"
+    [ -z "${4:-}" ] || printf '%s\n' "$4" >"$KS/sessions/$1/.parent"
+}
+rreset() { rm -rf "$KS" "$T/rh2"; mkdir -p "$KS/sessions" "$T/rh2"; }
+rreap() { # rreap <instance path> [VAR=value...]: the reap, its koto calls in $KS/calls
+    local ip=$1
+    shift
+    : >"$KS/calls"
+    out=$(cd "$T" && env "$@" HOME="$T/rh2" KOTO_BIN="$HERE/testdata/koto" KOTO_STORE="$KS" \
+        NIWA_SESSION_ID=$P NIWA_INSTANCE_PATH="$ip" bash "$CC" reap 2>&1); rc=$?
+}
+rcalls() { cat "$KS/calls"; }
+rhas() { grep -qxF -- "$1" "$KS/calls"; }
+# rhit <run>: the run passed the driver and path checks and the reap went on
+# to it, reading its ledger; a run that fails either check never gets there.
+rhit() { grep -q -- "context get $1 telemetry/cuts-sent" "$KS/calls"; }
+OTHER=5f607182-aaaa-4bbb-8ccc-44444444
+RA=coordinate-alpha-20260926T080000Z
+RB=coordinate-beta-20260926T080000Z
+
+# A run directly under the instance path, driven by the reaped session, and
+# another run elsewhere on the host.
+rreset; rrun "$RA" "$RI" "$P"; rrun "$RB" "$RW/other" "$P"
+rreap "$RI"
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "a narrowed reap exits 0 and prints nothing" || bad "a narrowed reap exits 0 and prints nothing" "rc=$rc out=$out"
+[ "$(head -n 1 "$KS/calls")" = "session list --execution-dir $RI" ] \
+    && ok "reap's first koto call lists the sessions under the instance path" \
+    || bad "reap's first koto call lists the sessions under the instance path" "$(rcalls)"
+rhas "status $RA" && rhit "$RA" \
+    && ok "a run directly under the instance path gets the live and driver checks and goes on to its log" \
+    || bad "a run directly under the instance path gets the live and driver checks and goes on to its log" "$(rcalls)"
+! grep -q -- "$RB" "$KS/calls" && ! rhas "session list" \
+    && ok "a run outside the instance path is never read, and the host-wide list never runs" \
+    || bad "a run outside the instance path is never read, and the host-wide list never runs" "$(rcalls)"
+
+# A run nested under the instance path, as a clone inside the instance.
+rreset; rrun "$RA" "$RI/public/repo" "$P"
+rreap "$RI"
+rhas "status $RA" && rhit "$RA" \
+    && ok "a run nested under the instance path gets the same checks" \
+    || bad "a run nested under the instance path gets the same checks" "$(rcalls)"
+
+# A run under the instance path driven by another session is checked and
+# left alone, as before.
+rreset; rrun "$RA" "$RI" "$OTHER"
+rreap "$RI"
+rhas "status $RA" && ! rhit "$RA" \
+    && ok "a run there with another driver is checked and goes no further" \
+    || bad "a run there with another driver is checked and goes no further" "$(rcalls)"
+
+# No run under the instance path: one koto call, nothing else.
+rreset; rrun "$RB" "$RW/other" "$P"; rrun "$RA-x" "$RW/inst2" "$P"
+rreap "$RI"
+[ "$rc" = 0 ] && [ -z "$out" ] && [ "$(rcalls)" = "session list --execution-dir $RI" ] \
+    && ok "with no run under the instance path the reap makes one koto call and returns" \
+    || bad "with no run under the instance path the reap makes one koto call and returns" "$(rcalls)"
+
+# Under the instance path, but neither a root session nor a coordinate run:
+# a child coordinate session and a work-on session start no check.
+rreset; rrun coordinate-kid-20260926T080000Z "$RI" "$P" "$RA"; rrun issue_7 "$RI" "$P"; rrun "$RB" "$RW/other" "$P"
+rreap "$RI"
+[ "$(rcalls)" = "session list --execution-dir $RI" ] \
+    && ok "a child or non-coordinate session under the instance path starts no scan" \
+    || bad "a child or non-coordinate session under the instance path starts no scan" "$(rcalls)"
+
+# NIWA_INSTANCE_PATH unset: as before, no koto call at all.
+rreset; rrun "$RA" "$RI" "$P"
+: >"$KS/calls"
+out=$(cd "$T" && env -u NIWA_INSTANCE_PATH HOME="$T/rh2" KOTO_BIN="$HERE/testdata/koto" KOTO_STORE="$KS" \
+    NIWA_SESSION_ID=$P bash "$CC" reap 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && [ ! -s "$KS/calls" ] \
+    && ok "with no instance path the reap makes no koto call, as before" \
+    || bad "with no instance path the reap makes no koto call, as before" "rc=$rc out=$out $(rcalls)"
+
+# An instance path spelled through a symbolic link: koto would compare its
+# resolved form with the recorded spelling, so the reap lists every run on
+# the host instead, and still finds the run recorded under the link.
+rreset; ln -s "$RI" "$RW/link"; rrun "$RA" "$RW/link" "$P"
+rreap "$RW/link"
+! grep -q -- "--execution-dir" "$KS/calls" && rhas "session list" && rhit "$RA" \
+    && ok "an instance path through a link gets the host-wide list and keeps its run" \
+    || bad "an instance path through a link gets the host-wide list and keeps its run" "$(rcalls)"
+rm -f "$RW/link"
+
+# A koto that refuses --execution-dir: the host-wide list, as before.
+rreset; rrun "$RA" "$RI" "$P"
+rreap "$RI" KOTO_NO_EXEC_DIR=1
+rhas "session list --execution-dir $RI" && rhas "session list" && rhit "$RA" \
+    && ok "a koto that refuses the narrowed list gets the host-wide one and keeps the run" \
+    || bad "a koto that refuses the narrowed list gets the host-wide one and keeps the run" "$(rcalls)"
+
+# The reap's cap: a koto that hangs is killed at CC_REAP_CAP, 12 seconds,
+# under the 20 seconds the whole on-reap command gets.
+mkdir -p "$T/hbin"
+printf '#!/bin/sh\nsleep 60\n' >"$T/hbin/koto"
+chmod 0755 "$T/hbin/koto"
+t0=$(date +%s)
+out=$(cd "$T" && HOME="$T/rh2" KOTO_BIN="$T/hbin/koto" NIWA_SESSION_ID=$P NIWA_INSTANCE_PATH="$RI" bash "$CC" reap 2>&1); rc=$?
+el=$(( $(date +%s) - t0 ))
+[ "$rc" = 0 ] && [ -z "$out" ] && [ "$el" -ge 11 ] && [ "$el" -le 15 ] \
+    && ok "a hung reap ends at its 12-second cap" \
+    || bad "a hung reap ends at its 12-second cap" "rc=$rc elapsed=${el}s out=$out"
 
 echo "== repos =="
 # repos --from walks up to the nearest workspace-context.md and prints one

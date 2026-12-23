@@ -15,7 +15,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 ST="$HERE/reconcile-settle.sh"
 
@@ -139,16 +139,29 @@ eq "a write the record refuses is not verified" \
     "0|not_verified false unlisted |dispatched succ-one 2026-09-26|dispatched succ-one 2026-09-26|--session coord --successor stranded succ-one --by coord" \
     "$(succ "dispatched succ-one 2026-09-26" no)"
 unset STW_RC
-printf '4242\n' >"$LOCK"
-eq "a held lock is never taken over: not verified, no listing read, no write" \
+printf '%s\n' "$$" >"$LOCK"
+eq "a lock a live process holds is never taken over: not verified, no listing read, no write" \
     "0|not_verified false  ||dispatched succ-one 2026-09-26|" "$(succ "dispatched succ-one 2026-09-26" no)"
-eq "  ... and the held lock is left as it was" 4242 "$(cat "$LOCK")"
+eq "  ... and the held lock is left as it was" "$$" "$(cat "$LOCK")"
 OUT=$(cd "$SS/root" && DC_RECORD_STATE="$SS/state.sh" NIWA="$SS/niwa" bash "$ST" --successor --session coord 2>/dev/null)
 # The reason names the lock under the workspace root as the settle resolves
 # it, the physical path: on macOS the scratch tree is under /var, a link to
 # /private/var.
 LOCK_P="$(cd "$SS/root" && pwd -P)/.niwa/dispatch-briefs/.successor.coord.lock"
 eq "  ... its reason names the lock" yes "$(printf '%s' "$OUT" | jq -r --arg l "$LOCK_P" 'if (.reason | contains($l)) then "yes" else "no" end')"
+(exit 0) & DEAD=$!; wait "$DEAD"
+printf '%s\n' "$DEAD" >"$LOCK"
+DEAD_OUT=$(succ "dispatched succ-one 2026-09-26" no)
+eq "a lock whose process is gone is taken over, the row settled and the lock removed" "0|ok true unlisted gone" \
+    "${DEAD_OUT%% |stranded*} $([ -e "$LOCK" ] || echo gone)"
+# A live process whose pid the lock names, but that started after the lock
+# was written: the pid was reused after the owner died, so it owns nothing.
+sleep 60 & REUSED=$!
+printf '%s\n' "$REUSED" >"$LOCK"; touch -t 202001010000 "$LOCK"
+REUSED_OUT=$(succ "dispatched succ-one 2026-09-26" no)
+eq "a lock naming a live process started after it was written is taken over" "0|ok true unlisted gone" \
+    "${REUSED_OUT%% |stranded*} $([ -e "$LOCK" ] || echo gone)"
+kill "$REUSED" 2>/dev/null; wait "$REUSED" 2>/dev/null
 rm -f "$LOCK"
 OUT=$(cd "$SS/root" && DC_RECORD_STATE=/bin/false NIWA="$SS/niwa" bash "$ST" --successor --session coord 2>/dev/null); rc=$?
 eq "a row that can't be read is not verified, exit 0" "0 not_verified successor" "$rc $(printf '%s' "$OUT" | jq -r '"\(.status) \(.kind)"')"

@@ -38,7 +38,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/deliver-execute-leg.sh"
 STUBS="$HERE/testdata"
 
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/deliver-execute-leg-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
@@ -156,6 +156,26 @@ eq "coordinated, a failed context read: nothing printed" "" "$OUT"
 reset; plan coordinated; seed checked_pr "$URL"
 OUT=$(cd "$R" && PATH="$BIN:$PATH" KOTO_TICK_SESSION="$SESS" bash "$S" handover --topic "$TOPIC" --session other-session 2>/dev/null)
 eq "the session comes from KOTO_TICK_SESSION when koto set it" "--coordination-pr $URL" "$OUT"
+
+echo "== handover with held pull requests on =="
+FL=0123456789abcdef0123456789abcdef
+export SHIRABE_HELD_PR=on
+reset; plan single-pr; seed checked_pr "$URL"; seed fleet_id "$FL"
+run handover --topic "$TOPIC" --session "$SESS" --store session
+eq "held on, single-pr: the run's fleet in place of none" "0 --fleet $FL" "$RC $OUT"
+reset; plan coordinated; seed checked_pr "$URL"; seed fleet_id "$FL"
+run handover --topic "$TOPIC" --session "$SESS" --store session
+eq "held on, coordinated: the fleet comes last" "0 --coordination-pr $URL --store session --fleet $FL" "$RC $OUT"
+run handover --topic "$TOPIC" --session "$SESS"
+eq "held on, coordinated, no store: the fleet comes last" "0 --coordination-pr $URL --fleet $FL" "$RC $OUT"
+reset; plan multi-pr; seed checked_pr "$URL"; seed fleet_id "$FL"
+run handover --topic "$TOPIC" --session "$SESS"
+eq "held on, multi-pr: none, since /execute isn't started" "0 none" "$RC $OUT"
+reset; plan single-pr; seed checked_pr "$URL"
+run handover --topic "$TOPIC" --session "$SESS"
+eq "held on, no fleet id: exit 66, nothing printed" "66 " "$RC $OUT"
+if grep -q "next=.*fleet-id.sh get scope-$TOPIC" "$T/err"; then ok "held on, no fleet id: says how to store it"; else bad "held on, no fleet id: says how to store it" "$(cat "$T/err")"; fi
+unset SHIRABE_HELD_PR
 
 echo "== lost =="
 

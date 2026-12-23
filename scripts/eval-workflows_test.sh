@@ -10,7 +10,8 @@
 #     pull request runs with the fork's read-only token;
 #   - declare `permissions: contents: read` at the workflow level, to which
 #     they may add only `statuses: read` and `checks: read` (read to find the
-#     local sign-offs on a pull request's head commit), and no job may carry
+#     local sign-offs on a pull request's head commit) and `issues: read`
+#     (read for the state of the issue a disabled case names), and no job may carry
 #     permissions outside that set: no write scope and no other scope;
 #   - name no repository secret (`secrets` on a line outside a comment);
 #   - run every job on GitHub-hosted runners: `runs-on` is ubuntu-latest,
@@ -22,8 +23,10 @@
 # from a step before both run steps that writes SKILL_GATE_BASE to
 # $GITHUB_ENV, from `git rev-parse HEAD^1` on pull_request; neither run step
 # may set SKILL_GATE_BASE, and no step may read pull_request.base.sha.
-# run-evals.yml must trigger on workflow_dispatch and nothing
-# else. The list must run this test, in an entry that starts on a change to
+# run-evals.yml must trigger on workflow_dispatch and nothing else but
+# workflow_call, which only another workflow starts (build-and-test.yml
+# calls it on a dispatch that injects a download failure). The list must
+# run this test, in an entry that starts on a change to
 # any of the files it reads, and ci-static.yml must install the pinned yq
 # through .github/actions/setup-suites before it runs the list, so the runner
 # image moving to another yq can't change what the test reads.
@@ -31,7 +34,9 @@
 # The real workflows and the real list are checked first, one PASS line per
 # property. Then each way a gate could lose a property is applied to a copy
 # in a temporary directory, and the check must fail on the copy naming the
-# file and the property.
+# file and the property. Last, run-evals.yml's "Run evals" step is run as the
+# job runs it on a fixture skill whose cases are all descriptions: the step
+# passes and its log says no case ran, naming the skill.
 #
 # Usage: bash scripts/eval-workflows_test.sh
 #
@@ -97,11 +102,13 @@ prop_pull_request() {
 
 # read_only <permissions as JSON>: `contents: read`, plus at most
 # `statuses: read` and `checks: read`, which a job reads to find the local
-# sign-offs on a pull request's head commit. No write scope, no other scope.
+# sign-offs on a pull request's head commit, and `issues: read`, which
+# scripts/check-disabled-cases.sh reads issue states with. No write scope, no
+# other scope.
 read_only() {
     printf '%s' "$1" | jq -e 'type == "object" and .contents == "read"
         and (to_entries | all(.key == "contents"
-            or ((.key == "statuses" or .key == "checks") and .value == "read")))' >/dev/null
+            or ((.key == "statuses" or .key == "checks" or .key == "issues") and .value == "read")))' >/dev/null
 }
 
 prop_permissions() {
@@ -109,7 +116,7 @@ prop_permissions() {
     name=$(basename "$f")
     got=$(yq -o=json -I=0 '.permissions' "$f")
     if ! read_only "$got"; then
-        echo "$name: workflow permissions are $got, not contents: read (with at most statuses: read and checks: read)"
+        echo "$name: workflow permissions are $got, not contents: read (with at most statuses: read, checks: read and issues: read)"
         return 1
     fi
 }
@@ -121,7 +128,7 @@ prop_job_permissions() {
         [ "$(J=$j yq -r '.jobs[strenv(J)] | has("permissions")' "$f")" = true ] || continue
         got=$(J=$j yq -o=json -I=0 '.jobs[strenv(J)].permissions' "$f")
         if ! read_only "$got"; then
-            echo "$name: job $j permissions are $got, not contents: read (with at most statuses: read and checks: read)"
+            echo "$name: job $j permissions are $got, not contents: read (with at most statuses: read, checks: read and issues: read)"
             bad=1
         fi
     done
@@ -249,10 +256,12 @@ prop_dispatch_only() {
     local f=$1 name t found=0 bad=0
     name=$(basename "$f")
     for t in $(triggers "$f"); do
-        if [ "$t" = workflow_dispatch ]; then
+        if [ "$t" = workflow_call ]; then
+            continue
+        elif [ "$t" = workflow_dispatch ]; then
             found=1
         else
-            echo "$name: triggers on $t, not only workflow_dispatch"
+            echo "$name: triggers on $t, not only workflow_dispatch (and workflow_call)"
             bad=1
         fi
     done
@@ -283,7 +292,7 @@ prop_runs_this_test() {
     [ "$paths" = '*' ] && return "$bad"
     for p in .github/workflows/run-evals.yml .github/workflows/ci-static.yml \
         .github/workflows/check-skill-gate.yml .github/actions/setup-suites/action.yml \
-        "$LIST_PATH" scripts/eval-workflows_test.sh; do
+        "$LIST_PATH" scripts/eval-workflows_test.sh scripts/run-evals.sh scripts/lib/script-cases.py; do
         if ! in_list "$paths" "$p"; then
             echo "$name: entry test-eval-workflows paths do not include $p"
             bad=1
@@ -453,7 +462,7 @@ for wf in ci-static.yml check-skill-gate.yml; do
         continue
     fi
     real "triggers on pull_request, not pull_request_target" prop_pull_request "$wf"
-    real "workflow permissions are contents: read, plus at most statuses and checks at read" prop_permissions "$wf"
+    real "workflow permissions are contents: read, plus at most statuses, checks and issues at read" prop_permissions "$wf"
     real "no job permissions go beyond those" prop_job_permissions "$wf"
     real "no secrets outside a comment" prop_no_secrets "$wf"
     real "every job runs on a GitHub-hosted runner" prop_hosted_runners "$wf"
@@ -553,6 +562,8 @@ for wf in ci-static.yml check-skill-gate.yml; do
         yq '.permissions.statuses = "write"'
     mutate "actions: read added to permissions" "$wf" check_gate "workflow permissions" \
         yq '.permissions.actions = "read"'
+    mutate "issues: write added to permissions" "$wf" check_gate "workflow permissions" \
+        yq '.permissions.issues = "write"'
     mutate "job $job given permissions contents: write" "$wf" check_gate "job $job permissions" \
         yq ".jobs.\"$job\".permissions = {\"contents\": \"write\"}"
     mutate "job $job runs-on self-hosted" "$wf" check_gate "job $job runs-on" \
@@ -628,7 +639,7 @@ mutate_file "the yq step's checksum check dropped" "$SETUP_ACTION" prop_action_p
 mutate_file "the yq step's version unpinned" "$SETUP_ACTION" prop_action_pins_yq \
     "pins no v4 release" 's/YQ_VERSION: v4\.[0-9.]*$/YQ_VERSION: latest/'
 
-for t in schedule push pull_request pull_request_target workflow_run workflow_call repository_dispatch; do
+for t in schedule push pull_request pull_request_target workflow_run repository_dispatch; do
     case "$t" in
         schedule) value='[{"cron": "0 0 * * *"}]' ;;
         workflow_run) value='{"workflows": ["Check skill gate"]}' ;;
@@ -639,6 +650,49 @@ for t in schedule push pull_request pull_request_target workflow_run workflow_ca
 done
 mutate "on: [workflow_dispatch, push]" run-evals.yml prop_dispatch_only "triggers on push" \
     yq '.on = ["workflow_dispatch", "push"]'
+mutate "workflow_call alone, with no workflow_dispatch" run-evals.yml prop_dispatch_only \
+    "does not trigger on workflow_dispatch" yq 'del(.on.workflow_dispatch)'
+
+# -- the Run evals step on a skill with only description cases ----------------
+#
+# run-evals.yml's "Run evals" step, read from the real workflow, runs as the
+# job runs it (bash -eo pipefail, from the checkout's root, SKILL from the
+# input) in a fixture tree holding copies of scripts/run-evals.sh and
+# scripts/lib and one skill whose cases are all descriptions. The job passes,
+# and its log says no case ran, naming the skill, rather than 0 of 0.
+EVAL_STEP=$(yq -r '.jobs[].steps[] | select(.name == "Run evals") | .run' "$WF_DIR/run-evals.yml")
+DESC_TREE="$T/desc-tree"
+mkdir -p "$DESC_TREE/scripts" "$DESC_TREE/skills/desc/evals" || exit 1
+cp "$ROOT/scripts/run-evals.sh" "$DESC_TREE/scripts/" || exit 1
+cp -R "$ROOT/scripts/lib" "$DESC_TREE/scripts/lib" || exit 1
+echo "# desc" >"$DESC_TREE/skills/desc/SKILL.md"
+printf '%s\n' '{"skill_name": "desc", "evals": [{"grader": "description", "id": 1, "name": "described-one", "prompt": "p", "expectations": ["e"]}]}' \
+    >"$DESC_TREE/skills/desc/evals/evals.json"
+# The runner reads the tracked files, as the job's checkout has them.
+git -C "$DESC_TREE" init -q && git -C "$DESC_TREE" add -A || exit 1
+printf '%s\n' "$EVAL_STEP" >"$T/run-evals-step.sh"
+if [ -z "$EVAL_STEP" ]; then
+    fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
+        "no step named Run evals"
+else
+    step_rc=0
+    step_out=$(cd "$DESC_TREE" && SKILL=desc bash --noprofile --norc -eo pipefail "$T/run-evals-step.sh" 2>&1) ||
+        step_rc=$?
+    case "$step_out" in
+        *"no case ran: desc: only description cases"*)
+            if [ "$step_rc" -eq 0 ]; then
+                pass "run-evals.yml: the Run evals step passes a skill with only description cases, its log saying no case ran"
+            else
+                fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
+                    "exit $step_rc: $step_out"
+            fi
+            ;;
+        *)
+            fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
+                "exit $step_rc, no 'no case ran: desc:' line: $step_out"
+            ;;
+    esac
+fi
 
 echo ""
 echo "Results: $PASSED passed, $FAILED failed"

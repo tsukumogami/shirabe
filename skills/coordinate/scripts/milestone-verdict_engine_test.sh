@@ -28,6 +28,14 @@
 #      wait, and a checked failure entry, opened with roadmap-status.sh
 #      --reopen --entry, then `opened`, is confirmed by the record step and reaches
 #      pick, which passes over the milestone while its reopen is pending;
+#   3b. with held pull requests on, a milestone whose issue's pull request the
+#      fleet holds goes from `landed` back to `wait` and on to pick by the
+#      step's own words: --confirm puts the done edit on the held pull request
+#      and prints `held-edit`, `deferred` goes back to wait, and once that
+#      pull request merges --confirm settles the verdict. A run that submitted
+#      `recorded` before the merge leaves `record` once --confirm ran after
+#      it, and one whose pull request had merged first submits `recorded`
+#      straight away. No roadmap pull request is opened for the verdict;
 #   4. on the feature run `landed` still opens the Done pull request;
 #   5. the rendered merged_facts directive on the milestone run names the
 #      milestone landing guidance, which carries no status-line pull request
@@ -35,7 +43,7 @@
 #      does; merge_confirm, a check that passes straight through, is rendered
 #      from the compiled template the same way.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/milestone-verdict_engine_test.sh
 set -uo pipefail
@@ -44,7 +52,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
@@ -168,7 +176,7 @@ EOF
 MV=$(cat "$T/mv.md")
 # MV1's holding is merged and waiting for its teardown, as is Feature 1's on
 # the feature run below: each worker has finished, its one Claude job on this
-# host stopped (DC_CLAUDE_HOME, dispatch-common.sh dc_topic_stopped;
+# host stopped (DC_CLAUDE_HOME, worker-join.sh wj_jobs_finished;
 # shirabe#2080).
 export DC_CLAUDE_HOME="$T/claude"
 # A seeded job's listing row (dispatch-common.sh dc_job_row) comes from a
@@ -259,6 +267,111 @@ if open_run milestones "$MV" "$REC" yes; then
     eq "nothing was merged" 0 "$(merges)"
     eq "it holds to wait" wait "$(at --with-data '{"choice":"hold"}')"
 fi
+
+# ---- the milestone run with held pull requests on ---------------------------
+# MV1 and MV2 carry issues #41 and #42, and the fleet holds #9 and #10 for
+# them, each from a branch that started at main. held-read.sh is a stand-in
+# (its own suite covers it); the record, roadmap-status.sh, state-entry.sh,
+# state-confirm.sh and koto are real.
+HMV=$(awk '/^### MV/ { m = substr($2, 3, 1) } { print } /^\*\*Status:\*\*/ { print "**Issue:** acme/widgets#4" m }' "$T/mv.md")
+cat > "$T/held-read" <<'EOF'
+#!/usr/bin/env bash
+n=9; case "$2" in *#42) n=10 ;; esac
+printf 'holder=mine\npr=acme/widgets#%s class=mine silent=no\n' "$n"
+EOF
+# held_pr <n> <issue n> <branch> <fleet>: an open held pull request, recorded.
+held_pr() {
+    db '.branches["acme/widgets"][$b] = $s | .files["acme/widgets"][$b + ":" + $p] = $r
+        | .files["acme/widgets"]["b000000000000000000000000000000000000001:" + $p] = $r
+        | .merge_base["acme/widgets"]["main..." + $b] = "b000000000000000000000000000000000000001"
+        | .prs += [{repo: "acme/widgets", number: $n, title: "feat: the work", body: ("The work.\n\nCloses #" + $i + ".\n\n---\n\nNotes."), state: "OPEN", isDraft: true,
+                    isCrossRepository: false, baseRefName: "main", headRefName: $b, headRefOid: $s, author: "coord"}]' \
+        --argjson n "$1" --arg i "$2" --arg b "$3" --arg p "$RM" --arg r "$HMV" --arg s "c0000000000000000000000000000000000000$(printf %02d "$1")"
+    jq -nc --arg b "$3" --arg i "acme/widgets#$2" --argjson n "$1" '{branch: $b, issue: $i, number: $n, plan: null, repo: "acme/widgets", state: "held"}' > "$T/held.json"
+    (PROG=held-pr; . "$PR/skills/execute/scripts/held/held-lib.sh"; hl_write "$4" "held/acme/widgets/$1.json" < "$T/held.json") > "$T/w.err" 2>&1 \
+        || bad "#$1 is recorded as held" "$(cat "$T/w.err")"
+}
+# held_merge <n>: GitHub merges it; main takes its milestone's done edit.
+held_merge() {
+    local t=MV1; [ "$1" = 10 ] && t=MV2
+    db '.files["acme/widgets"]["main:" + $p] = $r | (.prs[] | select(.number == $n) | .state) = "MERGED"' --argjson n "$1" --arg p "$RM" \
+        --arg r "$(jq -r --arg k "main:$RM" '.files["acme/widgets"][$k]' "$GH_DB" | awk -v t="### $t:" '/^### / { b = index($0, t) == 1 } b && /^\*\*Status:/ { print "**Status:** Done"; next } { print }')"
+}
+verdict_entry() { # verdict_entry <tag> <clauses>: its checked verdict, recorded
+    { printf 'Verdict: %s -- verified\nChecked by: %s\nChecked on: %s\nSource: %s at %s\nWork checked: acme/widgets#9\n\nEvidence:\n1. held -- seen\n' "$1" "$S" "$(date -u +%Y-%m-%d)" "$RM" "$SHA_MAIN"
+      [ "$2" = 1 ] || printf '2. held -- seen\n'
+      printf '\nStrategy fit: fits -- it is the bet\nFollow-ups: none\nChanges needed: none\n'; } > "$T/v.txt"
+    bash "$PS/milestone.sh" check-verdict "$T/hmv.md" "$1" "$T/v.txt" --worker mv1-worker > /dev/null 2>"$T/err" || bad "$1's entry passes check-verdict" "$(cat "$T/err")"
+    as_agent state-entry.sh --kind milestone-verdict --on none --text-file "$T/v.txt" || bad "$1's entry is recorded" "$(cat "$T/w.err")"
+}
+confirm_held() { as_agent roadmap-status.sh --confirm "$1"; printf '%s %s' "$?" "$(head -1 "$T/w.out")"; }
+held_rec() { jq -c --argjson r "$(record_json roadmap "$1")" '$r + {holdings, run, work}' <<<"$REC"; }
+roadmap_prs() { jq '[.prs[] | select(.number != 9 and .number != 10)] | length' "$GH_DB"; }
+run_fleet() { (cd "$WD" && koto context get "$S" fleet_id 2>/dev/null); }
+
+echo "== 3b. landing through a held pull request =="
+printf '%s\n' "$HMV" > "$T/hmv.md"
+chmod +x "$T/held-read"
+export SHIRABE_HELD_PR=on RS_HELD_READ="$T/held-read"
+if open_run held "$HMV" "$(held_rec held)" yes; then
+    FL=$(run_fleet)
+    [ -n "$FL" ] && ok "the run has its fleet" || bad "the run has its fleet" ""
+    held_pr 9 41 feat/list "$FL"; held_pr 10 42 feat/host "$FL"
+    before=$(roadmap_prs)
+    eq "landed goes to roadmap_status" roadmap_status "$(at --with-data '{"event":"landed","unit":"MV1"}')"
+    sleep 1
+    as_agent roadmap-status.sh --unit MV1 --outcome "acme/widgets#9"
+    OUT=$(tick --with-data '{"status":"verdict_owed","unit":"MV1"}')
+    eq "verdict_owed reaches milestone_verdict" milestone_verdict "$(jq -r .state <<<"$OUT")"
+    TXT=$(jq -r '.. | strings' <<<"$OUT")
+    eq "  ... whose text names the command, what it prints and the answer" "yes:yes:yes:" \
+        "$(for w in '--confirm "<tag>"' 'held-edit <url>' 'verdict: deferred'; do grep -qF -- "$w" <<<"$TXT" && printf yes: || printf no:; done)"
+    verdict_entry MV1 2
+    eq "--confirm puts the done edit on the held pull request" "1 held-edit https://github.com/acme/widgets/pull/9" "$(confirm_held MV1)"
+    eq "deferred goes back to wait" wait "$(at --with-data '{"verdict":"deferred"}')"
+    eq "  ... with the verdict still owed" 1 "$(owed_rows MV1)"
+    held_merge 9
+    eq "once it merged, --confirm settles the verdict" 0 "$(confirm_held MV1 | cut -d' ' -f1)"
+    eq "  ... and nothing is owed" 0 "$(owed_rows MV1)"
+    eq "a resume reaches pick" pick "$(at --with-data '{"event":"resume"}')"
+    eq "  ... which reads MV1 done, with no verdict owed" "true false" "$(pick_json | jq -r '.units[] | select(.unit == "MV1") | "\(.done) \(.verdict_owed)"')"
+    eq "it holds to wait" wait "$(at --with-data '{"choice":"hold"}')"
+
+    # MV2's run submits `recorded` while #10 is still open.
+    eq "MV2: landed goes to roadmap_status" roadmap_status "$(at --with-data '{"event":"landed","unit":"MV2"}')"
+    sleep 1
+    as_agent roadmap-status.sh --unit MV2 --outcome "acme/widgets#10"
+    eq "  ... and on to the verdict" milestone_verdict "$(at --with-data '{"status":"verdict_owed","unit":"MV2"}')"
+    verdict_entry MV2 1
+    eq "  ... the done edit goes on #10" "1 held-edit https://github.com/acme/widgets/pull/10" "$(confirm_held MV2)"
+    eq "recorded before the merge holds at record" record "$(at --with-data '{"verdict":"recorded","unit":"MV2"}')"
+    WHY=$(cd "$WD" && koto context get "$S" coord/record_confirm.json 2>/dev/null)
+    jq -r .expectation <<<"$WHY" | grep -qF 'roadmap-status.sh --confirm "MV2"' \
+        && ok "  ... and what it waits for names the command" || bad "  ... and what it waits for names the command" "$WHY"
+    eq "  ... a tick changes nothing while #10 is open" record "$(at)"
+    held_merge 10
+    sleep 1
+    eq "  ... --confirm after the merge settles it" 0 "$(confirm_held MV2 | cut -d' ' -f1)"
+    # Both milestones are done now and their workers still hold rows, so the
+    # run stops at the roadmap's own close, past record and pick.
+    eq "  ... and the next tick leaves record" roadmap_blocked "$(at)"
+    eq "no roadmap pull request was opened for either verdict" "$before" "$(roadmap_prs)"
+    eq "nothing was merged by the run" 0 "$(merges)"
+fi
+# The pull request merged with its done edit before the verdict step's own
+# --confirm: the verdict is settled there and then, and `recorded` goes on.
+if open_run held-late "$HMV" "$(held_rec held-late)" yes; then
+    held_pr 9 41 feat/list "$(run_fleet)"
+    at --with-data '{"event":"landed","unit":"MV1"}' > /dev/null
+    sleep 1
+    as_agent roadmap-status.sh --unit MV1 --outcome "acme/widgets#9"
+    eq "merged first: the verdict step is reached" milestone_verdict "$(at --with-data '{"status":"verdict_owed","unit":"MV1"}')"
+    verdict_entry MV1 2
+    held_merge 9
+    eq "  ... --confirm settles it" 0 "$(confirm_held MV1 | cut -d' ' -f1)"
+    eq "  ... and recorded goes on to pick" pick "$(at --with-data '{"verdict":"recorded","unit":"MV1"}')"
+fi
+unset SHIRABE_HELD_PR RS_HELD_READ
 
 # ---- the feature run --------------------------------------------------------
 FR=$(printf -- '---\nstatus: Active\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n**Dependencies:** None\n**Status:** In progress\n\nThe first.\n\n### Feature 2: second\n**Dependencies:** None\n**Status:** In progress\n\nThe second.\n')

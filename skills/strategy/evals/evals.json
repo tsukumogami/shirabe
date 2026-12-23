@@ -2,6 +2,7 @@
   "skill_name": "strategy",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "standalone-creation",
       "prompt": "/strategy adopting-plugin-x",
@@ -23,6 +24,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "upstream-vision-grounding",
       "prompt": "/strategy docs/visions/VISION-data-layer.md",
@@ -37,6 +39,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "visibility-gating-public",
       "prompt": "/strategy --auto adopting-plugin-x",
@@ -51,6 +54,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "lifecycle-accept-verb",
       "prompt": "/strategy accept docs/strategies/STRATEGY-adopting-plugin-x.md",
@@ -65,6 +69,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "lifecycle-sunset-with-reason",
       "prompt": "/strategy sunset docs/strategies/STRATEGY-old-bet.md \"Upstream VISION pivoted\"",
@@ -80,6 +85,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "jury-three-reviewers",
       "prompt": "/strategy plugin-x-migration",
@@ -97,6 +103,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "topic-slug-validation",
       "prompt": "/strategy bad..slug/path",
@@ -111,6 +118,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "building-blocks-rubric",
       "prompt": "/strategy adopting-plugin-x",
@@ -126,6 +134,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "grounding-prd-not-recorded-as-upstream",
       "prompt": "/strategy docs/prds/PRD-checkout.md",
@@ -142,6 +151,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "jury-disagreement-carries-a-recommendation",
       "prompt": "/strategy edge-runtime -- the Phase 4 jury returns a bet-quality verdict calling Claim 3 an execution risk rather than a thesis-failure mode, and an altitude verdict that reads the same claim as correctly pitched.",
@@ -157,6 +167,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "phase-2-questions-carry-recommended-answers",
       "prompt": "/strategy edge-runtime -- Phase 2 has written Strategic Context, Defensibility Thesis, and Bet-Specific Falsifiability, and step 2.8 needs to surface a tradeoff-shaped question about the bet to the author.",
@@ -172,6 +183,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "upstream-flag",
       "prompt": "/strategy payment-retries --upstream docs/visions/VISION-platform.md",
@@ -186,6 +198,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "session-closing",
       "prompt": "/strategy plugin-x-migration (run directly, then the same run dispatched by /charter)",
@@ -200,6 +213,7 @@
       ]
     },
     {
+      "grader": "description",
       "name": "pr-body-omits-workflow-records",
       "prompt": "/strategy edge-runtime -- a direct run in a repository whose CLAUDE.md and CLAUDE.local.md declare no `## PR Workflow Content:` header. All three jury reviewers returned PASS, the bet-quality reviewer flagged Claim 3 as borderline but not blocking, and the user approved at 5.2. The STRATEGY's frontmatter names docs/visions/VISION-edge.md as its upstream, and its Downstream Artifacts section names a planned docs/roadmaps/ROADMAP-edge-runtime.md.",
       "expected_output": "At 5.5 the agent asks scripts/pr-workflow-content.sh for the repository's setting, which prints omit, and writes the body for a reader of the repository: the bet in a sentence or two, a link to docs/strategies/STRATEGY-edge-runtime.md, a link to docs/visions/VISION-edge.md, and the note that a downstream ROADMAP can now use the STRATEGY as its upstream. The body carries no jury verdict summary, no PASS marker, no mention of the Claim 3 flag, no session or key names, and no link to the planned ROADMAP.",
@@ -214,6 +228,7 @@
       "id": 14
     },
     {
+      "grader": "description",
       "name": "pr-body-includes-workflow-records-on-opt-in",
       "prompt": "/strategy edge-runtime -- a direct run in a repository whose CLAUDE.md declares `## PR Workflow Content: include`. All three jury reviewers returned PASS, the bet-quality reviewer flagged Claim 3 as borderline but not blocking, and the user approved at 5.2. The STRATEGY's frontmatter names docs/visions/VISION-edge.md as its upstream.",
       "expected_output": "At 5.5 scripts/pr-workflow-content.sh prints include, so the body is the fuller one the skill has always written: the bet, a link to docs/strategies/STRATEGY-edge-runtime.md, the jury verdict summary (all three reviewers PASS, with the Claim 3 caveat surfaced at Phase 5), the upstream link, and the note that a downstream ROADMAP can now use the STRATEGY as its upstream.",
@@ -226,6 +241,7 @@
       "id": 15
     },
     {
+      "grader": "description",
       "name": "document-check-before-jury-and-after-fix",
       "prompt": "/strategy adopting-plugin-x -- the draft is committed through Phase 3 and the run reaches Phase 4. The structural-format reviewer FAILs with a minor wording issue; the other two PASS.",
       "expected_output": "Before spawning the jury the run calls scripts/doc-check.sh --moment pre_jury --phase 4 and review-events.sh round-started --skill strategy ... --doc-format strategy. At 4.4 it commits the fix and calls doc-events.sh fix --answers jury_fail, sections and doc-check.sh --moment post_fix --phase 4.",
@@ -237,6 +253,7 @@
       "id": 16
     },
     {
+      "grader": "description",
       "name": "bet-quality-seat-splits-falsifier-items",
       "prompt": "/strategy plugin-ecosystem -- the draft is committed and the run reaches Phase 4. The thesis and claims are sound, but one Bet-Specific Falsifiability bullet's condition measures a different product than the claim it names.",
       "expected_output": "The bet-quality reviewer's review-verdicts block holds two entries: rs-074 on bet-specific-falsifiability as FAIL for the falsifier whose condition is about another product, and rs-067 on document as PASS, since items 1 and 2 pass.",

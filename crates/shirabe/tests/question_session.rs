@@ -757,9 +757,18 @@ fn render_in_an_unattended_session_prints_no_prompt_input() {
 // A need's prompt
 
 fn owner_need(s: &Standin) -> String {
+    owner_need_with(s, None)
+}
+
+/// An owner-addressed need, stored with `options` when given (else with the
+/// default ones `raise` fills in).
+fn owner_need_with(s: &Standin, options: Option<Value>) -> String {
     let mut v = good();
     let o = v.as_object_mut().unwrap();
     o.remove("options");
+    if let Some(opts) = options {
+        o.insert("options".into(), opts);
+    }
     o.insert("need".into(), json!("credential"));
     o.insert(
         "needed".into(),
@@ -774,7 +783,44 @@ fn owner_need(s: &Standin) -> String {
 }
 
 #[test]
-fn the_need_prompt_has_the_stored_question_and_provided_and_declined() {
+fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
+    let s = Standin::new();
+    let identity = owner_need_with(
+        &s,
+        Some(json!([
+            {"label": "I run the install", "reason": "The walkthrough goes on once it is there."},
+            {"label": "Run it in a VM", "reason": "The walkthrough moves to a VM on this host."},
+            {"label": "Skip it", "reason": "The work goes on without the walkthrough."}
+        ])),
+    );
+    let out = s
+        .cmd(&["render", "--need", &identity])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let j = json(&out);
+    let q = &j["prompts"][0]["questions"][0];
+    assert_eq!(
+        q["options"],
+        json!([
+            {"label": "I run the install", "description": "Recommended. The walkthrough goes on once it is there."},
+            {"label": "Run it in a VM", "description": "The walkthrough moves to a VM on this host."},
+            {"label": "Skip it", "description": "The work goes on without the walkthrough."}
+        ])
+    );
+    let text = j["prompts"][0]["text"].as_str().unwrap();
+    assert!(text
+        .contains("Recommended: I run the install -- The walkthrough goes on once it is there."));
+    assert!(text.contains("Alternative: Run it in a VM -- "));
+    assert!(text.contains("Alternative: Skip it -- "));
+    assert!(text.contains("Needed (credential): "));
+    assert!(text.contains("Or answer in your own words."));
+}
+
+#[test]
+fn the_need_prompt_has_the_stored_question_and_the_default_options() {
     let s = Standin::new();
     let identity = owner_need(&s);
     let run = || {
@@ -795,7 +841,7 @@ fn the_need_prompt_has_the_stored_question_and_provided_and_declined() {
         .iter()
         .map(|o| o["label"].as_str().unwrap())
         .collect();
-    assert_eq!(labels, ["Provided", "Declined"]);
+    assert_eq!(labels, ["Done", "Can't do it", "Do it another way"]);
     assert!(q["question"]
         .as_str()
         .unwrap()
@@ -1162,4 +1208,574 @@ fn render_for_the_owner_presents_what_the_session_sent_up_wherever_it_waits() {
     assert!(!s.log()[before..]
         .iter()
         .any(|l| l.starts_with("decisions open")));
+}
+
+// ---------------------------------------------------------------------------
+// A kept answer: koto refused the owner's pick, and the owner is not asked
+// again
+
+/// The owner's question solo raised, waiting on the owner, with koto
+/// refusing every answer's prompt on its `time` check, as koto does.
+fn refusing_question(s: &Standin) -> String {
+    let identity = s.serve("solo", "000000000003", &stored_of(&good()), "");
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the prompt pointer fails the 'time' check: the call came before the question\n",
+    );
+    s.write("fail-exit", "4");
+    identity
+}
+
+fn answer_pick(s: &Standin, identity: &str) -> assert_cmd::Command {
+    let mut c = s.cmd(&[
+        "answer",
+        identity,
+        "--in",
+        "solo",
+        "--call",
+        "toolu_1",
+        "--position",
+        "1",
+    ]);
+    c.env("CLAUDE_CODE_SESSION_ID", HID);
+    c
+}
+
+fn answers(s: &Standin) -> usize {
+    s.writes()
+        .iter()
+        .filter(|l| l.starts_with("decisions answer"))
+        .count()
+}
+
+#[test]
+fn a_pick_koto_refuses_is_kept_and_no_second_answer_is_taken() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    let out = answer_pick(&s, &identity)
+        .assert()
+        .code(4)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("prompt_unverified"), "{j}");
+    let kept = &j["error"]["kept"];
+    assert_eq!(kept["identity"], json!(identity), "{j}");
+    assert_eq!(kept["prompt"], json!(format!("{HID}/toolu_1/1")), "{j}");
+    assert_eq!(kept["check"], json!("time"), "{j}");
+    assert_eq!(j["error"]["root"], json!("solo"), "{j}");
+    assert_eq!(
+        j["error"]["relay_command"],
+        json!(format!(
+            "shirabe question answer {identity} --relayed --in solo"
+        )),
+        "{j}"
+    );
+    assert_eq!(answers(&s), 1);
+
+    // The question is not put to the owner again: a second answer, even with
+    // koto now willing, is refused before koto is asked.
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let out = answer_pick(&s, &identity)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("kept"), "{j}");
+    assert_eq!(j["error"]["kept"]["check"], json!("time"), "{j}");
+    assert_eq!(j["error"]["root"], json!("solo"), "{j}");
+    assert_eq!(answers(&s), 1, "{:?}", s.writes());
+}
+
+#[test]
+fn a_pointer_an_earlier_answer_already_cites_keeps_nothing() {
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000003", &stored_of(&good()), "");
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the prompt pointer fails the 'call-position-reused' check\n",
+    );
+    s.write("fail-exit", "4");
+    let out = answer_pick(&s, &identity)
+        .assert()
+        .code(4)
+        .get_output()
+        .clone();
+    assert!(json(&out.stdout)["error"].get("kept").is_none());
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    s.write(
+        "show-answer.json",
+        json!({"v": 1, "id": "000000000009", "session": "solo", "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
+    );
+    answer_pick(&s, &identity).assert().success();
+}
+
+#[test]
+fn render_and_pending_list_a_kept_answer_and_never_prompt_it() {
+    let s = Standin::new();
+    owner_question(&s);
+    let identity = "sid-solo/000000000003";
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the prompt pointer fails the 'time' check\n",
+    );
+    s.write("fail-exit", "4");
+    answer_pick(&s, identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+
+    let out = s
+        .cmd(&["render", "--person", "owner"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["prompts"].as_array().unwrap().len(), 0, "{j}");
+    let kept = j["kept"].as_array().unwrap();
+    assert_eq!(kept.len(), 1, "{j}");
+    assert_eq!(kept[0]["identity"], json!(identity), "{j}");
+    assert_eq!(kept[0]["root"], json!("solo"), "{j}");
+
+    let out = s
+        .cmd(&["render", identity])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    assert_eq!(json(&out.stdout)["error"]["field"], json!("kept"));
+
+    let out = s
+        .cmd(&["pending", "--in", "solo"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    let open: Vec<&Value> = j["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["identity"] == json!(identity))
+        .collect();
+    assert!(open.is_empty(), "pending lists a kept answer as open: {j}");
+    let kept = j["kept"].as_array().unwrap();
+    assert_eq!(kept.len(), 1, "{j}");
+    assert_eq!(kept[0]["identity"], json!(identity), "{j}");
+    assert_eq!(
+        kept[0]["relay_command"],
+        json!(format!(
+            "shirabe question answer {identity} --relayed --in solo"
+        )),
+        "{j}"
+    );
+}
+
+#[test]
+fn only_the_root_of_the_tree_relays_a_kept_answer() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    // solo was dispatched by worker, and worker by manager, the root.
+    for (child, parent) in [("solo", "worker"), ("worker", "manager")] {
+        s.write(
+            &format!("origin/{child}"),
+            json!({"session": child, "via": null, "origin": {"state": "dispatched", "dispatcher": parent}}).to_string(),
+        );
+    }
+    for wrong in ["solo", "worker"] {
+        let out = s
+            .cmd(&["answer", &identity, "--relayed", "--in", wrong])
+            .assert()
+            .code(1)
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["field"], json!("in"), "{wrong}: {j}");
+        assert_eq!(j["error"]["root"], json!("manager"), "{wrong}: {j}");
+        assert!(
+            j["error"]["message"].as_str().unwrap().contains("manager"),
+            "{j}"
+        );
+    }
+    assert!(
+        !s.writes()
+            .iter()
+            .any(|l| l.starts_with("decisions settle-on-intent")),
+        "{:?}",
+        s.writes()
+    );
+
+    // `--in manager` from a caller that isn't manager is refused: with no
+    // harness session, and from a harness session driving another session.
+    listed_anchor(&s);
+    holds(&s, &["worker"]);
+    for hid in [None, Some(HID)] {
+        let mut c = s.cmd(&["answer", &identity, "--relayed", "--in", "manager"]);
+        match hid {
+            Some(h) => c.env("CLAUDE_CODE_SESSION_ID", h),
+            None => c.env_remove("CLAUDE_CODE_SESSION_ID"),
+        };
+        let out = c.assert().code(1).get_output().clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["field"], json!("in"), "{hid:?}: {j}");
+        assert_eq!(j["error"]["root"], json!("manager"), "{hid:?}: {j}");
+    }
+    assert!(
+        !s.writes()
+            .iter()
+            .any(|l| l.starts_with("decisions settle-on-intent")),
+        "{:?}",
+        s.writes()
+    );
+
+    holds(&s, &["manager"]);
+    let out = s
+        .cmd(&["answer", &identity, "--relayed", "--in", "manager"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["outcome"], json!("settled-on-intent"), "{j}");
+    assert_eq!(j["relayed"], json!(true), "{j}");
+    assert_eq!(
+        j["source_link"],
+        json!(format!("prompt:{HID}/toolu_1/1")),
+        "{j}"
+    );
+    let settle: Vec<String> = s
+        .writes()
+        .into_iter()
+        .filter(|l| l.starts_with("decisions settle-on-intent"))
+        .collect();
+    assert_eq!(settle.len(), 1, "{settle:?}");
+    assert!(
+        settle[0].starts_with("decisions settle-on-intent solo 000000000003 --in manager"),
+        "{settle:?}"
+    );
+    assert!(settle[0].contains("--by session"), "{settle:?}");
+
+    // The kept answer is spent: relaying again finds nothing to relay.
+    let out = s
+        .cmd(&["answer", &identity, "--relayed", "--in", "manager"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    assert_eq!(json(&out.stdout)["error"]["field"], json!("kept"));
+}
+
+#[test]
+fn answer_and_render_refuse_alike_with_nobody_attending() {
+    // The record answer reads isn't there, in a session that reads as
+    // unattended: nobody can be shown attending. render in each form and
+    // answer give the same exit and code.
+    let s = Standin::new();
+    owner_question(&s);
+    for args in [
+        vec!["render", "--person", "owner"],
+        vec!["render", "sid-solo/000000000003"],
+        vec!["render", "--need", "sid-solo/000000000003"],
+        vec![
+            "answer",
+            "sid-solo/000000000003",
+            "--in",
+            "solo",
+            "--call",
+            "toolu_1",
+            "--position",
+            "1",
+        ],
+    ] {
+        let out = s
+            .cmd(&args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "0")
+            .assert()
+            .code(9)
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["code"], json!("no_person_turn"), "{args:?}: {j}");
+    }
+    assert_eq!(answers(&s), 0);
+}
+
+/// `answer` of solo's question with this machine's trust list and the
+/// combined read naming the machine solo raised it on.
+fn answer_across(s: &Standin, raised_on: &str, own: Value) -> assert_cmd::Command {
+    s.fleet_koto();
+    s.write(
+        "trust.json",
+        json!({"v": 1, "machine": "here", "own": own, "trusted": [], "removed": []}).to_string(),
+    );
+    s.fleet(
+        None,
+        &[item(
+            "sid-solo/000000000001",
+            "solo",
+            raised_on,
+            "person:owner",
+        )],
+        &[],
+    );
+    let anchor = format!("anchor-{HID}");
+    s.write(
+        "show-answer.json",
+        json!({"v": 1, "id": "000000000009", "session": anchor, "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
+    );
+    answer_from_harness(s)
+}
+
+#[test]
+fn a_keyless_answer_to_a_question_raised_on_another_machine_is_refused_naming_it() {
+    let s = Standin::new();
+    let out = answer_across(&s, "there", Value::Null)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("there") && msg.contains("koto owner trust"),
+        "{msg}"
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_keyless_answer_on_the_raising_machine_is_recorded() {
+    let s = Standin::new();
+    answer_across(&s, "here", Value::Null).assert().success();
+    assert_eq!(
+        s.writes()
+            .iter()
+            .filter(|l| l.starts_with("decisions answer"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_answer_across_machines_with_an_enrolled_key_is_recorded() {
+    let s = Standin::new();
+    answer_across(&s, "there", json!({"fingerprint": "k1"}))
+        .assert()
+        .success();
+    assert_eq!(
+        s.writes()
+            .iter()
+            .filter(|l| l.starts_with("decisions answer"))
+            .count(),
+        1
+    );
+}
+
+/// A keyless `answer` whose check couldn't read: refused naming the read,
+/// nothing written.
+fn assert_refused_naming(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
+    let out = c.assert().code(1).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains(read), "{msg}");
+    assert!(msg.contains("nothing was recorded"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn an_answer_is_refused_when_the_trust_list_cannot_be_read() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write(
+        "fail",
+        "owner trust|store_locked|the store is locked by another process\n",
+    );
+    assert_refused_naming(&s, &mut c, "koto owner trust --list");
+}
+
+#[test]
+fn a_keyless_answer_is_refused_when_the_combined_read_fails() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write(
+        "fail",
+        "decisions open --person|store_locked|the store is locked by another process\n",
+    );
+    assert_refused_naming(&s, &mut c, "combined read at solo");
+}
+
+#[test]
+fn a_keyless_answer_to_an_unlisted_question_is_refused_when_part_of_the_tree_went_unread() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(
+        None,
+        &[],
+        &[json!({"machine": "host-b", "part": "anchor-far", "reason": "unreachable"})],
+    );
+    assert_refused_naming(&s, &mut c, "couldn't reach anchor-far on host-b");
+}
+
+#[test]
+fn a_keyless_answer_to_an_open_question_the_combined_read_does_not_list_is_refused() {
+    // The combined read reached the whole tree and doesn't list the open
+    // question, and koto names no machine for it, so the key check fails
+    // closed. A closed question it doesn't list is left to koto's own answer
+    // checks; scripts/question-commands_test.sh shows that on real koto.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(None, &[], &[]);
+    assert_refused_naming(
+        &s,
+        &mut c,
+        "doesn't list sid-solo/000000000001, which is still open",
+    );
+}
+
+/// `adopt` with `env` set, its harness record (when given) `fixture` placed
+/// under a harness directory of its own.
+fn adopt_in(s: &Standin, fixture: Option<&str>, env: &[(&str, &str)]) -> std::process::Output {
+    let mut c = s.cmd(&["adopt", "stray", "--under", "top"]);
+    let dir = match fixture {
+        Some(f) => harness(s, f),
+        None => {
+            let d = s.root.join("claude-empty");
+            std::fs::create_dir_all(d.join("projects")).unwrap();
+            d
+        }
+    };
+    c.env("CLAUDE_CONFIG_DIR", &dir)
+        .env("SHIRABE_PRE_ACTION_HOOK", "off");
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    c.output().unwrap()
+}
+
+#[test]
+fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
+    // Adopt has no prompt behind it, so the question guard never checks it:
+    // it refuses (exit 9, nothing linked) wherever the record can't show the
+    // owner typed the latest turn, in every run mode. Before, it refused only
+    // where it could read a record that said no, or in an unattended session,
+    // so with no variables at all, or attended with a harness id whose record
+    // doesn't exist, it wrote the adoption.
+    let attended = [
+        ("CLAUDE_CODE_SESSION_ATTENDED", "1"),
+        ("CLAUDE_CODE_SESSION_ID", HID),
+    ];
+    let cases: Vec<(&str, Option<&str>, Vec<(&str, &str)>)> = vec![
+        ("no variables at all", None, vec![]),
+        (
+            "attended, a harness id with no record",
+            None,
+            attended.to_vec(),
+        ),
+        (
+            "attended, a task notification soon after a typed turn",
+            Some("notify-after-typed"),
+            attended.to_vec(),
+        ),
+        (
+            "attended, another session's message",
+            Some("peer-after-typed"),
+            attended.to_vec(),
+        ),
+        (
+            "attended, a hook's continuation",
+            Some("hook-after-typed"),
+            attended.to_vec(),
+        ),
+        (
+            "attended, a dispatch brief",
+            Some("dispatch-brief"),
+            attended.to_vec(),
+        ),
+        (
+            "unattended, a typed later turn in a record answer can't read",
+            Some("typed-later-turn"),
+            vec![
+                ("CLAUDE_CODE_SESSION_ATTENDED", "0"),
+                ("CLAUDE_CODE_SESSION_ID", HID),
+            ],
+        ),
+        (
+            "KOTO_RUN_MODE unattended",
+            Some("typed-later-turn"),
+            vec![
+                ("KOTO_RUN_MODE", "unattended"),
+                ("CLAUDE_CODE_SESSION_ID", HID),
+            ],
+        ),
+    ];
+    for (what, fixture, env) in cases {
+        let s = Standin::new();
+        let out = adopt_in(&s, fixture, &env);
+        assert_eq!(
+            out.status.code(),
+            Some(9),
+            "{what}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert_eq!(
+            json(&out.stdout)["error"]["code"],
+            json!("no_person_turn"),
+            "{what}"
+        );
+        assert!(
+            s.log().iter().all(|l| !l.starts_with("session link")),
+            "{what}: {:?}",
+            s.log()
+        );
+    }
+
+    // In a turn the owner typed, a koto older than the lifecycle release is
+    // still refused naming the version it needs, with nothing linked.
+    let s = Standin::new();
+    s.write("version", "0.47.0");
+    let out = adopt_in(&s, Some("typed-later-turn"), &attended);
+    assert_eq!(
+        out.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let msg = json(&out.stdout)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(msg.contains("0.47.0") && msg.contains("0.49.0"), "{msg}");
+    assert!(
+        s.log().iter().all(|l| l.starts_with("version")),
+        "{:?}",
+        s.log()
+    );
+
+    // A later turn the owner typed, in an attended session: the link is
+    // written (the stand-in doesn't serve it, so the call is all there is
+    // to see).
+    let s = Standin::new();
+    let out = adopt_in(&s, Some("typed-later-turn"), &attended);
+    assert_ne!(
+        out.status.code(),
+        Some(9),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        s.log()
+            .iter()
+            .any(|l| l.starts_with("session link --adopted-by top stray")),
+        "{:?}",
+        s.log()
+    );
 }

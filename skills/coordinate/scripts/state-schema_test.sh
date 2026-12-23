@@ -28,7 +28,7 @@
 # The match drops a trailing run of `.`, `!`, `?`, `,`, `;` and `:` (R44),
 # and the split takes fences, headings and table lines as R45 says.
 # For the brief intake: brief_candidates on
-# the testdata/brief-golden briefs (17, 21 and 21 sentences, the ones
+# the testdata/brief-golden briefs (17, 20 and 20 sentences, the ones
 # testdata/standing-rules/brief-kept.json lists) and its section rule; the
 # opt-in `## Standing rules` mode (near-miss headings and a fenced one fall
 # back, a CRLF one switches, only the four rule sections count, an empty one
@@ -43,7 +43,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 W=2026-09-26T12:00:00Z
 SHA40=0123456789abcdef0123456789abcdef01234567
@@ -564,7 +564,7 @@ echo "== a brief's rule sentences and the intake's plan =="
 # cands <file>: the brief's candidates, as JSON.
 cands() { jq -R -s -c -L "$HERE" 'include "state-schema"; brief_candidates' "$1"; }
 GOLD="$HERE/testdata/brief-golden"
-eq "brief_candidates keeps 17, 21 and 21 sentences of the golden briefs" "17 21 21" \
+eq "brief_candidates keeps 17, 20 and 20 sentences of the golden briefs" "17 20 20" \
     "$(for f in min leg base; do cands "$GOLD/$f.txt" | jq length; done | tr '\n' ' ' | sed 's/ $//')"
 for f in min leg base; do
     eq "  ... $f.txt's, in order, the ones testdata/standing-rules/brief-kept.json lists" \
@@ -573,7 +573,7 @@ done
 eq "  ... min.txt's first and last" "None beyond what the documents you read record.|Never dispatch your own continuation." \
     "$(cands "$GOLD/min.txt" | jq -r '"\(.[0])|\(.[-1])"')"
 eq "  ... none of them a heading" 0 "$(for f in min leg base; do cands "$GOLD/$f.txt"; done | jq -s '[.[][] | select(test("^#"))] | length')"
-eq "  ... and read whole, the splitter gives 71, 81 and 83" "71 81 83" \
+eq "  ... and read whole, the splitter gives 72, 82 and 84" "72 82 84" \
     "$(for f in min leg base; do jq -R -s -L "$HERE" 'include "state-schema"; file_sentences | length' "$GOLD/$f.txt"; done | tr '\n' ' ' | sed 's/ $//')"
 printf '# Brief: x\n\n## Goal\n\nGoal text.\n\n### Inside\n\nStill the goal.\n\n# Top\n\nA top rule.\n\n## Goal of the lane\n\nNot the goal section.\n\n## Out of scope\n\n- Leave the docs.\n- leave the docs\n\n## Keep-alive\n\nPing.\n' > "$T/brief.md"
 eq "a ### heading starts no section, a # heading ends one, a heading is matched whole, and a sentence comes once" \

@@ -13,6 +13,13 @@
 #
 #   **[#<pr>](https://github.com/<repo>/pull/<pr>)**, <why it is handed over>
 #
+#   (for a deny or confirm whose detail carries `posture`, the fresh read's
+#   merge step, the why names what held it: "ready; held by the gate table:
+#   gate table denies pr-merge: ...", "ready; held by the grant: the grant
+#   holds ...; needs merge-pr", "ready; held by a narrowing row: ...",
+#   "ready; held by a workspace rule: deny Bash(gh pr merge:*)" or "ready;
+#   held by the workspace's settings: ..."; without it, the plain wording)
+#
 #   (for a deny or confirm whose detail carries posture_lookup, the why ends
 #   "; the coordinator's grant lookup was skipped|failed, so this may not be a
 #   real reservation": land-check.sh sets it when niwa is present and the
@@ -108,6 +115,28 @@ if [ "$DV" != "$1" ]; then
 fi
 printf '%s' "$DETAIL" | jq -e '.evidence.status == "ok" and (.message | type) == "string"' >/dev/null \
     || { echo "$PROG: coord/land.json carries no evidence or message; the land check didn't reach them; $RECOVER" >&2; exit 2; }
+
+# A deny or confirm names what held the merge, from the fresh read's merge
+# step that land-check.sh put in the detail as `posture`: the gate table, the
+# grant, a narrowing row, or the workspace (a deny or ask rule, else its
+# settings). A detail whose verdict isn't the sealed one, or that carries no
+# posture, keeps the plain wording.
+if [ "$DV" = "$1" ]; then
+    case "$1" in
+        deny|confirm)
+            HELD=$(printf '%s' "$DETAIL" | jq -r '
+                .posture // {} | select((.why | type) == "string" and .why != "")
+                | (.why | gsub("[[:cntrl:]]"; " ")) as $w
+                | if .source == "gate-table" then "held by the gate table: \($w)"
+                  elif .source == "grant" then "held by the grant: \($w)"
+                  elif .source == "record" then "held by a narrowing row: \($w)"
+                  elif .source == "workspace" then
+                      (if ($w | test("^(deny|ask) ")) then "held by a workspace rule: \($w)"
+                       else "held by the workspace'"'"'s settings: \($w)" end)
+                  else empty end' 2>/dev/null)
+            [ -z "$HELD" ] || WHY="ready; $HELD" ;;
+    esac
+fi
 
 # A reservation read while the grant lookup didn't run is worded as that, not
 # as the workspace's decision alone (land-check.sh's posture_lookup).

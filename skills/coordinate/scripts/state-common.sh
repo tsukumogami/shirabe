@@ -27,7 +27,19 @@ RE_NAME='^[A-Za-z0-9._-]+$'
 # check_worker): a letter or digit, then letters, digits, `.`, `_` or `-`.
 # Every script that holds a topic to its shape uses this one.
 RE_TOPIC='^[A-Za-z0-9][A-Za-z0-9._-]*$'
-RE_LOGIN='^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$'
+# RE_LOGIN (a GitHub login), lib_redact and lib_scrub live in
+# scripts/lib/claim-state.sh, the reading of a unit's claim, which holds the one
+# login pattern every skill checks a login against. Sourced through this
+# file's own path, so a caller's HERE doesn't have to reach it. The path is
+# followed through symlinks first (no readlink -f, which macOS lacks), so a
+# directory of links to these scripts still reaches the repository's library.
+_sc_src=${BASH_SOURCE[0]}
+while [ -L "$_sc_src" ]; do
+    _sc_link=$(readlink "$_sc_src")
+    case $_sc_link in /*) _sc_src=$_sc_link ;; *) _sc_src=$(dirname "$_sc_src")/$_sc_link ;; esac
+done
+. "$(CDPATH='' cd "$(dirname "$_sc_src")/../../../scripts/lib" && pwd)/claim-state.sh" || return 1 2>/dev/null || exit 2
+unset _sc_src _sc_link
 RE_NUM='^[1-9][0-9]*$'
 RE_SHA='^[0-9a-f]{40}$'
 KOTO=${KOTO_BIN:-koto}
@@ -46,20 +58,6 @@ lib_sha256() {
         if command -v sha256sum > /dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1
         else shasum -a 256 < "$1" | cut -d' ' -f1; fi
     } 2> /dev/null
-}
-
-# lib_redact: replace anything shaped like a GitHub token (a ghp_, gho_,
-# ghu_, ghs_ or ghr_ prefix, or github_pat_, then six or more token
-# characters) and drop control characters. The one token rule; lib_scrub and
-# board-lib.sh's bl_scrub differ only in how much text they keep.
-lib_redact() {
-    sed -E 's/(gh[pousr]_[A-Za-z0-9_]{6,}|github_pat_[A-Za-z0-9_]{6,})/[redacted]/g' | tr -d '\000-\010\013\014\016-\037'
-}
-
-# lib_scrub: a gh error quoted inside one diagnostic, redacted and capped at
-# 300 bytes, so it can never carry a credential.
-lib_scrub() {
-    lib_redact | head -c 300
 }
 
 # lib_facts: the run's scope, name and host. From the session's init variables
@@ -103,8 +101,12 @@ lib_valid_date() {
     [ "$d" -le "$max" ]
 }
 
-# ENTRY_MARKER_PREFIX: an outward entry's first line up to its kind, the one
-# definition the entry's poster (state-entry.sh) and its readers share.
+# ENTRY_MARKER_PREFIX: the first line, up to its kind, of an outward entry
+# posted before entries were plain comments. Read only: nothing writes it any
+# more. state-entry.sh's retry, roadmap-status.sh's read of a row from the
+# record's time on GitHub and the legacy importer recognize old comments by
+# it; the coordinator knows its own new comments by the URLs its session
+# keeps under record/posted/<n>.
 ENTRY_MARKER_PREFIX='<!-- coordinator-record-entry v1 kind='
 
 # lib_emit <state> <token> <context-key> <detail-file>: finish a check. Under
@@ -160,7 +162,10 @@ lib_write_guard() {
         3) echo "$PROG: refused: several live $SLUG sessions; restart the run" >&2; exit 10 ;;
         *) lib_die2 "cannot find the live $SLUG session" ;;
     esac
-    out=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 2>/dev/null)
+    # --cited: the live run's owner may move its own run with `koto next --to`
+    # after recording the decision that names the state, citing its escalation
+    # target's answer (SKILL.md; coord-log.sh directed-since).
+    out=$(bash "$HERE/coord-log.sh" directed-since --session "$SESSION" --from 0 --cited 2>/dev/null)
     rc=$?
     case $rc in
         0) ;;
@@ -688,6 +693,98 @@ lib_heading_tag() {
     if [[ $1 =~ $re ]]; then printf '%s %s\n' "$RM_WORD" "${BASH_REMATCH[2]}"; else printf '%s\n' "$1"; fi
 }
 
+# status_row_edit <src> <out> <status>: SRC with TAG's milestone moved to
+# STATUS on a roadmap/v4 roadmap, and nothing else: its block's **Status:**
+# reads STATUS, and so does the Status cell of each row naming TAG in the
+# first table under `## Progress` with a Status column (its first cell the
+# milestone's tag, `Feature N` and `Milestone N` naming each other, followed
+# by its end, `:` or a space). The one edit of a v4 status that --unit,
+# --verdict and --reopen share. Values reach awk through the environment,
+# which takes them as written. TAG's block is HEAD_TAG under RM_SECTION (call
+# lib_roadmap_words first). OUT has LF endings; the caller restores CRLF ones.
+status_row_edit() {
+    local mnum=
+    [[ $HEAD_TAG =~ ^(Feature|Milestone)\ ([0-9]+)$ ]] && mnum=${BASH_REMATCH[2]}
+    tr -d '\r' < "$1" | RS_TAG="$HEAD_TAG" RS_NUM="$mnum" RS_SECTION="## $RM_SECTION" RS_STATUS="$3" awk '
+        BEGIN { tag = ENVIRON["RS_TAG"]; num = ENVIRON["RS_NUM"]; sect = ENVIRON["RS_SECTION"]; status = ENVIRON["RS_STATUS"] }
+        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+        # names(cell): the row names TAG.
+        function names(c,   t, rest) {
+            c = trim(c)
+            if (num != "" && match(c, /^(Feature|Milestone) [0-9]+/)) {
+                t = substr(c, 1, RLENGTH); rest = substr(c, RLENGTH + 1)
+                if (substr(t, index(t, " ") + 1) != num) return 0
+            } else {
+                if (index(c, tag) != 1) return 0
+                rest = substr(c, length(tag) + 1)
+            }
+            return (rest == "" || rest ~ /^[: \t]/)
+        }
+        /^## / {
+            h = $0; sub(/[ \t]+$/, "", h); infeat = (h == sect); inblock = 0
+            inprog = (h == "## Progress") && !tabled; intable = 0; col = 0
+            print; next
+        }
+        infeat && /^### / { inblock = (index($0, "### " tag ": ") == 1); print; next }
+        inblock && /^\*\*Status:\*\*/ { print "**Status:** " status; next }
+        inprog && /^\|/ {
+            n = split($0, c, "|")
+            if (!intable) {
+                intable = 1
+                for (i = 2; i < n; i++) if (trim(c[i]) == "Status") col = i
+                if (col) tabled = 1
+                print; next
+            }
+            if (col && col < n && trim(c[2]) !~ /^:?-+:?$/ && names(c[2])) {
+                # A row that already reads STATUS, struck through or not, stays.
+                v = c[col]; gsub(/~~/, "", v)
+                if (trim(v) == status) { print; next }
+                c[col] = " " status " "
+                line = c[1]; for (i = 2; i <= n; i++) line = line "|" c[i]
+                print line; next
+            }
+            print; next
+        }
+        inprog && intable { intable = 0; if (col) inprog = 0 }
+        { print }' > "$2" || return 1
+}
+# lib_roadmap_regen <in> <out> <name>: the roadmap IN with everything that
+# repeats a milestone's status brought in line with the milestone's own
+# section: on v4 the Progress rows, and on every version the generated table
+# and graph (`shirabe roadmap populate`, run on a copy called NAME). A
+# milestone landed through its held pull request leaves them behind, since
+# that pull request changes only its own section. roadmap-status.sh corrects
+# them after such a landing and roadmap-held.sh at the close-out. Keeps CRLF
+# endings. Returns 1 with the reason on stderr. Sets RM_SCHEMA, RM_SECTION,
+# RM_WORD and HEAD_TAG: run it in a subshell to keep them.
+lib_roadmap_regen() {
+    local d id st crlf=0 rc=1 ok=1
+    d=$(mktemp -d "${TMPDIR:-/tmp}/roadmap-regen.XXXXXX") || return 1
+    grep -q $'\r$' "$1" && crlf=1
+    while :; do
+        tr -d '\r' < "$1" > "$d/$3" || break
+        lib_roadmap_words "$d/$3"
+        if [ "$(lib_status_family "$RM_SCHEMA")" = v4 ]; then
+            lib_roadmap_features "$d/$3" > "$d/features.json" || { echo "cannot read the milestones" >&2; break; }
+            jq -r '.[] | select((.status // "") != "") | [.id, .status] | @tsv' "$d/features.json" > "$d/rows" || break
+            while IFS=$'\t' read -r id st; do
+                HEAD_TAG=$(lib_heading_tag "$id")
+                status_row_edit "$d/$3" "$d/row" "$st" && cat "$d/row" > "$d/$3" || { ok=0; break; }
+            done < "$d/rows"
+            [ "$ok" = 1 ] || { echo "cannot write the Progress rows" >&2; break; }
+        fi
+        # A roadmap without the generated sections has no table or graph.
+        ! { grep -q '^## Implementation Issues[ \t]*$' "$d/$3" && grep -q '^## Dependency Graph[ \t]*$' "$d/$3"; } \
+            || (cd "$d" && shirabe roadmap populate "$3" > /dev/null 2> "$d/err") \
+            || { echo "shirabe roadmap populate failed: $(lib_scrub < "$d/err" | tr '\n' ' ')" >&2; break; }
+        if [ "$crlf" = 1 ]; then sed 's/$/\r/' "$d/$3" > "$2"; else cat "$d/$3" > "$2"; fi || break
+        rc=0
+        break
+    done
+    rm -rf "$d"
+    return "$rc"
+}
+
 # lib_roadmap_features <roadmap.md>: the items under the roadmap's items
 # section (lib_roadmap_words: `## Milestones` on roadmap/v3 and v4,
 # `## Features` otherwise), as a JSON array in source order: {number, id,
@@ -732,8 +829,8 @@ lib_heading_tag() {
 #      free-prose roadmap mentions one in passing) names nothing.
 #   8. `issue` is the `**Issue:**` value when it is a recorded pointer,
 #      `<owner>/<repo>#<n>` (skills/roadmap/scripts/roadmap-issues.sh writes
-#      it), and null otherwise: no line, or a line naming only the
-#      repository the issue will land in.
+#      it), and null otherwise: no line, or any other value, such as an
+#      older bare `<owner>/<repo>`, which pairs nothing.
 # `dependencies` is those positions, ascending, each once. A paragraph over
 # 4096 bytes fails the read: non-zero, the item's tag on stderr, prefixed by
 # the caller's PROG. So does a status table lib_status_load refuses.
@@ -870,22 +967,25 @@ lib_report_pr() {
 }
 
 # LIB_ARRIVAL_EVENTS: the wait events that tell a unit it has new state to
-# verify: a worker's report, a leg's arrival, and a director's hold or lift
-# message (docs/designs/DESIGN-director-alignment-review.md). Named once, as a
-# coord-log.sh --where alternation; every other event that carries a unit
-# (progress, merged, a quiet tick, a retire) keeps the meaning it has.
-LIB_ARRIVAL_EVENTS='report|leg|director-hold'
+# verify: a worker's report, a leg's arrival, a director's hold or lift
+# message (docs/designs/DESIGN-director-alignment-review.md), and a checks
+# finish the wait's watcher saw (docs/designs/current/DESIGN-cf1-manager-wait.md).
+# Named once, as a coord-log.sh --where alternation; every other event that
+# carries a unit (progress, merged, a quiet tick, a retire) keeps the meaning
+# it has.
+LIB_ARRIVAL_EVENTS='report|leg|director-hold|checks'
 
 # lib_unreported_arrival: did the run's latest arrival (wait evidence whose
 # event is in LIB_ARRIVAL_EVENTS) come after its latest entry into
 # report_facts? A report and a leg pass report_facts on their way to verify;
 # an arrival that carried no report doesn't, so the report_facts capture is an
 # older report's. Returns 0 with ARRIVAL_UNIT set to its `unit` evidence
-# (empty when it named none); 1 when the latest arrival went through
-# report_facts, or there is none. Exits 2 on a failed read.
+# (empty when it named none) and ARRIVAL_EVENT to its event; 1 when the
+# latest arrival went through report_facts, or there is none. Exits 2 on a
+# failed read.
 lib_unreported_arrival() {
     local ev ent rc seq
-    ARRIVAL_UNIT=
+    ARRIVAL_UNIT= ARRIVAL_EVENT=
     ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where "event=$LIB_ARRIVAL_EVENTS" 2> /dev/null)
     rc=$?
     case $rc in 0) ;; 1) return 1 ;; *) lib_die2 "cannot read the session log" ;; esac
@@ -896,6 +996,7 @@ lib_unreported_arrival() {
     [[ $seq =~ ^[0-9]+$ ]] || lib_die2 "the wait evidence has no sequence"
     [ "$seq" -gt "${ent%% *}" ] || return 1
     ARRIVAL_UNIT=$(printf '%s' "$ev" | jq -r '.fields.unit // "" | tostring') || lib_die2 "the wait evidence is not JSON"
+    ARRIVAL_EVENT=$(printf '%s' "$ev" | jq -r '.fields.event // "" | tostring') || lib_die2 "the wait evidence is not JSON"
     return 0
 }
 
@@ -932,18 +1033,24 @@ lib_row_merged() {
     printf '%s' "$1" | jq -e '((.verified_head // "") != "") and ((.pull_request // "") == "")' > /dev/null
 }
 
-# lib_worker_finished <row-json>: has the row's worker finished, so it has
-# nothing left to report? The pair lib_row_merged reads doesn't say so alone:
+# lib_worker_finished <row-json> [<identity-json-file>]: has the row's
+# worker finished, so it has nothing left to report? The pair lib_row_merged
+# reads doesn't say so alone:
 # a worker that goes on past its unit's first merged pull request keeps that
 # Verified head and a blank Pull request cell until it links the next one
 # (shirabe#2080). A leg-bound row's worker has finished when its leg is no
 # longer open (resolved or abandoned), read from this host's request store
-# (koto request get; KOTO_BIN names koto); a message row's when every Claude
-# job of its worker on this host has finished (dispatch-common.sh
-# dc_topic_stopped, under DC_CLAUDE_HOME, default $HOME/.claude). A leg this
-# store doesn't hold, a failed read, or no job seen here is not finished: the
-# worker is treated as live. The handover's live set and the reconcile
-# report's teardown read it beside lib_row_merged; a merged row (the pair)
+# (koto request get; KOTO_BIN names koto); a message row's when niwa's
+# listing reads its worker gone (worker-join.sh wj_liveness, the other
+# holdings' kept identities claimed) or when the Claude jobs on this host
+# that pair with its worker are all finished (wj_jobs_finished, under
+# DC_CLAUDE_HOME, default $HOME/.claude). With <identity-json-file>
+# (rs_record's <out>.identity, {worker: identity}) the row is paired by its
+# kept identity. The caller opens the worker-join step (wj_open) first;
+# without one the listing reads unknown and only the jobs decide. A leg this
+# store doesn't hold, a failed read, an unknown worker with no finished job,
+# or no job seen here is not finished: the worker is treated as live. The
+# handover's live set reads it beside lib_row_merged; a merged row (the pair)
 # whose worker has finished is merged and waiting only for its teardown.
 lib_worker_finished() {
     local rp req leg out
@@ -956,8 +1063,16 @@ lib_worker_finished() {
             printf '%s' "$out" | jq -e --arg l "$leg" '(.legs[$l].disposition // "") | IN("resolved", "abandoned")' > /dev/null
             ;;
         *)
-            declare -F dc_topic_stopped > /dev/null || . "$HERE/dispatch-common.sh" || return 1
-            dc_topic_stopped "${DC_CLAUDE_HOME:-$HOME/.claude}" "$(printf '%s' "$1" | jq -r '.worker // ""')"
+            declare -F wj_jobs_finished > /dev/null || . "$HERE/worker-join.sh" || return 1
+            local row=$1 w claimed='[]'
+            w=$(printf '%s' "$row" | jq -r '.worker // ""') || return 1
+            if [ -n "${2:-}" ]; then
+                row=$(printf '%s' "$row" | jq -c --slurpfile id "$2" --arg w "$w" \
+                    'if ($id[0][$w] // null) != null then . + {identity: $id[0][$w]} else . end') || return 1
+                claimed=$(jq -c --arg w "$w" '[to_entries[] | select(.key != $w) | .value | objects]' "$2") || return 1
+            fi
+            wj_liveness "$row" "$claimed" | jq -e '.liveness == "gone"' > /dev/null && return 0
+            wj_jobs_finished "$row"
             ;;
     esac
 }
@@ -994,49 +1109,113 @@ lib_link_merge_frees() {
         and ($ep == "work-on" or (((.verified_head // "") != "") and $ep != "execute"))' > /dev/null
 }
 
-# lib_parked <holdings-json-file> <out>: the Holdings rows as a JSON array,
-# each with `parked` and `merged` set. A row is parked when it has a Verified
-# head and its pull request is open and not a draft (gh pr view in the linked
-# repository). A row is merged when lib_row_merged holds (a confirmed merge
-# cleared the cell and keeps the row until its worker's teardown), or when
-# its linked pull request reads MERGED and lib_link_merge_frees holds: a merge
-# made before a handover, by a person or while no coordinator ran takes no
-# slot either, though the usual path still confirms it and retires the unit.
-# The pull request is read only for a row with a Verified head or one
-# lib_link_merge_frees allows. A row is also marked `stopped` when its
-# worker's Claude jobs on this host are all finished (dispatch-common.sh
-# dc_topic_stopped, under DC_CLAUDE_HOME, default $HOME/.claude): a worker
-# stopped past its handoff, say, is kept until its pull request merges, but
-# nothing runs for it, so it takes no slot under the cap whatever its pull
-# request's state (shirabe#1419). With no job seen here the row isn't
-# stopped. The stopped mark is set beside parked and merged, not in place of
-# them: it takes a row out of the active count only, and a row that is both
-# stopped and parked still counts as parked. A row that is neither parked,
-# merged nor stopped is active. Local
-# agents never have a row, so they are never counted. Returns 2 on a failed
-# read.
+# LIB_JQ_ACTIVE: jq's `lib_active`, true of a lib_parked row that holds a slot
+# under the cap. pick-facts.sh and deferral-check.sh count with it, so their
+# active counts agree.
+LIB_JQ_ACTIVE='def lib_active: (.parked | not) and (.merged | not) and (.stopped | not) and (.liveness != "gone");'
+
+# lib_parked <holdings-json-file> <out> [<identity-json-file>]: the Holdings
+# rows as a JSON array, each with `parked` and `merged` set. GitHub is read
+# once for every row, through worker-join.sh wj_pr_refresh (the run's
+# repositories are the host, $REPO, and the rows' Repo values), into
+# <out>.refresh, and each row carries its own refresh as `refresh`, {branch,
+# pr, pr_state, is_draft, candidates, verdict, stale}. A row is parked when it
+# has a Verified head and the pull request the refresh reads for it (the
+# linked one, or the one a link or replace verdict names) is open and not a
+# draft. A row is merged when lib_row_merged holds (a confirmed merge cleared
+# the cell and keeps the row until its worker's teardown), or when the
+# refresh reads its linked pull request MERGED and lib_link_merge_frees
+# holds: a merge made before a handover, by a person or while no
+# coordinator ran takes no slot either, though the usual path still confirms
+# it and retires the unit. When lib_link_merge_frees doesn't hold, the
+# worker still has work for the unit (a scoping-ahead row, a multi-pr plan's
+# first pull request), so a merged-outside verdict reads same. A stale
+# refresh (a read that failed, was late, or wasn't made) changes neither
+# mark: the row is parked or merged only by the record's own pair, and so
+# keeps its slot. A GitHub read never fails this function. A row is also
+# marked `stopped` when the
+# Claude jobs on this host that pair with its worker are all finished and at
+# least one was seen (worker-join.sh wj_jobs_finished, under DC_CLAUDE_HOME,
+# default $HOME/.claude: paired by the kept session name or Claude session
+# id, else by the full topic): a worker stopped past its handoff, say, is
+# kept until its pull request merges, but nothing runs for it, so it takes no
+# slot under the cap whatever its pull request's state (shirabe#1419). With
+# no job seen here, two workers' jobs matching its topic, or a failed read,
+# the row isn't stopped. The stopped mark is set beside parked and merged,
+# not in place of them: it takes a row out of the active count only, and a
+# row that is both stopped and parked still counts as parked. Each row also
+# gets `liveness` (live, gone or unknown) and its `reason`, from
+# worker-join.sh wj_liveness: the step opens in the directory <out> is in, so
+# the listing is read once for every row. A gone worker, one a good listing
+# no longer shows, holds no slot either, and a row whose listing couldn't
+# be read (unknown) keeps its slot. With <identity-json-file> (rs_record's
+# <out>.identity, {worker: identity}), each row is paired by its kept
+# identity; without, by its topic, with the rows every other holding's kept
+# identity pairs with left out. A row
+# paired by its topic alone whose one match wj_storable takes gets a line
+# {worker, identity} in <out>.store, the identity that row gives; the caller
+# decides whether to keep it (pick-facts.sh does).
+# A row that is neither parked, merged, stopped nor gone is active
+# (LIB_JQ_ACTIVE, above). Local agents never have a row, so they are never
+# counted. Returns 2 when jq or the step fails.
 lib_parked() {
-    local n i row vh pr st mg sp
-    declare -F dc_topic_stopped > /dev/null || . "$HERE/dispatch-common.sh" || return 2
+    local n i row vh pr st mg sp lv claimed rf
+    declare -F wj_jobs_finished > /dev/null || . "$HERE/worker-join.sh" || return 2
+    # The step's listing cache goes in the caller's own directory, beside <out>.
+    wj_open "$(dirname "$2")" || return 2
     n=$(jq length "$1") || return 2
+    # GitHub first, under the step's budget, then niwa's listing below.
+    wj_pr_refresh "$(cat "$1")" "$(jq -c --arg h "${REPO:-}" '[$h, (.[] | .repo // empty | strings)] | map(select(. != ""))' "$1")" \
+        "$2.refresh" || return 2
     : > "$2.rows"
+    : > "$2.store"
     i=0
     while [ "$i" -lt "$n" ]; do
         row=$(jq -c --argjson i "$i" '.[$i]' "$1")
+        if [ -n "${3:-}" ]; then
+            row=$(printf '%s' "$row" | jq -c --slurpfile id "$3" '(.worker // "") as $w
+                | if ($id[0][$w] // null) != null then . + {identity: $id[0][$w]} else . end') || return 2
+        fi
         vh=$(printf '%s' "$row" | jq -r '.verified_head // ""')
-        pr=$(printf '%s' "$row" | jq -r '.pull_request // ""')
+        rf=$(jq -c --argjson i "$i" '.[$i] | del(.worker)' "$2.refresh") || return 2
+        pr=$(printf '%s' "$rf" | jq -r '.pr_state')
         st=false mg=false
         lib_row_merged "$row" && mg=true
-        if lib_pr_link "$pr" && { [ -n "$vh" ] || lib_link_merge_frees "$row"; }; then
-            gh pr view "$LINK_NUM" --repo "$LINK_REPO" --json state,isDraft > "$2.pr" 2> /dev/null < /dev/null || return 2
-            st=$(jq -r --arg vh "$vh" 'if $vh != "" and .state == "OPEN" and .isDraft == false then "true" else "false" end' "$2.pr") || return 2
-            if jq -e '.state == "MERGED"' "$2.pr" > /dev/null && lib_link_merge_frees "$row"; then
+        if [ -n "$vh" ] && [ "$pr" = OPEN ] && printf '%s' "$rf" | jq -e '.is_draft == false' > /dev/null; then
+            st=true
+        fi
+        if [ "$pr" = MERGED ]; then
+            if lib_link_merge_frees "$row"; then
                 mg=true
+            else
+                # The worker still has work for the unit: its merge is the
+                # run's own course, not an end outside it.
+                rf=$(printf '%s' "$rf" | jq -c 'if .verdict == "merged-outside" then .verdict = "same" else . end') || return 2
             fi
         fi
+        # Stopped by the holding's own Claude jobs (wj_jobs_finished): a
+        # failed read (2) leaves it not stopped, like no job seen (1).
         sp=false
-        dc_topic_stopped "${DC_CLAUDE_HOME:-$HOME/.claude}" "$(printf '%s' "$row" | jq -r '.worker // ""')" && sp=true
-        printf '%s' "$row" | jq -c --argjson p "$st" --argjson m "$mg" --argjson s "$sp" '. + {parked: $p, merged: $m, stopped: $s}' >> "$2.rows"
+        wj_jobs_finished "$row" && sp=true
+        claimed='[]'
+        if [ -n "${3:-}" ]; then
+            claimed=$(jq -c --arg w "$(printf '%s' "$row" | jq -r '.worker // ""')" \
+                '[to_entries[] | select(.key != $w) | .value | objects]' "$3") || return 2
+        fi
+        lv=$(wj_liveness "$row" "$claimed") || return 2
+        # A holding paired by its topic alone (no kept dispatch id or
+        # instance name) whose one match wj_storable takes keeps that row's
+        # identity from now on: it goes to <out>.store for the caller to write.
+        if printf '%s' "$lv" | jq -e '.liveness == "live"' > /dev/null \
+            && ! printf '%s' "$row" | jq -e -L "$HERE" 'include "state-schema";
+                   (.identity // {}) | identity_clean | has("dispatch_id") or has("instance_name")' > /dev/null \
+            && wj_storable "$(printf '%s' "$lv" | jq -c '.row')" "${CLAUDE_CODE_SESSION_ID:-}"; then
+            jq -nc --arg w "$(printf '%s' "$row" | jq -r '.worker // ""')" \
+                --argjson i "$(wj_row_identity "$(printf '%s' "$lv" | jq -c '.row')" "$WJ_OWN_ROOT")" \
+                '{worker: $w, identity: $i}' >> "$2.store" || return 2
+        fi
+        printf '%s' "$row" | jq -c --argjson p "$st" --argjson m "$mg" --argjson s "$sp" --argjson lv "$lv" --argjson rf "$rf" \
+            '. + {parked: $p, merged: $m, stopped: $s, liveness: $lv.liveness, reason: $lv.reason, refresh: $rf}' >> "$2.rows" || return 2
         i=$((i + 1))
     done
     jq -s -c '.' "$2.rows" > "$2" || return 2
@@ -1128,3 +1307,31 @@ lib_findings_owed() {
 # The one reader of the record's state, whichever store the run is on
 # (state-read.sh); every script that sources this file gets it.
 [ -n "${RS_LOADED:-}" ] || . "$HERE/state-read.sh"
+
+# The run's own takes, coord/takes.json: take-check.sh's header has its shape.
+# These need the caller's ctx_get, ctx_put and $T.
+takes_load() { ctx_get coord/takes.json "$T/takes.json" || echo '[]' > "$T/takes.json"; }
+# takes_add <issue> <action> <login>: append an entry, unless the issue's
+# latest entry already records the same action.
+takes_add() {
+    takes_load
+    jq -c --arg i "$1" --arg a "$2" --arg l "$3" --arg t "$(lib_now)" '
+        if ([.[] | select(.issue == $i)] | last | .action) == $a then .
+        else . + [{issue: $i, action: $a, login: $l, time: $t}] end' "$T/takes.json" > "$T/takes.new" \
+        || lib_die2 "coord/takes.json is not a JSON array"
+    ctx_put coord/takes.json "$T/takes.new"
+}
+# owed <issue>: the login this run took or adopted <issue> under, when no
+# later entry released or kept it; prints nothing otherwise.
+owed() {
+    takes_load
+    jq -r --arg i "$1" '[.[] | select(.issue == $i and (.action | IN("took", "adopted", "released", "kept")))] | last
+        | if . != null and (.action | IN("took", "adopted")) then .login else empty end' "$T/takes.json" || lib_die2 "coord/takes.json is not a JSON array"
+}
+# takes_keep <issue>: the login's assignment is another session's now, so
+# nothing is owed back for it.
+takes_keep() {
+    local l
+    l=$(owed "$1") || exit 2
+    [ -z "$l" ] || takes_add "$1" kept "$l"
+}

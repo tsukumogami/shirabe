@@ -17,7 +17,8 @@
 # repository secret is involved, and stops it on the way out. The server
 # binds ports 9000 and 9001, which is why the list entry is `alone`.
 #
-# The suite skips with exit 0 when an input is missing. So before it runs,
+# The suite skips itself (exit 87) when an input is missing, which this script
+# reports as a failure, like any other non-zero exit. So before it runs,
 # this script checks that each release's binary reports the release it is
 # named for, printing each, and that the bucket answers a listing; and after
 # it, requires one clean summary line per release of KOTO_RELEASES.
@@ -141,7 +142,7 @@ export CONTRACT_S3_BUCKET=koto-contract
 export CONTRACT_KOTO_PREINDEX="$SHIRABE_KOTO_PINS/$KOTO_PREINDEX_RELEASE/koto"
 count=0
 for v in $KOTO_RELEASES; do
-    # CONTRACT_KOTO_0_48_0 for 0.48.0: the names the suite reads.
+    # CONTRACT_KOTO_0_49_0 for 0.49.0: the names the suite reads.
     export "CONTRACT_KOTO_${v//./_}=$SHIRABE_KOTO_PINS/$v/koto"
     count=$((count + 1))
 done

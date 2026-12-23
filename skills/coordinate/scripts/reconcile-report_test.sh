@@ -26,7 +26,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/reconcile-report.sh"
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 PASS=0
 FAIL=0
@@ -286,6 +286,45 @@ facts "[$(holding pm "[$HF,$PROM]" '{"return_path":"leg req1:deliver","pull_requ
 HM='{"kind":"host","status":"ok","state":"missed","reads":2,"read_at":"2026-09-27T09:58:00Z"}'
 facts "[$(holding gone "[$HM,$(printf '%s' "$PROM" | jq -c '.source = "refused"')]" '{"return_path":"leg req1:deliver","pull_request":"","verified_head":""}')]" | report \
   | jq -e '.holdings[0].next_code == "read_again"' >/dev/null && ok "a spent leg whose worker wasn't found is read again, not replaced" || bad "a spent leg with no worker found"
+# The same with a linked open pull request (shirabe#2759): a leg resolved by
+# a refused koto init, or by a retired batch's cancellation promoted as a
+# failure, is replaced while the worker reads live; gone or unread is not.
+PO=$(jq -nc --arg h "$VH" '{kind: "pr", status: "ok", state: "OPEN", head: $h, draft: false, read_at: "t"}')
+LREF='{"kind":"leg","status":"ok","disposition":"resolved","source":"refused","result":"refused:origin-mismatch","read_at":"t"}'
+LCAN='{"kind":"leg","status":"ok","disposition":"resolved","source":"explicit","result":"failure","read_at":"t"}'
+HNV='{"kind":"host","status":"not_verified","reason":"listing-failed","read_at":"t"}'
+LROW='{"return_path":"leg req1:deliver","pull_request":"[#9](https://github.com/o/r/pull/9)","verified_head":""}'
+for lg in "$LREF" "$LCAN"; do
+    nm=$(printf '%s' "$lg" | jq -r .source)
+    facts "[$(holding lk "[$PO,$HF,$lg]" "$LROW")]" | report \
+      | jq -e '.holdings[0].next_code == "replace_leg" and ([.table[] | select(.session == "lk") | .kind] == ["Ongoing"])' >/dev/null \
+      && ok "a linked holding whose leg was spent early ($nm) and whose worker reads live: replace the leg" \
+      || bad "a linked holding whose leg was spent early ($nm) and whose worker reads live: replace the leg"
+    facts "[$(holding lk "[$PO,$HM,$lg]" "$LROW")]" | report \
+      | jq -e '.holdings[0].next_code == "wait"' >/dev/null \
+      && ok "a linked holding whose leg was spent early ($nm), worker gone: no replace_leg" \
+      || bad "a linked holding whose leg was spent early ($nm), worker gone: no replace_leg"
+    facts "[$(holding lk "[$PO,$HNV,$lg]" "$LROW")]" | report \
+      | jq -e '.holdings[0].next_code == "wait"' >/dev/null \
+      && ok "a linked holding whose leg was spent early ($nm), worker unread: no replace_leg" \
+      || bad "a linked holding whose leg was spent early ($nm), worker unread: no replace_leg"
+    facts "[$(holding lk "[$PO,$lg]" "$LROW")]" | report \
+      | jq -e '.holdings[0].next_code == "wait"' >/dev/null \
+      && ok "a linked holding whose leg was spent early ($nm), no host read: no replace_leg" \
+      || bad "a linked holding whose leg was spent early ($nm), no host read: no replace_leg"
+done
+facts "[$(holding lk "[$PO,$HF,$PROM]" "$LROW")]" | report \
+  | jq -e '.holdings[0].next_code == "wait"' >/dev/null \
+  && ok "a linked holding with a promoted result and a live worker waits" || bad "a linked holding with a promoted result and a live worker waits"
+PM=$(printf '%s' "$PO" | jq -c '.state = "MERGED"'); PC=$(printf '%s' "$PO" | jq -c '.state = "CLOSED"')
+facts "[$(holding lk "[$PM,$HF,$LREF]" "$LROW")]" | report | jq -e '.holdings[0].next_code == "teardown"' >/dev/null \
+  && ok "a merged pull request is torn down, not re-legged" || bad "a merged pull request is torn down, not re-legged"
+facts "[$(holding lk "[$PC,$HF,$LREF]" "$LROW")]" | report | jq -e '.holdings[0].next_code == "decide"' >/dev/null \
+  && ok "a closed pull request is decided, not re-legged" || bad "a closed pull request is decided, not re-legged"
+PNV='{"kind":"pr","status":"not_verified","reason":"timeout"}'
+facts "[$(holding lk "[$PNV,$HF,$LREF]" "$LROW")]" | report \
+  | jq -e '.holdings[0].next_code == "read_again"' >/dev/null \
+  && ok "an unread linked pull request is read again, not re-legged" || bad "an unread linked pull request is read again, not re-legged"
 LBAD='{"kind":"leg","status":"not_verified","reason":"request store not on this host"}'
 out=$(facts "[$(holding a "[$P,$LBAD]")]" | report)
 printf '%s' "$out" | jq -e '.holdings[0].leg == null and (.not_verified | any(.what == "a: leg" and .reason == "request store not on this host"))' >/dev/null \
@@ -756,6 +795,38 @@ eq_s "  ... and is listed under not verified with its reason" \
     "$(printf '%s' "$got" | jq -c '.not_verified[] | select(.what | startswith("the misbehavior findings"))')"
 eq_s "  ... and the text says it was not read" "- Not read: misbehavior.sh read --open exited 2: gh: Server Error (HTTP 502) (not verified)." \
     "$(printf '%s' "$got" | render | sed -n '/^## Misbehavior findings$/{n;p;}')"
+
+echo "== set aside at a takeover =="
+got=$(facts '[]' | jq -c '.set_aside = ["holdings:moved-1", "notes:all"]' | report)
+eq_s "the report names what nobody has settled" '["holdings:moved-1","notes:all"]' "$(printf '%s' "$got" | jq -c '.set_aside')"
+md=$(printf '%s' "$got" | render)
+grep -qx '## Set aside at a takeover, not settled yet' <<<"$md" && grep -qxF -- '- `holdings:moved-1`' <<<"$md" && grep -qF 'set-aside.sh --session <run> --settle <item>' <<<"$md" \
+  && ok "  ... and the text lists it with the command that settles one" || bad "  ... and the text lists it with the command that settles one" "$md"
+got=$(facts '[]' | report)
+eq_s "facts with nothing set aside give no key" "absent" "$(printf '%s' "$got" | jq -r 'if has("set_aside") then "present" else "absent" end')"
+grep -q 'Set aside at a takeover' <<<"$(printf '%s' "$got" | render)" && bad "  ... and no heading" || ok "  ... and no heading"
+
+echo "== inferred rules awaiting review =="
+# The start report lists the inferred rule rows no person has reviewed, under
+# their own heading with the --review command; facts with none give no key
+# and no heading, so the report reads as before.
+IR='[{"standing":"s2","what":"Keep one lane per feature.","rule_kind":"standing"},{"standing":"s5","what":"Rebase onto main before 2026-12-20.","rule_kind":"snapshot"},{"standing":"bogus","what":"x"}]'
+got=$(facts '[]' | jq -c --argjson r "$IR" '.inferred_review = $r' | report)
+eq_s "the report carries each unreviewed inferred row, a malformed one dropped" \
+    '[{"standing":"s2","what":"Keep one lane per feature.","rule_kind":"standing"},{"standing":"s5","what":"Rebase onto main before 2026-12-20.","rule_kind":"snapshot"}]' \
+    "$(printf '%s' "$got" | jq -c '.inferred_review')"
+md=$(printf '%s' "$got" | render)
+grep -qx '## Inferred rules awaiting review' <<<"$md" \
+  && grep -qxF -- '- `s2` (standing): Keep one lane per feature.' <<<"$md" \
+  && grep -qxF -- '- `s5` (snapshot): Rebase onto main before 2026-12-20.' <<<"$md" \
+  && grep -qF 'state-stored-set.sh --review <id> confirm|change|retire' <<<"$md" \
+  && ok "  ... and the text lists them under their heading with the review command" \
+  || bad "  ... and the text lists them under their heading with the review command" "$md"
+got=$(facts '[]' | report)
+eq_s "facts with no inferred_review give no key" "absent" "$(printf '%s' "$got" | jq -r 'if has("inferred_review") then "present" else "absent" end')"
+md=$(printf '%s' "$got" | render)
+grep -q 'Inferred rules awaiting review' <<<"$md" \
+  && bad "  ... and no heading" "$md" || ok "  ... and no heading"
 
 echo "== purity =="
 EMPTYBIN=$(mktemp -d) || exit 1

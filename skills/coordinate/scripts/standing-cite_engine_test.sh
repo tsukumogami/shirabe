@@ -65,11 +65,13 @@
 #
 # The owner's answers come from recorded harness sessions, as
 # standing-provenance_engine_test.sh records them, in a folder of their own
-# under the account's .claude/projects/, removed at exit.
+# under .claude/projects/ in the account home scripts/lib/test-account-home.sh
+# picks, removed at exit. Where it picks none, each case that needs a record
+# prints a SKIP line.
 #
 # Needs koto, jq, git and, for criteria 7 and 8, a shirabe with `question
 # answer` (SHIRABE_BIN, else the tree's target/release/shirabe, else PATH);
-# SKIPs (exit 0) without koto, which run-tests.sh --engine turns into a
+# skips itself (exit 87) without koto, which run-tests.sh --engine turns into a
 # failure.
 # Usage: bash skills/coordinate/scripts/standing-cite_engine_test.sh
 set -uo pipefail
@@ -82,7 +84,7 @@ unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 REAL_KOTO=$(command -v koto)
 ORIG_PATH=$PATH
@@ -91,13 +93,22 @@ ORIG_PATH=$PATH
 # suite needs the real koto, so PATH is rebuilt below.
 . "$HERE/testdata/test-lib.sh"
 T=$(cd -P "$T" && pwd -P) || exit 1
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=
+. "$REPO_ROOT/scripts/lib/test-account-home.sh"
 ktg_on_exit '[ -z "$RECORDS" ] || { chmod -R u+rwx "$RECORDS"; rm -rf "$RECORDS"; }; case "$T" in */coordinate-test.*) rm -rf "$T" ;; esac'
 SHIRABE=
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
 elif [ -x "$REPO_ROOT/target/release/shirabe" ]; then SHIRABE="$REPO_ROOT/target/release/shirabe"
 else SHIRABE=$(command -v shirabe); fi
+# Where the owner's harness records go: scripts/lib/test-account-home.sh.
+records_home_choose "$T" "$REAL_KOTO" "$SHIRABE"
+case $? in
+    0) ;;
+    1) bad "the harness records" "$RECORDS_WHY" ;;
+    *) echo "FAIL: $RECORDS_WHY; no case ran"; exit 1 ;;
+esac
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-standing-cite-test || { echo "FAIL: $RECORDS_WHY; no case ran"; exit 1; }
+fi
 unset KOTO_STORE KOTO_COMPILED_HASH NIWA_BIN CLAUDE_CODE_SESSION_ID NIWA_LOOKUP_SECONDS FORGE_READ_SECONDS KOTO_BIN
 export HOME="$T/home" KOTO_HOME="$T/home/.koto" GIT_CEILING_DIRECTORIES="$T"
 mkdir -p "$HOME" "$T/bin" "$T/fake" "$T/kbin" "$T/mode"
@@ -296,6 +307,32 @@ view() { jq "$@" "$T/view.json" 2>&1; }
 # sid <session>: the session id koto lists for it.
 sid() { koto session list 2> /dev/null | jq -r --arg n "$1" '[.[] | select(.id == $n) | .session_id][0] // empty'; }
 jstr() { jq -n --arg s "$1" '$s'; }
+# unfenced_continues <succ> <pred>: a continues relation from SUCC to PRED
+# with no fence, written straight into SUCC's store: the key
+# koto/links/continues/<pred> and its manifest entry, which is what
+# `context list --prefix koto/links/continues/` reads. koto no longer makes
+# one (`--continues` requires `--supersede`) and refuses `context add` under
+# koto/, so the suite writes it as an older koto's plain --continues left it:
+# no fence on PRED and no marker naming SUCC.
+unfenced_continues() {
+    local dir body hash size
+    dir=$(koto session dir "$1" 2> "$T/udir.err") && [ -d "$dir" ] \
+        || { needf "$1's session directory: $(cat "$T/udir.err")"; return 1; }
+    body=$(jq -nc --arg p "$2" --arg id "$(sid "$2")" --arg w "$WD" \
+        '{v: 1, session: $p, session_id: $id, workspace: $w, prefix: null, at: "2026-10-20T09:00:00.000Z"}')
+    mkdir -p "$dir/ctx/koto/links/continues" && printf '%s' "$body" > "$dir/ctx/koto/links/continues/$2" \
+        || { needf "cannot write $1's continues key"; return 1; }
+    if command -v sha256sum > /dev/null 2>&1; then hash=$(printf '%s' "$body" | sha256sum | cut -d' ' -f1)
+    else hash=$(printf '%s' "$body" | shasum -a 256 | cut -d' ' -f1); fi
+    size=$(printf '%s' "$body" | wc -c | tr -d ' ')
+    { [ -f "$dir/ctx/manifest.json" ] && cat "$dir/ctx/manifest.json" || echo '{"keys": {}}'; } \
+        | jq --arg k "koto/links/continues/$2" --arg h "$hash" --argjson n "$size" \
+            '.keys[$k] = {created_at: "2026-10-20T09:00:00.000Z", size: $n, hash: $h, writer: "koto"}' \
+            > "$T/manifest.new" && mv "$T/manifest.new" "$dir/ctx/manifest.json" \
+        || { needf "cannot add $1's continues key to its manifest"; return 1; }
+    [ "$(cd "$WD" && koto context list "$1" --prefix koto/links/continues/ 2>/dev/null | jq -c .)" = "[$(jstr "koto/links/continues/$2")]" ] \
+        || needf "koto doesn't list $1's continues key to $2"
+}
 
 # The owner's answers (standing-provenance_engine_test.sh's harness records).
 RULE_YES="Merge nothing after Friday noon."
@@ -335,11 +372,7 @@ harness_id() {
 oanswer() {
     local h now
     ANS_S='' ANS_ID=''
-    if [ -z "$RECORDS" ]; then
-        mkdir -p "$ACCOUNT_HOME/.claude/projects" || { needf "cannot make $ACCOUNT_HOME/.claude/projects"; return 1; }
-        RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-standing-cite-test.XXXXXX") \
-            || { RECORDS=; needf "mktemp under the account's .claude/projects failed"; return 1; }
-    fi
+    [ -n "$RECORDS" ] || { needf "no folder for the harness records"; return 1; }
     "$SHIRABE" question render "$1" > "$T/render.out" 2> "$T/render.err" || { needf "render $1: $(cat "$T/render.err")"; return 1; }
     # The call must come no earlier than the question was raised.
     sleep 1
@@ -430,12 +463,14 @@ if ! (cd "$WD" && koto decisions show "$D" "$DID") > "$T/probe.out" 2> "$T/probe
 fi
 
 # D2 takes D over; D's decision REASON_REV is reversed from D2 through the
-# fence; D3 continues D2 with no fence.
+# fence; D3 continues D2 with no fence (unfenced_continues, since koto makes
+# no unfenced relation any more).
 koto init "$D2" --template "$T/t.md" --continues "$D" --supersede > /dev/null 2> "$T/init.err" || needf "D2 supersedes D: $(cat "$T/init.err")"
 decide "$D2" --by session --reason "$REASON_D2" --subject what=tag; D2ID=$DECID
 koto decisions reverse "$D" "$DREV" --in "$D2" --by session --reason "the freeze is lifted" > "$T/rev" 2> "$T/rev.err" \
     || needf "the reversal of $D $DREV from D2: $(cat "$T/rev" "$T/rev.err")"
-new_session "$D3" --continues "$D2"
+new_session "$D3"
+unfenced_continues "$D3" "$D2"
 decide "$D3" --by session --reason "$REASON_D3" --subject what=verdict; D3ID=$DECID
 [ -z "$WHY" ] || stop "the directors' chain is built" "${WHY#; }"
 
@@ -457,7 +492,7 @@ wtry "$M" --standing rule --what "$REASON_D2" --source "decision $D2 $D2ID"
 written "M's row citing D2's session decision, after D2 took D over"
 rules "$M" --id "$(last_id "$M")" > "$T/view.json" 2> "$T/view.err"
 need "  ... it reads dispatcher-said, in force, owner D2, as D's does" "dispatcher-said|in-force|$D2" "$(view -r '"\(.class)|\(.status)|\(.owner)"')"
-# Real koto writes no marker for a plain --continues, so the hop past D2 to
+# An unfenced continues relation has no marker, so the hop past D2 to
 # D3 is the wrapper's: one koto would follow and can't confirm.
 mode_clear
 jq -nc --arg d "$D" --arg d3 "$D3" '{successor: {name: $d3, id: "stand-in-successor"}, confirmed: false,
@@ -585,9 +620,11 @@ written "a What equal to the whole reason but for case, whitespace and a trailin
 crit "6. a session decision is cited by its whole 300-byte reason under the normalized match: that What writes, and its first 200 characters are refused, 65, nothing written"
 
 # ---- the owner's answers -----------------------------------------------------
-ANS_OK='' ANS_OK_ID='' HANDLE=''
+ANS_OK='' ANS_OK_ID='' HANDLE='' OWNER_SKIP=''
 if [ -z "$SHIRABE" ] || ! "$SHIRABE" question answer --help > /dev/null 2> "$T/probe.err"; then
     OWNER_WHY="no shirabe with \`question answer\` (SHIRABE_BIN, target/release/shirabe or PATH); build the branch's (cargo build --release)"
+elif [ -z "$RECORDS" ]; then
+    OWNER_WHY='' OWNER_SKIP=1
 else
     OWNER_WHY=
     if oraise cite-marked && oanswer "$QID" Yes "$A"; then
@@ -601,6 +638,7 @@ else
 fi
 
 # ---- 7 ----------------------------------------------------------------------
+SKIPS7=$RECORD_SKIPS
 empty_standing "$M"
 wtry "$M" --standing go-ahead --on "Feature 1" --what "$REASON_D" --owner "$D" --source "decision $D $DID"
 written "a go-ahead citing D's decision, its Owner D"
@@ -609,7 +647,9 @@ need "  ... it reads owner D" "$D" "$(view -r .owner)"
 empty_standing "$M"
 wtry "$M" --standing go-ahead --on "Feature 1" --what "$REASON_D" --owner "the human" --source "decision $D $DID"
 refused "  ... with another Owner" 65 "the Owner isn't koto's decider of $D $DID, $D:"
-if [ -n "$OWNER_WHY" ]; then
+if [ -n "$OWNER_SKIP" ]; then
+    skip_record "7. the go-ahead citing the owner's verified answer, its Owner the handle koto records"
+elif [ -n "$OWNER_WHY" ]; then
     needf "the person decision's half: $OWNER_WHY"
 else
     empty_standing "$M"
@@ -627,9 +667,10 @@ for src in inferred "inferred brief worker sha256:$(printf '%064d' 1)" "pinned w
     wtry "$M" --standing go-ahead --on "Feature 1" --what "$REASON_D" --owner "$D" --source "$src"
     need "a go-ahead with the uncited Source ${src%% *}: a usage error" "64|yes" "$RC|$NOTHING"
 done
-crit "7. a go-ahead citing a decision writes when its Owner is koto's decider, the deciding session or the owner's handle, and reads that owner; another Owner exits 65 naming the decider; an uncited Source form on an event kind exits 64"
+crit "7. a go-ahead citing a decision writes when its Owner is koto's decider, the deciding session or the owner's handle, and reads that owner; another Owner exits 65 naming the decider; an uncited Source form on an event kind exits 64$(records_skipped_since "$SKIPS7")"
 
 # ---- 8 ----------------------------------------------------------------------
+SKIPS8=$RECORD_SKIPS
 empty_standing "$M"
 readrow "$M" "decision $O $OJ" "$RULE_YES"
 OJ_WHY=$(view -r .why)
@@ -641,7 +682,9 @@ if [ "$XS" = 1 ]; then
     wtry "$M" --standing rule --what "$REASON_REV" --source "decision $D $DREV"
     refused "D's decision D2 reversed" 65 "reads dispatcher-said, but koto reads it reversed, not in effect"
 fi
-if [ -n "$OWNER_WHY" ]; then
+if [ -n "$OWNER_SKIP" ]; then
+    skip_record "8. the owner's verified answer to a marked question, written owner-said"
+elif [ -n "$OWNER_WHY" ]; then
     needf "the owner's answer's regression line: $OWNER_WHY"
 else
     wtry "$M" --standing rule --what "$RULE_YES" --source "decision $ANS_OK $ANS_OK_ID"
@@ -649,7 +692,7 @@ else
     rules "$M" --id "$(last_id "$M")" > "$T/view.json" 2> "$T/view.err"
     need "  ... it reads owner-said" owner-said "$(view -r .class)"
 fi
-crit "8. the writer accepts only owner-said or dispatcher-said in effect: a person judgment (inferred), a decision koto doesn't hold (unreadable) and a dispatcher-said decision koto reads reversed exit 65 naming the class and the why; the owner's verified marked answer still writes, owner-said"
+crit "8. the writer accepts only owner-said or dispatcher-said in effect: a person judgment (inferred), a decision koto doesn't hold (unreadable) and a dispatcher-said decision koto reads reversed exit 65 naming the class and the why; the owner's verified marked answer still writes, owner-said$(records_skipped_since "$SKIPS8")"
 
 # ---- 9 ----------------------------------------------------------------------
 empty_standing "$M"

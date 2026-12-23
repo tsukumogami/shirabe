@@ -120,11 +120,19 @@ acted on it. Empty or absent, the brief has no such section.
 `grant` is what the worker is dispatched holding: the named authorities for
 the landing steps the brief hands it to take itself (`merge-pr`,
 `close-issue`, `cut-release`), left out or empty when it hands it none.
-`own`, which takes your own grant as `niwa authority check` reported it, is
-what the `--successor` mode (`dispatch-worker.sh --session <run>
---successor`, its input in `successor_input.json`) sets for the successor it
-dispatches; a `coordinate` brief naming your own scope is refused there,
-naming that mode. `dispatch-worker.sh` passes
+`own`, which takes your own grant as a fresh `niwa authority check` reads it
+at the dispatch, is what the `--successor` mode (`dispatch-worker.sh
+--session <run> --successor`, its input in `successor_input.json`) sets for
+the successor it dispatches; a `coordinate` brief naming your own scope is
+refused there, naming that mode. Before a dispatch that passes any
+authority, `own` or a named list, `dispatch-worker.sh` reads your grant once
+through `posture-read.sh` and records the read on the run's authority
+entries; a dispatch passing none reads nothing. That read, not the one made
+at the start, is what `own` resolves from, so a grant niwa widened or
+narrowed since then is what the successor gets. A named authority the read
+shows you don't hold is refused before launch, naming it, and so is any
+authority when the read fails or times out; nothing is launched, and the
+run dispatches again once `wait` is ticked with `event: resume`. `dispatch-worker.sh` passes
 it to `niwa dispatch` as `--grant`, with your instance as `--parent-from`, when
 the installed niwa takes those flags, and replaces it with what the launch
 asked for, so the brief's Goal carries one `Named authority:` line that names
@@ -139,6 +147,28 @@ that a merge, close or release its grant doesn't cover goes back to you in a
 report. The
 grant is never wider than your own: niwa refuses one that is, and the
 refusal is reported, never retried wider.
+
+A grant can carry a reason, and `own` hands your direct grants' reasons to
+the successor the way niwa takes them. A reason that came through a role
+(`reason_source: role` in your check) isn't passed: the successor reads the
+role's reason live in its own check, so it's never also sent at dispatch. A
+reason you were dispatched with (`reason_source: dispatch`, from
+`niwa dispatch --grant-reason`) is passed on as one
+`--grant-reason <authority>=<reason>` per authority, only for an authority
+that also goes on `--grant`, and only when `niwa dispatch --help` lists the
+flag. The reason comes from that same fresh read of your grant and nowhere
+else: never this brief, the handoff, an earlier brief or a worker's output.
+Before it goes on the command line it is cleaned (escape sequences, control
+and format characters and bidirectional overrides dropped, line breaks
+collapsed, cut at 200 characters) and passed as a single argument, never
+through a shell string. A reason that looks like a credential isn't passed at
+all; stderr names its authority, never its text. When the help lacks the
+flag, the successor is dispatched as before, stderr says so, and the brief's
+Goal gets a line saying it holds no reason for its direct grants
+(`reasons_unpassed`, which dispatch-worker.sh writes). A reason is optional:
+a grant with none passes nothing and says nothing. A reason grants nothing,
+and it is visible to the session, its transcript and its process list, so
+it must never hold a credential.
 
 `role` is the role of a coordinator the brief starts (entry point
 `coordinate`), `manager` or `director`. It is written by
@@ -252,10 +282,20 @@ discipline coordinator for the surface), shows the invocation with
 `--koto-leg` when the worker reports through a request leg, and adds the
 settings-file line and the keep-alive note.
 
+The worker's prompt carries one thing the brief doesn't: `--fleet=<id>`,
+your session's `fleet_id`, after any `--koto-leg` on the invocation of a
+`/scope`, `/deliver`, `/execute` or `/work-on` worker. `dispatch-worker.sh`
+adds it, minting the id on your first dispatch when you have none, so you
+and the workers you dispatch share one fleet. A `/coordinate` lane gets none,
+since its opener takes no `--fleet`. The holding row doesn't carry the id,
+and it never reaches GitHub.
+
 ## The Dispatcher on the Message Path
 
 A worker on a request leg is joined to your run by the leg. A worker on the
-message path has no leg. When its entry point's own opener takes
+message path has no leg. A `/coordinate` worker gets its open step on either
+path: on its `coordinate` leg the invocation carries `--koto-leg`, so the same
+command binds the leg and records the brief. When its entry point's own opener takes
 `--dispatched-by`, it opens its session with your run as its dispatcher, and
 its brief tells it how: the Goal names your run as
 `dispatcher_session: <your run>` and shows the exact command, with
@@ -265,6 +305,10 @@ its brief tells it how: the Goal names your run as
 |-------------|-------------|
 | `/coordinate` | `coordinate-open.sh --plugin-root ... --dispatched-by <your run> --brief '<path>' "$ARGS_DIR/args.json"`, in place of the open its skill shows |
 | `/explore`, `/decision`, `/release` | `skill-session.sh open <skill> <topic> --dispatched-by <your run>`, in place of the open its skill shows |
+
+Since shirabe#2680 a first dispatch of `/explore`, `/decision` or `/release`
+opens a leg, and the skill answers it at its close; its worker reaches the
+message path, and this row, only when a re-brief moves it off its leg.
 
 `--brief <path>` names the file the brief is written to,
 `<workspace root>/.niwa/dispatch-briefs/<topic>.md`, single-quoted.
@@ -467,7 +511,10 @@ you raised that is still open.
 
 When a person asks what is waiting, run `/shirabe:pending`: it lists what
 waits at and below your session and what waits on the owner, and puts the
-owner's questions to them only in a turn they typed.
+owner's questions to them only in a turn they typed. The question tool blocks
+your session while a prompt is open, so that is one bounded pass, never a
+standing wait: what the person doesn't answer stays on the record, and you go
+back to your work.
 
 <On a successor's coordinate brief with unseen owner answers: an "Owner
 answers not yet marked seen" section, one line per answer.>

@@ -74,13 +74,31 @@
 # host before the fence and has exited, `absent` when none ran here, and
 # `unobserved` when the old run's session names another host as its last
 # writer (koto's version.json), whose watches no ring here reaches, or a
-# watch found here still runs 5 seconds on. `leg_wake=supported` on koto
+# watch found here still runs 5 seconds on. `set_aside=<section>:<row>,...`
+# follows those two when the copied record held rows or keys this version
+# can't read: each was moved, as it was written, to the new run's
+# coord/set-aside.json before anything else was read or written there
+# (state-write-core.sh, core_fit_carried), and a later resume or plain carry of
+# the run prints what is still there. `leg_wake=supported` on koto
 # 0.31.0 and later, which follows supersede events when it rings a request's
 # principals, so a leg an earlier member opened wakes the new run's watch;
 # `unsupported` on an older koto, which still takes the run over. The skill
-# arms `koto request watch --session <new>` from the printed `session=`
-# before the first tick; no script can start a watch whose wake reaches the
-# agent. The same opener run again from
+# arms `wait-watch.sh --session <new>`, whose slices are koto request
+# watches, from the printed `session=` before the first tick; no script can
+# start a watch whose wake reaches the agent. Once the new run holds its
+# route, each open question waiting on the old run (a question passed up to
+# it, or a worker's question to the anchor that held it, once koto reads that
+# anchor as taken over) is carried to the new
+# run with one koto `carried` event (carry_questions, below), so
+# /shirabe:pending lists it once, waiting on the new run, with its original
+# raiser and age, and nothing raises it again; a question the old run raised
+# keeps its holder. It prints `questions_carried=<n>` and, when koto refused
+# or didn't count a carry, `questions_left=<identities>`, each one's reason
+# and the carry to run by hand on stderr; `unknown` among them when koto, at
+# 0.54.1 or older, couldn't list the anchor's questions, which stay behind.
+# A carry that fails never fails the takeover: the fence is taken and the new
+# run already holds the record, so the question just keeps waiting on the old
+# run. The same opener run again from
 # this session finds the new run its own and resumes it, printing
 # `outcome=resumed` and writing nothing. One cut short after any step
 # converges on the same command run again: before the fence nothing was
@@ -294,7 +312,10 @@
 # join, and coord/predecessor names it for this skill's readers. A carry
 # writes both as soon as it lands; a write that fails twice is said on stderr
 # and the run goes on. Runs opened before the join held the earlier run as a
-# dispatched-by link, and the readers still accept that link.
+# dispatched-by link, and the readers still accept that link. A carry also
+# writes one key in the run it carried, coord/carried-by naming the new run
+# (carry_point), so a question from a worker the carried run dispatched goes
+# to the new run; a carry that fails after writing it takes it back.
 #
 # --brief <path> names the brief file a dispatched start was given
 # (render-brief.sh puts it on the brief's opener line). It is checked before
@@ -378,6 +399,8 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
+HELD_SETTING_SH="$HERE/../../../scripts/held-setting.sh"
 KOTO_OPEN="$HERE/../../../scripts/koto-open.sh"
 WORDING="$HERE/coordinate-open.wording.tsv"
 KOTO="${KOTO_BIN:-koto}"
@@ -469,6 +492,41 @@ join_pred() {
             || echo "coordinate-open: $1's $k naming $2 wasn't written (two attempts); $1 is open but outside $2's hierarchy, so koto may reclaim it on its own schedule" >&2
     done
 }
+# carry_point: a carry's forward pointer. coord/carried-by in the run carried
+# ($CARRY_FROM) names the new run ($SESSION), written whole with no newline.
+# A worker the carried run dispatched still names it as its dispatcher, and
+# chain/parent is written only in the new run, so without this key `shirabe
+# question raise` from that worker finds a cancelled dispatcher with no
+# successor and steps past it to its dispatcher. The raise reads the key only
+# for a cancelled dispatcher. Written after the copy is checked and before
+# cancel_others, so the pointer is in place when the run is cancelled. A
+# cancel_others that fails before the source's own cancel landed takes it
+# back (carry_unpoint), so a failed carry leaves the source as it was; once
+# the source is cancelled the pointer stays, since the new run then holds
+# its record (carry_keep). A key already there from an earlier carry of
+# the same run is replaced. A write that fails is said on stderr and the
+# carry stands: those workers' questions go to the carried run's dispatcher.
+CARRY_POINTED=
+carry_point() {
+    printf '%s' "$SESSION" | "$KOTO" context add "$CARRY_FROM" coord/carried-by > /dev/null 2>&1 \
+        || printf '%s' "$SESSION" | "$KOTO" context add "$CARRY_FROM" coord/carried-by > /dev/null 2>&1 \
+        || { echo "coordinate-open: $CARRY_FROM's coord/carried-by naming $SESSION wasn't written (two attempts); a question from a worker $CARRY_FROM dispatched goes to $CARRY_FROM's dispatcher, not to $SESSION" >&2; return 0; }
+    CARRY_POINTED=1
+}
+# carry_keep: the carried run is cancelled (or was never live here), so the
+# new run is the one holding its record and the pointer stays, whatever
+# cancel_others meets after it. carry_unpoint: take back carry_point's key
+# when cancel_others fails before the carried run's own cancel landed (the
+# list failed, or a cancel failed first or was its own). A removal that
+# fails is said, naming the command; the key is read only once its run is
+# cancelled.
+carry_keep() { CARRY_POINTED=; }
+carry_unpoint() {
+    [ -n "$CARRY_POINTED" ] || return 0
+    "$KOTO" context remove "$CARRY_FROM" coord/carried-by < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: $CARRY_FROM's coord/carried-by still names $SESSION, though the carry failed; remove it with koto context remove $CARRY_FROM coord/carried-by" >&2
+    CARRY_POINTED=
+}
 # link_route <run> [<predecessor>]: write the run's route. A --dispatched-by
 # naming a session outside this scope is the route; one naming a run of
 # this scope (a successor's brief names the run it continues) isn't, and
@@ -498,6 +556,114 @@ link_route() {
         return 0
     done
     dl_link "$KOTO" "$run" "$to" || true
+}
+# carry_questions <run> <predecessor>: a takeover's questions. Each open
+# question waiting on the predecessor is carried to the new run with one koto
+# `carried` event:
+#
+#   koto decisions carry --in <raiser> --to session:<run>
+#       --reason "the run <pred> was replaced by <run>" --by=session -- <raiser> <id>
+#
+# Waiting on the predecessor means either of two addressees:
+#
+#   - session:<pred>, a question passed up to the run, read with `koto
+#     decisions open --at <pred>`;
+#   - anchor:<an anchor holding pred> (pred's koto/links/held-by/<anchor>
+#     links), a worker's question to its manager: a worker the run
+#     dispatched sits under that anchor and addresses it. These are read at
+#     the new run, `koto decisions open --at <run>`, which lists one only once
+#     koto reads the anchor as taken over by the new run (every live run it
+#     held handed to <run>, or the anchor closed; koto after 0.54.1). So a
+#     question is never carried away from an anchor still holding a live run
+#     of its own, and an older koto, which lists none, carries none.
+#
+# koto's read at the new run already lists both beside it; the carry is what
+# lets the new run act on one. koto lets a run answer or pass up a question
+# addressed to a run it continues, but not yet one addressed to the anchor
+# its predecessor sat under, while a carry written in the raiser's session
+# counts. The carried question waits on the new run, keeps its raiser and its
+# raise time (its age), and is never raised a second time. The event is
+# recorded in the raiser's own session, since koto judges a carry's writer on
+# read and counts only the raiser, a session continuing it, or one on its
+# dispatcher chain: the new run continues the predecessor, not the raiser,
+# and the predecessor is fenced. A write koto stores without counting
+# (`counts` false) moved nothing and is a failure too. A question already
+# waiting on the new run (a re-run after a crash) isn't listed again. A
+# question the predecessor raised waits on its own holder (the person or the
+# run's route), not on the predecessor, so it isn't carried: the new run
+# continues its raiser and acts on its answer as the predecessor would have,
+# and koto's combined read names the new run as its raiser now
+# (`raised_by_now`). Runs after link_route, since koto refuses a destination
+# outside the raiser's fleet tree and the route is what places the new run in
+# it. Prints questions_carried=<n>, and questions_left=<ids> (comma-separated)
+# when any question couldn't be carried, each with koto's reason on stderr. A
+# carry that fails never fails the start: the fence is taken and the new run
+# holds the record, so the question stays where it was, waiting on the
+# predecessor or its anchor, and the same carry can be written by hand. A read
+# of the predecessor's questions that fails says so on stderr and carries
+# nothing; a read of its anchor, or of the anchor's questions at the new run,
+# that fails says so and carries only the run's. A koto of 0.54.1 or older
+# can't list the anchor's questions at the new run at all: the opener says so
+# on stderr and prints `unknown` among questions_left, since what waits on the
+# anchor wasn't read and stays there.
+koto_lists_anchor() {
+    "$KOTO" version < /dev/null 2> /dev/null | head -n 1 \
+        | awk '{ split($2, v, "."); exit !(v[1] > 0 || v[2] > 54 || (v[2] == 54 && v[3] > 1)) }'
+}
+carry_questions() {
+    local run=$1 pred=$2 out list q id did raiser n=0 left="" why anchor at_run
+    if ! list=$("$KOTO" decisions open --at "$pred" < /dev/null 2> "$T_ERR") \
+        || ! jq -e '.questions | arrays' <<< "$list" > /dev/null 2>&1; then
+        why=$(printf '%s\n' "$list" | cat - "$T_ERR" | tr -s '\t\n' '  ')
+        echo "coordinate-open: the questions waiting on $pred couldn't be read, so none was carried to $run: ${why:0:400}" >&2
+        printf 'questions_carried=0\n'
+        return 0
+    fi
+    list=$(jq -c --arg p "$pred" '.questions[] | select(.addressee.kind == "session" and .addressee.name == $p)' <<< "$list")
+    # The anchors that held the predecessor (its koto/links/held-by/<anchor>
+    # links, read directly: `koto session origin` names no anchor for a run
+    # with a dispatched-by link, which every lane manager has), and what
+    # waits on them that koto lists at the new run.
+    if ! anchor=$("$KOTO" context list "$pred" --prefix koto/links/held-by/ < /dev/null 2> "$T_ERR" \
+            | jq -r '.[]? | strings | ltrimstr("koto/links/held-by/")' 2> /dev/null); then
+        echo "coordinate-open: the anchor holding $pred couldn't be read, so no question waiting on it was carried to $run: $(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)" >&2
+        anchor=
+    fi
+    anchor=$(printf '%s\n' "$anchor" | grep -vxF -- "$pred" | grep -v '^$')
+    if [ -n "$anchor" ] && ! koto_lists_anchor; then
+        echo "coordinate-open: the questions waiting on $(printf '%s' "$anchor" | tr '\n' ' ')(the anchor that held $pred) were not moved to $run: koto lists them at a new run only from 0.54.2, and this koto is $("$KOTO" version 2> /dev/null | head -n 1 | cut -c1-80); they stay where they were" >&2
+        left=unknown
+    elif [ -n "$anchor" ]; then
+        if at_run=$("$KOTO" decisions open --at "$run" < /dev/null 2> "$T_ERR") \
+            && jq -e '.questions | arrays' <<< "$at_run" > /dev/null 2>&1; then
+            at_run=$(jq -c --arg a "$anchor" '($a | split("\n")) as $as | .questions[] | select(.addressee.kind == "anchor" and (.addressee.name as $n | $as | index($n)))' <<< "$at_run")
+            list=$(printf '%s\n%s\n' "$list" "$at_run" | jq -c -s 'map(select(type == "object")) | unique_by(.identity) | .[]')
+        else
+            why=$(printf '%s\n' "$at_run" | cat - "$T_ERR" | tr -s '\t\n' '  ')
+            echo "coordinate-open: the questions waiting on $(printf '%s' "$anchor" | tr '\n' ' ')(the anchor that held $pred) couldn't be read at $run, so none of them was carried: ${why:0:400}" >&2
+        fi
+    fi
+    while IFS= read -r q; do
+        [ -n "$q" ] || continue
+        id=$(jq -r .identity <<< "$q") did=$(jq -r .id <<< "$q") raiser=$(jq -r .session <<< "$q")
+        if out=$("$KOTO" decisions carry --in "$raiser" --to "session:$run" --reason "the run $pred was replaced by $run" \
+                --by=session -- "$raiser" "$did" < /dev/null 2> "$T_ERR") \
+            && jq -e '.counts == true' <<< "$out" > /dev/null 2>&1; then
+            n=$((n + 1))
+            continue
+        fi
+        if jq -e '.counts == false' <<< "$out" > /dev/null 2>&1; then
+            why="the carry was stored in $raiser without being counted ($(jq -r '.anomaly.reason // "no reason given"' <<< "$out"))"
+        else
+            why=$( { jq -r '[.code // .error.code // empty, (.error | strings) // .error.message // empty] | map(select(. != "")) | join(": ")' <<< "$out" 2> /dev/null; cat "$T_ERR"; } | tr -s '\t\n' '  ')
+            why=${why% }
+            why="koto refused it: ${why:0:400}"
+        fi
+        echo "coordinate-open: the question $id, raised by $raiser, still waits on $(jq -r '"\(.addressee.kind):\(.addressee.name)"' <<< "$q"), not on $run: $why; carry it by hand with koto decisions carry --in $raiser --to session:$run --reason \"the run $pred was replaced by $run\" --by=session -- $raiser $did" >&2
+        left="$left${left:+,}$id"
+    done <<< "$list"
+    printf 'questions_carried=%s\n' "$n"
+    [ -z "$left" ] || printf 'questions_left=%s\n' "$left"
 }
 # rules_record <run>: the Run rules digests of the files this session loaded
 # as rules, written into <run>, which holds a record. rule-files.sh names a
@@ -531,8 +697,12 @@ MAP='
 if (type != "array") or (map(type == "string") | all | not) then error("not a JSON array of strings") else . end
 | (index("--") // length) as $cut
 | .[:$cut] as $s
-| reduce range(0; $s | length) as $i ({pairs: [], skip: false, positional: [], bad: null, import: {}, continues: [], role: {}};
+| reduce range(0; $s | length) as $i ({pairs: [], skip: false, positional: [], bad: null, import: {}, continues: [], role: {}, leg: []};
     if .skip then .skip = false
+    elif $s[$i] == "--koto-leg" then
+      if $i + 1 >= ($s | length) then .bad = "--koto-leg needs a value"
+      else .skip = true | .leg += [$s[$i + 1]] end
+    elif ($s[$i] | startswith("--koto-leg=")) then .leg += [$s[$i] | ltrimstr("--koto-leg=")]
     elif $s[$i] == "--continues" then
       if $i + 1 >= ($s | length) then .bad = "--continues needs a value"
       else .skip = true | .continues += [$s[$i + 1]] end
@@ -556,6 +726,22 @@ MAPPED=$(jq -c "$MAP" < "$ARGS_FILE") || usage "the args file is not a JSON arra
 rm -f -- "$ARGS_FILE"
 BAD=$(printf '%s' "$MAPPED" | jq -r '.bad // empty')
 [ -z "$BAD" ] || usage "$BAD"
+
+# The caller's leg (shirabe#2681): --koto-leg=<request>:coordinate, at most
+# once. /coordinate answers only the `coordinate` leg, which
+# entry-points.tsv declares for it; any other name is refused here, before
+# any koto call, so nothing is bound. The leg binds with koto's
+# --attach-live --koto-leg: at the fresh open, once a takeover has landed
+# (koto refuses --koto-leg beside --supersede), and on a resume.
+RE_COORD_LEG='^[a-z0-9_][a-z0-9_-]{0,63}:coordinate$'
+LEG=""
+case "$(printf '%s' "$MAPPED" | jq -r '.leg | length')" in
+    0) ;;
+    1) LEG=$(printf '%s' "$MAPPED" | jq -r '.leg[0]')
+       [[ $LEG =~ $RE_COORD_LEG ]] ||
+           usage "--koto-leg must be <request>:coordinate, the one leg /coordinate answers; got '$LEG'" ;;
+    *) usage "--koto-leg given more than once" ;;
+esac
 
 # wording <code> <fields>: the wording row <code> with each {field} filled from
 # the JSON object <fields> in one pass, so a value is never read as a field.
@@ -698,6 +884,38 @@ brief_store() {
     guide brief-unrecorded "$1" "$BRIEF_LABEL"
     echo "coordinate-open: $1's brief wasn't stored for record_open to record; the start goes on" >&2
 }
+# fleet_ensure <run> [<predecessor>]: the run's fleet id, the key its pull
+# requests are recorded under (scripts/fleet-id.sh). A run that has one keeps
+# it. A successor takes its predecessor's, with coord/held.json, the pull
+# requests the predecessor held its units through, so it still knows them as
+# its own; any other run is its fleet's root and gets a new one. Both are
+# local. A step that fails is said and the start goes on: held-open.sh then
+# stops the take with the command to run. With held pull requests off it does
+# nothing, so a start writes what it always did; a run whose setting is
+# turned on later gets its id at its next start.
+fleet_ensure() {
+    local id= rc=0 f=
+    [ "$(bash "$HELD_SETTING_SH" < /dev/null 2> /dev/null)" = held=on ] || return 0
+    if [ -n "${2-}" ] && ! bash "$FLEET_ID_SH" get "$1" < /dev/null > /dev/null 2>&1; then
+        id=$(bash "$FLEET_ID_SH" get "$2" < /dev/null 2> /dev/null) || rc=$?
+        id=${id#fleet_id=}
+        case "$rc" in
+            0) ;;
+            3) id= ;;
+            *) echo "coordinate-open: $2's fleet id couldn't be read, so $1 has none yet; run scripts/fleet-id.sh get $2, then scripts/fleet-id.sh ensure $1 <that id>" >&2
+               return 0 ;;
+        esac
+    fi
+    bash "$FLEET_ID_SH" ensure "$1" ${id:+"$id"} < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: could not record a fleet id in $1; run scripts/fleet-id.sh ensure $1${id:+ $id}" >&2
+    [ -n "${2-}" ] || return 0
+    "$KOTO" context exists "$2" coord/held.json < /dev/null > /dev/null 2>&1 || return 0
+    "$KOTO" context exists "$1" coord/held.json < /dev/null > /dev/null 2>&1 && return 0
+    f=$(mktemp "${TMPDIR:-/tmp}/coordinate-open-held.XXXXXX") && "$KOTO" context get "$2" coord/held.json < /dev/null > "$f" 2> /dev/null \
+        && "$KOTO" context add "$1" coord/held.json --from-file "$f" < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: $1 doesn't hold $2's coord/held.json, the pull requests its units are held through; a hand-back from $1 leaves them open" >&2
+    [ -z "$f" ] || rm -f "$f"
+}
 # The run's role (docs/designs/DESIGN-coordinator-named-roles.md, Decision 1;
 # PRD R5): --role, and a change from above, --role-change-by and
 # --role-change-source, read beside --continues and outside the variable
@@ -834,6 +1052,30 @@ rebind_root() {
         return 1
     }
     printf '%s\n' "$out" | grep '^rebound=' || true
+}
+
+# bind_leg <run>: bind <run> to the caller's leg ($LEG) with an attach, for a
+# run this start didn't create with the leg: a takeover's new session (koto
+# refuses --koto-leg beside --supersede) and a resumed run. Prints
+# koto-open.sh's leg= line on success. A refused bind leaves the run as it
+# is, unbound, and prints leg_refused=<koto's code> with koto's words on
+# stderr: the takeover or resume itself stands. No leg, nothing to do.
+bind_leg() {
+    local d out rc code
+    [ -n "$LEG" ] || return 0
+    d=$(bash "$KOTO_OPEN" --alloc-dir) || { echo "leg_refused=alloc"; echo "coordinate-open: $1 wasn't bound to $LEG: no vars directory" >&2; return 0; }
+    jq -nc --arg r "$PLUGIN_ROOT" '[["PLUGIN_ROOT", $r]]' > "$d/leg-vars.json" || { rm -rf "$d"; echo "leg_refused=alloc"; return 0; }
+    out=$(bash "$KOTO_OPEN" "$1" "$TEMPLATE" "$d/leg-vars.json" --attach-live --koto-leg "$LEG" --wording "$WORDING")
+    rc=$?
+    rm -rf "$d"
+    if [ $rc -eq 0 ]; then
+        printf '%s\n' "$out" | grep '^leg=' || true
+        return 0
+    fi
+    code=$(sed -n -e '/^refused=/{s///p;q;}' -e '/^failed=/{s///p;q;}' <<<"$out")
+    echo "leg_refused=${code:-$rc}"
+    echo "coordinate-open: $1 wasn't bound to $LEG ($(printf '%s' "$out" | tr '\n' ' '))" >&2
+    return 0
 }
 
 # compat_line <run>: "<run's compat> <shipped compat> <template hash>" from the
@@ -1095,6 +1337,119 @@ pred_of() {
     h=$("$KOTO" session hierarchy "$1" < /dev/null 2> /dev/null)
     sed -n '/^continues: /{s///p;q;}' <<< "$h"
 }
+# run_live <run>: whether the run is live (coord-log.sh live-session). A read
+# that fails stops the start: an ended run is never taken for a live one.
+run_live() {
+    local all
+    all=$(bash "$HERE/coord-log.sh" live-session --scope-slug "$SLUG" --all < /dev/null 2> "$T_ERR")
+    case $? in 0|1) ;; *) read_failed "whether $1 is live couldn't be read" "$T_ERR" ;; esac
+    grep -qxF -- "$1" <<< "$all"
+}
+# run_key <run> <key>: the context key's value in RK, "" when the run has none.
+# koto's get exits alike for a key the run hasn't and a store it can't read,
+# so one that fails is asked again as a listing. A failed read stops the start:
+# taken for no key, it would carry a run handed to this session, its questions
+# left behind, or start a finished scope again. A listing that names the key
+# may only mean it was written between the two reads (the dispatch keeps the
+# successor's id while its successor may already be starting), so the key is
+# read once more before a read counts as failed. Call it in this shell, never
+# in a substitution, which the stop wouldn't leave.
+run_key() {
+    local keys tries=0
+    while :; do
+        RK=$("$KOTO" context get "$1" "$2" < /dev/null 2> "$T_ERR") && return 0
+        printf '%s\n' "$RK" >> "$T_ERR"
+        RK=
+        if keys=$("$KOTO" context list "$1" --prefix "$2" < /dev/null 2>> "$T_ERR"); then
+            jq -e --arg k "$2" 'type == "array" and index($k) == null' <<< "$keys" > /dev/null 2>&1 && return 0
+            tries=$((tries + 1))
+            [ "$tries" -lt 2 ] && continue
+        else
+            printf '%s\n' "$keys" >> "$T_ERR"
+        fi
+        read_failed "$1's $2 couldn't be read, so whether $1 was handed to this session isn't known" "$T_ERR"
+    done
+}
+# handed_here <run>: <run> dispatched this Claude session as its successor
+# (dispatch-worker.sh --successor kept the session's id in coord/successor_id),
+# so its coordinator has handed it over, whatever that coordinator's own
+# session is still doing. The key is dropped when the hand-over is given up
+# (dispatch-common.sh, dc_successor_unkeep). A run that has ended counts only
+# when it ended handed over to this session. One whose hand-over passed its
+# deadline names this session in coord/successor_late instead
+# (dc_successor_late) and counts only while it is live: if it ended, its own
+# coordinator finished it (finished_without).
+handed_here() {
+    [ -n "$CALLER" ] || return 1
+    run_key "$1" coord/successor_id
+    if [ "$RK" = "$CALLER" ]; then
+        run_key "$1" outcome
+        [ "$RK" = handed_over ] || run_live "$1"
+        return
+    fi
+    run_key "$1" coord/successor_late
+    [ "$RK" = "$CALLER" ] && run_live "$1"
+}
+# mine_to_finish <run>: the run was handed to this session, or this session's
+# own takeover of it, or the one that made it, isn't finished. Such a start
+# goes on past a record it can't read whole: the predecessor waits for it, or
+# is fenced already (core_fit_carried sets aside what doesn't read).
+mine_to_finish() {
+    local p
+    [ -n "$CALLER" ] || return 1
+    fence_of "$1"
+    if [ -n "$FENCE" ]; then [ "$FENCE_ACTOR" = "$CALLER" ]; return; fi
+    handed_here "$1" && return 0
+    p=$(pred_of "$1")
+    [ -n "$p" ] || return 1
+    fence_of "$p"
+    [ "$FENCE_BY" = "$1" ] && [ "$FENCE_ACTOR" = "$CALLER" ]
+}
+# finished_without <run>: this session is <run>'s late successor and <run> has
+# ended by its own coordinator's close, so a start here would begin a finished
+# scope again. A run cancelled instead has no outcome, and is carried as any
+# cancelled run is. A dispatch cut off before it kept the successor's id
+# leaves no key to compare: there, a start whose --dispatched-by names the run,
+# while the run's own successor row is still open and no id is kept, is taken
+# for that successor. The claim only ever refuses a start, so it needs no
+# proof; a takeover does (handed_here).
+finished_without() {
+    local rows
+    [ -n "$CALLER" ] || return 1
+    run_key "$1" coord/successor_late
+    if [ "$RK" != "$CALLER" ]; then
+        [ -z "$RK" ] && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$1" ] || return 1
+        run_key "$1" coord/successor_id
+        [ -z "$RK" ] || return 1
+        rows=$(bash "$HERE/state-read.sh" --session "$1" --run 2> "$T_ERR") \
+            || read_failed "$1's run rows couldn't be read, so whether it finished without this session, its successor, isn't known" "$T_ERR"
+        jq -e --arg r "$1" 'any(.[]; .key == "successor" and .set_by == $r and (.value | test("^dispatch(ing|ed) ")))' <<< "$rows" > /dev/null 2>&1 || return 1
+    fi
+    run_key "$1" outcome
+    [ -n "$RK" ] && [ "$RK" != handed_over ] && ! run_live "$1"
+}
+refuse_finished() {
+    run_key "$1" outcome
+    refuse_takeover run-finished "$1 ended ($(tr -cd 'A-Za-z_-' <<< "$RK")) after this session, its successor, missed the hand-over's deadline: its own coordinator finished it, so there is nothing to take over; nothing was written"
+}
+# await_handed <run>: the predecessor keeps its successor's id only once `niwa
+# dispatch` has returned, and the successor may start before that. While
+# <run>'s successor row, set by <run>, still reads `dispatching`, or can't be
+# read, wait for the id, up to SHIRABE_HANDOVER_WAIT_SECS (default 60). Returns 0 when it waited,
+# so the caller reads the candidate again; 1 when there was nothing to wait for.
+await_handed() {
+    local waited=0 limit=${SHIRABE_HANDOVER_WAIT_SECS:-60} began=0 rows
+    [ -n "$CALLER" ] || return 1
+    while ! handed_here "$1"; do
+        if rows=$(bash "$HERE/state-read.sh" --session "$1" --run 2> /dev/null); then
+            jq -e --arg r "$1" 'any(.[]; .key == "successor" and .set_by == $r and (.value | startswith("dispatching ")))' <<< "$rows" > /dev/null 2>&1 || break
+        fi
+        began=1
+        [ "$waited" -lt "$limit" ] || { echo "coordinate-open: $1 is still confirming its successor's dispatch after ${limit}s, so this start goes on without knowing whether it is that successor" >&2; break; }
+        sleep 2; waited=$((waited + 2))
+    done
+    [ "$began" = 1 ] || handed_here "$1"
+}
 # koto_takeover_missing: the init flags a takeover needs that this koto lacks,
 # "" when it has them all (requires.tsv's mode:takeover record).
 koto_takeover_missing() {
@@ -1252,7 +1607,15 @@ successor_clear() {
 # record/host, one takeover entry, and record/meta's takeover_done last.
 # Then the result.
 finish_takeover() {
-    local succ=$1 pred=$2 stopped=$3 d
+    local succ=$1 pred=$2 stopped=$3 d aside
+    # First, what the fence copied is made readable: every read and write
+    # below takes the record whole. Before any write names this session, so a
+    # re-run after one cut short comes back here.
+    aside=$( PROG=coordinate-open SESSION=$succ SKIP_CHECKS=0 REPO=${HOST:-}
+        . "$HERE/state-common.sh" && . "$HERE/state-write-core.sh" && core_fit_carried "$succ" ) 2> "$T_ERR" \
+        || takeover_failed "$pred is fenced and $succ holds its record, but what this plugin can't read in it wasn't set aside: $(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)"
+    # The role row went with it: written again below, from what was decided.
+    case ",$aside," in *,run:role,*|*,run:all,*) [ -z "$ROLE_OUT" ] || { ROLE_FIRST=1; ROLE_FROM=; } ;; esac
     if [ "$(meta_field "$succ" driver)" != "$CALLER" ] || [ "$(meta_field "$succ" takeover_done)" = true ]; then
         # The fence carried the predecessor's record/meta whole, its template
         # compat with it; the successor runs this plugin's template, so its
@@ -1296,22 +1659,44 @@ finish_takeover() {
         d=$(mktemp "${TMPDIR:-/tmp}/coordinate-open-entry.XXXXXX") || takeover_failed "a scratch file for $succ's takeover entry couldn't be made"
         printf 'takeover %s: %s continues %s, which it fenced; %s was %s when it was taken over.\n' \
             "$succ" "$succ" "$pred" "$pred" "$([ "$stopped" = yes ] && echo live || echo "not live")" > "$d"
+        # Counts by section, never the rows' own text: the writer refuses an
+        # entry holding what may be just why a row was set aside.
+        [ -z "$aside" ] || printf 'Set aside in coord/set-aside.json, unreadable to this version: %s.\n' \
+            "$(tr ',' '\n' <<< "$aside" | sed 's/:.*//; s/^legs\/.*/legs/' | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }')" >> "$d"
         bash "$HERE/state-entry.sh" --session "$succ" --kind takeover --text-file "$d" > /dev/null 2> "$T_ERR" \
             || { rm -f "$d"; takeover_failed "$succ's takeover entry wasn't written: $(head -c 400 "$T_ERR")"; }
         rm -f "$d"
     fi
+    fleet_ensure "$succ" "$pred"
     meta_set "$succ" '.takeover_done = true' \
         || takeover_failed "$succ's takeover wasn't marked done"
     [ -n "${WATCH_READ:-}" ] || read_watch "$pred"
     printf 'outcome=continued\npredecessor=%s\nsession=%s\npredecessor_stopped=%s\nwatcher=%s\nleg_wake=%s\n' \
         "$pred" "$succ" "$stopped" "$(watcher_result "$pred")" "$(leg_wake)"
+    [ -z "$aside" ] || printf 'set_aside=%s\n' "$aside"
+    bind_leg "$succ"
     guide takeover "$succ"
+    [ -z "$aside" ] || guide takeover-set-aside "$succ"
     role_lines
     join_pred "$succ" "$pred"
     link_route "$succ" "$pred"
+    carry_questions "$succ" "$pred"
     brief_record "$succ"
     rules_record "$succ"
     exit 0
+}
+# aside_lines <run>: on a resume or a plain carry, set_aside= with what an earlier takeover set
+# aside and nobody has settled yet, and how to settle it; nothing when nothing
+# is left. A failed read is said and stops nothing: every reconcile report
+# reads the key again.
+aside_lines() {
+    local left
+    left=$(bash "$HERE/set-aside.sh" --session "$1" < /dev/null 2> "$T_ERR") \
+        || { echo "coordinate-open: what an earlier takeover set aside on $1 couldn't be read ($(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)); the next reconcile report reads it again" >&2; return 0; }
+    left=$(sed -n 's/^item=\([^ ]*\) .*/\1/p' <<< "$left" | tr '\n' ',')
+    [ -n "$left" ] || return 0
+    printf 'set_aside=%s\n' "${left%,}"
+    guide takeover-set-aside "$1"
 }
 # takeover <predecessor>: continue the predecessor's run in a new session
 # through koto's fence (koto init --continues --supersede), carrying the
@@ -1324,21 +1709,58 @@ finish_takeover() {
 # again under that name, and koto creates or carries whatever is missing.
 # Before anything is written it refuses `koto-too-old` on a koto without the
 # fence's flags, and `template-incompatible` when the predecessor sits in a
-# state the shipped template doesn't have (Decision 2).
+# state the shipped template doesn't have (Decision 2). A run handed to this
+# session (HANDED, handed_here) skips that last refusal: its coordinator
+# waits for this takeover, and the new run starts at the shipped template's
+# first state, never at the predecessor's. Its variables are fitted to the
+# shipped template before the fence (fit_vars), since koto checks them only
+# after it has fenced the predecessor.
+HANDED=0
+# fit_vars <predecessor's vars, a JSON object> <dir>: the new run's, as koto's
+# vars file: each of them the shipped template declares, and a variable that
+# template requires and the predecessor has none of, from this start's own
+# arguments. One the template no longer declares is left out, and said in
+# $d/dropped. Returns 1, with why in $d/why, when a required one has no value.
+fit_vars() {
+    local fit why
+    fit=$(jq -nc --argjson p "$1" --arg r "$PLUGIN_ROOT" --arg scope "$SCOPE" --argjson extra "$EXTRA" --argjson m "$MAPPED" --slurpfile c "$COMPILED" '
+        (($m.pairs + $extra + [["SCOPE", $scope]]) | map({key: .[0], value: .[1]}) | from_entries) as $own
+        | ($c[0].variables // {}) as $decl
+        | [$decl | to_entries[] | select(.value.required == true) | .key] as $req
+        | ((($own | with_entries(select(.key as $k | $req | index($k) != null))) + $p + {PLUGIN_ROOT: $r})
+            | with_entries(select(.key as $k | $decl | has($k)))) as $vars
+        | {vars: ($vars | to_entries | map([.key, (.value | tostring)])),
+           dropped: ($p | keys - ($decl | keys)),
+           missing: [$req[] | select(. as $k | $vars | has($k) | not)]}') \
+        || { echo "its variables couldn't be read against this plugin's template" > "$2/why"; return 1; }
+    jq -r '.dropped | join(", ")' <<< "$fit" > "$2/dropped"
+    why=$(jq -r '.missing | join(", ")' <<< "$fit")
+    [ -z "$why" ] || { echo "this plugin's template requires $why, which neither it nor this start sets" > "$2/why"; return 1; }
+    jq -c '.vars' <<< "$fit"
+}
 takeover() {
-    local pred=$1 given=${2:-} pd pa state stopped succ out rc code tries=0 d why missing
+    local pred=$1 given=${2:-} pv pd pa state stopped succ out rc code tries=0 d why missing
     missing=$(koto_takeover_missing)
     [ -z "$missing" ] || refuse_takeover koto-too-old \
         "this koto ($("$KOTO" version < /dev/null 2> /dev/null | head -1)) lacks koto init $missing; the fence a takeover of $pred makes shipped in koto 0.28.0, so it runs on koto 0.28.0 and later; nothing was written and $pred still drives"
-    pd=$(meta_field "$pred" driver) || driver_unread "$pred"
-    pa=$(run_address "$pred") || address_unread "$pred" $?
+    # Both only tell whether the driver still runs, so a run handed here, or
+    # fenced by this session already, goes on without one that doesn't read.
+    pd=$(meta_field "$pred" driver) || { [ "$HANDED" = 1 ] || [ -n "$given" ] || driver_unread "$pred"; }
+    pa=$(run_address "$pred") || { code=$?; [ "$HANDED" = 1 ] || [ -n "$given" ] || address_unread "$pred" "$code"; }
     read_watch "$pred"
     while :; do
         # koto puts a refusal on stdout, so a failed read keeps both streams.
         out=$("$KOTO" status "$pred" < /dev/null 2> "$T_ERR")
         state=$(jq -r '.current_state // empty' <<< "$out" 2> /dev/null)
         [ -n "$state" ] || { printf '%s\n' "$out" >> "$T_ERR"; read_failed "$pred's state couldn't be read" "$T_ERR"; }
-        [ -n "$given" ] || jq -e --arg s "$state" '.states | has($s)' "$COMPILED" > /dev/null 2>&1 \
+        # It may have ended since this start chose it, whatever its driver did
+        # meanwhile. koto fences it only at the state just read, so an end
+        # after this is a stale_state, and comes back here.
+        if [ -z "$given" ] && ! run_live "$pred" && ! handed_here "$pred"; then
+            finished_without "$pred" && refuse_finished "$pred"
+            refuse_takeover predecessor-unstoppable "$pred ended while this start was taking it over; nothing was written. Start again"
+        fi
+        [ -n "$given" ] || [ "$HANDED" = 1 ] || jq -e --arg s "$state" '.states | has($s)' "$COMPILED" > /dev/null 2>&1 \
             || compat_refusal "$pred" "$pred is at $state, a state this plugin's coordinate.md doesn't have"
         if dc_session_live "$pred" "$pd" "$pa" > "$T_ERR" 2>&1; then stopped=yes; else stopped=no; fi
         if [ -n "$given" ]; then succ=$given
@@ -1352,9 +1774,12 @@ takeover() {
         # own role, refused before the fence like every other.
         if [ -n "$ROLE_FROM" ] && [ "$CHANGE_BY" = "$succ" ]; then role_refuse role-change-refused role_change_self; fi
         d=$(bash "$KOTO_OPEN" --alloc-dir) || usage "could not allocate a vars directory"
-        bash "$HERE/coord-log.sh" vars --session "$pred" 2> "$T_ERR" \
-            | jq -c --arg r "$PLUGIN_ROOT" '. + {PLUGIN_ROOT: $r} | to_entries | map([.key, (.value | tostring)])' > "$d/vars.json" \
+        pv=$(bash "$HERE/coord-log.sh" vars --session "$pred" 2> "$T_ERR") && jq -e 'type == "object"' <<< "$pv" > /dev/null 2>&1 \
             || { rm -rf "$d"; read_failed "$pred's variables couldn't be read" "$T_ERR"; }
+        fit_vars "$pv" "$d" > "$d/vars.json" \
+            || { why=$(cat "$d/why" 2> /dev/null); rm -rf "$d"; refuse_takeover variables-incompatible "$pred can't be taken over: ${why:-its variables do not fit}; nothing was written and $pred still drives"; }
+        why=$(cat "$d/dropped")
+        [ -z "$why" ] || echo "coordinate-open: $pred sets $why, which this plugin's template doesn't declare, so $succ opens without it" >&2
         # The fence. koto 0.28.0 through 0.31.0 refuse init --supersede on
         # their cloud backend (cloud_unsupported), so a takeover there ends
         # here, refused with koto's code and nothing written. The carry is
@@ -1364,9 +1789,12 @@ takeover() {
         # leg_consumed to mark a leg wait_leg's gate consumed. telemetry/ is
         # the cut ledger, so the successor never sends a cut the predecessor
         # sent; a predecessor holding none gives a successor with none.
+        # coord/set-aside.json is what an earlier takeover couldn't read and
+        # nobody has settled yet (set-aside.sh).
         set -- init "$succ" --template "$TEMPLATE" --vars-file "$d/vars.json" --continues "$pred" --supersede \
             --expect-state "$state" --carry record/ --carry legs/ --carry taken_legs --carry leg_children \
-            --carry brief_input.json --carry wait_target --carry leg_consumed --carry telemetry/
+            --carry brief_input.json --carry wait_target --carry leg_consumed --carry telemetry/ \
+            --carry coord/set-aside.json
         case "${SHIRABE_KOTO_LEGACY_ENVIRONMENT:-}" in ''|0|false) ;; *) set -- "$@" --legacy-environment ;; esac
         out=$("$KOTO" "$@" < /dev/null 2> "$T_ERR")
         rc=$?
@@ -1379,11 +1807,12 @@ takeover() {
         # koto's words, or, when it printed no JSON refusal, what it did print.
         [ -n "$why" ] || why=$(printf '%s\n' "$out" | cat - "$T_ERR" 2> /dev/null | tr -s '\t\n' '  ')
         why=${why:0:400}
-        # Exit 2 is a refusal that wrote nothing. Any other failure, once the
-        # fence names this session's successor, came after the fence (the
-        # create, the carry, a bucket read on a re-run): the takeover is
-        # unfinished, never refused, whatever code koto gave.
-        if [ $rc -ne 2 ] && fenced_for "$pred" "$succ" "$given"; then
+        # Once the fence names this session's successor, the failure came
+        # after the fence (the create, the carry, a bucket read on a re-run):
+        # the takeover is unfinished, never refused, whatever code koto gave.
+        # Exit 2 included: koto checks the template and its variables when
+        # it creates the successor, which is after the fence.
+        if fenced_for "$pred" "$succ" "$given"; then
             takeover_unfinished "$pred" "$succ" "$rc" "$code" "$why"
         fi
         case "$rc:$code" in
@@ -1427,6 +1856,15 @@ takeover() {
 #     still runs (driver_stopped); once it doesn't, the run is carried. A
 #     run carried for another reason (finished, cancelled, provenance, a
 #     directed transition) is carried as before.
+#   - a run that would be carried, but was handed to this session
+#     (handed_here), is taken over instead, its driver running or not: a
+#     carry would leave its lane and its questions behind, and refusing it
+#     while its driver waits for this very session would stop both. That
+#     covers a run on a template this plugin can't drive, and one that ended
+#     handed over before this session started.
+#   - a run this session was handed too late, which its own coordinator then
+#     finished (finished_without), is refused run-finished: carrying it would
+#     start a finished scope again.
 takeover_check() {
     local run=$1 action=$2 code=$3 p stopped rd rt
     fence_of "$run"
@@ -1437,10 +1875,10 @@ takeover_check() {
     p=$(pred_of "$run")
     # The run's driver, read once: a failed read stops the start, never reads
     # as no driver.
-    rd=$(meta_field "$run" driver) || driver_unread "$run"
+    rd=$(meta_field "$run" driver) || mine_to_finish "$run" || driver_unread "$run"
     if [ -n "$p" ]; then
+        rt=$(meta_field "$run" takeover_done) || mine_to_finish "$run" || driver_unread "$run"
         fence_of "$p"
-        rt=$(meta_field "$run" takeover_done) || driver_unread "$run"
         if [ "$FENCE_BY" = "$run" ] && [ -n "$CALLER" ] && [ "$FENCE_ACTOR" = "$CALLER" ]; then
             [ "$rd" = "$CALLER" ] && [ "$rt" = true ] && return 0
             "$KOTO" context exists "$run" koto/superseded-carry-complete < /dev/null > /dev/null 2>&1 || takeover "$p" "$run"
@@ -1462,6 +1900,10 @@ takeover_check() {
         fi
         return 0
     fi
+    # Before driven_by_another, which stops at a coordinator row it can't
+    # read: a run that dispatched this session is another session's.
+    if [ "$code" != several-live ] && [ "$rd" != "$CALLER" ] && handed_here "$run"; then HANDED=1; takeover "$run"; fi
+    if [ "$action" = carry ] && finished_without "$run"; then refuse_finished "$run"; fi
     driven_by_another "$run" || return 0
     case "$action:$code" in
         resume:*) takeover "$run" ;;
@@ -1616,6 +2058,14 @@ read_rows() {
     fi
     rc=$?
     [ $rc -eq 0 ] && jq -e 'type == "array"' <<< "$ROWS" > /dev/null 2>&1 && return 0
+    # A run this session was handed, or whose takeover it already began, is
+    # taken over whatever its record reads as: its role is then the start's
+    # own --role, or asked for.
+    if [ -z "${2:-}" ] && [ $rc -ne 3 ] && "$KOTO" context exists "$1" record/run < /dev/null > /dev/null 2>&1 && mine_to_finish "$1"; then
+        echo "coordinate-open: $1's Run section isn't one this plugin can read, so no role is taken from it" >&2
+        ROWS='[]'
+        return 0
+    fi
     role_unread "$1" "${2:-}" "$rc" "$ROWS"
 }
 # role_is_self <run> [<workspace>]: the change names the run itself: its own
@@ -1696,16 +2146,19 @@ role_lines() {
     guide role-changed
     [ "$CARRIED_ROTATION" = 0 ] || printf 'role_change_by=%s\nrole_change_source=%s\n' "$CHANGE_BY" "$CHANGE_SOURCE"
 }
-# takes_over <run> <action>: the start takes the candidate over (takeover_check's
+# takes_over <run> <action> <code>: the start takes the candidate over (takeover_check's
 # branches, read without writing): it is fenced by this session's own
-# takeover, cut short, or it would be resumed and another session drives it.
+# takeover, cut short, or another session drives it and it would be resumed,
+# or carried though it was handed to this session (handed_here).
 # A run continuing a predecessor this session fenced is this session's own
 # takeover, finished or finishing, so it isn't taken over.
 takes_over() {
     local p
     fence_of "$1"
     if [ -n "$FENCE" ]; then [ -n "$CALLER" ] && [ "$FENCE_ACTOR" = "$CALLER" ]; return; fi
-    [ -n "$CALLER" ] && [ "$2" = resume ] || return 1
+    [ -n "$CALLER" ] || return 1
+    if [ "${3:-}" != several-live ] && handed_here "$1" && [ "$(meta_field "$1" driver)" != "$CALLER" ]; then return 0; fi
+    [ "$2" = resume ] || return 1
     p=$(pred_of "$1")
     if [ -n "$p" ]; then
         fence_of "$p"
@@ -1768,7 +2221,9 @@ if [ -n "$IMPORT" ]; then
                 fi
                 if [ -n "$FINISHED" ]; then
                     role_write_or_stop "$IMPORT_SUCC" "run the same import again to resume $IMPORT_SUCC"
+                    fleet_ensure "$IMPORT_SUCC" "$IMPORT"
                     printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$IMPORT_SUCC"
+                    aside_lines "$IMPORT_SUCC"
                     compat_guide "$IMPORT_SUCC"
                     role_lines
                     link_route "$IMPORT_SUCC" "$IMPORT"
@@ -1961,6 +2416,7 @@ EOF
     # An older koto's import is a resume of the copy: its role row is written
     # as a resume writes it, before the result lines.
     role_write_or_stop "$IMPORT" "$IMPORT is imported here; run the same import again to write it"
+    fleet_ensure "$IMPORT"
     printf 'resumed=1\nsession=%s\n' "$IMPORT"
     compat_guide "$IMPORT"
     role_lines
@@ -1999,6 +2455,17 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
     [ "$(printf '%s' "$CAND" | jq -r '.session // empty')" = "" ] && FRESH=1
     ACTION=$(printf '%s' "$CAND" | jq -r '.action')
     OLD=$(printf '%s' "$CAND" | jq -r '.session // empty')
+    # The successor OLD is dispatching right now may be this session, started
+    # before OLD kept its id. A resume takes OLD over without the id; any
+    # other action turns on it, so it is waited for and the candidate read
+    # again.
+    if [ -n "$OLD" ] && [ "$ACTION" != resume ] && [ "$ACTION" != unreadable ] \
+        && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$OLD" ] && await_handed "$OLD"; then
+        CAND=$(bash "$HERE/state-read.sh" --candidate --scope "$SCOPE" --name "$NAME" --hash "$SHIPPED" 2>/dev/null) \
+            || { echo "failed=resume_candidate"; echo "coordinate-open: could not read this host's runs of $SLUG; nothing was opened" >&2; exit 1; }
+        ACTION=$(printf '%s' "$CAND" | jq -r '.action')
+        OLD=$(printf '%s' "$CAND" | jq -r '.session // empty')
+    fi
     # A run of the scope koto wouldn't list keys of, newer than every holder:
     # it may hold the record, so a start never opens an empty run past it.
     if [ "$ACTION" = unreadable ]; then
@@ -2025,7 +2492,9 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
     # be its own dispatcher. A dispatcher naming the new run is refused on
     # every path (not_self below and in takeover).
     if [ -n "$OLD" ] && [ "$ACTION" != none ] && [ "$HAVE_DISPATCHER" -gt 0 ] && [ "$DISPATCHER" = "$OLD" ] \
-        && ! takes_over "$OLD" "$ACTION"; then
+        && ! takes_over "$OLD" "$ACTION" "$(printf '%s' "$CAND" | jq -r '.code // empty')"; then
+        # Said before the advice below, which would carry the finished run.
+        if [ "$ACTION" = carry ] && finished_without "$OLD"; then refuse_finished "$OLD"; fi
         guide dispatched-self
         usage "--dispatched-by names $OLD, which this start resumes or carries rather than takes over, so the run would be its own dispatcher; start again without --dispatched-by (a carry joins the new run to $OLD itself)"
     fi
@@ -2071,7 +2540,10 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
             # fails is said and the resume goes on: the next start writes it.
             chain_set "$OLD" '{}' resume \
                 || echo "coordinate-open: $OLD's record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
+            fleet_ensure "$OLD"
             printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$OLD"
+            aside_lines "$OLD"
+            bind_leg "$OLD"
             compat_guide "$OLD"
             role_lines
             link_route "$OLD"
@@ -2087,7 +2559,11 @@ not_self "$SESSION"
 DIR=$(bash "$KOTO_OPEN" --alloc-dir) || usage "could not allocate a vars directory"
 printf '%s' "$MAPPED" | jq -c --arg scope "$SCOPE" --arg root "$PLUGIN_ROOT" --argjson extra "$EXTRA" \
     '[["SCOPE", $scope]] + .pairs + $extra + [["PLUGIN_ROOT", $root]]' > "$DIR/coordinate-vars.json"
-OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --wording "$WORDING")
+if [ -n "$LEG" ]; then
+    OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --attach-live --koto-leg "$LEG" --wording "$WORDING")
+else
+    OUT=$(bash "$KOTO_OPEN" "$SESSION" "$TEMPLATE" "$DIR/coordinate-vars.json" --wording "$WORDING")
+fi
 RC=$?
 [ -n "$OUT" ] && printf '%s\n' "$OUT"
 [ $RC -eq 0 ] || exit $RC
@@ -2102,16 +2578,51 @@ RC=$?
 # imported after the listing refuses the cancel as session_migrated (on
 # stdout), as it refuses every write: it isn't live here either, so it is left
 # as it is.
+#
+# handing_over_ended <run>: <run> is the discipline rotation that dispatched
+# this session as its successor from rotation_end (coord/successor_id is this
+# session's Claude id, its reasoning written), and it reached a terminal state
+# within SHIRABE_HANDOVER_WAIT_SECS (default 60): dispatch-worker.sh ends it
+# right after the launch, from its own directory, so a start that comes
+# first waits for that rather than cancelling the run that dispatched it.
+# Still at rotation_end after the wait, it is cancelled as before.
+handing_over_ended() {
+    local st waited=0 limit=${SHIRABE_HANDOVER_WAIT_SECS:-60}
+    [ "$SCOPE" = discipline ] && [ -n "$CALLER" ] || return 1
+    [ "$("$KOTO" context get "$1" coord/successor_id < /dev/null 2> /dev/null)" = "$CALLER" ] || return 1
+    "$KOTO" context exists "$1" record/reasoning < /dev/null > /dev/null 2>&1 || return 1
+    while :; do
+        st=$("$KOTO" status "$1" < /dev/null 2> /dev/null | jq -r '.current_state // empty' 2> /dev/null)
+        [ "$st" = rotation_end ] || break
+        [ "$waited" -lt "$limit" ] || break
+        sleep 2; waited=$((waited + 2))
+    done
+    case "$st" in
+        done|done_succeeded) return 0 ;;
+        rotation_end) echo "coordinate-open: $1 dispatched this session from rotation_end but didn't end within ${limit}s, so it is cancelled" >&2 ;;
+    esac
+    return 1
+}
 cancel_others() {
     local live id out
     live=$(bash "$HERE/coord-log.sh" live-session --scope-slug "$SLUG" --all 2>/dev/null)
-    case $? in 0|1) ;; *) echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
+    case $? in 0|1) ;; *) carry_unpoint; echo "failed=live_sessions"; echo "coordinate-open: could not list the live runs of $SLUG" >&2; exit 1 ;; esac
+    # A carried run that isn't live has nothing left to cancel: its pointer
+    # stands whatever happens to the other runs (carry_keep).
+    case "
+$live
+" in *"
+$CARRY_FROM
+"*) ;; *) carry_keep ;; esac
     for id in $live; do
         [ "$id" = "$SESSION" ] && continue
+        if handing_over_ended "$id"; then echo "ended=$id"; continue; fi
         out=$("$KOTO" cancel "$id" </dev/null) || {
-            case "$out" in *session_migrated*) continue ;; esac
+            case "$out" in *session_migrated*) [ "$id" = "$CARRY_FROM" ] && carry_keep; continue ;; esac
+            carry_unpoint
             echo "failed=cancel"; echo "coordinate-open: could not cancel the live run $id" >&2; exit 1
         }
+        [ "$id" = "$CARRY_FROM" ] && carry_keep
         echo "cancelled=$id"
     done
 }
@@ -2161,7 +2672,7 @@ if [ -n "$CARRY_FROM" ]; then
         exit 1
     }
     # carry_verify: the carry landed when every record/ and legs/ key of the
-    # source is listed in the new run (each copy's write has exited 0), the
+    # source, and coord/set-aside.json when it holds one, is listed in the new run (each copy's write has exited 0), the
     # new run's record/meta reads back, not pending, at the source's written
     # time, and the source's record/meta still carries that time, so nothing
     # wrote the source during the carry. A listing per prefix and one read of
@@ -2169,7 +2680,7 @@ if [ -n "$CARRY_FROM" ]; then
     # cloud backend each call is a bucket round trip. Sets WHY on failure.
     carry_verify() {
         local p
-        for p in record/ legs/; do
+        for p in record/ legs/ coord/set-aside.json; do
             rs_list "$CARRY_FROM" "$p" "$T/src-keys" && rs_list "$SESSION" "$p" "$T/new-keys" \
                 || { WHY="the $p keys couldn't be listed to check the carry"; return 1; }
             jq -e --slurpfile n "$T/new-keys" 'all(.[]; . as $k | $n[0] | index($k) != null)' "$T/src-keys" > /dev/null \
@@ -2202,6 +2713,7 @@ if [ -n "$CARRY_FROM" ]; then
     fi
     echo "carried=$CARRY_FROM"
     guide carry
+    aside_lines "$SESSION"
     # The recycled coordinator: the new run is joined to the run it carried
     # (join_pred: chain/parent and coord/predecessor in the new run's own
     # session), so the earlier run and the workers it dispatched stay in one
@@ -2209,6 +2721,7 @@ if [ -n "$CARRY_FROM" ]; then
     # route is written after session=. A failed join is said on stderr; the
     # carry stands.
     join_pred "$SESSION" "$CARRY_FROM"
+    carry_point
     cancel_others
     # The run chain, once the source is cancelled so chain-start follows the
     # link to it. The carry's record/meta already holds it, so this writes
@@ -2299,6 +2812,7 @@ if [ "$ROLE_WARN" != 0 ]; then
     echo "warning=role-change-unwritten"
     guide role-unwritten
 fi
+fleet_ensure "$SESSION" "$CARRY_FROM"
 printf 'session=%s\n' "$SESSION"
 # A new run whose brief names a run of this scope (a discipline's next
 # rotation, dispatched by the rotation it follows) is joined to that run, not

@@ -38,6 +38,17 @@
 #     question (exit 8); a second answer from a new prompt, opened from the
 #     first render, names the first in its basis; an identity no question has is refused
 #     with decision_not_found
+#   an answer the owner typed in a later turn (answer --typed) is recorded as
+#     theirs, reads verified with the typed text stored, and pending stops
+#     listing the question; from the opening turn it is refused (exit 9);
+#     a reply to a message that didn't name the question's header is refused;
+#     the owner's words (--words) reach koto and are stored.
+#     Skipped, saying so, under a koto whose decisions answer has no --typed
+#   every answer case installs harness records under a stand-in account home
+#     (KOTO_TEST_ACCOUNT_HOME, read only by debug builds of koto and
+#     shirabe); with release builds, under the real one only on a
+#     GitHub-hosted Actions runner, and otherwise all of them are skipped,
+#     saying so
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -85,8 +96,19 @@ for tool in koto jq; do
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/question-commands-test.XXXXXX") || { fail "mktemp failed"; finish; }
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=""
+# Kept answers go under the run's own state directory, never the account's.
+export XDG_STATE_HOME="$T/state"
+# Harness records go under a stand-in account home in the run's directory,
+# never the real ~/.claude/projects, which other tools read:
+# scripts/lib/test-account-home.sh decides where they may go, and every case
+# that needs one is skipped, saying so, when there is nowhere.
+. "$REPO/scripts/lib/test-account-home.sh"
+records_home_choose "$T" "$(command -v koto)" "$SHIRABE"
+case $? in
+    0) ;;
+    1) fail "$RECORDS_WHY" ;;
+    *) fail "$RECORDS_WHY"; finish ;;
+esac
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
@@ -281,12 +303,14 @@ fi
 
 # --- answer ------------------------------------------------------------------
 
+# Every case from here to the twenty-question limit installs a harness record,
+# so it runs only where there is a home it may write records under (above).
+if [ -n "$RECORDS_HOME" ]; then
+
 # koto records an answer in the session that gives it, never in the asker's:
 # the owner answers solo's questions from manager.
 
-mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
-RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-question-commands-test.XXXXXX") \
-    || { fail "mktemp under the account's .claude/projects failed"; finish; }
+records_dir_make shirabe-question-commands-test || { fail "$RECORDS_WHY"; finish; }
 
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
@@ -360,7 +384,10 @@ entries() { koto decisions list "$1" --format v1 2>/dev/null | cksum; }
 
 # refused_ok <what> <check> <question> <manager before> [open: 1|0] -> PASS/FAIL
 # on $T/r.out, $T/r.err and $RC: exit 4, the check named, nothing added to
-# manager, the question still open, and no text value of the harness record
+# manager, the question still open (listed under kept when koto refused the
+# pick, which answer keeps rather than asking again; never kept on the call,
+# record or call-position-reused checks, which aren't about the pick), and no
+# text value of the harness record
 # (each one carries ZQX-MARKER) in anything printed. The call id is the
 # pointer's own part, which the command is given, so it may be named.
 refused_ok() {
@@ -368,9 +395,13 @@ refused_ok() {
     if [ "$RC" -eq 4 ] && [ "$(jq -r '.error.code' "$T/r.out")" = prompt_unverified ] \
         && [ "$(jq -r '.error.check' "$T/r.out")" = "$check" ] \
         && [ "$(entries manager)" = "$before" ] \
+        && { case $check in call | record | call-position-reused) jq -e '.error.kept == null' "$T/r.out" >/dev/null ;; *) true ;; esac; } \
         && ! grep -q 'ZQX-MARKER' "$T/r.out" "$T/r.err" \
         && { [ "$open" = 0 ] || "$SHIRABE" question pending --in solo \
-            | jq -e --arg q "$q" '[.questions[] | select(.identity == $q)] | length == 1' >/dev/null; }; then
+            | jq -e --arg q "$q" --argjson kept "$(jq '.error.kept != null' "$T/r.out")" \
+                'if $kept then ([.kept[] | select(.identity == $q)] | length == 1)
+                   and ([.questions[] | select(.identity == $q)] | length == 0)
+                 else [.questions[] | select(.identity == $q)] | length == 1 end' >/dev/null; }; then
         pass "$what is refused with koto's '$check' check and nothing is recorded"
     else
         fail "$what: exit $RC, check $(jq -r '.error.check' "$T/r.out" 2>/dev/null), manager $(entries manager) (was $before): $(cat "$T/r.out" "$T/r.err")"
@@ -474,6 +505,119 @@ if [ "$RC" -eq 4 ] && [ "$(jq -r '.error.code' "$T/r.out")" = decision_not_found
     pass "answer aimed at an identity that does not exist exits 4 with decision_not_found"
 else
     fail "unknown identity: exit $RC: $(cat "$T/r.out" "$T/r.err")"
+fi
+
+# --- an answer the owner typed in the session ---------------------------------
+
+# typed_record <harness id> <text> <asked>: a record whose opening turn is a
+# brief, then the session's message <asked> (where it puts a question to the
+# owner by its header), then a turn the owner typed, now, replying to it.
+typed_record() {
+    local now
+    now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+    jq -nc --arg h "$1" --arg now "$now" --arg text "$2" --arg asked "${3:-}" '
+        def turn($id; $i; $t): {type: "user", isSidechain: false, promptId: $id,
+            turnPromptId: $id, sessionId: $h, timestamp: $now,
+            origin: {kind: "human"}, promptSource: "typed", turnOrigin: "human",
+            turnPosition: {promptIndex: $i, turnIndex: $i},
+            message: {role: "user", content: $t}};
+        turn("brief-turn"; 1; "the brief"),
+        {type: "assistant", isSidechain: false, sessionId: $h, timestamp: $now,
+            message: {role: "assistant", content: [{type: "text", text: $asked}]}},
+        turn("typed-turn"; 2; $text)' > "$RECORDS/$1.jsonl"
+}
+
+
+if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
+    content "$T/typed.json" "case typed" "Which store, case typed?"
+    raise solo "$T/typed.json" --attempt "$(attempt solo)"
+    Q_TYPED=$(jq -r '.identity' "$T/raise.out")
+    H_TYPED=$(jq -r '.prompt_header' "$T/raise.out")
+    listed() {
+        "$SHIRABE" question pending --in solo 2>/dev/null \
+            | jq --arg q "$Q_TYPED" '[.questions[], .held[] | select(.identity == $q)] | length'
+    }
+    BEFORE_LISTED=$(listed)
+    sleep 1
+    h=$(harness_id)
+    TYPED_TEXT='Postgres, since every runner shares it.'
+    typed_record "$h" "$TYPED_TEXT" "Which store, case typed? ($H_TYPED) SQLite or Postgres; I recommend Postgres."
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_TYPED" \
+        --in manager --typed --option Postgres >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    TYPED_ID=$(jq -r '.id // empty' "$T/t.out")
+    TYPED_IN=$(jq -r '.session // empty' "$T/t.out")
+    if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/t.out")" = verified ] \
+        && [ "$(jq -r '.typed' "$T/t.out")" = "$h/typed-turn" ] \
+        && [ "$BEFORE_LISTED" = 1 ] && [ "$(listed)" = 0 ] \
+        && koto decisions show "$TYPED_IN" "$TYPED_ID" 2>/dev/null \
+            | jq -e --arg t "$TYPED_TEXT" '.reading == "verified" and ([.. | objects | select(.typed? .text? == $t)] | length >= 1)' >/dev/null; then
+        pass "an answer the owner typed is recorded as theirs, reads verified, and pending stops listing the question"
+    else
+        fail "typed answer: exit $RC, listed before $BEFORE_LISTED, after $(listed): $(cat "$T/t.out" "$T/t.err"; koto decisions show "$TYPED_IN" "$TYPED_ID" 2>&1 | head -c 800)"
+    fi
+
+    # The same command in the brief's turn, which carries the typed label too.
+    content "$T/typed2.json" "case typed brief" "Which store, case typed brief?"
+    raise solo "$T/typed2.json" --attempt "$(attempt solo)"
+    Q_BRIEF=$(jq -r '.identity' "$T/raise.out")
+    H_BRIEF=$(jq -r '.prompt_header' "$T/raise.out")
+    h=$(harness_id)
+    typed_record "$h" "Postgres" "$H_BRIEF"
+    jq -c 'select(.promptId == "brief-turn")' "$RECORDS/$h.jsonl" > "$T/brief.jsonl"
+    cp "$T/brief.jsonl" "$RECORDS/$h.jsonl"
+    before=$(entries manager)
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_BRIEF" \
+        --in manager --typed --words >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    if [ "$RC" -eq 9 ] && [ "$(jq -r '.error.code' "$T/t.out")" = no_person_turn ] \
+        && [ "$(entries manager)" = "$before" ]; then
+        pass "a typed answer from the session's opening turn is refused (exit 9) with nothing recorded"
+    else
+        fail "typed answer in the opening turn: exit $RC: $(cat "$T/t.out" "$T/t.err")"
+    fi
+
+    # A reply to a message that didn't name the question: koto refuses it.
+    content "$T/typed3.json" "case typed unnamed" "Which store, case typed unnamed?"
+    raise solo "$T/typed3.json" --attempt "$(attempt solo)"
+    Q_UNNAMED=$(jq -r '.identity' "$T/raise.out")
+    H_UNNAMED=$(jq -r '.prompt_header' "$T/raise.out")
+    sleep 1
+    h=$(harness_id)
+    typed_record "$h" "ok" "Thanks, carrying on."
+    before=$(entries manager)
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_UNNAMED" \
+        --in manager --typed --option Postgres >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    if [ "$RC" -ne 0 ] && [ "$(entries manager)" = "$before" ] \
+        && grep -q named "$T/t.out" "$T/t.err"; then
+        pass "a typed reply to a message that didn't name the question is refused with nothing recorded"
+    else
+        fail "typed answer to an unnamed question: exit $RC: $(cat "$T/t.out" "$T/t.err")"
+    fi
+
+    # The owner's words reach koto on its standard input, and are stored.
+    sleep 1
+    h=$(harness_id)
+    WORDS='Postgres for now; revisit after the migration.'
+    typed_record "$h" "$WORDS" "Which store, case typed unnamed? $H_UNNAMED"
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_UNNAMED" \
+        --in manager --typed --words >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    W_ID=$(jq -r '.id // empty' "$T/t.out")
+    W_IN=$(jq -r '.session // empty' "$T/t.out")
+    if [ "$RC" -eq 0 ] && koto decisions show "$W_IN" "$W_ID" 2>/dev/null \
+        | jq -e --arg t "$WORDS" '.reading == "verified" and ([.. | objects | select(.typed? .text? == $t)] | length >= 1)' >/dev/null; then
+        pass "the owner's typed words are handed to koto and stored with the answer"
+    else
+        fail "typed words: exit $RC: $(cat "$T/t.out" "$T/t.err")"
+    fi
+else
+    echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"
+fi
+
+else
+    skip_record "the answer and typed-answer cases"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

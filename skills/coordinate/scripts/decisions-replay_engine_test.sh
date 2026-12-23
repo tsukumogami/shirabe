@@ -3,7 +3,7 @@
 # real koto, against records held in each run's own session.
 #
 # The skeleton template holds the decision states and the states whose edges
-# they change (wait, report_facts), cut from STATES_FROM, and a record_find
+# they change (wait, resume_read, report_facts), cut from STATES_FROM, and a record_find
 # state that seals `found` so the run has a record as a real run does; the
 # record itself is seeded into the run's keys (testdata/engine-session.sh).
 # Every state they route to that isn't under test is a terminal, or a
@@ -41,10 +41,9 @@
 # decision_evidence and not straight to escalate is pinned by
 # coordinate-template-structure_engine_test.sh; the teardown's removed route
 # is driven by teardown-pass_engine_test.sh, its routes pinned by the
-# structure suite and the gate's exits (with and without --absent-route) by
-# teardown-inventory_test.sh.
+# structure suite.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/decisions-replay_engine_test.sh
 set -uo pipefail
@@ -52,7 +51,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -96,16 +95,18 @@ mkdir -p "$S" "$PR/skills/coordinate/koto-templates"
 cp "$HERE"/*.sh "$HERE"/*.jq "$S/"
 cp -R "$HERE/../references" "$PR/skills/coordinate/"
 chmod +x "$S"/*.sh
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$PR/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$PR/scripts/lib/"
 
 # --- the skeleton template ---------------------------------------------------------------
 
-UNDER="wait report_facts report_questions decision_next decision_carry decision_take decision_verdict
+UNDER="wait resume_read report_facts report_questions decision_next decision_carry decision_take decision_verdict
 decision_open decision_raise decision_answer decision_evidence escalate escalate_send decision_withdraw
 decision_withdraw_send decision_reply decision_reply_send decision_redirect decision_redirect_send"
 PASSTHROUGH="take_report pick_facts classify_report"
 # Stand-ins where the run stops: states this suite doesn't drive, whatever
 # their real routes (report_link, for one, loops back to report_facts).
-TERMINAL="record_conflict rebrief surface report_link decision_apply leg_pick quiet_check merged_facts teardown rotation_end done_stopped roadmap_status milestone_reopen failure reconcile_pass finding_facts director_hold"
+TERMINAL="record_conflict rebrief surface report_link decision_apply leg_pick quiet_check merged_facts teardown rotation_end done_stopped release_roadmap_stopped done_succeeded roadmap_status milestone_reopen failure reconcile_pass finding_facts director_hold off_path_facts checks_facts"
 
 # block <state>: the state's YAML block, from its `  <state>:` line to the next state's.
 block() {
@@ -290,7 +291,7 @@ drive() {
         st=$(at "$s")
         case "$st" in
             wait|pick_facts|classify_report|gone) return 0 ;;
-            record_conflict|rebrief|surface|decision_apply|leg_pick|quiet_check|merged_facts|teardown|rotation_end|done_stopped|roadmap_status) return 0 ;;
+            record_conflict|rebrief|surface|decision_apply|leg_pick|quiet_check|merged_facts|teardown|rotation_end|done_stopped|release_roadmap_stopped|done_succeeded|roadmap_status) return 0 ;;
             take_report) tick "$s" --with-data '{"go":"go"}' ;;
             decision_take) rd "$s" --take; tick "$s" --with-data '{"taken":"taken"}' ;;
             decision_verdict)

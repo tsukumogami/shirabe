@@ -45,11 +45,13 @@
 #
 # The owner's answers come from recorded harness sessions, as
 # standing-cite_engine_test.sh records them, in a folder of their own under
-# the account's .claude/projects/, removed at exit.
+# .claude/projects/ in the account home
+# scripts/lib/test-account-home.sh picks, removed at exit. Where it picks
+# none, each case that needs a record prints a SKIP line.
 #
 # Needs koto, jq, git and, for the owner-said cases, a shirabe with `question
 # answer` (SHIRABE_BIN, else the tree's target/release/shirabe, else PATH);
-# SKIPs (exit 0) without koto, which run-tests.sh --engine turns into a
+# skips itself (exit 87) without koto, which run-tests.sh --engine turns into a
 # failure.
 # Usage: bash skills/coordinate/scripts/pause-cite_engine_test.sh
 set -uo pipefail
@@ -62,19 +64,28 @@ unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 REAL_KOTO=$(command -v koto)
 ORIG_PATH=$PATH
 . "$HERE/testdata/test-lib.sh"
 T=$(cd -P "$T" && pwd -P) || exit 1
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=
+. "$REPO_ROOT/scripts/lib/test-account-home.sh"
 ktg_on_exit '[ -z "$RECORDS" ] || { chmod -R u+rwx "$RECORDS"; rm -rf "$RECORDS"; }; case "$T" in */coordinate-test.*) rm -rf "$T" ;; esac'
 SHIRABE=
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
 elif [ -x "$REPO_ROOT/target/release/shirabe" ]; then SHIRABE="$REPO_ROOT/target/release/shirabe"
 else SHIRABE=$(command -v shirabe); fi
+# Where the owner's harness records go: scripts/lib/test-account-home.sh.
+records_home_choose "$T" "$REAL_KOTO" "$SHIRABE"
+case $? in
+    0) ;;
+    1) bad "the harness records" "$RECORDS_WHY" ;;
+    *) echo "FAIL: $RECORDS_WHY; no case ran"; exit 1 ;;
+esac
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-pause-cite-test || { echo "FAIL: $RECORDS_WHY; no case ran"; exit 1; }
+fi
 unset KOTO_STORE KOTO_COMPILED_HASH NIWA_BIN CLAUDE_CODE_SESSION_ID NIWA_LOOKUP_SECONDS FORGE_READ_SECONDS KOTO_BIN BL_NOW BOARD_DEADLINE_SECS
 export HOME="$T/home" KOTO_HOME="$T/home/.koto" GIT_CEILING_DIRECTORIES="$T"
 mkdir -p "$HOME" "$T/bin" "$T/fake" "$T/board-bin" "$T/board"
@@ -252,11 +263,7 @@ harness_id() {
 oanswer() {
     local h now
     ANS_S='' ANS_ID=''
-    if [ -z "$RECORDS" ]; then
-        mkdir -p "$ACCOUNT_HOME/.claude/projects" || { needf "cannot make $ACCOUNT_HOME/.claude/projects"; return 1; }
-        RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-pause-cite-test.XXXXXX") \
-            || { RECORDS=; needf "mktemp under the account's .claude/projects failed"; return 1; }
-    fi
+    [ -n "$RECORDS" ] || { needf "no folder for the harness records"; return 1; }
     "$SHIRABE" question render "$1" > "$T/render.out" 2> "$T/render.err" || { needf "render $1: $(cat "$T/render.err")"; return 1; }
     # The call must come no earlier than the question was raised.
     sleep 1
@@ -355,9 +362,11 @@ if ! (cd "$WD" && koto decisions show "$D" "$DID") > "$T/probe.out" 2> "$T/probe
 fi
 # The owner's answer, in effect, in A. koto reverses no answer, so the
 # asserted-reversal go-ahead cites D's decision instead.
-ANS_OK='' ANS_OK_ID='' OWNER_WHY=
+ANS_OK='' ANS_OK_ID='' OWNER_WHY='' OWNER_SKIP=''
 if [ -z "$SHIRABE" ] || ! "$SHIRABE" question answer --help > /dev/null 2>&1; then
     OWNER_WHY="no shirabe with \`question answer\` (SHIRABE_BIN, target/release/shirabe or PATH); build the branch's (cargo build --release)"
+elif [ -z "$RECORDS" ]; then
+    OWNER_SKIP=1
 elif oraise pcite-ok && oanswer "$QID" Yes "$A"; then
     ANS_OK=$ANS_S ANS_OK_ID=$ANS_ID
 else
@@ -415,7 +424,10 @@ denied() {
     goes "$@"
     need "$1: not in go_aheads, no through key, the all pause covers Feature 1" '[[],{},"s1","s1"]' "$GO_VIEW"
 }
-if [ -n "$OWNER_WHY" ]; then
+SKIPS6=$RECORD_SKIPS
+if [ -n "$OWNER_SKIP" ]; then
+    skip_record "6. the go-ahead citing the owner's answer, owner-said in force"
+elif [ -n "$OWNER_WHY" ]; then
     needf "the owner-said cases: $OWNER_WHY"
 else
     granted "owner-said in force" "decision $ANS_OK $ANS_OK_ID" "$RULE_YES"
@@ -431,7 +443,7 @@ denied "inferred, a person judgment" "decision $O $OJ" "Start Feature 1"
 denied "unreadable, a decision koto doesn't hold" "decision $O 000000000099" "Start Feature 1"
 cp "$T/pr.out" "$T/go-unread.out"
 cp "$T/go.json" "$T/go-unread.standing"
-crit "6. with --session, a cited go-ahead on Feature 1 under an all pause lets it through when it reads owner-said or dispatcher-said in force, and grants nothing (not in go_aheads, no through key, covers the all pause) when inferred, unreadable, superseded or asserted-reversed, or citing a dispatcher's decision without --session"
+crit "6. with --session, a cited go-ahead on Feature 1 under an all pause lets it through when it reads owner-said or dispatcher-said in force, and grants nothing (not in go_aheads, no through key, covers the all pause) when inferred, unreadable, superseded or asserted-reversed, or citing a dispatcher's decision without --session$(records_skipped_since "$SKIPS6")"
 
 # ---- 7 ----------------------------------------------------------------------
 : > "$T/kcalls"

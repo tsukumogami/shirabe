@@ -3,7 +3,7 @@
 # checks' answers into the gate convention, name the right rule, and pass the
 # PR's text through as data?
 #
-# gh, shirabe and owned-pr.sh are stand-ins on PATH, driven by environment
+# gh, shirabe and held-own.sh are stand-ins on PATH, driven by environment
 # variables, so each case sets the exact exit status and output the script
 # must translate. The stand-ins record their arguments one file per argument,
 # which is how the title is shown to arrive as a single argument.
@@ -12,7 +12,7 @@
 #
 # What the stand-ins cannot cover is the shape of the real tools' output. The
 # PB messages below are copied from crates/shirabe-validate/src/pr_body.rs;
-# owned-pr.sh's exit codes are its documented contract.
+# held-own.sh's exit codes are its documented contract.
 #
 # Every finding line the script prints is checked against koto's finding shape
 # (`jq -e '.rule_id and .level and .message and .rule_ref'`).
@@ -109,21 +109,21 @@ fi
 exit "${FAKE_SHIRABE_RC:-0}"
 EOF
 
-# owned-pr.sh: prints FAKE_OWNED_OUT, exits FAKE_OWNED_RC, after sleeping
+# held-own.sh: prints FAKE_OWNED_OUT, exits FAKE_OWNED_RC, after sleeping
 # FAKE_OWNED_SLEEP seconds.
-cat > "$BIN/owned-pr.sh" <<'EOF'
+cat > "$BIN/held-own.sh" <<'EOF'
 #!/usr/bin/env bash
 . "$(dirname "$0")/record.sh" owned "$@"
 [ -z "${FAKE_OWNED_SLEEP-}" ] || sleep "$FAKE_OWNED_SLEEP"
 [ -z "${FAKE_OWNED_OUT-}" ] || printf '%s\n' "$FAKE_OWNED_OUT"
 exit "${FAKE_OWNED_RC:-0}"
 EOF
-chmod +x "$BIN/gh" "$BIN/shirabe" "$BIN/owned-pr.sh"
+chmod +x "$BIN/gh" "$BIN/shirabe" "$BIN/held-own.sh"
 export PATH="$BIN:$PATH"
-# The script never takes owned-pr.sh from PATH; this variable is its one seam.
+# The script never takes held-own.sh from PATH; this variable is its one seam.
 # The stand-in also sits on PATH, so the case at the end can show PATH's copy
 # is ignored once the variable is unset.
-CHECK_PR_OUTPUT_OWNED_PR="$BIN/owned-pr.sh"
+CHECK_PR_OUTPUT_OWNED_PR="$BIN/held-own.sh"
 export CHECK_PR_OUTPUT_OWNED_PR
 
 URL1='https://github.com/acme/widgets/pull/12'
@@ -622,14 +622,14 @@ run --pr-body --owned $OWNED_ARGS
 expect_rc "--pr-body --owned: a conformant owned PR" 0
 if [ "$(cat "$LOG/gh/arg.3")" = "$URL1" ] && [ "$(cat "$LOG/shirabe/arg.5")" = "feat: the owned PR" ] \
     && grep -q 'Owned body.' "$LOG/shirabe/body"; then
-    pass "--pr-body --owned reads the PR owned-pr.sh resolves, not the checked-out branch's"
+    pass "--pr-body --owned reads the PR held-own.sh resolves, not the checked-out branch's"
 else
     fail "--pr-body --owned: gh arg.3 [$(cat "$LOG/gh/arg.3")], title [$(cat "$LOG/shirabe/arg.5")]"
 fi
 if [ "$(cat "$LOG/owned/argc")" = 6 ] && [ "$(cat "$LOG/owned/arg.2")" = acme/widgets ]; then
     pass "--pr-body --owned passes the lookup arguments through"
 else
-    fail "--pr-body --owned: owned-pr.sh got $(cat "$LOG/owned/argc") args"
+    fail "--pr-body --owned: held-own.sh got $(cat "$LOG/owned/argc") args"
 fi
 
 FAKE_OWNED_OUT=''
@@ -722,7 +722,7 @@ owned_case "exit 0 with one URL" 0 "$URL1" 0
 [ "$OUT" = "$URL1" ] && pass "--owned-pr: the URL is the only stdout" || fail "--owned-pr: stdout [$OUT]"
 owned_case "exit 0 with empty output" 0 "" 3
 owned_case "exit 3" 3 "" 3
-owned_case "exit 4" 4 "" 3
+owned_case "exit 4 (no longer a held-own.sh answer)" 4 "" 2
 owned_case "exit 5" 5 "" 3
 owned_case "exit 2" 2 "" 2
 owned_case "exit 64" 64 "" 2
@@ -738,35 +738,35 @@ unset FAKE_OWNED_SLEEP CHECK_PR_OUTPUT_OWNED_TIMEOUT
 FAKE_OWNED_RC=0
 FAKE_OWNED_OUT=$URL1
 # shellcheck disable=SC2086
-run --owned-pr $OWNED_ARGS --run-id 0123456789abcdef0123456789abcdef --take-over
+run --owned-pr $OWNED_ARGS --session execute-t --take-over
 expect_rc "--owned-pr: --take-over is refused" 2
 
-# --- which owned-pr.sh runs ----------------------------------------------------
+# --- which held-own.sh runs ----------------------------------------------------
 #
-# Without the test variable, the script runs the execute skill's owned-pr.sh
-# beside it, even with another owned-pr.sh on PATH. A copy of the script in a
+# Without the test variable, the script runs the execute skill's
+# held/held-own.sh beside it, even with another held-own.sh on PATH. A copy of the script in a
 # fake plugin tree, whose execute skill holds a second stand-in recording under
 # its own name, shows which one answered.
 PLUG="$WORKDIR/plugin"
-mkdir -p "$PLUG/skills/work-on/scripts" "$PLUG/skills/execute/scripts" "$PLUG/scripts"
+mkdir -p "$PLUG/skills/work-on/scripts" "$PLUG/skills/execute/scripts/held" "$PLUG/scripts"
 cp "$CHECK" "$PLUG/skills/work-on/scripts/"
 cp -R "$SCRIPT_DIR/../../../scripts/lib" "$PLUG/scripts/"
 cp "$SCRIPT_DIR/../../../scripts/rule-registry.sh" "$PLUG/scripts/"
-cat > "$PLUG/skills/execute/scripts/owned-pr.sh" <<'EOF'
+cat > "$PLUG/skills/execute/scripts/held/held-own.sh" <<'EOF'
 #!/usr/bin/env bash
 . "$LOG/../bin/record.sh" owned-execute "$@"
 printf '%s\n' "$FAKE_OWNED_OUT"
 exit 0
 EOF
-chmod +x "$PLUG/skills/execute/scripts/owned-pr.sh"
+chmod +x "$PLUG/skills/execute/scripts/held/held-own.sh"
 rm -rf "$LOG/owned" "$LOG/owned-execute"
 FAKE_OWNED_OUT=$URL1
 OUT=$(env -u CHECK_PR_OUTPUT_OWNED_PR "$PLUG/skills/work-on/scripts/check-pr-output.sh" --owned-pr --repo acme/widgets 2>/dev/null)
 RC=$?
 if [ "$RC" -eq 0 ] && [ -f "$LOG/owned-execute/argc" ] && [ ! -e "$LOG/owned" ]; then
-    pass "without CHECK_PR_OUTPUT_OWNED_PR the execute skill's owned-pr.sh answers, not PATH's"
+    pass "without CHECK_PR_OUTPUT_OWNED_PR the execute skill's held-own.sh answers, not PATH's"
 else
-    fail "owned-pr.sh resolution: rc=$RC, execute copy ran: $([ -f "$LOG/owned-execute/argc" ] && echo yes || echo no), PATH copy ran: $([ -e "$LOG/owned" ] && echo yes || echo no)"
+    fail "held-own.sh resolution: rc=$RC, execute copy ran: $([ -f "$LOG/owned-execute/argc" ] && echo yes || echo no), PATH copy ran: $([ -e "$LOG/owned" ] && echo yes || echo no)"
 fi
 
 # --- --pr-body: banned words (PB5, --writing-style) ----------------------------
@@ -900,7 +900,7 @@ fi
 # No shirabe on PATH at all.
 NOSH="$WORKDIR/nosh"
 mkdir -p "$NOSH"
-for t in gh record.sh owned-pr.sh; do cp "$BIN/$t" "$NOSH/"; done
+for t in gh record.sh held-own.sh; do cp "$BIN/$t" "$NOSH/"; done
 for t in jq bash cat sed grep awk mktemp rm tail wc tr cut head dirname printf mkdir cp git; do
     p=$(command -v "$t" 2>/dev/null) && ln -sf "$p" "$NOSH/$t"
 done
@@ -1263,9 +1263,9 @@ else
     fail "--deferral-record --owned: two reasons rc $RC, gh arg 3 [$(cat "$LOG/gh/arg.3" 2>/dev/null)], stderr [$(cat "$WORKDIR/stderr")]"
 fi
 if [ "$(cat "$LOG/owned/arg.1" "$LOG/owned/arg.2" 2>/dev/null | tr -d '\n')" = "--repoacme/widgets" ]; then
-    pass "--deferral-record --owned: hands the arguments after --owned to owned-pr.sh"
+    pass "--deferral-record --owned: hands the arguments after --owned to held-own.sh"
 else
-    fail "--deferral-record --owned: owned-pr.sh got [$(cat "$LOG/owned/arg.1" "$LOG/owned/arg.2" 2>/dev/null)]"
+    fail "--deferral-record --owned: held-own.sh got [$(cat "$LOG/owned/arg.1" "$LOG/owned/arg.2" 2>/dev/null)]"
 fi
 
 # shellcheck disable=SC2086

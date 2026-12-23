@@ -231,7 +231,7 @@ done
 # (something runs here) to verification_ready, and 0 (hosted CI), 3 (none) and 2 and -1 (anything
 # it could not decide) to verification_deferred. 5 (held: a declared twin
 # isn't at the head) has no gate-only edge, so the run holds there; its one
-# way out is `plan_status: blocked`, to done_blocked.
+# way out is `plan_status: blocked`, to release_issue and on to done_blocked.
 PLAN_EDGES=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_plan" { print $2 "|" $3 }' | sort)
 WANT_PLAN=$(printf '%s\n' \
     "verification_deferred|gates.verification_route_plan.exit_code: 0;" \
@@ -239,8 +239,8 @@ WANT_PLAN=$(printf '%s\n' \
     "verification_deferred|gates.verification_route_plan.exit_code: 3;" \
     "verification_deferred|gates.verification_route_plan.exit_code: 2;" \
     "verification_deferred|gates.verification_route_plan.exit_code: -1;" \
-    "done_blocked|gates.verification_route_plan.exit_code: 5;plan_status: blocked;" | sort)
-eq "verification_plan routes 1 to verification_ready, 0, 3, 2, -1 to verification_deferred, and 5 only with plan_status blocked" "$WANT_PLAN" "$PLAN_EDGES"
+    "release_issue|gates.verification_route_plan.exit_code: 5;plan_status: blocked;" | sort)
+eq "verification_plan routes 1 to verification_ready, 0, 3, 2, -1 to verification_deferred, and 5 only with plan_status blocked, to the hand-back" "$WANT_PLAN" "$PLAN_EDGES"
 PLAN_BLOCK=$(extract_state verification_plan)
 if grep -qE '^    default_action:' <<<"$PLAN_BLOCK"; then
     fail "verification_plan declares an action; it must only route"
@@ -611,6 +611,11 @@ build() {
     for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ { print $3 }' | sort -u); do
         case " $shipped " in *" $t "*) ;; *) stubs="$stubs $t" ;; esac
     done
+    # release_issue, the hand-back, passes straight to done_blocked, so a
+    # fixture that stubs it holds done_blocked too.
+    case " $stubs " in *" release_issue "*)
+        case " $shipped $stubs " in *" done_blocked "*) ;; *) stubs="$stubs done_blocked" ;; esac ;;
+    esac
     {
         printf '%s\n' '---' "name: $name" 'version: "1.0"' \
             'description: Fixture driving the verification deferral through shipped work-on states.' \
@@ -652,7 +657,12 @@ build() {
             case " $shipped " in *" $s "*) extract_state "$s" ;; esac
         done
         for t in $stubs; do
-            printf '%s\n' "  $t:" '    terminal: true'
+            case "$t" in
+                release_issue) printf '%s\n' "  $t:" '    transitions:' '      - target: done_blocked' ;;
+                done_blocked) printf '%s\n' "  $t:" '    terminal: true' '    failure: true' '    accepts:' \
+                    '      failure_reason:' '        type: string' ;;
+                *) printf '%s\n' "  $t:" '    terminal: true' ;;
+            esac
         done
         printf '%s\n' '---' '' '## start' '' 'Start.'
         for s in $shipped $stubs; do

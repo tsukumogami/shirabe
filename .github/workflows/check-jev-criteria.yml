@@ -34,6 +34,9 @@ on:
       - 'scripts/jev-withhold.sh'
       - 'scripts/jev-withhold_test.sh'
       - 'scripts/bash-floor/jev-withhold.list'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'skills/*/koto-templates/**'
       - 'koto-templates/**'
       - 'scripts/doc-criteria/**'
@@ -55,6 +58,9 @@ on:
       - 'scripts/jev-withhold.sh'
       - 'scripts/jev-withhold_test.sh'
       - 'scripts/bash-floor/jev-withhold.list'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'skills/*/koto-templates/**'
       - 'koto-templates/**'
       - 'scripts/doc-criteria/**'

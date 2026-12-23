@@ -75,12 +75,13 @@
 # prompt, as scripts/question-commands_test.sh records one: a record built
 # from scripts/fixtures/question-commands/accepted.jsonl with the rendered
 # question in it, in a folder of its own under .claude/projects/ in the
-# account's home as the user database gives it (koto reads it there), removed
-# at exit.
+# account home scripts/lib/test-account-home.sh picks, removed at exit. Where
+# it picks none, each case that needs a record prints a SKIP line and the rest
+# runs to its own result.
 #
 # Needs koto, jq, git and, for criterion 4, a shirabe with `question answer`
 # (SHIRABE_BIN, else the tree's target/release/shirabe, else PATH; criterion
-# 4 fails without one); SKIPs (exit 0) without koto, which
+# 4 fails without one); skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/standing-provenance_engine_test.sh
 set -uo pipefail
@@ -93,7 +94,7 @@ unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 REAL_KOTO=$(command -v koto)
 ORIG_PATH=$PATH
@@ -102,10 +103,10 @@ ORIG_PATH=$PATH
 # koto, so PATH is put back.
 . "$HERE/testdata/test-lib.sh"
 T=$(cd -P "$T" && pwd -P) || exit 1
-# The harness records of criterion 4 sit where koto reads them, in the
-# account's home; they go at exit with the scratch directory.
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=
+# The harness records of criterion 4 go where scripts/lib/test-account-home.sh
+# says (chosen once PATH holds the real koto, below); they go at exit with the
+# scratch directory.
+. "$REPO_ROOT/scripts/lib/test-account-home.sh"
 ktg_on_exit '[ -z "$RECORDS" ] || { chmod -R u+rwx "$RECORDS"; rm -rf "$RECORDS"; }; case "$T" in */coordinate-test.*) rm -rf "$T" ;; esac'
 SHIRABE=
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
@@ -117,6 +118,15 @@ mkdir -p "$HOME" "$T/bin" "$T/out"
 PATH=$ORIG_PATH
 export PATH
 SP="$HERE/standing-provenance.sh"
+records_home_choose "$T" "$REAL_KOTO" "$SHIRABE"
+case $? in
+    0) ;;
+    1) bad "the harness records" "$RECORDS_WHY" ;;
+    *) echo "FAIL: $RECORDS_WHY; no case ran"; exit 1 ;;
+esac
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-standing-provenance-test || { echo "FAIL: $RECORDS_WHY; no case ran"; exit 1; }
+fi
 
 d=$(koto session dir probe 2>&1) || { echo "FAIL: koto session dir failed: [$d]; no case ran"; exit 1; }
 case "$d" in
@@ -308,6 +318,7 @@ oraise() {
     local l=$1 q=$2 o=$3 a
     shift 3
     QID=
+    OLABEL=$l
     qcontent "$T/q.json" "$l" "$q" "$o"
     "$SHIRABE" question attempt --in wk --what "when a merge may land" --result undecided > "$T/att.out" 2> "$T/att.err" \
         || { needf "an attempt in wk: $(cat "$T/att.out" "$T/att.err")"; return 1; }
@@ -322,13 +333,13 @@ harness_id() {
 }
 # oanswer <identity> <label picked> <session>: the owner's answer from a
 # recorded harness session, given in <session>; ANS_S and ANS_ID name it.
+# With nowhere to write the record it skips the case and returns 1.
 oanswer() {
     local h now
     ANS_S= ANS_ID=
     if [ -z "$RECORDS" ]; then
-        mkdir -p "$ACCOUNT_HOME/.claude/projects" || { needf "cannot make $ACCOUNT_HOME/.claude/projects"; return 1; }
-        RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-standing-provenance-test.XXXXXX") \
-            || { RECORDS=; needf "mktemp under the account's .claude/projects failed"; return 1; }
+        skip_record "4. the owner's $2 to the $OLABEL question, given in $3"
+        return 1
     fi
     "$SHIRABE" question render "$1" > "$T/render.out" 2> "$T/render.err" || { needf "render $1: $(cat "$T/render.err")"; return 1; }
     # The call must come no earlier than the question was raised.
@@ -362,6 +373,7 @@ else
     koto session link wk --dispatched-by manager > /dev/null 2> "$T/link.err" || needf "koto session link wk failed: $(cat "$T/link.err")"
     new_session wk2
     koto session link wk2 --dispatched-by manager > /dev/null 2> "$T/link.err" || needf "koto session link wk2 failed: $(cat "$T/link.err")"
+    SKIPS4=$RECORD_SKIPS
     # owner-said: the question marked, answered in director.
     if oraise marked true "" --to person:owner && oanswer "$QID" Yes director; then
         OS_Q=$ANS_S OS_QID=$ANS_ID MARKED_QID=$QID
@@ -413,6 +425,7 @@ else
     fi
     # inferred: the marked answer read from a copy of the sessions under
     # another KOTO_HOME, which holds no host identity of its own.
+    [ -n "$RECORDS" ] || skip_record "4. the marked answer read from a copied store"
     if [ -n "${OS_QID:-}" ]; then
         SDIR=$(dirname "$(koto session dir director)")
         case "$SDIR" in
@@ -459,6 +472,7 @@ else
     fi
     # No read opens a harness record: with them unreadable, the owner's
     # answer still reads verified and marked.
+    [ -n "$RECORDS" ] || skip_record "4. the marked answer read with the harness records unreadable"
     if [ -n "$RECORDS" ] && [ -n "${OS_QID:-}" ]; then
         # The files first: a directory stripped of x can't be descended into.
         chmod a-rwx "$RECORDS"/* && chmod a-rwx "$RECORDS" || needf "cannot lock the harness records"
@@ -467,7 +481,7 @@ else
         need "with the harness records unreadable, the marked answer reads as before" "$(jq -cS . "$T/out/os-question")" "$(jq -cS . "$T/out/os-norecord")"
     fi
 fi
-crit "4. a row reads owner-said only from a verified standing answer setting the rule its What says: the owner's verified Yes to a marked question or with its marked option chosen, given in director, manager or a worker, reads owner-said; the owner's No, a What that is the question's text, an unmarked question, an unchosen marked option, a remote session's answer and a person judgment at a coordinator with no dispatcher read inferred; a settle --owner-note decision reads unreadable with no writer and inferred for its own run and for a writer linked to it by no leg; no read opens a harness record"
+crit "4. a row reads owner-said only from a verified standing answer setting the rule its What says: the owner's verified Yes to a marked question or with its marked option chosen, given in director, manager or a worker, reads owner-said; the owner's No, a What that is the question's text, an unmarked question, an unchosen marked option, a remote session's answer and a person judgment at a coordinator with no dispatcher read inferred; a settle --owner-note decision reads unreadable with no writer and inferred for its own run and for a writer linked to it by no leg; no read opens a harness record$(records_skipped_since "${SKIPS4:-$RECORD_SKIPS}")"
 
 # ---- 5 ----------------------------------------------------------------------
 LONG=$(printf '%0300d' 0 | tr 0 x)
@@ -558,6 +572,7 @@ crit "6. a missing decision or session, a failing, wordy, statusless, unreadable
 
 # ---- 7 ----------------------------------------------------------------------
 if [ "$DEC" = 1 ]; then
+    SKIPS7=$RECORD_SKIPS
     : > "$T/calls.log"
     L7="p1-person p1 000000000001|pred pred 000000000001"
     [ -n "${OS_QID:-}" ] && L7="$L7|os-question $OS_Q $OS_QID"
@@ -570,13 +585,15 @@ if [ "$DEC" = 1 ]; then
     if [ -n "${OS_QID:-}" ]; then
         need "the one content read is the owner's answer's question, as four arguments" "<decisions><content><read><$MARKED_QID>" \
             "$(grep '^<decisions><content>' "$T/calls.log")"
+    elif [ -z "$RECORDS" ]; then
+        skip_record "7. the content read of the owner's answer's question, in the call log"
     else
         needf "no owner's answer was recorded (criterion 4), so no content read could be logged"
     fi
     need "no koto decisions command but show and content read" "" "$(grep '^<decisions>' "$T/calls.log" | grep -vE '^<decisions><(show|content><read)>')"
     need "no koto command but decisions show and decisions content read" "" \
         "$(grep -vE '^<decisions><(show|content><read)>' "$T/calls.log")"
-    crit "7. the call log shows decisions show <session> <id> as separate arguments, decisions content read of the owner's answer's question alone, and no koto command but those two reads"
+    crit "7. the call log shows decisions show <session> <id> as separate arguments, decisions content read of the owner's answer's question alone, and no koto command but those two reads$(records_skipped_since "$SKIPS7")"
 fi
 
 # ---- 8 ----------------------------------------------------------------------

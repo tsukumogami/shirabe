@@ -55,7 +55,8 @@
 # (PRD R15). A Run `successor` row the record read finds `dispatching` or
 # `dispatched` is settled by `reconcile-settle.sh --successor`, under the
 # run's successor lock (.niwa/dispatch-briefs/.successor.<run>.lock, the one
-# dispatch-worker.sh --successor takes, never taken over when held), with
+# dispatch-worker.sh --successor takes, never taken over from a live
+# owner), with
 # dispatch-worker.sh's own rule (dispatch-common.sh dc_successor_settle).
 # Each of those three is launched like a re-check once the facts it needs
 # are in, one write at a time and only when its whole budget fits; a pending
@@ -233,6 +234,12 @@ mkdir -p "$R" || die "can't create the reads directory"
 rs_once_begin "$T/once" "holdings deferrals side_effects decisions run standing work" || die "can't create the record read's directory"
 
 list_keys
+# Whether a report from an earlier visit is still held, taken before a new
+# visit's discard removes it: a visit with none writes the run's first start
+# report, which carries the one-time grant-first notice. The fact goes in the
+# work file with the visit, so later passes of the visit make no extra call.
+PRIOR_REPORT=0
+{ has_key reconcile/report.json || [ -f "$W/report.json" ]; } && PRIOR_REPORT=1
 # A refusal belongs to the pass that wrote it; progress stays until this pass
 # says pending again (rewriting it), seals or blocks.
 ctx_rm reconcile/refusal
@@ -329,6 +336,21 @@ if [ -z "$WJ" ]; then
         ctx_rm reconcile/progress
         say "blocked:$CASE"
     fi
+    # The start's pass, once the record is found: record what the start read
+    # held and since when (authority-refresh.sh --from-start, which reads the
+    # sealed coord/posture.json and asks niwa nothing). Best effort, bounded
+    # by what is left of the reads' budget (6 s at most), and never a reason
+    # for the pass to fail; it writes its own key, outside this pass's
+    # record read.
+    if [ "$PRIOR_REPORT" = 0 ]; then
+        tr=$(now) || exit 1
+        AB=$((READS_END - (tr - T0)))
+        [ "$AB" -gt 6 ] && AB=6
+        if [ "$AB" -ge 2 ]; then
+            rd_deadline "$AB" env -u RS_ONCE -u RS_ONCE_FIELDS "${RUNBASH[@]}" "$HERE/authority-refresh.sh" --session "$SESSION" --from-start \
+                > /dev/null 2> /dev/null 3>&- || echo "reconcile-pass: the start's authority read wasn't recorded" >&2
+        fi
+    fi
     RUN_START=$("${RUNBASH[@]}" "$RD_COORD_LOG" run-start --session "$SESSION") || die "the run's start can't be read"
     # A deferral carried by a run this one restarted counts as disposed, so
     # a carry is judged against the chain start. Only a carry dated before
@@ -350,8 +372,9 @@ if [ -z "$WJ" ]; then
     # the 128 KiB one argument may hold on Linux (shirabe#2042).
     printf '%s' "$REC" > "$T/rec.json" || die "the record could not be stored"
     NEW=$(jq -c -n --slurpfile recs "$T/rec.json" --arg v "$VISIT" --arg rs "$RUN_START" --arg b "$BOUND" --argjson place "$PLACE" --argjson owe "$OWE" \
+            --arg prior "$PRIOR_REPORT" \
         '$recs[0] as $rec | {visit: $v, record: $rec, run_start: $rs, chain_start: (if $b == "" then $rs else null end),
-          plugin_root: $place, facts: {}, owe: $owe, done: false}
+          plugin_root: $place, facts: {}, owe: $owe, done: false, first_report: ($prior == "0")}
          + (if $b == "" then {} else {chain_back_to: $b, chain_cursor: null} end)') \
         || die "the record could not be stored"
     save "$NEW"
@@ -425,6 +448,12 @@ plan() {
           def holding_repo($n): [$rec.holdings[].row | select((.pull_request | prnum) == $n) | pr_repo] | unique
             | if length == 1 then .[0] elif index($rec.scope.repo) != null then $rec.scope.repo else null end;
           def holds_pr($repo; $n): any($rec.holdings[].row; (.pull_request | prnum) == $n and pr_repo == $repo);
+          # The holding a host or teardown re-check pairs by (worker-join.sh):
+          # the topic with its kept identity, and the identities every other
+          # holding keeps, as JSON arguments.
+          def hold_args($t): (($rec.identities // {}) | if type == "object" then . else {} end) as $ids
+            | ["--holding", ({worker: $t} + (if ($ids[$t] | type) == "object" then {identity: $ids[$t]} else {} end) | tojson),
+               "--claimed", ([$ids | to_entries[] | select(.key != $t) | .value | objects] | tojson)];
         [ ($rec.holdings | to_entries[] | .key as $i | .value.row as $h | "h\($i)" as $p
             | ($h.pull_request | prnum) as $n | ($h | pr_repo) as $pr_repo
             | (if $n != null then
@@ -437,13 +466,26 @@ plan() {
                     {id: "\($p).board.l", sub: "board", args: ["--repo", $pr_repo, "--sha", $f["\($p).pr"].head, "--base", ($f["\($p).pr"].base // "")], natural: 26}
                   else empty end),
                  (if ($h.branch // "") != "" then {id: "\($p).branch", sub: "branch", args: ["--repo", $pr_repo, "--branch", $h.branch], natural: 8} else empty end),
-                 (if (($h.phase // "") == "scoping-ahead" or ($h.phase // "") == "scoping") then {id: "\($p).files", sub: "files", args: ["--repo", $pr_repo, "--number", $n], natural: 8} else empty end)
+                 (if (($h.phase // "") == "scoping-ahead" or ($h.phase // "") == "scoping") then {id: "\($p).files", sub: "files", args: ["--repo", $pr_repo, "--number", $n], natural: 8} else empty end),
+                 # A linked holding whose leg was spent before its worker
+                 # reported (abandoned, or resolved with a result its session
+                 # did not promote) is replaceable only while its worker reads
+                 # live, so its worker is read too, as for a holding with no
+                 # pull request (no inventory, no settle).
+                 (if ($h.worker // "") != "" and okf("\($p).leg")
+                     and ($f["\($p).leg"].disposition == "abandoned"
+                          or ($f["\($p).leg"].disposition == "resolved" and ($f["\($p).leg"].source // "") != "promoted")) then
+                    {id: "\($p).host1", sub: "host", args: (["--topic", $h.worker] + hold_args($h.worker)), natural: 8},
+                    (if okf("\($p).host1") and $f["\($p).host1"].state == "missed" then
+                       {id: "\($p).host2", sub: "host", args: (["--topic", $h.worker] + hold_args($h.worker)), natural: 8, due: ($f["\($p).host1"].t + 30)}
+                     else empty end)
+                  else empty end)
                else
                  (if ($h.branch // "") != "" then {id: "\($p).appeared", sub: "appeared", args: ["--repo", $h.repo, "--branch", $h.branch], natural: 8} else empty end),
                  (if ($h.worker // "") != "" then
-                    {id: "\($p).host1", sub: "host", args: ["--topic", $h.worker], natural: 8},
+                    {id: "\($p).host1", sub: "host", args: (["--topic", $h.worker] + hold_args($h.worker)), natural: 8},
                     (if okf("\($p).host1") and $f["\($p).host1"].state == "missed" then
-                       {id: "\($p).host2", sub: "host", args: ["--topic", $h.worker], natural: 8, due: ($f["\($p).host1"].t + 30)}
+                       {id: "\($p).host2", sub: "host", args: (["--topic", $h.worker] + hold_args($h.worker)), natural: 8, due: ($f["\($p).host1"].t + 30)}
                      else empty end),
                     ([$f["\($p).host1"], $f["\($p).host2"]] | map(select(. != null and .status == "ok" and .state == "found")) | .[0]) as $found
                     | (if $found != null then {id: "\($p).inv", sub: "inventory", args: ["--path", $found.path], natural: 20} else empty end),
@@ -481,8 +523,8 @@ plan() {
                  else empty end
                end),
               (if $a == "teardown" then
-                 {id: $p, sub: "teardown", args: ["--topic", ($s.target // "")], natural: 8},
-                 (if ($f[$p].verdict // "") == "confirmed" then {id: "\($p).2", sub: "teardown", args: ["--topic", ($s.target // "")], natural: 8, due: ($f[$p].t + 30)} else empty end)
+                 {id: $p, sub: "teardown", args: (["--topic", ($s.target // "")] + hold_args($s.target // "")), natural: 8},
+                 (if ($f[$p].verdict // "") == "confirmed" then {id: "\($p).2", sub: "teardown", args: (["--topic", ($s.target // "")] + hold_args($s.target // "")), natural: 8, due: ($f[$p].t + 30)} else empty end)
                else empty end)),
           ($rec.deferrals | to_entries[] | "d\(.key)" as $p
             | {id: $p, sub: "deferral", args: ["--repo", $rec.scope.repo, "--row-file", "\($w)/\($p).row.json", "--run-start", $work.run_start, "--chain-start", $work.chain_start], natural: 8}),
@@ -813,7 +855,10 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" '
      reasoning: $rec.reasoning, unparseable: $rec.unparseable}
     + (if (.owe // null) == null then {} else {owe: .owe} end)
     + (if $succ == null then {} else {successor: $succ} end)
-    + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)' > "$T/facts.json" <<< "$WJ" \
+    + (if $f.fo == null then {} else {findings: ($f.fo | strip)} end)
+    + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)
+    + (if (($rec.set_aside // []) | length) == 0 then {} else {set_aside: $rec.set_aside} end)
+    + (if .first_report == true then {grant_first_notice: true} else {} end)' > "$T/facts.json" <<< "$WJ" \
     || die "the facts could not be assembled"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" json < "$T/facts.json" > "$W/report.json" || die "the report could not be built"
 "${RUNBASH[@]}" "$HERE/reconcile-report.sh" md < "$W/report.json" > "$W/report.md" || die "the report could not be rendered"

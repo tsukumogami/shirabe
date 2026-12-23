@@ -24,6 +24,9 @@ on:
       # The macOS leg reaches bash 3.2 through the runner, which reads this
       # suite's scripts from its list, so a change to either has to re-run it.
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/run-suites.sh'
       - 'scripts/lib/suite-slice.sh'
       - 'scripts/bash-floor/work-on.list'
@@ -93,6 +96,9 @@ on:
       - 'references/worktree-discipline.md'
       - 'scripts/review-packet.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/run-suites.sh'
       - 'scripts/lib/suite-slice.sh'
       - 'scripts/bash-floor/work-on.list'
@@ -160,7 +166,8 @@ jobs:
   # detail check's with the checkout's binary, are the
   # test-work-on-scripts@check-pr-output and @step-detail-check entries of
   # scripts/ci/build-and-test.list; the libraries' suites are
-  # test-work-on-scripts@lib in scripts/ci/static-checks.list.
+  # test-work-on-scripts@lib and its -classify and -remote-ref parts in
+  # scripts/ci/static-checks.list.
   test-work-on-scripts:
     # macOS only, and never on a pull request: each slice takes about 18
     # minutes, longer than a pull request that changes only /work-on

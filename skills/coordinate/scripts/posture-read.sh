@@ -72,26 +72,114 @@
 #        --point merge-pr --point close-issue --point cut-release
 # The answer counts only when it exits 0 with schema niwa.authority.check/v1
 # and every state, authority, level, decider and author_exclusion inside
-# niwa's vocabularies; anything else is a failed lookup, the gate's own rule,
-# so this reading never trusts an answer the gate would have refused. Then:
-#   bound            merge, close and release skip the hook reading and read
-#                    the grant's answer, by the table the workspace gate uses,
-#                    unless a deny or ask rule names the step (the stricter of
-#                    the rule and the answer, the rule its reason) or a
-#                    settings file is unparseable (unread). Settings silent on
-#                    the step, with no rule or an allow rule and any
-#                    defaultMode, leave it to the grant:
+# niwa's vocabularies, and, for a bound answer, a session.session_id (when
+# niwa names one) equal to the id asked about; anything else is a failed
+# lookup, the gate's own rule, so this reading never trusts an answer the
+# gate would have refused, nor one about another session. Then:
+#   bound            the grant-first rule. merge, close and release read the
+#                    grant's answer: hook text and defaultMode aren't read for
+#                    them, and a missing allow rule doesn't hold them. Only a
+#                    deny or ask rule naming the step (the stricter of the
+#                    rule and the answer, the rule its reason), a narrowing
+#                    row of the run record (below) or an unparseable settings
+#                    file (unread) holds one. The answer, per step, for every
+#                    level alike:
 #                      held, decider session, author exclusion off  permit
 #                      not held                                       deny
 #                      held, decider dispatcher                       deny
-#                      held, decider person or author exclusion on    deny
-#                        for merge and release, confirm for close
-#                    teardown reads as below.
-#   record-unusable  merge and release are deny (niwa answers this only for
-#                    the dispatch's own session, so it can't show the grant);
-#                    every other step reads as below.
-#   anything else    (not-dispatched, a failed lookup, no lookup) every step
-#                    reads as below, as it did before the grant existed.
+#                        (the escalation target settles it)
+#                      held, decider person                           confirm
+#                        (reserved for a person)
+#                      held, decider session, author exclusion on     deny
+#                        (the escalation target settles it)
+#                    teardown reads as below, or by the own-worker rule.
+#   anything else    (record-unusable, not-dispatched, a failed lookup, no
+#                    lookup) every step reads as below, as it did before the
+#                    grant existed, except that a narrowing row of the run
+#                    record (below) still holds its step. record-unusable
+#                    takes no step away of its own: niwa's hook allows or
+#                    refuses the step's command, and shirabe doesn't refuse
+#                    on niwa's behalf.
+#
+# The gate table. A bound answer lists, under each point, the gate operations
+# the workspace's [gate] table maps to the point's authority, each marked
+# `refused: true` (with the table entry as `source` and niwa's `reason`) when
+# the table denies it, or says `gate_table: unreadable` when niwa couldn't
+# read the table. Each step has its gate operation: pr-merge for merge,
+# release-create for release, and for close both issue-close and pr-close.
+# A refused operation, or an unreadable table, makes the grant side of the
+# step `deny` with source `gate-table`, ahead of the grant's own answer (niwa
+# answers a refused point `decider: person`; the table is what the owner
+# would change, so the why names it): "gate table denies pr-merge:
+# <source>, <reason>", or "the gate table is unreadable; the gate refuses
+# every operation". It narrows like a grant answer: a deny or ask rule and a
+# narrowing row still apply. A close's two operations can differ, so with
+# --operation issue-close|pr-close the close step reads that operation alone;
+# without it close is `deny` only when both are refused. Every refused
+# operation under the three points is listed in grant_check.gate_denies.
+#
+# Held-since times. The answer's `since` (and `since_at_or_before`) for each
+# held authority, and `level_since` (and `level_since_at_or_before`) for the
+# level, are carried into grant_check: `held` lists {authority, since?,
+# since_at_or_before?}, beside `level_since` and `level_since_at_or_before`;
+# `grant` stays the list of names.
+#
+# A since-when member that isn't an RFC 3339 time, an at-or-before mark or
+# `refused` that isn't a boolean, an operation outside niwa's catalog, a
+# gate-table `source` or `reason` that isn't a string, or a `gate_table`
+# other than `unreadable` makes the whole answer a failed lookup.
+# Whenever the answer isn't a usable bound one, the detail's grant_check
+# carries `note: "grant lookup skipped: <reason>"`, reason one of `niwa not
+# found`, `no session id` (none, or a malformed one), `no instance root` or
+# `niwa error` (a non-zero exit, the time bound, output that doesn't parse,
+# a value outside niwa's vocabularies, a missing key, another session's id,
+# or a well-formed answer whose state isn't bound). The token never carries it.
+#
+# Dispatch reasons. A held authority whose answer gives `reason_source:
+# dispatch` and a string `reason` (niwa dispatch --grant-reason) has that
+# reason carried into grant_check.reasons, keyed by authority, so the
+# coordinator can pass it to its successor the same way (dispatch-worker.sh).
+# A reason from a role isn't carried: it resolves live from the role in the
+# successor's own check. Before it is kept, the reason is cleaned (ANSI
+# escapes, control and format characters dropped, which takes the
+# bidirectional overrides; whitespace runs and line breaks collapsed to one
+# space; trimmed; cut at 200 characters), and one that cleans to nothing is
+# no reason. A reason that looks like a credential (a known token shape, a
+# private key block, a JWT, a bearer token, a password or secret assignment)
+# isn't kept at all; the test reads the whole reason, before the cut. Its
+# authority is listed in grant_check.reasons_withheld with no text, so
+# neither the detail nor any record it reaches holds it. Unlike a gate-table
+# `reason` above, a dispatch reason is advisory, as niwa's own reader treats
+# it: a missing, wrongly typed or unknown reason or reason_source is no
+# reason, never a failed lookup. With no dispatch reason both keys are left
+# out.
+#
+# Narrowing rows. With --session, whatever niwa answered and with no niwa at
+# all, the run record's Standing rows of kind `narrowing`
+# (state-stored-set.sh --session S --rules; references/state-keys.md
+# "Narrowing rows") are read once. An in-force row whose step is merge, close,
+# release or teardown makes that step `deny`, ahead of the grant's, the
+# own-worker rule's or the settings' permit or confirm, its why naming the row
+# and its step (source `record`). A session that holds no found record yet
+# (the start read comes before record_find) has no rows. Rows that can't be
+# read (any other failure of the read, or its time bound,
+# POSTURE_RULES_SECONDS, 10) leave every step the grant or the own-worker rule
+# would decide `unread`, why "the run record's narrowing rows couldn't be
+# read"; a step the settings decide keeps their reading. With no --session no
+# row is read and nothing here changes.
+#
+# The own-worker teardown rule. With --teardown-of <dispatch id> and
+# --session, under a bound answer, tearing down that worker is the session's
+# step (`permit`, source grant) when both hold: one of this session's dispatch
+# legs (context keys legs/<request>/<leg>, written by dispatch-worker.sh)
+# carries that dispatch_id, and the teardown verdict teardown-handoff.sh
+# sealed for this session (`teardown-handoff.sh read`) names `dispatch <id>`
+# and a `handoff https://...` line. Hook text and the launch or default mode
+# aren't read for it; a deny or ask rule naming a teardown command still
+# holds it, as does an in-force `teardown` narrowing row (deny). In every
+# other case (not bound, no niwa, a worker another session dispatched or one
+# on the message path with no leg, no handoff written, no flag) teardown
+# reads exactly as below.
 # The grant never lifts a deny or an ask rule: Claude Code's own permissions
 # still apply to a command the gate allows. It does lift defaultMode's
 # confirm: shirabe#2622 expects that "with the grant read as bound, merge
@@ -102,7 +190,7 @@
 # a step read as confirm is handed to a person and never attempted. A default
 # mode is settings saying nothing about the step, and a session acts on its
 # grant unless something narrows it by saying so; the grant's own deny (not
-# held, a person or dispatcher decides) still reads as deny. If Claude Code
+# held, a dispatcher decides, author exclusion) still reads as deny. If Claude Code
 # does prompt for the command in an attended session, that prompt is its own
 # safeguard and still applies when the step runs. Without niwa nothing here
 # changes: niwa is asked only where it is found.
@@ -132,16 +220,23 @@
 # Usage:
 #   posture-read.sh --session S
 #   posture-read.sh [--session S] [--instance-root DIR] [--workspace-root DIR]
-#                   [--no-seal] [--detail FILE]
-# --no-seal prints the token and writes nothing to the session (the re-read
-# at land); --detail also writes the detail JSON to FILE.
+#                   [--no-seal] [--detail FILE] [--teardown-of DISPATCH_ID]
+#                   [--operation issue-close|pr-close]
+# --no-seal prints the token and writes nothing to the session (the fresh
+# read at each finishing step); --detail also writes the detail JSON to FILE;
+# --operation names the thing a close closes, so the gate table's answer for
+# that operation alone decides the close step (see "The gate table");
+# --teardown-of names the worker a teardown is about, by niwa's dispatch id
+# (dispatch-common.sh's DC_RE_DISPATCH_ID; the `dispatch` line of the sealed
+# teardown verdict), for the own-worker teardown rule above. It counts only
+# beside --session.
 #
 # The detail goes to context key coord/posture.json as data (roots, files
 # read, default mode, the launch mode when read, each step's verdict, the
 # rules, hooks or grant behind it and its source, `grant` for a step the grant
-# decided and `workspace` otherwise, and the lookup's answer under
-# `grant_check`). It never carries a settings file's env block or any other
-# transcript content.
+# or the own-worker rule decided, `record` for one a narrowing row holds and
+# `workspace` otherwise, and the lookup's answer under `grant_check`). It
+# never carries a settings file's env block or any other transcript content.
 #
 # Exit codes: 0 a verdict was printed; 2 the seal or context write failed; 64 usage.
 set -uo pipefail
@@ -151,6 +246,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= IROOT= WROOT=
 DETAIL_OUT=
 NO_SEAL=0 GIVEN=0
+TEARDOWN_OF=
+OPERATION=
 
 usage() { sed -n '/^# Usage:/,/^# Exit codes:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
@@ -160,12 +257,21 @@ while [ $# -gt 0 ]; do
         --workspace-root) [ $# -ge 2 ] || usage; WROOT=$2; GIVEN=1; shift 2 ;;
         --no-seal) NO_SEAL=1; shift ;;
         --detail) [ $# -ge 2 ] || usage; DETAIL_OUT=$2; shift 2 ;;
+        --teardown-of) [ $# -ge 2 ] || usage; TEARDOWN_OF=$2; shift 2 ;;
+        --operation)
+            [ $# -ge 2 ] || usage
+            case "$2" in issue-close|pr-close) OPERATION=$2 ;; *) usage ;; esac
+            shift 2 ;;
         *) usage ;;
     esac
 done
 . "$HERE/state-common.sh"
 # shellcheck source=dispatch-common.sh
 . "$HERE/dispatch-common.sh"
+if [ -n "$TEARDOWN_OF" ] && ! [[ $TEARDOWN_OF =~ $DC_RE_DISPATCH_ID ]]; then
+    echo "$PROG: --teardown-of takes a dispatch id (letters, digits, \`.\`, \`_\`, \`:\` and \`-\`)" >&2
+    exit 64
+fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/posture-read.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
@@ -216,6 +322,8 @@ step_commands() {
             'bash /p/skills/execute/scripts/merge-exec.sh o/r 12 0' '/p/skills/execute/scripts/merge-exec.sh o/r 12 0' \
             'bash /p/skills/coordinate/scripts/land-merge.sh --session s' '/p/skills/coordinate/scripts/land-merge.sh --session s' ;;
         close) printf '%s\n' "$CLOSE_ISSUE 7 --repo o/r" "$CLOSE_PR 7 --repo o/r" ;;
+        # The teardown pass no longer forces the destroy, but the forced form
+        # stays: a rule that denies it still has to read as denying teardown.
         teardown) printf '%s\n' 'niwa destroy x' 'niwa destroy --force x' 'claude rm x' \
             'bash /p/skills/coordinate/scripts/teardown-pass.sh run --session s --keyseal k' '/p/skills/coordinate/scripts/teardown-pass.sh run --session s --keyseal k' ;;
         release) printf '%s\n' "$RELEASE_CMD v1.2.3 --repo o/r --notes-file n.md" ;;
@@ -531,45 +639,190 @@ elif ! dc_with_deadline "${NIWA_LOOKUP_SECONDS:-3}" dc_tree "$NIWA" authority ch
     CHECK_JSON='{"lookup": "failed", "why": "niwa authority check exited non-zero or ran past its bound"}'
 elif ! jq -e '
         def in_set($s): . as $v | any($s[]; . == $v);
+        # A member niwa leaves out when it has nothing to say; present, it
+        # must hold the shape niwa writes.
+        def opt($k; f): (has($k) | not) or (.[$k] | f);
+        def rfc3339: type == "string"
+            and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$");
+        def boolean: type == "boolean";
+        # niwa gate catalog (internal/shellops Catalog).
+        def gate_ops: ["pr-merge", "pr-close", "issue-close", "release-create", "release-workflow", "tag-push",
+            "protected-push", "force-push", "repo-delete", "forge-settings", "gate-write", "script"];
         type == "object"
         and .schema == "niwa.authority.check/v1"
         and (.state | in_set(["bound", "record-unusable", "not-dispatched"]))
         and (if .state != "bound" then true else
             (.grant | type == "array")
-            and all(.grant[]; type == "object" and (.authority | in_set(["merge-pr", "close-issue", "cut-release"])))
+            and all(.grant[]; type == "object" and (.authority | in_set(["merge-pr", "close-issue", "cut-release"]))
+                and opt("since"; rfc3339) and opt("since_at_or_before"; boolean))
             and (.level | in_set(["autonomous", "supervised", "strict"]))
+            and opt("level_since"; rfc3339) and opt("level_since_at_or_before"; boolean)
+            and opt("gate_table"; in_set(["unreadable"]))
             and (.points | type == "array")
             and all(.points[]; type == "object"
                 and (.decider | in_set(["session", "dispatcher", "person"]))
-                and (.author_exclusion | in_set(["on", "off"])))
+                and (.author_exclusion | in_set(["on", "off"]))
+                and opt("refused"; boolean)
+                and opt("operations"; type == "array" and all(.[]; type == "object"
+                    and (.operation | in_set(gate_ops))
+                    and opt("refused"; boolean) and opt("source"; type == "string") and opt("reason"; type == "string")
+                    and opt("decider"; in_set(["session", "dispatcher", "person"])))))
             and (.points as $pts | all("merge-pr", "close-issue", "cut-release"; . as $p | any($pts[]; .point == $p)))
         end)' "$T/check.json" > /dev/null 2>&1; then
     CHECK_JSON='{"lookup": "failed", "why": "niwa authority check printed no document this reader knows"}'
+elif ! jq -e --arg sid "$HSID" '
+        .state != "bound" or .session == null
+        or ((.session | type) == "object" and (.session.session_id == null or .session.session_id == $sid))' \
+        "$T/check.json" > /dev/null 2>&1; then
+    # niwa's CheckSession object (session: {session_id, instance}, omitempty)
+    # names the session the answer is about; an answer about another one is
+    # no answer about this one. A bound answer with no session object (or
+    # one naming no session_id) is accepted: an older niwa doesn't emit one.
+    # Only a session object naming another session is refused.
+    CHECK_JSON='{"lookup": "failed", "why": "niwa authority check answered for another session"}'
 else
     GRANT_STATE=$(jq -r .state "$T/check.json")
-    CHECK_JSON=$(jq -c '{lookup: "answered", state, reason, binding, dispatch_id, parent, level,
-        grant: [.grant[]?.authority]} | with_entries(select(.value != null))' "$T/check.json")
+    # A gate table's source and reason reach a why only as plain text: control
+    # characters become spaces and each is cut at 200 characters.
+    # A dispatch reason (the header's): cleaned, and kept only when it holds
+    # nothing shaped like a credential. The credential test reads the whole
+    # reason, raw and cleaned, before the cut, so a secret the cut would split
+    # is still caught.
+    CHECK_JSON=$(jq -c '
+        def text: gsub("[[:cntrl:]]"; " ") | .[0:200];
+        def reason_clean: gsub("\u001b\\[[0-?]*[ -/]*[@-~]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)?"; "")
+            | gsub("[\\s\u0085\u2028\u2029]+"; " ") | gsub("[\\p{Cc}\\p{Cf}]"; "")
+            | sub("^ +"; "") | sub(" +$"; "");
+        def credential: test("gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|(AKIA|ASIA)[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|AIza[0-9A-Za-z_-]{35}|(sk|rk)_live_[0-9A-Za-z]{20,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY|eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.|bearer +[A-Za-z0-9._~+/-]{16,}|(password|passwd|secret|token|api[_-]?key) *[:=] *[^ ]{6,}"; "i");
+        . as $d
+        | {lookup: "answered", state, reason, binding, dispatch_id, parent, level,
+           grant: [.grant[]?.authority]}
+        + (if $d.state != "bound" then {} else
+            ([$d.grant[] | select(.reason_source == "dispatch" and (.reason | type) == "string")
+                | {authority, raw: .reason, full: (.reason | reason_clean)} | select(.full != "")
+                | .secret = ((.raw | credential) or (.full | credential))
+                | {authority, secret, reason: (.full | .[0:200] | sub(" +$"; ""))}]) as $r
+            | ([$r[] | select(.secret | not)] | map({key: .authority, value: .reason}) | from_entries) as $kept
+            | ([$r[] | select(.secret) | .authority] | unique) as $withheld
+            | (if ($kept | length) > 0 then {reasons: $kept} else {} end)
+            + (if ($withheld | length) > 0 then {reasons_withheld: $withheld} else {} end)
+            + {held: [$d.grant[] | {authority, since, since_at_or_before} | with_entries(select(.value != null))],
+             level_since: $d.level_since, level_since_at_or_before: $d.level_since_at_or_before,
+             gate_table: $d.gate_table,
+             gate_denies: [$d.points[] | .point as $p | (.operations // [])[] | select(.refused == true)
+                 | {point: $p, operation, source: ((.source // "") | text), reason: ((.reason // "") | text)}]}
+           end)
+        | with_entries(select(.value != null))' "$T/check.json")
     if [ "$GRANT_STATE" = bound ]; then
-        jq -r '. as $d
+        # The gate table first (the header's): a refused gate operation of the
+        # step, or an unreadable table, is the grant side's deny, source
+        # gate-table. The operations decide, never the point's own `refused`:
+        # niwa marks a point refused only when every operation listed under
+        # it is (CheckDoc.SetOperations), so a refused point always lists
+        # them. Then the decider table: a step held with decider session
+        # and author exclusion off is the session's; one not held, or one the
+        # dispatcher settles or author exclusion covers, goes to the
+        # escalation target (deny here); one a person settles is reserved
+        # for a person (confirm). The same for merge, close and release.
+        jq -r --arg op "$OPERATION" '
+            def text: gsub("[[:cntrl:]]"; " ") | .[0:200];
+            . as $d
             | ([.grant[].authority] | if length == 0 then "none" else join(",") end) as $holds
-            | (["merge", "merge-pr"], ["close", "close-issue"], ["release", "cut-release"]) as [$s, $a]
+            | (["merge", "merge-pr", ["pr-merge"]],
+               ["close", "close-issue", (if $op == "" then ["issue-close", "pr-close"] else [$op] end)],
+               ["release", "cut-release", ["release-create"]]) as [$s, $a, $want]
             | first(.points[] | select(.point == $a)) as $p
-            | (if (any($d.grant[]; .authority == $a) | not) then
-                  ["deny", "the grant holds \($holds); needs \($a)"]
+            | [($p.operations // [])[] | select(.refused == true and (.operation as $o | $want | index($o)))] as $refused
+            | (if $d.gate_table == "unreadable" then
+                  ["deny", "the gate table is unreadable; the gate refuses every operation", "gate-table"]
+               elif ([$refused[].operation] | unique | length) == ($want | length) then
+                  ["deny", ([$refused[] | "gate table denies \(.operation): \((.source // "") | text), \((.reason // "") | text)"]
+                      | join("; ")), "gate-table"]
+               elif (any($d.grant[]; .authority == $a) | not) then
+                  ["deny", "the grant holds \($holds); needs \($a)", "grant"]
                elif $p.decider == "dispatcher" then
-                  ["deny", "level \($d.level): \($a) is settled by dispatcher"]
+                  ["deny", "level \($d.level): \($a) is settled by dispatcher, the escalation target", "grant"]
                elif $p.decider == "person" then
-                  [(if $s == "close" then "confirm" else "deny" end), "level \($d.level): \($a) is settled by person"]
+                  ["confirm", "level \($d.level): \($a) is settled by person; reserved for a person", "grant"]
                elif $p.author_exclusion == "on" then
-                  [(if $s == "close" then "confirm" else "deny" end), "\($a) carries author exclusion"]
+                  ["deny", "\($a) carries author exclusion; the escalation target settles it", "grant"]
                else
-                  ["permit", "the grant holds \($a) at level \($d.level)"]
-               end) as [$v, $why]
-            | "\($s)\t\($v)\t\($why)"' "$T/check.json" > "$T/grant"
+                  ["permit", "the grant holds \($a) at level \($d.level)", "grant"]
+               end) as [$v, $why, $src]
+            | "\($s)\t\($v)\t\($why)\t\($src)"' "$T/check.json" > "$T/grant"
     fi
 fi
 
+# The skipped-lookup note (the header's): on every answer that isn't a usable
+# bound one, in the detail only.
+NOTE=
+if [ -z "$NIWA" ]; then NOTE="niwa not found"
+elif [ -n "$HSID_BAD" ] || [ -z "$HSID" ]; then NOTE="no session id"
+elif [ -z "$IROOT_P" ]; then NOTE="no instance root"
+elif [ "$GRANT_STATE" != bound ]; then NOTE="niwa error"
+fi
+[ -z "$NOTE" ] || CHECK_JSON=$(printf '%s' "$CHECK_JSON" | jq -c --arg n "grant lookup skipped: $NOTE" '. + {note: $n}')
 [ -z "$HSID_FROM" ] || CHECK_JSON=$(printf '%s' "$CHECK_JSON" | jq -c --arg f "$HSID_FROM" '. + {session_from: $f}')
+
+# The run record's narrowing rows (the header's), read for a named session
+# whatever niwa answered, or with no niwa at all: a row is the brief taking a
+# step away, and the record is the session's own. $T/narrow holds
+# "step<TAB>row" per in-force row. NARROW is `none` (no read), `read` or
+# `unread`.
+NARROW=none
+: > "$T/narrow"
+if [ -n "$SESSION" ]; then
+    # A session with no found record (coord-log.sh run-facts exit 1; the
+    # start read runs before record_find) has no rows. Any other answer
+    # than found or not found leaves the rows unread. The lookup runs under
+    # the rows' own time bound: one past it returns 124, never 1, so a slow
+    # lookup leaves the rows unread rather than read as none.
+    dc_with_deadline "${POSTURE_RULES_SECONDS:-10}" dc_tree bash "$HERE/coord-log.sh" run-facts --session "$SESSION" \
+        < /dev/null > /dev/null 2>&1
+    case $? in
+        1) NARROW="read" ;;
+        0)
+            if dc_with_deadline "${POSTURE_RULES_SECONDS:-10}" dc_tree bash "$HERE/state-stored-set.sh" --session "$SESSION" --rules \
+                    < /dev/null > "$T/rules.jsonl" 2> /dev/null \
+                && jq -r 'select(type == "object" and .kind == "narrowing" and .status == "in-force")
+                    | select(.step == "merge" or .step == "close" or .step == "release" or .step == "teardown")
+                    | "\(.step)\t\(.standing)"' "$T/rules.jsonl" > "$T/narrow" 2> /dev/null; then
+                NARROW="read"
+            else
+                NARROW=unread
+                : > "$T/narrow"
+            fi ;;
+        *) NARROW=unread ;;
+    esac
+fi
+
+# The own-worker teardown rule (the header's). OWN_TEARDOWN is 1 when this
+# session dispatched the worker --teardown-of names and its handoff is written.
+OWN_TEARDOWN=0
+# own_leg <dispatch id>: one of this session's dispatch legs carries the id.
+own_leg() {
+    local keys k v
+    keys=$("${KOTO:-koto}" context list "$SESSION" --prefix legs/ < /dev/null 2> /dev/null) || return 1
+    keys=$(jq -r '.[]? | strings | select(test("^legs/[^/]+/[^/]+$"))' <<< "$keys" 2> /dev/null) || return 1
+    while IFS= read -r k; do
+        [ -n "$k" ] || continue
+        v=$("${KOTO:-koto}" context get "$SESSION" "$k" < /dev/null 2> /dev/null) || continue
+        jq -e --arg d "$1" 'type == "object" and .dispatch_id == $d' <<< "$v" > /dev/null 2>&1 && return 0
+    done <<< "$keys"
+    return 1
+}
+# handoff_written <dispatch id>: the teardown verdict sealed for this session
+# is about that worker and carries its handoff link.
+handoff_written() {
+    local v
+    v=$(bash "$HERE/teardown-handoff.sh" read --session "$SESSION" < /dev/null 2> /dev/null) || return 1
+    grep -qxF "dispatch $1" <<< "$v" || return 1
+    grep -Eq '^handoff https://[^[:space:]]+$' <<< "$v"
+}
+if [ -n "$TEARDOWN_OF" ] && [ -n "$SESSION" ] && [ "$GRANT_STATE" = bound ] \
+    && own_leg "$TEARDOWN_OF" && handoff_written "$TEARDOWN_OF"; then
+    OWN_TEARDOWN=1
+fi
 
 # The session's launch mode, for teardown: Claude Code records the permission
 # mode a session runs in, a --permission-mode launch included, as
@@ -594,14 +847,18 @@ TOKEN_WORD=readable
 TOKEN=
 STEPS_JSON='{}'
 for step in $STEPS; do
-    v= why= src=workspace gv= gwhy=
-    IFS='	' read -r _ gv gwhy <<GRANT
+    v= why= src=workspace gv= gwhy= gsrc=
+    IFS='	' read -r _ gv gwhy gsrc <<GRANT
 $(grep "^$step	" "$T/grant")
 GRANT
+    # The own-worker rule stands for the grant at teardown: the step is read
+    # as a bound step is, by its rules alone.
+    if [ "$step" = teardown ] && [ "$OWN_TEARDOWN" = 1 ]; then
+        gv=permit gsrc=grant
+        gwhy="the own-worker teardown rule: this session dispatched $TEARDOWN_OF and its handoff is written"
+    fi
     if [ "$ALL_UNREAD" = 1 ] && [ -z "$IROOT$WROOT" ]; then
         v=unread; why="no niwa instance or workspace root found"
-    elif [ "$GRANT_STATE" = record-unusable ] && { [ "$step" = merge ] || [ "$step" = release ]; }; then
-        v=deny; why="niwa authority check: the session's dispatch record is unusable"; src=grant
     else
         for kind in deny ask allow; do
             while IFS='	' read -r k rule; do
@@ -641,7 +898,7 @@ PATS
         # still deny). Only a deny or ask rule naming the step, or a settings
         # file the reader can't parse, narrows it, below.
         if [ -n "$gv" ] && [ "$ALL_UNREAD" != 1 ] && { [ -z "$v" ] || [ "$v" = permit ]; }; then
-            v=$gv; why=$gwhy; src=grant
+            v=$gv; why=$gwhy; src=${gsrc:-grant}
         fi
         if [ -z "$v" ]; then
             m=$MODE msrc=defaultMode
@@ -653,7 +910,21 @@ PATS
         # grant is the step's source when its answer stands (a tie included);
         # a stricter rule or defaultMode keeps the step the workspace's.
         if [ -n "$gv" ] && [ "$(rank "$gv")" -ge "$(rank "$v")" ]; then
-            v=$gv; why=$gwhy; src=grant
+            v=$gv; why=$gwhy; src=${gsrc:-grant}
+        fi
+        # A narrowing row takes its step away from the session, whether the
+        # grant, the own-worker rule or the settings decided it. Rows that
+        # couldn't be read leave a step the grant would decide unread, a
+        # confirm an ask rule gave included; a step the settings decide keeps
+        # their reading, as it did before rows were read for it. A deny
+        # already read stays as it is.
+        if [ "$v" != deny ]; then
+            nrow=$(awk -F '	' -v s="$step" '$1 == s { print $2; exit }' "$T/narrow")
+            if [ -n "$nrow" ]; then
+                v=deny; why="narrowing row $nrow holds the $step step"; src=record
+            elif [ -n "$gv" ] && [ "$NARROW" = unread ]; then
+                v=unread; why="the run record's narrowing rows couldn't be read"; src=workspace
+            fi
         fi
     fi
     [ "$v" = unread ] && [ "$step" != release ] && TOKEN_WORD=unread

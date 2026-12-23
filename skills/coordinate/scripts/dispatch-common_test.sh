@@ -462,7 +462,7 @@ for v in "disp 1" "disp;1" "-disp" ""; do
 done
 OUT=$(dc_leg_field "$LK" bound_child 2>&1); RC=$?
 eq  "leg field: a field it doesn't know is refused: exit 2" 2 "$RC"
-eq  "  ... and stderr names it" "dispatch-common: dc_leg_field: bound_child is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id)" "$OUT"
+eq  "  ... and stderr names it" "dispatch-common: dc_leg_field: bound_child is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id, origin_answer)" "$OUT"
 dc_leg_field "$LK" child x >/dev/null 2>&1 && dc_leg_field "$LK" rebriefd x >/dev/null 2>&1
 eq  "leg field: a misspelled field is refused on write too" 2 "$?"
 dc_leg_field '["not","an","object"]' child >/dev/null 2>&1
@@ -597,28 +597,70 @@ eq  "settle: ... a refused confirm too, the row printed as read" \
     "10|dispatching succ-one 2026-09-26$TAB$SET_S|dispatching succ-one 2026-09-26|--session coord --successor dispatched succ-one --by coord" \
     "$(settle "dispatching succ-one 2026-09-26" yes)"
 unset STW_RC
-eq  "settle: a row that can't be read returns 2" "2" "$(DC_RECORD_STATE=/bin/false dc_successor_settle coord "$SS/root" >/dev/null 2>&1; echo $?)"
+# What the run keeps about its successor goes with a stranded row, and only
+# with one. $SS/ctx/<key> is the run's context.
+cat >"$SS/koto" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+    "context exists") [ ! -e "$SS/ctx-fail" ] || exit 3; [ -f "$SS/ctx/$4" ] ;;
+    "context get") cat "$SS/ctx/$4" ;;
+    "context add") [ ! -e "$SS/ctx-fail" ] || exit 3; mkdir -p "$SS/ctx/${4%/*}" && cat >"$SS/ctx/$4" ;;
+    "context remove") rm "$SS/ctx/$4" ;;
+    *) exit 64 ;;
+esac
+EOF
+chmod +x "$SS/koto"
+keep_three() { rm -rf "$SS/ctx"; mkdir -p "$SS/ctx/coord"; for k in successor successor_id successor_late handover_by other; do printf 'x' >"$SS/ctx/coord/$k"; done; }
+kept() { ls "$SS/ctx/coord" 2>/dev/null | tr '\n' ' '; }
+ksettle() { (export KOTO="$SS/koto"; settle "$@"); }
+keep_three; ksettle "dispatched succ-one 2026-09-26" no >/dev/null
+eq  "settle: a row written stranded drops what the run kept about its successor" "other " "$(kept)"
+keep_three; ksettle "stranded succ-one 2026-09-26" no >/dev/null
+eq  "settle: ... and so does a row already stranded, after a settle cut short" "other " "$(kept)"
+for how in yes fail; do
+    keep_three; ksettle "dispatched succ-one 2026-09-26" $how >/dev/null
+    eq "settle: a successor that isn't stranded keeps all of it (listed: $how)" "handover_by other successor successor_id successor_late " "$(kept)"
+done
+# A listing that never answers is a listing that can't be read.
+mv "$SS/niwa" "$SS/niwa.ok"; printf '#!/usr/bin/env bash\nexec sleep 20\n' >"$SS/niwa"; chmod +x "$SS/niwa"
+keep_three; T0=$SECONDS
+eq  "settle: a listing that hangs is cut off and writes nothing" \
+    "3|dispatched succ-one 2026-09-26$TAB|dispatched succ-one 2026-09-26|" "$(DC_LIST_SECS=1; ksettle "dispatched succ-one 2026-09-26" no)"
+if [ $((SECONDS - T0)) -lt 12 ]; then ok "settle: ... at its deadline"; else bad "settle: ... at its deadline" "took $((SECONDS - T0))s"; fi
+eq  "settle: ... keeping the successor's id" "handover_by other successor successor_id successor_late " "$(kept)"
+mv "$SS/niwa.ok" "$SS/niwa"
 
-# --- a stopped topic reads the listing row too (shirabe#2080) --------------------
-# dc_topic_stopped applies dc_session_live's listing-row pid check: a worker
-# whose state file reads done while the listing shows its live pid is not
-# stopped, so its holding stays in the live set.
-SH="$T/stop-home"
-SJ=$(printf '%s%s' 6d57 19f4)
-SN=$(printf 'stopq-%s%s' 1e2d 3c4b)
-mkdir -p "$SH/jobs/$SJ"
-jq -n --arg n "$SN" '{name: $n, state: "done"}' >"$SH/jobs/$SJ/state.json"
-stopped() { DC_CLAUDE_CLI="$LCLI" dc_topic_stopped "$SH" stopq; }
-jq -n --arg j "$SJ" --argjson p "$LIVE" '[{id: $j, status: "idle", state: "done", pid: $p}]' >"$LROWS"
-stopped; eq "stopped: a done job listed idle with a live pid is not stopped" 1 $?
-jq -n --arg j "$SJ" --argjson p "$DEAD" '[{id: $j, status: "idle", state: "done", pid: $p}]' >"$LROWS"
-stopped; eq "stopped: a done job listed with no live pid is stopped" 0 $?
+# --- a hand-over's deadline -----------------------------------------------------------
+kdc() { (export KOTO="$SS/koto"; "$@"); }
+rm -rf "$SS/ctx"
+eq  "handover: none set prints nothing" "0 " "$(out=$(kdc dc_handover_by coord); echo "$? $out")"
+NOW0=$(date +%s); kdc dc_handover_arm coord; eq "handover: arm exits 0" 0 $?
+BY=$(kdc dc_handover_by coord)
+if [ "${BY:-0}" -ge $((NOW0 + 1800)) ] && [ "$BY" -le $((NOW0 + 1860)) ]; then ok "handover: the deadline is half an hour off"; else bad "handover: the deadline is half an hour off" "$NOW0 $BY"; fi
+eq  "handover: a bound that isn't a whole number of seconds is the default" "1800 90 " \
+    "$(for v in soon 90; do SHIRABE_HANDOVER_BOUND_SECS=$v bash -c '. "$1"; echo "$DC_HANDOVER_SECS"' _ "$HERE/dispatch-common.sh"; done | tr '\n' ' ')"
+printf 'soon' >"$SS/ctx/coord/handover_by"
+eq  "handover: a deadline that isn't one returns 2" "2 " "$(out=$(kdc dc_handover_by coord); echo "$? $out")"
+: >"$SS/ctx-fail"
+eq  "handover: a context koto can't read returns 2" "2 " "$(out=$(kdc dc_handover_by coord); echo "$? $out")"
+eq  "handover: ... and so does one it can't write" 2 "$(kdc dc_handover_arm coord; echo $?)"
+rm -f "$SS/ctx-fail"
+# A successor that is late but not known to be gone.
+rm -rf "$SS/ctx"; mkdir -p "$SS/ctx/coord"; printf 'the-id' >"$SS/ctx/coord/successor_id"; printf 'succ-one' >"$SS/ctx/coord/successor"; printf '9' >"$SS/ctx/coord/handover_by"
+kdc dc_successor_late coord; eq "late: exits 0" 0 $?
+eq  "late: the id moves to coord/successor_late, the deadline left to its caller" "handover_by successor_late the-id" "$(kept)$(cat "$SS/ctx/coord/successor_late")"
+kdc dc_successor_late coord; eq "late: ... and again changes nothing" "0 handover_by successor_late the-id" "$? $(kept)$(cat "$SS/ctx/coord/successor_late")"
+printf 'new-id' >"$SS/ctx/coord/successor_id"; : >"$SS/ctx-fail"
+eq  "late: a context koto can't read returns 2" 2 "$(kdc dc_successor_late coord; echo $?)"
+rm -f "$SS/ctx-fail"
+eq  "late: ... the id where it was" new-id "$(cat "$SS/ctx/coord/successor_id")"
+eq  "settle: a row that can't be read returns 2" "2" "$(DC_RECORD_STATE=/bin/false dc_successor_settle coord "$SS/root" >/dev/null 2>&1; echo $?)"
 
 # --- an unreadable listing is a failed read, not an empty row (shirabe#2134) ----
 # A listing call that exits non-zero, runs past its 10-second deadline or
 # prints something other than a JSON array can't show the job's pid, so a job
 # whose state file reads done can't be called finished: dc_session_live can't
-# tell (2) and dc_topic_stopped doesn't call the topic stopped.
+# tell (2).
 UCLI="$T/claude-stub-unreadable"
 UMODE="$T/claude-stub-mode"
 printf '#!/usr/bin/env bash\ncase "$(cat "%s")" in\n  fail) exit 1 ;;\n  slow) exec sleep 30 ;;\n  object) printf "{\\"id\\": \\"x\\"}\\n" ;;\n  *) cat "%s" ;;\nesac\n' \
@@ -626,7 +668,6 @@ printf '#!/usr/bin/env bash\ncase "$(cat "%s")" in\n  fail) exit 1 ;;\n  slow) e
 chmod +x "$UCLI"
 jq -n --arg n "$LN" '{name: $n, state: "done", pid: null}' >"$LH/jobs/$LJ/state.json"
 ulive() { DC_CLAUDE_HOME="$LH" DC_CLAUDE_CLI="$UCLI" dc_session_live "" "" "$LN"; }
-ustopped() { DC_CLAUDE_CLI="$UCLI" dc_topic_stopped "$SH" stopq; }
 for mode in fail slow object; do
     case "$mode" in
         fail) what="exits non-zero" ;;
@@ -637,14 +678,11 @@ for mode in fail slow object; do
     eq  "unreadable: a done job whose listing $what can't be told live or finished" \
         "2 $LN's Claude job $LJ reads finished by its state file, but the claude agents listing can't be read to check its pid" \
         "$(out=$(ulive); echo "$? $out")"
-    ustopped; eq "unreadable: a done job whose listing $what is not stopped" 1 $?
 done
 printf 'rows\n' >"$UMODE"
 jq -n --arg j "$LJ" --argjson p "$LIVE" '[{id: $j, status: "idle", pid: $p}]' >"$LROWS"
 eq  "unreadable: the same job listed with a live pid is live" \
     "0 $LN is a running Claude job: job $LJ is still running (pid $LIVE)" "$(out=$(ulive); echo "$? $out")"
-jq -n --arg j "$SJ" --argjson p "$LIVE" '[{id: $j, status: "idle", pid: $p}]' >"$LROWS"
-ustopped; eq "unreadable: the same topic listed with a live pid is not stopped" 1 $?
 jq -n --arg n "$LN" '{name: $n, state: "working"}' >"$LH/jobs/$LJ/state.json"
 printf 'fail\n' >"$UMODE"
 eq  "unreadable: a working job is live with the listing unreadable" \

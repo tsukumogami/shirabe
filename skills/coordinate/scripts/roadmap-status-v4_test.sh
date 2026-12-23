@@ -22,7 +22,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 printf '#!/usr/bin/env bash\necho include\n' > "$T/pr-content-reader"
 export STATE_ENTRY_PR_CONTENT_READER="$T/pr-content-reader"
@@ -233,6 +233,7 @@ grep -q '^roadmap populate ROADMAP-plugin-system.md$' "$T/shirabe.calls" && ok "
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" > "$T/body8"
 grep -qxF -- '- Milestone 1, Loader: Completed; Delivered: #12' "$T/body8" && ok "  ... its body names the milestone on a line" || bad "  ... its body names the milestone on a line" "$(cat "$T/body8")"
 eq "  ... and has one separator" 1 "$(grep -cx -- '---' "$T/body8")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 eq "  ... the record holds one pending edit, Action roadmap-status" \
     "1|roadmap-status|Milestone 1 [#8](https://github.com/acme/widgets/pull/8)|the roadmap on main reads Milestone 1 Completed" \
     "$(live | jq -r '"\(.side_effects | length)|\(.side_effects[0].action)|\(.side_effects[0].target)|\(.side_effects[0].how_to_confirm)"')"
@@ -365,12 +366,24 @@ move 'Done' finished > /dev/null; eq "  ... a word that names no status moves no
 eq "  ... Completed on reopen" "In progress" "$(move Completed reopen)"
 mkdir -p "$T/badtable/skills/coordinate/scripts" "$T/badtable/skills/roadmap/references"
 cp "$HERE/state-common.sh" "$HERE/milestone.sh" "$T/badtable/skills/coordinate/scripts/"
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$T/badtable/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/badtable/scripts/lib/"
 jq -c 'del(.transitions)' "$HERE/../../roadmap/references/milestone-statuses.json" > "$T/badtable/skills/roadmap/references/milestone-statuses.json"
 (HERE="$T/badtable/skills/coordinate/scripts" PROG=move; . "$HERE/state-common.sh"; lib_status_move 'In progress' finished) > /dev/null 2>"$T/err"
 eq "  ... a table with no transition list is 2" 2 $?
 grep -q 'no v4 transition list' "$T/err" && ok "  ... naming the table" || bad "  ... naming the table" "$(cat "$T/err")"
 eq "the written block and row read it" "Completed Completed" \
     "$(sed -n '/^### Milestone 1:/,/^### Milestone 2:/p' "$T/written-new.md" | sed -n 's/^\*\*Status:\*\* //p') $(grep '^| Milestone 1: Loader |' "$T/written-new.md" | cut -d'|' -f3 | tr -d ' ')"
+
+# A milestone landed through its held pull request has its Status line moved
+# and its Progress row left behind: lib_roadmap_regen moves the row, and
+# populate runs on the same copy.
+sed 's/^\(| Milestone 1: Loader |\)[^|]*|/\1 In progress |/' "$T/written-new.md" > "$T/behind.md"
+: > "$T/shirabe.calls"
+(PROG=regen; . "$HERE/state-common.sh"; lib_roadmap_regen "$T/behind.md" "$T/regen.md" ROADMAP-x.md) 2> "$T/err"
+eq "lib_roadmap_regen brings a v4 Progress row in line with its milestone" "0 Completed 1" \
+    "$? $(grep '^| Milestone 1: Loader |' "$T/regen.md" | cut -d'|' -f3 | tr -d ' ') $(grep -c '^roadmap populate ROADMAP-x.md$' "$T/shirabe.calls")"
+eq "  ... changing that row alone" 2 "$(diff "$T/behind.md" "$T/regen.md" | grep -c '^[<>]')"
 
 # With SHIRABE_VALIDATE naming a shirabe that reads roadmap/v4 (a build of
 # this tree), each written roadmap validates; run-tests.sh's PATH has none.

@@ -26,7 +26,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 PASS=0
 FAIL=0
@@ -44,7 +44,7 @@ mkdir -p "$T/tmp" && export TMPDIR="$T/tmp"
 
 SC="$T/tree/skills/coordinate/scripts"
 mkdir -p "$SC" "$T/tree/skills/execute/scripts" "$T/bin"
-for f in reconcile-pass.sh reconcile-deps.sh state-read.sh reconcile-report.sh reconcile-report-get.sh dispatch-common.sh; do cp "$HERE/$f" "$SC/"; done
+for f in reconcile-pass.sh reconcile-deps.sh state-read.sh reconcile-report.sh reconcile-report-get.sh dispatch-common.sh worker-join.sh; do cp "$HERE/$f" "$SC/"; done
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree/skills/execute/scripts/"
 P="$SC/reconcile-pass.sh"
 G="$SC/reconcile-report-get.sh"
@@ -369,6 +369,14 @@ cat > "$SC/owed-answer.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >> "$STUB_DIR/oweds"
 cat "$STUB_DIR/owed.out" 2>/dev/null || echo '{"kind":"owed","status":"ok","state":"owed","tries":1,"cause":"koto_timeout","reason":"","read_at":"t"}'
+STUB
+# The start's authority record (authority-refresh.sh --from-start): logs its
+# arguments, and whether the pass's record-read cache reached it, to
+# <case>/authority.
+cat > "$SC/authority-refresh.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "$* once=${RS_ONCE:+set}" >> "$STUB_DIR/authority"
+echo 'authority: 0 entries, latest answered'
 STUB
 chmod +x "$SC"/*.sh "$T/bin/koto" "$T/bin/git"
 
@@ -1016,6 +1024,11 @@ pass
 case "$LINE" in "reconciled "*" sealed:9:"*) ok "a new visit starts its own reads" ;; *) bad "a new visit starts its own reads" "$LINE" ;; esac
 has_ctx reconcile/reasoning.md && bad "a new visit removes the old visit's reconcile/ keys" || ok "a new visit removes the old visit's reconcile/ keys"
 [ "$(grep -c '^read ' "$CASE/log")" = 2 ]; check "and reads the record again" $?
+eq_a() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "want [$2], got [$3]"; }
+eq_a "the start's pass records the start's authority read once, outside the record-read cache" \
+    "--session $SESSION --from-start once=" "$(cat "$CASE/authority" 2>/dev/null)"
+pass
+eq_a "  ... and a new visit while a report is held, and its later passes, record none" 1 "$(grep -c . "$CASE/authority")"
 new_case planted
 record "[$(hold with-pr "$PR12")]"
 # Read results left in the session directory, as an earlier pass's layout
@@ -1296,6 +1309,29 @@ if ! grep -q -- '--sealed' <<<"$g_code" && grep -q 'capture --session "$SESSION"
     ok "the reader takes no sealed token and reads the capture from the log itself"
 else bad "the reader takes no sealed token and reads the capture from the log itself"; fi
 
+echo "== the grant-first notice, once (shirabe#2789) =="
+# The run's first start report says once that the grant-first rule is in
+# force; a later visit's report, with the first still held, doesn't.
+new_case grant-first
+record "[]"
+pass
+case "$LINE" in "reconciled "*" sealed:7:"*) ok "the first visit seals its report" ;; *) bad "the first visit seals its report" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
+MD=$(ctx reconcile/report.md)
+grep -q '^Grant-first rule in force: ' <<< "$MD"; check "the first start report carries the grant-first notice" $? "$MD"
+eq "  ... after the Scope line" "Grant-first rule in force:" \
+    "$(awk '/^Scope: / { getline; print $1, $2, $3, $4; exit }' <<< "$MD")"
+jq -e '.grant_first_notice | type == "string"' >/dev/null <<< "$(ctx reconcile/report.json)"; check "  ... and its sealed JSON holds the line" $?
+pass
+grep -q '^Grant-first rule in force: ' <<< "$(ctx reconcile/report.md)"; check "  ... the same visit's sealed report, said again, still holds it" $?
+echo 8 > "$CASE/visit"
+pass
+case "$LINE" in "reconciled "*" sealed:8:"*) ok "the next visit seals its own report" ;; *) bad "the next visit seals its own report" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
+MD=$(ctx reconcile/report.md)
+grep -q 'Grant-first rule in force' <<< "$MD" && bad "the second start report carries no notice" "$MD" \
+    || ok "the second start report carries no notice"
+jq -e 'has("grant_first_notice") | not' >/dev/null <<< "$(ctx reconcile/report.json)"; check "  ... and its JSON has no key" $?
+get --check; check "  ... and the reader accepts it" $?
+
 echo "== a leg this host's store doesn't hold (PRD R15) =="
 new_case legs
 record "[$(hold legged "$PR12" '{"return_path": "leg req_1:deliver"}'),$(hold watched "" '{"return_path": "leg req_2:deliver", "branch": ""}')]"
@@ -1323,6 +1359,24 @@ printf '%s\n' '{"kind":"leg","status":"not_verified","reason":"request not found
 pass
 while case "$LINE" in pending:*) true ;; *) false ;; esac; do tick 31; pass; done
 [ -e "$CASE/legs" ] && bad "a holding still dispatching gets no legs classification" "$(cat "$CASE/legs")" || ok "a holding still dispatching gets no legs classification"
+
+echo "== a linked holding whose leg was spent early (shirabe#2759) =="
+# A holding that links a pull request has its worker read only when its leg
+# was spent before the worker reported; found, the report offers replace_leg.
+new_case linked-spent
+record "[$(hold linked "$PR12" '{"return_path": "leg req_1:deliver", "verified_head": ""}')]"
+printf '%s\n' '{"kind":"leg","status":"ok","disposition":"resolved","source":"refused","result":"refused:origin-mismatch","read_at":"t"}' > "$CASE/check.leg"
+pass
+while case "$LINE" in pending:*) true ;; *) false ;; esac; do tick 31; pass; done
+[ "$(grep -c ' host --topic linked ' "$CASE/checks")" = 1 ]; check "a linked holding with a spent leg has its worker read" $? "$(cat "$CASE/checks")"
+[ "$(grep -c ' inventory ' "$CASE/checks")" = 0 ]; check "  ... and no inventory taken for it" $? "$(cat "$CASE/checks")"
+ctx reconcile/report.json | jq -e '.holdings[0].next_code == "replace_leg"' >/dev/null
+check "  ... and the report offers replace_leg" $? "$(ctx reconcile/report.json | jq -c '.holdings[0]')"
+new_case linked-open
+record "[$(hold linked "$PR12" '{"return_path": "leg req_1:deliver", "verified_head": ""}')]"
+pass
+while case "$LINE" in pending:*) true ;; *) false ;; esac; do tick 31; pass; done
+[ "$(grep -c ' host ' "$CASE/checks")" = 0 ]; check "a linked holding whose leg is still open has no worker read" $? "$(cat "$CASE/checks")"
 
 echo "== koto calls per tick (shirabe#844) =="
 # On koto's cloud backend each context call costs seconds against the action's

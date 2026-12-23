@@ -46,8 +46,7 @@ case "$(yq --version 2>&1)" in
             echo "FAIL: mikefarah yq v4 not on PATH, and CHECK_KOTO_RELEASE_REQUIRE_YQ=1 requires it"
             exit 1
         fi
-        echo "SKIP: mikefarah yq v4 not on PATH -- check-koto-release.sh cannot run"
-        exit 0
+        suite_skip "mikefarah yq v4 not on PATH -- check-koto-release.sh cannot run"
         ;;
 esac
 

@@ -3,35 +3,30 @@ schema: design/v1
 status: Current
 upstream: docs/prds/PRD-coordinate-dispatch-path.md
 problem: |
-  The coordinate skill's teardown stops a retired worker's session, seals an
-  inventory of its instance and destroys that one instance, and ends there.
-  The worker's Claude session stays in the Agents view, nothing keeps its
-  transcript or its job's files, and the job id is lost once the instance is
-  gone. Before the destroy even starts, the posture reader hands it to a
-  person because a hook mentions `niwa reap`, a command the skill never runs.
-  And the inventory read is too slow for an instance of ten or eleven clones:
-  the teardown's 24-second budget and the reconcile pass's 20-second one both
-  run out, so a teardown routes to the human and a restart with a live worker
-  never seals.
+  The coordinate skill's teardown stops a retired worker's session and removes
+  its instance, and ends there. The worker's Claude session stays in the
+  Agents view, nothing keeps its transcript or its job's files, and the job id
+  is lost once the instance is gone. Before the removal even starts, the
+  posture reader hands it to a person because a hook mentions `niwa reap`, a
+  command the skill never runs.
 decision: |
-  A new check state, `teardown_handoff`, runs after the inventory reads
-  durable and seals one verdict naming the topic, the instance, the Claude
+  A check state, `teardown_handoff`, runs after the worker's session is
+  stopped and seals one verdict naming the topic, the instance, the Claude
   job and session, the merged pull requests and the handoff comment, all read
   from the host and GitHub before anything is removed; it refuses when a pull
   request isn't merged, the handoff isn't on GitHub, or the job can't be
   named. The `destroy` state hands that verdict and its key seal to a local
   agent in the coordinator's own session, started from a charter the skill
   ships and kept for the session, and the agent runs one script,
-  `teardown-pass.sh`, which re-reads every fact, refuses on any
+  `teardown-pass.sh run --cleanup`, which re-reads every fact, refuses on any
   contradiction, copies the transcript, job files and attributable koto
-  sessions into an archive with a checksum manifest, destroys the one
-  instance, removes the one job and confirms both listings. The coordinator
-  clears the record row last, and a new check state, `teardown_confirm`,
-  re-reads the listings and the archive before `record`. The archive stays in
-  the interim directory under the user's data home. The posture reader's
-  teardown step is stood for only by the commands the skill runs. Both
-  inventory reads walk clones in parallel and skip tips the remote already
-  has.
+  sessions into an archive with a checksum manifest, and asks niwa once,
+  `niwa cleanup --json`, about the one instance. niwa's own answer decides
+  whether the instance goes. The coordinator clears the record row last, and
+  a check state, `teardown_confirm`, re-reads the listings and the archive
+  before `record`. The archive stays in the interim directory under the
+  user's data home. The posture reader's teardown step is stood for only by
+  the commands the skill runs. No outcome goes to a person.
 rationale: |
   The legwork is a fixed sequence with no judgment in it, so it belongs in a
   script that can be tested end to end against stand-ins; the agent exists so
@@ -39,10 +34,10 @@ rationale: |
   authority to run it never leaves the coordinator's session. Sealing the
   verdict in a check state keeps the template's rule that no check reads what
   the coordinator writes: the coordinator supplies only the handoff link, and
-  the check verifies it on GitHub. The inventory's time goes to per-tag git
-  calls and to network reads made one clone after another, not to the
-  content checks, so parallel clones and a set lookup cut it without
-  loosening what it proves.
+  the check verifies it on GitHub. niwa already scans an instance for what
+  exists nowhere else, so the pass asks it rather than reading every clone
+  itself, which was slow on an instance of ten or eleven clones and a second
+  opinion that could disagree with niwa's.
 ---
 
 # DESIGN: coordinate-teardown-agent
@@ -58,14 +53,15 @@ Decisions 1 and 3.
 
 ## Context and Problem Statement
 
-The coordinate skill retires a worker through four states in
+The coordinate skill retires a worker through states in
 `skills/coordinate/koto-templates/coordinate.md`: `teardown`, where the
-coordinator stops the worker's session by its id; `teardown_inventory`, whose
-default action `teardown-inventory.sh --seal` lists what the worker's instance
-holds that exists nowhere else and seals the verdict; `promote`, which moves
-anything unique into an issue or pull request and inventories again; and
-`destroy`, where the coordinator reads the sealed verdict, runs `niwa destroy
-<instance>` and removes the holding row. This is the dispatch path's teardown
+coordinator stops the worker's session by its id; `teardown_handoff`, whose
+default action `teardown-handoff.sh --seal` seals the verdict; and `destroy`,
+where the teardown agent runs the pass, which asks niwa about the instance,
+after which `teardown_confirm` re-reads the outcome and the coordinator
+removes the holding row. A refusal ends at `teardown_defect`. There is no
+inventory script, no `promote` state and no person route: every outcome ends
+on a record entry. This is the dispatch path's teardown
 (`docs/designs/current/DESIGN-coordinate-dispatch-path.md`; R20 and R21 of
 `docs/prds/PRD-coordinate-dispatch-path.md`).
 
@@ -90,24 +86,12 @@ niwa command; the skill never runs reap. The read came out `teardown:
 confirm, why: a PreToolUse hook mentions niwa reap`, the coordinator handed a
 durable destroy to the person, and the person had to ask why.
 
-And the inventory is too slow (tsukumogami/shirabe#618). `reconcile-pass.sh`
-gives each worker's inventory read 20 seconds and kills it at the budget; on
-an instance of ten clones the read took 24.3 seconds by hand, so a restart
-over a live worker re-launched it on every tick for eighteen minutes and
-never sealed. The teardown read hit the same wall: `public/tsuku: not fully
-inventoried; the scan ran out of its 24s budget at tag v0.15.2`, and runs by
-a local agent and by hand with a raised budget took 21.5, 21.7 and 24.1
-seconds (the issue's comments). Those were busy worker instances. Measured
-again for this design against an idle instance of ten freshly cloned
-repositories on the same host, the teardown inventory takes 12.7 seconds and
-the reconcile inventory 22.6, so the reconcile read misses its budget even at
-rest. The reconcile read
-spends about 37 ms on each local tag, one `rev-list` under its deadline
-wrapper (2.6 seconds for one clone's 69 tags alone), and both reads make each
-clone's two network reads, the remote's refs (about 0.3 s) and the default
-branch's recursive tree (0.5 to 0.7 s), one clone after another. The content
-checks are the smaller part: the largest clone, 15,494 tracked files,
-inventories on its own in 2.5 seconds.
+The read the teardown first used to prove an instance held nothing unique
+was too slow (tsukumogami/shirabe#618): on an instance of ten clones it took
+12 to 24 seconds, past the teardown's budget, so a teardown routed to the
+human and a restart with a live worker never sealed. The pass no longer reads
+the instance's clones at all. It asks niwa (`niwa cleanup --json`), whose own
+scan decides, so the speed question is niwa's.
 
 The coordinator roadmap's Feature 10 records the pattern this design
 implements: a persistent local agent inside the coordinator's session, not a
@@ -167,13 +151,10 @@ the archive and the destroy, and the stop's directive keeps R20's sentence.
 ### Decision 1: The verdict's form and how it's handed over
 
 **Chosen: a sealed verdict from a new check state, handed over with its key
-seal.** `teardown_handoff` sits between `teardown_inventory`'s durable exit
-and `destroy`. Its default action, `teardown-handoff.sh --seal`, reads:
+seal.** `teardown_handoff` sits between `teardown` and `destroy`. Its default action, `teardown-handoff.sh --seal`, reads:
 
-- the sealed inventory, through `teardown-verdict.sh`'s seal check, which must
-  read durable and cover `teardown_topic`;
 - the instance's name and path from `niwa list --json`, matched by the
-  inventory's path;
+  topic's whole session name;
 - the job from `claude agents --json --all`: exactly one entry whose `cwd` is
   the instance path, cross-checked against niwa's `session_name` where niwa
   records one, giving the job id and its `sessionId`; its state must be one
@@ -203,16 +184,16 @@ and `destroy`. Its default action, `teardown-handoff.sh --seal`, reads:
 
 The verdict is plain lines, one fact per line (`topic <t>`, `instance <name>
 <path>`, `job <id> <session>`, `transcript <path>`, `pr <owner/repo>#<n>
-<merge sha>` per pull request, `handoff <url>`, `inventory <seal token>`),
+<merge sha>` per pull request, `handoff <url>`),
 sealed through `coord-log.sh` under the key `teardown_handoff` like every
 other check's detail. The state routes `handoff-ready` to `destroy` and
-`handoff-refused` to `surface`, with the reason in the detail. Every fact is
+`handoff-refused` to `teardown_defect`, with the reason in the detail. Every fact is
 read again by the pass before anything is removed (Decision 3); this check is
 what turns an unmerged pull request or a missing handoff into a refusal
 before the agent is involved at all.
 
 `teardown-handoff.sh read --session <s>` is how the coordinator gets the
-verdict to hand over, as `teardown-verdict.sh read` is today: it checks the
+verdict to hand over, the way every sealed reader does: it checks the
 seal, the topic and the session log for a directed transition, then prints the
 verdict and the key seal (`keyseal:<seq>:<sha256>`, the form `need-check.sh`
 prints). The pass takes its target only from its own read of the
@@ -223,10 +204,9 @@ another instance.
 
 **Rejected: the coordinator writes the verdict.** That's the one thing the
 template forbids, and the job id and pull request list are facts a script can
-read. **Rejected: folding these reads into `teardown-inventory.sh`.** The
-inventory runs inside koto's 30-second action budget and already owns one
-seal; the verdict needs reads the inventory doesn't, and a refusal here means
-something different from unique material.
+read. **Rejected: folding these reads into a second script that also scans the
+instance.** The seal runs inside koto's 30-second action budget; the verdict
+needs only GitHub and host reads, and niwa does the scan.
 
 ### Decision 2: The agent's definition and invocation
 
@@ -259,7 +239,7 @@ lost its agent starts another; persistence saves a start-up and isn't load
 bearing. What the agent buys is the boundary: the authority to destroy sits
 with a subagent of this coordinator that runs one script on one sealed
 target, never with a session someone else can message, and the pass's output
-(the inventory listing, the copies, the listings) stays out of the
+(the cleanup answer, the copies, the listings) stays out of the
 coordinator's context.
 
 **Rejected: an agent definition in the plugin's `agents/` directory.** It
@@ -281,10 +261,12 @@ out of the coordinator's context.
    commit; the handoff comment still there; the job still listed with the
    same `cwd` and session and in a finished state; niwa still listing the instance by
    that name and path. Any difference refuses.
-3. **Re-inventory**, unsealed, with `teardown-inventory.sh --topic
-   --instance`; anything but durable refuses. The sealed inventory is minutes
-   old by now, the destroy is irreversible, and after Decision 6 the read
-   costs a few seconds.
+3. **Ask niwa.** Under `--cleanup` the pass reads no inventory of its own: it
+   asks `niwa cleanup --json` about the one instance, after the archive and
+   the unit's file list and cost entry are written, and niwa's answer decides
+   (removed, held or could not check). A held answer gets one round of acts
+   for what this run caused and one more ask; an item still held is accounted
+   for or kept.
 4. **Preserve.** Into the archive directory (Decision 4), named `<UTC
    date>-<topic>-<job id>`: the transcript jsonl and its sibling subagent
    directory if any; the job's `state.json`, `timeline.jsonl` and `tmp/`; and
@@ -296,14 +278,29 @@ out of the coordinator's context.
    its source's hash, and a `README.md` names the unit, the pull requests,
    the handoff and the date. A copy that doesn't verify refuses, with nothing
    removed.
-5. **Destroy** with `niwa destroy --force <name>`, run at the workspace root,
-   the name taken from the verdict and checked non-empty and well formed
-   before the command is built (niwa#342). `--force` stands on step 3's
-   durable read (niwa#322).
-6. **Remove** with `claude rm <job id>`.
+5. **Destroy** with `niwa destroy <name>`, never forced, run at the
+   workspace root with stdin from `/dev/null`, the name taken from the
+   verdict and checked non-empty, well formed and not starting with `-`
+   before the command is built (niwa#342). niwa's own loss scan and
+   running-session check decide; a non-zero exit, or an exit 0 that leaves
+   the instance path, is a refusal, reported as niwa's words, data only
+   (blank lines and the confirmation prompt dropped, joined with `; `,
+   control characters removed, capped at 400 characters), with the instance
+   and the job left in place and no retry.
+6. **Remove** with `claude rm <job id>`. On any rm failure the job counts as
+   removed only when niwa no longer lists the instance by name or path, the
+   job's directory is gone and the agents listing has no row; rm's wording
+   is never read.
 7. **Confirm** that `niwa list --json` no longer shows the instance and
    `claude agents --json --all` no longer shows the job, and write the result
    into the archive.
+
+> **Correction, 2026-12-14.** Step 5 first read: "Destroy with `niwa destroy
+> --force <name>` ... `--force` stands on step 3's durable read (niwa#322)."
+> The force skipped niwa's running-session check and its own loss scan, so
+> the pass now runs niwa unforced and reports its refusal (shirabe#2451).
+> Step 6 first accepted a failed rm only when it printed `No job matching`;
+> the harness's wording changed, so the step reads only the listings.
 
 > **Correction, 2026-10-08.** Step 2 first read: "the job still listed with
 > the same `cwd` and session and not working". It now requires a finished
@@ -326,9 +323,9 @@ out of the coordinator's context.
 > `MANIFEST.sha256` and is `teardown-incomplete` too, for the human to check.
 
 Exit 0 is `done`; 1 is `refused`, before anything was removed; 2 is
-`incomplete`, after the destroy, naming the step that failed. The script
-never stops a session: the stop is the `teardown` state's, before the
-inventory, as it is today.
+`incomplete`, naming the step that failed; 3 is `live`, 4 is `kept` and 5 is
+`could not check`. The script never stops a session: the stop is the
+`teardown` state's, before the handoff seal.
 
 Back in the loop, on `done` the coordinator removes the holding row (the last
 write), then submits `destroyed: destroyed`, which now goes to
@@ -337,12 +334,11 @@ listings, and the archive against its manifest's file list and sizes and the
 pass's result file (a full re-hash is the pass's job, and could outrun koto's
 30-second action limit on a large archive), and routes `teardown-confirmed`
 to `record` (whose check confirms the row is gone, as now) and
-`teardown-incomplete` to `surface`. A refusal is `destroyed: refused`, as
-now, and goes to `surface` with nothing removed. An incomplete pass is a new
-value, `destroyed: incomplete`: the row stays, since it's what tells the
-person a teardown is half done, and the run goes to `surface` with the failed
-step as a `reserved-step teardown` need. `handed_over` is unchanged for a
-posture that reserves the step.
+`teardown-incomplete` to `teardown_defect`. A refusal, an incomplete pass or
+any exit the script doesn't define is `destroyed: defect`: the row stays,
+since it's what tells the next teardown the unit is still there, and
+`teardown_defect` writes one defect entry. `live`, `kept` and `retry` go to
+`record` with the row kept. Nothing goes to a person.
 
 ### Decision 4: The archive's home
 
@@ -373,58 +369,14 @@ nothing the skill does. A hook whose text names `niwa destroy` still makes
 the step `confirm`, and a deny rule on it still makes it `deny`. (The issue's
 note about the merge step is out of scope here.)
 
-### Decision 6: The inventory's speed (tsukumogami/shirabe#618)
+### Decision 6: No inventory of our own (tsukumogami/shirabe#618)
 
-Both inventory reads, `teardown-inventory.sh` and `reconcile-check.sh
-inventory`, change in two ways that leave what they prove untouched:
-
-- **Tips the remote already has are settled by lookup.** A local branch or
-  tag whose object id is one of the remote's live ids has no commit outside
-  the remote, so the per-tip `rev-list` is skipped for it. Only tips that
-  differ (an unpushed branch, a moved tag, a detached HEAD) pay for the walk.
-- **Clones run in parallel.** Each clone's read runs as its own background
-  job with its own scratch files, at most eight at a time, from a pool that
-  starts the next clone as soon as a job ends rather than when a whole wave
-  has (shirabe#750; `inventory-common.sh`, which both reads share). The
-  per-clone results are merged in queue order once every job has ended, so
-  the output is the same as a serial read's. Clones found during the walk
-  (submodules, nested clones, worktrees) are reported back to the main loop,
-  which owns the queue and adds them once the job that found them and every
-  job before it have ended, so they queue in the order a serial read finds
-  them. The
-  main loop also settles, in queue order and before it launches a clone,
-  which clone is the first of its git directory, since a clone and its
-  linked worktree both enter the first queue: only the first reads the
-  shared branches, tags and stash. Where a linked worktree reuses the first
-  clone's remote reads (the reconcile read does), a clone doesn't start
-  while another clone of its repository is still being read. The reconcile
-  read's per-run caps (clones, items, GitHub compare reads) stay per run: the
-  main loop applies the clone and item caps when it merges, and gives each
-  job an even share of the compare reads no finished or running job has
-  spent or reserved.
-- **The default branch's tree is read when something needs it.** A clone
-  with no unpushed tip and, for the reconcile read, no changed file has
-  nothing to compare with the default branch, so its recursive tree read,
-  one GitHub call per clone, is skipped. Most clones are like that.
-- **Gone tracking refs are picked out in one pass.** The teardown read
-  checks each origin tracking ref against origin's live branches in a
-  single awk over all of them, where it used to start one per ref: in a
-  clone tracking a few hundred branches that was most of the scan's
-  processes. Only the refs whose branch is gone go on to the ref-log read.
-
-The budgets stay (24 seconds for the teardown read, 20 for reconcile's), and
-a read the budget doesn't finish is still an error or not verified, never
-durable. The target is the ten-clone instance reading inside half of each
-budget on this host, idle and under a worker's test load; the implementation
-pull request carries the measurement.
-
-**Rejected: a larger budget.** The teardown read runs inside koto's
-30-second action limit, so it can't grow much, and the reconcile pass's
-24-second tick bounds every read in it. **Rejected: a cheaper reconcile-only
-read.** It would answer a weaker question than the teardown's, with a second
-implementation to keep honest, and the shared faster read answers the same
-question in time. **Rejected: an inventory the worker keeps current.** It's a
-claim by the party whose work is being checked.
+The first version of this design made the inventory reads faster (tips the
+remote already has settled by lookup, clones read in parallel). The teardown
+no longer has an inventory read: the pass asks niwa, so `teardown-inventory.sh`
+is gone. The faster reads stay only in `reconcile-check.sh inventory` and
+`inventory-common.sh`, which the reconcile pass uses and which this design no
+longer covers.
 
 ## Decision Outcome
 
@@ -432,26 +384,22 @@ claim by the party whose work is being checked.
 an unmerged pull request, a missing handoff or a job it can't name. The
 `destroy` state hands the verdict and its key seal to a local agent the
 coordinator starts from the skill's charter and keeps for the session; the
-agent runs `teardown-pass.sh`, which re-reads, re-inventories, archives with a
-verified manifest, destroys one instance, removes one job and confirms both
-listings. The coordinator clears the row last, and `teardown_confirm` checks
+agent runs `teardown-pass.sh run --cleanup`, which re-reads, archives with a
+verified manifest, and asks niwa about one instance, whose answer decides. The coordinator clears the row last, and `teardown_confirm` checks
 the result before `record`. The archive stays in the user's data home until
 the observability archive can take per-session writes. The posture reader
-judges teardown by the commands the skill runs. Both inventories walk clones
-in parallel and skip tips the remote has.
+judges teardown by the commands the skill runs.
 
 What the roadmap's Feature 10 asks for that this declines:
 
-- **The agent stops the session and seals the inventory.** The stop and the
-  sealed inventory stay where they are, in `teardown` and
-  `teardown_inventory`: the stop must come before the inventory so nothing
-  writes to the instance between them, and the verdict names the sealed
-  inventory, so both have to exist before the verdict does. The pass refuses
-  a job that's running again and re-inventories before the destroy, which
-  covers what moving them would have.
-- **The agent promotes unique material.** `promote` is a judgment about where
-  material belongs, and it's already a coordinator state; the pass refuses
-  anything not durable instead.
+- **The agent stops the session.** The stop stays where it is, in
+  `teardown`: it must come before the seal so nothing writes to the instance
+  between the verdict and the ask. The pass refuses a job that's running
+  again, which covers what moving it would have.
+- **The agent decides what to do with unique material.** niwa's answer says
+  what is held, and the pass acts only on items this run caused or can
+  account for; the rest is kept, with an entry. No judgment moves material to
+  an issue or a person.
 - **The agent clears the record row.** The record is written by the
   coordinator through the skill's record scripts, whose checks read the
   coordinator's session log; the row is still cleared last, after the pass
@@ -459,9 +407,10 @@ What the roadmap's Feature 10 asks for that this declines:
 - **The merged-PR and handoff refusal belongs to the agent.** It's made first
   by the `teardown_handoff` check, so an unmerged pull request never reaches
   the agent, and made again by the pass before the destroy.
-- **`niwa destroy <instance>`.** The pass runs `niwa destroy --force <name>`:
-  niwa refuses an instance whose branches were squash-merged unless forced
-  (niwa#322), and the force stands on the pass's own durable re-inventory.
+- **`niwa cleanup --json`.** The pass asks niwa once about the one instance
+  (twice after a round of acts), with stdin from `/dev/null`, so niwa is the
+  one decider: niwa's words are carried as data in a reason, and a held
+  instance stays (shirabe#2451).
 - **The archive at `$HOME/.local/share/teardown-archive/`.** That stays the
   default; `XDG_DATA_HOME` and `TEARDOWN_ARCHIVE_DIR` can move it, the second
   so the observability archive can take over without a code change and so
@@ -472,12 +421,12 @@ What the roadmap's Feature 10 asks for that this declines:
 ### The template
 
 ```
-teardown --stopped(+handoff)--> teardown_inventory --durable--> teardown_handoff
+teardown --stopped(+handoff)--> teardown_handoff
 teardown_handoff --handoff-ready--> destroy --destroyed--> teardown_confirm
-teardown_handoff --handoff-refused--> surface
+teardown_handoff --handoff-refused--> teardown_defect
 teardown_confirm --teardown-confirmed--> record
-teardown_confirm --teardown-incomplete--> surface
-destroy --refused|incomplete--> surface    destroy --handed_over--> record
+teardown_confirm --teardown-incomplete--> teardown_defect
+destroy --defect--> teardown_defect    destroy --live|kept|retry--> record
 ```
 
 `teardown_topic` is cleared on every edge that leaves the teardown states, as
@@ -490,9 +439,9 @@ it treats one from `destroy`, reading the `destroy` evidence before it.
 | Word | State | Code | Route |
 |---|---|---|---|
 | `handoff-ready` | `teardown_handoff` | 200 | `destroy` |
-| `handoff-refused` | `teardown_handoff` | 201 | `surface` |
+| `handoff-refused` | `teardown_handoff` | 201 | `teardown_defect` |
 | `teardown-confirmed` | `teardown_confirm` | 202 | `record` |
-| `teardown-incomplete` | `teardown_confirm` | 203 | `surface` |
+| `teardown-incomplete` | `teardown_confirm` | 203 | `teardown_defect` |
 
 ### Files
 
@@ -501,7 +450,6 @@ it treats one from `destroy`, reading the `destroy` evidence before it.
 | `skills/coordinate/scripts/teardown-handoff.sh` | new: the verdict, sealed |
 | `skills/coordinate/scripts/teardown-pass.sh` | new: `run` (the pass) and `confirm` (`teardown_confirm`'s check) |
 | `skills/coordinate/references/teardown-agent.md` | new: the agent's charter |
-| `skills/coordinate/scripts/teardown-inventory.sh`, `reconcile-check.sh` | parallel clones, tips settled by lookup |
 | `skills/coordinate/scripts/posture-read.sh` | the teardown step's commands |
 | `skills/coordinate/scripts/coord-verdict.sh` and its table test | the four words |
 | `skills/coordinate/scripts/record-confirm.sh` | `teardown_confirm` as a source |
@@ -514,10 +462,8 @@ it treats one from `destroy`, reading the `destroy` evidence before it.
 
 Two pull requests followed this design, each landing before the next opened (tsukumogami/shirabe#646 and #647).
 
-1. **The inventory and the posture reader.** Decisions 5 and 6, with no
-   template change: the faster reads with their existing tests plus cases for
-   output order and settled tips, the posture change with its cases, and the
-   measurement on a ten-clone instance, idle and under load. The posture
+1. **The posture reader.** Decision 5, with no template change: the posture
+   change with its cases. The posture
    change here drops the forms the skill never runs and keeps `niwa destroy`.
    Closes tsukumogami/shirabe#616 and tsukumogami/shirabe#618.
 2. **The verdict, the agent and the pass.** Decisions 1 to 4: the two
@@ -558,7 +504,7 @@ target from the seal.
 - The job id is captured before the destroy and kept in the archive.
 - The destroy no longer goes to a person because of a hook about reap.
 - A restart with a live worker seals, and a teardown of a large instance
-  stops routing to the human on a budget overrun.
+  stops routing to the human on a budget overrun: the pass reads no clones.
 - The coordinator's context holds a verdict and a result line per teardown.
 
 ### Negative
@@ -596,3 +542,12 @@ that session.
 
 The coordinate scripts named above have new names: `record-confirm.sh` is
 `state-confirm.sh` and `record-state.sh` is `state-stored-set.sh`.
+
+## Amendment — coordinator teardown question
+
+The pass asks niwa (`niwa cleanup --json`) and reads no inventory of its own;
+`teardown_inventory`, `promote`, `teardown-inventory.sh` and
+`teardown-verdict.sh` are gone, and a refusal ends at `teardown_defect`, not at
+a person. `DESIGN-coordinator-teardown-question.md` carries the reasoning. A
+holding with result kind `report` is sealed by its handoff comment alone, and
+a stopped worker whose instance is already gone reads as removed.

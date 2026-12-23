@@ -149,6 +149,35 @@ else
     fail "sha-concurrency workflow (rc=$RC): $OUT"
 fi
 
+# A workflow with a workflow_call trigger reads github.workflow as its
+# caller's, so its block writes its own name out instead.
+awk '/^  pull_request:$/ { print "  workflow_call:" } { print }' "$FIXTURES/clean.yml" >"$T/called-plain.yml"
+lint "$T/called-plain.yml"
+if grep -qx '  workflow_call:' "$T/called-plain.yml" && [ "$RC" -eq 1 ] \
+    && has "called-plain.yml: concurrency: the workflow runs shell suites on macOS (job test)" \
+    && has 'group: clean-${{ github.event.pull_request.number || github.run_id }}'; then
+    pass "a called suite workflow with the github.workflow block fails, naming the block with its name"
+else
+    fail "called-plain workflow (rc=$RC): $OUT"
+fi
+
+sed 's/\${{ github\.workflow }}-/clean-/' "$T/called-plain.yml" >"$T/called-named.yml"
+lint "$T/called-named.yml"
+if grep -qF 'group: clean-${{' "$T/called-named.yml" && [ "$RC" -eq 0 ]; then
+    pass "a called suite workflow whose block writes its own name out passes"
+else
+    fail "called-named workflow (rc=$RC): $OUT"
+fi
+
+# Without the trigger the name written out is not the block.
+sed 's/\${{ github\.workflow }}-/clean-/' "$FIXTURES/clean.yml" >"$T/named-uncalled.yml"
+lint "$T/named-uncalled.yml"
+if [ "$RC" -eq 1 ] && has "named-uncalled.yml: concurrency:"; then
+    pass "a workflow with no workflow_call trigger whose block writes its name out fails"
+else
+    fail "named-uncalled workflow (rc=$RC): $OUT"
+fi
+
 lint "$FIXTURES/pr-macos.yml"
 if [ "$RC" -eq 1 ] \
     && has "pr-macos.yml: pull request: job test can run shell suites on macOS for a pull request" \
@@ -561,6 +590,26 @@ if grep -qxF "    if: github.event_name != 'pull_request'" "$T/pr-no-suite-push-
     pass "a macOS job that runs no shell suite, skipped on every pull request run, passes"
 else
     fail "pr-no-suite-push-only workflow (rc=$RC): $OUT"
+fi
+
+# A job only an injected-failure dispatch starts runs on no pull request.
+awk '{ print } /^  build:$/ { print "    if: github.event_name == '"'"'workflow_dispatch'"'"' && inputs.inject-download-failure" }' \
+    "$FIXTURES/pr-macos-no-suite.yml" >"$T/pr-proof.yml"
+lint "$T/pr-proof.yml"
+if grep -qF "inputs.inject-download-failure" "$T/pr-proof.yml" && [ "$RC" -eq 0 ]; then
+    pass "a macOS job run only by an injected-failure dispatch passes"
+else
+    fail "pr-proof workflow (rc=$RC): $OUT"
+fi
+
+# Any other condition on the input is still read.
+awk '{ print } /^  build:$/ { print "    if: inputs.inject-download-failure" }' \
+    "$FIXTURES/pr-macos-no-suite.yml" >"$T/pr-proof-loose.yml"
+lint "$T/pr-proof-loose.yml"
+if [ "$RC" -eq 1 ] && has "pr-proof-loose.yml: pull request: job build can run on macOS for a pull request"; then
+    pass "a macOS job gated on the input alone still fails"
+else
+    fail "pr-proof-loose workflow (rc=$RC): $OUT"
 fi
 
 lint "$FIXTURES/pr-macos-include.yml"

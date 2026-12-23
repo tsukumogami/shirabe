@@ -292,7 +292,7 @@ $(bt_result "$(bt_round 1313131313131313131313131313131313131313)" issue_13 | se
         "$(at --with-data '{"predicted":"recorded","prediction":"every job green"}')"
     case "$(land_cap)" in
         "permit 12 $MOVED "*) ok "4: LAND is the sealed permit at the new head" ;;
-        *) bad "4: LAND is the sealed permit at the new head" "$(land_cap) $(jq -sc '[.[] | select(.type == "transitioned" or .type == "directed_transition") | "\(.payload.from)>\(.payload.to)"] | .[-6:]' "$(logf)") $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) $(jq -sc '[.[] | select(.type | test("gate|action"))] | .[-3:] | map(.payload) ' "$(logf)" | cut -c1-1500)" ;;
+        *) bad "4: LAND is the sealed permit at the new head" "$(land_cap) $(jq -sc '[.[] | select(.type == "transitioned" or .type == "directed_transition") | "\(.payload.from)>\(.payload.to)"] | .[-6:]' "$(logf)") $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) $(jq -sc '[.[] | select((.type // "") | test("gate|action"))] | .[-3:] | map(.payload) ' "$(logf)" | cut -c1-1500)" ;;
     esac
     # Past the newer report from feat-2, every read is of the lifted pull request.
     case " $(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED) " in
@@ -339,7 +339,7 @@ if role_wait_run dirworker director; then
     eq "5: --require on the first visit: uncalled, exit 3" "3 uncalled $H" "$? $(head -1 "$T/w.out")"
     eq "5: the refusal is written" 1 "$(refusals)"
     # The plan source's repository can't be read: no call, blocked, access.
-    eq "5: no call (a source unreadable) is classified blocked, to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "5: no call (a source unreadable) is classified blocked, to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "5: an access need is accepted, back to wait" wait \
         "$(at --with-data '{"surfaced":"blocker","need":"access acme/plans"}')"
     eq "5: rebrief is never entered" 0 "$(entered rebrief)"
@@ -353,7 +353,7 @@ if role_wait_run dirworker director; then
     eq "5: the call is recorded in place" 0 $?
     write_as_agent alignment-call.sh --require --on "$PRREF"
     eq "5: --require again passes, naming the called head" "0 pass $H" "$? $(head -1 "$T/w.out")"
-    eq "5: passing, blocked goes to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "5: passing, blocked goes to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "5: the reserved-step merge is accepted, back to wait" wait \
         "$(at --with-data "$(jq -nc --arg n "reserved-step merge $PRREF" '{surfaced: "blocker", need: $n}')")"
     eq "5: land is never entered" 0 "$(entered land)"
@@ -414,7 +414,7 @@ if snap_load dir-classify; then
     grep -qF "Alignment lift: $PRREF at $MOVED" "$T/w.out" && ok "6 failed lift: the lift message follows, for the manager" \
         || bad "6 failed lift: the lift message follows, for the manager" "$(cat "$T/w.out")"
     eq "6 failed lift: no refusal entry" 0 "$(refusals)"
-    eq "6 failed lift: blocked goes to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "6 failed lift: blocked goes to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "6 failed lift: the reserved-step merge reaches the reviewer, back at wait" wait \
         "$(at --with-data "$(jq -nc --arg n "reserved-step merge $PRREF" '{surfaced: "blocker", need: $n}')")"
     eq "6 failed lift: land is never entered" 0 "$(entered land)"
@@ -428,7 +428,7 @@ if snap_load dir-classify; then
     eq "6 unreadable head: --require is blocked, exit 13" "13 blocked access acme/widgets" "$? $(head -1 "$T/w.out")"
     headok
     eq "6 unreadable head: no refusal entry" 0 "$(refusals)"
-    eq "6 unreadable head: blocked goes to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "6 unreadable head: blocked goes to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "6 unreadable head: the access need is accepted, back at wait" wait \
         "$(at --with-data '{"surfaced":"blocker","need":"access acme/widgets"}')"
     eq "6 unreadable head: rebrief is never entered" 0 "$(entered rebrief)"
@@ -675,7 +675,7 @@ if ROADMAP_TEXT=$(roadmap_text Active | awk -v l="upstream: $UPS" '{print} NR==2
         *"cannot read acme/widgets $UPS file"*) ok "9: ... naming the missing file in a readable repository" ;;
         *) bad "9: ... naming the missing file in a readable repository" "$(cat "$T/w.err")" ;;
     esac
-    eq "9: no call, so blocked, to surface" surface "$(at --with-data '{"classification":"blocked"}')"
+    eq "9: no call, so blocked, to surface" surface "$(at --with-data '{"classification":"blocked","resolve":"escalate"}')"
     eq "9: a missing file is a decision, to decision_raise" decision_raise "$(at --with-data '{"surfaced":"decision"}')"
     Q9="$PRREF: the roadmap's upstream $UPS is missing; restore it, or point the roadmap at a readable strategy?"
     write_as_agent state-decision.sh --open --question "$Q9" \
@@ -953,6 +953,10 @@ cat > "$NS/niwa" <<'EOF'
 #!/usr/bin/env bash
 case "${1-}" in
     list) cat "$NS/sessions.json" ;;
+    # The fresh read a successor's `grant: own` dispatch makes (posture-read.sh
+    # finds niwa on PATH, so the dispatch puts $NS first): a coordinator niwa
+    # didn't dispatch, so the successor is passed no named authority.
+    authority) printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' ;;
     dispatch)
         if [ "${2-}" = --help ]; then
             printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --skill string\n'
@@ -1114,7 +1118,7 @@ else
                     acceptance: ["The first report names this run."]}' > "$T/succ.json"
                 (cd "$WD" && koto context add "$S" successor_input.json --from-file "$T/succ.json" > /dev/null)
                 : > "$WD/.niwa/workspace.toml"
-                (cd "$WD" && NIWA="$NS/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor > "$T/succ.out" 2> "$T/succ.err"); SRC=$?
+                (cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor > "$T/succ.out" 2> "$T/succ.err"); SRC=$?
                 rm -f "$WD/.niwa/workspace.toml"
                 eq "13 successor: B dispatches its successor" 0 "$SRC"
                 grep '^Run `/shirabe:coordinate ' "$WD/.niwa/dispatch-briefs/dstart-successor-1.md" \

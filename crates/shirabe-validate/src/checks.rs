@@ -971,27 +971,23 @@ pub fn check_roadmap_reserved_sections(doc: &Doc, spec: &FormatSpec) -> Vec<Vali
 static CROSS_REPO_ISSUE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$").unwrap());
 
-/// A repository a milestone's `**Issue:**` line may name, `<owner>/<repo>`,
-/// optionally followed by the recorded issue, `#<n>`. The owner is GitHub's
-/// login alphabet; `.` and `..` as the repository are refused separately
-/// ([`issue_value_ok`]).
+/// A recorded issue, `<owner>/<repo>#<n>`: the one shape a roadmap's
+/// frontmatter `issue:` and a milestone's `**Issue:**` line may hold. The
+/// owner is GitHub's login alphabet; `.` and `..` as the repository are
+/// refused separately ([`issue_value_ok`]).
 static ROADMAP_ISSUE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9_.-]+)(#[1-9][0-9]*)?$").unwrap()
+    Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9_.-]+)#[1-9][0-9]*$").unwrap()
 });
 
-/// Whether `value` is a roadmap issue pointer of the allowed shape:
-/// `owner/repo` or `owner/repo#n` when `pointer_only` is false, and only
-/// `owner/repo#n` when it is true (the frontmatter `issue:`). A repository
-/// named `.` or `..` is no repository.
-fn issue_value_ok(value: &str, pointer_only: bool) -> bool {
+/// Whether `value` is a roadmap issue pointer, `owner/repo#n`. A bare
+/// `owner/repo` names no issue and is refused, and a repository named `.` or
+/// `..` is no repository.
+fn issue_value_ok(value: &str) -> bool {
     let Some(caps) = ROADMAP_ISSUE_RE.captures(value) else {
         return false;
     };
     let repo = caps.get(1).map_or("", |m| m.as_str());
-    if repo == "." || repo == ".." {
-        return false;
-    }
-    !pointer_only || caps.get(2).is_some()
+    repo != "." && repo != ".."
 }
 
 /// FC21 -- the milestone shape on a `roadmap/v2` or `roadmap/v3` roadmap.
@@ -1047,7 +1043,7 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
     // The roadmap's own issue, frontmatter `issue: owner/repo#n`, written
     // by roadmap-issues.sh ensure.
     if let Some(fv) = doc.fields.get("issue") {
-        if !issue_value_ok(fv.value.trim(), true) {
+        if !issue_value_ok(fv.value.trim()) {
             errs.push(finding(
                 fv.line,
                 format!(
@@ -1169,25 +1165,15 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
             ));
         }
         if let Some(value) = f.issue.as_deref() {
-            if !issue_value_ok(value, false) {
+            if !issue_value_ok(value) {
                 errs.push(finding(
                     f.issue_line,
                     format!(
-                        "{name} has '**Issue:** {value}' at line {}, which is neither owner/repo (where its issue lands) nor owner/repo#n (its recorded issue)",
+                        "{name} has '**Issue:** {value}' at line {}, which is not owner/repo#n, the milestone's recorded issue; leave the line out and roadmap-issues.sh ensure writes it -- see skills/roadmap/references/roadmap-format.md",
                         f.issue_line
                     ),
                 ));
             }
-        }
-        // The public fields are one line each, so a second one is a second
-        // value the published issue would have to choose between.
-        for (field, line) in &f.public_repeats {
-            errs.push(finding(
-                *line,
-                format!(
-                    "{name} repeats '**{field}:**' at line {line}; a milestone has at most one -- see skills/roadmap/references/roadmap-format.md"
-                ),
-            ));
         }
         if let Some(first) = features.iter().find(|g| g.tag == f.tag && g.id < f.id) {
             errs.push(finding(
@@ -2609,6 +2595,12 @@ fn edge_pass_roadmap(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Validat
 /// node carries multiple classes (a combinatorial assignment), each
 /// Status-bearing class is evaluated against the truth table
 /// independently; the other classes are observed but not reconciled.
+///
+/// When the diagram assigns at least one Status-bearing class and none of
+/// those assignments is on an issue-keyed node (a feature-keyed roadmap's
+/// `F<n>`, say), the pass compared nothing; it emits one notice at line 1
+/// saying how many assignments it left unexamined, so the diagram doesn't
+/// pass in silence.
 fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<ValidationError> {
     let mut errs = Vec::new();
 
@@ -2655,13 +2647,20 @@ fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Vali
     };
 
     let status_classes = status_classes_for(doc);
+    // Counted so a diagram whose status classes all sit on nodes this pass
+    // can't key to a row (a feature-keyed roadmap's `F1`) says so instead of
+    // passing in silence.
+    let mut status_assignments = 0usize;
+    let mut issue_keyed = 0usize;
     for assign in &diagram.class_assignments {
         if !status_classes.contains(&assign.name.as_str()) {
             continue;
         }
+        status_assignments += 1;
         if !ISSUE_KEYED_NODE_ID.is_match(&assign.id) {
             continue;
         }
+        issue_keyed += 1;
         let row = match row_by_id.get(&assign.id) {
             Some(r) => *r,
             None => continue, // node-set pass already reported this
@@ -2679,6 +2678,18 @@ fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Vali
                 assign.line,
             ));
         }
+    }
+
+    if status_assignments > 0 && issue_keyed == 0 {
+        errs.push(ValidationError {
+            file: doc.path.clone(),
+            line: 1,
+            code: "FC07".to_string(),
+            message: format!(
+                "[FC07] skipped: examined 0 of {} status-class assignments; no node is issue-keyed (I<number>)",
+                status_assignments
+            ),
+        });
     }
 
     errs
@@ -7082,6 +7093,65 @@ mod tests {
             "issueless feature-keyed roadmap should validate clean across FC05/FC06/FC07, got {:?}",
             errs
         );
+    }
+
+    /// The FC07 notice a diagram gets when its status classes sit only on
+    /// nodes that aren't issue-keyed.
+    fn fc07_skipped_notices(errs: &[ValidationError]) -> Vec<&ValidationError> {
+        errs.iter()
+            .filter(|e| e.code == "FC07" && e.message.contains("examined 0 of"))
+            .collect()
+    }
+
+    #[test]
+    fn check_fc07_feature_keyed_roadmap_status_classes_say_skipped() {
+        let doc = doc_md(
+            "---\nschema: roadmap/v1\nstatus: Active\n---\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n| F1 | needs-design | None | Not started |\n| _Alpha._ | | | |\n| F2 | needs-spike | F1 | Not started |\n| _Beta._ | | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    F1[\"alpha\"]\n    F2[\"beta\"]\n    F1 --> F2\n    classDef ready fill:#bbdefb\n    classDef blocked fill:#fff9c4\n    class F1 ready\n    class F2 blocked\n```\n",
+        );
+        let errs = check_fc07(&doc, &spec_for("roadmap/v1"));
+        let skipped = fc07_skipped_notices(&errs);
+        assert_eq!(skipped.len(), 1, "want one skipped notice, got {:?}", errs);
+        let e = skipped[0];
+        assert_eq!(e.line, 1);
+        assert!(e.message.starts_with("[FC07]"), "{}", e.message);
+        assert!(
+            e.message
+                .contains("examined 0 of 2 status-class assignments"),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("issue-keyed"), "{}", e.message);
+    }
+
+    #[test]
+    fn check_fc07_plan_diagram_without_issue_node_says_skipped() {
+        let md = "---\nschema: plan/v1\nstatus: Active\nexecution_mode: multi-pr\nmilestone: \"foo\"\nissue_count: 1\n---\n\n## Status\n\nActive\n\n## Implementation Issues\n\n| Issue | Dependencies | Complexity |\n|-------|--------------|------------|\n| [#1: alpha](https://example.com/1) | None | simple |\n| _Alpha._ | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    O1[\"outline 1\"]\n    classDef ready fill:#bbdefb\n    class O1 ready\n```\n";
+        let errs = check_fc07(&doc_md(md), &spec_for("plan/v1"));
+        let skipped = fc07_skipped_notices(&errs);
+        assert_eq!(skipped.len(), 1, "want one skipped notice, got {:?}", errs);
+        assert!(skipped[0]
+            .message
+            .contains("examined 0 of 1 status-class assignments"));
+    }
+
+    #[test]
+    fn check_fc07_no_skipped_notice_when_an_issue_node_is_compared() {
+        // `check_fc07_non_issue_keyed_node_id_does_not_fire`'s fixture: I1
+        // carries `ready`, O1/O2 carry a non-status class.
+        let md = "---\nschema: plan/v1\nstatus: Active\nexecution_mode: multi-pr\nmilestone: \"foo\"\nissue_count: 1\n---\n\n## Status\n\nActive\n\n## Implementation Issues\n\n| Issue | Dependencies | Complexity |\n|-------|--------------|------------|\n| [#1: alpha](https://example.com/1) | None | simple |\n| _Alpha._ | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    I1[\"#1: alpha\"]\n    O1[\"outline 1\"]\n    classDef ready fill:#bbdefb\n    class I1 ready\n    class O1 ready\n```\n";
+        let errs = check_fc07(&doc_md(md), &spec_for("plan/v1"));
+        assert!(fc07_skipped_notices(&errs).is_empty(), "got {:?}", errs);
+    }
+
+    #[test]
+    fn check_fc07_no_skipped_notice_without_status_class_assignment() {
+        // Only pipeline-stage classes on feature nodes: nothing to examine,
+        // so nothing to report (the issueless roadmap stays clean).
+        let doc = doc_md(
+            "---\nschema: roadmap/v1\nstatus: Active\n---\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n| F1 | needs-design | None | Not started |\n| _Alpha._ | | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    F1[\"alpha\"]\n    classDef needsDesign fill:#e1bee7\n    class F1 needsDesign\n```\n",
+        );
+        let errs = check_fc07(&doc, &spec_for("roadmap/v1"));
+        assert!(fc07_skipped_notices(&errs).is_empty(), "got {:?}", errs);
     }
 
     #[test]

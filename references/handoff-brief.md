@@ -151,8 +151,10 @@ A hook uses an entry only when all of these hold:
   `compaction/note.md`, the branch `[A-Za-z0-9._/-]{1,200}` with no `..` and
   no leading `-` or `/` (so no control character), the pull request a GitHub
   pull request URL or `none`, and each `skill:` line a skill name, arguments
-  from a fixed character set and a `SKILL.md` path in a plugin's layout, with
-  the skills of one plugin under one plugin root and at most eight skills;
+  from a fixed character set (letters, digits and `. _ / = : @ + , # -`,
+  where `#` carries a dispatched worker's `--issue=<owner>/<repo>#<n>`) and
+  a `SKILL.md` path in a plugin's layout, with the skills of one plugin
+  under one plugin root and at most eight skills;
 - where `KOTO_SESSION` is set, the entry's koto session equals it.
 
 An entry that fails any of these is treated as no entry at all, and the hooks
@@ -187,7 +189,8 @@ Exactly one such run gives a pointer; none, two or more give the outputs
 below, so the hooks never pick between runs and never name a run the anchor
 holds no link to (an anchor lost when a session opened slowly, for one). With
 one run, the hooks read the directory it executes in: the `to` of the latest
-`execution_anchor_rebound` event in the tail of its event log (found through
+`execution_dir_changed` event (or, in a log written before koto renamed it,
+`execution_anchor_rebound`) in the tail of its event log (found through
 `koto session dir`, opened with the same checks as for the freshness read),
 else the `execution_dir` of the log's first line. That directory must pass
 the `repo` line's grammar, not be a symlink, and be inside a git work tree.

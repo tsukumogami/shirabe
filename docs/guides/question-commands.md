@@ -9,7 +9,7 @@ beside it. shirabe checks what a question contains and how it's shown. The
 procedure a session follows around these commands is in
 `references/question-procedure.md`.
 
-The commands need koto 0.48.0 or later on `PATH`. Every subcommand prints one
+The commands need koto 0.49.0 or later on `PATH`. Every subcommand prints one
 JSON object on standard output and, on failure, a one-line message on
 standard error.
 
@@ -26,22 +26,27 @@ standard error.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
 | 8 | `render`: the question given is no longer open |
-| 9 | `render --person owner` or `render --need`: `answer` wouldn't record a pick made here as the person's (in an unattended session, the latest turn isn't one a person typed after the opening turn; otherwise, the question guard would deny a prompt); nothing is printed for a prompt |
+| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
 with `field` and `check` present only when known.
 
 Every koto call but the combined read `pending` and `render --person owner`
-make is bounded at 10 seconds; that one has 25. A call still running then, most
-likely blocked on a store lock or scanning a large store, is stopped; the
-command exits 6 with a message naming the koto command and writes nothing
-further. There are three exceptions. `raise`: once the `escalate` is recorded,
-a timeout on the content write or its read-back withdraws the `escalate`, as
-a failed content write does, and the error carries `withdrawn`. `answer` and
-`settle`: a read before the write that stops on time exits 10 rather than 6,
+make is bounded at 10 seconds; that one has 25 by default, and
+`SHIRABE_KOTO_READ_TIMEOUT` changes it (see [When a read is slow](#when-a-read-is-slow)).
+A call still running then has taken longer than shirabe waits and is
+stopped; the command exits 6 with a message naming the koto
+command and writes nothing further. There are four exceptions. `raise`: once
+the `escalate` is recorded, a timeout on the content write or its read-back
+withdraws the `escalate`, as a failed content write does, and the error
+carries `withdrawn`. `answer` and `settle`: a read before the write that
+stops on time exits 10 rather than 6,
 as [When a read is slow](#when-a-read-is-slow) says. `render --person owner`:
 a question whose reads stop is named unread and the rest are presented.
+`pending` and `render --person owner`: a combined read stopped at its cap
+leaves the tree unread and the command exits 0 with a partial listing, as
+[When a read fails](#when-a-read-fails) says.
 
 A read that koto doesn't answer stops the whole command at the first one: the
 command exits 6 on a timeout, or with the failure's own code (4) on any other
@@ -54,10 +59,10 @@ must have; the reads past those degrade the listing instead, as the
 
 ## When a read is slow
 
-On a large koto store some reads take longer than 10 seconds: a single
-question's `koto decisions show` scans the store until koto's aimed index
-(tsukumogami/koto#841) is released and backfilled. The commands a person
-waits on keep that from losing a question or an answer.
+On a large koto store some reads take longer than 10 seconds, and shirabe
+can't see why from outside: koto may be sweeping a store whose aimed index
+isn't built, or doing other work before the read. The commands a person
+waits on keep a slow read from losing a question or an answer.
 
 **The bounds.** Each koto call is held to 10 seconds. The reads before
 `answer`'s and `settle`'s write share one budget of 20 seconds, session
@@ -69,10 +74,26 @@ budget: it gets its own 10 seconds. The combined read
 (`koto decisions open --person owner --at <position> --format v1`) is the
 one call held to 25 seconds instead: koto bounds that read itself at 20
 seconds and names what it didn't reach, so shirabe waits past koto's bound
-rather than cutting it short. So, however large the store, a person waits at
-most about 30 seconds for `answer` or `settle` (the 20-second budget and the
-10-second write), and about 45 for `render --person owner` (the combined read
-and the 20-second budget).
+rather than cutting it short. The combined read runs outside the shared
+budget, and the budget is extended by however long it took, so a slow
+combined read never leaves the reads after it with no time. So, however large
+the store, a person waits at most about 30 seconds for `answer` or `settle`
+(the 20-second budget and the 10-second write), and for
+`render --person owner` the combined read's cap plus the 20-second budget,
+about 45 at the default cap.
+
+**Widening the combined read's cap.** On a large store the combined read
+can take well past 25 seconds, and every `pending` and `render --person
+owner` then stops at the cap. shirabe can't tell why koto was slow, so the
+message names the whole command: running it by hand shows how long koto
+takes and anything it prints. Set
+`SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds from 1 to 3600 to
+give it longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
+combined read's cap; every other bound above stays as it is. Anything else
+(zero, a negative number, a fraction, more than 3600, text, an empty value or
+one that isn't valid UTF-8) is refused with
+exit 2 and code `usage` before any koto read, rather than replaced by the
+default.
 
 **koto's own deadline.** koto takes a per-call read deadline,
 `--deadline-secs <n>`, on `decisions list`, `show`, `open` and `content read`
@@ -125,6 +146,28 @@ where `show` runs past its bound every such settle comes back not recorded.
 what koto's own `question-text` and `options` checks compare, and reads
 `show` only when calls with the same words carry different headers. With
 `--call` and `--position` it reads no header at all.
+
+**A reply the owner typed.** `answer <identity> --typed --option <label>`
+(or `--typed --words`) records a reply the owner typed in the session as
+their answer, with no prompt behind it. It runs only where the latest turn
+of the harness record is one the owner typed after the session's opening
+turn, the test `adopt` uses; any other turn exits 9 before koto is called.
+The record is the one koto reads: this harness session's single record under
+the account's home, found from the user database. With `CLAUDE_CONFIG_DIR`
+set, with no record there or with more than one, and in a run that reads
+unattended, it exits 9 too. A turn counts as typed when its entry is labelled
+as koto and the question guard read it: typed, queued while a turn ran, an
+accepted suggestion, or no prompt source. shirabe reads the turn's id and
+text from that record and hands koto the turn's pointer, the SHA-256 of its
+text and either the option label or the whole text (`--words`), the text on
+koto's standard input (`--words-file -`) so it never shows in the process
+list. koto checks the turn against the record it reads, including that the
+session's message right before the turn names the question by its header,
+stores the typed text with the answer, which then reads and counts as the
+owner's like a prompt answer, and refuses a question that is closed or no
+longer waiting on the owner. koto 0.51.0 and older can't record it: exit 3,
+and a later koto is asked whether its `decisions answer` lists `--typed`. A
+typed reply koto refuses is never kept, since the owner can type it again.
 
 A session or anchor name given to any subcommand (`--in`, `--at`, the session
 in `--attempt`) must have koto's session-name shape: a letter or digit first,
@@ -212,6 +255,39 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   one dispatched-by link, to its reviewer (or none), and is joined to the
   earlier run through `chain/parent`, so the origin names the reviewer, never
   the finished predecessor.
+
+  A dispatcher that can't answer isn't the recipient. One fenced by a
+  confirmed supersede (`koto session chain`) is replaced by the newest run
+  that superseded it, the run that took its place. The exception is when that
+  run is the raiser or another member of the raiser's own chain: then the
+  fenced run was the raiser's predecessor, and the recipient is read from the
+  fenced run's own origin. One koto records as cancelled
+  (`koto session hierarchy`) with no run superseding it is replaced by the
+  run that carried it, when its `coord/carried-by` key names one (a
+  `/coordinate` carry writes that key in the run it carried) and that run's
+  `coord/predecessor` names the dispatcher back, and otherwise stepped past
+  to its own origin. The pair is the one `pending` reads, so a key left
+  behind names no successor to either. The keys are read only for a
+  cancelled dispatcher, so a raise to a live one costs no extra read. A successor or
+  carrier that is dead too is judged the same way, at most 32 sessions in
+  all. This covers a run carried before shirabe 0.67.0, whose dispatched-by
+  link names the run it carried, a worker whose coordinator was taken over,
+  and a worker whose coordinator was carried into a new run.
+  A session with no origin of its own that superseded another run through
+  koto's fence (a takeover whose route link was never written) takes that
+  run's origin the same way. A takeover chain that never had a dispatcher
+  still goes to `person:owner`, as a run nothing dispatched does. A walk
+  that stepped past a dead dispatcher and finds no live one is refused with
+  exit 1, field `to`, nothing recorded, and a message naming the dead
+  dispatchers it stepped past: give `--to`. It never falls back to
+  `person:owner` then, since the chain had a dispatcher. The liveness reads
+  share a 10-second budget, and `koto session hierarchy` is read only for a
+  dispatcher no supersede fenced. A read that fails or runs out of time
+  leaves that dispatcher taken as live, as its origin names it, so a koto
+  that can't answer one (a malformed retention setting, say) doesn't stop the
+  raise. An anchor dispatcher is taken as the origin names it. `pass-up`
+  resolves the dispatcher it passes up to the same way; when that walk is
+  refused, its refusal names `--to person:owner`, which still works.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't
@@ -229,6 +305,10 @@ holds; the coordinator's row must say the same text (see the coordinate
 skill's `references/state-keys.md`). The prompt shows each marked option's rule
 in its description, quoted, and a marked option with none says it sets none.
 
+A question raised only as test data starts its text with "TEST FIXTURE, don't
+answer". Every tool that lists the owner's questions shows it, and without that
+start it looks like a real one.
+
 Output fields: `identity` (`<raiser session id>/<decision id>`), `session`,
 `id`, `recipient`, `unlinked`, `need`, `label`, `packet` (`sha256:<hex>` of the
 stored bytes), `bytes`, `prompt_header`, and `state`, `attempt` and
@@ -245,8 +325,8 @@ marks standing, or one that is empty, holds a control character or runs over
 400 bytes; text shaped like a secret, from the list in
 `scripts/lib/secret-shapes.ere`, the same list the public-content check
 keeps (the matched text is never printed); a
-`depends_on` naming no question, or one whose chain comes back round; both
-`options` and a need.
+`depends_on` naming no question, or one whose chain comes back round; a
+need option carrying a standing mark or a `rule`.
 
 The writes come in koto's order: the `escalate` first, then the content, then
 a read-back. When the content write fails, `raise` withdraws the `escalate` it
@@ -270,8 +350,27 @@ isn't listed, wherever it waits. With no position at all, `pending` fails
 `owner`, and changes nothing: the combined read always lists what waits on the
 owner in the tree.
 
+A session that took an earlier run's place also lists what waits on it in
+that run's tree, since a worker the earlier run dispatched sits there: the
+runs it superseded through koto's fence (`koto session chain`), and the runs
+a `/coordinate` carry carried into it, each found through its
+`coord/predecessor` key and counted only when that run's `coord/carried-by`
+names it back. Every listing reads its own `coord/predecessor` for this, one
+`koto context get`. At most the nearest three earlier runs are read, each
+with a combined read under the same cap, and `tree_unread` names the
+nearest run left out. A key read that fails leaves out only the run it would have
+found.
+
 The combined read shipped in koto 0.48.0. With an older koto, `pending`
 exits 3 naming the version it needs, and calls nothing past the version read.
+
+A koto newer than 0.54.1 also reads a lane's successor as holding what its
+predecessor held: the predecessor's own questions, its workers' questions and
+those addressed to the predecessor run or the anchor it sat under. Each item
+then names who stands for its raiser and recipient now (`raised_by_now`,
+`waiting_on_now`), and the listing places the question by those. From an
+older koto the two fields repeat `raised_by` and `waiting_on`, and questions
+are placed as before.
 
 Output: `in` (the session the listing is for, or null with `--at` and no
 session resolved), `at` (the position read), `anchor`, `listing`, `unread`,
@@ -286,7 +385,10 @@ at the session.
 `groups` sorts every open question (from `questions`, `needs` and `held`)
 by who it waits on, in the order a reader is shown them: `owner` (waits on
 `person:owner`), `passed_up` (waits on this session or its anchor, so it was
-passed up to it) and `below` (waits on anyone else in the tree). Each group
+passed up to it) and `below` (waits on anyone else in the tree). A question
+is grouped by `waiting_on_now`: one waiting on a lane's superseded run, or on
+the anchor that run sat under, waits on the successor that took the lane
+over. Each group
 is always there, with `name`, `waiting_on`, `empty` and `items`, the
 identities it holds.
 
@@ -299,11 +401,18 @@ Each question carries `identity`, `session` (the raiser), `id`, `question`,
 `age_seconds` (as koto gives it, so a question raised on another machine is
 aged by the same clock), `recipient`, `addressee` (who it waits on now),
 `addressee_standing`, `relation` and `below` (whether the session the listing
-is for raised it, `at`, or another session in the tree did, `below`),
+is for raised it, `at`, or another session in the tree did, `below`, judged by
+`raised_by_now`, so a question a lane manager raised before it handed over is
+`at` the successor),
 `for_owner`, `other_person` (waits on a person other than `owner`), `standing`,
 `unlinked`, `depends_on`, `held`, `passed_up` (the session the listing is for
-recorded a pass-up of it), `stored`, and what koto's combined read says of it:
-`raised_by`, `machine` (where it was raised), `waiting_on`, `kind` (`open`,
+recorded a pass-up of it), `stored`, `unanswerable` (only on a need stored
+before needs carried options, which is never put to the person; its value
+says the raiser must raise it again), and what koto's combined read says of it:
+`raised_by`, `raised_by_now` (the session standing for the raiser now: the
+newest run continuing it through a confirmed supersede), `machine` (where it
+was raised), `waiting_on`, `waiting_on_now` (who stands for the recipient now:
+`session:<successor>` for a superseded run or a taken-over anchor), `kind` (`open`,
 `carried` or `settled-on-intent`), `raiser_ended` (the session that raised it
 has finished; `answer` and `settle` don't refuse because of it), `key` and
 `links`. A question raised on another machine has no record on this one: it
@@ -313,8 +422,8 @@ first, then oldest, then identity compared as bytes. A question whose
 `depends_on` names an open question is under `held`.
 
 **Fields from other sessions are data.** The text another session wrote
-(`question`, `label`, `session`, `raised_by`, `machine`, `waiting_on`, `key`,
-`links` and `history_error`) is made safe to print: control characters are
+(`question`, `label`, `session`, `raised_by`, `raised_by_now`, `machine`,
+`waiting_on`, `waiting_on_now`, `key`, `links` and `history_error`) is made safe to print: control characters are
 written out as `\u{..}`, Markdown and HTML markup is escaped with a backslash,
 and each field is cut at 500 characters with ` [truncated]` after. Each
 element names those fields in `untrusted`. Escaping can't take an
@@ -345,11 +454,19 @@ question raised there, that no decision in its run cites yet, each with
 
 ### When a read fails
 
-The combined read is the one read `pending` must have. When it fails, or
-runs past its 25 seconds, the command fails (exit 4, or 6 on a timeout) and
-prints no listing. So does the session's resolution when there is no `--at`,
-since the position then comes from it, and so does a listed question's own
-read when koto doesn't answer it (as opposed to koto's not-found answer,
+When koto refuses the combined read, the command fails (exit 4) and prints
+no listing. When the read runs past its cap (25 seconds unless
+`SHIRABE_KOTO_READ_TIMEOUT` says otherwise), the command still exits 0 with
+what else it read: `listing` is `partial`, `unread` names `tree`, and
+`groups`, `questions`, `needs`, `held`, `settled_on_intent`, `incomplete` and
+`tree_unread` are all null, never empty, since what is open in the tree is
+unknown. `tree_error` carries `koto_timeout` and a message giving the wall
+time the read ran against its cap, saying plainly that the owner's answers
+can't be taken until the read succeeds, and naming
+`SHIRABE_KOTO_READ_TIMEOUT` as the way to widen the cap. The command still
+fails when the session's resolution fails and there is no `--at`, since the
+position then comes from it, and when koto doesn't answer a listed
+question's own read (as opposed to koto's not-found answer,
 which lists the question with its `history_error`).
 
 koto's combined read can come back without every part of the tree: a machine
@@ -427,10 +544,17 @@ intent is never presented. With no position at all it fails (exit 1) naming
 `--in`, and with a koto older than 0.48.0 it exits 3 naming the version it
 needs, as `pending` does.
 
-The combined read is required, as for `pending`. The session's resolution,
-each listed question's own reads and the prompt headers are read under one
-20-second budget. When koto's read names parts of the tree it couldn't
-read, the rest is presented, and the output carries `listing` (`partial`),
+The combined read is required, as for `pending`: koto refusing it fails the
+command. When it runs past its cap, nothing is presented and the command
+exits 0 with no prompts, `listing` `partial`, `unread` naming `tree`,
+`tree_error` carrying `koto_timeout`, and `tree_unread_words` giving the same
+message as `pending`'s `tree_error`: the wall time against the cap, that the
+owner's answers can't be taken until the read succeeds, and how to widen the
+cap. `listed`, `incomplete`, `unread_questions`, `addressee_stopped` and
+`tree_unread` are null. The session's resolution, each listed question's own
+reads and the prompt headers are read under one 20-second budget, extended by
+the time the combined read took. When koto's read names parts of the tree it
+couldn't read, the rest is presented, and the output carries `listing` (`partial`),
 `unread` (naming `tree`), `tree_unread`, `tree_error` and `tree_unread_words`,
 which says in words how many parts couldn't be read and on which machines.
 When one question's reads fail or stop on time, the others are
@@ -441,8 +565,8 @@ question stays open; nothing about it is written, and it is never listed
 under `incomplete`. A later `render` presents it once koto answers.
 
 `listed` carries what the combined read says of each question presented,
-held or settled on intent: `identity`, `raised_by`, `machine`,
-`age_seconds`, `waiting_on`, `raiser_ended`, `kind`, `key` and `links`, the
+held or settled on intent: `identity`, `raised_by`, `raised_by_now`, `machine`,
+`age_seconds`, `waiting_on`, `waiting_on_now`, `raiser_ended`, `kind`, `key` and `links`, the
 text fields made safe to print as `pending` makes them and named in
 `untrusted`. A question raised on another machine whose record this machine
 can't read is listed under `incomplete` with its `machine` and the reason.
@@ -464,27 +588,25 @@ the header is derived instead, the way koto derives it (`#` and the first 11
 hex characters of the SHA-256 of the identity), and the question is named in
 `derived_headers`. koto checks an answer's prompt against the question
 itself, so a derived header that ever differs from koto's makes koto refuse
-the answer (`prompt_unverified`), and the answer stays owed rather than
-recorded against another question: `answer` exits 4, the question stays
-open, and it is presented again once its header reads. The fallback is there
+the answer (`prompt_unverified`) rather than record it against another
+question: `answer` exits 4 and keeps the pick, as for any other refusal of
+the pick, for the root of the tree to relay. The fallback is there
 only until tsukumogami/koto#841 is released and backfilled.
 
-`--person owner` and `--need` print input for the question tool only where
-`answer` would record the pick as the person's: both apply the same rule to
-a turn of the harness session's record (which copy of the record each reads
-is below). In a session that reads as unattended
-(`KOTO_RUN_MODE` or `CLAUDE_CODE_SESSION_ATTENDED`), which a background
-session does for its whole life even while a person is attached and typing,
-the latest turn must be one a person typed after the session's opening turn.
-A background notification, a message from another session, a scheduled wake,
-a hook's continuation and a dispatch brief don't count, whether or not niwa
-marked the dispatch `interactive`, and neither does a turn the record can't
-place or a record that can't be read. This is stricter than the question
-guard, which lets a prompt open in a turn no person typed soon after a person
-did. In any other session they apply the guard's own rule, reading
-`NIWA_DISPATCH_MODE` as the guard does. Where the rule refuses they exit 9
-with a message saying the questions wait on the record, and print no
-`questions`. In a session that reads as unattended the check reads the record
+Every form of `render` (`--person owner`, `--need` and named identities)
+prints input for the question tool only where a person is attending, and
+`answer` records a pick as the person's only by the same rule, applied to a
+turn of the harness session's record (which copy of the record each reads is
+below). The rule is the question guard's, in every run mode: what started the
+turn doesn't decide it, whether a person is there does. A turn a person typed
+counts, and so does a turn a background notification, another session's
+message, a scheduled wake, a hook's continuation or a skill the agent invoked
+started, when the person typed in the session within the guard's 30 minutes,
+in a background session they are attached to as well. A dispatch brief counts
+only as the guard counts it, in an opening turn niwa marked `interactive`.
+Where the rule refuses, both exit 9 with code `no_person_turn` and a message
+saying the questions wait on the record; `render` prints no `questions` and
+`answer` records nothing. In a session that reads as unattended the check reads the record
 `answer` reads, under `.claude/projects` in the account's home directory, so
 with no harness session id, or with `CLAUDE_CONFIG_DIR` set, it refuses, as
 `answer` does. In any other session it reads the harness session's record under
@@ -498,8 +620,20 @@ prompt by mistake; the guard, which reads the record at the prompt, is the
 stop.
 
 `--need` renders one open need addressed to the owner as a prompt of one
-question: the stored question text, with two constant options, `Provided`
-and `Declined`. The same need renders the same bytes every time. A decision
+question: the stored question text (context, problem and question) with the
+need's stored options, each description saying what happens next, the first
+opening with `Recommended.`. A need raised with no options was stored with
+`Done`, `Can't do it` and `Do it another way`. A need stored before needs
+carried options has none stored, so koto would refuse any pick on its
+`content` check: it is never put to the person. `--need` prints no prompt
+for it and exits 5 (`need_without_options`), its plain `text` says why in
+place of options, and `pending` lists it with `unanswerable` set to `raised
+before needs carried options; the raiser must raise it again`. The raiser
+withdraws it and raises it again with options (`need-raise.sh` does this
+itself when it meets one under its key). The question tool adds a free-text
+answer beside the options. The plain `text` lists the options as
+`Recommended:` and `Alternative:` lines after the `Needed` line. The same
+need renders the same bytes every time. A decision
 question, or a need addressed to anyone but the owner, is refused (exit 1).
 
 Output: `prompts`, `requests` and `held`. Each prompt holds `questions`, the
@@ -512,7 +646,8 @@ with `Recommended.` and every marked option with `This answer sets a standing
 rule.`, or, on a question whose options carry rule texts, with `This answer
 sets the standing rule "<rule>".` for an option with one and `This answer sets
 no standing rule.` for one without. A prompt holds at most four questions; a need is never in one and comes
-under `requests`.
+under `requests`. A request for a need stored before needs carried options
+carries `unanswerable`, as in `pending`: it is not put to the person.
 
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content
@@ -601,7 +736,20 @@ Refusals:
   is set;
 - exit 4 with koto's `prompt_unverified` and the check that failed:
   `call`, `question-text`, `options`, `result`, `call-position-reused`, `time`,
-  `session`, `sidechain`, `identity` and the others koto names;
+  `session`, `sidechain`, `identity` and the others koto names. koto reads
+  the same record and pointer each time, so it would refuse the same pick
+  again. Unless the check is `call-position-reused`, `record` or `call`,
+  which turn on the pointer or on which session's record koto can read
+  rather than on the pick, the pick is kept on this machine (under
+  `$XDG_STATE_HOME/shirabe/kept-answers`, else
+  `$HOME/.local/state/shirabe/kept-answers`, one file per question identity,
+  readable only by the user), and the error carries `kept`, the `root` of
+  the question's tree and the `relay_command` that closes it. From then on
+  `pending` and `render --person owner` list it under `kept` and never
+  prompt it, and `answer`, `render <identity>` and `render --need` refuse it
+  (`field` `kept`). The filter is this machine's: koto still holds the
+  question open until the root relays it, so a script reading `pending`
+  elsewhere still sees it under `questions`;
 - exit 5 when the entry doesn't read `verified`, printing koto's `reading`;
 - exit 7 when koto recorded the answer but reading the entry back failed. The
   error names the `entry`; don't answer again, since the same call and
@@ -610,6 +758,26 @@ Refusals:
 - exit 10 when a read before the write stops on time: nothing is recorded,
   the answer is owed, and `retry` records it from the same harness session
   ([When a read is slow](#when-a-read-is-slow)).
+
+### `--relayed`: closing a question with a kept answer
+
+```bash
+shirabe question answer <identity> --relayed --in <root>
+```
+
+It records koto's settle on the owner's intent (`decisions settle-on-intent
+--by=session`), quoting the kept reply and when it was given, with the
+prompt pointer as its source, then removes the kept answer. koto counts
+that close only when its writer is the root of the question's tree, and it
+takes the writer from `--in`, so shirabe checks the caller before koto is
+called: `--in` naming any session but the root is refused, naming the root,
+and so is a caller whose harness session (`CLAUDE_CODE_SESSION_ID`) is
+neither the root's anchor nor drives the root, or that has no harness
+session at all. Nothing is written on a refusal and the answer stays kept.
+A later
+verified answer from the owner replaces it. With no kept answer for the
+identity it is refused (`field` `kept`). Kept answers are per machine: a
+pick kept on one host can't be relayed from another.
 
 ### What koto verifies, and its limits
 
@@ -753,7 +921,8 @@ Refusals:
 - exit 2 on an identity not in `<raiser session id>/<decision id>` form;
 - exit 4 when koto refuses: `decision_not_found` for an identity koto doesn't
   hold, a session that is neither the question's addressee nor its raiser,
-  and the limit of twenty open questions waiting on a person. A pass-up to
+  and the limit of twenty open needs waiting on a person (koto before 0.55.0
+  words it "open questions"). A pass-up to
   `person:owner` when the raiser's run already holds twenty is refused by
   koto with code `invalid_decision` on field `to`, and its message names the
   limit; shirabe passes the code, field and message through unchanged and
@@ -958,8 +1127,10 @@ shirabe question provisional --review <session>:<id> [--in <session>]
 ```
 
 Without `--review` it reads only: one `koto decisions attempts --at <session>
---result provisional` read, plus a `koto decisions show` per decision for its
-recorded reason. It lists the provisional decisions an unattended run
+--result provisional` read, plus one `koto decisions list --format=v1
+--kind=judgment` per session those decisions are in, for their recorded
+reasons (a `koto decisions show` reads the reason of a decision that list
+doesn't carry). It lists the provisional decisions an unattended run
 recorded at and below the session, most recent last, and with
 `--awaiting-review` only those no person has reviewed yet.
 
@@ -982,12 +1153,21 @@ listing tells it. The judgment itself still reads `provisional` in koto.
 the session `--in` names, which must hold the decision at or below it. The
 question quotes the decision's `what` and recorded reason, offers `Confirm`
 first and `Overturn`, and is labelled `provisional review <identity>`; the
-rest of its text is fixed. While the review question is open, a second
-`--review` raises nothing and prints the same `identity` with `raised: false`.
-It is refused (exit 1, nothing written) when the entry isn't recorded, isn't a
-provisional judgment, isn't at or below the session, or is already reviewed.
-koto refuses it (exit 4) when the run already holds twenty open questions
-waiting on a person.
+rest of its text is fixed. Before raising it, the command records the
+session's own undecided attempt (`what` is `review of provisional decision
+<session>:<id>`, the ground `reserved-step`, since no session settles a
+review), and the question cites both the judgment and that attempt, printed
+as `attempt`. koto 0.55.0 and later refuse a question to a person whose basis
+cites no undecided attempt of the raiser's own run (`attempt_required`); an
+older koto takes the attempt as one more judgment. When koto refuses the
+question, the attempt is reversed, so a retry leaves none behind; if koto
+refuses the reversal too, the error carries `attempt_left` naming it. While
+the review question
+is open, a second `--review` raises nothing, records no attempt and prints
+the same `identity` with `raised: false`. It is refused (exit 1, nothing
+written) when the entry isn't recorded, isn't a provisional judgment, isn't
+at or below the session, or is already reviewed. koto refuses it (exit 4)
+when the run already holds twenty open needs waiting on a person.
 
 Only a person reviews a decision, and koto enforces it: the review question
 waits on `person:owner`, and koto refuses a session's answer or settle of a
@@ -1060,9 +1240,15 @@ One JSON document, compact, keys in this order:
 ```text
 context, problem, ask, question, standing?,
 options[{label, reason, rule?, standing?}]   (a decision question)
-  | need, needed                             (a need)
+  | need, needed, options[{label, reason}]?  (a need)
 ground, waiting, label, depends_on?
 ```
+
+A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
+another way` when it gave none, filled in at raise so koto can check the
+owner's pick against them. A need stored before needs carried options has no
+`options` key and reads back as stored; it is listed as `unanswerable` and
+never rendered as a prompt.
 
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto

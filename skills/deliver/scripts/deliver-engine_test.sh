@@ -8,7 +8,7 @@
 # single state whose evidence becomes its terminal result, so a case can make
 # a child promote any payload it needs. They attach to this run's legs with
 # `koto init --koto-leg`, exactly as /scope and /execute do. The re-checks run for real
-# (deliver-probe.sh, owned-pr.sh, publish-scoping-pr.sh --verify,
+# (deliver-probe.sh, held-own.sh, publish-scoping-pr.sh --verify,
 # merge-verdict.sh --confirm) against real git with a local bare origin and
 # the gh stand-in in testdata/gh.
 #
@@ -96,11 +96,10 @@ REPO_ROOT=$(cd "$HERE/../../.." && pwd)
 TEMPLATE="$REPO_ROOT/skills/deliver/koto-templates/deliver.md"
 
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine-backed cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine-backed cases did not run"
 done
 if ! koto init --help 2>/dev/null | grep -q -- '--koto-leg'; then
-    echo "SKIP: this koto predates --koto-leg -- no case ran"
-    exit 0
+    suite_skip "this koto predates --koto-leg -- no case ran"
 fi
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -238,6 +237,27 @@ if section "execute" "the handover to /execute"; then
     start auto && to_execute_run
     START_EXTRA=()
     eq "a single-pr PLAN ignores --store: none" none "$(handover_line)"
+    # With held pull requests on, the setting reaches koto's cleared command
+    # environment (pass_env) and the run's fleet id goes to /execute.
+    HANDED_FLEET=0123456789abcdef0123456789abcdef
+    export SHIRABE_HELD_PR=on
+    for pair in "hand-held-single single-pr" "hand-held-coord coordinated"; do
+        fixture "${pair% *}" "${pair#* }"
+        start auto
+        printf '%s' "$HANDED_FLEET" | k context add "deliver-$TOPIC" fleet_id >/dev/null 2>&1
+        (cd "$R" && bash "$REPO_ROOT/skills/execute/scripts/held/held-record.sh" --repo acme/widgets --pr "$URL" \
+            --branch "docs/$TOPIC" --session "deliver-$TOPIC") >/dev/null 2>"$T/record.err" \
+            || fail "$TOPIC: the fleet records its pull request" "$(cat "$T/record.err")"
+        to_execute_run
+        [ "$(state)" = execute_run ] && pass "$TOPIC: at execute_run with held pull requests on" \
+            || fail "$TOPIC: at execute_run with held pull requests on" "at $(state): $(head -c 1500 "$T/next.json")"
+        if [ "$TOPIC" = hand-held-single ]; then
+            eq "held on, a single-pr PLAN: the handover is the run's fleet" "--fleet $HANDED_FLEET" "$(handover_line)"
+        else
+            eq "held on, a coordinated PLAN: the fleet follows --coordination-pr" "--coordination-pr https://github.com/acme/widgets/pull/42 --fleet $HANDED_FLEET" "$(handover_line)"
+        fi
+    done
+    unset SHIRABE_HELD_PR
 fi
 
 if section "execute" "a session isolated in one repository's worktree"; then

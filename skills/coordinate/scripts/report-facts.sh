@@ -38,6 +38,12 @@
 # `link`, and the holding is left as it was. That coordinator's report still
 # links the pull request it sends up.
 #
+# A message take_report demoted to progress (report_source progress, written
+# by its transition; shirabe#2683: the worker's leg is spent, so the message
+# is never its result) reads as progress too, and with the Pull request cell
+# empty it gives `progress none`, never `link`: a message's word never moves
+# the cell.
+#
 # Verdict tokens: holding <pr|none> <topic> | link <pr> <topic> | progress
 # <pr|none> <topic> | unknown <topic> (no row, or `-` when the evidence names
 # no dispatch topic) | refused <topic> <why> (one of the codes above).
@@ -60,8 +66,8 @@
 # The record through state-holding.sh --read and --list, which share one read
 # of it (rs_once_begin), and state-holding.sh --pushed-head writes a changed
 # head into the one session key that keeps it, reading and writing no body.
-# Those reads, gh pr view, the coord/report.json add, the seal and the
-# pushed-head write each run in their own process group and are stopped once
+# Those reads, the report_source read, gh pr view, the coord/report.json add,
+# the seal and the pushed-head write each run in their own process group and are stopped once
 # the action has run REPORT_FACTS_DEADLINE seconds (26 by default, under
 # koto's 30 s action limit; the clock is whole seconds), so a slow backend
 # never runs the action into koto's kill (shirabe#1123, #1531). A call whose
@@ -116,7 +122,7 @@ trap 'exit 2' TERM INT HUP
 # rather than reading the record again (shirabe#1094).
 rs_once_begin "$T/once" holdings || lib_die2 "cannot make a temporary directory"
 
-TOPIC=- ROW=null PRJ=null PRVIEW='{}' PROGRESS=0
+TOPIC=- ROW=null PRJ=null PRVIEW='{}' PROGRESS=0 DEMOTED=0
 finish() {
     local tok=$1
     # A checkpoint report is never classified: where a report reads holding,
@@ -280,6 +286,28 @@ case $? in
     124) late "the holding's read (state-holding.sh --read)" ;;
     *) lib_die2 "state-holding.sh --read failed: $(lib_scrub < "$T/read.err")" ;;
 esac
+# A message take_report demoted to progress (shirabe#2683): the worker's leg
+# is spent, so its message is never its result. report_source is written
+# only by template transitions, here take_report's, never by a report. It
+# reads as progress and, whatever pull request it names, links none. A key
+# that isn't there (koto context exists exits 1) is a report take_report
+# didn't demote; a read that fails any other way stops here, since reading
+# it as not demoted could link the pull request a demoted message names.
+if [ -z "$UNIT_LEG" ] && [ "$PROGRESS" = 0 ]; then
+    bounded srcx "$KOTO" context exists "$SESSION" report_source
+    case $? in
+        0)
+            bounded src "$KOTO" context get "$SESSION" report_source
+            case $? in
+                0) [ "$(cat "$T/src.out")" = progress ] && PROGRESS=1 DEMOTED=1 ;;
+                124) late "the report_source read" ;;
+                *) lib_die2 "cannot read report_source: $(lib_scrub < "$T/src.err")" ;;
+            esac ;;
+        1) ;;
+        124) late "the report_source read" ;;
+        *) lib_die2 "cannot tell whether report_source is set: $(lib_scrub < "$T/srcx.err")" ;;
+    esac
+fi
 holdings_list
 mv "$T/list.out" "$T/all.json" || lib_die2 "cannot keep the Holdings rows"
 
@@ -296,6 +324,8 @@ else
     if [ "$PROGRESS" = 1 ] && printf '%s' "$ROW" | jq -e '(.entry_point // "") | ltrimstr("/shirabe:") == "coordinate"' > /dev/null; then
         finish "holding none $TOPIC"
     fi
+    # A demoted message's word never moves the Pull request cell.
+    [ "$DEMOTED" = 1 ] && finish "holding none $TOPIC"
     lib_report_pr
     [ -n "$REPORT_PR" ] || finish "holding none $TOPIC"
     lib_pr_ref "$REPORT_PR" || finish "refused $TOPIC bad-report-pr"

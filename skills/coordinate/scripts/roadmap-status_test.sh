@@ -73,6 +73,16 @@
 # issue-sync-failed with the command that redoes it, and the exit code is
 # the one the confirmation had.
 #
+# With held pull requests on and MV1's issue held by the fleet's draft:
+# --confirm commits MV1's Status line onto the held branch (one contents
+# commit, no pull request opened, only that line changed), marks the draft
+# ready, prints held-edit and exits 1 with no issue write, and run again
+# commits nothing; a change outside MV1's section exits 3 with one next=; a
+# cross-repository head, or one held-read.sh doesn't read as mine, is 65;
+# once the held pull request merged it clears the verdict-owed row with no
+# pending row and syncs the issue; held off, or a milestone the record
+# doesn't hold, is unchanged.
+#
 # Every verdict and failure is a session entry (state-entry.sh --on none),
 # given as --entry N and posted on the pull request its edit opens, whose
 # comment the Progress line cites; roadmap-status-entry_test.sh covers that
@@ -84,7 +94,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 # state-entry.sh posts on an item only when its repository opts in to
 # workflow content; acme/widgets does here, through the reader's stand-in.
@@ -94,14 +104,20 @@ RS="$HERE/roadmap-status.sh"
 RA="$HERE/state-entry.sh"
 
 # A stand-in shirabe: `roadmap populate <file>` is logged and leaves the file
-# as it is, so the test sees exactly the three lines the script changes.
+# as it is, so the test sees exactly the three lines the script changes. A file
+# with a `Table:` line has that line regenerated from the milestones' Status
+# lines, as the real one regenerates the table and graph; $T/populate.fail
+# makes it fail.
 mkdir -p "$T/bin"
 cat > "$T/bin/shirabe" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$T/shirabe.calls"
 [ "\${1-} \${2-}" = "roadmap populate" ] || { echo "stand-in shirabe: unexpected call: \$*" >&2; exit 9; }
 [ -f "\${3-}" ] || { echo "stand-in shirabe: no such roadmap: \${3-}" >&2; exit 2; }
-exit 0
+[ ! -e "$T/populate.fail" ] || { echo "populate failed" >&2; exit 2; }
+grep -q '^Table:' "\$3" || exit 0
+awk 'NR == FNR { if (/^### /) t = substr(\$2, 1, length(\$2) - 1); if (/^\*\*Status:\*\* / && t != "") { s = s " " t "=" substr(\$0, 13); t = "" } next }
+     /^Table:/ { print "Table:" s; next } { print }' "\$3" "\$3" > "\$3.new" && mv "\$3.new" "\$3"
 EOF
 chmod +x "$T/bin/shirabe"
 # A stand-in date: roadmap-status.sh dates a verdict-owed row with
@@ -147,6 +163,7 @@ PRB=$(jq -r '.prs[] | select(.number == 8) | .headRefName' "$GH_DB")
 case "$PRB" in coordinate/roadmap-status-feature-2-[0-9]*) ok "  ... from a new coordinate/roadmap-status branch" ;; *) bad "  ... from a new coordinate/roadmap-status branch" "$PRB" ;; esac
 eq "  ... against the default branch, not a draft" "main false" "$(jq -r '.prs[] | select(.number == 8) | "\(.baseRefName) \(.isDraft)"' "$GH_DB")"
 eq "  ... titled for the feature" "docs(roadmap): record Feature 2, the registry, as done" "$(jq -r '.prs[] | select(.number == 8) | .title' "$GH_DB")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" | grep -qx -- '---' && ok "  ... its body has a Part 1 and a single separator" || bad "  ... its body has a Part 1 and a single separator"
 diff <(roadmap_text "In progress") <(on_branch "$PRB") > "$T/d"
 eq "only Feature 2's Needs and Status lines change, and a Delivered line is added" \
@@ -402,6 +419,7 @@ eq "  ... setting Done, dropping Needs, adding the new work to Delivered and a P
     "$(printf '%s\n' '21d20' '< **Needs:** `needs-design` -- the list layout' '23,24c22,23' '< **Status:** In progress' '< **Delivered:** acme/widgets#3' '---' '> **Status:** Done' '> **Delivered:** acme/widgets#3, acme/widgets#12' '52a52' "> - $TODAY: MV1 -- verified, checked by coordinate-plugins ($URL1, $HASH)")" "$(cat "$T/d")"
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" | grep -qxF '> Verdict: MV1 -- verified' && ok "  ... its body carries the entry" || bad "  ... its body carries the entry" "$(jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB")"
 eq "  ... titled for the milestone" "docs(roadmap): record MV1, the plugin list, as done on its verdict" "$(jq -r '.prs[] | select(.number == 8) | .title' "$GH_DB")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 grep -qE 'pr merge|/merges|pulls/[0-9]+/merge' "$GH_DB.calls" && bad "  ... never merged" "$(calls)" || ok "  ... never merged"
 eq "  ... a milestone-done row" "milestone-done|MV1 [#8](https://github.com/acme/widgets/pull/8)|the roadmap on main reads MV1 Done (entry $N1)" \
     "$(live | jq -r '.side_effects[0] | "\(.action)|\(.target)|\(.how_to_confirm)"')"
@@ -725,6 +743,7 @@ eq "  ... setting MV1 In progress and adding the reopen Progress line, and nothi
 jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB" | grep -qxF '> What was seen: the removed manifest was listed as installed' \
     && ok "  ... its body carries the entry" || bad "  ... its body carries the entry" "$(jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB")"
 eq "  ... titled for the reopen" "docs(roadmap): reopen MV1, the plugin list, on a reported failure" "$(jq -r '.prs[] | select(.number == 8) | .title' "$GH_DB")"
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 grep -qE 'pr merge|/merges|pulls/[0-9]+/merge' "$GH_DB.calls" && bad "  ... never merged" "$(calls)" || ok "  ... never merged"
 eq "  ... a milestone-reopen row" "milestone-reopen|MV1 [#8](https://github.com/acme/widgets/pull/8)|the roadmap on main reads MV1 In progress (entry $NF)" \
     "$(live | jq -r '.side_effects[0] | "\(.action)|\(.target)|\(.how_to_confirm)"')"
@@ -972,6 +991,191 @@ db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-plugin-system.md"] = $r' 
 OUT=$(bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
 eq "--confirm prints reopened for MV1's issue" "0|reopened acme/widgets#41|$SR" "$rc|${OUT//$'\n'/|}"; [ $rc = 0 ] || cat "$T/err"
 eq "  ... and the issue is open" "OPEN" "$(cat "$RI_GH/issues/acme_widgets_41.state")"
+
+# ---- --confirm with held pull requests on: the done edit on the held PR -----
+# MV1's issue acme/widgets#41 is held by the fleet's draft acme/widgets#9 on
+# docs/plugin-system, whose roadmap reads MV1 In progress. held-read.sh is a
+# stand-in answering class mine for #9.
+HF=0123456789abcdef0123456789abcdef
+HB=docs/plugin-system
+HRM=docs/roadmaps/ROADMAP-plugin-system.md
+cat > "$T/held-read" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${HELD_READ_OUT:-holder=mine
+pr=acme/widgets#9 class=mine silent=no}"
+EOF
+chmod +x "$T/held-read"
+# held_seed <MV1 status on main> [record-json]: main and the held branch read
+# MVI with MV1 at that status (main) and In progress (the branch); the
+# session's fleet holds #9 for MV1's issue; the record holds MV1's
+# verdict-owed row and no pending row.
+held_seed() {
+    mv_seed "${2:-$(record_json roadmap plugin-system | jq -c --arg d "$TODAY" '.work = [{item: "MV1", kind: "verdict-owed", who: "none", next: ("verdict owed since " + $d), wakes: "0", updated: "2026-09-26T07:00Z"}]')}"
+    db '.files["acme/widgets"]["main:" + $p] = $r' --arg p "$HRM" \
+        --arg r "$(printf '%s\n' "$MVI" | awk -v s="$1" '!d && /^\*\*Status:\*\* In progress$/ { print "**Status:** " s; d = 1; next } { print }')"
+    db '.branches["acme/widgets"][$b] = "c000000000000000000000000000000000000009" | .files["acme/widgets"][$b + ":" + $p] = $r
+        | .prs += [{repo: "acme/widgets", number: 9, title: "feat: load plugins", body: "Loads plugins by name.\n\nCloses #41.\n\n---\n\nNotes.", state: "OPEN", isDraft: true,
+                    isCrossRepository: false, baseRefName: "main", headRefName: $b, headRefOid: "c000000000000000000000000000000000000009", author: "coord"}]' \
+        --arg b "$HB" --arg p "$HRM" --arg r "$MVI"
+    mkdir -p "$KOTO_STORE/context/$SR" "$KOTO_STORE/context/fleet-$HF/held/acme/widgets"
+    printf '%s' "$HF" > "$KOTO_STORE/context/$SR/fleet_id"
+    jq -nc --arg b "$HB" '{branch: $b, issue: "acme/widgets#41", number: 9, plan: null, repo: "acme/widgets", state: "held"}' \
+        > "$KOTO_STORE/context/fleet-$HF/held/acme/widgets/9.json"
+    ri_world
+    reset_calls
+}
+held_confirm() { OUT=$(SHIRABE_HELD_PR=on RS_HELD_READ="$T/held-read" bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?; }
+held_branch() { jq -r --arg k "$HB:$HRM" '.files["acme/widgets"][$k]' "$GH_DB"; }
+
+echo "== --confirm, held: the done edit goes onto the open held pull request =="
+held_seed "In progress"
+held_confirm
+eq "--confirm prints held-edit and exits 1" "1|held-edit https://github.com/acme/widgets/pull/9" "$rc|$OUT"
+eq "  ... no pull request opened, one contents commit on the held branch" "0 1" \
+    "$(grep -c 'pr create' "$GH_DB.calls") $(grep -c "PUT repos/acme/widgets/contents/$HRM" "$GH_DB.calls")"
+eq "  ... the held branch reads MV1 Done, and only that line changed" "1" \
+    "$(diff <(printf '%s\n' "$MVI") <(held_branch) | grep -c '^[<>]' | awk '{ print ($1 == 2) }')"
+grep -q '^> \*\*Status:\*\* Done$' <(diff <(printf '%s\n' "$MVI") <(held_branch)) && ok "  ... MV1's Status line reads Done" \
+    || bad "  ... MV1's Status line reads Done" "$(diff <(printf '%s\n' "$MVI") <(held_branch))"
+eq "  ... the draft is marked ready" "false" "$(jq -r '.prs[] | select(.number == 9) | .isDraft' "$GH_DB")"
+eq "  ... no issue write and the verdict-owed row stays" "|verdict owed since $TODAY" "$(ri_writes)|$(owed MV1 | cut -d'|' -f2)"
+held_confirm
+eq "  ... run again: held-edit again, no second commit" "1 0" "$rc $(grep -c "PUT repos/acme/widgets/contents/$HRM" "$GH_DB.calls" | awk '{ print $1 - 1 }')"
+
+echo "== --confirm, held: a change outside MV1's section is refused =="
+held_seed "In progress"
+db '.files["acme/widgets"][$k] |= sub("The host answers on its public name."; "The host answers on any name.")' --arg k "$HB:$HRM"
+held_confirm
+eq "--confirm exits 3 with one next= line" "3 1" "$rc $(grep -c '^next=' <<<"$OUT")"
+eq "  ... nothing committed and the draft left a draft" "0 true" \
+    "$(grep -c 'PUT repos' "$GH_DB.calls") $(jq -r '.prs[] | select(.number == 9) | .isDraft' "$GH_DB")"
+
+echo "== --confirm, held: one that still has its opening title and body isn't marked ready =="
+held_seed "In progress"
+db '(.prs[] | select(.number == 9)) |= (.title = "Plugins load by name" | .body = "Closes #41.\n\nThe description is written when there is work to show.\n")'
+held_confirm
+eq "--confirm exits 3, nothing committed, still a draft" "3 0 true" \
+    "$rc $(grep -c 'PUT repos' "$GH_DB.calls") $(jq -r '.prs[] | select(.number == 9) | .isDraft' "$GH_DB")"
+eq "  ... next= says what to write and to confirm again" \
+    "next=write a Conventional Commits title and a body: what the change does, the line \"Closes #41.\", a line holding only ---, then notes for the reviewer on https://github.com/acme/widgets/pull/9 with gh pr edit, then run --confirm MV1 again" "$OUT"
+db '(.prs[] | select(.number == 9)) |= (.title = "feat: load plugins" | .body = "Loads plugins by name.\n\nCloses #41.\n\n---\n\nNotes.")'
+held_confirm
+eq "  ... once written, --confirm goes on" "1|held-edit https://github.com/acme/widgets/pull/9" "$rc|$OUT"
+
+echo "== --confirm, held: a held pull request from another repository is refused =="
+held_seed "In progress"
+db '(.prs[] | select(.number == 9) | .isCrossRepository) = true'
+held_confirm
+eq "--confirm exits 65, nothing committed" "65 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
+
+echo "== --confirm, held: a pull request held-read.sh doesn't read as mine is refused =="
+held_seed "In progress"
+HELD_READ_OUT="holder=other
+pr=acme/widgets#9 class=cant-tell silent=no" held_confirm
+eq "--confirm exits 65, nothing committed" "65 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
+
+echo "== --confirm, held: once the held pull request merged =="
+held_seed Done
+db '(.prs[] | select(.number == 9) | .state) = "MERGED"'
+held_confirm
+eq "--confirm closes the issue after the merge and prints the session" "0|closed acme/widgets#41 completed|$SR" "$rc|${OUT//$'\n'/|}"
+[ $rc = 0 ] || cat "$T/err"
+eq "  ... the verdict-owed row is cleared, no pull request opened" "none 0" "$(owed MV1) $(grep -c 'pr create' "$GH_DB.calls")"
+
+echo "== --confirm, held: another milestone landed since the branch started =="
+# set_status <tag> <status>: the roadmap on stdin with TAG's Status line set.
+set_status() { awk -v t="### $1: " -v s="$2" '/^### / { b = index($0, t) == 1 } b && /^\*\*Status:\*\* / { print "**Status:** " s; next } { print }'; }
+main_rm() { jq -r --arg k "main:$HRM" '.files["acme/widgets"][$k]' "$GH_DB"; }
+BASE_AT=b000000000000000000000000000000000000001
+held_seed "In progress"
+db '.files["acme/widgets"][$b + ":" + $p] = $r | .files["acme/widgets"]["main:" + $p] = $m | .merge_base["acme/widgets"]["main..." + $h] = $b' \
+    --arg b "$BASE_AT" --arg h "$HB" --arg p "$HRM" --arg r "$MVI" --arg m "$(printf '%s\n' "$MVI" | set_status MV2 Done)"
+held_confirm
+eq "MV2's landing isn't read as the pull request's own change" "1|held-edit https://github.com/acme/widgets/pull/9" "$rc|$OUT"
+eq "  ... the commit on the held branch changes MV1's Status line alone" "$(printf '%s\n' "$MVI" | set_status MV1 Done)" "$(held_branch)"
+printf '%s\n' "$MVI" > "$T/m.base"; held_branch > "$T/m.ours"; main_rm > "$T/m.theirs"
+git merge-file -p "$T/m.ours" "$T/m.base" "$T/m.theirs" > "$T/m.out"; rc=$?
+eq "  ... and the merge keeps both milestones Done" "0 $(printf '%s\n' "$MVI" | set_status MV1 Done | set_status MV2 Done)" "$rc $(cat "$T/m.out")"
+db '.files["acme/widgets"][$k] |= sub("The host answers on its public name."; "The host answers on any name.")' --arg k "$HB:$HRM"
+reset_calls
+held_confirm
+eq "a change of its own outside MV1's section is still refused" "3 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
+
+echo "== --confirm, held: the table and graph follow the landed milestone =="
+# The roadmap has a generated line (the stand-in populate's `Table:`), which
+# the held pull request left as it was.
+MVT=$(printf '%s\n\n## Implementation Issues\n\nTable: MV1=In progress MV2=Not started MV3=Done\n\n## Dependency Graph\n' "$(printf '%s\n' "$MVI" | set_status MV2 "Not started")")
+main_is() { db '.files["acme/widgets"]["main:" + $p] = $r' --arg p "$HRM" --arg r "$1"; }
+# pending_row: the record's roadmap edits, each as `action|target|how`.
+pending_row() { live | jq -r '[.side_effects[] | "\(.action)|\(.target)|\(.how_to_confirm)"] | join(";")'; }
+HOW="the roadmap on main gives each milestone the same status in its table and graph as in its section"
+landed_seed() {
+    held_seed Done
+    main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done)"
+    db '(.prs[] | select(.number == 9) | .state) = "MERGED"'
+}
+landed_seed
+held_confirm
+TURL=$(sed -n 's/^table-edit //p' <<<"$OUT"); TN=${TURL##*/}
+eq "--confirm clears the verdict and names the pull request that corrects the table" "0 none https://github.com/acme/widgets/pull/$TN" "$rc $(owed MV1) $TURL"
+eq "  ... it changes the generated line and nothing else" \
+    "$(printf '%s\n' "$MVT" | set_status MV1 Done | sed 's/^Table:.*/Table: MV1=Done MV2=Not started MV3=Done/')" "$(on_branch "$(jq -r --argjson n "${TN:-0}" '.prs[] | select(.number == $n) | .headRefName' "$GH_DB")")"
+eq "  ... it's the record's one pending edit" "roadmap-status|MV1 [#$TN]($TURL)|$HOW" "$(pending_row)"
+eq "  ... its title and body can be its squash commit" "docs(roadmap): bring the table and graph up to date 1" \
+    "$(jq -r --argjson n "${TN:-0}" '.prs[] | select(.number == $n) | "\(.title) \([.body | split("\n")[] | select(. == "---")] | length)"' "$GH_DB")"
+held_confirm
+eq "while it's open, --confirm waits for it" "1 roadmap-status|MV1 [#$TN]($TURL)|$HOW" "$rc $(pending_row)"
+# MV2 lands before the correction does: the merge leaves MV2's entry behind.
+main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done | set_status MV2 Done | sed 's/^Table:.*/Table: MV1=Done MV2=Not started MV3=Done/')"
+db '(.prs[] | select(.number == $n) | .state) = "MERGED"' --argjson n "${TN:-0}"
+sleep 1
+held_confirm
+TURL2=$(sed -n 's/^table-edit //p' <<<"$OUT"); TN2=${TURL2##*/}
+eq "once it merged, --confirm finds what landed meanwhile" "0 roadmap-status|MV1 [#$TN2]($TURL2)|$HOW" "$rc $(pending_row)"
+eq "  ... in a second pull request" "yes" "$([ -n "$TN2" ] && [ "$TN2" != "$TN" ] && echo yes)"
+db '(.prs[] | select(.number == $n) | .state) = "CLOSED"' --argjson n "${TN2:-0}"
+held_confirm
+eq "closed unmerged, --confirm says to drop it" "1 1" "$rc $(grep -c -- '--drop "MV1" --reason' "$T/err")"
+main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done | set_status MV2 Done | sed 's/^Table:.*/Table: MV1=Done MV2=Done MV3=Done/')"
+db '(.prs[] | select(.number == $n) | .state) = "MERGED"' --argjson n "${TN2:-0}"
+reset_calls
+held_confirm
+eq "a roadmap that agrees ends it: no row, no pull request" "0||0" "$rc|$(pending_row)|$(grep -c 'pr create' "$GH_DB.calls")"
+
+echo "== --confirm, held: when the table is left alone =="
+landed_seed
+: > "$T/populate.fail"
+held_confirm
+populate_warn="table and graph weren't checked or corrected"
+eq "a populate that fails is a warning, and the confirmation stands" "0 none 1" "$rc $(owed MV1) $(grep -c "$populate_warn" "$T/err")"
+rm -f "$T/populate.fail"
+held_seed Done "$(record_json roadmap plugin-system | jq -c --arg d "$TODAY" '.work = [{item: "MV1", kind: "verdict-owed", who: "none", next: ("verdict owed since " + $d), wakes: "0", updated: "2026-09-26T07:00Z"}]
+    | .side_effects = [{action: "milestone-done", target: "MV2 [#5](https://github.com/acme/widgets/pull/5)", verified_head: "", attempted: "2026-09-26T07:00Z", how_to_confirm: "the roadmap on main reads MV2 Done (entry 1)"}]')"
+main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done)"
+db '(.prs[] | select(.number == 9) | .state) = "MERGED"'
+held_confirm
+eq "with another roadmap edit pending nothing is opened" "0 none 0" "$rc $(owed MV1) $(grep -c 'pr create' "$GH_DB.calls")"
+mvi_seed Done
+main_is "$(printf '%s\n' "$MVT" | set_status MV1 Done)"
+reset_calls
+OUT=$(SHIRABE_HELD_PR=off bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "with the setting off nothing is opened" "0 0" "$rc $(grep -c 'pr create' "$GH_DB.calls")"
+
+echo "== --confirm, held: a verdict's own roadmap pull request is the one to confirm =="
+held_seed "In progress" "$(record_json roadmap plugin-system | jq -c '.side_effects = [{action: "milestone-done", target: "MV1 [#5](https://github.com/acme/widgets/pull/5)", verified_head: "", attempted: "2026-09-26T07:00Z", how_to_confirm: "the roadmap on main reads MV1 Done (entry 1)"}]')"
+held_confirm
+eq "no second done edit goes on the held pull request" "1 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
+
+echo "== --confirm, held on: a milestone the record doesn't hold is unchanged =="
+held_seed "In progress"
+rm -f "$KOTO_STORE/context/fleet-$HF/held/acme/widgets/9.json"
+held_confirm
+eq "--confirm refuses with no pending row, nothing committed" "65 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
+
+echo "== --confirm, held off: unchanged =="
+held_seed "In progress"
+OUT=$(SHIRABE_HELD_PR=off RS_HELD_READ="$T/held-read" bash "$RS" "${W[@]}" --confirm MV1 2>"$T/err"); rc=$?
+eq "--confirm refuses with no pending row, nothing committed" "65 0" "$rc $(grep -c 'PUT repos' "$GH_DB.calls")"
 PATH=$PATH_BEFORE
 
 done_tests roadmap-status_test

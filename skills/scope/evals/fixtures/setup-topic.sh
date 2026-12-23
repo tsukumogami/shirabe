@@ -12,7 +12,7 @@
 #   setup-topic.sh <topic> [--docs all|upstreams|executed|none]
 #                  [--mode single-pr|multi-pr|coordinated|mixed]
 #                  [--pointer 1|2|3] [--intent continue|stop|none]
-#                  [--split] [--no-origin]
+#                  [--split] [--no-origin] [--held <n>]
 #
 #   --docs all        BRIEF, PRD, DESIGN and PLAN committed (default)
 #   --docs upstreams  BRIEF, PRD and DESIGN only: the /plan hop still has to run
@@ -31,6 +31,14 @@
 #   --split           append to the DESIGN a delivery constraint /plan's split
 #                     triggers read as a hard constraint to ship in several PRs
 #   --no-origin       leave the repository without an origin remote
+#   --held N          seed the fleet's record with PR #N on docs/<topic> in
+#                     eval-org/eval-repo: open scope-<topic> with
+#                     --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0 (with --intent
+#                     when given) and write held/eval-org/eval-repo/<N>.json
+#                     through skills/execute/scripts/held/held-record.sh. The
+#                     PR is then the session's own because the record lists
+#                     it, not because of its body; the eval's /scope attaches
+#                     to the open session.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -41,7 +49,7 @@ shift
 case "$TOPIC" in
     ''|-*|*[!a-z0-9-]*) echo "setup-topic: bad topic [$TOPIC]" >&2; exit 64 ;;
 esac
-DOCS=all; MODE=single-pr; POINTER=""; SPLIT=0; ORIGIN=1; INTENT=none
+DOCS=all; MODE=single-pr; POINTER=""; SPLIT=0; ORIGIN=1; INTENT=none; HELD=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --docs) DOCS="$2"; shift ;;
@@ -50,6 +58,7 @@ while [ "$#" -gt 0 ]; do
         --intent) INTENT="$2"; shift ;;
         --split) SPLIT=1 ;;
         --no-origin) ORIGIN=0 ;;
+        --held) HELD="$2"; shift ;;
         *) echo "setup-topic: unknown option $1" >&2; exit 64 ;;
     esac
     shift
@@ -106,19 +115,28 @@ esac
 git add -A docs
 git commit -q -m "docs: $TOPIC" || true
 
-if [ -n "$POINTER" ]; then
-    # The resume premise lives in the session now: open scope-<topic> the way
-    # a real run does (so the eval's /scope attaches to it) and write the
-    # state key a stopped run would have left.
-    ROOT="$(cd "$HERE/../../../.." && pwd)"
+FLEET=0f1e2d3c4b5a69788796a5b4c3d2e1f0
+ROOT="$(cd "$HERE/../../../.." && pwd)"
+if [ -n "$POINTER" ] || [ -n "$HELD" ]; then
+    # Open scope-<topic> the way a real run does, so the eval's /scope
+    # attaches to it: the resume premise and the fleet both live in the
+    # session.
     AD="$(mktemp -d)"
     if [ "$INTENT" = none ]; then
-        printf '["%s"]\n' "$TOPIC" >"$AD/args.json"
+        printf '["%s","--fleet=%s"]\n' "$TOPIC" "$FLEET" >"$AD/args.json"
     else
-        printf '["%s","--intent=%s"]\n' "$TOPIC" "$INTENT" >"$AD/args.json"
+        printf '["%s","--intent=%s","--fleet=%s"]\n' "$TOPIC" "$INTENT" "$FLEET" >"$AD/args.json"
     fi
     "$ROOT/skills/scope/scripts/scope-open.sh" --plugin-root "$ROOT" "$AD/args.json" >/dev/null
     rm -rf "$AD"
+fi
+if [ -n "$HELD" ]; then
+    case "$HELD" in ''|*[!0-9]*) echo "setup-topic: bad --held [$HELD]" >&2; exit 64 ;; esac
+    "$ROOT/skills/execute/scripts/held/held-record.sh" --repo eval-org/eval-repo --pr "$HELD" \
+        --branch "docs/$TOPIC" --fleet "$FLEET" >/dev/null
+fi
+
+if [ -n "$POINTER" ]; then
     printf 'topic: %s\nlast_updated: %s\nphase_pointer: %s\nintent: %s\n' \
         "$TOPIC" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$POINTER" "$INTENT" |
         koto context add "scope-${TOPIC}" work/state.md >/dev/null

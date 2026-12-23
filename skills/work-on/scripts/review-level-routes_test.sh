@@ -104,8 +104,8 @@ NC='\033[0m'
 pass() { echo -e "${GREEN}PASS${NC}: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo -e "${RED}FAIL${NC}: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-command -v jq  >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v jq  >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 [ -f "$TEMPLATE" ] || { echo "FAIL: template not found at $TEMPLATE" >&2; exit 1; }
 
 # ==============================================================================
@@ -224,7 +224,7 @@ case "$GOT" in
     *"level "*"--exit|"*"check "*"--ledger") pass "level_route reads the ledger's level and level_floor judges it" ;;
     *) fail "level_route|level_floor commands are [$GOT]" ;;
 esac
-GOT=$(jq -r '[.states.review_level_check.transitions[] | select(.target != "done_blocked")
+GOT=$(jq -r '[.states.review_level_check.transitions[] | select(.target != "done_blocked" and .target != "release_issue")
               | "\(.target):\(.when["gates.level_route.exit_code"]):\(.when["gates.level_floor.exit_code"])"] | join(",")' "$COMPILED" 2>/dev/null)
 [ "$GOT" = "light_review:11:0,scrutiny:12:0,scrutiny:13:0" ] \
     && pass "the level check routes 11 to light_review and 12 and 13 to scrutiny, each behind level_floor" \

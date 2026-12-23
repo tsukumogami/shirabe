@@ -3,7 +3,10 @@
 //!
 //! Every field is the caller's. The command composes nothing beyond joining
 //! the context, the problem and the question into the prompt's question text
-//! with one blank line between them, and it fills in no missing part.
+//! with one blank line between them, and it fills in one missing part only: a
+//! need raised with no options is stored with [`DEFAULT_NEED_OPTIONS`], since
+//! the person needs real choices and koto checks an answer against the
+//! stored options.
 //!
 //! The stored form is fixed: keys in the order below, compact JSON, no
 //! insignificant whitespace. Restore compares bytes, so a change to the order,
@@ -70,10 +73,57 @@ pub struct Opt {
 }
 
 /// What the question asks for: a choice among options, or a need.
+///
+/// A need carries options too: the ways the person can answer it, each
+/// saying what happens next, the first the raiser's recommendation. A need
+/// stored before needs carried options has none (`options` empty): it reads
+/// back unchanged, but koto has no stored options to check an answer to it
+/// against, so it is never put to the person ([`NEED_WITHOUT_OPTIONS`]).
+/// The raiser withdraws it and raises it again.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
     Options(Vec<Opt>),
-    Need { kind: String, needed: String },
+    Need {
+        kind: String,
+        needed: String,
+        options: Vec<Opt>,
+    },
+}
+
+/// The options a need raised with none is stored with, in order: label, then
+/// what happens next. The first is the recommendation. The question tool adds
+/// its own free-text answer beside them.
+pub const DEFAULT_NEED_OPTIONS: [(&str, &str); 3] = [
+    (
+        "Done",
+        "I did it, or supplied it, outside this prompt; the work that waits on it goes on.",
+    ),
+    (
+        "Can't do it",
+        "It will not be done; the work that waits on it stops or goes on without it.",
+    ),
+    (
+        "Do it another way",
+        "Say how in a free-text answer; the work that waits on it follows that instead.",
+    ),
+];
+
+/// What a need stored before needs carried options says in place of a
+/// prompt: koto would refuse any answer to it, so it is not put to the person.
+pub const NEED_WITHOUT_OPTIONS: &str =
+    "raised before needs carried options; the raiser must raise it again";
+
+/// [`DEFAULT_NEED_OPTIONS`] as options.
+pub fn default_need_options() -> Vec<Opt> {
+    DEFAULT_NEED_OPTIONS
+        .iter()
+        .map(|(label, reason)| Opt {
+            label: label.to_string(),
+            reason: reason.to_string(),
+            rule: None,
+            standing: false,
+        })
+        .collect()
 }
 
 /// A question's content, validated.
@@ -195,9 +245,17 @@ fn standing_mark(obj: &Map<String, Value>, path: &str) -> Result<bool, Refusal> 
     }
 }
 
-/// Parse and validate a caller's content. Nothing is filled in: every
-/// required part must be there.
+/// Parse and validate a caller's content. Every required part must be
+/// there; the one part filled in is a need's options, which a need raised
+/// with none takes from [`DEFAULT_NEED_OPTIONS`].
 pub fn parse_input(bytes: &[u8]) -> Result<Content, Refusal> {
+    parse(bytes, true)
+}
+
+/// [`parse_input`], with `fill` saying whether a need with no options takes
+/// the default ones. A stored need is read without filling, so a need stored
+/// before needs carried options reads back as the bytes it was stored as.
+fn parse(bytes: &[u8], fill: bool) -> Result<Content, Refusal> {
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|e| refuse("content", format!("the content is not JSON: {e}")))?;
     let obj = value
@@ -275,12 +333,6 @@ pub fn parse_input(bytes: &[u8]) -> Result<Content, Refusal> {
     let has_options = obj.contains_key("options");
     let has_needed = obj.contains_key("needed") || obj.contains_key("need");
     let body = match (has_options, has_needed) {
-        (true, true) => {
-            return Err(refuse(
-                "needed",
-                "content holds both `options` and a need (`need`, `needed`): a question is one or the other",
-            ))
-        }
         (false, false) => {
             return Err(refuse(
                 "options",
@@ -288,7 +340,7 @@ pub fn parse_input(bytes: &[u8]) -> Result<Content, Refusal> {
             ))
         }
         (true, false) => Body::Options(parse_options(obj.get("options").unwrap(), standing)?),
-        (false, true) => {
+        (has_options, true) => {
             let kind = text_field(obj, "need", "need")?;
             if !NEED_KINDS.contains(&kind.as_str()) {
                 return Err(refuse(
@@ -299,9 +351,27 @@ pub fn parse_input(bytes: &[u8]) -> Result<Content, Refusal> {
             if standing {
                 return Err(refuse("standing", "a need takes no standing mark"));
             }
+            let needed = text_field(obj, "needed", "needed")?;
+            let options = if has_options {
+                let opts = parse_options(obj.get("options").unwrap(), false)?;
+                for (i, o) in opts.iter().enumerate() {
+                    if o.standing || o.rule.is_some() {
+                        return Err(refuse(
+                            &format!("options[{i}]"),
+                            format!("`options[{i}]` of a need takes a label and a reason only: a need sets no standing rule"),
+                        ));
+                    }
+                }
+                opts
+            } else if fill {
+                default_need_options()
+            } else {
+                Vec::new()
+            };
             Body::Need {
                 kind,
-                needed: text_field(obj, "needed", "needed")?,
+                needed,
+                options,
             }
         }
     };
@@ -453,34 +523,36 @@ fn check_prompt_limits(c: &Content) -> Result<(), Refusal> {
             ),
         ));
     }
-    if let Body::Options(opts) = &c.body {
-        for (i, o) in opts.iter().enumerate() {
-            if o.label.len() > MAX_OPTION_LABEL {
+    let opts = match &c.body {
+        Body::Options(o) => o.as_slice(),
+        Body::Need { options, .. } => options.as_slice(),
+    };
+    for (i, o) in opts.iter().enumerate() {
+        if o.label.len() > MAX_OPTION_LABEL {
+            return Err(refuse(
+                &format!("options[{i}].label"),
+                format!(
+                    "`options[{i}].label` is {} bytes; the prompt's label bound is {MAX_OPTION_LABEL} bytes",
+                    o.label.len()
+                ),
+            ));
+        }
+        let marked = c.standing || o.standing;
+        if marked {
+            let full = full_description(o, i == 0, marked, c.ruled());
+            if full.len() > MAX_DESCRIPTION {
+                let mark = if c.standing {
+                    "standing".to_string()
+                } else {
+                    format!("options[{i}].standing")
+                };
                 return Err(refuse(
-                    &format!("options[{i}].label"),
+                    &mark,
                     format!(
-                        "`options[{i}].label` is {} bytes; the prompt's label bound is {MAX_OPTION_LABEL} bytes",
-                        o.label.len()
+                        "the standing mark (`{mark}`) needs `options[{i}].reason` shown unshortened, and its description would be {} bytes; the prompt's description bound is {MAX_DESCRIPTION} bytes",
+                        full.len()
                     ),
                 ));
-            }
-            let marked = c.standing || o.standing;
-            if marked {
-                let full = full_description(o, i == 0, marked, c.ruled());
-                if full.len() > MAX_DESCRIPTION {
-                    let mark = if c.standing {
-                        "standing".to_string()
-                    } else {
-                        format!("options[{i}].standing")
-                    };
-                    return Err(refuse(
-                        &mark,
-                        format!(
-                            "the standing mark (`{mark}`) needs `options[{i}].reason` shown unshortened, and its description would be {} bytes; the prompt's description bound is {MAX_DESCRIPTION} bytes",
-                            full.len()
-                        ),
-                    ));
-                }
             }
         }
     }
@@ -532,6 +604,23 @@ impl Content {
         }
     }
 
+    /// The options the prompt offers: a decision question's own, or a
+    /// need's own. A need stored before needs carried options has none and
+    /// offers nothing ([`Content::need_without_options`]).
+    pub fn prompt_options(&self) -> Vec<Opt> {
+        match &self.body {
+            Body::Options(o) => o.clone(),
+            Body::Need { options, .. } => options.clone(),
+        }
+    }
+
+    /// Whether this is a need stored before needs carried options: koto has
+    /// no options stored with it to check an answer against, so it refuses
+    /// every answer, and the need is not put to the person.
+    pub fn need_without_options(&self) -> bool {
+        matches!(&self.body, Body::Need { options, .. } if options.is_empty())
+    }
+
     /// Whether anything in the question carries the standing mark.
     pub fn any_standing(&self) -> bool {
         self.standing || matches!(&self.body, Body::Options(o) if o.iter().any(|o| o.standing))
@@ -578,8 +667,28 @@ impl Content {
                 }
                 out.push(']');
             }
-            Body::Need { kind, needed } => {
+            Body::Need {
+                kind,
+                needed,
+                options,
+            } => {
                 out.push_str(&format!(",\"need\":{},\"needed\":{}", s(kind), s(needed)));
+                // A need stored before needs carried options has none, and
+                // its stored form keeps no `options` key.
+                if !options.is_empty() {
+                    out.push_str(",\"options\":[");
+                    for (i, o) in options.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        out.push_str(&format!(
+                            "{{\"label\":{},\"reason\":{}}}",
+                            s(&o.label),
+                            s(&o.reason)
+                        ));
+                    }
+                    out.push(']');
+                }
             }
         }
         out.push_str(&format!(",\"ground\":{}", s(&self.ground)));
@@ -624,7 +733,7 @@ impl Content {
             obj.insert("question".into(), a);
         }
         let input = serde_json::to_vec(&Value::Object(obj)).expect("an object serializes");
-        let content = parse_input(&input)?;
+        let content = parse(&input, false)?;
         if content.question_text() != composed || content.stored() != bytes {
             return Err(refuse(
                 "content",
@@ -675,6 +784,69 @@ mod tests {
         let c = parse_input(good().to_string().as_bytes()).unwrap();
         let bytes = c.stored();
         assert_eq!(Content::from_stored(&bytes).unwrap(), c);
+    }
+
+    fn need() -> Value {
+        let mut v = good();
+        let o = v.as_object_mut().unwrap();
+        o.remove("options");
+        o.insert("need".into(), serde_json::json!("reserved-step"));
+        o.insert(
+            "needed".into(),
+            serde_json::json!("A sudo install on the host."),
+        );
+        v
+    }
+
+    #[test]
+    fn a_need_with_no_options_takes_the_default_ones() {
+        let c = parse_input(need().to_string().as_bytes()).unwrap();
+        let labels: Vec<String> = c.prompt_options().into_iter().map(|o| o.label).collect();
+        assert_eq!(labels, ["Done", "Can't do it", "Do it another way"]);
+        let bytes = c.stored();
+        assert_eq!(Content::from_stored(&bytes).unwrap(), c);
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["options"][0]["label"], "Done");
+    }
+
+    #[test]
+    fn a_need_keeps_the_raisers_options() {
+        let mut v = need();
+        v["options"] = good()["options"].clone();
+        let c = parse_input(v.to_string().as_bytes()).unwrap();
+        let labels: Vec<String> = c.prompt_options().into_iter().map(|o| o.label).collect();
+        assert_eq!(labels, ["SQLite", "Postgres"]);
+        assert_eq!(Content::from_stored(&c.stored()).unwrap(), c);
+    }
+
+    #[test]
+    fn a_need_stored_before_needs_carried_options_reads_back_unchanged() {
+        // The stored form shirabe wrote for a need before needs carried
+        // options: no `options` key.
+        let n = need();
+        let legacy = format!(
+            "{{\"context\":{},\"problem\":{},\"ask\":{},\"question\":{},\"need\":\"reserved-step\",\"needed\":{},\"ground\":{},\"waiting\":[\"issue-12\"],\"label\":{}}}",
+            n["context"],
+            n["problem"],
+            n["question"],
+            serde_json::to_string(&format!(
+                "{}\n\n{}\n\n{}",
+                n["context"].as_str().unwrap(),
+                n["problem"].as_str().unwrap(),
+                n["question"].as_str().unwrap()
+            ))
+            .unwrap(),
+            n["needed"],
+            n["ground"],
+            n["label"],
+        );
+        let c = Content::from_stored(legacy.as_bytes()).unwrap();
+        assert!(matches!(&c.body, Body::Need { options, .. } if options.is_empty()));
+        assert_eq!(c.stored(), legacy.as_bytes());
+        // It offers no options, and reads as a need koto would refuse an
+        // answer to.
+        assert!(c.prompt_options().is_empty());
+        assert!(c.need_without_options());
     }
 
     #[test]

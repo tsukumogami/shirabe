@@ -71,7 +71,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 RS="$HERE/state-stored-set.sh"
 RH="$HERE/state-handover.sh"
@@ -97,6 +97,11 @@ printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/claude-cli"
 chmod +x "$T/claude-cli"
 export DC_CLAUDE_CLI="$T/claude-cli"
 unset CLAUDE_CODE_SESSION_ID NIWA_BIN
+# Run from the scratch directory, outside any niwa workspace: a record read
+# opens worker-join.sh's step, which takes the workspace root above the
+# current directory, and a checkout inside a real workspace would have it list
+# that workspace through the fake niwa above.
+cd "$T" || exit 1
 
 SR=coordinate-roadmap-plugin-system-20260926T070000Z
 export RS_SESSION=$SR
@@ -222,6 +227,11 @@ bash "$RS" "${W[@]}" --run parked-bound 4 --by "the human" >/dev/null 2>"$T/err"
 eq "  ... one parked-bound row, the new one" "4 1" "$(live | jq -r '[.run[] | select(.key == "parked-bound")] | "\(.[0].value) \(length)"')"
 bash "$RS" "${W[@]}" --run parked-bound 0 --by x >/dev/null 2>"$T/err"; eq "a parked bound that isn't a number from 1 to 99 is refused" 65 $?
 bash "$RS" "${W[@]}" --run parked-bound 4 --inferred "" --by x >/dev/null 2>"$T/err"; eq "--inferred with --run parked-bound still takes a sentence" 64 $?
+# The silence threshold is a Run row too; the pick reads it over 168.
+bash "$RS" "${W[@]}" --run silent-hours 2 --by "the human" >/dev/null 2>"$T/err"; eq "a silence threshold is set" 0 $?
+bash "$RS" "${W[@]}" --run silent-hours 0 --by "the human" >/dev/null 2>"$T/err"; eq "a silence threshold of 0 is set" 0 $?
+eq "  ... one silent-hours row, the new one" "0 1" "$(live | jq -r '[.run[] | select(.key == "silent-hours")] | "\(.[0].value) \(length)"')"
+bash "$RS" "${W[@]}" --run silent-hours 1.5 --by x >/dev/null 2>"$T/err"; eq "a silence threshold that isn't a whole number is refused" 65 $?
 
 echo "== a unit parked on a decision, and a follow-up =="
 # Entry 4 is open, entry 5 settled; Feature 3 is held by worker-f3.
@@ -1423,5 +1433,29 @@ bash "$RS" "${RM[@]}" --list >/dev/null 2>"$T/err"
 eq "a successor row outside its grammar is refused" 65 $?
 grep -q 'a successor row is' "$T/err" && ok "  ... naming the grammar" || bad "  ... naming the grammar" "$(cat "$T/err")"
 eq "no successor write reached GitHub" "" "$(gh_writes)"
+
+echo "== --what-file =="
+# A person's relayed words read from a file the coordinator wrote, so they
+# never pass through its shell: $(...), backticks, quotes and a backslash are
+# stored as written and never run. Only a regular file under TMPDIR is read.
+seed "$TWO"
+TD="$T/tmpd"
+mkdir -p "$TD/adir" "$T/outside" || exit 1
+HOSTILE='hold merges: $(touch pwned-sub) `touch pwned-tick` "quoted" \ back'
+printf '%s\n' "$HOSTILE" > "$TD/what"
+printf '%s' "$HOSTILE" > "$T/outside/what"
+ln -s "$TD/what" "$TD/whatlink"
+(cd "$T" && TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$TD/what" --owner "the human" >/dev/null 2>"$T/err")
+eq "--what-file records a standing answer" 0 $?
+eq "  ... storing the words exactly as written" "$HOSTILE" "$(live | jq -r '.standing[-1].what')"
+[ ! -e "$T/pwned-sub" ] && [ ! -e "$T/pwned-tick" ] && ok "  ... and nothing in them ran" || bad "  ... and nothing in them ran"
+SNAP=$(session_snapshot "$SR")
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$TD/whatlink" --owner "the human" >/dev/null 2>"$T/err"; rc=$?
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$TD/adir" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "$T/outside/what" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what x --what-file "$TD/what" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "" --owner "the human" >/dev/null 2>"$T/err"; rc="$rc $?"
+eq "--what-file refuses a symlink, a directory, a file outside TMPDIR, --what beside it and an empty path" "64 64 64 64 64" "$rc"
+eq "  ... writing nothing" "$SNAP" "$(session_snapshot "$SR")"
 
 done_tests state-stored-set_test
