@@ -105,10 +105,9 @@ host or another, reads in it the earlier session's reasoning in plain text,
 the pointers to its run, branch, pull request and pushed head, and the files
 it chose to hand forward, each with a hash that proves it is the file the
 session meant. Nobody fetches anything from a teardown copy. A coordinator
-reads its worker's brief instead of writing one by hand, and the component
-that removes finished instances reads the same brief, and a keep record beside
-the instance, to know which files were handed forward, without a model
-deciding.
+reads its worker's brief instead of writing one by hand. Where a workspace has
+a cleanup tool built to read the keep record, that tool learns from it which
+files were handed forward, without a model deciding.
 
 ## User Journeys
 
@@ -209,8 +208,8 @@ the reasoning and the files named.
   states. That stretch is being redesigned for #1230, and placement waits for
   that design. Writing a brief outside a work-on run isn't held by it.
 - The remover, the kept set, the move of named files into it at a reap, and
-  the command that says a unit is over. This feature only writes what they
-  read.
+  the command that says a unit is over. This feature writes only its own
+  brief and keep record, which a cleanup tool has to be built to read.
 - Build cleanup at the end of a run, and how long transcripts live.
 
 ## References
