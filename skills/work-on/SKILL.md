@@ -924,7 +924,7 @@ leg, since one leg answers one session.
   match a line of the relevant set, listing one not reported yet as pending;
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
-- `scripts/twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json> [<pr>]` —
+- `scripts/twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json>` —
   run by `run-verification.sh --twins` and `--relevant`, never by the agent. Prints,
   for each hosted job it is given, whether it `passed`, `failed`, is still `waiting`
   or is `absent` at the pull request's head, from the newest run of its workflow

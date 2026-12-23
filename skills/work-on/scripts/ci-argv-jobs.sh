@@ -107,8 +107,8 @@
 #       place nothing. Returns 2 when jq fails.
 #   ciaj_twins <out dir> <twins json> <changed json> <default branch>
 #       Prints one JSON array, an entry per declared twin {key, workflow,
-#       job}: the twin with `present`, `starts`, `why`, `never` and `checks`
-#       added. A twin is `present` when
+#       job}: the twin with `present`, `starts`, `why`, `never`, `checks` and
+#       `many` added. A twin is `present` when
 #       its workflow (a path from the root, `./` set aside) is one of the
 #       ref's workflows and one of its jobs is the job: its id or its `name`
 #       equal to it, or, for a job with a matrix, to the part before a
@@ -132,7 +132,8 @@
 #       `checks` is a regular
 #       expression over the names GitHub reports the twin's checks by: every
 #       leg of a matrix the twin names bare, the one leg it names with its
-#       values. Returns 2 when jq fails.
+#       values. `many` is true when that may be more than one check, so one
+#       that passed doesn't say the rest did. Returns 2 when jq fails.
 #
 # Bash 3.2: no associative arrays, no mapfile. Each function runs in a
 # subshell, so sourcing the coverage reader leaves the caller's shell as it
@@ -416,7 +417,7 @@ def check_re($docs; $doc; $m; $job; $deep):
    | ($t.workflow | bare) as $wf
    | ($docs[$wf] // null) as $doc
    | (if ($doc | type) == "object" then ($doc | named($t.job)) else [] end) as $found
-   | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, never: false, checks: null}
+   | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, never: false, checks: null, many: null}
            else ($doc | by_pull_request) as $pr
              | (if ($started | index([$wf])) == null then "no pull request starts its workflow"
                 else ($doc | filter_stops($changed; $base))
@@ -424,7 +425,10 @@ def check_re($docs; $doc; $m; $job; $deep):
                                | "its job `\(.id)` is named by an expression alone, so its checks can not be told from the others") // null)
                      // ([$found[] as $m | job_stops($docs; $doc; $m; $pr; 0) | select(. != null)] | .[0]) end) as $why
              | {present: true, starts: ($why == null), why: $why, never: ($doc | never_starts($changed; $base)),
-                checks: ("^(" + ([$found[] as $m | check_re($docs; $doc; $m; $t.job; 0)] | join("|")) + ")$")} end)]
+                checks: ("^(" + ([$found[] as $m | check_re($docs; $doc; $m; $t.job; 0)] | join("|")) + ")$")}
+               # Open text and an alternative are the two ways check_re lets
+               # one name cover several checks.
+               | .many = (.checks | contains(".*") or contains("|")) end)]
 '
 
 ciaj_model() (

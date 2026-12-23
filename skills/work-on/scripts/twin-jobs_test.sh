@@ -58,12 +58,15 @@ HEAD=1111111111111111111111111111111111111111
 CI=.github/workflows/ci.yml
 fresh() { twin_gh_reset "$HEAD"; }
 
-# state <job> <checks> [<option>...]: twin-jobs.sh on one twin of ci.yml. Sets
-# RC and GOT, its state.
+# state <job> <checks> [<option>...]: twin-jobs.sh on one twin of ci.yml, whose
+# `many` is MANY, by default true for LEGS alone. Sets RC and GOT, its state.
+MANY=
 state() {
-    local j=$1 c=$2
+    local j=$1 c=$2 m=$MANY
     shift 2
-    jq -cn --arg w "$CI" --arg j "$j" --arg c "$c" '[{key: "k", workflow: $w, job: $j, checks: $c}]' > "$WORKDIR/twins.json"
+    [ -n "$m" ] || { m=false; [ "$c" != "$LEGS" ] || m=true; }
+    jq -cn --arg w "$CI" --arg j "$j" --arg c "$c" --argjson m "$m" \
+        '[{key: "k", workflow: $w, job: $j, checks: $c, many: $m}]' > "$WORKDIR/twins.json"
     OUT=$("$TJ" ${1+"$@"} "$WORKDIR/twins.json" 2>"$WORKDIR/err")
     RC=$?
     GOT=$(jq -r '.twins[0].state' <<<"$OUT" 2>/dev/null)
@@ -98,6 +101,9 @@ fresh; twin_gh_run 1 $CI in_progress; twin_gh_job 1 t queued
 is "it is queued: waiting" t "$T" waiting
 fresh; twin_gh_run 1 $CI in_progress; twin_gh_job 1 t; twin_gh_job 1 later in_progress
 is "it passed while another job of the run goes on: passed" t "$T" passed
+MANY=null
+is "the same, when nothing says its name covers one check: waiting" t "$T" waiting
+MANY=
 fresh; twin_gh_run 1 $CI in_progress; twin_gh_job 1 t completed skipped
 is "it was skipped while the run goes on: waiting" t "$T" waiting
 

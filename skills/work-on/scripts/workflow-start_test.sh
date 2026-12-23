@@ -25,7 +25,9 @@
 #   - a job no event can start at this head, told apart from one that only
 #     might not start: a doubt, or another trigger such as push, is not never;
 #   - the check names a twin is looked for by: a matrix job named bare covers
-#     every leg, one named with its values covers that leg.
+#     every leg, one named with its values covers that leg, and each says
+#     whether that may be more than one check; a job named by an expression
+#     alone can't be told from the others, so it isn't said to start.
 #
 # Usage: workflow-start_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -276,7 +278,7 @@ git add -A && git commit -q -m init
 "$CIAJ" model "$REPO" HEAD .claude/map.json "$WORKDIR/jobs.m" >/dev/null 2>"$WORKDIR/err" \
     || { echo "the jobs' workflows could not be read: $(cat "$WORKDIR/err")" >&2; exit 2; }
 
-# job <file> <job> <starts> <a word of why, or -> [<checks>]
+# job <file> <job> <starts> <a word of why, or -> [<checks> [<many>]]
 job() {
     local got
     got=$("$CIAJ" twins "$WORKDIR/jobs.m" "$(jq -cn --arg w ".github/workflows/$1.yml" --arg j "$2" '[{key: "k", workflow: $w, job: $j}]')" \
@@ -291,19 +293,20 @@ job() {
         esac
     fi
     [ $# -lt 5 ] || eq "$1/$2: the check names it is looked for by" "$5" "$(jq -r '.checks' <<<"$got")"
+    [ $# -lt 6 ] || eq "$1/$2: whether they may be more than one" "$6" "$(jq -r '.many' <<<"$got")"
 }
 
 echo "--- a named job's if, needs, trigger and called workflow"
-job ci plain true - '^(plain)$'
+job ci plain true - '^(plain)$' false
 job ci only-pr true -
 job ci only-push false "its job \`only-push\` has an \`if\`"
 job ci only-ready false "its job \`only-ready\` has an \`if\`"
 job ci after-plain true -
 job ci after-push false "a job that \`after-push\` needs"
 job ci after-both false "a job that \`after-both\` needs"
-job ci "called / ok" true - '^(called / (ok))$'
+job ci "called / ok" true - '^(called / (ok))$' false
 job ci "called / only-push" false "its job \`only-push\` has an \`if\`"
-job ci called false "its job \`only-push\` has an \`if\`"
+job ci called false "its job \`only-push\` has an \`if\`" '^(called / .*)$' true
 job ci "called-gone / ok" false "calls can not be read"
 job ci "called-far / x" false "calls can not be read"
 job ci "twice / mid / ok" true -
@@ -340,8 +343,8 @@ job named all-expr false "is named by an expression alone"
 job named part-expr true -
 
 echo "--- the legs of a matrix a name covers"
-job ci legs true - '^(legs( \(.*\))?)$'
-job ci "legs (macos-latest)" true - '^(legs \(macos-latest\))$'
+job ci legs true - '^(legs( \(.*\))?)$' true
+job ci "legs (macos-latest)" true - '^(legs \(macos-latest\))$' false
 
 # --- the no-map route reads the same patterns ---------------------------------------------
 

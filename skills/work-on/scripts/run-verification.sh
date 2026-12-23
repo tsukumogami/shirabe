@@ -637,7 +637,9 @@ ZERO_KEY=zero_checks
 ZERO_SEEN_KEY=zero_checks_seen
 ZERO_WINDOW=${SHIRABE_ZERO_CHECKS_WINDOW:-600}
 # --twins' own window, of the same length: when each job a check was left to
-# was first found out of reach. CANCELLED_KEY is ci-cancel-after-merge.sh's.
+# was first found out of reach. Only --twins writes it; --relevant reads it too,
+# so a job --twins gave up on stops holding ci_passing, whose green the edge
+# back to local verification needs. CANCELLED_KEY is ci-cancel-after-merge.sh's.
 TWINS_SEEN_KEY=verification_twins_seen
 CANCELLED_KEY=ci_cancelled_after_merge.txt
 # ci_monitor's relevant set (--relevant), and the window it keeps for a job
@@ -2355,8 +2357,10 @@ def place_pre:
 # one {key, jobs, missing} per target, and PLACE_TWINS, each declared twin
 # {key, workflow, job} with `present` saying whether its workflow and job
 # are at <ref>, `starts` whether the pull request runs the job, `why` what
-# stops it, and `checks` the names its checks report by. Returns 1, the
-# reason in PLACE_WHY, when the lookup can't be made.
+# stops it, `never` whether no event can start its workflow at this head,
+# `checks` the names its checks report by, and `many` whether those may be
+# more than one. Returns 1, the reason in PLACE_WHY, when the lookup can't
+# be made.
 place_lookup() {
     local dir rc=0 err
     PLACE_FOUND="[]"

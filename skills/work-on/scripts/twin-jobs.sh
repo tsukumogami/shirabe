@@ -3,13 +3,14 @@
 # pull request's head, and pass?
 # Part of the work-on skill
 #
-# Usage: twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json> [<pr>]
+# Usage: twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json>
 #
-# <twins.json> is an array of {key, workflow, job, checks}: a workflow file, a
-# job of it as the verification map or a placement names it, and `checks`, a
-# regular expression over the names GitHub reports that job's checks by
-# (ci-argv-jobs.sh twins); without one the job is matched by `job` itself.
-# Without <pr>, the current branch's pull request is read.
+# <twins.json> is an array of {key, workflow, job, checks, many}: a workflow
+# file, a job of it as the verification map or a placement names it, `checks`,
+# a regular expression over the names GitHub reports that job's checks by, and
+# `many`, whether those may be more than one (both from ci-argv-jobs.sh
+# twins). Without `checks` the job is matched by `job` itself; with `checks`
+# and no `many`, it counts as many. The current branch's pull request is read.
 #
 # Prints {"head": <sha>, "twins": [<the twin> + {state, why, ended}]}, `ended`
 # the conclusions of the completed runs of its workflow that were read, and
@@ -73,9 +74,8 @@ if [ "${1-}" = --any-event ]; then
     ANY=true
     shift
 fi
-[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json> [<pr>]"
+[ $# -eq 1 ] || die "usage: twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json>"
 TWINS=$1
-SEL=${2-}
 
 HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
 # shellcheck source=SCRIPTDIR/pr-url.sh
@@ -86,7 +86,7 @@ trap 'rm -rf "$TMP"' EXIT
 jq -e 'type == "array" and all(.[]; (.workflow | type) == "string" and (.job | type) == "string")' "$TWINS" >/dev/null \
     || die "$TWINS is not a list of twins"
 
-gh pr view ${SEL:+"$SEL"} --json headRefOid,url --jq '[.headRefOid, .url] | @tsv' </dev/null >"$TMP/pr" \
+gh pr view --json headRefOid,url --jq '[.headRefOid, .url] | @tsv' </dev/null >"$TMP/pr" \
     || die "the pull request could not be read"
 IFS=$'\t' read -r HEAD PR_URL <"$TMP/pr"
 [[ ${HEAD:-} =~ ^[0-9a-f]{40}$ ]] || die "the pull request's head [${HEAD:-}] is not a sha"
@@ -152,7 +152,7 @@ jq -c --arg head "$HEAD" --slurpfile runs "$TMP/runs.json" --slurpfile newest "$
         | any($all[]; .attempt > .current) as $moved
         | [$all[] | select(.attempt == .current)
            | select(if $t.checks == null then .name == $t.job else (.name | test($t.checks)) end)] as $legs
-        | (($t.checks // "") | contains(".*") or contains("|")) as $many
+        | ($t.checks != null and $t.many != false) as $many
         | [$legs[] | select(.status == "completed" and (ok | not))] as $bad
         | [$bad[] | select(.conclusion != "skipped" and .conclusion != "neutral")] as $broke
         | $t + {ended: [$read[] | select(.status == "completed") | .conclusion]} + (
