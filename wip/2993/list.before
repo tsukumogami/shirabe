@@ -1,0 +1,200 @@
+check-skill: coordinate, load 2.19 at start
+skills/coordinate/scripts/driver-check_engine_test.sh
+skills/coordinate/scripts/handover-deadline_engine_test.sh
+skills/coordinate/scripts/alignment_engine_test.sh
+skills/coordinate/scripts/coordinate_1_engine_test.sh
+skills/coordinate/scripts/state-carry_test.sh
+skills/coordinate/scripts/coordinate_2_engine_test.sh
+skills/coordinate/scripts/coordinate_3_engine_test.sh
+skills/coordinate/scripts/coordinate_4_engine_test.sh
+skills/coordinate/scripts/decision-next_test.sh
+skills/coordinate/scripts/deferral-check_test.sh
+skills/coordinate/scripts/pick-facts_test.sh
+skills/coordinate/scripts/decision-archive_test.sh
+skills/coordinate/scripts/state-decision_test.sh
+skills/coordinate/scripts/decisions-replay_engine_test.sh
+skills/coordinate/scripts/unit-cost_test.sh
+skills/coordinate/scripts/state-confirm_test.sh
+skills/coordinate/scripts/findings-owed_test.sh
+skills/coordinate/scripts/land-check_test.sh
+skills/coordinate/scripts/roadmap-status_test.sh
+skills/coordinate/scripts/successor-handover_engine_test.sh
+skills/coordinate/scripts/pause_engine_test.sh
+skills/coordinate/scripts/reconcile-check_test.sh
+skills/coordinate/scripts/state-stored-set_test.sh
+skills/coordinate/scripts/milestone-verdicts_test.sh
+skills/coordinate/scripts/cut-capture_engine_test.sh
+skills/coordinate/scripts/report-questions_test.sh
+skills/coordinate/scripts/state-narrowing_test.sh
+skills/coordinate/scripts/coordinate-fleet_engine_test.sh
+skills/coordinate/scripts/milestone-verdict_engine_test.sh
+skills/coordinate/scripts/roadmap-status-entry_test.sh
+skills/coordinate/scripts/report-facts_test.sh
+skills/coordinate/scripts/coordinate-import-takeover_engine_test.sh
+skills/coordinate/scripts/reconcile-pass_test.sh
+skills/coordinate/scripts/state-write_test.sh
+skills/coordinate/scripts/coordinate-outcome_engine_test.sh
+skills/coordinate/scripts/coordinate-roadmap-held_engine_test.sh
+skills/coordinate/scripts/dispatch-worker_test.sh
+skills/coordinate/scripts/discipline-session_engine_test.sh
+skills/coordinate/scripts/question-ladder_engine_test.sh
+skills/coordinate/scripts/teardown-pass_engine_test.sh
+skills/coordinate/scripts/land-merge_test.sh
+skills/coordinate/scripts/standing-rules_engine_test.sh
+skills/coordinate/scripts/take-release_engine_test.sh
+skills/coordinate/scripts/coordinate-finding_engine_test.sh
+skills/coordinate/scripts/holding-link_test.sh
+skills/coordinate/scripts/authority-resume_engine_test.sh
+skills/coordinate/scripts/board-land_engine_test.sh
+skills/coordinate/scripts/coordinate-watch-handover_engine_test.sh
+skills/coordinate/scripts/quiet-check_test.sh
+skills/coordinate/scripts/standing-cite-manager_engine_test.sh
+skills/coordinate/scripts/standing-cite_engine_test.sh
+skills/coordinate/scripts/standing-covers_engine_test.sh
+skills/coordinate/scripts/standing-rule-write_engine_test.sh
+skills/coordinate/scripts/decision-render_test.sh
+skills/coordinate/scripts/board-verdict_test.sh
+skills/coordinate/scripts/coordinate-question-leg_engine_test.sh
+skills/coordinate/scripts/coordinate-takeover_engine_test.sh
+skills/coordinate/scripts/discipline-session_test.sh
+skills/coordinate/scripts/owed-answer_test.sh
+skills/coordinate/scripts/legs-move_engine_test.sh
+skills/coordinate/scripts/alignment-call_test.sh
+skills/coordinate/scripts/roadmap-status-v4-verdict_test.sh
+skills/coordinate/scripts/brief-intake_engine_test.sh
+skills/coordinate/scripts/pause-cite_engine_test.sh
+skills/coordinate/scripts/roadmap-held_test.sh
+skills/coordinate/scripts/session-store_engine_test.sh
+skills/coordinate/scripts/state-holding_test.sh
+skills/coordinate/scripts/rule-files_engine_test.sh
+skills/coordinate/scripts/standing-counts_engine_test.sh
+skills/coordinate/scripts/checks-route_engine_test.sh
+skills/coordinate/scripts/closeout-read_test.sh
+skills/coordinate/scripts/cut-capture_perf_test.sh
+skills/coordinate/scripts/state-read_test.sh
+skills/coordinate/scripts/board-record_test.sh
+skills/coordinate/scripts/handover_engine_test.sh
+skills/coordinate/scripts/off-path-facts_test.sh
+skills/coordinate/scripts/roadmap-status-v4_test.sh
+skills/coordinate/scripts/teardown-act_test.sh
+skills/coordinate/scripts/writeback_engine_test.sh
+skills/coordinate/scripts/state-schema_test.sh
+skills/coordinate/scripts/discipline-carry_engine_test.sh
+skills/coordinate/scripts/legacy-import_test.sh
+skills/coordinate/scripts/rebrief-record_engine_test.sh
+skills/coordinate/scripts/rule-sources_engine_test.sh
+skills/coordinate/scripts/wait-watch_test.sh
+skills/coordinate/scripts/lib-status_test.sh
+skills/coordinate/scripts/cut-capture_test.sh
+skills/coordinate/scripts/read-once_test.sh
+skills/coordinate/scripts/reader-agreement_test.sh
+skills/coordinate/scripts/handover-classify_engine_test.sh
+skills/coordinate/scripts/render-brief_test.sh
+skills/coordinate/scripts/off-path_engine_test.sh
+skills/coordinate/scripts/legacy-import-takeover_engine_test.sh
+skills/coordinate/scripts/state-write-race_test.sh
+skills/coordinate/scripts/state-find_test.sh
+skills/coordinate/scripts/alignment-sources_test.sh
+skills/coordinate/scripts/dispatch-path_engine_test.sh
+skills/coordinate/scripts/merged-facts_test.sh
+skills/coordinate/scripts/state-hold_test.sh
+skills/coordinate/scripts/teardown-defect_test.sh
+skills/coordinate/scripts/reconcile-read_test.sh
+skills/coordinate/scripts/rule-grants_engine_test.sh
+skills/coordinate/scripts/state-entry_test.sh
+skills/coordinate/scripts/unit-cost-on_test.sh
+skills/coordinate/scripts/coord-log_test.sh
+skills/coordinate/scripts/reconcile-owe_test.sh
+skills/coordinate/scripts/roadmap-features_test.sh
+skills/coordinate/scripts/blocked-report_engine_test.sh
+skills/coordinate/scripts/unit-removed_test.sh
+skills/coordinate/scripts/posture-read_test.sh
+skills/coordinate/scripts/state-entry-on_test.sh
+skills/coordinate/scripts/teardown-three_test.sh
+skills/coordinate/scripts/coordinate-open-carry-window_engine_test.sh
+skills/coordinate/scripts/coordinate-open-guidance_engine_test.sh
+skills/coordinate/scripts/merge-confirm_test.sh
+skills/coordinate/scripts/skill-hygiene_test.sh
+skills/coordinate/scripts/state-open_test.sh
+skills/coordinate/scripts/teardown-pass_test.sh
+skills/coordinate/scripts/unit-prs_test.sh
+skills/coordinate/scripts/origin-hold_test.sh
+skills/coordinate/scripts/review-round-audit_engine_test.sh
+skills/coordinate/scripts/teardown-ask_test.sh
+skills/coordinate/scripts/teardown-rerun_test.sh
+skills/coordinate/scripts/reconcile-settle_test.sh
+skills/coordinate/scripts/alignment-read_test.sh
+skills/coordinate/scripts/decision-phrasings_test.sh
+skills/coordinate/scripts/milestone_test.sh
+skills/coordinate/scripts/need-check_test.sh
+skills/coordinate/scripts/progress-view_test.sh
+skills/coordinate/scripts/reconcile-legs_test.sh
+skills/coordinate/scripts/reconcile-pass_engine_test.sh
+skills/coordinate/scripts/authority-refresh_test.sh
+skills/coordinate/scripts/coordinate-open_engine_test.sh
+skills/coordinate/scripts/fresh-run-calls_engine_test.sh
+skills/coordinate/scripts/importer-call_engine_test.sh
+skills/coordinate/scripts/legacy-records_engine_test.sh
+skills/coordinate/scripts/reconcile-report_test.sh
+skills/coordinate/scripts/session-fixture_engine_test.sh
+skills/coordinate/scripts/session-start_engine_test.sh
+skills/coordinate/scripts/wait-target_test.sh
+skills/coordinate/scripts/worker-join_test.sh
+skills/coordinate/scripts/find-reads_test.sh
+skills/coordinate/scripts/leg-origin_test.sh
+skills/coordinate/scripts/standing-provenance_engine_test.sh
+skills/coordinate/scripts/state-handover_test.sh
+skills/coordinate/scripts/state-structure_test.sh
+skills/coordinate/scripts/teardown-handoff_test.sh
+skills/coordinate/scripts/coord-log-chain_engine_test.sh
+skills/coordinate/scripts/coord-log_engine_test.sh
+skills/coordinate/scripts/coord-verdict-table_test.sh
+skills/coordinate/scripts/directive-ceiling_engine_test.sh
+skills/coordinate/scripts/need-raise_engine_test.sh
+skills/coordinate/scripts/normalize_test.sh
+skills/coordinate/scripts/rule-coverage_test.sh
+skills/coordinate/scripts/state-file_test.sh
+skills/coordinate/scripts/coordinate-template-structure_engine_test.sh
+skills/coordinate/scripts/entry-ceiling_test.sh
+skills/coordinate/scripts/newest-member_engine_test.sh
+skills/coordinate/scripts/report-pr_test.sh
+skills/coordinate/scripts/start-check_test.sh
+skills/coordinate/scripts/teardown-questions_engine_test.sh
+skills/coordinate/scripts/cloud-hosts_engine_test.sh
+skills/coordinate/scripts/cut-records_test.sh
+skills/coordinate/scripts/dispatch-common_test.sh
+skills/coordinate/scripts/manager-role_test.sh
+skills/coordinate/scripts/panel-evidence_test.sh
+skills/coordinate/scripts/pause-read_test.sh
+skills/coordinate/scripts/report-item_test.sh
+skills/coordinate/scripts/resolve-coordinator_engine_test.sh
+skills/coordinate/scripts/resume-route_test.sh
+skills/coordinate/scripts/review-round_test.sh
+skills/coordinate/scripts/rule-files_test.sh
+skills/coordinate/scripts/board-lib_test.sh
+skills/coordinate/scripts/cloud-hosts-start_test.sh
+skills/coordinate/scripts/coordinate-report_test.sh
+skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh
+skills/coordinate/scripts/render-result_engine_test.sh
+skills/coordinate/scripts/review-round-telemetry_engine_test.sh
+skills/coordinate/scripts/skill-states_test.sh
+skills/coordinate/scripts/takeover-flags_test.sh
+script case: coordinate 70 handoff-deliver-contract
+script case: coordinate 137 handoff-deliver-worker-1
+script case: coordinate 138 handoff-deliver-worker-2
+script case: coordinate 139 handoff-deliver-worker-3
+script case: coordinate 140 handoff-deliver-worker-4
+script case: coordinate 141 handoff-deliver-worker-5
+script case: coordinate 142 handoff-deliver-worker-6
+script case: coordinate 143 handoff-deliver-worker-7
+script case: coordinate 144 handoff-deliver-worker-8
+script case: coordinate 145 handoff-deliver-wait-target
+script case: coordinate 146 handoff-deliver-dispatch-path
+script case: coordinate 71 handoff-execute-contract
+script case: coordinate 72 handoff-scope-contract
+script case: coordinate 73 handoff-work-on-contract
+script case: coordinate 116 handoff-coordinate-contract
+script case: coordinate 108 unpaired-unit-refused-at-dispatch
+script case: coordinate 109 blocked-rows-backed-by-needs
+script case: coordinate 113 take-release
+script case: coordinate 136 roadmap-held-pull-request

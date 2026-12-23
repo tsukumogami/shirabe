@@ -1,0 +1,93 @@
+# Notes for #2993: a full local coordinate check inside the hour
+
+Working notes and figures. This branch never becomes a pull request; the notes stay out of the change itself.
+
+## Branches
+
+- `perf/2993-coordinate-suite-hour`: the change. It holds new tests for the runner (they fail until the runner edits land), the hand-over suite split into four, and the refreshed cost rows.
+- `perf/2993-check-skill-runner` (this one): the runner edits in `scripts/check-skill.sh` and `scripts/lib/script-cases.py`, on top of the test commit. They wait for #3016, which edits the same file. 296 checks of `scripts/check-skill_test.sh` pass with them.
+
+## Redoing the runner edits after #3016 merges
+
+1. Take main into the change branch, then apply this branch's runner commit by hand.
+2. Keep #3016's failure output at a stop. Its pattern matches lines starting `FAIL` or `not ok`, so a script case that failed before a stop has to be named `FAIL` there too; `script case ended: ...: fail` doesn't match.
+3. Count jobs with `jobs -rp`. Plain `jobs -r` prints several lines per job once the wrapper has a `case` in it, and the pool then runs one suite at a time.
+4. Run `scripts/check-skill_test.sh`, `skill-gate_test.sh`, `release-eval-check_test.sh`, `eval-workflows_test.sh` and `run-evals_test.sh`.
+
+## Files here
+
+- `t1/times.tsv`: the survey before the split, one row per suite or `skill:case`: name, exit code, wall, user and system seconds, one-minute load at the start. 32 cores, 123 GiB, several suites at a time, loads 2 to 51.
+- `t2/times.tsv`: the four hand-over suites after the split, run together. They supersede the `t1` row for `successor-handover_engine_test.sh`.
+- `list.before`: the 180 suites and 19 script cases before the change.
+- `time1.sh`, `case1.sh`: time one suite or one script case. `fullrun.sh`: one whole check, each line stamped with the seconds since the start.
+- `odd.py`: rows that waited far longer than they worked. `estimate.py`: simulates the pool. `costs.py`: rewrites the cost rows from every `t<n>/times.tsv`, later folders winning.
+- `retakes.list`: the suites to time again.
+- `pr-body.md`: the pull request text, final figures blank.
+
+The survey is good for ordering the rows. Don't compare its times with a run on different hardware.
+
+## The before run
+
+No full run has been timed yet. Nothing else heavy may run beside it, and it can take an hour or more, so start it in the background.
+
+Run everything from a checkout of shirabe with a clean tree. `BENCH_DIR` has to be short, and nothing at or above it may be writable by other users (check with `ls -ld`), or `cut-capture_engine_test.sh` stops at once. `/tmp` won't do.
+
+```bash
+export BENCH_DIR="$HOME/bench"
+mkdir -m 700 "$BENCH_DIR"
+git fetch origin
+git archive origin/perf/2993-check-skill-runner wip/2993 | tar -x -C "$BENCH_DIR" --strip-components=2
+
+# The code before the change: main as the change branch last took it in.
+git merge-base origin/main origin/perf/2993-coordinate-suite-hour    # 9d9f7d931 so far
+git checkout --detach 9d9f7d931
+
+# One binary, built once and given to both runs.
+cargo build --release --locked -p shirabe
+mkdir -p "$BENCH_DIR/bench"
+cp target/release/shirabe "$BENCH_DIR/bench/shirabe"
+
+# A one-minute try of the setup, then the run itself.
+bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/try" brief
+bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/before"
+```
+
+`fullrun.sh` unsets `CHECK_SKILL_JOBS`, so the runner uses its own job count: 4 before the change, 16 after it on 32 cores. It sets `TMPDIR` to a new folder under `$BENCH_DIR/q` and `SHIRABE_BIN` to the binary above. It starts `check-skill.sh` directly, so both reach every suite. `before/info` then holds the commit, cores, memory, load at the start and end, exit code and wall seconds; `before/load` the load every 30 s; `before/log` the stamped output. The script cases start after the last suite's line.
+
+## The retakes
+
+Straight after it, on the same quiet host, four at a time, from the change branch:
+
+```bash
+git checkout --detach origin/perf/2993-coordinate-suite-hour
+sed 's|^|skills/coordinate/scripts/|' "$BENCH_DIR/retakes.list" |
+    xargs -P4 -I{} bash "$BENCH_DIR/time1.sh" "$BENCH_DIR/t3" {}
+bash "$BENCH_DIR/case1.sh" "$BENCH_DIR/t3" coordinate handoff-deliver-dispatch-path
+python3 "$BENCH_DIR/costs.py"
+bash scripts/check-cost-rows.sh
+```
+
+- On different hardware, don't mix scales: time all 183 suites with `time1.sh` and use only those rows.
+- The survey's longest suites by wall time are `coordinate-import-takeover_engine_test.sh` (454 s at load 44) and `handover-deadline_engine_test.sh` (358 s at load 2). The longer one after the retake sets the floor for the suites step; name it in the pull request.
+- #3022 makes a record carry cheaper. Whichever of the two merges second takes main in and times `state-carry_test.sh` again.
+
+## The after run
+
+Once the runner edits are on the change branch: check it out, then `bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/after"`, on the same machine with the same `BENCH_DIR` and binary. If main changed `crates/` in between, build again and say so in the pull request.
+
+## Estimates (simulated from the survey, not measured)
+
+| jobs | suites | script cases |
+|---|---|---|
+| 4 | 2331 s | 591 s one by one |
+| 6 | 1554 s | 148 s |
+| 8 | 1165 s | 139 s |
+| 16 | 583 s | 126 s |
+
+A clean release build of shirabe took 31 s on 4 jobs. No coordinate suite compiles anything.
+
+## Holding to
+
+- The pull request says `Part of #2993` with no closing keyword, because `skills/work-on/scripts/run-verification.sh` still has to record a stopped run as timed out.
+- Tests and the runner only: nothing a skill runs changes.
+- Another suite is split only if the before run shows the hour isn't safely met.

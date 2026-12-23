@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# fullrun.sh <outdir> [<skill>] -- one full `check-skill.sh`, coordinate by default, from the current
+# checkout, on the runner's own job count, each output line stamped with the
+# seconds since the start; host, commit and load beside it. Same TMPDIR setup
+# as time1.sh.
+set -uo pipefail
+out=$1
+mkdir -p "$out" ${BENCH_DIR:?}/q || exit 1
+TMPDIR=$(mktemp -d ${BENCH_DIR:?}/q/XXXX) || exit 1
+export TMPDIR
+unset CHECK_SKILL_JOBS
+export SHIRABE_BIN=${BENCH_DIR:?}/bench/shirabe
+info() { printf '%s %s load %s\n' "$1" "$(date -u +%H:%M:%SZ)" "$(cut -d' ' -f1-3 /proc/loadavg)" >> "$out/info"; }
+{ echo "commit $(git rev-parse HEAD)"; echo "cores $(nproc)"; grep -E 'MemTotal|MemAvailable' /proc/meminfo; echo "TMPDIR $TMPDIR"; } > "$out/info"
+info start
+while sleep 30; do printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$(cut -d' ' -f1-3 /proc/loadavg)" >> "$out/load"; done &
+LOADER=$!
+SECONDS=0
+bash scripts/check-skill.sh "${2:-coordinate}" < /dev/null 2>&1 |
+    while IFS= read -r l; do printf '%5d %s\n' "$SECONDS" "$l"; done > "$out/log"
+rc=${PIPESTATUS[0]}
+echo "rc $rc wall $SECONDS" >> "$out/info"
+info end
+kill "$LOADER"
+rm -rf "$TMPDIR"
+cat "$out/info"
