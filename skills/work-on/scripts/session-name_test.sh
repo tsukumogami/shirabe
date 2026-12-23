@@ -143,14 +143,6 @@ PATH=$REAL_PATH
 
 # --- runs already open --------------------------------------------------------------
 
-if ! command -v koto >/dev/null 2>&1; then
-    echo
-    echo "SKIP: no koto on PATH -- the cases about runs already open did not run"
-    echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ]
-    exit $?
-fi
-
 cat > "$WORK/run.md" <<'TEMPLATE'
 ---
 name: run
@@ -205,63 +197,125 @@ end_run() { # end_run <dir> <session> <state>
     (cd "$WORK/$1" && koto next "$2" --with-data "{\"to\":\"$3\"}" --no-cleanup) > "$WORK/next.out" 2>&1 \
         || fail "could not end $2: $(cat "$WORK/next.out")"
 }
+claim_read() { # claim_read <dir> <session> <owner/repo> <issue> -- as issue-take.sh stores it
+    (cd "$WORK/$1" && printf 'issue=%s#%s\nclaim=own\n' "$3" "$4" | koto context add "$2" work/take_read) \
+        > "$WORK/claim.out" 2>&1 || fail "could not store the claim of $2: $(cat "$WORK/claim.out")"
+}
 
-checkout other https://github.com/acme/other.git
+live_run_cases() {
+    checkout other https://github.com/acme/other.git
 
-# Each name a live run of this issue can have is the one printed.
-open_run tools issue_11 11
-name_in tools 11
-eq "a live run called issue_<N> keeps its name" "0|issue_11" "$RC|$OUT"
-open_run tools tools_issue_12 12
-name_in tools 12
-eq "a live run called <repo>_issue_<N> keeps its name" "0|tools_issue_12" "$RC|$OUT"
-open_run tools acme_tools_issue_13 13
-name_in tools 13
-eq "a live run called <owner>_<repo>_issue_<N> keeps its name" "0|acme_tools_issue_13" "$RC|$OUT"
+    # Each name a live run of this issue can have is the one printed.
+    open_run tools issue_11 11
+    name_in tools 11
+    eq "a live run called issue_<N> keeps its name" "0|issue_11" "$RC|$OUT"
+    open_run tools tools_issue_12 12
+    name_in tools 12
+    eq "a live run called <repo>_issue_<N> keeps its name" "0|tools_issue_12" "$RC|$OUT"
+    open_run tools acme_tools_issue_13 13
+    name_in tools 13
+    eq "a live run called <owner>_<repo>_issue_<N> keeps its name" "0|acme_tools_issue_13" "$RC|$OUT"
 
-# Another worktree of the same repository finds it too: koto then refuses the
-# second open, as it did when both were called issue_<N>.
-checkout tools-again git@github.com:acme/tools.git
-name_in tools-again 11
-eq "a second checkout of the repository prints the live run's name" "0|issue_11" "$RC|$OUT"
+    # Another worktree of the same repository finds it too: koto then refuses the
+    # second open, as it did when both were called issue_<N>.
+    checkout tools-again git@github.com:acme/tools.git
+    name_in tools-again 11
+    eq "a second checkout of the repository prints the live run's name" "0|issue_11" "$RC|$OUT"
 
-# The same number in another repository is another run.
-name_in other 11
-eq "another repository's issue_<N> is passed over" "0|acme_other_issue_11" "$RC|$OUT"
-eq "and nothing is said about it" "" "$(printf '%s\n' "$ERR" | grep '^session-name:')"
-checkout fork https://github.com/someone/tools.git
-name_in fork 12
-eq "another owner's <repo>_issue_<N> is passed over" "0|someone_tools_issue_12" "$RC|$OUT"
+    # The same number in another repository is another run.
+    name_in other 11
+    eq "another repository's issue_<N> is passed over" "0|acme_other_issue_11" "$RC|$OUT"
+    eq "and nothing is said about it" "" "$(printf '%s\n' "$ERR" | grep '^session-name:')"
+    checkout fork https://github.com/someone/tools.git
+    name_in fork 12
+    eq "another owner's <repo>_issue_<N> is passed over" "0|someone_tools_issue_12" "$RC|$OUT"
 
-# A run's recorded ISSUE_REPO says whose issue it is, before its origin does.
-open_run tools issue_14 14 Acme/Tracker
-name_in tools 14
-eq "a run on another repository's issue is not this repository's run" "0|acme_tools_issue_14" "$RC|$OUT"
-name_in tools 14 acme/tracker
-eq "and is found when that repository is given" "0|issue_14" "$RC|$OUT"
+    # A run's recorded ISSUE_REPO says whose issue it is, before its origin does.
+    open_run tools issue_14 14 Acme/Tracker
+    name_in tools 14
+    eq "a run on another repository's issue is not this repository's run" "0|acme_tools_issue_14" "$RC|$OUT"
+    name_in tools 14 acme/tracker
+    eq "and is found when that repository is given" "0|issue_14" "$RC|$OUT"
 
-# A finished run doesn't hold the name; a waiting one is continued under it.
-open_run tools issue_15 15
-end_run tools issue_15 "done"
-name_in tools 15
-eq "a finished run's name is not taken again" "0|acme_tools_issue_15" "$RC|$OUT"
-open_run tools issue_16 16
-end_run tools issue_16 done_waiting
-name_in tools 16
-eq "a run at done_waiting keeps its name" "0|issue_16" "$RC|$OUT"
+    # A finished run doesn't hold the name; a waiting one is continued under it.
+    open_run tools issue_15 15
+    end_run tools issue_15 "done"
+    name_in tools 15
+    eq "a finished run's name is not taken again" "0|acme_tools_issue_15" "$RC|$OUT"
+    open_run tools issue_16 16
+    end_run tools issue_16 done_waiting
+    name_in tools 16
+    eq "a run at done_waiting keeps its name" "0|issue_16" "$RC|$OUT"
 
-# A session of that name that isn't this issue's run.
-open_run tools issue_17 71
-name_in tools 17
-eq "a session recording another issue number is passed over" "0|acme_tools_issue_17" "$RC|$OUT"
+    # A session of that name that isn't this issue's run.
+    open_run tools issue_17 71
+    name_in tools 17
+    eq "a session recording another issue number is passed over" "0|acme_tools_issue_17" "$RC|$OUT"
 
-# A run whose checkout is gone has no worker in it.
-checkout gone https://github.com/acme/tools.git
-open_run gone issue_18 18
-rm -rf "$WORK/gone"
-name_in tools 18
-eq "a run whose directory is gone doesn't hold the name" "0|acme_tools_issue_18" "$RC|$OUT"
-has "and stderr names the run left behind" "issue_18 is a run of an issue 18 whose directory" "$ERR"
+    # A run whose checkout is gone. Its claim record still says whose issue it is.
+    checkout gone https://github.com/acme/tools.git
+    checkout gone-other https://github.com/acme/other.git
+    open_run gone issue_18 18
+    claim_read gone issue_18 acme/tools 18
+    open_run gone issue_19 19
+    claim_read gone issue_19 Acme/Tools 19
+    end_run gone issue_19 done_waiting
+    open_run gone issue_20 20 acme/tools
+    end_run gone issue_20 done_waiting
+    open_run gone issue_21 21
+    end_run gone issue_21 done_waiting
+    open_run gone-other issue_22 22
+    claim_read gone-other issue_22 acme/other 22
+    end_run gone-other issue_22 done_waiting
+    open_run gone-other issue_23 23
+    claim_read gone-other issue_23 acme/other 23
+    rm -rf "$WORK/gone" "$WORK/gone-other"
+    said() { printf '%s\n' "$ERR" | grep '^session-name:'; }
+    name_in tools 18
+    eq "a running run whose directory is gone has no worker and doesn't hold the name" \
+        "0|acme_tools_issue_18" "$RC|$OUT"
+    has "and stderr names the run left behind" "issue_18 is a run of this issue whose directory" "$ERR"
+    name_in tools 19
+    eq "a waiting run whose directory is gone keeps its name" "0|issue_19" "$RC|$OUT"
+    name_in tools 20
+    eq "and so does one that records its ISSUE_REPO" "0|issue_20" "$RC|$OUT"
+    name_in tools 21
+    eq "a waiting run nothing ties to a repository is not taken" "0|acme_tools_issue_21" "$RC|$OUT"
+    has "and stderr names it" "issue_21 is a waiting run of an issue 21, and nothing says" "$ERR"
+    name_in tools 22
+    eq "another repository's waiting run whose directory is gone is passed over" "0|acme_tools_issue_22" "$RC|$OUT"
+    eq "without a word" "" "$(said)"
+    name_in tools 23
+    eq "and so is its running one" "0|acme_tools_issue_23" "$RC|$OUT"
+    eq "without a word either" "" "$(said)"
+
+    # The repository's own capitals in the name of a run a person opened by hand.
+    checkout caps https://github.com/acme/MyRepo.git
+    open_run caps MyRepo_issue_24 24
+    name_in caps 24
+    eq "a live run named with the repository's capitals keeps its name" "0|MyRepo_issue_24" "$RC|$OUT"
+
+    # koto refusing to read this repository's run is the caller's to see.
+    open_run tools issue_25 25
+    mkdir -p "$WORK/refuse-bin"
+    cat > "$WORK/refuse-bin/koto" <<STUB
+#!/usr/bin/env bash
+[ "\$1" != status ] || { echo '{"error":"refused for the test"}'; exit 2; }
+exec "$(command -v koto)" "\$@"
+STUB
+    chmod +x "$WORK/refuse-bin/koto"
+    PATH="$WORK/refuse-bin:$PATH"
+    name_in tools 25
+    PATH=$REAL_PATH
+    eq "a run of this issue koto refuses to read keeps its name" "0|issue_25" "$RC|$OUT"
+    has "and stderr carries koto's words" "koto could not read issue_25: {\"error\":\"refused for the test\"}" "$ERR"
+}
+
+if command -v koto >/dev/null 2>&1; then
+    live_run_cases
+else
+    echo "SKIP: no koto on PATH -- the cases about runs already open did not run"
+fi
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

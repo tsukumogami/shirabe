@@ -18,12 +18,21 @@
 # repository are called `issue_<N>`, and some `<repo>_issue_<N>`. When one of
 # those is live and is this repository's run of this issue, its name is
 # printed instead, so a resume finds the run rather than opening a second one.
-# It is this run when its ISSUE_NUMBER is <N> and its repository (its
-# ISSUE_REPO, else the origin of the directory it runs in) is this one. It is
-# live when koto, asked from that directory, says it isn't at a terminal state,
-# or that it is at done_waiting, which --continue-waiting picks up. A run whose
-# directory is gone has no worker in it: it isn't taken, and a line on stderr
-# names it. Another repository's run is passed over without a word.
+# It is this run when its ISSUE_NUMBER is <N> and its repository is this one:
+# its ISSUE_REPO, else the origin of the directory it runs in, else the
+# repository its claim read recorded (work/take_read), which outlives the
+# directory. Another repository's run is passed over without a word.
+#
+# It is live in these states:
+#   - done_waiting, whether or not its directory is still there: no worker is
+#     meant to be in it, and --continue-waiting picks it up from anywhere;
+#   - any state that isn't terminal, while its directory is there. With the
+#     directory gone no worker is in it and koto won't tick it from elsewhere,
+#     so it isn't taken, and a line on stderr names it;
+#   - one koto refuses to read. The caller reads the state next and stops on
+#     koto's own words, where a new name would hide them behind a second run.
+# A waiting run whose repository nothing records isn't taken either, and stderr
+# names it: taking it could hold this issue behind another repository's run.
 #
 # Why no `.`: when koto moves or replaces a session it takes everything before
 # the last dot of the name as its parent, so a dotted root run would come back
@@ -41,7 +50,10 @@
 #
 # koto failing to answer for an older name isn't a refusal: the new name is
 # printed, with koto's words on stderr. An open under --koto-leg asks the same
-# backend next and stops there if it still can't answer.
+# backend next and stops there if it still can't answer. A plain open doesn't
+# ask, so it can open a second run of an issue whose first is known only to a
+# backend that is down. That is accepted: refusing would stop every plain open,
+# with or without an older run, for as long as the backend is out of reach.
 #
 # Requires: bash 3.2+, git, jq, koto.
 set -uo pipefail
@@ -56,21 +68,24 @@ refuse() {
 RE_NUM='^[1-9][0-9]{0,9}$'
 RE_SLUG='^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$'
 
-# slug_of_url <url>: its last two path segments, lowercased, without `.git`.
+lower() { printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z'; }
+
+# slug_of_url <url>: its last two path segments, as written, without `.git`.
 slug_of_url() {
-    printf '%s' "$1" | sed -E 's#/$##; s#\.git$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#' | LC_ALL=C tr 'A-Z' 'a-z'
+    printf '%s' "$1" | sed -E 's#/$##; s#\.git$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#'
 }
 
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || refuse "usage: session-name.sh <N> [<owner/repo>]"
 NUM="$1"
-SLUG=$(printf '%s' "${2:-}" | LC_ALL=C tr 'A-Z' 'a-z')
+GIVEN="${2:-}"
 [[ "$NUM" =~ $RE_NUM ]] || refuse "the issue number must be a positive integer, got [$NUM]"
 
-if [ -z "$SLUG" ]; then
+if [ -z "$GIVEN" ]; then
     URL=$(git remote get-url origin) \
         || refuse "no repository was given and this directory has no origin remote; pass <owner/repo>"
-    SLUG=$(slug_of_url "$URL")
+    GIVEN=$(slug_of_url "$URL")
 fi
+SLUG=$(lower "$GIVEN")
 [[ "$SLUG" =~ $RE_SLUG ]] || refuse "not an owner/repo GitHub allows: [$SLUG]"
 OWNER="${SLUG%%/*}"
 REPO="${SLUG#*/}"
@@ -89,7 +104,7 @@ state_log() {
 # is_this_run <session>: 0 when it is a live run of issue <N> of this
 # repository. See the header for each rule.
 is_this_run() {
-    local s="$1" log facts num repo dir url status
+    local s="$1" log facts num repo dir url status state from=.
     log=$(state_log "$s")
     if [ -z "$log" ]; then
         # No copy on this host. koto fetches one kept for this directory, as
@@ -109,28 +124,41 @@ is_this_run() {
           (.[0].execution_dir // .[0].origin.anchor // "")' "$log") || return 1
     { IFS= read -r num; IFS= read -r repo; IFS= read -r dir; } <<<"$facts"
     [ "$num" = "$NUM" ] || return 1
-    if [ ! -d "$dir" ]; then
-        echo "$PROG: $s is a run of an issue $NUM whose directory [$dir] is gone; it is not resumed" >&2
-        return 1
-    fi
-    if [ -n "$repo" ]; then
-        repo=$(printf '%s' "$repo" | LC_ALL=C tr 'A-Z' 'a-z')
-    else
-        url=$(git -C "$dir" remote get-url origin) || return 1
+    if [ -z "$repo" ] && [ -d "$dir" ] && url=$(git -C "$dir" remote get-url origin); then
         repo=$(slug_of_url "$url")
     fi
-    [ "$repo" = "$SLUG" ] || return 1
-    status=$(cd "$dir" && koto status "$s") || {
-        echo "$PROG: koto could not read $s from $dir: $status" >&2
-        return 1
+    if [ -z "$repo" ]; then
+        repo=$(koto context get "$s" work/take_read | sed -n 's/^issue=\(.*\)#[0-9]*$/\1/p')
+    fi
+    [ -z "$repo" ] || [ "$(lower "$repo")" = "$SLUG" ] || return 1
+
+    # koto answers for a session from the directory it runs in, and from any
+    # directory once that one is gone.
+    [ -d "$dir" ] && from="$dir"
+    status=$(cd "$from" && koto status "$s") || {
+        [ -n "$repo" ] || return 1
+        echo "$PROG: koto could not read $s: $status" >&2
+        return 0
     }
-    printf '%s' "$status" \
-        | jq -e '(.current_state // "") != "" and (.is_terminal != true or .current_state == "done_waiting")' >/dev/null
+    state=$(printf '%s' "$status" | jq -r 'if .current_state == "done_waiting" then "waiting"
+        elif .is_terminal == true then "over" else "running" end') || return 1
+    [ "$state" != over ] || return 1
+    if [ -z "$repo" ]; then
+        echo "$PROG: $s is a $state run of an issue $NUM, and nothing says of which repository; it is not resumed" >&2
+        return 1
+    fi
+    if [ "$state" = running ] && [ ! -d "$dir" ]; then
+        echo "$PROG: $s is a run of this issue whose directory [$dir] is gone; it is not resumed" >&2
+        return 1
+    fi
+    return 0
 }
 
 if ! is_this_run "$NAME"; then
-    for old in "issue_$NUM" "${REPO}_issue_$NUM"; do
-        case "$old" in [!a-z0-9]*) continue ;; esac
+    # The last is the repository's name with its own capitals, as a person
+    # would have typed it. koto takes no name that starts with `.` or `_`.
+    for old in "issue_$NUM" "${REPO}_issue_$NUM" "${GIVEN#*/}_issue_$NUM"; do
+        case "$old" in [!A-Za-z0-9]*) continue ;; esac
         if is_this_run "$old"; then
             NAME="$old"
             break
