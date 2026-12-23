@@ -116,8 +116,14 @@ manager's side reads this.
     `executing` with the scoping's merged pair, isn't turned to `landed` by a reconcile
   - a `multi-pr` plan of three pull requests, where only the first adds the PLAN: after the
     first merge and after the second, whose files hold no PLAN, the row keeps `executing`. After
-    the third, which deletes the PLAN, it reads `landed`. Shown for a `/deliver` row and for a
-    `/work-on` row that was given the PLAN
+    the third it reads `landed` when the PLAN is gone. When the PLAN is still there it keeps
+    `executing`, and the first reconcile after the PLAN is deleted gives `landed`. Shown for a
+    `/deliver` row and for a `/work-on` row that was given the PLAN
+  - a `/deliver` row whose scoping merged early, with its `single-pr` PLAN on the default
+    branch and the worker still building, keeps `executing`. The next pull request, which
+    deletes the PLAN, gives `landed`
+  - a unit sent out again: a later merge of the earlier worker's pull request counts when the
+    new row has its branch, and changes nothing when neither the branch nor the link is there
   - a pull request of that plan merged while the one that adds the PLAN is still open keeps
     `executing`
   - a node of a coordinated plan whose coordination pull request is open keeps `executing`.
@@ -134,24 +140,28 @@ manager's side reads this.
     after the takeover reads `landed`, with the dispatch in the earlier run's log and with
     no such log
   - a run is taken over after `send_execution` rewrote the row and before `dispatched: sent`,
-    with the scoping merged the same day and its `single-pr` PLAN on the default branch. The
-    row stays at `executing`, at the first reconcile and after it
+    with the scoping merged the same day and no PLAN on the default branch, so that only the time
+    decides. The row stays at `executing`, at the first reconcile and after it
   - a pick that names the unit after its merge and that `dispatch_check` refuses doesn't
     count as a dispatch: a merge whose first read failed still reads `landed` at the next
     reconcile
 - [ ] The test finds the unit's PLAN from what the dispatch kept, never from the merged pull
-  request's files: the newest `deliver` or `execute` leg key of the unit's topic, or, for a
-  `/work-on` given a PLAN, the path `dispatch-worker.sh` now keeps with the worker's identity.
-  It keeps that path through a re-brief and through the sending of an execution, and drops it
-  when the unit is sent out on an issue.
+  request's files: the path `dispatch-worker.sh` now keeps with the worker's identity for an
+  `/execute` or a `/work-on` given a PLAN, under any name that ends in `.md`, or else the leg key the row's
+  return path names or was moved off. A re-brief keeps that path, the sending of an execution
+  sets it, and a dispatch on an issue clears it. The launch's confirm, a handover and
+  `pick-facts.sh`, which each write an identity whole, leave it as it was.
+  A `/work-on` row on an issue whose leg was opened one day and which was re-briefed for a
+  report only the next day, then merged, reads `landed`.
   One case each for a row moved to the message path after its leg, a row the latest release
-  wrote, a run that took over, a `/work-on` row on an issue, which reads no PLAN, and a `/work-on`
+  wrote, a run that took over, a topic sent out on an issue and then on a PLAN the same day,
+  a `/work-on` row on an issue, which reads no PLAN, and a `/work-on`
   row with neither a leg key nor a path and a `/deliver` row opened with a description, which
   keep their phase. A PLAN GitHub says isn't there
   counts as gone only when the default branch could be read
 - [ ] The two existing suites of the merge step follow. `merge-confirm_test.sh` counts three
-  GitHub reads and one of the record today: a `/work-on` row adds no GitHub read, and a
-  `/deliver` or `/execute` row adds the ones the test needs. In `state-confirm_test.sh` the
+  GitHub reads and one of the record today: a `/work-on` row on an issue adds no GitHub read, and a
+  row with a PLAN adds the ones the test needs. In `state-confirm_test.sh` the
   two cases of a merged scoping with its follow-up row hand over a row at `landed` with
   `phase_before`. With no stored answer `record` refuses a row at `landed` unless its
   `phase_before` is `scoping`, with a case for the refusal, and takes any other phase, as the
@@ -161,7 +171,8 @@ manager's side reads this.
   that the script sets the phase in that write
 - [ ] An off-path event whose merge doesn't finish the unit never writes `landed`. For a
   worker niwa no longer lists it closes the unit as `ended`, with a case for the second of the
-  three pull requests above. For a listed one it is
+  three pull requests above. The third, with the PLAN gone, closes it as `landed` there, and the
+  reconcile gives the same. For a listed one it is
   refused as `not-landed`, a new word with its own exit code and an edge back to `wait`, and
   the phase stays. The template and the loop reference, which count five readings that
   refuse, say six. The re-read at the write and at `record` takes the test's answer from the
@@ -182,7 +193,8 @@ manager's side reads this.
   GitHub's list that only contains the commit isn't taken. No match, or two, keeps the phase
 - [ ] `reconcile-report.sh` names, on a line of its own with the reason, each row the DESIGN
   says nothing else names: no match or several by Verified head, the same-day `/execute` row
-  of a takeover, and a merge older than a passed `dispatch_check` that sent nothing
+  of a takeover, and a merge older than a passed `dispatch_check` that sent nothing. It names a
+  row whose merge left its PLAN on the default branch the same way, with the PLAN's path
 - [ ] A landed or ended unit never appears as executing, in the progress view, in the
   pick facts or in the reconcile report, which keeps a phase list of its own and reads
   a phase it doesn't know as `executing`, not verified
@@ -233,7 +245,7 @@ manager's side reads this.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/quiet-check.sh`, `skills/coordinate/scripts/quiet-check_test.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/merge-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/reconcile-check.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/unit-prs_test.sh`, `skills/coordinate/scripts/merge-confirm_test.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`, `skills/coordinate/scripts/off-path-facts_test.sh`, `skills/coordinate/scripts/merged-facts_test.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/reconcile-pass_test.sh`, `skills/coordinate/scripts/reconcile-report_test.sh`, `skills/coordinate/scripts/progress-view_test.sh`, `skills/coordinate/scripts/state-schema_test.sh`, `skills/coordinate/scripts/state-stored-set_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
+**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/quiet-check.sh`, `skills/coordinate/scripts/quiet-check_test.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/merge-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/reconcile-check.sh`, `skills/coordinate/scripts/reconcile-check_test.sh`, `skills/coordinate/scripts/state-write-core.sh`, `skills/coordinate/scripts/state-write_test.sh`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/unit-prs_test.sh`, `skills/coordinate/scripts/merge-confirm_test.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`, `skills/coordinate/scripts/off-path-facts_test.sh`, `skills/coordinate/scripts/merged-facts_test.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/reconcile-pass_test.sh`, `skills/coordinate/scripts/reconcile-report_test.sh`, `skills/coordinate/scripts/progress-view_test.sh`, `skills/coordinate/scripts/state-schema_test.sh`, `skills/coordinate/scripts/state-stored-set_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
 
 ### Issue 2: feat(coordinate): a gone worker's unit reaches the off-path exit on one prompt
 
@@ -345,9 +357,10 @@ explaining what happened. Covers
   stranded dispatch isn't named as a gone worker
 - [ ] A hand merge of the only pull request is named, and the ordinary event refused, for a
   live worker whatever its entry point: one case each for `/work-on`, `/deliver` and
-  `/execute`, the last two with no verified head. In one more, a live `/deliver` worker's
-  only pull request is merged while its `single-pr` PLAN is still on the branch: the unit
-  reads `landed`, and the entry and one report item name the PLAN left behind
+  `/execute`, the last two with no verified head and their PLAN gone from the default branch. In
+  one more, a live `/deliver` worker's pull request is merged by hand while its `single-pr` PLAN
+  is still on the branch: the unit isn't named and keeps `executing`. Once niwa no longer lists
+  the worker it closes as `ended`, and the entry names the PLAN as still to come
 - [ ] Counted through stubs, one visit to `wait` adds one niwa listing and a GitHub read
   only for rows with a pull request the record doesn't show as merged or whose last entry
   names a failed read, and the reads for a PLAN or a coordination pull request

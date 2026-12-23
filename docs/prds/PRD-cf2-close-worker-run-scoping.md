@@ -398,8 +398,8 @@ outcome it serves.
   or transcript survived. The exception is a worker with a job that is
   still running, or whose jobs can't be read. Its row stays and the manager
   tries again. The same goes for any other check the manager needs before it
-  can cancel: a run with no copy in the archive (R6), a list of koto runs that
-  can't be read, or an archive that doesn't match its own list of files. The row is what lets the
+  can cancel: a run with no copy in the archive (R6), or a list of koto runs that
+  can't be read. The row is what lets the
   manager come back to a run that may still be going. When such a check
   couldn't be made on three passes, the row is
   marked as kept, one item says what to fix, and the row leaves when the
@@ -451,11 +451,13 @@ outcome it serves.
   merge by hand names it for any worker, still running or not, unless the
   unit has more to come: a scoping, whose execution is still to be sent or
   recorded, a merge made before the unit was last sent out, its execution
-  included, any pull request but the last of a plan with several, or
+  included, a plan that is still on the default branch, since a finished one
+  is deleted, or
   one part of a coordinated plan whose coordination pull request hasn't
   merged. The manager judges by the plan the unit was sent out with, and not by
   whether the merged pull request holds it. When the only pull request of a unit is merged before its worker
-  finished, the unit has landed, and the record names the plan left behind.
+  finished, the plan is still there, and the unit stays open so that the worker
+  can build the rest.
 - **R24** (O2, O3, O4;
   [#2959](https://github.com/tsukumogami/shirabe/issues/2959)). When the
   owner of the run, in a turn they typed to the manager, names a unit and
@@ -761,8 +763,9 @@ if it has one, is left open.
 - [ ] AC25a (R22, R23). Test. A merge the manager's own merge step makes that
   leaves more to come keeps the row's phase: a scoping whose worker is then
   sent its execution, the first and the second pull request of a plan with
-  three, and one part of a coordinated plan. The third pull request of that plan
-  records the unit as landed. So does the merge of a scoping sent out alone,
+  three, a pull request merged before the work of its plan is done, and one part
+  of a coordinated plan. The third pull request of the plan with three
+  records the unit as landed when the plan is gone from the default branch. So does the merge of a scoping sent out alone,
   with its execution as a follow-up. A row an earlier release left in that position keeps
   its phase when a manager with this change takes over.
 - [ ] AC26 (R24). The reviewer, as the owner of the run, types that a unit
@@ -891,6 +894,11 @@ if it has one, is left open.
   niwa keeps that instance until it carries a retire mark, which the
   workspace's `[session.over]` command or a person's `niwa retire` gives it.
   The report item says so, since someone may have to act.
+- **A finished plan nobody deleted keeps its unit open.** The last pull request
+  of a plan with several often merges with the plan still on the default
+  branch, and nothing tells it from the ones before. The unit lands once the
+  plan is deleted. Until then the reconcile report names it, and it can also be
+  closed when its worker is gone or on the owner's word.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although

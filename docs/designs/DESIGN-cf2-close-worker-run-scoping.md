@@ -727,8 +727,10 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   `scripts/quiet-check.sh`: skips a row for which `lib_ended` is true.
   `scripts/state-confirm.sh`, `scripts/state-stored-set.sh`: `phase_before`.
 - `scripts/dispatch-worker.sh`: a replacement's phase, the
-  identity it replaces kept, and the PLAN a `/work-on` worker was given, for
+  identity it replaces kept, and the PLAN a worker was given, for
   which `scripts/state-schema.jq` gains an identity shape.
+  `scripts/state-write-core.sh`: an identity write that names no PLAN keeps
+  the one there.
 - `scripts/unit-prs.sh`: the test of whether a merge finishes the unit.
   `scripts/merge-confirm.sh`, `scripts/merged-facts.sh`,
   `scripts/reconcile-check.sh`, `scripts/off-path-facts.sh` and
@@ -845,13 +847,16 @@ PLAN. This is every kind of unit against each merge it can see:
 | Unit | Merge | Finishes it | Phase after a landing or a reconcile |
 |---|---|---|---|
 | `/work-on` on an issue or a task | its pull request | yes | `landed` |
-| `/deliver` or `/execute`, `single-pr` plan | its pull request | yes | `landed`; a PLAN still on the default branch is named |
+| `/deliver` or `/execute`, `single-pr` plan | its pull request, which deletes the PLAN | yes | `landed` |
+| the same | one merged with the PLAN still in it: the scoping merged early, or the work merged partway | no; `/execute` opens another pull request | `executing` |
 | scoping sent out alone | the scoping's | no, but its worker has nothing more to do | `landed`, with the follow-up row |
 | scoping ahead of its execution | the scoping's | no | `scoping-ahead` |
 | the same unit once its execution is sent | the scoping's, still on the row | no | `executing` |
 | the same unit once its execution is sent | the execution's | as its plan's rows here say | as those rows say |
-| `multi-pr` plan, under `/deliver` or `/work-on <PLAN>` | the first, a middle one, or one made before the PLAN itself merged | no | `executing` |
-| `multi-pr` plan | the last, which deletes the PLAN | yes | `landed` |
+| `multi-pr` plan, under `/deliver` | the scoping's, after which its run hands the rest off | no | `executing` |
+| `multi-pr` plan, under `/work-on <PLAN>`, or a `/deliver` worker told to go on | any but the last, or one made before the PLAN itself merged | no | `executing` |
+| `multi-pr` plan | the last, with the PLAN gone from the default branch | yes | `landed` |
+| `multi-pr` plan | the last, with the PLAN still there | can't be told from a middle one | `executing`, and `landed` at the reconcile after the PLAN goes |
 | coordinated plan | one of its nodes | no | `executing` |
 | coordinated plan | the coordination pull request, which merges last | yes | `landed` |
 | `/coordinate` | any | no; its run says when it is over | unchanged |
@@ -891,9 +896,9 @@ unit for every worker, still running or not, except for these:
   later than the dispatch. Only for an earlier merge does the day in the row's
   `dispatched` field decide, and on an `/execute` row a merge on that same day
   then doesn't count as finishing the unit;
-- a unit whose PLAN is on the default branch with the `execution_mode`
-  `multi-pr` or `coordinated`, whichever of its pull requests merged. The rest
-  of that plan's pull requests are to come, and the last one deletes the PLAN;
+- a unit whose PLAN is on the default branch, whatever its `execution_mode`
+  and whichever of its pull requests merged. A finished plan is deleted, so one
+  that is still there has work to come or nobody has closed it yet;
 - a unit whose PLAN isn't on the default branch yet: an open pull request
   carries it, or the merged one is a node of a coordinated plan whose
   coordination pull request, which holds the PLAN and merges last, hasn't
@@ -901,28 +906,36 @@ unit for every worker, still running or not, except for these:
 - a `/coordinate` unit, which no single merge finishes.
 
 **Where the unit's PLAN is.** `/deliver <topic>` always writes
-`docs/plans/PLAN-<topic>.md`, and `/execute` is given the PLAN. Both answer a
-request leg, and the leg's key in the manager's run (`legs/<request>/<leg>`)
-keeps the topic or the PLAN's slug it was opened with. So for a row with
-either entry point the test takes the latest leg key of that entry point
-opened for the unit's worker topic, and
-reads that path in the row's repository. It holds for a row moved to the
-message path later, for one an earlier release wrote, and after a takeover,
-which copies every leg key. `/work-on` answers a leg except when it is given a
-PLAN, so for that one `dispatch-worker.sh` keeps the path as a sixth value of
-the worker's identity beside the row, which a takeover copies too. It sets or
-clears that value on every write that names the entry point: a dispatch, a
-re-brief and the sending of an execution. A
-`/work-on` row without it works on an issue or a task when a `work-on` leg key
-was opened for it on or after the row's `dispatched` day. One with neither was
-given a PLAN by an earlier release, and is a
-failed read. So is a `/deliver` or `/execute` row with no such leg key, and a
-`/deliver` one opened with a description in place of a topic slug.
+`docs/plans/PLAN-<topic>.md`. `/execute` is given the PLAN, and so is
+`/work-on` for a `multi-pr` one: any argument that ends in `.md` is taken as
+one. For these two `dispatch-worker.sh` keeps the path as a sixth value of
+the worker's identity beside the row, which a takeover copies. It sets or
+clears that value when it dispatches, re-briefs or sends an execution. The other writes
+that replace an identity (the one that confirms the launch, a handover's and
+`pick-facts.sh`'s) keep it as it was.
 
-A `single-pr` PLAN still on the default branch means that someone merged the
-unit's only pull request before its worker had finished. The unit has landed,
-and the entry and one report item name the PLAN left behind, since the work
-may be partial.
+A row without that value has the key of its request leg in the manager's run
+(`legs/<request>/<leg>`), which keeps the topic or the PLAN's slug the leg was
+opened with. It is the leg the row's return path names, or for a row on the
+message path the one it was moved off, which `dc_rebriefed_leg` finds whatever
+day that was. For `/deliver` and `/execute`, one an earlier release sent out
+included, the path is `docs/plans/PLAN-<topic or slug>.md`, in the row's
+repository. For
+`/work-on` such a leg means an issue or a task. A takeover copies every leg
+key. A row with neither the value nor a leg is a
+failed read, and so is a `/deliver`
+one opened with a description in place of a topic slug.
+
+**A PLAN that stays.** Someone can merge a pull request before its worker had
+finished, and `/execute` then builds the rest on a new one. The last pull request of
+a `multi-pr` plan often merges with the PLAN still there too: `/work-on` deletes
+it only when every issue of the plan is closed, and the last pull request closes the last issue by
+merging. So the unit stays open while its worker is listed. It lands once the
+PLAN is deleted, and `reconcile-report.sh` names the row and the PLAN until then.
+When the worker is gone, or a decision is cited, it closes as `ended` with the
+PLAN named as still to come. That can
+call finished work `ended`. The other way round, a worker still building would be asked to
+close its run.
 
 The phase is tested first, or the one it replaced (`phase_before`, below),
 then the time. After those, a row with no PLAN of its own needs nothing more
@@ -930,7 +943,7 @@ read. For a row with one, a Verified head or not, the script reads the PLAN
 from the default branch.
 `lib_link_merge_frees` doesn't decide this. It says when a slot may be
 freed, and says yes for a verified `/deliver` row whose plan still has pull
-requests waiting for a person. When the PLAN is there, its mode is the answer.
+requests waiting for a person. When the PLAN is there, more is to come.
 When GitHub says that it isn't there,
 the script looks in two places. The first is the worker's koto runs, where
 one from the template `execute-coordinated.md` says that the plan is coordinated (the test
@@ -939,8 +952,7 @@ one listing of the open pull requests of each of the run's repositories, with
 their bodies and files: one that carries the PLAN, or a coordination one that lists the
 merged one in its body, says that more is to come. Either place is enough. A row can link such a node when its
 Branch cell was empty at the worker's first report. A read that fails, a list
-that may be cut short and a PLAN
-with no mode it knows included, makes the row unreadable, never finished. A
+that may be cut short included, makes the row unreadable, never finished. A
 missing file is an answer only when the branch itself could be read. While the
 unit waits, `merged-facts.sh` behaves as today. The unit is named once the
 PLAN is gone or the coordination pull request has merged, when its worker is
@@ -1403,7 +1415,10 @@ well as the cells, since an `ended`, a `handled` or a `landed` over a row that
 already held the merged pair changes only the phase. A write cut off before its
 entry is taken back too. `prior` also says whether the row had its follow-up
 row, so `--withdraw` takes back only one that write added, and the queued report
-item with it.
+item with it. One gap stays: `--withdraw` puts the row back before it appends
+its entry, and when another manager takes over between the two, the reconcile
+finds only the closing entry and closes the unit again. The handoff check then
+refuses the open pull request, so nothing is removed.
 
 **Work left open, later on.** These checks run after the entry stands and
 refuse an open pull request or an unmerged branch today: both of
@@ -1565,7 +1580,8 @@ takes such a file with it. Neither needs anything the later
 phases add: a held instance ends `kept`, as an outcome the pass has today. The
 phase `kept` and the report item follow in Phase 5.
 
-Phases 2 to 5 go out in one release. Without the last two, a teardown that
+Phases 2 to 5 go out in one release, or the lines of `unit-due.sh` that name a
+teardown wait for the later ones, as the plan has them do. Otherwise a teardown that
 doesn't finish would be named on every visit.
 
 ### Phase 1: The worker's ending
