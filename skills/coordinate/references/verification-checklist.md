@@ -184,7 +184,8 @@ returns on a leg, it reads the session the leg is bound to, when this host's
 store holds it. A re-brief for a fix gives a leg-bound /work-on worker a new
 leg, which its fix round binds, so its holding still returns on a leg and the
 land step reads the session bound to that leg. A holding a re-brief moved off
-its leg onto the message path (any other entry point) still has that session:
+its leg onto the message path (any other entry point, or a re-brief with
+`report_only`) still has that session:
 `dispatch-worker.sh --rebrief` stamps the leg's key in your session with
 `rebriefed` and the bound `child`, and the land step reads the round there
 before any report. Otherwise it reads the round the worker's report carried: a

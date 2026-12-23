@@ -1325,7 +1325,8 @@ states and their meaning.
 The key also keeps the launched worker's identity, so a later reader can
 tell whether a result came from the worker this leg was given to:
 `harness_id`, the id niwa's `Dispatched session` line names, and
-`dispatch_id`, niwa's dispatch id from its listing, kept for audit only.
+`dispatch_id`, niwa's dispatch id from its listing, which only
+`dc_rebriefed_leg` compares, to set aside a leg from an earlier dispatch.
 `dispatch-worker.sh` writes both at the launch's confirm, before it exits,
 each only when it matches its pattern in dispatch-common.sh; a launch with no
 `Dispatched session` line is reported and keeps no harness id. When the same

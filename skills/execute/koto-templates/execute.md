@@ -1431,7 +1431,7 @@ states:
     wait:
       - kind: checks
         ref: "context:home_pr"
-        checks: ["ci"]
+        checks: ["*"]
     # The completion cascade runs BEFORE gh pr ready so the chain is
     # at its strict-mode passing state when CI re-runs on the
     # ready_for_review event (#117 DRAFT-vs-READY discipline). The
@@ -1653,7 +1653,7 @@ states:
     wait:
       - kind: checks
         ref: "context:home_pr"
-        checks: ["ci"]
+        checks: ["*"]
     # Routes only on the recorded verdict, through anchored context-matches
     # gates that no override can stand in for. Each edge names every gate, so
     # the arms are exclusive by construction. A pending verdict, or none at all

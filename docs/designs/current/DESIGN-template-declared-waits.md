@@ -50,8 +50,8 @@ The PRD fixes what gets marked. It lists forty waiting states: 26 get a
 marker, 14 go on a list of states that can't carry one (13 terminal, plus the
 `skill-session` store's `open`, which nobody ticks while the skill waits).
 Every other state is not a waiting state. The PRD also fixes each marker's
-kind and target: `checks` on the pull-request context key with the labels
-`ci` or `hosted-of-record`; `session` with `children: true` only on
+kind and target: `checks` on the pull-request context key with the name
+`*`, every check; `session` with `children: true` only on
 `/execute`'s `spawn_and_await`; `need` on the context key holding a raised
 question's identity; `event` with a fixed sentence, plus the `wait-watch`
 watcher signal on `/coordinate`'s `wait` and `wait_leg`; and
@@ -341,7 +341,7 @@ consume them.
     wait:
       - kind: checks
         ref: "context:pr_url"
-        checks: ["ci"]
+        checks: ["*"]
   ```
 
   and on `/coordinate`:
