@@ -1160,6 +1160,7 @@ SURL='https://github.com/acme/widgets/pull/12'
 # parent_pr <head>: the shared pull request, a draft at <head>.
 parent_pr() {
     rm -rf "$FAKE_GH"
+    rm -f "$KOTO_STUB_STORE/p-run/hosted_read_wait" "$KOTO_STUB_STORE/p-wait/hosted_read_wait"
     mkdir -p "$FAKE_GH/api"
     jq -cn --arg url "$SURL" --arg h "$1" '{number: 12, url: $url, headRefOid: $h, isDraft: true,
         isCrossRepository: false, body: "Shared change.\n\n---\n\nPart two."}' > "$FAKE_GH/pr.json"
