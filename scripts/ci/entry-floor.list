@@ -67,6 +67,9 @@ entry-floor@floor-koto | pr | * | - | bash scripts/ci/floor-koto_test.sh
 
 # -- the former shared leg ----------------------------------------------------
 entry-floor@templates | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash -c 'for t in skills/scope/koto-templates/scope.md skills/execute/koto-templates/execute.md skills/execute/koto-templates/execute-coordinated.md skills/deliver/koto-templates/deliver.md skills/work-on/koto-templates/work-on.md skills/coordinate/koto-templates/coordinate.md; do echo "Compiling $t..."; koto template compile "$t" >/dev/null || exit 1; done'
+# Every template state against its row in references/template-waits.tsv, on
+# the floor koto, which also compiles the seven templates the TSV names.
+entry-floor@template-waits | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/check-template-waits_test.sh
 entry-floor@check-koto-release | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh --floor-only bash scripts/check-koto-release.sh
 entry-floor@run-suites-test | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/run-suites_test.sh
 entry-floor@shared | pr | * | - | KOTO_FLOOR_RELEASE="${KOTO_FLOOR_RELEASE:-}" bash scripts/ci/floor-koto.sh bash scripts/run-suites.sh scripts/koto-open_test.sh scripts/skill-preflight_test.sh scripts/lib/preflight-probe_test.sh

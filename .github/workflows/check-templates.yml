@@ -29,3 +29,6 @@ jobs:
     uses: tsukumogami/koto/.github/workflows/check-template-freshness.yml@main
     with:
       template-paths: 'skills/*/koto-templates/*.md'
+      # The reusable workflow's default koto predates `wait:`, which the
+      # templates carry, so it gets the release that compiles them.
+      koto-version: v0.56.0
