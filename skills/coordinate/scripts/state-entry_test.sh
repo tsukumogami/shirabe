@@ -292,7 +292,8 @@ echo "== a long record's reads =="
 # $READS it keeps `live/`, one file per read that is out, `counts`, how many
 # each read saw out at once, and `pids`. READS_FILL=<n> holds the first reads
 # until n are out at once (or 5 s pass) and then long enough for one more to
-# start if nothing limits it. READS_STALL makes a read never answer.
+# start if nothing limits it. READS_STALL holds every read but READS_BAD's for
+# 20 s, longer than any case waits.
 # READS_JITTER makes every eighth read finish after the ones behind it.
 # READS_BAD=<key number>:<fail|half|killed|lost|empty|blank|null> spoils that one read.
 mkdir -p "$T/par"

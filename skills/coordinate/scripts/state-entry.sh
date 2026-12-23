@@ -160,7 +160,8 @@
 # session that isn't the record's driver); 11 a write failed (the
 # entry's key, or record/posted/<n> after its comment was posted); 14 the
 # session entry was written but its post failed (`--repost <n> --on` finishes
-# it); 64 usage; 65 the entry was refused (the reason on stderr).
+# it); 64 usage; 65 the entry was refused (the reason on stderr); 129, 130 and
+# 143 a --list stopped by HUP, INT or TERM.
 #
 # GitHub calls:
 #   reads:  gh api --method GET repos/<repo> --jq .private   (the host, then each repository the text names)
@@ -528,7 +529,8 @@ s_entries() {
 # oldest is waited for before the next one starts, so the failure reported is
 # the first in sequence, and each key asked for has its read's exit status
 # checked. An entry koto answers with nothing is an empty line, not a failure.
-# READ_KEYS keeps the keys, and $WD/entry-<i>.out what the i-th one's read gave.
+# TAKEN is how many are read, READ_KEYS keeps their keys, and $WD/entry-<i>.out
+# what the i-th one's read gave: s_not_json goes back over all three.
 LIST_READS=8
 s_read_entries() {
     local k sent=0
@@ -541,6 +543,7 @@ s_read_entries() {
         sent=$((sent + 1))
     done < "$1"
     while [ "$TAKEN" -lt "$sent" ]; do s_take_entry "$2"; done
+    # A loop that left <keys> early would otherwise give a short list.
     [ "$TAKEN" -eq "$(wc -l < "$1")" ] || lib_die2 "read $TAKEN entries of the $(($(wc -l < "$1"))) listed"
 }
 # s_take_entry <out>: wait for the oldest read still out and add its entry.
