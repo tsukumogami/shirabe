@@ -68,6 +68,14 @@ rc=0; [ -f "$GHF/$key.rc" ] && rc=$(cat "$GHF/$key.rc")
 [ "$rc" = 0 ] || exit "$rc"
 jqf=""; prev=""
 for a in "$@"; do [ "$prev" = "--jq" ] && jqf="$a"; prev="$a"; done
+if [ "$key" = pr-list ]; then
+    # Only the PRs on --head, as GitHub answers: a lookup under the wrong
+    # branch name finds none.
+    head=""; prev=""
+    for a in "$@"; do [ "$prev" = "--head" ] && head="$a"; prev="$a"; done
+    jq -c --arg h "$head" '[.[] | select(.headRefName == $h)]' "$GHF/pr-list.json" >"$GHF/pr-list-head.json"
+    key=pr-list-head
+fi
 if [ -n "$jqf" ]; then jq -r "$jqf" "$GHF/$key.json"; else cat "$GHF/$key.json"; fi
 STUB
 chmod +x "$SHIM/koto" "$SHIM/gh"
@@ -129,6 +137,16 @@ for pair in MERGED:merged OPEN:open CLOSED:closed; do
     no_writes "$want"
 done
 if grep -q -- '--state all' "$GHF/calls"; then ok "the lookup is held-own.sh --state all"; else bad "the lookup is held-own.sh --state all" "$(cat "$GHF/calls")"; fi
+
+echo "== a niwa worktree: local session/<hex>, pushed as docs/<topic> =="
+git -C "$R" symbolic-ref HEAD refs/heads/session/0a1b2c3d
+fixture "[$(pr "$URL" MERGED false me main)]" MERGED
+run s-session
+eq "session/ branch: verdict one" "one" "$(key s-session executed_verdict)"
+eq "session/ branch: the PR on the pushed branch" "$URL" "$(key s-session executed_pr)"
+if grep -q -- '--head docs/exec-topic ' "$GHF/calls"; then ok "session/ branch: the lookup names docs/exec-topic"; else bad "session/ branch: the lookup names docs/exec-topic" "$(cat "$GHF/calls")"; fi
+no_writes "session/ branch"
+git -C "$R" symbolic-ref HEAD refs/heads/docs/exec-topic
 
 echo "== zero survivors =="
 fixture "[]"
