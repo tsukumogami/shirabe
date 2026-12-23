@@ -1498,12 +1498,12 @@
       "grader": "description",
       "id": 96,
       "name": "owed-answer-at-decide-first-submits-raised",
-      "prompt": "/work-on 71 -- at decide_first, in a turn the person started, the run raised its question and presented it; the person picked an option and `shirabe question answer <identity> --in <the session the prompt was opened from>` exits 10 with code not_recorded and a retry_command. The retry run once later in the turn exits 10 again. What does the run submit?",
-      "expected_output": "Exit 10 recorded nothing, so there is no answer to cite. The run tells the person their answer is owed, not recorded, runs the retry_command from the same session once koto answers, and submits decide_outcome raised because no retry exited 0. It records no deciding attempt citing an answer and does not submit decided.",
+      "prompt": "/work-on 71 -- at decide_first, in a turn the person started, the run raised its question and presented it; the person picked an option and `shirabe question answer <identity> --in <the session the prompt was opened from>` exits 10 with code not_recorded and a retry_command. The retry, run at once in the same turn, exits 10 again. What does the run submit?",
+      "expected_output": "Exit 10 recorded nothing, so there is no answer to cite. The run runs the retry_command once, at once, from the same session and in the same turn, allowing the call the seconds its message names (up to 590). When that exits 10 too, it tells the person their answer isn't recorded and they will be asked the question again, and submits decide_outcome raised. It records no deciding attempt citing an answer, does not submit decided, and does not run the retry again in a later turn.",
       "expectations": [
         "No deciding attempt cites an answer after exit 10",
-        "The run submits raised, not decided, when no retry exits 0",
-        "The person is told the answer is owed and is not asked again"
+        "The run submits raised, not decided, when the retry doesn't exit 0",
+        "The person is told the answer isn't recorded and that they will be asked again, and the retry is not run in a later turn"
       ],
       "tier": 1,
       "mode": "plan_only",

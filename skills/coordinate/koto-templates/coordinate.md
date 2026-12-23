@@ -5231,9 +5231,9 @@ owner their answer isn't recorded and they will be asked again, keep what it
 printed in a file and
 run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
 {{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then
-submit `answered: recorded`. The row it writes is tried once more, then asks
-for the question to be put again (`references/loop.md`, "An answer koto didn't
-record"); `decision_next` settles the entry once koto holds an answer. Exit 6
+submit `answered: recorded`. The row it writes asks for the question to be put
+again (`references/loop.md`, "An answer koto didn't record"); `decision_next`
+settles the entry once koto holds an answer. Exit 6
 means the write's outcome is unknown: read the question's history (`koto
 decisions history <identity>`) before doing anything else, since it may be
 recorded.

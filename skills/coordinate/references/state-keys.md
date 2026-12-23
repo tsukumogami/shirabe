@@ -489,10 +489,10 @@ belong to a milestone roadmap, `verdict-owed` and `rework`, and only
 question's identity (`<session>/<12 digits>`), Who the session that keeps its
 retry, and Next the line the reconcile report shows the owner. Only
 `scripts/owed-answer.sh` writes or removes one: `--add` from a `not_recorded`
-error, `--retry`, which writes the answer again and removes the row once koto
-shows the question answered, or turns an answer it couldn't record
-`needs_person`, its Next asking for the question to be put again, `--end` with a
-person's reason. Its retry, the error `shirabe question` printed with the
+error, `--retry`, which runs a settle again and removes the row once koto
+shows the question answered, `--end` with a person's reason. The row of an
+owner's choice reads `needs_person`, its Next asking for the question to be put
+again, and `--retry` never runs its command. A row's retry, the error `shirabe question` printed with the
 owner's label and the tries so far, is the context key
 `coord/owed-answer/<identity>.json` on that session; an ended row's reason is
 kept as `coord/owed-answer-ended/<identity>.json`. `references/loop.md`,

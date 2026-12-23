@@ -6484,9 +6484,11 @@ record their reply with `shirabe question answer <identity> --in <session>`,
 naming the session the prompt was opened from, never this run's: koto records
 an answer where it was given. Then record a deciding attempt citing that
 answer and submit `decided`. An `answer` that exits 10 (`not_recorded`)
-recorded nothing: tell the person their answer is owed, not recorded, run its
-`retry_command` from this session once koto answers, and submit `raised` if
-no retry has exited 0. In any other turn, and in
+recorded nothing: run its `retry_command` once, at once, from this session and
+in this same turn, allowing the call the seconds its message names (up to 590),
+since an answer can't be recorded once its turn ends. If that doesn't exit 0,
+tell the person their answer isn't recorded and they will be asked again, and
+submit `raised`. In any other turn, and in
 every unattended run, open no prompt and submit `raised`.
 
 `attempt_recorded` holds the submission when the record does not match it,

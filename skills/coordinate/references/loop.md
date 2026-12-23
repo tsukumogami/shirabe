@@ -510,31 +510,28 @@ made it in (shirabe#2601), while a settle can be recorded at any time.
 - A `settle`: keep its error with the same `--add`.
 
 `--add` writes an `owed-answer` Work row naming the question and keeps the
-exact command that records it. The next wait turn or reconcile pass tries it,
-and each attempt first reads the question's history in koto. A question koto
-already shows answered ends the row with no write. Two attempts close
-together, one from the turn and one from a pass, make one write: each takes a
-lock on the question, and the second finds it answered. A settle's retry that
-keeps failing leaves the row standing, its tries and last cause in the
-reconcile report's Ongoing rows, with a Next line saying the owner has nothing
-to do. Never re-run a kept command by hand.
+error. Every wait turn and reconcile pass reads the question's history in koto
+for each row, and a question koto already shows answered ends the row with no
+write. Never re-run a kept command by hand.
 
-An answer is tried once from its row, for 30 seconds at most. When that fails
-the row reads `needs_person`, the report lists it as blocked on the owner, and
-it isn't run again. Tell the owner, then in a turn they start end the row with
+A settle's command is run again on each of those attempts. Two attempts close
+together, one from the turn and one from a pass, make one write: each takes a
+lock on the question, and the second finds it answered. A retry that keeps
+failing leaves the row standing, its tries and last cause in the reconcile
+report's Ongoing rows, with a Next line saying the owner has nothing to do.
+
+An answer's command is never run again from its row. The row reads
+`needs_person` from the start and the report lists it as blocked on the owner.
+In a turn they start, end the row with
 `owed-answer.sh --end <identity> --reason <why>` and present the question
 again, saying their earlier answer couldn't be recorded. When `render`
 refuses it because the answer is kept, run the command it prints instead. A
 signing key for the owner on this computer (`koto owner trust`) makes the slow
 read unnecessary, so suggest one when this keeps happening.
 
-An answer's retry also belongs to the session the owner answered in: koto takes
-it only from that harness session, and in any other it is not run (the row says
-it waits on that session). When that session has ended with the answer still
-owed, end the row and present the question again in the same way. Don't ask the
-owner again in any other case. A settle's retry runs from any session. A
-question koto shows withdrawn while an answer was owed keeps its row, marked
-withdrawn, until a person says whether the answer still stands.
+Don't ask the owner again for a settle. A question koto shows withdrawn while
+an answer was owed keeps its row, marked withdrawn, until a person says whether
+the answer still stands.
 
 Passing questions up. A question is held and passed up by its koto identity,
 never re-worded. Passing a decision up (`state-decision.sh --escalate`) needs

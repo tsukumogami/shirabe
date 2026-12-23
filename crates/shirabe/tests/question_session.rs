@@ -1666,6 +1666,8 @@ fn an_answer_is_refused_when_the_trust_list_cannot_be_read() {
         "owner trust|store_locked|the store is locked by another process\n",
     );
     assert_refused_naming(&s, &mut c, "koto owner trust --list");
+    // Asked again, not answered again: this turn's answer can't be kept.
+    assert_refused_naming(&s, &mut c, "only in the turn it is given in");
 }
 
 #[test]
@@ -1750,6 +1752,11 @@ fn not_recorded(s: &Standin, c: &mut assert_cmd::Command, cause: &str) -> Value 
     assert!(
         msg.contains("It works only in this turn")
             && msg.contains("the question has to be asked again"),
+        "{msg}"
+    );
+    // So it never says to wait, whichever read stopped it.
+    assert!(
+        msg.contains("` now") && !msg.contains("once koto answers") && !msg.contains("not lost"),
         "{msg}"
     );
     e

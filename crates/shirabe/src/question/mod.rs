@@ -155,7 +155,10 @@ fn not_recorded(
 ) -> Failure {
     let line: Vec<String> = retry.iter().map(|a| shell_word(a)).collect();
     let line = line.join(" ");
+    // An `answer` counts only in its own turn, so its retry can't wait.
+    let is_answer = retry.get(2).is_some_and(|verb| verb == "answer");
     let when = match read_time {
+        None if is_answer => "now".to_string(),
         None => "once koto answers".to_string(),
         Some(w) => w.advice(),
     };
@@ -163,9 +166,18 @@ fn not_recorded(
         EXIT_NOT_RECORDED,
         "not_recorded",
         format!(
-            "{what} is not recorded: {} Nothing was written, and it is owed, not lost: run `{line}` {when}{}.",
+            "{what} is not recorded: {} Nothing was written, and it is owed{}: run `{line}` {when}{}.",
             cause.message.trim_end_matches('.').to_string() + ".",
-            if retry_from == "any" { "" } else { ", from the same harness session" }
+            if is_answer {
+                ""
+            } else {
+                ", not lost"
+            },
+            if retry_from == "any" {
+                ""
+            } else {
+                ", from the same harness session"
+            }
         ),
     );
     f.extra.insert("recorded".into(), json!(false));
@@ -4510,7 +4522,7 @@ fn cross_machine_key(
         }
         Err(Failure::refused(
             "key",
-            format!("{why}, so whether this machine needs an enrolled owner key to answer {identity} can't be told; nothing was recorded and the question still waits on the owner. Answer again once koto answers"),
+            format!("{why}, so whether this machine needs an enrolled owner key to answer {identity} can't be told; nothing was recorded and the question still waits on the owner. Ask it again once koto answers: an answer can be recorded only in the turn it is given in"),
         ))
     };
     if !name_ok(at) {

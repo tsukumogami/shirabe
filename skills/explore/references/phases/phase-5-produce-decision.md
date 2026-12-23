@@ -106,10 +106,12 @@ are keys in `decision-<topic>`.
    with `shirabe question render <identity>` and record the reply with
    `shirabe question answer <identity> --in explore-<topic>`
    (`references/question-procedure.md`, steps 5 and 6). Otherwise it waits.
-   `answer` exiting 10 (`not_recorded`) recorded nothing: the answer is
-   owed, not given. Tell the person it is kept and not yet recorded, and run
-   its `retry_command` from this session once koto answers; until a retry
-   exits 0 the question is still open.
+   `answer` exiting 10 (`not_recorded`) recorded nothing: run its
+   `retry_command` once, at once, from this session and in the same turn,
+   allowing the call the seconds its message names (up to 590), since an
+   answer can't be recorded once its turn ends. If that doesn't exit 0, the
+   question is still open: tell the person their answer isn't recorded and
+   they will be asked again.
 5. Close `explore-<topic>` as above. The close ticks with `--no-cleanup`, so
    the question stays open and the research keys (`research/...` here,
    `work/...` in `decision-<topic>`) stay readable for whoever answers it.

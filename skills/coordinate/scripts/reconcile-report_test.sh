@@ -540,7 +540,7 @@ grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recor
   && ok "an owed answer whose retry keeps failing stays owed and is shown" \
   || bad "an owed answer whose retry keeps failing stays owed and is shown" "$t"
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"needs_person","tries":1,"cause":"koto_partial","reason":"ask again, please","read_at":"t"}')" '.owed_answers = $o' | render)
-grep -qF "| Blocked on you | answer to \`$QID\` | N/A | N/A | answered; not recorded in koto (tries 1) | ask again, please |" <<<"$t" && ! grep -q "^| Ongoing | answer to" <<<"$t" \
+grep -qF "| Blocked on you | answer to \`$QID\` | N/A | N/A | answered; not recorded in koto | ask again, please |" <<<"$t" && ! grep -q "^| Ongoing | answer to" <<<"$t" \
   && ok "an owed answer that needs a person is blocked on the owner, once" \
   || bad "an owed answer that needs a person is blocked on the owner, once" "$t"
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"recorded","read_at":"t"}')" '.owed_answers = $o' | render)

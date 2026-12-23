@@ -852,7 +852,7 @@ Refusals:
   `koto decisions show`;
 - exit 10 when a read before the write stops on time, or the combined read
   leaves out a part the question may be in: nothing is recorded,
-  the answer is owed, and `retry` records it from the same harness session
+  and `retry` records it from the same harness session, in the same turn only
   ([When a read is slow](#when-a-read-is-slow)).
 
 ### `--relayed`: closing a question with a kept answer

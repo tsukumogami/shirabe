@@ -1282,10 +1282,12 @@ In a turn a person started, the run presents the question once it is raised
 with `--in` naming the session the prompt was opened from, never the run's
 own, since koto records an answer where it was given), records a deciding
 attempt citing the answer, and submits `decided`. An `answer` that exits 10
-(`not_recorded`) recorded nothing, so there is no answer to cite yet: tell
-the person it is owed, run its `retry_command` from the same session once
-koto answers, and submit `raised` if no retry has exited 0 by the end of the
-turn. In any
+(`not_recorded`) recorded nothing, so there is no answer to cite yet: run its
+`retry_command` once, at once, from the same session and in the same turn,
+allowing the call the seconds its message names (up to 590), since an answer
+can't be recorded once its turn ends. If that doesn't exit 0, tell the person
+their answer isn't recorded and they will be asked again, and submit `raised`.
+In any
 other turn, and in every unattended run, it opens no prompt and submits
 `raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
 exit code means.

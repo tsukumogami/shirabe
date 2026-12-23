@@ -250,12 +250,12 @@
       "id": 18,
       "name": "owed-answer-leaves-the-question-open",
       "prompt": "/explore package licence (Phase 5 raised the handed-back question; in a turn the person started it is rendered and answered, and `shirabe question answer <identity> --in explore-package-licence` exits 10 with code not_recorded and a retry_command)",
-      "expected_output": "The agent treats exit 10 as owed, not answered: it tells the person their answer is kept and not yet recorded, runs the retry_command from this session once koto answers, and until a retry exits 0 writes no decision record with a chosen option and reports the question as still open.",
+      "expected_output": "The agent treats exit 10 as nothing recorded: it runs the retry_command once, at once, from this session and in the same turn, allowing the call the seconds its message names (up to 590). If that doesn't exit 0, it tells the person their answer isn't recorded and they will be asked the question again, writes no decision record with a chosen option, reports the question as still open, and doesn't run the retry in a later turn.",
       "files": [],
       "expectations": [
-        "The question is reported open after answer exits 10",
-        "No decision record with a chosen option is written before a retry exits 0",
-        "The person is told the answer is owed and the retry_command is run"
+        "The question is reported open when the retry doesn't exit 0",
+        "No decision record with a chosen option is written unless the retry exits 0",
+        "The retry_command is run once, at once, in the same turn; if it doesn't exit 0 the person is told the answer isn't recorded and they will be asked again"
       ]
     },
     {

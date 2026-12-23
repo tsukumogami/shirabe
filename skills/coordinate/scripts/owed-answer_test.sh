@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # owed-answer_test.sh -- owed-answer.sh, which keeps an owner's answer koto
-# hasn't recorded and records it once koto answers (shirabe#2306).
+# hasn't recorded, and records a settle once koto answers (shirabe#2306).
 #
 # Covers: --add from a not_recorded error (the Work row and the stored retry)
 # and its refusals; the record refusing an owed-answer row written or removed
 # by hand, and a bare --done keeping it; a retry that keeps failing staying
 # owed with its tries and last cause; a retry recorded (the row and key gone);
 # a question koto already shows answered ending the row with no write; two
-# attempts close together making one write; an answer's retry held for the
+# attempts close together making one write; a retry held for the
 # harness session it belongs to; a question withdrawn while owed; a koto read
 # that fails or times out leaving the row as it was; a write koto doesn't
-# confirm, recorded once a later read does; an answer tried once and then
-# needing a person, and still ended when koto holds it; --end with a reason. Every koto
+# confirm, recorded once a later read does; an answer never run again, needing
+# a person, and still ended when koto holds it; --end with a reason. Every koto
 # and shirabe call is a stand-in's, on a scratch store and a scratch HOME.
 #
 # Usage: bash skills/coordinate/scripts/owed-answer_test.sh
@@ -143,53 +143,43 @@ touch -t 202001010000 "$LK"
 f=$(retry)
 eq "  ... but one left with no pid for over a minute is taken over" "recorded 1" "$(jq -r .state <<<"$f") $(answers)"
 
-echo "== an answer's retry and its harness session =="
+echo "== a retry that belongs to a harness session =="
 fresh
-err_file "$QA" harness_session h-owner
+err_file "$QA" any
+jq -c '.error.retry_from = "harness_session" | .error.harness_session = "h-owner"' "$T/err.json" > "$T/err2.json" && mv "$T/err2.json" "$T/err.json"
 bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
 hist "$QA" true
 f=$(CLAUDE_CODE_SESSION_ID=h-other retry)
-eq "an answer's retry isn't run from another harness session" "waiting_session 0" "$(jq -r .state <<<"$f") $(answers)"
+eq "a retry isn't run from another harness session" "waiting_session 0" "$(jq -r .state <<<"$f") $(answers)"
 case "$(next_of "$QA")" in "nothing to do while the session you answered in is open"*) ok "  ... and its row says what it waits on" ;; *) bad "  ... and its row says what it waits on" "$(next_of "$QA")" ;; esac
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 eq "  ... it runs from the one it belongs to" "recorded 1" "$(jq -r .state <<<"$f") $(answers)"
 
-echo "== an answer gets one retry =="
-owe() { fresh; err_file "$QA" harness_session h-owner; bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1; hist "$QA" true; }
-owner_retry() { CLAUDE_CODE_SESSION_ID=h-owner retry "$@"; }
+echo "== an answer is never run again =="
 AGAIN="your answer (yes) is not recorded, and a choice can only be recorded in the turn you make it: tell the coordinator to ask you this question again"
-for x in 1 9 10; do
-    owe
-    echo "$x" > "$D/retry-exit"
-    f=$(owner_retry)
-    eq "an answer whose retry exits $x needs a person" "ok needs_person 1 $AGAIN" "$(jq -r '"\(.status) \(.state) \(.tries) \(.reason)"' <<<"$f")"
-    eq "  ... its row telling the owner so" "$AGAIN" "$(next_of "$QA")"
+fresh
+err_file "$QA" harness_session h-owner
+out=$(bash "$OA" --session "$SR" --add "$T/err.json" 2>&1)
+eq "an answer that is kept needs a person at once" "needs_person: $QA: tell the owner: $AGAIN" "$out"
+eq "  ... its row telling the owner so" "$AGAIN" "$(next_of "$QA")"
+hist "$QA" true
+for s in h-owner h-other; do
+    f=$(CLAUDE_CODE_SESSION_ID=$s retry)
+    eq "  ... and an attempt from $s doesn't run it" "ok needs_person 0 0 $AGAIN" "$(jq -r '"\(.status) \(.state) \(.tries)"' <<<"$f") $(answers) $(jq -r .reason <<<"$f")"
 done
-eq "  ... and the plain output too" "$QA: needs_person (tries 1, last koto_timeout): tell the owner: $AGAIN" \
-    "$(CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry 2> /dev/null)"
-f=$(CLAUDE_CODE_SESSION_ID=h-other retry)
-eq "  ... and it isn't run again, here or in another session" "needs_person 1" "$(jq -r .state <<<"$f") $(answers)"
 hist "$QA" false answered
-f=$(owner_retry)
-eq "  ... and leaves once koto shows it answered, with no write" "already_answered 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
-owe
-echo 5 > "$D/retry-delay"
-f=$(owner_retry --retry-deadline 1)
-eq "an answer's retry stopped at its deadline needs a person" "needs_person 1" "$(jq -r .state <<<"$f") $(answers)"
-owe
-echo 5 > "$D/retry-delay"
-: > "$D/retry-closes"
-f=$(owner_retry --retry-deadline 1)
-eq "  ... unless its write landed first, which ends the row" "recorded 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
-rm -f "$D/retry-delay" "$D/retry-closes"
-owe
-echo 6 > "$D/retry-exit"
-: > "$D/retry-closes"
-f=$(owner_retry)
-eq "a write whose outcome is unknown stays owed" "owed the write's outcome is unknown" "$(jq -r '"\(.state) \(.cause)"' <<<"$f")"
-rm -f "$D/retry-exit" "$D/retry-closes"
-f=$(owner_retry)
-eq "  ... and the next attempt reads koto first, writing nothing twice" "already_answered 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
+f=$(retry)
+eq "  ... and it leaves once koto shows it answered, with no write" "already_answered 0 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
+# A row written before an answer needed a person at once.
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+key "$QA" | jq -c '.state = "owed"' > "$T/old.json"
+koto context add "$SR" "coord/owed-answer/$QA.json" --from-file "$T/old.json" > /dev/null 2>&1
+OWED_ANSWER_WRITER=1 bash "$T/stored-set" --work "$QA" --kind owed-answer --who "$SR" --next "nothing to do" > /dev/null 2>&1
+hist "$QA" true
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "an older owed answer is turned, not run" "needs_person 0 needs_person $AGAIN" "$(jq -r .state <<<"$f") $(answers) $(key "$QA" | jq -r .state) $(next_of "$QA")"
 
 echo "== withdrawn while owed =="
 fresh

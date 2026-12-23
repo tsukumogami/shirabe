@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# owed-answer.sh -- keep an owner's answer koto hasn't recorded, and record it
-# once koto answers (shirabe#2306).
+# owed-answer.sh -- keep an owner's answer koto hasn't recorded (shirabe#2306):
+# a settle is recorded once koto answers, and a choice the owner made in a
+# prompt waits for the question to be put again (shirabe#2941).
 #
 # When `shirabe question answer` or `settle` exits 10 (`not_recorded`), the
 # owner's answer is owed to koto, not lost: the error carries the exact
@@ -29,29 +30,24 @@
 #      timing out: unknown, nothing is written, the row stays. Closed with an
 #      answer: koto holds it, the row leaves Work, no retry runs. Closed as
 #      withdrawn: the row stays, its Next saying so, and a person ends it.
-#   2. an answer's retry (`retry_from: harness_session`) runs only in that
-#      harness session (CLAUDE_CODE_SESSION_ID); elsewhere it isn't run and
-#      the row says it waits on the session the owner answered in. A
-#      settle's (`retry_from: any`) runs anywhere.
+#   2. a retry with `retry_from: any` runs anywhere; one with
+#      `harness_session` runs only in that harness session
+#      (CLAUDE_CODE_SESSION_ID), and elsewhere the row says it waits on it.
 #   3. the retry, bounded. Only the question command's own exits are read,
 #      never koto's: 0 written, 7 already recorded, 10 still not recorded
 #      (its cause kept), 6 the write's outcome unknown, anything else a
-#      failure. A settle's row stays owed after every one but 0 and 7.
+#      failure. The row stays owed after every one but 0 and 7.
 #   4. after 0 or 7, the same bounded history read must show the question
 #      closed with an answer before the row leaves; a read that fails leaves
 #      it `unconfirmed`, and the next attempt starts again at 1. If koto
 #      still shows it open there, step 3 writes again, which is safe: a
 #      question already recorded answers 7, and nothing is recorded twice.
-# An answer gets one retry here, not one per pass. `shirabe question answer`
-# records a reply only in the turn it was given in (shirabe#2601), so the retry
-# helps when it runs in that same turn and at no later time. When it fails the
-# history is read once more, since a retry stopped at its deadline may have
-# written first. If koto doesn't show the answer the row turns `needs_person`:
-# its Next says the question has to be asked again, and later attempts only
-# read the history, which still ends the row when koto turns out to hold the
-# answer. After exit 6 the write may have landed, so the row stays owed for the
-# next attempt to read. A settle has no such rule and is retried until koto
-# records it.
+# Steps 2 to 4 are a settle's only. `shirabe question answer` records a choice
+# only in the turn it was made in (shirabe#2601), and a kept one has already
+# failed its retry in that turn, so its command is never run here. --add writes
+# its row `needs_person`: its Next says the question has to be asked again, and
+# an attempt does step 1 alone, which still ends the row when koto turns out to
+# hold the answer.
 #
 # Nothing here drops an owed answer or withdraws its question. The row
 # leaves Work only on koto's word that the question is answered, or by
@@ -302,8 +298,12 @@ attempt() {
         fi
         return
     fi
-    # An answer whose one retry failed isn't run again.
-    if [ "$(jq -r '.state // ""' "$T/key.json")" = needs_person ]; then
+    # A choice counts only in the turn it was made in: it is never run here. A
+    # row an older version left owed is turned, the row before the key, so a
+    # pass stopped between the two gets here again.
+    if [ "$(jq -r '.owed.retry[2] // ""' "$T/key.json")" = answer ]; then
+        [ "$(jq -r '.state // ""' "$T/key.json")" = needs_person ] || {
+            write_row "$id" "$holder" needs_person "$label" && save_key "$id" "$holder" needs_person; }
         unlock; fact needs_person "$(next_line needs_person "$label")"; return
     fi
     # 2. Who may run it.
@@ -316,11 +316,11 @@ attempt() {
             unlock; fact waiting_session; return
         fi
     fi
-    # 3. The retry: only `shirabe question answer|settle` with this identity.
+    # 3. The retry: only `shirabe question settle` with this identity.
     while IFS= read -r a; do argv+=("$a"); done < <(jq -r '.owed.retry[]?' "$T/key.json")
     if [ "${#argv[@]}" -lt 4 ] || [ "${argv[0]}" != shirabe ] || [ "${argv[1]}" != question ] \
-        || { [ "${argv[2]}" != answer ] && [ "${argv[2]}" != settle ]; } || [ "${argv[3]}" != "$id" ]; then
-        unlock; fact not_verified "its stored retry is not a shirabe question answer or settle of $id"; return
+        || [ "${argv[2]}" != settle ] || [ "${argv[3]}" != "$id" ]; then
+        unlock; fact not_verified "its stored retry is not a shirabe question settle of $id"; return
     fi
     TRIES=$((TRIES + 1))
     out=$(rd_deadline "$RETRY_SECS" "$SHIRABE" "${argv[@]:1}" < /dev/null 2> /dev/null)
@@ -334,18 +334,6 @@ attempt() {
         *) CAUSE="the retry exited $rc" ;;
     esac
     if [ "$rc" != 0 ] && [ "$rc" != 7 ]; then
-        if [ "${argv[2]}" = answer ] && [ "$rc" != 6 ]; then
-            history "$id"
-            if [ "$H_OK" = 1 ] && [ "$H_OPEN" = false ] && [ "$H_OUTCOME" != withdrawn ] && drop_row "$id"; then
-                "$KOTO" context remove "$holder" "$(key_of "$id")" > /dev/null 2>&1
-                unlock; fact recorded; return
-            fi
-            # The row first: a pass stopped between the two leaves the key
-            # owed, and the next attempt gets here again.
-            if write_row "$id" "$holder" needs_person "$label" && save_key "$id" "$holder" needs_person; then
-                unlock; fact needs_person "$(next_line needs_person "$label")"; return
-            fi
-        fi
         save_key "$id" "$holder" owed
         unlock; fact owed; return
     fi
@@ -371,11 +359,17 @@ add)
     [[ $ID =~ $RE_IDENTITY ]] || refuse "the error names no question identity"
     [ -n "$LABEL" ] || LABEL=$(jq -r '.chosen // ""' "$T/owed.json")
     [ -n "$LABEL" ] || LABEL="as recorded in the coordinate record"
-    jq -c --arg l "$LABEL" --arg t "$(rd_now)" '{owed: ., label: $l, added: $t, tries: 0, cause: .cause.code, state: "owed"}' \
+    STATE=owed
+    [ "$(jq -r '.retry[2] // ""' "$T/owed.json")" != answer ] || STATE=needs_person
+    jq -c --arg l "$LABEL" --arg t "$(rd_now)" --arg s "$STATE" '{owed: ., label: $l, added: $t, tries: 0, cause: .cause.code, state: $s}' \
         "$T/owed.json" > "$T/key.json" || die "jq failed"
     ctx_put "$SESSION" "$(key_of "$ID")" "$T/key.json" || die "cannot keep the retry on $SESSION"
-    write_row "$ID" "$SESSION" owed "$LABEL" || die "kept the retry on $SESSION, but the Work row wasn't written; run --add again"
-    echo "owed: $ID kept; the next turn or reconcile tries it"
+    write_row "$ID" "$SESSION" "$STATE" "$LABEL" || die "kept the retry on $SESSION, but the Work row wasn't written; run --add again"
+    if [ "$STATE" = owed ]; then
+        echo "owed: $ID kept; the next turn or reconcile tries it"
+    else
+        echo "needs_person: $ID: tell the owner: $(next_line needs_person "$LABEL")"
+    fi
     ;;
 retry)
     : > "$T/targets"
