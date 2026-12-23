@@ -698,9 +698,9 @@ cc_rerun_record() {
 # minutes after the record's taken_at or a quota still refused when the wait
 # ended (3), is error:execute:ci, its stderr naming each job and the node head.
 # The one thing written from here is the node's saved wait, which `--ready`
-# keeps when GitHub refuses it a call and drops once it is answered. A pending
-# job or a refused call (75) leaves the node to be evaluated, never merged. A non-draft node
-# goes to its merge verdict only when `--ready` is 0: the record filled by a
+# keeps when GitHub refuses it a call and drops once its reads are answered,
+# unless the call refused was a write. A pending job or a refused call (75)
+# leaves the node to be evaluated, never merged. A non-draft node goes to its merge verdict only when `--ready` is 0: the record filled by a
 # real read (the evaluate action's), every run re-read, the PR out of draft
 # and every body line linking its run. A draft node is evaluated as before;
 # the evaluate action reads and marks it ready through the route script,

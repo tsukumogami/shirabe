@@ -123,10 +123,12 @@
 #
 # The wait between reads. A read that ends in 75 leaves the key
 # hosted_read_wait (hosted_read_wait/<node> beside a node's record):
-#   {"head", "read_at", "pending", "refusals", "since", "refused_at", "until"}
+#   {"head", "read_at", "pending", "refusals", "since", "refused_at", "until",
+#    "write"}
 # read_at and pending are the last read that got its answers, refusals counts
-# the refused ones after it, and `since` is the first of those. It only ever
-# answers "wait", never a pass or a failure:
+# the refused ones after it, `since` is the first of those, and `write` is
+# `edit` or `ready` when the call refused was gh pr edit or gh pr ready. It
+# only ever answers "wait", never a pass or a failure:
 #   - a pending read less than VR_READ_SECS old is used again, at its own head
 #     only and never past the 120 minutes. koto runs a gate on every tick, so
 #     its poll interval alone doesn't space the reads.
@@ -141,9 +143,9 @@
 #     a refusal late in a run doesn't undo jobs that passed. Refusals are in a
 #     row while each call comes within VR_BACKOFF_MAX of the last one's
 #     `until`; after a longer gap the count and `since` start again. Good reads
-#     end a row too, but not one whose refused call was a write (`write`:
-#     `edit` or `ready`): reads go through between two tries of it, so only
-#     that write going through ends the row.
+#     that find the jobs settled end a row too, but not one with a `write`:
+#     such reads go through between two tries of the write, so there only the
+#     write going through does. A job found pending or failed ends any row.
 # --parent-read reads the pull request on every call, for its current head, so
 # there a saved pending read spares the runs and jobs, not that one call.
 # A refusal is one for quota only: a 429, or a 403 with x-ratelimit-remaining
