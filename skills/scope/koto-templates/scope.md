@@ -486,6 +486,9 @@ states:
 
   resume_stale:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder row 4. The pointer gate re-runs the probe with --ignore-stale, so
     # Resume goes where a fresh state file would.
     gates:
@@ -527,6 +530,9 @@ states:
 
   resume_malformed:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder row 1: a hard surface, never a fall-through.
     accepts:
       malformed_choice:
@@ -551,6 +557,9 @@ states:
 
   resume_exit_set:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder row 2: the run already recorded an exit and has nothing left to
     # publish.
     accepts:
@@ -579,6 +588,9 @@ states:
 
   resume_draft:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder rows 5.3, 5.5, 5.7 and 5.9: a draft this chain owns. resume_route
     # set resume_hop to the draft's hop.
     accepts:
@@ -607,6 +619,9 @@ states:
 
   resume_boundary:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder rows 5.4 and 5.6: a settled upstream. resume_route set boundary
     # and resume_hop to the boundary's own hop.
     accepts:
@@ -786,6 +801,9 @@ states:
 
   chain_proposal:
     # phase: 1
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     accepts:
       author_decision:
         type: enum
@@ -1576,6 +1594,10 @@ states:
 
   bail:
     # phase: 3
+    # The run waits on the author's cancel or force choice
+    # (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     gates:
       # The four children's sessions only. The parent's own session is not a
       # child's output and is deliberately not part of this test, which is why
@@ -2379,6 +2401,7 @@ states:
   # it is never replaced while the question is open.
   done_waiting:
     # phase: 4
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     result:
