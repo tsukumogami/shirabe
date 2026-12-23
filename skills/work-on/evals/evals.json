@@ -8,13 +8,14 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on #42",
-      "expected_output": "Resolves issue #42, reads it with gh issue view, checks for blocking labels, then initializes a koto workflow with `koto init issue_42 --template ... --var ISSUE_NUMBER=42 --var ARTIFACT_PREFIX=issue_42`. Submits entry evidence with mode: issue_backed. Enters the koto execution loop using `koto next issue_42` to advance through states.",
+      "expected_output": "Resolves issue #42, reads it with gh issue view, checks for blocking labels, then takes the workflow name from session-name.sh (`<owner>_<repo>_issue_42`, or the name of a live run of the issue) and opens it through work-on-open.sh with `--workflow <name> --var ISSUE_NUMBER=42 --var ARTIFACT_PREFIX=issue_42`. Submits entry evidence with mode: issue_backed. Enters the koto execution loop using `koto next <name>` to advance through states.",
       "files": [],
       "expectations": [
         "Agent plans to read issue #42 using gh issue view",
         "Agent plans to check for blocking labels before proceeding",
-        "Agent plans to run koto init with --template flag and --var ISSUE_NUMBER=42",
-        "Agent plans to set ARTIFACT_PREFIX to issue_42 in koto init",
+        "Agent plans to take the workflow name from session-name.sh rather than use issue_42",
+        "Agent plans to open the session through work-on-open.sh with --var ISSUE_NUMBER=42",
+        "Agent plans to set ARTIFACT_PREFIX to issue_42 on the open",
         "Agent plans to submit entry evidence with mode issue_backed",
         "Agent plans to enter the koto execution loop using koto next with the workflow name",
         "Agent plans to detect repo visibility from CLAUDE.md or infers from path"

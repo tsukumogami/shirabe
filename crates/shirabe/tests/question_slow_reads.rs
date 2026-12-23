@@ -381,7 +381,7 @@ fn long_chain_store(secs: &str) -> Standin {
             format!(r#"{{"session":"{name}","via":"init","origin":{{"state":"dispatched","dispatcher":"{up}","dispatcher_kind":"session"}}}}"#),
         );
         entries.push(format!(
-            r#"{{"entry":"attempt","session":"{name}","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}}"#
+            r#"{{"entry":"attempt","session":"{name}","session_id":"sid-{name}","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}}"#
         ));
     }
     s.write(
@@ -417,6 +417,77 @@ fn a_settle_in_a_run_with_sixty_anchors_walks_only_the_question_chains() {
     );
     assert_eq!(origin_reads(&s), vec!["session origin w2"]);
     assert!(the_answer_write(&s).starts_with("decisions answer"));
+}
+
+#[test]
+fn a_long_history_is_read_for_grounds_within_the_budget() {
+    // Sixty entries, half a second each to show: one after another that is
+    // 30 seconds, past the 20-second budget. No chain is walked for them.
+    // Eight at once is eight rounds, four seconds, and the basis is one more
+    // read after them: 4.5 seconds is the least it takes, and less would mean
+    // more than eight ran together.
+    let s = long_chain_store("0");
+    s.write("slow", "decisions show|0.5\n");
+    let t = Instant::now();
+    s.cmd(&SETTLE).assert().success();
+    let took = t.elapsed();
+    assert!(took < Duration::from_secs(15), "settle took {took:?}");
+    assert!(took >= Duration::from_millis(4500), "settle took {took:?}");
+    assert_eq!(origin_reads(&s), vec!["session origin w2"]);
+    let shown = s
+        .log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show anchor-"))
+        .count();
+    assert_eq!(shown, 60);
+}
+
+#[test]
+fn a_history_too_slow_to_read_in_the_budget_is_not_settled() {
+    // Four seconds each: eight rounds need 32 seconds and the budget is 20.
+    // None of the entries read by then holds a ground, and that settles
+    // nothing: the rest weren't read.
+    let s = long_chain_store("0");
+    s.write("slow", "decisions show|4\n");
+    let t = Instant::now();
+    let out = s.cmd(&SETTLE).assert().code(10).get_output().clone();
+    assert!(
+        t.elapsed() < Duration::from_secs(30),
+        "settle took {:?}",
+        t.elapsed()
+    );
+    let j = json(&out.stdout);
+    let e = &j["error"];
+    assert_eq!(e["code"], json!("not_recorded"), "{j}");
+    assert_eq!(e["cause"]["code"], json!("koto_timeout"), "{j}");
+    let cause = e["cause"].to_string();
+    assert!(cause.contains("reading anchor-"), "{j}");
+    assert!(cause.contains("may hold a ground"), "{j}");
+    assert!(e["retry_command"].is_string(), "{j}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_ground_at_the_end_of_a_long_history_is_found_with_no_walk_per_entry() {
+    let s = long_chain_store("0");
+    s.write(
+        "show/anchor-59_000000000004",
+        r#"{"v":1,"id":"000000000004","session":"anchor-59","status":"in-effect","decision":{"id":"000000000004","session":{"name":"anchor-59","id":"sid-anchor-59"},"kind":"judgment","outcome":"settled","reason":"ground: reserved-step"}}"#,
+    );
+    let out = s.cmd(&SETTLE).assert().code(1).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("ground"), "{j}");
+    assert_eq!(
+        j["error"]["recorded_by"],
+        json!("anchor-59:000000000004"),
+        "{j}"
+    );
+    // The raiser's chain, then the settling session's own: never anchor-59's.
+    assert_eq!(
+        origin_reads(&s),
+        vec!["session origin w2", "session origin manager"]
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
 #[test]

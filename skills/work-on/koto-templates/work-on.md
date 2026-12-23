@@ -72,7 +72,8 @@ variables:
   ARTIFACT_PREFIX:
     description: >
       Prefix for context keys and branch names. Set at koto init time:
-      issue_<N> for issue-backed, task_<slug> for free-form.
+      issue_<N> for issue-backed, task_<slug> for free-form. Not the session
+      name, which for issue-backed carries the repository (session-name.sh).
     required: true
   ISSUE_SOURCE:
     description: Source of issue data for plan-backed mode (github or plan_outline)

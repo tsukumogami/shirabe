@@ -742,13 +742,16 @@ pub fn succession(session: &str) -> Result<Option<(Vec<String>, Vec<String>)>, S
 /// stretch. koto lists a member only once it has verified the hop to it (a
 /// hop it can't verify ends the stretch), so a `supersede` join between two
 /// listed members is a confirmed supersede. A `continues` join without the
-/// fence is no supersede. A koto with no `session chain` command, or a chain
-/// that doesn't name the session, gives an empty value.
+/// fence is no supersede. `complete` is koto's own word that nothing cut the
+/// stretch short; without it a successor may be missing, so the last member
+/// isn't known to be the newest. A koto with no `session chain` command, or a
+/// chain that doesn't name the session, gives an empty value.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Succession {
     pub superseded: Option<String>,
     pub successors: Vec<String>,
     pub members: Vec<String>,
+    pub complete: bool,
 }
 
 pub fn supersedes(session: &str) -> Result<Succession, Refused> {
@@ -795,6 +798,7 @@ fn succession_of(v: &Value, session: &str) -> Succession {
             superseded,
             successors,
             members: members.iter().filter_map(name).collect(),
+            complete: s.get("complete").and_then(Value::as_bool) == Some(true),
         };
     }
     Succession::default()
@@ -805,15 +809,60 @@ fn succession_of(v: &Value, session: &str) -> Succession {
 /// doesn't say; a cancelled run reads as not terminal there.
 pub fn cancelled(session: &str) -> Result<bool, Refused> {
     let h = run(&["session", "hierarchy", "--json", "--", session])?;
-    Ok(h.get("members")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
+    Ok(member(&h, session)
+        .and_then(|m| m.get("close_kind"))
+        .and_then(Value::as_str)
+        == Some("cancelled"))
+}
+
+/// `session`'s own member in what `koto session hierarchy --json` printed.
+fn member<'a>(hierarchy: &'a Value, session: &str) -> Option<&'a Value> {
+    hierarchy
+        .get("members")?
+        .as_array()?
         .iter()
-        .any(|m| {
-            m.get("name").and_then(Value::as_str) == Some(session)
-                && m.get("close_kind").and_then(Value::as_str) == Some("cancelled")
+        .find(|m| m.get("name").and_then(Value::as_str) == Some(session))
+}
+
+/// Whether koto shows `session` still running: listed `alive`, with a `null`
+/// `close_kind`, and not among the listing's `unreadable`. A `null` alone
+/// doesn't show it, since koto also prints one, with `alive` true, for a
+/// session whose log it can't read, and one for a session it doesn't hold.
+fn running(session: &str) -> Result<bool, Refused> {
+    let h = run(&["session", "hierarchy", "--json", "--", session])?;
+    let read = h
+        .get("unreadable")
+        .and_then(Value::as_array)
+        .is_some_and(|us| {
+            !us.iter()
+                .any(|u| u.get("name").and_then(Value::as_str) == Some(session))
+        });
+    Ok(read
+        && member(&h, session).is_some_and(|m| {
+            m.get("alive").and_then(Value::as_bool) == Some(true)
+                && m.get("close_kind").is_some_and(Value::is_null)
         }))
+}
+
+/// Whether koto shows `session` still in its own place: its chain is complete
+/// and no run continues or supersedes it, it is still running, and no carry
+/// names a run that took it over. A finished run isn't in its place: one that
+/// ended may have handed its work to a run koto has no link to. `false` when
+/// koto's answers don't show it; an error when one of them can't be read. A
+/// caller that lets something through on this takes both as no.
+pub fn in_place(session: &str) -> Result<bool, Refused> {
+    let chain = supersedes(session)?;
+    if !chain.complete || chain.members.last().map(String::as_str) != Some(session) {
+        return Ok(false);
+    }
+    if !running(session)? {
+        return Ok(false);
+    }
+    // Not `carried_by`, which reads a failed get as no carry.
+    let keys = run(&["context", "list", "--", session])?;
+    Ok(keys
+        .as_array()
+        .is_some_and(|ks| !ks.iter().any(|k| k.as_str() == Some(CARRIED_BY))))
 }
 
 /// The context key a `/coordinate` carry writes in the run it carried, naming
