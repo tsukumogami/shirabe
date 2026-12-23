@@ -73,6 +73,22 @@ bash scripts/check-cost-rows.sh
 - The survey's longest suites by wall time are `coordinate-import-takeover_engine_test.sh` (454 s at load 44) and `handover-deadline_engine_test.sh` (358 s at load 2). The longer one after the retake sets the floor for the suites step; name it in the pull request.
 - #3022 makes a record carry cheaper. Whichever of the two merges second takes main in and times `state-carry_test.sh` again.
 
+## Telling this change from the merges in between
+
+The final head will also hold whatever main merged since 9d9f7d931 (#3016 and #2996 among others). So take a third run, straight after the before run in the same quiet slot:
+
+```bash
+git checkout --detach origin/perf/2993-check-skill-runner    # the split, cost rows and runner edits on 9d9f7d931
+bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/change-only"
+```
+
+- before to change-only: this change's effect, both on the same base.
+- change-only to after: what the merges changed, plus any difference from redoing the runner edits on #3016.
+- Expected cost about 12 minutes at 16 jobs (simulated). A second before run on the new base would cost about 49 minutes (simulated) and isn't needed unless change-only to after differs by more than the pull request can explain.
+- To find which suites moved, compare `suites.md` in the three folders: the runner's table of each suite's seconds. The before run prints its table only at the end, so a run cut short has none.
+
+This branch's code differs from the change branch only in `scripts/check-skill.sh` and `scripts/lib/script-cases.py`. `scripts/check-skill_test.sh` passed 296 of 296 on it.
+
 ## The after run
 
 Once the runner edits are on the change branch: check it out, then `bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/after"`, on the same machine with the same `BENCH_DIR` and binary. If main changed `crates/` in between, build again and say so in the pull request.
