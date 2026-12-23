@@ -97,7 +97,8 @@
 #                                 non-empty grant also tells it to report for
 #                                 review before it merges, to merge only at a
 #                                 head the coordinator's own message clears.
-#                                 A coordinate brief waits for no clearance:
+#                                 A coordinate brief makes only the reader's
+#                                 own pull request wait for clearance:
 #                                 its line says which decisions are the
 #                                 reader's, and that the live authority
 #                                 check replaces the grant it names and
