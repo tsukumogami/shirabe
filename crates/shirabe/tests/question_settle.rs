@@ -871,6 +871,149 @@ fn a_ground_above_the_session_refuses_once_the_session_that_recorded_it_was_repl
 }
 
 #[test]
+fn a_ground_counts_as_above_only_when_every_read_shows_it() {
+    // As above, director's ground lets manager settle while koto shows
+    // director above manager and in place. A link that is missing, a listing
+    // that leaves director out and a read that fails each leave the ground
+    // standing, named.
+    let fail = |prefix: &str| {
+        (
+            "fail",
+            format!("{prefix}|bucket_unreachable|the bucket could not be reached\n"),
+        )
+    };
+    let cases: [(&str, (&str, String)); 9] = [
+        ("the origin read fails", fail("session origin manager")),
+        (
+            "manager has no recorded dispatcher",
+            (
+                "origin/manager",
+                r#"{"session":"manager","via":"init","origin":{"state":"none"}}"#.to_string(),
+            ),
+        ),
+        (
+            "the origin names no dispatcher",
+            (
+                "origin/manager",
+                r#"{"session":"manager","via":"init","origin":{"state":"dispatched"}}"#.to_string(),
+            ),
+        ),
+        ("the chain read fails", fail("session chain")),
+        (
+            "the chain doesn't hold director",
+            ("chain/director", r#"{"stretches":[]}"#.to_string()),
+        ),
+        ("the hierarchy read fails", fail("session hierarchy")),
+        (
+            "the hierarchy doesn't list director",
+            (
+                "hierarchy/director",
+                r#"{"v":1,"root":"director","members":[]}"#.to_string(),
+            ),
+        ),
+        ("the key listing fails", fail("context list")),
+        (
+            "a carry names the run that took director over",
+            ("context/director/coord/carried-by", "manager".to_string()),
+        ),
+    ];
+    for (case, (file, served)) in cases {
+        let s = setup_with(
+            "session:manager",
+            &entry("attempt", "director", "000000000007"),
+        );
+        show_reason(&s, "director", "000000000007", "ground: changes-scope");
+        plain_settle(&s).assert().success();
+        s.write(file, served);
+        let before = s.writes().len();
+        let out = plain_settle(&s).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{case}");
+        let e = refused(&out, "ground")["error"].clone();
+        assert_eq!(e["recorded_by"], json!("director:000000000007"), "{case}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("director:000000000007"), "{case}: {msg}");
+        assert_eq!(s.writes().len(), before, "{case}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_raiser_closes_its_question_on_an_owner_answer_past_its_dispatchers_ground() {
+    // What the exemption is for: manager passed w2's question up on a
+    // ground, and w2 then finds the owner's answer that covers it. w2 chooses
+    // nothing itself, and koto checks the basis.
+    let s = setup_with("person:owner", &entry("pass-up", "manager", "000000000006"));
+    show_reason(&s, "manager", "000000000006", "ground: changes-scope");
+    settle(
+        &s,
+        "w2",
+        &[
+            "--chosen",
+            "SQLite",
+            "--reason",
+            "the owner's answer to the same label",
+            "--basis",
+            "w1:000000000001",
+        ],
+    )
+    .assert()
+    .success();
+    assert!(the_write(&s).contains("--outcome settled"));
+}
+
+#[test]
+fn after_a_second_takeover_the_newest_coordinator_is_refused_the_same_way() {
+    // By koto's fence: manager3 superseded manager2, which superseded
+    // manager, and none of them has an origin that leads to another.
+    let fenced = |addressee: &str, entries: &str| {
+        let s = setup_with(addressee, entries);
+        for m in ["manager", "manager2", "manager3"] {
+            s.write(
+                &format!("chain/{m}"),
+                r#"{"stretches":[{"members":[{"name":"manager"},{"name":"manager2","joined_by":"supersede"},{"name":"manager3","joined_by":"supersede"}]}]}"#,
+            );
+        }
+        s
+    };
+    // By a carry: each new run is dispatched by the run it took over from,
+    // which is cancelled, so every replaced run is above manager3.
+    let carried = |addressee: &str, entries: &str| {
+        let s = setup_with(addressee, entries);
+        dispatched(&s, "manager2", "manager");
+        dispatched(&s, "manager3", "manager2");
+        for (old, new) in [("manager", "manager2"), ("manager2", "manager3")] {
+            s.write(
+                &format!("hierarchy/{old}"),
+                format!(r#"{{"v":1,"root":"{old}","members":[{{"name":"{old}","close_kind":"cancelled"}}]}}"#),
+            );
+            s.write(&format!("context/{old}/coord/carried-by"), new);
+        }
+        s
+    };
+    type Taken<'a> = &'a dyn Fn(&str, &str) -> Standin;
+    for (how, taken) in [("fence", &fenced as Taken), ("carry", &carried as Taken)] {
+        for addressee in ["session:manager", "session:manager2", "session:manager3"] {
+            for by in ["w2", "manager", "manager2"] {
+                let case = format!("{how}, waiting on {addressee}, recorded by {by}");
+                let s = taken(addressee, &entry("attempt", by, "000000000004"));
+                show_reason(&s, by, "000000000004", "ground: reserved-step");
+                let out = settle_in(&s, "manager3").output().unwrap();
+                assert_eq!(out.status.code(), Some(1), "{case}");
+                assert_eq!(
+                    refused(&out, "ground")["error"]["recorded_by"],
+                    json!(format!("{by}:000000000004")),
+                    "{case}"
+                );
+                assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+            }
+            let s = taken(addressee, &entry("attempt", "w2", "000000000004"));
+            show_reason(&s, "w2", "000000000004", "undo: cheap: one file");
+            settle_in(&s, "manager3").assert().success();
+            assert_eq!(s.writes().len(), 1, "{how}, {addressee}");
+        }
+    }
+}
+
+#[test]
 fn an_entry_that_cannot_be_read_for_a_ground_stops_the_settle_and_is_named() {
     // koto refuses the read of the entry.
     let s = setup_with(

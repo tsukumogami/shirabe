@@ -1005,27 +1005,43 @@ checks only that it exists.
 Second, the question's history is read for a ground that reserves it for the
 owner (`contradicts-answer`, `changes-scope`, `outward-facing` or
 `reserved-step`). Each attempt tied to the question that koto lists in effect,
-and each pass-up it counts, recorded by the settling session or by a session
-below it on the question's own chains, is read with `koto decisions show`, and
-a `ground: <g>` part in its reason refuses the settle with field `ground`, the
-ground and the entry that recorded it: the question goes up with `shirabe
-question pass-up`, or, when the person has ruled it moot, the session closes
-it with the command the refusal names in `moot_command` (below).
-`outside-scope` reserves nothing.
+and each pass-up it counts, is read with `koto decisions show`, whichever
+session recorded it, and a `ground: <g>` part in its reason refuses the settle
+with field `ground`, the ground and the entry that recorded it: the question
+goes up with `shirabe question pass-up`, or, when the person has ruled it moot,
+the session closes it with the command the refusal names in `moot_command`
+(below). `outside-scope` reserves nothing.
+
+The ground holds after a takeover too. The raiser's origin still names the
+coordinator that was taken over, so nothing in koto's record leads from the
+raiser to the new one; the refusal then says the entry's session isn't tied to
+the settling one, and is otherwise the refusal the old coordinator gets.
+
+One ground doesn't stop the settle: one recorded by a session above the
+settling one on its own dispatch chain. A raiser needs this to close its own
+question on an answer that covers it after its dispatcher passed the question
+up on a ground; koto still checks the basis. It applies only when koto shows
+both that the session is above and that it is still in its own place. A
+session another run continues, superseded or carried, or one that was
+cancelled, doesn't count, since it may be the run the settling session took
+over from. Neither does one whose place can't be read: the settle is then
+refused on the ground, as for any other session.
 
 The question's chains are the dispatch chains of its raiser, its addressee
 and each session that passed it up, followed up with `koto session origin` as
-far as the settling session. Those are the sessions a question passes through
-on its way up, and an attempt tied to it is the raiser's or a holder's, so
-they are the ones whose attempts and pass-ups can hold a ground. The walk reads only them,
-each session once, and an entry by any other session is skipped without a
-read: a long-running run collects dozens of anchors, and walking each entry's
-chain used to run out of the read budget before the settle could record.
+far as the settling session, each session read once. They tell whether an
+entry was recorded at or below the settling session. No other entry's chain is
+walked: a long-running run collects dozens of anchors, and one walk per entry
+used to run out of the read budget before the settle could record. An entry
+costs one `koto decisions show`, eight at a time, and the settling session's
+own chain is walked once, only when a ground turns up off the question's
+chains. An entry that can't be read stops the settle and is named, since it may
+hold a ground. So does running out of the read budget: nothing is settled on
+the entries read by then.
 
 The limit: only a ground someone recorded can be found. A question whose
-attempt and pass-ups name no ground, or one whose ground was recorded only by
-a session above the settling one or off the question's chains, is settled as
-koto allows, and nothing checks that the matter wasn't the owner's.
+attempts and pass-ups name no ground is settled as koto allows, and nothing
+checks that the matter wasn't the owner's.
 
 `--owner-note` records what was relayed as the owner's word inside the
 session's own decision: the text reads `<chosen> (relayed, not the owner's
@@ -1057,8 +1073,10 @@ Refusals:
   or text shaped like a secret (the match isn't printed); a `--basis` not in
   `<session>:<id>` form; a `--basis` naming an owner answer that the
   precedent read doesn't list in the session's chain, or that doesn't read as
-  `verified` (with koto's `reading`); a ground reserved for the owner recorded
-  at or below the session (field `ground`, with `moot_command`);
+  `verified` (with koto's `reading`); a ground reserved for the owner, recorded
+  by any session but one still standing above this one (field `ground`, with
+  `moot_command`), or a history entry koto can't be asked about (field
+  `ground`);
   `--owner-note` on a question waiting on a person; `--what` with an
   identity, or a claim with no identity missing `--what` or `--owner-note`;
   `--moot` with no `--owner-note` (field `owner_note`), on a question waiting

@@ -423,15 +423,15 @@ fn a_settle_in_a_run_with_sixty_anchors_walks_only_the_question_chains() {
 fn a_long_history_is_read_for_grounds_within_the_budget() {
     // Sixty entries, half a second each to show: one after another that is
     // 30 seconds, past the 20-second budget. No chain is walked for them.
+    // Eight at once is eight rounds, so four seconds is the least it takes:
+    // less would mean more than eight ran together.
     let s = long_chain_store("0");
     s.write("slow", "decisions show|0.5\n");
     let t = Instant::now();
     s.cmd(&SETTLE).assert().success();
-    assert!(
-        t.elapsed() < Duration::from_secs(15),
-        "settle took {:?}",
-        t.elapsed()
-    );
+    let took = t.elapsed();
+    assert!(took < Duration::from_secs(15), "settle took {took:?}");
+    assert!(took >= Duration::from_secs(4), "settle took {took:?}");
     assert_eq!(origin_reads(&s), vec!["session origin w2"]);
     let shown = s
         .log()
@@ -439,6 +439,31 @@ fn a_long_history_is_read_for_grounds_within_the_budget() {
         .filter(|l| l.starts_with("decisions show anchor-"))
         .count();
     assert_eq!(shown, 60);
+}
+
+#[test]
+fn a_history_too_slow_to_read_in_the_budget_is_not_settled() {
+    // Four seconds each: eight rounds need 32 seconds and the budget is 20.
+    // None of the entries read by then holds a ground, and that settles
+    // nothing: the rest weren't read.
+    let s = long_chain_store("0");
+    s.write("slow", "decisions show|4\n");
+    let t = Instant::now();
+    let out = s.cmd(&SETTLE).assert().code(10).get_output().clone();
+    assert!(
+        t.elapsed() < Duration::from_secs(30),
+        "settle took {:?}",
+        t.elapsed()
+    );
+    let j = json(&out.stdout);
+    let e = &j["error"];
+    assert_eq!(e["code"], json!("not_recorded"), "{j}");
+    assert_eq!(e["cause"]["code"], json!("koto_timeout"), "{j}");
+    let cause = e["cause"].to_string();
+    assert!(cause.contains("reading anchor-"), "{j}");
+    assert!(cause.contains("may hold a ground"), "{j}");
+    assert!(e["retry_command"].is_string(), "{j}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
 #[test]

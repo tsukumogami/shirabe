@@ -24,8 +24,10 @@
 #                      running session, is_terminal false)
 #   session-list.json  the JSON `session list` prints (default: [])
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
+#                      (default: <name> alone, not closed)
 #   context/<session>/<key> the bytes `context get -- <session> <key>`
-#                      prints (default: a refusal, as for a missing key)
+#                      prints (default: a refusal, as for a missing key);
+#                      `context list -- <session>` lists the keys written
 #   chain/<name>       the JSON `session chain --json <name>` prints
 #                      (default: one stretch holding only <name>); a
 #                      `fail` line makes it fail
@@ -248,7 +250,7 @@ case "${1:-} ${2:-}" in
         ;;
     "session hierarchy")
         if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
-            printf '{"v":1,"root":"%s","members":[]}\n' "$3"
+            printf '{"v":1,"root":"%s","members":[{"name":"%s","close_kind":null}]}\n' "$3" "$3"
         fi
         ;;
     "session anchor")
@@ -397,6 +399,15 @@ case "${1:-} ${2:-}" in
         id=$(next_id)
         printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","addressee":"%s"}\n' \
             "$id" "$in" "$raiser" "$qid" "$to"
+        ;;
+    "context list")
+        # `context list -- <session>`: the keys under context/<session>/, a
+        # JSON array of their names.
+        keys=""
+        if [ -d "$D/context/$3" ]; then
+            keys=$(cd "$D/context/$3" && find . -type f | sed 's|^\./||; s|.*|"&"|' | sort | paste -s -d, -)
+        fi
+        printf '[%s]\n' "$keys"
         ;;
     "context get")
         # `context get -- <session> <key>`: context/<session>/<key> when

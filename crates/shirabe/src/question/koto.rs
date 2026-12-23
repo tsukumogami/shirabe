@@ -804,16 +804,45 @@ fn succession_of(v: &Value, session: &str) -> Succession {
 /// session hierarchy --json` carries `close_kind` `cancelled`. `koto status`
 /// doesn't say; a cancelled run reads as not terminal there.
 pub fn cancelled(session: &str) -> Result<bool, Refused> {
+    Ok(close_kind(session)?.is_some_and(|k| k.as_deref() == Some("cancelled")))
+}
+
+/// `session`'s `close_kind` in `koto session hierarchy --json`, itself `None`
+/// for a session that isn't closed. The outer `None` is a listing that
+/// doesn't hold `session`.
+fn close_kind(session: &str) -> Result<Option<Option<String>>, Refused> {
     let h = run(&["session", "hierarchy", "--json", "--", session])?;
     Ok(h.get("members")
         .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
-        .iter()
-        .any(|m| {
-            m.get("name").and_then(Value::as_str) == Some(session)
-                && m.get("close_kind").and_then(Value::as_str) == Some("cancelled")
+        .and_then(|ms| {
+            ms.iter()
+                .find(|m| m.get("name").and_then(Value::as_str) == Some(session))
+        })
+        .map(|m| {
+            m.get("close_kind")
+                .and_then(Value::as_str)
+                .map(str::to_string)
         }))
+}
+
+/// Whether koto shows `session` still in its own place: no run continues or
+/// supersedes it, it is listed and not cancelled, and no carry names a run
+/// that took it over. `false` when koto's answers don't show it; an error
+/// when one of them can't be read. A caller that lets something through on
+/// this takes both as no.
+pub fn in_place(session: &str) -> Result<bool, Refused> {
+    if supersedes(session)?.members.last().map(String::as_str) != Some(session) {
+        return Ok(false);
+    }
+    match close_kind(session)? {
+        None => return Ok(false),
+        Some(k) if k.as_deref() == Some("cancelled") => return Ok(false),
+        Some(_) => {}
+    }
+    let keys = run(&["context", "list", "--", session])?;
+    Ok(keys
+        .as_array()
+        .is_some_and(|ks| !ks.iter().any(|k| k.as_str() == Some(CARRIED_BY))))
 }
 
 /// The context key a `/coordinate` carry writes in the run it carried, naming

@@ -51,9 +51,10 @@
 #     saying so
 #   settle refuses a coordinator on each ground reserved for the owner, and
 #     refuses the run that took its place through koto's fence on the same
-#     ones; that run settles a question with no such ground, and is refused
-#     on one a session of another tree recorded. A ground recorded above the
-#     settling session doesn't stop it
+#     ones, as it does after a second takeover; the new run settles a
+#     question with no such ground, and is refused on one a session of
+#     another tree recorded. A raiser may close its question past a ground
+#     its dispatcher passed it up on
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -682,15 +683,19 @@ while read -r g q by; do
     else fail "before a takeover, boss's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
 done < "$T/grounded.tsv"
 
-# top is above boss and nothing has taken its place: its ground on a question
-# waiting on boss doesn't stop boss.
-a=$(grounded top changes-scope --basis "crew:${ABOVE#*/}")
-[ -n "$a" ] || fail "top's attempt: $(cat "$T/att.err")"
-koto decisions history "$ABOVE" 2>/dev/null | jq -e --arg a "$a" 'any(.entries[]; .session == "top" and .id == $a)' >/dev/null \
-    || fail "koto doesn't tie top's attempt to the question"
-settled "$ABOVE" boss
-if [ "$RC" -eq 0 ]; then pass "a ground recorded above the settling session leaves the settle to koto"
-else fail "boss's settle past top's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+# boss passed this one up to top on a ground, and crew, which raised it, then
+# closes it on a decision of top's that covers it. boss stands above crew, so
+# its ground doesn't stop crew; koto checks the basis.
+a=$(grounded boss changes-scope --basis "crew:${ABOVE#*/}")
+"$SHIRABE" question pass-up "$ABOVE" --in boss --ground changes-scope --attempt "$a" >"$T/up.out" 2>&1 \
+    || fail "boss's pass-up: $(cat "$T/up.out")"
+C_TOP=$(koto decisions record top --kind judgment --outcome settled --subject what="which store" --by session 2>/dev/null \
+    | jq -r '.id // .decision.id // empty')
+"$SHIRABE" question settle "$ABOVE" --in crew --chosen SQLite --reason "top decided it" --basis "top:$C_TOP" \
+    >"$T/settle.out" 2>"$T/settle.err"
+RC=$?
+if [ "$RC" -eq 0 ]; then pass "a raiser closes its question past a ground its dispatcher passed it up on"
+else fail "crew's settle past boss's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
 
 BS=$(koto status boss 2>/dev/null | jq -r '.current_state')
 start boss2 --continues boss --supersede --expect-state "$BS"
@@ -711,13 +716,22 @@ else
     fail "boss2's settle of the plain question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 fi
 
+# A second takeover on top of the first.
+BS=$(koto status boss2 2>/dev/null | jq -r '.current_state')
+start boss3 --continues boss2 --supersede --expect-state "$BS"
+while read -r g q by; do
+    settled "$q" boss3
+    if holds "$g" "$by"; then pass "after a second takeover, settle refuses the newest coordinator on $g"
+    else fail "after a second takeover, boss3's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+done < "$T/grounded.tsv"
+
 # solo is in another tree; its attempt names the question, which ties it.
 a=$(grounded solo outward-facing --basis "crew:${ASIDE#*/}")
-settled "$ASIDE" boss2
+settled "$ASIDE" boss3
 if [ -n "$a" ] && holds outward-facing "solo:$a"; then
     pass "a ground recorded by a session outside the settling session's chain refuses the settle and is named"
 else
-    fail "boss2's settle past solo's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    fail "boss3's settle past solo's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

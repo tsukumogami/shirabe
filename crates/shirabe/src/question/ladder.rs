@@ -19,9 +19,10 @@
 //!   question. A `--basis` naming an owner answer must be one koto's
 //!   precedent read lists in the session's chain, verified; any other basis
 //!   is only shape-checked. A question whose history holds a ground reserved
-//!   for the owner, recorded by the session or one below it on the
-//!   raiser's or addressee's dispatch chain, is refused: it
-//!   is passed up, not settled. A ground nobody recorded can't be checked.
+//!   for the owner is refused, whoever recorded it: it is passed up, not
+//!   settled. Only a ground recorded above the settling session, by a run
+//!   nothing has replaced, leaves the settle to koto. A ground nobody recorded
+//!   can't be checked.
 //! - `seen` marks an owner's answer given at or below the session as read:
 //!   one `judgment` whose basis names the answer. The answer is not changed,
 //!   and a second `seen` adds nothing.
@@ -31,7 +32,7 @@
 //! passed through as exit 4. What shirabe checks itself it checks before
 //! any koto write, exit 1.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
@@ -575,16 +576,79 @@ fn on_question_chains(h: &History, session: &str) -> Result<BTreeMap<String, boo
     Ok(cache)
 }
 
-/// A ground that reserves `h`'s question for the owner, recorded by
-/// `session` or a session below it on the question's chains
-/// (`on_question_chains`): the `ground: <g>` part of the reason of an
-/// attempt tied to the question or of a pass-up of it, read with
-/// `koto decisions show`. Returns the ground and the entry (`<s>:<id>`). An
-/// attempt koto lists as reversed or refused, and a pass-up it does not
-/// count, are skipped; one whose standing koto does not print counts. An
-/// entry by a session off those chains is skipped without a koto read.
-fn reserved_ground(h: &History, session: &str) -> Result<Option<(String, String)>, Failure> {
+/// A ground that reserves a question for the owner, as an entry of its
+/// history records it.
+struct Reserved {
+    ground: String,
+    /// The entry, `<session>:<id>`.
+    by: String,
+    /// Whether the entry's session is the settling one or below it on the
+    /// question's chains.
+    below: bool,
+}
+
+/// The reserved ground in a decision's reason, its `ground: <g>` part, from
+/// what `koto decisions show` printed.
+fn ground_in(shown: &Value) -> Option<&str> {
+    shown
+        .pointer("/decision/reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .split("; ")
+        .filter_map(|part| part.strip_prefix("ground: "))
+        .find(|g| GROUNDS.contains(g))
+}
+
+/// The sessions koto's record shows above `session` on its own dispatch
+/// chain. The walk ends at the first link that is missing or can't be read,
+/// so a session it doesn't reach isn't above.
+fn dispatchers_of(session: &str) -> BTreeSet<String> {
+    let mut above = BTreeSet::new();
+    let mut cur = session.to_string();
+    for _ in 0..MAX_CHAIN {
+        if !name_ok(&cur) {
+            break;
+        }
+        let Ok(o) = koto::run(&["session", "origin", "--", &cur]) else {
+            break;
+        };
+        if o.pointer("/origin/state").and_then(Value::as_str) != Some("dispatched") {
+            break;
+        }
+        match o.pointer("/origin/dispatcher").and_then(Value::as_str) {
+            Some(d) if d != session && above.insert(d.to_string()) => cur = d.to_string(),
+            _ => break,
+        }
+    }
+    above
+}
+
+/// A ground that reserves `h`'s question for the owner: the `ground: <g>`
+/// part of the reason of an attempt tied to the question or of a pass-up of
+/// it, read with `koto decisions show`. An attempt koto lists as reversed or
+/// refused, and a pass-up it does not count, are skipped; one whose standing
+/// koto does not print counts.
+///
+/// The ground holds whoever recorded it. A session the walk of the
+/// question's chains (`on_question_chains`) doesn't tie to `session` is no
+/// exception: after a takeover the raiser's origin still names the run that
+/// was taken over, so the raiser's own ground is one of those. The one
+/// exception is a ground recorded by a session above `session`
+/// (`dispatchers_of`) that no run has replaced (`koto::in_place`), which
+/// leaves the settle to koto: a raiser may close its own question on an
+/// owner answer it already has, though its dispatcher passed the question up
+/// on a ground. A replaced run gets no exception, since it may be `session`'s
+/// own predecessor: a run can be dispatched by the one it takes over from.
+/// Whatever koto can't show, a failed read included, leaves the ground
+/// standing.
+///
+/// Every counted entry costs one read, at most [`koto::READ_POOL`] at a time,
+/// and none costs a walk: the settling session's own chain is walked once,
+/// and only when a ground was found off the question's chains. An entry that
+/// can't be read stops the settle, named, since it may hold a ground.
+fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failure> {
     let chains = on_question_chains(h, session)?;
+    let mut due: Vec<(&str, &str)> = Vec::new();
     for e in h.entries() {
         let entry = e.get("entry").and_then(Value::as_str);
         let counts = match entry {
@@ -598,27 +662,44 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<(String, String)
         if !counts {
             continue;
         }
-        let (Some(es), Some(id)) = (
-            e.get("session").and_then(Value::as_str),
-            e.get("id").and_then(Value::as_str),
-        ) else {
+        let of = |f: &str| e.get(f).and_then(Value::as_str).unwrap_or("");
+        let (es, id) = (of("session"), of("id"));
+        if !name_ok(es) || !decision_id_ok(id) {
+            return Err(Failure::refused(
+                "ground",
+                format!("the question's history holds an entry koto can't be asked about, session {es:?} id {id:?}: it may hold a ground that reserves the question for the owner, so {session} does not settle it"),
+            ));
+        }
+        due.push((es, id));
+    }
+    let shown = koto::pooled(&due, koto::READ_POOL, |(es, id)| {
+        koto::run(&["decisions", "show", "--", es, id])
+    });
+    let mut above = None;
+    for ((es, id), shown) in due.into_iter().zip(shown) {
+        let shown = shown.map_err(|r| {
+            let mut f = Failure::from(r);
+            f.message = format!(
+                "{} (reading {es}:{id}, an entry of the question's history that may hold a ground reserved for the owner)",
+                f.message
+            );
+            f
+        })?;
+        let Some(ground) = ground_in(&shown) else {
             continue;
         };
-        if !name_ok(es) || !decision_id_ok(id) || chains.get(es) != Some(&true) {
-            continue;
-        }
-        let shown = koto::run(&["decisions", "show", "--", es, id])?;
-        let reason = shown
-            .pointer("/decision/reason")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        for part in reason.split("; ") {
-            if let Some(g) = part.strip_prefix("ground: ") {
-                if GROUNDS.contains(&g) {
-                    return Ok(Some((g.to_string(), format!("{es}:{id}"))));
-                }
+        let below = chains.get(es) == Some(&true);
+        if !below {
+            let above = above.get_or_insert_with(|| dispatchers_of(session));
+            if above.contains(es) && koto::in_place(es).unwrap_or(false) {
+                continue;
             }
         }
+        return Ok(Some(Reserved {
+            ground: ground.to_string(),
+            by: format!("{es}:{id}"),
+            below,
+        }));
     }
     Ok(None)
 }
@@ -799,11 +880,16 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     // A ground reserves the choice for the owner. A moot close makes no
     // choice, so it is not stopped by one.
     if !i.moot {
-        if let Some((ground, by)) = reserved_ground(&h, i.session)? {
+        if let Some(Reserved { ground, by, below }) = reserved_ground(&h, i.session)? {
             let moot = moot_command(identity, i.session);
+            let place = if below {
+                format!("at or below {}", i.session)
+            } else {
+                format!("in a session koto's record doesn't tie to {}", i.session)
+            };
             return Err(Failure::refused(
                 "ground",
-                format!("{identity} carries the ground {ground}, recorded by {by} at or below {}: that ground reserves the question for the owner, so {} does not settle it. Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>). If the person ruled the question moot, close it choosing no option: {moot}", i.session, i.session, i.session),
+                format!("{identity} carries the ground {ground}, recorded by {by} {place}: that ground reserves the question for the owner, so {} does not settle it. Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>). If the person ruled the question moot, close it choosing no option: {moot}", i.session, i.session),
             )
             .with("ground", json!(ground))
             .with("recorded_by", json!(by))
