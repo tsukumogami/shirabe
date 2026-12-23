@@ -34,7 +34,8 @@
 #      withdrawn: the row stays, its Next saying so, and a person ends it.
 #   2. a retry with `retry_from: any` runs anywhere; one with
 #      `harness_session` runs only in that harness session
-#      (CLAUDE_CODE_SESSION_ID), and elsewhere the row says it waits on it.
+#      (CLAUDE_CODE_SESSION_ID), and elsewhere the row says it waits on it:
+#      a settle that stopped before it knew which koto session to write to.
 #   3. the retry, bounded. Only the question command's own exits are read,
 #      never koto's: 0 written, 7 already recorded, 10 still not recorded
 #      (its cause kept), 6 the write's outcome unknown, anything else a
@@ -172,7 +173,7 @@ rows() {
 next_line() { # next_line <state> <label>
     case "$1" in
         waiting_session)
-            printf 'nothing to do while the session you answered in is open: your answer (%s) is kept and that session records it; if that session has ended, you are asked again through /shirabe:pending' "$2" ;;
+            printf 'nothing to do while the session that settled this question is open: its answer (%s) is kept and that session records it; if that session has ended, tell the coordinator' "$2" ;;
         withdrawn)
             printf 'koto shows this question withdrawn while your answer (%s) was owed: tell the coordinator whether your answer still stands' "$2" ;;
         needs_person)

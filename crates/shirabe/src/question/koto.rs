@@ -142,8 +142,9 @@ pub const FLEET_READ_TIMEOUT: Duration = Duration::from_secs(25);
 /// koto's combined read, `decisions open --person <person> --at <position>
 /// --format v1`: the open questions in the position's tree across machines,
 /// with every part it couldn't read. Held to `cap` (from
-/// [`fleet_read_timeout`]) rather than [`CALL_TIMEOUT`], and never given the read-deadline flag, since koto
-/// keeps its own deadlines for this read.
+/// [`fleet_read_timeout`]) rather than [`CALL_TIMEOUT`]. A listing leaves the
+/// read-deadline flag off and takes koto's own deadlines; `answer`, which
+/// can't go on without the read, passes it through [`fleet_read_within`].
 pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, Refused> {
     let person_arg = format!("--person={person}");
     let at_arg = format!("--at={position}");

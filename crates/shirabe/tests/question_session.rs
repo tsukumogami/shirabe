@@ -1682,7 +1682,7 @@ fn a_keyless_answer_is_refused_when_the_combined_read_fails() {
 }
 
 #[test]
-fn a_keyless_answer_to_an_unlisted_question_is_refused_when_part_of_the_tree_went_unread() {
+fn a_keyless_answer_to_an_unlisted_question_is_left_owed_when_part_of_the_tree_went_unread() {
     let s = Standin::new();
     let mut c = answer_across(&s, "here", Value::Null);
     s.fleet(

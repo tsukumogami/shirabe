@@ -772,7 +772,7 @@ def changes_of($written):
           status: ("owner answered; not recorded in koto"
                    + (if .fact != null and (.fact.status // "") == "ok" then
                         (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
-                        + (if .fact.state == "waiting_session" then "; its retry waits on the session the owner answered in"
+                        + (if .fact.state == "waiting_session" then "; its retry waits on the session that settled it"
                            elif .fact.state == "withdrawn" then "; koto shows it withdrawn while the answer was owed"
                            elif .fact.state == "unconfirmed" then "; recorded, not yet confirmed"
                            else "" end)

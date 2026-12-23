@@ -151,7 +151,7 @@ bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
 hist "$QA" true
 f=$(CLAUDE_CODE_SESSION_ID=h-other retry)
 eq "a retry isn't run from another harness session" "waiting_session 0" "$(jq -r .state <<<"$f") $(answers)"
-case "$(next_of "$QA")" in "nothing to do while the session you answered in is open"*) ok "  ... and its row says what it waits on" ;; *) bad "  ... and its row says what it waits on" "$(next_of "$QA")" ;; esac
+case "$(next_of "$QA")" in "nothing to do while the session that settled this question is open"*) ok "  ... and its row says what it waits on" ;; *) bad "  ... and its row says what it waits on" "$(next_of "$QA")" ;; esac
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 eq "  ... it runs from the one it belongs to" "recorded 1" "$(jq -r .state <<<"$f") $(answers)"
 
