@@ -150,12 +150,16 @@
 #           asked for;
 #         - when the next result passed with commands skipped, each of them
 #           appears as a code span holding its id followed by `skipped`, so
-#           the line never lets a skipped check read as a passed one. That
-#           mention doesn't name the command as failed: one that failed in
-#           attempt n and was skipped in the next is named for both;
-#         - no command reads as a pass it didn't make: `<id>` followed by
-#           `passed` is refused for a failed command before the line reaches
-#           attempt n+1, and for a skipped one after it;
+#           the line never lets a skipped check read as a passed one;
+#         - a mention followed by `skipped` or `passed` doesn't name a command
+#           as failed, so one that failed in attempt n and was skipped or
+#           passed in the next is named for both;
+#         - no command is called passed (`<id>` followed by `passed`) when it
+#           passed in neither attempt n nor the next result, whatever that
+#           result was; with no next result on record, nothing is refused
+#           here. The rule doesn't ask which attempt the words are about: a
+#           line is prose, and where it turns from one attempt to the next
+#           can't be read reliably;
 #         - no absolute path (a token starting / or ~/ after the line's start,
 #           whitespace, a backtick, (, [, =, or a quote, or a drive-letter
 #           path): log paths stay out of the body, which may be public.
@@ -841,6 +845,10 @@ verification_section() {
 RERUN_DEFS='
 def clean: tostring | gsub("`"; "") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
 def spans: [scan("`[^`]*`") | .[1:-1] | clean];
+# mentions is each code span, in order, with the word after it when that is
+# skipped or passed.
+def mentions: [match("`([^`]*)`(?:\\s+(skipped|passed)\\b)?"; "gi")
+    | {id: (.captures[0].string // "" | clean), word: (.captures[1].string // "" | ascii_downcase)}];
 def lead: sub("^\\s+"; "") | sub("^[-*]\\s+"; "");
 def hexes: [scan("[0-9A-Fa-f]{7,}") | ascii_downcase];
 def abspath:
@@ -852,6 +860,8 @@ def word:
     if ((.commands // []) | any(.[]; .timed_out == true)) then "timed out"
     elif .status == "done" and ((.commands // []) | all(.[]; skipped or (.exit_status == 0 and .timed_out != true))) then "passed"
     else "failed" end;
+def passes: [(.commands // [])[] | select((skipped | not) and .exit_status == 0 and .timed_out != true) | .id | strings | clean];
+def ids: [(.commands // [])[] | .id | strings | clean | select(. != "")];
 def dedupe: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
 def render:
     "Re-run attempt \(.n) at `\(.H[0:12])`"
@@ -873,13 +883,15 @@ $S[0] as $sessions
 | ([$E[] | select(.head == $H and .merge_base == $M and .attempt == $n + 1)] | .[0]) as $nx
 | ([$E[] | select(.head == $H and .merge_base == $M and .attempt > $n)] | length == 0) as $last
 | ([($e.commands // [])[] | .log | strings]) as $elogs
-| (if $nx != null then ($nx | word)
+| (if $nx != null then $nx
    elif $last and ($s.results | type) == "object"
         and $s.results.head == $H and $s.results.merge_base == $M
         and ([($s.results.commands // [])[] | .log | strings]
              | any(.[]; . as $l | $elogs | any(.[]; . as $r | $l | endswith("/" + $r))) | not)
-   then ($s.results | word)
-   else null end) as $next
+   then $s.results
+   else null end) as $res
+| (if $res == null then null else ($res | word) end) as $next
+| (if $res == null then [] else (($e | ids) + ($res | ids) | dedupe) - ($e | passes) - ($res | passes) end) as $nopass
 | (if $nx == null and $next == "passed"
    then ([($s.results.commands // [])[] | select(skipped) | .id | strings | clean | select(. != "")] | dedupe)
    else [] end) as $skipped
@@ -892,7 +904,7 @@ $S[0] as $sessions
 | {n: $n, H: $H, short: false,
    what: ("attempt \($n) at \($H[0:12])" + (if $multi then " (session \($s.session))" else "" end)),
    add: ("Re-run attempt \($n) at `\($H[0:12])`: `<id>` failed; reason `<reason>`" + (if $next then "; attempt \($n + 1) \($next)" + ([$skipped[] | ", `\(.)` skipped"] | join("")) + "." else "." end)),
-   ids: [$fails[] | .id], fails: $fails, reason: $reason, next: $next, skipped: $skipped}
+   ids: [$fails[] | .id], fails: $fails, reason: $reason, next: $next, skipped: $skipped, nopass: $nopass}
 '
 # A recorded line is read in the shape render writes: the attempt, 7 to 40
 # hex of its head, then, each optional, the failed ids with their outcome,
@@ -910,6 +922,7 @@ $R[0][] as $l
    ids: ([($c.f // "") | scan("`([^`]+)`") | .[0] | clean] | dedupe),
    fails: [], reason: (($c.r // "") | clean), next: $c.w,
    skipped: ([($c.sk // "") | scan("`([^`]+)`") | .[0] | clean] | dedupe)}
+| .nopass = .skipped
 '
 RERUN_CHECK='
 $LN[0] as $lines
@@ -921,6 +934,7 @@ $LN[0] as $lines
 | ($x.reason) as $reason
 | ($x.next) as $next
 | ($x.skipped) as $skipped
+| ($x.nopass) as $nopass
 | [$lines[] | select(lead | ascii_downcase | test("^re-run attempt\\s+\($n)([^0-9]|$)"))
             | select(hexes | any(.[]; . as $y | ($H | startswith($y)) or ($x.short and ($y | startswith($H)))))] as $cands
 | if ($cands | length) == 0 then
@@ -929,27 +943,14 @@ $LN[0] as $lines
     [$cands[] as $L
      | [ (if ($L | abspath) then "the re-run line for \($what) holds an absolute path; log paths stay out of the PR body, which may be public, so name each command by its id only" else empty end),
          ($ids[] as $id
-          # A command that failed and was then skipped is named twice: its
-          # skipped mention does not say that it failed.
-          | ($L | gsub("`[^`]+`\\s+skipped"; "skipped"; "i")) as $L
-          | if ($L | spans | any(.[]; . == $id)) then empty
-            elif ($L | index($id)) != null then "the re-run line for \($what) has command id \($id) outside a code span; write it in backticks"
-            else "the re-run line for \($what) names no failed command \($id); add its id in a code span" end),
-         # Attempt n is what the line says before its last "attempt n+1",
-         # and the next result is what it says after.
-         (($L | gsub("\\s+"; " ") | ascii_downcase) as $T
-          | "attempt \($n + 1)" as $sep
-          # split, not rindex: jq 1.7 answers rindex in bytes and slices in
-          # characters, so a non-ASCII reason would move the cut.
-          | ($T | split($sep)) as $parts
-          | (if ($parts | length) < 2 then $T else ($parts[:-1] | join($sep)) end) as $before
-          | (if ($parts | length) < 2 then "" else $parts[-1] end) as $after
-          | ($ids[] as $id
-             | if ($before | index("`\($id | ascii_downcase)` passed")) != null
-               then "the re-run line for \($what) says command \($id) passed in attempt \($n), where it did not; write what it did: `\($id)` failed, or timed out" else empty end),
-            ($skipped[] as $id
-             | if ($after | index("`\($id | ascii_downcase)` passed")) != null
-               then "the re-run line for \($what) says command \($id) passed in attempt \($n + 1), which skipped it; write only: `\($id)` skipped" else empty end)),
+          # A command that failed and then was skipped or passed is named
+          # twice: neither of those mentions says that it failed.
+          | if ($L | mentions | any(.[]; .id == $id and .word == "")) then empty
+            elif ($L | gsub("`[^`]*`"; "") | index($id)) != null then "the re-run line for \($what) has command id \($id) outside a code span; write it in backticks"
+            else "the re-run line for \($what) names no failed command \($id); add its id in a code span, with failed or timed out after it" end),
+         ($nopass[] as $id
+          | if ($L | mentions | any(.[]; .word == "passed" and (.id | ascii_downcase) == ($id | ascii_downcase)))
+            then "the re-run line for \($what) calls command \($id) passed, and the record of attempt \($n) and the next one shows no pass of it; write what it did" else empty end),
          (if $reason == "" then empty
           elif ($L | spans | any(.[]; . == $reason)) then empty
           elif ($L | clean | index($reason)) != null then "the re-run line for \($what) has its reason outside a code span; write it in backticks"

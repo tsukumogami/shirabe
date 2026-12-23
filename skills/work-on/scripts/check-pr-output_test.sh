@@ -1769,23 +1769,43 @@ FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `unit` skipped
 run --rerun-record --session s-skipself
 rr_case "--rerun-record: a command named as failed and then as skipped passes" 0 "records every verification re-run"
 # A pass that didn't happen, claimed for the failed command or a skipped one.
+# rr_claim <want> <text after "Re-run attempt 1 at `fedcba9`: "> <name> <needle>
+rr_claim() {
+    FAKE_GH_BRANCH_JSON=$(rr_body 'Re-run attempt 1 at `fedcba9`: '"$2")
+    run --rerun-record --session s-skip
+    rr_case "--rerun-record: $3" "$1" "$4"
+}
+RR_OK="records every verification re-run"
+RR_R='reason `flaky "net" test`'
 rr_skip s-skip 0
-FAKE_GH_BRANCH_JSON=$(rr_body 'Re-run attempt 1 at `fedcba9`: `unit` passed; reason `flaky "net" test`; attempt 2 passed, `signoff` skipped.')
-run --rerun-record --session s-skip
-rr_case "--rerun-record: a failed command called passed is refused" 1 "says command unit passed in attempt 1"
-FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `signoff` skipped, `signoff` passed.')
-run --rerun-record --session s-skip
-rr_case "--rerun-record: a command called both skipped and passed is refused" 1 "says command signoff passed in attempt 2"
-FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `unit` passed, `signoff` skipped.')
-run --rerun-record --session s-skip
-rr_case "--rerun-record: the failed command's real pass in the next attempt is accepted" 0 "records every verification re-run"
-# Many two-byte characters before attempt 2 don't move where the line is cut.
-FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"' (éééééééééééééééééééééééééééééé); attempt 2 passed, `unit` passed, `signoff` skipped.')
-run --rerun-record --session s-skip
-rr_case "--rerun-record: a real pass after non-ASCII text is accepted" 0 "records every verification re-run"
-FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"' (éééééééééééééééééééééééééééééé); attempt 2 passed, `signoff` passed, `signoff` skipped.')
-run --rerun-record --session s-skip
-rr_case "--rerun-record: a false pass after non-ASCII text is refused" 1 "says command signoff passed in attempt 2"
+rr_claim 1 '`unit` passed; '"$RR_R"'; attempt 2 passed, `signoff` skipped.' \
+    "a failed command called passed is refused" "names no failed command unit"
+rr_claim 1 "$RR_R"'; attempt 2 passed, `unit` passed, `signoff` skipped.' \
+    "a failed command named only by its later pass is refused" "names no failed command unit"
+rr_claim 1 '`unit` failed; '"$RR_R"'; attempt 2 passed, `signoff` skipped, `signoff` passed.' \
+    "a command called both skipped and passed is refused" "calls command signoff passed"
+rr_claim 1 '`unit` failed; '"$RR_R"'; attempt 2 passed, `signoff` skipped, `signoff` passed in attempt 2.' \
+    "a false pass before a second mention of the next attempt is refused" "calls command signoff passed"
+rr_claim 1 '`unit` failed; attempt 2 passed, `signoff` PASSED, `signoff` skipped; '"$RR_R"', as attempt 2 shows.' \
+    "a false pass is refused wherever the reason stands" "calls command signoff passed"
+rr_claim 0 '`unit` failed; '"$RR_R"'; attempt 2 passed, `unit` passed, `signoff` skipped.' \
+    "the failed command's real pass in the next attempt is accepted" "$RR_OK"
+rr_claim 0 '`unit` failed; '"$RR_R"'; attempt 2 passed: `unit` passed in attempt 2, `signoff` skipped.' \
+    "a real pass that names its attempt again is accepted" "$RR_OK"
+rr_claim 0 '`unit` failed, `unit` passed in attempt 2; '"$RR_R"' (éééééééé); attempt 2 passed, `signoff` skipped.' \
+    "a real pass said early, beside non-ASCII text, is accepted" "$RR_OK"
+rr_skip s-skip 1
+rr_claim 1 '`unit` failed; '"$RR_R"'; attempt 2 failed, `signoff` passed.' \
+    "a skipped command called passed beside a failed re-run is refused" "calls command signoff passed"
+rr_claim 1 '`unit` failed; '"$RR_R"'; attempt 2 failed, `unit` passed.' \
+    "a command that failed twice called passed is refused" "calls command unit passed"
+rr_claim 0 '`unit` failed; '"$RR_R"'; attempt 2 failed, `e2e` passed.' \
+    "a command that did pass, named beside a failed re-run, is accepted" "$RR_OK"
+rm -f "$KOTO_STUB_STORE/s-skip/verification_results.json"
+rr_claim 0 '`unit` failed; '"$RR_R"'; attempt 2 passed, `unit` passed.' \
+    "with no next result on record, a later pass is not judged" "$RR_OK"
+rr_claim 1 '`unit` passed; '"$RR_R"'.' \
+    "with no next result on record, the failure must still be named" "names no failed command unit"
 rr_skip s-skip 1
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_LINE")
 run --rerun-record --session s-skip
