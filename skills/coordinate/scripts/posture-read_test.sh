@@ -27,9 +27,9 @@
 # isn't on PATH, and every failed lookup (no niwa, a non-zero exit, empty or
 # malformed output, values outside niwa's vocabularies, a hang) and
 # not-dispatched and record-unusable reading as with no grant; the sealed
-# token and its detail, with source=grant on the steps the grant decided; the
-# narrowing rows of a 300-entry record read inside the default bound with no
-# entry read, and a read past the bound named as one.
+# token and its detail, with source=grant on the steps the grant decided.
+# Also the narrowing rows of a 300-entry record read inside the default bound
+# with no entry read, and a read past the bound named as one.
 #
 # Usage: bash skills/coordinate/scripts/posture-read_test.sh
 set -uo pipefail
