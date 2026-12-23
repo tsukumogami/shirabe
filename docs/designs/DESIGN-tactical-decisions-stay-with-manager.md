@@ -491,9 +491,9 @@ and writes nothing, when:
 - the question asks for review of the manager's own work or of an unconfirmed result.
 
 For these refusals the command reads every reserved ground on every counted attempt and
-pass-up of the question, not only the first. An entry that can't be read, or that carries
-a reserved ground and can't be tied to the caller, refuses the return. No flag sets a
-refusal aside.
+pass-up of the question, not only the first. An entry that can't be read, or that
+carries a reserved ground and can't be tied to a session on the raiser's dispatcher
+chain, refuses the return. No flag sets a refusal aside.
 
 Otherwise the command closes the question with koto's moot.
 The reason starts with this sentence, which the command writes:
@@ -739,7 +739,7 @@ guidance for runs resumed on an older template.
 Changes 2 and 4 to 8 edit the coordinate template or the scripts it runs. They start
 once both the first code pull request and the second issue of draft #2901's plan have
 merged. Change 1 is text only and change 3 touches no coordinate file, so neither waits
-for it.
+for it. Change 3 still ships with change 2 or after it.
 
 ## Security Considerations
 
