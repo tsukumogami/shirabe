@@ -52,6 +52,7 @@ stateDiagram-v2
     closing_check --> ci_monitor : closing_status: pushed, gates.worktree_closed.exit_code: 3
     closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 1
     closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 2
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: -1
     closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 3
     context_injection --> take_issue : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, status: completed
     context_injection --> take_issue : gates.await_removals.exit_code: 0, status: override
@@ -84,8 +85,10 @@ stateDiagram-v2
     exit_closing --> validation_exit : gates.brief_written.exit_code: 0, gates.worktree_closed.exit_code: 0
     exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 1
     exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 2
+    exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: -1
     exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: 1, gates.worktree_closed.exit_code: 0
     exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: 2, gates.worktree_closed.exit_code: 0
+    exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: -1, gates.worktree_closed.exit_code: 0
     finalization --> implementation : finalization_status: issues_found
     finalization --> check_exit : finalization_status: check_unsatisfiable, gates.commit_convention.exit_code: 1
     finalization --> pr_precheck : cleanup_done: removed, design_diagram: updated, finalization_status: ready_for_pr, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true
@@ -211,6 +214,7 @@ stateDiagram-v2
     result_report --> closing_check : gates.brief_written.exit_code: 3
     result_report --> release_issue : gates.brief_written.exit_code: 1, outcome: blocked
     result_report --> release_issue : gates.brief_written.exit_code: 2, outcome: blocked
+    result_report --> release_issue : gates.brief_written.exit_code: -1, outcome: blocked
     resume_waiting --> analysis : gates.decide_resume.exit_code: 10
     resume_waiting --> implementation : gates.decide_resume.exit_code: 11
     resume_waiting --> introspection : gates.decide_resume.exit_code: 12

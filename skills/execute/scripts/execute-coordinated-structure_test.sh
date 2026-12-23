@@ -365,9 +365,11 @@ holds() { jq -e "$2" "$1" >/dev/null 2>&1; }
 
 CHECKS=(
 "the states are exactly the envelope's nine and the closing two|.states | keys == [\"closing_check\",\"coord_loop\",\"coord_merge_confirm\",\"coord_setup\",\"coord_verdict\",\"done_blocked\",\"done_error\",\"merged\",\"paused_awaiting_merges\",\"ready_awaiting_merge\",\"run_brief\"]"
-"a ready verdict goes to closing_check, and nothing else enters it but run_brief|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"closing_check\") | \$s] | sort == [\"coord_verdict\",\"run_brief\"]"
+"a ready or merged verdict goes to closing_check, and nothing else enters it but run_brief|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"closing_check\") | \$s] | unique == [\"coord_verdict\",\"run_brief\"]"
 "ready_awaiting_merge is entered only from run_brief and coord_merge_confirm|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"ready_awaiting_merge\") | \$s] | unique == [\"coord_merge_confirm\",\"run_brief\"]"
-"no closing gate can be overridden|[.states.closing_check.gates[], .states.run_brief.gates[]] | length == 3 and all(.overridable == false)"
+"no closing gate can be overridden|[.states.closing_check.gates[], .states.run_brief.gates[]] | length == 7 and all(.overridable == false)"
+"merged and ready_awaiting_merge add left and no_brief, and no other terminal does|[.states | to_entries[] | select(.value.terminal == true and .value.result.left == \"\${context.closing_left}\" and .value.result.no_brief == \"\${context.no_brief}\") | .key] | sort == [\"merged\",\"ready_awaiting_merge\"]"
+"no closing edge blocks a merged verdict|[.states.closing_check, .states.run_brief | .transitions[] | select(.target == \"done_blocked\") | .when[\"gates.verdict_merged.matches\"] == false] | length > 0 and all"
 "coord_setup is the initial state|.initial_state == \"coord_setup\""
 "no done_refused state is declared|.states | has(\"done_refused\") | not"
 "merged, ready_awaiting_merge, and paused_awaiting_merges are non-failure terminals|[.states.merged, .states.ready_awaiting_merge, .states.paused_awaiting_merges] | all(. != null and .terminal == true and ((.failure // false) == false))"
@@ -388,7 +390,7 @@ CHECKS=(
 "every edge into a terminal assigns a literal outcome|[.states as \$all | .states[] | (.transitions // [])[] | select(\$all[.target].terminal == true) | ((.context_assignments.outcome // \"\") | (length > 0 and (contains(\"\${\") | not) and (contains(\"{{\") | not)))] | length > 0 and all"
 "step and reason are assigned only as literals|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | to_entries[] | select(.key == \"step\" or .key == \"reason\") | .value | (contains(\"\${\") or contains(\"{{\"))] | any | not"
 "no assignment reads \${context. or \${gates.|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | .[] | (contains(\"\${context.\") or contains(\"\${gates.\"))] | any | not"
-"every terminal declares the full result map|[.states[] | select(.terminal == true) | (.result // {}) | keys == [\"body\",\"outcome\",\"pr\",\"reason\",\"recovered\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length == 5 and all"
+"every terminal declares the full result map|[.states[] | select(.terminal == true) | (.result // {}) | del(.left, .no_brief) | keys == [\"body\",\"outcome\",\"pr\",\"reason\",\"recovered\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length == 5 and all"
 "every terminal reads step and reason from context|[.states[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
 "every terminal reads body from context|[.states[] | select(.terminal == true) | .result.body == \"\${context.body}\"] | all"
 "every terminal reads recovered from context|[.states[] | select(.terminal == true) | .result.recovered == \"\${context.recovered}\"] | length == 5 and all"
@@ -491,7 +493,7 @@ mutate() { # mutate <label> <expected failing check> <perl substitution>
 
 mutate "a second edge into merged (from coord_verdict)" \
     "every edge into merged comes from coord_merge_confirm" \
-    's/(      - target: )coord_merge_confirm(\n        when:\n          gates.verdict_merged.matches: true)/${1}merged$2/'
+    's/(      - target: )closing_check(\n        when:\n          gates.verdict_merged.matches: true)/${1}merged$2/'
 mutate "a command gate on coord_merge_confirm" \
     "coord_merge_confirm declares no command gate" \
     's/(    gates:\n      confirmed_merged:\n)/$1        type: context-matches\n        key: confirm_verdict\n        pattern: x\n        overridable: false\n      confirm_exit:\n        type: command\n        command: "true"\n        overridable: false\n      confirmed_merged_2:\n/'

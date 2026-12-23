@@ -1014,15 +1014,18 @@ against its chain shape:
      key once and keeps the first value, and `carry` restores it into a
      replacement session, on single-pr as on coordinated.
    - **The run-end brief**, `brief/brief.md` in the run's own session, written
-     only by `scripts/run-close.sh write` at `run_brief`, after `closing_check`
-     found nothing stray, uncommitted or unpushed in this checkout. Both come
-     before the merge or `ready_awaiting_merge`; a pull request GitHub
-     reports `MERGED` by then skips both, which is every coordinated run given
-     `--merge`. `closing_check` deletes, commits and pushes nothing. No
-     reviewer sees a commit made there, so only a leftover that changes no
-     behaviour is committed. One that does, or a run told not to push, ends at
-     `done_blocked` (`execute:closing`) with that reason. A coordinated run checks the coordination checkout, not the
-     node worktrees.
+     at `run_brief` by `scripts/run-close.sh write`, after `closing_check` found
+     nothing stray, uncommitted or unpushed in this checkout. Both come before
+     the merge or `ready_awaiting_merge`, or, when the pull request had merged
+     by then (as in every coordinated run given `--merge`), before the confirm
+     read. A merged run never ends blocked on what is left: the result's `left`
+     names it, and so does the brief, written then with `handoff-brief.sh
+     write`. `no_brief` says why when none could be written. `closing_check`
+     deletes, commits and pushes nothing. No reviewer sees a commit made there,
+     so only a leftover that changes no behaviour is committed. One that does,
+     or a run told not to push, ends at `done_blocked` (`execute:closing`) with
+     that reason. Only the checkout this run is in is checked: not a node's
+     worktree, nor that of a step of a group.
    - **Declared build output**, the paths a repository's verification map
      lists in `build_output`, removed from each recorded worktree only at the
      run's successful end, by `build-output-end.sh` from the `merged` and

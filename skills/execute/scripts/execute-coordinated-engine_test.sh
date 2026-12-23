@@ -382,6 +382,18 @@ if grep -qE '^  (closing_check|run_brief):$|target: (closing_check|run_brief)' "
 fi
 ready_run rbefore
 expect_terminal rbefore ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+ct_case merged-before-closing
+fixture mbefore
+CT_COORD_STATE=MERGED
+ct_write_db
+if open_run mbefore true; then
+    for key in closing_baseline closing_head closing_brief_head brief/brief.md; do
+        k context remove execute-mbefore "$key" >/dev/null 2>&1
+    done
+    tick execute-mbefore --with-data '{"loop_exit":"done","loop_line":"done:merged"}' --no-cleanup
+fi
+expect_terminal mbefore merged outcome=merged "pr=$COORD_URL"
 TPL="$NOW_TPL"
 
 # --- paused_awaiting_merges -------------------------------------------------------
@@ -647,15 +659,17 @@ fi
 
 # Hold a run at coord_merge_confirm: held first at coord_verdict (home_repo
 # gone, so the verdict's record script exits 64), then walked along the
-# declared edge into coord_merge_confirm, whose confirm read exits 64 for the
-# same reason and stops the tick there.
+# declared edge into closing_check. The checkout is closed and its brief written
+# (finish), so a tick goes on to coord_merge_confirm, whose confirm read exits
+# 64 for the same reason and stops the tick there.
 #
 # The walk takes the edge through its real input. verdict_merged is
 # overridable: false, and from koto 0.14 (koto#257) a directed hop across it is
 # refused unless the gate's current result satisfies the edge, so the verdict
 # the record script would have written, `merged`, goes into coord_verdict
 # first. A plain tick can't stand in for the hop: it re-runs the record script,
-# which clears the key before failing on the missing home_repo.
+# which clears the key before failing on the missing home_repo. Past
+# coord_verdict a plain tick is enough.
 ct_case confirm-overrides
 fixture cov2
 CT_COORD_STATE=MERGED
@@ -664,7 +678,8 @@ if open_run cov2 true; then
     k context remove execute-cov2 home_repo >/dev/null 2>&1
     finish cov2 "done:merged"
     printf 'merged' | k context add execute-cov2 coord_verdict >/dev/null 2>&1
-    k next execute-cov2 --to coord_merge_confirm --rationale probe --no-cleanup >"$CASE/next.json" 2>&1
+    k next execute-cov2 --to closing_check --rationale probe --no-cleanup >"$CASE/next.json" 2>&1
+    k next execute-cov2 --no-cleanup >>"$CASE/next.json" 2>&1
 fi
 if [ "$(state_of cov2)" = coord_merge_confirm ]; then
     k overrides record execute-cov2 --gate confirmed_merged --rationale probe >/dev/null 2>&1; r1=$?

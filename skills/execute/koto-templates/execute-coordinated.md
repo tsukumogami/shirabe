@@ -13,6 +13,8 @@
 # A run that ends with its pull requests ready passes closing_check and
 # run_brief first, as on execute.md: nothing stray, uncommitted or unpushed in
 # the coordination checkout, then the run-end brief (scripts/run-close.sh).
+# So does one whose coordination pull request merged, before the confirm
+# read; there, what is left is named and never ends the run as blocked.
 #
 # It shares the execute-<topic> session name with execute.md: koto-open.sh's
 # --attach-live refuses a live session built from the other template
@@ -915,6 +917,9 @@ states:
       waiting: "${context.waiting}"
       body: "${context.body}"
       recovered: "${context.recovered}"
+      # What the closing step left in the checkout, and why there is no brief.
+      left: "${context.closing_left}"
+      no_brief: "${context.no_brief}"
 
   paused_awaiting_merges:
     # no wait: terminal (references/template-waits.md)
@@ -1043,7 +1048,7 @@ This is the coordination checkout. An outline commit the loop left here is this 
 
 Then tick with no evidence, and the check runs again. A line `there before this run` is only for your information.
 
-`head-moved` means HEAD isn't the commit the verdict was read on, as after pushing a commit here. Submit `closing_status: pushed`, and koto reads the coordinated verdict again.
+`head-moved` means HEAD isn't the commit the verdict was read on, as after pushing a commit here. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and koto reads the coordinated verdict again.
 
 A run that was told not to push doesn't push to get past this. When that holds, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`
@@ -1051,9 +1056,10 @@ naming what is left and why; the run ends at `done_blocked` with
 `step=execute:closing`.
 
 When `koto context get {{SESSION_NAME}} coord_verdict` prints `merged`, the pull request has
-already landed, and nothing here ends the run as blocked. Move your own scratch to the
-job's scratch directory. Commit nothing and push nothing: a commit made now is in no
-pull request, and a push can bring back a branch the merge deleted. Leave every other
+landed, or its merge was called and is about to be confirmed, and nothing here ends the
+run as blocked. Move your own scratch to the job's scratch directory. Commit nothing and
+push nothing: a commit made now is in no pull request, and a push can bring back a
+branch the merge deleted. Leave every other
 file, change and commit where it is, and submit `closing_status: blocked` with
 `closing_detail` naming each one, or saying what the check couldn't tell. The run goes
 on to its brief and ends as merged, with that text in its result.
@@ -1129,6 +1135,8 @@ Nothing is left to start, and a node PR or the coordination PR is still unmerged
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh
 ```
+
+A merge that was called and not seen to land ends here too. Then the result's `left` and `no_brief`, read as at `merged`, may name what the closing step left in this checkout and why there is no brief: repeat them in your final report.
 
 Then clean each node worktree of the build output its repository declares. The run is already at its terminal, so nothing this finds changes the result above. Run it here in this coordination checkout: the script reads each node PR's CI itself and cleans a node's worktree only when that PR's CI is green (or its repository declares no hosted CI), so a node still waiting on CI keeps its tree, only when this checkout's `CLAUDE.local.md` turned the cleanup on, and exits 0 whatever it finds. Run it exactly as written, and relay any line that says something was removed or failed:
 

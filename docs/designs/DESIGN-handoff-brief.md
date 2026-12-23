@@ -634,10 +634,15 @@ R9 orders the closing step before the brief; R22 forbids a second format.
 
 Placement inside a run came later, with #3001 (R24): `scripts/run-close.sh`
 wraps both scripts, and `closing_check` with a brief gate behind it sits in
-front of each ending a finished /work-on or /execute run can reach. Blocked
-endings get no brief: the result already carries the reason, and a brief there
-would describe a worktree the closing step had just refused. The endings
-without one are listed in `references/handoff-brief.md`.
+front of each ending a finished /work-on or /execute run can reach, a pull
+request that had already merged included. Landed work never ends as blocked
+over a leftover: the brief and the run's result name it, and nothing is
+deleted, committed or pushed.
+
+These endings get no brief. A blocked run hands its reason back in its result,
+and whoever takes it up starts from that. A parked run (waiting or paused)
+isn't over: the same session or its successor goes on from koto's record. A
+child run's parent writes the brief, for the checkout the parent runs in. `references/handoff-brief.md` lists them.
 
 #### Chosen: a separate closing-step script and four fixed sections
 

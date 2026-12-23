@@ -7258,7 +7258,7 @@ behaviour: don't commit it here, stop as below and name it.
 Then tick with no evidence, and the check runs again. A line `there before this run`
 is only for your information.
 
-`head-moved` means HEAD isn't the commit CI passed on, as after pushing a commit here.
+`head-moved` means HEAD isn't the commit CI passed on, as after pushing a commit here. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back.
 Submit `closing_status: pushed`, and the run watches CI on it.
 
 A run that was told not to push doesn't push to get past this. When that holds, or

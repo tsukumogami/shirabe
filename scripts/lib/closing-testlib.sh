@@ -31,29 +31,37 @@ closed_run() {
 
 before_closing() {
     awk '
-        function outcome() {
-            if (!owed) return
-            print "        context_assignments:"
-            print "          outcome: ready-awaiting-merge"
-            owed = 0
+        # An edge into closing_check is held until its verdict is read.
+        function release(    i, to) {
+            if (!held) return
+            to = verdict == "merged" ? (coord ? "coord_merge_confirm" : "merge_confirm") \
+                : verdict == "mergeable" ? "merge_attempt" : "ready_awaiting_merge"
+            print "      - target: " to
+            for (i = 1; i < held; i++) print edge[i]
+            if (to == "ready_awaiting_merge") {
+                print "        context_assignments:"
+                print "          outcome: ready-awaiting-merge"
+            }
+            held = 0
+            verdict = ""
         }
-        /^---$/ { fences++; outcome(); drop = 0; print; next }
+        /^---$/ { release(); fences++; drop = 0; print; next }
         fences == 1 && /^  [a-z_]+:$/ {
-            outcome()
-            state = $1
-            drop = (state == "closing_check:" || state == "run_brief:")
+            release()
+            coord = ($1 == "coord_verdict:")
+            drop = ($1 == "closing_check:" || $1 == "run_brief:")
         }
         fences >= 2 && /^## / { drop = ($2 == "closing_check" || $2 == "run_brief") }
         drop { next }
-        owed && /^      [-#]/ { outcome() }
-        fences == 1 && /^      - target: closing_check$/ {
-            # merge_route leads here twice: to merge, then to wait.
-            if (state == "merge_route:" && !merging++) {
-                print "      - target: merge_attempt"
-            } else {
-                print "      - target: ready_awaiting_merge"
-                owed = 1
+        held && /^ ? ? ? ? ? ?[^ ]/ { release() }
+        fences == 1 && /^      - target: closing_check$/ { held = 1; next }
+        held {
+            if ($0 ~ /verdict_[a-z]+\.matches: true$/) {
+                verdict = $1
+                sub(/^gates\.verdict_/, "", verdict)
+                sub(/\.matches:$/, "", verdict)
             }
+            edge[held++] = $0
             next
         }
         { print }

@@ -542,6 +542,7 @@ A run doesn't follow that order by hand. Its template stops it, and
 | `/work-on`, on its way to `done` or `done_already_complete` | `closing_check` | `result_report` |
 | `/work-on`, on its way to `validation_exit` | `exit_closing` | `exit_closing` |
 | `/execute`, before it merges or ends at `ready_awaiting_merge` | `closing_check` | `run_brief` |
+| `/execute`, on its way to `merged` when the pull request had already merged | `closing_check` | `run_brief` |
 
 The check blocks on what `closing-step.sh` names, and on a tracked file with a
 change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
@@ -555,6 +556,16 @@ No reviewer sees a commit made at the check, so only a leftover that changes no
 behaviour is committed there. Anything else ends the run as blocked. A pull
 request merged at HEAD closes the run even when the merge deleted its branch.
 
+A pull request can be merged before `/execute` reaches its end, and always is on
+a coordinated run with `--merge`, whose loop merges the coordination pull request
+first. The work has landed, so that run never ends as blocked. The agent moves its own
+scratch away and commits and pushes nothing. Anything else stays where it is,
+and the brief and the result's `left` name it. `run-close.sh write` refuses while
+something is left, so there the brief is written with `handoff-brief.sh write`. It
+names the merged pull request only when it was merged at HEAD. When no brief can
+be written, as with GitHub down or the worktree gone, the result's `no_brief`
+says why.
+
 The brief is written with `run-close.sh write <session> <reasoning-file>`,
 which runs the check again first. It has no `--keep-record`: with no path set,
 no keep record is written.
@@ -567,12 +578,10 @@ These endings get neither, each for its own reason:
   unpushed commit it describes.
 - `done_waiting`, `paused_for_review` and `paused_awaiting_merges`: the run
   isn't over. The same session or its successor goes on from koto's record.
-- a pull request already merged when `/execute` reaches its end: the work has
-  landed and its branch may be gone. A coordinated run with `--merge` always
-  ends this way, since its loop merges the coordination pull request before the
-  run's verdict.
-- `skipped_due_to_dep_failure`, and any child run: its parent owns the
-  worktree, checks it and writes the brief.
+- `skipped_due_to_dep_failure`, and any child run: its parent checks the
+  checkout the parent runs in and writes the brief. A child in a worktree of
+  its own, which is a coordinated node or a step of a group, isn't covered:
+  nothing checks that worktree, and the brief doesn't name what is in it.
 - `/execute`'s `done`: only a run opened on an older template reaches it.
 
 ## The brief at a run's end

@@ -2215,6 +2215,9 @@ states:
       repos: "${context.repos}"
       resume: "${context.resume}"
       waiting: "${context.waiting}"
+      # What the closing step left in the checkout, and why there is no brief.
+      left: "${context.closing_left}"
+      no_brief: "${context.no_brief}"
 
   done:
     # Legacy. No transition reaches it any more; it stays declared so a
@@ -2836,7 +2839,7 @@ Push with `{{PLUGIN_ROOT}}/skills/execute/scripts/push-and-record.sh {{SESSION_N
 
 Then tick with no evidence, and the check runs again. A line `there before this run` is only for your information.
 
-`head-moved` means HEAD isn't the commit the verdict was read on, as after pushing a commit here. Submit `closing_status: pushed`, and the run watches CI on it and reads a new verdict.
+`head-moved` means HEAD isn't the commit the verdict was read on, as after pushing a commit here. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run watches CI on it and reads a new verdict.
 
 A run that was told not to push doesn't push to get past this. When that holds, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`
@@ -2844,9 +2847,10 @@ naming what is left and why; the run ends at `done_blocked` with
 `step=execute:closing`.
 
 When `koto context get {{SESSION_NAME}} merge_verdict` prints `merged`, the pull request has
-already landed, and nothing here ends the run as blocked. Move your own scratch to the
-job's scratch directory. Commit nothing and push nothing: a commit made now is in no
-pull request, and a push can bring back a branch the merge deleted. Leave every other
+landed, or its merge was called and is about to be confirmed, and nothing here ends the
+run as blocked. Move your own scratch to the job's scratch directory. Commit nothing and
+push nothing: a commit made now is in no pull request, and a push can bring back a
+branch the merge deleted. Leave every other
 file, change and commit where it is, and submit `closing_status: blocked` with
 `closing_detail` naming each one, or saying what the check couldn't tell. The run goes
 on to its brief and ends as merged, with that text in its result.
@@ -2951,6 +2955,8 @@ The PR is ready, and the run did not merge it. The result's `reason` names why: 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh
 ```
+
+A merge that was called and not seen to land ends here too. Then the result's `left` and `no_brief`, read as at `merged`, may name what the closing step left in this checkout and why there is no brief: repeat them in your final report.
 
 Then clean the run's worktree of the build output its repository declares. The run is already at its terminal, so nothing this finds changes the result above. The script reads the PR's CI itself and cleans only when it is green (or the repository declares no hosted CI), only when the workspace turned the cleanup on, and exits 0 whatever it finds. Run it exactly as written, and relay any line that says something was removed or failed:
 
