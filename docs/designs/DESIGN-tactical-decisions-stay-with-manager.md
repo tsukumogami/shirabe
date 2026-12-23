@@ -439,7 +439,7 @@ present ones so that stored bytes of existing questions don't change:
 | Key | Values |
 |---|---|
 | `asks` | `review`, `merge`, `close`, `leave-open`, `order`, `assign`, `none` |
-| `matter` | `kind` (one of the six), what it states, and `refusal` with the quoted text |
+| `matter` | `kind` (`credential`, `denied-step`, `earlier-answer`, `outward-facing`, `outside-lane` or `own-review`), `states`, and `refusal` with the quoted text |
 | `checks` | `read` or `not-read`, for a merge asked of a person |
 | `unit` | the unit's topic in the manager's record |
 
@@ -465,9 +465,10 @@ directory, or `not-dispatched` for a session koto shows as dispatched all give
 **`question return` and `question notice`.** New subcommands, under Key Interfaces. The
 `pending` skill, which serves a session no workflow drives, offers the return too.
 
-**Late answers.** When `question list` or `decision_next` reads a returned question that
-has since got a verified answer, it records a notice owed to the raiser and one to the
-manager. Both are delivered like the return's own.
+**Late answers.** When `question pending` or `decision_next` reads a question that was
+returned, withdrawn, closed as moot or carried and has since got a verified answer, it
+records a notice owed to the raiser and one to the manager. Both are delivered like the
+return's own.
 
 **`question settle --inside-lane`.** The scoped settle of Decision 4.
 
@@ -659,7 +660,10 @@ repository and the quoted refusal, reads this coordinator's authority through
   quotes the worker's refusal.
 - `up`: the reading doesn't name it or fails, this coordinator already tried, or only a
   person can lift the refusal, such as a GitHub rule that wants a person's review. The
-  step goes up with the refusal quoted, as a denied step when it reaches a person.
+  step goes up with the refusal quoted, as a denied step when it reaches a person. Where
+  #2926's rule covers the step, because the parent directed it and a gate refused it, the
+  refusal goes in the next report, which goes to the person when the session has no
+  parent session, and no question is raised.
 - `back`: the step was handed up with its decision made, and the head has moved or a check
   isn't passing. It returns to the manager.
 
@@ -735,8 +739,15 @@ in the coordinate template's `decision_verdict` with its notice, through
 questions a manager acts on.
 
 **5. The check before a person.** `raise`, `pass-up`, `render`, the listings,
-`need-check.sh` and `need-raise.sh`. It builds on change 4 and on #2926's refusal in
-`need-check.sh`, which stays beside it.
+`need-check.sh` and `need-raise.sh`. It builds on changes 4 and 6 and on #2926's refusal
+in `need-check.sh`, which stays beside it. Every script that puts a question to a person
+sends the declaration from this change on: `state-decision.sh`'s pass-up, which takes it
+from the session and never fills one in, `origin-hold.sh`, `question provisional
+--review`, and `/execute`'s `retire-batch.sh`, which raises a parked batch's open
+questions again. That last one keeps what a question and its pass-ups declared, and every
+reserved ground recorded for it, so a return refused before the carry is refused after
+it. A question opened before this change declares nothing and was already before the
+person, so it's carried with `asks: none`.
 
 **6. Held results.** `origin-hold.sh`, `coord-log.sh`, `report-facts.sh`, `settle`'s
 refusal of an unbacked `accept`, and the template's `origin_hold`, `wait` and
@@ -863,7 +874,7 @@ them. None of these lets a merge, a close or a release past its gate.
 - Runs keep the release they started on, so old and new behaviour live side by side.
 - A few scope questions stay open with nobody able to close them, such as after a
   handover that no takeover recorded.
-- The coordinate template changes in three of the eight pull requests and its scripts
+- The coordinate template changes in five of the eight pull requests and its scripts
   in most of the others. Other work edits both too.
 
 ### Mitigations
