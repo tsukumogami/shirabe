@@ -503,8 +503,8 @@ since `shirabe question answer` takes the owner's choice only in the turn they
 made it in (shirabe#2601), while a settle can be recorded at any time.
 
 - An `answer`: run its `retry_command` once, at once, in the same turn, and
-  allow the call the seconds its message names, up to 570; a default retry
-  takes up to 350, longer than a two-minute call. If that exits 10 too, tell
+  allow the call the seconds its message names, up to 590; a default retry
+  takes up to 370, longer than a two-minute call. If that exits 10 too, tell
   the owner their answer isn't recorded and they will be asked again, and keep
   the second error with `owed-answer.sh --session <run> --add <file>`.
 - A `settle`: keep its error with the same `--add`.
@@ -523,9 +523,10 @@ An answer is tried once from its row, for 30 seconds at most. When that fails
 the row reads `needs_person`, the report lists it as blocked on the owner, and
 it isn't run again. Tell the owner, then in a turn they start end the row with
 `owed-answer.sh --end <identity> --reason <why>` and present the question
-again, saying their earlier answer couldn't be recorded. A signing key for the
-owner on this computer (`koto owner trust`) makes the slow read unnecessary, so
-suggest one when this keeps happening.
+again, saying their earlier answer couldn't be recorded. When `render`
+refuses it because the answer is kept, run the command it prints instead. A
+signing key for the owner on this computer (`koto owner trust`) makes the slow
+read unnecessary, so suggest one when this keeps happening.
 
 An answer's retry also belongs to the session the owner answered in: koto takes
 it only from that harness session, and in any other it is not run (the row says

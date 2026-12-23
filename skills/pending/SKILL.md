@@ -337,8 +337,8 @@ root. A question whose answer is kept refuses a new answer (`field` is
 nothing was written: the answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
 same session and in this same turn, since an answer can't be recorded once its
-turn ends. Allow the call the seconds the message names: 350 for a default
-retry, longer than a two-minute call, and never more than 570. If the retry
+turn ends. Allow the call the seconds the message names: 370 for a default
+retry, longer than a two-minute call, and never more than 590. If the retry
 exits 10 too, tell the person their answer couldn't be recorded, that the
 question stays open and that a later pass asks it again; don't put it to them
 again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't

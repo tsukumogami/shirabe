@@ -142,8 +142,8 @@ says. What the retry needs is in it:
   When the combined read was what fell short, the retry also carries
   `--read-timeout` with four times the seconds that read had (540 at most),
   since a plain repeat would stop at the same place. The message says how many
-  seconds to allow the command: 350 after a default run, and never more than
-  570, so a `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the
+  seconds to allow the command: 370 after a default run, and never more than
+  590, so a `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the
   retry. koto may still end its walk of the tree early whatever it is given
   (tsukumogami/koto#1038); enrolling an owner key on this machine
   (`koto owner trust`) makes the read unnecessary;

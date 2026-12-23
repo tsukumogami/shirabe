@@ -1804,7 +1804,7 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
         msg.contains("2-second cap")
             && msg.contains(line)
             && msg.contains("8 seconds instead of 2")
-            && msg.contains("Allow the command 38 seconds"),
+            && msg.contains("Allow the command 58 seconds"),
         "{msg}"
     );
     // One combined read per run, never a second.
@@ -1855,7 +1855,7 @@ fn a_combined_read_koto_ended_early_names_a_retry_that_records_the_answer() {
     assert!(msg.contains("koto owner trust"), "{msg}");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--read-timeout 320"), "{e}");
-    assert!(msg.contains("Allow the command 350 seconds"), "{msg}");
+    assert!(msg.contains("Allow the command 370 seconds"), "{msg}");
     retry_of(&s, &c, &e).success();
     assert_eq!(the_answer(&s), the_quick_answer());
 }
@@ -1889,7 +1889,7 @@ fn no_printed_retry_can_outlast_ten_minutes() {
         let line = e["retry_command"].as_str().unwrap();
         assert!(line.ends_with("--read-timeout 540"), "{e}");
         let msg = e["message"].as_str().unwrap();
-        assert!(msg.contains("Allow the command 570 seconds"), "{msg}");
+        assert!(msg.contains("Allow the command 590 seconds"), "{msg}");
         s.write("fleet-needs", "0");
         s.write("sleep", "");
         retry_of(&s, &c, &e).success();

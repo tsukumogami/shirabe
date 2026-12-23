@@ -83,8 +83,8 @@ const READ_BUDGET: Duration = Duration::from_secs(20);
 /// --read-timeout nor SHIRABE_KOTO_READ_TIMEOUT says. The read stands between
 /// the owner's pick and its record, so it gets four times the 20 seconds koto
 /// allows its own walk, where a listing gets `koto::FLEET_READ_TIMEOUT`. With
-/// READ_BUDGET and the write's `koto::CALL_TIMEOUT` the whole command comes
-/// to about 110 seconds, short of two minutes, a common limit on one tool
+/// READ_BUDGET and the write's `koto::CALL_TIMEOUT` the command has written
+/// within about 110 seconds, short of two minutes, a common limit on one tool
 /// call.
 const ANSWER_FLEET_READ_TIMEOUT: Duration = Duration::from_secs(80);
 
@@ -4414,9 +4414,11 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
     if let Some(secs) = flag {
         retry.extend(["--read-timeout".to_string(), secs.to_string()]);
     }
+    // The combined read, the other reads, the write and the read that confirms
+    // it, and one more call's time for koto's own stop at each deadline.
     let whole = flag.or(set).unwrap_or(ANSWER_FLEET_READ_TIMEOUT.as_secs())
         + READ_BUDGET.as_secs()
-        + koto::CALL_TIMEOUT.as_secs();
+        + 3 * koto::CALL_TIMEOUT.as_secs();
     fields.insert("in".into(), json!(known.in_));
     let mut f = not_recorded(
         &format!("The owner's answer to {}", a.identity),

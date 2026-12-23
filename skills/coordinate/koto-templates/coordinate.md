@@ -5225,7 +5225,7 @@ it stays open for the owner, who answers it from another session.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
 the answer. Run the `retry_command` it printed once, now, in this same turn,
-and allow the call the seconds its message names (up to 570): once this turn
+and allow the call the seconds its message names (up to 590): once this turn
 ends the answer can't be recorded any more. If the retry exits 10 too, tell the
 owner their answer isn't recorded and they will be asked again, keep what it
 printed in a file and

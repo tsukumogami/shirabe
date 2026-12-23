@@ -36,19 +36,22 @@
 #   3. the retry, bounded. Only the question command's own exits are read,
 #      never koto's: 0 written, 7 already recorded, 10 still not recorded
 #      (its cause kept), 6 the write's outcome unknown, anything else a
-#      failure. Every one but 0 and 7 keeps the row as owed.
+#      failure. A settle's row stays owed after every one but 0 and 7.
 #   4. after 0 or 7, the same bounded history read must show the question
 #      closed with an answer before the row leaves; a read that fails leaves
 #      it `unconfirmed`, and the next attempt starts again at 1. If koto
 #      still shows it open there, step 3 writes again, which is safe: a
 #      question already recorded answers 7, and nothing is recorded twice.
 # An answer gets one retry here, not one per pass. `shirabe question answer`
-# records a reply only in the turn it was given in (shirabe#2601), so once a
-# retry has failed the row turns `needs_person`: its Next says the question
-# has to be asked again, and later attempts only read the history, which still
-# ends the row when koto turns out to hold the answer. Exit 6 is the exception:
-# the write may have landed, so the row stays owed for the next attempt to
-# read. A settle has no such rule and is retried until koto records it.
+# records a reply only in the turn it was given in (shirabe#2601), so the retry
+# helps when it runs in that same turn and at no later time. When it fails the
+# history is read once more, since a retry stopped at its deadline may have
+# written first. If koto doesn't show the answer the row turns `needs_person`:
+# its Next says the question has to be asked again, and later attempts only
+# read the history, which still ends the row when koto turns out to hold the
+# answer. After exit 6 the write may have landed, so the row stays owed for the
+# next attempt to read. A settle has no such rule and is retried until koto
+# records it.
 #
 # Nothing here drops an owed answer or withdraws its question. The row
 # leaves Work only on koto's word that the question is answered, or by
@@ -174,7 +177,7 @@ next_line() { # next_line <state> <label>
         withdrawn)
             printf 'koto shows this question withdrawn while your answer (%s) was owed: tell the coordinator whether your answer still stands' "$2" ;;
         needs_person)
-            printf 'your answer (%s) could not be recorded in time, and a choice can only be recorded in the turn you make it: tell the coordinator to ask you this question again' "$2" ;;
+            printf 'your answer (%s) is not recorded, and a choice can only be recorded in the turn you make it: tell the coordinator to ask you this question again' "$2" ;;
         *)
             printf 'nothing to do: your answer (%s) is kept and will be recorded when koto answers' "$2" ;;
     esac
@@ -332,6 +335,11 @@ attempt() {
     esac
     if [ "$rc" != 0 ] && [ "$rc" != 7 ]; then
         if [ "${argv[2]}" = answer ] && [ "$rc" != 6 ]; then
+            history "$id"
+            if [ "$H_OK" = 1 ] && [ "$H_OPEN" = false ] && [ "$H_OUTCOME" != withdrawn ] && drop_row "$id"; then
+                "$KOTO" context remove "$holder" "$(key_of "$id")" > /dev/null 2>&1
+                unlock; fact recorded; return
+            fi
             # The row first: a pass stopped between the two leaves the key
             # owed, and the next attempt gets here again.
             if write_row "$id" "$holder" needs_person "$label" && save_key "$id" "$holder" needs_person; then

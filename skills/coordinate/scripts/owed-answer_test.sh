@@ -157,7 +157,7 @@ eq "  ... it runs from the one it belongs to" "recorded 1" "$(jq -r .state <<<"$
 echo "== an answer gets one retry =="
 owe() { fresh; err_file "$QA" harness_session h-owner; bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1; hist "$QA" true; }
 owner_retry() { CLAUDE_CODE_SESSION_ID=h-owner retry "$@"; }
-AGAIN="your answer (yes) could not be recorded in time, and a choice can only be recorded in the turn you make it: tell the coordinator to ask you this question again"
+AGAIN="your answer (yes) is not recorded, and a choice can only be recorded in the turn you make it: tell the coordinator to ask you this question again"
 for x in 1 9 10; do
     owe
     echo "$x" > "$D/retry-exit"
@@ -174,9 +174,13 @@ f=$(owner_retry)
 eq "  ... and leaves once koto shows it answered, with no write" "already_answered 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
 owe
 echo 5 > "$D/retry-delay"
-: > "$D/retry-closes"
 f=$(owner_retry --retry-deadline 1)
 eq "an answer's retry stopped at its deadline needs a person" "needs_person 1" "$(jq -r .state <<<"$f") $(answers)"
+owe
+echo 5 > "$D/retry-delay"
+: > "$D/retry-closes"
+f=$(owner_retry --retry-deadline 1)
+eq "  ... unless its write landed first, which ends the row" "recorded 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
 rm -f "$D/retry-delay" "$D/retry-closes"
 owe
 echo 6 > "$D/retry-exit"

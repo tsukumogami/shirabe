@@ -328,7 +328,7 @@ part of the tree, and nothing was written. The answer is owed, never
 done, and the question isn't answered until a retry exits 0. For `answer`, tell
 the person it isn't recorded yet and run the printed `retry_command` once, at
 once, from the same session and in the same turn, allowing the call the seconds
-its message names (up to 570): a reply can't be recorded once its turn ends. If
+its message names (up to 590): a reply can't be recorded once its turn ends. If
 that exits 10 too, tell them the question has to be asked again, and present it
 again in a later turn. For `settle`, keep the command and run it once koto
 answers. Exit 6 from the
