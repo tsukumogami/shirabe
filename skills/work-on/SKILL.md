@@ -319,9 +319,9 @@ silent skip:
 at the merge-base carries `always_required` (`references/verification-map.md`,
 **Waiting only on relevant checks**). With it, `ci_passing` waits only on the
 checks the change can reach: the `hosted` twins of the commands the change selects
-(less a twin that can't report at the head: no event starts its workflow there, or
-nothing there has been able to report it for ten minutes; one that does run is waited
-on, wherever its command ran),
+(less a twin the plan checked that can't report at the head: no event starts its
+workflow there, or nothing there has been able to report it for ten minutes; one that
+does run is waited on, wherever its command ran),
 and the `always_required` list, read from the merge-base's map and again from the
 current default branch's on every read, keeping the union
 (`run-verification.sh --relevant`, recorded as `relevant_checks.txt`). Checks match

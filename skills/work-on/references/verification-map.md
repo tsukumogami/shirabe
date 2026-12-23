@@ -1109,7 +1109,12 @@ does. A skipped or neutral job ran nothing, so it isn't a pass. The run then:
   can report the job any more, counted from the first read that finds it so and kept in
   `verification_twins_seen`, and after that goes back to local verification the same way as
   for a twin that is gone. A run of the workflow that turns up, or a new head, starts the
-  ten minutes over.
+  ten minutes over;
+- holds while the commit it verified isn't in the pull request, since no job has seen it:
+  it isn't pushed yet, or the pull request's branch has to be fetched here first.
+
+A workflow that both `pull_request` and `pull_request_target` start is judged by its
+`pull_request` run, since the other usually checks out the base branch.
 
 A run opened before this check existed has it too, on the record it already has.
 
@@ -1126,13 +1131,18 @@ plan runs a command here on a doubt too, and a fix pushed since may start the jo
 second:
 
 - a job whose workflow no event starts at this head is left out at once: the trigger's
-  filters leave the change out, and the workflow has no other trigger, such as `push`;
+  filters leave the change out, the workflow has no other trigger, such as `push`, and the
+  default branch has the same workflow file, since GitHub reads it from the merge of the two;
 - any other is waited on until nothing at the head has been able to report it for ten
   minutes, kept in `verification_relevant_seen`. A job skipped in a run that failed is still
   waited on, since a job is skipped when one it needs failed.
 
 So a job that runs at the head is waited on, and its failure holds the run, wherever its
-command ran. Each twin left out is said on stderr. An `always_required` entry is always
+command ran. Only a job the plan checked can be left out: the first `hosted` entry of a
+command it placed. A twin of a `local_only: true` or `signoff_only` row, a second `hosted`
+entry, and every twin of a run that resolved local before placing anything are waited on
+even when nothing starts them, so with `always_required` in the map, such a row names only
+jobs that report on every change its paths select. Each twin left out is said on stderr. An `always_required` entry is always
 waited on.
 An empty `always_required` array counts as present, so the run then waits on the twins alone.
 A map without the key waits on every check, as before the key existed, so a repository whose

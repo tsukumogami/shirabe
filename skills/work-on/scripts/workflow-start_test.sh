@@ -260,6 +260,8 @@ printf 'on:\n  pull_request:\n    types: [labeled]\njobs:\n  l: {runs-on: ubuntu
 # on <file> <its on: block>: a workflow with one job, j.
 on() { printf 'on:\n%b\njobs:\n  j: {runs-on: ubuntu-latest, steps: [{run: "true"}]}\n' "$2" > ".github/workflows/$1.yml"; }
 on far '  pull_request:\n    paths: ["far/**"]'
+on typed '  pull_request:\n    types: [opened, synchronize]'
+on opened-only '  pull_request:\n    types: [opened]'
 on far-labeled '  pull_request:\n    types: [labeled]\n    paths: ["far/**"]'
 on far-hand '  workflow_dispatch:\n  pull_request:\n    paths-ignore: ["*.txt"]'
 on far-push '  push:\n  pull_request:\n    paths: ["far/**"]'
@@ -315,6 +317,8 @@ job push p false "no pull request starts its workflow"
 job target plain true -
 job target only-pr false "its job \`only-pr\` has an \`if\`"
 job labeled l false "\`types\` filter"
+job typed j true -
+job opened-only j false "\`types\` filter"
 
 echo "--- a job no event can start, told from one that only might not start"
 # never <file> <job> <never> [<changed json>]

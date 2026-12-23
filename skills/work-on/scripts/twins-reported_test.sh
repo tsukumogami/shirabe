@@ -31,7 +31,15 @@
 #   - a check that ran here because its job might not start still waits on the
 #     job when it does: a push that starts it, a condition that passes, a run a
 #     push event started. It is left out only once nothing at the head has been
-#     able to report it for the window, and never when its run failed.
+#     able to report it for the window, and never when its run failed. A
+#     workflow the default branch has changed since is no proof it won't start;
+#   - a job cancelled when the pull request merged, once the run's record
+#     accepted it: 0;
+#   - a commit the pull request doesn't have yet: 2, whatever its older head's
+#     jobs say;
+#   - a map without always_required: --relevant is off and asks GitHub nothing;
+#   - a change of 3,001 long paths, more than one argument can hold: --plan,
+#     --twins and --relevant all read it.
 #
 # Usage: twins-reported_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -361,6 +369,70 @@ rel pushed
 [ ! -f "$KOTO_STUB_STORE/pushed/verification_relevant_seen" ] || age_rel pushed 700
 rel pushed
 eq "it failed on the pull request and a newer push run skipped it: waited on" "always pushed " "$REL"
+
+echo "--- a leg cancelled when the pull request merged"
+plan merged src/c
+twin_gh_run 1 $CI completed cancelled; twin_gh_job 1 one completed cancelled
+is "cancelled, and nothing accepted it: hold" merged 2
+printf 'one\tCI\thttps://github.com/acme/widgets/job/1\n' > "$KOTO_STUB_STORE/merged/ci_cancelled_after_merge.txt"
+is "the run's record accepted it: open" merged 0
+
+echo "--- a commit the pull request doesn't have yet"
+plan unpushed src/d
+twin_gh_run 1 $CI; twin_gh_job 1 one
+is "the pull request is at HEAD and the job passed: open" unpushed 0
+echo more >> src/d; git commit -q -am more
+is "a commit isn't pushed: hold, whatever the older head's job says" unpushed 2
+has "and stderr says so" "is not in the pull request" "$ERR"
+twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 one
+git reset -q --hard HEAD~1
+is "the pull request is ahead of HEAD: open" unpushed 0
+twin_gh_reset 2222222222222222222222222222222222222222; twin_gh_run 1 $CI; twin_gh_job 1 one
+is "its head is a commit this checkout doesn't have: hold" unpushed 2
+
+echo "--- no always_required, so every check is waited on"
+git checkout -q main
+jq 'del(.always_required)' .claude/shirabe-extensions/verification-map.json > "$WORKDIR/map" && cp "$WORKDIR/map" .claude/shirabe-extensions/verification-map.json
+git commit -q -am "no always_required" && git push -q origin main && git fetch -q origin || exit 2
+plan every maybe/b
+rel every
+eq "the filter is off" off "$OUT"
+eq "GitHub isn't asked about any job" "" "$(cat "$TWIN_GH/calls" 2>/dev/null)"
+[ ! -f "$KOTO_STUB_STORE/every/verification_relevant_seen" ] && pass "and no window is recorded" || fail "a window is recorded"
+git checkout -q main && git revert --no-edit HEAD >/dev/null && git push -q origin main && git fetch -q origin || exit 2
+
+echo "--- the default branch's copy of the workflow has changed since"
+plan widened mixed/c
+sed "s|'far/\*\*'|'**'|" .github/workflows/far.yml > "$WORKDIR/far.yml"
+git checkout -q main && cp "$WORKDIR/far.yml" .github/workflows/far.yml
+git commit -q -am "far runs on every change" && git push -q origin main && git fetch -q origin && git checkout -q widened || exit 2
+rel widened
+eq "GitHub may run the newer copy: the job is waited on" "always far one " "$REL"
+twin_gh_run 1 .github/workflows/far.yml completed failure; twin_gh_job 1 far completed failure
+rel widened
+eq "and when it fails" "always far one " "$REL"
+twin_gh_reset
+rel widened
+age_rel widened 700
+rel widened
+eq "nothing reported it for ten minutes: it isn't" "always one " "$REL"
+
+echo "--- a change whose list of paths is too long for one argument"
+# 3,001 paths of about 70 characters: past the 128 KiB Linux allows one
+# argument, and past the 3,000 files GitHub compares with a path filter.
+git checkout -q -B long origin/main
+mkdir -p mixed/a-directory-with-a-name-long-enough-to-matter
+(cd mixed/a-directory-with-a-name-long-enough-to-matter && awk 'BEGIN { for (i = 1; i <= 3001; i++) { f = sprintf("a-file-%05d.txt", i); print i > f; close(f) } }')
+git add -A && git commit -q -m "a long change" || exit 2
+"$RV" --plan --session long >/dev/null 2>"$WORKDIR/err"
+eq "the plan can still be made, and some of it runs here" 1 "$?"
+eq "the placements" '["one hosted","far local_only","always local_only"]' \
+    "$(jq -c '[.placements[]? | "\(.check) \(.place)"]' "$KOTO_STUB_STORE/long/verification_plan" 2>/dev/null)"
+has "the reason names the limit" "3000" "$(jq -r '.placements[]? | select(.check == "far") | .reason' "$KOTO_STUB_STORE/long/verification_plan" 2>/dev/null)"
+twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 one
+is "its hosted job passed: open" long 0
+rel long
+has "--relevant reads it too" "one" "$REL"
 
 echo
 echo "twins-reported_test: $PASS_COUNT passed, $FAIL_COUNT failed"

@@ -31,7 +31,9 @@
 #   - The workflow's runs at the head that pull_request or pull_request_target
 #     started. The newest, by creation time and then id, decides: marking a
 #     draft ready starts a second run at the same head, which may list legs
-#     the draft's run left out. With --any-event the newest run of each
+#     the draft's run left out. A pull_request_target run decides only when
+#     there is no pull_request run: it usually checks out the base branch, so
+#     its pass says nothing about the change. With --any-event the newest run of each
 #     event is read, whatever the event, and the job is judged over all of
 #     them: a caller asks this way whether a check may still show up on the
 #     pull request, and a push run that skipped the job says nothing about
@@ -115,15 +117,17 @@ jq -sc --arg h "$HEAD" --argjson any "$ANY" '
       elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or (.path | type) != "string"
                        or (.event | type) != "string" or (.created_at | type) != "string") then error("a run outside its pattern")
       else [$all[] | select(.head_sha == $h and ($any or .event == "pull_request" or .event == "pull_request_target"))
-            | {id, status, conclusion, created_at, group: (if $any then .event else "" end), attempt: (.run_attempt // 1), path: (.path | split("@")[0])}] end' \
+            | {id, status, conclusion, created_at, event, group: (if $any then .event else "" end), attempt: (.run_attempt // 1), path: (.path | split("@")[0])}] end' \
     "$TMP/runs.raw" >"$TMP/runs.json" 2>"$TMP/jqerr" \
     || die "the runs at $HEAD could not be read: $(head -n 1 "$TMP/jqerr")"
 
 # The newest run of each twin's workflow (of each event's, with --any-event),
 # and those runs' jobs.
-jq -c --slurpfile runs "$TMP/runs.json" '
+jq -c --argjson any "$ANY" --slurpfile runs "$TMP/runs.json" '
     [.[].workflow | ltrimstr("./")] | unique
-    | map(. as $w | [$runs[0][] | select(.path == $w)] | group_by(.group)[] | max_by([.created_at, .id]))' \
+    | map(. as $w | [$runs[0][] | select(.path == $w)]
+          | if ($any | not) and any(.[]; .event == "pull_request") then map(select(.event == "pull_request")) else . end
+          | group_by(.group)[] | max_by([.created_at, .id]))' \
     "$TWINS" >"$TMP/newest.json" || die "the newest runs could not be picked"
 echo '[]' >"$TMP/jobs.json"
 for id in $(jq -r '.[].id' "$TMP/newest.json"); do

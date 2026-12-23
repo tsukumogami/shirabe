@@ -2021,9 +2021,11 @@ carry() {
     # Shared code: a path outside one skill's directory, or one no map entry
     # matches, selects no check for the skills whose suites may run it, so a
     # pass carried for them would be a pass made with the old code.
-    shared=$(printf '%s' "$round_sel" | jq -r --argjson changed "$round_changed" '
-        ([$changed[] | select(test("^skills/[^/]+/.") | not)] + (.unmatched // [])) | unique
-        | if length == 0 then "" else "\(.[0:5] | join(", "))\(if length > 5 then " and \(length - 5) more" else "" end)" end')
+    shared=$(printf '%s\n%s\n' "$round_changed" "$round_sel" | jq -rn '
+        input as $changed | input
+        | ([$changed[] | select(test("^skills/[^/]+/.") | not)] + (.unmatched // [])) | unique
+        | if length == 0 then "" else "\(.[0:5] | join(", "))\(if length > 5 then " and \(length - 5) more" else "" end)" end') \
+        || die "could not read the round's diff for shared code"
     if [ -n "$shared" ]; then
         note "the round's diff since $cbase touches shared code ($shared): a path outside one skill's directory or matched by no map entry. A round that touches shared code reruns the full selection, so nothing is carried"
         return 0
@@ -2198,7 +2200,10 @@ nomap_workflow() {
         esac
         text=$(git -C "$ROOT" show "$MB:$path") || { NOMAP_WF="$path (could not be read)"; return 0; }
         lines=$(printf '%s\n' "$text" | awk -v q="'" "$NOMAP_ON_AWK") || lines=unparsed
-        if printf '%s' "$lines" | jq -Rse --arg target "$target" --argjson changed "$CHANGED" "$NOMAP_REACH_JQ" >/dev/null; then
+        # The changed list goes in on stdin, being too long for an argument on
+        # a change of a few thousand files; an on: block never is.
+        if printf '%s\n' "$CHANGED" | jq -ne --arg target "$target" --arg lines "$lines" \
+                'input as $changed | $lines | '"$NOMAP_REACH_JQ" >/dev/null; then
             NOMAP_WF=$path
             return 0
         fi
@@ -2938,7 +2943,8 @@ twin_windows() {
 # pull request's head and passed. Returns 0 when each did, 1 when one can't any
 # more and has been out of reach for the start window, so its check has to run
 # here, and 2, which holds the run, for everything else: a job still to come,
-# one that failed, one inside its window, or a read that failed. PLACED and
+# one that failed, one inside its window, a HEAD the pull request doesn't
+# have, or a read that failed. PLACED and
 # CTX_VALUE are --twins' reads of the plan.
 #
 # The jobs come from the placements: a declared twin is its row's first
@@ -2946,7 +2952,7 @@ twin_windows() {
 # job. A record from before placements left every started command to its
 # declared twin.
 twins_reported() {
-    local twins targets rc=0 states expired held
+    local twins targets rc=0 states expired held pr_head
     twins=$(printf '%s' "$CTX_VALUE" | jq -c --argjson placed "$PLACED" '
         [.started // [] | .[] | . as $s
          | (first($placed[] | select(.check == $s.check)) // null) as $p
@@ -2969,6 +2975,14 @@ twins_reported() {
     fi
     states=$(twin_windows "$TWINS_SEEN_KEY" "$twins") \
         || die "the jobs this run left its checks to could not be read, so it holds"
+    # The jobs ran on the pull request's head. When HEAD isn't in it, none of
+    # them saw this commit: it isn't pushed yet, or the head is a commit this
+    # checkout has to fetch first.
+    pr_head=$(jq -r '.head' <<<"$states") || die "could not read the pull request's head"
+    if [ "$pr_head" != "$HEAD_SHA" ] && ! git -C "$ROOT" merge-base --is-ancestor "$HEAD_SHA" "$pr_head" 2>/dev/null; then
+        echo "run-verification: twins: HEAD $HEAD_SHA is not in the pull request, whose head is $pr_head, so no job has checked it: push it, or fetch the pull request's branch" >&2
+        return 2
+    fi
     held=$(jq -r '[.twins[] | select(.state == "failed" or .state == "waiting") | "\(.key): \(.why)"] | join("; ")' <<<"$states") \
         && expired=$(jq -r '[.twins[] | select(.expired) | "\(.key) (\(.why))"] | join("; ")' <<<"$states") \
         || die "could not read the states of the jobs this run left its checks to"
@@ -3171,7 +3185,9 @@ wf_display() {
 # failure must hold the run. So each is asked again:
 #
 #   - no event can start its workflow at this head, by the workflow at HEAD and
-#     the whole change: dropped at once;
+#     the whole change, and the default branch has the same file: dropped at
+#     once. GitHub runs a pull request's workflow from its merge with the
+#     default branch, so a copy that differs there may start it all the same;
 #   - otherwise nothing at the head can report it now, or has been able to for
 #     the window (twin_windows, over the newest run of every event; a window
 #     --twins saw run out isn't waited for again), and none of those
@@ -3180,9 +3196,9 @@ wf_display() {
 #     workflow with a run is never enough to say the job isn't there.
 #
 # A read that fails drops nothing, so the run waits. Reads PLAN_VALUE, MB_MAP
-# and CHANGED.
+# and CHANGED, and BASE_RESOLVED, which --relevant has fetched by then.
 rel_unreportable() {
-    local gone=$1 twins states dropped
+    local gone=$1 twins states dropped wf moved="[]"
     twins=$(printf '%s' "$PLAN_VALUE" | jq -R -s -c --argjson gone "$gone" '
         [((try (fromjson | .placements) catch null) | if type == "array" then .[] else empty end
           | select(.place == "local_only" and (.declared | type) == "string") | .declared), $gone[]
@@ -3194,11 +3210,20 @@ rel_unreportable() {
     else
         echo "run-verification: relevant: $PLACE_WHY; a job that hasn't reported is waited on while its workflow has a run" >&2
     fi
+    while IFS= read -r wf; do
+        [ -n "$wf" ] || continue
+        git -C "$ROOT" diff --quiet HEAD "$BASE_RESOLVED" -- "$wf" 2>/dev/null \
+            || moved=$(jq -c --arg w "$wf" '. + [$w]' <<<"$moved") || return 0
+    done <<EOF
+$(jq -r '[.[] | select(.never == true) | .workflow] | unique | .[]' <<<"$twins")
+EOF
+    twins=$(jq -c --argjson moved "$moved" 'map(if .workflow as $w | $moved | index([$w]) != null then .never = false else . end)' <<<"$twins") \
+        || return 0
     REL_DROP=$(jq -c '[.[] | select(.never == true) | .key]' <<<"$twins") || { REL_DROP="[]"; return 0; }
     twins=$(jq -c '[.[] | select(.never != true)]' <<<"$twins") || return 0
     [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
     if ! states=$(twin_windows "$REL_SEEN_KEY" "$twins" --any-event); then
-        echo "run-verification: relevant: so each of these jobs is waited on:$(jq -r '[.[].key] | join(", ")' <<<"$twins")" >&2
+        echo "run-verification: relevant: so each of these jobs is waited on: $(jq -r '[.[].key] | join(", ")' <<<"$twins")" >&2
         return 0
     fi
     dropped=$(jq -c --argjson drop "$REL_DROP" --argjson gone "$gone" '
@@ -3216,6 +3241,17 @@ if [ "$MODE" = --relevant ]; then
     MB_MAP=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "could not read $MAP_PATH at $MB"
     CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
         || die "could not list the changed paths"
+    # Whether the filter is on at all, before anything is read to narrow it.
+    REL_DROP="[]"
+    rel_set "$MB_MAP" 1 || rel_off "$MAP_PATH at the merge-base $MB: $REL_WHY"
+    # The current default branch, fetched first as --twins does, so an entry
+    # added there since the run began is waited on too.
+    case "$BASE_RESOLVED" in
+        origin/*)
+            git -C "$ROOT" fetch --quiet origin "${BASE_RESOLVED#origin/}" \
+                || die "could not fetch ${BASE_RESOLVED#origin/} from origin"
+            ;;
+    esac
     # The twins with nothing to wait for at this head (rel_unreportable): one
     # whose command the plan ran here, and one --twins found out of reach for
     # its whole window, when nothing can report them now. Waiting on either
@@ -3224,7 +3260,6 @@ if [ "$MODE" = --relevant ]; then
     # nothing green: --twins judges the same job on its own. An always_required
     # entry is never dropped.
     INFERRED="[]"
-    REL_DROP="[]"
     ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
     PLAN_VALUE=$CTX_VALUE
     PLAN_PRESENT=$CTX_PRESENT
@@ -3240,14 +3275,6 @@ if [ "$MODE" = --relevant ]; then
     rel_set "$MB_MAP" 1 || rel_off "$MAP_PATH at the merge-base $MB: $REL_WHY"
     MB_SET=$REL_SET
 
-    # The current default branch, fetched first as --twins does, so an entry
-    # added there since the run began is waited on too.
-    case "$BASE_RESOLVED" in
-        origin/*)
-            git -C "$ROOT" fetch --quiet origin "${BASE_RESOLVED#origin/}" \
-                || die "could not fetch ${BASE_RESOLVED#origin/} from origin"
-            ;;
-    esac
     CUR_SET="[]"
     CUR_ENTRY=$(git -C "$ROOT" ls-tree "$BASE_RESOLVED" -- "$MAP_PATH") \
         || die "could not list $MAP_PATH at $BASE_RESOLVED"

@@ -181,8 +181,10 @@ try (
 ) catch {error: (if type == "string" then . else tostring end)}
 '
 
+# The changed list goes in on stdin, before the map: Linux allows one argument
+# 128 KiB, which a change of a few thousand files is past.
 verification_map_select() {
-    printf '%s' "$1" | jq -c --argjson changed "$2" "$VL_SELECT_JQ"
+    printf '%s\n%s\n' "$2" "$1" | jq -cn 'input as $changed | input | '"$VL_SELECT_JQ"
 }
 
 verification_map_validate() {

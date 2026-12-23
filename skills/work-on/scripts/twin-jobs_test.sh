@@ -158,6 +158,11 @@ twin_gh_run 2 $CI completed success "" push; twin_gh_job 2 t completed skipped
 state t "$T" --any-event
 eq "it failed on the pull request and a newer push run skipped it: failed" failed "$GOT"
 eq "and how each event's run ended is printed" '["failure","success"]' "$(jq -c '.twins[0].ended | sort' <<<"$OUT")"
+fresh; twin_gh_run 1 $CI completed failure; twin_gh_job 1 t completed failure
+twin_gh_run 2 $CI completed success "" pull_request_target; twin_gh_job 2 t
+is "it failed on pull_request and a newer pull_request_target run passed it: failed" t "$T" failed
+fresh; twin_gh_run 1 $CI completed success "" pull_request_target; twin_gh_job 1 t
+is "only pull_request_target started it, and it passed: passed" t "$T" passed
 fresh; twin_gh_run 1 .github/workflows/other.yml; twin_gh_job 1 t
 is "a job of the same name in another workflow: absent" t "$T" absent
 

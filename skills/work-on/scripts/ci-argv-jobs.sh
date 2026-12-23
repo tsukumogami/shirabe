@@ -471,15 +471,17 @@ EOF
         || { echo "ci-argv-jobs: the coverage reader gave no jobs: $(jq -r '.error // "unreadable"' "$out/model.json")" >&2; exit 2; }
 )
 
+# Both take the changed list on stdin: Linux allows one argument 128 KiB, which
+# a change of a few thousand files is past.
 ciaj_jobs() (
-    jq -cn --slurpfile model "$1/model.json" --slurpfile wfs "$1/wfs.jsonl" \
-        --argjson targets "$2" --argjson changed "$3" --arg base "$4" "$CIAJ_JOBS_JQ" \
+    printf '%s\n' "$3" | jq -cn --slurpfile model "$1/model.json" --slurpfile wfs "$1/wfs.jsonl" \
+        --argjson targets "$2" --arg base "$4" 'input as $changed | '"$CIAJ_JOBS_JQ" \
         || { echo "ci-argv-jobs: the job lookup failed" >&2; exit 2; }
 )
 
 ciaj_twins() (
-    jq -cn --slurpfile model "$1/model.json" --slurpfile wfs "$1/wfs.jsonl" \
-        --argjson twins "$2" --argjson changed "$3" --arg base "$4" "$CIAJ_TWINS_JQ" \
+    printf '%s\n' "$3" | jq -cn --slurpfile model "$1/model.json" --slurpfile wfs "$1/wfs.jsonl" \
+        --argjson twins "$2" --arg base "$4" 'input as $changed | '"$CIAJ_TWINS_JQ" \
         || { echo "ci-argv-jobs: the twin check failed" >&2; exit 2; }
 )
 
