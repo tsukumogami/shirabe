@@ -21,7 +21,7 @@ The old code finished inside the hour here, so these runs don't reproduce the ti
 
 `coordinate-import-takeover_engine_test.sh` is now the longest suite, at about 390 s with 16 jobs, and more jobs can't take the suites below that.
 
-No timing was taken on macOS.
+No timing was taken on macOS. Memory wasn't tested: every run had about 119 GiB available.
 
 ## Nothing dropped
 
@@ -39,5 +39,7 @@ The old hand-over suite printed 238 passing checks and 2 disabled cases. The fou
 
 ## What is left on #2993
 
-- `skills/work-on/scripts/run-verification.sh` doesn't record a stopped run as timed out yet.
+- No run yet on a host where the check reaches its limit today. The old code finished inside the hour on the machine used here.
 - Most of the time left is spent in the coordinate scripts the suites run, not in test setup.
+
+A run stopped at its limit is already recorded as timed out, with the suites that passed, failed, were running or never started (#1966; `run-verification_test.sh` covers it). The six runs that read as `failed` probably had a suite fail before the stop; that is inferred, since their logs weren't available. A failure in a suite still running at the stop can be missed, which is #3000.

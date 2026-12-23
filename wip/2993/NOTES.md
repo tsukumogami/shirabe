@@ -9,6 +9,8 @@ Working notes and figures. This branch never becomes a pull request; the notes s
 
 ## Redoing the runner edits after #3016 merges
 
+Everything goes in one pull request, so it waits for #3016. No `wip/` file or mention may be on the change branch (checked at ab46372e8: none). Run `scripts/check-pipe-readers.sh` before each push.
+
 1. Take main into the change branch, then apply this branch's runner commit by hand.
 2. Keep #3016's failure output at a stop. Its pattern matches lines starting `FAIL` or `not ok`, so a script case that failed before a stop has to be named `FAIL` there too; `script case ended: ...: fail` doesn't match.
 3. Count jobs with `jobs -rp`. Plain `jobs -r` prints several lines per job once the wrapper has a `case` in it, and the pool then runs one suite at a time.
@@ -41,7 +43,7 @@ Records in `runs/<name>/`. Same tools and the same shirabe binary in all three; 
 - change-12 was held with `taskset -c 0-11` (one thread per core); memory was not held down. It is not a 12-core machine.
 - All three totals hold for 6439fdefe, which includes the runner edits. A pull request without them can't claim 658 s or 1257 s.
 - The hand-over suite took 435 s before; its four parts took 86, 103, 123 and 125 s side by side (`t3/times.tsv`). `coordinate-import-takeover_engine_test.sh` is now the longest suite: 366, 388 and 363 s in the three runs. It sets the floor for the suites step.
-- The rest of `retakes.list` wasn't timed again: the before run gives quiet times for it. The committed cost rows stay: the retakes move four rows by 3 or 4 s and no order changes.
+- The rest of `retakes.list` wasn't timed again: the before run gives quiet times for it. The cost rows were refreshed at ab46372e8 from `t1` to `t4`; `t4` is `state-entry_test.sh`, which main changed after the survey (7 s to 17 s).
 - No other suite needs splitting: the hour is met with room to spare.
 - Still to take: the after run, at the finished change.
 
@@ -110,7 +112,7 @@ This branch's code differs from the change branch only in `scripts/check-skill.s
 
 ## The after run
 
-Once the runner edits are on the change branch: check it out, then `bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/after"`, on the same machine with the same `BENCH_DIR` and binary. If main changed `crates/` in between, build again and say so in the pull request.
+Once the runner edits are on the change branch: check it out, then `bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/after"`, on the same machine with the same `BENCH_DIR` and binary. Main has changed `crates/` since 9d9f7d931 (c1e41ecf8), so build again and say in the pull request that the binary differs.
 
 ## Estimates (simulated from the survey, not measured)
 
@@ -125,6 +127,6 @@ A clean release build of shirabe took 31 s on 4 jobs. No coordinate suite compil
 
 ## Holding to
 
-- The pull request says `Part of #2993` with no closing keyword, because `skills/work-on/scripts/run-verification.sh` still has to record a stopped run as timed out.
+- The pull request says `Part of #2993` until the final code passes on a host where the old code reaches the limit, or the issue's first item is changed. The coordinator is arranging that. The stopped-run item is already met on main (#1966).
 - Tests and the runner only: nothing a skill runs changes.
 - Another suite is split only if the before run shows the hour isn't safely met.
