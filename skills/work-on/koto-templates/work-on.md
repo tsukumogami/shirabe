@@ -4525,8 +4525,9 @@ states:
         values: [blocked]
         description: >-
           Absent on every settled path: koto routes on the read. Submit
-          `blocked` only when the read can't settle: the wait passed its
-          deadline (exit 75), the key can't be read or written (2), or koto
+          `blocked` only when the read can't settle: a job was still pending
+          when the wait passed its deadline (exit 75, but never a 75 whose
+          message says GitHub refused the call), the key can't be read or written (2), or koto
           could not run the read (-1).
       detail:
         type: string

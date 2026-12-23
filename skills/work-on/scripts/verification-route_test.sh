@@ -94,6 +94,7 @@ case "${1-} ${2-}" in
         cp "$f" "$FAKE_GH/edited-body"
         jq --rawfile b "$f" '.body = $b' "$FAKE_GH/pr.json" > "$FAKE_GH/pr.tmp" && mv "$FAKE_GH/pr.tmp" "$FAKE_GH/pr.json" ;;
     "pr ready")
+        [ ! -e "$FAKE_GH/ready.fail" ] || { cat "$FAKE_GH/ready.fail" >&2; exit 1; }
         jq '.isDraft = false' "$FAKE_GH/pr.json" > "$FAKE_GH/pr.tmp" && mv "$FAKE_GH/pr.tmp" "$FAKE_GH/pr.json" ;;
     api\ *)
         name=$(printf '%s' "$2" | tr '/?&=' '____')
@@ -968,6 +969,26 @@ rm -f "$FAKE_GH/edit.fail"
 read_at 147
 expect "--read: once the edit goes through the wait is over (0)" 0
 [ -z "$(wait_of s-read)" ] && pass "--read: and nothing is left saved" || fail "--read: the edit left $(wait_of s-read)"
+# The reads between two tries of gh pr ready are answered; only the write isn't.
+mark_at() { SHIRABE_ROUTE_NOW=$((T0 + $1 * 60)) route --mark-ready --session s-read; }
+settled_setup
+run_file "$(run_obj 560 9 1 completed success)"
+echo "GraphQL: API rate limit already exceeded for user ID 1." > "$FAKE_GH/ready.fail"
+mark_at 130
+expect "--mark-ready: gh pr ready refused for quota says until when (2)" 2 "GitHub refused the call"
+read_at 136
+expect "--read: passes while only gh pr ready is refused (0)" 0
+SHIRABE_ROUTE_NOW=$((T0 + 136 * 60)) route --ready --session s-read
+expect "--ready: still a draft (1)" 1 "still a draft"
+mark_at 136
+expect "--mark-ready: refused a second time (2)" 2 "GitHub refused the call"
+[ "$(wait_of s-read | jq -c --argjson t "$T0" '[.refusals, .until - .refused_at, .since - $t]')" = "[2,600,7800]" ] \
+    && pass "--mark-ready: a second refused gh pr ready waits longer, good reads between them or not" \
+    || fail "--mark-ready: a second refused gh pr ready gave $(wait_of s-read)"
+rm -f "$FAKE_GH/ready.fail"
+mark_at 147
+expect "--mark-ready: once gh pr ready goes through the wait is over (0)" 0
+[ -z "$(wait_of s-read)" ] && pass "--mark-ready: and nothing is left saved" || fail "--mark-ready: left $(wait_of s-read)"
 settled_setup
 refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$SECONDARY"
 read_at 130

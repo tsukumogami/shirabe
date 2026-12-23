@@ -135,11 +135,15 @@
 #     retry-after or x-ratelimit-reset, else VR_BACKOFF_SECS, doubled for each
 #     refusal in a row up to VR_BACKOFF_MAX.
 #   - refusals end too, in 3. While a job is unsettled that is 120 minutes
-#     after taken_at, as for a pending job. Once every job has settled, or for
-#     --parent-read's own pull request read, it is 120 minutes after `since`:
+#     after taken_at, as for a pending job. Once every job has settled, or
+#     where --parent-read meets one before it knows the head (its own pull
+#     request read, or a saved refusal), it is 120 minutes after `since`:
 #     a refusal late in a run doesn't undo jobs that passed. Refusals are in a
 #     row while each call comes within VR_BACKOFF_MAX of the last one's
-#     `until`; after a longer gap the count and `since` start again.
+#     `until`; after a longer gap the count and `since` start again. Good reads
+#     end a row too, but not one whose refused call was a write (`write`:
+#     `edit` or `ready`): reads go through between two tries of it, so only
+#     that write going through ends the row.
 # --parent-read reads the pull request on every call, for its current head, so
 # there a saved pending read spares the runs and jobs, not that one call.
 # A refusal is one for quota only: a 429, or a 403 with x-ratelimit-remaining
@@ -829,6 +833,7 @@ vr_wait_load() {
     VR_WAIT=$(jq -c 'def when: . == null or type == "number";
         select(type == "object" and (.head | type) == "string" and (.pending | type) == "string"
                and (.refusals | type) == "number" and (.read_at | when) and (.refused_at | when)
+               and (.write == null or .write == "edit" or .write == "ready")
                and (.until | when) and (.since | when) and (.until == null or .since != null))' <<<"$raw") \
         || { vr_say "the $key key of $1 is not a saved wait; reading afresh"; VR_WAIT=""; }
 }
@@ -859,28 +864,30 @@ vr_refused_text() {
            else "; the last good read was \((($now - .read_at) / 60) | floor) minutes ago" end)' <<<"$VR_WAIT"
 }
 
-# vr_refuse <session> <head>: save the refusal vr_api or vr_gh_pr just met
-# into the wait. The wait is at least a minute, for a named time already past,
-# and at most the 120 minutes after which refusals end the wait anyway. 2 when
-# it can't be written.
+# vr_refuse <session> <head> [edit|ready]: save the refusal vr_api or vr_gh_pr
+# just met into the wait, with the write it refused, if it was one. The wait is
+# at least a minute, for a named time already past, and at most the 120 minutes
+# after which refusals end the wait anyway. 2 when it can't be written.
 vr_refuse() {
     VR_WAIT=$(jq -cn --argjson old "${VR_WAIT:-null}" --arg head "$2" --argjson now "$(vr_now)" \
         --argjson until "${VR_QUOTA_UNTIL:-null}" --argjson step "$VR_BACKOFF_SECS" --argjson most "$VR_BACKOFF_MAX" \
-        --argjson wait "$VR_WAIT_SECS" '
+        --argjson wait "$VR_WAIT_SECS" --arg write "${3:-}" '
         (if $old.until != null and $now - $old.until <= $most then $old else null end) as $row
         | (($row.refusals // 0) + 1) as $n
         | (if $old != null and $old.head == $head then $old else {} end) as $good
         | (if $until == null then $now + ([$step * pow(2; [$n - 1, 10] | min), $most] | min)
            else [[$until, $now + 60] | max, $now + $wait] | min end) as $u
         | {head: $head, read_at: $good.read_at, pending: ($good.pending // ""),
-           refusals: $n, since: ($row.since // $now), refused_at: $now, until: $u}') || return 2
+           refusals: $n, since: ($row.since // $now), refused_at: $now, until: $u,
+           write: (if $write != "" then $write else $row.write end)}') || return 2
     vr_wait_save "$1"
 }
 
-# vr_wait_end <head> <from, epoch> <state> <what> <waiting text> [<event>]:
+# vr_wait_end <where> <from, epoch> <state> <what> <waiting text> [<event>]:
 # how a read that can't settle yet ends: 75 with <waiting text>, or 3 once 120
 # minutes have passed since <from>, the time of <event> (the route taken),
-# saying <state> and <what> it waited on.
+# saying <state> and <what> it waited on. <where> is for the message only: the
+# head, or the pull request's URL where --parent-read doesn't know it yet.
 vr_wait_end() {
     local now event=${6:-the route was taken}
     now=$(vr_now)
@@ -900,7 +907,7 @@ vr_wait_end() {
     return 75
 }
 
-# vr_refused_end <head> [<taken_at>]: vr_wait_end for the refusal in VR_WAIT,
+# vr_refused_end <where> [<taken_at>]: vr_wait_end for the refusal in VR_WAIT,
 # from <taken_at>, or from the first refusal in a row when none is given.
 vr_refused_end() {
     local from=${2:-} event="the route was taken"
@@ -1231,7 +1238,7 @@ vr_cmd_read() {
     if [ -n "$VR_WAIT" ] && [ $((now - taken)) -le "$VR_WAIT_SECS" ] \
         && jq -e --arg h "$rhead" --argjson now "$now" --argjson secs "$VR_READ_SECS" \
             '.head == $h and .refusals == 0 and .read_at != null and .read_at <= $now and $now - .read_at < $secs' <<<"$VR_WAIT" >/dev/null; then
-        vr_wait_end "$rhead" "$taken" "" "" \
+        vr_wait_end "$rhead" "$taken" "still pending" "$(jq -r .pending <<<"$VR_WAIT")" \
             "waiting on $(jq -r --argjson now "$now" '"\(.pending), read \((($now - .read_at) / 60) | floor) minutes ago,"' <<<"$VR_WAIT")"
         return "$?"
     fi
@@ -1364,7 +1371,7 @@ vr_cmd_read() {
     if ! cmp -s "$body" "$newbody"; then
         if ! vr_gh_pr edit "$VR_PR_URL" --body-file "$newbody"; then
             if [ "$VR_QUOTA" -eq 1 ]; then
-                vr_refuse "$VR_S" "$rhead" || return 2
+                vr_refuse "$VR_S" "$rhead" edit || return 2
                 vr_refused_end "$rhead"
                 return "$?"
             fi
@@ -1372,8 +1379,9 @@ vr_cmd_read() {
             return 2
         fi
     fi
-    # Only now: a body edit refused again and again is refusals in a row.
-    vr_wait_clear "$VR_S" || return 2
+    # Only now: a body edit refused again and again is refusals in a row. A
+    # refused gh pr ready keeps its row until --mark-ready gets it through.
+    [ "$(jq -r '.write // ""' <<<"${VR_WAIT:-null}")" = ready ] || vr_wait_clear "$VR_S" || return 2
     vr_say "hosted_record: every hosted job of record concluded success at $rhead"
     return 0
 }
@@ -1457,8 +1465,11 @@ vr_settled_core() {
         done
         i=$((i + 1))
     done
-    # Every call was answered: a later refusal starts its wait afresh.
-    [ -z "$VR_WAIT" ] || [ "$(jq .refusals <<<"$VR_WAIT")" = 0 ] || vr_wait_clear "$VR_S" || return 2
+    # Every read was answered: a later refusal starts its wait afresh, unless
+    # it is a write that was refused.
+    if [ -n "$VR_WAIT" ] && jq -e '.refusals > 0 and .write == null' <<<"$VR_WAIT" >/dev/null; then
+        vr_wait_clear "$VR_S" || return 2
+    fi
     return 0
 }
 
@@ -1551,14 +1562,19 @@ vr_cmd_mark_ready() {
     fi
     if [ "$(jq -r .isDraft <<<"$VR_PR")" != true ]; then
         vr_say "$VR_PR_URL is already out of draft"
-        return 0
+        vr_wait_clear "$VR_S"
+        return "$?"
     fi
     if ! vr_gh_pr ready "$VR_PR_URL"; then
-        [ "$VR_QUOTA" -eq 0 ] || vr_refuse "$VR_S" "$head" || return 2
+        if [ "$VR_QUOTA" -eq 1 ]; then
+            vr_refuse "$VR_S" "$head" ready || return 2
+            vr_say "gh pr ready $VR_PR_URL: $(vr_refused_text)"
+            return 2
+        fi
         vr_say "gh pr ready $VR_PR_URL failed"
         return 2
     fi
-    return 0
+    vr_wait_clear "$VR_S"
 }
 
 vr_cmd_lines() {
@@ -1728,7 +1744,8 @@ vr_cmd_parent_read() {
     esac
     vr_wait_load "$VR_S" || return 2
     # The head isn't known until the pull request is read, so this run's record
-    # may be for an older one: these refusals run on their own 120 minutes.
+    # may be for an older one: these refusals, whichever call met them, run on
+    # their own 120 minutes.
     if vr_wait_refused; then
         vr_refused_end "$VR_PR_OPT"
         return "$?"

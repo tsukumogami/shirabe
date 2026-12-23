@@ -1496,9 +1496,10 @@ states:
       #       success
       #   1   refused: a job concluded anything else, a closing path in the
       #       PR's diff, a child part that doesn't validate  done_blocked
-      #   3   a job still pending 120 minutes after this run's own taken_at;
+      #   3   a job still pending 120 minutes after this run's own taken_at,
+      #       or GitHub still refusing calls for quota when the wait ended;
       #       the script wrote failure_reason                 done_blocked
-      #   75  pending, and before the cascade's verdict (the head the read
+      #   75  pending, a call refused for quota, and before the cascade's verdict (the head the read
       #       is for is the cascade's), so nothing is read    holds
       #   2   could not read or write                         holds
       # shared_hosted_ready is --ready --absent-ok: 0 with no record, or a
