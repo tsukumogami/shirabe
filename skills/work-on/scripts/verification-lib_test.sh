@@ -395,6 +395,9 @@ else fail "taken for failure lines: [$got]"; fi
 got=$( . "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" && printf '%s' "$SUITE_RUN_FAILURE_RE")
 if [ -n "$got" ] && [ "$got" = "$VL_FAILURE_RE" ]; then pass "the suite runners' pattern is the same"
 else fail "SUITE_RUN_FAILURE_RE in scripts/lib/suite-run.sh differs from VL_FAILURE_RE"; fi
+got=$( . "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" && printf '%s' "$SUITE_RUN_FAILED_BEFORE_STOP_RE")
+if [ -n "$got" ] && [ "$got" = "$VL_FAILED_BEFORE_STOP_RE" ]; then pass "the pattern for a runner's report at a stop is the same"
+else fail "SUITE_RUN_FAILED_BEFORE_STOP_RE in scripts/lib/suite-run.sh differs from VL_FAILED_BEFORE_STOP_RE"; fi
 
 echo "--- execution: the program a row names"
 ROOTDIR="$WORKDIR/root"

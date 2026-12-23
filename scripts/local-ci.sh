@@ -418,7 +418,14 @@
 #   Interrupted by SIGINT or SIGTERM, it stops the running unit and
 #   everything the unit started, removes the throwaway directory, gives its
 #   slot back, writes no record, and exits with the shell's status for the
-#   signal, 130 or 143.
+#   signal, 130 or 143. First it says on stderr which unit it stopped, and
+#   whether that unit's output already showed a failure, with the lines.
+#
+# What run-verification.sh reads from a stopped run's log:
+#   The `local-ci: running <unit>` line, the unit's result line, the two
+#   `local-ci: stopped while running <unit>: ...` lines, the drift check's
+#   finding line, and the `--- <unit>: ...` lines around quoted output, which
+#   it passes over. Its unit_stood and drift_found change with them.
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
@@ -641,7 +648,7 @@ report_cut_off() {
     local lines
     [ -n "$CUT_OFF_UNIT" ] && [ "$CUT_OFF_FAILED" -eq 0 ] || return 0
     if [ "${1:-}" = late ]; then
-        LC_ALL=C grep -qaE '^[[:space:]]*FAIL: .*; had failed before the stop\)$' "$CUT_OFF_LOG" 2>/dev/null || return 0
+        LC_ALL=C grep -qaE "$VL_FAILED_BEFORE_STOP_RE" "$CUT_OFF_LOG" 2>/dev/null || return 0
     fi
     lines=$(vl_failure_lines "$CUT_OFF_LOG")
     [ -n "$lines" ] || return 0

@@ -248,6 +248,11 @@ VL_FAILURE_RE=$VL_FAILURE_RE'|^[[:space:]]*--- FAIL: |^\{.*"Action":"fail"|^\{.*
 VL_FAILURE_RE=$VL_FAILURE_RE'|^test .+ \.\.\. ('$'\033''\[[0-9;]*m)*FAILED|^test result: ('$'\033''\[[0-9;]*m)*FAILED'
 VL_FAILURE_RE=$VL_FAILURE_RE'|^error: test failed|^error: could not compile|^::error title='
 
+# A suite runner's own report, as it is stopped, of a suite that had failed
+# (check-skill.sh and scripts/lib/suite-run.sh print it). A copy of
+# SUITE_RUN_FAILED_BEFORE_STOP_RE, held equal by the same test.
+VL_FAILED_BEFORE_STOP_RE='^[[:space:]]*FAIL: .*; had failed before the stop\)$'
+
 # vl_failure_lines <log>: the log's failure lines, the first 20.
 vl_failure_lines() {
     LC_ALL=C grep -aE "$VL_FAILURE_RE" "$1" 2>/dev/null | head -n 20

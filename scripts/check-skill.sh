@@ -133,9 +133,9 @@
 # done; still running: <suites>`, so a check stopped at a time limit says
 # where it stood. A suite's output is in a temporary file until the suite is
 # reported, so the stop then prints `FAIL: bash <suite> (<how>; had failed
-# before the stop)` and the failure lines for each suite that had failed and was not reported yet: one
-# that had ended, or one still running whose output already has a failure
-# line (suite_run_failure_lines). The summary lists both under failed.
+# before the stop)` and the failure lines for each suite that had failed and
+# was not reported yet: one that had ended, or one still running whose output
+# already has a failure line (suite_run_failure_lines). The summary lists both under failed.
 #
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
 # `#` comments, and has five kinds of row:
@@ -204,7 +204,10 @@
 #                      {"passed": [...], "failed": [...], "self_skipped": [...],
 #                      "running": [...], "not_started": [...]}, each list the
 #                      suites in that state by the names --changed --list
-#                      prints, every selected suite in exactly one list. A
+#                      prints, every selected suite in exactly one list.
+#                      From the first of the checks that follow the suites
+#                      until the last ends, the lists hold those checks too
+#                      (CHECKS). A
 #                      suite that skipped itself is in self_skipped, unless CI
 #                      is set and no declaration covers it, which puts it in
 #                      failed. It is written once the
@@ -433,9 +436,9 @@ stop_suites() {
     kill -KILL $first $(our_processes) 2>/dev/null
 }
 # report_stopped: once suites have launched, says how many finished and which
-# are still running (a log but no status yet). It runs first in the traps,
-# before stop_suites, because the verification gate sends KILL a second after
-# TERM and a KILL runs no trap; the launch lines are what's left then.
+# are still running (a log but no status yet). on_stop runs it early, because
+# the verification gate sends KILL a second after TERM; when a KILL comes with
+# no trap run, the launch lines are what's left.
 LAUNCHED=0
 report_stopped() {
     local i=0 finished=0 running=""
@@ -460,9 +463,10 @@ CHECK_FAILED="|"
 CHECKS_OVER=0
 # report_stopped_check: on a stop during one of those checks, say which it was
 # and which never started; on a stop before them, say that none started. The
-# summary lists them only once the first has begun. Print the script cases that had failed: the case
-# runner writes each as it ends to $LOG, which goes when this script exits. The
-# other checks print their own failure as they end.
+# summary lists them only once the first has begun.
+# It also prints the script cases that had failed: the case runner writes each
+# to $LOG as it ends, and $LOG goes when this script exits. The other checks
+# print their own failure as they end.
 report_stopped_check() {
     local c later="" past=0 lines=""
     if [ -z "$CHECK_NOW" ]; then

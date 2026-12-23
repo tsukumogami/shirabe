@@ -1324,6 +1324,16 @@ else
     fail "quoted output with no final newline runs into its end line: [$(cat "$WORKDIR/cut.err")]"
 fi
 
+# The other lines run-verification.sh reads from a stopped runner's log, as the
+# real runner prints them; its own tests use a stand-in's.
+if grep -qx 'local-ci: running cut' "$WORKDIR/cut.err" \
+    && grep -qxE -- '--- cut: the last [0-9]+ lines of its output' "$WORKDIR/cut.err" \
+    && grep -qE '^unit cut +neutral +failed ' "$WORKDIR/cut.out"; then
+    pass "a run prints the lines a stopped run is read from"
+else
+    fail "a line run-verification.sh reads from a stopped run changed: [$(cat "$WORKDIR/cut.out")] [$(cat "$WORKDIR/cut.err")]"
+fi
+
 echo "--- the drift check is part of a run"
 # A run in which a unit is declared runs scripts/check-ci-coverage.sh on the merged
 # tree before a pass counts, so a commit that edits a hosted step and leaves

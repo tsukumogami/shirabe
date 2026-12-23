@@ -836,8 +836,12 @@ suite_run_failure_lines() {
     LC_ALL=C grep -aE "$SUITE_RUN_FAILURE_RE" "$1" 2>/dev/null | head -n 20
 }
 
+# The line suite_run_stop and check-skill.sh print for a suite that had failed
+# before a stop; change them together. VL_FAILED_BEFORE_STOP_RE in the same
+# library is the same pattern, under the same test.
+SUITE_RUN_FAILED_BEFORE_STOP_RE='^[[:space:]]*FAIL: .*; had failed before the stop\)$'
 suite_run_failed_before_stop() {
-    LC_ALL=C grep -qaE '^[[:space:]]*FAIL: .*; had failed before the stop\)$' "$1" 2>/dev/null
+    LC_ALL=C grep -qaE "$SUITE_RUN_FAILED_BEFORE_STOP_RE" "$1" 2>/dev/null
 }
 
 # _sr_stop_report [late]: name each running suite that had already failed, by a
