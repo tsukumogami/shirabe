@@ -4,6 +4,7 @@ workflow: .github/workflows/check-work-on-scripts.yml
 # that changes skills/work-on.
 # A suite anywhere else goes on work-on-shared.list, which pull requests run;
 # scripts/check-macos-floor-legs.sh fails one added here.
+#
 # Drives real koto sessions to assert that a cleared context key
 # holds its phase, which cannot be checked without the engine that
 # evaluates the gate. Skips cleanly when koto is absent, which it is

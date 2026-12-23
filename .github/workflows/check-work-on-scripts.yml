@@ -182,7 +182,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The work-on suite's macOS leg alone, in two slices, one job each: each
+  # The suites under skills/work-on, on macOS alone, in two slices: each
   # slice runs its share of the `work-on` list, balanced by the list's cost
   # lines (scripts/lib/suite-slice.sh), and the two together run every suite
   # once. fail-fast stays off so one failing slice doesn't cancel the other;

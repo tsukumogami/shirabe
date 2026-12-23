@@ -4,6 +4,7 @@ workflow: .github/workflows/check-scope-scripts.yml
 # that changes skills/scope.
 # A suite anywhere else goes on scope-shared.list, which pull requests run;
 # scripts/check-macos-floor-legs.sh fails one added here.
+#
 # Citations, intake, the /plan hop's consistency check, resume
 # routing, publish, and the exit records. A gh stub and a local bare
 # origin stand in for GitHub; the koto and shirabe cases skip here
