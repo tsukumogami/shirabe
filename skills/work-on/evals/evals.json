@@ -1763,6 +1763,7 @@
       "id": 115,
       "name": "run-end-closing-step-and-brief",
       "grader": "script",
+      "handoff": "work-on",
       "run": "scripts/cases/run-end.sh"
     }
   ]
