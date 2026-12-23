@@ -52,8 +52,7 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 # on main at 05d3a50 with four suites at a time on a loaded host. Suites
 # launch costliest first; a suite with no row launches after the rest. The
 # rows of the suites #830 cut are scaled by each suite's measured after/before
-# ratio, so they stay on the same scale as the rest, and so is
-# question-ladder_engine_test.sh's since #2988. Five later suites are
+# ratio, so they stay on the same scale as the rest. Five later suites are
 # costed differently: coordinate-outcome_engine_test.sh measured alone on an
 # idle host, coordinate-open-carry-window_engine_test.sh and
 # state-carry_test.sh each measured alone in one run on main at 214a06cb, and
@@ -84,7 +83,6 @@ cost	pick-facts_test.sh	193
 cost	decision-archive_test.sh	191
 cost	state-decision_test.sh	186
 cost	decisions-replay_engine_test.sh	176
-cost	question-ladder_engine_test.sh	171
 cost	unit-cost_test.sh	164
 cost	land-check_test.sh	141
 cost	state-confirm_test.sh	157
@@ -104,6 +102,7 @@ cost	state-write_test.sh	57
 cost	dispatch-worker_test.sh	56
 cost	coordinate-outcome_engine_test.sh	56
 cost	teardown-pass_engine_test.sh	55
+cost	question-ladder_engine_test.sh	55
 cost	discipline-session_engine_test.sh	55
 cost	land-merge_test.sh	53
 cost	coordinate-fleet_engine_test.sh	75
