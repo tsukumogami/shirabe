@@ -175,6 +175,14 @@ the pull request is a draft, and its `pull_request` trigger lists
 the same head. Copy both from an existing suite workflow; the lint fails a
 workflow that differs.
 
+`scripts/check-macos-suites.sh` fails a `*_test.sh` that no macOS job starts:
+one on no list a macOS job runs, not directly in `skills/<skill>/scripts/` (the
+skill gate runs those), and started by no script-graded eval case. Put the suite on a
+list, or, if it stays on Linux, add a row to `scripts/ci/macos-exemptions.tsv`
+with the reason. Remove the row in the change that puts the suite on macOS or
+deletes it. `scripts/check-macos-suites.sh --routes` prints how each suite gets
+there.
+
 Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found
 `declare -A` by grep and missed a bash 4.3 nameref entirely. Run the suite.
