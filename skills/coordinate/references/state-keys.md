@@ -751,7 +751,7 @@ row's write and an intake are held to, and the handover read (its rule lists
 and the `brief-unread` gap's count). So a `decision` row reads one class
 everywhere, and one reading `inferred` counts against the inferred cap.
 
-`state-stored-set.sh` reads rules two ways. `--rules` prints one JSON object
+`state-stored-set.sh` reads rules three ways. `--rules` prints one JSON object
 per Standing row in record order (`standing`, `kind`, `class`, `what`,
 `owner` for a relayed row, a cited event row and a dispatcher-said row, and
 `owner` itself for an owner-said rule row, `said`, `set`, `pointer`, `words`, `source`, `status`,
@@ -774,7 +774,8 @@ prints only those rows (one the record lacks is refused, 65). `--rules
 `relayed`, `owner-said`, `dispatcher-said`, `inferred`, `skill-says`,
 `charter`, `unreadable`, counting every Standing row whatever its status and
 each Run `rules` row, so `grep '^inferred '` gives the unsourced rules the
-record holds. Neither mode writes.
+record holds. `--rules --kind narrowing` prints the narrowing rows' objects
+alone ("Narrowing rows" above). None of the three writes.
 
 The brief intake brings a brief's rules in once. The brief a start's opener
 line passes as `--brief` is recorded for you, as `briefs:<label>` with its

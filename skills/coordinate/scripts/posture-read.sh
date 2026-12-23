@@ -157,17 +157,18 @@
 # Narrowing rows. With --session, whatever niwa answered and with no niwa at
 # all, the run record's Standing rows of kind `narrowing`
 # (state-stored-set.sh --session S --rules --kind narrowing, which reads no
-# entry of the record; references/state-keys.md "Narrowing rows") are read once. An in-force row whose step is merge, close,
-# release or teardown makes that step `deny`, ahead of the grant's, the
-# own-worker rule's or the settings' permit or confirm, its why naming the row
-# and its step (source `record`). A session that holds no found record yet
+# entry of the record; references/state-keys.md "Narrowing rows") are
+# read once. An in-force row whose step is merge, close, release or teardown
+# makes that step `deny`, ahead of the grant's, the own-worker rule's or the
+# settings' permit or confirm, its why naming the row and its step (source
+# `record`). A session that holds no found record yet
 # (the start read comes before record_find) has no rows. Rows that can't be
 # read (any other failure of the read, or its time bound,
 # POSTURE_RULES_SECONDS, 10) leave every step the grant or the own-worker rule
 # would decide `unread`, why "the run record's narrowing rows couldn't be
 # read", or, past the bound, "reading the run record's narrowing rows ran past
-# its <n>-second limit"; a step the settings decide keeps their reading. With no --session no
-# row is read and nothing here changes.
+# its <n>-second limit"; a step the settings decide keeps their reading. With
+# no --session no row is read and nothing here changes.
 #
 # The own-worker teardown rule. With --teardown-of <dispatch id> and
 # --session, under a bound answer, tearing down that worker is the session's

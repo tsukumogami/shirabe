@@ -921,7 +921,8 @@ FIELDS=
 [ "$MODE" = list ] && FIELDS="run standing work"
 [ "$MODE" = rules ] && FIELDS="standing"
 # Without --id, --rules also lists the Run section's rules rows, and --counts
-# counts them.
+# counts them. --kind narrowing prints none of them, but reads the section so
+# that it refuses the records --rules refuses.
 [ "$MODE" = rules ] && [ -z "$RIDS" ] && FIELDS="standing run"
 rs_record "$WD/parsed.json" "$FIELDS"
 RC=$?
