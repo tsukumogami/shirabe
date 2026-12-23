@@ -159,6 +159,14 @@ runner. A new script in an existing suite goes on that suite's list, and the
 workflow's path filter names the list, so the change re-runs that suite's
 floor and no other.
 
+`work-on` and `scope` keep two lists each. `<suite>.list` holds only
+`skills/<suite>/scripts/*_test.sh`, which the skill gate's macOS legs already
+run on a ready pull request, so its own job stays off pull requests.
+`<suite>-shared.list` holds the rest, and its job runs on a ready pull
+request. A new script outside the skill goes on the shared list, and the
+workflow's path filter names the script too; the lint fails one added to the
+first list.
+
 The macOS leg skips draft pull requests. A suite workflow's matrix takes its
 `os` from the one expression the lint holds, which drops `macos-latest` while
 the pull request is a draft, and its `pull_request` trigger lists

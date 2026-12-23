@@ -30,6 +30,15 @@ on:
       - 'scripts/run-suites.sh'
       - 'scripts/lib/suite-slice.sh'
       - 'scripts/bash-floor/work-on.list'
+      - 'scripts/bash-floor/work-on-shared.list'
+      # The work-on-shared suites outside scripts/lib, with the scripts and
+      # the guide they test, so a change to those alone runs their macOS job.
+      - 'scripts/local-ci*.sh'
+      - 'scripts/local-ci/**'
+      - 'scripts/signoff-*.sh'
+      - 'scripts/check-ci-coverage*.sh'
+      - 'scripts/check-ci-coverage/**'
+      - 'docs/guides/local-ci.md'
       # The engine-backed suites run the newest koto 0.x, checked against the floor.
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
@@ -102,6 +111,13 @@ on:
       - 'scripts/run-suites.sh'
       - 'scripts/lib/suite-slice.sh'
       - 'scripts/bash-floor/work-on.list'
+      - 'scripts/bash-floor/work-on-shared.list'
+      - 'scripts/local-ci*.sh'
+      - 'scripts/local-ci/**'
+      - 'scripts/signoff-*.sh'
+      - 'scripts/check-ci-coverage*.sh'
+      - 'scripts/check-ci-coverage/**'
+      - 'docs/guides/local-ci.md'
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
       - 'references/rule-registry.json'
@@ -143,6 +159,11 @@ env:
   # keeps shared runners from hitting the unauthenticated rate limit.
   GITHUB_TOKEN: ${{ github.token }}
 
+# The jobs only check out and run suites, so the token they get on a pull
+# request reads the repository and nothing else.
+permissions:
+  contents: read
+
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
 # workflow plus the pull request; any other event groups on its own run
@@ -169,11 +190,12 @@ jobs:
   # test-work-on-scripts@lib and its -classify and -remote-ref parts in
   # scripts/ci/static-checks.list.
   test-work-on-scripts:
-    # macOS only, and never on a pull request: each slice takes about 18
-    # minutes, longer than a pull request that changes only /work-on
-    # otherwise waits, so it would hold the pull request up. It runs on the
-    # push to main and in macos-floor.yml before a release; slicing it to
-    # fit is shirabe#2568.
+    # macOS only, and never on a pull request: the skill gate's macOS legs
+    # already run every suite on this list, on the same bash 3.2, on a ready
+    # pull request that changes /work-on, so a second run there would add
+    # macOS minutes and no coverage. This job runs on the push to main, and
+    # macos-floor.yml runs the list daily and before a release. The floor
+    # suites the gate doesn't run are test-work-on-shared-scripts's, below.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     strategy:
@@ -193,3 +215,19 @@ jobs:
       # cases skip; they run on Linux, in the skill gate.
       - name: Run work-on suite on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system work-on
+
+  # The work-on floor's suites outside skills/work-on (the local CI runner,
+  # the sign-off scripts and the shared libraries), which the skill gate
+  # doesn't run. One job, unsliced: it finishes well inside a pull request's
+  # longest Linux job.
+  test-work-on-shared-scripts:
+    # macOS only. A ready pull request runs it and a draft doesn't; a newer
+    # push cancels the run. The push to main and macos-floor.yml run it too.
+    # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run work-on's shared suites on the bash 3.2 floor (macOS, system bash)
+        run: scripts/check-bash-floor.sh --backend system work-on-shared
