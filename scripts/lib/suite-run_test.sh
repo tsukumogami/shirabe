@@ -539,7 +539,6 @@ prog "clean-$H" 'echo "args=$*"; exit 0'
 prog "calls-$H" 'gh auth status 2>/dev/null; exit 0'
 prog "fails-$H" 'exit 101'
 prog "dies-$H" 'kill -TERM $$; sleep 5'
-prog "shirabe_validate-$H" 'gh auth status 2>/dev/null; [ -z "${1-}" ] || gh "$@" 2>/dev/null; exit 0'
 prog shirabe 'gh auth status; echo "token=$GH_TOKEN"; exit 7'
 # runner_case <label> <want rc> <want text> <program> [<argument>...]
 runner_case() {
@@ -558,8 +557,6 @@ runner_case "cargo's runner: a test program that makes no call keeps its argumen
 runner_case "cargo's runner: one that calls gh and exits 0 fails, naming the call" 1 "gh auth status" "calls-$H"
 runner_case "cargo's runner: a failing test program keeps its exit status" 101 "" "fails-$H"
 runner_case "cargo's runner: one a signal ended ends the runner by that signal" 143 "" "dies-$H"
-runner_case "cargo's runner: shirabe-validate's unit tests may run gh auth status" 0 "" "shirabe_validate-$H"
-runner_case "cargo's runner: and nothing else" 1 "gh api user" "shirabe_validate-$H" api user
 if [ ! -s "$T/realgh/calls" ] && ! ls -d "$T"/cargo-test-gh.* >/dev/null 2>&1; then
     ok "cargo's runner: no call got past the guard, and its scratch directory is gone"
 else

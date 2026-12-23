@@ -52,14 +52,6 @@ fi
 rc=$?
 
 calls=$(suite_run_gh_calls "$SCRATCH/gh")
-# The one exception. The unit tests of shirabe-validate call validate_file in
-# their own process, and it builds a GitHub client, which runs `gh auth
-# status`, for every plan and roadmap. They get the recorder's refusal, never
-# the real gh, and nothing but that one call is let through. Remove this once
-# the program builds its GitHub client only when a read needs it.
-case "$name" in
-    shirabe_validate-*) calls=$(printf '%s\n' "$calls" | grep -vx 'gh auth status') ;;
-esac
 if [ -n "$calls" ]; then
     {
         echo "cargo-test-runner: $name reached the real gh:"

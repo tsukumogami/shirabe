@@ -1,6 +1,6 @@
 // A stand-in `gh` for tests. Tests don't depend on GitHub or on the caller's
-// sign-in, and `shirabe validate` runs `gh auth status` for every plan and
-// roadmap it reads, so a test that can get there puts this one first on PATH.
+// sign-in, and `shirabe validate` runs `gh auth status` when a plan or roadmap
+// needs a GitHub read, so a test that can get there puts this one first on PATH.
 // A test program that reaches the real gh fails under `cargo test`
 // (scripts/lib/cargo-test-runner.sh, which also says how a test that needs the
 // real one gets it).

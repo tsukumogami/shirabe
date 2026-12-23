@@ -256,8 +256,9 @@ of the suite runners, and a test program started by cargo, begins with the
 GitHub tokens unset and a `gh` that records its arguments and refuses. A
 recorded call fails the suite or the test program afterwards, even when every
 case passed, and the report names the call. `shirabe validate` runs
-`gh auth status` for every plan and roadmap it reads, so a test that validates
-one makes a call.
+`gh auth status` at its first GitHub read, which a plan or roadmap can need when
+the environment names a pull request, as it does in CI. A test that validates
+one can pass on your machine without a stand-in and fail there.
 
 - **A script suite** puts `scripts/lib/stand-in-gh` first on PATH, or a fake
   of its own that gives the answers it needs.

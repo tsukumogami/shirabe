@@ -1,8 +1,8 @@
 #!/bin/sh
 # The stand-in gh for tests: it answers every call as a gh with no sign-in
 # does, by failing. Tests don't depend on GitHub or on the caller's sign-in,
-# and `shirabe validate` runs `gh auth status` for every plan and roadmap it
-# reads, so a suite that can get there puts this directory first on PATH:
+# and `shirabe validate` runs `gh auth status` when a plan or roadmap needs a
+# GitHub read, so a suite that can get there puts this directory first on PATH:
 #
 #     export PATH="$REPO_ROOT/scripts/lib/stand-in-gh:$PATH"
 #
