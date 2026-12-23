@@ -22,7 +22,7 @@
 # Work row, local agents included), standing (every Standing row but a `rule`,
 # `narrowing` or `parent-word` row, so a record holding rules hands over the same events it
 # did before it held any; both are read through state-stored-set.sh --rules.
-# Nothing copies the predecessor's narrowing rows: a successor's own intake
+# A handover copies none of the predecessor's narrowing rows: a successor's own intake
 # writes narrowing rows from the briefs it pins, and it holds only those; nor
 # its parent-word rows, which are its own parent's word), holds
 # (the Holds section as it stands) and gaps. It also prints the crash set (PRD

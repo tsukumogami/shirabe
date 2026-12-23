@@ -1768,11 +1768,14 @@ parent-word)
         refuse "the message came from $PWFROM, which is neither the parent's address, $PADDR, nor a session the parent named in its place; $REPORT"
     fi
     KIND=parent-word
+    # Who the row a revoke or a new naming ends names, an earlier parent's
+    # naming included, which NAMED_NOW leaves out.
+    NAMED_ON=$(jq -r --arg s "$NAMED_ROW" '[(.standing // [])[] | select(.standing == $s) | .on][0] // "" | ltrimstr("name ")' "$P") || lib_die2 "jq failed"
     if [ "$PWACTION" = revoke ]; then
         [ -n "$NAMED_ROW" ] || refuse "no session is named to direct in the parent's place, so there is nothing to revoke"
         jq --arg s "$NAMED_ROW" '.standing = [(.standing // [])[] | select(.standing != $s)]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
         EKIND=end
-        ETEXT="$NAMED_ROW (parent-word: naming of $NAMED_NOW) revoked by $PWFROM, recorded by $BY: \"$WHAT\"."
+        ETEXT="$NAMED_ROW (parent-word: naming of $NAMED_ON) revoked by $PWFROM, recorded by $BY: \"$WHAT\"."
     else
         if [ "$PWACTION" = name ]; then
             [ "$PWNAMED" != "$PADDR" ] || refuse "the parent's own address directs already; name another session"
@@ -1821,7 +1824,7 @@ parent-word)
         fi
         EKIND=rule
         ETEXT="$SID (parent-word, $PON): \"$WHAT\". Source: $SOURCE, recorded by $BY."
-        [ -z "$ENDED" ] || EXTRAS="end"$'\t'"$ENDED (parent-word: naming of $NAMED_NOW) ended by $PWFROM: a later naming, held as $SID."$'\n'
+        [ -z "$ENDED" ] || EXTRAS="end"$'\t'"$ENDED (parent-word: naming of $NAMED_ON) ended by $PWFROM: a later naming, held as $SID."$'\n'
     fi
     ;;
 review|classify)

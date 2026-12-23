@@ -738,7 +738,10 @@ core_koto_why() {
 # core_carry <from> <to> [<carrier>] [<chain>]: copy a record, its state and its
 # account, from run <from> into the new run <to> on this host: every record/
 # and legs/ key (PRD R12; Decision 6), and what an earlier takeover set aside
-# (coord/set-aside.json), but two. record/meta is written fresh
+# (coord/set-aside.json), but three. record/standing is copied without its
+# parent-word rows, which are the source's own parent's word: this run may have
+# another parent, so a narrowing row one of them lifted holds its step again
+# here until its own parent lifts it. record/meta is written fresh
 # (below), with <chain>'s `sessions` and `lineage` (a JSON object, the run
 # chain the opener reads from the source) when given, so the chain lands in
 # that one write. And given <carrier>, the name of the Claude session carrying it,
@@ -828,6 +831,13 @@ core_carry() {
                     1) ;;
                     *) rm -rf "$d"; echo "$PROG: refused: $k isn't a JSON array" >&2; exit 65 ;;
                 esac ;;
+            record/standing)
+                # Rewritten only when it holds such a row, so any other keeps
+                # the source's bytes.
+                if jq -e 'any(.[]; .kind == "parent-word")' "$d/v.$n" > /dev/null; then
+                    jq -c 'map(select(.kind != "parent-word"))' "$d/v.$n" > "$d/v.$n.kept" && mv "$d/v.$n.kept" "$d/v.$n" \
+                        || { rm -rf "$d"; lib_die2 "cannot leave out the source's parent-word rows"; }
+                fi ;;
             record/entries/*) jq -r '.text? // empty | strings | scan("^(s[1-9][0-9]*)") | .[0][1:]' "$d/v.$n" >> "$d/used" \
                 || { rm -rf "$d"; lib_die2 "jq failed"; } ;;
         esac
@@ -877,9 +887,11 @@ core_carry() {
 # no more, so a record one row of which this version can't read would leave
 # the takeover stuck halfway with the predecessor's questions behind it
 # (tsukumogami/shirabe#2844). Each row and key this version reads stays as
-# written; each one it can't is moved out of the record into the context key
-# coord/set-aside.json, an array of {key, name, value}, never dropped and never
-# reinterpreted:
+# written, but a Standing parent-word row: that is the predecessor's own
+# parent's word, which core_carry leaves behind too, so it is dropped here, and
+# its entry keeps what it said. Each one it can't read is moved out of the
+# record into the context key coord/set-aside.json, an array of
+# {key, name, value}, never dropped and never reinterpreted:
 #   - a section's row that state-schema.jq refuses, alone or beside the rows
 #     kept before it (an unknown column, a value of another shape, a missing
 #     required cell), and a holding's malformed pushed_head by itself;
@@ -953,7 +965,10 @@ core_fit_carried() {
         ($secs | split(" ") | map(split(":") | {("record/" + .[1]): .[0]}) | add) as $field
         | (map({(.key): .value}) | add // {}) as $in
         | reduce (.[] | select(.key != "coord/set-aside.json")) as $k ({set: {}, drop: [], aside: []};
-            $k.key as $key | $k.value as $v | $field[$key] as $f
+            $k.key as $key | $field[$key] as $f
+            | (if $f == "standing" and ($k.value | type) == "array"
+               then $k.value | map(select((type == "object" and .kind == "parent-word") | not)) else $k.value end) as $v
+            | if $v == $k.value then . else .set[$key] = $v end
             | if $f == "decisions" then
                 (if $v | reads($f) then . else ($v | fit_decisions) as $r
                     | .set[$key] = $r.value | .aside += [$r.drop[] | . + {key: $key}] end)
@@ -970,7 +985,12 @@ core_fit_carried() {
                     | if (.standing_used | type) == "number" then .
                       else .standing_used = ([0] + [$in["record/standing"] | arrays[] | objects | .standing | strings
                           | select(test("^s[0-9]{1,6}$")) | .[1:] | tonumber] | max) end) as $n
-                | if $n == $v or $n == ({pending: false} + $m + {standing_used: $n.standing_used}) then .
+                | if $n == $v then .
+                  # Only standing_used is missing: a reader derives it from the
+                  # rows, so it is written only when parent-word rows, whose
+                  # ids stay spent, are dropped from them.
+                  elif $n == ({pending: false} + $m + {standing_used: $n.standing_used}) then
+                    (if any($in["record/standing"] | arrays[] | objects; .kind == "parent-word") then .set[$key] = $n else . end)
                   else .set[$key] = $n
                     | .aside += [(if ($v | type) != "object" then {name: "all"} elif $m.scope != $n.scope then {name: "scope"}
                           elif $m.pending == true then {name: "pending"} else {name: "fields"} end) + {key: $key, value: $v}] end
@@ -1009,10 +1029,13 @@ core_fit_carried() {
         | .names = [.all[] | aside_label]' \
         "$d/all" > "$d/fit" 2> "$d/k.err" \
         || { echo "$PROG: refused: session $s's carried record couldn't be made readable: $(lib_scrub < "$d/k.err" | head -3)" >&2; rm -rf "$d"; exit 65; }
-    if [ "$(jq '.aside | length' "$d/fit")" != 0 ]; then
-        jq -c '.all' "$d/fit" > "$d/v"
-        core_fit_put "$s" coord/set-aside.json "$d"
+    if [ "$(jq '(.aside | length) + (.set | length)' "$d/fit")" != 0 ]; then
+        if [ "$(jq '.aside | length' "$d/fit")" != 0 ]; then
+            jq -c '.all' "$d/fit" > "$d/v"
+            core_fit_put "$s" coord/set-aside.json "$d"
+        fi
         while IFS= read -r k; do
+            [ -n "$k" ] || continue
             "$KOTO" context exists "$s" "$k" < /dev/null > /dev/null 2>&1 || continue
             "$KOTO" context remove "$s" "$k" < /dev/null > /dev/null 2> "$d/k.err" \
                 || { echo "$PROG: $k, set aside, couldn't be removed: $(lib_scrub < "$d/k.err")" >&2; rm -rf "$d"; exit 11; }

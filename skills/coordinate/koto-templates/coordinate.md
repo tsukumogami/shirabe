@@ -7185,8 +7185,9 @@ successor, which takes this run over, so after that dispatch tick nothing.
 The reasoning is what this rotation learned that its tables can't say, written
 fresh for the next rotation and never appended to the previous one's, at most
 16 KiB. Writing it closes the rotation: the next start finds it ended and carries
-its state, holds, Standing rows and unsettled decisions into the next rotation,
-which reads this reasoning at its reconcile. The state holds until
+its state, holds, Standing rows (its parent's words aside) and unsettled
+decisions into the next rotation, which reads this reasoning at its
+reconcile. The state holds until
 `record/reasoning` is there.
 
 Name the open misbehavior findings in the reasoning, each with its state:

@@ -198,6 +198,7 @@ refused "a session an earlier parent named isn't followed under a new parent" "n
 pw --parent-word name --named other-deputy --from next-lead --what "other-deputy directs you." --by coord
 eq "  ... and the new parent's naming replaces it" "0 name other-deputy" \
     "$? $(live | jq -r '[.standing[] | select(.kind == "parent-word") | .on] | join(",")')"
+eq "  ... with an entry saying whose naming ended" 1 "$(bash "$HERE/state-entry.sh" --session "$S" --list | jq '[.[] | select(.text | contains("(parent-word: naming of deputy-coord) ended by next-lead"))] | length')"
 answer "$CHILD"
 
 echo "== no parent address recorded =="
