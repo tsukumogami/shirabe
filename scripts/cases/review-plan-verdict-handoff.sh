@@ -111,7 +111,7 @@ wrapper=$(printf '%s\n' "$read_verdict" | flat | grep -oE 'Read the `[a-z_]+` YA
 has_fields() {
     local name missing=""
     for name in $3; do
-        printf '%s\n' "$2" | grep -qE "^ +(- )?$name:" || missing="$missing $name"
+        grep -qE "^ +(- )?$name:" <<< "$2" || missing="$missing $name"
     done
     [ -n "$(printf '%s' "$3" | tr -d ' \n')" ] && [ -z "$missing" ] \
         && pass "$1 ($(printf '%s' "$3" | flat))" \
@@ -131,7 +131,7 @@ looks_for() {
 # with that outcome. A row that wraps is joined to its first line.
 resume_key() {
     section "$1" "$2" | awk '/^(if|else)/ { if (row != "") print row; row = $0; next } /^ / && row != "" { row = row " " $0; next } { if (row != "") print row; row = "" }' \
-        | grep -E -e "$3" | head -1 | sed 's/^if keys\{0,1\} \([^ ]*\) .*/\1/'
+        | grep -E -e "$3" | sed -n 1p | sed 's/^if keys\{0,1\} \([^ ]*\) .*/\1/'
 }
 
 # ------------------------------------------------------------- one verdict
@@ -174,7 +174,7 @@ names_in() { grep -oE '`[a-z]+(_[a-z]+)*`' | tr -d '`' | sort -u; }
 # written.
 reads_round() {
     local r in_block
-    r=$(printf '%s\n' "$2" | flat | grep -oE 'R is `[a-z_]+` in (the `[a-z_]+` block of )?key `[^`]*`' | head -1)
+    r=$(printf '%s\n' "$2" | flat | grep -oE 'R is `[a-z_]+` in (the `[a-z_]+` block of )?key `[^`]*`' | sed -n 1p)
     has_fields "$1: the verdict holds the round it compares" "$written" "$(printf '%s\n' "$r" | sed 's/^R is `\([a-z_]*\)`.*/\1/')"
     in_block=$(printf '%s\n' "$r" | sed -n 's/.* the `\([a-z_]*\)` block of .*/\1/p')
     [ -z "$in_block" ] || [ "$in_block" = "$wrapper" ] || fail "$1: reads its round from block $in_block; the verdict's is $wrapper"
@@ -255,7 +255,7 @@ if hand_back loop-back '## Output: Loop-back'; then
     # names what it takes from it in backticks.
     p3=$(section "$PLAN_PHASES/phase-3-decomposition.md" '### Review Hints on a Loop-back')
     p4=$(awk '/^\*\*Loop-back round\*\*/ { on = 1 } on && /^#/ { exit } on' "$PLAN_PHASES/phase-4-agent-generation.md")
-    key_in() { printf '%s\n' "$1" | flat | grep -oE 'key `[^`]*` exists' | head -1 | sed 's/^[^`]*`\(.*\)`.*/\1/'; }
+    key_in() { printf '%s\n' "$1" | flat | grep -oE 'key `[^`]*` exists' | sed -n 1p | sed 's/^[^`]*`\(.*\)`.*/\1/'; }
     looks_for "loop-back: Phase 1" "$(key_in "$p1")"
     looks_for "loop-back: Phase 3" "$(key_in "$p3")"
     looks_for "loop-back: Phase 4" "$(key_in "$p4")"

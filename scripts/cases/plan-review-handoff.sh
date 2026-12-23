@@ -110,7 +110,7 @@ declared=$(section "$REVIEW/SKILL.md" '### Fast-path (default)' | block '^skill:
 
 mode=$(arg mode)
 modes=$(printf '%s' "$readers" | grep -oE 'args\.mode == "[^"]*"' | sed 's/^[^"]*"\(.*\)"$/\1/' | sort -u)
-[ -n "$mode" ] && printf '%s\n' "$modes" | grep -qxF -e "$mode" \
+[ -n "$mode" ] && grep -qxF -e "$mode" <<< "$modes" \
     && pass "arguments: /review-plan tests for the mode /plan passes ($mode)" \
     || fail "arguments: /plan passes mode [$mode]; /review-plan tests for [$(printf '%s' "$modes" | flat)]"
 
@@ -124,7 +124,7 @@ round=$(arg round)
 round=${round#<}
 round=${round%>}
 derives=$(awk '/^- / { on = (index($0, "- `round`") == 1) } /^$/ { on = 0 } on' "$REVIEW/references/phases/phase-5-verdict.md")
-[ -n "$round" ] && printf '%s\n' "$derives" | grep -qF -e "\`$round\`" \
+[ -n "$round" ] && grep -qF -e "\`$round\`" <<< "$derives" \
     && pass "arguments: the round /plan passes is the one /review-plan would derive ($round)" \
     || fail "arguments: /plan passes round [$round], which isn't the round Phase 5 derives"
 
@@ -175,7 +175,7 @@ add_text() {
 }
 
 need=$(section "$SETUP" '### 0.2 Validate Required Artifacts Exist')
-exists_cmd=$(printf '%s\n' "$need" | flat | grep -oE 'koto context exists plan-<topic> <key>' | head -1)
+exists_cmd=$(printf '%s\n' "$need" | flat | grep -oE 'koto context exists plan-<topic> <key>' | sed -n 1p)
 required=$(printf '%s\n' "$need" | sed -n 's/^| `\([^`]*\)` |.*/\1/p')
 # The keys the category phases read, the verdict keys left out.
 category_keys=$(grep -ohE '`work/[a-z_]+\.(md|json)`' "$REVIEW"/references/phases/phase-[1-4]*.md | tr -d '`' | grep -v '^work/review' | sort -u)
@@ -192,7 +192,7 @@ has() {
 }
 
 compiled=$(section "$PLAN_PHASES/phase-4-agent-generation.md" '### 4.10 Compile Final Manifest')
-body_name=$(flat < "$PLAN_PHASES/phase-4-agent-generation.md" | grep -oE '<bodies-dir>/issue_<id>[A-Za-z0-9_.-]*' | sort -u | head -1)
+body_name=$(flat < "$PLAN_PHASES/phase-4-agent-generation.md" | grep -oE '<bodies-dir>/issue_<id>[A-Za-z0-9_.-]*' | sort -u | sed -n 1p)
 body_name=${body_name##*/}
 [ -n "$body_name" ] || fail "keys: Phase 4 no longer names the body files as <bodies-dir>/issue_<id>..."
 
@@ -246,7 +246,7 @@ fields() { # <key> <file under /plan's phases> <heading, or "" for all of it> <n
             *.json) re="\"$name\":" ;;
             *) re=$(printf '%s' "$name" | sed 's/_/[_ ]/g'); re="(^|\`)$re:|^#+ $re\$" ;;
         esac
-        printf '%s\n' "$text" | grep -qiE "$re" || missing="$missing $name"
+        grep -qiE "$re" <<< "$text" || missing="$missing $name"
     done
     [ -z "$missing" ] && pass "fields: $2 ${3:+($3) }writes what Phase 0 takes from $1 ($(printf '%s' "$4" | flat))" \
         || fail "fields: Phase 0 takes fields from $1 that $2 ${3:+($3) }doesn't write:$missing"
