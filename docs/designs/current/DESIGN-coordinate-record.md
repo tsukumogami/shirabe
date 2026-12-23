@@ -652,7 +652,7 @@ that never fires with no test failing:
 
 | Name | Kind | Written by | Read by |
 |---|---|---|---|
-| `leg_pick`, `wait_leg`, `take_report` | states | shirabe#404 | `report-facts.sh` (the leg path: entry into `take_report` from `wait_leg`) |
+| `leg_pick`, `wait_leg`, `take_report` | states | shirabe#404 | `report-facts.sh` (the leg path: entry into `take_report` from `wait_leg`, or from an `origin_hold` that `wait_leg` opened) |
 | `WAIT_REQ`, `WAIT_LEG` | captures | shirabe#404's `wait_leg` | `report-facts.sh`, `record-confirm.sh` (the unit whose Return path is `leg <req>:<leg>`) |
 | `teardown_inventory`, `destroy` | states | shirabe#404 | `record-confirm.sh` (source `destroy`) |
 | `TEARDOWN_SEAL`, key `teardown_verdict` | capture, context key | shirabe#404's `teardown_inventory` | `record-confirm.sh` (the topic, through `coord-log.sh check --key`) |

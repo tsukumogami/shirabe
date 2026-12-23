@@ -253,8 +253,8 @@ hold() { # hold <mode args...>: state-holding.sh with this run's facts
 # The unit, from the log alone (state-common.sh lib_unit, which
 # state-confirm.sh uses too). On the message path it is the latest `wait`
 # evidence with event report. On the leg path (the dispatch path's wait_leg,
-# then take_report, then here) the hub's evidence carries no unit, so the
-# unit is the holding whose Return path is the leg the engine captured:
+# then take_report, then here, through origin_hold when the owner had to
+# accept the result) the hub's evidence carries no unit, so the unit is the holding whose Return path is the leg the engine captured:
 # `leg <WAIT_REQ>:<WAIT_LEG>`. Which path applies is read from the log (the
 # later of the two arrivals), never from a context key.
 leg_holdings() {
