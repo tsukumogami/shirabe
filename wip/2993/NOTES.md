@@ -52,7 +52,9 @@ bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/try" brief
 bash "$BENCH_DIR/fullrun.sh" "$BENCH_DIR/before"
 ```
 
-`fullrun.sh` unsets `CHECK_SKILL_JOBS`, so the runner uses its own job count: 4 before the change, 16 after it on 32 cores. It sets `TMPDIR` to a new folder under `$BENCH_DIR/q` and `SHIRABE_BIN` to the binary above. It starts `check-skill.sh` directly, so both reach every suite. `before/info` then holds the commit, cores, memory, load at the start and end, exit code and wall seconds; `before/load` the load every 30 s; `before/log` the stamped output. The script cases start after the last suite's line.
+`fullrun.sh` unsets `CHECK_SKILL_JOBS`, so the runner uses its own job count: 4 before the change, 16 after it on 32 cores. It sets `TMPDIR` to a new folder under `$BENCH_DIR/q` and `SHIRABE_BIN` to the binary above. It starts `check-skill.sh` directly, so both reach every suite. `before/info` then holds the commit, cores, memory, tool versions, load at the start and end, exit code and wall seconds; `before/load` the load every 30 s; `before/log` the stamped output. The script cases start after the last suite's line.
+
+Both runs need the same tools installed: compare the `tool` lines of the two `info` files. cargo-nextest was not installed at 2026-12-23 19:26Z, so the survey was taken without it; a full run taken without it says so beside its figure. No shirabe test run on main calls it (found only in a design doc, a reference doc and one test's sample text).
 
 ## The retakes
 

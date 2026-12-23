@@ -11,7 +11,11 @@ export TMPDIR
 unset CHECK_SKILL_JOBS
 export SHIRABE_BIN=${BENCH_DIR:?}/bench/shirabe
 info() { printf '%s %s load %s\n' "$1" "$(date -u +%H:%M:%SZ)" "$(cut -d' ' -f1-3 /proc/loadavg)" >> "$out/info"; }
-{ echo "commit $(git rev-parse HEAD)"; echo "cores $(nproc)"; grep -E 'MemTotal|MemAvailable' /proc/meminfo; echo "TMPDIR $TMPDIR"; } > "$out/info"
+{ echo "commit $(git rev-parse HEAD)"; echo "cores $(nproc)"; grep -E 'MemTotal|MemAvailable' /proc/meminfo; echo "TMPDIR $TMPDIR"
+  for c in rustc cargo cargo-nextest jq git python3 bash; do
+      echo "tool $c: $(command -v "$c" >/dev/null && "$c" --version 2>&1 | head -1 || echo absent)"
+  done
+  echo "tool koto: $(koto version 2>&1 | head -1)"; } > "$out/info"
 info start
 while sleep 30; do printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$(cut -d' ' -f1-3 /proc/loadavg)" >> "$out/load"; done &
 LOADER=$!
