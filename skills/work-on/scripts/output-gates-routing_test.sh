@@ -360,6 +360,8 @@ case "\$1" in level) rc=11 ;; audit) rc=1 ;; *) rc=0 ;; esac
 [ "\$rc" = sleep ] && { sleep 5; exit 0; }
 exit "\$rc"
 EOF
+# pr_url_exact is the real script: it reads the fixture's own session log.
+cp "$SCRIPT_DIR/check-pr-url.sh" "$FAKE_ROOT/skills/work-on/scripts/check-pr-url.sh"
 cat > "$FAKE_ROOT/skills/work-on/scripts/session-role.sh" <<EOF
 #!/usr/bin/env bash
 if [ -f "$RC_DIR/role" ]; then cat "$RC_DIR/role"; else echo root; fi
@@ -1172,6 +1174,15 @@ done
 reset_rc
 drive pr_creation "" '{"pr_status":"created","pr_url":"https://github.com/o/r/pull/1"}' closing_keyword=0
 expect "pr_body_conformant exit 0" ci_monitor
+# pr_url_exact holds the created edges until pr_url is the exact URL.
+for ev in '{"pr_status":"created"}' \
+          '{"pr_status":"created","pr_url":"o/r#1"}' \
+          '{"pr_status":"created","pr_url":"https://github.com/o/r/pull/1/files"}'; do
+    drive pr_creation "" "$ev" closing_keyword=0
+    holds "pr_url_exact refuses $ev" pr_creation pr_url_exact
+done
+drive pr_creation "" '{"pr_status":"creation_failed_escalate","pr_url":"held=yielded"}' closing_keyword=0
+expect "pr_status: creation_failed_escalate doesn't wait on the URL" done_blocked
 set_rc check-pr-output.sh--pr-body 1
 drive pr_creation "docs/shared" '{"pr_status":"shared"}' closing_keyword=0
 expect "pr_status: shared does not wait on the body check" done

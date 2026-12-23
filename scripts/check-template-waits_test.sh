@@ -183,7 +183,7 @@ edit "$R/$WORKON" awk '
     { line[NR] = $0 }
     END {
         for (i = 1; i <= NR; i++) {
-            if (line[i] == "    wait:" && line[i + 2] ~ /context:pr_url/ && line[i + 3] ~ /"ci"/) { i += 3; continue }
+            if (line[i] == "    wait:" && line[i + 2] ~ /context:pr_url/ && !dropped) { dropped = 1; i += 3; continue }
             print line[i]
         }
     }'
