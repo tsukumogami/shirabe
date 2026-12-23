@@ -985,6 +985,13 @@ eq "--import at discipline scope reaches koto's import, which finds no such run"
 import_b "[\"$RM\",\"--import\",\"plain-run\",\"--from\",\"$WS_A\"]"
 eq "a name that isn't a run of the scope is refused" "2 refused=session-name" "$? $(cat "$T/out")"
 eq "  ... before any import" 0 "$(imported)"
+# [0-9] also matches a digit outside ASCII under a UTF-8 locale, and koto
+# refuses it in a name (tsukumogami/shirabe#2953).
+UTF8=C
+(LC_ALL=en_US.UTF-8; [[ $(printf '\331\241') =~ ^[0-9]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
+LC_ALL=$UTF8 import_b "[\"$RM\",\"--import\",\"coordinate-roadmap-plugin-system-2026010$(printf '\331\241')T000000Z\",\"--from\",\"$WS_A\"]"
+eq "a name with a digit outside ASCII is refused" "2 refused=session-name" "$? $(cat "$T/out")"
+eq "  ... before any import" 0 "$(imported)"
 # The takeover an import makes on koto 0.32.0 and later needs the Claude
 # session's id; without one the import is refused before koto imports.
 if [ "$KEEPS_SOURCE" = 1 ]; then

@@ -171,6 +171,33 @@ fid >/dev/null 2>&1; RC=$?
 fid mint 'bad session' >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 64 ] && ok "a malformed session name is a usage error" || bad "bad session" "rc=$RC"
 
+# Names no koto session can have (tsukumogami/shirabe#2953): refused before koto,
+# here a stand-in that logs every call.
+mkdir -p "$WORK/never"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$WORK/never/koto"
+chmod +x "$WORK/never/koto"
+# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
+# refuses in a name. A host where it doesn't runs these under C.
+UTF8=C
+(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
+refuses() { # <what> <args...>
+    local what=$1 rc
+    shift
+    : >"$WORK/never.log"
+    LC_ALL=$UTF8 PATH="$WORK/never:$BIN:$PATH" bash "$F" "$@" >/dev/null 2>&1
+    rc=$?
+    if [ "$rc" -eq 64 ] && [ ! -s "$WORK/never.log" ]; then ok "$what: usage, koto never asked"
+    else bad "$what" "rc=$rc koto=[$(cat "$WORK/never.log")]"; fi
+}
+LONG=$(printf '%0256d' 0)
+ACCENT=$(printf 'scope-\303\251')
+for mode in mint get ensure; do
+    refuses "$mode with a 256-byte name" "$mode" "$LONG"
+    refuses "$mode with a letter outside ASCII" "$mode" "$ACCENT"
+done
+refuses "set with a 256-byte name" set "$LONG" 0123456789abcdef0123456789abcdef
+refuses "set with a letter outside ASCII" set "$ACCENT" 0123456789abcdef0123456789abcdef
+
 # --- the id stays off GitHub ----------------------------------------------------
 
 LEAK=""

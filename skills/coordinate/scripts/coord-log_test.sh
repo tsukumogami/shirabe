@@ -560,4 +560,21 @@ eq "  ... after one koto call" "session list --execution-dir /x/none" "$(cat "$X
 KOTO_NO_EXEC_DIR=1 xlr --execution-dir /x/inst; eq "a koto that refuses --execution-dir: exit 4" 4 $?
 KOTO_STORE="$XS" bash "$CL" live-runs --execution-dir >/dev/null 2>&1; eq "--execution-dir with no value: usage" 64 $?
 
+# Names no koto session can have (tsukumogami/shirabe#2953): there is no log to
+# read, and koto, here a stand-in that logs every call, is never asked.
+mkdir -p "$T/never"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$T/never/koto"
+chmod +x "$T/never/koto"
+# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
+# refuses in a name. A host where it doesn't runs these under C.
+UTF8=C
+(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
+LONG=$(printf '%0256d' 0 | tr 0 a)
+ACCENT=$(printf 'coord-\303\251')
+for n in a+b "$LONG" "$ACCENT"; do
+    : > "$T/never.log"
+    O=$(LC_ALL=$UTF8 KOTO_BIN="$T/never/koto" bash "$CL" run-start --session "$n" 2>&1); RC=$?
+    eq "a name no session can have has no readable log: [${n:0:12}]" "2 1 []" "$RC $(grep -c 'no readable log for' <<<"$O") [$(cat "$T/never.log")]"
+done
+
 done_tests coord-log

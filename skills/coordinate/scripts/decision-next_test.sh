@@ -130,7 +130,7 @@ eq "every adjacent pair routes to the higher rule" 9 "$(pairs "$DN")"
 # (shirabe#841).
 if [ -n "${CI:-}" ]; then
     SW="$T/swapped/skills/coordinate/scripts"; mkdir -p "$SW" "$T/swapped/scripts/lib"; cp "$HERE"/*.sh "$HERE"/*.jq "$SW/"; cp -R "$HERE/../references" "$T/swapped/skills/coordinate/"
-    cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/swapped/scripts/lib/"
+    cp "$HERE/../../../scripts/lib/claim-state.sh" "$HERE/../../../scripts/lib/session-name.sh" "$T/swapped/scripts/lib/"
     awk '/elif lowest\(.owed == "withdrawal"\)/ { w = $0; getline r1; print r1; print w; next } { print }' "$DN" > "$SW/decision-next.sh"
     if cmp -s "$DN" "$SW/decision-next.sh"; then bad "the swapped copy differs from the script"
     else [ "$(pairs "$SW/decision-next.sh")" -lt 9 ] && ok "a copy with two adjacent rules swapped fails the order" || bad "a copy with two adjacent rules swapped fails the order"; fi
@@ -144,7 +144,7 @@ echo "== the entry read fails closed =="
 # The copy sits at the plugin-relative path, since state-common.sh sources
 # scripts/lib/claim-state.sh three levels up from itself.
 FC="$T/failclosed/skills/coordinate/scripts"; mkdir -p "$FC" "$T/failclosed/scripts/lib"; cp "$HERE"/*.sh "$HERE"/*.jq "$FC/"
-cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/failclosed/scripts/lib/"
+cp "$HERE/../../../scripts/lib/claim-state.sh" "$HERE/../../../scripts/lib/session-name.sh" "$T/failclosed/scripts/lib/"
 cat > "$FC/coord-log.sh" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = entries ]; then

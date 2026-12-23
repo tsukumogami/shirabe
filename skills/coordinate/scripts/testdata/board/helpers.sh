@@ -27,7 +27,7 @@ bt_setup() {
     done
     cp "$HERE/../../../scripts/lib/squash-message.sh" "$T/plugin/scripts/lib/squash-message.sh"
     # state-common.sh sources the login pattern and scrubber from here.
-    cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/plugin/scripts/lib/claim-state.sh"
+    cp "$HERE/../../../scripts/lib/claim-state.sh" "$HERE/../../../scripts/lib/session-name.sh" "$T/plugin/scripts/lib/"
     ln -sf "$TD/board/stand-in-shirabe" "$T/bin/shirabe"
     cp "$TD/board/stand-in-posture-read.sh" "$S/posture-read.sh"
     cp "$TD/board/stand-in-state-holding.sh" "$S/state-holding.sh"

@@ -142,7 +142,7 @@ C="$T/copy"
 mkdir -p "$C/skills/coordinate" "$C/skills/roadmap/references"
 cp -R "$HERE" "$C/skills/coordinate/scripts"
 # state-common.sh sources the login pattern and scrubber from scripts/lib.
-mkdir -p "$C/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$C/scripts/lib/"
+mkdir -p "$C/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$HERE/../../../scripts/lib/session-name.sh" "$C/scripts/lib/"
 TBL="$C/skills/roadmap/references/milestone-statuses.json"
 TBL_REAL=$(cd "${TBL%/*}" && pwd)/milestone-statuses.json
 SHIPPED="$HERE/../../roadmap/references/milestone-statuses.json"

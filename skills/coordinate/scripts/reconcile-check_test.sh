@@ -41,7 +41,7 @@ cp "$HERE"/reconcile-check.sh "$HERE"/reconcile-deps.sh "$HERE"/inventory-common
 # subcommand calls rather than copies.
 cp "$HERE"/board-lib.sh "$HERE"/state-common.sh "$HERE"/dispatch-common.sh "$HERE"/state-read.sh "$T/tree/skills/coordinate/scripts/"
 # state-common.sh sources the login pattern and scrubber from scripts/lib.
-mkdir -p "$T/tree/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/tree/scripts/lib/"
+mkdir -p "$T/tree/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$HERE/../../../scripts/lib/session-name.sh" "$T/tree/scripts/lib/"
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree/skills/execute/scripts/"
 S="$T/tree/skills/coordinate/scripts/reconcile-check.sh"
 

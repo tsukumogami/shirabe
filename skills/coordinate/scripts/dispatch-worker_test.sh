@@ -141,7 +141,7 @@ mkdir -p "$DW/skills/coordinate/scripts" "$DW/scripts"
 cp "$HERE"/*.sh "$HERE"/*.jq "$DW/skills/coordinate/scripts/" || exit 1
 cp -R "$HERE/../references" "$HERE/../koto-templates" "$DW/skills/coordinate/" || exit 1
 # state-common.sh sources the login pattern and scrubber from scripts/lib.
-mkdir -p "$DW/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$DW/scripts/lib/" || exit 1
+mkdir -p "$DW/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$HERE/../../../scripts/lib/session-name.sh" "$DW/scripts/lib/" || exit 1
 # The fleet id a worker joins comes from the repository's one helper.
 cp "$HERE/../../../scripts/fleet-id.sh" "$DW/scripts/" || exit 1
 # So does the held pull request setting, which decides whether --issue= goes on.
@@ -4477,6 +4477,23 @@ reset "$INPUT_DELIVER"; held_pick acme/widgets#12
 run >/dev/null 2>&1; lacks "held off: the invocation is as before" "$(inv)" "--issue="
 unset SHIRABE_HELD_PR
 fi
+
+# Names no koto session can have (tsukumogami/shirabe#2953): refused before koto,
+# here a stand-in that logs every call.
+mkdir -p "$T/never"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$T/never/koto"
+chmod +x "$T/never/koto"
+# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
+# refuses in a name. A host where it doesn't runs these under C.
+UTF8=C
+(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
+LONG=$(printf '%0256d' 0 | tr 0 a)
+ACCENT=$(printf 'coord-\303\251')
+for n in a+b "$LONG" "$ACCENT"; do
+    : > "$T/never.log"
+    (cd "$W/inst" && LC_ALL=$UTF8 KOTO="$T/never/koto" KOTO_BIN="$T/never/koto" PATH="$T/never:$PATH" bash "$S" --session "$n" >/dev/null 2>&1)
+    eq "a name no session can have is a usage error, koto never asked: [${n:0:12}]" "2 []" "$? [$(cat "$T/never.log")]"
+done
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

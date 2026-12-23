@@ -959,5 +959,27 @@ else
     bad "usage refusals for --open and --owed (rc $run_rc4, $run_rc5, $run_rc6 and $RC)"
 fi
 
+# Names no koto session can have (tsukumogami/shirabe#2953): refused before koto,
+# here a stand-in that logs every call.
+mkdir -p "$T/never"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$T/never/koto"
+chmod +x "$T/never/koto"
+# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
+# refuses in a name. A host where it doesn't runs these under C.
+UTF8=C
+(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
+: >"$T/never.log"
+ACCENT=$(printf 'run-\303\251')
+LC_ALL=$UTF8 PATH="$T/never:$PATH" run u8 read --owed --opener "$OPENER_REF" --repo "$O" --session "$ACCENT"
+run_rc8=$RC
+echo '{}' >"$T/u9.slots"
+LC_ALL=$UTF8 PATH="$T/never:$PATH" run u9 answer --finding 0123456789abcdef \
+    --ask "sha256:$(printf '%064d' 7)" --slots "$T/u9.slots" --in "$ACCENT"
+if [ "$run_rc8" -eq 64 ] && [ "$RC" -eq 64 ] && [ ! -s "$T/never.log" ]; then
+    ok "usage: a session name with a letter outside ASCII is refused, koto never asked"
+else
+    bad "usage refusals for a name no session can have (rc $run_rc8 and $RC)" "$(cat "$T/never.log" "$T/u8.err" "$T/u9.err")"
+fi
+
 echo "misbehavior_test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

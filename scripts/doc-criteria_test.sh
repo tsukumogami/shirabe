@@ -676,6 +676,25 @@ FORKEOF
         || fail "$lost of 60 runs lost the step's scratch directory to a tick that ran the step's cleanup; first: $(sed -n 1p "$FR"/out/*)"
 fi
 
+# Names no koto session can have (tsukumogami/shirabe#2953): refused before koto,
+# here a stand-in that logs every call.
+mkdir -p "$WORKDIR/never"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$WORKDIR/never/koto"
+chmod +x "$WORKDIR/never/koto"
+# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
+# refuses in a name. A host where it doesn't runs these under C.
+UTF8=C
+(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
+for t in "$(printf '%0256d' 0)" "$(printf 't\303\251')"; do
+    for m in grade agreement; do
+        : > "$WORKDIR/never.log"
+        KOTO_BIN="$WORKDIR/never/koto" LC_ALL=$UTF8 "$m" brief "$t"
+        [ "$RC" -eq 0 ] && err_is "doc-criteria: refused: the skill and topic together are not a koto session name" && [ ! -s "$WORKDIR/never.log" ] \
+            && pass "$m: a topic of ${#t} characters no session can be named for is refused, koto never asked" \
+            || fail "$m: a topic no session can be named for: rc=$RC err=[$(cat "$ERR")] koto=[$(cat "$WORKDIR/never.log")]"
+    done
+done
+
 echo
 echo "doc-criteria_test: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]
