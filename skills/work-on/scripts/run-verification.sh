@@ -220,8 +220,9 @@
 #       nothing for the change, is one of three cases (plan_nomap):
 #         - a pull-request workflow at the merge-base reaches the change (its
 #           pull_request trigger admits the target branch and the changed
-#           paths, and raises the default activity types; a trigger it can't
-#           parse doesn't count, and neither does pull_request_target, since
+#           paths, and a types filter lists opened and synchronize; a paths
+#           filter on more files than GitHub compares doesn't count, nor
+#           does a trigger it can't parse, nor pull_request_target, since
 #           its run usually checks out the base branch):
 #           `hosted-ci` (exit 0), reason `no verification map: hosted CI is
 #           the build of record`, the workflow in the record's `workflow`;
@@ -2083,10 +2084,11 @@ function valof(s) { if (index(s, ":") == 0) return ""; return trim(substr(s, ind
 function isev(s) { return s == "pull_request" }
 function row(s) { rows = rows s "\n" }
 # A filter value as GitHub would read it. An anchor, an alias or a block scalar
-# stands for other text, and half a quoted value was cut at a comma or a #.
+# stands for other text, a tag changes how it is read, and half a quoted value
+# was cut at a comma or a #. Each sets bad, so the whole block prints nothing.
 function val(s,   v) {
     s = trim(s); v = unq(s)
-    if (s ~ /^[&*|>{]/ || (v == s && (s ~ /^"/ || s ~ /"$/ || substr(s, 1, 1) == q || substr(s, length(s), 1) == q))) bad = 1
+    if (s ~ /^([&*|>{]|!!)/ || (v == s && (s ~ /^"/ || s ~ /"$/ || substr(s, 1, 1) == q || substr(s, length(s), 1) == q))) bad = 1
     return v
 }
 function flow(s, e, k,   n, a, i, v) {
@@ -2162,27 +2164,18 @@ BEGIN { rows = ""; bad = 0; inon = 0; onind = -1; ev = ""; evind = -1; key = "" 
 }
 END { if (!bad) printf "%s", rows }'
 
-# Whether the on: lines above reach this change: a trigger with no types
-# filter, or one listing an event a pull request from this run raises
-# (opened, synchronize, reopened, ready_for_review), whose branches filters
-# admit the target branch, and
-# whose paths filters admit at least one changed path, of a change no longer
-# than GitHub compares with them. The patterns are read by
-# ci-argv-jobs.sh's `admits`, the one reading of GitHub's filter patterns.
+# Whether the on: lines above reach this change. They are put back into a
+# pull_request trigger and read by ci-argv-jobs.sh's `reaches`, the rule a
+# mapped job is held to, so both routes answer alike: a types filter has to
+# list opened and synchronize, or a push would leave the new head untested, and
+# a paths filter can't be judged past the files GitHub compares.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's
 NOMAP_REACH_JQ="${CIAJ_FILTER_JQ:-}"'
-def raised: ["opened", "synchronize", "reopened", "ready_for_review"];
 split("\n") | map(select(length > 0) | split("\t")) as $rows
-| ([$rows[] | select(.[1] == "on") | .[0]] | unique) as $events
-  | any($events[]; . as $e
-        | ([$rows[] | select(.[0] == $e and .[1] != "on")] | group_by(.[1])
-           | map({key: .[0][1], value: [.[] | (.[2] // "") | select(. != "")]}) | from_entries) as $f
-        | (($f | has("types") | not) or any($f.types[]; . as $t | raised | index([$t]) != null))
-          and (($f | has("branches") | not) or ($f.branches | admits($target)))
-          and (($f | has("branches-ignore") | not) or ($f["branches-ignore"] | admits($target) | not))
-          and ((($f | has("paths")) or ($f | has("paths-ignore")) | not) or ($changed | length) <= path_filter_files)
-          and (($f | has("paths") | not) or any($changed[]; . as $c | $f.paths | admits($c)))
-          and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | admits($c) | not)))'
+| ($rows | length) > 0
+  and ({on: {pull_request: ([$rows[] | select(.[1] != "on")] | group_by(.[1])
+           | map({key: .[0][1], value: [.[] | (.[2] // "") | select(. != "")]}) | from_entries)}}
+       | reaches($changed; $target))'
 
 # nomap_changed: sets CHANGED, the change's paths as a JSON array, when it is
 # not set yet. Returns 1 when they can't be listed.

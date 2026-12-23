@@ -204,7 +204,7 @@
 #   --no-verification-record
 #       For an auto run whose plan resolved none (run-verification.sh --plan,
 #       exit 3): a repository with no verification map, no pull-request
-#       workflow that reaches the change and no test entry point, so nothing
+#       workflow known to reach the change and no test entry point, so nothing
 #       verified the change. pr_creation holds until the body says so: a
 #       whole line `No verification: <why>`, with more than spaces after the
 #       colon. Read under either workflow-content setting, as the re-run lines
@@ -736,7 +736,7 @@ check_deferral_record() {
 
 # --no-verification-record: the line a pull request carries when nothing
 # verified its change, because its repository has no verification map, no
-# pull-request workflow that reaches the change and no test entry point
+# pull-request workflow known to reach the change and no test entry point
 # (run-verification.sh --plan resolved none). The body must have a whole line
 # `No verification: <why>`, with more than spaces after the colon. It is read
 # whatever the workflow-content setting: like a re-run line, it says what was

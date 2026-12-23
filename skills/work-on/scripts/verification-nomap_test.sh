@@ -223,6 +223,9 @@ wfcase target none 'on:\n  pull_request_target:\n' top.txt
 wfcase target-beside hosted-ci 'on: [pull_request, pull_request_target]\n' top.txt
 wfcase push-only none 'on:\n  push:\n    branches: [main]\n' top.txt
 wfcase types-opened hosted-ci 'on:\n  pull_request:\n    types: [opened, synchronize]\n' top.txt
+wfcase types-no-push none 'on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n' top.txt
+wfcase types-push-only none 'on:\n  pull_request:\n    types:\n      - synchronize\n' top.txt
+wfcase types-more hosted-ci 'on:\n  pull_request:\n    types: [opened, synchronize, reopened, labeled]\n' top.txt
 wfcase types-closed none 'on:\n  pull_request:\n    types: [closed, labeled]\n' top.txt
 wfcase branches-main hosted-ci 'on:\n  pull_request:\n    branches:\n      - main\n' top.txt
 wfcase branches-release none "on:\n  pull_request:\n    branches: ['release/**']\n" top.txt
@@ -249,6 +252,7 @@ wfcase filter-lines none 'on:\n  pull_request:\n    paths: [\n      "src/**"\n  
 wfcase anchor none 'on:\n  push:\n    paths-ignore: &skip\n      - "docs/**"\n  pull_request:\n    paths-ignore: *skip\n' docs/d.md
 wfcase anchor-own none 'on:\n  pull_request:\n    paths-ignore: &skip\n      - "docs/**"\n' docs/d.md
 wfcase anchor-item none 'on:\n  pull_request:\n    paths-ignore:\n      - *docs\n' docs/d.md
+wfcase tag none 'on:\n  pull_request:\n    paths-ignore:\n      - !!str docs/**\n' docs/d.md
 wfcase filters-under none 'on:\n  pull_request:\n    {paths: ["src/**"]}\n' top.txt
 wfcase quoted-comma none 'on:\n  pull_request:\n    paths-ignore: ["docs,1/**"]\n' docs,1/d.md
 wfcase quoted-hash none 'on:\n  pull_request:\n    paths-ignore:\n      - "docs #1/**"\n' "docs #1/d.md"

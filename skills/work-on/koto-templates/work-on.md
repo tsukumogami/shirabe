@@ -3974,8 +3974,8 @@ states:
       # `hosted-ci` (verification_plan resolved it to hosted CI and no twin has
       # gone since) checks the body for the reason verification_deferred
       # recorded (verification_deferral: the twins, no map, or a plan that
-      # could not decide); `none` (no map, no pull-request workflow that
-      # reaches the change, no test entry point) requires the body's
+      # could not decide); `none` (no map, no pull-request workflow known
+      # to reach the change, no test entry point) requires the body's
       # `No verification: <why>` line under either workflow-content setting
       # (check-pr-output.sh --no-verification-record); `local` passes as a
       # local run does; no answer is 2 and holds.
@@ -6827,9 +6827,10 @@ checks, is what settles it. Never strip or swap the token to read checks.
 
 While checks are still running the state holds on `ci_passing`; tick again once
 they finish. If the gate fails, fix what you can. Before you push, run again here
-every check the change now selects that no hosted job covers (without a map, the
-repository's test entry point), whatever `verification_plan` resolved to: a check that ran here counts only for the commit
-it ran on, and no gate can tell that it didn't see the fix. Then push and submit
+every check the change now selects that no hosted job covers (the repository's test
+entry point, without a map or with one that selects nothing), whatever
+`verification_plan` resolved to: a check that ran here counts only for the commit it
+ran on, and no gate can tell that it didn't see the fix. Then push and submit
 `ci_outcome: failing_fixed`: the run comes back to this state, and the gates
 re-check CI on the new push.
 If unresolvable, submit `ci_outcome: failing_unresolvable` with rationale.
