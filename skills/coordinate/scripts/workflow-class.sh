@@ -3,7 +3,7 @@
 # workflow row covers (.github/workflows/, .github/actions/, a CODEOWNERS
 # file): in a way an ordinary second look may clear, or in one that needs a
 # director's recorded decision
-# (docs/designs/current/DESIGN-coordinate-merge-policy.md, Decision 9).
+# (docs/designs/current/DESIGN-coordinate-merge-policy.md, Decision 8).
 #
 # Usage: workflow-class.sh --repo <owner/repo> --head <sha> --files <file>
 #
@@ -95,6 +95,16 @@ function plain(v) {
     if (v ~ /^[][{}&*!|>'"%@`#,?]/ || v ~ /^- / || v == "-") return 0
     return v !~ / #/ && v !~ /: / && v !~ /:$/
 }
+# nest(c, what): the children of one parent are all keys or all entries, at
+# one column, under a parent with no value of its own. Anything else is either
+# not YAML or a line YAML folds into the value above it, which would change that
+# value while looking like an added line.
+function nest(c, what) {
+    if (parent == "" && what == "item") no("line " i " is outside the YAML read here")
+    if (text[parent] != "") no("line " i " continues the value above it")
+    if ((parent in shape) && (shape[parent] != what || at_col[parent] != c)) no("line " i " isn't lined up with the entries beside it")
+    shape[parent] = what; at_col[parent] = c
+}
 FNR == NR { added[$1] = 1; next }
 { line[++n] = $0 }
 END {
@@ -127,14 +137,17 @@ END {
         if (match(body, /^[A-Za-z_][A-Za-z0-9_-]*:( |$)/)) {
             key = body; sub(/:.*$/, "", key)
             val = substr(body, length(key) + 2); sub(/^ */, "", val); sub(/ *$/, "", val)
+            nest(item ? in_ : col, item ? "item" : "key")
             if (item) { items++; parent = parent "/-" items; depth++; at[depth] = in_ + 1; path[depth] = parent }
             depth++; at[depth] = col; path[depth] = parent "/" key
             kind[i] = "key"; where[i] = parent; name[i] = key; value[i] = val; first[i] = item
             if ((parent, key) in seen) no("line " i " repeats a key")
-            seen[parent, key] = i
+            seen[parent, key] = i; text[parent "/" key] = val
+            if (item) { shape[parent] = "key"; at_col[parent] = col }
             if (val ~ /^[|>][+-]?$/) { block = col; continue }
             if (!plain(val)) no("line " i " is outside the YAML read here")
         } else if (item && plain(body)) {
+            nest(in_, "item")
             kind[i] = "item"; where[i] = parent; value[i] = body
             if (body == "") no("line " i " is outside the YAML read here")
         } else no("line " i " is outside the YAML read here")

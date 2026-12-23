@@ -771,7 +771,7 @@ printf '%s\n' 'rotation_role() {' "    jq '.run = [{key: \"role\", value: \"mana
 # (docs/designs/DESIGN-director-alignment-review.md, Decision 2), and
 # workflow-look.sh's run_role, for whether the run landing a workflow change is
 # a director's (docs/designs/current/DESIGN-coordinate-merge-policy.md,
-# Decision 9). dispatch-worker.sh's
+# Decision 8). dispatch-worker.sh's
 # resolve_grant, and every function that one calls, stays role-blind, so a
 # grant never depends on a role. An entry
 # `<path>:<function>` pins a script with two paths to the function that may
@@ -848,8 +848,8 @@ role_readers() {
         { print }'
 }
 RR=$(role_readers "$HERE/..") || RR="the reader check failed: $RR"
-[ -z "$RR" ] && pass "only the writers, state-handover.sh, coordinate-open.sh, dispatch-worker.sh's successor_inputs, coordinate-report.sh and land-check.sh's run_role read the Run role row, and only the listed readers read record/run" \
-    || fail "only the writers, state-handover.sh, coordinate-open.sh, dispatch-worker.sh's successor_inputs, coordinate-report.sh and land-check.sh's run_role read the Run role row, and only the listed readers read record/run" "$RR"
+[ -z "$RR" ] && pass "only the writers, state-handover.sh, coordinate-open.sh, dispatch-worker.sh's successor_inputs, coordinate-report.sh, land-check.sh's run_role and workflow-look.sh's run_role read the Run role row, and only the listed readers read record/run" \
+    || fail "only the writers, state-handover.sh, coordinate-open.sh, dispatch-worker.sh's successor_inputs, coordinate-report.sh, land-check.sh's run_role and workflow-look.sh's run_role read the Run role row, and only the listed readers read record/run" "$RR"
 grep -q '^scripts/dispatch-worker.sh	successor_inputs	role-key	' <<<"$RH_ALL" && pass "dispatch-worker.sh's successor_inputs reads it, a reader the check sees" \
     || fail "dispatch-worker.sh's successor_inputs reads it, a reader the check sees" "$RH_ALL"
 grep -q '^scripts/coordinate-report.sh	-	run-read	' <<<"$RH_ALL" && grep -q '^scripts/coordinate-report.sh	-	role-key	' <<<"$RH_ALL" \
@@ -862,7 +862,7 @@ grep -q '^scripts/coordinate-open.sh	[^	]*	run-read	' <<<"$RH_ALL" && pass "coor
 eq_fx() { [ "$2" = "$3" ] && pass "$1" || fail "$1" "want [$2], got [$3]"; }
 eq_fx "  ... and with coordinate-open.sh and coordinate-report.sh off the list, their reads fail the check" "scripts/coordinate-open.sh
 scripts/coordinate-report.sh" \
-    "$(role_readers "$HERE/.." "scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-open.sh scripts/state-handover.sh scripts/dispatch-worker.sh:successor_inputs scripts/land-check.sh:run_role" | cut -f1 | sort -u)"
+    "$(role_readers "$HERE/.." "scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-open.sh scripts/state-handover.sh scripts/dispatch-worker.sh:successor_inputs scripts/land-check.sh:run_role scripts/workflow-look.sh:run_role" | cut -f1 | sort -u)"
 # into_fn <name> <function> <line>: a skill directory holding dispatch-worker.sh
 # with <line> added as the first line of <function>; prints what role_readers
 # reports there, path, function and form.

@@ -110,6 +110,13 @@ want ordinary "a new step of a name and one literal test script"
 after 'last_test' <<< '      - run: python3 scripts/x_test.py'; want ordinary "a new step of one literal test script"
 after '^name:' <<< ''; want ordinary "a blank line"
 
+echo "== an added line that isn't lined up with the list it seems to join =="
+after 'src/docs' <<< "        - 'scripts/**'"; want director "a path indented deeper than the paths beside it"
+after 'src/docs' <<< "    - 'scripts/**'"; want director "a path indented less than the paths beside it"
+sed "s|- 'src/\*\*'|- src/a|" "$T/base.yml" > "$T/b2" && cp "$T/base.yml" "$T/b0" && cp "$T/b2" "$T/base.yml"
+after '- src/a' <<< '        - scripts/b'; want director "a deeper entry YAML folds into the path above it"
+cp "$T/b0" "$T/base.yml"
+
 echo "== an added line that narrows when checks run =="
 after 'workflow_dispatch' <<'Y'
   pull_request_review:

@@ -56,7 +56,7 @@
 #    else, is `unready` with reason `role-unreadable`. It comes after the
 #    holds, so a director's own `diverges` hold reads `held`, not `uncalled`.
 # 7b. The second look on a workflow change, unless GitHub reads APPROVED
-#    (docs/designs/current/DESIGN-coordinate-merge-policy.md, Decision 9):
+#    (docs/designs/current/DESIGN-coordinate-merge-policy.md, Decision 8):
 #    when the pull request may touch a file the merge table's workflow row
 #    covers, workflow-class.sh says which look it needs and workflow-look.sh
 #    whether one is recorded at <sha>. The detail gains `workflow: {class,

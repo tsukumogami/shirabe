@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # workflow-look.sh -- the recorded second look on a pull request that changes
 # a file the merge table's workflow row covers
-# (docs/designs/current/DESIGN-coordinate-merge-policy.md, Decision 9).
+# (docs/designs/current/DESIGN-coordinate-merge-policy.md, Decision 8).
 #
 # Usage: workflow-look.sh record --session <run> --repo <owner/repo> --pr <n> --head <sha> --outcome pass|fail --wrote-none --reason <text>
 #        workflow-look.sh check --session <run> --repo <owner/repo> --pr <n> --head <sha> --level ordinary|director
