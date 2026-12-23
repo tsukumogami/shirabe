@@ -437,9 +437,9 @@ or koto; each is named here with what holds without it.
   whole and parses nothing out of it, so nothing here waits on a structured
   field.
 
-The minimum versions are the ones 0.75.0 already requires in practice: niwa
-0.66.0, where a stopped worker's unfinished run stopped holding its
-instance, and koto 0.52.0, where koto began answering niwa's question.
+The minimum versions are niwa 0.66.0, where a stopped worker's unfinished run
+stopped holding its instance, and koto 0.59.1, which shirabe already requires
+since v0.76.0.
 
 ## Acceptance Criteria
 
@@ -597,7 +597,7 @@ prompt is then one neutral sentence asking the manager to carry on.
 
 **The change itself**
 
-- [ ] AC29 (R29). A manager run started on 0.75.0 with a unit at its
+- [ ] AC29 (R29). A manager run started on 0.76.0 with a unit at its
   teardown step resumes on the new release and finishes that teardown.
 - [ ] AC30 (R30). Test. The change adds, and CI passes with niwa absent, a
   named test for each of: a worker workflow state that can't reach the new
