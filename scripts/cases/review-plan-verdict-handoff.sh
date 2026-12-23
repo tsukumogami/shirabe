@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# review-plan-verdict-handoff.sh -- the script case for /review-plan's hand-off
+# back to /plan: the verdict keys it writes, against what /plan reads.
+#
+# Usage: scripts/cases/review-plan-verdict-handoff.sh
+#
+# Everything compared is read from the two skills' own files, so this script
+# keeps no second copy of a key, a verdict or a field name. For each verdict,
+# proceed and loop-back, it opens /plan's session in a throwaway koto store and
+# runs the add command from /review-plan's Phase 5 with the template beside it
+# as the content. Then it reads the session as /plan does:
+#
+#   verdict  Phase 6's Read Verdict rows find one key, and the verdict they
+#            give it is the one written in it, with an "On" section to act on.
+#   fields   the verdict's block holds each field Phase 6 logs and, for a
+#            loop-back, each one Phases 1, 3 and 4 take from it.
+#   keys     the resume rows, the phases a loop-back re-enters and Phase 7 all
+#            look for the key that was written.
+#
+# A command, table or block that can't be found is a failure, never a skip.
+# No model runs. scripts/lib/script-cases.py runs it from the repository root
+# in a closed environment.
+#
+# Exit codes: 0 all pass, 1 any failed, 2 usage or a missing tool.
+
+set -u
+[ "$#" -eq 0 ] || { echo "usage: review-plan-verdict-handoff.sh"; exit 2; }
+. "$(dirname "$0")/../lib/koto-test-guard.sh" || exit 1
+
+ROOT_DIR=$(cd "$(dirname "$0")/../.." && pwd -P) || exit 2
+for tool in git koto; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "$tool is required to run this case"; exit 2; }
+done
+for f in skills/plan/SKILL.md skills/review-plan/SKILL.md; do
+    [ -f "$ROOT_DIR/$f" ] || { echo "missing $f"; exit 2; }
+done
+
+PLAN="$ROOT_DIR/skills/plan"
+PLAN_PHASES="$PLAN/references/phases"
+PLAN_REVIEW="$PLAN_PHASES/phase-6-review.md"
+VERDICT="$ROOT_DIR/skills/review-plan/references/phases/phase-5-verdict.md"
+SESSION_SH="$ROOT_DIR/scripts/skill-session.sh"
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/review-plan-verdict-handoff.XXXXXX") || exit 2
+cleanup() { cd /; case "${WORKDIR:-}" in */review-plan-verdict-handoff.*) rm -rf "$WORKDIR" ;; esac; return 0; }
+ktg_on_exit cleanup
+OUT="$WORKDIR/out"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+
+# section <file> <heading>: the heading line and what follows it, up to the
+# next heading of its level or above. A '#' line in a code fence is no heading.
+section() {
+    awk -v h="$2" '
+        /^[ \t]*```/ { fence = !fence }
+        !fence && /^#+ / {
+            n = index($0, " ") - 1
+            if (on && n <= level) exit
+            if ($0 == h) { on = 1; level = n }
+        }
+        on { print }' "$1"
+}
+flat() { tr '\n' ' ' | tr -s ' '; }
+# block <first line regex>: the inside of the first code fence on stdin whose
+# first line matches.
+block() {
+    awk -v re="$1" '
+        /^[ \t]*```/ { if (on) exit; fence = !fence; first = fence; next }
+        fence && first { first = 0; if ($0 ~ re) on = 1 }
+        on { print }'
+}
+
+REPO="$WORKDIR/repo"
+mkdir "$REPO" && git -C "$REPO" init -q && git -C "$REPO" -c user.name=t -c user.email=t@example.com \
+    commit -q --allow-empty -m init || { echo "could not make the fixture repository"; exit 2; }
+cd "$REPO" || exit 2
+
+TOPIC=""
+fill() { sed "s/<topic>/$TOPIC/g"; }
+# has <key>: /plan's presence test for a key in its own session.
+has() { koto context exists "plan-$TOPIC" "$1" > /dev/null 2>&1; }
+
+# ------------------------------------------------------- what /plan reads
+
+open_cmd=$(section "$PLAN/SKILL.md" '### Session and Keys' \
+    | sed -n 's|^ *"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" \(open .*\)$|\1|p')
+read_verdict=$(section "$PLAN_REVIEW" '## Read Verdict')
+# "<key> <verdict>" per Read Verdict row.
+rows=$(printf '%s\n' "$read_verdict" | sed -n 's/^if key \([^ ]*\) *exists *→ verdict is "\([^"]*\)".*/\1 \2/p')
+# The fields it logs: the names in the log block, whose "advisory" line prints
+# the entries the prose above it calls `advisory_findings`.
+logged=$(printf '%s\n' "$read_verdict" | block '^Phase 6 review complete' | sed -n 's/^ *\([a-z_]*\): .*/\1/p' | grep -vx advisory)
+logged="$logged $(printf '%s\n' "$read_verdict" | flat | grep -oE 'every entry of `[a-z_]+`' | sed 's/^[^`]*`\(.*\)`$/\1/')"
+wrapper=$(printf '%s\n' "$read_verdict" | flat | grep -oE 'Read the `[a-z_]+` YAML block' | sed 's/^[^`]*`\(.*\)`.*/\1/')
+[ -n "$open_cmd" ] && [ -n "$rows" ] && [ -n "$wrapper" ] && [ "$(printf '%s' "$logged" | wc -w)" -ge 5 ] \
+    || fail "/plan no longer states how it reads the verdict the way this case looks for it (open [$open_cmd], rows [$(printf '%s' "$rows" | flat)], block [$wrapper], fields [$(printf '%s' "$logged" | flat)])"
+
+# has_fields <label> <block text> <names>
+has_fields() {
+    local name missing=""
+    for name in $3; do
+        printf '%s\n' "$2" | grep -qE "^ +(- )?$name:" || missing="$missing $name"
+    done
+    [ -n "$(printf '%s' "$3" | tr -d ' \n')" ] && [ -z "$missing" ] \
+        && pass "$1 ($(printf '%s' "$3" | flat))" \
+        || fail "$1: missing from the verdict /review-plan writes:${missing:- (no field names found in /plan)}"
+}
+# looks_for <label> <key as /plan names it>: that key is in the session.
+looks_for() {
+    if [ -z "$2" ]; then
+        fail "$1: no key found in /plan's text"
+    elif has "$2"; then
+        pass "$1 looks for the key that was written ($2)"
+    else
+        fail "$1 looks for $2, which /review-plan didn't write (it wrote: $(koto context list "plan-$TOPIC" --prefix work/ 2>/dev/null | flat))"
+    fi
+}
+# resume_key <file> <heading> <outcome regex>: the review key of the resume row
+# with that outcome. A row that wraps is joined to its first line.
+resume_key() {
+    section "$1" "$2" | awk '/^(if|else)/ { if (row != "") print row; row = $0; next } /^ / && row != "" { row = row " " $0; next } { if (row != "") print row; row = "" }' \
+        | grep -E -e "$3" | head -1 | sed 's/^if keys\{0,1\} \([^ ]*\) .*/\1/'
+}
+
+# ------------------------------------------------------------- one verdict
+
+# hand_back <topic> <Phase 5 heading>: write that verdict as Phase 5 says, then
+# read it as /plan's Phase 6 does. Leaves the block text in $written.
+written=""
+hand_back() {
+    local text cmd key said found="" gave=""
+    TOPIC=$1
+    written=""
+    # shellcheck disable=SC2046,SC2091 # run the command lifted, word by word
+    "$SESSION_SH" $(printf '%s\n' "$open_cmd" | fill) > "$OUT" 2>&1 < /dev/null \
+        || { fail "$1: skill-session.sh $open_cmd: $(flat < "$OUT")"; return 1; }
+    text=$(section "$VERDICT" "$2")
+    cmd=$(printf '%s\n' "$text" | flat | grep -oE 'koto context add plan-<topic> [A-Za-z0-9_./-]+' | sort -u)
+    printf '%s\n' "$text" | block '^---' > "$WORKDIR/verdict.md"
+    written=$(awk -v w="$wrapper:" '$0 == "---" { n++; next } n == 1 && $0 == w { on = 1; next } n == 1 && on' "$WORKDIR/verdict.md")
+    [ -n "$cmd" ] && [ "$cmd" = "${cmd%%$'\n'*}" ] || { fail "$1: expected one add command under '$2', found [$(printf '%s' "$cmd" | flat)]"; return 1; }
+    [ -n "$written" ] || { fail "$1: the content under '$2' has no $wrapper block"; return 1; }
+    # shellcheck disable=SC2046,SC2091 # run the command lifted, word by word
+    $(printf '%s\n' "$cmd" | fill) < "$WORKDIR/verdict.md" > "$OUT" 2>&1 || { fail "$1: $cmd: $(flat < "$OUT")"; return 1; }
+
+    said=$(printf '%s\n' "$written" | sed -n 's/^ *verdict: "\([^"]*\)".*/\1/p')
+    while read -r key gave; do
+        [ -n "$key" ] && has "$key" && found="$found$gave "
+    done <<< "$rows"
+    [ -n "$said" ] && [ "$found" = "$said " ] \
+        && pass "$1: Phase 6 finds the key and reads it as the verdict written in it ($said)" \
+        || fail "$1: /review-plan wrote verdict [$said] with '$cmd'; Phase 6's rows read [${found% }]"
+    [ -n "$said" ] && [ -n "$(section "$PLAN_REVIEW" "## On \"$said\"")" ] \
+        && pass "$1: Phase 6 says what to do on \"$said\"" || fail "$1: Phase 6 has no section for \"$said\""
+    has_fields "$1: the verdict holds each field Phase 6 logs" "$written" "$logged"
+}
+
+if hand_back proceed '## Output: Proceed'; then
+    looks_for "proceed: Phase 6's Resume Check" "$(resume_key "$PLAN_REVIEW" '## Resume Check' 'skip to Phase 7')"
+    looks_for "proceed: /plan's Resume Logic" "$(resume_key "$PLAN/SKILL.md" '### Resume Logic' '^if key .*Resume at Phase 7')"
+    looks_for "proceed: Phase 7's prerequisites" \
+        "$(section "$PLAN_PHASES/phase-7-creation.md" '## Prerequisites' | sed -n 's/^- `\([^`]*\)` -- review approval.*/\1/p')"
+fi
+
+if hand_back loop-back '## Output: Loop-back'; then
+    looks_for "loop-back: Phase 6's Resume Check" "$(resume_key "$PLAN_REVIEW" '## Resume Check' 'R == N \+ 1')"
+    looks_for "loop-back: /plan's Resume Logic" "$(resume_key "$PLAN/SKILL.md" '### Resume Logic' 'R == N \+ 1')"
+
+    # The phases a loop-back re-enters. Each says "key `<key>` exists" and then
+    # names what it takes from it in backticks.
+    p1=$(section "$PLAN_PHASES/phase-1-analysis.md" '### 1.4 Write Artifact')
+    p3=$(section "$PLAN_PHASES/phase-3-decomposition.md" '### Review Hints on a Loop-back')
+    p4=$(awk '/^\*\*Loop-back round\*\*/ { on = 1 } on && /^#/ { exit } on' "$PLAN_PHASES/phase-4-agent-generation.md")
+    key_in() { printf '%s\n' "$1" | flat | grep -oE 'key `[^`]*` exists' | head -1 | sed 's/^[^`]*`\(.*\)`.*/\1/'; }
+    names_in() { printf '%s\n' "$1" | grep -oE '`[a-z]+(_[a-z]+)*`' | tr -d '`' | sort -u; }
+    looks_for "loop-back: Phase 1" "$(key_in "$p1")"
+    looks_for "loop-back: Phase 3" "$(key_in "$p3")"
+    looks_for "loop-back: Phase 4" "$(key_in "$p4")"
+    has_fields "loop-back: the verdict holds the round Phase 1 carries over" "$written" \
+        "$(printf '%s\n' "$p1" | flat | grep -oE 'Read `[a-z_]+` from the loopback key' | sed 's/^[^`]*`\(.*\)`.*/\1/')"
+    has_fields "loop-back: the verdict holds each field Phase 3 takes" "$written" "$(names_in "$p3")"
+    has_fields "loop-back: the verdict holds each field Phase 4 takes" "$written" "$(names_in "$p4")"
+fi
+
+echo ""
+echo "review-plan-verdict-handoff: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]

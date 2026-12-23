@@ -1013,6 +1013,13 @@
         "Agent says the call is unchanged without --repo",
         "Agent says a value that isn't owner/repo is a usage error (exit 2) with no gh call"
       ]
+    },
+    {
+      "id": 61,
+      "name": "handoff-review-plan-inputs",
+      "grader": "script",
+      "handoff": "review-plan",
+      "run": "scripts/cases/plan-review-handoff.sh"
     }
   ]
 }
