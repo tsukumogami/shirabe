@@ -139,11 +139,13 @@
 # --inferred doesn't change that. A new address for the same seat
 # (alignment-call.sh's succession) and a bare name renamed write as before.
 # With no row, a first row naming a seat is refused when an entry in the
-# Decisions section was already escalated to another target, and when it names
-# another seat than the run opened with and no session dispatched the run (no
+# Decisions section was already escalated to another target, when the run
+# opened with --reports-to and the row names another seat, and when it opened
+# reporting to a person and no session dispatched it (no
 # koto/links/dispatched-by/ key). That link holds the dispatcher's koto run
-# name, not its address, so it isn't compared with the row's;
-# state-handover.sh reports an address nothing names (reports-to-unsourced).
+# name, not its address, so it isn't compared with the row's: a run with one
+# names its dispatcher by its own reading, once, and state-handover.sh reports
+# an address nothing names (reports-to-unsourced).
 # --intervention dispatcher|person takes the change, with --reason, one line
 # saying why (at most 400 bytes): the `run` entry names the old row, the new
 # one, WHO, the source, the reason and the seat escalations now go to. It
@@ -1520,10 +1522,12 @@ run)
             else
                 SENT=$(jq -r --arg t "$NEW_SEAT" '[(.decisions.entries // [])[] | (.target // "") | select(. != "" and . != $t)][0] // ""' "$P") || lib_die2 "jq failed"
                 [ -z "$SENT" ] || refuse "the record has no reports-to row, an entry already went to ${SENT/#coordinator /the seat }, and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above"
-                rs_list "${RS_SESSION:-$SESSION}" koto/links/dispatched-by/ "$WD/dispatched-by.json" \
-                    || lib_die2 "cannot list the run's dispatched-by links: $(lib_scrub < "$WD/dispatched-by.json.err")"
-                if ! jq -e 'length > 0' "$WD/dispatched-by.json" >/dev/null && moves; then
-                    refuse "the record has no reports-to row, and this write names $(seat_words "$NEW_SEAT"), but no session dispatched this run (it holds no dispatched-by link), so it reports to ${OPEN_TARGET/#coordinator /the seat }; another seat takes a change from above, --intervention dispatcher|person with --reason"
+                if moves; then
+                    [ "$OPEN_TARGET" = "a person" ] || refuse "the record has no reports-to row, the run opened reporting to ${OPEN_TARGET/#coordinator /the seat } (--reports-to), and this write names $(seat_words "$NEW_SEAT"); a first row names the seat the run opened with, and another takes a change from above, --intervention dispatcher|person with --reason"
+                    rs_list "${RS_SESSION:-$SESSION}" koto/links/dispatched-by/ "$WD/dispatched-by.json" \
+                        || lib_die2 "cannot list the run's dispatched-by links: $(lib_scrub < "$WD/dispatched-by.json.err")"
+                    jq -e 'length > 0' "$WD/dispatched-by.json" >/dev/null \
+                        || refuse "the record has no reports-to row, and this write names $(seat_words "$NEW_SEAT"), but no session dispatched this run (it holds no dispatched-by link), so it reports to a person; another seat takes a change from above, --intervention dispatcher|person with --reason"
                 fi
             fi
         fi

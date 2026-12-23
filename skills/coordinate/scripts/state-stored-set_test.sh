@@ -476,7 +476,9 @@ eq "the handover read lists the keys' gaps" "no-arguments no-cap no-coordinator 
 "${SEN[@]}" bash "$RS" "${W[@]}" --run coordinator lane-v2 --by lane-v2 >/dev/null 2>&1
 # The reports-to row names ws-lead, the session that dispatched the lane, so
 # the run's session holds its dispatched-by link: a first row naming a seat
-# writes only then (shirabe#2726), and the handover reads it as sourced.
+# writes only then (shirabe#2726), and the handover reads it as sourced. Its
+# log carries REPORTS_TO, empty: the run opened reporting to a person.
+log_new "$SD" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
 printf '{}' | koto context add "$SD" koto/links/dispatched-by/ws-lead
 "${SEN[@]}" bash "$RS" "${W[@]}" --run reports-to "the lane's dispatcher at ws-lead" --by "the human" >/dev/null 2>"$T/err"
 eq "a reports-to row is written with no store row" 0 $?
@@ -1071,7 +1073,9 @@ usage_case "  ... empty" "--inferred takes the reading's sentence" --run reports
 usage_case "  ... or with no sentence" "Usage" --run cap 2 --by x --inferred
 # Without --inferred a Run write is as it was: one row, one run entry, no
 # Standing row. coord-lead dispatched the run here, so a first row naming it
-# writes (shirabe#2726 refuses one with no dispatched-by link).
+# writes (shirabe#2726 refuses one with no dispatched-by link). The run's log
+# carries REPORTS_TO, the seat a bare name or no row stands for.
+log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
 printf '{}' | koto context add "$SR" koto/links/dispatched-by/coord-lead
 seed "$TWO"
 N_BEFORE=$(entries | jq length)
@@ -1105,8 +1109,6 @@ echo "== --run reports-to: the escalation seat changes only through an intervent
 # for the same seat (alignment-call.sh's succession) and a person's row
 # renamed still write, and --intervention dispatcher|person takes a change from
 # above, its entry naming the old row, the new one and the source.
-# The run's log carries REPORTS_TO, the seat a bare name or no row stands for.
-log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
 rt_row() { live | jq -r '[.run[] | select(.key == "reports-to") | .value][0] // ""'; }
 seed "$TWO"
 bash "$RS" "${W[@]}" --run reports-to "the human" --by "the human" >/dev/null 2>"$T/err"
@@ -1181,7 +1183,11 @@ eq "  ... and --intervention person writes one with no link" "0 deputy at deputy
 log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = "ws"')"
 seed "$TWO"
 rule_case "opened reporting to ws, a first row naming another seat is refused" 65 \
-    "so it reports to the seat ws" --run reports-to "deputy at deputy-lead" --by "the coordinator"
+    "the run opened reporting to the seat ws" --run reports-to "deputy at deputy-lead" --by "the coordinator"
+printf '{}' | koto context add "$SR" koto/links/dispatched-by/coordinate-roadmap-lead-20261001T000000Z >/dev/null 2>&1
+rule_case "  ... and a dispatched-by link doesn't let it through" 65 \
+    "the run opened reporting to the seat ws" --run reports-to "deputy at deputy-lead" --inferred "Report to deputy-lead: named by the lead" --by "the coordinator"
+koto context remove "$SR" koto/links/dispatched-by/coordinate-roadmap-lead-20261001T000000Z >/dev/null 2>&1
 bash "$RS" "${W[@]}" --run reports-to "ws at ws-lead" --by "the coordinator" >/dev/null 2>"$T/err"
 eq "  ... a first row giving ws its address writes" "0 ws at ws-lead" "$? $(rt_row)"
 rule_case "  ... and that row rewritten to another seat is refused" 65 \

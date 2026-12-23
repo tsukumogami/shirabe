@@ -949,9 +949,12 @@ bare name turned into one with an address or back, unless both stand for the
 seat the run opened with. A new address for the same seat (an alignment
 call's succession) and a bare name renamed keep the seat and write. With no
 row yet, a first row naming a seat is refused when an entry was already
-escalated to another, and when it isn't the seat the run opened with and no
-session dispatched the run (its session holds no `koto/links/dispatched-by/`
-key). `--intervention dispatcher|person` with `--reason "<why>"` takes a
+escalated to another; when the run opened with `--reports-to` and the row
+names another seat; and when it opened reporting to a person and no session
+dispatched it (its session holds no `koto/links/dispatched-by/` key). The link
+holds the dispatcher's run name, not its address, so in a dispatched run opened
+without `--reports-to` the first row's seat is the coordinator's own reading,
+once, before anything is escalated. `--intervention dispatcher|person` with `--reason "<why>"` takes a
 change from above: its `run` entry names the old row, the new one, who wrote
 it, the source, the reason and the seat escalations now go to. The source is
 the writer's statement, as it is for the role: the entry is there for the

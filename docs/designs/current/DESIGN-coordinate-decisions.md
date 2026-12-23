@@ -668,8 +668,8 @@ every other setting, and read by the scripts from `coord-log.sh vars`. The targe
 run. The record's Run reports-to row, once written, names the seat in its place (shirabe#1742),
 and that seat changes only through `state-stored-set.sh --run reports-to --intervention
 dispatcher|person --reason <why>`, a change from above that the run entry records with who and
-why: the coordinator's own rewrite of the row is refused, and a run no session dispatched can't
-take another seat with its first row (shirabe#2726).
+why: the coordinator's own rewrite of the row is refused, and so is a first row naming another
+seat in a run opened with `--reports-to` or in one no session dispatched (shirabe#2726).
 
 Answers arrive only on the dispatcher's channel: as a message the coordinator names at `wait`
 with `event: answer`, the `decision` and its `round`, or, when the person was asked in
