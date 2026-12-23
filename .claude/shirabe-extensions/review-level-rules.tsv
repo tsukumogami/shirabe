@@ -17,6 +17,8 @@ class	engine	scripts/lib/test-classify.sh
 class	engine	scripts/lib/tmp-input.sh
 class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
+class	engine	scripts/run-close.sh
+class	engine	scripts/closing-step.sh
 class	engine	scripts/skill-session.sh
 class	engine	skills/coordinate/scripts/authority-refresh.sh
 class	engine	skills/coordinate/scripts/board-record.sh
