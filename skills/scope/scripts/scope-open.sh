@@ -164,6 +164,8 @@ PROG=scope-open
 HERE=$(cd "$(dirname "$0")" && pwd)
 KOTO_OPEN="$HERE/../../../scripts/koto-open.sh"
 WORDING="$HERE/scope-open.wording.tsv"
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$HERE/../../../scripts/lib/session-name.sh" || exit 64
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_LEG='^[a-z0-9_][a-z0-9_-]{0,63}:scope$'
@@ -563,6 +565,9 @@ CONTINUED=0
 continue_waiting() {
     local status rc=0 q h o
     command -v "${KOTO_BIN:-koto}" >/dev/null || return 0
+    # No session can have such a name, so none is waiting; koto init refuses it
+    # (tsukumogami/shirabe#2953).
+    session_name_ok "$SESSION" || return 0
     status=$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null) || rc=$?
     if [ "$rc" -ne 0 ]; then
         # koto answers no_local_copy only when another directory's part of the

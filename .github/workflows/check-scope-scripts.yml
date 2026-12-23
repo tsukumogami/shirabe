@@ -80,6 +80,7 @@ on:
       # document gate holds on.
       - 'scripts/lib/declared-visibility.sh'
       - 'scripts/lib/rule-findings.sh'
+      - 'scripts/lib/session-name.sh'
       - 'scripts/rule-registry.sh'
       - 'references/rule-registry.json'
       - 'skills/writing-style/rules.yaml'
@@ -154,6 +155,7 @@ on:
       - 'scripts/assert-koto-floor.sh'
       - 'scripts/lib/declared-visibility.sh'
       - 'scripts/lib/rule-findings.sh'
+      - 'scripts/lib/session-name.sh'
       - 'scripts/rule-registry.sh'
       - 'references/rule-registry.json'
       - 'skills/writing-style/rules.yaml'

@@ -446,6 +446,31 @@ fpc "$OTHER"; eq "an unreadable table exits 2 with nothing on stdout" "2 " "$RC 
 fpc nothex; eq "a fingerprint that isn't one is a usage error" 64 "$RC"
 OUT=$(bash "$CL" compat --fingerprint "$OTHER" --session "$S6" 2>/dev/null); eq "  ... and so is --fingerprint with --session" 64 $?
 
+echo "== keys-before: what koto logs for an entry written, rewritten and carried (shirabe#2976) =="
+# state-confirm.sh skips the entries this prints, so it has to hold on the log
+# koto itself writes, and after a takeover: koto logs every key it carries as
+# a write in the new run, at the time of the carry, which is before anything
+# the new run does.
+S7=coordinate-keys-20260101T000030Z S8=coordinate-keys-20260101T000031Z
+start "$S7" "$TPL" "found 1" && tick "$S7" >/dev/null
+entry() { printf '{"n":%d,"stamp":"2026-01-01T00:00:00Z","kind":"entry","text":"%s"}' "$2" "$3" | koto context add "$1" "record/entries/00000$2" >/dev/null; }
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+before() { bash "$CL" keys-before --session "$1" --prefix record/entries/ --before-time "$2" | tr '\n' ' '; }
+entry "$S7" 1 one; entry "$S7" 2 two
+sleep 1; AT=$(now)
+eq "entries written before a time are printed" "record/entries/000001 record/entries/000002 " "$(before "$S7" "$AT")"
+entry "$S7" 2 "two again"; entry "$S7" 3 three
+eq "one rewritten or first written since isn't" "record/entries/000001 " "$(before "$S7" "$AT")"
+printf 'found 1' > "$T/tok.$S8"
+koto init "$S8" --template "$TPL" --var PLUGIN_ROOT="$PR" --var TOKFILE="$T/tok.$S8" --continues "$S7" --supersede --carry record/ >/dev/null 2>"$T/carry.err" \
+    && pass "a run takes the first over, carrying its record" || fail "a run takes the first over, carrying its record" "$(cat "$T/carry.err")"
+eq "  ... with its three entries" 3 "$(koto context list "$S8" --prefix record/entries/ | jq length)"
+sleep 1; AT=$(now)
+tick "$S8" >/dev/null
+entry "$S8" 4 four
+eq "every carried entry is before the new run's own events, and its new entry isn't" \
+    "record/entries/000001 record/entries/000002 record/entries/000003 " "$(before "$S8" "$AT")"
+
 echo
 echo "coord-log engine: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

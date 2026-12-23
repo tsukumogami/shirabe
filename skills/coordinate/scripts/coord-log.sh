@@ -230,6 +230,14 @@
 #       Prints {"seq","timestamp","value"} for every engine-written capture of N
 #       in that window, oldest first, one per line; no seal is checked. Exit 0;
 #       1 none; 2 read failure.
+#   coord-log.sh keys-before --session S --prefix P --before-time T
+#       Prints the context keys under P that the log shows were last written
+#       before T (an ISO-8601 UTC time), one a line: those whose every logged
+#       write is in an earlier second than T's. A key written in T's own second
+#       or later, or whose write the log doesn't show, isn't printed, so a
+#       caller that skips the printed keys skips only what can't have been
+#       written since T. The writes are koto's `context_added` events, logged
+#       since koto 0.9.0. Exit 0, printing nothing for none; 2 read failure.
 #   coord-log.sh unit --session S [--before SEQ] [--event E]
 #       The unit the run's latest arrival names, before SEQ when given. An
 #       arrival is a `wait` evidence naming a unit (with --event, any `wait`
@@ -620,6 +628,7 @@ default_template() { printf '%s/skills/coordinate/koto-templates/coordinate.md' 
 
 SESSION= STATE= TOKEN= FILE= KEY= SEALED= NAME= FOR= FROM= TEMPLATE= SLUG= AFTER= BEFORE=
 SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE= BACK_TO= DEADLINE= FINGERPRINT= EXEC_DIR=
+PREFIX= BEFORE_TIME=
 WHERE='[]'
 ANY=0 ALL=0 WITH_TIME=0 WANT_ID=0 CITED=0
 CMD=${1-}
@@ -640,6 +649,8 @@ while [ $# -gt 0 ]; do
         --after) [ $# -ge 2 ] || usage; AFTER=$2; shift 2 ;;
         --after-time) [ $# -ge 2 ] || usage; AFTER_TIME=$2; shift 2 ;;
         --before) [ $# -ge 2 ] || usage; BEFORE=$2; shift 2 ;;
+        --before-time) [ $# -ge 2 ] || usage; BEFORE_TIME=$2; shift 2 ;;
+        --prefix) [ $# -ge 2 ] || usage; PREFIX=$2; shift 2 ;;
         --template) [ $# -ge 2 ] || usage; TEMPLATE=$2; shift 2 ;;
         --fingerprint) [ $# -ge 2 ] || usage; FINGERPRINT=$2; shift 2 ;;
         --scope-slug) [ $# -ge 2 ] || usage; SLUG=$2; shift 2 ;;
@@ -1157,6 +1168,19 @@ entries)
                 and (.payload.to as $t | $want | index([$t]) != null))) as $e
             ({}; .[$e.payload.to] = "\($e.seq) \($e.payload.from // "")")
         | . as $m | $want[] | if $m[.] then "\(.) \($m[.])" else "\(.) 0" end' "$LOG" || die "cannot read $LOG"
+    ;;
+keys-before)
+    need SESSION PREFIX BEFORE_TIME
+    re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
+    [[ $BEFORE_TIME =~ $re ]] || usage
+    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+    # Each key's latest write, to the second. A write with no readable time
+    # counts as later than any T, so its key is never printed.
+    jq -nr --arg p "$PREFIX" --arg t "${BEFORE_TIME:0:19}" --arg re "$re" '
+        reduce (inputs | select(.type == "context_added" and (.payload.key | type == "string" and startswith($p)))) as $e
+            ({}; .[$e.payload.key] = ([.[$e.payload.key] // "",
+                ($e.timestamp | if type == "string" and test($re) then .[0:19] else "~" end)] | max))
+        | to_entries[] | select(.value < $t) | .key' "$LOG" || die "cannot read $LOG"
     ;;
 entry|evidence|captures)
     if [ "$CMD" = captures ]; then need SESSION NAME; else need SESSION STATE; fi
