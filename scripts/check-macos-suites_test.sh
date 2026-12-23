@@ -161,6 +161,10 @@ tree
 live demo
 expect "without a macOS skill gate, a skill's suite has no route" 1 "skills/web/scripts/fetch_test.sh: never runs"
 
+tree
+put skills/web/scripts/.hidden_test.sh
+expect "the gate's glob skips a dot-file, so it has no route" 1 "skills/web/scripts/.hidden_test.sh: never runs"
+
 # script_case <line>: a tree with an unrouted suite, and a case script whose
 # one command line is <line>.
 script_case() {
@@ -184,6 +188,13 @@ evals web script 'scripts/cases/run-it.sh retake'
 expect "an arm no eval case passes is no route" 1 "scripts/beta_test.sh: never runs"
 evals web script 'scripts/cases/run-it.sh take'
 expect "an arm one passes is" 0
+script_case '    keep | take) bash "$ROOT/scripts/beta_test.sh" ;;'
+evals web script 'scripts/cases/run-it.sh take'
+expect "so is an arm with two words, one of them passed" 0
+evals web script 'scripts/cases/run-it.sh drop'
+expect "but not when neither is" 1 "scripts/beta_test.sh: never runs"
+evals web script 'scripts/cases/gone.sh'
+expect "an eval case whose script isn't there is no route" 1 "scripts/beta_test.sh: never runs"
 # not_run <line> <label>: an eval case runs the script, and <line> still starts
 # nothing.
 not_run() {
@@ -199,6 +210,17 @@ not_run 'true # bash scripts/beta_test.sh' "a trailing comment is no route"
 script_case 'exec bash "$(dirname "$0")/../../scripts/beta_test.sh"'
 evals web script 'scripts/cases/run-it.sh'
 expect "a path climbing to the root from the case script is a route" 0
+# is_run <line>: an eval case runs the script, and <line> starts the suite.
+is_run() {
+    script_case "$1"
+    evals web script 'scripts/cases/run-it.sh'
+    expect "a route: $1" 0
+}
+is_run 'bash ./scripts/beta_test.sh'
+is_run 'bash "${ROOT}/scripts/beta_test.sh"'
+is_run 'if bash scripts/beta_test.sh; then'
+is_run 'if ! bash scripts/beta_test.sh; then'
+is_run 'cd "$ROOT" && bash scripts/beta_test.sh'
 
 # --- the exemption table -----------------------------------------------------
 tree
@@ -242,6 +264,10 @@ unset GIT_CEILING_DIRECTORIES
 "$BASH_BIN" "$CHECK" --nope >/dev/null 2>&1
 rc=$?
 if [ "$rc" = 2 ]; then ok "an unknown option exits 2"; else bad "an unknown option exits 2" "rc=$rc"; fi
+tree
+out=$(cd "$T" && CDPATH=. "$BASH_BIN" "$CHECK" --root "root-$N" 2>&1)
+rc=$?
+if [ "$rc" = 0 ]; then ok "a CDPATH in the environment changes nothing"; else bad "a CDPATH in the environment changes nothing" "rc=$rc: $out"; fi
 
 # --- --routes ----------------------------------------------------------------
 tree

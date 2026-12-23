@@ -22,15 +22,19 @@
 #     `run` starts a script under scripts/cases/, and a line of that script runs
 #     `bash` on the suite, by its path from the root. On a one-line `case`
 #     arm (`take) ... ;;`) it counts only when some eval case passes that word.
-#     The skill gate's macOS jobs run the cases, the daily run included.
+#     Each line is read on its own, not as shell: a command in a heredoc, an
+#     uncalled function or a longer arm counts too, and a suite named through a
+#     variable doesn't. The skill gate's macOS jobs run the cases, the daily run
+#     included.
 #
 # Not followed: a suite another suite starts, and the suites
 # scripts/check-handoff.routes.tsv names, which the skill gate already runs.
 #
 # Reachable doesn't mean its cases ran: the check says a macOS job starts the
-# suite, not what the suite does there. scripts/doc-criteria_test.sh and three of
-# skills/scope/scripts/ start on macOS and skip themselves whole. A skip is
-# scripts/check-whole-suite-skip.sh's and scripts/ci/declared-skips.tsv's.
+# suite, not what the suite does there. Some suites start on macOS and skip
+# themselves whole, scripts/doc-criteria_test.sh for one;
+# scripts/ci/declared-skips.tsv lists them, and
+# scripts/check-whole-suite-skip.sh holds that table.
 #
 # The exemption table has one row per suite, two tab-separated fields:
 #   <suite>  <reason>
@@ -55,6 +59,8 @@
 
 set -uo pipefail
 
+# With CDPATH set, cd prints where it went, and ROOT would hold two lines.
+unset CDPATH
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
 MODE=check
 
@@ -96,7 +102,9 @@ LISTS = "scripts/bash-floor"
 # The floor lists' directive lines. scripts/check-bash-floor.sh owns the
 # format; a directive added there is added here too.
 DIRECTIVE = re.compile(r"(?:workflow|needs|cost|slice):")
-GATED = re.compile(r"skills/[a-z0-9][a-z0-9-]*/scripts/[^/]+_test\.sh")
+# The suites the skill gate runs. scripts/check-skill.sh owns the rule, its glob
+# "$SKILL_DIR"/scripts/*_test.sh, which skips a dot-file; change both together.
+GATED = re.compile(r"skills/[a-z0-9][a-z0-9-]*/scripts/(?!\.)[^/]*_test\.sh")
 ARM = re.compile(r"\s*([A-Za-z0-9_-]+(?:\s*\|\s*[A-Za-z0-9_-]+)*)\)")
 
 
