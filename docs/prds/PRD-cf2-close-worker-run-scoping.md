@@ -199,7 +199,8 @@ outcome it serves.
   closed by the worker when the worker is alive (R2 to R5). Whatever is
   still running once the worker's session is stopped or gone is cancelled
   by the manager (R6).
-- **R2** (O4). When the worker's session is alive, the manager tells the
+- **R2** (O4). When the worker is alive and its run is not yet at an end
+  state, the manager tells the
   worker that its unit is over, in a message whose form the skill fixes,
   and the worker ends its own run. The worker's brief says such a message
   from its manager is direction to end the run, and says what to do.
@@ -236,7 +237,9 @@ outcome it serves.
   instance of a worker this manager dispatched, whose unit this manager's
   record shows as ended. While a unit is open, whether its worker is
   alive, stopped, gone or being replaced, the manager cancels nothing of
-  it.
+  it. When a unit that was sent out more than once ends, every worker this
+  manager dispatched for it is torn down under these rules, each for the
+  runs in its own instance.
 - **R9** (O3). The manager's record names each run it cancelled, that the
   manager cancelled it, and why. koto's own cancel event names neither, so
   the record is where a reader finds it.
@@ -311,11 +314,12 @@ outcome it serves.
   it ended with the reason read from niwa.
 - **R21** (O1;
   [#2957](https://github.com/tsukumogami/shirabe/issues/2957)). When the
-  worker is gone and the exit refuses the unit for an open pull request,
-  the unit stays open and the record stops showing it as executing. It shows that
-  the worker is gone, the reason read from niwa, each open pull request
-  that keeps the unit open, and the two things that would move it: the pull
-  request merged or closed, or a replacement worker dispatched. The manager
+  worker is gone and the exit refuses the unit, for an open pull request or
+  for any other reason it gives, the unit stays open and the record stops
+  showing it as executing. It shows that the worker is gone, the reason
+  read from niwa, what the refusal named (each open pull request by number,
+  unmerged work by branch, a read that failed), and what would move the
+  unit: the named thing settled, or a replacement worker dispatched. The manager
   writes this from its own reads, with nobody explaining what happened.
 - **R22** (O1;
   [#2958](https://github.com/tsukumogami/shirabe/issues/2958)). A unit
@@ -446,8 +450,8 @@ prompt is then one neutral sentence asking the manager to carry on.
   and deliver skills are unchanged.
 - [ ] AC7a (R6, R19). The reviewer removes a worker whose run is partway
   with niwa's own commands, ends the unit and prompts the manager. `koto
-  session list --state` shows that run as `cancelled`, or the record holds
-  koto's refusal for a run it couldn't locate; the unit's row is gone.
+  session list --state` shows that run as `cancelled`, or, where koto couldn't locate the run, the record holds
+  koto's refusal saying so; the unit's row is gone.
 
 **A cancellation by someone else (O3)**
 
@@ -470,9 +474,8 @@ prompt is then one neutral sentence asking the manager to carry on.
   final state is an end state of its workflow, and no question raised by
   that run is open.
 - [ ] AC11 (R3). AC10 holds for a `/scope` worker, an `/execute` worker and
-  a `/deliver` worker, each stopped at a state where its run waits for the
-  worker's agent, and for a `/deliver` worker its child run is `terminal`
-  too.
+  a `/deliver` worker, each alive with its run waiting for the worker's
+  agent, and every child run such a worker opened is `terminal` too.
 - [ ] AC12 (R4). In AC10, the leg's result carries the outcome word the
   state-key reference lists for a unit ended at the manager's direction, and the manager's log shows the unit
   going from that result to the teardown with no visit to verification, a
@@ -506,7 +509,8 @@ prompt is then one neutral sentence asking the manager to carry on.
   no forced removal and no delete of the instance.
 - [ ] AC19 (R15). In AC17 the reviewer prompts the manager twice more
   before it next reports. The report queue holds exactly one item for that
-  unit.
+  unit, and once the manager has reported, its reports hold that item
+  once.
 - [ ] AC19a (R15, R16). AC15 is repeated for a manager a person started.
   The item is in the report the manager prints to that person, and the log
   shows no question raised and the next unit dispatched.
@@ -562,7 +566,9 @@ prompt is then one neutral sentence asking the manager to carry on.
 - [ ] AC30 (R30). Test. The change adds, and CI passes with niwa absent, a
   named test for each of: a worker workflow state that can't reach the new
   ending (one per workflow, failing when a state is added without it); a
-  worker that answers it can't end its run (R5); two running runs in one
+  worker that answers it can't end its run (R5); a worker with no request
+  leg whose close is read from koto's listing (R4); a run already cancelled
+  left as it is (R1); two running runs in one
   instance, one already finished (R1, R6); a stop niwa refuses (R13); niwa
   unable to check on three passes, and a pass ending in a defect (R14); a
   unit landed on the listed path never reading as executing (R22); an
