@@ -289,6 +289,23 @@ live_run_cases() {
     eq "and so is its running one" "0|acme_tools_issue_23" "$RC|$OUT"
     eq "without a word either" "" "$(said)"
 
+    # The command stderr gives for a checkout that was only moved works, on
+    # every koto the skill supports. It is run as printed, bar the path.
+    checkout moved https://github.com/acme/tools.git
+    name_in tools 18
+    REMEDY=$(printf '%s\n' "$ERR" | sed -n 's/^.*If the checkout moved: \(.*\) <its new path>$/\1/p')
+    read -r -a REMEDY_WORDS <<<"$REMEDY"
+    eq "stderr gives a koto command for a moved checkout" "koto" "${REMEDY_WORDS[0]:-}"
+    if [ "${REMEDY_WORDS[0]:-}" = koto ]; then
+        if REMEDY_OUT=$("${REMEDY_WORDS[@]}" "$WORK/moved" 2>&1); then
+            pass "koto takes that command"
+        else
+            fail "koto takes that command: $REMEDY_OUT"
+        fi
+    fi
+    name_in tools 18
+    eq "and the run is found again under its name" "0|issue_18" "$RC|$OUT"
+
     # The repository's own capitals in the name of a run a person opened by hand.
     checkout caps https://github.com/acme/MyRepo.git
     open_run caps MyRepo_issue_24 24

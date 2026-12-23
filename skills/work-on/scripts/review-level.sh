@@ -397,8 +397,9 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # from another checkout of the repository, or a name without a repository in it
 # (`task_<slug>`, or `issue_<N>` from before session-name.sh). It is still
 # a failed read, and every caller but `level` treats it as one; see cmd_level.
-# koto lists one entry in `locations` for this reason, the prefix it looked
-# under. A longer list is an answer this script doesn't know, so it stays 2.
+# koto 0.59.2 and earlier list one entry in `locations` for this reason, the
+# prefix looked under. A later koto adds the prefixes of the live sessions a
+# replaced name was left to, so a longer list is a live run elsewhere: 2.
 ctx_has() {
     local rc=0
     koto context exists "$1" "$2" > "$WORK/exists.out" || rc=$?

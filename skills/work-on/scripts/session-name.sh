@@ -150,7 +150,7 @@ is_this_run() {
     fi
     if [ "$state" = running ] && [ ! -d "$dir" ]; then
         echo "$PROG: $s is a run of this issue whose directory [$dir] is gone; it is not resumed." \
-            "If the checkout moved: koto session update $s --execution-dir <its new path>" >&2
+            "If the checkout moved: koto session rebind $s --to <its new path>" >&2
         return 1
     fi
     return 0

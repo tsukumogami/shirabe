@@ -165,7 +165,7 @@ ctx_has() {
     esac
     echo "koto context exists $1 $2 exited $rc" >> "$ERRLOG"
     # The rule is review-level.sh's ctx_has: a name only another directory's
-    # prefix holds, in the one shape koto gives that answer.
+    # prefix holds, with no live session named in `locations` beside it.
     if [ "$rc" -eq 2 ] && jq -e '.code == "session_unlocated" and .reason == "no_local_copy" and (.locations | length) == 1' \
         "$WORK/exists.out" >/dev/null 2>>"$ERRLOG"; then
         return 3
