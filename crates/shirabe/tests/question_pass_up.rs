@@ -637,21 +637,7 @@ fn two_other_links_koto_holds_are_refused_whichever_was_written_first() {
 
 #[test]
 fn a_cancelled_dispatcher_found_past_the_link_is_stepped_past_as_any_other() {
-    let s = linked_to_a_seat();
-    link(&s, "dispatched-by", "old", "2026-12-20T10:00:09Z");
-    s.write(
-        "hierarchy/old",
-        json!({"v": 1, "members": [
-            {"name": "old", "kind": "koto_session", "alive": false, "close_kind": "cancelled"}
-        ]})
-        .to_string(),
-    );
-    s.write(
-        "origin/old",
-        json!({"session": "old", "via": null, "origin": {
-            "state": "dispatched", "dispatcher": "director", "dispatcher_kind": "workflow"}})
-        .to_string(),
-    );
+    let s = linked_to_a_cancelled_run_too();
     assert_eq!(goes_to(&s), "session:director");
 }
 
@@ -663,13 +649,14 @@ fn a_read_that_fails_never_goes_past_the_link() {
     for call in [
         format!("session origin {SEAT}"),
         "context list manager".to_string(),
-        "session origin director".to_string(),
+        "session origin other-run".to_string(),
         format!("session origin {HELD_IN}"),
         format!("session origin {ABOVE}"),
     ] {
         let s = linked_to_a_seat();
-        if call.ends_with(" director") {
-            link(&s, "dispatched-by", "director", "2026-12-20T10:00:09Z");
+        // Not `director`: a failure is matched by prefix, and SEAT starts so.
+        if call.ends_with(" other-run") {
+            link(&s, "dispatched-by", "other-run", "2026-12-20T10:00:09Z");
         }
         // The first matching line answers, so this one goes on top.
         let rest = std::fs::read_to_string(s.data.join("fail")).unwrap();
@@ -680,6 +667,104 @@ fn a_read_that_fails_never_goes_past_the_link() {
         let text = stops(&s, 4);
         assert!(text.contains("could not be reached"), "{call}: {text}");
     }
+}
+
+/// `linked_to_a_seat`, with a second link to `old`, a run koto holds as
+/// cancelled, itself dispatched by `director`.
+fn linked_to_a_cancelled_run_too() -> Standin {
+    let s = linked_to_a_seat();
+    link(&s, "dispatched-by", "old", "2026-12-20T10:00:09Z");
+    s.write(
+        "hierarchy/old",
+        json!({"v": 1, "unreadable": [], "members": [
+            {"name": "old", "kind": "koto_session", "alive": false, "close_kind": "cancelled"}
+        ]})
+        .to_string(),
+    );
+    s.write(
+        "origin/old",
+        json!({"session": "old", "via": null, "origin": {
+            "state": "dispatched", "dispatcher": "director", "dispatcher_kind": "workflow"}})
+        .to_string(),
+    );
+    s
+}
+
+#[test]
+fn a_liveness_read_that_fails_never_goes_past_the_link() {
+    // `newer` names no predecessor back, so the carry isn't one, and with
+    // every read answered the walk goes on to `director`.
+    let carried = || {
+        let s = linked_to_a_cancelled_run_too();
+        s.write("context/old/coord/carried-by", "newer\n");
+        s.write("context/newer/other", "");
+        s
+    };
+    assert_eq!(goes_to(&carried()), "session:director");
+    for call in [
+        "session chain old",
+        "session hierarchy old",
+        "context list old",
+        "context get old coord/carried-by",
+        "context list newer",
+        "session chain director",
+    ] {
+        let s = carried();
+        koto_fails(
+            &s,
+            call,
+            "session_lookup_failed",
+            "the store could not be reached",
+        );
+        let text = stops(&s, 4);
+        assert!(text.contains("could not be reached"), "{call}: {text}");
+    }
+}
+
+#[test]
+fn a_liveness_read_that_times_out_never_goes_past_the_link() {
+    let s = linked_to_a_cancelled_run_too();
+    s.write("sleep", "session hierarchy old\n");
+    let text = stops(&s, 6);
+    assert!(text.contains("koto_timeout"), "{text}");
+}
+
+#[test]
+fn an_incomplete_liveness_read_never_goes_past_the_link() {
+    for (file, body) in [
+        ("chain/old", r#"{"stretches":[]}"#),
+        (
+            "chain/old",
+            r#"{"stretches":[{"complete":false,"members":[{"name":"old"}]}]}"#,
+        ),
+        ("hierarchy/old", "{}"),
+        (
+            "hierarchy/old",
+            r#"{"unreadable":[{"name":"old"}],"members":[{"name":"old","alive":true,"close_kind":null}]}"#,
+        ),
+        ("origin/director", "{}"),
+    ] {
+        let s = linked_to_a_cancelled_run_too();
+        s.write(file, body);
+        let text = stops(&s, 1);
+        assert!(text.contains("came back incomplete"), "{file}: {text}");
+    }
+}
+
+#[test]
+fn a_dispatcher_kotos_origin_names_is_still_taken_when_its_liveness_is_unread() {
+    let s = linked_to_a_seat();
+    run_origin(&s, "worker");
+    koto_fails(&s, "session chain worker", "koto_error", "no answer");
+    koto_fails(&s, "session hierarchy worker", "koto_error", "no answer");
+    assert_eq!(goes_to(&s), "session:worker");
+}
+
+#[test]
+fn a_link_of_the_runs_to_itself_is_no_dispatcher() {
+    let s = linked_to_a_seat();
+    link(&s, "dispatched-by", "manager", "2026-12-20T10:00:09Z");
+    assert_eq!(goes_to(&s), format!("anchor:{ABOVE}"));
 }
 
 #[test]

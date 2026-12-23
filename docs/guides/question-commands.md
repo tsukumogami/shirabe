@@ -966,13 +966,17 @@ default, read from `koto session origin`) or to `person:owner`, as a koto
 When koto answers that it holds no session or anchor of the dispatcher's name,
 and a link of the session's own is what named it (a harness session's name
 written by hand, say), the pass-up looks past that link. It goes to the one
-other dispatcher the session links to that koto holds, or, with no such link,
-to the dispatcher named by the origin of the anchor holding the session. It is
+other dispatcher the session links to that koto holds (a cancelled or
+superseded one is stepped past, as for a raise), or, with no such link, to the
+dispatcher named by the origin of the anchor holding the session. It is
 refused when koto holds two or more of the other links, when anchors holding
 the session name different dispatchers, when no anchor holds the session or the
 anchor names none, or when koto doesn't hold the one it names. The refusal
-offers `--to person:owner`, which takes any ground but `outside-scope`. A read that fails stops it with
-exit 4, and one that times out with exit 6. `--to` takes the same dispatcher
+offers `--to person:owner`, which takes any ground but `outside-scope`. Once
+past the link, a read that fails stops it with exit 4, one that times out with
+exit 6, and one that comes back incomplete with exit 1. That covers the reads
+of whether the other dispatcher can still answer, which don't stop a raise or
+a pass-up to a dispatcher koto's origin names. `--to` takes the same dispatcher
 and no other.
 
 A decision question needs `--attempt`: the session's own attempt, listed in
