@@ -153,8 +153,8 @@ A session that does stop writes one handoff brief. Whoever picks the work up,
 on the same host or another, reads the earlier session's reasoning, the
 pointers to its run, branch, pull request and pushed head, and the files it
 handed forward with matching hashes. A coordinator reads its worker's brief
-instead of writing one by hand, and the remover reads the brief and its keep
-record, with no model deciding.
+instead of writing one by hand, and a cleanup tool built to read the keep
+record uses it with no model deciding.
 
 ## User Stories
 
@@ -175,8 +175,9 @@ record, with no model deciding.
 - As a supervisor whose worker keeps compacting without getting anywhere, I
   want that detected and named as "can't continue", so that I hand it over
   instead of letting it thrash.
-- As the remover, I want a keep record naming exactly the handed-forward files
-  and a brief time, so that I reap only declared-disposable scratch.
+- As a cleanup tool built to read the keep record, I want it to name exactly
+  the handed-forward files and a brief time, so that I reap only
+  declared-disposable scratch.
 
 ## Requirements
 

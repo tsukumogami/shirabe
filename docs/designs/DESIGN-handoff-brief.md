@@ -857,9 +857,9 @@ and nothing written, 2 environment fault (koto, git or gh unavailable).
    `write --event stop` where it still can, and the supervisor dispatches a
    successor the way it does today. That successor reads `brief/brief.md` and
    its file keys, on any host the koto session reaches.
-5. **Removal (other work).** Where the workspace has pointed the record at
-   the path its remover reads, the remover reads `protects`, `files` and
-   `written_at`.
+5. **Removal (other work).** Where the workspace has a cleanup tool built to
+   read this record, that tool reads `protects`, `files` and `written_at`.
+   niwa's doesn't (Decision 1).
 
 ## Implementation Approach
 
@@ -982,9 +982,9 @@ while the script runs, so a watch command carries no secret. A closed
 removes it, and the reference says that whoever operates the backend can read
 named file bytes and owns removing old sessions.
 
-The remover reads the keep record as untrusted data. It treats each
-`files[].path` as a name to compare, never as a path to open or delete, and
-treats a record it can't read or parse as a reason to keep the unit. `resume`
+A tool built to read the keep record reads it as untrusted data. It treats
+each `files[].path` as a name to compare, never as a path to open or delete,
+and treats a record it can't read or parse as a reason to keep the unit. `resume`
 weakens a hold only for a session that can already write the instance. The
 record path comes from the caller or from the workspace's own configuration,
 never from a brief or a hook's input, and the script refuses a record whose
@@ -1024,8 +1024,8 @@ reference states each.
   continuation instances, their clones and their cold builds go away for
   workers first.
 - A stopping session hands forward one verified brief that any later session
-  reads on any host the koto session reaches, and the remover gets mechanical
-  inputs.
+  reads on any host the koto session reaches, and a cleanup tool built to read
+  the keep record gets mechanical inputs.
 - niwa and shirabe stay independent. A workspace without shirabe can use the
   window value for any reason, and a session without niwa can use every
   shirabe piece and set its window itself.

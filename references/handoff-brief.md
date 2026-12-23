@@ -731,22 +731,33 @@ The record has its own shape, shown below, and it works only with a tool
 written or configured to read that shape. Set a path only when your
 workspace's cleanup is such a tool, and test the pair before you rely on it:
 a tool that expects another format may refuse the record, and one that
-refuses it may keep every instance that holds one.
+refuses it may keep every instance that holds one. We know of no released
+cleanup tool that reads it today.
 
 **niwa can't read this record.** niwa's instance cleanup reads
 `.niwa/keep.json` in its own format, `niwa.keep/v1` (as of niwa v0.67.12),
 and keeps an instance whose record it can't read, even after the work is
 finished. In a niwa workspace, leave `HANDOFF_KEEP_RECORD` unset. Don't point
 it at another file in the instance either: niwa counts a loose file there as
-work to keep. The brief still carries its inline files in koto. To hold an
-instance or a larger file, write niwa's own record as niwa's guide to
-instances describes.
+work to keep. The brief still carries its inline files in koto. It doesn't
+carry a file it names by reference, and by default niwa may delete one in the
+job's scratch directory along with the session. Copy such a file somewhere
+durable, or name it in niwa's own record, which can also hold the whole
+instance: see "The keep record" in niwa's
+`docs/guides/ephemeral-session-instances.md`.
 
-If an instance is already kept this way, look at its `.niwa/keep.json`. When
-`written_by` is `handoff-brief.sh`, check that you no longer need the
-instance or any file under `files` with `"inline": false`, then delete the
-record. niwa judges the instance without it from then on. If the record also
-holds fields someone else wrote, correct it to niwa's format instead.
+If an instance is already kept this way, look at its `.niwa/keep.json` before
+you change it:
+
+- **It has fields this script doesn't write**, such as `schema`, `owner` or
+  `reason`. Someone else wrote a record there first, and an earlier version of
+  this script may have replaced its `protects` and `files`. Ask whoever wrote
+  it, then correct it to niwa's format. If it held the instance, put
+  `"protects": ["instance"]` back, or the hold is lost.
+- **It has only this script's fields**, and `written_by` is
+  `handoff-brief.sh`. Check that you no longer need the instance or any file
+  under `files` with `"inline": false`, then delete the record. niwa judges
+  the instance without it from then on.
 
 The record is a JSON object. These are the fields the script owns:
 
