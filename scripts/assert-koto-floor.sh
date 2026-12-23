@@ -82,6 +82,10 @@
 # self-attached leg, tsukumogami/koto#930 and #931): /coordinate's
 # leg-origin.sh compares them with the worker it launched before a leg result
 # lands, and an older koto writes neither stamp.
+# 0.56.0 is the release that accepts a state's `wait:` list and records it as
+# the session's declared wait on every tick that ends there: the templates
+# mark their waiting states with it (references/template-waits.tsv), and a
+# template that has one doesn't compile on an older koto.
 # Raise it in the pull request that adopts a feature from a
 # newer koto: change FLOOR, run scripts/koto-minimum-consistency_test.sh, and
 # update each restatement it names, adding to this paragraph what the new
@@ -120,7 +124,7 @@ if [ "${1-}" = "--print-floor" ]; then
     unset KOTO_FLOOR
 fi
 
-FLOOR="${KOTO_FLOOR:-0.49.0}"
+FLOOR="${KOTO_FLOOR:-0.56.0}"
 KOTO="${KOTO_BIN:-koto}"
 
 # semver_ge A B -- exit 0 when MAJOR.MINOR.PATCH A >= B, compared numerically
