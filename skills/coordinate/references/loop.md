@@ -425,7 +425,8 @@ carries everything needed to decide without asking back. You don't write the
 message: the question's content is what koto holds, stored when it was raised
 (`shirabe question raise`, by the worker or by you), with its context,
 problem, question, two to four options each with its reason (the
-recommendation first), its ground, the work waiting on it and its label. At
+recommendation first), its ground, the work waiting on it and its label, and
+with `--about` the pull request or issue it is about. At
 `decision_verdict` you pass the entry up on your own undecided attempt at it
 (`shirabe question attempt`, then `state-decision.sh --escalate --attempt`);
 a need takes no attempt.
