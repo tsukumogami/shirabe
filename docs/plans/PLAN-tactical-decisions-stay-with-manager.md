@@ -6,15 +6,15 @@ split_mode_source: intent
 split_rationale: |
   Hard Constraint. The return command closes a question in a way that stops runs on a
   release without the fix of #2835, and older releases can't read the declaration keys
-  it relies on, so both have to be in a published release before it. The scoped settle
-  waits for the fix of #2982. The wording waits for neither and has to be releasable
-  alone. Seven of the eight pull requests also give a manager or a director something it
-  can use by itself. Issue 3 is the exception, and exists because of the release that
-  has to come between it and issue 4.
+  it relies on, so both have to be in a published release before it. The wording
+  doesn't wait for that and has to be releasable alone. Every asker has to declare what
+  it asks before the refusals start. Eight of the nine pull requests also give a manager
+  or a director something it can use by itself. Issue 3 is the exception, and exists
+  because of the release that has to come between it and issue 4.
 tracking_level: none
 upstream: docs/designs/DESIGN-tactical-decisions-stay-with-manager.md
 milestone: "Tactical decisions stay with the manager"
-issue_count: 8
+issue_count: 9
 ---
 
 # PLAN: Tactical decisions stay with the manager
@@ -38,8 +38,8 @@ The plan covers [#2977](https://github.com/tsukumogami/shirabe/issues/2977),
 [#2834](https://github.com/tsukumogami/shirabe/issues/2834) and
 [#2665](https://github.com/tsukumogami/shirabe/issues/2665), which stay open. The work
 is in this repository only. [#2982](https://github.com/tsukumogami/shirabe/issues/2982),
-where a manager that took a run over can answer a question reserved for a person, is
-fixed separately, and issue 7 waits for it.
+where a manager that took a run over could answer a question reserved for a person, was
+fixed separately and is on `main`.
 [#2971](https://github.com/tsukumogami/shirabe/issues/2971), where a held result the
 owner accepts is dropped, is fixed separately too, ahead of issue 6.
 
@@ -50,7 +50,7 @@ manager is told what it decides, and a merge question that still goes up comes b
 is closed. Each later issue replaces one part of that path with a command or a check, or
 removes one place where a run asks a person by construction.
 
-There are eight issues and each is its own pull request, because the constraints between
+There are nine issues and each is its own pull request, because the constraints between
 them are about releases and other work, not size:
 
 | Group | Issue | What it gives when it lands alone |
@@ -59,6 +59,7 @@ them are about releases and other work, not size:
 | `moot-fix` | 2 | A run whose question was closed as moot goes on, and a scope question no route could close can be closed |
 | `declaration-readers` | 3 | Nothing a manager uses yet: a release that can read what issue 4 writes |
 | `return` | 4 | A director returns a question with one command, and the manager's run says the decision is its own |
+| `declarations-written` | 9 | A person sees what each question asks for and why it came to them |
 | `person-check` | 5 | A merge question addressed to a person is refused, naming who decides |
 | `held-results` | 6 | One result that can't be confirmed no longer stops a whole run |
 | `scoped-settle` | 7 | A manager settles a scope question about its own brief |
@@ -84,10 +85,12 @@ built on its own, ahead of the rest of the plan, so that a release can carry it.
 
 **Acceptance Criteria**:
 
-- [ ] A coordinator brief rendered with the merge grant, with another grant and with none
-  names the six decisions (review, merge, close, leave open, order of work, who does it)
-  as the manager's, says any grant it names was read at dispatch, names
-  `niwa authority check` and says that answer wins (AC4)
+- [ ] A coordinator brief rendered with the merge grant, with another grant and with
+  none names the six decisions (review, merge, close, leave open, order of work, who
+  does it) as the manager's, says any grant it names was read at dispatch, and names
+  `niwa authority check`. It says that answer replaces the grant the brief names and
+  nothing else: a line of the brief that narrows the grant, or the coordinator's word,
+  still decides, as `loop.md` says today (AC4)
 - [ ] None of the three contains "merge only after the coordinator's own message clears
   that pull request", and the two without the merge grant say to hand the step up with the
   decision made (AC4)
@@ -123,14 +126,13 @@ built on its own, ahead of the rest of the plan, so that a release can carry it.
   the three stops: outside the lane, unsure, and refused. A question whose ground is true
   stays with a person (AC34)
 - [ ] The same file says a question stays open for now, and isn't passed up, when it's
-  wholly inside the manager's lane, its only reserved ground is the scope ground, and its
-  raiser can't raise it again or it was refused for want of a recorded takeover. A
+  wholly inside the manager's lane, its only reserved ground is the scope ground, and
+  its raiser can't raise it again or it was refused for want of a recorded takeover. A
   dispatched manager reports it to its director by message, one no session dispatched
-  sends it to nobody, and the manager's recorded decision stands and goes to the worker if
-  it's still running. Any other question keeps today's route (AC33)
-- [ ] The same file tells a manager that took a run over to read a question's grounds
-  before it settles, and `loop.md` names the director as approver of a dispatched
-  manager's verdict, and otherwise the person who started the manager (AC33)
+  sends it to nobody, and the manager's recorded decision stands and goes to the worker
+  if it's still running. Any other question keeps today's route (AC33)
+- [ ] `loop.md` names the director as approver of a dispatched manager's verdict, and
+  otherwise the person who started the manager (AC33)
 - [ ] An engine test raises a merge question three times: waiting on the director, passed
   up to the owner, and raised to the owner. Each time the withdrawal the text names, run
   by the raiser, takes the question out of every listing, the record shows no owner
@@ -176,12 +178,15 @@ good.
 
 **Acceptance Criteria**:
 
-- [ ] When an entry's question is closed and has no answer, the step that records the
-  answer takes the session, identity and reason from `closed_by`, exits 0, and the entry
-  reads settled and withdrawn with that session and reason. It never reads as an answer of
-  the owner's (AC37)
-- [ ] A run in that position goes from `decision_answer` to `decision_next` and on to what
-  is next, and isn't sent back to `decision_answer` (AC37)
+- [ ] When an entry's question is closed with no answer and `closed_by` has `kind:
+  moot`, the step that records the answer takes the session, identity and reason from
+  `closed_by`, exits 0, and the entry reads settled and withdrawn with that session and
+  reason. It never reads as an answer of the owner's (AC37)
+- [ ] A run in that position goes from `decision_answer` to `decision_next` and on to
+  what is next, and isn't sent back to `decision_answer` (AC37)
+- [ ] A question closed with no answer and any other kind, `settled-on-intent` included,
+  isn't recorded as withdrawn. The step refuses it as it does today, names the kind, and
+  writes nothing
 - [ ] Both new cases, the script's exit and the loop, fail on the code before the fix
   (AC37)
 - [ ] A question closed with an answer, and one withdrawn by its raiser, are recorded
@@ -322,19 +327,35 @@ decision is its own, and nobody has to withdraw the question by hand.
   lane decides, no chosen option and no answer. A lookup of the owner's earlier
   answers finds nothing. (AC7)
 - [ ] A return of a manager's question is accepted from its director and from a session
-  two levels up. It's refused, with the question's history unchanged, from the
-  manager under either of its two names, when those names can't be read, from a
-  session the same director dispatched, from a worker below the manager and from an
-  unrelated session. It's refused the same way for a question already answered,
-  withdrawn or returned, and when `--decision` is missing or isn't one of the six.
+  two levels up. It's refused, with the question's history unchanged, from the manager
+  under either of its two names, when those names can't be read, from a session the same
+  director dispatched, from a worker below the manager and from an unrelated session.
+  It's refused the same way for a question already answered, withdrawn or returned, and
+  when `--decision` is missing or isn't one of the six. (AC8)
+- [ ] Before the return is built on it, an engine test in an isolated home shows which
+  closes koto counts from a run that superseded the manager's director: one whose run is
+  held by no anchor or by the replaced run's, and one whose run another agent session
+  opened. The design expects the first to count and the second not to. If koto answers
+  otherwise, the work stops and the design is corrected first. (AC8)
+- [ ] A return from a superseding run whose close koto counts is accepted, the question
+  closes, and the manager's run reads it as a return. (AC8)
+- [ ] A return from a superseding run whose close koto doesn't count is refused before
+  anything is written. The refusal says so and says to ask the manager to withdraw its
+  own question, or to have its worker withdraw one the worker raised. The question's
+  history is unchanged. If koto still answers that a close didn't count, the command
+  exits non-zero, says the question wasn't returned and sends no notice. (AC8)
+- [ ] A return is refused from a session that replaced the director with no supersede on
+  koto's record, a carry included, and from one that only says it took over. One shared
+  check decides who is above the manager, for the command and for reading a return back.
   (AC8)
-- [ ] The close's reason starts with "Returned to its lane by a session: <decision> is the
-  decision of <manager>. The owner gave no answer." With the note "the owner answered:
-  merge it", that text comes after it under `Note from <session>:`, and the owner's
-  answer is empty. A run reads a moot as a return only when its reason starts with
-  that sentence and `closed_by` is a session above the manager. A moot with the same
-  sentence from the raiser, or from the manager under either name, or one where the
-  manager's names can't be read, settles the entry as withdrawn. (AC9)
+- [ ] The close's reason starts with "Returned to its lane by a session: <decision> is
+  the decision of <manager>. The owner gave no answer." With the note "the owner
+  answered: merge it", that text comes after it under `Note from <session>:`, and the
+  owner's answer is empty. A run reads a moot as a return only when its reason starts
+  with that sentence and `closed_by` is a session above the manager, a run that
+  superseded one included. A moot with the same sentence from the raiser, or from the
+  manager under either name, or one where the manager's names can't be read, settles the
+  entry as withdrawn. (AC9)
 - [ ] For a question waiting on the owner, a return, a withdrawal, a moot and a carry
   each leave the owner's answer empty and name the acting session. A verified owner
   answer recorded after each is the one in effect, and the raiser and the manager each
@@ -361,12 +382,17 @@ decision is its own, and nobody has to withdraw the question by hand.
   an unconfirmed result is always refused, and the refusal says the director handles
   it. (AC13)
 - [ ] A question with `need: reserved-step` and no `matter` counts as stating a denied
-  step, with its `needed` text as the statement. Its return is refused when nobody on the
-  chain may take the step or the reading fails. (AC13)
+  step, with its `needed` text as the statement. Its return is refused when nobody on
+  the chain may take the step or the reading fails. (AC13)
+- [ ] A return is refused for any question with `need: credential`, whichever of the six
+  `--decision` names, and for one that states a credential as its matter and doesn't ask
+  for one of the six. The question stays in the owner's listing and its history is
+  unchanged. A test covers a credential request and an access request, each raised to
+  the owner and passed up to the owner. (AC13)
 - [ ] A return is accepted for a merge question that states a missing credential or
-  access, and when the stated matter fails its check: a step the chain may take, an
-  answer that isn't the owner's, or a scope claim with no statement. A quoted refusal
-  that needs no person doesn't block it. (AC13)
+  access as its matter, and when the stated matter fails its check: a step the chain may
+  take, an answer that isn't the owner's, or a scope claim with no statement. A quoted
+  refusal that needs no person doesn't block it. (AC13)
 - [ ] The return reads every reserved ground on every counted attempt and pass-up of the
   question, not only the first. It's refused when any entry, first or later, carries
   `contradicts-answer` or `outward-facing` with nothing stated for it, and the refusal
@@ -379,6 +405,13 @@ decision is its own, and nobody has to withdraw the question by hand.
   `niwa authority check --json`. A timeout, a parent on another host, a missing
   directory, and `not-dispatched` for a session koto shows as dispatched each read as
   unavailable, and none of them as permission. (AC13)
+- [ ] The reading also takes the narrowing rows in force in the run record of each
+  coordinator on the chain, through the same reader `posture-read.sh` uses. With a grant
+  that names the merge and a row that takes it away, the step reads as not held for that
+  session. With rows that can't be read, it reads as unavailable. If #2926 has merged,
+  its rows for the parent's word count the same way. A return of a merge question that
+  states such a step as denied is refused when no other session on the chain may take
+  it. (AC13)
 - [ ] `loop.md` says a manager decides a returned question that arrives from its
   dispatcher's address or as the outcome of a question it raised, and records that
   decision citing the question. If #2926 has merged by then, the same passage says a
@@ -441,21 +474,22 @@ new suites under `crates/shirabe/tests/`, `scripts/decider-declarations.tsv`,
 
 **Goal**: The owner is no longer asked to review, merge, close, leave open, order or
 assign a lane's work unless the question states something only a person can supply. A
-session that asks anyway is told who decides, and a real request still gets through in as
-many commands as today.
+session that asks anyway is told who decides, and a real request still gets through in
+as many commands as today. Issue 9 comes first and has every asker declare, so this
+issue only turns the refusals on.
 
 **Acceptance Criteria**:
 
 - [ ] `shirabe question raise` and `shirabe question pass-up` to a person refuse a
   question with no `asks` declaration, name the missing part, and leave the question's
   history unchanged. Both accept one that declares `none` and has a present ground,
-  linked pull request or not. A credential request and an access request that link a pull
-  request and declare nothing are accepted. (AC14)
-- [ ] A merge question raised straight to a person is refused when it doesn't say whether
-  the checks at the pull request's head were read. On a pass-up it's accepted and shown
-  as "checks not read", and one that says they weren't read shows that in the listing.
-  The owner's prompt and listing show the matter a question declares and what it states.
-  (AC14)
+  linked pull request or not. A credential request and an access request that link a
+  pull request and declare nothing are accepted. (AC14)
+- [ ] A merge question raised straight to a person is refused when it doesn't say
+  whether the checks at the pull request's head were read. On a pass-up it's accepted
+  and shown as "checks not read", and one that says they weren't read shows that in the
+  listing. The owner's prompt and listing show the matter a question declares and what
+  it states. (AC14)
 - [ ] Both commands refuse a question that declares each of the six decisions with no
   person's matter. The refusal names the lane's manager and says to decide it or hand up
   the step. A question whose prose names a credential but whose declaration is a merge
@@ -475,147 +509,100 @@ many commands as today.
 - [ ] `pass-up --stuck-ground <ground>` with a tactical decision and no matter is
   accepted when no session is recorded as the manager's dispatcher, the question is a
   worker's, `settle` refuses it, and the named ground is recorded, reserved and not
-  `changes-scope`. The listing shows the reason. The prompt says that the recorded ground
-  looks wrong, that the worker can't raise the question again, and that no tactical
-  decision is asked for. (AC15)
+  `changes-scope`. The listing shows the reason. The prompt says that the recorded
+  ground looks wrong, that the worker can't raise the question again, and that no
+  tactical decision is asked for. (AC15)
 - [ ] The same pass-up is refused from a dispatched manager, for a question the manager
   raised itself, for one with no reserved ground, for one `settle` would accept, and for
   one whose only reserved ground is the scope ground, also when no takeover is recorded.
   (AC15)
-- [ ] Once the content or any pass-up declares one of the six, a later `none` or a
-  missing `--asks` doesn't remove it. Where they declare different matters, one that
-  passes in any of them counts. Free text that contains `;` or imitates a `declares:`
-  part adds no declaration and no ground. `shirabe question check` prints the verdict
-  `raise` would reach for the same content and writes nothing. (AC15)
 - [ ] `need-check.sh` refuses to surface to a person a merge or close request whose
-  authority reading shows that the session, or a coordinator one or two levels above, may
-  take the step. It accepts one whose reading shows none may, and one that quotes GitHub's
-  refusal for want of a human review. The refusal #2926 adds for a step the parent
-  directed and a workspace gate refused stays beside this one, and both hold whichever of
-  the two changes merges first. A step that refusal covers goes in the next report and is
-  never accepted here. (AC16)
+  authority reading shows that the session, or a coordinator one or two levels above,
+  may take the step. It accepts one whose reading shows none may, one where the only
+  grant that names the step is narrowed by a row in that run's record, and one that
+  quotes GitHub's refusal for want of a human review. The refusal #2926 adds for a step
+  the parent directed and a workspace gate refused stays beside this one, and both hold
+  whichever of the two changes merges first. A step that refusal covers goes in the next
+  report and is never accepted here. (AC16)
 - [ ] When the reading fails for a denied step with no such refusal quoted,
   `need-check.sh`, `raise` and `pass-up` each refuse and name the session's dispatcher,
   or accept for the person when there is none. Both answers say the reading failed.
-  `raise` and `pass-up` still accept a credential request and a question that declares no
-  tactical decision while it fails. (AC16)
-- [ ] `need-check.sh` refuses a merge request when the stubbed GitHub result for the pull
-  request has a failing check, when it has one still running, and when it can't be read.
-  Each refusal names the check, or says it couldn't be read. It never refuses for this
-  reason when `board-verdict.sh` prints `verified` for the same head. When that prints
-  `not-run`, the request about the job still reaches the person, as an access request.
-  (AC17)
+  `raise` and `pass-up` still accept a credential request and a question that declares
+  no tactical decision while it fails. (AC16)
+- [ ] `need-check.sh` refuses a merge request when the stubbed GitHub result for the
+  pull request has a failing check, when it has one still running, and when it can't be
+  read. Each refusal names the check, or says it couldn't be read. It never refuses for
+  this reason when `board-verdict.sh` prints `verified` for the same head. When that
+  prints `not-run`, the request about the job still reaches the person, as an access
+  request. (AC17)
 - [ ] An open merge request, and an open close request, whose recorded need names a step
   a session on the chain may take is left out of the owner's prompt and stays in every
-  listing. The session is told to withdraw it if it raised it, or to return it if it may.
-  When it may do neither, the request is shown. (AC18)
+  listing. The session is told to withdraw it if it raised it, or to return it if it
+  may. When it may do neither, the request is shown. (AC18)
 - [ ] The same request is shown when the reading fails, when no session on the chain may
   take the step, and when it records any of these: a refusal only a person can lift, the
   stuck-ground reason from a manager nobody dispatched, an owner's answer it would
   reverse, an outward-facing action, a change outside the lane, or a review of an
   undispatched manager's own work or of an unconfirmed result. An open question on
   another subject with no declaration is in the prompt. (AC18)
-- [ ] A credential request, an access request and a step the gate table denies each reach
-  the owner's listing in no more commands than on `main` before the change.
-  `need-raise.sh` fills in a denied step's declaration from what `need-check.sh` already
-  verified. (AC19)
+- [ ] A credential request, an access request and a step the gate table denies each
+  reach the owner's listing in no more commands than on `main` before the change. (AC19)
 - [ ] The question about a held result declares `asks: none` with the matter
   `own-review`, and names the unit. Addressed to a person, it's accepted from a manager
   nobody dispatched and on a director's pass-up, and refused when a dispatched manager
   raises it directly.
-- [ ] A teardown, transition or host need raised by `need-raise.sh` declares
-  `asks: none`, and reaches the person in no more commands than on `main` before the
-  change, also when the authority reading fails.
-- [ ] `shirabe question provisional --review` stores `asks: none`, and its question
-  still reaches the owner. This covers only the review of a decision already recorded as
-  provisional, and never carries an undecided question.
-- [ ] `state-decision.sh --escalate` takes the declaration options and passes them to
-  `pass-up`, for queued entries too, and `decision_verdict` says when to give them. An
-  engine test escalates a worker's question that declares nothing from a coordinator
-  nobody dispatched to a person, with the declaration given on the command, and the
-  pass-up lands. Without one the pass-up is refused, the entry isn't escalated and the
-  missing part is named. The script never fills in a declaration.
-- [ ] When `/execute` retires a stalled batch, each open question it carries keeps what
-  its content and its pass-ups declared. One opened before this change, with no
-  declaration, is raised again with `asks: none`, and the carry completes. The carry
-  also keeps every reserved ground recorded on the question's attempts and pass-ups, so
-  a return refused before it is refused after it. A merge question with no `checks` is
-  carried as `not-read`.
+- [ ] An engine test escalates a worker's question that declares nothing from a
+  coordinator nobody dispatched to a person, with the declaration given on the command,
+  and the pass-up lands. Without one the pass-up is refused, the entry isn't escalated
+  and the missing part is named.
+- [ ] Where the content and the pass-ups declare different matters, one that passes in
+  any of them counts. `shirabe question check` prints the verdict `raise` would reach
+  for the same content and writes nothing. (AC15)
 - [ ] Before it withdraws anything, `retire-batch.sh` runs `shirabe question check` on
   each question it would carry, as it would be raised: with what its pass-ups declared,
   to the owner, from the old batch. When one would be refused, it exits non-zero, names
   that question and withdraws none. The batch and every question still open stay as they
   were. A test covers a question passed up with `--stuck-ground` and one whose stated
   matter no longer passes.
-- [ ] `/decision` writes `asks` in `question.json`: one of the six when the question
-  asks for one, and otherwise `none`. `check-undecided.sh` refuses a file without it.
-  `/design` and `/explore` raise that file unchanged. An undecided question from a run
-  of each that nobody dispatched reaches the owner.
-- [ ] Step 4 of `references/question-procedure.md` names `asks` among the parts of a
-  question's content, for the skills that write their own: `/execute`, `/scope` and
-  `/work-on`. The question fixtures in their suites declare it. A worker's brief says
-  that a `reserved-step` need declares `asks`, and one that does, for a step the reading
-  denies the whole chain, reaches the owner.
-- [ ] Every directive in the coordinate template that has a session raise or pass up a
-  question to a person names the declaration options, and so does the `pending` skill's
-  `pass-up` line.
 
 **Validation**: `cargo test -p shirabe` for the unit tests in `question/` and the suites
-`question_content`, `question_pass_up`, `question_provisional`, `question_render`,
-`question_settle` and `question_cli`; `skills/coordinate/scripts/need-check_test.sh`,
-with no case that expected a refusal of a step now expecting permission, removed or
-disabled; `need-raise_engine_test.sh`, `question-ladder_engine_test.sh`,
-`state-decision_test.sh`, `origin-hold_test.sh`, `render-brief_test.sh`,
-`skills/execute/scripts/retire-stalled_test.sh`,
-`skills/decision/scripts/check-undecided_test.sh` and `undecided-result_test.sh`, the
-decide-first suites under `skills/work-on/scripts/`, `skills/execute/scripts/` and
-`skills/scope/scripts/`, `coordinate-template-structure_engine_test.sh` and
-`board-verdict_test.sh` beside it; `skills/pending/scripts/pending_test.sh`;
-`scripts/question-commands_test.sh`; `scripts/check-template-compat.sh`; and
-`scripts/check-skill.sh --changed <skill>` for each skill it changes. Engine tests run
-in a temporary home with `KOTO_SESSION_BACKEND` and `KOTO_SESSION_CLOUD_BUCKET` cleared.
-Hosted CI runs the rest, macOS included.
+`question_content`, `question_pass_up`, `question_render`, `question_settle` and
+`question_cli`, with every other suite issue 9 lists still passing;
+`skills/coordinate/scripts/need-check_test.sh`, with no case that expected a refusal of
+a step now expecting permission, removed or disabled; `need-raise_engine_test.sh`,
+`question-ladder_engine_test.sh`, `state-decision_test.sh`, `origin-hold_test.sh`,
+`skills/execute/scripts/retire-stalled_test.sh`, the decide-first suites under
+`skills/work-on/scripts/`, `skills/execute/scripts/` and `skills/scope/scripts/`,
+`coordinate-template-structure_engine_test.sh` and `board-verdict_test.sh` beside it;
+`skills/pending/scripts/pending_test.sh`; `scripts/question-commands_test.sh`;
+`scripts/check-template-compat.sh`; and `scripts/check-skill.sh --changed <skill>` for
+each skill it changes. Engine tests run in a temporary home with `KOTO_SESSION_BACKEND`
+and `KOTO_SESSION_CLOUD_BUCKET` cleared. Hosted CI runs the rest, macOS included.
 
-**Dependencies**: Issue 4, Issue 6
+**Dependencies**: Issue 9, Issue 6
 
 **Type**: code
 
 **Complexity**: critical
 
 **Files**: `skills/coordinate/scripts/need-check.sh`,
-`skills/coordinate/scripts/need-raise.sh`,
-`skills/coordinate/scripts/state-decision.sh`,
-`skills/coordinate/scripts/origin-hold.sh`, `skills/coordinate/requires.tsv`,
-`skills/coordinate/scripts/state-decision_test.sh`,
-`skills/coordinate/scripts/origin-hold_test.sh`,
-`skills/coordinate/koto-templates/coordinate.md` (`surface`, `surface_check`,
-`decision_verdict`, `origin_hold`, `finding_open`, `finding_ask`),
-`skills/coordinate/references/loop.md`,
-`skills/coordinate/koto-templates/coordinate.compat.json` (regenerated after `main` is
-taken in), `skills/coordinate/scripts/need-check_test.sh`,
+`skills/coordinate/scripts/need-check_test.sh`,
 `skills/coordinate/scripts/need-raise_engine_test.sh`,
+`skills/coordinate/scripts/state-decision_test.sh`,
+`skills/coordinate/scripts/origin-hold.sh`,
+`skills/coordinate/scripts/origin-hold_test.sh`,
 `skills/coordinate/scripts/question-ladder_engine_test.sh`,
-`crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/ladder.rs`,
-`crates/shirabe/src/question/render.rs`, `crates/shirabe/src/question/content.rs`,
-`crates/shirabe/src/question/tactical.rs`, `crates/shirabe/src/question/authority.rs`,
-`crates/shirabe/src/question/provisional.rs`,
-`crates/shirabe/tests/question_provisional.rs`,
-`crates/shirabe/tests/question_content.rs`, `crates/shirabe/tests/question_pass_up.rs`,
-`crates/shirabe/tests/question_render.rs`, `crates/shirabe/tests/question_cli.rs`,
+`skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`
+(`surface_check`, `origin_hold`),
+`skills/coordinate/koto-templates/coordinate.compat.json` (regenerated after `main` is
+taken in), `skills/coordinate/references/loop.md`, `crates/shirabe/src/question/mod.rs`,
+`crates/shirabe/src/question/ladder.rs`, `crates/shirabe/src/question/render.rs`,
+`crates/shirabe/src/question/content.rs`, `crates/shirabe/src/question/tactical.rs`,
+`crates/shirabe/src/question/authority.rs`, `crates/shirabe/tests/question_content.rs`,
+`crates/shirabe/tests/question_pass_up.rs`, `crates/shirabe/tests/question_render.rs`,
+`crates/shirabe/tests/question_settle.rs`, `crates/shirabe/tests/question_cli.rs`,
 `skills/execute/scripts/retire-batch.sh`,
-`skills/execute/scripts/retire-stalled_test.sh`,
-`skills/decision/references/phases/phase-6-synthesis.md`,
-`skills/decision/scripts/check-undecided.sh`,
-`skills/decision/scripts/check-undecided_test.sh`, `skills/decision/scripts/testdata/`,
-`skills/design/references/phases/phase-2-execution.md`,
-`skills/explore/references/phases/phase-5-produce-decision.md`,
-`references/decision-report-format.md`,
-`skills/work-on/scripts/fixtures/decide-first/testlib.sh`,
-`skills/coordinate/scripts/testdata/engine-questions.sh`,
-`skills/coordinate/scripts/render-brief.sh`,
-`skills/coordinate/scripts/render-brief_test.sh`,
-`skills/coordinate/scripts/testdata/brief-golden/`,
-`skills/coordinate/references/brief-template.md`, `skills/pending/SKILL.md`,
+`skills/execute/scripts/retire-stalled_test.sh`, `skills/pending/SKILL.md`,
 `skills/pending/requires.tsv`, `references/question-procedure.md`,
 `docs/guides/question-commands.md`
 
@@ -630,8 +617,9 @@ its worker, and nobody is asked about a unit whose pull request GitHub shows mer
 When a person does accept a held result, it's processed for its own unit. That last part
 is [#2971](https://github.com/tsukumogami/shirabe/issues/2971), which is fixed ahead of
 this issue for the hold as it is today. This issue keeps it true once each unit has its
-own record. Pull request #2978 scopes a better way to tie a result to its worker, and
-this issue covers only what happens when that can't be done.
+own record. A better way to tie a result to its worker is
+[#2912](https://github.com/tsukumogami/shirabe/issues/2912)'s work, and this issue
+covers only what happens when that can't be done.
 
 **Acceptance Criteria**:
 
@@ -639,6 +627,18 @@ this issue covers only what happens when that can't be done.
   text and source, the time and the identity of every question about it to
   `record/held-results` under the unit's topic, then returns to `wait`. With one unit
   held, a second unit's ready pull request lands in the same run (AC22).
+- [ ] At each look for reports with a held unit not yet read, `wait` takes a new event,
+  `held`. `resume-route.sh` gives it exit code 32, and `resume_read` sends it to a new
+  state, `held_read`, whose action `origin-hold.sh read` reads the held unit read
+  longest ago. Every held unit is read once in a look before the run waits again (AC21,
+  AC22).
+- [ ] `held_read` has one edge per outcome: merged goes where the `merged` event goes
+  today, accepted goes to `take_report` with the entry's topic, leg, text and source
+  set, refused goes to `leg_spent` with `report_topic` set and the worker's report
+  cleared, ask goes to `origin_hold`, and anything else goes back to `wait` with the
+  time of the read stored. An engine test takes each edge.
+- [ ] `wait-target.sh select` passes over a held unit's leg and names it as held, and
+  still picks another unit's leg.
 - [ ] `record/held-results` is a new key, apart from the merge holds in `record/holds`,
   which stay unchanged. It isn't a section of the record. A takeover and a carry both
   keep it, and a test covers each.
@@ -647,15 +647,24 @@ this issue covers only what happens when that can't be done.
   result. Then it writes the new entry. When a withdrawal fails, the old entry stays,
   the new result's text and source are kept until the new entry is written, and the next
   look tries again.
-- [ ] The same leg read again leaves the entry and its question as they are. So does a
-  message with the same text, but only while the holding is on the same leg and the
-  entry's answer hasn't been acted on. After a re-dispatch, or once an answer was acted
-  on, a message is always a new result. A test accepts a held message, sends the unit
-  out again on a new leg, sends the same text again, and finds it held with a new
-  question.
+- [ ] The same leg read again leaves the entry and its question as they are. A message
+  is held only when this host's store doesn't hold the leg's request, where
+  `report-source.sh` exits 5. In that case a message with the same text also leaves them
+  as they are, but only while the holding is on the same leg and the entry's answer
+  hasn't been acted on. After a re-dispatch, or once an answer was acted on, a message
+  held this way is always a new result. A test on a host without either leg's request
+  accepts a held message, sends the unit out again on a new leg, sends the same text
+  again, and finds it held with a new question.
+- [ ] On a host that holds the leg's request, a message never starts or replaces an
+  entry. `report-source.sh` still exits 1 for an open leg and 4 for a spent one, and
+  each is handled as before the change.
 - [ ] A run whose older record has `origin_hold` and `origin_question` set is read as
   one held unit, with its status, its question and the report text in `worker_report`
   kept.
+- [ ] A takeover of such a run keeps the hold. `coordinate-open.sh` carries
+  `origin_hold`, `origin_question`, `worker_report`, `report_source` and `report_topic`,
+  and a takeover test shows the new run holding the same unit with the same question and
+  text. A run without those keys is taken over as before.
 - [ ] With GitHub showing the unit's pull request merged, the unit closes and no question
   is raised: once with the link in the unit's record before the result arrived, and once
   with only the head matching the branch recorded at dispatch, in the unit's own
@@ -670,6 +679,10 @@ this issue covers only what happens when that can't be done.
 - [ ] When the merge is seen after the director passed the result up, and again after a
   person had it, the unit closes and the open question is withdrawn with a reason that
   names the merge (AC20).
+- [ ] When the merge is seen after a person, or the director, refused the result and
+  before the refusal is acted on, the unit closes on the merge and the record keeps the
+  refusal. Once the refusal was acted on, the unit goes out again and a merge from
+  before that dispatch closes nothing (AC20).
 - [ ] With GitHub stubbed to fail, the unit stays held and no question is raised. The next
   look for reports reads GitHub again, and each report the manager sends names the unit
   and how long it has been held (AC21).
@@ -692,8 +705,12 @@ this issue covers only what happens when that can't be done.
   result is taken (AC23).
 - [ ] An `accept` written through koto directly, without that basis, is read by
   `origin-hold.sh` as no answer, and the unit stays held.
-- [ ] `settle` reads the unit's entry from the run that raised the question, and refuses
-  an `accept` when it can't read it.
+- [ ] `settle` takes a question for a held-result one when an entry of
+  `record/held-results` in the run that raised it, or in the run koto records as having
+  taken that one over, names it, or when `origin_question` does on an older record. A
+  question with the label `leg result origin` and no such entry that can be read has its
+  `accept` refused. A test settles an ordinary question that has an option called
+  `accept` and finds it taken as today. None of this reads the matter `own-review`.
 - [ ] After a valid accept, `take_report` runs with the topic, leg and report text from
   the unit's `record/held-results` entry, also when another worker's report has replaced
   `worker_report` since. `report_source` and the leg that `report-source.sh` checks come
@@ -707,16 +724,17 @@ this issue covers only what happens when that can't be done.
   of it is refused, and `raise` accepts it.
 
 **Validation**: `skills/coordinate/scripts/origin-hold_test.sh`, `coord-log_test.sh`,
-`report-facts_test.sh`, `wait-target_test.sh`, `dispatch-worker_test.sh`,
-`rule-coverage_test.sh`, `coordinate-template-structure_engine_test.sh` and
-`dispatch-path_engine_test.sh`, `scripts/template-waits_engine_test.sh`, which today
-expects the run to stop at `origin_hold`, and the Rust suite
-`crates/shirabe/tests/question_settle.rs`. A new engine suite drives a real run through
-the hold, the merge, the refusal and the accept. Engine tests run in a temporary home
-with `KOTO_SESSION_BACKEND` and `KOTO_SESSION_CLOUD_BUCKET` cleared. Run
-`scripts/check-template-waits.sh` and `scripts/check-template-compat.sh`;
-`coordinate.compat.json` is regenerated after `main` is taken in. Hosted CI runs the
-rest, macOS included.
+`report-facts_test.sh`, `resume-route_test.sh`, `wait-target_test.sh`,
+`reconcile-report_test.sh`, `coordinate-takeover_engine_test.sh`,
+`dispatch-worker_test.sh`, `rule-coverage_test.sh`,
+`coordinate-template-structure_engine_test.sh` and `dispatch-path_engine_test.sh`,
+`scripts/template-waits_engine_test.sh`, which today expects the run to stop at
+`origin_hold`, and the Rust suite `crates/shirabe/tests/question_settle.rs`. A new
+engine suite drives a real run through the hold, the merge, the refusal and the accept.
+Engine tests run in a temporary home with `KOTO_SESSION_BACKEND` and
+`KOTO_SESSION_CLOUD_BUCKET` cleared. Run `scripts/check-template-waits.sh` and
+`scripts/check-template-compat.sh`; `coordinate.compat.json` is regenerated after `main`
+is taken in. Hosted CI runs the rest, macOS included.
 
 **Dependencies**: Issue 2
 
@@ -725,7 +743,20 @@ rest, macOS included.
 **Complexity**: critical
 
 **Files**: `skills/coordinate/koto-templates/coordinate.md` (`origin_hold`, `wait`,
-`take_report`), `skills/coordinate/koto-templates/coordinate.mermaid.md`,
+`resume_read`, `held_read`, `leg_pick`, `leg_spent`, `take_report`),
+`skills/coordinate/scripts/resume-route.sh`,
+`skills/coordinate/scripts/resume-route_test.sh`,
+`skills/coordinate/scripts/wait-target.sh`,
+`skills/coordinate/scripts/wait-target_test.sh`,
+`skills/coordinate/scripts/coordinate-open.sh`,
+`skills/coordinate/scripts/coordinate-takeover_engine_test.sh`,
+`skills/coordinate/scripts/dispatch-path_engine_test.sh`,
+`skills/coordinate/scripts/reconcile-pass.sh`,
+`skills/coordinate/scripts/reconcile-report.sh`,
+`skills/coordinate/scripts/reconcile-report_test.sh`,
+`skills/coordinate/check-skill.tsv`, `skills/coordinate/requires.tsv`,
+`skills/coordinate/evals/evals.json`,
+`skills/coordinate/koto-templates/coordinate.mermaid.md`,
 `skills/coordinate/koto-templates/coordinate.compat.json`,
 `skills/coordinate/scripts/origin-hold.sh`, `skills/coordinate/scripts/coord-log.sh`,
 `skills/coordinate/scripts/report-facts.sh`,
@@ -787,27 +818,27 @@ reaches outside is still refused to it, and the refusal says who reads it next.
   and with or without them it refuses `reserved-step`, `contradicts-answer` and
   `outward-facing`.
 - [ ] After a takeover koto recorded, the new manager settles a `changes-scope` question
-  whose ground was recorded by a worker of the replaced manager, when the other conditions
-  hold (AC27).
-- [ ] The scoped settle keeps what the fix of #2982 gives, and doesn't redo it. After a
-  recorded takeover each of the other three reserved grounds is refused with the refusal
-  the replaced manager gets, a ground recorded off the settling session's chain is refused
-  with its entry named, and a question with no reserved ground is settled (AC27).
+  whose ground was recorded by a worker of the replaced manager, when the other
+  conditions hold (AC27).
+- [ ] The scoped settle keeps what #2990 gave the plain one, and doesn't redo it. It
+  doesn't take over that settle's one exception: a ground recorded by a session above
+  the settling one that is still in place, which the plain settle leaves to koto,
+  refuses the scoped settle. After a recorded takeover each of the other three reserved
+  grounds is refused with the refusal the replaced manager gets, a ground recorded off
+  the settling session's chain is refused with its entry named, and a question with no
+  reserved ground is settled (AC27).
 - [ ] A dispatched manager with no recorded takeover is refused, also after it links the
   worker to itself, and the refusal names its director. The director then closes that
   question as moot, citing the manager's recorded decision. With the director off the
   raiser's chain its close is refused, and one by a coordinator on that chain, citing the
   same entry, is accepted (AC27).
-- [ ] `references/question-procedure.md` limits that close to a question wholly inside the
-  manager's lane whose only reserved ground is `changes-scope`, and says one that reaches
-  outside stays open for the director to decide or take up. It says a manager nobody
-  dispatched sends its stuck scope question to nobody (AC27).
-- [ ] The interim sentence that tells a manager to read a question's grounds itself after
-  a takeover is gone from `references/question-procedure.md`, since the fix of #2982 makes
-  the command do it.
+- [ ] `references/question-procedure.md` limits that close to a question wholly inside
+  the manager's lane whose only reserved ground is `changes-scope`, and says one that
+  reaches outside stays open for the director to decide or take up. It says a manager
+  nobody dispatched sends its stuck scope question to nobody (AC27).
 - [ ] In a coordinate run, the settle step gives the manager the scoped form for a scope
-  question inside its lane, and the entry then settles from koto's record with the manager
-  as the decider.
+  question inside its lane, and the entry then settles from koto's record with the
+  manager as the decider.
 
 **Validation**: the Rust suites `crates/shirabe/tests/question_settle.rs` and
 `question_slow_reads.rs`, and under `skills/coordinate/scripts/`:
@@ -853,10 +884,11 @@ approver.
   repository, `refused-step.sh` prints `take`. The coordinator takes the step once,
   through its own gate and with no administrator or bypass option, and its next report
   quotes the worker's refusal. (AC28)
-- [ ] It prints `up`, and the step goes up with the refusal quoted and isn't tried again,
-  with no grant, a grant for another repository, a grant for another step, a grant
-  withdrawn since the start, a reading that fails, and its own attempt refused. A refusal
-  only a person can lift prints `up` too, even when the grant names the step. (AC28)
+- [ ] It prints `up`, and the step goes up with the refusal quoted and isn't tried
+  again, with no grant, a grant that a narrowing row in this run's record takes the step
+  out of, a grant for another repository, a grant for another step, a grant withdrawn
+  since the start, a reading that fails, and its own attempt refused. A refusal only a
+  person can lift prints `up` too, even when the grant names the step. (AC28)
 - [ ] The step goes up to the coordinator's dispatcher. A coordinator nobody dispatched
   sends its own refused step to the person who started it, and `need-check.sh` accepts
   it. A step that reaches a person this way is declared as a denied step. Where #2926's
@@ -941,11 +973,117 @@ taken in), `skills/coordinate/check-skill.tsv`,
 `skills/coordinate/scripts/coordinate_1_engine_test.sh`,
 `docs/guides/question-commands.md`
 
+### Issue 9: feat(question): every script and skill that asks a person says what it asks
+
+**Repo**: tsukumogami/shirabe
+
+**Group**: declarations-written
+
+**Goal**: A person reading a question sees which decision it asks for, or that it asks for
+none, and why it came to them, whichever script or skill raised it. Nothing is refused for
+want of a declaration yet, so issue 5 can turn the refusals on without catching an asker
+that hasn't been changed. It has the last number and merges before issue 5, so that the
+other issues keep the numbers they're already known by.
+
+**Acceptance Criteria**:
+
+- [ ] `shirabe question pass-up` takes `--asks`, `--matter`, `--states`, `--refusal` and
+  `--checks`, and stores what was given as one `declares:` part of its reason. Free text
+  that contains `;` or imitates that part adds no declaration and no ground. A pass-up
+  with none of them is accepted as before, and so is a `raise` with no `asks`: this issue
+  refuses nothing that is accepted today, apart from a value outside the listed ones.
+- [ ] Once the content or any pass-up declares one of the six, a later `none` or a
+  missing `--asks` doesn't remove it. Where they declare different matters, the listing
+  shows each.
+- [ ] `need-raise.sh` fills in a denied step's declaration from what `need-check.sh`
+  already verified. The number of commands it takes to reach the person is the same as on
+  `main` before the change. (AC19)
+- [ ] `state-decision.sh --escalate` takes the declaration options and passes them to
+  `pass-up`, for queued entries too, and `decision_verdict` says when to give them. The
+  script never fills in a declaration.
+- [ ] A teardown, transition or host need raised by `need-raise.sh` declares
+  `asks: none`, and reaches the person in no more commands than on `main` before the
+  change, also when the authority reading fails.
+- [ ] `shirabe question provisional --review` stores `asks: none`, and its question
+  still reaches the owner. This covers only the review of a decision already recorded as
+  provisional, and never carries an undecided question.
+- [ ] When `/execute` retires a stalled batch, each open question it carries keeps what
+  its content and its pass-ups declared. One opened before this change, with no
+  declaration, is raised again with `asks: none`, and the carry completes. The carry
+  also keeps every reserved ground recorded on the question's attempts and pass-ups, so
+  a return refused before it is refused after it. A merge question with no `checks` is
+  carried as `not-read`.
+- [ ] `/decision` writes `asks` in `question.json`: one of the six when the question
+  asks for one, and otherwise `none`. `check-undecided.sh` refuses a file without it.
+  `/design` and `/explore` raise that file unchanged. An undecided question from a run
+  of each that nobody dispatched reaches the owner.
+- [ ] Step 4 of `references/question-procedure.md` names `asks` among the parts of a
+  question's content, for the skills that write their own: `/execute`, `/scope` and
+  `/work-on`. The question fixtures in their suites declare it. A worker's brief says
+  that a `reserved-step` need declares `asks`, and one that does, for a step the reading
+  denies the whole chain, reaches the owner.
+- [ ] Every directive in the coordinate template that has a session raise or pass up a
+  question to a person names the declaration options, and so does the `pending` skill's
+  `pass-up` line.
+
+**Validation**: `cargo test -p shirabe` for the unit tests in `question/` and for every
+suite that puts a question to a person, listed under Files;
+`skills/coordinate/scripts/need-raise_engine_test.sh`, `state-decision_test.sh`,
+`question-ladder_engine_test.sh`, `render-brief_test.sh` and
+`coordinate-template-structure_engine_test.sh`;
+`skills/execute/scripts/retire-stalled_test.sh`;
+`skills/decision/scripts/check-undecided_test.sh` and `undecided-result_test.sh`; the
+decide-first suites under `skills/work-on/scripts/`, `skills/execute/scripts/` and
+`skills/scope/scripts/`; `skills/pending/scripts/pending_test.sh`;
+`scripts/question-commands_test.sh`; `scripts/check-template-compat.sh`; and
+`scripts/check-skill.sh --changed <skill>` for each skill it changes. Engine tests run in
+a temporary home with `KOTO_SESSION_BACKEND` and `KOTO_SESSION_CLOUD_BUCKET` cleared.
+Hosted CI runs the rest, macOS included.
+
+**Dependencies**: Issue 4
+
+**Type**: code
+
+**Complexity**: testable
+
+**Files**: `skills/coordinate/koto-templates/coordinate.md` (`surface`,
+`decision_verdict`, `finding_open`, `finding_ask`),
+`skills/coordinate/koto-templates/coordinate.compat.json` (regenerated after `main` is
+taken in), `skills/coordinate/scripts/need-raise.sh`,
+`skills/coordinate/scripts/need-raise_engine_test.sh`,
+`skills/coordinate/scripts/state-decision.sh`,
+`skills/coordinate/scripts/state-decision_test.sh`,
+`skills/coordinate/scripts/question-ladder_engine_test.sh`,
+`skills/coordinate/scripts/testdata/engine-questions.sh`,
+`skills/coordinate/scripts/render-brief.sh`,
+`skills/coordinate/scripts/render-brief_test.sh`,
+`skills/coordinate/scripts/testdata/brief-golden/`,
+`skills/coordinate/references/brief-template.md`, `skills/coordinate/requires.tsv`,
+`crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/content.rs`,
+`crates/shirabe/src/question/provisional.rs`, then under `crates/shirabe/tests/` the
+suites that ask `person:owner`: `question_about.rs`, `question_cli.rs`,
+`question_content.rs`, `question_fleet.rs`, `question_partial.rs`, `question_pass_up.rs`,
+`question_pending_anchor.rs`, `question_provisional.rs`, `question_raise_carried.rs`,
+`question_render.rs`, `question_session.rs`, `question_settle.rs`,
+`question_slow_reads.rs`, `question_successor_lane.rs` and `question_typed_answer.rs`;
+`skills/execute/scripts/retire-batch.sh`,
+`skills/execute/scripts/retire-stalled_test.sh`,
+`skills/decision/references/phases/phase-6-synthesis.md`,
+`skills/decision/scripts/check-undecided.sh`,
+`skills/decision/scripts/check-undecided_test.sh`, `skills/decision/scripts/testdata/`,
+`skills/design/references/phases/phase-2-execution.md`,
+`skills/explore/references/phases/phase-5-produce-decision.md`,
+`references/decision-report-format.md`,
+`skills/work-on/scripts/fixtures/decide-first/testlib.sh`, `skills/pending/SKILL.md`,
+`skills/pending/requires.tsv`, `references/question-procedure.md`,
+`docs/guides/question-commands.md`. The coordinate engine suites that ask `person:owner`
+take their questions from `engine-questions.sh` or declare them in place.
+
 ### Gate: load-survival-first-issues
 
-**Before**: Issue 2, Issue 4, Issue 5, Issue 6, Issue 7, Issue 8
+**Before**: Issue 2, Issue 4, Issue 5, Issue 6, Issue 7, Issue 8, Issue 9
 
-**Condition**: the first code pull request and the second issue of the plan in tsukumogami/shirabe#2901 have both merged to main, or that plan has been withdrawn. The pull request #2901 itself merges last and isn't waited for.
+**Condition**: issue 1 of the plan in tsukumogami/shirabe#2901 (a script cut part way finishes its work when it is run again) and issue 2 (a unit's path makes each outside read once) have both merged to main, or that plan has been withdrawn. The pull request #2901 itself merges last and isn't waited for.
 
 ### Gate: readers-released
 
@@ -961,20 +1099,13 @@ taken in), `skills/coordinate/check-skill.tsv`,
 
 **Condition**: the fix of tsukumogami/shirabe#2971 has merged to main.
 
-### Gate: takeover-grounds-fixed
-
-**Before**: Issue 7
-
-**Condition**: the fix of tsukumogami/shirabe#2982 has merged to main.
-
 ## Dependency Graph
 
 ```mermaid
 graph TD
     G0{{"#2901's first issues merged"}}
     G1{{"issues 2 and 3 in a release"}}
-    G2{{"#2982 fixed"}}
-    G3{{"#2971 fixed"}}
+    G2{{"#2971 fixed"}}
     subgraph wording["wording"]
         I1["1: the rule, in text"]
     end
@@ -986,6 +1117,9 @@ graph TD
     end
     subgraph return["return"]
         I4["4: a director returns a question"]
+    end
+    subgraph declarations_written["declarations-written"]
+        I9["9: every asker declares"]
     end
     subgraph person_check["person-check"]
         I5["5: refused before a person"]
@@ -1007,7 +1141,8 @@ graph TD
     I2 --> G1
     I3 --> G1
     G1 --> I4
-    I4 --> I5
+    I4 --> I9
+    I9 --> I5
     I4 --> I7
     I5 --> I8
     I6 --> I5
@@ -1019,8 +1154,8 @@ graph TD
     G0 --> I6
     G0 --> I7
     G0 --> I8
-    G2 --> I7
-    G3 --> I6
+    G0 --> I9
+    G2 --> I6
 
     classDef done fill:#c8e6c9
     classDef ready fill:#bbdefb
@@ -1033,7 +1168,7 @@ graph TD
     classDef tracksPlan fill:#FFE0B2,stroke:#F57C00,color:#000
 
     class I1 ready
-    class I2,I3,I4,I5,I6,I7,I8 blocked
+    class I2,I3,I4,I5,I6,I7,I8,I9 blocked
 ```
 
 **Legend**: done (green), ready (blue), blocked (yellow), needsDesign (purple), needsPrd (light blue), needsSpike (red), needsDecision (lavender), tracksDesign and tracksPlan (orange)
@@ -1045,12 +1180,13 @@ graph TD
 | Issue | Waits for |
 |---|---|
 | 1 | nothing. It can be merged and released alone, and is being built as [#2988](https://github.com/tsukumogami/shirabe/issues/2988) |
-| 2 | issue 1, and the first issues of [#2901](https://github.com/tsukumogami/shirabe/pull/2901)'s plan. It's the second to merge |
+| 2 | issue 1, and issues 1 and 2 of [#2901](https://github.com/tsukumogami/shirabe/pull/2901)'s plan. It's the second to merge |
 | 3 | issue 2, so both can go in the same release. It touches no coordinate file and can be written at any time |
 | 4 | a published release holding issues 2 and 3, and the same first issues |
-| 5 | issues 4 and 6, so a held result's question already goes to the director when the check starts |
+| 9 | issue 4. It has the last number and comes before issue 5 |
+| 5 | issue 9, so every asker already declares, and issue 6, so a held result's question already goes to the director when the check starts |
 | 6 | issue 2, the same first issues and the fix of [#2971](https://github.com/tsukumogami/shirabe/issues/2971). It doesn't wait for the release |
-| 7 | issue 4 and the fix of [#2982](https://github.com/tsukumogami/shirabe/issues/2982) |
+| 7 | issue 4 |
 | 8 | issues 5, 6 and 7. It goes last, so it can check that no listed text still sends one of the six decisions above the manager |
 
 The fix of [#2971](https://github.com/tsukumogami/shirabe/issues/2971) waits for nothing
@@ -1059,9 +1195,8 @@ run's log already says whether the held result came on a leg and which one, so t
 is in how `coord-log.sh unit` reads it. It needs no template change and goes ahead of
 issue 6, which takes it in.
 
-Issue 6 can run beside issues 3, 4 and 7, and issues 5 and 7 beside each other. The
-critical path is 1, 2, 3, the release, 4, then 5 or 7, then 8. If the fix of #2982 is
-late it holds issues 7 and 8 and nothing else.
+Issue 6 can run beside issues 3, 4 and 7, and issue 7 beside issues 5 and 9. The
+critical path is 1, 2, 3, the release, 4, 9, 5, then 8.
 
 Until issue 2 is in, the text from issue 1 says plainly that a scope question no command
 can close stays open. Until issue 4 is released, a question goes back by the raiser's
@@ -1076,13 +1211,27 @@ these change it too. None of them is a gate.
   `loop.md`, `need-check.sh` and the template. If it merges first, issues 1 and 5 build on
   it. Otherwise its branch takes this work in. Its refusal in `need-check.sh` stays beside
   the check issue 5 adds.
-- [#2974](https://github.com/tsukumogami/shirabe/pull/2974),
-  [#2963](https://github.com/tsukumogami/shirabe/pull/2963) and the work on
-  [#2726](https://github.com/tsukumogami/shirabe/issues/2726) change the coordinate skill
-  or its compatibility record.
-- [#2978](https://github.com/tsukumogami/shirabe/pull/2978) scopes a better way to tie a
-  result to its worker. Issue 6 covers what happens while a result can't be tied, and
-  doesn't repeat that work.
+- [#2990](https://github.com/tsukumogami/shirabe/pull/2990), the fix of #2982, has merged.
+  It changed `references/question-procedure.md`, `docs/guides/question-commands.md` and
+  `question/ladder.rs`, which issues 1 to 5, 7 and 9 edit, so they start from a `main`
+  that has it. A reserved ground holds after a takeover from then on, and no text has to
+  tell a manager to read the grounds itself.
+- [#2901](https://github.com/tsukumogami/shirabe/pull/2901)'s plan changes how every
+  state that runs a command waits for a slow read. Its issue 7 changes `wait_leg` and
+  `origin_hold` and expects `origin_hold`'s transitions as they are today, and its issue
+  9 names that state in a test. Issue 6 here changes those transitions and adds
+  `held_read`. Whichever merges second takes the other's version in: `held_read` then
+  follows the same rule for a slow read, and that plan's text about `origin_hold` is
+  read against the new edges.
+- [#2978](https://github.com/tsukumogami/shirabe/pull/2978) scopes closing a finished
+  worker's own run, and what a teardown cancels for a worker that stopped. It also sends
+  a leg that another session's cancel resolved to `leg_spent`, where it goes to
+  `origin_hold` today. Its plan and issue 6 here both change how a unit closes,
+  `leg_spent` and the coordinate template. Whichever merges second keeps both: a leg
+  that was cancelled never starts a held entry, and `leg_spent` keeps that plan's added
+  answer.
+- The work on [#2726](https://github.com/tsukumogami/shirabe/issues/2726) changes the
+  coordinate skill or its compatibility record.
 - [#2970](https://github.com/tsukumogami/shirabe/issues/2970) is one way a result comes
   to be untied: a launch whose record write fails part way keeps no identity for its
   worker. A coordinator that takes a run over copies the identities its predecessor
@@ -1106,6 +1255,7 @@ The numbers are the requirements document's acceptance criteria.
 | 3 | none of its own: it's what AC6 to AC19 need from the release before |
 | 4 | AC6 to AC13, AC35 |
 | 5 | AC14 to AC19 |
+| 9 | none in full: AC14 to AC19 need every asker to declare first |
 | 6 | AC20 to AC24 |
 | 7 | AC25 to AC27 |
 | 8 | AC3, AC28 to AC31 |
