@@ -238,15 +238,23 @@ states them.
   until the session's next brief replaces the list, including after a resume
   mark voids a park's hold. Serves: E1, E3.
 - **R8. Brief on by default.** Every workflow that adopts the brief step
-  writes a brief at a run's end, a park, and a stop for R20 or R21, with no
-  setting to turn it on or off. A workflow opts out only by not adopting the
-  step; it then declares no scratch disposable, so its units are kept.
+  writes a brief when a run finishes, and when a session parks or stops for
+  R20 or R21, with no setting to turn it on or off. A run that ends blocked,
+  or that waits on an answer or a merge, writes none: its reason or its place
+  is in koto's record. A child run writes none: its parent's brief covers the
+  checkout the parent runs in, and not a worktree of the child's own; what is
+  left in such a worktree isn't checked or named. A merged run that can't
+  write one says why in its result. A workflow opts out only by not adopting
+  the step; it then declares no scratch disposable, so its units are kept.
   Serves: E1.
 - **R9. Closing step before the brief.** After hosted CI is green and before
   done, a run's end goes: closing step, handoff brief, then build cleanup where
   turned on (other work). An unpushed commit or a stray file blocks the closing
   step, and the run stops with no brief until it's resolved; a refused brief
-  stops the run before done. Serves: E4, E1.
+  stops the run before done. Once the pull request has merged neither one
+  blocks the run: what is left stays in place, its result names it, and so
+  does its brief when it could write one, and the run ends as merged.
+  Serves: E4, E1.
 
 ### Compaction in place (every role)
 
@@ -389,7 +397,8 @@ states them.
   it then writes its run-end brief before it reaches its ending. A file there
   before the run is named and doesn't stop it. A run that can't clear
   something, or was told not to push, ends blocked with its reason and no
-  brief. `references/handoff-brief.md` lists the endings that get neither,
+  brief, unless its pull request had already merged: then it ends as merged,
+  as R9 says. `references/handoff-brief.md` lists the endings that get neither,
   with the reason for each. A run opened before the change ends as it did.
   This was held while the design for #1230 was in progress, and was placed by
   #3001. Serves: E1, E4.
@@ -468,16 +477,21 @@ unique string the test plants.
   brief's recorded time sorts before the later of mtime and ctime. Changing a
   named file after the brief leaves its `files` entry as written; the next
   brief, naming a different file, replaces the list with that file. (R7)
-- [ ] In an adopting workflow with no brief setting anywhere, a run that ends,
-  parks or stops for R20 or R21 leaves a brief recorded after that event, and
-  no documented switch stops it; a non-adopting run leaves no brief or keep
-  record from the script. (R8)
+- [ ] In an adopting workflow with no brief setting anywhere, a run that
+  finishes, and a session that parks or stops for R20 or R21, leaves a brief
+  recorded for that event, and no documented switch stops it. A blocked,
+  waiting or child run leaves none, and a merged run without one gives the
+  reason in its result. A non-adopting run leaves no brief or keep record from
+  the script. (R8)
 - [ ] Checked now on the closing step alone: it blocks on a stray file, naming
   it, and on an unpushed commit; once both are resolved it passes, the
   worktree still exists at the pushed head, and the session's working
   directory is outside it. In a /work-on and an /execute run, red CI reaches
-  neither step, a blocked closing step leaves no brief, and the brief is
-  written only after the closing step passes. A brief
+  neither step. Before the pull request has merged, a blocked closing step
+  leaves no brief, and the brief is written only after the closing step
+  passes. When it had already merged, a run with something left still ends as
+  merged and deletes nothing; its result names what is left, and so does its
+  brief when it could write one. A brief
   refused at a run's end (empty reasoning) leaves the run short of done, with
   no brief key and no keep record written. (R9, E4)
 - [ ] In a test instance with the window and both hooks set, compacting a
