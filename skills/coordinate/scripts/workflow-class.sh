@@ -17,8 +17,9 @@
 # The rule is an allow-list. A covered file is ordinary only when it is a
 # modified .github/workflows/*.yml or *.yaml, no line of it is removed, its
 # name says nothing of releasing, publishing or deploying, the whole file at
-# the head holds no write permission, secret, release or tag trigger,
-# pull_request_target or workflow_run, every line of it is in the plain subset
+# the head holds no write permission or secret, runs only on pull_request,
+# merge_group, schedule, workflow_dispatch, workflow_call or a push held to
+# branches (so on no release or tag), every line of it is in the plain subset
 # of YAML read here, and each added line is one of:
 #
 #   - a blank line or a comment, outside any block of text (a comment that
@@ -108,6 +109,13 @@ function nest(c, what) {
     if ((parent in shape) && (shape[parent] != what || at_col[parent] != c)) no("line " i " isn't lined up with the entries beside it")
     shape[parent] = what; at_col[parent] = c
 }
+# event(e): one event the file runs on. Only these are known not to be a
+# release's, a tag's or one that runs with the base's rights.
+function event(e) {
+    gsub(/^['" ]+|['" ]+$/, "", e); events++
+    if (e == "push") pushed = 1
+    else if (e !~ /^(pull_request|merge_group|schedule|workflow_dispatch|workflow_call)$/) no("the file runs on `" e "`, which isn't an event an ordinary change may touch")
+}
 FNR == NR { added[$1] = 1; next }
 { line[++n] = $0 }
 END {
@@ -128,7 +136,7 @@ END {
         body = substr(s, in_ + 1)
         if (body ~ /^#/) {
             kind[i] = "comment"
-            if ((i in added) && tolower(body) ~ /(ignore|disable|nosec|noqa|allow|skip|exempt)/) no("line " i " is a comment a checker may read as an exemption")
+            if ((i in added) && tolower(body) ~ /(ignore|disable|nosec|nosem|nolint|noqa|pragma|suppress|allow|skip|exempt)/) no("line " i " is a comment a checker may read as an exemption")
             continue
         }
         item = 0; col = in_
@@ -157,7 +165,18 @@ END {
     }
     for (i = 1; i <= n; i++) {
         if (kind[i] == "key" && name[i] == "defaults") defaults = 1
+        if (where[i] == "/on") event(kind[i] == "key" ? name[i] : value[i])
+        else if (where[i] ~ /^\/on\/-/) no("line " i " is outside the YAML read here")
     }
+    if (text["/on"] != "") {
+        v = text["/on"]; gsub(/^\[|\]$/, "", v); m = split(v, listed, ",")
+        for (i = 1; i <= m; i++) event(listed[i])
+    }
+    if (!events) no("the file names no event it runs on")
+    # A push held to no branches runs on a new tag too.
+    for (v in shape) if (v ~ /^\/on\/push\/branches(-ignore)?$/) held = 1
+    for (v in text) if (v ~ /^\/on\/push\/branches(-ignore)?$/ && text[v] !~ /^(\[ *\]|~|null)?$/) held = 1
+    if (pushed && !held) no("the file runs on a push held to no branches, which a tag starts")
     for (i = 1; i <= n; i++) {
         if (!(i in added) || kind[i] == "blank" || kind[i] == "comment") continue
         w = where[i]
@@ -221,6 +240,11 @@ while IFS= read -r entry; do
         1) director "$path at the head has no readable content" ;;
         *) exit 2 ;;
     esac
+    # A control character, or one of the three YAML 1.1 ends a line at, can
+    # hide a key in what reads here as one comment.
+    tr -d '\000-\010\013\014\016-\037\177' < "$T/head" | cmp -s - "$T/head" \
+        && ! grep -qF -e $'\302\205' -e $'\342\200\250' -e $'\342\200\251' "$T/head" \
+        || director "$path holds a control character or a line break other than a newline"
     tr 'A-Z' 'a-z' < "$T/head" > "$T/lower"
     grep -qE 'secrets|write-all|id-token|^[^#]*: *["'\'']?write["'\'']? *(#.*)?$' "$T/lower" && director "$path holds a secret or a write permission"
     grep -qE 'pull_request_target|workflow_run|gh release|action-gh-release|^ *release:|^ *tags(-ignore)?:|\[[^]]*release' "$T/lower" \

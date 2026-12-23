@@ -149,6 +149,14 @@ after '^          cargo test$' <<< '          # note'; want director "a comment 
 after '^          cargo test$' <<< '    # out'; want director "a comment that ends a run block early, leaving the rest unreadable"
 after '^# What' <<< '# actionlint: ignore'; want director "a comment a checker reads as an exemption"
 after 'fetch-depth' <<< '	# tab'; want director "a tab-indented line"
+# YAML 1.1 ends a line at these, so what follows one isn't part of the comment.
+for c in '\302\205' '\342\200\250' '\342\200\251' '\013' '\014' '\033'; do
+    after 'last_test' <<< "        # note$(printf "$c")        if: false"; want director "a comment holding the character $c"
+done
+after 'last_test' <<< '# café — a note'; want ordinary "a comment in other letters"
+for c in nosemgrep NOLINT 'pragma: off' 'suppress this'; do
+    after 'last_test' <<< "        # $c"; want director "a comment a checker reads: $c"
+done
 
 echo "== a test step that isn't one literal script call =="
 for c in 'bash scripts/x_test.sh || true' 'exit 0' 'set +e' 'bash scripts/x_test.sh | tail' 'A=1 bash scripts/x_test.sh' \
@@ -211,6 +219,43 @@ sed 's/^    branches: \[main\]/    tags: [v1]/' "$T/keep" > "$T/base.yml"
 after '^# What' <<< '# more'; want director "a file a tag starts"
 sed 's/^  workflow_dispatch:/  pull_request_target:/' "$T/keep" > "$T/base.yml"
 after '^# What' <<< '# more'; want director "a file pull_request_target starts"
+# on <text>: the base with <text> as its whole `on`, then an ordinary edit.
+on() {
+    { printf 'name: CI\n\n# What the checks are for.\n%s\n\n' "$1"; sed -n '/^env:/,$p' "$T/keep"; } > "$T/base.yml"
+    after '^# What' <<< '# more'
+}
+on 'on: release'; want director "a release trigger as the whole of on"
+on "on: 'release'"; want director "  ... quoted"
+on 'on: [pull_request, release]'; want director "  ... in a flow list"
+on 'on:
+  - pull_request
+  - release'; want director "  ... in a block list"
+on 'on:
+  pull_request:
+  create:'; want director "a create trigger, which a new tag fires"
+on 'on: deployment'; want director "an event this doesn't know"
+on 'on: push'; want director "a push with no branches, which a tag fires"
+on 'on: [push, pull_request]'; want director "  ... in a flow list"
+on 'on:
+  push:
+    paths: [src]'; want director "  ... with only paths"
+on 'on:
+  push:
+    branches:
+  pull_request:'; want director "  ... with branches left empty"
+on 'x: y'; want director "a file with no on"
+on 'on: pull_request'; want ordinary "a file only pull requests start"
+on 'on: [pull_request, workflow_dispatch]'; want ordinary "  ... or a hand, in a flow list"
+on 'on:
+  - pull_request
+  - merge_group'; want ordinary "  ... or a merge queue, in a block list"
+on 'on:
+  push:
+    branches-ignore:
+      - wip
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_call:'; want ordinary "a push held to branches, a schedule and a call"
 cp "$T/keep" "$T/base.yml"
 after '^# What' <<< '# more'
 entry "$T/head.yml" .github/workflows/release.yml; want director "a release workflow, by its name"

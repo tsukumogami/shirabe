@@ -545,8 +545,9 @@ request, an issue, a comment or a log is read.
 **Which look.** `workflow-class.sh` sorts the edit by an allow-list. Ordinary is
 an added comment or blank line, a path added to a `paths:` list the event
 already had, or a new step that runs one literal test script after every step its
-job already had, in a file with no secret, write permission or release trigger
-and with no line removed. A step ahead of an existing one could change what that
+job already had, in a file with no secret or write permission, no trigger
+outside a short list that leaves out releases and tags, and no line removed. A
+push that names no branches also runs on a tag, so it's off the list. A step ahead of an existing one could change what that
 one checks, so it isn't ordinary. Everything
 else, and everything it can't read, is a director's: an edit that removes, skips
 or loosens a check, narrows when checks run, adds a permission or secret access,

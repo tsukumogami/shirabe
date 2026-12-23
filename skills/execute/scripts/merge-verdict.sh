@@ -115,7 +115,7 @@
 #      recorded decision at this head clears it (one
 #      a director's own run lands reads
 #      awaiting:workflow-change until that run
-#      records it)
+#      records it, once its author is known)
 #   15 no allowed merge method readable              awaiting:merge-method-unresolved
 #   16 otherwise                                     mergeable:<method>:<headRefOid>
 #   17 --confirm, a read reports MERGED              merged
