@@ -928,7 +928,7 @@ dc_leg_field() {
 }
 
 dc_rebriefed_leg() {
-    local s=$1 topic=$2 prog=${PROG:-dispatch-common} keys k req leg key at opened child
+    local s=$1 topic=$2 prog=${PROG:-dispatch-common} keys k req leg key stamp opened child
     local best="" bestat="" lastopened=""
     keys=$("${KOTO:-koto}" context list "$s" --prefix legs/ </dev/null) || {
         echo "$prog: $s's leg keys couldn't be listed" >&2; return 2; }
@@ -948,14 +948,14 @@ dc_rebriefed_leg() {
         esac
         [ "$(printf '%s' "$key" | jq -r '.topic // "" | strings')" = "$topic" ] || continue
         opened=$(dc_leg_field "$key" opened) && child=$(dc_leg_field "$key" child) &&
-            at=$(dc_leg_field "$key" rebriefed) || {
+            stamp=$(dc_leg_field "$key" rebriefed) || {
             echo "$prog: the leg key $k is malformed" >&2; return 2; }
         if [ -n "$opened" ] && { [ -z "$lastopened" ] || [[ $opened > $lastopened ]]; }; then
             lastopened=$opened
         fi
-        [ -n "$at" ] && [ -n "$child" ] || continue
-        if [ -z "$best" ] || [[ $at > $bestat ]]; then
-            best=$key bestat=$at
+        [ -n "$stamp" ] && [ -n "$child" ] || continue
+        if [ -z "$best" ] || [[ $stamp > $bestat ]]; then
+            best=$key bestat=$stamp
         fi
     done <<EOF
 $keys

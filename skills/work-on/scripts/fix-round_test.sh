@@ -660,7 +660,7 @@ else
 fi
 
 # A request koto doesn't hold can't be checked, so nothing starts.
-OUT=$(bash "$FIX_ROUND" start --from other --koto-leg "req-00000000-0000-0000-0000-000000000000:work-on" 2>/dev/null); RC=$?
+OUT=$(bash "$FIX_ROUND" start --from other --koto-leg "req-00000000-0000-0000-0000-$(printf %012d 0):work-on" 2>/dev/null); RC=$?
 if [[ $RC -eq 2 && -z "$OUT" ]] && ! koto status other-fix-2 >/dev/null 2>&1; then
     pass "a leg whose request can't be read starts nothing"
 else

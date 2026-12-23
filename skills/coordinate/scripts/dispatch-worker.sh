@@ -320,7 +320,8 @@
 # its `dispatched` date is updated; the leg's key keeps the session bound to
 # it, stamped `rebriefed`, so the land step still reads the round the worker
 # records there (stamp_rebriefed). A worker already on the message path stays
-# there, unless it is that /work-on one. The script then prints brief= alone. The coordinator then
+# there, its stamp moved to the new date with the holding's
+# (restamp_rebriefed), unless it is that /work-on one. The script then prints brief= alone. The coordinator then
 # sends the worker a message pointing at the brief. A held coordinate lane's re-brief
 # carries no --role, since it isn't a new dispatch: the lane continues the
 # role its record holds, so a plain re-brief never undoes a change. Its
@@ -2084,6 +2085,24 @@ stamp_rebriefed() {
         printf '%s: could not stamp the leg key for %s: the land step reads %s'"'"'s round from its report only\n' "$PROG" "$rp" "$TOPIC" >&2
 }
 
+# restamp_rebriefed: a --rebrief of a worker already on the message path moves
+# the holding's `dispatched` date, and the land step reads a stamp dated before
+# it as stale. So the stamp in effect is written again, and the worker's
+# session is still read. A stamp already older than the holding's date names
+# an earlier dispatch of the topic and is left alone. Not fatal, as above.
+restamp_rebriefed() {
+    local key at day rp
+    key=$(dc_rebriefed_leg "$SESSION" "$TOPIC")
+    case "$?" in
+        0) ;;
+        1) return 0 ;;
+        *) printf '%s: could not read the leg %s was moved off: the land step reads its round from its report only\n' "$PROG" "$TOPIC" >&2; return 0 ;;
+    esac
+    at=$(dc_leg_field "$key" rebriefed) && day=$(jq -r '.dispatched // "" | strings' <<<"$ROW") &&
+        rp=$(jq -r '"\(.request):\(.leg)"' <<<"$key") || return 0
+    [[ ${at:0:10} < $day ]] || stamp_rebriefed "$rp"
+}
+
 # child_facts <session>: the child session's template file and variables, from
 # the header and the first initialization of its own log, as one JSON object
 # {template, variables}. Returns 2 when the log can't be read.
@@ -2449,7 +2468,7 @@ if [ "$REBRIEF" = 1 ]; then
         die 2 "cannot read report_only from the brief input"
     case "$REPORT_ONLY" in
         '' | true) ;;
-        *) printf '%s: refused: report_only: true or absent, never %s\n' "$PROG" "$(printf '%s' "$REPORT_ONLY" | head -c 40)" >&2; exit 1 ;;
+        *) printf '%s: refused: report_only: true or absent, never %s\n' "$PROG" "${REPORT_ONLY:0:40}" >&2; exit 1 ;;
     esac
     jq 'del(.report_only)' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
     # Repository and entry point come from the row, never from the report or
@@ -2557,7 +2576,7 @@ if [ "$REBRIEF" = 1 ]; then
     # The holding no longer names the leg, so the land step finds the round
     # the worker recorded in its bound session through the leg's key
     # (board-lib.sh bl_rebriefed_round), stamped before the request goes.
-    [ "$ROW_RP" = message ] || stamp_rebriefed "$ROW_RP"
+    if [ "$ROW_RP" = message ]; then restamp_rebriefed; else stamp_rebriefed "$ROW_RP"; fi
     write_row "$(printf '%s' "$ROW" | jq -c --arg d "$TODAY" '.dispatched = $d | .return_path = "message"')"
     if [ "$ROW_RP" != message ]; then
         "$KOTO" request abandon-request "${ROW_RP%%:*}" \

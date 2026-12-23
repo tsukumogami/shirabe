@@ -1932,12 +1932,36 @@ lacks "rebrief, report only: the field itself is not rendered" "$B" "report_only
 has "rebrief, report only: the worker gets the report step" "$B" 'render-result.sh" --session <your session> --dispatcher coord`'
 eq  "rebrief, report only: the spent key keeps the bound session, stamped" "issue_12 yes" \
     "$(jq -r '"\(.child) \(if (.rebriefed // "") != "" then "yes" else "no" end)"' "$ST/ctx/legs/req_1/work-on")"
+# Asked for a report again on a later day, the worker is already on the message
+# path. The holding's date moves, and the stamp moves with it: the land step
+# reads a stamp dated before the holding's date as stale (board-lib.sh
+# bl_rebriefed_round) and would stop reading the worker's session.
+# again_from <dispatched> <rebriefed>: the first re-brief dated in the past,
+# then the second one, today.
+again_from() {
+    jq -c --arg d "$1" '.dispatched = $d' "$ST/rows/plugin-api.json" >"$T/r" && mv "$T/r" "$ST/rows/plugin-api.json"
+    jq -c --arg a "$2" '.opened = "2026-01-01T09:00:00Z" | .rebriefed = $a' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    run --rebrief >/dev/null 2>&1; RC=$?
+    DAY=$(jq -r '.dispatched' "$ST/rows/plugin-api.json")
+    AT=$(jq -r '.rebriefed' "$ST/ctx/legs/req_1/work-on")
+}
+again_from 2026-01-01 2026-01-01T10:00:00Z
+eq  "rebrief, report only on a later day: exit 0" 0 "$RC"
+if [[ $DAY > 2026-01-01 ]]; then ok "rebrief, report only on a later day: the holding's date moves"; else bad "rebrief, report only on a later day: the holding's date moves" "$DAY"; fi
+if [[ ${AT:0:10} < $DAY ]]; then bad "rebrief, report only on a later day: the stamp moves with it" "stamped $AT, dispatched $DAY"; else ok "rebrief, report only on a later day: the stamp moves with it"; fi
+# A stamp already older than the holding's date names an earlier dispatch of
+# the topic, so it stays stale.
+again_from 2026-01-02 2026-01-01T10:00:00Z
+eq  "rebrief, report only, a stamp from an earlier dispatch: exit 0" 0 "$RC"
+eq  "rebrief, report only, a stamp from an earlier dispatch: left as it is" 2026-01-01T10:00:00Z "$AT"
+again_from 2026-01-01 2026-01-01T10:00:00Z
 # The same worker is then asked for a fix. Its round is a new session, so it
 # gets a new leg again, owned by the session the spent key keeps, and the land
 # step reads the round bound to that leg, not the one the stamped key names.
 printf 'plugin-api' >"$ST/ctx/report_topic"
 jq -c 'del(.report_only)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
-jq -c '.harness_id = "0c1d2e3f-0000-4000-8000-000000000001"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+jq -c '.harness_id = "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
 : >"$ST/calls.log"
 OUT=$(run --rebrief 2>"$T/ro.err"); RC=$?
 eq  "rebrief, a fix after report only: exit 0" 0 "$RC"
@@ -1947,7 +1971,7 @@ eq  "rebrief, a fix after report only: the holding returns on it" "leg $LEG" "$(
 CREATE=$(grep '^koto request create' "$ST/calls.log" | sed 's/.*--with-data //; s/ --requested-by .*//')
 eq  "rebrief, a fix after report only: owned by the moved worker's session" issue_12 "$(jq -r '.inputs.owner_run // ""' <<<"$CREATE" 2>/dev/null)"
 has "rebrief, a fix after report only: the brief names the fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
-eq  "rebrief, a fix after report only: the worker's identity follows" "0c1d2e3f-0000-4000-8000-000000000001" \
+eq  "rebrief, a fix after report only: the worker's identity follows" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d" \
     "$(jq -r '.harness_id // ""' "$ST/ctx/legs/${LEG%%:*}/work-on" 2>/dev/null)"
 for bad in false '"true"' 1 null; do
     reset "$INPUT_WORKON"
