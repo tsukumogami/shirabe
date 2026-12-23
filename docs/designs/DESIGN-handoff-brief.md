@@ -215,13 +215,16 @@ The keep record is optional and has no fixed place. The script writes one
 only when it is given a record path, by `--keep-record <path>` or by the
 `HANDOFF_KEEP_RECORD` environment value, with the argument winning. A
 relative path resolves against `--instance`, so a workspace that wants the
-record sets the value once in its own configuration (for example to the file
-its instance cleanup reads) and every session in it writes there. With no
-path, the script writes the brief and its file keys only, the brief's Files
-section is the one list, and a park holds nothing outside koto. shirabe's
-code names no directory that belongs to another tool. The record is a plain
-JSON file the reference documents, which removal work may read wherever the
-workspace points it.
+record sets the value once in its own configuration and every session in it
+writes there. With no path, the script writes the brief and its file keys
+only, the brief's Files section is the one list, and a park holds nothing
+outside koto. shirabe's code names no directory that belongs to another tool.
+The record is a plain JSON file in a shape the reference documents, for a
+tool built to read that shape. niwa isn't one: its cleanup reads its own
+strict format, `niwa.keep/v1`, refuses this record and keeps the instance, so
+the reference tells a niwa workspace to leave the path unset. The script
+doesn't write niwa's format, because that would tie shirabe to another tool's
+schema and removal rules.
 
 The instance is recognized without asking any tool. `--instance <root>` is
 optional; when given, it must be an existing directory that the current
@@ -234,8 +237,10 @@ any repository. A relative record path with no `--instance` is refused.
 Where a path is given, the record is written as the earlier design had it.
 `handoff-brief.sh` reads any existing record at that path and replaces only
 its own fields (`unit`, `written_by`, `written_at`, `brief`, `files`,
-`protects`, `resumed_at`). It writes the result to a temporary file in the
-record's own directory under `umask 077` and renames it over the record,
+`protects`, `resumed_at`). A record with a `schema` field is in another
+tool's format, so it is refused and left as it was. The script writes the
+result to a temporary file in the record's own directory under `umask 077`
+and renames it over the record,
 guarded by a `mkdir` lock beside it (macOS has no `flock`), which a later
 writer treats as stale after ten minutes. `protects` is
 computed, never passed in: `["instance", "files", "transcript"]` for a park,

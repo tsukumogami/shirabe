@@ -67,9 +67,9 @@ tool. The Terms entry, R5 and their criteria say so.
   not-ignored file inside a repo's worktree; scratch is never stray.
 - **Remover, reap, keep record, kept set.** The remover is the niwa component
   (other work) that deletes finished instances. The keep record is a plain,
-  documented JSON file at a path the workspace chooses; the removal work may
-  read it where the workspace points it, and defines its own fields. The
-  brief script writes the record only when given that path, and never
+  documented JSON file at a path the workspace chooses, for a tool built to
+  read it. The remover defines its own record format and can't read this one.
+  The brief script writes the record only when given that path, and never
   assumes where any tool keeps its files. A hold is a record
   whose `protects` includes `instance`; a preserve instruction protects
   `files` and not `instance`. The kept set is where the remover will move a

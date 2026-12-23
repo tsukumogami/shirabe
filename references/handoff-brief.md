@@ -676,8 +676,8 @@ Each of these exits 1, names the cause, and writes no key:
   over the record cap;
 - a keep record path that is relative with no `--instance`, whose directory
   doesn't exist or is a symlink, or that is itself a symlink or not a regular
-  file, and an existing record that isn't one JSON object (left byte for byte
-  as it was);
+  file, and an existing record that isn't one JSON object or that has a
+  `schema` field (left byte for byte as it was);
 - a keep record lock another writer holds (see the keep record below).
 
 A 40-hex git commit id or a 64-hex sha256 is not a secret shape and is never
@@ -718,15 +718,35 @@ checks it against each rule's source.
 
 ### The keep record
 
-The keep record tells whatever removes instances what a brief still needs. It
-is optional and has no fixed place: `write` and `resume` touch one only when
-given a path, by `--keep-record <path>` or by `HANDOFF_KEEP_RECORD`, and the
-argument wins over the environment. A workspace opts in by setting
-`HANDOFF_KEEP_RECORD` once in its own configuration, for example to the file
-its instance cleanup reads. A relative path resolves against `--instance`,
-and is refused when there is no `--instance`. With no path, no record is
-written anywhere, the brief's Files section is the one list, and a park
-holds nothing outside koto.
+The keep record tells a cleanup tool that reads it what a brief still needs.
+It is optional and has no fixed place: `write` and `resume` touch one only
+when given a path, by `--keep-record <path>` or by `HANDOFF_KEEP_RECORD`, and
+the argument wins over the environment. A workspace opts in by setting
+`HANDOFF_KEEP_RECORD` once in its own configuration. A relative path resolves
+against `--instance`, and is refused when there is no `--instance`. With no
+path, no record is written anywhere, the brief's Files section is the one
+list, and a park holds nothing outside koto.
+
+The record has its own shape, shown below, and it works only with a tool
+written or configured to read that shape. Set a path only when your
+workspace's cleanup is such a tool, and test the pair before you rely on it:
+a tool that expects another format may refuse the record, and one that
+refuses it may keep every instance that holds one.
+
+**niwa can't read this record.** niwa's instance cleanup reads
+`.niwa/keep.json` in its own format, `niwa.keep/v1` (as of niwa v0.67.12),
+and keeps an instance whose record it can't read, even after the work is
+finished. In a niwa workspace, leave `HANDOFF_KEEP_RECORD` unset. Don't point
+it at another file in the instance either: niwa counts a loose file there as
+work to keep. The brief still carries its inline files in koto. To hold an
+instance or a larger file, write niwa's own record as niwa's guide to
+instances describes.
+
+If an instance is already kept this way, look at its `.niwa/keep.json`. When
+`written_by` is `handoff-brief.sh`, check that you no longer need the
+instance or any file under `files` with `"inline": false`, then delete the
+record. niwa judges the instance without it from then on. If the record also
+holds fields someone else wrote, correct it to niwa's format instead.
 
 The record is a JSON object. These are the fields the script owns:
 
@@ -756,9 +776,12 @@ fields, keeping every other field another tool put there. It writes the
 result with jq to a temporary file in the record's own directory under
 `umask 077`, sets it to mode 0600 and renames it over the record, so a reader
 sees the old record or the new one and never a part. An existing record that
-isn't one JSON object is refused and left byte for byte as it was. jq and
-perl are needed only when a record path is given; without either on `PATH`
-that call exits 2.
+isn't one JSON object is refused and left byte for byte as it was. So is one
+with a top-level `schema` field: it declares another tool's format, and these
+fields could make it unreadable to that tool or release a hold it states. The
+whole call is refused, so rerun it with no record path (or another one) to
+store the brief. jq and perl are needed only when a record path is given;
+without either on `PATH` that call exits 2.
 
 The record lock is a directory, `<record>.lock`, made with `mkdir` beside the
 record (macOS has no `flock`). It holds one line, `<pid> <host>`, for the

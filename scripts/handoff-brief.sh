@@ -39,8 +39,11 @@
 # fields (unit, written_by, written_at, brief, files, protects, resumed_at)
 # and keeps every other field, through a temporary file in the record's own
 # directory renamed over it, under a mkdir lock <path>.lock holding the
-# owner's pid and host. A lock whose pid is alive on this host, or that is
-# younger than ten minutes, is never taken over: the call refuses, naming it.
+# owner's pid and host. The record is this script's own shape, for tools that
+# read it; an existing record with a top-level `schema` field is in another
+# tool's format, so write and resume refuse it and leave it as it was. A lock
+# whose pid is alive on this host, or that is younger than ten minutes, is
+# never taken over: the call refuses, naming it.
 # protects is ["instance", "files", "transcript"] for --event park or when a
 # file is named by reference, else ["files", "transcript"].
 #
@@ -632,9 +635,11 @@ take_lock() {
 
 # record_base -- the record at RECORD, or {} when there is none, copied to
 # $PRIV/record.old. A record that isn't one JSON object is refused and left
-# byte for byte as it was.
+# byte for byte as it was. So is one that declares a schema: it is in another
+# tool's format, and this script's fields could make it unreadable to that
+# tool or overwrite the protects of a hold it states.
 record_base() {
-    local rc
+    local rc schema
     if [ ! -e "$RECORD" ]; then
         printf '{}\n' >"$PRIV/record.old" || fault "cannot write the private directory"
         return 0
@@ -647,6 +652,10 @@ record_base() {
         1) refuse "the keep record [$RECORD] is not one JSON object; it was left as it was" ;;
         *) refuse "the keep record [$RECORD] is not valid JSON ($(shown "$(head -n 1 "$PRIV/jq.err")")); it was left as it was" ;;
     esac
+    schema=$(jq -r 'if has("schema") then .schema | tojson else "" end' "$PRIV/record.old") \
+        || fault "jq could not read the keep record [$RECORD]"
+    [ -z "$schema" ] \
+        || refuse "the keep record [$RECORD] declares another tool's format (schema: $(shown "$schema")), which this script doesn't write; it was left as it was. Run again with no keep record path, or with another one"
 }
 
 # put_record -- $PRIV/record.new renamed over the record from a temporary
