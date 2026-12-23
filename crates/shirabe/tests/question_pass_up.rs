@@ -742,6 +742,14 @@ fn an_incomplete_liveness_read_never_goes_past_the_link() {
             "hierarchy/old",
             r#"{"unreadable":[{"name":"old"}],"members":[{"name":"old","alive":true,"close_kind":null}]}"#,
         ),
+        (
+            "hierarchy/old",
+            r#"{"members":[{"name":"old","alive":true,"close_kind":null}]}"#,
+        ),
+        (
+            "hierarchy/old",
+            r#"{"unreadable":[],"members":[{"name":"old","alive":true}]}"#,
+        ),
         ("origin/director", "{}"),
     ] {
         let s = linked_to_a_cancelled_run_too();

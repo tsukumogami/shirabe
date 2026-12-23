@@ -816,20 +816,23 @@ pub fn cancelled(session: &str) -> Result<bool, Refused> {
 }
 
 /// [`cancelled`], or `None` when the listing leaves it open: `session` isn't
-/// among its members, or is among those koto couldn't read.
+/// among its members, carries no `close_kind` there, or may be among those
+/// koto couldn't read.
 pub fn cancelled_if_shown(session: &str) -> Result<Option<bool>, Refused> {
     let h = run(&["session", "hierarchy", "--json", "--", session])?;
     let Some(m) = member(&h, session) else {
         return Ok(None);
     };
-    let unreadable = h
+    let read = h
         .get("unreadable")
         .and_then(Value::as_array)
         .is_some_and(|us| {
-            us.iter()
+            !us.iter()
                 .any(|u| u.get("name").and_then(Value::as_str) == Some(session))
         });
-    Ok((!unreadable).then(|| m.get("close_kind").and_then(Value::as_str) == Some("cancelled")))
+    Ok(m.get("close_kind")
+        .filter(|_| read)
+        .map(|k| k.as_str() == Some("cancelled")))
 }
 
 /// `session`'s own member in what `koto session hierarchy --json` printed.

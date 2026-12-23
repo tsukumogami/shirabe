@@ -632,8 +632,8 @@ A_WORK=$(anchor harness-work "$A_LEAD") && [ -n "$A_WORK" ] || { fail "anchor op
 KOTO_ANCHOR=$A_LEAD start lead-run
 KOTO_ANCHOR=$A_LEAD start lead-other
 
-if linked seat lead_seat-1a2b3c4d; then
-    for to in session:lead_seat-1a2b3c4d "anchor:$A_WORK" session:director; do
+if linked seat gone-lead; then
+    for to in session:gone-lead "anchor:$A_WORK" session:director; do
         up seat "$to"
         if [ "$RC" -eq 1 ] && [ "$(jq -r '.error.field' "$T/passup.out")" = to ] && [ "$(addressee "$QID")" = session:seat ]; then
             pass "a run linked to a name koto doesn't hold: --to $to is refused, the question where it was"
@@ -656,19 +656,19 @@ if linked seat lead_seat-1a2b3c4d; then
     fi
 fi
 
-if linked wrongfirst lead_seat-1a2b3c4d lead-run; then
+if linked wrongfirst gone-lead lead-run; then
     up wrongfirst
     [ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = session:lead-run ] \
         && pass "linked first to a name koto doesn't hold and then to its dispatcher, it passes up to that dispatcher" \
         || fail "wrongfirst's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
 fi
-if linked rightfirst lead-run lead_seat-1a2b3c4d; then
+if linked rightfirst lead-run gone-lead; then
     up rightfirst
     [ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = session:lead-run ] \
         && pass "linked to them in the other order, it passes up to that dispatcher too" \
         || fail "rightfirst's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
 fi
-if linked twoheld lead_seat-1a2b3c4d lead-run lead-other; then
+if linked twoheld gone-lead lead-run lead-other; then
     up twoheld
     [ "$RC" -eq 1 ] && [ "$(addressee "$QID")" = session:twoheld ] \
         && pass "with two links koto holds after the wrong one, the pass-up is refused" \

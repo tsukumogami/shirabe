@@ -1238,7 +1238,7 @@ fn dispatcher_walk(
                             }
                             if own.is_none() {
                                 // Unread, the raiser's chain is taken as
-                                // holding only the raiser.
+                                // holding only the raiser, unless strict.
                                 let chain = koto::by(deadline, || koto::supersedes(session));
                                 own = Some(match chain {
                                     Ok(c) if strict && !c.complete => {
@@ -1267,7 +1267,7 @@ fn dispatcher_walk(
             "none" => {
                 // A takeover through koto's fence holds no link of its own;
                 // the run it superseded stands in its place. A read that
-                // fails finds none.
+                // fails finds none, unless strict.
                 let p = match koto::by(deadline, || koto::supersedes(&at)) {
                     Ok(c) if strict && !c.complete => {
                         return Err(incomplete("succession chain", &at))
