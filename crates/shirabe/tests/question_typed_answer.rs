@@ -99,7 +99,7 @@ fn answer_typed(
 /// A koto that records a typed reply, the question served, and an answer
 /// that reads back as verified.
 fn typed_koto(s: &Standin) {
-    s.write("version", "0.51.1");
+    s.write("version", "0.56.0");
     s.write("typed-flag", "");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write(
@@ -292,7 +292,9 @@ fn typed_takes_an_option_or_the_owners_words() {
 
 #[test]
 fn a_koto_that_cannot_record_a_typed_reply_is_refused_naming_it() {
-    // koto 0.51.0 and older have no --typed: refused without asking it.
+    // koto 0.51.0 and older have no --typed. They are also below shirabe's
+    // koto minimum now, so the minimum refuses one first, naming both
+    // versions, without asking it anything past its version.
     let s = Standin::new();
     typed_koto(&s);
     s.write("version", "0.51.0");
@@ -308,20 +310,17 @@ fn a_koto_that_cannot_record_a_typed_reply_is_refused_naming_it() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(
-        msg.contains("0.51.0") && msg.contains("supports --typed (koto#980)"),
-        "{msg}"
-    );
+    assert!(msg.contains("0.51.0") && msg.contains("0.56.0"), "{msg}");
     assert!(
         s.log().iter().all(|l| l.starts_with("version")),
         "{:?}",
         s.log()
     );
 
-    // Any koto after 0.51.0, released or a pre-release, is asked: one whose
+    // Any koto at the minimum or after, released or a pre-release, is asked: one whose
     // `decisions answer --help` doesn't list --typed is refused cleanly, with
     // nothing read past the version and the help, and nothing written.
-    for version in ["0.51.1", "0.60.0", "0.51.1-dev"] {
+    for version in ["0.56.0", "0.60.0", "0.56.1-dev"] {
         let s = Standin::new();
         typed_koto(&s);
         s.write("version", version);

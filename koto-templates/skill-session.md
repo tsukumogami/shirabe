@@ -57,6 +57,7 @@ review_vocabulary:
              sequencing-rationale, progress, frontmatter, document]
 states:
   open:
+    # no wait: never ticked while the skill waits (references/template-waits.md)
     # The leg result (shirabe#2680). A skill answering a coordinator's request
     # leg writes result/outcome, result/artifact, result/version and
     # result/reason before its close (skill-session.sh close --outcome ...),
