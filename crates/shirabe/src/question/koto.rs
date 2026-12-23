@@ -243,7 +243,7 @@ pub fn fleet_read_timeout() -> Result<Duration, Failure> {
 /// the same refusal of a value it can't take.
 pub fn fleet_read_timeout_set() -> Result<Option<Duration>, Failure> {
     match std::env::var(FLEET_READ_TIMEOUT_VAR) {
-        Ok(v) => cap_from(Some(&v)).map(Some),
+        Ok(v) => cap_from(&v).map(Some),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(v)) => Err(bad_cap(&format!("{v:?}"))),
     }
@@ -251,15 +251,11 @@ pub fn fleet_read_timeout_set() -> Result<Option<Duration>, Failure> {
 
 fn bad_cap(shown: &str) -> Failure {
     Failure::usage(format!(
-        "{FLEET_READ_TIMEOUT_VAR} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS} (the default is {})",
-        FLEET_READ_TIMEOUT.as_secs()
+        "{FLEET_READ_TIMEOUT_VAR} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS}, or unset it for the default"
     ))
 }
 
-fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
-    let Some(v) = value else {
-        return Ok(FLEET_READ_TIMEOUT);
-    };
+fn cap_from(v: &str) -> Result<Duration, Failure> {
     match v.trim().parse::<u64>() {
         Ok(secs) if (1..=FLEET_READ_TIMEOUT_MAX_SECS).contains(&secs) => {
             Ok(Duration::from_secs(secs))
@@ -1241,14 +1237,13 @@ mod tests {
     #[test]
     fn the_combined_read_cap_defaults_to_25_seconds() {
         assert_eq!(FLEET_READ_TIMEOUT, Duration::from_secs(25));
-        assert_eq!(cap_from(None).unwrap(), FLEET_READ_TIMEOUT);
     }
 
     #[test]
     fn the_combined_read_cap_takes_whole_seconds_above_zero() {
-        assert_eq!(cap_from(Some("90")).unwrap(), Duration::from_secs(90));
-        assert_eq!(cap_from(Some(" 3 ")).unwrap(), Duration::from_secs(3));
-        assert_eq!(cap_from(Some("3600")).unwrap(), Duration::from_secs(3600));
+        assert_eq!(cap_from("90").unwrap(), Duration::from_secs(90));
+        assert_eq!(cap_from(" 3 ").unwrap(), Duration::from_secs(3));
+        assert_eq!(cap_from("3600").unwrap(), Duration::from_secs(3600));
         for bad in [
             "0",
             "-5",
@@ -1260,7 +1255,7 @@ mod tests {
             "18446744073709551615",
             "99999999999999999999999",
         ] {
-            let f = cap_from(Some(bad)).unwrap_err();
+            let f = cap_from(bad).unwrap_err();
             assert_eq!(f.code, "usage", "{bad}");
             assert!(f.message.contains(FLEET_READ_TIMEOUT_VAR), "{}", f.message);
             assert!(f.message.contains("above zero"), "{}", f.message);

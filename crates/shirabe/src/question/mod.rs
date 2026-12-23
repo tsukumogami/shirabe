@@ -85,7 +85,9 @@ const READ_BUDGET: Duration = Duration::from_secs(20);
 /// allows its own walk, where a listing gets `koto::FLEET_READ_TIMEOUT`. With
 /// READ_BUDGET and the write's `koto::CALL_TIMEOUT` the whole command comes
 /// to about 110 seconds, short of two minutes, a common limit on one tool
-/// call.
+/// call. The coordinate skill's owed-answer.sh works out how long a retry may
+/// run from this number, READ_TIMEOUT_MAX_SECS and those two bounds: a change
+/// to one goes there too.
 const ANSWER_FLEET_READ_TIMEOUT: Duration = Duration::from_secs(80);
 
 /// The longest --read-timeout, in seconds. With READ_BUDGET and the write's
@@ -132,12 +134,12 @@ impl ReadTime {
         let whole = self.retry + READ_BUDGET.as_secs() + koto::CALL_TIMEOUT.as_secs();
         if self.retry > self.had {
             format!(
-                "now (it gives koto's combined read {} seconds instead of {}, so allow the command {whole})",
+                "now (it gives koto's combined read {} seconds instead of {}, so allow the command {whole} seconds)",
                 self.retry, self.had
             )
         } else {
             format!(
-                "once koto is quicker (its combined read already had {} seconds; allow the command {whole})",
+                "once koto is quicker (its combined read already had {} seconds; allow the command {whole} seconds)",
                 self.had
             )
         }
@@ -145,22 +147,24 @@ impl ReadTime {
 }
 
 /// The not-recorded result: the read that stopped (`cause`), the argv that
-/// records the answer once koto answers (`retry`, and `retry_command` as one
+/// records the answer when run again (`retry`, and `retry_command` as one
 /// shell line), and who can run it (`retry_from`: `any` process, or only one
-/// in the harness session named in `harness_session`). `fields` are the
-/// command's own (`in`, `call`, `chosen`, ...).
+/// in the harness session named in `harness_session`). `read_time` is set when
+/// koto's combined read was what fell short, and the message then says whether
+/// the retry gives it longer and how long to allow. `fields` are the command's
+/// own (`in`, `call`, `chosen`, ...).
 fn not_recorded(
     what: &str,
     identity: Option<&str>,
     cause: &Failure,
     retry: Vec<String>,
     retry_from: &str,
-    longer: Option<ReadTime>,
+    read_time: Option<ReadTime>,
     fields: Map<String, Value>,
 ) -> Failure {
     let line: Vec<String> = retry.iter().map(|a| shell_word(a)).collect();
     let line = line.join(" ");
-    let when = match longer {
+    let when = match read_time {
         None => "once koto answers".to_string(),
         Some(w) => w.advice(),
     };
@@ -4323,7 +4327,7 @@ struct AnswerKnown {
     in_: Option<String>,
     /// Set when koto's combined read was stopped, or came back without
     /// reaching the question.
-    longer: Option<ReadTime>,
+    read_time: Option<ReadTime>,
 }
 
 /// Everything `answer`'s write needs, read before it.
@@ -4350,7 +4354,7 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
     let mut known = AnswerKnown {
         call: a.call.clone().zip(a.position.map(|p| p as usize)),
         in_: a.in_.clone(),
-        longer: None,
+        read_time: None,
     };
     let deadline = Instant::now() + READ_BUDGET;
     let ready = match koto::by(deadline, || answer_reads(a, &mut known)) {
@@ -4404,7 +4408,7 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
     }
     // A plain repeat would give the combined read the time that was too
     // short, so the retry carries a longer one.
-    if let Some(secs) = known.longer.map_or(a.read_timeout, |l| l.flag()) {
+    if let Some(secs) = known.read_time.map_or(a.read_timeout, |l| l.flag()) {
         retry.extend(["--read-timeout".to_string(), secs.to_string()]);
     }
     fields.insert("in".into(), json!(known.in_));
@@ -4414,7 +4418,7 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         cause,
         retry,
         "harness_session",
-        known.longer,
+        known.read_time,
         fields,
     )
 }
@@ -4459,29 +4463,33 @@ fn locate_call(
 /// combined read for a question whose history is here, since a copy of
 /// another machine's raiser is here too.
 ///
-/// The check fails closed. When either read fails, or the combined read
-/// names no machine for the question, the answer is refused naming the read,
-/// before anything is written. When a read ran out of time, or the combined
-/// read left parts of the tree unread and the question isn't in what it
-/// reached, the refusal exits as a timeout, so the caller leaves the answer
-/// owed; `longer` is set when it was the combined read. That read's time isn't
-/// charged to the reads after it (`koto::outside`). A closed question not in a
-/// complete combined read is left to koto, whose own answer checks refuse it
-/// with the reason. An open one the read doesn't list is refused: the read
-/// carries the owner's questions and those along their raise chain, and koto
-/// reports no machine for any other, so which machine raised it can't be told.
-/// When the read reports part of the tree unread, an unlisted question is
-/// refused naming the unread parts. With `unlisted_ok` (the question isn't in
-/// this machine's store, and koto's own not-found follows) every outcome but a
-/// question listed as raised on another machine stands aside, since no answer
-/// can be recorded here anyway.
+/// The check fails closed: nothing below is written unless it passes.
+///
+/// - A read that ran out of time, or a combined read that left parts of the
+///   tree unread and doesn't list the question, exits as a timeout naming the
+///   read or the parts, so the caller leaves the answer owed. `read_time` is
+///   set when it was the combined read.
+/// - A read that fails any other way, or a combined read that names no machine
+///   for the question, is refused naming the read.
+/// - A closed question not in a complete combined read is left to koto, whose
+///   own answer checks refuse it with the reason. An open one is refused: the
+///   read carries the owner's questions and those along their raise chain, and
+///   koto reports no machine for any other, so which machine raised it can't
+///   be told.
+/// - With `unlisted_ok` (the question isn't in this machine's store, and
+///   koto's own not-found follows) every outcome but a question listed as
+///   raised on another machine stands aside, since no answer can be recorded
+///   here anyway.
+///
+/// The combined read's time isn't charged to the reads after it
+/// (`koto::outside`).
 fn cross_machine_key(
     identity: &str,
     at: &str,
     unlisted_ok: bool,
     open: bool,
     read_timeout: Option<u64>,
-    longer: &mut Option<ReadTime>,
+    read_time: &mut Option<ReadTime>,
 ) -> Result<(), Failure> {
     let refuse = |why: String| -> Result<(), Failure> {
         if unlisted_ok {
@@ -4518,7 +4526,7 @@ fn cross_machine_key(
     let read = match koto::outside(|| koto::fleet_read_within(OWNER, at, cap)) {
         Ok(r) => r,
         Err(r) if r.timed_out() && !unlisted_ok => {
-            *longer = Some(ReadTime::longer(cap));
+            *read_time = Some(ReadTime::longer(cap));
             return Err(Failure::new(
                 EXIT_KOTO_TIMEOUT,
                 &r.code,
@@ -4572,7 +4580,7 @@ fn cross_machine_key(
             // walk follows it; asking again longer after one that had more
             // time and still left parts out would not.
             let had = cap.as_secs();
-            *longer = Some(match read_timeout {
+            *read_time = Some(match read_timeout {
                 None => ReadTime::longer(cap),
                 Some(_) => ReadTime { had, retry: had },
             });
@@ -4680,7 +4688,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
                     true,
                     true,
                     a.read_timeout,
-                    &mut known.longer,
+                    &mut known.read_time,
                 )?;
             }
             return Err(r.into());
@@ -4700,7 +4708,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         false,
         h.open(),
         a.read_timeout,
-        &mut known.longer,
+        &mut known.read_time,
     )?;
     let unverifiable = |check: &str, why: &str| {
         let mut f = Failure::new(
@@ -5194,6 +5202,20 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn a_combined_reads_retry_is_longer_until_the_flag_can_give_no_more() {
+        let of = |had| ReadTime::longer(Duration::from_secs(had));
+        assert_eq!(of(80).flag(), Some(320));
+        assert_eq!(of(320).flag(), Some(540));
+        assert_eq!(of(540).flag(), Some(540));
+        // Set by the variable, past what the flag takes: the plain repeat
+        // keeps it, and never asks for less.
+        assert_eq!(of(900).retry, 900);
+        assert_eq!(of(900).flag(), None);
+        assert!(of(80).advice().contains("allow the command 350 seconds"));
+        assert!(of(900).advice().starts_with("once koto is quicker"));
     }
 
     #[test]

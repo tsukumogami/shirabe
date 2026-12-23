@@ -42,7 +42,8 @@
 #      holds the caller past ten minutes. Nothing waits this long unless an
 #      answer is owed. Only the question command's own exits are read, never
 #      koto's: 0 written, 7 already recorded, 10 still not recorded
-#      (its cause kept), 6 the write's outcome unknown, anything else a
+#      (its cause kept, and a longer --read-timeout its new retry carries, so
+#      the next attempt has it), 6 the write's outcome unknown, anything else a
 #      failure. Every one but 0 and 7 keeps the row as owed.
 #   4. after 0 or 7, the same bounded history read must show the question
 #      closed with an answer before the row leaves; a read that fails leaves
@@ -266,10 +267,24 @@ save_key() {
         && ctx_put "$2" "$(key_of "$1")" "$T/key.next"
 }
 
+# adopt_read_time <identity> <output>: when a retry that exited 10 prints a
+# new retry that is the stored one but for --read-timeout, keep it: a stored
+# retry repeated as it was would stop at the same place each time. Any other
+# difference is left alone, so what the owner answered never changes here.
+adopt_read_time() {
+    printf '%s' "$2" | jq -c --arg q "$1" --slurpfile k "$T/key.json" '
+        def bare: . as $a | [range(0; length) | select($a[.] != "--read-timeout" and (. == 0 or $a[. - 1] != "--read-timeout")) | $a[.]];
+        (.error // .) as $e | $k[0] as $key
+        | select($e.identity == $q and ($e.retry | type) == "array" and ($e.retry | bare) == ($key.owed.retry | bare))
+        | $key | .owed.retry = $e.retry | .owed.retry_command = ($e.retry_command // .owed.retry_command)' \
+        > "$T/key.adopted" 2> /dev/null && [ -s "$T/key.adopted" ] && mv "$T/key.adopted" "$T/key.json"
+    return 0
+}
+
 # attempt <identity> <holder>: one attempt, its fact in
 # $T/fact.json.
 attempt() {
-    local id=$1 holder=$2 label from hs rc out argv=() a
+    local id=$1 holder=$2 label from hs rc out secs argv=() a
     TRIES=0 CAUSE=""
     if ! lock "$id"; then
         fact owed "another attempt on this question is running"
@@ -333,7 +348,8 @@ attempt() {
     case "$rc" in
         0 | 7) ;;
         10) CAUSE=$(printf '%s' "$out" | jq -r '(.error // .).cause.code // "not_recorded"' 2> /dev/null) || CAUSE=not_recorded
-            [ -n "$CAUSE" ] || CAUSE=not_recorded ;;
+            [ -n "$CAUSE" ] || CAUSE=not_recorded
+            adopt_read_time "$id" "$out" ;;
         6) CAUSE="the write's outcome is unknown" ;;
         124) CAUSE="the retry ran past ${secs}s" ;;
         *) CAUSE="the retry exited $rc" ;;

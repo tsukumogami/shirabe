@@ -177,6 +177,22 @@ f=$(retry --identity "$QB" --retry-deadline 1)
 eq "  ... and --retry-deadline still sets it" "the retry ran past 1s" "$(jq -r .cause <<<"$f")"
 rm -f "$D/retry-delay"
 
+echo "== a longer read the retry asks for =="
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+echo 10 > "$D/retry-exit"
+jq -c '.error.retry + ["--read-timeout", "320"]' "$T/err.json" > "$D/retry-next"
+CLAUDE_CODE_SESSION_ID=h-owner retry > /dev/null
+jq -c '.error.retry + ["--read-timeout", "540"]' "$T/err.json" > "$D/retry-next"
+CLAUDE_CODE_SESSION_ID=h-owner retry > /dev/null
+eq "a retry that needs a longer read runs with it next time" "question answer $QA --in coordinate-x --call c1 --position 1 --read-timeout 320" "$(tail -1 "$KOTO_STORE/shirabe-calls")"
+eq "  ... and a longer one still is kept, its tries counted" "540 2" "$(key "$QA" | jq -r '"\(.owed.retry[-1]) \(.tries)"')"
+jq -c '.error.retry | .[9] = "2" | . + ["--read-timeout", "60"]' "$T/err.json" > "$D/retry-next"
+CLAUDE_CODE_SESSION_ID=h-owner retry > /dev/null
+eq "  ... but a retry that differs in anything else is not" "1 540" "$(key "$QA" | jq -r '"\(.owed.retry[9]) \(.owed.retry[-1])"')"
+
 echo "== withdrawn while owed =="
 fresh
 err_file "$QA" any
