@@ -822,11 +822,11 @@ by what it drives may live in a new or an existing suite.
 
 ## Known Limitations
 
-- A scope question can stay open after a recorded takeover when no session
-  dispatched the new manager, the worker that raised it has ended, and it names
-  no unit. `settle` refuses it for want of a unit, `--moot` is refused after a
-  takeover, and R17 doesn't pass the scope ground up. The manager's recorded
-  decision stands meanwhile.
+- A scope question can stay open after a recorded takeover when the worker that
+  raised it has ended, it names no unit, and no session dispatched the new manager
+  or its director isn't on the worker's dispatcher chain. `settle` refuses it for
+  want of a unit, `--moot` is refused to the new manager, and R17 doesn't pass the
+  scope ground up. The manager's recorded decision stands meanwhile.
 - The check on the way up reads declarations. A session that asks about a merge
   in prose and declares that it asks for no tactical decision gets through, and the
   director's return is what catches it.
