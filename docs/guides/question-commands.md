@@ -1036,13 +1036,29 @@ one session and another that isn't its raiser tries to settle it, the refusal
 says these commands are only for a session that continues that one.
 `outside-scope` reserves nothing.
 
+A question that waits on an anchor is passed up in the anchor's name. koto
+refuses the name of a run that took the anchor over, or that runs under it, so
+such a session acts with `--in <anchor>`:
+
+```bash
+shirabe question attempt --in <anchor> --what <question> --result undecided --basis <raiser>:<question id>
+shirabe question pass-up <identity> --in <anchor> --ground <ground> --attempt <attempt id>
+```
+
+The refusal says so, and puts the anchor in its pass-up command and in
+`moot_command`. koto may list the anchor as `anchor:<name>` or as
+`session:anchor-<id>`. Any other session leaves the question where it is: the
+commands aren't for it, though koto would take them from it, since it checks
+the name in `--in` and not who is behind it.
+
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to
 the new one (`koto session chain` links the two coordinators after a fenced
 takeover, not the raiser); the refusal then says koto doesn't show the entry's
 session above the settling one and still running in its own place. While the
 question still waits on the old coordinator, it also says its commands are only
-for a session that continues that one. The rest is the refusal the old
+for a session that continues that one, or, when it waits on that coordinator's
+anchor, that they take `--in <anchor>`. The rest is the refusal the old
 coordinator gets.
 
 One ground doesn't stop the settle: one recorded by a session above the
@@ -1063,8 +1079,11 @@ recorded it, since the raiser's origin doesn't name that one.
 
 The question's chains are the dispatch chains of its raiser, its addressee
 and each session that passed it up, followed up with `koto session origin` as
-far as the settling session, each session read once. They tell whether an
-entry was recorded at or below the settling session. No other entry's chain is
+far as the settling session, each session read once. Every settle of a recorded
+question but a `--moot` one makes this walk, whether or not a ground turns up:
+one `koto session origin` for each session read, and a read that fails stops
+the settle. The chains tell whether an entry was recorded at or below the
+settling session. No other entry's chain is
 walked: a long-running run collects dozens of anchors, and one walk per entry
 used to run out of the read budget before the settle could record. An entry
 costs one `koto decisions show`, eight at a time. When a ground turns up that

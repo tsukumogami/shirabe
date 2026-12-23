@@ -21,8 +21,9 @@ const MAX_CHAIN: usize = 64;
 pub const MAX_KEY: usize = 128;
 
 /// `session` and the sessions above it, following `koto session origin`'s
-/// dispatcher up to the first session nothing dispatched: the tree's root
-/// is the last element. A session koto doesn't hold ends the walk.
+/// dispatcher up to the first session nothing dispatched: `session` itself is
+/// the first element and the tree's root the last. A session koto doesn't hold
+/// ends the walk.
 pub fn dispatch_chain(session: &str) -> Result<Vec<String>, Failure> {
     let mut chain = vec![session.to_string()];
     let mut cur = session.to_string();
