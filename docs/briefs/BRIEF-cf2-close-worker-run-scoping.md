@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A coordinate manager records a unit as ended and then leaves its worker's
   koto run unfinished, because nothing in the skill closes it. A manager that
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -130,10 +130,10 @@ once. The exit stays closed because the pull request is open. The record
 now says the worker is gone, why the unit waits and what would end it,
 without the reviewer explaining anything.
 
-**A unit handled outside the run.** A person tells the manager they are
-taking a unit over by hand. When the unit can be closed, the manager closes
-it and the record carries the reason and who gave it. When it can't, the
-manager says what is missing, in terms the person can act on.
+**A unit handled outside the run.** The owner of the run tells the manager
+they are taking a unit over by hand. When the unit can be closed, the
+manager closes it and the record carries the reason and who gave it. When
+it can't, the manager says what is missing, in terms the owner can act on.
 
 ## Scope Boundary
 
@@ -142,7 +142,8 @@ manager says what is missing, in terms the person can act on.
 - Closing the worker's koto run once its unit is recorded as ended: the
   worker's own close first, the manager's cancel for a worker that is gone
   or can't, and where in the teardown it happens.
-- What a manager's own cancel does to the request leg, so that it resolves
+- What a manager's own cancel does to the result the manager was waiting
+  for from that worker, so that it resolves
   [#2912](https://github.com/tsukumogami/shirabe/issues/2912).
 - The wording of the skill's rule against cancelling a session the run
   didn't open, amended for a worker the manager dispatched.
