@@ -245,7 +245,7 @@ case "${1:-} ${2:-}" in
         # a run no other run replaced or was replaced by, the one stretch
         # holding only it.
         if [ -f "$D/chain/$3" ]; then cat "$D/chain/$3"; else
-            printf '{"stretches":[{"members":[{"name":"%s"}]}]}\n' "$3"
+            printf '{"stretches":[{"complete":true,"stop":null,"members":[{"name":"%s"}]}]}\n' "$3"
         fi
         ;;
     "session hierarchy")

@@ -683,19 +683,38 @@ while read -r g q by; do
     else fail "before a takeover, boss's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
 done < "$T/grounded.tsv"
 
-# boss passed this one up to top on a ground, and crew, which raised it, then
-# closes it on a decision of top's that covers it. boss stands above crew, so
-# its ground doesn't stop crew; koto checks the basis.
-a=$(grounded boss changes-scope --basis "crew:${ABOVE#*/}")
-"$SHIRABE" question pass-up "$ABOVE" --in boss --ground changes-scope --attempt "$a" >"$T/up.out" 2>&1 \
-    || fail "boss's pass-up: $(cat "$T/up.out")"
+# A dispatcher passes a question up to top on a ground, and its raiser then
+# closes it on a decision of top's that covers it. The dispatcher's ground
+# doesn't stop the raiser once koto calls the dispatcher's chain complete,
+# which it does only for a session newer than the first successor the store
+# recorded. boss is older than that; lead isn't.
 C_TOP=$(koto decisions record top --kind judgment --outcome settled --subject what="which store" --by session 2>/dev/null \
     | jq -r '.id // .decision.id // empty')
-"$SHIRABE" question settle "$ABOVE" --in crew --chosen SQLite --reason "top decided it" --basis "top:$C_TOP" \
-    >"$T/settle.out" 2>"$T/settle.err"
-RC=$?
+# past <identity> <raiser> <dispatcher>: pass it up from one, settle it in the other
+past() {
+    PASSED=$(grounded "$3" changes-scope --basis "$2:${1#*/}")
+    "$SHIRABE" question pass-up "$1" --in "$3" --ground changes-scope --attempt "$PASSED" >"$T/up.out" 2>&1 \
+        || fail "$3's pass-up: $(cat "$T/up.out")"
+    "$SHIRABE" question settle "$1" --in "$2" --chosen SQLite --reason "top decided it" --basis "top:$C_TOP" \
+        >"$T/settle.out" 2>"$T/settle.err"
+    RC=$?
+}
+past "$ABOVE" crew boss
+if holds changes-scope "boss:$PASSED"; then
+    pass "a ground above the raiser holds while koto can't say its session was never replaced"
+else
+    fail "crew's settle past boss's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+start spare
+start spare2 --continues spare --supersede --expect-state "$(koto status spare 2>/dev/null | jq -r .current_state)"
+start lead --dispatched-by top
+start hand --dispatched-by lead
+content "$T/g.json" "store hand" "Which store, with lead's ground above?"
+raise hand "$T/g.json" --attempt "$(attempt hand)"
+past "$(jq -r '.identity' "$T/raise.out")" hand lead
 if [ "$RC" -eq 0 ]; then pass "a raiser closes its question past a ground its dispatcher passed it up on"
-else fail "crew's settle past boss's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+else fail "hand's settle past lead's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
 
 BS=$(koto status boss 2>/dev/null | jq -r '.current_state')
 start boss2 --continues boss --supersede --expect-state "$BS"

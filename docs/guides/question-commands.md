@@ -1014,8 +1014,9 @@ the session closes it with the command the refusal names in `moot_command`
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so nothing in koto's record leads from the
-raiser to the new one; the refusal then says the entry's session isn't tied to
-the settling one, and is otherwise the refusal the old coordinator gets.
+raiser to the new one; the refusal then says koto doesn't show the entry's
+session standing above the settling one, and is otherwise the refusal the old
+coordinator gets.
 
 One ground doesn't stop the settle: one recorded by a session above the
 settling one on its own dispatch chain. A raiser needs this to close its own
@@ -1024,8 +1025,13 @@ up on a ground; koto still checks the basis. It applies only when koto shows
 both that the session is above and that it is still in its own place. A
 session another run continues, superseded or carried, or one that was
 cancelled, doesn't count, since it may be the run the settling session took
-over from. Neither does one whose place can't be read: the settle is then
-refused on the ground, as for any other session.
+over from. Neither does one whose place can't be read, or whose succession
+chain koto doesn't call `complete`: the settle is then refused on the ground,
+as for any other session. koto calls no chain complete in a store that has
+never recorded a successor, or in the cloud backend's local mirror, so there
+every reserved ground holds. It also holds against the raiser when the
+coordinator that took over recorded it, since the raiser's origin doesn't name
+that one. In each case the question is passed up.
 
 The question's chains are the dispatch chains of its raiser, its addressee
 and each session that passed it up, followed up with `koto session origin` as

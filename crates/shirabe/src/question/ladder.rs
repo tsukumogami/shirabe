@@ -639,8 +639,11 @@ fn dispatchers_of(session: &str) -> BTreeSet<String> {
 /// owner answer it already has, though its dispatcher passed the question up
 /// on a ground. A replaced run gets no exception, since it may be `session`'s
 /// own predecessor: a run can be dispatched by the one it takes over from.
-/// Whatever koto can't show, a failed read included, leaves the ground
-/// standing.
+/// Whatever koto can't show leaves the ground standing: a failed read, or a
+/// succession chain koto doesn't call complete, which is every chain in a
+/// store that never recorded a successor and in the cloud backend's mirror.
+/// The exception isn't limited to the raiser: any session below that one was
+/// left to koto before, and refusing it would guard nothing a takeover opens.
 ///
 /// Every counted entry costs one read, at most [`koto::READ_POOL`] at a time,
 /// and none costs a walk: the settling session's own chain is walked once,
@@ -885,7 +888,10 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             let place = if below {
                 format!("at or below {}", i.session)
             } else {
-                format!("in a session koto's record doesn't tie to {}", i.session)
+                format!(
+                    "in a session koto doesn't show standing above {}",
+                    i.session
+                )
             };
             return Err(Failure::refused(
                 "ground",

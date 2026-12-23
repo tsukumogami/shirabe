@@ -742,13 +742,16 @@ pub fn succession(session: &str) -> Result<Option<(Vec<String>, Vec<String>)>, S
 /// stretch. koto lists a member only once it has verified the hop to it (a
 /// hop it can't verify ends the stretch), so a `supersede` join between two
 /// listed members is a confirmed supersede. A `continues` join without the
-/// fence is no supersede. A koto with no `session chain` command, or a chain
-/// that doesn't name the session, gives an empty value.
+/// fence is no supersede. `complete` is koto's own word that nothing cut the
+/// stretch short; without it a successor may be missing, so the last member
+/// isn't known to be the newest. A koto with no `session chain` command, or a
+/// chain that doesn't name the session, gives an empty value.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Succession {
     pub superseded: Option<String>,
     pub successors: Vec<String>,
     pub members: Vec<String>,
+    pub complete: bool,
 }
 
 pub fn supersedes(session: &str) -> Result<Succession, Refused> {
@@ -795,6 +798,7 @@ fn succession_of(v: &Value, session: &str) -> Succession {
             superseded,
             successors,
             members: members.iter().filter_map(name).collect(),
+            complete: s.get("complete").and_then(Value::as_bool) == Some(true),
         };
     }
     Succession::default()
@@ -825,13 +829,14 @@ fn close_kind(session: &str) -> Result<Option<Option<String>>, Refused> {
         }))
 }
 
-/// Whether koto shows `session` still in its own place: no run continues or
-/// supersedes it, it is listed and not cancelled, and no carry names a run
+/// Whether koto shows `session` still in its own place: its chain is complete
+/// and no run continues or supersedes it, it is listed and not cancelled, and no carry names a run
 /// that took it over. `false` when koto's answers don't show it; an error
 /// when one of them can't be read. A caller that lets something through on
 /// this takes both as no.
 pub fn in_place(session: &str) -> Result<bool, Refused> {
-    if supersedes(session)?.members.last().map(String::as_str) != Some(session) {
+    let chain = supersedes(session)?;
+    if !chain.complete || chain.members.last().map(String::as_str) != Some(session) {
         return Ok(false);
     }
     match close_kind(session)? {

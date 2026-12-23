@@ -670,7 +670,7 @@ fn a_moot_close_with_no_ruling_is_refused_before_koto() {
 // A ground the settling session's chain doesn't reach
 
 /// The chain koto prints for `manager` and `manager2`, which superseded it.
-const TAKEN_OVER: &str = r#"{"stretches":[{"members":[{"name":"manager"},{"name":"manager2","joined_by":"supersede"}]}]}"#;
+const TAKEN_OVER: &str = r#"{"stretches":[{"complete":true,"stop":null,"members":[{"name":"manager"},{"name":"manager2","joined_by":"supersede"}]}]}"#;
 
 /// `setup_with` after `manager2` took `manager`'s place through koto's fence:
 /// `w2`'s origin still names `manager`, and `manager2` has none of its own.
@@ -807,7 +807,7 @@ fn a_reserved_ground_by_a_session_off_the_question_chains_refuses_the_settle() {
     assert_eq!(j["error"]["ground"], json!("changes-scope"));
     assert_eq!(j["error"]["recorded_by"], json!("sibling:000000000009"));
     let msg = j["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("doesn't tie to manager"), "{msg}");
+    assert!(msg.contains("doesn't show standing above manager"), "{msg}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
@@ -838,12 +838,12 @@ fn a_ground_above_the_session_refuses_once_the_session_that_recorded_it_was_repl
         (
             "superseded",
             "chain/director",
-            r#"{"stretches":[{"members":[{"name":"director"},{"name":"manager","joined_by":"supersede"}]}]}"#,
+            r#"{"stretches":[{"complete":true,"stop":null,"members":[{"name":"director"},{"name":"manager","joined_by":"supersede"}]}]}"#,
         ),
         (
             "continued",
             "chain/director",
-            r#"{"stretches":[{"members":[{"name":"director"},{"name":"director2","joined_by":"continues"}]}]}"#,
+            r#"{"stretches":[{"complete":true,"stop":null,"members":[{"name":"director"},{"name":"director2","joined_by":"continues"}]}]}"#,
         ),
         (
             "cancelled",
@@ -882,7 +882,30 @@ fn a_ground_counts_as_above_only_when_every_read_shows_it() {
             format!("{prefix}|bucket_unreachable|the bucket could not be reached\n"),
         )
     };
-    let cases: [(&str, (&str, String)); 9] = [
+    // koto prints a chain it couldn't follow to its end with exit 0, director
+    // last in it and the run that replaced it left out.
+    let cut = |stop: &str| {
+        (
+            "chain/director",
+            format!(
+                r#"{{"stretches":[{{"complete":false,"stop":"{stop}","members":[{{"name":"director"}}]}}]}}"#
+            ),
+        )
+    };
+    let cases: [(&str, (&str, String)); 13] = [
+        ("the chain is cut at a broken hop", cut("broken_hop")),
+        (
+            "the chain may miss an older successor",
+            cut("pointers_predate_record"),
+        ),
+        ("the chain read ran out of budget", cut("request_budget")),
+        (
+            "the chain doesn't say it is complete",
+            (
+                "chain/director",
+                r#"{"stretches":[{"members":[{"name":"director"}]}]}"#.to_string(),
+            ),
+        ),
         ("the origin read fails", fail("session origin manager")),
         (
             "manager has no recorded dispatcher",
@@ -969,7 +992,7 @@ fn after_a_second_takeover_the_newest_coordinator_is_refused_the_same_way() {
         for m in ["manager", "manager2", "manager3"] {
             s.write(
                 &format!("chain/{m}"),
-                r#"{"stretches":[{"members":[{"name":"manager"},{"name":"manager2","joined_by":"supersede"},{"name":"manager3","joined_by":"supersede"}]}]}"#,
+                r#"{"stretches":[{"complete":true,"stop":null,"members":[{"name":"manager"},{"name":"manager2","joined_by":"supersede"},{"name":"manager3","joined_by":"supersede"}]}]}"#,
             );
         }
         s
