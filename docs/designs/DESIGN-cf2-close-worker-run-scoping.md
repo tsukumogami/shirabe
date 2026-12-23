@@ -375,7 +375,7 @@ These things still go when an instance is removed, each for a stated reason:
 | commits whose changes are on the default branch | niwa compared the content with GitHub's current default branch |
 | commits on a branch GitHub has now, with an open pull request or none | niwa read the branch from GitHub, and nothing there is about to delete it |
 | commits a release names | a person made the release. niwa checked that a merged pull request's head holds them, unless the person recorded it as unchecked |
-| the job files: `state.json`, `timeline.jsonl` and the job's `tmp/` | the pass copied them to the archive first and checked its manifest. The transcript and the koto sessions stay where they are, and are archived too |
+| the job files: `state.json`, `timeline.jsonl` and the job's `tmp/` | the pass copied them to the archive first and checked its manifest. Any other file in the job's directory isn't copied; niwa's rule on job scratch, below, decides it. The transcript and the koto sessions stay where they are, and are archived too |
 | build trees in the job's `tmp/` (cargo targets, `node_modules`) | they can be built again, and the archive's `SKIPPED` lists each |
 
 A commit on a branch whose pull request was closed unmerged isn't in the
@@ -403,16 +403,18 @@ because niwa's rule doesn't count them as unique:
 
 A pattern the workspace lists as unique wins over the class a path would
 otherwise get. It has to match the path niwa looks at, and niwa takes some
-directories whole: with `notes/` ignored in a clone, or disposable outside
-one, `notes/` or `notes/**` keeps it and `notes/plan.md` doesn't. No pattern
+directories whole, its own under `.niwa/` among them: with `notes/` ignored in
+a clone, or disposable outside one, `notes/` or `notes/**` keeps it and
+`notes/plan.md` doesn't. No pattern
 keeps a commit only a reflog reaches. A tracked file
 with changes, a stash, and a read of a clone that fails each keep the instance.
 
 The pass already gets the rest and doesn't read it. Its first question to niwa
 on each plain ask is `niwa reap --verdict-only --json`, which removes nothing
 and lists each path with its class. `teardown-ask.sh` reads only the checks in
-that answer. This design doesn't start reading the paths, because the class
-wouldn't change what the manager does.
+that answer, which name the paths that are held. This design doesn't start
+reading the class of each path, because it wouldn't change what the manager
+does.
 
 These are niwa's rules, and a change to them belongs there. The brief is where
 a worker is told to commit what matters.
@@ -754,7 +756,8 @@ the teardown states' own edges do. It seals one word:
 | `close-late` | ten minutes passed, or the worker can't close | `teardown` |
 
 A unit that isn't ended passes through as it does today, with nothing asked
-and nothing cancelled. For a worker with no request leg, `check` reads the
+and nothing cancelled, until the cancel step: with a run still going, that
+step ends the pass there. For a worker with no request leg, `check` reads the
 close from koto's listing.
 
 `message --session <s>` writes `Close asked: <unit>; <dispatch>; <time>` to
@@ -931,8 +934,10 @@ errors are dropped, and it returns 0 when there is no jobs directory. Now a
 `state.json` it can't read, or a jobs directory that is missing or can't be
 listed, makes it return 2. Its callers (this pass, the handoff seal and the
 reconcile check) already take a 2 as a read that failed. The change is in the
-scan it shares with `wj_jobs_finished`, which then returns 2 there as well,
-where it returns 1 today; that function's callers treat the two alike.
+scan it shares with `wj_jobs_finished`, which then returns 2 as well. With no
+jobs directory it returns 1 today, and its callers treat the two alike. With one
+paired job finished and another's `state.json` unreadable it returns 0 today,
+so such a worker no longer counts as finished until the file can be read.
 
 niwa's listing isn't a source for the third. Its rows say an instance
 exists. Two fields say something about whether the session runs, and neither
@@ -946,9 +951,10 @@ A listed instance is therefore no sign of a live worker. There is no log of disp
 identity is the only trace.
 
 One of the first four facts that is false, missing or can't be read cancels
-nothing and ends that dispatch's part of the pass, with niwa not asked, the way
-an unreadable listing ends the pass
-today. So does a session listing that fails as a whole, whatever else is
+nothing and ends that dispatch's part of the pass, with niwa not asked. A job
+found running, at either read, ends it as `live`, so the phase is unchanged and
+nothing is queued. Any other ends it the way an unreadable listing ends the pass
+today, as a defect. So does a session listing that fails as a whole, whatever else is
 known. A fact does so only when there is a run to cancel. A missing
 dispatch id is the case that matters: the
 first fact can't hold without one. When koto lists no running run in the

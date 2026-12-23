@@ -500,7 +500,10 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   dispatched the worker (the identity kept on the row, in `coord/unit_dispatches/` or a
   leg key's dispatch id); the unit has ended (`lib_ended`); no session of the worker is
   running (Claude Code's job list and each job's `state.json`); the archive matches its
-  manifest. With a run still going, niwa isn't asked for that dispatch either. A worker niwa still lists, whose job has finished, has its run cancelled:
+  manifest. With a run still going, niwa isn't asked for that dispatch either. A job found
+  running ends the pass as `live`, with the phase unchanged and nothing queued, also when it
+  is a second job in the instance; the other failures end it as a defect. One case has a unit
+  that is still open with its run going. A worker niwa still lists, whose job has finished, has its run cancelled:
   niwa's listing says the instance exists, not that its session is live
 - [ ] The manifest's line for the run's own copy, under `koto/<run>/`, is read for each run:
   one without it isn't cancelled, and the others are
@@ -509,7 +512,8 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 - [ ] `wj_jobs_clear` returns 2, not 0, for a job's `state.json` it can't read and for a jobs
   directory that is missing or can't be listed, one case each. Nothing is cancelled then.
   The change is in the scan it shares with `wj_jobs_finished`, whose case with no jobs
-  directory goes from 1 to 2. A suite whose fixture has no jobs directory gets an empty one
+  directory goes from 1 to 2, with a new case where one paired job has finished and
+  another's `state.json` can't be read: 0 today, 2 after. A suite whose fixture has no jobs directory gets an empty one
 - [ ] With no dispatch id kept and no run going, that dispatch is archived and niwa is
   asked. With no dispatch id and a run still going, nothing is cancelled, niwa isn't asked,
   and that dispatch's part ends as one whose facts couldn't be read
@@ -761,7 +765,8 @@ issue here makes more units end.
 - [ ] For a landed unit whose worker's clone, on the unit's own branch, holds an untracked
   file the record doesn't name, the pass ends `kept` with exit 4: the file and the instance
   are still there, and the `Teardown kept:` entry names the file, which is read from the
-  held check's own `paths` in niwa's answer. The entry no longer speaks of accounting. The
+  held check's own `paths` in niwa's answer. Neither that entry nor the could-not-check
+  defect, which lists the remedies tried, speaks of accounting any more. The
   same for a stash, and for a commit on a branch whose pull request was closed unmerged
 - [ ] The cases of `teardown-defect_test.sh` that expect a forced ask are turned round or
   go with what they test. "a fully accounted held unit is discarded and its row retired"

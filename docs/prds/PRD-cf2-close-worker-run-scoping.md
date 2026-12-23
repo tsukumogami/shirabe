@@ -807,9 +807,9 @@ if it has one, is left open.
 
   A path that matches a pattern the workspace lists as unique is unique
   whatever else it matches, so a worker's file that matters and falls in one
-  of these has to be on that list. Where niwa takes an ignored or disposable
-  directory whole, the pattern has to match the directory and not only a file
-  in it. Commits only a reflog still reaches go too, and niwa doesn't judge
+  of these has to be on that list. Where niwa takes an ignored directory, a
+  disposable one or one of its own whole, the pattern has to match the
+  directory and not only a file in it. Commits only a reflog still reaches go too, and niwa doesn't judge
   them at all. The question the manager asks niwa first, `niwa reap
   --verdict-only --json`, lists each path with its class and removes nothing,
   but the manager reads only what is held.
