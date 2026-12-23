@@ -177,7 +177,10 @@ or open. Without intent, an Active PLAN is refused with a redirect to
 **Owned-PR lookup.** Every PR lookup `/scope` makes goes through
 `${CLAUDE_PLUGIN_ROOT}/skills/execute/scripts/held/held-own.sh`, the one
 shared ownership filter, called unchanged; `/scope` has no lookup of
-its own. Its results map to `/scope`'s steps in one place:
+its own. Each of those lookups names the head branch with `held_branch_name`
+(`held-lib.sh`), the rule the publish pushes under: a local `session/<hex>`
+branch is `docs/<topic>`, and any other branch is itself. Its results map to
+`/scope`'s steps in one place:
 
 | `held-own.sh` | Publish (`publish-scoping-pr.sh`) | `executed_report` |
 |---------------|-----------------------------------|-------------------|

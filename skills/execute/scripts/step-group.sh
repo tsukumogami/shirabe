@@ -404,8 +404,8 @@ cmd_next() {
         [ "$(state_of "$s")" = conflict ] && held="$held $s"
         find_child "$session" "$s"
         # Until the children it waits on have ended, a step isn't due: koto
-        # lists no child for it yet, or, after a leftover of an earlier run
-        # stood in for one of them, lists its child too early. Once they have
+        # lists no child for it yet, or, on koto 0.59.x after a leftover of an
+        # earlier run stood in for one of them, lists its child too early. Once they have
         # ended, a step with no child is reported.
         ok=1
         for dep in $(deps_of "$s" "$tasks"); do
