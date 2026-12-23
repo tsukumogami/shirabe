@@ -10,7 +10,9 @@
 # attempts close together making one write; an answer's retry held for the
 # harness session it belongs to; a question withdrawn while owed; a koto read
 # that fails or times out leaving the row as it was; a write koto doesn't
-# confirm, recorded once a later read does; --end with a reason. Every koto
+# confirm, recorded once a later read does; an answer no longer read can
+# record asking a person; a pass held under ten minutes with several slow
+# answers owed; a pass killed partway; --end with a reason. Every koto
 # and shirabe call is a stand-in's, on a scratch store and a scratch HOME.
 #
 # Usage: bash skills/coordinate/scripts/owed-answer_test.sh
@@ -192,6 +194,72 @@ eq "  ... and a longer one still is kept, its tries counted" "540 2" "$(key "$QA
 jq -c '.error.retry | .[9] = "2" | . + ["--read-timeout", "60"]' "$T/err.json" > "$D/retry-next"
 CLAUDE_CODE_SESSION_ID=h-owner retry > /dev/null
 eq "  ... but a retry that differs in anything else is not" "1 540" "$(key "$QA" | jq -r '"\(.owed.retry[9]) \(.owed.retry[-1])"')"
+
+echo "== no longer read left to ask for =="
+jq -c '.error.retry + ["--read-timeout", "540"]' "$T/err.json" > "$D/retry-next"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "an answer the longest read can't record needs a person" needs_person "$(jq -r .state <<<"$f")"
+case "$(next_of "$QA")" in *"koto owner trust"*) ok "  ... its row says what they can do" ;; *) bad "  ... its row says what they can do" "$(next_of "$QA")" ;; esac
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry --retry-deadline 1)
+eq "  ... and still does after a reconcile pass's short attempt" needs_person "$(jq -r .state <<<"$f")"
+rm -f "$D/retry-exit" "$D/retry-next"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "  ... until a retry records it" "recorded []" "$(jq -r .state <<<"$f") $(rows)"
+
+echo "== several slow answers in one pass =="
+# Each may take 575 seconds, and the first takes 12 of the pass's 595.
+fresh
+for q in "$QA" "$QB"; do
+    err_file "$q" harness_session h-owner
+    jq -c '.error.retry += ["--read-timeout", "540"]' "$T/err.json" > "$T/answer.json"
+    bash "$OA" --session "$SR" --add "$T/answer.json" > /dev/null 2>&1
+    hist "$q" true
+done
+echo 12 > "$D/retry-delay"
+echo 1 > "$D/retry-exit"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+first=$(jq -r 'select(.tries == 1) | .identity' <<<"$f")
+second=$(jq -r 'select(.reason | startswith("not tried")) | "\(.identity) \(.state) \(.tries)"' <<<"$f")
+eq "a retry that doesn't fit in the pass isn't started" "1 $QA $QB owed 0" "$(answers) $first $second"
+rm -f "$D/retry-delay" "$D/retry-exit"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "  ... and the next pass takes it first, then the other" "$QB recorded,$QA recorded" "$(jq -r '"\(.identity) \(.state)"' <<<"$f" | paste -sd, -)"
+
+echo "== a pass killed partway =="
+# killed_pass [all]: a pass killed once its retry has started; "all" kills
+# the question command with it.
+killed_pass() {
+    local p n=0
+    CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry > /dev/null 2>&1 &
+    p=$!
+    while [ "$(answers)" != 1 ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+    [ "${1:-}" != all ] || pkill -KILL -P "$p" 2> /dev/null
+    kill -KILL "$p" 2> /dev/null
+    wait "$p" 2> /dev/null
+}
+fresh
+err_file "$QA" harness_session h-owner
+jq -c '.error.retry += ["--read-timeout", "320"]' "$T/err.json" > "$T/answer.json"
+bash "$OA" --session "$SR" --add "$T/answer.json" > /dev/null 2>&1
+hist "$QA" true
+stored=$(key "$QA" | jq -c .owed)
+echo 60 > "$D/retry-delay"
+killed_pass all
+eq "a pass killed during its retry leaves the answer owed" "[{\"item\":\"$QA\",\"who\":\"$SR\"}]" "$(rows)"
+eq "  ... with the retry it had, and the cut-off as its cause" "$stored the attempt was cut off" "$(key "$QA" | jq -r '"\(.owed | tojson) \(.cause)"')"
+rm -f "$D/retry-delay"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "  ... and the next pass records it with that same retry" "recorded 2 1" "$(jq -r .state <<<"$f") $(answers) $(grep '^question answer' "$KOTO_STORE/shirabe-calls" | sort -u | grep -c .)"
+# The question command can outlive the pass that started it, and record.
+fresh
+bash "$OA" --session "$SR" --add "$T/answer.json" > /dev/null 2>&1
+hist "$QA" true
+echo 3 > "$D/retry-delay"
+killed_pass
+n=0
+while [ "$(jq -r .open "$D/history/$(printf '%s' "$QA" | tr '/' '_').json")" = true ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "  ... or finds what the killed one's command recorded, and writes nothing" "already_answered 1 []" "$(jq -r .state <<<"$f") $(answers) $(rows)"
 
 echo "== withdrawn while owed =="
 fresh

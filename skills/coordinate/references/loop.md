@@ -509,7 +509,11 @@ write. Two attempts close together, one from the turn and one from a pass,
 make one write: each takes a lock on the question, and the second finds it
 answered. A retry that keeps failing leaves the row standing, its tries and
 last cause in the reconcile report's Ongoing rows, with a Next line saying the
-owner has nothing to do. Never re-run the command by hand, and never ask the
+owner has nothing to do. Once a retry has asked for the longest read there is
+and still isn't recorded, the row reads `needs_person`: the report lists it as
+blocked on the owner, its Next says what they can do, and the retries go on.
+One wait turn's retries take ten minutes at most, so allow the call that long;
+a retry that doesn't fit is left for the next wait, which takes it first. Never re-run the command by hand, and never ask the
 owner again while the row stands.
 
 An answer's retry belongs to the session the owner answered in: koto takes it

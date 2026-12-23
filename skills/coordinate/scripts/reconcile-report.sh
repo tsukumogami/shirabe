@@ -174,7 +174,8 @@
 #                  fact is the pass's retry (owed-answer.sh --retry --json):
 #                  {kind: owed, status: ok|not_verified, state:
 #                  recorded|already_answered|owed|unconfirmed|
-#                  waiting_session|withdrawn, tries, cause, reason, read_at}
+#                  waiting_session|withdrawn|needs_person, tries, cause,
+#                  reason, read_at}
 #   answers[]      optional: Standing answer rows citing a question,
 #                  {identity, what, owed (an owed-answer row covers it),
 #                  koto: the question read, as for decisions}
@@ -726,6 +727,7 @@ def changes_of($written):
       else "no recommendation recorded" + $why end;
   def answer_unit: "answer to `" + .identity + "`";
   def owed_done: .fact != null and (.fact.status // "") == "ok" and (.fact.state == "recorded" or .fact.state == "already_answered");
+  def owed_needs_person: .fact != null and (.fact.status // "") == "ok" and .fact.state == "needs_person";
   .owner_answers = [.owed_answers[] | select(owed_done)
       | answer_unit + ": " + (if .fact.state == "recorded" then "recorded in koto by this pass" else "koto already held it" end) + "; its Work row left"]
   # A question the owner has answered, with that answer owed to koto, waits on
@@ -742,6 +744,10 @@ def changes_of($written):
        | {kind: "Blocked on you", unit: .question, session: null, pr: null,
           status: ("decide" + (if qunread then "; " + unread_note(.koto) else "" end)),
           next: rec_cell}]
+    # An owner answer the longest read still cannot record: the owner acts.
+    + [.owed_answers[] | select(owed_needs_person)
+       | {kind: "Blocked on you", unit: answer_unit, session: null, pr: null,
+          status: "answered; koto could not finish the read that records it (tries \(.fact.tries // 0))", next: .next}]
     # CI that GitHub never started waits on whoever holds the account.
     + [.holdings[] | select(.next_code == "not_run") | row("Blocked on you")]
     + [.side_effects[] | select(.action == "merge" and .code == "not_confirmed")
@@ -758,7 +764,7 @@ def changes_of($written):
           status: ("closed in koto" + (if (.koto.outcome // "") != "" then " (" + .koto.outcome + ")" else "" end)),
           next: "the record settles it at its next decision step"}]
     # An owner answer koto has not recorded yet: owed, retried, never dropped.
-    + [.owed_answers[] | select(owed_done | not)
+    + [.owed_answers[] | select((owed_done or owed_needs_person) | not)
        | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
           status: ("owner answered; not recorded in koto"
                    + (if .fact != null and (.fact.status // "") == "ok" then

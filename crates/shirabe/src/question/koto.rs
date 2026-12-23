@@ -314,7 +314,8 @@ static OFFERED: OnceLock<bool> = OnceLock::new();
 /// reads: asked once per process, from `koto decisions show --help`, and
 /// only of a koto newer than [`DEADLINE_UNOFFERED_THROUGH`]. The ask is
 /// held to the same bound as any other call (`bound_now`), so under [`by`]
-/// it spends the shared budget rather than adding to it. A koto whose
+/// it spends the shared budget rather than adding to it, unless a combined
+/// read run [`outside`] that budget is the first to ask. A koto whose
 /// version was not read, or whose help can't be read in time, is taken not
 /// to.
 fn deadline_offered() -> bool {

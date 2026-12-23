@@ -539,6 +539,10 @@ t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"
 grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 4, last koto_timeout) | nothing to do: your answer (keep) is kept and will be recorded when koto answers; tries 3, last koto_timeout |" <<<"$t" \
   && ok "an owed answer whose retry keeps failing stays owed and is shown" \
   || bad "an owed answer whose retry keeps failing stays owed and is shown" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"needs_person","tries":3,"cause":"koto_partial","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -q "^| Blocked on you | answer to" <<<"$t" && ! grep -q "^| Ongoing | answer to" <<<"$t" \
+  && ok "an owed answer that needs a person is blocked on the owner, once" \
+  || bad "an owed answer that needs a person is blocked on the owner, once" "$t"
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"recorded","read_at":"t"}')" '.owed_answers = $o' | render)
 grep -q "^| Ongoing | answer to" <<<"$t" && bad "an owed answer recorded by this pass leaves the table" "$t" \
   || { grep -qF -e "- answer to \`$QID\`: recorded in koto by this pass" <<<"$t" \
