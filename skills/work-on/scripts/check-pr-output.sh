@@ -153,6 +153,9 @@
 #           the line never lets a skipped check read as a passed one. That
 #           mention doesn't name the command as failed: one that failed in
 #           attempt n and was skipped in the next is named for both;
+#         - no command reads as a pass it didn't make: `<id>` followed by
+#           `passed` is refused for a failed command before the line reaches
+#           attempt n+1, and for a skipped one after it;
 #         - no absolute path (a token starting / or ~/ after the line's start,
 #           whitespace, a backtick, (, [, =, or a quote, or a drive-letter
 #           path): log paths stay out of the body, which may be public.
@@ -932,6 +935,19 @@ $LN[0] as $lines
           | if ($L | spans | any(.[]; . == $id)) then empty
             elif ($L | index($id)) != null then "the re-run line for \($what) has command id \($id) outside a code span; write it in backticks"
             else "the re-run line for \($what) names no failed command \($id); add its id in a code span" end),
+         # Attempt n is what the line says before its last "attempt n+1",
+         # and the next result is what it says after.
+         (($L | gsub("\\s+"; " ") | ascii_downcase) as $T
+          | "attempt \($n + 1)" as $sep
+          | ($T | rindex($sep)) as $at
+          | (if $at == null then $T else $T[:$at] end) as $before
+          | (if $at == null then "" else $T[$at:] end) as $after
+          | ($ids[] as $id
+             | if ($before | index("`\($id | ascii_downcase)` passed")) != null
+               then "the re-run line for \($what) says command \($id) passed in attempt \($n), where it did not; write what it did: `\($id)` failed, or timed out" else empty end),
+            ($skipped[] as $id
+             | if ($after | index("`\($id | ascii_downcase)` passed")) != null
+               then "the re-run line for \($what) says command \($id) passed in attempt \($n + 1), which skipped it; write only: `\($id)` skipped" else empty end)),
          (if $reason == "" then empty
           elif ($L | spans | any(.[]; . == $reason)) then empty
           elif ($L | clean | index($reason)) != null then "the re-run line for \($what) has its reason outside a code span; write it in backticks"

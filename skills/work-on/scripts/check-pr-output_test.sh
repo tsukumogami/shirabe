@@ -1768,6 +1768,17 @@ rr_case "--rerun-record: a skipped mention does not name the same command's fail
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `unit` skipped.')
 run --rerun-record --session s-skipself
 rr_case "--rerun-record: a command named as failed and then as skipped passes" 0 "records every verification re-run"
+# A pass that didn't happen, claimed for the failed command or a skipped one.
+rr_skip s-skip 0
+FAKE_GH_BRANCH_JSON=$(rr_body 'Re-run attempt 1 at `fedcba9`: `unit` passed; reason `flaky "net" test`; attempt 2 passed, `signoff` skipped.')
+run --rerun-record --session s-skip
+rr_case "--rerun-record: a failed command called passed is refused" 1 "says command unit passed in attempt 1"
+FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `signoff` skipped, `signoff` passed.')
+run --rerun-record --session s-skip
+rr_case "--rerun-record: a command called both skipped and passed is refused" 1 "says command signoff passed in attempt 2"
+FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `unit` passed, `signoff` skipped.')
+run --rerun-record --session s-skip
+rr_case "--rerun-record: the failed command's real pass in the next attempt is accepted" 0 "records every verification re-run"
 rr_skip s-skip 1
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_LINE")
 run --rerun-record --session s-skip
