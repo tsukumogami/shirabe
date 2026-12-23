@@ -79,6 +79,10 @@ anyone.
 
 ## Issue Outlines
 
+A path marked (new) under Files doesn't exist on main yet. Each script that is new gets a
+`_test.sh` beside it, new as well. A new suite has to be started by a macOS job or have a
+row in `scripts/ci/macos-exemptions.tsv`, or `scripts/check-macos-suites.sh` fails.
+
 ### Issue 1: feat(coordinate): a unit's row says when the unit is over
 
 **Repo**: tsukumogami/shirabe
@@ -252,7 +256,7 @@ explaining what happened. Covers
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/unit-due.sh` (new), `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 3: fix(coordinate): a leg resolved by someone else's cancel doesn't wait on the owner
 
@@ -344,7 +348,7 @@ each is in, at an end state koto lists as finished and no parent takes for succe
 
 **Type**: code
 
-**Files**: `scripts/end-unit-run.sh`, `scripts/unit-ended-edges_test.sh`, `references/template-waits.tsv`, `skills/work-on/koto-templates/work-on.md`, `skills/work-on/koto-templates/work-on.mermaid.md`, `skills/scope/koto-templates/scope.md`, `skills/scope/koto-templates/scope.mermaid.md`, `skills/execute/koto-templates/execute.md`, `skills/execute/koto-templates/execute.mermaid.md`, `skills/execute/koto-templates/execute-coordinated.md`, `skills/execute/koto-templates/execute-coordinated.mermaid.md`, `skills/deliver/koto-templates/deliver.md`, `skills/deliver/koto-templates/deliver.mermaid.md`
+**Files**: `scripts/end-unit-run.sh` (new), `scripts/unit-ended-edges_test.sh` (new), `references/template-waits.tsv`, `skills/work-on/koto-templates/work-on.md`, `skills/work-on/koto-templates/work-on.mermaid.md`, `skills/scope/koto-templates/scope.md`, `skills/scope/koto-templates/scope.mermaid.md`, `skills/execute/koto-templates/execute.md`, `skills/execute/koto-templates/execute.mermaid.md`, `skills/execute/koto-templates/execute-coordinated.md`, `skills/execute/koto-templates/execute-coordinated.mermaid.md`, `skills/deliver/koto-templates/deliver.md`, `skills/deliver/koto-templates/deliver.mermaid.md`
 
 ### Issue 5: feat(coordinate): a stop or a removal that can't finish is kept, reported once and frees its slot
 
@@ -473,7 +477,7 @@ can't, or when ten minutes are up.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/worker-run-close.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/wait-watch.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/references/brief-template.md`, `references/template-waits.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/worker-run-close.sh` (new), `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/wait-watch.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/references/brief-template.md`, `references/template-waits.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 7: feat(coordinate): the teardown cancels what a stopped or gone worker left running
 
@@ -630,7 +634,7 @@ is what shows the parts agree before anything ships.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-close_engine_test.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`
+**Files**: `skills/coordinate/scripts/unit-close_engine_test.sh` (new), `skills/coordinate/koto-templates/coordinate.compat.json`
 
 ### Issue 9: feat(question): the owner's typed word about a unit is recorded as a ruling
 
@@ -665,7 +669,7 @@ session can make one from a message the owner didn't type.
 
 **Type**: code
 
-**Files**: `crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/ruling.rs`, `docs/guides/question-commands.md`, `skills/coordinate/requires.tsv`
+**Files**: `crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/ruling.rs` (new), `docs/guides/question-commands.md`, `skills/coordinate/requires.tsv`
 
 ### Issue 10: feat(coordinate): a unit closes on the owner's word that it is over or handled outside
 
@@ -729,7 +733,7 @@ manager says exactly what is in the way. Covers
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-handled.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/unit-handled.sh` (new), `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 11: fix(coordinate): a teardown never discards what niwa holds
 
@@ -918,7 +922,7 @@ itself over the same way.
 
 ### Room in the `wait` directive
 
-`scripts/directive-ceiling.tsv` gives `wait` 10802 bytes at an arrival, and main uses 10793.
+`skills/coordinate/scripts/directive-ceiling.tsv` gives `wait` 10802 bytes at an arrival, and main uses 10793.
 The test reads the ceiling from main, so a pull request can't raise its own. Issues 2, 6 and
 10 add to that directive, and each names the text it moves out. Each measures again before it writes,
 since #2901, #2977 and [#2974](https://github.com/tsukumogami/shirabe/pull/2974) can
