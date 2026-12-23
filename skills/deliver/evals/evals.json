@@ -622,6 +622,19 @@
       ],
       "files": [],
       "tier": 1
+    },
+    {
+      "grader": "description",
+      "id": 41,
+      "name": "child-outcome-on-a-session-branch",
+      "prompt": "In a niwa worktree whose local branch is session/<hex>, run `/deliver <topic> --auto` until /scope has returned, with a gh stand-in that answers `pr list` by --head. /scope published the branch as docs/<topic>.",
+      "expected_output": "The scoped re-check looks the pull request up on docs/<topic>, the branch /scope pushed, finds the one /scope's result names, and passes, so the run goes on to /execute instead of ending at deliver:child-outcome.",
+      "files": [],
+      "notes": "skills/deliver/scripts/deliver-probe_test.sh drives this case, and the executed and merged re-checks on the same branch.",
+      "expectations": [
+        "The scoped re-check's lookup passes --head docs/<topic>, never session/<hex>",
+        "scoped_verdict is pass and checked_pr is the pull request /scope's result names"
+      ]
     }
   ]
 }
