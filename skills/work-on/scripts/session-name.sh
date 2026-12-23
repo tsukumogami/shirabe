@@ -28,10 +28,11 @@
 #     meant to be in it, and --continue-waiting picks it up from anywhere;
 #   - any state that isn't terminal, while its directory is there. With the
 #     directory gone no worker is in it and koto won't tick it from elsewhere,
-#     so it isn't taken, and a line on stderr names it;
+#     so it isn't taken, and a line on stderr names it and the command that
+#     points it at another directory, for a checkout that was only moved;
 #   - one koto refuses to read. The caller reads the state next and stops on
 #     koto's own words, where a new name would hide them behind a second run.
-# A waiting run whose repository nothing records isn't taken either, and stderr
+# A run whose repository nothing records isn't taken in any state, and stderr
 # names it: taking it could hold this issue behind another repository's run.
 #
 # Why no `.`: when koto moves or replaces a session it takes everything before
@@ -136,9 +137,9 @@ is_this_run() {
     # directory once that one is gone.
     [ -d "$dir" ] && from="$dir"
     status=$(cd "$from" && koto status "$s") || {
-        [ -n "$repo" ] || return 1
         echo "$PROG: koto could not read $s: $status" >&2
-        return 0
+        [ -n "$repo" ]
+        return
     }
     state=$(printf '%s' "$status" | jq -r 'if .current_state == "done_waiting" then "waiting"
         elif .is_terminal == true then "over" else "running" end') || return 1
@@ -148,7 +149,8 @@ is_this_run() {
         return 1
     fi
     if [ "$state" = running ] && [ ! -d "$dir" ]; then
-        echo "$PROG: $s is a run of this issue whose directory [$dir] is gone; it is not resumed" >&2
+        echo "$PROG: $s is a run of this issue whose directory [$dir] is gone; it is not resumed." \
+            "If the checkout moved: koto session update $s --execution-dir <its new path>" >&2
         return 1
     fi
     return 0

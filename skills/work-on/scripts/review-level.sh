@@ -393,8 +393,9 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 #
 # 3 is exactly the refusal with code session_unlocated and reason
 # no_local_copy: this host has no copy of the name and this directory's prefix
-# has none either, but another directory's prefix does (names carry no repo,
-# so another directory's earlier run of the same issue claims it). It is still
+# has none either, but another directory's prefix does: a run of the same issue
+# from another checkout of the repository, or a name without a repository in it
+# (`task_<slug>`, or `issue_<N>` from before session-name.sh). It is still
 # a failed read, and every caller but `level` treats it as one; see cmd_level.
 # A second entry in `locations` is a live session the name was moved to, so
 # that refusal stays 2.
