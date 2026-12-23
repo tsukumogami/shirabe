@@ -424,7 +424,8 @@ outcome it serves.
   with the commit it was at, and one item in the next report says the same
   and that no worker is on it. The manager merges, closes and deletes none
   of it. What happens to that work later doesn't reopen the unit or hold
-  its row in the record. A pull request opened after the record was written,
+  its row in the record. A pull request opened from the unit's branch after the
+  record was written,
   which it therefore doesn't name, stops the manager before it cancels the
   worker's run or asks for its instance to be removed.
 - **R21** (O1;
@@ -901,6 +902,10 @@ if it has one, is left open.
   branch, and nothing tells it from the ones before. The unit lands once the
   plan is deleted. Until then the reconcile report names it, and it can also be
   closed when its worker is gone or on the owner's word.
+- **A plan file with an unusual name can end its unit early, once.** A manager
+  on an earlier release may have given a worker a plan with several pull
+  requests whose file isn't named `PLAN-*.md`. If that worker is still running
+  at the upgrade, its first merge records the unit as landed.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although

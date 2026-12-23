@@ -203,7 +203,8 @@ manager's side reads this.
 - [ ] `reconcile-report.sh` names, on a line of its own with the reason, each row the DESIGN
   says nothing else names: no match or several by Verified head, the same-day `/execute` row
   of a takeover, and a merge older than a passed `dispatch_check` that sent nothing. It names a
-  row whose merge left its PLAN on the default branch the same way, with the PLAN's path
+  row whose merge left its PLAN on the default branch the same way, with the PLAN's path, and one
+  whose PLAN can't be determined
 - [ ] A landed or ended unit never appears as executing, in the progress view, in the
   pick facts or in the reconcile report, which keeps a phase list of its own and reads
   a phase it doesn't know as `executing`, not verified
@@ -294,7 +295,8 @@ explaining what happened. Covers
   branch name and not by head, and refuse an open pull request it doesn't name. One case
   for each. The seal and the pass, which list only merged pull requests today, get one more
   case each: one pull request merged and another opened after the entry. The pass refuses
-  before it cancels anything. A named pull request that merges later doesn't hold the row, and the retiring
+  before it cancels anything. In one more, the linked pull request is in another repository than
+  the row's, with nothing open, and both go on. A named pull request that merges later doesn't hold the row, and the retiring
   entry says it merged
 - [ ] With one pull request merged onto the default branch and another open, a gone
   worker's unit reads `landed` and the entry names the open one

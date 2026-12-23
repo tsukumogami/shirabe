@@ -1004,12 +1004,12 @@ unreadable. It never changes whether the merge itself is confirmed, and the
 phase stays. The second line of the table names such a unit once the test says
 its merge finished it.
 
-Besides a unit whose PLAN stayed, three finished ones can keep an open phase with nothing in that table to name
+Besides a unit whose PLAN stayed and one whose PLAN can't be determined, three finished ones can keep an open phase with nothing in that table to name
 them: one whose merge matches no pull request, or several, by its Verified
 head; an `/execute` one merged on its dispatch day before a takeover, with no
 dispatch in any log; and one whose merge is older than a passed
 `dispatch_check` that sent nothing in the end. No work is lost, and the row
-holds no slot. `reconcile-report.sh` names each on a line of its own, with
+holds no slot. `reconcile-report.sh` names each of the five on a line of its own, with
 the reason, and it closes when its worker is gone or a decision is cited.
 
 So the worker of a `scoping-ahead` unit can still be sent its execution, which
@@ -1450,7 +1450,8 @@ unit has merged. With one merged they list no open one, so a worker that opened
 another would lose its run. Both now list the unit's open pull requests in every
 case, and the pass does so before its first cancel. They find them as the exit
 does (`up_unit_prs`), by the linked cell and the row's branch, so one opened from another
-branch isn't seen. Each of the three accepts what the unit's latest off-path entry
+branch isn't seen. The repository they give it is the linked pull request's when the row
+has one, as the seal does today, which can differ from the row's own. Each of the three accepts what the unit's latest off-path entry
 names, by pull request number or branch name and not by head, since the
 pass's own act may push the worker's last commits there. `--retire` also
 refuses, today, a unit that reads `ended` after a merge onto the default
