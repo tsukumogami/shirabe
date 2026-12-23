@@ -325,8 +325,8 @@ outcome it serves.
 - **R16** (O5). No outcome in R13 or R14 raises a question, opens a hold or
   waits on an answer, whether the escalation target is a session or a
   person. The manager's next pick runs as if the teardown had finished.
-- **R17** (O5, O6). After any outcome in R13 or R14 the worker no longer
-  counts against the cap, and the manager dispatches its next unit when one
+- **R17** (O5, O6). After any outcome in R13 or R14 for an ended unit, the
+  worker no longer counts against the cap, and the manager dispatches its next unit when one
   is ready and a slot is free. This holds for a worker whose stop was
   refused too: a unit recorded as ended is not counted, whatever niwa lists
   for its worker.
@@ -367,8 +367,8 @@ outcome it serves.
   submits the off-path event for it and not the ordinary merge event.
 - **R24** (O2;
   [#2959](https://github.com/tsukumogami/shirabe/issues/2959)). When the
-  owner of the run, in a turn they typed to the manager, says a unit is
-  handled outside the run, the manager records that decision itself and
+  owner of the run, in a turn they typed to the manager, names a unit and
+  says it is handled outside the run, the manager records that decision itself and
   runs the exit. Where the exit's other checks pass, the unit closes, and
   the record carries the owner's reason, that the owner gave it, and the
   route it arrived by. The owner records nothing themselves.
