@@ -40,8 +40,8 @@ use super::attempt::GROUNDS;
 use super::content::holds_secret;
 use super::koto::{self, History};
 use super::{
-    check_identity, check_name, check_recipient_resolves, default_recipient, lifecycle, name_ok,
-    parse_recipient, recipient_string, run_mode, Failure, Instead, OWNER,
+    check_identity, check_name, lifecycle, name_ok, parse_recipient, pass_up_recipient,
+    recipient_string, run_mode, Failure, OWNER,
 };
 
 /// The ground a coordinator may give when a question is merely outside the
@@ -239,17 +239,17 @@ pub fn pass_up(i: &PassUp) -> Result<Value, Failure> {
             ),
         ));
     }
-    // The session's own recorded dispatcher, or person:owner for a session
-    // nothing dispatched. A chain whose dispatcher can't answer, with no live
-    // one above it, is refused unless --to names the owner.
+    // The session's own dispatcher, which koto holds, or person:owner for a
+    // session nothing dispatched. A chain whose dispatcher can't answer, with
+    // no live one above it, is refused unless --to names the owner.
     let target = match i.to {
-        None => default_recipient(i.session, Instead::PassUp)?.0,
+        None => pass_up_recipient(i.session)?,
         Some(t) => {
             let r = parse_recipient(t)?;
             let above = if r == owner() {
                 r.clone()
             } else {
-                default_recipient(i.session, Instead::PassUp)?.0
+                pass_up_recipient(i.session)?
             };
             if r != owner() && r != above {
                 return Err(Failure::refused(
@@ -266,7 +266,6 @@ pub fn pass_up(i: &PassUp) -> Result<Value, Failure> {
             format!("--ground {OUTSIDE_SCOPE} passes up only to a coordinator: a question merely outside the brief is the coordinator's to settle, not the owner's"),
         ));
     }
-    check_recipient_resolves(&target)?;
     let h = History::read(i.identity)?;
     if !h.open() {
         return Err(Failure::refused(

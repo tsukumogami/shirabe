@@ -24,6 +24,12 @@
 #     still lists it once, below, waiting on director (koto 0.48.1 keeps a
 #     passed-up question listed along its raise chain; on an older koto, as
 #     the entry floor job runs, manager no longer lists it)
+#   unheld link: a run held by an anchor and linked by hand to a name koto
+#     holds nothing for passes up, with no --to, to the anchor its holding
+#     anchor was dispatched from, which answers it; --to the unheld name or
+#     another session is refused. With a second link to a run koto holds, the
+#     question goes to that run whichever link was written first, and with
+#     two such links written after the wrong one it is refused
 #   a need addressed to manager (recorded with koto decisions record) is
 #     refused with an attempt and passes up to director with none
 #   unseen: the owner's answer to w3's question, given in w1, is listed unseen
@@ -588,6 +594,85 @@ if [ "$RC" -eq 1 ] && [ "$(jq -r '.error.field' "$T/oraise.out")" = to ] \
     pass "a chain with no live dispatcher is refused (exit 1) naming --to, nothing recorded"
 else
     fail "the orphan raise exited $RC: $(cat "$T/oraise.out" "$T/oraise.err")"
+fi
+
+# --- a run linked by hand to a name koto holds nothing for -------------------
+
+# anchor <harness id> [<dispatching anchor>] -> its name
+anchor() {
+    KOTO_DISPATCHER_ANCHOR=${2:-} koto session anchor open --harness-session="$1" --source=startup 2> "$T/anchor.err" \
+        | sed -n 's/^anchor=//p'
+}
+# linked <session> <name...>: a run held by $A_WORK, linked to each name in
+# turn, holding one question addressed to it. The question is in QID, the
+# run's own undecided attempt at it in LA.
+linked() {
+    local s=$1 n
+    shift
+    KOTO_ANCHOR=$A_WORK start "$s"
+    for n in "$@"; do
+        koto session link "$s" --dispatched-by "$n" > /dev/null 2> "$T/link.err" \
+            || { fail "koto session link $s --dispatched-by $n: $(cat "$T/link.err")"; return 1; }
+        # Links are ordered by the second they were written in.
+        sleep 1.1
+    done
+    start "$s-worker" --dispatched-by "$s"
+    raise "$s-worker" "$s" "Which store should $s use?" || return 1
+    run attempt question attempt --in "$s" --what "which store $s uses" --result undecided --basis "$s-worker:$QN"
+    LA=$(jq -r '.id // empty' "$T/attempt.out")
+    [ "$RC" -eq 0 ] && [ -n "$LA" ] || { fail "$s's attempt exited $RC: $(cat "$T/attempt.out" "$T/attempt.err")"; return 1; }
+}
+up() { run passup question pass-up "$QID" --in "$1" --ground outside-scope --attempt "$LA" ${2:+--to "$2"}; }
+said() { cat "$T/passup.out" "$T/passup.err"; }
+
+A_LEAD=$(anchor harness-lead) && [ -n "$A_LEAD" ] || { fail "anchor open: $(cat "$T/anchor.err")"; finish; }
+A_WORK=$(anchor harness-work "$A_LEAD") && [ -n "$A_WORK" ] || { fail "anchor open: $(cat "$T/anchor.err")"; finish; }
+# The run that did dispatch them, held by the leading anchor. koto takes a
+# recipient only from the raiser's own tree, whose root is that anchor.
+KOTO_ANCHOR=$A_LEAD start lead-run
+KOTO_ANCHOR=$A_LEAD start lead-other
+
+if linked seat lead_seat-1a2b3c4d; then
+    for to in session:lead_seat-1a2b3c4d "anchor:$A_WORK" session:director; do
+        up seat "$to"
+        if [ "$RC" -eq 1 ] && [ "$(jq -r '.error.field' "$T/passup.out")" = to ] && [ "$(addressee "$QID")" = session:seat ]; then
+            pass "a run linked to a name koto doesn't hold: --to $to is refused, the question where it was"
+        else
+            fail "pass-up --to $to exited $RC: $(said)"
+        fi
+    done
+    up seat
+    if [ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = "anchor:$A_LEAD" ]; then
+        pass "  ... and with no --to it goes to the anchor its holding anchor was dispatched from"
+    else
+        fail "seat's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
+    fi
+    run settle question settle "$QID" --in "$A_LEAD" --chosen SQLite --reason "One file beside the runner is enough."
+    history "$QID"
+    if [ "$RC" -eq 0 ] && [ "$(jq -r .open "$T/history.json")" = false ]; then
+        pass "  ... which answers it"
+    else
+        fail "settle at $A_LEAD exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    fi
+fi
+
+if linked wrongfirst lead_seat-1a2b3c4d lead-run; then
+    up wrongfirst
+    [ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = session:lead-run ] \
+        && pass "linked first to a name koto doesn't hold and then to its dispatcher, it passes up to that dispatcher" \
+        || fail "wrongfirst's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
+fi
+if linked rightfirst lead-run lead_seat-1a2b3c4d; then
+    up rightfirst
+    [ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = session:lead-run ] \
+        && pass "linked to them in the other order, it passes up to that dispatcher too" \
+        || fail "rightfirst's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
+fi
+if linked twoheld lead_seat-1a2b3c4d lead-run lead-other; then
+    up twoheld
+    [ "$RC" -eq 1 ] && [ "$(addressee "$QID")" = session:twoheld ] \
+        && pass "with two links koto holds after the wrong one, the pass-up is refused" \
+        || fail "twoheld's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
 fi
 
 # An ordinary live dispatcher is still the recipient.

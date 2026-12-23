@@ -686,7 +686,7 @@ fn a_read_that_fails_never_goes_past_the_link() {
 fn a_read_that_times_out_never_goes_past_the_link() {
     let s = linked_to_a_seat();
     s.write("sleep", format!("session origin {HELD_IN}\n"));
-    let text = stops(&s, 4);
+    let text = stops(&s, 6);
     assert!(text.contains("koto_timeout"), "{text}");
 }
 

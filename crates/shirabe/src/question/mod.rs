@@ -1096,6 +1096,16 @@ fn standing(d: &str, deadline: Instant) -> Standing {
 /// falls back to person:owner then: the chain had a dispatcher, and the owner
 /// isn't it. An anchor dispatcher is taken as koto names it.
 fn default_recipient(session: &str, instead: Instead) -> Result<(String, bool), Failure> {
+    dispatcher_walk(session, None, instead)
+}
+
+/// [`default_recipient`]'s walk. `first`, when given, is taken as the run
+/// that dispatched `session`, in place of the one koto's origin names.
+fn dispatcher_walk(
+    session: &str,
+    mut first: Option<&str>,
+    instead: Instead,
+) -> Result<(String, bool), Failure> {
     let deadline = Instant::now() + WALK_BUDGET;
     let mut at = session.to_string();
     // Every session whose origin the walk has read, so a cycle ends it.
@@ -1114,8 +1124,15 @@ fn default_recipient(session: &str, instead: Instead) -> Result<(String, bool), 
         }
         seen.push(at.clone());
         hops += 1;
-        let o = koto::run(&["session", "origin", "--", &at])?;
-        let origin = o.get("origin").cloned().unwrap_or(Value::Null);
+        let origin = match first.take() {
+            Some(d) => {
+                json!({"state": "dispatched", "dispatcher": d, "dispatcher_kind": "workflow"})
+            }
+            None => koto::run(&["session", "origin", "--", &at])?
+                .get("origin")
+                .cloned()
+                .unwrap_or(Value::Null),
+        };
         let state = origin.get("state").and_then(Value::as_str).unwrap_or("");
         match state {
             "dispatched" => {
@@ -1245,6 +1262,158 @@ fn recipient_name(recipient: &str) -> Option<(&str, bool)> {
     name_ok(name).then_some((name, anchor))
 }
 
+/// Whether koto holds a session or anchor named `name`. Only koto's own
+/// not-found answer counts as no; any other failed read is an error.
+fn holds(name: &str) -> Result<bool, Failure> {
+    match koto::run(&["session", "origin", "--", name]) {
+        Ok(_) => Ok(true),
+        Err(r) if r.not_found() => Ok(false),
+        Err(r) => Err(r.into()),
+    }
+}
+
+/// The context keys koto keeps a run's links under, each ending in the
+/// linked name.
+const DISPATCHED_BY: &str = "koto/links/dispatched-by/";
+const HELD_BY: &str = "koto/links/held-by/";
+
+/// Where a pass-up from `session` goes: [`default_recipient`], or the
+/// dispatcher found past a link of the run's own to a name koto holds
+/// nothing for, a harness session's name written by hand, say.
+///
+/// koto's readers disagree about a run with two dispatched-by links
+/// (tsukumogami/koto#1192). This one follows `koto session origin`: the
+/// dispatcher it names is the recipient whenever koto holds it, whatever
+/// else the run links to. Only when koto answers that it holds no session or
+/// anchor of that name, and the run's own link is what gave it, is another
+/// looked for:
+///
+/// - the run's one other dispatched-by link to a name koto holds, judged by
+///   the same walk as any dispatcher. With two or more, koto's origin says
+///   nothing about which is right, so none is taken, by order or by name;
+/// - with no such link, the dispatcher named by the origin of the anchor
+///   holding the run. Every anchor holding it has to name the same one.
+///
+/// Whatever is found, koto has to hold it. Anything else is refused, and a
+/// read that fails or times out is an error, so nothing is recorded on a
+/// guess. The refusal offers only person:owner, the one other recipient a
+/// pass-up takes.
+fn pass_up_recipient(session: &str) -> Result<String, Failure> {
+    let (named, _) = default_recipient(session, Instead::PassUp)?;
+    let Some((unheld, _)) = recipient_name(&named) else {
+        return Ok(named);
+    };
+    if holds(unheld)? {
+        return Ok(named);
+    }
+    let refuse = |why: String| {
+        Failure::refused(
+            "to",
+            format!(
+                "the recipient {named} resolves to no koto session or anchor: koto holds none named {unheld}, and {why}; nothing was recorded: give --to person:{OWNER}"
+            ),
+        )
+        .with("recipient", json!(named))
+    };
+
+    let listed = koto::run(&["context", "list", "--", session])?;
+    let Some(keys) = listed
+        .as_array()
+        .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+    else {
+        return Err(refuse(format!("{session}'s links could not be read")));
+    };
+    let linked = |kind: &str| -> Vec<&str> {
+        keys.iter()
+            .filter_map(|k| k.strip_prefix(kind))
+            .filter(|n| name_ok(n))
+            .collect()
+    };
+
+    let dispatchers = linked(DISPATCHED_BY);
+    if !dispatchers.contains(&unheld) {
+        return Err(refuse(format!("no link of {session}'s own names it")));
+    }
+    let mut held = Vec::new();
+    for d in dispatchers {
+        if d != unheld && holds(d)? {
+            held.push(d);
+        }
+    }
+    let found = match held[..] {
+        [] => holding_dispatcher(session, &linked(HELD_BY)).map_err(|e| match e {
+            NoDispatcher::Read(f) => f,
+            NoDispatcher::Why(why) => refuse(why),
+        })?,
+        [d] => dispatcher_walk(session, Some(d), Instead::PassUp)?.0,
+        _ => {
+            return Err(refuse(format!(
+                "{session} links to more than one dispatcher koto does hold ({})",
+                held.join(", ")
+            )))
+        }
+    };
+    match recipient_name(&found) {
+        Some((name, _)) if holds(name)? => Ok(found),
+        _ => Err(refuse(format!(
+            "the dispatcher found past it, {found}, is not one koto holds either"
+        ))),
+    }
+}
+
+/// Why [`holding_dispatcher`] found none: a failed read, or what it read.
+enum NoDispatcher {
+    Read(Failure),
+    Why(String),
+}
+
+/// The one dispatcher that the origins of `anchors`, the anchors holding
+/// `session`, name.
+fn holding_dispatcher(session: &str, anchors: &[&str]) -> Result<String, NoDispatcher> {
+    let mut found: Vec<String> = Vec::new();
+    for a in anchors {
+        let o = match koto::run(&["session", "origin", "--", a]) {
+            Ok(o) => o,
+            Err(r) if r.not_found() => {
+                return Err(NoDispatcher::Why(format!(
+                    "koto does not hold {a}, the anchor holding {session}, either"
+                )))
+            }
+            Err(r) => return Err(NoDispatcher::Read(r.into())),
+        };
+        let field = |k: &str| o.pointer(&format!("/origin/{k}")).and_then(Value::as_str);
+        // An anchor's origin is its own (`via` is the anchor) and names an
+        // anchor. Anything else is a session that is no anchor, or a reply
+        // cut short.
+        match field("dispatcher") {
+            Some(d)
+                if field("state") == Some("dispatched")
+                    && field("dispatcher_kind") == Some("anchor")
+                    && o.get("via").and_then(Value::as_str) == Some(*a)
+                    && name_ok(d) =>
+            {
+                let r = format!("anchor:{d}");
+                if !found.contains(&r) {
+                    found.push(r);
+                }
+            }
+            _ => {
+                return Err(NoDispatcher::Why(format!(
+                    "the origin of {a}, which holds {session}, names no dispatcher"
+                )))
+            }
+        }
+    }
+    match found.len() {
+        0 => Err(NoDispatcher::Why(format!("no anchor holds {session}"))),
+        1 => Ok(found.remove(0)),
+        _ => Err(NoDispatcher::Why(format!(
+            "the anchors holding {session} name different dispatchers ({})",
+            found.join(", ")
+        ))),
+    }
+}
+
 /// Refuse a `session:` or `anchor:` recipient that koto holds no session or
 /// anchor for. Nothing would ever read as that question's addressee, so no
 /// session's answer could count for it and it would stay open for good. A
@@ -1254,17 +1423,16 @@ fn check_recipient_resolves(recipient: &str) -> Result<(), Failure> {
     let Some((name, _)) = recipient_name(recipient) else {
         return Ok(());
     };
-    match koto::run(&["session", "origin", "--", name]) {
-        Ok(_) => Ok(()),
-        Err(r) if r.not_found() => Err(Failure::refused(
-            "to",
-            format!(
-                "the recipient {recipient} resolves to no koto session or anchor: koto holds none named {name}, so no session could answer the question; nothing was recorded. Give the koto session or anchor name, not an instance or harness name"
-            ),
-        )
-        .with("recipient", json!(recipient))),
-        Err(r) => Err(r.into()),
+    if holds(name)? {
+        return Ok(());
     }
+    Err(Failure::refused(
+        "to",
+        format!(
+            "the recipient {recipient} resolves to no koto session or anchor: koto holds none named {name}, so no session could answer the question; nothing was recorded. Give the koto session or anchor name, not an instance or harness name"
+        ),
+    )
+    .with("recipient", json!(recipient)))
 }
 
 /// Whether the session or anchor a question waits on can still answer it:
