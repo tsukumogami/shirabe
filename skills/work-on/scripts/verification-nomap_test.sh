@@ -17,9 +17,10 @@
 #   - a workflow whose on: block reaches the change resolves to hosted-ci
 #     (exit 0) and records the workflow; the trigger forms it reads (a list,
 #     a flow list, types, branches, branches-ignore, paths, paths-ignore, a
-#     `!` pattern, a quoted "on", a shape it can't follow) each reach or don't
-#     as GitHub would; pull_request_target never reaches, since its run usually
-#     checks out the base branch;
+#     `!` pattern, a quoted "on") each reach or don't as GitHub would; a shape
+#     it can't follow never reaches, since its filters may leave the change
+#     out, and neither does pull_request_target, since its run usually checks
+#     out the base branch;
 #   - with no workflow that reaches it, the entry point resolves to local
 #     (exit 1), in the order Makefile test target, scripts/test.sh, go.mod,
 #     Cargo.toml, package.json test script; npm's placeholder and a Makefile
@@ -231,17 +232,20 @@ wfcase paths-hit hosted-ci "on:\n  pull_request:\n    paths: ['src/**']\n" src/f
 wfcase paths-miss none "on:\n  pull_request:\n    paths: ['src/**']   # code only\n" top.txt docs/d.md
 wfcase paths-ignore-all none "on:\n  pull_request:\n    paths-ignore: ['docs/**', '*.txt']\n" top.txt docs/d.md
 wfcase paths-ignore-some hosted-ci "on:\n  pull_request:\n    paths-ignore: ['docs/**']\n" top.txt docs/d.md
-wfcase flow-mapping hosted-ci 'on: {pull_request: {branches: [nope]}}\n' top.txt
+# A trigger the reader can't parse doesn't count, even one that would start: its
+# filters may leave the change out, so the checks run here instead.
+wfcase flow-mapping none 'on: {pull_request: {branches: [nope]}}\n' top.txt
 wfcase target-mapping none 'on: {pull_request_target: {}}\n' top.txt
 wfcase target-mapping-lines none 'on: {\n  push: {},\n  pull_request_target: {}\n  }\njobs:\n  a:\n    if: github.event_name == '"'pull_request'"'\n' top.txt
 wfcase target-list-lines none 'on: [\n  pull_request_target\n  ]\n' top.txt
-wfcase mapping-lines hosted-ci 'on: {\n  push: {},\n  pull_request: {}\n  }\n' top.txt
-wfcase mapping-first-column hosted-ci 'on: {\npull_request: {}\n}\n' top.txt
-wfcase mapping-quoted-hash hosted-ci 'on: {push: {branches: ["a #b"]}, pull_request: {}}\n' top.txt
+wfcase mapping-lines none 'on: {\n  push: {},\n  pull_request: {}\n  }\n' top.txt
+wfcase mapping-first-column none 'on: {\npull_request: {}\n}\n' top.txt
+wfcase mapping-quoted-hash none 'on: {push: {branches: ["a #b"]}, pull_request: {}}\n' top.txt
 wfcase target-value none 'on: {pull_request_target: {paths: ["ci/pull_request.sh"]}}\n' ci/pull_request.sh
 wfcase both-mapping none 'on: {pull_request: {paths: ["src/**"]}, pull_request_target: {}}\n' top.txt
 wfcase both-inline-filter none 'on:\n  pull_request: {paths: ["src/**"]}\n  pull_request_target:\n' top.txt
-wfcase inline-filter hosted-ci 'on:\n  pull_request: {paths: ["src/**"]}\n' top.txt
+wfcase inline-filter none 'on:\n  pull_request: {paths: ["src/**"]}\n' top.txt
+wfcase filter-lines none 'on:\n  pull_request:\n    paths: [\n      "src/**"\n    ]\n' top.txt
 wfcase second-event none "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n" top.txt
 
 echo "--- a workflow file that is not YAML by name is not read"

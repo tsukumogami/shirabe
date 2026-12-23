@@ -1123,7 +1123,7 @@ A check that ran here counts only for the commit it ran on. Whenever the head is
 commit, whoever added it, and after a rebase or a force-push too, run here again every check
 the change now selects that no hosted job covers. The gate compares the two heads; it can't
 tell whether those checks ran again. A run that left no check to a hosted job isn't read by
-this gate at all, so there nothing holds it for a commit somebody else pushed.
+this gate at all, so there nothing holds it for a later commit, whoever pushed it.
 
 Only runs that `pull_request` started count. One that `pull_request_target` started usually
 checks out the base branch, so its pass says nothing about the change, and it is neither a

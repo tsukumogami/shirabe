@@ -5920,7 +5920,8 @@ run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
   command`, and the pull request's hosted CI is its build of record. A repository
   with no verification map, or one that selects nothing for the change, resolves
   here too when a pull-request workflow at the merge-base reaches the change (one
-  only `pull_request_target` starts doesn't count).
+  only `pull_request_target` starts doesn't count, nor one whose trigger the plan
+  can't parse).
 - **Something runs here** (exit 1) otherwise: the run goes to `verification_ready`,
   and on your go to `verification`. When the plan resolves local, it runs the map's selection here. When it resolves
   hosted-ci with some commands placed `local_only`, it starts only those, and the
@@ -6825,7 +6826,10 @@ unreadable check, since a person who can see it, or a token that can read
 checks, is what settles it. Never strip or swap the token to read checks.
 
 While checks are still running the state holds on `ci_passing`; tick again once
-they finish. If the gate fails, fix what you can, push, and submit
+they finish. If the gate fails, fix what you can. Before you push, run again here
+every check the change now selects that no hosted job covers, whatever
+`verification_plan` resolved to: a check that ran here counts only for the commit
+it ran on, and no gate can tell that it didn't see the fix. Then push and submit
 `ci_outcome: failing_fixed`: the run comes back to this state, and the gates
 re-check CI on the new push.
 If unresolvable, submit `ci_outcome: failing_unresolvable` with rationale.

@@ -243,7 +243,7 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   reaches the change makes hosted CI the build of record, with the reason
   `no verification map: hosted CI is the build of record`; one only
   `pull_request_target` starts doesn't count, since its run usually checks out the
-  base branch. Otherwise the
+  base branch, and neither does one whose trigger the plan can't parse. Otherwise the
   repository's own test entry point (a Makefile `test` target, `scripts/test.sh`,
   `go.mod`, `Cargo.toml` or a `package.json` test script) runs here in the map's
   place. With neither, the plan resolves `none`: the run goes on through

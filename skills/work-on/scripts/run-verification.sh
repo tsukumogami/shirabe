@@ -221,9 +221,8 @@
 #         - a pull-request workflow at the merge-base reaches the change (its
 #           pull_request trigger admits the target branch and the changed
 #           paths, and raises the default activity types; a trigger it can't
-#           parse counts as reaching when it names pull_request and not
-#           pull_request_target, which never counts, since its run usually
-#           checks out the base branch):
+#           parse doesn't count, and neither does pull_request_target, since
+#           its run usually checks out the base branch):
 #           `hosted-ci` (exit 0), reason `no verification map: hosted CI is
 #           the build of record`, the workflow in the record's `workflow`;
 #         - otherwise, a test entry point (see --start step 4): `local`
@@ -2063,12 +2062,11 @@ carry() {
 # pull_request trigger and "<event>\t<filter>\t<value>"
 # for each value of its types, branches, branches-ignore, paths and
 # paths-ignore filters (a filter with no value yet is "<event>\t<filter>\t").
-# A shape this reader doesn't follow (a flow mapping, a tab indent, an
-# indentation it can't place) prints only "unparsed", which counts as reaching,
-# when the block names pull_request and not pull_request_target. Any other prints
-# nothing: `on: {pull_request_target: {}}` has no pull_request run, and beside a
-# pull_request whose filters can't be read, the pull_request_target run could be
-# the only one.
+# A shape this reader doesn't follow (a flow mapping, a tab indent, a
+# filter list spread over lines in brackets, an indentation it can't place)
+# prints nothing, so the workflow doesn't count as reaching: its filters may
+# leave the change out, and a green check of another workflow would then stand
+# for the tests nobody ran.
 # shellcheck disable=SC2016 # an awk program: its $names are awk's
 NOMAP_ON_AWK='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
@@ -2083,9 +2081,6 @@ function keyof(s) { sub(/:.*$/, "", s); return unq(s) }
 function valof(s) { if (index(s, ":") == 0) return ""; return trim(substr(s, index(s, ":") + 1)) }
 function isev(s) { return s == "pull_request" }
 function row(s) { rows = rows s "\n" }
-function has(s, w) { return s ~ ("(^|[^A-Za-z0-9_-])" w "([^A-Za-z0-9_-]|$)") }
-function names(s) { if (has(s, "pull_request")) named = 1; if (has(s, "pull_request_target")) target = 1 }
-function depth(s,   t, n) { t = s; n = gsub(/[[{]/, "", t); t = s; return n - gsub(/[]}]/, "", t) }
 function flow(s, e, k,   n, a, i, v) {
     s = trim(s)
     if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { bad = 1; return }
@@ -2097,19 +2092,12 @@ function flow(s, e, k,   n, a, i, v) {
         else row(e "\t" k "\t" v)
     }
 }
-BEGIN { rows = ""; bad = 0; named = 0; target = 0; open = 0; inblk = 0; inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
+BEGIN { rows = ""; bad = 0; inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
 {
     line = $0
     sub(/\r$/, "", line)
     if (line ~ /^[ \t]*(#|$)/) next
-    raw = line
     sub(/[ \t]+#.*$/, "", line)
-    # A # inside quotes is no comment, so a quoted line is searched whole.
-    if (raw !~ /"/ && index(raw, q) == 0) raw = line
-    # Inside a flow collection the trigger line left open, which may go on
-    # in the first column.
-    if (open > 0) { names(raw); open += depth(line); next }
-    if (inblk && line ~ /^[ \t]/) names(raw)
     if (line ~ /^ *\t/) { if (inon) bad = 1; next }
     match(line, /^ */)
     ind = RLENGTH
@@ -2117,11 +2105,8 @@ BEGIN { rows = ""; bad = 0; named = 0; target = 0; open = 0; inblk = 0; inon = 0
     if (ind == 0) {
         inon = 0; ev = ""; key = ""
         k = keyof(body)
-        inblk = (k == "on" || k == "true")
-        if (!inblk) next
+        if (k != "on" && k != "true") next
         rest = valof(body)
-        names(raw)
-        if (rest ~ /^[[{]/) open = depth(rest)
         if (rest == "") { inon = 1; onind = -1; next }
         if (substr(rest, 1, 1) == "[") flow(rest, "", "")
         else if (substr(rest, 1, 1) == "{") bad = 1
@@ -2167,10 +2152,7 @@ BEGIN { rows = ""; bad = 0; named = 0; target = 0; open = 0; inblk = 0; inon = 0
     }
     bad = 1
 }
-END {
-    if (!bad) printf "%s", rows
-    else if (named && !target) print "unparsed"
-}'
+END { if (!bad) printf "%s", rows }'
 
 # Whether the on: lines above reach this change: a trigger with no types
 # filter, or one listing an event a pull request from this run raises
@@ -2182,18 +2164,15 @@ END {
 NOMAP_REACH_JQ="${CIAJ_FILTER_JQ:-}"'
 def raised: ["opened", "synchronize", "reopened", "ready_for_review"];
 split("\n") | map(select(length > 0) | split("\t")) as $rows
-| if any($rows[]; .[0] == "unparsed") then true
-  else
-    ([$rows[] | select(.[1] == "on") | .[0]] | unique) as $events
-    | any($events[]; . as $e
+| ([$rows[] | select(.[1] == "on") | .[0]] | unique) as $events
+  | any($events[]; . as $e
         | ([$rows[] | select(.[0] == $e and .[1] != "on")] | group_by(.[1])
            | map({key: .[0][1], value: [.[] | (.[2] // "") | select(. != "")]}) | from_entries) as $f
         | (($f | has("types") | not) or any($f.types[]; . as $t | raised | index([$t]) != null))
           and (($f | has("branches") | not) or ($f.branches | admits($target)))
           and (($f | has("branches-ignore") | not) or ($f["branches-ignore"] | admits($target) | not))
           and (($f | has("paths") | not) or any($changed[]; . as $c | $f.paths | admits($c)))
-          and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | admits($c) | not)))
-  end'
+          and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | admits($c) | not)))'
 
 # nomap_changed: sets CHANGED, the change's paths as a JSON array, when it is
 # not set yet. Returns 1 when they can't be listed.
@@ -2205,10 +2184,11 @@ nomap_changed() {
 # nomap_workflow: sets NOMAP_WF to the first workflow at the merge-base whose
 # on: block reaches this change through pull_request (NOMAP_REACH_JQ), or to ""
 # when none does. pull_request_target is passed over: its run usually checks
-# out the base branch, so its pass says nothing about the change. A workflow directory that can't
-# be listed, a file that can't be read, an on: block the reader doesn't
-# follow that names pull_request alone of the two, and a root without ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a head that
-# gets no checks comes back through ci_monitor's zero-checks edge.
+# out the base branch, so its pass says nothing about the change. An on: block
+# the reader doesn't follow doesn't count either. A workflow directory that
+# can't be listed, a file that can't be read, and a root without
+# ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a
+# head that gets no checks comes back through ci_monitor's zero-checks edge.
 nomap_workflow() {
     local list path text lines target
     NOMAP_WF=""
@@ -2228,7 +2208,7 @@ nomap_workflow() {
             *) continue ;;
         esac
         text=$(git -C "$ROOT" show "$MB:$path") || { NOMAP_WF="$path (could not be read)"; return 0; }
-        lines=$(printf '%s\n' "$text" | awk -v q="'" "$NOMAP_ON_AWK") || lines=unparsed
+        lines=$(printf '%s\n' "$text" | awk -v q="'" "$NOMAP_ON_AWK") || lines=""
         # The changed list goes in on stdin, being too long for an argument on
         # a change of a few thousand files; an on: block never is.
         if printf '%s\n' "$CHANGED" | jq -ne --arg target "$target" --arg lines "$lines" \
@@ -2972,9 +2952,9 @@ twin_windows() {
 # pull request's head and passed. Returns 0 when each did, 1 when one can't any
 # more and has been out of reach for the start window, so its check has to run
 # here, and 2, which holds the run, for everything else: a job still to come,
-# one that failed, one inside its window, a HEAD the pull request doesn't
-# have, or a read that failed. PLACED and
-# CTX_VALUE are --twins' reads of the plan.
+# one that failed, one inside its window, a HEAD that isn't the pull request's
+# head, or a read that failed. PLACED and CTX_VALUE are --twins' reads of the
+# plan.
 #
 # The jobs come from the placements: a declared twin is its row's first
 # `hosted` entry, the one placement used, and an inferred one its placement's
