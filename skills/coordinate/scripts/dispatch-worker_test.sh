@@ -1987,6 +1987,73 @@ for bad in false '"true"' 1 null; do
 done
 fi
 
+if section "work-on" "--rebrief for a fix after the topic was dispatched again with no leg"; then
+# A report-only re-brief stamps the leg's key; the topic is then dispatched
+# again on a PLAN, which takes no leg, so no later leg supersedes the stamp. A
+# fix re-brief naming an issue must not take the stamped leg: its owner is the
+# earlier dispatch's run, and fix-round.sh would refuse the new worker's round
+# as another run's. The stamp is out of effect when it is dated before the
+# holding's date, or, inside one day, when its key and the holding name
+# different workers.
+INPUT_WORKON=$(jq -c '.entry_point = "work-on" | .entry_args = ["#12"]' <<<"$INPUT_DELIVER")
+W1_HID=0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d W1_DID="0a1b2c3d-""0000-4000-8000-00000000000a"
+W2_HID=9f8e7d6c5b4a439281706f5e4d3c2b1a W2_DID="9f8e7d6c-""0000-4000-8000-00000000000b"
+# row_identity: the holding read back with the identity kept beside it, as
+# state-holding.sh --read prints it.
+row_identity() {
+    jq -c --slurpfile i "$ST/identity/plugin-api.json" '.identity = $i[0]' "$ST/rows/plugin-api.json" >"$T/r" && mv "$T/r" "$ST/rows/plugin-api.json"
+}
+# moved_off: a /work-on worker on leg req_1, moved to the message path by a
+# report-only re-brief today.
+moved_off() {
+    reset "$INPUT_WORKON"
+    export NIWA_HELP=json NIWA_HID=$W1_HID NIWA_DID=$W1_DID NIWA_INST="ws+$NIWA_NAME"
+    run >/dev/null 2>&1
+    row_identity
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -c '.child = "issue_12" | .opened = "2026-01-01T09:00:00Z"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+    jq -c '.report_only = true' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+    run --rebrief >/dev/null 2>&1
+    jq -c 'del(.report_only)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+}
+# on_plan <case>: the topic's holding ends and it is dispatched again on a PLAN.
+on_plan() {
+    rm -f "$ST/rows/plugin-api.json" "$ST/ctx/report_topic"; printf '[]' >"$ST/sessions.json"
+    jq -c '.entry_args = ["docs/plans/PLAN-plugin-api.md"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+    export NIWA_HID=$W2_HID NIWA_DID=$W2_DID
+    run >/dev/null 2>&1
+    eq  "$1: dispatched again, on the message path" "dispatched message" "$(row dispatch_status) $(row return_path)"
+}
+# fix_rebrief: the fix re-brief naming an issue; OWNER is the new leg's.
+fix_rebrief() {
+    printf 'plugin-api' >"$ST/ctx/report_topic"
+    jq -c '.entry_args = ["#34"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+    : >"$ST/calls.log"
+    run --rebrief >"$T/o" 2>"$T/e"; RC=$?
+    OWNER=$(grep '^koto request create' "$ST/calls.log" | sed 's/.*--with-data //; s/ --requested-by .*//' | jq -r '.inputs.owner_run // ""' 2>/dev/null)
+}
+moved_off
+on_plan "a stamp from an earlier day"
+jq -c '.rebriefed = "2026-01-01T10:00:00Z"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+fix_rebrief
+eq  "a stamp from an earlier day: the fix re-brief goes out, exit 0" 0 "$RC"
+eq  "a stamp from an earlier day: the earlier run owns nothing" "" "$OWNER"
+eq  "a stamp from an earlier day: as with no stamp, the worker reports by message" message "$(row return_path)"
+moved_off
+on_plan "a stamp from the same day"
+row_identity
+fix_rebrief
+eq  "a stamp from the same day, another worker: the fix re-brief goes out, exit 0" 0 "$RC"
+eq  "a stamp from the same day, another worker: the earlier run owns nothing" "" "$OWNER"
+eq  "a stamp from the same day, another worker: the worker reports by message" message "$(row return_path)"
+# The same worker, never dispatched again: the stamp is in effect.
+moved_off
+fix_rebrief
+eq  "a current stamp: the fix re-brief goes out, exit 0" 0 "$RC"
+eq  "a current stamp: the new leg names the worker's run" issue_12 "$OWNER"
+unset NIWA_HELP NIWA_HID NIWA_DID NIWA_INST
+fi
+
 if section "work-on" "a leg-bound /work-on worker re-dispatched on a PLAN: the spent request is abandoned"; then
 # open_leg gives a /work-on worker on a PLAN path no leg. A request still open
 # under the topic is abandoned all the same, so a re-leg that lands on the

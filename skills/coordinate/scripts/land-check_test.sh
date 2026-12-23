@@ -612,6 +612,25 @@ eq "a stamp dated the holding's dispatch day is read" "permit 12 $H" "$(token)"
 rebriefed_case w "$(bt_round)"
 dispatched_on 2026-09-27
 eq "a stamp older than the holding's dispatch is stale: no-evidence" no-evidence "$(token >/dev/null; reason)"
+# Dispatched again the same day, the dates can't tell: the ids the key and the
+# holding keep of their workers can. Dispatch ids are compared when both have
+# one, else session ids; with no id on both sides the stamp stays in effect.
+# workers <key-ids> <holding-identity>: both as JSON objects.
+workers() {
+    rebriefed_case w "$(bt_round)"
+    dispatched_on 2026-09-26
+    jq -c --argjson i "$1" '. + $i' "$T/key" > "$T/key3"
+    "$KOTO_BIN" context add "$S" legs/req-left/work-on --from-file "$T/key3"
+    jq -c --argjson i "$2" '.[0].identity = $i' "$BT_STATE/holdings" > "$T/h" && mv "$T/h" "$BT_STATE/holdings"
+}
+workers '{"harness_id": "aaaa1111", "dispatch_id": "d-1"}' '{"session_id": "bbbb2222", "dispatch_id": "d-2"}'
+eq "a same-day stamp of another worker is stale: no-evidence" no-evidence "$(token >/dev/null; reason)"
+workers '{"harness_id": "aaaa1111"}' '{"session_id": "bbbb2222", "dispatch_id": "d-2"}'
+eq "  ... told by the session ids when the key has no dispatch id" no-evidence "$(token >/dev/null; reason)"
+workers '{"harness_id": "aaaa1111", "dispatch_id": "d-1"}' '{"session_id": "aaaa1111", "dispatch_id": "d-1"}'
+eq "a same-day stamp of the holding's own worker is read" "permit 12 $H" "$(token)"
+workers '{"harness_id": "aaaa1111"}' '{"dispatch_id": "d-2"}'
+eq "a same-day stamp with no id on both sides is read" "permit 12 $H" "$(token)"
 # other_leg <opened>: another leg key of worker w, opened at that time and
 # never stamped.
 other_leg() {

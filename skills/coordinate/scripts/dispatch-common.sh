@@ -255,8 +255,8 @@
 #   step then reads the round in child, board-lib.sh bl_rebriefed_round),
 #   opened (the UTC time dispatch-worker.sh opened the leg), and the
 #   launched worker's identity: harness_id (the id niwa's `Dispatched
-#   session` line named) and dispatch_id (niwa's dispatch id, kept for audit
-#   only; nothing compares it). dispatch-worker.sh writes both at its
+#   session` line named) and dispatch_id (niwa's dispatch id, which only
+#   dc_rebriefed_leg compares). dispatch-worker.sh writes both at its
 #   confirm, each only when it matches DC_RE_HARNESS_ID or
 #   DC_RE_DISPATCH_ID, and rebind copies them to the new key when the same
 #   worker moves to a new leg. No niwa caller key, nor a hash of one, is
@@ -288,13 +288,21 @@
 #       the field set. Returns 0, or 2 for an unknown field, a key that
 #       isn't a JSON object, or a field that isn't a string.
 #
-#   dc_rebriefed_leg <session> <topic>
+#   dc_rebriefed_leg <session> <topic> <holding>
 #       Prints the leg key a --rebrief moved the topic's holding off, onto
 #       the message path: of the topic's keys that carry `rebriefed` and a
 #       `child`, the one stamped latest. The land step reads its session's
 #       round (board-lib.sh bl_rebriefed_round), and a later fix re-brief
-#       re-legs the worker from it (dispatch-worker.sh). Returns 0 printed;
-#       1 no stamped key, or one another leg of the topic, opened after the
+#       re-legs the worker from it (dispatch-worker.sh). <holding> is the
+#       topic's row as JSON, with its `identity` when it keeps one: a stamp
+#       from an earlier dispatch of the topic is out of effect. That is one
+#       dated before the row's `dispatched`, or, since that is a day and no
+#       time, one whose key names another worker than the row does
+#       (dispatch_id when both have one, else harness_id against the row's
+#       session_id). Limit: when the topic is dispatched twice in one day and
+#       the key and the row share no id, the earlier stamp still counts.
+#       Returns 0 printed; 1 no stamped key in effect: none, one from an
+#       earlier dispatch, or one another leg of the topic, opened after the
 #       stamp, superseded; 2 a failed read, said on stderr.
 #
 #   dc_record_list <session>
@@ -928,7 +936,7 @@ dc_leg_field() {
 }
 
 dc_rebriefed_leg() {
-    local s=$1 topic=$2 prog=${PROG:-dispatch-common} keys k req leg key stamp opened child
+    local s=$1 topic=$2 row=$3 prog=${PROG:-dispatch-common} keys k req leg key stamp opened child day hid did
     local best="" bestat="" lastopened=""
     keys=$("${KOTO:-koto}" context list "$s" --prefix legs/ </dev/null) || {
         echo "$prog: $s's leg keys couldn't be listed" >&2; return 2; }
@@ -965,6 +973,14 @@ EOF
     if [ -n "$lastopened" ] && [[ $lastopened > $bestat ]]; then
         return 1
     fi
+    # Stamped in an earlier dispatch of the topic: an earlier day, or another
+    # worker the same day.
+    day=$(jq -r '.dispatched // "" | strings' <<<"$row") && hid=$(dc_leg_field "$best" harness_id) &&
+        did=$(dc_leg_field "$best" dispatch_id) || {
+        echo "$prog: $topic's holding or leg key is malformed" >&2; return 2; }
+    [[ ${bestat:0:10} < $day ]] && return 1
+    jq -e --arg h "$hid" --arg d "$did" '(.identity // {}) as $i | ($i.dispatch_id // "") as $rd | ($i.session_id // "") as $rh
+        | if $d != "" and $rd != "" then $d != $rd else $h != "" and $rh != "" and $h != $rh end' <<<"$row" >/dev/null && return 1
     printf '%s\n' "$best"
 }
 

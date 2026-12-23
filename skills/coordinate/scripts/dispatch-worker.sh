@@ -2088,19 +2088,18 @@ stamp_rebriefed() {
 # restamp_rebriefed: a --rebrief of a worker already on the message path moves
 # the holding's `dispatched` date, and the land step reads a stamp dated before
 # it as stale. So the stamp in effect is written again, and the worker's
-# session is still read. A stamp already older than the holding's date names
-# an earlier dispatch of the topic and is left alone. Not fatal, as above.
+# session is still read. A stamp from an earlier dispatch of the topic is not
+# in effect (dc_rebriefed_leg) and is left alone. Not fatal, as above.
 restamp_rebriefed() {
-    local key at day rp
-    key=$(dc_rebriefed_leg "$SESSION" "$TOPIC")
+    local key rp
+    key=$(dc_rebriefed_leg "$SESSION" "$TOPIC" "$ROW")
     case "$?" in
         0) ;;
         1) return 0 ;;
         *) printf '%s: could not read the leg %s was moved off: the land step reads its round from its report only\n' "$PROG" "$TOPIC" >&2; return 0 ;;
     esac
-    at=$(dc_leg_field "$key" rebriefed) && day=$(jq -r '.dispatched // "" | strings' <<<"$ROW") &&
-        rp=$(jq -r '"\(.request):\(.leg)"' <<<"$key") || return 0
-    [[ ${at:0:10} < $day ]] || stamp_rebriefed "$rp"
+    rp=$(jq -r '"\(.request):\(.leg)"' <<<"$key") || return 0
+    stamp_rebriefed "$rp"
 }
 
 # child_facts <session>: the child session's template file and variables, from
@@ -2535,7 +2534,7 @@ if [ "$REBRIEF" = 1 ]; then
         [ "$(jq -r '.entry_point // "" | strings | ltrimstr("/shirabe:")' "$WORK/rebrief.json")" = work-on ] &&
         WORK_ON_FIX=1
     if [ -n "$WORK_ON_FIX" ] && [ "$ROW_RP" = message ]; then
-        STAMPED=$(dc_rebriefed_leg "$SESSION" "$TOPIC")
+        STAMPED=$(dc_rebriefed_leg "$SESSION" "$TOPIC" "$ROW")
         case "$?" in
             0)
                 ROW_RP=$(jq -r '"\(.request):\(.leg)"' <<<"$STAMPED") &&
