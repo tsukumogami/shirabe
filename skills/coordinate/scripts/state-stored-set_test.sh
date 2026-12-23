@@ -1159,6 +1159,12 @@ rule_case "a first row naming a seat while an entry went to a person is refused"
     "an entry already went to a person, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by x
 bash "$RS" "${W[@]}" --run reports-to "the human" --by x >/dev/null 2>"$T/err"
 eq "  ... a first row naming a person still writes" "0 the human" "$? $(rt_row)"
+# Once settled and compacted the entry's target is blank, and its decided_by
+# still names the seat it went to.
+seed "$(printf '%s' "$ESC_TWO" | jq -c '.decisions.entries[0] |= (.state = "settled" | .target = "" | .decided_by = "a person" | .outcome = "wait; reason: r"
+    | .verdict = "" | .recommendation = "" | .reason = "" | .context = "" | .problem = "" | .grounds = "" | .asked = "")')"
+rule_case "  ... and so is one while that entry is settled, its target blanked" 65 \
+    "an entry already went to a person, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by x
 # A first row naming another seat than the run opened with holds only when a
 # session dispatched the run: a dispatched-by link in the run's own session,
 # which holds the dispatcher's koto run name (coordinate-open.sh), never the
