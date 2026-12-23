@@ -8,7 +8,7 @@
 # Usage:
 #   state-stored-set.sh --session S --run KEY VALUE --by WHO
 #   state-stored-set.sh --session S --run reports-to|cap|parked-bound VALUE --inferred SENTENCE --by WHO
-#   state-stored-set.sh --session S --run reports-to VALUE --by WHO --intervention dispatcher|person
+#   state-stored-set.sh --session S --run reports-to VALUE --by WHO --intervention dispatcher|person --reason TEXT
 #   state-stored-set.sh --session S --run role manager|director --by WHO [--intervention dispatcher|person]
 #   state-stored-set.sh --session S --successor dispatching|dispatched|dispatch-failed|stranded TOPIC --by RUN
 #   state-stored-set.sh --session S --successor clear --by WHO
@@ -131,18 +131,22 @@
 # row is state-open.sh's seed. Readers read it through state-read.sh --run.
 #
 # --run reports-to names the seat escalations go to (state-common.sh's
-# lib_escalation_target), so the seat it names is set, like the role, by a
-# change from above (shirabe#2726). A write whose seat (state-common.sh's
-# lib_row_seat: `coordinator <name>` for `<name> at <address>`, none for a
-# bare name) differs from the recorded row's is refused (65), naming both, and
-# nothing is written; --inferred doesn't change that. A new address for the
-# same seat (alignment-call.sh's succession) and a bare name renamed write as
-# before. With no row, a first row naming a seat is refused when an entry in
-# the Decisions section was already escalated to another target, and when the
-# run's session holds no koto/links/dispatched-by/<address> key for the
-# address it names.
-# --intervention dispatcher|person takes the change: the `run` entry names the
-# old row, the new one, the source and the seat escalations now go to. It
+# lib_escalation_target), so that seat is set, like the role, by a change from
+# above (shirabe#2726). The seat a row stands for is `coordinator <name>` for
+# `<name> at <address>` and, for a bare name, the one the run opened with
+# (REPORTS_TO, else a person). A write that stands for another seat than the
+# recorded row's is refused (65), naming both, and nothing is written;
+# --inferred doesn't change that. A new address for the same seat
+# (alignment-call.sh's succession) and a bare name renamed write as before.
+# With no row, a first row naming a seat is refused when an entry in the
+# Decisions section was already escalated to another target, and when it names
+# another seat than the run opened with and no session dispatched the run (no
+# koto/links/dispatched-by/ key). That link holds the dispatcher's koto run
+# name, not its address, so it isn't compared with the row's;
+# state-handover.sh reports an address nothing names (reports-to-unsourced).
+# --intervention dispatcher|person takes the change, with --reason, one line
+# saying why (at most 400 bytes): the `run` entry names the old row, the new
+# one, WHO, the source, the reason and the seat escalations now go to. It
 # doesn't take the before-find path --run role's does.
 #
 # --successor writes the run's one Run `successor` row, the successor this
@@ -577,6 +581,8 @@ RACTION= RKIND= HAS_RKIND=0
 CAP_KIND=rule
 # --intervention's source, and whether it was given.
 INTERVENTION= HAS_INTERVENTION=0
+# --reason's text, why a --run reports-to intervention moves the seat.
+REASON= HAS_REASON=0
 # --source's form, and whether it was given.
 SOURCE= HAS_SOURCE=0
 # --inferred's sentence, and whether it was given.
@@ -629,6 +635,7 @@ while [ $# -gt 0 ]; do
         --id) [ $# -ge 2 ] || usage; RIDS="$RIDS$2"$'\n'; shift 2 ;;
         --by) [ $# -ge 2 ] || usage; BY=$2; shift 2 ;;
         --intervention) [ $# -ge 2 ] && [ "$HAS_INTERVENTION" = 0 ] || usage; HAS_INTERVENTION=1; INTERVENTION=$2; shift 2 ;;
+        --reason) [ $# -ge 2 ] && [ "$HAS_REASON" = 0 ] || usage; HAS_REASON=1; REASON=$2; shift 2 ;;
         --what) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] || usage; WHAT=$2; WHAT_GIVEN=1; shift 2 ;;
         --what-file) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] && [ -n "$2" ] || usage; WHAT_FILE=$2; WHAT_GIVEN=1; shift 2 ;;
         --source) [ $# -ge 2 ] && [ "$HAS_SOURCE" = 0 ] || usage; HAS_SOURCE=1; SOURCE=$2; shift 2 ;;
@@ -731,6 +738,14 @@ if [ "$HAS_INTERVENTION" = 1 ]; then
     { [ "$MODE" = run ] && { [ "$KEY" = role ] || [ "$KEY" = reports-to ]; }; } \
         || { echo "$PROG: --intervention goes only with --run role or --run reports-to" >&2; exit 64; }
     case "$INTERVENTION" in dispatcher|person) ;; *) echo "$PROG: --intervention takes dispatcher or person" >&2; exit 64 ;; esac
+fi
+# A move of the escalation seat records why, one line, beside who and the source.
+if [ "$HAS_INTERVENTION" = 1 ] && [ "$KEY" = reports-to ]; then
+    [ -n "${REASON//[[:space:]]/}" ] || { echo "$PROG: --intervention on --run reports-to takes --reason, why the seat changed" >&2; exit 64; }
+    case "$REASON" in *[[:cntrl:]]*) echo "$PROG: refused: --reason is one line, with no line break or control character" >&2; exit 65 ;; esac
+    [ "$(printf %s "$REASON" | wc -c)" -le 400 ] || { echo "$PROG: refused: --reason is at most 400 bytes" >&2; exit 65; }
+elif [ "$HAS_REASON" = 1 ]; then
+    echo "$PROG: --reason goes only with --run reports-to and --intervention" >&2; exit 64
 fi
 # --source goes with --standing rule, which needs one and takes no --on or
 # --until; an event row takes a `decision <session> <id>` citation and no
@@ -1481,46 +1496,40 @@ run)
     elif [ "$KEY" = reports-to ]; then
         # The row names the seat escalations go to (state-common.sh's
         # lib_escalation_target), so the seat changes only through
-        # --intervention, a change from above (shirabe#2726). A new address
-        # for the same seat, which alignment-call.sh's succession writes, and
-        # a person's row renamed keep the seat and write as before. With no
-        # row yet, a first row naming a seat needs a dispatched-by link to
-        # its address, and no entry already escalated to another seat.
+        # --intervention, a change from above (shirabe#2726); the header has
+        # the rules.
         OLD=$(jq -r '[(.run // [])[] | select(.key == "reports-to") | .value][0] // ""' "$P") || lib_die2 "jq failed"
         HAD_ROW=$(jq -r 'any((.run // [])[]; .key == "reports-to")' "$P") || lib_die2 "jq failed"
-        # A name the target can't hold is compared as it is written, here and
-        # for the old row, so this guard refuses nothing the row's grammar
-        # takes; lib_escalation_target refuses such a row when it reads it.
-        if lib_row_seat "$VALUE"; then NEW_SEAT=$ROW_SEAT; else NEW_SEAT="coordinator ${VALUE% at *}"; fi
+        # row_seat <row>: the seat it names, into ROW_SEAT. A name the target
+        # can't hold is compared as it is written, so this guard refuses
+        # nothing the row's grammar takes; lib_escalation_target refuses such
+        # a row when it reads it.
+        row_seat() { lib_row_seat "$1" || ROW_SEAT="coordinator ${1% at *}"; }
         seat_words() { if [ -n "$1" ]; then printf 'the seat %s' "${1#coordinator }"; else printf 'no seat (REPORTS_TO, else a person)'; fi; }
-        if [ "$HAD_ROW" = true ]; then
-            # A row whose name the target can't hold names no seat this
-            # write could keep, so any rewrite of it needs the intervention.
-            if lib_row_seat "$OLD"; then OLD_SEAT=$ROW_SEAT; else OLD_SEAT="coordinator ${OLD% at *}"; fi
-            if [ "$OLD_SEAT" != "$NEW_SEAT" ] && [ "$HAS_INTERVENTION" = 0 ]; then
-                refuse "the reports-to row ($OLD) names $(seat_words "$OLD_SEAT"), and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person, a change from above, never by the coordinator's own rewrite"
-            fi
-        elif [ -n "$NEW_SEAT" ] && [ "$HAS_INTERVENTION" = 0 ]; then
-            SENT=$(jq -r --arg t "$NEW_SEAT" '[(.decisions.entries // [])[] | (.target // "") | select(. != "" and . != $t)][0] // ""' "$P") || lib_die2 "jq failed"
-            if [ -n "$SENT" ]; then
-                refuse "the record has no reports-to row, an entry already went to ${SENT/#coordinator /the seat }, and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person, a change from above"
-            fi
-            # A first row naming a seat moves the run off the seat it opened
-            # with, so it holds only when the coordinator it names dispatched
-            # this run: a koto/links/dispatched-by/<address> key in the run's
-            # own session, which the opener's --dispatched-by writes. A seat
-            # the coordinator worked out itself, --inferred included, is the
-            # retargeting shirabe#2726 closes.
-            ADDR=${VALUE##* at }
-            rs_list "${RS_SESSION:-$SESSION}" koto/links/dispatched-by/ "$WD/dispatched-by.json" \
-                || lib_die2 "cannot list the run's dispatched-by links: $(lib_scrub < "$WD/dispatched-by.json.err")"
-            if ! jq -e --arg k "koto/links/dispatched-by/$ADDR" 'index($k) != null' "$WD/dispatched-by.json" >/dev/null; then
-                refuse "the record has no reports-to row, and this write names $(seat_words "$NEW_SEAT") at $ADDR, which holds no dispatched-by link to this run; a first row naming a seat is the coordinator that dispatched the run (koto session link <this run> --dispatched-by $ADDR when it did), or a change from above through --intervention dispatcher|person"
+        row_seat "$VALUE"; NEW_SEAT=$ROW_SEAT
+        row_seat "$OLD"; OLD_SEAT=$ROW_SEAT
+        if [ "$HAS_INTERVENTION" = 0 ] && [ "$OLD_SEAT" != "$NEW_SEAT" ]; then
+            # moves: whether the two rows stand for different seats, a bare
+            # name standing for the one the run opened with.
+            moves() {
+                lib_open_target "${RS_SESSION:-$SESSION}"
+                [ "${OLD_SEAT:-$OPEN_TARGET}" != "${NEW_SEAT:-$OPEN_TARGET}" ]
+            }
+            if [ "$HAD_ROW" = true ]; then
+                ! moves || refuse "the reports-to row ($OLD) names $(seat_words "$OLD_SEAT"), and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above, never by the coordinator's own rewrite"
+            else
+                SENT=$(jq -r --arg t "$NEW_SEAT" '[(.decisions.entries // [])[] | (.target // "") | select(. != "" and . != $t)][0] // ""' "$P") || lib_die2 "jq failed"
+                [ -z "$SENT" ] || refuse "the record has no reports-to row, an entry already went to ${SENT/#coordinator /the seat }, and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above"
+                rs_list "${RS_SESSION:-$SESSION}" koto/links/dispatched-by/ "$WD/dispatched-by.json" \
+                    || lib_die2 "cannot list the run's dispatched-by links: $(lib_scrub < "$WD/dispatched-by.json.err")"
+                if ! jq -e 'length > 0' "$WD/dispatched-by.json" >/dev/null && moves; then
+                    refuse "the record has no reports-to row, and this write names $(seat_words "$NEW_SEAT"), but no session dispatched this run (it holds no dispatched-by link), so it reports to ${OPEN_TARGET/#coordinator /the seat }; another seat takes a change from above, --intervention dispatcher|person with --reason"
+                fi
             fi
         fi
         PROG_JQ='.run = ([(.run // [])[] | select(.key != $k)] + [{key: $k, value: $v, set_by: $b, set: $t}])'
         if [ "$HAS_INTERVENTION" = 1 ] && [ "$OLD" != "$VALUE" ]; then
-            ETEXT="Run reports-to changed from ${OLD:-no row} to $VALUE by $BY, an intervention from above; source: $INTERVENTION. Escalations now go to $(seat_words "$NEW_SEAT")."
+            ETEXT="Run reports-to changed from ${OLD:-no row} to $VALUE by $BY, an intervention from above; source: $INTERVENTION. Reason: ${REASON%.}. Escalations now go to $(seat_words "$NEW_SEAT")."
         else
             ETEXT="Run $KEY set to $VALUE by $BY."
         fi

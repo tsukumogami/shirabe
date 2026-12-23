@@ -4124,22 +4124,10 @@ confirmation; a refusal of either writes neither (the 60-inferred cap
 full), so don't act on that value then. A `reports-to` naming a session
 (`<name> at <address>`) whose address is neither one of this run's
 dispatched-by links nor named by a Standing row is a gap too
-(`reports-to-unsourced`): the `--inferred` write closes it when its sentence
-names the address, or `koto session link <this run> --dispatched-by
-<address>` when that session did dispatch the run. Don't rewrite the row to a
-person's name to clear it.
-
-Once the row names a seat, it is where your escalations go, and you can't
-move it yourself: a write naming another seat (another name, or a person's
-row turned into a coordinator's or back) is refused, `--inferred` or not. A
-new address for the same seat writes as before. With no row yet, a first row
-naming a seat writes only when that coordinator dispatched this run (a
-dispatched-by link to its address, which the opener's `--dispatched-by`
-writes, or `koto session link <this run> --dispatched-by <address>` when it
-did); one you worked out yourself is refused, `--inferred` included. When the
-dispatcher or a person moves the run to another seat, write it with
-`--intervention dispatcher` or `--intervention person` beside
-`--run reports-to`, which records the change from above in the run entry.
+(`reports-to-unsourced`): its `--inferred` rewrite closes it when
+the sentence names the address, or `koto session link <this run>
+--dispatched-by <address>` when that session dispatched the run. Naming
+another seat is refused (`references/state-keys.md`).
 
 A brief you started from goes in through the intake. The opener records a
 dispatched start's brief when its command passes the brief path; a

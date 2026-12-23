@@ -1105,6 +1105,8 @@ echo "== --run reports-to: the escalation seat changes only through an intervent
 # for the same seat (alignment-call.sh's succession) and a person's row
 # renamed still write, and --intervention dispatcher|person takes a change from
 # above, its entry naming the old row, the new one and the source.
+# The run's log carries REPORTS_TO, the seat a bare name or no row stands for.
+log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
 rt_row() { live | jq -r '[.run[] | select(.key == "reports-to") | .value][0] // ""'; }
 seed "$TWO"
 bash "$RS" "${W[@]}" --run reports-to "the human" --by "the human" >/dev/null 2>"$T/err"
@@ -1118,10 +1120,10 @@ rule_case "  ... and so is the same rewrite with --inferred, neither row written
 eq "  ... the record as it was" "$SNAP" "$(session_snapshot "$SR")"
 bash "$RS" "${W[@]}" --run reports-to "the owner" --by "the human" >/dev/null 2>"$T/err"
 eq "a person's row renamed to another person still writes" "0 the owner" "$? $(rt_row)"
-bash "$RS" "${W[@]}" --run reports-to "director at coord-lead" --by x --intervention person >/dev/null 2>"$T/err"
+bash "$RS" "${W[@]}" --run reports-to "director at coord-lead" --by x --intervention person --reason "the owner handed the lane to the director" >/dev/null 2>"$T/err"
 eq "--intervention person moves a person's row to a seat" "0 director at coord-lead" "$? $(rt_row)"
-eq "  ... its entry naming the old row, the new one and the source" \
-    "run Run reports-to changed from the owner to director at coord-lead by x, an intervention from above; source: person. Escalations now go to the seat director." \
+eq "  ... its entry naming the old row, the new one, who, the source and why" \
+    "run Run reports-to changed from the owner to director at coord-lead by x, an intervention from above; source: person. Reason: the owner handed the lane to the director. Escalations now go to the seat director." \
     "$(entries | jq -r '.[-1] | "\(.kind) \(.text)"')"
 bash "$RS" "${W[@]}" --run reports-to "director at coord-lead-2" --by "director at coord-lead-2" >/dev/null 2>"$T/err"
 eq "a new address for the same seat (a succession) writes with no intervention" "0 director at coord-lead-2" "$? $(rt_row)"
@@ -1129,10 +1131,20 @@ rule_case "a seat's row rewritten to another seat is refused" 65 \
     "names the seat director, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by x
 rule_case "  ... and so is a seat's row rewritten to a person's" 65 \
     "names the seat director, and this write names no seat (REPORTS_TO, else a person)" --run reports-to "the human" --by x
-bash "$RS" "${W[@]}" --run reports-to "deputy at deputy-lead" --by x --intervention dispatcher >/dev/null 2>"$T/err"
+bash "$RS" "${W[@]}" --run reports-to "deputy at deputy-lead" --by x --intervention dispatcher --reason "the director retired" >/dev/null 2>"$T/err"
 eq "--intervention dispatcher moves a seat to another" "0 deputy at deputy-lead" "$? $(rt_row)"
 usage_case "--intervention with another source on reports-to is usage, 64" "--intervention takes dispatcher or person" \
     --run reports-to "the human" --by x --intervention self
+usage_case "--intervention on reports-to with no --reason is usage, 64" "takes --reason, why the seat changed" \
+    --run reports-to "the human" --by x --intervention person
+usage_case "  ... and so is a blank one" "takes --reason, why the seat changed" \
+    --run reports-to "the human" --by x --intervention person --reason " "
+usage_case "  ... and --reason with no --intervention" "--reason goes only with --run reports-to and --intervention" \
+    --run reports-to "the human" --by x --reason "a reason"
+rule_case "a --reason with a line break is refused, 65" 65 "--reason is one line" \
+    --run reports-to "the human" --by x --intervention person --reason $'one\ntwo'
+rule_case "  ... and so is one over 400 bytes" 65 "--reason is at most 400 bytes" \
+    --run reports-to "the human" --by x --intervention person --reason "$(printf '%401s' '' | tr ' ' a)"
 usage_case "--intervention on --run cap is usage, 64" "--intervention goes only with --run role or --run reports-to" \
     --run cap 2 --by x --intervention person
 # With no row yet, the first row writes as before, unless an entry was
@@ -1145,23 +1157,40 @@ rule_case "a first row naming a seat while an entry went to a person is refused"
     "an entry already went to a person, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by x
 bash "$RS" "${W[@]}" --run reports-to "the human" --by x >/dev/null 2>"$T/err"
 eq "  ... a first row naming a person still writes" "0 the human" "$? $(rt_row)"
-# A first row naming a seat moves the run off the seat it opened with, so it
-# holds only when that coordinator dispatched the run: a dispatched-by link to
-# its address in the run's own session. One the coordinator worked out itself,
-# --inferred included, is refused; --intervention takes a change from above.
+# A first row naming another seat than the run opened with holds only when a
+# session dispatched the run: a dispatched-by link in the run's own session,
+# which holds the dispatcher's koto run name (coordinate-open.sh), never the
+# address the row carries. In a run nobody dispatched, one the coordinator
+# worked out itself is refused, --inferred included; --intervention takes a
+# change from above.
 seed "$TWO"
-rule_case "a first row naming a seat with no dispatched-by link to it is refused" 65 \
-    "which holds no dispatched-by link to this run" --run reports-to "deputy at deputy-lead" --by "the coordinator"
+rule_case "a first row naming a seat in a run nobody dispatched is refused" 65 \
+    "it holds no dispatched-by link), so it reports to a person" --run reports-to "deputy at deputy-lead" --by "the coordinator"
 rule_case "  ... and so is it with --inferred, neither row written" 65 \
-    "which holds no dispatched-by link to this run" \
+    "it holds no dispatched-by link), so it reports to a person" \
     --run reports-to "deputy at deputy-lead" --inferred "Report to deputy-lead: worked out from the lane." --by "the coordinator"
-printf '{}' | koto context add "$SR" koto/links/dispatched-by/lead-of-2726
+printf '{}' | koto context add "$SR" koto/links/dispatched-by/coordinate-roadmap-lead-20261001T000000Z
 bash "$RS" "${W[@]}" --run reports-to "lead at lead-of-2726" --by "the coordinator" >/dev/null 2>"$T/err"
-eq "  ... a first row naming the coordinator that dispatched the run writes" "0 lead at lead-of-2726" "$? $(rt_row)"
-koto context remove "$SR" koto/links/dispatched-by/lead-of-2726 >/dev/null 2>&1
+eq "  ... one in a run linked to its dispatcher's koto run writes, the row carrying the address" "0 lead at lead-of-2726" "$? $(rt_row)"
+koto context remove "$SR" koto/links/dispatched-by/coordinate-roadmap-lead-20261001T000000Z >/dev/null 2>&1
 seed "$TWO"
-bash "$RS" "${W[@]}" --run reports-to "deputy at deputy-lead" --by x --intervention person >/dev/null 2>"$T/err"
+bash "$RS" "${W[@]}" --run reports-to "deputy at deputy-lead" --by x --intervention person --reason "the owner named the deputy." >/dev/null 2>"$T/err"
 eq "  ... and --intervention person writes one with no link" "0 deputy at deputy-lead" "$? $(rt_row)"
+# A run opened with --reports-to keeps its seat when a row gives that seat its
+# address, and loses it when a row names another.
+log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = "ws"')"
+seed "$TWO"
+rule_case "opened reporting to ws, a first row naming another seat is refused" 65 \
+    "so it reports to the seat ws" --run reports-to "deputy at deputy-lead" --by "the coordinator"
+bash "$RS" "${W[@]}" --run reports-to "ws at ws-lead" --by "the coordinator" >/dev/null 2>"$T/err"
+eq "  ... a first row giving ws its address writes" "0 ws at ws-lead" "$? $(rt_row)"
+rule_case "  ... and that row rewritten to another seat is refused" 65 \
+    "names the seat ws, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by "the coordinator"
+seed "$TWO"
+bash "$RS" "${W[@]}" --run reports-to "ws" --by "the coordinator" >/dev/null 2>"$T/err"
+bash "$RS" "${W[@]}" --run reports-to "ws at ws-lead" --by "the coordinator" >/dev/null 2>"$T/err"
+eq "  ... and a bare ws given its address writes" "0 ws at ws-lead" "$? $(rt_row)"
+rm -f "$KOTO_STORE/sessions/$SR/koto-$SR.state.jsonl" "$KOTO_STORE/sessions/$SR/.seq"
 
 echo "== --intake usage and refusals =="
 # The design's Decision 10: the brief intake's usage is checked before

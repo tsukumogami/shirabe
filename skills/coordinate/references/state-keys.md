@@ -504,7 +504,7 @@ written to the state and then told as an entry:
 state-stored-set.sh --session S --run arguments|cap|coordinator <value> --by <who>
 state-stored-set.sh --session S --run rules|briefs|friction|reports-to <value> --by <who>
 state-stored-set.sh --session S --run role manager|director --by <who> [--intervention dispatcher|person]
-state-stored-set.sh --session S --run reports-to <value> --by <who> --intervention dispatcher|person
+state-stored-set.sh --session S --run reports-to <value> --by <who> --intervention dispatcher|person --reason <why>
 state-stored-set.sh --session S --successor dispatching|dispatched|dispatch-failed|stranded <topic> --by <run>    (dispatch-worker.sh's)
 state-stored-set.sh --session S --successor clear --by <who>    (the successor's opener's)
 state-stored-set.sh --session S --host <key> <value> [--host <key> <value>]...
@@ -942,18 +942,20 @@ is that seat alone; a final decider further up is kept in its evidence line.
 An entry recorded with no Target falls back to the seat from REPORTS_TO
 alone, fixed when the run opened, never to the row.
 
-The seat doesn't move on the coordinator's own word. `state-stored-set.sh
---run reports-to` refuses (65) a write whose seat differs from the recorded
-row's: another name with an address, or a bare name turned into one with an
-address or back, `--inferred` included. A new address for the same seat (an
-alignment call's succession) and a bare name renamed keep the seat and write.
-With no row yet, a first row naming a seat is refused when an entry was
-already escalated to another, and when the run's own session holds no
-`koto/links/dispatched-by/<address>` key for the address it names: the first
-seat is the coordinator that dispatched the run, never one the coordinator
-worked out itself. `--intervention dispatcher|person` takes a
-change from above: its `run` entry names the old row, the new one, the source
-and the seat escalations now go to.
+The seat doesn't move on the coordinator's own rewrite. `state-stored-set.sh
+--run reports-to` refuses (65) a write that stands for another seat than the
+recorded row's, `--inferred` included: another name with an address, or a
+bare name turned into one with an address or back, unless both stand for the
+seat the run opened with. A new address for the same seat (an alignment
+call's succession) and a bare name renamed keep the seat and write. With no
+row yet, a first row naming a seat is refused when an entry was already
+escalated to another, and when it isn't the seat the run opened with and no
+session dispatched the run (its session holds no `koto/links/dispatched-by/`
+key). `--intervention dispatcher|person` with `--reason "<why>"` takes a
+change from above: its `run` entry names the old row, the new one, who wrote
+it, the source, the reason and the seat escalations now go to. The source is
+the writer's statement, as it is for the role: the entry is there for the
+dispatcher or a person to check.
 
 **The release.** Up to four entries are in State `escalated` for one target at a time.
 Each write releases queued entries held by a question into free places, most

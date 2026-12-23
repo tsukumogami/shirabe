@@ -319,6 +319,15 @@ lib_row_seat() {
     return 0
 }
 
+# lib_open_target [<session>]: the seat the run opened with, into OPEN_TARGET:
+# `coordinator <REPORTS_TO>`, or `a person` when the variable is empty. The
+# session is SESSION unless one is given.
+lib_open_target() {
+    local rt
+    rt=$(bash "$HERE/coord-log.sh" vars --session "${1:-$SESSION}" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
+    if [ -n "$rt" ]; then OPEN_TARGET="coordinator $rt"; else OPEN_TARGET="a person"; fi
+}
+
 # lib_escalation_target: the seat this run's escalations go to, into TARGET:
 # `coordinator <name>` or `a person` (state-schema.jq's decisions.target). The
 # record's Run reports-to row names it (shirabe#1742): `<name> at <address>`
@@ -339,7 +348,7 @@ lib_row_seat() {
 # REPORTS_TO variable alone, fixed when the run opened: an entry recorded
 # with no target of its own falls back to it, never to a row written since.
 lib_escalation_target() {
-    local d row rt
+    local d row
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-target.XXXXXX") || lib_die2 "no scratch directory"
     rs_key "$SESSION" record/run "$d/run"
     case $? in
@@ -352,8 +361,7 @@ lib_escalation_target() {
     esac
     rm -rf "$d"
     lib_row_seat "$row" || lib_die2 "the reports-to row's name (${row% at *}) isn't words of letters, digits, \`.\`, \`_\` and \`-\`"
-    rt=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
-    if [ -n "$rt" ]; then OPEN_TARGET="coordinator $rt"; else OPEN_TARGET="a person"; fi
+    lib_open_target
     if [ -n "$ROW_SEAT" ]; then TARGET=$ROW_SEAT; else TARGET=$OPEN_TARGET; fi
 }
 

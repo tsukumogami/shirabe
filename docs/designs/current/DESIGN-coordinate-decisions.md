@@ -667,9 +667,9 @@ constrained variable `REPORTS_TO` (empty, or the topic grammar), checked at `kot
 every other setting, and read by the scripts from `coord-log.sh vars`. The target is fixed per
 run. The record's Run reports-to row, once written, names the seat in its place (shirabe#1742),
 and that seat changes only through `state-stored-set.sh --run reports-to --intervention
-dispatcher|person`, a change from above that the run entry records: the coordinator's own
-rewrite of the row is refused, and a first row naming a seat needs a dispatched-by link to that
-seat's address, so it can't choose its target, the alternative rejected below (shirabe#2726).
+dispatcher|person --reason <why>`, a change from above that the run entry records with who and
+why: the coordinator's own rewrite of the row is refused, and a run no session dispatched can't
+take another seat with its first row (shirabe#2726).
 
 Answers arrive only on the dispatcher's channel: as a message the coordinator names at `wait`
 with `event: answer`, the `decision` and its `round`, or, when the person was asked in

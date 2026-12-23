@@ -303,7 +303,7 @@ open_run rot || bad "8: the first rotation opens" "$(cat "$T/open.err")"
 R1=$S
 eq "8: the first rotation opens as a manager" "record_open reconcile manager|start --role" "$(to_reconcile) $(drow "$R1")"
 # A person names the seat, a change from above (shirabe#2726).
-agent state-stored-set.sh --run reports-to "$RRT" --by "the human" --intervention person > /dev/null 2> "$T/w.err"
+agent state-stored-set.sh --run reports-to "$RRT" --by "the human" --intervention person --reason "the human named the seat" > /dev/null 2> "$T/w.err"
 eq "8:   ... reporting to an address" 0 $?
 rotation_end_date "$R1" "$YESTERDAY"
 R1SNAP=$(dsnap "$R1")
