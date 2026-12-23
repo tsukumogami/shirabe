@@ -280,13 +280,15 @@ holds() { # holds <jq test over the record> [jq args...]: the expectation
 # or after EVT's second passes the test; 1 when none does. Each entry is a koto
 # process of its own inside koto's action limit, so it reads only the entries
 # that can match, oldest first, up to the first that does: one koto's log shows
-# was last written before EVT is skipped unread (coord-log.sh keys-before),
-# since its stamp, taken before that write, is earlier still. What the log
-# doesn't show is read. The log only decides what is read; the stamp is still
-# compared. An entry whose fields are the wrong type passes nothing and hides
-# nothing after it. An entry due a read that can't be read or isn't a JSON
-# object, like a listing or a log that can't be read, is a failed read (exit 2),
-# never "none".
+# was last written before EVT is skipped unread (coord-log.sh keys-before). A
+# stamp is taken before its entry's write, so a skipped one is earlier still;
+# if one claims to be later, the log is believed and the entry confirms
+# nothing. What the log doesn't show is read, and what is read must still have
+# a stamp that isn't older. An entry whose fields are the wrong type passes
+# nothing and hides nothing after it, and an empty or null one is no entry, as
+# in state-entry.sh --list. An entry due a read that can't be read or holds
+# anything else but objects, like a listing or a log that can't be read, is a
+# failed read (exit 2), never "none".
 entry_since() {
     local f=$1 es=${RS_SESSION:-$SESSION} k
     shift
@@ -300,8 +302,8 @@ entry_since() {
         "$KOTO" context get "$es" "$k" < /dev/null > "$T/entry.json" 2> /dev/null || lib_die2 "cannot read $k"
         # jq -e: 0 for true, 1 for false; anything else is an error.
         jq -e -s "$@" --arg since "${EVT:0:19}Z" "$JQ_TAG_KEY"'
-            if length == 1 and (.[0] | type == "object") then .[0] else error("not a JSON object") end
-            | try ((.stamp | type == "string") and .stamp >= $since and ('"$f"')) catch false' \
+            if all(.[]; type == "object" or . == null) then . else error("not a JSON object") end
+            | any(.[]; try ((.stamp | type == "string") and .stamp >= $since and ('"$f"')) catch false)' \
             "$T/entry.json" > /dev/null 2>&1
         case $? in
             0) return 0 ;;

@@ -973,7 +973,13 @@ cat > "$T/koto-noget" <<'EOF'
 case "${1-} ${2-} ${4-}" in "context get record/entries/"*) printf '%s\n' "$*" >> "$KOTO_STORE/calls"; exit 1 ;; esac
 exec koto "$@"
 EOF
-chmod +x "$T/koto-noget"
+# A koto that fails to list the entries, and nothing else.
+cat > "$T/koto-nolist" <<'EOF'
+#!/usr/bin/env bash
+case "${1-} ${2-} ${5-}" in "context list record/entries/") exit 1 ;; esac
+exec koto "$@"
+EOF
+chmod +x "$T/koto-noget" "$T/koto-nolist"
 # The scripts, with a coord-log.sh that fails keys-before and nothing else.
 NOKB=$T/nokb
 mkdir -p "$NOKB/skills/coordinate/scripts"
@@ -1033,6 +1039,15 @@ for run in op_run mv_run; do
     eq "$run: an entry the log doesn't name that isn't JSON: a failed read" "exit 2: 1" "$(reads)"
     $run; ent 1 "$ENT" "$AT"
     eq "$run: an entry koto fails to read: a failed read" "exit 2: 1" "$(KOTO_BIN=$T/koto-noget reads)"
+    $run; ent 1 "$ENT" "$AT"
+    eq "$run: koto fails to list the entries: a failed read" "exit 2:" "$(KOTO_BIN=$T/koto-nolist reads)"
+    $run; ent 1 '"a string"' "$AT"
+    eq "$run: an entry since the step that isn't an object: a failed read" "exit 2: 1" "$(reads)"
+    # An empty or null entry is no entry, as it was when every entry was read.
+    $run; ent 1 '' "$AT"; ent 2 null "$AT"
+    eq "$run: an empty and a null entry: waiting" "waiting: 1 2" "$(reads)"
+    ent 3 "$ENT" "$AT"
+    eq "$run:   ... and the match after them confirms" "$GOOD: 1 2 3" "$(reads)"
     # One that can't match no longer fails the step, as it did when every
     # entry was read: a broken entry from before the step, or after the match.
     $run; ent 1 'not json' 2026-09-01T08:00:00.000Z; ent 2 "$ENT" "$AT"
