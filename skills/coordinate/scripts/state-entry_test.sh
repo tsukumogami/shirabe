@@ -32,6 +32,14 @@
 # one-line read on a call other than `fits`, and a text over 16 KiB; and
 # `--kind alignment` with no --on (65).
 #
+# The reads of a long record: eight at once and never a ninth; a record of 298
+# entries whose reads finish out of order listed byte for byte as a reader
+# taking them one at a time lists it; an empty record; a read that fails, even
+# after printing the whole entry, prints half of one, or is killed, first,
+# middle or last, each exit 2 with the entry named and nothing printed; one
+# koto answers with nothing or null, listed as before; and a list that a
+# failed read or a signal ends, leaving no read and no temporary file.
+#
 # Usage: bash skills/coordinate/scripts/state-entry_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -278,5 +286,146 @@ al diverges
 bash "$RA" "${RM[@]}" --kind alignment --text-file "$T/al.txt" >/dev/null 2>"$T/err"; rc=$?
 eq "an alignment entry with no --on is refused" "65 $N0" "$rc $(list "${RM[@]}" | jq length)"
 eq "nothing in the alignment cases reached GitHub" "" "$(gh_writes)"
+
+echo "== a long record's reads =="
+# A koto in front of the stand-in, for the entry reads of --list alone. In
+# $READS it keeps `live/`, one file per read that is out, `counts`, how many
+# each read saw out at once, and `pids`. READS_FILL=<n> holds the first reads
+# until n are out at once (or 5 s pass) and then long enough for one more to
+# start if nothing limits it. READS_STALL holds every read but READS_BAD's for
+# 20 s, longer than any case waits.
+# READS_JITTER makes every eighth read finish after the ones behind it.
+# READS_BAD=<key number>:<fail|half|killed|lost|empty|blank|null> spoils that one read.
+mkdir -p "$T/par"
+cat > "$T/par/koto" <<EOS
+#!/usr/bin/env bash
+REAL="$HERE/testdata/koto"
+EOS
+cat >> "$T/par/koto" <<'EOS'
+case "${1-} ${2-} ${4-}" in "context get record/entries/"*) ;; *) exec "$REAL" "$@" ;; esac
+n=${4##*/}
+live() { local f c=0; for f in "$READS/live"/*; do [ ! -e "$f" ] || c=$((c + 1)); done; echo "$c"; }
+: > "$READS/live/$$"
+echo "$$" >> "$READS/pids"
+how=; [ "${READS_BAD%%:*}" != "$n" ] || how=${READS_BAD#*:}
+if [ -n "${READS_FILL:-}" ] && [ ! -e "$READS/full" ]; then
+    i=0
+    while [ ! -e "$READS/full" ] && [ "$i" -lt 50 ]; do
+        [ "$(live)" -lt "$READS_FILL" ] || : > "$READS/full"
+        sleep 0.1; i=$((i + 1))
+    done
+    : > "$READS/full"
+    sleep 0.3
+fi
+[ -z "${READS_JITTER:-}" ] || [ $((10#$n % 8)) -ne 1 ] || sleep 0.05
+live >> "$READS/counts"
+[ -n "$how" ] || [ -z "${READS_STALL:-}" ] || exec sleep 20
+rm -f "$READS/live/$$"
+f="$KOTO_STORE/context/$3/$4"
+case "$how" in
+    "") exec "$REAL" "$@" ;;
+    fail) echo "the store is busy" >&2; exit 1 ;;
+    lost) cat "$f"; exit 1 ;;
+    empty) exit 0 ;;
+    blank) echo; exit 0 ;;
+    null) echo null; exit 0 ;;
+    half) head -c $(($(wc -c < "$f") / 2)) "$f"; exit 0 ;;
+    killed) head -c 10 "$f"; kill -KILL $$ ;;
+esac
+EOS
+chmod +x "$T/par/koto"
+export READS="$T/reads"
+reads_reset() { rm -rf "$READS"; mkdir -p "$READS/live"; : > "$READS/counts"; : > "$READS/pids"; }
+# reads_left: the reads that are still running.
+reads_left() { local p; while IFS= read -r p; do ! kill -0 "$p" 2>/dev/null || echo "$p"; done < "$READS/pids"; }
+par_list() { PATH="$T/par:$PATH" list "${RM[@]}"; }
+# entries <n>: a record of n entries, written straight to the stand-in's store.
+entries() {
+    local i d="$KOTO_STORE/context/$SR/record/entries"
+    seed
+    mkdir -p "$d"
+    for ((i = 1; i <= $1; i++)); do
+        printf '{"n":%d,"stamp":"2026-10-12T15:00:00Z","kind":"entry","text":"note %d \\u001e\\t\\"q\\" \\u00e9 caf\303\251"}\n' "$i" "$i" > "$d/$(printf '%06d' "$i")"
+    done
+}
+# one_by_one: the list as the script made it when it read one entry at a time.
+one_by_one() {
+    koto context list --prefix record/entries/ "$SR" | jq -r '.[]' | LC_ALL=C sort | while IFS= read -r k; do
+        koto context get "$SR" "$k"; echo
+    done | jq -s -c --arg a coord 'map({id: .n, created: .stamp, stamp, author: $a, kind, text, edited: false})'
+}
+
+entries 20; reads_reset
+READS_FILL=8 par_list > "$T/out" 2>"$T/err"; rc=$?
+most=$(sort -n "$READS/counts" | tail -1)
+if [ "$rc $most" = "0 8" ]; then ok "a list has eight reads out at once, and never a ninth"
+elif [ "${most:-0}" -le 1 ]; then bad "a list has eight reads out at once, and never a ninth" "it read the entries one after the other (exit $rc)"
+else bad "a list has eight reads out at once, and never a ninth" "exit $rc, $most at once"; fi
+eq "  ... each entry read once" 20 "$(($(wc -l < "$READS/pids")))"
+
+entries 300; reads_reset
+D="$KOTO_STORE/context/$SR/record/entries"
+rm "$D/000017" "$D/000200"                             # numbers missing from the sequence
+jq . "$D/000009" > "$T/pretty" && cp "$T/pretty" "$D/000009"   # an entry over several lines
+printf '%s' "$(cat "$D/000033")" > "$D/000033"         # one with no line break at its end
+jq -nc --arg t "$(head -c 50000 /dev/zero | tr '\0' 'x')" '{n: 41, stamp: "2026-10-12T15:00:00Z", kind: "answer", text: $t}' > "$D/000041"
+one_by_one > "$T/want"
+READS_JITTER=1 par_list > "$T/out" 2>"$T/err"; rc=$?
+eq "298 entries that finish out of order list as they did one at a time" "0 298" "$rc $(jq length "$T/want")"
+cmp "$T/want" "$T/out" > "$T/cmp" 2>&1 && ok "  ... byte for byte" || bad "  ... byte for byte" "$(cat "$T/cmp")"
+entries 0; reads_reset
+eq "a record with no entries lists none" "[]" "$(par_list 2>"$T/err")"
+
+entries 30
+for how in fail half killed lost; do
+    for n in 000001 000013 000030; do
+        reads_reset
+        READS_BAD=$n:$how par_list > "$T/out" 2>"$T/err"; rc=$?
+        eq "a read of $n that comes back $how fails the list, printing nothing" "2 0" "$rc $(($(wc -c < "$T/out")))"
+        grep -q "record/entries/$n" "$T/err" && ok "  ... naming the entry" || bad "  ... naming the entry" "$(cat "$T/err")"
+    done
+done
+# koto answering with nothing, or with null, isn't a failed read: nothing adds
+# no entry, and null one with null fields, as when each was read in turn.
+for how in empty blank null; do
+    for n in 000001 000013 000030; do
+        reads_reset
+        READS_BAD=$n:$how PATH="$T/par:$PATH" one_by_one > "$T/want"
+        reads_reset
+        READS_BAD=$n:$how par_list > "$T/out" 2>"$T/err"; rc=$?
+        eq "a read of $n that answers $how lists as it did one at a time" "0 same" "$rc $(cmp -s "$T/want" "$T/out" && echo same)"
+    done
+done
+reads_reset
+READS_BAD=000013:fail par_list > /dev/null 2>"$T/err"
+grep -q "the store is busy" "$T/err" && ok "a failed read's reason is said" || bad "a failed read's reason is said" "$(cat "$T/err")"
+
+# What a list leaves behind when it ends early. Its temporary directory goes
+# under $LT, and the reads never answer.
+LT="$T/list-tmp"; mkdir -p "$LT"
+reads_reset
+START=$SECONDS
+READS_BAD=000001:fail READS_STALL=1 TMPDIR="$LT" par_list > /dev/null 2>"$T/err"; rc=$?
+eq "a failed read ends the list without waiting on the rest" "2 yes" "$rc $([ $((SECONDS - START)) -lt 10 ] && echo yes)"
+eq "  ... with no read left running and no temporary file" "" "$(reads_left)$(ls -A "$LT")"
+for s in TERM:143 HUP:129 INT:130; do
+    reads_reset
+    # Job control, since a background job otherwise starts with INT ignored.
+    set -m
+    (READS_STALL=1 TMPDIR="$LT" PATH="$T/par:$PATH" exec bash "$RA" "${RM[@]}" --list > "$T/out" 2>"$T/err") &
+    pid=$!
+    set +m
+    i=0; while [ "$(($(wc -l < "$READS/pids")))" -lt 8 ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    kill -"${s%:*}" "$pid"
+    # One that hasn't ended in 5 s isn't going to.
+    i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    kill -KILL "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null; rc=$?
+    eq "a list stopped by ${s%:*} mid-read exits ${s#*:}, printing nothing" "${s#*:} 0" "$rc $(($(wc -c < "$T/out")))"
+    left=$(reads_left)
+    eq "  ... with no read left running and no temporary file" "" "$left$(ls -A "$LT")"
+    [ -z "$left" ] || kill $left 2>/dev/null
+    rm -rf "${LT:?}"/*
+done
 
 done_tests state-entry_test
