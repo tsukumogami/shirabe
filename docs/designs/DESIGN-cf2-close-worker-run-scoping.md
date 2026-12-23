@@ -907,7 +907,7 @@ unit for every worker, still running or not, except for these:
 
 **Where the unit's PLAN is.** `/deliver <topic>` always writes
 `docs/plans/PLAN-<topic>.md`. `/execute` is given the PLAN, and so is
-`/work-on` for a `multi-pr` one: any argument that ends in `.md` is taken as
+`/work-on` for a `multi-pr` one: a single word that ends in `.md` is taken as
 one, also by `dispatch_leg`, which today gives a leg to one not named
 `PLAN-*.md` that no worker would bind. For these two `dispatch-worker.sh` keeps the path as a sixth value of
 the worker's identity beside the row, which a takeover copies. It writes that
@@ -915,10 +915,10 @@ value in the same write as the row when it dispatches or sends an execution, and
 names an empty one to clear it. A re-brief leaves it alone, and so do the other writes
 that replace an identity (the one that confirms the launch, a handover's and
 `pick-facts.sh`'s): an identity that doesn't name the value keeps the one there.
-A plain task that ends in `.md` is taken for a PLAN too. That costs one read,
-and at worst leaves its unit open. The value is a path relative to the
+The value is a path relative to the
 repository, with no `./`, no `..` and no leading `/`. The script turns a path inside the
-repository into that form, and any other is a failed read, never a PLAN that is gone.
+repository into that form and refuses to dispatch on any other, since a shape
+the record drops would read as no PLAN at all.
 
 A row without that value has the key of its request leg in the manager's run
 (`legs/<request>/<leg>`), which keeps the topic or the PLAN's slug the leg was
@@ -928,7 +928,8 @@ re-brief moved to the message path the one it was moved off, which
 for a row `reconcile-legs.sh` moved, after an import that left the worker's
 request on another host, nor for a leg no session ever bound. Then it is the
 topic's newest leg key of the row's own entry point. For `/work-on` that key
-also has to read `unwatchable`, or hold the harness id or the dispatch id of the row's identity,
+also has to hold the harness id or the dispatch id of the row's identity, and
+is a failed read without one,
 since an older issue's leg could belong to a unit an earlier release sent out
 again on a PLAN. For `/deliver` and `/execute`, one an earlier release sent out
 included, the path is `docs/plans/PLAN-<topic or slug>.md`, in the row's
@@ -936,7 +937,10 @@ repository. For
 `/work-on` such a leg means an issue or a task. A takeover copies every leg
 key. A row with neither the value nor a leg is a
 failed read, and so is a `/deliver`
-one opened with a description in place of a topic slug.
+one opened with a description in place of a topic slug. One case can't be told:
+a `multi-pr` PLAN not named `PLAN-*.md` that an earlier release sent `/work-on`
+has a leg like an issue's, so a unit running on one during the upgrade lands at
+its first merge.
 
 **A PLAN that stays.** Someone can merge a pull request before its worker had
 finished. After a scoping merged early `/execute` builds on a new pull request.
@@ -1431,9 +1435,12 @@ row, so `--withdraw` takes back only one that write added, and the queued report
 item with it. One gap stays: `--withdraw` puts the row back before it appends
 its entry, and when another manager takes over between the two, the reconcile
 finds only the closing entry and closes the unit again. The worker is then asked
-to close its run, and stopped if it doesn't. The seal of the handoff
-and the pass refuse on the open pull request the entry doesn't name (below), so
-the manager cancels no run and removes no instance.
+to close its run, and stopped if it doesn't. When a new pull request was what
+changed, the seal of the handoff
+and the pass refuse on it, since the entry doesn't name it (below), so
+the manager cancels no run and removes no instance. For another change, such as
+new commits on a branch that had merged, the run is cancelled, and niwa still
+keeps what isn't pushed.
 
 **Work left open, later on.** Three checks run after the entry stands: both of
 `state-holding.sh --retire`'s routes, which refuse an open pull request or an unmerged branch today,
@@ -1441,7 +1448,9 @@ the manager cancels no run and removes no instance.
 branch again. The last two compare the branch only when no pull request of the
 unit has merged. With one merged they list no open one, so a worker that opened
 another would lose its run. Both now list the unit's open pull requests in every
-case, and the pass does so before its first cancel. Each of the three accepts what the unit's latest off-path entry
+case, and the pass does so before its first cancel. They find them as the exit
+does (`up_unit_prs`), by the linked cell and the row's branch, so one opened from another
+branch isn't seen. Each of the three accepts what the unit's latest off-path entry
 names, by pull request number or branch name and not by head, since the
 pass's own act may push the worker's last commits there. `--retire` also
 refuses, today, a unit that reads `ended` after a merge onto the default

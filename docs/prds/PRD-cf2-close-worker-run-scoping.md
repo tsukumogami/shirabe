@@ -424,7 +424,9 @@ outcome it serves.
   with the commit it was at, and one item in the next report says the same
   and that no worker is on it. The manager merges, closes and deletes none
   of it. What happens to that work later doesn't reopen the unit or hold
-  its row in the record.
+  its row in the record. A pull request opened after the record was written,
+  which it therefore doesn't name, stops the manager before it cancels the
+  worker's run or asks for its instance to be removed.
 - **R21** (O1;
   [#2957](https://github.com/tsukumogami/shirabe/issues/2957)). When the
   worker is gone and the exit can't close the unit, because a read failed

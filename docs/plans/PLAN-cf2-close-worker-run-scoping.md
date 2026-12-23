@@ -147,14 +147,17 @@ manager's side reads this.
     reconcile
 - [ ] The test finds the unit's PLAN from what the dispatch kept, never from the merged pull
   request's files: the path `dispatch-worker.sh` now keeps with the worker's identity for an
-  `/execute` or a `/work-on` given a PLAN, under any name that ends in `.md`, for which
+  `/execute` or a `/work-on` given a PLAN, under any single word that ends in `.md`, for which
   `dispatch_leg` then opens no `work-on` leg. An absolute path inside the repository is kept as
-  the relative one, and one outside it is a failed read. Without a kept path it is the leg key the row's
+  the relative one, and a dispatch on one outside it is refused. Without a kept path it is the leg key the row's
   return path names or was moved off. When `dc_rebriefed_leg` finds none it is the topic's newest
   key of the row's entry point, by the DESIGN's rule for `/work-on`. Two cases each for a `/deliver`
   row and a `/work-on` row on an issue, which read `landed` after a finishing merge: one that
-  `reconcile-legs.sh` moved, whose key reads `unwatchable` and has no stamp, and one whose leg no
-  session ever bound. A re-brief keeps the kept path, the sending of an execution
+  `reconcile-legs.sh` moved, whose key reads `unwatchable` and has no stamp, and one a re-brief moved to
+  the message path though no session ever bound its leg, so its key has no stamp either; the `/work-on`
+  row's key holds an id of the row's identity in both. A `/work-on` row an earlier release sent out
+  again on a PLAN, with only the older issue's key, keeps `executing` after its first merge: one case
+  with that key `unwatchable` and other ids in it, and one with no id in it. A re-brief keeps the kept path, the sending of an execution
   sets it, and a dispatch on an issue clears it, each in the write of the row. The launch's confirm, a handover and
   `pick-facts.sh`, which each write an identity whole, leave it as it was.
   A `/work-on` row on an issue whose leg was opened one day and which was re-briefed for a
@@ -384,7 +387,7 @@ explaining what happened. Covers
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-due.sh` (new), `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/unit-due.sh` (new), `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-handoff_test.sh`, `skills/coordinate/scripts/teardown-pass_test.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 3: fix(coordinate): a leg resolved by someone else's cancel doesn't wait on the owner
 
