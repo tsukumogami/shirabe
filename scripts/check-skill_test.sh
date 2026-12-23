@@ -2027,7 +2027,7 @@ summary_tree() {
 # background; CHECKER is its pid.
 start_summarized() {
     cd "$WORK" || exit 1
-    CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SUM_CHANGED" CHECK_SKILL_JOBS=1 \
+    CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SUM_CHANGED" CHECK_SKILL_JOBS="${SUM_JOBS:-1}" \
         SHIRABE_SUITE_SUMMARY="$SUMF" "$BASH_BIN" "$CHECK_SH" --changed demo >"$WORK/summary.out" 2>&1 &
     CHECKER=$!
     cd - >/dev/null || exit 1
@@ -2192,7 +2192,7 @@ stopping_cases() { # stopping_cases <script of the first case> <of the second> [
     rm -f "$SUMF"
     set_case demo 2 run "scripts/cases/$1"
     set_case caller 7 run "scripts/cases/$2"
-    SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
+    SUM_JOBS=2 SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
     local n=0
     while [ "$n" -lt 150 ]; do
         if [ -s "$ROOT/case.pid" ]; then
