@@ -55,8 +55,8 @@ FAIL_COUNT=0
 pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
-has() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1: [$2] is not in [$(printf '%s' "$3" | head -c 600)]" ;; esac; }
-hasnt() { case "$3" in *"$2"*) fail "$1: [$2] is in [$(printf '%s' "$3" | head -c 600)]" ;; *) pass "$1" ;; esac; }
+has() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1: [$2] is not in [$(printf '%.600s' "$3")]" ;; esac; }
+hasnt() { case "$3" in *"$2"*) fail "$1: [$2] is in [$(printf '%.600s' "$3")]" ;; *) pass "$1" ;; esac; }
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/run-close-test.XXXXXX") || exit 1
 WORKDIR=$(CDPATH='' cd -P "$WORKDIR" && pwd -P) || exit 1

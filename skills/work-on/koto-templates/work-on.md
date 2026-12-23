@@ -4823,7 +4823,7 @@ states:
     gates:
       anchor_present:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/find-anchor-plan.sh" || exit 2; [ "$(koto context get "{{SESSION_NAME}}" result_route 2>/dev/null)" != "done" ] || exit 1; "{{PLUGIN_ROOT}}/skills/work-on/scripts/find-anchor-plan.sh" "{{ISSUE_NUMBER}}" "{{PLAN_DOC}}"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/find-anchor-plan.sh" || exit 2; if koto context exists "{{SESSION_NAME}}" result_route >/dev/null; then [ "$(koto context get "{{SESSION_NAME}}" result_route)" != "done" ] || exit 1; fi; "{{PLUGIN_ROOT}}/skills/work-on/scripts/find-anchor-plan.sh" "{{ISSUE_NUMBER}}" "{{PLAN_DOC}}"'
     accepts:
       anchor_note:
         type: string

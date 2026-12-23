@@ -1017,7 +1017,7 @@ case "$OUT" in
         case "${OUT%%$'\n'*}" in
             opened=new|opened=replaced)
                 if [ "${OUT%%$'\n'*}" = opened=replaced ] && [ -n "$PRIOR_BASELINE" ]; then
-                    printf '%s\n' "$PRIOR_BASELINE" | koto context add "$SESSION" closing_baseline >/dev/null 2>&1
+                    printf '%s\n' "$PRIOR_BASELINE" | koto context add "$SESSION" closing_baseline >/dev/null
                 else
                     bash "$SELF_DIR/../../../scripts/run-close.sh" baseline "$SESSION" </dev/null >/dev/null 2>&1
                 fi || echo "$PROG: could not record what the worktree held before $SESSION opened; its closing step will name those files as the run's own" >&2

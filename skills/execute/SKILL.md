@@ -1016,9 +1016,9 @@ against its chain shape:
    - **The run-end brief**, `brief/brief.md` in the run's own session, written
      only by `scripts/run-close.sh write` at `run_brief`, after `closing_check`
      found nothing stray, uncommitted or unpushed in this checkout. Both come
-     before the merge or `ready_awaiting_merge`; a pull request already merged
-     by then skips both, which is every coordinated run that merged its
-     coordination PR. `closing_check` deletes, commits and pushes nothing. No
+     before the merge or `ready_awaiting_merge`; a pull request GitHub
+     reports `MERGED` by then skips both, which is every coordinated run given
+     `--merge`. `closing_check` deletes, commits and pushes nothing. No
      reviewer sees a commit made there, so only a leftover that changes no
      behaviour is committed. One that does, or a run told not to push, ends at
      `done_blocked` (`execute:closing`) with that reason. A coordinated run checks the coordination checkout, not the

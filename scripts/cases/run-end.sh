@@ -15,4 +15,6 @@
 
 set -uo pipefail
 [ "$#" -eq 0 ] || { echo "usage: run-end.sh"; exit 2; }
-exec bash "$(dirname "$0")/../run-close_test.sh"
+# The path is spelled from the root so scripts/check-macos-suites.sh sees the
+# suite start here, which is its way onto macOS.
+exec bash "$(dirname "$0")/../../scripts/run-close_test.sh"
