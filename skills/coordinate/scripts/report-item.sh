@@ -82,9 +82,7 @@ while [ $# -gt 0 ]; do
         *) usage ;;
     esac
 done
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$HERE/../../../scripts/lib/session-name.sh" || exit 64
-[[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] && session_name_ok "$SESSION" || usage
+[[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9+_.-]{0,255}$ ]] || usage
 # one_line <value>: non-empty, no control or format character (Unicode
 # categories Cc and Cf, and the line and paragraph separators), at most 500
 # code points. jq reads the value as UTF-8 whatever the locale, so neither

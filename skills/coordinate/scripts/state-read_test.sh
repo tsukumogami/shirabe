@@ -738,24 +738,4 @@ OPENED=$(sed -n 's/^init \([^ ]*\) .*/\1/p' "$KOTO_STORE/calls" | tail -1)
 eq "  ... cancelling the run it opened" "$OPENED" "$CANCELLED"
 [ -e "$KOTO_STORE/context/$OPENED/record/meta" ] && bad "  ... with nothing imported" "" || ok "  ... with nothing imported"
 
-# Names no koto session can have (tsukumogami/shirabe#2953) hold nothing, and
-# koto, here a stand-in that logs every call, is never asked.
-mkdir -p "$T/never"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$T/never/koto"
-chmod +x "$T/never/koto"
-# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
-# refuses in a name. A host where it doesn't runs these under C.
-UTF8=C
-(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
-LONG=$(printf '%0256d' 0 | tr 0 a)
-ACCENT=$(printf 'coord-\303\251')
-for n in a+b "$LONG" "$ACCENT"; do
-    : > "$T/never.log"
-    # shellcheck source=state-read.sh
-    O=$(export LC_ALL=$UTF8 KOTO="$T/never/koto"; . "$RS"; rs_list "$n" record/ "$T/keys"; echo "$?"); O="$O $(cat "$T/keys")"
-    eq "rs_list: a name no session can have holds no keys: [${n:0:12}]" "0 [] []" "$O [$(cat "$T/never.log")]"
-    LC_ALL=$UTF8 KOTO_BIN="$T/never/koto" KOTO="$T/never/koto" bash "$RS" --run --workspace /srv/source-ws --session "$n" > /dev/null 2>&1
-    eq "--run --workspace: such a name is a usage error: [${n:0:12}]" "64 []" "$? [$(cat "$T/never.log")]"
-done
-
 done_tests state-read

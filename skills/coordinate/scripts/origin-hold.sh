@@ -82,8 +82,6 @@ PROG=origin-hold
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=dispatch-common.sh
 . "$HERE/dispatch-common.sh"
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$HERE/../../../scripts/lib/session-name.sh" || exit 2
 
 KOTO="${KOTO:-koto}"
 ENTRY="${ORIGIN_HOLD_ENTRY:-$HERE/state-entry.sh}"
@@ -109,7 +107,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$SESSION" ] || usage
-[[ $SESSION =~ $DC_RE_SESSION ]] && session_name_ok "$SESSION" || die 2 "the session name is malformed"
+[[ $SESSION =~ $DC_RE_SESSION ]] || die 2 "the session name is malformed"
 [ "$MODE" = content ] && { [ -n "$OUT" ] || usage; }
 [ "$MODE" != content ] && [ -n "$OUT" ] && usage
 

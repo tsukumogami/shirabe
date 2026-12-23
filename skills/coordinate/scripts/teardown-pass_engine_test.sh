@@ -99,8 +99,6 @@ for f in dispatch-common.sh archive-common.sh github-refs.sh coord-log.sh \
     coord-verdict.sh teardown-handoff.sh teardown-locate.sh teardown-pass.sh teardown-defect.sh teardown-row-gate.sh unit-cost.sh worker-join.sh state-schema.jq; do
     cp "$HERE/$f" "$S/$f"
 done
-mkdir -p "$PR/scripts/lib"
-cp "$HERE/../../../scripts/lib/session-name.sh" "$PR/scripts/lib/"
 # The worker sessions below are hand-written state files koto can't read
 # questions from, so the pass's questions step runs a stand-in that finds
 # none open. teardown-questions_engine_test.sh runs the real helper on real

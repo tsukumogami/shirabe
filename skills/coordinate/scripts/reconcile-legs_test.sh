@@ -27,7 +27,7 @@ command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 # its exit code, and on 0 it prints the new leg as the real one does.
 cp -R "$(cd "$HERE/../.." && pwd -P)" "$T/skills"
 # state-common.sh sources the login pattern and scrubber from scripts/lib.
-mkdir -p "$T/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$HERE/../../../scripts/lib/session-name.sh" "$T/scripts/lib/"
+mkdir -p "$T/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/scripts/lib/"
 SC="$T/skills/coordinate/scripts"
 cat > "$SC/dispatch-worker.sh" <<'STUB'
 #!/usr/bin/env bash

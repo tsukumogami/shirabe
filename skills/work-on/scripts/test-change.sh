@@ -230,15 +230,13 @@ trap cleanup EXIT
 
 # shellcheck source=../../../scripts/lib/test-classify.sh
 . "$PLUGIN_ROOT_SELF/scripts/lib/test-classify.sh" || undecided "cannot load scripts/lib/test-classify.sh"
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$PLUGIN_ROOT_SELF/scripts/lib/session-name.sh" || undecided "cannot load scripts/lib/session-name.sh"
 
 valid_session() {
     [ "${#1}" -le 128 ] || return 1
     case "$1" in
         ""|-*|.*|*..*|*[!A-Za-z0-9._-]*) return 1 ;;
     esac
-    session_name_ok "$1"
+    return 0
 }
 
 valid_repo() {

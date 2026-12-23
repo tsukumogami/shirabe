@@ -1776,9 +1776,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$SESSION" ] || { usage; exit 2; }
 [ "$MODE" != --archive ] || [ "$REASON_SET" -eq 1 ] || { usage; exit 2; }
-# shellcheck source=SCRIPTDIR/../../../scripts/lib/session-name.sh
-. "$LIB_DIR/../../../scripts/lib/session-name.sh" || die "cannot load scripts/lib/session-name.sh"
-{ grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$' <<<"$SESSION" && session_name_ok "$SESSION"; } \
+grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$' <<<"$SESSION" && [ "$SESSION" != . ] && [ "$SESSION" != .. ] \
     || die "--session [$SESSION] is not a session name"
 if [ -n "$BASE_REF" ]; then
     grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._/-]*$' <<<"$BASE_REF" \

@@ -362,19 +362,6 @@ check_usage "mark dispatched with a v" mark some-topic dispatched v1.2.3
 check_usage "mark dispatched with shell in the version" mark some-topic dispatched '1.2.3;id'
 check_usage "mark concluded with an unknown conclusion" mark some-topic concluded cancelled
 check_usage "mark with a bad topic" mark Bad_Topic concluded success
-# A topic whose release-<topic> no koto session can have
-# (tsukumogami/shirabe#2953): over 255 bytes everywhere, and a letter outside
-# ASCII where the locale lets one past the topic pattern.
-LONG=$(printf '%0248d' 0)
-check_usage "membership with an over-long topic" membership "$LONG"
-check_usage "read with an over-long topic" read "$LONG" prs
-check_usage "go with an over-long topic" go "$LONG"
-check_usage "mark with an over-long topic" mark "$LONG" concluded success
-if (LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null; then
-    LC_ALL=en_US.UTF-8 check_usage "read with a letter outside ASCII" read "$(printf 'caf\303\251')" prs
-else
-    echo "note: no en_US.UTF-8 here; the over-long topic stands for both"
-fi
 
 # --- engine-backed --------------------------------------------------------------------------
 

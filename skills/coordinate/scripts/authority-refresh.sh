@@ -73,9 +73,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$SESSION" ] || usage
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$HERE/../../../scripts/lib/session-name.sh" || exit 2
-[[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && session_name_ok "$SESSION" || usage
+[[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || usage
 [ -z "$FROM" ] || [ "$START" = 0 ] || usage
 
 . "$HERE/state-common.sh"

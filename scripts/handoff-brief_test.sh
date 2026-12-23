@@ -173,17 +173,6 @@ check "two plugins may sit under two roots" '[ "$rc" -eq 0 ]'
 refused "skill argument with shell characters" run_note --reasoning "$T/reasoning.md" --koto-session k --skill "a \$(id) $SCOPE"
 refused "skill with double spaces" run_note --reasoning "$T/reasoning.md" --koto-session k --skill "a  $SCOPE"
 refused "an issue argument with a shell character" run_note --reasoning "$T/reasoning.md" --koto-session k --skill "a --issue=acme/widgets#12;id $SCOPE"
-# A name no koto session can have (tsukumogami/shirabe#2953) is refused before koto.
-# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
-# refuses in a name. A host where it doesn't runs these under C.
-UTF8=C
-(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
-ACCENT=$(printf 'run-\303\251')
-run_read() { (cd "$T/repo" && PATH="$T/bin:$PATH" KOTO_STUB_LOG="$T/koto.log" bash "$SCRIPT" read "$@"); }
-LC_ALL=$UTF8 refused "note: a session name with a letter outside ASCII" run_note --reasoning "$T/reasoning.md" --koto-session "$ACCENT"
-LC_ALL=$UTF8 SID=$ACCENT refused "note: a session id with a letter outside ASCII" run_note --reasoning "$T/reasoning.md" --koto-session k
-LC_ALL=$UTF8 refused "read: a session name with a letter outside ASCII" run_read --session "$ACCENT"
-LC_ALL=$UTF8 refused "read --note: a session name with a letter outside ASCII" run_read --note --session "$ACCENT"
 refused "bad --pr" run_note --reasoning "$T/reasoning.md" --koto-session k --pr http://evil/pull/1
 refused "bad koto session name" run_note --reasoning "$T/reasoning.md" --koto-session ../x
 rm -f "$ENTRY" "$T/koto.log"
@@ -975,9 +964,6 @@ FIRST=$(cat "$B/first-hash" 2>/dev/null)
 check "written_at is no later than the first hash" '[ "$rc" -eq 0 ] && [ -n "$FIRST" ] && [ -n "$WA" ] && ! [[ "$WA" > "$FIRST" ]]'
 
 echo "== park and resume =="
-mkdir -p "$T/never"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/never.log"\nexit 1\n' "$T" >"$T/never/koto"
-chmod +x "$T/never/koto"
 mk_session run-park || exit 1
 PREC="$REC_DIR/park.json"
 OUT=$(WR_REC="$PREC" WR_KS=run-park wr --event park --reasoning "$SCR/reasoning.md" --file "$SCR/draft.md" 2>&1); rc=$?
@@ -995,13 +981,6 @@ check "files is left as written" '[ "$(jq -c .files "$PREC")" = "$FILES_BEFORE" 
 check "the lock is gone when resume ends" '[ ! -e "$PREC.lock" ]'
 R9=$(rd --session run-park 2>&1)
 check "read prints the resumed time" 'grep -qx "resumed_at: $RES" <<<"$R9"'
-# Names no koto session can have (tsukumogami/shirabe#2953), refused before koto.
-for v in WR_KS WR_JOB WR_SID; do
-    val=$ACCENT; [ "$v" != WR_JOB ] || { val="$B/$ACCENT"; mkdir -p "$val"; }
-    rm -f "$T/never.log"
-    OUT=$(LC_ALL=$UTF8; export LC_ALL; WR_JOB=""; WR_PATH="$T/never:$(bpath)"; printf -v "$v" %s "$val"; rs 2>&1); rc=$?
-    check "resume: $v with a letter outside ASCII is refused, koto never asked" '[ "$rc" -eq 1 ] && [ ! -e "$T/never.log" ]'
-done
 mk_session run-park2 || exit 1
 OUT=$(WR_REC="$REC_DIR/park2.json" WR_KS=run-park2 wr --event park --reasoning "$SCR/reasoning.md" \
     --file "$SCR/over-inline.txt" 2>&1)

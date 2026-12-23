@@ -207,24 +207,13 @@ rs_write_locked() {
     rs_lock_live "$p"
 }
 
-# Loaded here only for a caller that doesn't source state-common.sh first.
-declare -F session_name_ok > /dev/null \
-    || . "$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib" && pwd)/session-name.sh"
-
 # rs_list <session> <prefix> <file>: the session's keys under <prefix>, koto's
 # JSON array, into <file>. Returns 0 listed; 2 the listing failed or isn't an
 # array (koto's reason appended to <file>.err). Presence is read from a listing,
 # never from `context exists`: on koto's cloud backend an exists of a missing key
 # retries its 404 for about a second, and a record has several absent sections.
-# A name no session can have holds no keys: koto isn't asked.
 rs_list() {
-    local k=${KOTO:-${KOTO_BIN:-koto}} n=0
-    session_name_ok "$1" || n=$?
-    case $n in
-        0) ;;
-        1) echo '[]' > "$3"; return 0 ;;
-        *) echo "scripts/lib/session-name.sh isn't loaded" >> "$3.err"; return 2 ;;
-    esac
+    local k=${KOTO:-${KOTO_BIN:-koto}}
     "$k" context list "$1" --prefix "$2" < /dev/null > "$3" 2>> "$3.err" || return 2
     jq -e 'type == "array"' "$3" > /dev/null 2>> "$3.err" || return 2
 }
@@ -933,7 +922,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     [ -z "$WORKSPACE" ] || [ "$ACTION" = run ] || [ "$ACTION" = meta ] || [ "$ACTION" = predecessors ] || rs_usage
     if [ -n "$WORKSPACE" ] || [ "$ACTION" = predecessors ]; then
         [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || rs_usage
-        [[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && session_name_ok "$SESSION" || { echo "$PROG: --session is not a koto session name" >&2; exit 64; }
+        [[ $SESSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "$PROG: --session is not a koto session name" >&2; exit 64; }
         RS_T=$(mktemp -d "${TMPDIR:-/tmp}/state-read.XXXXXX") || { echo "$PROG: cannot make a temporary directory" >&2; exit 2; }
         trap 'rm -rf "$RS_T"' EXIT
         SR_KOTO=${KOTO:-${KOTO_BIN:-koto}}

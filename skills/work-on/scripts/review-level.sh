@@ -315,9 +315,6 @@ FACTS_HISTORY_KEY=review_facts.jsonl
 RED_KEY=red_first.json
 REASON_MAX=200
 
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$PLUGIN_ROOT_SELF/scripts/lib/session-name.sh" \
-    || { echo "review-level: cannot load scripts/lib/session-name.sh" >&2; exit 64; }
 # shellcheck source=../../../scripts/lib/test-classify.sh
 . "$PLUGIN_ROOT_SELF/scripts/lib/test-classify.sh" \
     || { echo "review-level: cannot load scripts/lib/test-classify.sh" >&2; exit 64; }
@@ -376,7 +373,7 @@ valid_session() {
     case "$1" in
         ""|-*|*[!A-Za-z0-9._-]*) return 1 ;;
     esac
-    session_name_ok "$1"
+    return 0
 }
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }

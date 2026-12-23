@@ -167,14 +167,11 @@ refuse() {
     exit 1
 }
 
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$PLUGIN_ROOT_SELF/scripts/lib/session-name.sh" || { echo "red-first: cannot load scripts/lib/session-name.sh" >&2; exit 2; }
-
 valid_session() {
     case "$1" in
         ""|-*|*[!A-Za-z0-9._-]*) return 1 ;;
     esac
-    session_name_ok "$1"
+    return 0
 }
 
 # safe_path <path>: repository-relative, no `..` segment, no leading `-` or `/`.

@@ -516,8 +516,7 @@ done
 # A copy of the plugin with no registry: exit 6 is unchanged and stderr carries
 # release's one notice line instead of the rule.
 NOREG="$WORK/noreg"
-mkdir -p "$NOREG/skills/execute" "$NOREG/scripts/lib"
-cp "$ROOT/scripts/lib/session-name.sh" "$NOREG/scripts/lib/"
+mkdir -p "$NOREG/skills/execute" "$NOREG/scripts"
 cp -R "$SCRIPT_DIR" "$NOREG/skills/execute/"
 cp "$ROOT/scripts/rule-registry.sh" "$ROOT/scripts/held-setting.sh" "$ROOT/scripts/fleet-id.sh" "$NOREG/scripts/"
 new_case no-registry

@@ -89,7 +89,6 @@ ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi; }
 has() { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1" "[$2] not in [$3]" ;; esac; }
-hasnt() { case "$3" in *"$2"*) bad "$1" "[$2] in [$3]" ;; *) ok "$1" ;; esac; }
 
 clean() { case "$1" in *[!a-zA-Z0-9._/:@\ -]*) return 1 ;; esac; return 0; }
 
@@ -604,25 +603,6 @@ refused "a bare --store"
 open_deliver '["Upper"]'
 refused "an uppercase topic"
 has "the slug wording" "does not match the required pattern" "$STDERR"
-
-# A topic whose deliver-<topic> no koto session can have
-# (tsukumogami/shirabe#2953). koto's own TOPIC check takes the over-long one, so
-# the script refuses it, and no koto call is made.
-open_deliver "[\"$(printf '%0248d' 0)\"]"
-eq "an over-long topic: exit 64" 64 "$RC"
-has "an over-long topic: prints outcome=error" "outcome=error" "$STDOUT"
-has "an over-long topic: says so" "the topic is too long" "$STDERR"
-eq "an over-long topic: no koto call" "" "$(cat "$T/koto.argv")"
-args_gone "an over-long topic"
-open_deliver "[\"$(printf '%0247d' 0)\"]"
-hasnt "a topic of the longest length is not called too long" "the topic is too long" "$STDERR"
-# A letter outside ASCII is a bad slug whatever the locale.
-for loc in C en_US.UTF-8; do
-    LC_ALL=$loc open_deliver "[\"$(printf 'caf\303\251')\"]" 2>/dev/null
-    refused "a letter outside ASCII, $loc"
-    has "a letter outside ASCII, $loc: refused=invalid_var" "refused=invalid_var" "$STDOUT"
-    hasnt "a letter outside ASCII, $loc: the name never reaches koto" "$(printf 'deliver-caf\303\251')" "$(cat "$T/koto.argv")"
-done
 
 open_deliver '["t-two","words"]'
 refused "a second positional word"

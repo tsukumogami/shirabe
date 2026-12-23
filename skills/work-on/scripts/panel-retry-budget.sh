@@ -150,9 +150,6 @@ else
 fi
 
 [ -n "$SESSION" ] || usage "missing session name"
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$(dirname "$0")/../../../scripts/lib/session-name.sh" || no_answer "cannot load scripts/lib/session-name.sh"
-session_name_ok "$SESSION" || usage "[$SESSION] is not a session name"
 # The ledger names the panels after their seats' panel, not their state.
 case "$REMAINING:$PANEL" in
     1:) LEDGER_PANEL="" ;;

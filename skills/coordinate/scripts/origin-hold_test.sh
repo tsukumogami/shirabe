@@ -429,19 +429,6 @@ run frobnicate
 eq "an unknown mode: usage" 2 "$RC"
 OUT=$(bash "$S" enter 2>/dev/null); eq "no --session: usage" 2 "$?"
 OUT=$(bash "$S" enter --session 'bad name' 2>/dev/null); eq "a malformed session: 2" 2 "$?"
-# Names no koto session can have (tsukumogami/shirabe#2953): refused before koto,
-# here a stand-in that logs every call.
-mkdir -p "$T/never"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$T/never/koto"
-chmod +x "$T/never/koto"
-# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
-# refuses in a name. A host where it doesn't runs these under C.
-UTF8=C
-(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
-: >"$T/never.log"
-OUT=$(LC_ALL=$UTF8 KOTO="$T/never/koto" bash "$S" enter --session "$(printf 'coord-\303\251')" 2>&1); RC=$?
-eq "a session name with a letter outside ASCII: 2, koto never asked" "2 []" "$RC [$(cat "$T/never.log")]"
-has "  ... and it says the name is malformed" "$OUT" "the session name is malformed"
 OUT=$(bash "$S" answer --session coord --out x 2>/dev/null); eq "--out on another mode: usage" 2 "$?"
 
 echo

@@ -121,8 +121,6 @@ PROG=reconcile-pass
 RUNBASH=("$BASH")
 # shellcheck source=reconcile-deps.sh
 . "$HERE/reconcile-deps.sh"
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$HERE/../../../scripts/lib/session-name.sh" || exit 64
 
 # Only the final line reaches stdout.
 exec 3>&1 1>&2
@@ -155,7 +153,7 @@ while [ $# -gt 0 ]; do
     esac
     shift 2
 done
-[[ $SESSION =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] && session_name_ok "$SESSION" || { echo "reconcile-pass: invalid session name" >&2; exit 64; }
+[[ $SESSION =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || { echo "reconcile-pass: invalid session name" >&2; exit 64; }
 [ -d "$SDIR" ] && [ "$(basename "$SDIR")" = "$SESSION" ] || { echo "reconcile-pass: the session directory does not name this session" >&2; exit 64; }
 
 # The test entry's clock file is shared with the test's stand-in re-checks,

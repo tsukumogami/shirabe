@@ -211,8 +211,6 @@ PROG=misbehavior.sh
 HERE=$(cd "$(dirname "$0")" && pwd)
 PLUGIN_ROOT=$(cd "$HERE/.." && pwd)
 LIB="$HERE/lib"
-# shellcheck source=lib/session-name.sh
-. "$LIB/session-name.sh" || exit 64
 BAR=0.25
 LABEL=misbehavior-finding
 TOOL_REPOS="tsukumogami/koto tsukumogami/niwa"
@@ -322,7 +320,7 @@ valid_date() { [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; }
 valid_num() { [[ $1 =~ ^[1-9][0-9]*$ ]]; }
 valid_hash() { [[ $1 =~ ^[0-9a-f]{16}$ ]]; }
 valid_digest() { [[ $1 =~ ^sha256:[0-9a-f]{64}$ ]]; }
-valid_session() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] && session_name_ok "$1"; }
+valid_session() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; }
 valid_identity() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$ ]]; }
 
 # A writer names its issue by --repo and --finding, and nothing a reader takes.

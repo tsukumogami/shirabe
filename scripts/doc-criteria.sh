@@ -168,7 +168,6 @@ done
     || refuse "--format is not one of: $(jq -r '.formats | keys | join(" ")' "$MAP" 2>/dev/null)"
 [[ "$TOPIC" =~ $DS_RE_TOPIC ]] || refuse "--topic must match $DS_RE_TOPIC"
 [[ "$SKILL" =~ $DS_RE_SKILL ]] || refuse "--skill must match $DS_RE_SKILL"
-session_name_ok "$SKILL-$TOPIC" || refuse "the skill and topic together are not a koto session name"
 if [ -n "$ROUND" ]; then
     [[ "$ROUND" =~ ^[1-9][0-9]?$ ]] && [ "$ROUND" -le 50 ] || refuse "--round must be a whole number from 1 to 50"
 fi

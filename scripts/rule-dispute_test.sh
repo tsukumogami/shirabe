@@ -251,16 +251,6 @@ for code in 1 2 5; do
         || fail "(session-only) stdout when koto failed: [$OUT]"
 done
 
-# A name no koto session can have is refused on both kinds of koto, before
-# either records (tsukumogami/shirabe#2953).
-for n in .x _x a/b "$(printf '%0256d' 0)"; do
-    for kind in with without; do
-        run "$kind" 0 --session "$n" --gate verdict --rule "$ACTIVE" --reason r
-        expect_rc 2 "($kind) the session name [${n:0:8}] (${#n} bytes) is refused"
-        expect_no_call "($kind) the session name [${n:0:8}]"
-    done
-done
-
 echo
 echo "rule-dispute_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

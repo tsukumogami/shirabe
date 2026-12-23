@@ -193,22 +193,6 @@ usage_is "no mode" --session "$S"
 usage_is "an unknown mode" drop --session "$S"
 usage_is "no session" add --kind need --step merge --target x --message y
 usage_is "a session that isn't a name" list --session '../x'
-# Names no koto session can have (tsukumogami/shirabe#2953): refused before koto,
-# here a stand-in that logs every call.
-mkdir -p "$T/never"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$T/never/koto"
-chmod +x "$T/never/koto"
-# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
-# refuses in a name. A host where it doesn't runs these under C.
-UTF8=C
-(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
-LONG=$(printf '%0256d' 0 | tr 0 a)
-ACCENT=$(printf 'coord-\303\251')
-for n in a+b "$LONG" "$ACCENT"; do
-    : > "$T/never.log"
-    LC_ALL=$UTF8 KOTO_BIN="$T/never/koto" KOTO="$T/never/koto" bash "$RI" list --session "$n" > /dev/null 2>&1
-    eq "usage: a name no session can have, koto never asked: [${n:0:12}]" "64 []" "$? [$(cat "$T/never.log")]"
-done
 usage_is "no kind" add --session "$S" --step merge --target x --message y
 usage_is "a kind that isn't a word" add --session "$S" --kind 'Need!' --step merge --target x --message y
 usage_is "a step that isn't a word" add --session "$S" --kind need --step 'merge now' --target x --message y

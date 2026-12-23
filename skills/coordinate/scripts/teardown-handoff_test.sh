@@ -75,7 +75,7 @@ cp "$HERE/teardown-handoff.sh" "$HERE/dispatch-common.sh" "$HERE/state-common.sh
 # state-common.sh, for the tag rule a milestone tag is matched by, sources the
 # shared claim library from the plugin's scripts/lib.
 mkdir -p "$T/plugin/scripts/lib"
-cp "$HERE/../../../scripts/lib/claim-state.sh" "$HERE/../../../scripts/lib/session-name.sh" "$T/plugin/scripts/lib/"
+cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/plugin/scripts/lib/"
 
 # teardown-locate.sh: the instance niwa lists for the topic; with
 # $ST/inventory-rc, it answers that code (5: niwa lists none).

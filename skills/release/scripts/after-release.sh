@@ -102,8 +102,6 @@ PROG="after-release"
 SCRIPT_DIR=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
 BASH_BIN="${BASH:-bash}"
 KOTO="${KOTO_BIN:-koto}"
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$SCRIPT_DIR/../../../scripts/lib/session-name.sh" || exit 1
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_VERSION='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
@@ -120,11 +118,6 @@ usage() {
     say "$1"
     say "usage: after-release.sh plan <topic> | run <topic> [--tracked-approved] [--local-approved <n>]... (see the header of this script)"
     exit 64
-}
-
-check_topic() {
-    [[ "$1" =~ $RE_TOPIC ]] || usage "topic must match $RE_TOPIC"
-    session_name_ok "release-$1" || usage "topic makes release-<topic> a name no koto session can have"
 }
 
 need_tool() {
@@ -212,7 +205,7 @@ cmd_plan() {
     local topic s top head listed version concluded wait poll waited view state grant kind n cmd
     [ "$#" -eq 1 ] || usage "plan takes <topic>"
     topic="$1"
-    check_topic "$topic"
+    [[ "$topic" =~ $RE_TOPIC ]] || usage "topic must match $RE_TOPIC"
     need_tool "$KOTO"
     need_tool git
     need_tool jq
@@ -327,7 +320,7 @@ cmd_run() {
     [ "$#" -ge 1 ] || usage "run takes <topic>"
     topic="$1"
     shift
-    check_topic "$topic"
+    [[ "$topic" =~ $RE_TOPIC ]] || usage "topic must match $RE_TOPIC"
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --tracked-approved) tracked_ok=1 ;;

@@ -57,10 +57,6 @@
 #
 # Written for the bash 3.2 floor.
 
-# session_name_ok, for this file and the scripts that source it.
-# shellcheck source=session-name.sh
-. "$PLUGIN_ROOT/scripts/lib/session-name.sh" || return 1
-
 DS_REASON=""
 DS_DOC=""
 DS_RECORD_SESSION=""
@@ -167,7 +163,7 @@ ds_record_session() {
         return 0
     fi
     parent=$(sed -n '/^parent=/{s/^parent=//p;q;}' <<< "$out")
-    if [ -n "$parent" ] && [[ "$parent" =~ $DS_RE_SESSION ]] && session_name_ok "$parent"; then
+    if [ -n "$parent" ] && [[ "$parent" =~ $DS_RE_SESSION ]]; then
         DS_RECORD_SESSION=$parent
     fi
     return 0
@@ -176,7 +172,6 @@ ds_record_session() {
 ds_state_read() {
     local s=$1 out=$2
     printf '{}\n' > "$out"
-    session_name_ok "$s" || return 0
     command -v "$KOTO" >/dev/null 2>&1 || return 0
     "$KOTO" context exists "$s" work/doc-check.json >/dev/null 2>&1 || return 0
     if ! "$KOTO" context get "$s" work/doc-check.json > "$out.raw" 2>/dev/null; then
@@ -208,10 +203,6 @@ ds_record() {
     shift
     if ! command -v "$KOTO" >/dev/null 2>&1; then
         ds_notice "koto is not on PATH; telemetry for $what was not recorded"
-        return 0
-    fi
-    if ! session_name_ok "$1"; then
-        ds_notice "telemetry for $what was not recorded (its session has no koto session name)"
         return 0
     fi
     "$KOTO" review record "$@" >/dev/null 2>&1

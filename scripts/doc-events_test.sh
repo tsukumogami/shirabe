@@ -231,64 +231,6 @@ ln -s "$WORKDIR/outside/docs/prds/PRD-t.md" "$REPO/link-out.md"
 refused "--doc a symlink resolving outside the repository" sections --doc link-out.md --format prd
 refused "--doc with a bad topic" sections --doc docs/prds/PRD-Bad_Topic.md --format prd
 
-# Names no koto session can have (tsukumogami/shirabe#2953): refused before koto,
-# here a stand-in that logs every call.
-mkdir -p "$WORKDIR/never"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"${0%%/*}.log"\nexit 2\n' >"$WORKDIR/never/koto"
-chmod +x "$WORKDIR/never/koto"
-# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
-# refuses in a name. A host where it doesn't runs these under C.
-UTF8=C
-(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
-LONG=$(printf '%0256d' 0 | tr 0 a)
-ACCENT=$(printf 't\303\251')
-export KOTO_BIN="$WORKDIR/never/koto"
-unasked() { # <label>: koto was not called since the last check
-    if [ ! -s "$WORKDIR/never.log" ]; then pass "$1: koto never asked"; else fail "$1: koto was asked [$(cat "$WORKDIR/never.log")]"; fi
-    : > "$WORKDIR/never.log"
-}
-: > "$WORKDIR/never.log"
-refused "a skill and topic over 255 bytes together" sections --doc "$PRD" --format prd --skill "$LONG"
-unasked "a skill and topic over 255 bytes together"
-cp "$REPO/$PRD" "$REPO/docs/prds/PRD-$ACCENT.md"
-LC_ALL=$UTF8 refused "a topic with a letter outside ASCII" sections --doc "docs/prds/PRD-$ACCENT.md" --format prd
-unasked "a topic with a letter outside ASCII"
-# The library's own calls, which doc-check.sh and doc-shadow-check.sh share.
-# shellcheck disable=SC2034 # read by the sourced library
-lib() ( # <function> <args...>
-    PROG=doc-session PLUGIN_ROOT=$(cd "$(dirname "$EVENTS")/.." && pwd -P) KOTO=$KOTO_BIN
-    . "$PLUGIN_ROOT/scripts/lib/doc-session.sh" || exit 9
-    "$@"
-)
-# A dispatch naming such a parent leaves the telemetry with the skill's own
-# session. skill-session.sh is a stand-in that prints the parent.
-mkdir -p "$WORKDIR/chain/scripts/lib"
-ln -s "$(cd "$(dirname "$EVENTS")" && pwd -P)/lib/session-name.sh" "$WORKDIR/chain/scripts/lib/session-name.sh"
-printf '#!/usr/bin/env bash\nprintf "parent=%%s\\n" "$PARENT"\n' >"$WORKDIR/chain/scripts/skill-session.sh"
-chmod +x "$WORKDIR/chain/scripts/skill-session.sh"
-# shellcheck disable=SC2034 # read by the sourced library
-parent_of() ( # <parent>: the session ds_record_session picks for prd-t
-    PROG=doc-session PLUGIN_ROOT="$WORKDIR/chain" KOTO=$KOTO_BIN PARENT=$1
-    export PARENT
-    . "$(dirname "$EVENTS")/lib/doc-session.sh" || exit 9
-    ds_record_session prd t
-    printf '%s' "$DS_RECORD_SESSION"
-)
-for n in scope-t "scope-$LONG" "scope-$ACCENT"; do
-    want=prd-t; [ "$n" != scope-t ] || want=scope-t
-    GOT=$(LC_ALL=$UTF8; export LC_ALL; parent_of "$n" 2>&1)
-    [ "$GOT" = "$want" ] && pass "ds_record_session: parent [${n:0:10}] (${#n} characters) records to $want" || fail "ds_record_session: parent [${n:0:10}]: [$GOT], want $want"
-done
-unasked "ds_record_session"
-for n in "$LONG" "prd-$ACCENT"; do
-    LC_ALL=$UTF8 lib ds_state_read "$n" "$WORKDIR/state.out" 2> "$ERR"; RC=$?
-    [ "$RC" -eq 0 ] && [ "$(cat "$WORKDIR/state.out")" = '{}' ] && pass "ds_state_read: no such session is no state" || fail "ds_state_read: rc=$RC [$(cat "$WORKDIR/state.out")]"
-    unasked "ds_state_read"
-    LC_ALL=$UTF8 lib ds_record "the check" "$n" checked 2> "$ERR"; RC=$?
-    [ "$RC" -eq 0 ] && grep -q 'the check was not recorded' "$ERR" && pass "ds_record: one notice, and the caller goes on" || fail "ds_record: rc=$RC [$(cat "$ERR")]"
-    unasked "ds_record"
-done
-
 echo
 echo "doc-events_test: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

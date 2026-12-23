@@ -603,8 +603,6 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/dispatch-common.sh"
 # shellcheck source=worker-join.sh
 . "$HERE/worker-join.sh"
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$HERE/../../../scripts/lib/session-name.sh" || exit 2
 
 KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
@@ -634,7 +632,7 @@ while [ $# -gt 0 ]; do
         *) usage ;;
     esac
 done
-session_name_ok "$SESSION" || usage
+[ -n "$SESSION" ] || usage
 [ "$REBRIEF$RELEG" != 11 ] || usage
 [ -z "$IMPORTED" ] || [ "$REBRIEF$RELEG" = 00 ] || usage
 [ "$SUCCESSOR" = 0 ] || { [ "$REBRIEF$RELEG" = 00 ] && [ -z "$IMPORTED" ]; } || usage

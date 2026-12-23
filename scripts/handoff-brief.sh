@@ -120,8 +120,6 @@ set -uo pipefail
 
 PROG=handoff-brief.sh
 HERE=$(cd "$(dirname "$0")" && pwd)
-# shellcheck source=lib/session-name.sh
-. "$HERE/lib/session-name.sh" || exit 2
 TEMPLATE="$HERE/../koto-templates/skill-session.md"
 NOTE_KEY=compaction/note.md
 BRIEF_KEY=brief/brief.md
@@ -166,11 +164,10 @@ shown() {
 
 # The grammars the hooks re-check on read (crates/shirabe/src/compaction.rs).
 valid_sid() {
-    # It names the koto session handoff-<id>.
-    [[ "$1" =~ ^[A-Za-z0-9-]{1,64}$ ]] && session_name_ok "handoff-$1"
+    [[ "$1" =~ ^[A-Za-z0-9-]{1,64}$ ]]
 }
 valid_koto_session() {
-    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] && session_name_ok "$1"
+    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]
 }
 valid_branch() {
     [[ "$1" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || return 1

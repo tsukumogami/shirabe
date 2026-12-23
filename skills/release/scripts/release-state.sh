@@ -125,8 +125,6 @@ SCRIPT_DIR=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
 SS="$SCRIPT_DIR/../../../scripts/skill-session.sh"
 BASH_BIN="${BASH:-bash}"
 KOTO="${KOTO_BIN:-koto}"
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$SCRIPT_DIR/../../../scripts/lib/session-name.sh" || exit 1
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_VERSION='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
@@ -141,10 +139,7 @@ usage() {
     exit 64
 }
 
-check_topic() {
-    [[ "$1" =~ $RE_TOPIC ]] || usage "topic must match $RE_TOPIC"
-    session_name_ok "release-$1" || usage "topic makes release-<topic> a name no koto session can have"
-}
+check_topic() { [[ "$1" =~ $RE_TOPIC ]] || usage "topic must match $RE_TOPIC"; }
 
 need_tool() { # need_tool <command> <hint>
     if ! command -v "$1" >/dev/null 2>&1; then

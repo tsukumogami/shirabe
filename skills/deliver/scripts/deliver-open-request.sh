@@ -44,9 +44,6 @@
 set -uo pipefail
 
 PROG=deliver-open-request
-HERE=$(cd "$(dirname "$0")" && pwd)
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$HERE/../../../scripts/lib/session-name.sh" || exit 1
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_REQ='^[a-z0-9_][a-z0-9_-]{0,63}$'
 KOTO="${KOTO_BIN:-koto}"
@@ -67,7 +64,6 @@ while [ "$#" -gt 0 ]; do
 done
 [ "$SEEN" -eq 1 ] || usage "--topic is required once"
 [[ "$TOPIC" =~ $RE_TOPIC ]] || usage "--topic [$TOPIC] does not match $RE_TOPIC"
-session_name_ok "deliver-$TOPIC" || usage "--topic [$TOPIC] makes deliver-<topic> a name no koto session can have"
 command -v jq >/dev/null || { printf '%s: jq is not on PATH\n' "$PROG" >&2; exit 1; }
 command -v "$KOTO" >/dev/null || { printf '%s: koto is not on PATH\n' "$PROG" >&2; exit 1; }
 

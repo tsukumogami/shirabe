@@ -91,8 +91,6 @@ PLUGIN=$(cd "$HERE/../../.." && pwd)
 OWN="$PLUGIN/skills/execute/scripts/held/held-own.sh"
 VERDICT="$PLUGIN/skills/execute/scripts/merge-verdict.sh"
 PUBLISH="$PLUGIN/skills/scope/scripts/publish-scoping-pr.sh"
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$PLUGIN/scripts/lib/session-name.sh" || exit 64
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]*$'
@@ -129,7 +127,7 @@ while [ "$#" -gt 0 ]; do
 done
 [[ "$TOPIC" =~ $RE_TOPIC ]] || usage "--topic [$TOPIC] does not match $RE_TOPIC"
 SESSION="${KOTO_TICK_SESSION:-$SESSION_ARG}"
-[[ "$SESSION" =~ $RE_SESSION ]] && session_name_ok "$SESSION" || usage "no usable session: --session is empty or invalid and KOTO_TICK_SESSION is unset"
+[[ "$SESSION" =~ $RE_SESSION ]] || usage "no usable session: --session is empty or invalid and KOTO_TICK_SESSION is unset"
 
 ctx_remove() {
     koto context remove "$SESSION" "$1" >/dev/null && return 0

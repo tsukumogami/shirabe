@@ -347,8 +347,6 @@ KOTO_OPEN="$PLUGIN_DIR/scripts/koto-open.sh"
 . "$PLUGIN_DIR/scripts/lib/verification-deferral.sh" || exit 64
 # shellcheck source=../../../scripts/lib/dispatch-link.sh
 . "$PLUGIN_DIR/scripts/lib/dispatch-link.sh" || exit 64
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$PLUGIN_DIR/scripts/lib/session-name.sh" || exit 64
 
 RE_LEG='^[a-z0-9_][a-z0-9_-]{0,63}:work-on$'
 RE_VAR='^[A-Z][A-Z0-9_]*='
@@ -414,7 +412,6 @@ if [ ! -f "$TOKENS_FILE" ]; then
     own_refusal "no tokens file at [$MISSING]"
 fi
 [ -n "$WORKFLOW" ] || own_refusal "--workflow is required"
-session_name_ok "$WORKFLOW" || own_refusal "--workflow [$WORKFLOW] is not a session name"
 # Checked once the tokens file is known, so a refusal removes it.
 [ "$HAVE_DISPATCHER" -le 1 ] || own_refusal "--dispatched-by given more than once"
 if [ "$HAVE_DISPATCHER" -eq 1 ]; then

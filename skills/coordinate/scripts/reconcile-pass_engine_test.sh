@@ -78,7 +78,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$PR/scripts/misbehavior.sh"
 chmod +x "$PR/scripts/misbehavior.sh"
 cp "$REPO_ROOT/skills/execute/scripts/coord-common.sh" "$PR/skills/execute/scripts/"
 # state-common.sh sources the login pattern and scrubber from scripts/lib.
-mkdir -p "$PR/scripts/lib" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$REPO_ROOT/scripts/lib/session-name.sh" "$PR/scripts/lib/"
+mkdir -p "$PR/scripts/lib" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$PR/scripts/lib/"
 STUB="$T/stub"
 mkdir -p "$STUB"
 cat > "$SC/reconcile-read.sh" <<EOF

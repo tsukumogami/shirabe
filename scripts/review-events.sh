@@ -154,7 +154,6 @@ if [ -n "$FMT_ARG" ]; then
     FORMAT_ARGS=(--doc-format "$SKILL")
 fi
 [[ "$TOPIC" =~ $DS_RE_TOPIC ]] || refuse "--topic must match $DS_RE_TOPIC"
-session_name_ok "$SKILL-$TOPIC" || refuse "the skill and topic together are not a koto session name"
 if [ "$CMD" = round-started ]; then
     [[ "$SEATS" =~ ^[1-9][0-9]{0,2}$ ]] || refuse "--seat-count must be a positive integer"
 fi

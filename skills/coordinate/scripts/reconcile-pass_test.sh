@@ -43,8 +43,7 @@ ktg_on_exit 'rm -rf "$T"'
 mkdir -p "$T/tmp" && export TMPDIR="$T/tmp"
 
 SC="$T/tree/skills/coordinate/scripts"
-mkdir -p "$SC" "$T/tree/skills/execute/scripts" "$T/tree/scripts/lib" "$T/bin"
-cp "$HERE/../../../scripts/lib/session-name.sh" "$T/tree/scripts/lib/"
+mkdir -p "$SC" "$T/tree/skills/execute/scripts" "$T/bin"
 for f in reconcile-pass.sh reconcile-deps.sh state-read.sh reconcile-report.sh reconcile-report-get.sh dispatch-common.sh worker-join.sh; do cp "$HERE/$f" "$SC/"; done
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree/skills/execute/scripts/"
 P="$SC/reconcile-pass.sh"
@@ -1499,7 +1498,6 @@ TR="$T/tree1315/skills/coordinate/scripts"
 mkdir -p "$TR" "$T/tree1315/skills/execute/scripts" "$T/tree1315/scripts"
 cp "$SC"/*.sh "$TR/"
 cp "$T/tree/scripts/misbehavior.sh" "$T/tree1315/scripts/"
-cp -R "$T/tree/scripts/lib" "$T/tree1315/scripts/"
 cp "$HERE/reconcile-read.sh" "$HERE/state-schema.jq" "$TR/"
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree1315/skills/execute/scripts/"
 mv "$TR/coord-log.sh" "$TR/coord-log-stand-in.sh"
@@ -1544,20 +1542,6 @@ eq "  ... reading no entry and never listing record/" "0 0" \
 # (shirabe#2306); each section is still got once.
 eq "  ... the seven sections of the view, each got once" "decisions deferrals holdings run side-effects standing work" \
     "$(sed -n "s|^koto context get $SESSION record/\([a-z-]*\)\$|\1|p" "$T/kc.calls" | grep -vx meta | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
-
-# Names no koto session can have (tsukumogami/shirabe#2953), refused before the
-# session directory or koto is looked at.
-# Under a UTF-8 locale bash's [a-z] also matches an accented letter, which koto
-# refuses in a name. A host where it doesn't runs these under C.
-UTF8=C
-(LC_ALL=en_US.UTF-8; [[ $(printf '\303\251') =~ ^[a-z]$ ]]) 2>/dev/null && UTF8=en_US.UTF-8
-LONG=$(printf '%0256d' 0 | tr 0 a)
-ACCENT=$(printf 'coord-\303\251')
-mkdir -p "$T/badname/$ACCENT"
-for n in "$LONG" "$ACCENT"; do
-    O=$(LC_ALL=$UTF8 bash "$P" --session "$n" --session-dir "$T/badname/$n" 2>&1); RC=$?
-    eq "a name no session can have is refused by name: [${n:0:12}]" "64 reconcile-pass: invalid session name" "$RC $O"
-done
 
 echo
 echo "passed: $PASS  failed: $FAIL"

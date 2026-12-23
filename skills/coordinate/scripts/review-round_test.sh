@@ -77,18 +77,6 @@ eq "a failed context add: exit 2" 2 $?
 
 bash "$RR" record --session 'bad name' "$T/r1" >/dev/null 2>&1; eq "a session name outside the pattern: exit 64" 64 $?
 bash "$RR" record "$T/r1" >/dev/null 2>&1; eq "no --session: exit 64" 64 $?
-
-# audit on a name no koto session can have (tsukumogami/shirabe#2953):
-# review-level.sh refuses it, so no koto is asked.
-mkdir -p "$T/never"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/never.log"\nexit 1\n' "$T" >"$T/never/koto"
-chmod +x "$T/never/koto"
-for n in _x .x "$(printf '%0256d' 0)"; do
-    rm -f "$T/never.log"
-    ERR=$(PATH="$T/never:$PATH" bash "$RR" audit --session "$n" 2>&1 >/dev/null); RC=$?
-    eq "audit on the name [${n:0:8}] (${#n} bytes): exit 2, no koto call" "2 " "$RC $(cat "$T/never.log" 2>/dev/null)"
-    case "$ERR" in *"bad session name"*) ok "  ... for its name" ;; *) bad "  ... for its name" "$ERR" ;; esac
-done
 bash "$RR" store --session issue_7 "$T/r1" >/dev/null 2>&1; eq "another verb: exit 64" 64 $?
 bash "$RR" >/dev/null 2>&1; eq "no argument: exit 64" 64 $?
 

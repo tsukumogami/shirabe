@@ -73,9 +73,7 @@ usage() {
 WF=$1
 FILE=$2
 shift 2
-# shellcheck source=../../../scripts/lib/session-name.sh
-. "$(dirname "$0")/../../../scripts/lib/session-name.sh" || exit 64
-session_name_ok "$WF" || usage
+case "$WF" in ''|-*) usage ;; esac
 WHAT=""
 PROVISIONAL=0
 UNDO=""

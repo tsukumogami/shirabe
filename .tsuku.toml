@@ -9,9 +9,8 @@
 # definition is scripts/assert-koto-floor.sh, which every
 # workflow that installs koto runs; check-koto-entry-floor.yml also runs the
 # koto-backed suites on exactly that release.
-# Invalid session names: checked on koto 0.59.1 and on a build of
-# tsukumogami/koto#1169 (b20133e64), which refuses them with exit 2. Scripts
-# decide such a name before calling koto, so either works
-# (scripts/lib/session-name.sh).
+# Invalid session names: scripts/lib/session-name.sh decides one before koto is
+# called, so its callers answer the same on koto 0.59.1 and on a build of
+# tsukumogami/koto#1169 (b20133e64), which refuses such a name with exit 2.
 "tsukumogami/koto" = "0"
 # gh = "latest"  # disabled: segfaults on Linux (tsukumogami/tsuku#2245)

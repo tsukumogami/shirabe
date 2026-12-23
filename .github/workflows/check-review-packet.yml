@@ -18,7 +18,6 @@ on:
       # review-packet.sh sources it to fold a merge of the default branch
       # into the packet's base.
       - 'scripts/lib/default-merge.sh'
-      - 'scripts/lib/session-name.sh'
       # A relative --format resolves against the plugin root, and the suite
       # reads a shipped format reference to prove it.
       - 'skills/brief/references/brief-format.md'
@@ -42,7 +41,6 @@ on:
       - 'scripts/review-packet.sh'
       - 'scripts/review-packet_test.sh'
       - 'scripts/lib/default-merge.sh'
-      - 'scripts/lib/session-name.sh'
       - 'skills/brief/references/brief-format.md'
       - 'skills/*/references/phases/*.md'
       - 'skills/review-plan/SKILL.md'

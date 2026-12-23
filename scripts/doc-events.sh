@@ -172,7 +172,6 @@ trap cleanup EXIT
 trap 'cleanup; exit 2' INT TERM HUP
 
 STATE_SESSION="$SKILL-$TOPIC"
-session_name_ok "$STATE_SESSION" || refuse "the skill and topic together are not a koto session name"
 ds_state_read "$STATE_SESSION" "$WORK/state.json"
 jq -r --arg f "$FORMAT" '.formats[$f].required_sections[]' "$DS_PHASES" > "$WORK/required" \
     || refuse "cannot read the required sections of $FORMAT"
