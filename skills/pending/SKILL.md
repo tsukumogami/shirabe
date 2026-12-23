@@ -28,7 +28,10 @@ order and the commands, nothing more.
 Pass `--in <session>` to every command but `answer` when the argument names a
 session or this session runs a workflow session of its own. Leave it off
 otherwise: the command resolves the session for this harness session, and its
-output says where it recorded (`recorded_in`). `answer` never takes it: koto
+output says where it recorded (`recorded_in`). To list and to render, name
+the run: a listing at a run reads the anchors that hold it too, so it gives
+what hangs off either, once. A question that waits on one of those anchors is
+settled or passed up from that anchor (step 2). `answer` never takes `--in`: koto
 records an answer beside the session that raised the question, never in it,
 and the command picks that place itself.
 
@@ -44,7 +47,8 @@ stop the pass. Never say nothing is pending. With no session to list from
 does a koto too old for the combined read, naming the version it needs.
 
 The listing is koto's combined read of this session's tree (`at` names the
-position), across every machine koto reaches: a question raised on another
+position, the session's anchor when it has one, and `also_at` any further
+anchors read), across every machine koto reaches: a question raised on another
 machine is listed like one raised here.
 
 When `unread` names `tree` and `questions` is null, koto's combined read
@@ -141,9 +145,11 @@ says when), the list is the whole of it.
 
 ## 2. Settle or pass up what is addressed to this session
 
-For each listed question whose `addressee` is this session
-(`session:<name>`, or `anchor:<name>` for a session no workflow drives), the
-procedure's steps 3 and 4 decide between the two records:
+For each question listed under `passed_up`, the procedure's steps 3 and 4
+decide between the two records. When `waiting_on_now` names an anchor (the
+name `at` or `also_at` gives), `<session>` below is that anchor, given even
+where `--in` was left off for the listing: koto refuses the run's name, since
+the question isn't addressed to the run. Otherwise it's this session:
 
 ```bash
 shirabe question settle <identity> --in <session> --chosen <choice> --reason <why>
@@ -167,7 +173,10 @@ this way.
 Two closes come from elsewhere in the tree. A question no longer worth
 answering is closed as moot by its raiser or a session on the raiser's
 dispatcher chain, naming the question that replaces it when there is one;
-any other session is refused, naming the rule, and nothing is written:
+any other session is refused, naming the rule, and nothing is written. When
+the raiser hangs off an anchor this session's run is held by (the name `at`
+or `also_at` gives), that chain holds the anchor and not the run, so
+`<session>` is the anchor:
 
 ```bash
 shirabe question withdraw <identity> --in <session> --moot --reason <why> [--superseded-by <identity>]
