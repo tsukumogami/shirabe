@@ -83,7 +83,7 @@ whose worker is still listed keeps its slot.
 The pass also forces one kind of removal. When every item niwa holds has a
 reason, it asks again with `niwa cleanup --discard-unpushed`. One of the
 reasons is that an untracked file or a stash is scratch, because the unit's
-record names no deliverable for it. So a file that exists nowhere else is
+record names no deliverable for it. So a file niwa counts as unique is
 deleted on the manager's guess.
 
 **The record.** `off-path-facts.sh` and `state-holding.sh` record an
@@ -106,8 +106,9 @@ plan's, except the worker's side, which shares no file with it.
 - The worker closes first; the manager's cancel is for a worker that is
   stopped or gone, without asking, once the unit is ended (decided upstream).
 - No forced removal, and no question to a person for a teardown that
-  couldn't finish (decided upstream). What niwa names as existing nowhere
-  else keeps its instance.
+  couldn't finish (decided upstream). What niwa counts as unique keeps its
+  instance, and that rule is the boundary: "exists nowhere else" means that
+  here and nothing wider.
 - Ending a unit touches nothing on GitHub: open pull requests and pushed
   branches stay, and the record names them.
 - shirabe's side only: koto's cancel and niwa's removal are used as they
@@ -369,15 +370,29 @@ These things still go when an instance is removed, each for a stated reason:
 A commit on a branch whose pull request was closed unmerged isn't in the
 table. niwa holds it, so the instance stays.
 
-Three kinds of thing go without anyone having shown they exist elsewhere,
-because niwa doesn't count them as work and never names them to the manager:
+niwa gives every path it finds one class, and only a unique one keeps the
+instance. Some things go without anyone having shown they exist elsewhere,
+because niwa's rule doesn't count them as unique:
 
+- untracked and ignored files that match niwa's list of leftovers (`*~`,
+  `*.swp`, `*.swo`, `.#*`, `.DS_Store`, `__pycache__/`, `.pytest_cache/`) or
+  the patterns the workspace declares disposable, inside a clone and outside
+  every clone alike;
 - files git ignores, by the repository's rules or by the clone's own
-  `info/exclude`, unless the workspace lists them as unique;
-- files outside every clone that match niwa's list of leftovers (`*~`,
-  `*.swp`, `.DS_Store`, `__pycache__/` and the like) or the patterns the
-  workspace declares disposable;
-- commits only a reflog still reaches, as after an amend or a reset.
+  `info/exclude`, unless the workspace sets `ignored_files = "unique"`;
+- files niwa's own setup generated that nobody has changed since;
+- the job's scratch directory, unless the workspace sets
+  `job_scratch = "unique"`;
+- commits only a reflog still reaches, as after an amend or a reset. niwa
+  doesn't judge these, so they have no class.
+
+A pattern the workspace lists as unique wins over all of these. A tracked file
+with changes, a stash, and a read of a clone that fails each keep the instance.
+
+niwa's cleanup answer names only what is held, so the pass never sees the rest.
+They aren't secret: `niwa reap --verdict-only --json` lists each path with its
+class and removes nothing. This design adds no step that reads it, because the
+class wouldn't change what the manager does.
 
 These are niwa's rules, and a change to them belongs there. The brief is where
 a worker is told to commit what matters.
@@ -1299,8 +1314,8 @@ manager's own to end, a worker whose run is still going is told first and
 has ten minutes, and what
 a cancel takes away is the run's position, while the branch, the log and the
 archive stay. The removal after it takes no file, stash or commit that niwa
-finds to exist nowhere else, because niwa holds the instance for one and nothing
-overrides niwa. What niwa doesn't look for is listed under Decision 4. A worker dispatched by an earlier release has no closing
+counts as unique, because niwa holds the instance for one and nothing
+overrides niwa. What goes without counting as unique is listed under Decision 4. A worker dispatched by an earlier release has no closing
 steps in its brief, and is asked for its handoff comment as it is today. A
 `worker-gone` row isn't an ended unit, and nothing of it is cancelled.
 
@@ -1378,8 +1393,9 @@ path, and for ended units that guard goes, because the requirements ask for
 the row to leave on the same visit. It needs an ended unit and a finished
 archive, so what is lost is the tail of a run whose unit is over. A worker decides by itself whether a close message is
 genuine. The owner's attribution can be defeated by a process that
-rewrites the harness record. And what niwa doesn't count as work (files git
-ignores, leftovers, commits only a reflog reaches) goes with the instance.
+rewrites the harness record. And what niwa doesn't count as unique (leftovers
+and ignored files, inside the clones too, and commits only a reflog reaches)
+goes with the instance.
 
 ## Consequences
 
@@ -1390,7 +1406,8 @@ ignores, leftovers, commits only a reflog reaches) goes with the instance.
 - One slow or refused removal no longer stops the next unit, and the session
   above hears of it once.
 - A cancellation by anyone stops being a question for the owner.
-- No teardown overrides niwa when it names work that exists nowhere else.
+- No teardown overrides niwa when it holds an instance for something it counts
+  as unique.
 - The record can be read without asking the manager what happened.
 
 ### Negative

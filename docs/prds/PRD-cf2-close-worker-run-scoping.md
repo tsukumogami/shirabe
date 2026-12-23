@@ -146,8 +146,8 @@ check found three cases:
   finished at an end state, and a cancelled run means the worker's session
   was gone or couldn't close it. The record says which.
 - Ending a unit loses no work. What was pushed stays on GitHub, a pull
-  request stays open, and whatever exists only in the worker's instance
-  keeps that instance.
+  request stays open, and whatever niwa finds to exist only in the worker's
+  instance keeps that instance.
 - No cancellation, by the manager or anyone else, puts a question to the
   owner or stops the other units.
 - A removal or stop that can't finish costs the manager one record entry
@@ -216,7 +216,11 @@ outcome it serves.
   commits that aren't merged, when its unit ends. Ending the unit doesn't
   touch it.
 - **Exists nowhere else.** Said of a file, a stash or a commit in a
-  worker's instance that GitHub doesn't hold.
+  worker's instance that niwa counts as unique, which is what makes it keep
+  the instance. niwa's rule is the boundary, not the manager's view and not
+  whether GitHub holds a copy: niwa also clears files it counts as generated,
+  as a build tree or as disposable, and those can be on no other machine.
+  Known Limitations lists them.
 
 ## User Stories
 
@@ -358,8 +362,8 @@ outcome it serves.
   the reason, and never deletes anything niwa named. A file, a stash or a
   commit that exists nowhere else keeps its instance, on the unit's own
   branch as much as off it, and the manager's opinion that it is scratch
-  changes nothing. What exists nowhere else is niwa's to tell, and the few
-  things it doesn't look for are under Known Limitations. Before its second ask the manager may save work to
+  changes nothing. What exists nowhere else is niwa's to tell, and what it
+  clears without counting it as unique is under Known Limitations. Before its second ask the manager may save work to
   GitHub: push commits, or commit and push a file the unit's record names.
   The instance stays on disk and its row stays in the record, marked as
   kept, until a later pass or niwa's own removal clears it.
@@ -783,11 +787,23 @@ if it has one, is left open.
   branch. The unit ends, and the instance stays and is reported (R14 to
   R17). A pushed branch with an open pull request, or with none, holds
   nothing.
-- **niwa decides what counts as work.** It removes files git ignores with
-  the instance, except those the workspace lists as unique, and also
-  editor and tool leftovers outside the clones, files matching what the
-  workspace declares disposable, and commits only a reflog still reaches. It names none of these to the manager. A worker's file
-  that matters and is ignored has to be on the workspace's list.
+- **niwa decides what counts as work.** niwa gives every path it finds a
+  class, and only a unique one keeps the instance. These go with it:
+  - editor and tool leftovers (`*~`, `*.swp`, `.DS_Store`, `__pycache__/` and
+    the like) and files matching a pattern the workspace declares disposable,
+    inside the clones as well as outside them, tracked files excepted;
+  - files git ignores, unless the workspace sets ignored files to count as
+    unique;
+  - build trees, and files niwa's own setup generated that nobody changed;
+  - the job's scratch directory, unless the workspace sets it to count as
+    unique.
+
+  A path the workspace lists as unique is unique whatever else it matches, so
+  a worker's file that matters and falls in one of these has to be on that
+  list. Commits only a reflog still reaches go too, and niwa doesn't judge
+  them at all. The cleanup's answer to the manager names only what is held.
+  The classes can be read before a removal, though: `niwa reap
+  --verdict-only --json` lists each path with its class and removes nothing.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although

@@ -26,8 +26,8 @@ Active
 When a unit ends, its worker's koto run ends too: the worker closes it when it is
 alive, and the manager cancels it when the worker is stopped or gone. A stop or a
 removal that can't finish is recorded with its reason, reported once, and frees the
-slot. Nothing is ever removed by force, so what niwa names as existing nowhere else
-stays, with its instance. The record says by itself when a unit is over or its worker is gone. A
+slot. Nothing is ever removed by force, so what niwa counts as unique stays, with its
+instance. The record says by itself when a unit is over or its worker is gone. A
 unit whose worker is gone, or that the owner says is over or handled elsewhere, closes
 with its open pull request left as it is and named.
 
