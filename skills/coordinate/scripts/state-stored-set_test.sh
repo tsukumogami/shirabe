@@ -1196,6 +1196,22 @@ seed "$TWO"
 bash "$RS" "${W[@]}" --run reports-to "ws" --by "the coordinator" >/dev/null 2>"$T/err"
 bash "$RS" "${W[@]}" --run reports-to "ws at ws-lead" --by "the coordinator" >/dev/null 2>"$T/err"
 eq "  ... and a bare ws given its address writes" "0 ws at ws-lead" "$? $(rt_row)"
+# The entry names where escalations go once the row is written: a bare name
+# leaves them with the seat the run opened with.
+bash "$RS" "${W[@]}" --run reports-to "the owner" --by x --intervention person --reason "the owner took the lane" >/dev/null 2>"$T/err"
+eq "  ... an intervention naming a person is told as leaving escalations with ws" \
+    "0 Run reports-to changed from ws at ws-lead to the owner by x, an intervention from above; source: person. Reason: the owner took the lane. Escalations now go to the seat ws." \
+    "$? $(entries | jq -r '.[-1].text')"
+bash "$RS" "${W[@]}" --run reports-to "the owner" --by x --intervention person --reason "confirmed again" >/dev/null 2>"$T/err"
+eq "  ... and one that keeps the row still tells its source and reason" \
+    "0 Run reports-to kept as the owner by x, an intervention from above; source: person. Reason: confirmed again. Escalations now go to the seat ws." \
+    "$? $(entries | jq -r '.[-1].text')"
+log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
+bash "$RS" "${W[@]}" --run reports-to "ws at ws-lead" --by x --intervention dispatcher --reason "handed over" >/dev/null 2>"$T/err"
+bash "$RS" "${W[@]}" --run reports-to "the owner" --by x --intervention person --reason "taken back" >/dev/null 2>"$T/err"
+eq "  ... and in a run opened to a person it names a person" \
+    "0 Run reports-to changed from ws at ws-lead to the owner by x, an intervention from above; source: person. Reason: taken back. Escalations now go to a person." \
+    "$? $(entries | jq -r '.[-1].text')"
 rm -f "$KOTO_STORE/sessions/$SR/koto-$SR.state.jsonl" "$KOTO_STORE/sessions/$SR/.seq"
 
 echo "== --intake usage and refusals =="

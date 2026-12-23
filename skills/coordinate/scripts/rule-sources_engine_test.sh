@@ -200,7 +200,7 @@ jq -nc --arg p "$PR" '[["SCOPE", "roadmap"], ["ROADMAP", "docs/roadmaps/ROADMAP-
     ["ROADMAP_FORM", "feature"], ["PLUGIN_ROOT", $p]]' > "$T/vars.json"
 (cd "$WD" && bash "$PR/scripts/koto-open.sh" "$G" "$TPL" "$T/vars.json") > "$T/open.out" 2> "$T/open.err" \
     || stop "the run opens" "$(cat "$T/open.out" "$T/open.err")"
-# The run opens reporting to $RT, so each --run reports-to write below keeps
+# The run's record is seeded with a reports-to row naming $RT, so each --run reports-to write below keeps
 # its seat: a first row naming a seat needs a dispatched-by link
 # (shirabe#2726), and the reports-to-unsourced cases need the run to have none.
 RECORD=$(record_json roadmap rulesources | jq -c --argjson r "[$(run_row arguments "--roadmap docs/roadmaps/ROADMAP-rulesources.md"),$(run_row cap 2),$(run_row coordinator rulesources-coord),$(run_row role manager),$(run_row rules "charter $PA"),$(run_row reports-to "$RT")]" \

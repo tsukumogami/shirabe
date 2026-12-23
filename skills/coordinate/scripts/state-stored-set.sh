@@ -142,13 +142,16 @@
 # Decisions section was already escalated to another target, when the run
 # opened with --reports-to and the row names another seat, and when it opened
 # reporting to a person and no session dispatched it (no
-# koto/links/dispatched-by/ key). That link holds the dispatcher's koto run
-# name, not its address, so it isn't compared with the row's: a run with one
-# names its dispatcher by its own reading, once, and state-handover.sh reports
-# an address nothing names (reports-to-unsourced).
+# koto/links/dispatched-by/ key). The opener writes that link with the
+# dispatcher's koto run name, not its address, so a row that differs from it
+# isn't refused: a run with one names its dispatcher by its own reading, once,
+# and state-handover.sh reports an address nothing names
+# (reports-to-unsourced). The link is evidence of a dispatch, not proof, since
+# the coordinator can add one with `koto session link`.
 # --intervention dispatcher|person takes the change, with --reason, one line
 # saying why (at most 400 bytes): the `run` entry names the old row, the new
-# one, WHO, the source, the reason and the seat escalations now go to. It
+# one, WHO, the source, the reason and the target escalations now go to, which
+# for a bare name is the one the run opened with. It
 # doesn't take the before-find path --run role's does.
 #
 # --successor writes the run's one Run `successor` row, the successor this
@@ -1532,8 +1535,13 @@ run)
             fi
         fi
         PROG_JQ='.run = ([(.run // [])[] | select(.key != $k)] + [{key: $k, value: $v, set_by: $b, set: $t}])'
-        if [ "$HAS_INTERVENTION" = 1 ] && [ "$OLD" != "$VALUE" ]; then
-            ETEXT="Run reports-to changed from ${OLD:-no row} to $VALUE by $BY, an intervention from above; source: $INTERVENTION. Reason: ${REASON%.}. Escalations now go to $(seat_words "$NEW_SEAT")."
+        if [ "$HAS_INTERVENTION" = 1 ]; then
+            # A bare name leaves escalations with the seat the run opened
+            # with, so the entry names that one, not the row's.
+            lib_open_target "${RS_SESSION:-$SESSION}"
+            GOES=${NEW_SEAT:-$OPEN_TARGET}
+            if [ "$OLD" != "$VALUE" ]; then CHANGED="changed from ${OLD:-no row} to $VALUE"; else CHANGED="kept as $VALUE"; fi
+            ETEXT="Run reports-to $CHANGED by $BY, an intervention from above; source: $INTERVENTION. Reason: ${REASON%.}. Escalations now go to ${GOES/#coordinator /the seat }."
         else
             ETEXT="Run $KEY set to $VALUE by $BY."
         fi
