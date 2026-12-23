@@ -339,8 +339,9 @@ recorded, and run the printed `retry_command` as printed from this same
 session: in this same turn when the message says to run it now, since it
 carries a longer read (`--read-timeout`), and give the call the seconds the
 message names. If it exits 10 too, keep the command it prints for the next
-pass. Never ask the person again for an answer you hold. A `settle` in step 2 that exits 10 is owed the
-same way and is retried with its `retry_command`. While the pass goes on,
+pass. Never ask the person again for an answer you hold. A `settle` in step
+2 that exits 10 is owed the same way and is retried with its
+`retry_command`. While the pass goes on,
 run `render --person owner` again before the next prompt, since an answer can
 free a question `held` behind it and another session may have closed one.
 When it prints no prompt, move on to the needs, unless the Order rule above

@@ -4341,7 +4341,8 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
         return answer_relayed(a);
     }
     // Every koto read before the write shares READ_BUDGET, but for the
-    // combined read, which has its own cap; the write gets its own full bound. A read that stops on time leaves the answer owed.
+    // combined read, which has its own cap; the write gets its own full
+    // bound. A read that stops on time leaves the answer owed.
     let mut known = AnswerKnown {
         call: a.call.clone().zip(a.position.map(|p| p as usize)),
         in_: a.in_.clone(),
@@ -4459,17 +4460,17 @@ fn locate_call(
 /// before anything is written. When a read ran out of time, or the combined
 /// read left parts of the tree unread and the question isn't in what it
 /// reached, the refusal exits as a timeout, so the caller leaves the answer
-/// owed; `longer` is set when it was the combined read. That read's time
-/// isn't charged to the reads after it (`koto::outside`). A closed question not in a complete combined
-/// read is left to koto, whose own answer checks refuse it with the reason.
-/// An open one the read doesn't list is refused: the read carries the owner's
-/// questions and those along their raise chain, and koto reports no machine
-/// for any other, so which machine raised it can't be told. When the read
-/// reports part of the tree unread, an unlisted question is refused naming
-/// the unread parts. With `unlisted_ok` (the question isn't in this
-/// machine's store, and koto's own not-found follows) every outcome but a
-/// question listed as raised on another machine stands aside, since no
-/// answer can be recorded here anyway.
+/// owed; `longer` is set when it was the combined read. That read's time isn't
+/// charged to the reads after it (`koto::outside`). A closed question not in a
+/// complete combined read is left to koto, whose own answer checks refuse it
+/// with the reason. An open one the read doesn't list is refused: the read
+/// carries the owner's questions and those along their raise chain, and koto
+/// reports no machine for any other, so which machine raised it can't be told.
+/// When the read reports part of the tree unread, an unlisted question is
+/// refused naming the unread parts. With `unlisted_ok` (the question isn't in
+/// this machine's store, and koto's own not-found follows) every outcome but a
+/// question listed as raised on another machine stands aside, since no answer
+/// can be recorded here anyway.
 fn cross_machine_key(
     identity: &str,
     at: &str,
