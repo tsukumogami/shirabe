@@ -597,19 +597,25 @@ none live, the question stays open. A question that reaches outside the lane sta
 for the director to decide or take up, one with another true ground is passed up, and a
 manager nobody dispatched sends its stuck scope question to nobody.
 
-**Held result.** Key `record/holds` maps a unit's topic to its status, its leg when it
-came on one, the time, and the identity of any question about it. A run that is on an
-older record, with `origin_hold` and `origin_question` set, is read as one held unit.
+**Held result.** Key `record/held-results`, a new key apart from the merge holds in
+`record/holds`, maps a unit's topic to its status, its leg when it came on one, the
+report's text as it was held, the time, and the identity of every question about it. A
+carry and a takeover both keep it. An accept puts that text back before `take_report`,
+since the run's one report key may hold another worker's report by then. When a new held
+result replaces an entry, any open question about the old one is withdrawn, naming the
+new result. A run that is on an older record, with `origin_hold` and `origin_question`
+set, is read as one held unit.
 
 The two answers count differently. `refuse` counts from a verified person or from a
 settle by the session that dispatched the manager. `accept` counts only from a verified
 person's answer to this question, or from a settle whose basis is a verified person's
 `accept` of this same held result: the same unit, and the same leg or message. An accept
 of an earlier result of the unit doesn't count. The question it answered has to be one
-that the unit's present `record/holds` entry names, and a new held result starts a new
-entry. `settle` refuses an `accept` that rests on any other owner answer, or on none,
-writes nothing, and says to pass the question up. If one is written through koto
-directly, `origin-hold.sh` reads it as no answer and the unit stays held.
+that the unit's present entry names. `settle` reads that entry from the run that raised
+the question, since a director may be the one settling. `settle` refuses an `accept`
+that rests on any other owner answer, or on none, writes nothing, and says to pass the
+question up. If one is written through koto directly, `origin-hold.sh` reads it as no
+answer and the unit stays held.
 
 ### Data Flow
 
@@ -757,10 +763,11 @@ declared, and every reserved ground recorded for it, so a return refused before 
 carry is refused after it. A question opened before this change declares nothing and was
 already before the person, so it's carried with `asks: none`. A merge question with no
 `checks` is carried as `not-read`. Before it withdraws anything, the script runs
-`question check` on each question. If one would be refused it stops, names that question
-and withdraws nothing, so no question is lost between the two halves. The skills that
-write their own question, `/execute`, `/scope` and `/work-on`, take the key from the
-question procedure, and so does a worker from its brief.
+`question check` from the old batch on each question as it would be raised, with what
+its pass-ups declared. If one would be refused it stops, names that question and
+withdraws nothing, so no question is lost between the two halves. The skills that write
+their own question, `/execute`, `/scope` and `/work-on`, take the key from the question
+procedure, and so does a worker from its brief.
 
 **6. Held results.** `origin-hold.sh`, `coord-log.sh`, `report-facts.sh`, `settle`'s
 refusal of an unbacked `accept`, and the template's `origin_hold`, `wait` and
@@ -811,7 +818,8 @@ that part first and escape the separator. A verified answer that comes later sta
 isn't one. The check doesn't judge truth. A person sees what was declared and what it
 states. A director can return a question that declares `none` and asks for one of the
 six. One that states an outward-facing action or a change outside the lane can't be
-returned while that statement stands, so a false one is passed up and the person reads
+returned while that statement stands, so for a false one the raiser withdraws the
+question and raises it again without the claim. Only when it can't does the person read
 it. The declaration never lets anything through, so lying gets a question in front of
 someone, which any session can do today without lying. The other direction matters more:
 a real request marked tactical by mistake is refused with the missing part named, and a

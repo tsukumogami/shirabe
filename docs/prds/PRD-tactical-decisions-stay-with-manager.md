@@ -30,7 +30,7 @@ Absorbed [BRIEF-tactical-decisions-stay-with-manager](docs/briefs/BRIEF-tactical
 Covers #2977 with its comments on held results and on the scope ground, #2971,
 #2501, #2835, #2956, the part of #2834 about who approves a verdict pull request, and the
 parts of #2665 about who a manager reports to, what its review covers, and its
-merge, close and teardown posture.
+merge, close and teardown posture. #2971 is fixed on its own, ahead of this work.
 
 ## Absorbed Brief
 
@@ -358,9 +358,10 @@ actions.
   its own reading, and can't accept it. A refusal releases the unit for a new
   attempt. A manager that no session dispatched asks the person who started it.
   Only a verified person accepts, as today.
-- **R26.** An accepted result is then processed for its own unit, whatever other
-  workers reported in the meantime. This holds for a result that came on a
-  request and for one that came by message.
+- **R26.** An accepted result is then processed for its own unit, whatever other workers
+  reported in the meantime. This holds for a result that came on a request and for one
+  that came by message. What is processed is the text that was held when the person was
+  asked.
 
 ### A question about scope inside the lane
 
@@ -624,8 +625,8 @@ by what it drives may live in a new or an existing suite.
   has to lift blocks the return, and one that needs no person doesn't. Each refusal
   names the matter and says to pass the question up, or that the reading must succeed
   first. A return is refused too for a `contradicts-answer` or `outward-facing` ground
-  with nothing stated, and for an entry that can't be read or tied to the raiser's
-  chain.
+  with nothing stated, for an entry that can't be read, and for one with a reserved
+  ground that can't be tied to the raiser or a session above it.
 
 **Before a question reaches the owner**
 
@@ -716,9 +717,10 @@ by what it drives may live in a new or an existing suite.
   attempt. Its pass-up reaches the owner with its reading attached. A manager
   nobody dispatched raises it to the person who started it, and a verified
   person's accept is taken as today.
-- [ ] **AC24** (R26). After an accept, the result is classified for its own unit
-  in three cases: the log already holds another worker's progress message, it
-  holds another worker's report, and the accepted result itself came by message.
+- [ ] **AC24** (R26). After an accept, the result is classified for its own unit in
+  three cases: the log already holds another worker's progress message, it holds another
+  worker's report, and the accepted result itself came by message. In each case what is
+  classified is the text that was held, not a later report's.
 
 **Scope, refused steps and a manager's standing**
 
@@ -906,7 +908,12 @@ by what it drives may live in a new or an existing suite.
   the raiser's chain can still close a question that way, under its own name.
 - A question can't be returned when a manager passed it up with a reserved ground and
   koto's record doesn't put that manager on the raiser's chain, as after some takeovers.
-  The director passes it up, or has its raiser withdraw it.
+  The director has its raiser withdraw it, and the manager decides. It passes the
+  question up only when a person's matter is true of it. If the raiser has ended, the
+  question can stay open.
+- A false statement of an outward-facing action, or of a change outside the lane, blocks
+  a return while it stands. The raiser withdraws the question and raises it again
+  without it. Only when it can't does the person read it.
 - A return relies on the returning session's judgment that the matter is tactical. The
   record names that session, and the raiser and the owner can both still act on the
   question afterwards.

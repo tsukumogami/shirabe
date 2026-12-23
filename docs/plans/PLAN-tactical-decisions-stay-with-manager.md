@@ -542,10 +542,11 @@ many commands as today.
   a return refused before it is refused after it. A merge question with no `checks` is
   carried as `not-read`.
 - [ ] Before it withdraws anything, `retire-batch.sh` runs `shirabe question check` on
-  each question it would carry. When one would be refused, it exits non-zero, names that
-  question and withdraws none, and the batch and every question stay as they were. A
-  test covers a question passed up with `--stuck-ground` and one whose stated matter no
-  longer passes.
+  each question it would carry, as it would be raised: with what its pass-ups declared,
+  to the owner, from the old batch. When one would be refused, it exits non-zero, names
+  that question and withdraws none. The batch and every question still open stay as they
+  were. A test covers a question passed up with `--stuck-ground` and one whose stated
+  matter no longer passes.
 - [ ] `/decision` writes `asks` in `question.json`: one of the six when the question
   asks for one, and otherwise `none`. `check-undecided.sh` refuses a file without it.
   `/design` and `/explore` raise that file unchanged. An undecided question from a run
@@ -553,7 +554,8 @@ many commands as today.
 - [ ] Step 4 of `references/question-procedure.md` names `asks` among the parts of a
   question's content, for the skills that write their own: `/execute`, `/scope` and
   `/work-on`. The question fixtures in their suites declare it. A worker's brief says
-  that a `reserved-step` need declares `asks`, and one that does reaches the owner.
+  that a `reserved-step` need declares `asks`, and one that does, for a step the reading
+  denies the whole chain, reaches the owner.
 - [ ] Every directive in the coordinate template that has a session raise or pass up a
   question to a person names the declaration options, and so does the `pending` skill's
   `pass-up` line.
@@ -566,12 +568,13 @@ disabled; `need-raise_engine_test.sh`, `question-ladder_engine_test.sh`,
 `state-decision_test.sh`, `origin-hold_test.sh`, `render-brief_test.sh`,
 `skills/execute/scripts/retire-stalled_test.sh`,
 `skills/decision/scripts/check-undecided_test.sh` and `undecided-result_test.sh`, the
-decide-first suites under `skills/work-on/scripts/`,
-`coordinate-template-structure_engine_test.sh` and `board-verdict_test.sh` beside it;
-`skills/pending/scripts/pending_test.sh`; `scripts/question-commands_test.sh`;
-`scripts/check-template-compat.sh`; and `scripts/check-skill.sh --changed coordinate`.
-Engine tests run in a temporary home with `KOTO_SESSION_BACKEND` and
-`KOTO_SESSION_CLOUD_BUCKET` cleared. Hosted CI runs the rest, macOS included.
+decide-first suites under `skills/work-on/scripts/`, `skills/execute/scripts/` and
+`skills/scope/scripts/`, `coordinate-template-structure_engine_test.sh` and
+`board-verdict_test.sh` beside it; `skills/pending/scripts/pending_test.sh`;
+`scripts/question-commands_test.sh`; `scripts/check-template-compat.sh`; and
+`scripts/check-skill.sh --changed <skill>` for each skill it changes. Engine tests run
+in a temporary home with `KOTO_SESSION_BACKEND` and `KOTO_SESSION_CLOUD_BUCKET` cleared.
+Hosted CI runs the rest, macOS included.
 
 **Dependencies**: Issue 4, Issue 6
 
@@ -608,6 +611,7 @@ taken in), `skills/coordinate/scripts/need-check_test.sh`,
 `skills/explore/references/phases/phase-5-produce-decision.md`,
 `references/decision-report-format.md`,
 `skills/work-on/scripts/fixtures/decide-first/testlib.sh`,
+`skills/coordinate/scripts/testdata/engine-questions.sh`,
 `skills/coordinate/scripts/render-brief.sh`,
 `skills/coordinate/scripts/render-brief_test.sh`,
 `skills/coordinate/scripts/testdata/brief-golden/`,
@@ -631,12 +635,16 @@ this issue covers only what happens when that can't be done.
 
 **Acceptance Criteria**:
 
-- [ ] `origin_hold` writes the unit's status, its leg when it came on one, the time and
-  any question's identity to `record/holds` under the unit's topic, then returns to
-  `wait`. With one unit held, a second unit's ready pull request lands in the same run
-  (AC22).
-- [ ] A run whose older record has `origin_hold` and `origin_question` set is read as one
-  held unit, with its status and its question kept.
+- [ ] `origin_hold` writes the unit's status, its leg when it came on one, the report's
+  text, the time and the identity of every question about it to `record/held-results`
+  under the unit's topic, then returns to `wait`. With one unit held, a second unit's
+  ready pull request lands in the same run (AC22).
+- [ ] `record/held-results` is a new key, apart from the merge holds in `record/holds`,
+  which stay unchanged. A takeover and a carry both keep it, and a test covers each.
+- [ ] When a new held result replaces a unit's entry, any open question about the old
+  one is withdrawn with a reason that names the new result.
+- [ ] A run whose older record has `origin_hold` and `origin_question` set is read as
+  one held unit, with its status and its question kept.
 - [ ] With GitHub showing the unit's pull request merged, the unit closes and no question
   is raised: once with the link in the unit's record before the result arrived, and once
   with only the head matching the branch recorded at dispatch, in the unit's own
@@ -673,8 +681,9 @@ this issue covers only what happens when that can't be done.
   result is taken (AC23).
 - [ ] An `accept` written through koto directly, without that basis, is read by
   `origin-hold.sh` as no answer, and the unit stays held.
-- [ ] After a valid accept, `take_report` runs with the topic and leg from the unit's
-  `record/holds` entry, and `coord-log.sh unit` uses those before it looks at who
+- [ ] After a valid accept, `take_report` runs with the topic, leg and report text from
+  the unit's `record/held-results` entry, also when another worker's report has replaced
+  `worker_report` since, and `coord-log.sh unit` uses those before it looks at who
   reported last. The tests that came with the fix of #2971 still pass. The result is
   classified for its own unit when the log already holds another worker's progress
   message, when it holds another worker's report, and when the accepted result itself
@@ -706,6 +715,9 @@ rest, macOS included.
 `skills/coordinate/koto-templates/coordinate.compat.json`,
 `skills/coordinate/scripts/origin-hold.sh`, `skills/coordinate/scripts/coord-log.sh`,
 `skills/coordinate/scripts/report-facts.sh`,
+`skills/coordinate/scripts/state-write-core.sh`,
+`skills/coordinate/scripts/state-schema.jq`,
+`skills/coordinate/scripts/coordinate-template-structure_engine_test.sh`,
 `skills/coordinate/scripts/report-source.sh` (it reads the present `origin_hold` key),
 `skills/coordinate/references/state-keys.md`,
 `skills/coordinate/scripts/origin-hold_test.sh`,
@@ -930,6 +942,12 @@ taken in), `skills/coordinate/check-skill.tsv`,
 
 **Condition**: a published shirabe release contains both issue 2 and issue 3. Merging them isn't enough.
 
+### Gate: accepted-result-fixed
+
+**Before**: Issue 6
+
+**Condition**: the fix of tsukumogami/shirabe#2971 has merged to main.
+
 ### Gate: takeover-grounds-fixed
 
 **Before**: Issue 7
@@ -943,6 +961,7 @@ graph TD
     G0{{"#2901's first issues merged"}}
     G1{{"issues 2 and 3 in a release"}}
     G2{{"#2982 fixed"}}
+    G3{{"#2971 fixed"}}
     subgraph wording["wording"]
         I1["1: the rule, in text"]
     end
@@ -988,6 +1007,7 @@ graph TD
     G0 --> I7
     G0 --> I8
     G2 --> I7
+    G3 --> I6
 
     classDef done fill:#c8e6c9
     classDef ready fill:#bbdefb
@@ -1016,7 +1036,7 @@ graph TD
 | 3 | issue 2, so both can go in the same release. It touches no coordinate file and can be written at any time |
 | 4 | a published release holding issues 2 and 3, and the same first issues |
 | 5 | issues 4 and 6, so a held result's question already goes to the director when the check starts |
-| 6 | issue 2 and the same first issues. It doesn't wait for the release |
+| 6 | issue 2, the same first issues and the fix of [#2971](https://github.com/tsukumogami/shirabe/issues/2971). It doesn't wait for the release |
 | 7 | issue 4 and the fix of [#2982](https://github.com/tsukumogami/shirabe/issues/2982) |
 | 8 | issues 5, 6 and 7. It goes last, so it can check that no listed text still sends one of the six decisions above the manager |
 
@@ -1077,5 +1097,5 @@ The numbers are the requirements document's acceptance criteria.
 | 7 | AC25 to AC27 |
 | 8 | AC3, AC28 to AC31 |
 
-The design meets AC32. AC36, the isolated home, holds for every engine test in every
-issue.
+The design has AC32's entry for each change, and the suites it names run in issues 5 and
+8. AC36, the isolated home, holds for every engine test in every issue.
