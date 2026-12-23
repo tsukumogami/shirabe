@@ -4342,10 +4342,10 @@ states:
       #      Also a plan as under 5 made for another head: what it decided
       #      never saw this one, and the new plan records it
       #   5  the plan resolved none, or local after zero_checks, on an
-      #      inferred entry point or with every check placed here, at this
-      #      head: nothing hosted is coming, and the
+      #      inferred entry point or because this change doesn't start the
+      #      job a map row names, at this head: nothing hosted is coming, and the
       #      verification the run had is the record, so on to
-      #      ci_pass_counting
+      #      ci_pass_counting. Not when it skipped a sign-off check here: 0
       #   0  anything else: checks exist, the window is still open, another
       #      resolution, or a read that failed (said on stderr). The gate
       #      turns every answer but 3 and 5 into 0, so the evidence edges
@@ -6801,9 +6801,11 @@ the run. A run its plan sent to hosted CI goes back to `verification_plan` with
 repository's own test entry point, run here, or nothing does and the pull
 request says so. A run whose plan was made for another head goes back the same
 way, whether it verified here or nothing verified it, since nothing has checked
-this one. A run that already verified this head here, or whose plan at this head
-found nothing to verify it, goes on to `ci_pass_counting`, since no hosted check
-is coming. Until then tick
+this one. A run goes on to `ci_pass_counting` when its plan at this head found
+nothing to verify it, or when it verified this head here after that return,
+through an entry point or because the change doesn't start the job a map row
+names: no hosted check is coming. Any other run that verified here keeps waiting
+for the hosted checks. Until then tick
 again; don't submit `failing_unresolvable` for a head with no checks. When the
 run comes back to `pr_creation` with its pull request open, edit that pull
 request's body (`gh pr edit --body-file`) so its Verification section says what

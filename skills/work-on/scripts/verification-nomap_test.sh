@@ -624,24 +624,88 @@ esac
 mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "none, once that head verified here: exit 5" 5 "$RC"
 
-echo "--- --zero-checks where every check was placed here"
-# placed <place>...: a local plan at HEAD with a check at each place.
-placed() {
-    jq -cn --arg h "$(git rev-parse HEAD)" \
-        '{head: $h, resolution: "local", reason: "x", started: [], carried: [],
-          placements: [$ARGS.positional[] | {check: ., place: .}]}' --args "$@" > "$KOTO_STUB_STORE/z-none/verification_plan"
+echo "--- --zero-checks where the map's checks all ran here"
+# here_repo <name> <row fields>: a map row naming a job in a workflow whose
+# filter leaves the change out, planned at HEAD, its window already over.
+here_repo() {
+    mkrepo "$1"
+    put .github/workflows/ci.yml "on:\n  pull_request:\n    paths: ['other/**']\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: chk\n"
+    put .claude/shirabe-extensions/verification-map.json "{\"schema\":\"shirabe-verification-map/v1\",\"commands\":{\"chk\":{\"run\":[\"true\"]$2}},\"entries\":[{\"paths\":[\"src/**\"],\"commands\":[\"chk\"]}]}\n"
+    fork
+    change src/f.txt
+    plan "$1"
+    eq "$1: the check runs here" "1 local local_only" "$RC $(recq .resolution) $(recq '.placements[0].place')"
+    mode "$1" --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+    mode "$1" --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 }
-rm -f "$KOTO_STUB_STORE/z-none/zero_checks" "$KOTO_STUB_STORE/z-none/zero_checks_seen"
-placed local_only local_only
-mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
-mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
-eq "every check here, past the window: exit 5" 5 "$RC"
-placed local_only hosted
-mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
-eq "one check left to a hosted job: exit 0, it waits" 0 "$RC"
-placed local_only unit
-mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
-eq "one check covered by a hosted unit: exit 0, it waits" 0 "$RC"
+JOB=',\"hosted\":[{\"workflow\":\".github/workflows/ci.yml\",\"job\":\"gate\",\"runs\":\"chk\"}]'
+JOB=${JOB//\\/}
+here_repo here-left-out "$JOB"
+eq "a named job this change doesn't start: exit 5" 5 "$RC"
+# stored <session> <outcome>: the result at HEAD, holding one record.
+stored() {
+    local res
+    res=$("$RV" --locate --session "$1" | sed -n 3p)
+    mkdir -p "$(dirname "$res")"
+    jq -n --arg o "$2" '{status: "done", commands: [{check: "chk", outcome: $o}]}' > "$res"
+}
+stored here-left-out passed
+mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a named job, its check passed here: exit 5" 5 "$RC"
+stored here-left-out skipped-no-signoff
+mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a named job, a sign-off check skipped here: exit 0, it waits" 0 "$RC"
+has "a skipped sign-off check: stderr says nothing ran it" "a sign-off check was skipped on this host" "$ERR"
+change src/f.txt
+mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a named job, a commit pushed since: exit 3 (back to the plan)" 3 "$RC"
+here_repo here-local-only "$JOB,\"local_only\":true"
+eq "a row the map keeps here: exit 0, it waits" 0 "$RC"
+here_repo here-signoff "$JOB,\"signoff_only\":true"
+eq "a row that only a sign-off runs: exit 0, it waits" 0 "$RC"
+echo "no checks" > "$KOTO_STUB_STORE/here-signoff/zero_checks"
+stored here-signoff passed
+mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "after zero_checks, a sign-off check that passed here: exit 5" 5 "$RC"
+stored here-signoff skipped-no-signoff
+mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "after zero_checks, a sign-off check skipped here: exit 0, it waits" 0 "$RC"
+here_repo here-gone "$JOB"
+echo gone > "$KOTO_STUB_STORE/here-gone/verification_twin_gone"
+plan here-gone
+mode here-gone --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a twin gone, planned again: local, and it waits" "local 0" "$(recq .resolution) $RC"
+
+# The workflow doesn't parse, so nothing says whether the job starts.
+mkrepo here-unread
+put .github/workflows/ci.yml "on: [pull_request\njobs: {gate: {\n"
+put .claude/shirabe-extensions/verification-map.json "{\"schema\":\"shirabe-verification-map/v1\",\"commands\":{\"chk\":{\"run\":[\"true\"]$JOB}},\"entries\":[{\"paths\":[\"src/**\"],\"commands\":[\"chk\"]}]}\n"
+fork
+change src/f.txt
+plan here-unread
+eq "a job that can't be read: the check runs here" "1 local local_only" "$RC $(recq .resolution) $(recq '.placements[0].place')"
+mode here-unread --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-unread --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a job that can't be read, its check ran here: exit 5" 5 "$RC"
+
+mkrepo here-badmap
+put .github/workflows/w.yml "$WF_PR"
+put .claude/shirabe-extensions/verification-map.json "{\n"
+fork
+change src/f.txt
+plan here-badmap
+eq "a map that doesn't parse: local, never hosted or none" "1 local" "$RC $(recq .resolution)"
+mode here-badmap --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-badmap --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a map that doesn't parse: exit 0" 0 "$RC"
+
+cd "$WORKDIR/r-hosted" || exit 2
+mode here-undecided --deferral
+mode here-undecided --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-undecided --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a plan that couldn't decide: exit 3 (back to the plan)" 3 "$RC"
 
 cd "$WORKDIR/r-zero-twin" || exit 2
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0

@@ -719,6 +719,51 @@ while [ ! -f "$RES" ] && [ "$k" -lt 150 ]; do sleep 0.2; k=$((k + 1)); done
 eq "local_only: the result holds lo alone" '["lo"]' "$(jq -c '[.commands[].check]' "$RES" 2>/dev/null)"
 eq "local_only: only lo ran" "lo " "$(cat "$REC" 2>/dev/null)"
 
+echo "--- a result with only the local commands, once hosted jobs no longer run the rest"
+# again <label> <want checks>: start lo-again and read what its result holds
+# once no supervisor is left.
+again() {
+    "$RV" --start --session lo-again >"$WORKDIR/start.out" 2>&1 || fail "$1: --start: $(cat "$WORKDIR/start.out")"
+    k=0
+    while { [ ! -f "$RES" ] || [ -L "$(dirname "$RES")/lock" ]; } && [ "$k" -lt 150 ]; do sleep 0.2; k=$((k + 1)); done
+    eq "$1" "$2" "$(jq -c '[.commands[].check] | sort' "$RES" 2>/dev/null)"
+}
+plan lo-again
+RES=$("$RV" --locate --session lo-again | sed -n 3p)
+again "a hosted plan: lo alone" '["lo"]'
+rm -f "$REC"
+again "the plan still hosted: the result stands" '["lo"]'
+[ ! -e "$REC" ] && pass "the plan still hosted: nothing runs again" || fail "the plan still hosted: ran [$(cat "$REC")]"
+echo gone > "$KOTO_STUB_STORE/lo-again/verification_twin_gone"
+again "a twin gone since: both run here" '["lo","unit-a"]'
+rm -f "$REC"
+again "a twin gone since: the whole result stands" '["lo","unit-a"]'
+[ ! -e "$REC" ] && pass "a twin gone since: nothing runs a third time" || fail "a twin gone since: ran again [$(cat "$REC")]"
+rm -f "$KOTO_STUB_STORE/lo-again/verification_twin_gone"
+rm -rf "$(dirname "$RES")"
+again "hosted again, no result: lo alone" '["lo"]'
+LA_PLAN="$KOTO_STUB_STORE/lo-again/verification_plan"
+jq '.head = "0000000000000000000000000000000000000000"' "$LA_PLAN" > "$WORKDIR/la.json" && cp "$WORKDIR/la.json" "$LA_PLAN"
+again "a hosted plan made for another commit: both run here" '["lo","unit-a"]'
+plan lo-again
+rm -rf "$(dirname "$RES")"
+again "planned here again, no result: lo alone" '["lo"]'
+jq '.placements |= map(.place = "local_only")' "$LA_PLAN" > "$WORKDIR/la.json" && cp "$WORKDIR/la.json" "$LA_PLAN"
+again "a plan that now leaves both here: both run" '["lo","unit-a"]'
+plan lo-again
+rm -rf "$(dirname "$RES")"
+again "planned a third time, no result: lo alone" '["lo"]'
+echo "no checks" > "$KOTO_STUB_STORE/lo-again/zero_checks"
+plan lo-again
+eq "no hosted checks: the plan resolves local" "1 local" "$RC $(recq .resolution)"
+again "no hosted checks: both run here" '["lo","unit-a"]'
+rm -rf "$(dirname "$RES")"
+echo uncommitted >> top.txt
+again "an uncommitted change: nothing runs" '[]'
+eq "an uncommitted change: the result says so" dirty-tree "$(jq -r .status "$RES" 2>/dev/null)"
+git checkout -q top.txt
+again "the tree clean again: both run here" '["lo","unit-a"]'
+
 echo "--- --start without a plan runs everything"
 rm -f "$REC"
 "$RV" --start --session lo-noplan >"$WORKDIR/start.out" 2>&1 || fail "no plan: --start: $(cat "$WORKDIR/start.out")"

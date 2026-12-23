@@ -34,7 +34,9 @@
 #          When another live process holds the lock, a suite is running at this
 #          head, so a request names a result that is no longer current: the key
 #          is removed without the lock and nothing is archived.
-#       2. A result for this head and merge-base already on disk: exit 0.
+#       2. A result for this head and merge-base already on disk: exit 0,
+#          unless it holds only what a hosted plan left here (step 5c) and the
+#          plan no longer leaves the rest to hosted jobs (result_stands).
 #       3. Tracked files with uncommitted changes: write a `dirty-tree` result.
 #       4. Read the map at the merge-base
 #          (`git show <merge-base>:.claude/shirabe-extensions/verification-map.json`),
@@ -284,10 +286,11 @@
 #       a failure is said on stderr and exits 0. It reads the plan's record
 #       first and the checks only when it could route: 3 is possible for a
 #       hosted-ci resolution with no `zero_checks` key, 5 for none, or for
-#       local with `zero_checks` recorded, an `entry_point`, or placements
-#       that are all `local_only` (3 instead when that plan was made for
-#       another head: what it decided never saw this one); anything else
-#       exits 0 unread. It reads the pull request for the branch
+#       local with `zero_checks` recorded, an `entry_point`, or a placement
+#       with a `declared` twin it wasn't left to (3 instead when that plan was
+#       made for another head: what it decided never saw this one; 0 when the
+#       result at this head skipped a sign-off check, which then ran nowhere); anything
+#       else exits 0 unread, a run whose map keeps its checks here among them. It reads the pull request for the branch
 #       (`gh pr list --head`) and its checks (pr-checks.sh --json bucket).
 #       Any check: 0. None: the first read at a head records
 #       `zero_checks_seen` ({"head", "at"}) and exits 0; a later one exits 0
@@ -447,6 +450,31 @@
 # environment, so SHIRABE_VERIFY_FULL=1 takes effect on a --start run by
 # hand. A koto failure reading the keys is exit 2, as in step 0. A result
 # already at this head stands either way: move it aside to run again.
+#
+# When a result is reused, and when a run goes on with no hosted checks. Where
+# the answer isn't clear, the checks run here.
+#
+#   --start finds a result for this head and merge-base:
+#     of everything selected, or settled without a run     it stands
+#     dirty-tree                                           decided again
+#     of only what a hosted plan left here, and the plan,
+#     made for this head, still leaves the rest hosted     it stands
+#     the same, and the plan is another one now            everything runs here
+#   A result for another head or merge-base is never reused; a fix round
+#   carries single checks from one (above), never a skipped sign-off.
+#
+#   --zero-checks, once the start window has passed with no checks:
+#     the plan says hosted (twins, no map, undecided)      back, to run here
+#     it says none, or everything ran here because
+#     - no checks came before (zero_checks),
+#     - the repository's own test entry point ran, or
+#     - a row's hosted job isn't started, or can't be
+#       told to be                                         the run goes on
+#     the same, but the plan was made for another head     back, to plan again
+#     the same, but a sign-off check was skipped here      the run waits
+#     any other local plan: the map keeps the checks here,
+#     no row names a job, a path class, a twin gone        the run waits
+#   A map that doesn't parse ends the run at verification, so it never asks.
 #
 # Where things go: ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification/
 # <session>/<head>/, every directory created with mode 0700, outside every
@@ -2844,8 +2872,10 @@ if [ "$MODE" = --zero-checks ]; then
         exit 0
     fi
     RES=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.resolution | type) == "string" then .resolution else "" end')
-    # Every check placed, and each one here: no hosted job was left any.
-    ALL_HERE=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.placements | type) == "array" and (.placements | length) > 0 and all(.placements[]; .place == "local_only") then "yes" else "" end')
+    # A check ran here because this change doesn't start the job its row names.
+    # A row the map keeps here (`local_only`, `signoff_only`) doesn't count: it
+    # says nothing of whether hosted checks are coming.
+    TURNED_DOWN=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.placements | type) == "array" and any(.placements[]; type == "object" and (.declared | type) == "string") then "yes" else "" end')
     ENTRY=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.entry_point | type) == "object" then "yes" else "" end')
     koto context exists "$SESSION" "$ZERO_KEY"
     rc=$?
@@ -2858,13 +2888,20 @@ if [ "$MODE" = --zero-checks ]; then
     if [ "$RES" = hosted-ci ] && [ "$ZERO_SET" -eq 0 ]; then
         ROUTE=3
     elif [ "$RES" = none ] \
-        || { [ "$RES" = local ] && { [ "$ZERO_SET" -eq 1 ] || [ -n "$ENTRY" ] || [ -n "$ALL_HERE" ]; }; }; then
+        || { [ "$RES" = local ] && { [ "$ZERO_SET" -eq 1 ] || [ -n "$ENTRY" ] || [ -n "$TURNED_DOWN" ]; }; }; then
         # What the plan decided, and what ran here, count only for the head it
         # was made at: a later commit can select a check this one didn't. The
         # new plan records this head, so the edge can't send the run back twice.
         PLANNED=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.head | type) == "string" then .head else "" end')
         ROUTE=5
         [ "$PLANNED" = "$HEAD_SHA" ] || ROUTE=3
+        # A sign-off check this host couldn't run was skipped, and with no
+        # hosted checks nothing else ran it either.
+        if [ "$ROUTE" -eq 5 ] && [ -f "$RESULT" ] \
+            && ! jq -e 'all(.commands[]?; .outcome != "skipped-no-signoff")' "$RESULT" >/dev/null; then
+            echo "run-verification: a sign-off check was skipped on this host and $HEAD_SHA has no hosted checks, so nothing ran it (or $RESULT can't be read); the run waits" >&2
+            exit 0
+        fi
     fi
     # Nothing to route on: no read of the checks at all.
     [ "$ROUTE" -ne 0 ] || exit 0
@@ -3399,10 +3436,36 @@ prune
 #    result is not reused.
 consume_request
 
+# placed_here: set PLACED_HERE to the checks a hosted plan made for this head
+# and merge-base leaves to this host, [] when there is no such plan. Step 1 and
+# step 5d both decide by it.
+placed_here() {
+    local here
+    PLACED_HERE="[]"
+    command -v koto >/dev/null 2>&1 || return 0
+    plan_hosted || return 0
+    here=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
+        if .head == $head and .merge_base == $mb and (.placements | type) == "array"
+        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
+        || return 0
+    PLACED_HERE=$here
+}
+
 # 1. A result for this head and merge-base stands, except a dirty-tree one,
-#    which the next start re-checks once the tree is clean.
+#    which the next start re-checks once the tree is clean, and one that holds
+#    only the commands a hosted plan left here (`placed_only` in run.json, from
+#    start_placed) once the plan no longer leaves the rest to hosted jobs:
+#    after zero_checks or a twin that is gone, those ran nowhere.
+result_stands() {
+    jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null || return 1
+    [ -f "$HEAD_DIR/run.json" ] || return 0
+    jq -e '.placed_only != true' "$HEAD_DIR/run.json" >/dev/null && return 0
+    placed_here
+    jq -e --argjson here "$PLACED_HERE" '($here | length) > 0 and ($here - [.invocations[]?.check]) == []' \
+        "$HEAD_DIR/run.json" >/dev/null
+}
 if [ -f "$RESULT" ]; then
-    if jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
+    if result_stands; then
         start_settled
     fi
     # Another process's lock, not one this process holds: consume_request
@@ -3488,14 +3551,12 @@ INVOCATIONS=$(printf '%s' "$INVOCATIONS" | jq -c --argjson units "$COVERAGE_IDS"
 #     hosted job runs there and not here: only the local_only ones start (a
 #     carried one still writes its record). A plan with no local_only command
 #     never sends the run here, so an empty set runs everything, as before.
+#     PLACED_ONLY marks the run, so its result isn't reused for a whole one.
+PLACED_ONLY=false
 start_placed() {
     local local_checks kept
-    command -v koto >/dev/null 2>&1 || return 0
-    plan_hosted || return 0
-    local_checks=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
-        if .head == $head and .merge_base == $mb and (.placements | type) == "array"
-        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
-        || return 0
+    placed_here
+    local_checks=$PLACED_HERE
     [ "$(jq 'length' <<<"$local_checks")" -gt 0 ] || return 0
     kept=$(jq -c --argjson local "$local_checks" \
         '[.[] | select(.carried != null or (.check as $c | $local | index([$c]) != null))]' <<<"$INVOCATIONS") \
@@ -3503,6 +3564,7 @@ start_placed() {
     [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
     echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r 'join(", ")' <<<"$local_checks")" >&2
     INVOCATIONS=$kept
+    PLACED_ONLY=true
 }
 start_placed
 
@@ -3566,7 +3628,7 @@ fi
 
 # A supervisor that finished after step 1's check wrote its result before it
 # removed its lock, so the check made again under the lock is exact.
-if [ -f "$RESULT" ] && jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
+if [ -f "$RESULT" ] && result_stands; then
     held_abort
     start_settled
 fi
@@ -3583,8 +3645,9 @@ ATTEMPT=$(next_attempt)
 # The invocations are the selection's after step 5b, a fix round's carried
 # records included.
 jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$INVOCATIONS" --argjson budget "$BUDGET" \
-    --argjson attempt "$ATTEMPT" \
-    '{root: $root, head: $head, merge_base: $mb, budget_secs: $budget, attempt: $attempt, invocations: $inv}' \
+    --argjson attempt "$ATTEMPT" --argjson placed "$PLACED_ONLY" \
+    '{root: $root, head: $head, merge_base: $mb, budget_secs: $budget, attempt: $attempt, invocations: $inv}
+     + (if $placed then {placed_only: true} else {} end)' \
     > "$HEAD_DIR/run.json" \
     || { held_abort; die "could not write run.json"; }
 

@@ -1065,7 +1065,8 @@ malformed resolves the run `local`, naming the row.
 - **`hosted-ci`, with local-only commands** (exit 1): the same, but some commands are
   placed `local_only`. The run goes to verification, where `--start` starts only those;
   hosted CI runs the rest. The reason names the local-only checks, and `--resolved` reads
-  `local`, since the run verified here too;
+  `local`, since the run verified here too. That result covers only those commands: when the
+  run later has to verify everything here, `--start` runs the whole selection again;
 - to **`local`** otherwise: no started command placed on a hosted job (the reason reads
   `no hosted twin, declared or inferred, for: <checks>`, a check whose row names a job
   followed by why it isn't left to it), a path in one of those classes
