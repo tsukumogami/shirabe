@@ -316,3 +316,14 @@ S75	skills/coordinate/SKILL.md	-	- **Manager**: a coordinator running one lane
 S76	skills/coordinate/SKILL.md	-	- **Director**: a coordinator that dispatches managers
 S77	skills/coordinate/SKILL.md	-	**Workspace manager**: the tool that dispatches
 S78	skills/coordinate/SKILL.md	-	- **Coordinator**: this skill's session, in either role
+S79	skills/coordinate/SKILL.md	-	Decide review, merge, close, leave open, order
+S80	skills/coordinate/SKILL.md	-	Bring your director only a decision that
+S81	skills/coordinate/SKILL.md	-	Return a lane's own decision to its manager
+S82	skills/coordinate/references/loop.md	-	You never approve a verdict pull request you wrote
+S83	references/question-procedure.md	-	Six decisions belong to the lane's manager.
+S84	references/question-procedure.md	-	A failing check is fixed, never asked about.
+S85	references/question-procedure.md	-	A worker names the unit its question is about
+S86	references/question-procedure.md	-	#### Returning one of the six decisions
+S87	references/question-procedure.md	-	#### When the ground isn't true
+S88	references/question-procedure.md	-	#### When a scope question stays open
+S89	skills/coordinate/SKILL.md	-	Still send up a step you can't
