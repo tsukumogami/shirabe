@@ -87,7 +87,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq > /dev/null 2>&1 || suite_skip "jq not on PATH"
 RI="$HERE/roadmap-issues.sh"
 FX="$HERE/testdata/roadmap-issues"
-T=$(mktemp -d "${TMPDIR:-/tmp}/roadmap-issues-test.XXXXXX") || exit 1
+# The name holds M1 and M2 on purpose: the script prints paths below $T, so a
+# check that finds a milestone's lines by its name alone fails on every run
+# here, not only when the random part happens to spell one.
+T=$(mktemp -d "${TMPDIR:-/tmp}/roadmap-issues-test.M1M2.XXXXXX") || exit 1
 ktg_on_exit 'case "$T" in */roadmap-issues-test.*) rm -rf "$T" ;; esac'
 PATH="$HERE/testdata:$PATH"
 export PATH
@@ -122,6 +125,9 @@ world() {
         shift 2
     done
 }
+# naming <TAG>: the lines of $OUT that name the milestone, without the
+# `recorded <path>` line, whose path can hold any short name by chance.
+naming() { grep -v '^recorded ' <<< "$OUT" | grep "$1"; }
 # writes: the recorded calls that change something on GitHub.
 writes() { grep -E '^(issue (create|edit|close|reopen)|api --method (POST|PATCH|PUT|DELETE))' "$RI_GH/calls"; }
 # repo_reads: the recorded calls that read a repository itself
@@ -245,7 +251,7 @@ for v in acme/widgets acme/secret other/widgets; do
     set_issue M2 "$v"
     OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
     eq "[$v] ensure exits 0, M2 created and linked in the roadmap's repository" "0 created M2 acme/widgets#3
-linked M2 acme/widgets#3" "$RC $(grep 'M2' <<< "$OUT")"
+linked M2 acme/widgets#3" "$RC $(naming M2)"
     eq "  ... the line rewritten to the new pointer" "**Issue:** acme/widgets#3" "$(m_issue M2)"
     eq "  ... and no call naming $v but the roadmap's own" "" "$(grep -F "$v" "$RI_GH/calls" | grep -v 'acme/widgets')"
 done
@@ -684,7 +690,7 @@ created M2 acme/widgets#16
 not-adopted M2 other/widgets#3 -- close it by hand
 linked M2 acme/widgets#16
 recorded $RM" "$OUT"
-eq "  ... never reading the other owner's issue" "" "$(grep 'other/' "$RI_GH/calls")"
+eq "  ... never reading the other owner's issue" "" "$(grep 'other/widgets' "$RI_GH/calls")"
 eq "  ... nor editing the adopted one" "Plugin search|body as written" "$(cat "$RI_GH/issues/acme_widgets_12.title")|$(cat "$RI_GH/issues/acme_widgets_12.body")"
 eq "  ... and the Dropped M3 gets nothing" "" "$(awk '/^### M3:/ { m = 1 } m && /^\*\*Issue:\*\*/ { print; exit }' "$RM")"
 : > "$RI_GH/calls"
@@ -699,7 +705,7 @@ sed 's#https://github.com/acme/widgets/issues/12#https://github.com/acme/pub/iss
 own_issue acme/pub 7 "Plugin search"
 OUT=$(bash "$RI" ensure "$RM" --no-pr 2> "$T/err"); RC=$?
 eq "an older issue in another repository of the owner: a new one in the roadmap's repository" "0 created M1 acme/vault#2
-not-adopted M1 acme/pub#7 -- close it by hand" "$RC $(grep 'M1' <<< "$OUT" | grep -v '^linked')"
+not-adopted M1 acme/pub#7 -- close it by hand" "$RC $(naming M1 | grep -v '^linked')"
 eq "  ... the older issue never read or linked" "" "$(grep -e 'acme/pub/issues' -e 'sub_issues.*pub' "$RI_GH/calls")"
 
 echo "== a roadmap that isn't Active is left alone =="
