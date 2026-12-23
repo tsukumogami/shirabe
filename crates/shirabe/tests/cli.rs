@@ -7,11 +7,27 @@
 use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Resolve the binary under test. The `[[bin]]` target is named
 ///
 fn shirabe() -> Command {
     Command::cargo_bin("shirabe").expect("binary `shirabe` builds")
+}
+
+/// A fresh, empty directory under the temp dir, one per call: the process id
+/// keeps two test runs on one machine apart, and the counter keeps the tests
+/// of one run apart even when two of them pass the same `name`.
+fn fresh_dir(name: &str) -> std::path::PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "shirabe-cli-{name}-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 #[test]
@@ -135,9 +151,7 @@ fn unrecognized_format_gets_prose_checks_not_structural_ones() {
     // sections, so FC01/FC04/FC15 firing on it would be a worse regression
     // than the gap. That invariant is a signature property now, since the
     // prose entry point takes no FormatSpec.
-    let dir = std::env::temp_dir().join("shirabe-cli-unrecognized-format");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fresh_dir("unrecognized-format");
     let readme = dir.join("README.md");
     std::fs::write(&readme, "A robust and comprehensive introduction.\n").unwrap();
 
@@ -279,13 +293,9 @@ fn allow_untracked_acs_flag_is_accepted() {
 const STRATEGY_WITH_COMPETITIVE: &str = "---\nschema: strategy/v1\nbet: A bet.\nscope: A scope.\nstatus: Active\n---\n\n# STRATEGY: visibility autodetect\n\n## Competitive Considerations\n\nPrivate-only section.\n";
 
 /// Create an isolated repo directory under the temp dir with the given
-/// CLAUDE.md body and a STRATEGY doc, returning the doc path. The directory
-/// name is derived from `tag` (cleaned first) so parallel test runs stay
-/// isolated without a randomness source.
+/// CLAUDE.md body and a STRATEGY doc, returning the doc path.
 fn make_repo_with_doc(tag: &str, claude_md: &str) -> std::path::PathBuf {
-    let repo = std::env::temp_dir().join(format!("shirabe-cli-visibility-{tag}"));
-    let _ = std::fs::remove_dir_all(&repo);
-    std::fs::create_dir_all(&repo).unwrap();
+    let repo = fresh_dir(&format!("visibility-{tag}"));
     std::fs::write(repo.join("CLAUDE.md"), claude_md).unwrap();
     let doc = repo.join("STRATEGY-visibility.md");
     std::fs::write(&doc, STRATEGY_WITH_COMPETITIVE).unwrap();
@@ -355,9 +365,7 @@ const BRIEF_NAMING_A_DESIGN: &str = "---\nschema: brief/v1\nstatus: Draft\nprobl
 const BRIEF_NAMING_A_ROADMAP: &str = "---\nschema: brief/v1\nstatus: Draft\nproblem: A problem.\noutcome: An outcome.\nupstream: docs/roadmaps/ROADMAP-x.md\n---\n\n# BRIEF: legality\n\n## Status\n\nDraft\n\n## Problem Statement\n\nA problem.\n\n## User Outcome\n\nAn outcome.\n\n## User Journeys\n\n### One\n\nA journey.\n\n## Scope Boundary\n\nIN: a thing. OUT: another.\n";
 
 fn make_brief(tag: &str, body: &str) -> std::path::PathBuf {
-    let repo = std::env::temp_dir().join(format!("shirabe-cli-legality-{tag}"));
-    let _ = std::fs::remove_dir_all(&repo);
-    std::fs::create_dir_all(&repo).unwrap();
+    let repo = fresh_dir(&format!("legality-{tag}"));
     let doc = repo.join("BRIEF-legality.md");
     std::fs::write(&doc, body).unwrap();
     doc
@@ -544,8 +552,7 @@ fn pr_scratch(
     claude_file: Option<(&str, &str)>,
     body: &str,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
-    let repo = std::env::temp_dir().join(format!("shirabe-cli-pb5-{tag}"));
-    let _ = std::fs::remove_dir_all(&repo);
+    let repo = fresh_dir(&format!("pb5-{tag}"));
     std::fs::create_dir_all(repo.join(".git")).unwrap();
     if let Some((name, contents)) = claude_file {
         std::fs::write(repo.join(name), contents).unwrap();
@@ -702,13 +709,9 @@ fn pr_body_without_writing_style_ignores_banned_words() {
 
 // --- Unreadable inputs (exit 3) ---
 
-/// A fresh scratch directory under the temp dir, named from `tag` so
-/// parallel tests stay apart.
+/// A fresh scratch directory under the temp dir, with `tag` in its name.
 fn scratch_dir(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("shirabe-cli-unreadable-{tag}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    fresh_dir(&format!("unreadable-{tag}"))
 }
 
 /// Runs `shirabe validate --format json` on `args` and returns the exit code
