@@ -12,7 +12,7 @@
 # verdict rules, M1 onward, and the store rules, S1 onward, are each named
 # exactly once by a row or a `# retired:` line, that each of the four
 # reference files is named in at least one state section of coordinate.md, and
-# that SKILL.md's Roles lists hold three, five and six items and no allowance,
+# that SKILL.md's Roles lists hold three, six and seven items and no allowance,
 # and that three passages the decision ladder superseded (one entry escalated
 # at a time, "in your own words", "the dispatcher's channel only") are gone.
 # A carrier is a file a session loads or runs, so skills/coordinate/MAINTAINING.md,
@@ -51,7 +51,7 @@ MTOTAL=20
 # from S45), and the Glossary's Coordinator entry (S78), and whose decision
 # review, merge, close, leave open, order and assignment are (from S79):
 # S1..S$STOTAL.
-STOTAL=89
+STOTAL=95
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; [ -n "${2-}" ] && printf '     %s\n' "$2"; return 0; }

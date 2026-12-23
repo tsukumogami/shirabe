@@ -222,15 +222,19 @@ answers it nor passes it up: it returns it. Until a command does this:
    sends that decision to the worker.
 
 Only the six decisions are returned. A person's matter never is, even when the
-question is about a merge. Where another text still sends one of the six up or
-has a session wait for its answer, this section wins. It changes who decides,
-never who may take the step.
+question is about a merge. Where another of shirabe's own texts still sends one
+of the six up or has a session wait for its answer (the loop or state-key
+reference, the command guide, a workflow directive, a resumed run's guidance),
+this section wins. It changes who decides, never who may take the step.
+It lifts no limit a brief or a parent set: a brief line that narrows a grant or
+makes a merge wait still holds, in a brief already sent too.
 
 #### When the ground isn't true
 
 `settle` refuses a question that carries a reserved ground, true or not. The
 raiser corrects the ground only when the question is wholly inside the
-manager's lane, no reserved ground it carries is true, and it is one of these:
+manager's lane, no reserved ground is true of it, recorded or not, and it is
+one of these:
 
 - a question that carries `changes-scope`, though its answer changes nothing
   outside the lane;
@@ -242,7 +246,9 @@ The route, all of it run by the raiser:
 1. Withdraw the question, with a reason that says the ground was wrong.
 2. Record a new `undecided` attempt with no `--ground`, and with `--undo
    costly` when that is true. The old attempt can't be used again, since it
-   carries its ground.
+   carries its ground. In an unattended run, a choice inside the
+   raiser's own brief that is cheap to undo is decided provisionally instead
+   (step 1), and the route ends here.
 3. Raise the question again to the manager on the new attempt. Give
    `outside-scope` as the content's `ground` when the decision really is
    outside the raiser's own brief.
@@ -254,19 +260,21 @@ this route, when:
 
 - the matter reaches outside the lane: it goes to the manager's director and
   stays open;
-- you are unsure whether it does, or whether the ground is true: the same;
+- you are unsure whether it does, or whether a reserved ground is true: the
+  same;
 - a command of the route is refused: tell the manager, which takes the refusal
   to its director unless the next section keeps the question open. Nobody tries
   another way.
 
-A question whose reserved ground is true stays with the person it's for.
+A question of which a reserved ground is true stays with the person it's for,
+even when the ground recorded on it is a different, untrue one.
 
 #### When a scope question stays open
 
 A question stays open for now, and goes to no person, when all of these hold:
 
 - it is wholly inside the manager's lane;
-- `changes-scope` is its only reserved ground;
+- `changes-scope` is its only reserved ground, and no other is true of it;
 - its raiser can't raise it again, or `settle` was refused because koto
   records no takeover by this manager.
 
