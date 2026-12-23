@@ -658,8 +658,9 @@ mutate "workflow_call alone, with no workflow_dispatch" run-evals.yml prop_dispa
 # run-evals.yml's "Run evals" step, read from the real workflow, runs as the
 # job runs it (bash -eo pipefail, from the checkout's root, SKILL from the
 # input) in a fixture tree holding copies of scripts/run-evals.sh and
-# scripts/lib and one skill whose cases are all descriptions. The job passes,
-# and its log says no case ran, naming the skill, rather than 0 of 0.
+# scripts/lib and one skill whose cases are all descriptions. The job fails,
+# its log naming the skill as uncovered; with an exemption it passes, its log
+# giving the reason.
 EVAL_STEP=$(yq -r '.jobs[].steps[] | select(.name == "Run evals") | .run' "$WF_DIR/run-evals.yml")
 DESC_TREE="$T/desc-tree"
 mkdir -p "$DESC_TREE/scripts" "$DESC_TREE/skills/desc/evals" || exit 1
@@ -671,28 +672,23 @@ printf '%s\n' '{"skill_name": "desc", "evals": [{"grader": "description", "id": 
 # The runner reads the tracked files, as the job's checkout has them.
 git -C "$DESC_TREE" init -q && git -C "$DESC_TREE" add -A || exit 1
 printf '%s\n' "$EVAL_STEP" >"$T/run-evals-step.sh"
-if [ -z "$EVAL_STEP" ]; then
-    fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
-        "no step named Run evals"
-else
-    step_rc=0
-    step_out=$(cd "$DESC_TREE" && SKILL=desc bash --noprofile --norc -eo pipefail "$T/run-evals-step.sh" 2>&1) ||
-        step_rc=$?
-    case "$step_out" in
-        *"no case ran: desc: only description cases"*)
-            if [ "$step_rc" -eq 0 ]; then
-                pass "run-evals.yml: the Run evals step passes a skill with only description cases, its log saying no case ran"
-            else
-                fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
-                    "exit $step_rc: $step_out"
-            fi
-            ;;
-        *)
-            fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
-                "exit $step_rc, no 'no case ran: desc:' line: $step_out"
-            ;;
+# eval_step <label> <want: pass|fail> <text its log must hold>
+eval_step() {
+    local label="run-evals.yml: the Run evals step $1" want=$2 text=$3 got=pass out
+    if [ -z "$EVAL_STEP" ]; then
+        fail "$label" "no step named Run evals"
+        return
+    fi
+    out=$(cd "$DESC_TREE" && SKILL=desc bash --noprofile --norc -eo pipefail "$T/run-evals-step.sh" 2>&1) || got=fail
+    case "$got:$out" in
+        "$want:"*"$text"*) pass "$label" ;;
+        *) fail "$label" "it should $want with '$text' in its log; it did $got: $out" ;;
     esac
-fi
+}
+eval_step "fails a skill with only description cases, naming it" fail "UNCOVERED desc: no script case and no exemption"
+printf '%s\n' '{"skill_name": "desc", "script_case_exemption": "It hands work to nothing.", "evals": [{"grader": "description", "id": 1, "name": "described-one", "prompt": "p", "expectations": ["e"]}]}' \
+    >"$DESC_TREE/skills/desc/evals/evals.json"
+eval_step "passes an exempt skill, printing the reason" pass "exempt: desc: It hands work to nothing."
 
 echo ""
 echo "Results: $PASSED passed, $FAILED failed"

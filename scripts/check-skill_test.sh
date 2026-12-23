@@ -115,11 +115,11 @@ new_tree() {
     mkdir -p "$ROOT/skills/demo/evals"
     # The script-case check runs the tree's own runner, so each tree has a copy.
     mkdir -p "$ROOT/scripts/lib"
-    cp "$SCRIPT_DIR/lib/script-cases.py" "$ROOT/scripts/lib/"
+    cp "$SCRIPT_DIR/lib/script-cases.py" "$SCRIPT_DIR/lib/check-evals-shape.py" "$ROOT/scripts/lib/"
     printf -- '---\nname: demo\ndescription: A demo skill.\n---\n\n# Demo\n' \
         > "$ROOT/skills/demo/SKILL.md"
     cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
-{"skill_name": "demo", "evals": [
+{"skill_name": "demo", "script_case_exemption": "It hands work to nothing.", "evals": [
   {"grader": "description", "id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]}
 ]}
 EOF

@@ -1,5 +1,6 @@
 {
   "skill_name": "writing-style",
+  "script_case_exemption": "It hands work to no other skill: it revises the prose it was given and ends.",
   "evals": [
     {
       "grader": "description",

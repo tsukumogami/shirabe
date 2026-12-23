@@ -259,6 +259,11 @@ but editing the suite. A warning keeps the stale marker in view.
 
 ### Decision 4: Descriptions, the no-case report, uncovered skills and the graded path
 
+*Changed later (shirabe#3003): an uncovered skill no longer passes with a
+warning. It fails `run-evals.sh`, the skill gate and `check-evals-exist.sh`
+unless its `evals.json` declares a `script_case_exemption` the runner accepts.
+`AGENTS.md` has the rule; the text below is the decision as first made.*
+
 Resolved inline. Amended later by maintainer decision.
 
 The 743 cases with no `grader` never run, yet `script-cases.py` lists them

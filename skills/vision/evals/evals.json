@@ -1,5 +1,6 @@
 {
   "skill_name": "vision",
+  "script_case_exemption": "It hands work to no other skill: it answers its caller with the VISION document it writes, and naming /prd or /explore as a next step is a suggestion to a person.",
   "evals": [
     {
       "grader": "description",

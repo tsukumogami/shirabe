@@ -34,6 +34,8 @@
 #      `handoff` names it, so a change to a skill fails the cases other skills
 #      keep on their hand-offs to it. Each failing case is its own failure,
 #      `script case: <skill> <id> <name>`, with the runner's reason under it.
+#      A skill with no script case of its own fails too, unless its
+#      evals.json declares an exemption the runner accepts, which is printed.
 #      A runner that is missing or exits with anything but 0 or 1 (an
 #      evals.json it can't parse, or a tree whose shirabe build failed,
 #      which the runner refuses rather than run the installed one) fails the
@@ -1476,15 +1478,24 @@ fi
 # `script case: <skill> <id> <name>` with its reason under it, read from the
 # runner's `== <skill>` headers and FAIL lines in $LOG. When no case touches
 # the skill, the runner's own `no case ran: <skill>: <why>` line is shown as it
-# is and the check passes: it says so rather than reporting 0 of 0. Anything
-# else but a pass fails closed, with the runner's output.
+# is and the check passes: it says so rather than reporting 0 of 0. The
+# runner's `exempt:` line is shown too, and its `UNCOVERED` line, for a skill
+# with no script case and no accepted exemption, is a failure of its own.
+# Anything else but a pass fails closed, with the runner's output.
 report_script_cases() {
-    local rc="$1" total line failed none
+    local rc="$1" total line failed none uncovered
+    grep "^exempt: $SKILL: " "$LOG"
+    uncovered=$(sed -n "s/^UNCOVERED $SKILL: //p" "$LOG")
     none=$(grep -x "no case ran: $SKILL: .*" "$LOG" | tail -n 1)
     if [ "$rc" = 0 ] && [ -n "$none" ] \
         && grep -qx "script cases: no case touches $SKILL" "$LOG"; then
         printf '%s\n' "$none"
         return
+    fi
+    if [ "$rc" = 1 ] && [ -n "$uncovered" ]; then
+        fail "script cases: $SKILL is uncovered: $uncovered"
+        # Reported: what is left is any case that failed beside it.
+        grep -q '^FAIL ' "$LOG" || return
     fi
     total=$(sed -n 's/^script cases: \([0-9][0-9]* of [0-9][0-9]* passed\)$/\1/p' "$LOG" | tail -n 1)
     if [ "$rc" = 0 ] && [ -n "$total" ]; then

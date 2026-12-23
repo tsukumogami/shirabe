@@ -1,5 +1,6 @@
 {
   "skill_name": "comp",
+  "script_case_exemption": "It hands work to no other skill: it runs start to finish on its own and writes a COMP document that no other skill reads.",
   "evals": [
     {
       "grader": "description",

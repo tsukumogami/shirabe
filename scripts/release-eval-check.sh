@@ -33,8 +33,9 @@
 #   6. Prints "script cases: <P> of <N> passed", the totals over the saved
 #      summary, and "model-graded cases: not run": the two lines the release
 #      notes copy. Then "uncovered skills: <a, b>", the skills whose summary
-#      entry is marked uncovered (no script case at all), in name order, or
-#      "uncovered skills: none". It is a warning, never a failure.
+#      entry is marked uncovered (no script case and no accepted exemption),
+#      in name order, or "uncovered skills: none". It never stops a release:
+#      the pull request's skill gate is what fails on one.
 #   7. With a non-empty last tag, downloads eval-pass-rates.json with gh into a
 #      mktemp -d directory from that release and from the older v* releases
 #      merged into HEAD, newest first, ten releases at most. A release or asset
