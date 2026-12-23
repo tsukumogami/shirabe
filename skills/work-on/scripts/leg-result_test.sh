@@ -34,8 +34,10 @@
 #          with valid fields reaches done;
 #        - the same as a child (ci_pass_counting straight to done): the
 #          literal fields and the URL;
-#        - created with no pr_url: held at result_check, pr-missing, and
-#          result_status blocked ends at done_blocked with the stated reason;
+#        - created with no pr_url: held at pr_creation with pr_url_exact's
+#          finding, and a resubmit with the URL goes on;
+#        - a run held at result_check that submits result_status blocked ends
+#          at done_blocked with the stated reason;
 #        - done_already_complete with and without pr_url in context, and an
 #          outcome that doesn't match the route held;
 #        - done_blocked (no closing keyword): status failure, outcome
@@ -186,8 +188,10 @@ cat > "$FAKE_ROOT/skills/work-on/scripts/session-role.sh" <<EOF
 #!/usr/bin/env bash
 if [ -f "$RC_DIR/role" ]; then cat "$RC_DIR/role"; else echo root; fi
 EOF
-# result_check's gate is the real script, not a fake.
+# result_check's gate and pr_creation's pr_url_exact are the real scripts, not
+# fakes.
 cp "$SCRIPT_DIR/result-fields.sh" "$FAKE_ROOT/skills/work-on/scripts/result-fields.sh"
+cp "$SCRIPT_DIR/check-pr-url.sh" "$FAKE_ROOT/skills/work-on/scripts/check-pr-url.sh"
 chmod +x "$FAKE_ROOT"/skills/work-on/scripts/*
 
 # stub_block <block> <gate=exit>...: the named gates' commands replaced by
@@ -370,20 +374,22 @@ if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
 fi
 rm -f "$RC_DIR/role"
 
-# 5. created sent without pr_url: a root run that opened a pull request must
-# name it, so result_check holds.
+# 5. created sent without pr_url holds at pr_creation until the URL comes.
+# After that, a run held at result_check can still leave as blocked.
 if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
     tick --with-data '{"go":"pr"}'
     tick --with-data '{"pr_status":"created"}'
-    tick --with-data "$PR_FIELDS"
-    eq "no pr_url: the run holds at result_check" result_check "$(state)"
-    has_finding pr-missing && pass "no pr_url: the missing pull request is named" || fail "no pr_url: no pr-missing finding: $(head -c 600 "$DIR/tick.out")"
+    eq "no pr_url: the run holds at pr_creation" pr_creation "$(state)"
+    grep -q 'pr-url/not-exact' "$DIR/tick.out" && pass "no pr_url: the finding says what to submit" || fail "no pr_url: no pr-url/not-exact finding: $(head -c 600 "$DIR/tick.out")"
     eq "no pr_url: the leg is still open" '"open"' "$(leg .disposition)"
-    # No resubmit can supply pr_url, so blocked is the way out.
-    tick --with-data '{"result_status":"blocked","failure_reason":"pr_creation recorded no URL"}'
-    eq "no pr_url: blocked ends at done_blocked" done_blocked "$(state)"
-    eq "no pr_url: the leg's status is failure" '"failure"' "$(leg .result.status)"
-    eq "no pr_url: reason carries the stated failure" '"result_check blocked: pr_creation recorded no URL"' "$(leg .result.payload.reason)"
+    tick --with-data "$CREATED"
+    eq "no pr_url: a resubmit with the URL goes on" result_report "$(state)"
+    tick --with-data "{\"outcome\":\"pr_ready\",\"step\":\"$(long 121)\",\"reason\":\"CI passed\"}"
+    eq "blocked: the run holds at result_check" result_check "$(state)"
+    tick --with-data '{"result_status":"blocked","failure_reason":"the step cannot be stated"}'
+    eq "blocked: ends at done_blocked" done_blocked "$(state)"
+    eq "blocked: the leg's status is failure" '"failure"' "$(leg .result.status)"
+    eq "blocked: reason carries the stated failure" '"result_check blocked: the step cannot be stated"' "$(leg .result.payload.reason)"
 fi
 
 ALREADY='{"outcome":"already_complete","step":"analysis","reason":"every criterion was already met"}'
