@@ -114,13 +114,14 @@ Deciding that an answer covers the case is the session's own judgment;
 reusing it binds nobody else.
 
 `settle` also refuses a question whose history holds one of the grounds in
-step 3, in an attempt or a pass-up: that question is the owner's and is passed
-up (step 4). It doesn't matter which session recorded the ground, so a
+step 3, in an attempt or a pass-up: that question is the owner's. A session
+that holds it passes it up (step 4); one already waiting on a person, or no
+longer held by its raiser, is left there. It doesn't matter which session recorded the ground, so a
 coordinator that took over from another is refused as the old one was. Only a
 recorded ground is found. A ground nobody wrote down doesn't stop the settle.
 Neither does one recorded only above the settling session, and then only when
-koto shows that the session that recorded it is above and still in its own
-place; when koto can't show both, the ground holds. So the sorting in step 3
+koto shows that the session that recorded it is above and still running in its
+own place; when koto can't show both, the ground holds. So the sorting in step 3
 still rests on the session applying it.
 
 A ground reserves the choice for the owner, not the question's closing. When

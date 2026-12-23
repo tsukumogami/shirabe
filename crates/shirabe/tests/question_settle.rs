@@ -437,7 +437,7 @@ fn show_reason(s: &Standin, session: &str, id: &str, reason: &str) {
     s.write(
         &format!("show/{session}_{id}"),
         format!(
-            r#"{{"v":1,"id":"{id}","session":"{session}","status":"in-effect","decision":{{"id":"{id}","kind":"judgment","outcome":"settled","reason":"{reason}"}}}}"#
+            r#"{{"v":1,"id":"{id}","session":"{session}","status":"in-effect","decision":{{"id":"{id}","session":{{"name":"{session}","id":"sid-{session}"}},"kind":"judgment","outcome":"settled","reason":"{reason}"}}}}"#
         ),
     );
 }
@@ -892,7 +892,15 @@ fn a_ground_counts_as_above_only_when_every_read_shows_it() {
             ),
         )
     };
-    let cases: [(&str, (&str, String)); 15] = [
+    let listed = |unreadable: &str, member: &str| {
+        (
+            "hierarchy/director",
+            format!(
+                r#"{{"v":1,"root":"director","unreadable":[{unreadable}],"members":[{{"name":"director"{member}}}]}}"#
+            ),
+        )
+    };
+    let cases: [(&str, (&str, String)); 20] = [
         ("the chain is cut at a broken hop", cut("broken_hop")),
         (
             "the chain may miss an older successor",
@@ -936,18 +944,37 @@ fn a_ground_counts_as_above_only_when_every_read_shows_it() {
         ),
         (
             "the hierarchy doesn't say whether director was closed",
-            (
-                "hierarchy/director",
-                r#"{"v":1,"root":"director","members":[{"name":"director"}]}"#.to_string(),
+            listed("", r#","alive":true"#),
+        ),
+        (
+            "koto can't read director's log, and prints it as alive",
+            listed(
+                r#"{"name":"director","reason":"its log can't be read"}"#,
+                r#","alive":true,"close_kind":null"#,
             ),
         ),
         (
-            "the hierarchy's close kind isn't one koto prints",
+            "koto doesn't hold director, and prints no close kind",
+            listed("", r#","alive":false,"close_kind":null,"absent":true"#),
+        ),
+        (
+            "the hierarchy doesn't say whether director is alive",
+            listed("", r#","close_kind":null"#),
+        ),
+        (
+            "the hierarchy doesn't say what it couldn't read",
             (
                 "hierarchy/director",
-                r#"{"v":1,"root":"director","members":[{"name":"director","close_kind":7}]}"#
-                    .to_string(),
+                r#"{"v":1,"root":"director","members":[{"name":"director","alive":true,"close_kind":null}]}"#.to_string(),
             ),
+        ),
+        (
+            "director finished",
+            listed("", r#","alive":false,"close_kind":"terminal""#),
+        ),
+        (
+            "the hierarchy's close kind isn't one koto prints",
+            listed("", r#","alive":true,"close_kind":7"#),
         ),
         ("the key listing fails", fail("context list")),
         (
@@ -1001,19 +1028,32 @@ fn a_raiser_closes_its_question_on_an_owner_answer_past_its_dispatchers_ground()
 #[test]
 fn a_raiser_refused_on_a_ground_is_told_to_leave_a_question_that_moved_up() {
     // koto takes a pass-up only from the session a question waits on, so
-    // the raiser is told where it waits; a raiser still holding it passes it up.
-    for (addressee, holds) in [("person:owner", false), ("session:w2", true)] {
+    // the raiser is told where it waits; a raiser still holding it passes it
+    // up. Nobody is told to pass up a question already waiting on a person,
+    // and nobody is given a moot close that settle would refuse.
+    for (session, addressee, holds) in [
+        ("w2", "person:owner", false),
+        ("manager", "person:owner", false),
+        ("w2", "session:manager", false),
+        ("w2", "session:w2", true),
+    ] {
         let s = setup_with(addressee, &entry("attempt", "w2", "000000000004"));
         show_reason(&s, "w2", "000000000004", "ground: changes-scope");
-        let out = settle_in(&s, "w2").output().unwrap();
+        let out = settle_in(&s, session).output().unwrap();
         let j = refused(&out, "ground");
         let msg = j["error"]["message"].as_str().unwrap();
         assert_eq!(msg.contains("pass-up"), holds, "{addressee}: {msg}");
         assert_eq!(
-            msg.contains("already waits on person:owner"),
+            msg.contains(&format!("already waits on {addressee}")),
             !holds,
             "{addressee}: {msg}"
         );
+        assert!(
+            msg.contains(&format!("question withdraw {Q} --in w2")),
+            "{addressee}: {msg}"
+        );
+        assert!(!msg.contains("--moot"), "{addressee}: {msg}");
+        assert!(j["error"].get("moot_command").is_none(), "{addressee}: {j}");
         assert!(s.writes().is_empty(), "{:?}", s.writes());
     }
 }
@@ -1077,6 +1117,50 @@ fn after_a_second_takeover_the_newest_coordinator_is_refused_the_same_way() {
             show_reason(&s, "w2", "000000000004", "undo: cheap: one file");
             settle_in(&s, "manager3").assert().success();
             assert_eq!(s.writes().len(), 1, "{how}, {addressee}");
+        }
+    }
+}
+
+#[test]
+fn an_entry_koto_answers_for_without_its_decision_stops_the_settle_and_is_named() {
+    // koto exits 0 for an entry it can't read, and prints no decision. An
+    // answer that holds another session's decision, or another id's, says
+    // nothing about this one either.
+    let shown = [
+        (
+            "unreadable",
+            r#"{"v":1,"session":"w2","id":"000000000004","status":"unreadable","reason":"integrity","detail":"the bucket listing failed"}"#,
+        ),
+        (
+            "no decision",
+            r#"{"v":1,"session":"w2","id":"000000000004","status":"in-effect"}"#,
+        ),
+        (
+            "not an object",
+            r#"{"v":1,"decision":"ground: changes-scope"}"#,
+        ),
+        (
+            "another session's",
+            r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"w9","id":"sid-w9"},"kind":"judgment","reason":"r"}}"#,
+        ),
+        (
+            "another id's",
+            r#"{"v":1,"decision":{"id":"000000000005","session":{"name":"w2","id":"sid-w2"},"kind":"judgment","reason":"r"}}"#,
+        ),
+    ];
+    for kind in ["attempt", "pass-up"] {
+        for (case, body) in shown {
+            let s = setup_with("session:manager", &entry(kind, "w2", "000000000004"));
+            plain_settle(&s).assert().success();
+            let before = s.writes().len();
+            s.write("show/w2_000000000004", body);
+            let out = plain_settle(&s).output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{kind}, {case}");
+            let e = refused(&out, "ground")["error"].clone();
+            assert_eq!(e["entry"], json!("w2:000000000004"), "{kind}, {case}");
+            let msg = e["message"].as_str().unwrap();
+            assert!(msg.contains("w2:000000000004"), "{kind}, {case}: {msg}");
+            assert_eq!(s.writes().len(), before, "{kind}, {case}");
         }
     }
 }

@@ -24,7 +24,7 @@
 #                      running session, is_terminal false)
 #   session-list.json  the JSON `session list` prints (default: [])
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
-#                      (default: <name> alone, not closed)
+#                      (default: <name> alone, running)
 #   context/<session>/<key> the bytes `context get -- <session> <key>`
 #                      prints (default: a refusal, as for a missing key);
 #                      `context list -- <session>` lists the keys written
@@ -51,7 +51,10 @@
 #                      precedent/<label>.json when it exists (default: none)
 #   show-answer.json   the JSON `decisions show` of an answer entry prints
 #   show/<session>_<id> the JSON `decisions show <session> <id>` prints, ahead
-#                      of the other `show` answers
+#                      of the other `show` answers (default: a judgment
+#                      of <session>'s with no ground; koto prints an entry
+#                      it can't read with status unreadable, no decision
+#                      and exit 0)
 #   (`decisions settle-on-intent` prints a closing record numbered from the
 #   counter, in the session its --in names)
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
@@ -250,7 +253,7 @@ case "${1:-} ${2:-}" in
         ;;
     "session hierarchy")
         if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
-            printf '{"v":1,"root":"%s","members":[{"name":"%s","close_kind":null}]}\n' "$3" "$3"
+            printf '{"v":1,"root":"%s","unreadable":[],"members":[{"name":"%s","alive":true,"close_kind":null}]}\n' "$3" "$3"
         fi
         ;;
     "session anchor")
@@ -325,7 +328,8 @@ case "${1:-} ${2:-}" in
     "decisions show")
         if [ -f "$D/show/${3}_$4" ]; then cat "$D/show/${3}_$4"; exit 0; fi
         if [ -f "$D/show-answer.json" ] && [ -f "$D/answered" ]; then cat "$D/show-answer.json"; exit 0; fi
-        printf '{"v":1,"id":"%s","session":"%s","prompt_header":"%s"}\n' "$4" "$3" "$(header_of "sid-$3/$4")"
+        printf '{"v":1,"id":"%s","session":"%s","status":"in-effect","prompt_header":"%s","decision":{"id":"%s","session":{"name":"%s","id":"sid-%s"},"kind":"judgment","outcome":"settled","reason":"r"}}\n' \
+            "$4" "$3" "$(header_of "sid-$3/$4")" "$4" "$3" "$3"
         ;;
     "decisions open")
         # The combined read: --person, --at and --format v1 together.

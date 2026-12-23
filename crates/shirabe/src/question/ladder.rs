@@ -19,10 +19,10 @@
 //!   question. A `--basis` naming an owner answer must be one koto's
 //!   precedent read lists in the session's chain, verified; any other basis
 //!   is only shape-checked. A question whose history holds a ground reserved
-//!   for the owner is refused, whoever recorded it: it is passed up, not
-//!   settled. Only a ground recorded above the settling session, by a run
-//!   nothing has replaced, leaves the settle to koto. A ground nobody recorded
-//!   can't be checked.
+//!   for the owner is refused, whoever recorded it. Only a ground koto shows
+//!   was recorded above the settling session, by a run still running in its
+//!   own place, leaves the settle to koto; when koto can't show that, the
+//!   ground holds. Only a ground koto lists can be checked.
 //! - `seen` marks an owner's answer given at or below the session as read:
 //!   one `judgment` whose basis names the answer. The answer is not changed,
 //!   and a second `seen` adds nothing.
@@ -603,6 +603,14 @@ fn ground_in(shown: &Value) -> Option<&str> {
         .find(|g| GROUNDS.contains(g))
 }
 
+/// Whether `shown`, what `koto decisions show <session> <id>` printed, holds
+/// that decision. For an entry koto can't read it exits 0 all the same and
+/// prints `status` `unreadable` with no `decision`.
+fn shows_decision(shown: &Value, session: &str, id: &str) -> bool {
+    let is = |at: &str, want: &str| shown.pointer(at).and_then(Value::as_str) == Some(want);
+    is("/decision/id", id) && is("/decision/session/name", session)
+}
+
 /// A ground that reserves `h`'s question for the owner: the `ground: <g>`
 /// part of the reason of an attempt tied to the question or of a pass-up of
 /// it, read with `koto decisions show`. An attempt koto lists as reversed or
@@ -614,7 +622,7 @@ fn ground_in(shown: &Value) -> Option<&str> {
 /// exception: after a takeover the raiser's origin still names the run that
 /// was taken over, so the raiser's own ground is one of those. The one
 /// exception is a ground recorded by a session above `session`
-/// (`lifecycle::dispatch_chain`) that no run has replaced (`koto::in_place`),
+/// (`lifecycle::dispatch_chain`) still in its own place (`koto::in_place`),
 /// which leaves the settle to koto, whichever session below it is settling:
 /// a raiser, say, may close its own question on an owner answer it already
 /// has, though its dispatcher passed the question up on a ground. A replaced
@@ -627,8 +635,11 @@ fn ground_in(shown: &Value) -> Option<&str> {
 ///
 /// Every counted entry costs one read, at most [`koto::READ_POOL`] at a time,
 /// and none costs a walk: the settling session's own chain is walked once,
-/// and only when a ground was found off the question's chains. An entry that
-/// can't be read stops the settle, named, since it may hold a ground.
+/// and only when a ground was found off the question's chains. Each session
+/// above whose ground was found then costs `koto::in_place`'s reads, at most
+/// three, once. An entry that can't be read stops the settle, named, since it
+/// may hold a ground; so does one koto answers for without its decision
+/// (`shows_decision`).
 fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failure> {
     let chains = on_question_chains(h, session)?;
     let mut due: Vec<(&str, &str)> = Vec::new();
@@ -669,6 +680,18 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
             );
             f
         })?;
+        if !shows_decision(&shown, es, id) {
+            let why = shown
+                .get("detail")
+                .or_else(|| shown.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("no decision printed");
+            return Err(Failure::refused(
+                "ground",
+                format!("koto doesn't show the decision {es}:{id}, an entry of the question's history ({why}): it may hold a ground that reserves the question for the owner, so {session} does not settle it"),
+            )
+            .with("entry", json!(format!("{es}:{id}"))));
+        }
         let Some(ground) = ground_in(&shown) else {
             continue;
         };
@@ -871,7 +894,6 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     // choice, so it is not stopped by one.
     if !i.moot {
         if let Some(Reserved { ground, by, below }) = reserved_ground(&h, i.session)? {
-            let moot = moot_command(identity, i.session);
             let place = if below {
                 format!("at or below {}", i.session)
             } else {
@@ -880,20 +902,32 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
                     i.session
                 )
             };
-            // koto takes a pass-up only from the session a question waits on,
-            // so a raiser whose question moved up has none to make.
-            let next = if i.session == raiser && addressee != format!("session:{raiser}") {
+            // A question waiting on a person is where the ground sends it, and
+            // a pass-up could move it back down; koto takes none anyway from a
+            // raiser whose question moved up. A moot close is refused for both
+            // (`moot_checks`), and for every raiser.
+            let up = addressee.starts_with("person:")
+                || (i.session == raiser && addressee != format!("session:{raiser}"));
+            let next = if up {
                 format!("It already waits on {addressee}: leave it there until it is answered")
             } else {
                 format!("Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>)", i.session)
             };
-            return Err(Failure::refused(
+            let moot = (!up && i.session != raiser).then(|| moot_command(identity, i.session));
+            let close = match &moot {
+                Some(m) => format!("If the person ruled the question moot, close it choosing no option: {m}"),
+                None => format!("If it no longer needs an answer, its raiser withdraws it: shirabe question withdraw {identity} --in {raiser} --reason <why>"),
+            };
+            let f = Failure::refused(
                 "ground",
-                format!("{identity} carries the ground {ground}, recorded by {by} {place}: that ground reserves the question for the owner, so {} does not settle it. {next}. If the person ruled the question moot, close it choosing no option: {moot}", i.session),
+                format!("{identity} carries the ground {ground}, recorded by {by} {place}: that ground reserves the question for the owner, so {} does not settle it. {next}. {close}", i.session),
             )
             .with("ground", json!(ground))
-            .with("recorded_by", json!(by))
-            .with("moot_command", json!(moot)));
+            .with("recorded_by", json!(by));
+            return Err(match moot {
+                Some(m) => f.with("moot_command", json!(m)),
+                None => f,
+            });
         }
     }
     check_owner_basis(i.session, i.basis)?;

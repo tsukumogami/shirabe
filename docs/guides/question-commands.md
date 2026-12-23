@@ -1007,14 +1007,18 @@ owner (`contradicts-answer`, `changes-scope`, `outward-facing` or
 `reserved-step`). Each attempt tied to the question that koto lists in effect,
 and each pass-up it counts, is read with `koto decisions show`, whichever
 session recorded it, and a `ground: <g>` part in its reason refuses the settle
-with field `ground`, the ground and the entry that recorded it: the question
-goes up with `shirabe question pass-up`, or, when the person has ruled it moot,
-the session closes it with the command the refusal names in `moot_command`
-(below). `outside-scope` reserves nothing.
+with field `ground`, the ground and the entry that recorded it. The refusal
+says what to do next. A session that holds the question passes it up with
+`shirabe question pass-up`, or, when the person has ruled it moot, closes it
+with the command in `moot_command` (below). A question already waiting on a
+person, or one its raiser no longer holds, is left where it waits. A raiser
+closes its own by withdrawing it, so the refusal names `withdraw` there and
+carries no `moot_command`. `outside-scope` reserves nothing.
 
 The ground holds after a takeover too. The raiser's origin still names the
-coordinator that was taken over, so nothing in koto's record leads from the
-raiser to the new one; the refusal then says koto doesn't show the entry's
+coordinator that was taken over, so no dispatch link leads from the raiser to
+the new one (`koto session chain` links the two coordinators after a fenced
+takeover, not the raiser); the refusal then says koto doesn't show the entry's
 session standing above the settling one, and is otherwise the refusal the old
 coordinator gets.
 
@@ -1022,20 +1026,17 @@ One ground doesn't stop the settle: one recorded by a session above the
 settling one on its own dispatch chain. A raiser needs this to close its own
 question on an answer that covers it after its dispatcher passed the question
 up on a ground; koto still checks the basis. It applies only when koto shows
-both that the session is above and that it is still in its own place. A
-session another run continues, superseded or carried, or one that was
-cancelled, doesn't count, since it may be the run the settling session took
-over from. Neither does one whose place can't be read, one koto lists without
-saying whether it was closed, or whose succession
-chain koto doesn't call `complete`: the settle is then refused on the ground,
-as for any other session. koto calls no chain complete in the cloud backend's
-local mirror, in a store that has never recorded a successor, or for a session
-older than the first successor its store recorded, so there every reserved
-ground holds. It also holds against the raiser when the
-coordinator that took over recorded it, since the raiser's origin doesn't name
-that one. In each case the question is the owner's: a session that holds it
-passes it up, and a raiser whose question already moved up leaves it with the
-one it waits on, which is what the refusal then says.
+both that the session is above and that it is still running in its own place. A
+session another run continues, superseded or carried, or one that finished,
+closed or was cancelled, doesn't count, since the settling session may have
+taken over from it. Neither does one whose place can't be read, one koto lists
+without saying whether it is running, or one whose succession chain koto
+doesn't call `complete`: the settle is then refused on the ground, as for any
+other session. koto calls no chain complete in the cloud backend's local
+mirror, in a store that has never recorded a successor, or for a session older
+than the first successor its store recorded, so there every reserved ground
+holds. It also holds against the raiser when the coordinator that took over
+recorded it, since the raiser's origin doesn't name that one.
 
 The question's chains are the dispatch chains of its raiser, its addressee
 and each session that passed it up, followed up with `koto session origin` as
@@ -1043,15 +1044,28 @@ far as the settling session, each session read once. They tell whether an
 entry was recorded at or below the settling session. No other entry's chain is
 walked: a long-running run collects dozens of anchors, and one walk per entry
 used to run out of the read budget before the settle could record. An entry
-costs one `koto decisions show`, eight at a time, and the settling session's
-own chain is walked once, only when a ground turns up off the question's
-chains. An entry that can't be read stops the settle and is named, since it may
-hold a ground. So does running out of the read budget: nothing is settled on
-the entries read by then.
+costs one `koto decisions show`, eight at a time. When a ground turns up off the
+question's chains, the settling session's own chain is walked once, and each
+session above it that recorded one costs up to three more reads, once: its
+`koto session chain`, `koto session hierarchy` and `koto context list`. An entry
+that can't be read stops the settle and is named, since it may hold a ground,
+and so does one koto answers for as `unreadable`, with no decision. So does
+running out of the read budget: nothing is settled on the entries read by then.
 
-The limit: only a ground someone recorded can be found. A question whose
-attempts and pass-ups name no ground is settled as koto allows, and nothing
-checks that the matter wasn't the owner's.
+The limits: only a ground koto lists for the question can be found.
+
+- A question whose attempts and pass-ups name no ground is settled as koto
+  allows, and nothing checks that the matter wasn't the owner's.
+- koto stops listing a decision by a session in another dispatch tree once that
+  session ends, and a ground in it with it. A session in the question's own
+  tree stays listed.
+- A damaged pass-up file is listed by `koto decisions history` as an
+  `unreadable` entry that doesn't count, and a damaged attempt isn't listed at
+  all. `settle` skips the first and never receives the second, so a ground in
+  either isn't seen.
+- A run replaced only by a brief, with no fence and no carry, leaves no record
+  of it. While the old run is still running and the new one was dispatched
+  under it, the old one's ground reads as recorded above.
 
 `--owner-note` records what was relayed as the owner's word inside the
 session's own decision: the text reads `<chosen> (relayed, not the owner's
@@ -1084,9 +1098,10 @@ Refusals:
   `<session>:<id>` form; a `--basis` naming an owner answer that the
   precedent read doesn't list in the session's chain, or that doesn't read as
   `verified` (with koto's `reading`); a ground reserved for the owner, recorded
-  by any session but one still standing above this one (field `ground`, with
-  `moot_command`), or a history entry koto can't be asked about (field
-  `ground`);
+  by any session but one koto shows still running above this one (field
+  `ground`, with `moot_command` where a moot close would be taken), or a
+  history entry koto can't be asked about or doesn't show the decision of
+  (field `ground`);
   `--owner-note` on a question waiting on a person; `--what` with an
   identity, or a claim with no identity missing `--what` or `--owner-note`;
   `--moot` with no `--owner-note` (field `owner_note`), on a question waiting

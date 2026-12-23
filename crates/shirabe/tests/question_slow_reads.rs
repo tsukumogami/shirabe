@@ -471,7 +471,7 @@ fn a_ground_at_the_end_of_a_long_history_is_found_with_no_walk_per_entry() {
     let s = long_chain_store("0");
     s.write(
         "show/anchor-59_000000000004",
-        r#"{"v":1,"id":"000000000004","session":"anchor-59","status":"in-effect","decision":{"id":"000000000004","kind":"judgment","outcome":"settled","reason":"ground: reserved-step"}}"#,
+        r#"{"v":1,"id":"000000000004","session":"anchor-59","status":"in-effect","decision":{"id":"000000000004","session":{"name":"anchor-59","id":"sid-anchor-59"},"kind":"judgment","outcome":"settled","reason":"ground: reserved-step"}}"#,
     );
     let out = s.cmd(&SETTLE).assert().code(1).get_output().clone();
     let j = json(&out.stdout);

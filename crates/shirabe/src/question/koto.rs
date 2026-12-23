@@ -808,41 +808,55 @@ fn succession_of(v: &Value, session: &str) -> Succession {
 /// session hierarchy --json` carries `close_kind` `cancelled`. `koto status`
 /// doesn't say; a cancelled run reads as not terminal there.
 pub fn cancelled(session: &str) -> Result<bool, Refused> {
-    Ok(close_kind(session)?.is_some_and(|k| k.as_deref() == Some("cancelled")))
+    let h = run(&["session", "hierarchy", "--json", "--", session])?;
+    Ok(member(&h, session)
+        .and_then(|m| m.get("close_kind"))
+        .and_then(Value::as_str)
+        == Some("cancelled"))
 }
 
-/// `session`'s `close_kind` in `koto session hierarchy --json`, itself `None`
-/// for a session that isn't closed, which koto prints as `null`. The outer
-/// `None` is a listing that doesn't hold `session`, or doesn't say.
-fn close_kind(session: &str) -> Result<Option<Option<String>>, Refused> {
+/// `session`'s own member in what `koto session hierarchy --json` printed.
+fn member<'a>(hierarchy: &'a Value, session: &str) -> Option<&'a Value> {
+    hierarchy
+        .get("members")?
+        .as_array()?
+        .iter()
+        .find(|m| m.get("name").and_then(Value::as_str) == Some(session))
+}
+
+/// Whether koto shows `session` still running: listed `alive`, with a `null`
+/// `close_kind`, and not among the listing's `unreadable`. A `null` alone
+/// doesn't show it, since koto also prints one, with `alive` true, for a
+/// session whose log it can't read, and one for a session it doesn't hold.
+fn running(session: &str) -> Result<bool, Refused> {
     let h = run(&["session", "hierarchy", "--json", "--", session])?;
-    Ok(h.get("members")
+    let read = h
+        .get("unreadable")
         .and_then(Value::as_array)
-        .and_then(|ms| {
-            ms.iter()
-                .find(|m| m.get("name").and_then(Value::as_str) == Some(session))
-        })
-        .and_then(|m| match m.get("close_kind") {
-            Some(Value::Null) => Some(None),
-            Some(Value::String(k)) => Some(Some(k.clone())),
-            _ => None,
+        .is_some_and(|us| {
+            !us.iter()
+                .any(|u| u.get("name").and_then(Value::as_str) == Some(session))
+        });
+    Ok(read
+        && member(&h, session).is_some_and(|m| {
+            m.get("alive").and_then(Value::as_bool) == Some(true)
+                && m.get("close_kind").is_some_and(Value::is_null)
         }))
 }
 
 /// Whether koto shows `session` still in its own place: its chain is complete
-/// and no run continues or supersedes it, it is listed and not cancelled, and
-/// no carry names a run that took it over. `false` when koto's answers don't
-/// show it; an error when one of them can't be read. A caller that lets
-/// something through on this takes both as no.
+/// and no run continues or supersedes it, it is still running, and no carry
+/// names a run that took it over. A finished run isn't in its place: one that
+/// ended may have handed its work to a run koto has no link to. `false` when
+/// koto's answers don't show it; an error when one of them can't be read. A
+/// caller that lets something through on this takes both as no.
 pub fn in_place(session: &str) -> Result<bool, Refused> {
     let chain = supersedes(session)?;
     if !chain.complete || chain.members.last().map(String::as_str) != Some(session) {
         return Ok(false);
     }
-    match close_kind(session)? {
-        None => return Ok(false),
-        Some(k) if k.as_deref() == Some("cancelled") => return Ok(false),
-        Some(_) => {}
+    if !running(session)? {
+        return Ok(false);
     }
     // Not `carried_by`, which reads a failed get as no carry.
     let keys = run(&["context", "list", "--", session])?;
