@@ -69,7 +69,8 @@ sound, and nobody has to hold one back.
 teardown calls an untracked file scratch when the record doesn't name it, and forces the
 removal. Issues 2 and 10 make more units end, a unit with a gone worker first among them,
 so each would send more files down that path. Issue 11 takes the scratch rule and the
-forced ask out. It comes before issue 2 in the first pull request, so both are gone from
+forced ask out, and holds an instance with a file niwa was told to keep, which today's
+teardown loses. It comes before issue 2 in the first pull request, so all three are settled on
 main before any new way to end a unit is there.
 
 The worker's ending (issue 4) could be built first, since it touches nothing else.
@@ -95,13 +96,17 @@ manager's side reads this.
 
 **Acceptance Criteria**:
 
+- [ ] First, before any code: one read-only call asks GitHub for the pull requests of the head
+  commit of a real pull request that was squash-merged and whose branch is deleted. The answer,
+  with the pull request it was asked about, goes in this issue's pull request. If the merged pull
+  request isn't in it, stop and settle again how a row with an empty cell finds its merge
 - [ ] After a landing on the listed path that finishes the unit, and after an off-path
   landing, the row reads `landed`. After an off-path `ended` or `handled` it reads
   `ended`. The phase is
   written in the same write as the landing or the ending, so no reader sees one
   without the other
 - [ ] One function in `unit-prs.sh` says whether a merge finishes the unit, by the DESIGN's
-  four exceptions, and every writer of `landed` asks it: the listed landing, the off-path
+  table of units and merges, whose every row has a case in `unit-prs_test.sh`, and every writer of `landed` asks it: the listed landing, the off-path
   exit and the reconcile. A `scoping` row sent out alone still reads `landed` after its
   ordinary landing, with its follow-up row. The merge step stores the answer under the
   visit's seal, and `record` expects the phase it calls for. These cases go through the
@@ -109,10 +114,18 @@ manager's side reads this.
   - a `scoping-ahead` row still reads `scoping-ahead` after its merge, and
     `dispatch-worker.sh` then sends its execution to the same worker. The row, now at
     `executing` with the scoping's merged pair, isn't turned to `landed` by a reconcile
-  - a row whose `multi-pr` PLAN is still on the default branch, and a node of a coordinated
-    plan whose coordination pull request is open, keep `executing`. Each counts against the
+  - a `multi-pr` plan of three pull requests, where only the first adds the PLAN: after the
+    first merge and after the second, whose files hold no PLAN, the row keeps `executing`. After
+    the third, which deletes the PLAN, it reads `landed`. Shown for a `/deliver` row and for a
+    `/work-on` row that was given the PLAN
+  - a pull request of that plan merged while the one that adds the PLAN is still open keeps
+    `executing`
+  - a node of a coordinated plan whose coordination pull request is open keeps `executing`.
+    It and the `multi-pr` row count against the
     cap as today: not while the row holds the merged pair, and again once the next pull
     request is linked
+  - a pull request that edits another unit's `multi-pr` PLAN finishes its own unit
+  - a `/coordinate` row keeps its phase
   - once its next pull request is linked, the `multi-pr` worker is still found silent by
     `quiet-check.sh`
   - a read that fails, or runs out of time, keeps the phase, and the merge is confirmed all
@@ -126,6 +139,16 @@ manager's side reads this.
   - a pick that names the unit after its merge and that `dispatch_check` refuses doesn't
     count as a dispatch: a merge whose first read failed still reads `landed` at the next
     reconcile
+- [ ] The test finds the unit's PLAN from what the dispatch kept, never from the merged pull
+  request's files: the newest `deliver` or `execute` leg key of the unit's topic, or, for a
+  `/work-on` given a PLAN, the path `dispatch-worker.sh` now keeps with the worker's identity.
+  It keeps that path through a re-brief and through the sending of an execution, and drops it
+  when the unit is sent out on an issue.
+  One case each for a row moved to the message path after its leg, a row the latest release
+  wrote, a run that took over, a `/work-on` row on an issue, which reads no PLAN, and a `/work-on`
+  row with neither a leg key nor a path and a `/deliver` row opened with a description, which
+  keep their phase. A PLAN GitHub says isn't there
+  counts as gone only when the default branch could be read
 - [ ] The two existing suites of the merge step follow. `merge-confirm_test.sh` counts three
   GitHub reads and one of the record today: a `/work-on` row adds no GitHub read, and a
   `/deliver` or `/execute` row adds the ones the test needs. In `state-confirm_test.sh` the
@@ -137,7 +160,8 @@ manager's side reads this.
   merges and can't be read. The directives of `merge_confirm` and `merged_facts` say
   that the script sets the phase in that write
 - [ ] An off-path event whose merge doesn't finish the unit never writes `landed`. For a
-  worker niwa no longer lists it closes the unit as `ended`. For a listed one it is
+  worker niwa no longer lists it closes the unit as `ended`, with a case for the second of the
+  three pull requests above. For a listed one it is
   refused as `not-landed`, a new word with its own exit code and an edge back to `wait`, and
   the phase stays. The template and the loop reference, which count five readings that
   refuse, say six. The re-read at the write and at `record` takes the test's answer from the
@@ -146,11 +170,19 @@ manager's side reads this.
   come, the follow-up row and the `Unit waits:` entry
 - [ ] An off-path landing of a row that already holds the merged pair but still reads
   `executing` writes the phase with the entry. `--off-path --withdraw` puts back `phase` and
-  `phase_before` with the cells, after a `landed` and after an `ended`
+  `phase_before` with the cells, after a `landed` and after an `ended`. One cut off between
+  the row and its entry is put back too, with a case for an `ended`, whose cells never moved
+- [ ] A unit closed as `ended`, then withdrawn because a pull request opened, keeps
+  `executing` at the next reconcile and the one after, although its closing entry is still
+  there. So does one closed as `landed` whose row held the merged pair before the closing. A
+  later closing entry gives the phase again
 - [ ] The test finds the merged pull request of a row with an empty pull request cell by its
   Verified head, with a case whose branch cell is empty too, and so does the off-path exit,
   whose case with both cells empty ends at `landed`. A second pull request in
   GitHub's list that only contains the commit isn't taken. No match, or two, keeps the phase
+- [ ] `reconcile-report.sh` names, on a line of its own with the reason, each row the DESIGN
+  says nothing else names: no match or several by Verified head, the same-day `/execute` row
+  of a takeover, and a merge older than a passed `dispatch_check` that sent nothing
 - [ ] A landed or ended unit never appears as executing, in the progress view, in the
   pick facts or in the reconcile report, which keeps a phase list of its own and reads
   a phase it doesn't know as `executing`, not verified
@@ -163,8 +195,8 @@ manager's side reads this.
   merge that finished its unit, or
   whose unit has an off-path closing entry later than its last dispatch, gets its phase
   on the first reconcile. One dispatched again after that entry or that merge keeps
-  `executing`, and so does one whose merge leaves more to come, with a case for a `multi-pr`
-  PLAN. A read that fails, or a pass out of time, keeps the phase, and the next reconcile asks
+  `executing`, and so does one whose merge leaves more to come, with a case for the second
+  of three pull requests of a `multi-pr` plan. A read that fails, or a pass out of time, keeps the phase, and the next reconcile asks
   again. For a run that took over with no dispatch in any log, one case has an `/execute` row
   whose merge was made before the takeover, on the day it was dispatched, which keeps
   `executing`
@@ -201,7 +233,7 @@ manager's side reads this.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/quiet-check.sh`, `skills/coordinate/scripts/quiet-check_test.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/merge-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/reconcile-check.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/unit-prs_test.sh`, `skills/coordinate/scripts/merge-confirm_test.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`, `skills/coordinate/scripts/off-path-facts_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
+**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/quiet-check.sh`, `skills/coordinate/scripts/quiet-check_test.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/merge-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/reconcile-check.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/unit-prs_test.sh`, `skills/coordinate/scripts/merge-confirm_test.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`, `skills/coordinate/scripts/off-path-facts_test.sh`, `skills/coordinate/scripts/merged-facts_test.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/reconcile-pass_test.sh`, `skills/coordinate/scripts/reconcile-report_test.sh`, `skills/coordinate/scripts/progress-view_test.sh`, `skills/coordinate/scripts/state-schema_test.sh`, `skills/coordinate/scripts/state-stored-set_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
 
 ### Issue 2: feat(coordinate): a gone worker's unit reaches the off-path exit on one prompt
 
@@ -255,7 +287,8 @@ explaining what happened. Covers
   still reads as blocked until the feature it waits for lands, and its execution goes to a
   new worker after that, one case for each side. A unit closed as `handled` gets no such row.
   With the worker listed and no decision, the exit refuses for the reason `not-landed`.
-  When the write is withdrawn, the follow-up row and the queued report item go too
+  When the write is withdrawn, the follow-up row and the queued report item go too. A
+  follow-up row that was there before the write stays
 - [ ] The off-path event takes `claim: landed`. With it the exit refuses for the reason
   `not-landed`
   while a pull request is open or when none merged onto the default branch, also with the
@@ -300,8 +333,8 @@ explaining what happened. Covers
   request that can't be read drops only that row's merge: a gone worker is still named, its
   row becomes `worker-gone`, and other units are named as usual
 - [ ] Neither `unit-due.sh` nor the new refusal in `merged-facts.sh` takes a merge that
-  doesn't finish its unit, by the test issue 1 built: one case for a `/deliver` unit whose merged pull request added a
-  `multi-pr` PLAN the default branch still has, one for a scoping that waits for its
+  doesn't finish its unit, by the test issue 1 built: one case for a `/deliver` unit on the second of three pull requests of a
+  `multi-pr` plan, one for a scoping that waits for its
   execution, one for a scoping sent out alone, whose ordinary merge event still makes
   `record` ask for the follow-up row, and
   one each for a coordinated plan's node found through the worker's run and through the
@@ -318,7 +351,7 @@ explaining what happened. Covers
 - [ ] Counted through stubs, one visit to `wait` adds one niwa listing and a GitHub read
   only for rows with a pull request the record doesn't show as merged or whose last entry
   names a failed read, and the reads for a PLAN or a coordination pull request
-  only for a `/deliver` or `/execute` row whose pull request merged
+  only for a row with a PLAN of its own whose pull request merged
 - [ ] The loop reference says what each line means, and a script-graded eval covers a
   gone worker with an open pull request
 - [ ] `wait` stays under its ceiling. To make room, the paragraph "A usage-limit stop is
@@ -460,6 +493,9 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
 - [ ] The pass's own count, `coord/teardown_unchecked/<instance>.json`, stays a separate
   one. Three passes in a row that couldn't read a clone read `kept` as three answers of
   "couldn't check" from niwa do, one case for each
+- [ ] An instance issue 11 holds for a file niwa was told to keep is one of these: the row reads
+  `kept`, and its one report item names the file, or niwa's keep record, and says that niwa's
+  reap needs a retire mark first
 - [ ] For a unit still open the same final outcomes write the entry and the item and leave the
   phase and the cap as they are
 - [ ] Each outcome that leaves `kept` puts one item in the report queue through the real
@@ -614,16 +650,9 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 - [ ] For a removed worker with no job paired, a failed read of Claude Code's list, in the
   handoff seal or at the start of the pass, goes the same way: the seal is ready, the first
   two passes couldn't check, and the third is a defect
-- [ ] When niwa's first answer is `removed` and lists a path of class `kept`,
-  `teardown-ask.sh` answers `held`, on the
-  plain ask and on the second one, and a stub `niwa` that fails the test on `cleanup` is
-  never called with it. One case each for a loose file, a file git ignores inside a clone, and
-  a directory niwa gives as one line, with an item for each such path. In one more
-  `.niwa/keep.json` is the only path of the class, as when git ignores the directory around the
-  named file: it holds too. The record has an item of its own in every case. An answer of
-  `removed` with no `paths`, or with one it can't read, is one that couldn't be checked. The
-  pass ends `kept` with the file still there and one report item. The stubs that answer
-  `removed` in the other teardown suites gain an empty `paths`, which niwa always prints
+- [ ] For a removed worker a run the archive holds no copy of, and a koto session listing that
+  fails as a whole, each keep the row through three passes. The third leaves it at `kept` with
+  one item that names what to fix, and `retire` after the fix takes the row out
 - [ ] `teardown-pass.sh check` refuses a removed worker's verdict while `wj_jobs_clear` gives
   1 or 2, so a `--retire` sent after a `live` pass keeps the row. `confirm` doesn't call
   `wj_jobs_clear`, and its own look at Claude Code's list stays: a removed unit sent out twice, with both finished jobs' files still there, is
@@ -917,6 +946,17 @@ issue here makes more units end.
   cases of `teardown-defect_test.sh` and `teardown-act_test.sh` where no act could run or
   succeed, and that expect exit 2 today, expect exit 4. A merged
   worker whose commits niwa finds on the default branch is removed with no act at all
+- [ ] When niwa's first answer is `removed` and lists a path of class `kept`,
+  `teardown-ask.sh` answers `held`, on the
+  plain ask and on the second one, and a stub `niwa` that fails the test on `cleanup` is
+  never called with it. One case each for a loose file, a file git ignores inside a clone, and
+  a directory niwa gives as one line, with a held item for each such path. In one more
+  `.niwa/keep.json` is the only path of the class, as when git ignores the directory around the
+  named file: it holds too. The record has an item of its own in every case. An answer of
+  `removed` with no `paths` is one that couldn't be checked, and so is one with an entry that
+  isn't an object, has no string `path` or `class`, or has a class niwa doesn't have today. The
+  pass ends `kept` (exit 4) with the file still there, and the entry names it. The stubs that answer
+  `removed` in the other teardown suites gain an empty `paths`, which niwa always prints
 - [ ] `unit-files.sh` and `coord/unit_files/<topic>` stay, since the act that commits a
   held unit's own files reads that list
 - [ ] The teardown agent's charter, the `destroy` state's text in the coordinate template,
@@ -929,7 +969,7 @@ issue here makes more units end.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/unit-files.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/MAINTAINING.md`, `references/tool-diagnostic-discards.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`, `docs/designs/current/DESIGN-coordinate-teardown-agent.md`, `docs/designs/current/DESIGN-coordinate-dispatch-path.md`
+**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/unit-files.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/scripts/teardown-pass_test.sh`, `skills/coordinate/scripts/teardown-rerun_test.sh`, `skills/coordinate/scripts/teardown-pass_engine_test.sh`, `skills/coordinate/scripts/teardown-three_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/MAINTAINING.md`, `references/tool-diagnostic-discards.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`, `docs/designs/current/DESIGN-coordinate-teardown-agent.md`, `docs/designs/current/DESIGN-coordinate-dispatch-path.md`
 
 ### Gate: load-survival-first-issues
 
@@ -1113,10 +1153,10 @@ run after each release. The tests named above stand in for them before the merge
 | 2 | AC23, AC24, AC24a, AC24b, AC25, AC30 (unmerged work of a listed worker) |
 | 3 | AC8, AC9, AC31 (no private names) |
 | 4 | AC10, AC11 (the ending itself), AC30 (states that can't end) |
-| 5 | AC15 to AC17a (the row, the slot and the item), AC19 to AC21, AC19a included, AC30 (refused stop, unable to check, defect) |
+| 5 | AC15 to AC17a (the row, the slot and the item), AC18a (the row and the item), AC19 to AC21, AC19a included, AC30 (refused stop, unable to check, defect) |
 | 6 | AC10 to AC13, AC30 (can't end, no leg), AC31 |
-| 7 | AC1 to AC7b, AC13, AC18a, AC22, AC30 (already cancelled, bookkeeping session, two runs, sent out twice), AC31 |
+| 7 | AC1 to AC7b, AC13, AC18b, AC22, AC30 (already cancelled, bookkeeping session, two runs, sent out twice), AC31 |
 | 8 | AC14, AC29, AC30 (the list as a whole), AC31 (no private names) |
 | 9 | AC26 (the record of the turn) |
 | 10 | AC3a (the owner's word), AC26, AC27, AC28, AC30 (sibling, own judgment), AC31 (no private names) |
-| 11 | AC17 and AC17a (the file, the stash and the instance stay, with niwa's reason on the record), AC18 |
+| 11 | AC17 and AC17a (the file, the stash and the instance stay, with niwa's reason on the record), AC18, AC18a (no removal is run, and the file stays) |

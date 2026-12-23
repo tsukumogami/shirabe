@@ -361,7 +361,10 @@ outcome it serves.
   pass's own cause or the hook's message. One item is queued per unit and cause: a later pass that
   meets the same outcome adds no second item, and the item leaves the queue
   when a report delivers it. All the checks the pass itself couldn't make
-  count as one cause, so a different one failing later adds no item.
+  count as one cause, so a different one failing later adds no item. The
+  manager keeps only how many passes failed, not which check did, so until
+  [#3063](https://github.com/tsukumogami/shirabe/issues/3063) is built the item
+  can name a check that has since been repaired.
 - **R16** (O5). No outcome in R13 or R14 raises a question, opens a hold or
   waits on an answer, whether the escalation target is a session or a
   person. A worker whose unit has ended is never chased for being silent
@@ -392,9 +395,13 @@ outcome it serves.
   it was removed, is confirmed as torn down and its row leaves the record
   in the same visit, with the archive of what survived. That includes one
   removed after the manager stopped it, and one of which no koto session
-  or transcript survived. The one exception is a worker with a job that is
+  or transcript survived. The exception is a worker with a job that is
   still running, or whose jobs can't be read. Its row stays and the manager
-  tries again. When the jobs couldn't be read on three passes, the row is
+  tries again. The same goes for any other check the manager needs before it
+  can cancel: a run with no copy in the archive (R6), a list of koto runs that
+  can't be read, or an archive that doesn't match its own list of files. The row is what lets the
+  manager come back to a run that may still be going. When such a check
+  couldn't be made on three passes, the row is
   marked as kept, one item says what to fix, and the row leaves when the
   manager retires the unit after that.
 
@@ -434,17 +441,20 @@ outcome it serves.
   executing afterwards, in the record or in the progress view. A merge that
   leaves the unit more to come (R23) doesn't record it as landed, whoever made
   the merge: the unit stays open and its row keeps its phase, so its worker
-  can still be sent the rest.
+  can still be sent the rest. The exception is a scoping sent out alone. Its
+  worker has nothing more to do, so the row is recorded as landed and the
+  execution as a follow-up for the next pick.
 - **R23** (O1;
   [#2958](https://github.com/tsukumogami/shirabe/issues/2958)). When the
   manager's own facts name the off-path route for a unit, the manager
   submits the off-path event for it and not the ordinary merge event. A
   merge by hand names it for any worker, still running or not, unless the
   unit has more to come: a scoping, whose execution is still to be sent or
-  recorded, a scoping merged before its execution was sent, a plan
-  the merge left on the default branch with pull requests still to open, or
+  recorded, a merge made before the unit was last sent out, its execution
+  included, any pull request but the last of a plan with several, or
   one part of a coordinated plan whose coordination pull request hasn't
-  merged. When the only pull request of a unit is merged before its worker
+  merged. The manager judges by the plan the unit was sent out with, and not by
+  whether the merged pull request holds it. When the only pull request of a unit is merged before its worker
   finished, the unit has landed, and the record names the plan left behind.
 - **R24** (O2, O3, O4;
   [#2959](https://github.com/tsukumogami/shirabe/issues/2959)). When the
@@ -454,7 +464,8 @@ outcome it serves.
   alive, stopped or gone, and whether or not it has work left open (R20a).
   The record carries the owner's reason, that the owner gave it, and the
   route it arrived by. A unit whose pull request had already merged onto the
-  default branch is recorded as landed, with the owner's words beside it.
+  default branch and finished it (R23) is recorded as landed, with the owner's
+  words beside it.
   The owner records nothing themselves, and nobody has
   to merge or close a pull request first.
 - **R25** (O2;
@@ -690,7 +701,13 @@ if it has one, is left open.
   manager never runs the removal. The same holds when git ignores the whole
   directory around the file, so that niwa's answer doesn't list it. The file is
   still there, the row is marked as kept, and the record names the file, or
-  niwa's keep record when niwa's answer doesn't list the file.
+  niwa's keep record when niwa's answer doesn't list the file. One report item
+  says the same.
+- [ ] AC18b (R19). Test. For a worker niwa no longer lists, with a run the
+  archive holds no copy of, or a list of koto runs that can't be read, the row
+  stays and nothing is cancelled. On the third such pass the row is marked as
+  kept with one report item that names what to fix. Once that is fixed and the
+  manager retires the unit, the row leaves.
 - [ ] AC19 (R15). In AC17 the reviewer prompts the manager twice more
   before it next reports. The report queue holds exactly one item for that
   unit, and once the manager has reported, its reports hold that item
@@ -743,8 +760,10 @@ if it has one, is left open.
   progress view show the unit as landed, nowhere as executing.
 - [ ] AC25a (R22, R23). Test. A merge the manager's own merge step makes that
   leaves more to come keeps the row's phase: a scoping whose worker is then
-  sent its execution, a pull request of a plan with more to open, and one part
-  of a coordinated plan. A row an earlier release left in that position keeps
+  sent its execution, the first and the second pull request of a plan with
+  three, and one part of a coordinated plan. The third pull request of that plan
+  records the unit as landed. So does the merge of a scoping sent out alone,
+  with its execution as a follow-up. A row an earlier release left in that position keeps
   its phase when a manager with this change takes over.
 - [ ] AC26 (R24). The reviewer, as the owner of the run, types that a unit
   is handled outside the run, with a reason, once for a unit with no pull
@@ -802,8 +821,9 @@ if it has one, is left open.
 - **Removing a kept instance later.** Once the reason is gone, the removal
   is niwa's own pass or a later teardown pass. Nothing here schedules one.
 - **A unit scoped alone whose scoping pull request merges last**
-  ([#2755](https://github.com/tsukumogami/shirabe/issues/2755)). That unit
-  hasn't ended; it needs a way on to its execution, which is a different
+  ([#2755](https://github.com/tsukumogami/shirabe/issues/2755)). The unit sent
+  out has ended and is recorded as landed (R22), but the feature isn't
+  finished. It needs a way on to its execution, which is a different
   route from an exit.
 - **The count of landing records against merges over a long live run.**
   That is read from a running manager's log over many merges, not designed.
@@ -867,7 +887,10 @@ if it has one, is left open.
 - **A file niwa was told to keep holds its instance until niwa's own reap.**
   The reap moves the file to safety and then removes the instance. The command
   the teardown uses moves nothing, so the teardown leaves such an instance
-  alone, marked as kept.
+  alone, marked as kept. The reap doesn't come by itself for a stopped worker:
+  niwa keeps that instance until it carries a retire mark, which the
+  workspace's `[session.over]` command or a person's `niwa retire` gives it.
+  The report item says so, since someone may have to act.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although

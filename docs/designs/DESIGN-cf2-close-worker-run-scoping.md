@@ -438,11 +438,15 @@ for `.niwa/keep.json` says that it names files niwa has to move first and that
 some may not be listed. niwa puts a directory whose files all share a class on one line,
 and that line counts the same. When `paths` is missing beside `removed`, or
 has a shape the script doesn't read, the answer is one that couldn't be
-checked.
+checked. That takes in an entry that isn't an object, one without a string `path` or
+`class`, and a class outside the eight niwa has today, so a renamed `kept`
+never reads as nothing kept.
 
 The pass then ends `kept`, like any held instance. Nothing is forced. niwa's
 own reap clears it by moving the file and removing the instance, after which
-niwa stops listing it, or a person settles the record. An instance whose named
+niwa stops listing it, or a person settles the record. The reap takes a stopped
+worker's instance only once it carries a retire mark, from the workspace's
+`[session.over]` command or a person's `niwa retire`, and the report item says so. An instance whose named
 files are all tracked, or moved already, is held too, until that reap. The
 other classes stay unread, since they wouldn't change what the manager does.
 
@@ -722,8 +726,9 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   `scripts/reconcile-pass.sh`: phases for rows written by an earlier release.
   `scripts/quiet-check.sh`: skips a row for which `lib_ended` is true.
   `scripts/state-confirm.sh`, `scripts/state-stored-set.sh`: `phase_before`.
-- `scripts/dispatch-worker.sh`: a replacement's phase, and the
-  identity it replaces kept.
+- `scripts/dispatch-worker.sh`: a replacement's phase, the
+  identity it replaces kept, and the PLAN a `/work-on` worker was given, for
+  which `scripts/state-schema.jq` gains an identity shape.
 - `scripts/unit-prs.sh`: the test of whether a merge finishes the unit.
   `scripts/merge-confirm.sh`, `scripts/merged-facts.sh`,
   `scripts/reconcile-check.sh`, `scripts/off-path-facts.sh` and
@@ -832,8 +837,35 @@ sent. Prints a unit only when acting would change something:
 
 **Does this merge finish the unit.** One test answers it for every merge, by
 hand or by the merge step, and everything that writes `landed` asks it first:
-the listed landing, the off-path exit and the reconcile. A merge finishes its
-unit for every worker, still running or not, except in four cases:
+the listed landing, the off-path exit and the reconcile. It judges by the
+unit's own plan, which is known from its dispatch, and never by what files the
+merged pull request holds: only the first pull request of a plan adds the
+PLAN. This is every kind of unit against each merge it can see:
+
+| Unit | Merge | Finishes it | Phase after a landing or a reconcile |
+|---|---|---|---|
+| `/work-on` on an issue or a task | its pull request | yes | `landed` |
+| `/deliver` or `/execute`, `single-pr` plan | its pull request | yes | `landed`; a PLAN still on the default branch is named |
+| scoping sent out alone | the scoping's | no, but its worker has nothing more to do | `landed`, with the follow-up row |
+| scoping ahead of its execution | the scoping's | no | `scoping-ahead` |
+| the same unit once its execution is sent | the scoping's, still on the row | no | `executing` |
+| the same unit once its execution is sent | the execution's | as its plan's rows here say | as those rows say |
+| `multi-pr` plan, under `/deliver` or `/work-on <PLAN>` | the first, a middle one, or one made before the PLAN itself merged | no | `executing` |
+| `multi-pr` plan | the last, which deletes the PLAN | yes | `landed` |
+| coordinated plan | one of its nodes | no | `executing` |
+| coordinated plan | the coordination pull request, which merges last | yes | `landed` |
+| `/coordinate` | any | no; its run says when it is over | unchanged |
+| any other entry point, which lands one document or release | its pull request | yes | `landed` |
+| any, in a run that took over | any | as above, since the plan and the dispatch are read from what the takeover carried | as above |
+| sent out again | one made before the last dispatch | no | `executing` |
+| sent out again | the earlier worker's, made later | as above when the new row has its branch or links it; no reader ties it to the unit otherwise | as above, or unchanged |
+| closed off-path, then withdrawn | the one it was closed on | not asked again by the reconcile | the phase from before the closing |
+| any | one the test can't read | not known | unchanged |
+
+Off the listed path the same answers hold, with one difference: when niwa no
+longer lists the worker, or a decision is cited, a unit whose merge doesn't
+finish it closes as `ended` and never as `landed`. In detail, a merge finishes its
+unit for every worker, still running or not, except for these:
 
 - a scoping: one that waits for its execution (phase `scoping-ahead`), or one
   sent out alone (phase `scoping`). The second has one difference. Its merge,
@@ -859,13 +891,33 @@ unit for every worker, still running or not, except in four cases:
   later than the dispatch. Only for an earlier merge does the day in the row's
   `dispatched` field decide, and on an `/execute` row a merge on that same day
   then doesn't count as finishing the unit;
-- a `/deliver` or `/execute` unit whose merged pull request added a PLAN that
-  is still on the default branch and whose `execution_mode` there is
-  `multi-pr` or `coordinated`, since the rest of that plan's pull requests
-  are to come;
-- a `/deliver` or `/execute` unit whose merged pull request is one node of a
-  coordinated plan, until the coordination pull request, which holds the PLAN
-  and merges last, has merged.
+- a unit whose PLAN is on the default branch with the `execution_mode`
+  `multi-pr` or `coordinated`, whichever of its pull requests merged. The rest
+  of that plan's pull requests are to come, and the last one deletes the PLAN;
+- a unit whose PLAN isn't on the default branch yet: an open pull request
+  carries it, or the merged one is a node of a coordinated plan whose
+  coordination pull request, which holds the PLAN and merges last, hasn't
+  merged;
+- a `/coordinate` unit, which no single merge finishes.
+
+**Where the unit's PLAN is.** `/deliver <topic>` always writes
+`docs/plans/PLAN-<topic>.md`, and `/execute` is given the PLAN. Both answer a
+request leg, and the leg's key in the manager's run (`legs/<request>/<leg>`)
+keeps the topic or the PLAN's slug it was opened with. So for a row with
+either entry point the test takes the latest leg key of that entry point
+opened for the unit's worker topic, and
+reads that path in the row's repository. It holds for a row moved to the
+message path later, for one an earlier release wrote, and after a takeover,
+which copies every leg key. `/work-on` answers a leg except when it is given a
+PLAN, so for that one `dispatch-worker.sh` keeps the path as a sixth value of
+the worker's identity beside the row, which a takeover copies too. It sets or
+clears that value on every write that names the entry point: a dispatch, a
+re-brief and the sending of an execution. A
+`/work-on` row without it works on an issue or a task when a `work-on` leg key
+was opened for it on or after the row's `dispatched` day. One with neither was
+given a PLAN by an earlier release, and is a
+failed read. So is a `/deliver` or `/execute` row with no such leg key, and a
+`/deliver` one opened with a description in place of a topic slug.
 
 A `single-pr` PLAN still on the default branch means that someone merged the
 unit's only pull request before its worker had finished. The unit has landed,
@@ -873,20 +925,23 @@ and the entry and one report item name the PLAN left behind, since the work
 may be partial.
 
 The phase is tested first, or the one it replaced (`phase_before`, below),
-then the time. After those, the merge of a `/work-on` row finishes
-its unit and nothing more is read. For every `/deliver` and `/execute` row,
-with a Verified head or without, the script reads the merged pull request's
-files. `lib_link_merge_frees` doesn't decide this. It says when a slot may be
+then the time. After those, a row with no PLAN of its own needs nothing more
+read. For a row with one, a Verified head or not, the script reads the PLAN
+from the default branch.
+`lib_link_merge_frees` doesn't decide this. It says when a slot may be
 freed, and says yes for a verified `/deliver` row whose plan still has pull
-requests waiting for a person. If one of the files is a PLAN, the script
-reads it from the default branch. If none is,
-it looks for a coordinated plan in two places: the worker's koto runs, where
-one from the template `execute-coordinated.md` says so (the test
-`unit-cost.sh` uses) and names its coordination pull request, and the open
-pull requests of the run's repositories, where a coordination one lists the
-merged one in its body. Either is enough. A row can link such a node when its
-Branch cell was empty at the worker's first report. A read that fails, a PLAN
-with no mode it knows included, makes the row unreadable, never finished. While the
+requests waiting for a person. When the PLAN is there, its mode is the answer.
+When GitHub says that it isn't there,
+the script looks in two places. The first is the worker's koto runs, where
+one from the template `execute-coordinated.md` says that the plan is coordinated (the test
+`unit-cost.sh` uses) and names its coordination pull request. The second is
+one listing of the open pull requests of each of the run's repositories, with
+their bodies and files: one that carries the PLAN, or a coordination one that lists the
+merged one in its body, says that more is to come. Either place is enough. A row can link such a node when its
+Branch cell was empty at the worker's first report. A read that fails, a list
+that may be cut short and a PLAN
+with no mode it knows included, makes the row unreadable, never finished. A
+missing file is an answer only when the branch itself could be read. While the
 unit waits, `merged-facts.sh` behaves as today. The unit is named once the
 PLAN is gone or the coordination pull request has merged, when its worker is
 gone, or when someone says it is over.
@@ -896,7 +951,13 @@ branch cell can be empty too. The test then finds the merged pull request by
 the row's Verified head, in GitHub's list of pull requests for that commit. A
 match is a merged one whose own head is that commit, since the list can also
 hold a pull request stacked on it. No match, or more than one, is a failed
-read. For such a row the off-path exit, and the two reads that check it again
+read. GitHub documents that list for a commit that isn't on the default
+branch, which is what a squash merge leaves, and doesn't say what it holds once the
+branch is deleted. No script here uses it today, so the first step of the work
+is to ask it about a real pull request that was squash-merged and whose branch
+is gone. If the answer leaves the pull request out, a row with an empty cell can't be finished
+this way, and this paragraph is settled again before anything is built on it.
+For such a row the off-path exit, and the two reads that check it again
 at the write and at `record`, add the pull request found this way to the ones
 they find by cell and branch.
 
@@ -911,8 +972,16 @@ writes the merged pair as today. `state-confirm.sh` expects at `record`
 `landed` when the answer calls for it and the stored phase otherwise, so a row
 that had already landed isn't held when another of its pull requests merges. A test that fails or runs out of time is stored as
 unreadable. It never changes whether the merge itself is confirmed, and the
-phase stays. A unit left that way isn't stuck: the second line of the table
-names it once the test says its merge finished it.
+phase stays. The second line of the table names such a unit once the test says
+its merge finished it.
+
+Three finished units can keep an open phase with nothing in that table to name
+them: one whose merge matches no pull request, or several, by its Verified
+head; an `/execute` one merged on its dispatch day before a takeover, with no
+dispatch in any log; and one whose merge is older than a passed
+`dispatch_check` that sent nothing in the end. No work is lost, and the row
+holds no slot. `reconcile-report.sh` names each on a line of its own, with
+the reason, and it closes when its worker is gone or a decision is cited.
 
 So the worker of a `scoping-ahead` unit can still be sent its execution, which
 `dispatch-worker.sh` does only at that phase. A live worker with more pull
@@ -964,8 +1033,10 @@ of passes that couldn't read what a clone holds. The cancel step's failed
 reads count there too. Both stay, each with its own
 limit of three, and "third time" in the table above means either one. Every
 check the pass itself couldn't make is one cause, `could-not-check:unchecked`,
-as today. When a later pass fails on a different read, no entry and no item is
-added, and only the pass's output names that read. The
+as today, because only a count is stored and not which check failed. When a
+later pass fails on a different read, no entry and no item is
+added, and only the pass's output names that read
+([#3063](https://github.com/tsukumogami/shirabe/issues/3063)). The
 retry file also gains the time of the last attempt and of the last stop, and
 whether the worker was alive, and its instance listed, at the last attempt.
 Every writer changes its own fields and keeps the rest; today
@@ -1050,7 +1121,10 @@ output and goes on, so one damaged file never stops the cancels of every unit.
 A file whose job isn't in the list at all is treated that way too. That
 assumes Claude Code lists every job that has a process. The pass's second read
 assumes it already and no test here shows it. niwa makes a check of its own
-for a running session before it removes an instance. The list is read only when a job pairs or a file can't be read, and
+for a running session before it removes an instance, but that comes after the
+runs are cancelled, and a removed worker never reaches it. If the assumption is
+wrong, a run is cancelled under a job still going: its position is lost, and
+its files, branch and log stay. The list is read only when a job pairs or a file can't be read, and
 when it is needed and can't be read, the answer is 2.
 
 `wj_jobs_clear` also returns 1 for two different things today: a job that is
@@ -1324,8 +1398,12 @@ A row that already holds the merged pair counts as written only when its phase
 is right too. Otherwise the phase is written along with the entry. The sealed
 `prior` keeps the row's `phase` and `phase_before`, and `--withdraw`, which
 takes an off-path write back when GitHub changed before `record`, restores both
-with the cells. It also takes back the follow-up row and the queued report item
-that write added.
+with the cells. To tell whether anything was written it compares the phase as
+well as the cells, since an `ended`, a `handled` or a `landed` over a row that
+already held the merged pair changes only the phase. A write cut off before its
+entry is taken back too. `prior` also says whether the row had its follow-up
+row, so `--withdraw` takes back only one that write added, and the queued report
+item with it.
 
 **Work left open, later on.** These checks run after the entry stands and
 refuse an open pull request or an unmerged branch today: both of
@@ -1365,8 +1443,12 @@ holds the merged pair and hasn't ended whether that merge finishes the unit.
 The pull request is found by the Verified head, as above.
 If it does, or the row is a scoping sent out alone, the row gets `landed`. If
 it doesn't, or the read fails or the pass's time runs out, the phase stays and
-the next reconcile asks again. A row whose unit has an off-path closing entry
-later than its last dispatch gets the phase that entry calls for.
+the next reconcile asks again. The reconcile also reads the unit's latest
+off-path entry, when that is later than its last dispatch. A closing one gives
+the row the phase it calls for. `withdrawn` gives none, although the closing
+entry it took back still stands before it, and a merge older than it isn't asked
+about either: the row keeps its phase until the exit or a later merge settles
+it.
 
 A dispatch of a replacement sets the phase it is dispatched at, as today
 (`scoping`, `scoping-ahead` or `executing`), and clears `phase_before`. A
@@ -1477,8 +1559,11 @@ The forced ask goes in Phase 2, ahead of the rest of what changes at the
 teardown. Phase 2 lets a gone worker's unit end with its work left open and
 Phase 6 lets the owner's word end one, so more instances reach the teardown
 after each. With the scratch rule still there, a file niwa counts as unique
-could be discarded in the time between. Removing it takes nothing the later
-phases add: a held instance ends `kept`, as an outcome the pass has today.
+could be discarded in the time between. The hold on an instance with a file
+niwa was told to keep goes in with it, for the same reason: today's removal
+takes such a file with it. Neither needs anything the later
+phases add: a held instance ends `kept`, as an outcome the pass has today. The
+phase `kept` and the report item follow in Phase 5.
 
 Phases 2 to 5 go out in one release. Without the last two, a teardown that
 doesn't finish would be named on every visit.
@@ -1497,7 +1582,8 @@ Deliverables:
 Everything on the manager's side reads the phase, so it comes next.
 
 Deliverables:
-- the forced ask, its accounting and its scratch rule removed, before
+- the forced ask, its accounting and its scratch rule removed, and an instance
+  with a file niwa was told to keep held, before
   anything here lets more units end
 - the test of whether a merge finishes the unit, asked by every writer of
   `landed`
