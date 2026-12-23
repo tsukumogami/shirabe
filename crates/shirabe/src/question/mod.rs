@@ -2910,7 +2910,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // `--person` takes the owner's handle and nothing else; the combined
     // read always lists what waits on the owner in the position's tree.
     owner_only(a.person.as_deref())?;
-    let cap = koto::check_fleet_read("pending")?;
+    let cap = koto::fleet_read_timeout()?;
 
     // The optional reads share one deadline: a part that is not read is
     // null with its own error, never an empty list.
@@ -3406,7 +3406,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         return render_need(n);
     }
     if person {
-        let cap = koto::check_fleet_read("render --person")?;
+        let cap = koto::fleet_read_timeout()?;
         // The position (the anchor of the session --in names or the one
         // resolved for the harness session, else that session, as for
         // `pending`) is required: koto's combined read from it lists what
