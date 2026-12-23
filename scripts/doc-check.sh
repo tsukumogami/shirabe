@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Test-only line for the path filters of #3023; never merged.
 # doc-check.sh -- run the document checks on one document, at one moment of a
 # skill's run, and say per rule whether it passed, failed, isn't ready, or
 # couldn't be decided.

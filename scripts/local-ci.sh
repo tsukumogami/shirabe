@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Test-only line for the path filters of #3023; never merged.
 #
 # local-ci.sh - run a repository's declared checks on a pushed commit, the
 # way a hosted pull-request run does
