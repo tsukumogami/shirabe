@@ -69,6 +69,9 @@ git config --global user.name t
 #        SHIM_REFUSE_KEY=<key> every `context exists` of <key>, the way koto
 #        refuses a session bound to another workspace: the refusal on stdout,
 #        exit 2 (or SHIM_REFUSE_RC)
+#        SHIM_UNLOCATED=<s> refuses every context call on <s> with
+#        session_unlocated, SHIM_UNLOCATED_REASON (no_local_copy) and
+#        SHIM_UNLOCATED_AT, a JSON array of places (one)
 # gh:    issue view ...                           prints $GH_ISSUE; GH_FAIL=1 fails
 BIN="$W/bin"
 STORE="$W/store"
@@ -80,6 +83,11 @@ case "$1" in
         if [ "${SHIM_REFUSE:-}" = "$3" ] || { [ "$2" = exists ] && [ "${SHIM_REFUSE_KEY:-}" = "$4" ]; }; then
             printf '{"error":{"code":"session_bound_elsewhere","message":"session %s is bound to another workspace"}}\n' "$3"
             exit "${SHIM_REFUSE_RC:-2}"
+        fi
+        if [ "${SHIM_UNLOCATED:-}" = "$3" ]; then
+            printf '{"code":"session_unlocated","command":"context %s","error":"session_unlocated: session %s has no copy here","locations":%s,"reason":"%s","session":"%s"}\n' \
+                "$2" "$3" "${SHIM_UNLOCATED_AT:-[\"b04857cbacbe6c90\"]}" "${SHIM_UNLOCATED_REASON:-no_local_copy}" "$3"
+            exit 2
         fi
         f="$SHIM_STORE/$3/$4"
         case "$2" in
@@ -424,6 +432,19 @@ eq "kind on a refused session: nothing on stdout" "" "$OUT"
 has "kind on a refused session: koto's refusal on stderr" "session_bound_elsewhere" "$(cat "$W/err")"
 SHIM_REFUSE=r1 SHIM_REFUSE_RC=1 run kind r1
 eq "kind on a refused session at exit 1 with the refusal: exit 66 rather than reading as an absent key" 66 "$RC"
+# A name only another directory's prefix holds (#1387) has no session here.
+# `kind` is read before `koto init`, so it prints no kind; --exit is a gate of
+# a session already open, where the same refusal is a failed read.
+SHIM_UNLOCATED=r1 run kind r1
+eq "kind of a name held only under another directory's prefix: exit 0, no kind" "0|" "$RC|$OUT"
+SHIM_UNLOCATED=r1 run kind r1 --exit
+eq "kind --exit of a name held elsewhere: exit 66" 66 "$RC"
+SHIM_UNLOCATED=r1 SHIM_UNLOCATED_REASON=recorded_copy_mismatch run kind r1
+eq "kind of a session whose recorded copy is missing: exit 66" 66 "$RC"
+SHIM_UNLOCATED=r1 SHIM_UNLOCATED_AT='["b04857cbacbe6c90","0f1e2d3c4b5a6978"]' run kind r1
+eq "kind of a name koto knows a live session of elsewhere: exit 66" 66 "$RC"
+SHIM_UNLOCATED=r1 run agree r1 fix
+eq "agree on a name held elsewhere: holds" 1 "$RC"
 SHIM_REFUSE=r1 run agree r1 fix
 eq "agree on a refused session: holds" 1 "$RC"
 has "agree on a refused session names the failed read rather than reading as an absent key" "could not read fix_kind.jsonl" "$OUT"
