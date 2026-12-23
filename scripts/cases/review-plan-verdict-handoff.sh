@@ -13,9 +13,11 @@
 #   verdict  Phase 6's Read Verdict rows find one key, and the verdict they
 #            give it is the one written in it, with an "On" section to act on.
 #   fields   the verdict's block holds each field Phase 6 logs and, for a
-#            loop-back, each one Phases 1, 3 and 4 take from it.
-#   keys     the resume rows, the phases a loop-back re-enters and Phase 7 all
-#            look for the key that was written.
+#            loop-back, each one the loop-back phase Phase 6 executes and
+#            Phases 1, 3 and 4 take from it.
+#   keys     the resume rows, the loop-back phase, the phases it re-enters and
+#            Phase 7 all look for the key that was written.
+#   targets  each loop_target the verdict may name has a removal sequence.
 #
 # A command, table or block that can't be found is a failure, never a skip.
 # No model runs. scripts/lib/script-cases.py runs it from the repository root
@@ -158,6 +160,9 @@ hand_back() {
     has_fields "$1: the verdict holds each field Phase 6 logs" "$written" "$logged"
 }
 
+# names_in: the backticked field names on stdin.
+names_in() { grep -oE '`[a-z]+(_[a-z]+)*`' | tr -d '`' | sort -u; }
+
 if hand_back proceed '## Output: Proceed'; then
     looks_for "proceed: Phase 6's Resume Check" "$(resume_key "$PLAN_REVIEW" '## Resume Check' 'skip to Phase 7')"
     looks_for "proceed: /plan's Resume Logic" "$(resume_key "$PLAN/SKILL.md" '### Resume Logic' '^if key .*Resume at Phase 7')"
@@ -169,20 +174,44 @@ if hand_back loop-back '## Output: Loop-back'; then
     looks_for "loop-back: Phase 6's Resume Check" "$(resume_key "$PLAN_REVIEW" '## Resume Check' 'R == N \+ 1')"
     looks_for "loop-back: /plan's Resume Logic" "$(resume_key "$PLAN/SKILL.md" '### Resume Logic' 'R == N \+ 1')"
 
+    # What Phase 6 does on a loop-back: its own summary, and the phase file it
+    # hands over to, whose Steps read the key.
+    on_loop=$(section "$PLAN_REVIEW" '## On "loop-back"')
+    loop_file=$(printf '%s\n' "$on_loop" | grep -oE 'skills/review-plan/[A-Za-z0-9_./-]+\.md' | sort -u)
+    has_fields "loop-back: the verdict holds each field Phase 6 says the loop-back reads" "$written" \
+        "$(printf '%s\n' "$on_loop" | flat | grep -oE 'Reads [^.]* from the loopback key|the verdict.s `[a-z_]+`|Re-enters `/plan` at `[a-z_]+`' | names_in)"
+    if [ -n "$loop_file" ] && [ -f "$ROOT_DIR/$loop_file" ]; then
+        steps=$(awk '/^\*\*Steps:\*\*/ { on = 1; next } on && /^\*\*/ { exit } on' "$ROOT_DIR/$loop_file")
+        step1=$(printf '%s\n' "$steps" | awk '/^1\. / { on = 1 } /^2\. / { exit } on')
+        looks_for "loop-back: the loop-back phase" \
+            "$(printf '%s\n' "$step1" | flat | grep -oE 'Read key `[^`]*`' | sed 's/^[^`]*`\(.*\)`/\1/')"
+        has_fields "loop-back: the verdict holds each field the loop-back phase takes" "$written" \
+            "$(printf '%s\n' "$step1" | names_in) $(printf '%s\n' "$steps" | flat | grep -oE 'loopback key.s `[a-z_]+`' | names_in)"
+        targets=$(printf '%s\n' "$written" | sed -n 's/^ *loop_target: <\(.*\)>.*/\1/p' | tr -d '|')
+        missing=""
+        for n in $targets; do
+            grep -q "^### loop_target: $n " "$ROOT_DIR/$loop_file" || missing="$missing $n"
+        done
+        [ -n "$targets" ] && [ -z "$missing" ] \
+            && pass "loop-back: each loop_target has a removal sequence ($(printf '%s' "$targets" | flat))" \
+            || fail "loop-back: no removal sequence for loop_target:${missing:- (the verdict names no targets)}"
+    else
+        fail "loop-back: Phase 6 names no loop-back phase file that exists [$loop_file]"
+    fi
+
     # The phases a loop-back re-enters. Each says "key `<key>` exists" and then
     # names what it takes from it in backticks.
     p1=$(section "$PLAN_PHASES/phase-1-analysis.md" '### 1.4 Write Artifact')
     p3=$(section "$PLAN_PHASES/phase-3-decomposition.md" '### Review Hints on a Loop-back')
     p4=$(awk '/^\*\*Loop-back round\*\*/ { on = 1 } on && /^#/ { exit } on' "$PLAN_PHASES/phase-4-agent-generation.md")
     key_in() { printf '%s\n' "$1" | flat | grep -oE 'key `[^`]*` exists' | head -1 | sed 's/^[^`]*`\(.*\)`.*/\1/'; }
-    names_in() { printf '%s\n' "$1" | grep -oE '`[a-z]+(_[a-z]+)*`' | tr -d '`' | sort -u; }
     looks_for "loop-back: Phase 1" "$(key_in "$p1")"
     looks_for "loop-back: Phase 3" "$(key_in "$p3")"
     looks_for "loop-back: Phase 4" "$(key_in "$p4")"
     has_fields "loop-back: the verdict holds the round Phase 1 carries over" "$written" \
         "$(printf '%s\n' "$p1" | flat | grep -oE 'Read `[a-z_]+` from the loopback key' | sed 's/^[^`]*`\(.*\)`.*/\1/')"
-    has_fields "loop-back: the verdict holds each field Phase 3 takes" "$written" "$(names_in "$p3")"
-    has_fields "loop-back: the verdict holds each field Phase 4 takes" "$written" "$(names_in "$p4")"
+    has_fields "loop-back: the verdict holds each field Phase 3 takes" "$written" "$(printf '%s\n' "$p3" | names_in)"
+    has_fields "loop-back: the verdict holds each field Phase 4 takes" "$written" "$(printf '%s\n' "$p4" | names_in)"
 fi
 
 echo ""

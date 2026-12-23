@@ -4,18 +4,22 @@
 #
 # Usage: scripts/cases/plan-review-handoff.sh
 #
-# Everything compared is read from the two skills' own files, so this script
-# keeps no second copy of a key or an argument name:
+# What is compared is read from the two skills' own files, so an argument, key
+# or field renamed on one side shows up as a mismatch:
 #
 #   arguments  the args block in /plan's Phase 6 names exactly the args
 #              /review-plan reads, with a mode it tests for and the round it
-#              would work out itself.
+#              would work out itself. /review-plan's own invocation block
+#              has to name the same args.
 #   keys       /plan's own open, add and ingest commands are run against koto
 #              in a throwaway store, once for each kind of decomposition Phase
 #              3 writes. Then /review-plan's Phase 0 commands are run against
-#              the same session: every key it requires has to be there, and so
-#              does each issue body the manifest names.
+#              the same session: every key it requires or a category phase
+#              reads has to be there, and so does each issue body the manifest
+#              names.
 #   fields     each field Phase 0 extracts from a key is one /plan writes there.
+#              Two it describes without naming a field aren't compared: the
+#              upstream design doc path and the complexity breakdown.
 #
 # A command, table or block that can't be found is a failure, never a skip.
 # No model runs. scripts/lib/script-cases.py runs it from the repository root
@@ -117,8 +121,8 @@ modes=$(printf '%s' "$readers" | grep -oE 'args\.mode == "[^"]*"' | sed 's/^[^"]
 round=$(arg round)
 round=${round#<}
 round=${round%>}
-[ -n "$round" ] && flat < "$REVIEW/references/phases/phase-5-verdict.md" \
-    | grep -qF "\`round\` value from args (if called as sub-operation) or \`$round\`" \
+derives=$(awk '/^- / { on = (index($0, "- `round`") == 1) } /^$/ { on = 0 } on' "$REVIEW/references/phases/phase-5-verdict.md")
+[ -n "$round" ] && printf '%s\n' "$derives" | grep -qF -e "\`$round\`" \
     && pass "arguments: the round /plan passes is the one /review-plan would derive ($round)" \
     || fail "arguments: /plan passes round [$round], which isn't the round Phase 5 derives"
 
@@ -171,10 +175,12 @@ add_text() {
 need=$(section "$SETUP" '### 0.2 Validate Required Artifacts Exist')
 exists_cmd=$(printf '%s\n' "$need" | flat | grep -oE 'koto context exists plan-<topic> <key>' | head -1)
 required=$(printf '%s\n' "$need" | sed -n 's/^| `\([^`]*\)` |.*/\1/p')
+# The keys the category phases read, the verdict keys left out.
+category_keys=$(grep -ohE '`work/[a-z_]+\.(md|json)`' "$REVIEW"/references/phases/phase-[1-4]*.md | tr -d '`' | grep -v '^work/review' | sort -u)
 body_key=$(section "$SETUP" '### 0.4 Read Issue Bodies' | flat | grep -oE 'manifest lists \(`[^`]*<file>`\)' | sed 's/^[^`]*`\([^`]*\)`.*/\1/')
 get_cmds=$(section "$SETUP" '### 0.4 Read Issue Bodies' | session_cmds get)
 extracts=$(section "$SETUP" '### 0.3 Read Plan Artifacts')
-[ -n "$exists_cmd" ] && [ -n "$required" ] && [ -n "$body_key" ] && [ -n "$get_cmds" ] && [ -n "$extracts" ] \
+[ -n "$exists_cmd" ] && [ -n "$required" ] && [ -n "$body_key" ] && [ -n "$get_cmds" ] && [ -n "$extracts" ] && [ -n "$category_keys" ] \
     || fail "keys: /review-plan's Phase 0 no longer states what it reads the way this case looks for it"
 
 # has <key>: /review-plan's own presence test for a key.
@@ -204,7 +210,7 @@ hand_off() {
     add "$1 Phase 4 manifest" "$compiled" "$WORKDIR/manifest.json"
     add_text "$1 Phase 5" phase-5-dependencies.md '### 5.6 Write Artifact'
 
-    for key in $required; do has "$key" || missing="$missing $key"; done
+    for key in $required $category_keys; do has "$key" || missing="$missing $key"; done
     [ -z "$missing" ] && pass "$1: every key /review-plan requires is one /plan wrote" \
         || fail "$1: /review-plan requires keys /plan didn't write:$missing"
 
@@ -226,7 +232,7 @@ hand_off steps '### 3.S5 Write Artifact'
 
 # Fields: Phase 0's "From `<key>`" lists, against the text of the phases that
 # write each key. Markdown fields are `name:` or `Name:` at a line's start or in
-# backticks; manifest fields are JSON members.
+# backticks, or a heading; manifest fields are JSON members.
 fields_from() { printf '%s\n' "$extracts" | awk -v k="**From \`$1\`:**" 'index($0, "**From ") == 1 { on = (index($0, k) == 1); next } on'; }
 fields() { # <key> <writer text> <names>
     local name re missing=""
@@ -234,7 +240,7 @@ fields() { # <key> <writer text> <names>
     for name in $3; do
         case "$1" in
             *.json) re="\"$name\":" ;;
-            *) re="(^|\`)$(printf '%s' "$name" | sed 's/_/[_ ]/g'):" ;;
+            *) re=$(printf '%s' "$name" | sed 's/_/[_ ]/g'); re="(^|\`)$re:|^#+ $re\$" ;;
         esac
         printf '%s\n' "$2" | grep -qiE "$re" || missing="$missing $name"
     done
@@ -244,8 +250,19 @@ fields() { # <key> <writer text> <names>
 snake() { grep -oE '`[a-z]+_[a-z_]+[`:]' | tr -d '`:' | sort -u; }
 fields work/analysis.md "$(section "$PLAN_PHASES/phase-1-analysis.md" '### 1.4 Write Artifact')" \
     "$(fields_from work/analysis.md | snake)"
-fields work/decomposition.md "$(for h in '#### 3.5 Write Artifact' '### 3.R4 Write Artifact' '### 3.S5 Write Artifact'; do
-    section "$PLAN_PHASES/phase-3-decomposition.md" "$h"; done)" "$(fields_from work/decomposition.md | snake)"
+# phrase: the list items Phase 0 words as a phrase, as field names.
+phrase() { sed -n 's/^- \([A-Z][a-z]*\( [a-z][a-z]*\)*\).*/\1/p' | sed -e 's/^Full //' -e 's/ length$//' | tr 'A-Z ' 'a-z_'; }
+# A step plan carries the names in backticks; any other carries an issue count.
+decomp=$(fields_from work/decomposition.md)
+for h in '#### 3.5 Write Artifact' '### 3.R4 Write Artifact' '### 3.S5 Write Artifact'; do
+    names=$(printf '%s\n' "$decomp" | phrase | grep -vxE 'plan_version|complexity_breakdown')
+    case "$h" in
+        *3.S5*) names="$(printf '%s\n' "$names" | grep -vx issue_count) $(printf '%s\n' "$decomp" | snake)" ;;
+    esac
+    fields work/decomposition.md "$(section "$PLAN_PHASES/phase-3-decomposition.md" "$h")" "$names"
+done
+fields work/dependencies.md "$(section "$PLAN_PHASES/phase-5-dependencies.md" '### 5.6 Write Artifact')" \
+    "$(fields_from work/dependencies.md | phrase)"
 fields work/manifest.json "$(cat "$PLAN_PHASES/phase-4-agent-generation.md")" \
     "$(fields_from work/manifest.json | flat | grep -oE "entry's \`[a-z_]+\`" | sed 's/^[^`]*`\(.*\)`$/\1/' | sort -u)"
 
