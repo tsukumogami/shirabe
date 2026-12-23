@@ -605,10 +605,13 @@ it. An accept puts the text and its source back before `take_report`, since the 
 own report keys may hold another worker's by then. When a new held result replaces an
 entry, the manager's run, which raised them, first withdraws each open question the old
 entry names, and no other, naming the new result. Then it writes the new entry. If a
-withdrawal fails, the old entry stays and the next look tries again. The same leg read
-again, or a message with the same text, isn't a new result: the entry and its question
-stay. A run that is on an older record, with `origin_hold` and `origin_question` set, is
-read as one held unit.
+withdrawal fails, the old entry stays, the new result's text and source are kept, and
+the next look tries again. The same leg read again isn't a new result, so the entry and
+its question stay. Neither is a message with the same text, but only while the holding
+is still on the same leg and the entry's answer hasn't been acted on. After a
+re-dispatch, or once an answer was acted on, a message is always a new result. A run
+that is on an older record, with `origin_hold` and `origin_question` set, is read as one
+held unit.
 
 The two answers count differently. `refuse` counts from a verified person or from a
 settle by the session that dispatched the manager. `accept` counts only from a verified

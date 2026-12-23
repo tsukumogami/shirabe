@@ -644,10 +644,15 @@ this issue covers only what happens when that can't be done.
   keep it, and a test covers each.
 - [ ] When a new held result replaces a unit's entry, the manager's run first withdraws
   each open question the old entry names, and no other, with a reason that names the new
-  result. Then it writes the new entry. When a withdrawal fails, the old entry stays and
-  the next look tries again.
-- [ ] The same leg read again, or a message with the same text, leaves the entry and its
-  question as they are.
+  result. Then it writes the new entry. When a withdrawal fails, the old entry stays,
+  the new result's text and source are kept until the new entry is written, and the next
+  look tries again.
+- [ ] The same leg read again leaves the entry and its question as they are. So does a
+  message with the same text, but only while the holding is on the same leg and the
+  entry's answer hasn't been acted on. After a re-dispatch, or once an answer was acted
+  on, a message is always a new result. A test accepts a held message, sends the unit
+  out again on a new leg, sends the same text again, and finds it held with a new
+  question.
 - [ ] A run whose older record has `origin_hold` and `origin_question` set is read as
   one held unit, with its status, its question and the report text in `worker_report`
   kept.
