@@ -273,7 +273,8 @@ result already takes. Resolves
 - [ ] `leg-origin.sh --gate` exits 6 for a result whose outcome and final state are
   `cancelled` and whose stamp isn't the worker's, for an open unit and for an ended one
 - [ ] A cancellation the worker made itself, and codes 0, 2, 3 and 4, are judged as they
-  are today. A result that claims finished work under another session's stamp still
+  are today, except that a `cancelled` result with no harness id kept, a 3 today, is a 6
+  (next criterion). A result that claims finished work under another session's stamp still
   exits 4 and reaches the owner's hold
 - [ ] With no harness id kept for the worker, a `cancelled` result exits 6 and its entry
   says the origin wasn't checked, and a result that claims finished work still exits 3 and
@@ -289,7 +290,8 @@ result already takes. Resolves
   queued through the real `report-item.sh` with the step `wait-leg`, since the script
   refuses the underscore in the state's own name
 - [ ] The entry and the item say the run was cancelled by a session that isn't the
-  worker, and name no session
+  worker, or, with no harness id kept, that the origin wasn't checked. Neither names a
+  session
 - [ ] The loop reference lists code 6 beside the others
 - [ ] After the last merge of main the compatibility number is main's plus one, and a
   manager run opened on v0.76.0 resumes at its waiting state
@@ -498,8 +500,10 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   dispatched the worker (the identity kept on the row, in `coord/unit_dispatches/` or a
   leg key's dispatch id); the unit has ended (`lib_ended`); no session of the worker is
   running (Claude Code's job list and each job's `state.json`); the archive matches its
-  manifest and the manifest lists the run's own copy under `koto/<run>/`. A worker niwa still lists, whose job has finished, has its run cancelled:
+  manifest. A worker niwa still lists, whose job has finished, has its run cancelled:
   niwa's listing says the instance exists, not that its session is live
+- [ ] The manifest's line for the run's own copy, under `koto/<run>/`, is read for each run:
+  one without it isn't cancelled, and the others are
 - [ ] With two runs still going and only one of them in the manifest, that one is cancelled
   and the other gets `Run not cancelled:` with the archive as the reason
 - [ ] `wj_jobs_clear` returns 2, not 0, for a job's `state.json` it can't read and for a jobs
@@ -516,7 +520,7 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   `excluded_remote_only`, go in the pass's output only. In each case niwa is still asked.
   A session listing that fails as a whole cancels nothing and ends the pass
 - [ ] The cancel step belongs to `run --cleanup`, the only form the template runs. The plain
-  form of `teardown-pass.sh`, which ends in `niwa destroy` and is there for the suites, is
+  form of `teardown-pass.sh`, which removes with `niwa destroy` and is there for the suites, is
   out of scope: it cancels nothing, is never forced, and its cases don't change
 - [ ] Only runs anchored at the instance's path or below it are taken. A case with a
   sibling directory whose name starts with the instance's name cancels nothing there
@@ -577,13 +581,14 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   with the reason
 - [ ] shirabe's koto minimum is 0.59.2. `scripts/assert-koto-floor.sh` says why: 0.59.1
   leaves an unreadable session out of `koto session list` with no warning. The places that
-  repeat the number, listed under Files, agree with it, and CI tests that release
+  repeat the number, listed under Files, agree with it, the binary's `KOTO_MINIMUM` among
+  them, `scripts/koto-minimum-consistency_test.sh` passes, and CI tests that release
 
 **Dependencies**: Blocked by <<ISSUE:6>>
 
 **Type**: code
 
-**Files**: `scripts/assert-koto-floor.sh`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `scripts/assert-koto-floor.sh`, `crates/shirabe/src/question/koto.rs`, `crates/shirabe/tests/fixtures/question/koto-standin.sh`, `crates/shirabe/tests/question_support/mod.rs`, `crates/shirabe/tests/question_fleet.rs`, `crates/shirabe/tests/question_cli.rs`, `crates/shirabe/tests/question_lifecycle.rs`, `crates/shirabe/tests/question_session.rs`, `crates/shirabe/tests/question_content.rs`, `crates/shirabe/tests/question_slow_reads.rs`, `crates/shirabe/tests/question_typed_answer.rs`, `skills/deliver/requires.tsv`, `references/skill-session-convention.md`, `docs/guides/execute-friction.md`, `docs/guides/question-commands.md`, `skills/decision/scripts/undecided-result_test.sh`, `skills/coordinate/scripts/question-ladder_engine_test.sh`, `skills/work-on/scripts/record-choice_test.sh`, `skills/work-on/scripts/decide-first-gate_test.sh`, `skills/work-on/scripts/decide-first-routes_test.sh`, `skills/coordinate/scripts/worker-join_test.sh`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 8: test(coordinate): one ended unit goes from its last prompt to an empty instance
 
@@ -767,19 +772,23 @@ issue here makes more units end.
   `teardown-ask_test.sh` and `teardown-act_test.sh` go the same way
 - [ ] A held answer still gets one round of acts, and one more ask when an act did
   something. When none could (the act's exit 1), the pass ends `kept` (exit 4), not as a
-  defect; the act's exit 13 stays a defect and its exit 5 stays a pass to try again. A merged
+  defect; the act's exit 13 stays a defect and its exit 5 stays a pass to try again. The
+  cases of `teardown-defect_test.sh` and `teardown-act_test.sh` where no act could run or
+  succeed, and that expect exit 2 today, expect exit 4. A merged
   worker whose commits niwa finds on the default branch is removed with no act at all
 - [ ] `unit-files.sh` and `coord/unit_files/<topic>` stay, since the act that commits a
   held unit's own files reads that list
 - [ ] The teardown agent's charter, the `destroy` state's text in the coordinate template,
   `MAINTAINING.md` and the current design of the teardown question no longer describe a
-  forced ask, and the row for it in `references/tool-diagnostic-discards.md` is gone
+  forced ask, and the rows for the removed code in `references/tool-diagnostic-discards.md`
+  are gone. So are the comment in `unit-files.sh` that describes the scratch rule and
+  `dc_bundle_name` in `dispatch-common.sh`, which loses its only caller
 
 **Dependencies**: None
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/MAINTAINING.md`, `references/tool-diagnostic-discards.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`
+**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/unit-files.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/MAINTAINING.md`, `references/tool-diagnostic-discards.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`
 
 ### Gate: load-survival-first-issues
 
@@ -882,7 +891,7 @@ if someone is free, with its merge after the gate like the rest of its group.
 decision back to the manager it belongs to, is scoped separately in
 [#2992](https://github.com/tsukumogami/shirabe/pull/2992), and its work goes ahead
 of this plan's. It changes the coordinate template, `SKILL.md` and `render-brief.sh`,
-which issues 2, 3, 5, 6, 7 and 10 change too. When both could start, it goes first, and
+which issues 2, 3, 5, 6, 7, 10 and 11 change too. When both could start, it goes first, and
 this plan's branch takes it in from main. That is an order of work and not a gate: the
 only thing `record-truth` can't start without is the first row of the table.
 
@@ -899,7 +908,7 @@ these files too:
 | 2, each outside read once | `pick-facts.sh`, `dispatch-worker.sh`, `teardown-handoff.sh`, `state-confirm.sh`, and the suites that count a step's reads | 1, 2, 3, 5, 6, 7, 10 |
 | 4, quiet check through the runner | `coordinate.md` and its compatibility number | 1, 2, 3, 5, 6, 7, 8, 10, 11 |
 | 6, no 30-second budgets | `reconcile-pass.sh`, `state-common.sh`, `teardown-pass.sh`, `teardown-handoff.sh` | 1, 2, 5, 7, 11 |
-| 7, every state waits for a slow read | `wait_leg`, `off_path_facts`, `merged_facts`, `pick_facts` and the four teardown states in `coordinate.md`, `MAINTAINING.md`, and the skill's `evals.json` | 2, 3, 5, 6, 7, 10 |
+| 7, every state waits for a slow read | `wait_leg`, `off_path_facts`, `merged_facts`, `pick_facts` and the four teardown states in `coordinate.md`, `MAINTAINING.md`, and the skill's `evals.json` | 2, 3, 5, 6, 7, 10, 11 |
 | 8, manager commands return in time | the start of each script the manager runs, the teardown ones included, the skill text and the teardown agent's | 1, 2, 5, 6, 7, 10, 11 |
 
 Its issues 3, 5 and 9 share no file with this plan, but 3 and 5 build the runner that 7
@@ -933,7 +942,6 @@ These are open and share files with this plan:
 | [#3031](https://github.com/tsukumogami/shirabe/pull/3031) | `coordinate.md`, `coordinate.compat.json`, `state-schema.jq`, `state-common.sh`, `state-stored-set.sh`, `state-keys.md`, `brief-template.md`, the coordinate skill's `evals.json` |
 | [#2996](https://github.com/tsukumogami/shirabe/pull/2996) | `SKILL.md`, `coordinate.compat.json`, `loop.md`, `render-brief.sh`, `brief-template.md`, `rule-coverage.tsv`, the same `evals.json` |
 | [#2995](https://github.com/tsukumogami/shirabe/pull/2995) | `coordinate.compat.json`, `state-keys.md`, `state-stored-set.sh` |
-| [#3029](https://github.com/tsukumogami/shirabe/pull/3029) | `coordinate.compat.json` |
 | [#3016](https://github.com/tsukumogami/shirabe/pull/3016) | the work-on and execute templates |
 
 [#2926](https://github.com/tsukumogami/shirabe/pull/2926) changes the coordinate

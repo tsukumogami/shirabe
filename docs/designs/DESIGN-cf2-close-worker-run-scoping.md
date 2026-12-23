@@ -27,7 +27,7 @@ rationale: |
   can't disagree. The order archive, cancel, removal sits inside one script
   that can be rerun. The cost is about 630 added conditions in the worker
   templates that do nothing in normal use. It was preferred over a new koto
-  feature because it works on the koto version already required, and over
+  feature because it needs nothing koto hasn't released, and over
   the stop routes that exist because most states have none.
 upstream: docs/prds/PRD-cf2-close-worker-run-scoping.md
 decision_provenance: inline-resolved
@@ -390,19 +390,23 @@ because niwa's rule doesn't count them as unique:
   every clone alike;
 - files git ignores, by the repository's rules or by the clone's own
   `info/exclude`, unless the workspace sets `ignored_files = "unique"`;
+- build trees in a clone: a directory the workspace declares as one, or an
+  ignored directory with a `CACHEDIR.TAG`, whatever `ignored_files` says;
 - files niwa's own setup generated that nobody has changed since;
 - the job's scratch directory, unless the workspace sets
-  `job_scratch = "unique"`;
+  `job_scratch = "unique"`, a handoff brief may be in it, or niwa can't read
+  the workspace's settings;
 - commits only a reflog still reaches, as after an amend or a reset. niwa
   doesn't judge these, so they have no class.
 
 A pattern the workspace lists as unique wins over all of these. A tracked file
 with changes, a stash, and a read of a clone that fails each keep the instance.
 
-niwa's cleanup answer names only what is held, so the pass never sees the rest.
-They aren't secret: `niwa reap --verdict-only --json` lists each path with its
-class and removes nothing. This design adds no step that reads it, because the
-class wouldn't change what the manager does.
+The pass already gets the rest and doesn't read it. Its first question to niwa
+on each plain ask is `niwa reap --verdict-only --json`, which removes nothing
+and lists each path with its class. `teardown-ask.sh` reads only the checks in
+that answer. This design doesn't start reading the paths, because the class
+wouldn't change what the manager does.
 
 These are niwa's rules, and a change to them belongs there. The brief is where
 a worker is told to commit what matters.
@@ -601,7 +605,7 @@ that can be rerun.
 
 The cost is spread over the worker templates: about 630 added conditions that
 do nothing in normal use. It buys an ending that works from every state on
-the koto already required, with the compiler refusing most ways of
+a released koto, with the compiler refusing most ways of
 forgetting it.
 
 ## Solution Architecture
@@ -922,26 +926,29 @@ listed, makes it return 2. Its callers (this pass, the handoff seal and the
 reconcile check) already take a 2 as a read that failed.
 
 niwa's listing isn't a source for the third. Its rows say an instance
-exists. The one field that touches the session is `keep_alive`: it is true
-when the worker was dispatched with a keep-alive and its Claude Code job entry still
-exists. So its absence says nothing, and its presence says there is a job
-entry, not that a session is running. `state` tells only an instance half made, being
-made or half removed. A listed instance is therefore no sign of a live
-worker. There is no log of dispatches to read for the first either; the kept
+exists. Two fields say something about whether the session runs, and neither
+settles it. `keep_alive` is true when the worker was dispatched with a
+keep-alive and its Claude Code job entry still exists. So its absence says
+nothing, and its presence says there is a job entry, not that a session is
+running. The `unit` object's `stopped_since` is what the last removal pass
+recorded, not a reading made now, and a row no pass has reached has no such
+object. `state` tells only an instance half made, being made or half removed.
+A listed instance is therefore no sign of a live worker. There is no log of dispatches to read for the first either; the kept
 identity is the only trace.
 
 A fact that is missing or can't be read cancels nothing and ends that
 dispatch's part of the pass the way an unreadable listing ends the pass
-today. So does a session listing that fails as a whole. That holds only when
-there is a run to cancel. A missing dispatch id is the case that matters: the
+today. So does a session listing that fails as a whole, whatever else is
+known. A missing fact does so only when there is a run to cancel. A missing
+dispatch id is the case that matters: the
 first fact can't hold without one. When koto lists no running run in the
 instance, there is nothing to cancel, so the id isn't asked for and that
 dispatch goes on to the archive and to niwa. When a run is still going,
 nothing is cancelled and that dispatch's part ends there. What koto lists
 without a usable status doesn't:
 
-- a run listed as `unreadable`, or a session left out because its log header
-  can't be read, isn't cancelled. The first gets a `Run not cancelled:` entry
+- a run listed as `unreadable`, or a session left out because its directory or
+  log header can't be read, isn't cancelled. The first gets a `Run not cancelled:` entry
   with its name. The second has no known directory, so koto's warning
   (0.59.2 and later) goes in the pass's output and no entry claims it;
 - sessions counted in `excluded_remote_only` belong to other hosts and have
@@ -952,7 +959,7 @@ The pass goes on to niwa in each case. If niwa then holds the instance over
 such a run, that is a removal that didn't finish, kept and reported.
 
 **The plain form is out of scope.** `teardown-pass.sh run` without `--cleanup`
-still ends in `niwa destroy <instance>`. The template never runs that form; it
+still removes the instance with `niwa destroy <instance>`. The template never runs that form; it
 is kept for the suites. It gets no cancel step, and nothing here adds
 a force to it, so a removal niwa refuses there stays refused.
 
@@ -1251,7 +1258,8 @@ holds. Phases 2 and 3 start after its first two issues have merged,
 since the first changes seven of the same scripts. Phases 4, 5 and 7 change
 the teardown states and the scripts it later wraps, so they start after the
 rest of its code has merged, and `close_run` follows the pattern then on
-main. Phase 6 follows phase 2.
+main. Phase 2 also takes the forced ask out of two of those scripts. That
+only removes code and one read, so it doesn't wait. Phase 6 follows phase 2.
 
 The forced ask goes in Phase 2, ahead of the rest of what changes at the
 teardown. Phase 2 lets a gone worker's unit end with its work left open and

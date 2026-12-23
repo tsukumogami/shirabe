@@ -202,7 +202,7 @@ outcome it serves.
 ## Terms
 
 - **Alive, stopped, gone.** A worker is *alive* while niwa lists its
-  instance and its session as running. It is *stopped* when niwa lists the
+  instance and Claude Code shows its session as running. It is *stopped* when niwa lists the
   instance and the session has ended with no process left. It is *gone*
   when niwa lists no instance for it.
 - **The worker's run.** The koto run the worker was dispatched to do,
@@ -800,14 +800,15 @@ if it has one, is left open.
     unique;
   - build trees, and files niwa's own setup generated that nobody changed;
   - the job's scratch directory, unless the workspace sets it to count as
-    unique.
+    unique, a handoff brief may be in it, or niwa can't read the workspace's
+    settings.
 
   A path the workspace lists as unique is unique whatever else it matches, so
   a worker's file that matters and falls in one of these has to be on that
   list. Commits only a reflog still reaches go too, and niwa doesn't judge
-  them at all. The cleanup's answer to the manager names only what is held.
-  The classes can be read before a removal, though: `niwa reap
-  --verdict-only --json` lists each path with its class and removes nothing.
+  them at all. The question the manager asks niwa first, `niwa reap
+  --verdict-only --json`, lists each path with its class and removes nothing,
+  but the manager reads only what is held.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although
