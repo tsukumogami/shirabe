@@ -487,7 +487,9 @@ concluded anything else, or the pull request head is not `head`, or a
 result can't be read (names each refusing job and the commit); 75 a job is
 pending, queued or absent, or GitHub refused a call because a quota is used
 up, and fewer than 120 minutes have passed since `taken_at`; 3 the same past
-120 minutes (names the pending jobs or the refusal, and the commit). A read
+120 minutes (names the pending jobs or the refusal, and the commit). Once
+every job has settled, a refusal's 120 minutes run from the first one in a
+row, not from `taken_at`. A read
 that ends in 75 saves its time, or the time before which GitHub takes no call,
 in `hosted_read_wait`; a tick before that waits without a call, and a saved
 read never passes or fails a job. It takes the repository and pull request

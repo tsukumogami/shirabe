@@ -87,6 +87,7 @@ case "${1-} ${2-}" in
         [ -f "$FAKE_GH/pr.json" ] || { echo "no pull requests found for branch" >&2; exit 1; }
         cat "$FAKE_GH/pr.json" ;;
     "pr edit")
+        [ ! -e "$FAKE_GH/edit.fail" ] || { cat "$FAKE_GH/edit.fail" >&2; exit 1; }
         f=""; prev=""
         for a in "$@"; do [ "$prev" = --body-file ] && f=$a; prev=$a; done
         [ -n "$f" ] || { echo "gh pr edit: no --body-file" >&2; exit 1; }
@@ -930,6 +931,72 @@ grep -qF "GitHub was still refusing" "$KOTO_STUB_STORE/s-read/failure_reason" 2>
     && pass "--read: the failure_reason says GitHub was still refusing, and at which commit" \
     || fail "--read: failure_reason is [$(cat "$KOTO_STUB_STORE/s-read/failure_reason" 2>&1)]"
 
+# The jobs settled long ago: a refusal then is waited out, not timed from
+# taken_at.
+SETTLED=$(jq -c '.checks[].jobs[] |= (.run_id = 560 | .conclusion = "success" | .attempt = 1)' <<<"$UNFILLED")
+settled_setup() {
+    refused_setup
+    printf '%s\n' "$SETTLED" > "$KOTO_STUB_STORE/s-read/hosted_of_record"
+    rm -f "$KOTO_STUB_STORE/s-read/failure_reason"
+}
+settled_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 160 * 60))"
+read_at 130
+expect "--read: jobs settled, a first refusal past 120 minutes is a wait, not an end (75)" 75 "GitHub refused the call"
+read_at 150
+expect "--read: jobs settled, still waiting for the time GitHub named (75)" 75
+[ ! -e "$KOTO_STUB_STORE/s-read/failure_reason" ] && pass "--read: that wait writes no failure_reason" \
+    || fail "--read: that wait wrote $(cat "$KOTO_STUB_STORE/s-read/failure_reason")"
+rm -f "$RUNS_REPLY"
+read_at 161
+expect "--read: jobs settled, after the refusal a fresh read passes (0)" 0
+settled_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$SECONDARY" "Retry-After: 6000"
+read_at 130
+read_at 231
+expect "--read: jobs settled, a second refusal in a row still waits (75)" 75
+read_at 251
+expect "--read: jobs settled, 120 minutes of refusals end the wait, never as a pass (3)" 3 "after its first refusal"
+settled_setup
+echo "GraphQL: API rate limit already exceeded for user ID 1." > "$FAKE_GH/edit.fail"
+read_at 130
+expect "--read: a gh pr edit refused for quota is a wait (75)" 75 "GitHub refused the call"
+
+echo "--- a refused call after a job that failed"
+# The map at this merge base declares the check on jobs of two workflows.
+OTHER_WF=.github/workflows/other.yml
+MAP=.claude/shirabe-extensions/verification-map.json
+git checkout -q --detach
+jq -c --arg wf "$OTHER_WF" '.commands["check-skill"].hosted += [.commands["check-skill"].hosted[0] | .workflow = $wf]' "$MAP" > "$WORKDIR/map2"
+cat "$WORKDIR/map2" > "$MAP"
+git commit -q -am "two hosted workflows"
+MB2=$(git rev-parse HEAD)
+git checkout -q -
+put_result_at s-mixed "$HEAD_SHA" "$MB2" "[$COORD_TO]"
+root_session s-mixed
+RECORD=$(jq -c --arg wf "$OTHER_WF" '.checks[0].jobs += [.checks[0].jobs[0] | .workflow = $wf]' <<<"$UNFILLED")
+gh_reset s-mixed
+runs_page "$HEAD_SHA" 1 "[$(run_obj 565 9 1 completed failure), $(WF=$OTHER_WF run_obj 566 9 1 completed success)]"
+jobs_at 565 1 "[$(job_obj completed failure)]"
+refuse "repos/acme/widgets/actions/runs/566/attempts/1/jobs?per_page=100&page=1" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 55 * 60))"
+read_at 30 s-mixed
+expect "--read: a failed job decides, whatever is refused after it (1)" 1 "concluded failure"
+[ "$(wait_of s-mixed | jq .until)" = $((T0 + 55 * 60)) ] && pass "--read: that refusal still holds back the next call" \
+    || fail "--read: after a failed job and a refusal the wait is [$(wait_of s-mixed)]"
+
+echo "--- the longest wait, and a 403 that names only retry-after"
+refused_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" '{"message": "Forbidden"}' "Retry-After: 900"
+read_at 30
+expect "--read: a 403 with retry-after alone is a wait (75)" 75
+[ "$(wait_of s-read | jq '.until - .refused_at')" = 900 ] && pass "--read: it waits as long as retry-after says" \
+    || fail "--read: retry-after 900 gave $(wait_of s-read)"
+refused_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$SECONDARY"
+for t in 1 7 18 39 70; do read_at "$t"; done
+[ "$(wait_of s-read | jq -c '[.refusals, .until - .refused_at]')" = "[5,1800]" ] && pass "--read: the growing wait stops at 1800 s" \
+    || fail "--read: the fifth refusal's wait is $(wait_of s-read)"
+
 echo "--- a refused --settled"
 RECORD=$(jq -c '.checks[0].jobs[0] |= (.run_id = 570 | .conclusion = "success" | .attempt = 1)' <<<"$UNFILLED")
 gh_reset s-read
@@ -1229,6 +1296,26 @@ expect "--parent-read: past 120 minutes from the parent's taken_at (3)" 3
 grep -qF "check-skill:coordinate/$JOB at $HS" "$KOTO_STUB_STORE/p-wait/failure_reason" 2>/dev/null \
     && pass "--parent-read: its failure_reason names the pending job and the shared head" \
     || fail "--parent-read: failure_reason [$(cat "$KOTO_STUB_STORE/p-wait/failure_reason" 2>&1)]"
+echo "--- --parent-read: a refusal"
+parent_pr "$HS"
+runs_page "$HS" 1 "[]"
+echo "GraphQL: API rate limit already exceeded for user ID 1." > "$FAKE_GH/pr.fail"
+parent_at() { SHIRABE_ROUTE_NOW=$((PT + $1 * 60)) route --parent-read --session p-wait --pr "$SURL" --base main --child c-a; }
+rm -f "$KOTO_STUB_STORE/p-wait/failure_reason"
+parent_at 130
+expect "--parent-read: a refusal with this run's record 130 minutes old is a wait, since the record may be for an older head (75)" 75 "GitHub refused the call"
+clear_calls
+parent_at 134
+expect "--parent-read: before the growing wait is over, still waiting (75)" 75
+calls_are "--parent-read: that answer makes no call" . 0
+parent_at 251
+expect "--parent-read: 120 minutes of refusals end the wait (3)" 3 "after its first refusal"
+rm -f "$KOTO_STUB_STORE/p-wait/hosted_of_record" "$KOTO_STUB_STORE/p-wait/hosted_read_wait"
+parent_at 1
+expect "--parent-read: refused before this run has a record: a wait (75)" 75
+rm -f "$FAKE_GH/pr.fail"
+parent_at 7
+expect "--parent-read: after that wait it reads, and no run yet is pending (75)" 75 "waiting on"
 put_result_at c-a "$HA" "$MB" "[$COORD_TO, $PLAN_OK]"
 child_key c-a "$HA" "reason a" $((T0 - 300))
 

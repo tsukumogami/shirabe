@@ -6881,7 +6881,8 @@ API, for this pull request's own runs only:
   The wait is measured from when the route was taken and isn't charged to the
   verification run budget.
 - **exit 3**: a job was still pending, or GitHub was still refusing calls, 120
-  minutes after the route was taken. The run ends at `done_blocked`;
+  minutes after the route was taken (once every job has settled, 120 minutes
+  after the first refusal). The run ends at `done_blocked`;
   `failure_reason` names the pending jobs or the refusal, and the commit.
 - **exit 1**: the read refused: a job concluded anything but success (cancelled,
   failure, skipped, timed out, neutral, action required, stale), the response was
