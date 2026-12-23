@@ -381,19 +381,21 @@ These things still go when an instance is removed, each for a stated reason:
 A commit on a branch whose pull request was closed unmerged isn't in the
 table. niwa holds it, so the instance stays.
 
-niwa gives every path it finds one class, and only a unique one keeps the
-instance. Some things go without anyone having shown they exist elsewhere,
-because niwa's rule doesn't count them as unique:
+niwa gives every path it finds one class, and its removal rule keeps the
+instance for a unique one. niwa's scan, which the first question and `niwa
+cleanup` both run, also holds it for any untracked file in a clone that git
+doesn't ignore, whatever its class. The rest goes without anyone having shown
+it exists elsewhere, because niwa's rule doesn't count it as unique:
 
-- untracked and ignored files that match niwa's list of leftovers (`*~`,
-  `*.swp`, `*.swo`, `.#*`, `.DS_Store`, `__pycache__/`, `.pytest_cache/`) or
-  the patterns the workspace declares disposable, inside a clone and outside
-  every clone alike;
+- files that match niwa's list of leftovers (`*~`, `*.swp`, `*.swo`, `.#*`,
+  `.DS_Store`, `__pycache__/`, `.pytest_cache/`) or the patterns the workspace
+  declares disposable, outside every clone, and inside one when git ignores
+  them;
 - files git ignores, by the repository's rules or by the clone's own
   `info/exclude`, unless the workspace sets `ignored_files = "unique"` or niwa
   can't read the workspace's settings;
-- build trees in a clone: a directory the workspace declares as one, or an
-  ignored directory with a `CACHEDIR.TAG`, whatever `ignored_files` says;
+- build trees in a clone that git ignores: a directory the workspace declares
+  as one, or one with a `CACHEDIR.TAG`, whatever `ignored_files` says;
 - files niwa's own setup generated that nobody has changed since, and the ones
   niwa takes as its own by name or place, such as its entries under `.niwa/`;
 - every file in the job's directory, in `tmp/` or not, unless the workspace
@@ -401,10 +403,6 @@ because niwa's rule doesn't count them as unique:
   read the workspace's settings. `state.json` and `timeline.jsonl` at its top
   go in any case, as Claude Code's own. The pass has archived those two and
   `tmp/`, so what is lost is a file written elsewhere in that directory;
-- a loose file in the instance, outside every clone, that niwa's keep record
-  names. A reap moves such a file to niwa's kept set first, but the teardown
-  removes with `niwa cleanup`, which moves nothing. One named in the job's
-  directory does hold the instance;
 - commits only a reflog still reaches, as after an amend or a reset. niwa
   doesn't judge these, so they have no class.
 
@@ -419,12 +417,34 @@ a clone, or disposable outside one, `notes/` or `notes/**` keeps it and
 keeps a commit only a reflog reaches. A tracked file
 with changes, a stash, and a read of a clone that fails each keep the instance.
 
-The pass already gets the rest and doesn't read it. Its first question to niwa
-on each plain ask is `niwa reap --verdict-only --json`, which removes nothing
-and lists each path with its class. `teardown-ask.sh` reads only the checks in
-that answer, which name the paths that are held. This design doesn't start
-reading the class of each path, because it wouldn't change what the manager
-does.
+**A file niwa was told to keep holds the instance here.** niwa's keep record,
+`.niwa/keep.json`, names files a reap has to move to niwa's kept set before it
+removes the instance. The teardown removes with `niwa cleanup`, which moves
+nothing, so a named file would go with the instance. The pass's first question
+to niwa on each ask is `niwa reap --verdict-only --json`, which removes
+nothing and lists each path with its class under `units[0].paths`. Today
+`teardown-ask.sh` reads only the checks in that answer. It now reads one class
+too. When the answer is `removed` and any path has the class `kept`, the
+answer is taken as `held`. `niwa cleanup` isn't run, on the first ask or the
+second, and no act touches the file.
+
+`.niwa/keep.json` counts as such a path. niwa gives it that class only when it
+can be read and names at least one file, and it can be the only sign there is.
+A named file gets no line of its own when niwa takes the directory around it
+whole: an ignored directory or a build tree in a clone, or a disposable
+directory outside the clones. A rule that left the record itself out would
+lose that file. There is one held item for each path of the class, and the one
+for `.niwa/keep.json` says that it names files niwa has to move first and that
+some may not be listed. niwa puts a directory whose files all share a class on one line,
+and that line counts the same. When `paths` is missing beside `removed`, or
+has a shape the script doesn't read, the answer is one that couldn't be
+checked.
+
+The pass then ends `kept`, like any held instance. Nothing is forced. niwa's
+own reap clears it by moving the file and removing the instance, after which
+niwa stops listing it, or a person settles the record. An instance whose named
+files are all tracked, or moved already, is held too, until that reap. The
+other classes stay unread, since they wouldn't change what the manager does.
 
 These are niwa's rules, and a change to them belongs there. The brief is where
 a worker is told to commit what matters.
@@ -693,6 +713,7 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
 - `scripts/teardown-ask.sh`, `scripts/teardown-pass.sh`,
   `scripts/teardown-defect.sh`: niwa's reason on every entry. The pass queues
   the report item for `kept`, and `teardown-defect.sh` queues every other.
+  `teardown-ask.sh` also holds an instance with a file niwa was told to keep.
 - `scripts/state-holding.sh`, `scripts/state-common.sh`,
   `scripts/state-schema.jq`, `scripts/progress-view.sh`,
   `scripts/reconcile-report.sh`: the four phases,
@@ -703,6 +724,11 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   `scripts/state-confirm.sh`, `scripts/state-stored-set.sh`: `phase_before`.
 - `scripts/dispatch-worker.sh`: a replacement's phase, and the
   identity it replaces kept.
+- `scripts/unit-prs.sh`: the test of whether a merge finishes the unit.
+  `scripts/merge-confirm.sh`, `scripts/merged-facts.sh`,
+  `scripts/reconcile-check.sh`, `scripts/off-path-facts.sh` and
+  `scripts/unit-due.sh` run it, and `scripts/state-holding.sh` and
+  `scripts/state-confirm.sh` read the stored answer.
 - `scripts/off-path-facts.sh`, `scripts/unit-prs.sh`,
   `scripts/state-confirm.sh`, `scripts/merged-facts.sh`,
   `scripts/pick-facts.sh`: the due list, work left open, the
@@ -799,17 +825,40 @@ sent. Prints a unit only when acting would change something:
 | Row | Line | Silent when |
 |---|---|---|
 | worker gone, unit open, and the row isn't one of a failed or stranded dispatch, which has its own route | `off-path <topic>` | the last `Unit waits:` entry names the same facts |
-| pull request merged outside the merge step, and that merge finishes the unit (below) | `off-path <topic>` | the phase already says it ended, or the last `Unit waits:` entry names the same facts |
+| pull request merged, that merge finishes the unit (below), and either it was made outside the merge step or the merge step confirmed it before it finished the unit | `off-path <topic>` | the phase already says it ended, or the last `Unit waits:` entry names the same facts |
 | unit open, no request leg, its run at `unit_ended` | `early <topic>` | the entry for that run is written |
 | `landed` or `ended` | `retire <topic>` | an ask or an attempt is less than ten minutes old, or a stopped worker still reads as running |
 | `kept` | `retire <topic>` | nothing in the next table has changed |
 
-A hand merge finishes its unit for every worker, still running or not,
-except in three cases:
+**Does this merge finish the unit.** One test answers it for every merge, by
+hand or by the merge step, and everything that writes `landed` asks it first:
+the listed landing, the off-path exit and the reconcile. A merge finishes its
+unit for every worker, still running or not, except in four cases:
 
 - a scoping: one that waits for its execution (phase `scoping-ahead`), or one
-  sent out alone (phase `scoping`), whose hand merge stays on the ordinary
-  merge event, because that is what records its execution as a follow-up;
+  sent out alone (phase `scoping`). The second has one difference. Its merge,
+  by hand too, stays on the ordinary merge event, because that is what records
+  its execution as a follow-up, and there and at the reconcile its row reads
+  `landed` with that follow-up row, since its worker has nothing more to do;
+- a merge made before the unit's last dispatch, the sending of its execution
+  included. `dispatch-worker.sh` keeps the scoping's merged pair on the row
+  when it sends the execution, so a row at `executing` can hold the merge of
+  the scoping before it. The time is the later of two in the manager's log:
+  the latest `dispatch` evidence naming the unit, which `unit-prs.sh` reads
+  already, and the latest answer in which `dispatch_check` passed its topic
+  (the captured `ok <topic>`, which carries a time). The check
+  counts because the row is rewritten before the worker is messaged and
+  `dispatched: sent` is submitted, so a run cut off in between leaves only the
+  check. A pick the check refused doesn't count. A run that took over and has
+  neither looks in the logs of the runs
+  before it, walked as `merged-facts.sh` walks them for a verified head, and
+  takes the newest that has one. An earlier run whose log is gone ends the
+  walk. Any other failed read of a log is a failed read here.
+  When none has either, the
+  unit was dispatched before this run started, so a merge after that start is
+  later than the dispatch. Only for an earlier merge does the day in the row's
+  `dispatched` field decide, and on an `/execute` row a merge on that same day
+  then doesn't count as finishing the unit;
 - a `/deliver` or `/execute` unit whose merged pull request added a PLAN that
   is still on the default branch and whose `execution_mode` there is
   `multi-pr` or `coordinated`, since the rest of that plan's pull requests
@@ -823,8 +872,8 @@ unit's only pull request before its worker had finished. The unit has landed,
 and the entry and one report item name the PLAN left behind, since the work
 may be partial.
 
-The phase is tested first, or the one it replaced (`phase_before`, below).
-After it, the merge of a `/work-on` row finishes
+The phase is tested first, or the one it replaced (`phase_before`, below),
+then the time. After those, the merge of a `/work-on` row finishes
 its unit and nothing more is read. For every `/deliver` and `/execute` row,
 with a Verified head or without, the script reads the merged pull request's
 files. `lib_link_merge_frees` doesn't decide this. It says when a slot may be
@@ -841,6 +890,35 @@ with no mode it knows included, makes the row unreadable, never finished. While 
 unit waits, `merged-facts.sh` behaves as today. The unit is named once the
 PLAN is gone or the coordination pull request has merged, when its worker is
 gone, or when someone says it is over.
+
+A row that holds the merged pair has an empty pull request cell, and its
+branch cell can be empty too. The test then finds the merged pull request by
+the row's Verified head, in GitHub's list of pull requests for that commit. A
+match is a merged one whose own head is that commit, since the list can also
+hold a pull request stacked on it. No match, or more than one, is a failed
+read. For such a row the off-path exit, and the two reads that check it again
+at the write and at `record`, add the pull request found this way to the ones
+they find by cell and branch.
+
+The test is a function in `unit-prs.sh`. In the merge step `merge-confirm.sh`
+and `merged-facts.sh` run it once the merge is confirmed, inside the time they
+have, and store the answer, with the row's phase as they read it, under the
+visit's seal in `coord/unit_finish.json`.
+`state-holding.sh` reads that when it clears the row's pull request cell. It
+writes `landed` only when the answer is that the merge finishes the unit, or
+for a scoping sent out alone. Otherwise it leaves the phase as it is and
+writes the merged pair as today. `state-confirm.sh` expects at `record`
+`landed` when the answer calls for it and the stored phase otherwise, so a row
+that had already landed isn't held when another of its pull requests merges. A test that fails or runs out of time is stored as
+unreadable. It never changes whether the merge itself is confirmed, and the
+phase stays. A unit left that way isn't stuck: the second line of the table
+names it once the test says its merge finished it.
+
+So the worker of a `scoping-ahead` unit can still be sent its execution, which
+`dispatch-worker.sh` does only at that phase. A live worker with more pull
+requests to open isn't asked to close its run. Such a row counts against the
+cap as today: not while it holds the merged pair, and again once its next pull
+request is linked.
 
 When niwa's listing can't be read it says so and names no unit. A pull
 request it can't read costs only that row's second line of the table: a gone
@@ -874,7 +952,9 @@ after fixing what a defect named.
 "Stops listing" is a change since the last attempt, not a state. A worker
 that was already gone at the last attempt, whose pass ended in a defect,
 isn't named again: its row holds no slot, and it waits for the manager to
-submit `retire` once what the defect named is fixed.
+submit `retire` once what the defect named is fixed. For a removed worker the
+report item therefore names the file or read to fix, and says that `retire`
+comes next.
 
 Two files in the run's context are keyed by the instance's name, made safe
 for a key, and not by the unit. `coord/teardown_retry/<instance>.json` is
@@ -882,7 +962,10 @@ for a key, and not by the unit. `coord/teardown_retry/<instance>.json` is
 `coord/teardown_unchecked/<instance>.json` is `teardown-pass.sh`'s own count
 of passes that couldn't read what a clone holds. The cancel step's failed
 reads count there too. Both stay, each with its own
-limit of three, and "third time" in the table above means either one. The
+limit of three, and "third time" in the table above means either one. Every
+check the pass itself couldn't make is one cause, `could-not-check:unchecked`,
+as today. When a later pass fails on a different read, no entry and no item is
+added, and only the pass's output names that read. The
 retry file also gains the time of the last attempt and of the last stop, and
 whether the worker was alive, and its instance listed, at the last attempt.
 Every writer changes its own fields and keeps the rest; today
@@ -895,7 +978,8 @@ defect file are written in that case too.
 `kept`, which reach neither of the first two. Whichever writes the attempt
 writes whether the worker was alive and its instance listed. `unit-due.sh` goes from a unit to its
 files through the instance names of the unit's dispatches, below, and takes
-the latest attempt among them.
+the latest attempt among them. For a dispatch with no instance name kept it
+uses the last part of the instance's path, as the pass does.
 
 **A unit sent out more than once.** One teardown covers every dispatch this
 run made for the unit. The holding row keeps one identity, the latest
@@ -963,9 +1047,10 @@ name and directory. The file may be this worker's when:
 
 Any other unreadable file is taken as another job's. The pass names it in its
 output and goes on, so one damaged file never stops the cancels of every unit.
-A file whose job isn't in the list at all is treated that way too: Claude Code
-lists every job that has a process, which the pass's second read relies on
-already. The list is read only when a job pairs or a file can't be read, and
+A file whose job isn't in the list at all is treated that way too. That
+assumes Claude Code lists every job that has a process. The pass's second read
+assumes it already and no test here shows it. niwa makes a check of its own
+for a running session before it removes an instance. The list is read only when a job pairs or a file can't be read, and
 when it is needed and can't be read, the answer is 2.
 
 `wj_jobs_clear` also returns 1 for two different things today: a job that is
@@ -987,13 +1072,15 @@ does. Today it refuses on 1, which makes a running job a defect, and stops
 with a failed read on 2, which leaves `teardown_handoff` with no way out but a
 tick that reads the same again. Now it seals the unit as ready on either and
 skips its later looks for a job, and the pass decides, since the pass has
-`live` and the count of three. Nothing is removed on that path, and the pass
+`live` and the count of three. The seal's own read of Claude Code's list, which
+it makes for a removed worker with no job paired, is treated the same: when it
+fails, the seal is ready and the pass decides. Nothing is removed on that path, and the pass
 cancels nothing until it has read the jobs itself. The seal used to be what
 showed that no job was running before the row could leave, so for a removed
 worker the pass's `check`, which `--retire` runs while the row still stands, now asks
-for a 0 from `wj_jobs_clear` too. `confirm` doesn't: it runs once the row and
+for a 0 from `wj_jobs_clear` too. `confirm` doesn't call it: it runs once the row and
 the identity on it are gone, and by topic alone the finished jobs of a unit
-sent out twice can't be told apart. The reconcile check reports a 1 as not confirmed and a 2 as not verified,
+sent out twice can't be told apart. Its own look at Claude Code's list stays. The reconcile check reports a 1 as not confirmed and a 2 as not verified,
 as today, and goes on.
 
 niwa's listing isn't a source for the third. Its rows say an instance
@@ -1016,8 +1103,9 @@ isn't asked, and that dispatch's part of the pass ends in one of three ways:
   A job that is only listed for the instance, when the verdict says there is
   none, still refuses, since the verdict is out of date;
 - a read of the cancel step that failed (the jobs, the list of them, koto's
-  session listing as a whole) is a check that couldn't be made, and so is a 2
-  from `wj_jobs_clear` for a removed worker at the start of the pass. It counts
+  session listing as a whole) is a check that couldn't be made. For a removed
+  worker so is a 2 from `wj_jobs_clear` at the start of the pass, and so is a
+  failed read of Claude Code's list there. It counts
   in `coord/teardown_unchecked/<instance>.json`: tried again ten minutes later,
   and a defect the third time. A removed worker's verdict has `-` for the
   instance's name, so every file kept per instance, the retry and the defect
@@ -1148,7 +1236,7 @@ a replacement is one of its two ways on.
 
 | Phase | Written when | Unit ended | Counts against the cap |
 |---|---|---|---|
-| `landed` | the listed landing, or off-path `landed` | yes | no |
+| `landed` | the listed landing, off-path `landed` or the reconcile, when the merge finishes the unit; also the ordinary landing of a scoping sent out alone | yes | no |
 | `ended` | off-path `ended` or `handled` | yes | no |
 | `kept` | a stop or a removal didn't finish for a row that read `landed` or `ended` | yes | no |
 | `worker-gone` | the worker is gone and the exit refused | no | no, as today |
@@ -1228,7 +1316,16 @@ anything is open, so today neither could take an ending with work left open.
 `up_outcome` and `up_base_word` in `unit-prs.sh` now also take the instance,
 the decision and the claim from the sealed facts and give the same word
 `off-path-facts.sh` gave. The two compare against `coord/off_path_facts.json`,
-since the entry isn't written yet.
+since the entry isn't written yet. The answer of the test above, whether the
+merge finishes the unit, is one of those sealed facts, so an `ended` after such
+a merge isn't read as a change.
+
+A row that already holds the merged pair counts as written only when its phase
+is right too. Otherwise the phase is written along with the entry. The sealed
+`prior` keeps the row's `phase` and `phase_before`, and `--withdraw`, which
+takes an off-path write back when GitHub changed before `record`, restores both
+with the cells. It also takes back the follow-up row and the queued report item
+that write added.
 
 **Work left open, later on.** These checks run after the entry stands and
 refuse an open pull request or an unmerged branch today: both of
@@ -1263,9 +1360,13 @@ instance path comes from the kept identity (the workspace root and the
 instance name), where today the check refuses for want of a path.
 
 A row an earlier release wrote may still read `executing` after a landing.
-On the first reconcile after the upgrade, a row that holds the merged pair,
-or whose unit has an off-path closing entry later than its last dispatch,
-gets the phase it should have had.
+Each reconcile, the first after the upgrade included, asks of a row that
+holds the merged pair and hasn't ended whether that merge finishes the unit.
+The pull request is found by the Verified head, as above.
+If it does, or the row is a scoping sent out alone, the row gets `landed`. If
+it doesn't, or the read fails or the pass's time runs out, the phase stays and
+the next reconcile asks again. A row whose unit has an off-path closing entry
+later than its last dispatch gets the phase that entry calls for.
 
 A dispatch of a replacement sets the phase it is dispatched at, as today
 (`scoping`, `scoping-ahead` or `executing`), and clears `phase_before`. A
@@ -1398,6 +1499,8 @@ Everything on the manager's side reads the phase, so it comes next.
 Deliverables:
 - the forced ask, its accounting and its scratch rule removed, before
   anything here lets more units end
+- the test of whether a merge finishes the unit, asked by every writer of
+  `landed`
 - the four phases as values in the schema, the progress view and the
   reconcile report, and
   `state-holding.sh` writing `landed`, `ended` and `worker-gone`

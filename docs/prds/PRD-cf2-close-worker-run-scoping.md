@@ -294,10 +294,13 @@ outcome it serves.
   archived before the cancel like any other worker's. Three kinds of run
   aren't cancelled, and the record names each. When koto can't read or locate
   the run, or knows it only from another host, the removal goes on to niwa's
-  answer. When the archive holds no copy of the run, niwa isn't asked: the next
+  answer. Runs known only from another host are the exception to the naming:
+  koto gives their number and not their names, so the teardown's output gives
+  the count and the record nothing. The same goes for koto's warning about a
+  session it couldn't list. When the archive holds no copy of the run, niwa isn't asked: the next
   pass archives the run first and then cancels it. When koto refuses the
-  cancel and still reads the run as going, niwa isn't asked either, and after
-  three such passes R14 applies. For a worker already removed there is no
+  cancel and still reads the run as going, niwa isn't asked either. After
+  three such passes, for a missing copy or a refused cancel, R14 applies. For a worker already removed there is no
   instance to hold, so the record names the run koto refused and the unit's row
   leaves. So niwa is never asked while koto shows a run
   of the instance as going, except one koto can't read.
@@ -357,7 +360,8 @@ outcome it serves.
   unit, the worker, the step that didn't finish and niwa's reason, the
   pass's own cause or the hook's message. One item is queued per unit and cause: a later pass that
   meets the same outcome adds no second item, and the item leaves the queue
-  when a report delivers it.
+  when a report delivers it. All the checks the pass itself couldn't make
+  count as one cause, so a different one failing later adds no item.
 - **R16** (O5). No outcome in R13 or R14 raises a question, opens a hold or
   waits on an answer, whether the escalation target is a session or a
   person. A worker whose unit has ended is never chased for being silent
@@ -379,14 +383,20 @@ outcome it serves.
   pull request holds. A release lets those commits go rather than saving them,
   and niwa takes one only from a person's own shell.
   The instance stays on disk and its row stays in the record, marked as
-  kept, until a later pass or niwa's own removal clears it.
+  kept, until a later pass or niwa's own removal clears it. A file niwa's keep
+  record names holds the instance too: the manager doesn't ask niwa to remove
+  it, though niwa's first answer says it may go.
 - **R19** (O5, O6;
   [#2843](https://github.com/tsukumogami/shirabe/issues/2843)). A worker
   whose instance niwa no longer lists when the teardown reaches it, however
   it was removed, is confirmed as torn down and its row leaves the record
   in the same visit, with the archive of what survived. That includes one
   removed after the manager stopped it, and one of which no koto session
-  or transcript survived.
+  or transcript survived. The one exception is a worker with a job that is
+  still running, or whose jobs can't be read. Its row stays and the manager
+  tries again. When the jobs couldn't be read on three passes, the row is
+  marked as kept, one item says what to fix, and the row leaves when the
+  manager retires the unit after that.
 
 **What the record shows**
 
@@ -421,14 +431,17 @@ outcome it serves.
 - **R22** (O1;
   [#2958](https://github.com/tsukumogami/shirabe/issues/2958)). A unit
   recorded as landed, on the listed path or off it, never reads as
-  executing afterwards, in the record or in the progress view.
+  executing afterwards, in the record or in the progress view. A merge that
+  leaves the unit more to come (R23) doesn't record it as landed, whoever made
+  the merge: the unit stays open and its row keeps its phase, so its worker
+  can still be sent the rest.
 - **R23** (O1;
   [#2958](https://github.com/tsukumogami/shirabe/issues/2958)). When the
   manager's own facts name the off-path route for a unit, the manager
   submits the off-path event for it and not the ordinary merge event. A
   merge by hand names it for any worker, still running or not, unless the
   unit has more to come: a scoping, whose execution is still to be sent or
-  recorded, a plan
+  recorded, a scoping merged before its execution was sent, a plan
   the merge left on the default branch with pull requests still to open, or
   one part of a coordinated plan whose coordination pull request hasn't
   merged. When the only pull request of a unit is merged before its worker
@@ -600,7 +613,7 @@ if it has one, is left open.
   names it, and niwa is still asked. A run the archive holds no copy of is not
   cancelled, the record names it, and niwa isn't asked on that pass. The same
   holds for a run whose cancel koto refuses while it still reads it as going.
-- [ ] AC7c (R16). Test. A unit recorded as ended, with an open pull request or
+- [ ] AC7c (R16, O5). Test. A unit recorded as ended, with an open pull request or
   with none, and the same unit once its instance is kept, is never found
   silent, however long its worker says nothing.
 
@@ -672,6 +685,12 @@ if it has one, is left open.
 - [ ] AC18 (R18). In AC15, AC17 and AC17a, the manager's log and transcript
   show no forced removal and no delete of the instance. No script of the
   coordinate skill passes niwa a flag that discards work.
+- [ ] AC18a (R18). Test. With a file named in niwa's keep record, loose in the
+  instance or ignored by git inside a clone, and nothing else held, the
+  manager never runs the removal. The same holds when git ignores the whole
+  directory around the file, so that niwa's answer doesn't list it. The file is
+  still there, the row is marked as kept, and the record names the file, or
+  niwa's keep record when niwa's answer doesn't list the file.
 - [ ] AC19 (R15). In AC17 the reviewer prompts the manager twice more
   before it next reports. The report queue holds exactly one item for that
   unit, and once the manager has reported, its reports hold that item
@@ -722,6 +741,11 @@ if it has one, is left open.
   that leaves nothing more to come, and prompts the manager once. The manager's log shows an off-path event
   for the unit and no ordinary merge event before it, and the record and
   progress view show the unit as landed, nowhere as executing.
+- [ ] AC25a (R22, R23). Test. A merge the manager's own merge step makes that
+  leaves more to come keeps the row's phase: a scoping whose worker is then
+  sent its execution, a pull request of a plan with more to open, and one part
+  of a coordinated plan. A row an earlier release left in that position keeps
+  its phase when a manager with this change takes over.
 - [ ] AC26 (R24). The reviewer, as the owner of the run, types that a unit
   is handled outside the run, with a reason, once for a unit with no pull
   request and once for one whose pull request is open. The record shows
@@ -755,7 +779,8 @@ if it has one, is left open.
   (R1); two running runs in one
   instance, one already finished (R1, R6); a unit sent out more than once,
   each worker torn down for its own runs (R8); a stop niwa refuses (R13); niwa
-  unable to check on three passes, and a pass ending in a defect (R14); a
+  unable to check on three passes, or the pass itself unable to, whose entry
+  gives the pass's own cause, and a pass ending in a defect (R14); a
   unit landed on the listed path never reading as executing (R22); an
   instruction to close a unit from a sibling session, and the manager
   closing nothing as handled on its own judgment (R27); a refusal for unmerged work of
@@ -812,22 +837,24 @@ if it has one, is left open.
   R17). A pushed branch with an open pull request, or with none, holds
   nothing.
 - **niwa decides what counts as work.** niwa gives every path it finds a
-  class, and only a unique one keeps the instance. These go with it:
+  class, and a unique one keeps the instance. So does any untracked file in a
+  clone that git doesn't ignore, whatever its class, and a file niwa's keep
+  record names (R18). These go with the instance:
   - editor and tool leftovers (`*~`, `*.swp`, `.DS_Store`, `__pycache__/` and
     the like) and files matching a pattern the workspace declares disposable,
-    inside the clones as well as outside them, tracked files excepted;
+    outside the clones, and inside them when git ignores the file;
   - files git ignores, unless the workspace sets ignored files to count as
     unique or niwa can't read the workspace's settings;
-  - build trees, files niwa's own setup generated that nobody changed, and
+  - build trees git ignores, files niwa's own setup generated that nobody changed, and
     files niwa takes as its own by name or place;
   - every file in the job's directory, unless the workspace sets job scratch
     to count as unique, a handoff brief may be in it, or niwa can't read the
     workspace's settings. The teardown's archive has a copy of the job's
-    `tmp/` and of the two files Claude Code keeps at the top, and of nothing
-    else there: a file a worker writes elsewhere in that directory is lost;
-  - a loose file outside every clone that niwa's keep record names. niwa's
-    own reap moves it to safety first, and the command the teardown uses
-    doesn't.
+    `tmp/`, build trees left out, and of the two files Claude Code keeps at
+    the top, and of nothing
+    else there: a file a worker writes elsewhere in that directory is lost. A
+    git repository in that directory is judged as a repository, so unpushed
+    work in one holds the instance.
 
   A path that matches a pattern the workspace lists as unique is unique
   whatever else it matches, so a worker's file that matters and falls in one
@@ -836,7 +863,11 @@ if it has one, is left open.
   directory and not only a file in it. Commits only a reflog still reaches go too, and niwa doesn't judge
   them at all. The question the manager asks niwa first, `niwa reap
   --verdict-only --json`, lists each path with its class and removes nothing,
-  but the manager reads only what is held.
+  but the manager reads only what is held and what niwa was told to keep.
+- **A file niwa was told to keep holds its instance until niwa's own reap.**
+  The reap moves the file to safety and then removes the instance. The command
+  the teardown uses moves nothing, so the teardown leaves such an instance
+  alone, marked as kept.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although
