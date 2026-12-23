@@ -110,7 +110,11 @@ manager's side reads this.
   `worker-gone` keeps the old phase as `phase_before`, also through a second change. One
   whose execution is sent moves to `executing` and keeps none.
   With it, a landed scoping with no follow-up row still waits at `record`, and a holding
-  update after the landing keeps the follow-up row
+  update after the landing keeps the follow-up row. `kept` and `worker-gone` have no
+  writer in this issue, so their cases hand the row over with
+  `state-holding.sh --row-file`: a row at `scoping` is replaced by one at `kept`, and one at
+  `scoping-ahead` by one at `worker-gone`, and each reads its old phase as `phase_before`.
+  Issues 2 and 5 show it again through their own writers
 - [ ] Dispatching a replacement for a unit sets the phase it is dispatched at, with a case
   for `scoping`, `scoping-ahead` and `executing`, and clears `phase_before`. The
   identity it overwrites on the row is first appended to
@@ -120,12 +124,15 @@ manager's side reads this.
   refuses one it doesn't list. The progress view has words for each, and the state-key
   reference describes each. Issue 2 is the first to write `worker-gone`, and issue 5 the
   first to write `kept`
+- [ ] Row C152 of `rule-coverage.tsv` quotes the state-key reference's list of phases word
+  for word, so it changes in the same commit as the list, and `rule-coverage_test.sh`
+  passes
 
 **Dependencies**: None
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
 
 ### Issue 2: feat(coordinate): a gone worker's unit reaches the off-path exit on one prompt
 
