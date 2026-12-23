@@ -1144,7 +1144,10 @@ fn a_session_that_took_over_an_anchor_is_told_to_act_as_the_anchor() {
             "the refusal doesn't say how: {msg}"
         );
         assert!(msg.contains("a session that took over"), "{msg}");
-        assert!(msg.contains("recorded with --in anchor-h1"), "{msg}");
+        assert!(
+            msg.contains("recorded with --in anchor-h1 --basis w2:000000000005"),
+            "{msg}"
+        );
         let moot = e["moot_command"].as_str().unwrap();
         assert!(
             moot.starts_with(&format!(
@@ -1172,7 +1175,7 @@ fn an_unrelated_session_is_told_to_leave_a_question_that_waits_on_an_anchor() {
 }
 
 #[test]
-fn the_anchor_itself_and_its_raiser_are_told_what_they_were() {
+fn a_question_on_an_anchor_is_passed_up_by_the_anchor_and_left_by_its_raiser() {
     for kind in ["anchor", "session"] {
         let (msg, e) = refused_on_an_anchor(kind, "anchor-h1");
         assert!(msg.contains("Pass it up"), "{msg}");

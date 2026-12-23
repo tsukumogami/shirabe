@@ -56,9 +56,9 @@
 #     another tree recorded. A raiser may close its question past a ground
 #     its dispatcher passed it up on. A run that carried the one before it is
 #     refused on that one's ground. A run that took over an anchor is told to
-#     pass the question up in the anchor's name; koto takes that, and refuses
-#     the run's own name for a recipient typed as a session, and an
-#     unrelated run's
+#     pass the question up in the anchor's name, which koto takes. For a
+#     recipient typed as a session, koto refuses that run's own name, as it
+#     refuses the name of an unrelated run
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -830,7 +830,8 @@ ANCHORED=$(jq -r '.identity' "$T/raise.out")
 settled "$ANCHORED" helm2
 if holds changes-scope "deck:$a" \
     && jq -e --arg up "shirabe question pass-up $ANCHORED --in anchor-qct --ground changes-scope" \
-        '.error | (.message | contains($up) and contains("any other session leaves it there"))
+        --arg basis "--in anchor-qct --basis deck:${ANCHORED#*/}" \
+        '.error | (.message | contains($up) and contains($basis) and contains("any other session leaves it there"))
             and (.moot_command | contains("--in anchor-qct --moot"))' "$T/settle.out" >/dev/null; then
     pass "a session that took over an anchor is told to pass the question up in the anchor's name"
 else

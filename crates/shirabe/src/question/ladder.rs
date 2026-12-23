@@ -980,12 +980,16 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             } else {
                 let holds = match anchor {
                     _ if waits_on_it => String::new(),
-                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that took over that anchor or the run that anchor drives, which acts in the anchor's name with --in {a}; any other session leaves it there. "),
+                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that took over that anchor, or for the run that anchor drives, and either one acts in the anchor's name with --in {a}; any other session leaves it there. "),
                     None => format!("It waits on {addressee}, so what follows is only for a session that continues that one; otherwise leave it there. "),
                 };
                 let attempt = match anchor {
+                    // `pass-up` takes only an attempt whose basis names the
+                    // question, and the anchor has none until the reader
+                    // records it, so the basis is given here.
                     Some(a) => {
-                        format!("<the anchor's own undecided attempt, recorded with --in {a}>")
+                        let id = identity.split_once('/').map_or(identity, |(_, id)| id);
+                        format!("<the anchor's own undecided attempt, recorded with --in {a} --basis {raiser}:{id}>")
                     }
                     None => "<its own undecided attempt>".to_string(),
                 };
