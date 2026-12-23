@@ -744,10 +744,10 @@ def changes_of($written):
        | {kind: "Blocked on you", unit: .question, session: null, pr: null,
           status: ("decide" + (if qunread then "; " + unread_note(.koto) else "" end)),
           next: rec_cell}]
-    # An owner answer the longest read still cannot record: the owner acts.
+    # An owner answer that repeating its retry may never record: the owner acts.
     + [.owed_answers[] | select(owed_needs_person)
        | {kind: "Blocked on you", unit: answer_unit, session: null, pr: null,
-          status: "answered; koto could not finish the read that records it (tries \(.fact.tries // 0))", next: .next}]
+          status: "answered; not recorded in koto (tries \(.fact.tries // 0))", next: .next}]
     # CI that GitHub never started waits on whoever holds the account.
     + [.holdings[] | select(.next_code == "not_run") | row("Blocked on you")]
     + [.side_effects[] | select(.action == "merge" and .code == "not_confirmed")

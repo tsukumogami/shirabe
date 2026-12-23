@@ -41,18 +41,24 @@
 #      SHIRABE_KOTO_READ_TIMEOUT is held to it here. A whole --retry pass is
 #      held to PASS_SECS, half a minute under the ten minutes a caller's tool
 #      call can have, which leaves time to start up, stop a late retry and
-#      write the record: a retry that doesn't fit in what is left isn't started, and the
-#      next pass takes it first. Nothing waits this long unless an answer is
+#      write the record. A retry that doesn't fit in what is left isn't
+#      started, a question whose history read doesn't fit isn't looked at,
+#      and the next pass takes them first. Nothing waits this long unless an answer is
 #      owed. The try is stored before it runs, so a pass killed partway
 #      leaves the answer owed with the same retry, behind the others in the
 #      next pass. Only the question command's own exits are read, never
 #      koto's: 0 written, 7 already recorded, 10 still not recorded
 #      (its cause kept, and a longer --read-timeout its new retry carries, so
 #      the next attempt has it), 6 the write's outcome unknown, anything else a
-#      failure. Every one but 0 and 7 keeps the row as owed. When the retry
-#      already asked for a longer read and nothing longer is left to ask, the
-#      row turns needs_person: it is still retried, and its Next asks the
-#      owner to act, since repeating it may never be enough.
+#      failure. Every one but 0 and 7 keeps the row as owed, but for two
+#      that repeating can't be counted on to get past, where the row turns
+#      needs_person and its Next asks the owner to act:
+#        - the combined read fell short and a longer one wouldn't help (the
+#          error's combined_read, or a retry stopped here after the longest
+#          time an answer's can have). It is still retried.
+#        - the pick can't be recorded any more: `answer` takes one only in
+#          the turn it was made in (exit 1, field turn), with a person there
+#          (exit 9). It isn't run again (shirabe#2601).
 #   4. after 0 or 7, the same bounded history read must show the question
 #      closed with an answer before the row leaves; a read that fails leaves
 #      it `unconfirmed`, and the next attempt starts again at 1. If koto
@@ -91,7 +97,8 @@
 #
 # Environment: KOTO_BIN (default koto), SHIRABE_BIN (default shirabe),
 # OWED_ANSWER_STORED_SET (default state-stored-set.sh beside this script),
-# CLAUDE_CODE_SESSION_ID (the harness session this runs in), and HOME.
+# CLAUDE_CODE_SESSION_ID (the harness session this runs in), HOME, and
+# OWED_ANSWER_PASS_SECS (the suite's, for a shorter pass).
 #
 # Requires: bash 3.2+, jq, koto, shirabe (for a retry).
 set -uo pipefail
@@ -116,7 +123,7 @@ MODE="" SESSION="" FILE="" LABEL="" IDENTITY="" HOLDER="" JSON=0 REASON=""
 READ_SECS=10 RETRY_SECS=""
 # When one --retry pass's last read has to be over, and whether the pass has
 # run a retry yet.
-PASS_SECS=570 RAN=0
+PASS_SECS=${OWED_ANSWER_PASS_SECS:-570} RAN=0
 setmode() { [ -z "$MODE" ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -140,7 +147,7 @@ while [ $# -gt 0 ]; do
     shift 2
 done
 [ -n "$MODE" ] && [[ $SESSION =~ $RE_SESSION ]] || usage
-rd_valid_secs "$READ_SECS" && { [ -z "$RETRY_SECS" ] || rd_valid_secs "$RETRY_SECS"; } || usage
+rd_valid_secs "$READ_SECS" && rd_valid_secs "$PASS_SECS" && { [ -z "$RETRY_SECS" ] || rd_valid_secs "$RETRY_SECS"; } || usage
 [ -z "$IDENTITY" ] || [[ $IDENTITY =~ $RE_IDENTITY ]] || usage
 [ -z "$HOLDER" ] || [[ $HOLDER =~ $RE_SESSION ]] || usage
 case "$MODE" in
@@ -193,22 +200,26 @@ rows() {
 }
 
 # The Next line a person reads in the reconcile report, by state.
-next_line() { # next_line <state> <label>
+next_line() { # next_line <state> <label> [turn]
     case "$1" in
         waiting_session)
             printf 'nothing to do while the session you answered in is open: your answer (%s) is kept and that session records it; if that session has ended, you are asked again through /shirabe:pending' "$2" ;;
         withdrawn)
             printf 'koto shows this question withdrawn while your answer (%s) was owed: tell the coordinator whether your answer still stands' "$2" ;;
         needs_person)
-            printf 'your answer (%s) is kept but could not be recorded: koto first has to confirm that the question was asked on this computer, and that check does not finish. Run "koto owner trust" on this computer: it creates a key that signs your answers, so the check is no longer needed and your answer is recorded at the next try' "$2" ;;
+            if [ "${3:-}" = turn ]; then
+                printf 'your answer (%s) is kept but can no longer be recorded, because a choice is recorded only in the turn you make it: ask the coordinator to put the question to you again' "$2"
+            else
+                printf 'your answer (%s) is kept but could not be recorded: koto first has to confirm that the question was asked on this computer, and that check does not finish. Ask the coordinator to set up a signing key here: it asks you to approve the key, which proves your answers come from you and makes the check unnecessary, and then may have to ask you this question once more' "$2"
+            fi ;;
         *)
             printf 'nothing to do: your answer (%s) is kept and will be recorded when koto answers' "$2" ;;
     esac
 }
 
-write_row() { # write_row <identity> <who> <state> <label>
+write_row() { # write_row <identity> <who> <state> <label> [turn]
     OWED_ANSWER_WRITER=1 bash "$STORED_SET" --session "$SESSION" --work "$1" --kind owed-answer --who "$2" \
-        --next "$(next_line "$3" "$4")" > /dev/null
+        --next "$(next_line "$3" "$4" "${5:-}")" > /dev/null
 }
 drop_row() { # drop_row <identity>: 0 gone (or never there), else failed
     OWED_ANSWER_WRITER=1 bash "$STORED_SET" --session "$SESSION" --done "$1" --kind owed-answer > /dev/null 2> "$T/drop.err" && return 0
@@ -274,24 +285,25 @@ fact() {
 }
 
 # save_key <identity> <holder> <state>: the stored retry with this attempt's
-# tries and cause.
+# tries and cause, and in `needs` why a person is needed (NEEDS).
 save_key() {
-    jq -c --argjson tries "$TRIES" --arg c "$CAUSE" --arg s "$3" --arg t "$(rd_now)" \
-        '.tries = $tries | .cause = $c | .state = $s | .last_try = $t' "$T/key.json" > "$T/key.next" \
+    jq -c --argjson tries "$TRIES" --arg c "$CAUSE" --arg s "$3" --arg t "$(rd_now)" --arg n "$NEEDS" \
+        '.tries = $tries | .cause = $c | .state = $s | .last_try = $t | .needs = $n' "$T/key.json" > "$T/key.next" \
         && ctx_put "$2" "$(key_of "$1")" "$T/key.next"
 }
 
 # by_last_try: "<identity> TAB <holder>" lines in, the one tried longest ago
 # first (never tried before all), so one slow answer can't keep a pass from
-# reaching the others.
+# reaching the others. Each comes out with its stored state as a third field.
 by_last_try() {
-    local id h at
+    local id h at st
     while IFS="$(printf '\t')" read -r id h; do
-        at=""
+        at="" st=""
         if [[ $id =~ $RE_IDENTITY ]] && [[ $h =~ $RE_SESSION ]] && ctx_get "$h" "$(key_of "$id")" "$T/key.json"; then
             at=$(jq -r '.last_try // ""' "$T/key.json" 2> /dev/null)
+            st=$(jq -r '.state // ""' "$T/key.json" 2> /dev/null)
         fi
-        printf '%s\t%s\t%s\n' "${at:-0}" "$id" "$h"
+        printf '%s\t%s\t%s\t%s\n' "${at:-0}" "$id" "$h" "${st:-owed}"
     done | LC_ALL=C sort -s -t "$(printf '\t')" -k1,1 | cut -f2-
 }
 
@@ -309,11 +321,28 @@ adopt_read_time() {
     return 0
 }
 
-# attempt <identity> <holder>: one attempt, its fact in
-# $T/fact.json.
+# person_needed <output> <exit> <seconds asked for>: why repeating this retry
+# can't be counted on: `turn`, `read`, or nothing when it can.
+person_needed() {
+    case "$2" in
+        1) printf '%s' "$1" | jq -r 'if (.error // .).field == "turn" then "turn" else empty end' 2> /dev/null ;;
+        9) echo turn ;;
+        10) printf '%s' "$1" | jq -r '(.error // .).combined_read // empty | select(.retry_secs <= .had_secs) | "read"' 2> /dev/null ;;
+        # Stopped here, it says nothing itself. 575 is the most retry_secs gives.
+        124) [ -n "$RETRY_SECS" ] || [ "$3" -lt 575 ] || echo read ;;
+    esac
+}
+
+# attempt <identity> <holder> [state]: one attempt, its fact in
+# $T/fact.json. The state is the stored one, for a question this pass has no
+# time to look at.
 attempt() {
-    local id=$1 holder=$2 label from hs rc out secs left was argv=() a
-    TRIES=0 CAUSE=""
+    local id=$1 holder=$2 label from hs rc out secs asked left was argv=() a
+    TRIES=0 CAUSE="" NEEDS=""
+    if [ $((SECONDS + READ_SECS)) -gt "$PASS_SECS" ]; then
+        fact "${3:-owed}" "not tried in this pass, which had no time left for it; the next one takes it first"
+        return
+    fi
     if ! lock "$id"; then
         fact owed "another attempt on this question is running"
         return
@@ -332,7 +361,7 @@ attempt() {
         *) unlock; fact not_verified "its stored retry could not be read from $holder"; return ;;
     esac
     TRIES=$(jq -r '.tries // 0' "$T/key.json") CAUSE=$(jq -r '.cause // ""' "$T/key.json")
-    label=$(jq -r '.label // ""' "$T/key.json")
+    label=$(jq -r '.label // ""' "$T/key.json") NEEDS=$(jq -r '.needs // ""' "$T/key.json")
     # 1. Does koto hold it already?
     history "$id"
     if [ "$H_OK" = 0 ]; then unlock; fact not_verified "$H_WHY"; return; fi
@@ -352,11 +381,21 @@ attempt() {
         fi
         return
     fi
+    was=$(jq -r '.state // "owed"' "$T/key.json")
+    [ "$was" = needs_person ] || was=owed
+    # A pick that can't be recorded any more isn't run again.
+    if [ "$was" = needs_person ] && [ "$NEEDS" = turn ]; then
+        unlock; fact needs_person "tell the owner: $(next_line needs_person "$label" turn)"; return
+    fi
     # 2. Who may run it.
     from=$(jq -r '.owed.retry_from // ""' "$T/key.json")
     if [ "$from" != any ]; then
         hs=$(jq -r '.owed.harness_session // ""' "$T/key.json")
         if [ -z "$hs" ] || [ "${CLAUDE_CODE_SESSION_ID:-}" != "$hs" ]; then
+            # What the owner was asked to do still stands.
+            if [ "$was" = needs_person ]; then
+                unlock; fact needs_person "its retry waits on the session the owner answered in"; return
+            fi
             [ "$(jq -r '.state // ""' "$T/key.json")" = waiting_session ] || {
                 save_key "$id" "$holder" waiting_session && write_row "$id" "$holder" waiting_session "$label"; }
             unlock; fact waiting_session; return
@@ -369,8 +408,7 @@ attempt() {
         unlock; fact not_verified "its stored retry is not a shirabe question answer or settle of $id"; return
     fi
     secs=${RETRY_SECS:-$(retry_secs "${argv[@]:2}")}
-    was=$(jq -r '.state // "owed"' "$T/key.json")
-    [ "$was" = needs_person ] || was=owed
+    asked=$secs
     # What the pass has left, less the confirming read.
     left=$((PASS_SECS - READ_SECS - SECONDS))
     if [ "$secs" -gt "$left" ]; then
@@ -394,18 +432,16 @@ attempt() {
         *) CAUSE="the retry exited $rc" ;;
     esac
     if [ "$rc" != 0 ] && [ "$rc" != 7 ]; then
-        # A longer read was asked for already, and there is none longer to
-        # ask for: a person has to know.
-        if [ "$was" = owed ] && { [ "$rc" = 10 ] || { [ "$rc" = 124 ] && [ -z "$RETRY_SECS" ]; }; } \
-            && [[ " ${argv[*]} " = *" --read-timeout "* ]] \
-            && [ "$(jq -r '.owed.retry[]?' "$T/key.json")" = "$(printf '%s\n' "${argv[@]}")" ] \
-            && write_row "$id" "$holder" needs_person "$label"; then
-            was=needs_person
+        # Repeating it may never be enough: a person has to know.
+        a=$(person_needed "$out" "$rc" "$asked")
+        if [ -n "$a" ] && { [ "$was" != needs_person ] || [ "$NEEDS" != "$a" ]; } \
+            && write_row "$id" "$holder" needs_person "$label" "$a"; then
+            was=needs_person NEEDS=$a
         fi
         save_key "$id" "$holder" "$was"
         unlock
         if [ "$was" = needs_person ]; then
-            fact needs_person "tell the owner: $(next_line needs_person "$label")"
+            fact needs_person "tell the owner: $(next_line needs_person "$label" "$NEEDS")"
         else
             fact owed
         fi
@@ -448,12 +484,12 @@ retry)
         jq -r '"\(.item)\t\(.who)"' "$T/rows" > "$T/unsorted" || die "jq failed"
         by_last_try < "$T/unsorted" > "$T/targets"
     fi
-    while IFS="$(printf '\t')" read -r ID H; do
+    while IFS="$(printf '\t')" read -r ID H ST; do
         [ -n "$ID" ] || continue
         if ! [[ $ID =~ $RE_IDENTITY ]] || ! [[ $H =~ $RE_SESSION ]]; then
             fact not_verified "the row's question or session is unreadable"
         else
-            attempt "$ID" "$H"
+            attempt "$ID" "$H" "$ST"
         fi
         if [ "$JSON" = 1 ]; then
             jq -c --arg id "$ID" '. + {identity: $id}' "$T/fact.json"

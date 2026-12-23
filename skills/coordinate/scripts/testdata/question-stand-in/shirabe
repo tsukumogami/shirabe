@@ -20,7 +20,8 @@
 #       retry-exit (0 by default). 0 closes history/<identity>.json as
 #       answered; 7 is already answered; 10 prints the not_recorded error
 #       with cause koto_timeout and retry_from any, its retry argv from
-#       retry-next when that file holds one.
+#       retry-next when that file holds one, and its combined_read from
+#       retry-read; 1 prints a refusal whose field retry-field holds.
 set -uo pipefail
 [ -n "${KOTO_STORE:-}" ] || { echo "shirabe stub: KOTO_STORE is not set" >&2; exit 9; }
 printf '%s\n' "$*" >> "$KOTO_STORE/shirabe-calls"
@@ -74,9 +75,12 @@ case "${2:-}" in
             7) jq -nc --arg q "$id" '{v: 1, error: {code: "already_answered", identity: $q}}' ;;
             10) next=null
                 [ ! -f "$D/retry-next" ] || next=$(cat "$D/retry-next")
-                jq -nc --arg q "$id" --argjson next "$next" '{v: 1, error: {code: "not_recorded", recorded: false, owed: true, identity: $q,
+                read=null
+                [ ! -f "$D/retry-read" ] || read=$(cat "$D/retry-read")
+                jq -nc --arg q "$id" --argjson next "$next" --argjson read "$read" '{v: 1, error: ((if $read then {combined_read: $read} else {} end) + {code: "not_recorded", recorded: false, owed: true, identity: $q,
                    cause: {code: "koto_timeout", message: "koto did not answer in time"},
-                   retry: ($next // ["shirabe", "question", "answer", $q, "--in", "stand-in"]), retry_from: "any"}}' ;;
+                   retry: ($next // ["shirabe", "question", "answer", $q, "--in", "stand-in"]), retry_from: "any"})}' ;;
+            1) [ ! -f "$D/retry-field" ] || jq -nc --arg q "$id" --arg f "$(cat "$D/retry-field")" '{v: 1, error: {code: "refused", field: $f, identity: $q}}' ;;
             *) ;;
         esac
         exit "$rc"

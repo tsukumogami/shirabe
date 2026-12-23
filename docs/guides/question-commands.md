@@ -141,7 +141,9 @@ answers, or at once when the message says so; the person isn't asked again. What
   When the combined read was what fell short, the retry also carries
   `--read-timeout` with four times the seconds that read had (540 at most),
   since a plain repeat would stop at the same place, and the message says how
-  long to allow the command. A `SHIRABE_KOTO_READ_TIMEOUT` above 540 is kept
+  long to allow the command. The error then also carries `combined_read`:
+  `had_secs`, and `retry_secs`, which is the same number when a longer read
+  wouldn't help. A `SHIRABE_KOTO_READ_TIMEOUT` above 540 is kept
   instead, with no flag on the retry. koto may still end its walk of the tree early
   whatever it is given (tsukumogami/koto#1038). A retry that comes back in
   part again repeats with the same time, and enrolling an owner key on this

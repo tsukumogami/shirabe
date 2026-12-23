@@ -151,8 +151,10 @@ impl ReadTime {
 /// shell line), and who can run it (`retry_from`: `any` process, or only one
 /// in the harness session named in `harness_session`). `read_time` is set when
 /// koto's combined read was what fell short, and the message then says whether
-/// the retry gives it longer and how long to allow. `fields` are the command's
-/// own (`in`, `call`, `chosen`, ...).
+/// the retry gives it longer and how long to allow. The error then carries
+/// `combined_read` too (`had_secs`, and `retry_secs`, the same when a longer
+/// read wouldn't help), so a caller can tell this read from any other that
+/// stopped. `fields` are the command's own (`in`, `call`, `chosen`, ...).
 fn not_recorded(
     what: &str,
     identity: Option<&str>,
@@ -184,6 +186,12 @@ fn not_recorded(
         "cause".into(),
         json!({"code": cause.code, "message": cause.message}),
     );
+    if let Some(r) = read_time {
+        f.extra.insert(
+            "combined_read".into(),
+            json!({"had_secs": r.had, "retry_secs": r.retry}),
+        );
+    }
     f.extra.insert("retry".into(), json!(retry));
     f.extra.insert("retry_command".into(), json!(line));
     f.extra.insert("retry_from".into(), json!(retry_from));

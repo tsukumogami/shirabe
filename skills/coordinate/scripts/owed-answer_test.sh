@@ -198,13 +198,64 @@ eq "  ... but a retry that differs in anything else is not" "1 540" "$(key "$QA"
 echo "== no longer read left to ask for =="
 jq -c '.error.retry + ["--read-timeout", "540"]' "$T/err.json" > "$D/retry-next"
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "another read that stops says nothing about the combined one" owed "$(jq -r .state <<<"$f")"
+echo '{"had_secs": 135, "retry_secs": 540}' > "$D/retry-read"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "  ... nor does a combined read a longer one may help" owed "$(jq -r .state <<<"$f")"
+echo '{"had_secs": 540, "retry_secs": 540}' > "$D/retry-read"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 eq "an answer the longest read can't record needs a person" needs_person "$(jq -r .state <<<"$f")"
-case "$(next_of "$QA")" in *"koto owner trust"*) ok "  ... its row says what they can do" ;; *) bad "  ... its row says what they can do" "$(next_of "$QA")" ;; esac
+case "$(next_of "$QA")" in *"Ask the coordinator to set up a signing key"*) ok "  ... its row says what they can do" ;; *) bad "  ... its row says what they can do" "$(next_of "$QA")" ;; esac
+before=$(rows; next_of "$QA")
+f=$(CLAUDE_CODE_SESSION_ID=h-other retry)
+eq "  ... and still does from another harness session" "needs_person $before" "$(jq -r .state <<<"$f") $(rows; next_of "$QA")"
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry --retry-deadline 1)
 eq "  ... and still does after a reconcile pass's short attempt" needs_person "$(jq -r .state <<<"$f")"
-rm -f "$D/retry-exit" "$D/retry-next"
+rm -f "$D/retry-exit" "$D/retry-next" "$D/retry-read"
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 eq "  ... until a retry records it" "recorded []" "$(jq -r .state <<<"$f") $(rows)"
+# A read time set past the flag's 540 puts no flag on the retry.
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+echo 10 > "$D/retry-exit"
+echo '{"had_secs": 600, "retry_secs": 600}' > "$D/retry-read"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner SHIRABE_KOTO_READ_TIMEOUT=600 retry)
+eq "a read already past the flag's longest needs a person too" needs_person "$(jq -r .state <<<"$f")"
+rm -f "$D/retry-exit" "$D/retry-read"
+bash "$OA" --session "$SR" --end "$QA" --reason "the suite's" > /dev/null 2>&1
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+echo 6 > "$D/retry-delay"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner SHIRABE_KOTO_READ_TIMEOUT=600 OWED_ANSWER_PASS_SECS=5 retry --read-deadline 2)
+eq "  ... as does one this script had to stop" needs_person "$(jq -r .state <<<"$f")"
+rm -f "$D/retry-delay"
+
+echo "== a pick that can't be recorded any more =="
+for how in "1 turn" "9 none"; do
+    fresh
+    err_file "$QA" harness_session h-owner
+    bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+    hist "$QA" true
+    echo "${how% *}" > "$D/retry-exit"
+    echo "${how#* }" > "$D/retry-field"
+    f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+    eq "a pick refused for its turn needs a person (exit ${how% *})" needs_person "$(jq -r .state <<<"$f")"
+    case "$(next_of "$QA")" in *"put the question to you again"*) ok "  ... its row says it is asked again" ;; *) bad "  ... its row says it is asked again" "$(next_of "$QA")" ;; esac
+    f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+    eq "  ... and it isn't run again" "needs_person 1" "$(jq -r .state <<<"$f") $(answers)"
+    hist "$QA" false answered
+    f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+    eq "  ... but leaves once koto shows the question answered" "already_answered []" "$(jq -r .state <<<"$f") $(rows)"
+done
+fresh
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+echo 1 > "$D/retry-exit"
+echo key > "$D/retry-field"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "a refusal over anything else stays owed" owed "$(jq -r .state <<<"$f")"
+rm -f "$D/retry-exit" "$D/retry-field"
 
 echo "== several slow answers in one pass =="
 # Each may take 545 of the pass's 570 seconds, and the first takes 20.
@@ -286,6 +337,18 @@ exec "$HERE/testdata/koto" "\$@"
 EOF
 chmod +x "$T/slow/koto"
 hist "$QA" true
+# Each of three questions' reads takes 3 of a pass's 8 seconds.
+for q in "$QB" raiser-a/000000000004; do
+    err_file "$q" any
+    bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+    hist "$q" true
+done
+s0=$SECONDS
+f=$(KOTO_BIN="$T/slow/koto" OWED_ANSWER_PASS_SECS=8 retry --read-deadline 3)
+took=$((SECONDS - s0))
+eq "a pass with no time for a question's read leaves it for the next" "2 1" "$(jq -r 'select(.reason == "timed out after 3s") | 1' <<<"$f" | grep -c .) $(jq -r 'select(.reason | startswith("not tried")) | 1' <<<"$f" | grep -c .)"
+[ "$took" -le 11 ] && ok "  ... so many slow reads can't outlast it" || bad "  ... so many slow reads can't outlast it" "took ${took}s"
+for q in "$QB" raiser-a/000000000004; do bash "$OA" --session "$SR" --end "$q" --reason "the suite's" > /dev/null 2>&1; done
 f=$(KOTO_BIN="$T/slow/koto" retry --read-deadline 1)
 eq "a history read past its deadline is unknown" "not_verified timed out after 1s" "$(jq -r '"\(.status) \(.reason)"' <<<"$f")"
 eq "  ... the row as it was, nothing written" "0 $before" "$(answers) $(bash "$T/stored-set" --list | jq -c .work)"

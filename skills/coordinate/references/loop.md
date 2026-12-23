@@ -509,9 +509,23 @@ write. Two attempts close together, one from the turn and one from a pass,
 make one write: each takes a lock on the question, and the second finds it
 answered. A retry that keeps failing leaves the row standing, its tries and
 last cause in the reconcile report's Ongoing rows, with a Next line saying the
-owner has nothing to do. Once a retry has asked for the longest read there is
-and still isn't recorded, the row reads `needs_person`: the report lists it as
-blocked on the owner, its Next says what they can do, and the retries go on.
+owner has nothing to do. When repeating the retry may never be enough, the row
+reads `needs_person` instead, and the report lists it as blocked on the owner,
+its Next saying which of two things happened. Tell the owner, and act in a
+turn they start:
+
+- koto's combined read fell short and a longer one wouldn't help. The retries
+  go on, but a signing key on this computer makes that read unnecessary. Run
+  `koto owner trust`: it creates nothing yet, exits 2 with
+  `owner_turn_required`, and prints the question to `ask`. Put that to the
+  owner with the question tool, and on their Yes run it again with `--prompt
+  <harness session id>/<call id>/<position>`. Then run `--retry` once more.
+- the choice was made in an earlier turn, and `shirabe question answer` takes
+  one only in the turn it was made in, so the retry isn't run again. The first
+  case ends here too once the key is there, since the owner approved it in a
+  later turn. End the row with `owed-answer.sh --end <identity> --reason
+  <why>` and present the question again, saying why.
+
 One wait turn's retries take ten minutes at most, so allow the call that long;
 a retry that doesn't fit is left for the next wait, which takes it first. Never re-run the command by hand, and never ask the
 owner again while the row stands.
@@ -519,8 +533,8 @@ owner again while the row stands.
 An answer's retry belongs to the session the owner answered in: koto takes it
 only from that harness session, and the retry in any other session is not run
 (the row says it waits on that session). The owner is asked a question twice
-in one case only: the session they answered in has ended with the answer
-still owed. Then end the row with `owed-answer.sh --end <identity> --reason
+in two cases only: the second one above, and when the session they answered in
+has ended with the answer still owed. Then end the row with `owed-answer.sh --end <identity> --reason
 <why>` and present the question again in a turn the owner starts, saying their
 earlier answer couldn't be recorded. A settle's retry runs from any session.
 A question koto shows withdrawn while an answer was owed keeps its row,

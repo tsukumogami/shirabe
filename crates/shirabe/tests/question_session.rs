@@ -1845,6 +1845,11 @@ fn a_combined_read_koto_ended_early_names_a_retry_that_records_the_answer() {
     assert!(msg.contains("koto owner trust"), "{msg}");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--read-timeout 320"), "{e}");
+    assert_eq!(
+        e["combined_read"],
+        json!({"had_secs": 80, "retry_secs": 320}),
+        "{e}"
+    );
     retry_of(&s, &c, &e).success();
     assert_eq!(the_answer(&s), the_quick_answer());
 }
@@ -1860,6 +1865,11 @@ fn a_longer_read_that_still_leaves_the_question_out_is_owed_and_repeats() {
     let e = not_recorded(&s, &mut c, "koto_partial");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--read-timeout 320"), "{e}");
+    assert_eq!(
+        e["combined_read"],
+        json!({"had_secs": 320, "retry_secs": 320}),
+        "{e}"
+    );
     s.write("fleet-needs", "0");
     retry_of(&s, &c, &e).success();
     assert_eq!(the_answer(&s), the_quick_answer());
