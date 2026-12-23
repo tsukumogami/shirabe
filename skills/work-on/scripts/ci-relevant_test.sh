@@ -66,6 +66,8 @@ RV="$SCRIPT_DIR/run-verification.sh"
 WORK_ON="$REPO_ROOT/skills/work-on/koto-templates/work-on.md"
 # shellcheck source=../../../scripts/lib/koto-gates.sh
 . "$REPO_ROOT/scripts/lib/koto-gates.sh"
+# shellcheck source=../../../scripts/lib/tool-words-testlib.sh
+. "$REPO_ROOT/scripts/lib/tool-words-testlib.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -439,6 +441,8 @@ case "$BODY" in
         pass "gate: the comment carries the name and link, mentions and markup neutralised" ;;
     *) fail "gate: the comment: $BODY" ;;
 esac
+printf '%s\n' "$BODY" > "$WORKDIR/comment-body"
+eq "gate: the comment names nothing of the toolkit and says nothing of a run" "" "$(tool_words "$WORKDIR/comment-body")"
 case "$BODY" in *@*|*'<img'*|*'#12'*) fail "gate: the comment still mentions, tags or references: $BODY" ;; *) pass "gate: no @, # reference or tag reaches the comment" ;; esac
 KEY=$(key_of g6 ci_outside_failures.txt)
 eq "gate: ci_outside_failures.txt records the check once, at the head, posted" 1 "$(grep -c "^$H1${TAB}Check coordinate scripts${TAB}evil _octocat.*${TAB}posted\$" <<<"$KEY")"
@@ -673,6 +677,11 @@ $STUBBED
     terminal: true
   verification_plan:
     terminal: true
+  # The hand-back every stop passes on its way to done_blocked; with
+  # nothing taken it passes at once, so the fixture passes straight through.
+  release_issue:
+    transitions:
+      - target: done_blocked
   done_blocked:
     terminal: true
     failure: true
@@ -698,6 +707,9 @@ Stand-in terminal.
 
 ## verification_plan
 Stand-in terminal.
+
+## release_issue
+Hand-back.
 
 ## done_blocked
 Blocked.

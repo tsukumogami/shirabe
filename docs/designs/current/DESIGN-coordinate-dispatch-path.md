@@ -18,9 +18,9 @@ decision: |
   non-overridable command gate reads the record for that holding. The wait
   state is a hub that routes to a request-leg path, whose leg a script picks,
   and a message path, and both land the report in one context key, which a
-  classification state reads through a shadow decider. A sealed inventory
-  state gates destruction on a content-based inventory of the worker's
-  instance.
+  classification state reads through a shadow decider. Teardown ends in one
+  ask of niwa (`niwa cleanup --json`) about the worker's instance, and niwa's
+  own answer gates the removal.
 rationale: |
   niwa dispatch takes longer than koto's 30-second action cap and its success
   launches a session nobody can un-launch, so it can't be a default_action;
@@ -209,23 +209,29 @@ guide asks for.
 gate and would carry the report-received step and the classification in one
 consultation.
 
-### Decision 7: How teardown proves an instance holds nothing unique
+### Decision 7: How teardown decides an instance may go
 
-**Chosen: a read-only inventory script, `teardown-inventory.sh`, run by the
-inventory state's action and read by its non-overridable gate,** which proves
-durability by content.
-For each branch whose head is on no remote it diffs the head's tree, over
-the paths the branch changed, against the squash merge commit of the pull
-request that landed it, or against the default branch when none did.
+**Chosen: ask niwa once, with `niwa cleanup --json`, and let its answer
+decide.** niwa already scans the instance for what exists nowhere else, and it
+answers removed, held (with the items it holds) or could not check. The
+teardown pass writes no inventory of its own: after the archive it asks, does
+one round of acts for the held items this run caused (a release on a merged
+pull request's proof, a push to the URL the row recorded, a commit of
+uncommitted work first, a stop of the unit's own session), asks again, and
+accounts for or keeps each item still held. No outcome goes to a person: every
+one ends on a record entry and the run goes on.
+
+*Alternative: a read-only inventory script of our own, sealed and read by a
+gate.* The first version of this design chose it, proving durability by
+content per branch. It duplicated niwa's scan, was slow on an instance of ten
+or eleven clones, and its `unique` verdict needed a `promote` state and a
+person to move work out by hand. It was removed by
+`DESIGN-coordinator-teardown-question.md`.
 
 *Alternative: ancestry (`git branch --no-merged`, `git log --not
 --remotes`).* A squash merge makes every finished branch look unmerged, so
 this reports finished work as unique and trains the coordinator to ignore the
 report.
-
-*Alternative: blob search (`git log --find-object`).* It proves a file's
-content exists somewhere on the default branch's history, not that the
-default branch holds it now, and it costs one history walk per file.
 
 ## Decision Outcome
 
@@ -233,13 +239,13 @@ The dispatch state stays one state whose work is one script and whose exit is
 one gate that reads the record. The wait path is `wait`, a hub that routes
 on the event the coordinator names, plus `leg_pick`, `wait_leg`,
 `take_report` and `classify_report`, whose two entry paths meet at a single
-report key, and `rebrief` for a worker that needs a fix. Four states cover
-the end of a worker's life: `teardown`, which stops the worker's session,
-`teardown_inventory`, which gates on the sealed inventory, and `destroy`,
-which that inventory opens, with `promote` between them when the instance
-still holds something. The record feature's template already names the step
-that stops a worker `teardown`, so that state keeps the name and the sealed
-inventory is `teardown_inventory`. Every gate that routes on a fact is non-overridable and reads something
+report key, and `rebrief` for a worker that needs a fix. The end of a
+worker's life is `teardown`, which stops the worker's session, then
+`teardown_handoff`, which seals the verdict the teardown agent is handed,
+`destroy`, where the agent runs `teardown-pass.sh run --cleanup`, and
+`teardown_confirm`, with `teardown_defect` as the one place a refusal goes.
+The record feature's template already names the step that stops a worker
+`teardown`, so that state keeps the name. Every gate that routes on a fact is non-overridable and reads something
 other than the coordinator's evidence: the record, a leg, or the instance.
 The classification is recorded in shadow beside the coordinator's answer,
 which routes.
@@ -258,7 +264,7 @@ All scripts live in `skills/coordinate/scripts/`, each covered by a `_test.sh`
 suite that builds its fixtures and stand-ins itself (a gate script shares the
 suite of the script that writes what it reads: `holding-recorded.sh` in
 `dispatch-worker_test.sh`, `report-source.sh` in `wait-target_test.sh`,
-`teardown-verdict.sh` in `teardown-inventory_test.sh`), on the model of
+`teardown-handoff.sh` in `teardown-handoff_test.sh`), on the model of
 `skills/execute/scripts/`. They're reached from the template through the
 declared `PLUGIN_ROOT` variable, never `${CLAUDE_PLUGIN_ROOT}`.
 
@@ -269,8 +275,8 @@ declared `PLUGIN_ROOT` variable, never `${CLAUDE_PLUGIN_ROOT}`.
 | `holding-recorded.sh` | the `dispatch` gate | Reads the record's holding for the topic in `dispatch_topic`: 0 `dispatched`, 1 none, 3 `dispatch-failed`, 4 `dispatching`, 2 the record unreadable or refusing the read |
 | `wait-target.sh` | the `leg_pick` and `wait_leg` actions | Picks the holding to watch; always prints a token and writes `wait_target` |
 | `report-source.sh` | the `take_report` gate | Refuses a message report for a topic with no holding or whose holding is bound to a leg (exit 1, back to the hub), and a leg report with no holding, from a leg other than the recorded one, or that isn't exactly the promoted result koto holds for the leg (exit 3, to the human) |
-| `teardown-inventory.sh` | the `teardown_inventory` action (`--seal`) | Per-repository durability verdict for one instance, sealed through the record feature's seal helper |
-| `teardown-verdict.sh` | the `teardown_inventory` gate, and `destroy`'s directive | Reads the sealed verdict only through the seal check; its read mode refuses after a directed transition |
+| `teardown-handoff.sh` | the `teardown_handoff` action (`--seal`), `destroy`'s directive (`read`) | Seals the teardown verdict for one worker: the topic, the instance, the job, the merged pull requests and the handoff comment, each re-read from GitHub. A unit whose holding carries result kind `report` is sealed by its handoff comment alone |
+| `teardown-pass.sh` | the teardown agent (`run --cleanup`), `teardown_confirm` | Re-reads the facts, archives, asks niwa once and acts on its answer; `confirm` re-reads the outcome |
 | `dispatch-common.sh` | the scripts above | Workspace-root lookup, topic slugging and the exact session match, the entry-point table reader, the one invocation builder, and the wrappers around the record feature's `record-holding.sh` and `coord-log.sh` |
 
 `skills/coordinate/references/entry-points.tsv` lists, per entry point, the
@@ -431,10 +437,9 @@ fields so the arms are mutually exclusive, as koto's compiler requires.
 | `take_report` | added | none | `report_present`: `context-matches` on `worker_report` for `\S`; `report_source_ok`: command, `report-source.sh` over `report_topic` and `report_source` | the record feature's `report_facts`, then `classify_report`, when `report_source_ok` exits 0 and `report_present` matches; `wait` when `report_source_ok` exits 1; `wait` on evidence `withdrawn` when it exits 0 and there's no text, or when it exits 2 (the record can't be read, as for a report that names no worker); the surface step when it exits 3 (a refused leg report: no holding for the topic, a leg other than the one the record names, or text that isn't the promoted result koto holds for the leg; the leg is spent and would never come back to the hub). Every edge back to `wait` clears `worker_report` and `report_topic`; the edge to the surface step clears `worker_report` and keeps `report_topic`, so the human is told which worker's leg it was |
 | `classify_report` | filled | none | none of its own; its decider inputs are gated by `report_facts`'s `report_input` and by `report_present` | `verify` on `done`; `rebrief` on `needs_fix`; the surface step on `blocked` |
 | `rebrief` | filled | none (agent runs `dispatch-worker.sh --rebrief`) | none | `wait` on evidence `sent`, clearing `worker_report` and `report_topic`; `pick_facts` on evidence `worker_gone` |
-| `teardown` | filled | none | none | `teardown_inventory` on evidence `stopped`; `record` on evidence `kept`, the worker staying, clearing `teardown_topic` |
-| `teardown_inventory` | added | `teardown-inventory.sh --seal`, which reads `teardown_topic` itself; non-polling, capture `TEARDOWN_SEAL` | `inventory_durable`: command, `teardown-verdict.sh gate`, which checks the stored verdict against the seal it reads from the log, and that the verdict covers the current `teardown_topic` | `destroy` when the sealed verdict is durable (exit 0); `promote` when it's unique (exit 1); the surface step on an error verdict or a seal that doesn't hold (exit 2 or 3), clearing `teardown_topic`. No `accepts` block: the state moves on gates alone |
-| `promote` | added | none | none | `teardown_inventory` on evidence `promoted` (re-entering runs the inventory again); the surface step on evidence `escalate`, clearing `teardown_topic` |
-| `destroy` | added | none | none | `record` on evidence `destroyed` or `handed_over`; the surface step on evidence `refused`. All three clear `teardown_topic` |
+| `teardown` | filled | none | none | `teardown_handoff` on evidence `stopped` (a stopped worker whose instance is already gone reads as removed); `record` on evidence `kept`, the worker staying, clearing `teardown_topic` |
+| `teardown_handoff` | added | `teardown-handoff.sh --seal`, which reads `teardown_topic` itself; non-polling | `handoff_verdict`: command, `coord-verdict.sh` over the state's sealed verdict | `destroy` on a sealed verdict; `teardown_defect` on a refusal, which includes a topic the locator says is not a dispatch topic |
+| `destroy` | added | none | none | `teardown_confirm` on evidence `destroyed`; `record` on `live`, `kept` or `retry`; `teardown_defect` on `defect` |
 
 **Why a message can't stand in for a leg.** Every route into `take_report`
 writes `report_topic`, from `wait`'s `unit` on the message path and from
@@ -461,8 +466,8 @@ and from `rebrief`'s `sent`) clear `worker_report` and `report_topic`. So
 `report_present` never passes on the previous round's text and never loses
 this round's. `teardown_topic` is written only by `wait`'s `retire` edge and
 cleared on every edge that leaves the teardown states (`teardown`'s `kept`,
-`teardown_inventory` to the surface step, `promote`'s `escalate`, and every
-`destroy` edge), so a later entry can't inventory or destroy a worker an
+`teardown_handoff` to `teardown_defect`, and every `destroy` and
+`teardown_confirm` edge), so a later entry can't tear down a worker an
 earlier retire named.
 
 **A leg is read once.** A leg's result can't change after it resolves, and a
@@ -528,135 +533,39 @@ submits `sent`. When the worker's session is gone, it submits `worker_gone`
 and the unit goes back through `pick_facts` and `pick` under a new topic, as the prose skill's
 failure branch says.
 
-### The teardown inventory
+### The teardown ask
 
 Teardown starts when the coordinator submits `event: retire` on `wait` with
 the worker's topic as `unit`; that edge writes `teardown_topic` and enters
 `teardown`. Its directive has the coordinator check the worker is finished,
 ask it the two questions, stop the worker's session by its id, through the
 harness's stop form that keeps the session's job directory, and submit
-`stopped`, or `kept` when the worker stays, which goes to `record`. A gate
-runs when its state is entered, so the stop has to happen in a state before
-the one that inventories: nothing then writes to the instance between the
-inventory and the destroy. `teardown_inventory`'s action runs
-`teardown-inventory.sh --seal`, which reads `teardown_topic`, finds the
-worker's instance directory by the topic's whole session name in `niwa list
---json`, and reads every clone under it without running anything the clone
-could have configured. It never runs `git status` or `git fetch` in a clone:
-status runs clean and process filters, so a worker's filter can make a change
-vanish from it, and recurses into submodules with their own config; a fetch
-runs the clone's URL rewrites, transports and credential helpers. It reads
-plumbing (`ls-files`, `ls-tree`, `rev-list`, `cat-file`, `merge-base`,
-`diff-tree`, `reflog`) with fsmonitor, hooks, the pager, signature
-verification (which runs the clone's `gpg.program`) and every transport off,
-hashes the
-working tree's files itself with `hash-object --no-filters --stdin-paths`,
-reads origin's live refs with `ls-remote` against the github.com URL through
-`scripts/github-refs.sh` (the read reconcile shares: from `/` under the
-coordinator's own git config, with `gh auth git-credential` as the only
-credential source, so a private repository the gh login can read is read
-too, and a read that fails or runs late is an `error` for that clone with
-git's reason, never `durable`), and reads the trees it compares against
-from GitHub, one read per commit. For every clone:
+`stopped`, or `kept` when the worker stays, which goes to `record`. The stop
+comes before the handoff seal, so nothing writes to the instance between the
+verdict and the ask.
 
-1. Staged, uncommitted, deleted and untracked changes, from the index, HEAD's
-   tree and the working tree's own bytes, so a skip-worktree or
-   assume-unchanged entry hides nothing: any is `unique`.
-2. A stash: `unique`.
-3. Each local branch, local tag and detached HEAD with a commit on none of
-   origin's live refs, and each origin tracking ref whose branch is gone from
-   origin and that this clone pushed (its reflog says so), since that ref can
-   be the only thing holding a commit; any other tracking ref is someone
-   else's branch as last fetched and isn't the worker's. That rule depends
-   on the ref's log. A ref `git clone` created has no log file, which is
-   normal and reads as not pushed; counting it would count every bystander
-   branch deleted since the clone. (Measured on git 2.43: `git clone` writes
-   origin's tracking refs to packed-refs with no log, even with ref logging
-   on. That is why "an empty log means pushed", the obvious fix for a
-   missing log, is wrong.) A gone-from-origin ref whose log exists
-   but reads empty (expired or unreadable), or any such ref in a clone with
-   ref logging turned off, is an error rather than a guess. What remains
-   open reads as not pushed: a log file deleted by hand, a log that lost
-   only its push entry to partial expiry, or ref logging turned off for the
-   push and back on before the teardown. The empty-versus-missing
-   distinction was measured on the files ref backend; the reftable backend
-   (git 2.45 and later) hasn't been checked. A push to a remote other than origin, or by
-   URL, leaves no origin tracking ref: a local branch still reads unique
-   against origin, so the gap opens only when a worker pushed elsewhere and
-   then deleted its local branch, which is outside what the inventory can
-   prove. The paths it changed are the `diff-tree --no-renames`
-   paths from its merge base with the default branch. The comparison target
-   is the squash merge commit of the merged pull request whose head was that
-   branch (`gh pr list --head <branch> --state merged --json mergeCommit`),
-   and the default branch's head only when no merged pull request exists.
-   Comparing against the merge commit keeps a later change to the same paths
-   on the default branch from reading as unique work. Each path whose blob at
-   the tip matches the target's tree is `durable`; any other is `unique`, with
-   the paths listed.
-4. Submodules, clones nested in the working tree (an ignored directory
-   included) and linked worktrees inside the instance are inventoried as
-   clones of their own. Anything it can't classify (a bare repository, a
-   repository it can't read or whose git directory is outside the instance,
-   a clone with no github.com origin, a lookup that fails or times out) is an
-   error, never `durable`.
+`teardown_handoff`'s action runs `teardown-handoff.sh --seal`, which reads
+`teardown_topic`, locates the instance with `teardown-locate.sh` (exit 3 is a
+refusal: the topic isn't a dispatch topic; exit 5 is no instance, which reads
+as removed for a stopped worker as well as a removed one) and re-reads every
+fact from GitHub: the merged pull requests and the handoff comment. A unit
+that ended with no pull request seals on its handoff comment; a unit whose
+holding carries result kind `report` seals on its handoff comment alone, with
+no pull request on its row.
 
-A content filter (LFS, a line-ending conversion) makes the working tree's
-bytes differ from the index, so such a clone reads as unique: the safe
-direction, at the cost of a promote step. The read follows the one the
-reconcile feature's host checks use, and the two can share it once both land.
-
-It prints one line per repository, `durable <path> (vs <target>)` or
-`unique <path>: <why> (vs <target>)`, with every path relative to the
-instance and the target named (`merge <sha>` or `default <branch>`), and exits
-0 when all are durable, 1 when any is unique, 2 on an error. It writes nothing
-in the instance and destroys nothing.
-
-**The seal.** `koto next <session> --to <state>` moves a session without
-evaluating gates, and `overridable: false` doesn't stop it, so a gate alone
-can't guarantee `destroy` is reached only through a durable inventory. The
-`teardown_inventory` state therefore uses the seal pattern the record and
-reconcile features share, through one seal helper the record feature owns:
-the state's `default_action` runs `teardown-inventory.sh --seal`, which
-stores the verdict in context, keyed to the `teardown_inventory` state, and
-prints the bare token `sealed:<visit-seq>:<sha256>` of it, captured
-as `TEARDOWN_SEAL`; the gate checks that the stored verdict hashes to the
-seal, that the sequence number is the state's latest entry event, and that
-the verdict's topic is still `teardown_topic`. The action writes nothing in the
-instance and is safe to re-run, which is what koto asks of an action. It must
-finish within koto's 30 seconds, so each network read runs under its own
-short deadline, and a read that misses it makes that repository an error,
-never `durable`.
-
-An inventory that can't start doesn't fail the action. When `teardown_topic`
-is empty or isn't a topic, there's no workspace root, `niwa list` has no
-instance for the topic, or the instance directory is gone, the script seals
-an `error` verdict with `instance -` and exits 0, so the gate routes it to
-the surface step. A failed `default_action` runs no gates, and the state
-takes no evidence, so failing there would hold the run at the inventory for
-good. A read that may succeed on the next tick (`niwa list` or
-`teardown_topic` unreadable) still fails the action, so the tick retries it.
-
-Detection covers the skip that the seal can't prevent. `destroy`'s directive
-has the coordinator read the verdict through `teardown-verdict.sh read`
-before naming any command, and the reader refuses when `destroy` was entered
-by a directed transition (exit 4, koto#251) or when the latest
-`teardown_inventory` visit's verdict isn't sealed, durable and for the
-current topic. The coordinator then destroys nothing and submits `refused`,
-which goes to the surface step.
-
-When the verdict is unique the workflow moves to `promote`, where the
-coordinator promotes anything load-bearing into an issue comment or a pull
-request and submits `promoted`, which re-enters `teardown_inventory` and runs
-the inventory again, or `escalate` when something can't be moved. When it's
-durable the workflow moves to `destroy`, whose directive reads the verdict
-through `teardown-verdict.sh read` and names `niwa destroy <instance>` for
-the one instance the sealed verdict's `instance` line names, with `--force`
-only because of niwa#322 and only because the gate just passed, never `niwa
-reap` or any form that takes no target. The coordinator submits `destroyed`,
-or `handed_over` when the workspace's declared permissions reserve the
-destroy for a person; both go to `record`. On `handed_over` the record also
-gets a Side effects row whose target is `instance of <topic>`, never the
-instance path.
+`destroy` hands the sealed verdict to the teardown agent, which runs
+`teardown-pass.sh run --cleanup`. The pass re-reads the facts, carries the
+worker's open questions to the coordinator's session, writes the unit's
+file list to `coord/unit_files/<topic>` and its cost entry, archives the
+transcript and the worker's koto sessions, and asks niwa once about the one
+instance, `niwa cleanup --json`, with stdin from `/dev/null`. niwa's answer
+decides. Held items get one round of acts for what this run caused and one
+more ask; each item still held is accounted for (a merged pull request, a
+handoff comment, a cancellation) or kept, and unpushed commits are bundled
+into the archive before a forced ask discards them. The script never destroys
+the instance itself and never runs `niwa destroy`. The coordinator submits
+`destroyed` on exit 0, `live` on 3, `kept` on 4, `retry` on 5 and `defect`
+otherwise, and `destroyed` is accepted only once the holding's row is gone.
 
 ### Data flow
 
@@ -683,11 +592,11 @@ pick --(dispatch_topic)--> dispatch --(sent, holding_recorded exit 0)--> record
                                               blocked -> surface
 
     wait               --(event: retire, writes teardown_topic)--> teardown
-    teardown           --(stopped)--> teardown_inventory      --(kept)--> record
-    teardown_inventory --(sealed, durable)--> destroy         --(unique)--> promote
-                       --(error, or the seal fails)--> surface
-    promote            --(promoted)--> teardown_inventory     --(escalate)--> surface
-    destroy            --(destroyed, handed_over)--> record   --(refused)--> surface
+    teardown           --(stopped)--> teardown_handoff        --(kept)--> record
+    teardown_handoff   --(sealed)--> destroy                  --(refused)--> teardown_defect
+    destroy            --(destroyed)--> teardown_confirm      --(live, kept, retry)--> record
+                       --(defect)--> teardown_defect
+    teardown_confirm   --(confirmed)--> record                --(not confirmed)--> teardown_defect
 ```
 
 ### Tool declaration
@@ -724,12 +633,10 @@ record feature", since it fills that template's states.
    `rebrief` states,
    and the `--rebrief` mode; template compile and the
    repository's template checks.
-4. **Teardown.** `teardown-inventory.sh` with tests over fixture repositories
-   built in the test (a squash-merged branch whose paths the default branch
-   later changed, an unpushed change, a stash, a worktree on a detached HEAD, a
-   remote branch deleted without merging, a submodule), and its `--seal` mode
-   against the record feature's seal helper; the `teardown`,
-   `teardown_inventory`, `promote` and `destroy` states.
+4. **Teardown.** `teardown-handoff.sh` and `teardown-pass.sh` with tests
+   against stand-ins for niwa, Claude Code, gh and koto, and the seal against
+   the record feature's seal helper; the `teardown`, `teardown_handoff`,
+   `destroy`, `teardown_confirm` and `teardown_defect` states.
 5. **Skill text and evals.** The thin SKILL.md's pointers to the new states,
    Known Limitations, and evals for a brief rendered with both channels, a
    dispatch refused to leave the state without a holding, and a report
@@ -773,28 +680,25 @@ accepted for opted-in users and stated here.
 GitHub, `leg_result` reads a leg whose result only the bound session's
 terminal tick can promote, `report_source_ok` reads the reporting topic's
 return path from the record and, for a leg report, the leg's result from
-koto, and `inventory_durable` reads the sealed inventory of the instance's
-repositories. A coordinator could still write a holding row by hand; the gate
+koto, and `handoff_verdict` reads the sealed teardown verdict. A coordinator could still write a holding row by hand; the gate
 would pass, and reconcile's `niwa list` read is what catches a row with no
 worker behind it. That residual is accepted: the gate's job is to stop an
 omission, and a forged row is not an omission.
 
-**Destruction is targeted, follows a stop, and reads before it writes.** The
-worker's session is stopped in `teardown`, a state before
-`teardown_inventory`, so nothing
-writes to the instance between the verdict and the destroy. `stopped` is the
-coordinator's evidence, not a fact the gate reads; the ordering is what the
-state split guarantees. The inventory writes nothing in the
-instance, treats anything it can't classify as an error, and
-never reports it durable. The destroy names one instance found by the topic's
-whole session name, never a sweep, and `--force` is tied to a passing
-inventory. Stopping a session uses the harness's stop form by id, never a form
-that deletes its job directory.
+**Destruction is targeted, follows a stop, and is niwa's call.** The
+worker's session is stopped in `teardown`, a state before `teardown_handoff`,
+so nothing writes to the instance between the verdict and the ask. `stopped`
+is the coordinator's evidence, not a fact the gate reads; the ordering is what
+the state split guarantees. The ask names one instance found by the topic's
+whole session name, never a sweep, and niwa's own scan decides whether it may
+go: the pass reads no clone itself, never runs `git status` or `git fetch` in
+one, and never forces a removal it can't account for. Stopping a session uses
+the harness's stop form by id, never a form that deletes its job directory.
 
 **Public record.** The holding carries a topic, repository, entry point,
 flags, phase, date and a koto request id, and never a session id, instance
-path or job id. Inventory lines are relative to the instance, so promoting one
-into an issue comment names no host path. A roadmap record in a public
+path or job id. The unit's file list is kept relative to its repository, so naming one in an
+issue comment names no host path. A roadmap record in a public
 repository names no private repository, path or issue.
 
 ## Consequences
@@ -836,17 +740,19 @@ quiet-worker check bounds how long a resolved leg can go unread.
   leg resolves, readable with `koto request watch`; the workflow doesn't watch
   for it yet, so the coordinator reads a resolved leg on its next tick, which a
   message, a notification, or the quiet-worker check triggers.
-- **niwa#322, destroy refuses squash-merged branches.** `--force` is needed
-  and is passed only after the inventory proves durability.
+- **niwa#322, destroy refuses squash-merged branches.** The teardown pass
+  first passed `--force` after its own inventory proved durability; it now
+  asks `niwa cleanup --json` and lets niwa's answer decide, quoting niwa's
+  words as data in a reason, with the instance left in place on a refusal
+  (shirabe#2451).
 - **One topic per worker.** koto session names are machine-wide, so a second
   worker on a live topic is refused as an origin mismatch;
   `dispatch-worker.sh` refuses the topic first.
 - **koto#251, a directed transition skips gates.** koto 0.13.0's `koto next
   --to` moves a session past any gate, non-overridable ones included. Until
   it's fixed, the shared seal helper is the interim detection: the
-  `teardown_inventory` state seals its inventory and `destroy`'s reader
-  refuses to destroy on a directed entry, which the coordinator answers with
-  `refused`. The dispatch and wait gates have no seal, so a `--to` past
+  `teardown_handoff` state seals its verdict and `destroy`'s reader refuses on
+  a directed entry, which the coordinator answers with `defect`. The dispatch and wait gates have no seal, so a `--to` past
   `holding_recorded` leaves a missing holding for reconcile to find.
 - **Session names aren't predictable (niwa#325).** niwa appends a random
   token to `--name` and doesn't report the launched handle machine-readably,
@@ -864,3 +770,12 @@ what no longer holds.
 The holding's reader and writer are `state-holding.sh` over the session's
 `record/holdings` key, in place of the record body this design reads and
 writes.
+
+## Amendment — coordinator teardown question
+
+The teardown described by the first version of this design no longer exists.
+There is no inventory script, no `promote` state, no `teardown-verdict.sh` and
+no route to a person: Decision 7, the teardown states and the data flow above
+now describe the cleanup-ask teardown, and `DESIGN-coordinator-teardown-question.md`
+carries the reasoning. A holding's result kind (`pr` or `report`) lets a
+report-only unit retire on its handoff comment alone.

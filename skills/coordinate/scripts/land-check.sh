@@ -55,9 +55,14 @@
 #    `manager`, gets no gate; a row that can't be read, or reads anything
 #    else, is `unready` with reason `role-unreadable`. It comes after the
 #    holds, so a director's own `diverges` hold reads `held`, not `uncalled`.
-# 8. The merge posture: the start's POSTURE capture narrowed by a fresh
-#    posture-read.sh (board-lib.sh's bl_merge_posture): `permit <pr> <sha>`,
-#    `deny <pr> <sha>` or `confirm <pr> <sha>`.
+# 8. The merge posture, read fresh at the step by posture-read.sh
+#    (board-lib.sh's bl_merge_posture), which decides in both directions;
+#    the start's POSTURE capture counts only for a fresh unread on the
+#    posture_ask path: `permit <pr> <sha>`, `deny <pr> <sha>` or
+#    `confirm <pr> <sha>`. For deny and confirm the detail gains
+#    `posture: {why, source}`, the fresh read's merge step as it reads (a
+#    source of gate-table, grant, record or workspace), so the hand-over
+#    block names what held the merge.
 # 9. For those three, the tokens goal_fit reads: when the run is at roadmap
 #    scope and the pull request's Holdings row names a unit by its roadmap
 #    heading tag, the roadmap is read on the host's default branch, and on a
@@ -395,21 +400,33 @@ case "$ROLE" in
         unready role-unreadable ;;
 esac
 
-# bl_merge_posture reads the fresh detail's merge source itself (a grant
-# reading stands over a start confirm); the copy in $MS.posture is for the
+# bl_merge_posture's fresh read decides the merge (the start's read no longer
+# narrows or pins it); the copy of its detail in $MS.posture is for the
 # lookup note below.
 P=$(bl_merge_posture "$SESSION" "$MS.posture") || exit 2
+# What that read held and since when goes on the run's authority entries
+# (authority-refresh.sh --from-detail, which asks niwa nothing more). A side
+# record: its failure never changes the check.
+env -u RS_ONCE -u RS_ONCE_FIELDS bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$MS.posture" < /dev/null > /dev/null 2>&1 || :
 # A merge the posture keeps from this coordinator, read while the grant lookup
 # didn't run (niwa present), says so in the detail: merge-order-entry.sh words
 # it for the person, who can then tell a reservation from a missing lookup.
 # niwa absent means no grant to miss: posture-read.sh marks it `niwa: absent`,
 # and a posture from an older reader has only its "no niwa ..." why, so both
 # are read (the need check reads it the same way).
+# The read's own cause for holding the merge, its merge step's why and source
+# (gate-table, grant, record or workspace), goes in the detail as `posture`,
+# so the hand-over block names what held it.
 case "$P" in
     confirm|deny)
         LK=$(jq -r 'if (.grant_check | type) == "object" and .grant_check.niwa != "absent" and (((.grant_check.why // "") | tostring | startswith("no niwa")) | not)
                     then (.grant_check.lookup // "" | strings) else "" end' "$MS.posture" 2>/dev/null)
-        case "$LK" in skipped|failed) detail '.posture_lookup = $l' --arg l "$LK" ;; esac ;;
+        case "$LK" in skipped|failed) detail '.posture_lookup = $l' --arg l "$LK" ;; esac
+        PM=$(jq -c '.steps.merge // {} | select(type == "object")
+                    | select((.why | type) == "string" and (.source | type) == "string"
+                        and (.source | IN("gate-table", "grant", "record", "workspace")))
+                    | {why, source}' "$MS.posture" 2>/dev/null)
+        [ -z "$PM" ] || detail '.posture = $p' --argjson p "$PM" ;;
 esac
 
 # milestone_evidence: step 9. Prints the milestone detail as JSON, nothing

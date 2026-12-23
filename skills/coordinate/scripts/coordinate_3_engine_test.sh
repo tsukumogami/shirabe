@@ -41,7 +41,7 @@
 #      keeps such a report out of verify), so its sealed verdict is
 #      board-record_test.sh's and its arm the structure test's.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/coordinate_3_engine_test.sh
 set -uo pipefail
@@ -203,12 +203,15 @@ else
     bad "16 leg, no pr: reach wait with a leg-bound empty holding" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 # blocked and needs_fix don't route on report_pr, so a holding with no pull
-# request still takes them.
+# request still takes them. A blocked report names how it resolves; one
+# that escalates reaches surface.
 for c in "blocked surface" "needs_fix rebrief"; do
     set -- $c
+    extra=""
+    [ "$1" = blocked ] && extra=',"resolve":"escalate"'
     if snap_load empty-wait; then
         at --with-data '{"event":"report","unit":"feat-1","report":"stuck before any PR"}' > /dev/null
-        eq "16 none: $1 with no pull request reaches $2" "$2" "$(at --with-data "{\"classification\":\"$1\"}")"
+        eq "16 none: $1 with no pull request reaches $2" "$2" "$(at --with-data "{\"classification\":\"$1\"$extra}")"
     else
         bad "16 none: reach wait for $1" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
     fi
@@ -350,13 +353,13 @@ for route in tool message; do
         # The owner's answer is koto's: recorded from a harness record in this
         # run's session (not the asker's), and the entry settles from it.
         if [ "$route" = tool ]; then
-            q_answer "$WD" "$QI" wait "$S" || bad "15 tool: the owner's answer is recorded in koto" "$(cat "$T/q.err")"
+            q_answer "$WD" "$QI" wait "$S" "$CLAUDE_CODE_SESSION_ID" || bad "15 tool: the owner's answer is recorded in koto" "$(cat "$T/q.err")"
             eq "15 tool: the answer comes back from escalate_send" decision_answer "$(at --with-data '{"sent":"answered","decision":"1","round":"1"}')"
         else
             eq "15 message: sent goes on, and nothing is owed" pick "$(at --with-data '{"sent":"sent"}')"
             eq "15 message: the loop goes on to wait" wait "$(at --with-data '{"choice":"hold"}')"
             eq "15 message: an answer naming no round doesn't leave wait" wait "$(at --with-data '{"event":"answer","decision":"1"}')"
-            q_answer "$WD" "$QI" wait "$S" || bad "15 message: the owner's answer is recorded in koto" "$(cat "$T/q.err")"
+            q_answer "$WD" "$QI" wait "$S" "$CLAUDE_CODE_SESSION_ID" || bad "15 message: the owner's answer is recorded in koto" "$(cat "$T/q.err")"
             eq "15 message: the answer comes back from wait" decision_answer "$(at --with-data '{"event":"answer","decision":"1","round":"1"}')"
         fi
         write_as_agent state-decision.sh --answer --outcome wait

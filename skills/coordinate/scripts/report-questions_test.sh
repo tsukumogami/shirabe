@@ -326,8 +326,11 @@ KD() { mkdir -p "$KOTO_STORE/decisions/$1"; printf '%s' "$KOTO_STORE/decisions/$
 CONTENT='{"context":"CTX","problem":"PROB","ask":"Which store, @alice?","question":"CTX\n\nPROB\n\nWhich store, @alice?","options":[{"label":"SQLite","reason":"one file"},{"label":"Postgres","reason":"shared"}],"ground":"G","waiting":[],"label":"cache"}'
 # OPEN: "<identity>:<raiser session>[:<machine>]" triples koto's combined read
 # lists waiting on the run's session; UNREAD: "<machine>" labels whose part of
-# the tree koto couldn't read.
-OPEN= UNREAD=
+# the tree koto couldn't read. WAITS: unset, each item has `waiting_on`
+# naming the run's session and no `waiting_on_now`, as a koto before the
+# field gives; "<waiting_on>|<waiting_on_now>" sets both (RUN stands for the
+# run's session; an empty side leaves that field out).
+OPEN= UNREAD= WAITS=
 open_pre() {
     local p q='[]' u='[]' m rest
     rm -rf "$KOTO_STORE/decisions"
@@ -335,9 +338,14 @@ open_pre() {
         rest=${p#*:}
         m=this-host
         case "$rest" in *:*) m=${rest#*:}; rest=${rest%%:*} ;; esac
-        q=$(printf '%s' "$q" | jq -c --arg i "${p%%:*}" --arg r "$rest" --arg m "$m" --arg s "$S" \
-            '. + [{identity: $i, question: "Which store?", raised_by: $r, machine: $m, age_seconds: 30,
-                   waiting_on: "session:\($s)", kind: "open", raiser_ended: false, key: null, links: [], anomalies: []}]')
+        q=$(printf '%s' "$q" | jq -c --arg i "${p%%:*}" --arg r "$rest" --arg m "$m" --arg s "$S" --arg w "$WAITS" \
+            'def run: gsub("RUN"; $s);
+             (if $w == "" then {waiting_on: "session:\($s)"}
+              else ($w | split("|")) as [$on, $now]
+                | (if $on == "" then {} else {waiting_on: ($on | run)} end)
+                + (if ($now // "") == "" then {} else {waiting_on_now: ($now | run)} end) end) as $waits
+             | . + [{identity: $i, question: "Which store?", raised_by: $r, machine: $m, age_seconds: 30,
+                   kind: "open", raiser_ended: false, key: null, links: [], anomalies: []} + $waits]')
         printf '%s' "$CONTENT" > "$(KD content)/$(qkey "${p%%:*}").json"
     done
     for m in $UNREAD; do
@@ -351,6 +359,29 @@ run "holding none w1" "Done with the first half." "$WORKER"
 eq "identity: a question the worker raised is an item, though the report asks nothing" "0 questions 1" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 eq "identity: its identity, ask, labels and source, read from koto" "question|$QA|Which store, &#64;alice?|SQLite,Postgres|question $QA|null" \
     "$(list | jq -r '.[0] | "\(.kind)|\(.identity)|\(.text)|\(.options | join(","))|\(.source)|\(.cite)"')"
+# A question waits on this run once a takeover is followed: koto names the
+# run in `waiting_on_now` while `waiting_on` still names the superseded run or
+# the anchor it was addressed to (shirabe#2833).
+OPEN="$QA:w1" WAITS="session:coordinate-roadmap-feat-$RUNSTAMP-prev|session:RUN"
+run "holding none w1" "Done with the first half." "$WORKER"
+eq "identity: a question addressed to a superseded run, waiting on this one now, is an item" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+WAITS="anchor:anchor-taken-over|session:RUN"
+run "holding none w1" "Done with the first half." "$WORKER"
+eq "identity: a question addressed to an anchor taken over by this run is an item" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+WAITS="session:RUN|session:coordinate-roadmap-feat-$RUNSTAMP-next"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: one addressed to this run that waits on another run now is no item" "0 none" "$RC $(word)"
+# A koto too old to give `waiting_on_now`: `waiting_on` alone decides.
+WAITS="session:RUN|"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: with no waiting_on_now, one waiting on this run is an item" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+WAITS="session:coordinate-roadmap-feat-$RUNSTAMP-prev|"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: with no waiting_on_now, one waiting on a superseded run is no item" "0 none" "$RC $(word)"
+WAITS=
 OPEN="$QA:w1:other-host"
 run "holding none w1" "Done with the first half." "$WORKER"
 eq "identity: a worker question raised on another machine is listed" "0 questions 1|$QA" \

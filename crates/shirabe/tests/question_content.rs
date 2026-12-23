@@ -442,9 +442,48 @@ fn a_need_takes_no_attempt_goes_to_the_owner_and_stores_its_state() {
 
     let s = Standin::new();
     raise_value(&s, &need(), &["--to", "session:manager"]).code(1);
-    let mut both = need();
-    both["options"] = good()["options"].clone();
-    refused(both, "needed");
+    // A need's options take a label and a reason only: no standing mark and
+    // no rule.
+    let mut marked = need();
+    marked["options"] = good()["options"].clone();
+    marked["options"][0]["standing"] = json!(true);
+    refused(marked, "options[0]");
+}
+
+/// The one content the stand-in stored.
+fn stored_content(s: &Standin) -> Vec<u8> {
+    let mut files: Vec<_> = std::fs::read_dir(s.data.join("content"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    std::fs::read(files.pop().unwrap()).unwrap()
+}
+
+#[test]
+fn a_need_stores_its_options_or_the_default_ones() {
+    // The raiser's options are stored with the need, so koto can check the
+    // owner's pick against them.
+    let s = Standin::new();
+    let mut v = need();
+    v["options"] = good()["options"].clone();
+    raise_value(&s, &v, &[]).success();
+    let c: serde_json::Value = serde_json::from_slice(&stored_content(&s)).unwrap();
+    assert_eq!(c["need"], json!("credential"));
+    assert_eq!(c["options"], good()["options"]);
+
+    // A need with no options is stored with done, can't do it and do it
+    // another way.
+    let s = Standin::new();
+    raise_value(&s, &need(), &[]).success();
+    let c: serde_json::Value = serde_json::from_slice(&stored_content(&s)).unwrap();
+    let labels: Vec<&str> = c["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Done", "Can't do it", "Do it another way"]);
 }
 
 #[test]
@@ -631,7 +670,7 @@ fn each_subcommand_refuses_a_koto_below_the_minimum() {
         let out = s.cmd(args).assert().code(3).get_output().clone();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
-            err.contains("0.41.0") && err.contains("0.48.0"),
+            err.contains("0.41.0") && err.contains("0.49.0"),
             "{args:?}: {err}"
         );
         assert_eq!(s.log(), vec!["version".to_string()], "{args:?}");

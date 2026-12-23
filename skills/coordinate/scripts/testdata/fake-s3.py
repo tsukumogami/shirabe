@@ -180,6 +180,14 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_PUT = do_HEAD = do_DELETE = do_POST = handle_any
 
 
+class Server(ThreadingHTTPServer):
+    # Python's default listen queue is 5. koto reads a tree of sessions in a
+    # burst of connections, and on a loaded machine the ones past the queue
+    # were reset, so its listing came back with parts unread (shirabe#2768).
+    # 128 is also the usual macOS cap (kern.ipc.somaxconn).
+    request_queue_size = 128
+
+
 def main():
     global BUCKET, FAIL_FILE
     if len(sys.argv) != 3:
@@ -187,7 +195,7 @@ def main():
         return 64
     BUCKET, port_file = sys.argv[1], sys.argv[2]
     FAIL_FILE = port_file + ".fail-put"
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = Server(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     tmp = port_file + ".tmp"
     with open(tmp, "w") as f:

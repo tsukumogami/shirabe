@@ -7,8 +7,18 @@
 #   state-holding.sh --session S --topic T --row-file F    write the row
 #   state-holding.sh --session S --topic T --pushed-head SHA
 #                                                           set its pushed head
+#   state-holding.sh --session S --topic T --identity F    set its worker identity
+#   state-holding.sh --session S --topic T --result-kind pr|report
+#                                                           set its result kind
 #   state-holding.sh --session S --topic T --read          print the row
+#   state-holding.sh --session S --topic T --check-row     exit 0 when no row
+#                                                           stands for T, 1 while
+#                                                           one does
 #   state-holding.sh --session S --list                    print every row
+#   state-holding.sh --session S --by-session NAME         print the Worker of
+#                                                           the holding whose
+#                                                           kept session name
+#                                                           is NAME
 #   state-holding.sh --session S --topic T --strand        mark it stranded
 #   state-holding.sh --session S --topic T --retire        remove a stranded row,
 #                                                           a merged one whose
@@ -18,6 +28,13 @@
 #                                                           teardown is confirmed,
 #                                                           or a dispatch-failed
 #                                                           one with no worker
+#   state-holding.sh --session S --topic T --off-path      write the outcome
+#                                                           off_path_facts read
+#   state-holding.sh --session S --topic T --off-path --withdraw
+#                                                           undo that write
+#   state-holding.sh --session S --topic T --merge-row SHA print the Side effects
+#                                                           merge row the merged
+#                                                           pair at SHA drops
 #   ... [--scope roadmap|discipline --name N --repo O/R
 #        --skip-session-checks]                             (tests)
 #
@@ -53,6 +70,36 @@
 # rewrites only the session key that keeps the head (shirabe#1094), and refuses
 # it for a topic no holding has. --read and --list print it.
 #
+# A holding keeps its worker's identity beside its row the same way: niwa's
+# dispatch id, session name and instance name, the Claude session id and the
+# workspace root it was dispatched from (state-schema.jq identity_shapes),
+# which worker-join.sh pairs the holding with niwa's listing by. --identity
+# sets it from F, a JSON object whose members that hold their shape replace
+# the kept identity whole ({} clears it), and changes nothing else, through
+# state-write.sh --identity; a row file may carry it as `identity`. --read and
+# --list print it.
+#
+# --by-session NAME names the holding a message report came from by its
+# sender's niwa session name: it prints the Worker of the one holding whose
+# kept identity's `session_name` is NAME (exit 0). None is exit 1, which
+# includes a holding that keeps no identity yet: the manager then names the
+# topic the report itself names. Two or more is exit 3, and nothing is
+# printed. NAME is compared as data (jq --arg, ==), never as a pattern, so a
+# name holding regex characters matches only itself. It reads only Holdings
+# and writes nothing.
+# A holding also carries a result kind, `pr` (the default, never written) or
+# `report` (docs/designs/current/DESIGN-coordinator-teardown-question.md, Decision 4,
+# shirabe#1270): a `report` unit is one that ends with a handoff comment and no
+# pull request, a spike or a survey. --result-kind sets it, or clears it back
+# to `pr`, and changes nothing else; a row file may carry it as `result_kind`.
+# --read and --list print it only for a `report` row. A report row's Pull
+# request and Verified head cells stay blank, so it never reads as merged, and
+# its teardown seals on the handoff comment alone (teardown-handoff.sh): the
+# check --retire asks then confirms a `pr none` verdict, so --retire and the
+# --check-row gate treat it as they treat any unit that ended with no pull
+# request. A report row that gains a Pull request or a Verified head is no
+# longer a report: --retire refuses it (65) until the kind is put back to `pr`.
+#
 # --strand marks a holding `stranded`: the coordinator's choice to dispatch its
 # unit again when the worker reports by message and the quiet checks reached
 # the failure branch (PRD R15; shirabe#732). Only a `dispatched` holding whose
@@ -83,7 +130,11 @@
 # that retirement is also told as an `entry` entry naming the topic. Without
 # the marker only a merged row goes. --retire refuses (65) a row the check
 # doesn't confirm, and an unmerged one whose confirmed teardown isn't a
-# removed one, with the check's reason.
+# removed one, with the check's reason. Before it retires a row through the
+# marker it reads the unit's pull requests through unit-prs.sh (the row's own
+# and every one from its branch in its repository): one still open or a draft
+# is refused (65), naming it, since a unit with open work isn't finished
+# whatever happened to its worker; a read that can't rule one out exits 2.
 #
 # A leg-bound holding retired through that marker (Return path `leg
 # <req>:<leg>`), its worker removed outside the run before or after anything
@@ -109,8 +160,9 @@
 # that failed leaves its row, and once the run has moved past the dispatch state
 # for that topic (a run continued by a takeover, say) nothing else removes it,
 # while pick still counts it against the cap. It goes only when no worker exists
-# for its topic: niwa lists no session for it (dc_find_session, the test
-# dispatch-worker.sh made before it wrote the row dispatch-failed), and no
+# for its topic: niwa's listing reads its worker gone (worker-join.sh
+# wj_liveness, the holding paired by its kept identity, the cap count's
+# reading), and no
 # Claude job under DC_CLAUDE_HOME (default $HOME/.claude) whose name is the
 # topic's session name is unfinished (dc_job_finished). A job state file with
 # no string name is ruled out only by what it carries itself (shirabe#1937):
@@ -118,8 +170,9 @@
 # cwd lies in an instance niwa lists for a session other than the topic's. One
 # that isn't JSON, or that neither fact places, refuses too, since it can't be
 # ruled out. Either one found refuses the retire (65) with what was found; a
-# listing that can't be read, or no workspace root to read it from, exits 2
-# with nothing written. Both checks
+# listing that can't be read (failed, invalid, timed out, or two rows pairing),
+# or no workspace root to read it from, exits 2 with nothing written: the
+# worker can't be ruled out. Both checks
 # see only this host: the niwa listing of the workspace the current directory
 # is in, and the jobs under DC_CLAUDE_HOME. NIWA names a stand-in for niwa
 # (tests).
@@ -127,14 +180,85 @@
 # was removed but the entry wasn't written, it exits 14 with the entry's text,
 # as it does for a holding torn down outside the run.
 #
+# --off-path is the manager's one write at `record` after off_path_facts
+# (docs/designs/current/DESIGN-cf2-off-path-exit.md). It reads the facts the latest
+# visit to off_path_facts stored, only through their key seal (unit-prs.sh
+# up_sealed_facts), and refuses (65) a capture from an earlier visit, one
+# whose unit isn't T, or a T that isn't teardown_topic. It re-reads the unit's
+# pull requests through unit-prs.sh, from the repository, branch and cell the
+# facts name, and refuses (65) without writing anything when GitHub no longer
+# gives the captured outcome or any pull request it rests on changed (a new
+# one, a state, a draft flag, a merge commit, or whether that is on the
+# default branch), or when the row's Pull request and Verified head cells are
+# no longer the ones the check read, or when a decision the facts cite no
+# longer holds (unit-prs.sh up_decision_check). Then, for
+# `landed`, it writes the row's merged pair, the pair a merge_confirm landing
+# writes: the Pull request cell blank and the Verified head the head GitHub
+# merged, of the latest merge by merge time (dropping the Side effects merge
+# row at that head, as that write does); for `ended` and `handled`, nothing
+# merged onto the default branch, the row keeps its cells. And it writes the
+# `off-path` entry,
+#
+#   off-path <unit>: <landed|ended|handled>; merged: <repo>#<n> <sha> by
+#   <login>[, ...]|none; closed: <repo>#<n>[ into <base>][, ...]|none;
+#   instance: <present|gone>; reason: <text>[; decided by ...]
+#
+# the one kind state-entry.sh takes only from here. --retire takes a row
+# that isn't merged once its unit's latest off-path entry closed it as ended
+# or handled, re-reading its pull requests and refusing (65) one open or one
+# merged onto the default branch since. The row and the entry are
+# two keys: when the row was written and the entry wasn't, it exits 14, and a
+# run again finds the row already written, writes only the entry, and prints
+# nothing new when the entry is there too. That run re-reads GitHub first, as
+# the first one did, so a pull request that changed in between leaves no
+# entry (65). --off-path needs --session. It also refuses (65) a capture
+# already withdrawn (below), and, for `landed`, a Side effects merge row at
+# the merged head that is no longer the one the check read
+# (prior.merge_row), so a withdrawal can always put back what it dropped.
+#
+# --off-path --withdraw undoes that write when record's check then found it
+# stale (a pull request changed between the write and the check, so the run
+# went to record_conflict; docs/designs/current/DESIGN-cf2-off-path-exit.md). It reads
+# the same key-sealed capture, refusing (65) one from an earlier visit or one
+# whose unit isn't T, but reads neither GitHub (GitHub is what changed) nor
+# teardown_topic (record's conflict arm has just cleared it). When T's row
+# holds the pair the write put there, it puts back the Pull request and
+# Verified head cells the check read (prior.pr_cell, prior.verified_head) and
+# the Side effects merge row the write dropped (prior.merge_row, at its old
+# position), and appends one entry, `off-path <unit>: withdrawn`, written
+# like the off-path entry; for `ended` and `handled` the cells never moved,
+# so only the entry is appended. A row that is neither the cells the check
+# read nor the written pair is refused (65) with nothing written. A capture
+# with nothing written for it (no off-path entry and the cells as read), or
+# one already withdrawn, changes nothing and exits 0, so it can be run again.
+# It removes no entry. A row put back whose entry wasn't written exits 14;
+# running it again writes only the entry.
+#
+# --merge-row SHA prints, as one compact JSON value, the Side effects merge
+# row the merged pair at SHA would drop for T (LIB_MERGE_ROW_JQ, the pull
+# request T's cell links): {at: <its index in Side effects>, row: {...}}, or
+# null when there is none or the cell links no pull request. It writes
+# nothing; off-path-facts.sh keeps it as prior.merge_row. Two such rows
+# refuse (65): no write could tell which one to put back.
+#
+# --check-row is the gate on destroy's `destroyed` evidence
+# (docs/designs/current/DESIGN-coordinator-teardown-question.md, shirabe#2209): it
+# prints `no holding row for T` and exits 0 once the unit's row is gone, and
+# prints `the holding row for T still stands` and exits 1 while it stands, so
+# `destroyed` is accepted only after `--retire`. A record that can't be read
+# is exit 2 and never reads as gone.
+#
 # Exit codes: 0 written (prints the session holding the record) or printed; 1
-# no row for the topic (--read only); 2 a read failed, --retire's teardown
+# no row for the topic (--read and --merge-row only; --check-row: the row
+# stands), or no holding keeps the session name (--by-session); 3 two or more
+# holdings keep it (--by-session); 2 a read failed, --retire's teardown
 # check couldn't run, or its worker listing couldn't be read; 10 refused (no found
 # record, the session holds no record of this scope, provenance, a directed
 # transition, or a writing session that isn't the record's driver); 12 the record changed
 # between this script's read and its write (record-changed: run it again); 11
 # the write failed; 14 a dispatch-failed row, or one torn down outside the run,
-# was removed but its entry wasn't written; 64 usage; 65 the row was refused
+# was removed but its entry wasn't written, or an --off-path row was written,
+# or a --withdraw row put back, but its entry wasn't; 64 usage; 65 the row was refused
 # (the reason on stderr).
 #
 # The record is read through state-read.sh; writes happen only in
@@ -143,8 +267,8 @@ set -uo pipefail
 
 PROG=state-holding
 HERE=$(cd "$(dirname "$0")" && pwd)
-SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= OUTSIDE_TEXT= MERGED=0 NOPR_END=0
-SKIP_CHECKS=0
+SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= IDFILE= ROW_IDENTITY=0 OUTSIDE_TEXT= MERGED=0 NOPR_END=0 OFFPATH_END=
+SKIP_CHECKS=0 WITHDRAW=0 MR_SHA= BYSESSION= KIND=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
@@ -185,6 +309,19 @@ sh_in_roots() {
     return 1
 }
 
+# sh_entries <out>: the run's entries as state-entry.sh --list prints them.
+sh_entries() {
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$1" || lib_die2 "the entries can't be listed"
+}
+# sh_have_entry <entries-file> <text>: an `off-path` entry with exactly this
+# text stamped at or after the OFF_PATH_FACTS capture (UP_CAP_TIME, cut to
+# the second the stamp keeps), so one written for an earlier capture of the
+# same unit never counts for this one.
+sh_have_entry() {
+    jq -e --arg x "$2" --arg c "${UP_CAP_TIME:0:19}Z" \
+        'any(.[]; .kind == "off-path" and .text == $x and (.stamp // "") >= $c)' "$1" > /dev/null
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
@@ -194,28 +331,54 @@ while [ $# -gt 0 ]; do
         --topic) [ $# -ge 2 ] || usage; TOPIC=$2; shift 2 ;;
         --row-file) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=write; ROWFILE=$2; shift 2 ;;
         --pushed-head) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=pushed; PUSHED=$2; shift 2 ;;
+        --identity) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=identity; IDFILE=$2; shift 2 ;;
         --read) [ -z "$MODE" ] || usage; MODE=read; shift ;;
+        --check-row) [ -z "$MODE" ] || usage; MODE=checkrow; shift ;;
+        --result-kind) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=kind; KIND=$2; shift 2 ;;
         --list) [ -z "$MODE" ] || usage; MODE=list; shift ;;
+        --by-session) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=bysession; BYSESSION=$2; shift 2 ;;
         --strand) [ -z "$MODE" ] || usage; MODE=strand; shift ;;
         --retire) [ -z "$MODE" ] || usage; MODE=retire; shift ;;
+        --off-path) [ -z "$MODE" ] || usage; MODE=offpath; shift ;;
+        --withdraw) WITHDRAW=1; shift ;;
+        --merge-row) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=mergerow; MR_SHA=$2; shift 2 ;;
         --skip-session-checks) SKIP_CHECKS=1; shift ;;
         *) usage ;;
     esac
 done
+# --withdraw qualifies --off-path only: the undo of that one write.
+if [ "$WITHDRAW" = 1 ]; then
+    [ "$MODE" = offpath ] || usage
+    MODE=withdraw
+fi
 case "$MODE" in
     write) [ -n "$TOPIC" ] && [ -r "$ROWFILE" ] || usage ;;
-    pushed|read|strand|retire) [ -n "$TOPIC" ] || usage ;;
+    identity) [ -n "$TOPIC" ] && [ -r "$IDFILE" ] || usage ;;
+    pushed|read|checkrow|strand|retire) [ -n "$TOPIC" ] || usage ;;
+    kind) [ -n "$TOPIC" ] && [[ $KIND =~ ^(pr|report)$ ]] || usage ;;
+    mergerow) [ -n "$TOPIC" ] && [[ $MR_SHA =~ ^[0-9a-f]{40}$ ]] || usage ;;
+    offpath|withdraw) [ -n "$TOPIC" ] && [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || usage ;;
     list) [ -z "$TOPIC" ] || usage ;;
+    bysession) [ -z "$TOPIC" ] && [ -n "$BYSESSION" ] || usage ;;
     *) usage ;;
 esac
-. "$HERE/state-common.sh"
+if [ "$MODE" = offpath ] || [ "$MODE" = withdraw ] || [ "$MODE" = retire ]; then
+    # board-lib.sh sources state-common.sh, and adds the bounded GitHub read
+    # unit-prs.sh reads the unit's pull requests with (--off-path's re-read,
+    # and --retire's check for an open one). --withdraw reads no GitHub, but
+    # takes the sealed facts and the entry text through unit-prs.sh.
+    . "$HERE/board-lib.sh"
+    . "$HERE/unit-prs.sh"
+else
+    . "$HERE/state-common.sh"
+fi
 # The topic is a Worker cell: the dispatch-topic shape.
 if [ -n "$TOPIC" ] && ! [[ $TOPIC =~ $RE_TOPIC ]]; then usage; fi
 lib_facts
 lib_run_found || { echo "$PROG: refused: the run has no found record" >&2; exit 10; }
 
-if [ "$MODE" = pushed ]; then
-    set -- --pushed-head "$TOPIC" "$PUSHED"
+if [ "$MODE" = pushed ] || [ "$MODE" = identity ]; then
+    if [ "$MODE" = pushed ]; then set -- --pushed-head "$TOPIC" "$PUSHED"; else set -- --identity "$TOPIC" "$IDFILE"; fi
     [ -n "$SESSION" ] && set -- "$@" --session "$SESSION"
     if [ "$OVERRIDE" = 1 ]; then
         set -- "$@" --scope "$SCOPE" --name "$NAME" --repo "$REPO"
@@ -229,7 +392,7 @@ trap 'rm -rf "$T"' EXIT
 
 # --read and --list print Holdings alone, so they read that one section; a
 # write's mode reads the whole record it writes back (shirabe#1315).
-case "$MODE" in read|list) FIELDS=holdings ;; *) FIELDS= ;; esac
+case "$MODE" in read|list|bysession|checkrow) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
 rs_record "$T/parsed.json" "$FIELDS"
 case $? in
     0) ;;
@@ -242,18 +405,77 @@ esac
 # Each holding's pushed head, {worker: sha}, kept beside the row (the seam's
 # <out>.pushed); {} when none is kept.
 [ -s "$T/parsed.json.pushed" ] || echo '{}' > "$T/parsed.json.pushed"
+# And each holding's worker identity, {worker: identity}, the same way.
+[ -s "$T/parsed.json.identity" ] || echo '{}' > "$T/parsed.json.identity"
 case "$MODE" in
 read)
-    ROW=$(jq -c --arg t "$TOPIC" --slurpfile p "$T/parsed.json.pushed" \
-        '[.holdings[] | select(.worker == $t) | if $p[0][$t] then . + {pushed_head: $p[0][$t]} else . end][0] // empty' "$T/parsed.json")
+    ROW=$(jq -c --arg t "$TOPIC" --slurpfile p "$T/parsed.json.pushed" --slurpfile i "$T/parsed.json.identity" \
+        '[.holdings[] | select(.worker == $t) | if $p[0][$t] then . + {pushed_head: $p[0][$t]} else . end
+          | if $i[0][$t] then . + {identity: $i[0][$t]} else . end][0] // empty' "$T/parsed.json")
     [ -n "$ROW" ] || exit 1
     printf '%s\n' "$ROW"
     exit 0
     ;;
-list)
-    jq -c -L "$HERE" --slurpfile p "$T/parsed.json.pushed" \
-        'include "state-schema"; holdings_list | map(.worker as $w | if $p[0][$w] then . + {pushed_head: $p[0][$w]} else . end)' "$T/parsed.json"
+checkrow)
+    if jq -e --arg t "$TOPIC" 'any(.holdings[]; .worker == $t)' "$T/parsed.json" >/dev/null 2>&1; then
+        echo "the holding row for $TOPIC still stands"
+        exit 1
+    fi
+    jq -e '.holdings | type == "array"' "$T/parsed.json" >/dev/null 2>&1 || lib_die2 "the record's Holdings can't be read"
+    echo "no holding row for $TOPIC"
     exit 0
+    ;;
+list)
+    jq -c -L "$HERE" --slurpfile p "$T/parsed.json.pushed" --slurpfile i "$T/parsed.json.identity" \
+        'include "state-schema"; holdings_list | map(.worker as $w | if $p[0][$w] then . + {pushed_head: $p[0][$w]} else . end
+            | if $i[0][$w] then . + {identity: $i[0][$w]} else . end)' "$T/parsed.json"
+    exit 0
+    ;;
+bysession)
+    # The Workers whose kept session name is NAME, compared as data.
+    jq -c -L "$HERE" --arg n "$BYSESSION" --slurpfile i "$T/parsed.json.identity" \
+        'include "state-schema"; [(.holdings // [])[] | objects | .worker // empty | strings
+            | select((($i[0][.] // {}) | identity_clean | .session_name) == $n)] | unique' \
+        "$T/parsed.json" > "$T/by.json" || lib_die2 "jq failed"
+    case "$(jq length "$T/by.json")" in
+        0) exit 1 ;;
+        1) jq -r '.[0]' "$T/by.json" ;;
+        *) echo "$PROG: $(jq length "$T/by.json") holdings keep that session name: $(jq -r 'join(", ")' "$T/by.json")" >&2; exit 3 ;;
+    esac
+    exit 0
+    ;;
+mergerow)
+    # The row the merged pair at MR_SHA would drop, with its index, so a
+    # withdrawal can put it back where it stood (off-path-facts.sh keeps it
+    # as prior.merge_row). The same match the drop uses (LIB_MERGE_ROW_JQ).
+    ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
+    [ -n "$ROW" ] || exit 1
+    if ! lib_pr_link "$(jq -r '.pull_request // ""' <<< "$ROW")"; then
+        echo null
+        exit 0
+    fi
+    jq -c --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" --arg sha "$MR_SHA" \
+        "$LIB_MERGE_ROW_JQ"' [(.side_effects // []) | to_entries[] | select(.value | merge_row($re; $pr; $sha)) | {at: .key, row: .value}]' \
+        "$T/parsed.json" > "$T/mr.json" || lib_die2 "jq failed"
+    case "$(jq length "$T/mr.json")" in
+        0) echo null ;;
+        1) jq -c '.[0]' "$T/mr.json" ;;
+        *) echo "$PROG: refused: Side effects holds $(jq length "$T/mr.json") merge rows for $LINK_REPO#$LINK_NUM at $MR_SHA (rows $(jq -r 'map(.at) | join(", ")' "$T/mr.json")); repair the record to one" >&2
+           exit 65 ;;
+    esac
+    exit 0
+    ;;
+kind)
+    ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
+    [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
+    if [ "$KIND" = report ]; then
+        # A unit with a pull request or a verified head expects one: it can't
+        # be turned into a report.
+        jq -e '((.pull_request // "") == "") and ((.verified_head // "") == "")' <<< "$ROW" > /dev/null \
+            || { echo "$PROG: refused: $TOPIC's row links a pull request or holds a verified head, so the unit isn't a report" >&2; exit 65; }
+    fi
+    jq --arg t "$TOPIC" --arg k "$KIND" '.holdings |= map(if .worker == $t then (if $k == "pr" then del(.result_kind) else . + {result_kind: $k} end) else . end)' \
+        "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
     ;;
 strand|retire)
     ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
@@ -268,16 +490,25 @@ strand|retire)
     else
         if [ "$ST" = dispatch-failed ]; then
             # A failed launch's row goes only once no worker exists for its
-            # topic (shirabe#1612): no niwa session, then no unfinished job.
+            # topic (shirabe#1612): niwa's listing reads its worker gone
+            # (worker-join.sh wj_liveness, the holding paired by its kept
+            # identity, the other holdings' claimed), then no unfinished job.
             . "$HERE/dispatch-common.sh" || lib_die2 "cannot source dispatch-common.sh"
             WS_ROOT=$(dc_workspace_root) || lib_die2 "no workspace root to look for $TOPIC's instance from"
-            FOUND=$(dc_find_session "$WS_ROOT" "$TOPIC")
-            case $? in
-                0)
-                    echo "$PROG: refused: niwa lists $TOPIC's session $(printf '%s' "${FOUND%%	*}" | lib_scrub) at $(printf '%s' "${FOUND#*	}" | lib_scrub); a dispatch-failed holding is retired only when no worker exists for it" >&2
+            declare -F wj_open > /dev/null || . "$HERE/worker-join.sh" || lib_die2 "worker-join.sh could not be loaded"
+            wj_open "$T" || lib_die2 "cannot open the worker-join step"
+            WJ_H=$(jq -c --arg t "$TOPIC" --slurpfile i "$T/parsed.json.identity" \
+                '{worker: $t} + (if ($i[0][$t] | type) == "object" then {identity: $i[0][$t]} else {} end)' -n) \
+                || lib_die2 "jq failed"
+            WJ_C=$(jq -c --arg t "$TOPIC" '[to_entries[] | select(.key != $t) | .value | objects]' "$T/parsed.json.identity") \
+                || lib_die2 "jq failed"
+            WJ_A=$(wj_liveness "$WJ_H" "$WJ_C") || lib_die2 "cannot read $TOPIC's worker from niwa's listing"
+            case "$(jq -r '.liveness' <<< "$WJ_A")" in
+                live)
+                    echo "$PROG: refused: niwa lists $TOPIC's session $(jq -r '.row | .session_name // .name // "" | strings' <<< "$WJ_A" | lib_scrub) at $(jq -r '.row.path // "" | strings' <<< "$WJ_A" | lib_scrub); a dispatch-failed holding is retired only when no worker exists for it" >&2
                     exit 65 ;;
-                1) ;;
-                *) lib_die2 "niwa's listing can't be read, so $TOPIC's worker can't be ruled out" ;;
+                gone) ;;
+                *) lib_die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A" | lib_scrub)), so $TOPIC's worker can't be ruled out" ;;
             esac
             JOBS_HOME=${DC_CLAUDE_HOME:-$HOME/.claude}
             OTHER_ROOTS=
@@ -331,6 +562,15 @@ strand|retire)
                 0)
                     case "$CHECK_OUT" in
                         *"teardown-confirmed: removed outside the run: "*)
+                            # A unit whose pull request is still open isn't
+                            # finished, whatever happened to its worker: the
+                            # row stays, naming it. A read that can't rule
+                            # one out retires nothing either.
+                            up_unit_prs "$(jq -r '.repo // "" | tostring' <<< "$ROW")" "$(jq -r '.branch // "" | tostring' <<< "$ROW")" \
+                                "$(jq -r '.pull_request // "" | tostring' <<< "$ROW")" "$T/prs.json" \
+                                || lib_die2 "$TOPIC's pull requests can't be read, so an open one can't be ruled out: $UP_WHY"
+                            OPEN=$(up_open_list "$T/prs.json")
+                            [ -z "$OPEN" ] || { echo "$PROG: refused: $TOPIC's pull request $OPEN is still open; a holding torn down outside the run is retired only once none of its pull requests is open" >&2; exit 65; }
                             # Nothing else in the record says the teardown
                             # wasn't the run's own, so the retirement says it.
                             # The entry is finished after the write, once the
@@ -345,12 +585,51 @@ strand|retire)
                             # which only a `pr none` verdict gives. It goes
                             # merged or not, its leg released after the write.
                             NOPR_END=1
-                            OUTSIDE_TEXT=$(jq -r '"Holding \(.worker) (unit \(.unit)) retired after its teardown pass: the unit ended with no pull request merged, and its handoff comment is on its issue."' \
-                                <<< "$ROW") || lib_die2 "jq failed"
+                            if jq -e '(.result_kind // "pr") == "report"' <<< "$ROW" > /dev/null; then
+                                # A report unit ends on its handoff comment
+                                # alone; one whose row has since linked a pull
+                                # request or kept a verified head isn't one.
+                                jq -e '((.pull_request // "") == "") and ((.verified_head // "") == "")' <<< "$ROW" > /dev/null \
+                                    || { echo "$NOT_RETIRED; $TOPIC's row is a report but links a pull request or holds a verified head; put its result kind back to pr (--result-kind pr) first" >&2; exit 65; }
+                                OUTSIDE_TEXT=$(jq -r '"Holding \(.worker) (unit \(.unit)) retired after its teardown pass: the unit ended as a report, and its handoff comment is on GitHub."' \
+                                    <<< "$ROW") || lib_die2 "jq failed"
+                            else
+                                OUTSIDE_TEXT=$(jq -r '"Holding \(.worker) (unit \(.unit)) retired after its teardown pass: the unit ended with no pull request merged, and its handoff comment is on its issue."' \
+                                    <<< "$ROW") || lib_die2 "jq failed"
+                            fi
                             ;;
                         *)
-                            [ "$MERGED" = 1 ] \
-                                || { echo "$NOT_RETIRED; $TOPIC is $ST and its teardown check confirms no removed teardown" >&2; exit 65; }
+                            # An unmerged row whose unit closed through the
+                            # off-path exit as ended or handled: its latest
+                            # off-path entry says so, and nothing merged
+                            # onto the default branch to mark the row. Its
+                            # pull requests are read again first: one now
+                            # open, or now merged onto the default branch,
+                            # isn't the outcome the entry recorded.
+                            if [ "$MERGED" = 0 ]; then
+                                if [ "$OVERRIDE" = 1 ]; then
+                                    ENT=$(bash "$HERE/state-entry.sh" --scope "$SCOPE" --name "$NAME" --repo "$REPO" --list) \
+                                        || lib_die2 "the entries can't be listed"
+                                else
+                                    ENT=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list) || lib_die2 "the entries can't be listed"
+                                fi
+                                OFFPATH_END=$(printf '%s' "$ENT" | jq -r --arg p "off-path $TOPIC: " \
+                                    '[.[] | select(.kind == "off-path" and (.text | type) == "string" and (.text | startswith($p)))]
+                                     | last // {} | .text // "" | ltrimstr($p) | split(";")[0]')
+                                case "$OFFPATH_END" in
+                                    ended|handled) ;;
+                                    *) echo "$NOT_RETIRED; $TOPIC is $ST, its teardown check confirms no removed teardown, and no off-path entry closed it as ended or handled" >&2; exit 65 ;;
+                                esac
+                                up_read "$(jq -r '.repo // "" | tostring' <<< "$ROW")" "$(jq -r '.branch // "" | tostring' <<< "$ROW")" \
+                                    "$(jq -r '.pull_request // "" | tostring' <<< "$ROW")" "$T/prs.json" \
+                                    || lib_die2 "$TOPIC's pull requests can't be read, so an open one can't be ruled out: $UP_WHY"
+                                OPEN=$(up_open_list "$T/prs.json")
+                                [ -z "$OPEN" ] || { echo "$PROG: refused: $TOPIC's pull request $OPEN is open; its off-path entry closed it as $OFFPATH_END, which no longer holds" >&2; exit 65; }
+                                MERGES=$(up_merged_list "$T/prs.json")
+                                [ "$MERGES" = none ] || { echo "$PROG: refused: $TOPIC's pull request $MERGES merged onto the default branch; its off-path entry closed it as $OFFPATH_END, which no longer holds" >&2; exit 65; }
+                                OUTSIDE_TEXT=$(jq -r --arg o "$OFFPATH_END" '"Holding \(.worker) (unit \(.unit)) retired after its teardown pass: the unit closed through the off-path exit as \($o), with nothing merged onto its default branch."' \
+                                    <<< "$ROW") || lib_die2 "jq failed"
+                            fi
                             ;;
                     esac
                     ;;
@@ -367,6 +646,169 @@ strand|retire)
         jq --arg t "$TOPIC" '.holdings |= map(select(.worker != $t))' "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
     fi
     ;;
+offpath)
+    up_sealed_facts "$SESSION" "$T/facts.json"
+    case $? in 0) ;; 1) echo "$PROG: refused: $UP_WHY" >&2; exit 65 ;; *) lib_die2 "$UP_WHY" ;; esac
+    [ "$UP_UNIT" = "$TOPIC" ] || { echo "$PROG: refused: off_path_facts read $UP_UNIT, not $TOPIC" >&2; exit 65; }
+    # A capture already withdrawn is never written again, whatever GitHub
+    # now says: the withdrawal answered a conflict, and only a new visit to
+    # off_path_facts reads the unit afresh.
+    sh_entries "$T/entries.json"
+    if sh_have_entry "$T/entries.json" "off-path $TOPIC: withdrawn"; then
+        echo "$PROG: refused: the off_path_facts capture for $TOPIC was withdrawn; nothing was written. Tick the off-path event again from wait." >&2
+        exit 65
+    fi
+    NOW_TOPIC=$("$KOTO" context get "$SESSION" teardown_topic) || lib_die2 "cannot read teardown_topic"
+    [ "$NOW_TOPIC" = "$TOPIC" ] || { echo "$PROG: refused: teardown_topic is [$NOW_TOPIC], not $TOPIC" >&2; exit 65; }
+    case "$UP_WORD" in
+        landed|ended|handled) ;;
+        *) echo "$PROG: refused: off_path_facts read $UP_WORD, an outcome this write doesn't take" >&2; exit 65 ;;
+    esac
+    ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
+    [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC; nothing was written. Tick record: its check reads the missing row as a conflict and goes to record_conflict." >&2; exit 65; }
+    # GitHub again, from the repository, branch and cell the check read: the
+    # outcome and every pull request it rests on must be as the check found
+    # them.
+    jq -e '(.prior.repo | type) == "string" and (.prior.branch | type) == "string" and (.prior.pr_cell | type) == "string"' \
+        "$T/facts.json" >/dev/null || { echo "$PROG: refused: the stored off-path facts name no repository, branch and cell" >&2; exit 65; }
+    up_read "$(jq -r '.prior.repo' "$T/facts.json")" "$(jq -r '.prior.branch' "$T/facts.json")" \
+        "$(jq -r '.prior.pr_cell' "$T/facts.json")" "$T/prs.json" || lib_die2 "the pull requests could not be read again: $UP_WHY"
+    NOW_WORD=$(up_outcome "$T/prs.json") || NOW_WORD=none
+    jq '.prs' "$T/facts.json" > "$T/was.json" || lib_die2 "jq failed"
+    if [ "$NOW_WORD" != "$(up_base_word "$UP_WORD")" ] || [ "$(up_fingerprint "$T/prs.json")" != "$(up_fingerprint "$T/was.json")" ]; then
+        # A row an earlier run of this write left written (its entry failed)
+        # stays as it is: record's check reads the same change, sends the run
+        # to record_conflict, and --withdraw puts the row back there.
+        echo "$PROG: refused: the pull requests changed since off_path_facts read them ($UP_WORD, now $NOW_WORD; merged: $(up_merged_list "$T/prs.json")$(o=$(up_open_list "$T/prs.json"); [ -z "$o" ] || printf '; open: %s' "$o")); nothing was written. Tick record: its check reads GitHub again, reads the conflict and goes to record_conflict, where state-holding.sh --off-path --withdraw puts back a row an earlier run of this write already wrote." >&2
+        exit 65
+    fi
+    # A cited decision, judged again: one reversed, or otherwise no longer
+    # holding, since the check doesn't stand.
+    up_decision_check "$T/facts.json" "$SESSION"
+    case $? in
+        0) ;;
+        1) echo "$PROG: refused: the cited decision no longer holds: $UP_WHY; nothing was written. Tick record: its check judges the decision again, reads the conflict and goes to record_conflict." >&2; exit 65 ;;
+        *) lib_die2 "$UP_WHY" ;;
+    esac
+    jq -r '.prior.pr_cell' "$T/facts.json" > "$T/prior.cell"
+    # The record changed under the run while GitHub didn't: no write here
+    # can take it, and record's check reads the same change as a conflict.
+    ROW_CHANGED_NEXT="Tick record: its check reads the changed record as a conflict and goes to record_conflict."
+    if [ "$UP_WORD" != landed ]; then
+        # ended or handled: nothing merged onto the default branch, so the
+        # row's cells stay as the check read them and only the entry is
+        # written.
+        if [ "$(jq -r '.pull_request // ""' <<< "$ROW")" != "$(cat "$T/prior.cell")" ] \
+            || [ "$(jq -r '.verified_head // ""' <<< "$ROW")" != "$(jq -r '.prior.verified_head' "$T/facts.json")" ]; then
+            echo "$PROG: refused: $TOPIC's row changed since off_path_facts read it; nothing was written. $ROW_CHANGED_NEXT" >&2
+            exit 65
+        fi
+        up_entry_text "$T/facts.json" > "$T/offpath-entry" || lib_die2 "cannot build the off-path entry"
+        OFFPATH_ROW_DONE=1
+        cp "$T/parsed.json" "$T/next.json" || lib_die2 "cannot copy the record"
+    else
+        LATEST=$(up_latest_merge "$T/prs.json")
+        HEAD=$(printf '%s' "$LATEST" | jq -r '.head_oid // ""')
+        [[ $HEAD =~ $RE_SHA ]] || lib_die2 "the latest merge carries no head sha"
+        if lib_row_merged "$ROW" && [ "$(jq -r '.verified_head' <<< "$ROW")" = "$HEAD" ]; then
+            # The row is already the merged pair: an earlier run of this write
+            # wrote it, or it was that pair when off_path_facts read it. Only
+            # the entry is owed.
+            OFFPATH_ROW_DONE=1
+        elif [ "$(jq -r '.pull_request // ""' <<< "$ROW")" != "$(cat "$T/prior.cell")" ] \
+            || [ "$(jq -r '.verified_head // ""' <<< "$ROW")" != "$(jq -r '.prior.verified_head' "$T/facts.json")" ]; then
+            echo "$PROG: refused: $TOPIC's row changed since off_path_facts read it; nothing was written. $ROW_CHANGED_NEXT" >&2
+            exit 65
+        fi
+        up_entry_text "$T/facts.json" > "$T/offpath-entry" || lib_die2 "cannot build the off-path entry"
+        jq --arg t "$TOPIC" --arg h "$HEAD" '.holdings |= map(if .worker == $t then .pull_request = "" | .verified_head = $h else . end)' \
+            "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
+        # The merged pair settles the merge's Side effects row at that head, as
+        # the cleared cell after a confirmed merge does. A blank captured cell
+        # links no pull request: the check kept no merge row (prior.merge_row
+        # is null), so there is nothing to check or drop, and a withdrawal
+        # puts back only the cells.
+        if [ -n "$(cat "$T/prior.cell")" ]; then
+            lib_pr_link "$(cat "$T/prior.cell")" || lib_die2 "the captured Pull request cell is not a link"
+            # What the drop removes must be what the check kept (prior.merge_row),
+            # row and position, or a withdrawal couldn't put the record back as
+            # it was. A row already written dropped it on the earlier run.
+            if [ "${OFFPATH_ROW_DONE:-0}" != 1 ]; then
+                jq -c --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" --arg sha "$HEAD" \
+                    "$LIB_MERGE_ROW_JQ"' [(.side_effects // []) | to_entries[] | select(.value | merge_row($re; $pr; $sha)) | {at: .key, row: .value}]
+                     | if length == 0 then null elif length == 1 then .[0] else . end' \
+                    "$T/parsed.json" > "$T/mr-now.json" || lib_die2 "jq failed"
+                if ! jq -e --slurpfile n "$T/mr-now.json" '.prior.merge_row == $n[0]' "$T/facts.json" > /dev/null; then
+                    echo "$PROG: refused: $TOPIC's Side effects merge row for $LINK_REPO#$LINK_NUM changed since off_path_facts read it; nothing was written. $ROW_CHANGED_NEXT" >&2
+                    exit 65
+                fi
+            fi
+            jq --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" --arg sha "$HEAD" \
+                "$LIB_MERGE_ROW_JQ"' .side_effects |= map(select(merge_row($re; $pr; $sha) | not))' \
+                "$T/next.json" > "$T/settled.json" || lib_die2 "jq failed"
+            mv "$T/settled.json" "$T/next.json"
+        fi
+    fi
+    ;;
+withdraw)
+    # The undo of a stale --off-path write. It works from the capture alone:
+    # GitHub changed (that is why the run is at record_conflict), so the
+    # pair the write put there is computed from the captured pull requests,
+    # and teardown_topic is already cleared by record's conflict arm.
+    up_sealed_facts "$SESSION" "$T/facts.json"
+    case $? in 0) ;; 1) echo "$PROG: refused: $UP_WHY; nothing was written" >&2; exit 65 ;; *) lib_die2 "$UP_WHY" ;; esac
+    [ "$UP_UNIT" = "$TOPIC" ] || { echo "$PROG: refused: off_path_facts read $UP_UNIT, not $TOPIC; nothing was written" >&2; exit 65; }
+    case "$UP_WORD" in
+        landed|ended|handled) ;;
+        *) echo "$PROG: refused: off_path_facts read $UP_WORD, an outcome no write took; nothing was written" >&2; exit 65 ;;
+    esac
+    printf 'off-path %s: withdrawn\n' "$TOPIC" > "$T/withdraw-entry"
+    sh_entries "$T/entries.json"
+    # Already withdrawn: nothing more to do, whatever the row says since (a
+    # person may have repaired it at record_conflict).
+    if sh_have_entry "$T/entries.json" "off-path $TOPIC: withdrawn"; then
+        echo "$PROG: the off_path_facts capture for $TOPIC is already withdrawn; nothing was written" >&2
+        exit 0
+    fi
+    ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
+    [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC; nothing was written" >&2; exit 65; }
+    up_entry_text "$T/facts.json" > "$T/offpath-entry" || lib_die2 "cannot build the off-path entry"
+    PRIOR_CELL=$(jq -r '.prior.pr_cell' "$T/facts.json") PRIOR_HEAD=$(jq -r '.prior.verified_head' "$T/facts.json")
+    CUR_CELL=$(jq -r '.pull_request // ""' <<< "$ROW") CUR_HEAD=$(jq -r '.verified_head // ""' <<< "$ROW")
+    # The pair a landed write puts there: the cell blank and the head of the
+    # latest merge the check read (its fingerprint held at the write, and a
+    # merged pull request's head doesn't move).
+    WRITTEN_HEAD=
+    if [ "$UP_WORD" = landed ]; then
+        jq '.prs' "$T/facts.json" > "$T/was.json" || lib_die2 "jq failed"
+        WRITTEN_HEAD=$(up_latest_merge "$T/was.json" | jq -r '.head_oid // ""')
+    fi
+    if [ "$CUR_CELL" = "$PRIOR_CELL" ] && [ "$CUR_HEAD" = "$PRIOR_HEAD" ]; then
+        # The cells are as the check read them: either nothing was written for
+        # this capture (no off-path entry), or the write left the cells alone
+        # (ended, handled) or was put back by a withdrawal whose entry failed.
+        # Only the entry can be owed.
+        if ! sh_have_entry "$T/entries.json" "$(cat "$T/offpath-entry")"; then
+            echo "$PROG: nothing was written for the off_path_facts capture for $TOPIC, so there is nothing to withdraw" >&2
+            exit 0
+        fi
+        OFFPATH_ROW_DONE=1
+        cp "$T/parsed.json" "$T/next.json" || lib_die2 "cannot copy the record"
+    elif [ -n "$WRITTEN_HEAD" ] && [ -z "$CUR_CELL" ] && [ "$CUR_HEAD" = "$WRITTEN_HEAD" ]; then
+        # The merged pair the write put there: the cells go back, and so does
+        # the Side effects merge row it dropped, at the index it stood at (an
+        # identical row already there is not added twice).
+        jq --arg t "$TOPIC" --arg c "$PRIOR_CELL" --arg h "$PRIOR_HEAD" --slurpfile f "$T/facts.json" '
+            ($f[0].prior.merge_row) as $m
+            | .holdings |= map(if .worker == $t then .pull_request = $c | .verified_head = $h else . end)
+            | if $m == null or any((.side_effects // [])[]; . == $m.row) then .
+              else .side_effects = ((.side_effects // []) | ([$m.at, length] | min) as $i | .[:$i] + [$m.row] + .[$i:]) end' \
+            "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
+    else
+        echo "$PROG: refused: $TOPIC's row (Pull request [$CUR_CELL], Verified head [$CUR_HEAD]) is neither the cells off_path_facts read nor the pair the write put there; nothing was written" >&2
+        exit 65
+    fi
+    ;;
 write)
     jq -e 'type == "object"' "$ROWFILE" > /dev/null 2>&1 || { echo "$PROG: refused: the row file is not a JSON object" >&2; exit 65; }
     W=$(jq -r '.worker // ""' "$ROWFILE")
@@ -376,7 +818,12 @@ write)
     if jq -e 'has("pushed_head")' "$ROWFILE" > /dev/null; then
         MODE=pushed PUSHED=$(jq -r '.pushed_head | tostring' "$ROWFILE")
     fi
-    jq --slurpfile row "$ROWFILE" --arg t "$TOPIC" '($row[0] | del(.pushed_head)) as $r
+    # So does a worker identity: state-write.sh --identity keeps it cleaned.
+    if jq -e 'has("identity")' "$ROWFILE" > /dev/null; then
+        jq -c '.identity' "$ROWFILE" > "$T/identity.json" || lib_die2 "jq failed"
+        ROW_IDENTITY=1
+    fi
+    jq --slurpfile row "$ROWFILE" --arg t "$TOPIC" '($row[0] | del(.pushed_head, .identity)) as $r
         | if any(.holdings[]; .worker == $t)
         then .holdings |= map(if .worker == $t then $r else . end)
         else .holdings += [$r] end' "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
@@ -385,7 +832,7 @@ write)
     # write drops it (shirabe#1824). Only the write that turns a linked row
     # merged does; every other row stays.
     OLD=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json") || lib_die2 "jq failed"
-    NEW=$(jq -c 'del(.pushed_head)' "$ROWFILE") || lib_die2 "jq failed"
+    NEW=$(jq -c 'del(.pushed_head, .identity)' "$ROWFILE") || lib_die2 "jq failed"
     if [ -n "$OLD" ] && lib_row_merged "$NEW" \
         && lib_pr_link "$(printf '%s' "$OLD" | jq -r '.pull_request // ""')"; then
         jq --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" \
@@ -408,14 +855,43 @@ chmod 600 "$T/next.json" || lib_die2 "cannot make the state file private"
 
 set -- --state-file "$T/next.json"
 [ "$MODE" = pushed ] && set -- "$@" --pushed-head "$TOPIC" "$PUSHED"
+[ "$ROW_IDENTITY" = 1 ] && set -- "$@" --identity "$TOPIC" "$T/identity.json"
 [ -n "$SESSION" ] && set -- "$@" --session "$SESSION"
 if [ "$OVERRIDE" = 1 ]; then
     set -- "$@" --scope "$SCOPE" --name "$NAME" --repo "$REPO"
     [ "$SKIP_CHECKS" = 1 ] && set -- "$@" --skip-session-checks
 fi
-bash "$HERE/state-write.sh" "$@"
-RC=$?
+if [ "${OFFPATH_ROW_DONE:-0}" = 1 ]; then
+    RC=0
+else
+    bash "$HERE/state-write.sh" "$@"
+    RC=$?
+fi
 [ "$RC" = 0 ] || exit "$RC"
+# The off-path entry, the record's marker of the outcome; written once.
+if [ "$MODE" = offpath ]; then
+    HAVE=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2>/dev/null) || lib_die2 "the entries can't be listed"
+    if printf '%s' "$HAVE" | jq -e --rawfile x "$T/offpath-entry" --arg c "$UP_CAP_TIME" \
+        'any(.[]; .kind == "off-path" and .text == ($x | rtrimstr("\n")) and (.stamp // "") >= ($c[0:19] + "Z"))' > /dev/null; then
+        exit 0
+    fi
+    if ! STATE_ENTRY_OFF_PATH=state-holding bash "$HERE/state-entry.sh" --session "$SESSION" --kind off-path \
+        --text-file "$T/offpath-entry" > /dev/null; then
+        echo "$PROG: the row was written, but its off-path entry wasn't; run state-holding.sh --off-path --topic $TOPIC again" >&2
+        exit 14
+    fi
+    exit 0
+fi
+# The withdrawal's entry, appended once; no entry is ever removed, so the
+# account keeps both the outcome written and its withdrawal.
+if [ "$MODE" = withdraw ]; then
+    if ! STATE_ENTRY_OFF_PATH=state-holding bash "$HERE/state-entry.sh" --session "$SESSION" --kind off-path \
+        --text-file "$T/withdraw-entry" > /dev/null; then
+        echo "$PROG: the row was put back, but its withdrawn entry wasn't written; run state-holding.sh --off-path --withdraw --topic $TOPIC again" >&2
+        exit 14
+    fi
+    exit 0
+fi
 # A holding torn down outside the run, or one whose unit ended with no pull
 # request (shirabe#1075): once the row is gone, a leg-bound one's open
 # request is abandoned, as dispatch-worker.sh abandons a spent
@@ -431,6 +907,7 @@ if [ -n "$OUTSIDE_TEXT" ]; then
     # one (`; handoff <url>`, a `pr none` verdict with a link; shirabe#1075).
     RATIONALE="$TOPIC was retired after its worker was removed outside the run"
     [ "$NOPR_END" = 1 ] && RATIONALE="$TOPIC was retired after its unit ended with no pull request"
+    [ -n "$OFFPATH_END" ] && RATIONALE="$TOPIC was retired after its unit closed through the off-path exit as $OFFPATH_END"
     RE_HANDOFF='; handoff (https://github\.com/[^ ]+#issuecomment-[0-9]+)'
     [[ $CHECK_OUT =~ $RE_HANDOFF ]] && RATIONALE="$RATIONALE; handoff ${BASH_REMATCH[1]}"
     if [[ $RP =~ $RE_LEG_RP ]]; then

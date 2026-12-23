@@ -28,6 +28,9 @@ on:
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/comp.list'
       - '.tsuku.toml'
       - '.github/workflows/check-comp-scripts.yml'
@@ -45,6 +48,9 @@ on:
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/comp.list'
       - '.tsuku.toml'
       - '.github/workflows/check-comp-scripts.yml'

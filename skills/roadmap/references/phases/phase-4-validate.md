@@ -424,11 +424,14 @@ cite the finding that drove it.
    milestone (`adopted` lines, and `not-adopted` naming an older issue the
    author should close), creates the issues the roadmap doesn't record yet and writes their
    pointers into the roadmap in the working tree, so they ride in this
-   activation's pull request. Report its `created`, `linked` and `unchanged`
-   lines. A `refused <TAG> <reason> -- <edit>` line stops the activation: the
-   roadmap stays Draft, tell the author the edit the line names (the
-   milestone's `**Issue:**` line, or its `**Public title:**` and
-   `**Public text:**`), and run this step again once it's made. A `failed`
+   activation's pull request. Every milestone issue is created in the
+   roadmap's repository and linked under the roadmap's issue. Report its
+   `created`, `linked` and `unchanged` lines. A `refused <TAG> ambiguous --
+   <edit>` line, the one refusal `ensure` makes, stops the activation: two or
+   more existing issues match the milestone, so the roadmap stays Draft, tell
+   the author to record the right one of the candidates the line names on
+   the milestone's `**Issue:**` line, and run this step again once it's
+   made. A `failed`
    line (exit 4) names the command that redoes it; the pointers recorded so
    far stay in the working tree, so run that command before going on.
 3. Run `shirabe transition <path> Active` to transition from Draft to Active

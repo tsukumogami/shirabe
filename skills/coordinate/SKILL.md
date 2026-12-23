@@ -14,7 +14,7 @@ description: >-
   use it for a single feature (`/deliver`), a single issue (`/work-on`), only
   the documents for one feature (`/scope`), or a PLAN that already exists
   (`/execute`).
-argument-hint: '<roadmap-path> | --discipline <name> --host <owner/repo> [--cap N] [--parked-bound N] [--rotation-days N] [-- decisions...]'
+argument-hint: '<roadmap-path> | --discipline <name> --host <owner/repo> [--cap N] [--parked-bound N] [--rotation-days N] [--koto-leg=<request-id>:coordinate] [-- decisions...]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -22,8 +22,8 @@ allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(tr
 
 # Coordinate
 
-A coordinator hands units of work to other sessions, checks what comes back,
-and lands it or puts it before its reviewer. Its loop is
+A coordinator hands units of work to other sessions, then lands what comes
+back or puts it before its reviewer. Its loop is
 `koto-templates/coordinate.md`, whose states show each step's rules. Scripts
 named below are in `scripts/`.
 
@@ -45,7 +45,9 @@ named below are in `scripts/`.
 - A question addressed to you gets a decision entry before the run moves
   on; a typed reply or rule isn't the owner's word (`references/loop.md`).
 - Never run a cleanup or cancel verb against a session this run didn't open,
-  and never `koto next --to`. A takeover acts only on the run it took over.
+  and never `koto next --to`, except on a run you opened, after a decision
+  entry in it names the target state; the escalation target decides it. A
+  takeover acts only on the run it took over.
 
 ## Starting
 
@@ -59,8 +61,7 @@ to the repository you started in.
 Settings: `--cap <n>` active workers (default 5), `--parked-bound <n>` parked
 workers that stop dispatches (default 3), `--rotation-days <n>`
 (default 7), `--role manager|director`. A setting the human's decisions state
-in words ("at most three workers", "as manager") is their answer: pass it as
-its flag and don't ask again. Another session's role doesn't count. A
+in words ("as manager") is their answer: pass its flag and don't ask again. Another session's role doesn't count. A
 dispatched coordinator takes `--role` from its brief's invocation line only.
 `--import <session> --from <workspace path>` moves a run here from another
 host; add `--trust-template` only when the operator says so.
@@ -69,24 +70,27 @@ host; add `--trust-template` only when the operator says so.
    command in place of step 3's.
 2. **Write the args file.** Run
    `ARGS_DIR=$(${CLAUDE_PLUGIN_ROOT}/scripts/koto-open.sh --alloc-dir)`, then
-   write the invocation's tokens, in order, as a JSON string array to
-   `$ARGS_DIR/args.json` with the Write tool or `jq`, never through a shell.
-   Only the first line's tokens: later lines are the dispatcher's prompt.
+   write the tokens of the invocation's first line, in order, as a JSON
+   string array to `$ARGS_DIR/args.json` with the Write tool or `jq`, never
+   through a shell. Later lines are the dispatcher's prompt.
 3. **Open.**
-   `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh --plugin-root ${CLAUDE_PLUGIN_ROOT} "$ARGS_DIR/args.json"`.
-   It prints `key=value` lines; keep `session=` and `role=`. Keep its stderr:
-   a takeover, import, carry or refusal prints there what to do before the
-   first tick. `ask=<setting>` means ask the person once (for `role`, with no
-   recommendation) and start again with it, from step 2: the opener consumes
-   the args file.
+   `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh "$ARGS_DIR/args.json"`.
+   Keep its `session=`, `role=` and stderr, which says what to do before the
+   first tick. `ask=<setting>` means ask the person once
+   (for `role`, with no recommendation) and restart with it from step 2:
+   the opener consumes the args file.
 
 ## Ticking
 
 - Call `koto next <session> --no-cleanup`, do what the directive says, submit
-  its evidence, and repeat. Every `koto next` carries `--no-cleanup`.
-- Between pieces of work the run waits at `wait`: tick it on each
-  message or notification, naming the event, and never poll.
+  its evidence, and repeat. Every tick carries `--no-cleanup`.
+- Between work the run waits at `wait`: tick each message or
+  `wait-watch.sh` wake as its event; never poll.
 - `koto status <session>` re-reads a lost directive without ticking.
+- A step the gate table denies is handed over naming the table. A failed
+  authority read falls back to the settings reading, shown in the progress
+  view. A dispatch passing `own` or a named grant reads fresh first: a failed
+  read, or a bound one lacking a named authority, refuses it before launch.
 - Write the record only through the scripts a state names, and an entry only
   with `state-entry.sh`; keep no state in a local file.
 - A person's word that stops, parks or holds work is a pause: write it with
@@ -118,13 +122,13 @@ holds your role; read its list and the shared one.
 - Run one lane: the roadmap's features or the rotation your scope names.
   Anything outside it goes to your reviewer as a proposal.
 - Dispatch and brief the workers your lane's units need.
-- Review your workers' pull requests at your land step.
+- Review your workers' pull requests at your land step (loop.md,
+  "The Manager's Standing Procedure").
 - Send every pull request you author to your reviewer before it merges.
 - Report your lane's worker pull requests to your reviewer by link: ready
   ones in your verify report, every one merged since your last report.
-  Run `render-result.sh` for every report to your director, with `--unit` for
-  each unit finished since the last and `--open` for each open lane pull
-  request, and name your director's standing hold in each until it lifts.
+  Run `render-result.sh` for each director report, naming its standing hold
+  until it lifts (flags: loop.md).
 
 **Director**
 
@@ -137,12 +141,12 @@ holds your role; read its list and the shared one.
   (`references/loop.md`, "A Director's Start"). When two lanes diverge,
   name the pull requests and the conflict to every manager
   involved and in your next report. Hold a diverging head until a new head
-  is called, release it as loop.md says, and name each follow-up and each
+  is called, release it as loop.md says, and name each follow-up and
   relayed lift in your next report.
 - Decide which of your lanes advance, within your worker budget, and say so.
-- Be the owner funnel: route and verify what reaches the owner. Never block
-  on the owner from a turn the owner didn't start. `/shirabe:pending` lists
-  what waits.
+- Be the owner funnel: route and verify what reaches them. Never block
+  on the owner from a turn the owner didn't start. Prompts block your loop:
+  one bounded `/shirabe:pending` pass.
 
 ## Reporting
 
@@ -162,26 +166,23 @@ progress table; a start told to stop after it stops before submitting
 `progress-view.sh` prints, run as `references/loop.md` says. In any table, a pull request is a link `[#<n>](<URL>)`, a
 session is inline code, and no commit hash appears.
 
-## Answering a source ask
-
-See `references/loop.md`.
+For a source ask, see `references/loop.md`.
 
 ## Glossary
 
-- **Coordinator**: this skill's session, in either role, manager or director.
-- **Manager**: a coordinator running one lane through its workers.
-- **Director**: a coordinator that dispatches managers and reviews them.
+- **Coordinator**: this skill's session, in either role.
+- **Manager**: a coordinator running one lane.
+- **Director**: a coordinator that dispatches managers.
 - **The human**: whoever dispatched you, a coordinator included.
 - **Reviewer**: who reads finished work before it merges: a bound
   coordinator's dispatcher, a root coordinator's person.
-- **Address**: a session's messaging address, its Claude session name; your
-  coordinator row holds yours.
+- **Address**: a session's Claude session name; your coordinator row holds
+  yours.
 - **Worker**: a session dispatched for one unit, named by its topic. A
   **local agent** is a subagent in your own session.
-- **Holding**: a unit you dispatched and haven't finished with.
-- **Deferral**: something left for someone to act on later.
+- **Holding**: a unit you dispatched and haven't finished.
+- **Deferral**: something left for someone to do later.
 - **Reconcile**: re-checking the record against GitHub and the host.
 - **Rotation**: one time-boxed turn of a discipline.
 - **Surface**: an area a discipline coordinator owns.
-- **Workspace manager**: the tool that dispatches sessions (niwa), never the
-  role.
+- **Workspace manager**: the tool that dispatches sessions (niwa).

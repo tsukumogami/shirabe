@@ -158,7 +158,9 @@
 # the driver's transcript, or in the --no-transcript form with the run's
 # ledger when it's gone, and every cut not on the run's ledger is sent and
 # recorded there as the loop sends. A path is under another only at a
-# component boundary: /x/inst2 isn't under /x/inst.
+# component boundary: /x/inst2 isn't under /x/inst. It looks only at the runs
+# koto lists under the instance path (cc_reap_runs), so a reap with none there
+# is one koto call, and it stops at its own cap, CC_REAP_CAP.
 #
 # Requires: bash 3.2+, jq, koto.
 
@@ -184,6 +186,10 @@ RETRY_KEY=telemetry/cut-retries
 CC_DEADLINE=5
 CC_BOUND=3
 CC_CAP=20
+# The reap's own cap. niwa gives the whole on-reap command 20 seconds, and a
+# `koto session anchor close` runs ahead of the reap in that command, so the
+# reap stops at 12 and leaves 8 for the close and for starting the processes.
+CC_REAP_CAP=12
 CC_GIVE_UP=3
 case ${CUT_CAPTURE_DEADLINE:-} in [0-5]) CC_DEADLINE=$CUT_CAPTURE_DEADLINE ;; esac
 case ${CUT_CAPTURE_BOUND:-} in [1-3]) CC_BOUND=$CUT_CAPTURE_BOUND ;; esac
@@ -1025,6 +1031,30 @@ cc_stale() {
     return 0
 }
 
+# cc_reap_runs <instance path> <file>: the live runs the reap looks at, into
+# <file>; fails when there are none. A run the reap handles has its
+# execution_dir at or under the instance path, so koto's own list of the
+# sessions there (live-runs --execution-dir) holds every one of them, and a
+# reap with no run there makes that one koto call and no other. koto resolves
+# the path it is given but compares it with each execution_dir as recorded,
+# so the narrowed list is asked for only when the path is already its own
+# resolved form, or doesn't exist; a path spelled through a symbolic link, and
+# a koto that refuses the list, get every live run on the host, as before.
+cc_reap_runs() {
+    local p rc
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        p=$(cd -P -- "$1" 2>/dev/null && pwd -P) || p=""
+    else
+        p=$1
+    fi
+    if [ "$p" = "$1" ]; then
+        bash "$HERE/coord-log.sh" live-runs --execution-dir "$1" </dev/null >"$2" 2>/dev/null
+        rc=$?
+        [ "$rc" = 4 ] || return "$rc"
+    fi
+    bash "$HERE/coord-log.sh" live-runs </dev/null >"$2" 2>/dev/null
+}
+
 # cc_reap <scratch dir>: niwa's on-reap step, from its environment.
 cc_reap() {
     local d=$1 sid=${NIWA_SESSION_ID:-} ip=${NIWA_INSTANCE_PATH:-} r log ex n=0 hit="" hits=0
@@ -1034,7 +1064,7 @@ cc_reap() {
     command -v jq >/dev/null 2>&1 || return 0
     command -v "$KOTO" >/dev/null 2>&1 || return 0
     [ -n "${HOME:-}" ] || return 0
-    bash "$HERE/coord-log.sh" live-runs </dev/null >"$d/runs" 2>/dev/null || return 0
+    cc_reap_runs "$ip" "$d/runs" || return 0
     while IFS= read -r r <&3; do
         n=$((n + 1))
         [[ "$r" =~ $RE_KOTO_SESSION ]] || continue
@@ -1085,8 +1115,9 @@ cc_deadline() {
 cmd_reap() {
     local d
     d=$(mktemp -d "${TMPDIR:-/tmp}/cut-capture.XXXXXX" 2>/dev/null) || exit 0
-    # As the gate: a subshell under the hard cap, every stream discarded,
-    # exit 0 whatever it did.
+    # As the gate: a subshell under the hard cap, here the reap's own, every
+    # stream discarded, exit 0 whatever it did.
+    CC_CAP=$CC_REAP_CAP
     { cc_deadline "$d/groups" cc_reap "$d"; } 2>/dev/null
     rm -rf "$d"
     exit 0

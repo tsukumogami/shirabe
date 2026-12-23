@@ -134,6 +134,18 @@ release() {
     done
 }
 
+# The gh stand-in, first on PATH before any koto init: take_issue reads the
+# issue's claim, which it answers as the login's own, so an issue-backed run
+# goes on to setup with no write.
+. "$SCRIPT_DIR/../../../scripts/lib/gh-issue-testlib.sh"
+gh_issue_stand_in "$T/gh"
+mkdir -p "$ROOT/scripts"
+cp "$SCRIPT_DIR/../../../scripts/unit-claim.sh" "$ROOT/scripts/"
+cp -R "$SCRIPT_DIR/../../../scripts/lib" "$ROOT/scripts/lib"
+# The root with no runner still carries the take, which isn't what it tests.
+cp "$SCRIPT_DIR/issue-take.sh" "$NORUNNER/skills/work-on/scripts/"
+cp -R "$ROOT/scripts" "$NORUNNER/scripts"
+
 k() { (cd "$REPO" && koto "$@"); }
 S=0
 # init <prefix> [--var K=V]...: init the shipped template in REPO; SESS names it.
@@ -317,6 +329,7 @@ release
 COMPILED=$(koto template compile "$TEMPLATE" 2>/dev/null | tail -n 1)
 if [ -f "$COMPILED" ]; then
     # Every edge out of the three states into a setup state or plan_validation
+    # (or take_issue, which the issue-backed path passes on its way to setup)
     # requires the gate at 0, and every edge has a condition. The six such
     # edges are counted too, so a compiled shape this doesn't read can't pass.
     EDGES='.states as $s
@@ -324,10 +337,10 @@ if [ -f "$COMPILED" ]; then
         | $s[$n].transitions[] | . + {from: $n}'
     bad=$(jq -r "$EDGES"'
         | select((.when // null) == null
-                 or ((.target | test("^setup_|^plan_validation$"))
+                 or ((.target | test("^setup_|^plan_validation$|^take_issue$"))
                      and .when["gates.await_removals.exit_code"] != 0))
         | "\(.from) -> \(.target)"' "$COMPILED" 2>&1)
-    gated=$(jq -r "[$EDGES"' | select(.target | test("^setup_|^plan_validation$"))] | length' "$COMPILED" 2>&1)
+    gated=$(jq -r "[$EDGES"' | select(.target | test("^setup_|^plan_validation$|^take_issue$"))] | length' "$COMPILED" 2>&1)
     [ -z "$bad" ] && [ "$gated" = 6 ] \
         && pass "the six edges into setup or plan_validation require await_removals, and none is unconditional" \
         || fail "edges into setup or plan_validation: $gated, without the gate: $bad"

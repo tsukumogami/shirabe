@@ -59,8 +59,11 @@ Open the session now, after the branch exists and before anything is written:
 on `main` before Step 0.1 would make every later attach refuse.
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open explore <topic>
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open explore <topic> [--koto-leg <request-id>:explore]
 ```
+
+Pass `--koto-leg` only when the invocation carried one (see "Answering a
+Caller's Leg" in SKILL.md), with its value unchanged.
 
 `open` attaches to a live `explore-<topic>` (an interrupted run, whose keys the
 resume rows read), replaces a finished one (a fresh run), or creates it. A

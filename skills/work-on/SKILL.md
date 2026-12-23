@@ -12,7 +12,7 @@ description: >-
   this skill per issue. Do NOT use it for a feature whose requirements are not
   written down anywhere — starting to code is how that feature gets decided
   by accident, and `/scope` is what settles it first.
-argument-hint: '<issue_number | #issue | issue-url | M<milestone> | milestone-url | "Milestone Name" | docs/plans/PLAN-*.md | "task description"> [--review-floor=<level>] [--review-ceiling=<level>] [--verification=auto|local|hosted-ci [--verification-reason=<why>]] [--delivery=partial --delivery-reason=<why>] [--ci-wait=all] [--koto-leg=<request-id>:work-on]'
+argument-hint: '<issue_number | #issue | issue-url | M<milestone> | milestone-url | "Milestone Name" | docs/plans/PLAN-*.md | "task description"> [--review-floor=<level>] [--review-ceiling=<level>] [--verification=auto|local|hosted-ci [--verification-reason=<why>]] [--delivery=partial --delivery-reason=<why>] [--ci-wait=all] [--koto-leg=<request-id>:work-on] [--fleet=<id>]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -34,6 +34,32 @@ When an `owner/repo#71` or a URL names a repository other than the one you're wo
 in, the issue lives elsewhere: read it with `gh issue view <N> --repo <owner/repo>`
 and record the repository at init as `ISSUE_REPO` (see **An issue in another
 repository** under **Initialize**).
+
+An issue held by another account is declined before any session starts. The
+open reads the issue's claim first (`scripts/unit-claim.sh read`, one GitHub
+read, no write) and stops with exit 2 and no koto call when the issue is
+assigned to someone else or to you and someone else, or carries another
+author's open closing pull request (`refused=held`, `holder=`, `issue=`,
+`next=`), when it is closed or a pull request that closes it has landed
+(`refused=done`), or when the claim can't be read (`refused=unreadable`, with
+`reason=`). Tell the user the holder and
+the `next=` line, and stop: don't assign the issue or start it anyway.
+
+A free issue is taken before its branch exists, and handed back if the run
+stops without a pull request. After `context_injection` the run reads the
+claim again at `take_issue`: an issue already assigned to you goes on with no
+write, and one that changed hands since the open stops at `done_blocked`
+naming the holder. At `take_issue_write` you run the one command the
+directive stores, `gh issue edit <n> --repo <owner/repo> --add-assignee
+<login>`, and submit `write: ran`; koto reads it back (`unit-claim.sh
+verify-take`) before `setup_issue_backed`. If another account turned up
+beside you, the run removes only your login and stops naming that account;
+if GitHub dropped the write, it stops with the permission fix. Every stop at
+`done_blocked` after that passes `release_issue`, where a run that assigned
+the issue itself and opened no pull request runs the stored
+`--remove-assignee <login>` command and koto confirms it with `verify-release`.
+A run that found the issue already yours, or that opened a pull request, keeps
+the assignment. Write nothing else to the issue: no comment, no label.
 
 **Milestone inputs**: `M3`, `M#3`, milestone URL, or `"Milestone Name"` - list open issues in the milestone and select the first unblocked one (an issue is blocked if its Dependencies section references open issues). If multiple unblocked issues exist, pick the one with lowest number. Report to the user which issue was selected and why (e.g., "Selected issue #N — lowest-numbered unblocked issue in milestone M3"). If no unblocked issues exist, report which issues are blocked and stop.
 
@@ -485,9 +511,18 @@ and `--review-ceiling=<level>` (see **Review Level**), and the verification defe
 `--verification=<value>` and `--verification-reason=<why>` (see **Deferring
 Verification to Hosted CI**), and the partial delivery, `--delivery=<value>` and
 `--delivery-reason=<why>` (see **Initialize**), and the CI wait, `--ci-wait=<value>`
-(see **Waiting Only on Relevant Checks**). Set aside only for
+(see **Waiting Only on Relevant Checks**), and the fleet, `--fleet=<id>` (the
+32-character id a dispatching coordinator puts on the invocation). Set aside only for
 detection: the tokens file `work-on-open.sh` reads is the original `$ARGUMENTS`,
-`--koto-leg`, the bound, the deferral, the delivery and the CI wait included.
+`--koto-leg`, the bound, the deferral, the delivery, the CI wait and the fleet included.
+`work-on-open.sh` takes `--fleet=` out and records it as the session's
+`fleet_id` (without it the session keeps its own, or mints one as its fleet's
+root); a malformed or repeated value exits 2 with a `next=` line and no
+session. It also reads the held-pull-request setting once
+(`scripts/held-setting.sh`): when the session started without it, one line on
+stderr says held pull requests are off and the open goes on; any value other
+than `on` or `off` exits 2 with a `next=` line
+(`docs/guides/held-pull-request.md`).
 
 - If `$ARGUMENTS` begins with `-- plan-backed` — **plan-backed child mode** (highest priority; the plan-level coordinator /execute is spawning this as a per-issue child workflow)
 - If the argument is a path matching `docs/plans/PLAN-*.md`, or any `.md` file whose frontmatter contains `schema: plan/v1` or `schema: plan/v2` — **plan router mode** (see Plan Input above). `plan/v1` plans carry issue outlines; `plan/v2` plans carry steps (see `skills/plan/references/plan-format.md`)
@@ -851,11 +886,11 @@ leg, since one leg answers one session.
   PR's state, not by when the cancel happened, and close-cancel cancels whole
   runs, so a Linux job of a floor workflow counts too; a failed one still
   blocks. A repo without that script gets a quiet 1. `/execute`'s
-  `owned_ci_passing` runs the same script with `--owned <owned-pr.sh arguments>`,
+  `owned_ci_passing` runs the same script with `--owned <held-own.sh arguments>`,
   which judges the PR that run owns instead of the current branch's, so the
   rule has one copy. `scripts/ci-cancel-after-merge_test.sh` is its harness, and
   `skills/execute/scripts/owned-ci-cancel_test.sh` covers `--owned`.
-- `scripts/ci-none-declared.sh <session-name> [--owned <owned-pr.sh arguments>]`
+- `scripts/ci-none-declared.sh <session-name> [--owned <held-own.sh arguments>]`
   — run by koto, never by the agent, as `ci_passing`'s and `owned_ci_passing`'s
   last fallback. Both gates read a pull request with no checks as not green; this
   passes one only when the repository's default branch carries
@@ -893,7 +928,7 @@ leg, since one leg answers one session.
   and send their `gh api` reads to that URL's host (`--hostname`), so a pull
   request on a host other than gh's default is read from its own. The one
   exception is `ci-none-declared.sh --owned`, whose declaration read comes
-  before the lookup and stays on gh's default host, the one owned-pr.sh
+  before the lookup and stays on gh's default host, the one held-own.sh
   searches. `scripts/pr-url_test.sh` is its harness.
 - `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>`
   — run by koto itself, never by the agent: `analysis` runs `--base` on entry

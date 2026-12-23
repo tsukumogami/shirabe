@@ -40,18 +40,34 @@ name: Cancel a closed pull request's macOS runs
 on:
   pull_request:
     types: [closed]
+  # build-and-test.yml's proof run calls this with inject-download-failure
+  # set, so every tool download here fails its first attempt on purpose.
+  workflow_call:
+    inputs:
+      inject-download-failure:
+        description: 'Fail the first attempt of every covered tool download, to prove the retries'
+        type: boolean
+        required: false
+        default: false
 
 permissions: {}
 
 # This workflow fires only when a pull request closes, so a pull request
 # starts one run of it, and a second only if it is reopened and closed
-# again. The group is this workflow plus the pull request: that later run
-# cancels the earlier one if it is still going, which loses nothing, since
-# the later run cancels the same macOS runs. The block is the one every
-# pull-request workflow carries (scripts/check-ci-layout.sh holds it).
+# again. The group is this workflow's name plus the pull request: that
+# later run cancels the earlier one if it is still going, which loses
+# nothing, since the later run cancels the same macOS runs. The block is the
+# one every called pull-request workflow carries, its name written out
+# rather than github.workflow, which a called workflow reads as its caller's
+# (scripts/check-ci-layout.sh holds it).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: Cancel a closed pull request's macOS runs-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# What the retried downloads in .github/actions/setup-suites read: `true`
+# only on the proof run that asks for it.
+env:
+  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 
 jobs:
   cancel:
@@ -64,32 +80,23 @@ jobs:
       # and the PR's state when the job starts, so a PR reopened since the
       # close has nothing cancelled.
       pull-requests: read
-    # yq is pinned, as in macos-floor.yml, so the image moving to another yq
-    # can't change which workflows the list finds.
-    env:
-      YQ_VERSION: v4.47.1
-      YQ_SHA256: 0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      # yq is pinned, as in macos-floor.yml, so the image moving to another yq
+      # can't change which workflows the list finds; setup-suites retries
+      # its download.
       - name: Install pinned mikefarah yq
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/yq-bin"
-          mkdir -p "$dir"
-          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64"
-          echo "${YQ_SHA256}  $dir/yq" | sha256sum -c -
-          chmod +x "$dir/yq"
-          out=$("$dir/yq" --version)
-          case "$out" in
-            *mikefarah/yq*" version ${YQ_VERSION}") ;;
-            *) echo "unexpected yq version: $out" >&2; exit 1 ;;
-          esac
-          echo "$dir" >> "$GITHUB_PATH"
+        uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
 
+      # build-and-test.yml's proof run calls this workflow to show the yq
+      # download retried; it has no pull request, so it cancels nothing.
       - name: Cancel the PR's unfinished macOS floor runs
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

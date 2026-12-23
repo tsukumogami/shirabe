@@ -6,13 +6,16 @@
 # Two scripts that run before any child is spawned:
 #
 #   adopt-or-create-pr.sh  finds the owned PR on a branch, opens one only on the
-#                          create path, and records home_pr from owned-pr.sh's
-#                          output (never from anything the agent says);
+#                          create path (writing it to the fleet's record), and
+#                          records home_pr from held/held-own.sh's output
+#                          (never from anything the agent says);
 #   record-write-set.sh    fixes the run's write set, `repos`, at start.
 #
 # A `gh` stub serves per-case fixtures (a numbered file answers the Nth call,
 # which is how "no PR, then the PR just created" is served) and logs every call;
-# a `koto` stub keeps context in a directory. No network, no engine.
+# a `koto` stub keeps context in a directory, the fleet's record included
+# (session fleet-<id>). Every case runs with SHIRABE_HELD_PR=off unless it sets
+# HELD. No network, no engine.
 #
 # Usage: adopt-or-create-pr_test.sh
 # Exit codes: 0 all pass, 1 a failure
@@ -42,12 +45,19 @@ cat > "$BIN/koto" <<'STUB'
 #!/usr/bin/env bash
 store="${KOTO_STORE:?}"
 printf '%s\n' "$*" >> "$store/koto.log"
+case "$1" in
+    status) [ -d "$store/ctx/$2" ] || exit 2; exit 0 ;;
+    init) [ -d "$store/ctx/$2" ] && exit 1; mkdir -p "$store/ctx/$2"; exit 0 ;;
+esac
 d="$store/ctx/$3"
 mkdir -p "$d"
 case "$1 $2" in
-    "context add") cat > "$d/$4" ;;
+    "context add") mkdir -p "$(dirname "$d/$4")"; cat > "$d/$4" ;;
     "context get") [ -f "$d/$4" ] || exit 3; cat "$d/$4" ;;
     "context exists") [ -f "$d/$4" ] ;;
+    "context list")
+        p=""; [ "${4-}" = --prefix ] && p="$5"
+        (cd "$d" && find . -type f | sed 's#^\./##') | awk -v p="$p" 'index($0, p) == 1' | LC_ALL=C sort | jq -R . | jq -sc . ;;
     *) exit 9 ;;
 esac
 STUB
@@ -82,7 +92,7 @@ STUB
 chmod +x "$BIN/gh"
 
 owned() { # owned <number> [jq edit] — one PR object on impl/topic
-    jq -nc --arg n "$1" '{url: ("https://github.com/o/r/pull/" + $n), state: "OPEN",
+    jq -nc --arg n "$1" '{number: ($n | tonumber), url: ("https://github.com/o/r/pull/" + $n), state: "OPEN",
         isCrossRepository: false, author: {login: "octo"}, baseRefName: "main", headRefName: "impl/topic"}' \
         | jq -c "${2:-.}"
 }
@@ -94,13 +104,21 @@ new_case() {
     echo '{"login":"octo"}' > "$CASE/user.out"
     echo '{"default_branch":"main"}' > "$CASE/repo.out"
     echo '[]' > "$CASE/list.out"
-    : > "$CASE/create.out"
-    # The run's identity, as execute-open.sh leaves it at the session's birth;
-    # adopt-or-create-pr.sh only reads it.
-    printf '%s' "$SEEDED" > "$CASE/ctx/$S/run_id"
+    echo "$URL" > "$CASE/create.out"
+    # The fleet id, as execute-open.sh leaves it at the session's birth;
+    # adopt-or-create-pr.sh only reads it, through held-own and held-record.
+    printf '%s' "$FLEET" > "$CASE/ctx/$S/fleet_id"
+    HELD=off
 }
-SEEDED=00112233445566778899aabbccddeeff
+FLEET=00112233445566778899aabbccddeeff
 ctx() { cat "$CASE/ctx/$S/$1" 2>/dev/null; }
+entry() { cat "$CASE/ctx/fleet-$FLEET/held/o/r/$1.json" 2>/dev/null; }
+rec() { # rec <number> [branch]: the fleet's record lists the PR
+    mkdir -p "$CASE/ctx/fleet-$FLEET/held/o/r"
+    jq -nc --arg b "${2:-impl/topic}" --argjson n "$1" \
+        '{branch: $b, issue: null, number: $n, plan: null, repo: "o/r", state: "held"}' \
+        > "$CASE/ctx/fleet-$FLEET/held/o/r/$1.json"
+}
 
 # Exit 6 is the one answer that releases the takeover rule. Every other run is
 # tallied here, and the end of the suite asserts none of them released it.
@@ -112,7 +130,7 @@ mkdir -p "$WORK/omit-repo" "$WORK/include-repo"
 printf '## PR Workflow Content: include\n' > "$WORK/include-repo/CLAUDE.md"
 REPO_DIR="$WORK/omit-repo"
 run_adopt() {
-    OUT=$(cd "$REPO_DIR" && env KOTO_STORE="$CASE" GH_FIX="$CASE" PATH="$BIN:$PATH" bash "$ADOPT" "$@" </dev/null 2>"$CASE/stderr")
+    OUT=$(cd "$REPO_DIR" && env KOTO_STORE="$CASE" GH_FIX="$CASE" SHIRABE_HELD_PR="$HELD" PATH="$BIN:$PATH" bash "$ADOPT" "$@" </dev/null 2>"$CASE/stderr")
     RC=$?
     if [ "$RC" -ne 6 ]; then
         OTHER_EXITS="$OTHER_EXITS $RC"
@@ -157,8 +175,9 @@ new_case create
 echo '[]' > "$CASE/list.out.1"
 echo "[$(owned 7)]" > "$CASE/list.out.2"
 run_adopt --session "$S" --repo o/r --head impl/topic --create --plan-slug topic --plan-doc docs/plans/PLAN-topic.md
-if [ "$RC" -eq 0 ] && [ "$(creates)" -eq 1 ] && [ "$(ctx home_pr)" = "$URL" ]; then
-    pass "zero owned PRs with --create: exactly one pr create, then the new PR is recorded"
+if [ "$RC" -eq 0 ] && [ "$(creates)" -eq 1 ] && [ "$(ctx home_pr)" = "$URL" ] \
+    && [ "$(entry 7)" = '{"branch":"impl/topic","issue":null,"number":7,"plan":null,"repo":"o/r","state":"held"}' ]; then
+    pass "zero owned PRs with --create: exactly one pr create, written to the fleet's record held, then recorded as home_pr"
 else
     fail "create: exit $RC, creates $(creates), home_pr [$(ctx home_pr)]"
 fi
@@ -167,13 +186,11 @@ if grep -q '^pr create --draft --repo o/r --head impl/topic --title impl: topic 
 else
     fail "create call: $(grep '^pr create' "$CASE/gh.log")"
 fi
-RID=$(ctx run_id)
-if [[ $RID =~ ^[0-9a-f]{32}$ ]] \
-    && [ "$(head -1 "$CASE/created-body")" = "Draft of the topic work; its description is written when the work is done." ] \
-    && grep -qxF "<!-- shirabe-run: $RID -->" "$CASE/created-body"; then
-    pass "the created PR's body carries this run's marker, and the run's id is recorded"
+if [ "$(cat "$CASE/created-body")" = "Draft of the topic work; its description is written when the work is done." ] \
+    && [ ! -f "$CASE/ctx/$S/run_id" ]; then
+    pass "the created PR's body is one plain line: no marker, no run id"
 else
-    fail "created body [$(cat "$CASE/created-body" 2>/dev/null)], run_id [$RID]"
+    fail "created body [$(cat "$CASE/created-body" 2>/dev/null)]"
 fi
 if grep -q 'PLAN-' "$CASE/created-body"; then
     fail "default: the created body points at the PLAN: [$(cat "$CASE/created-body")]"
@@ -227,31 +244,33 @@ for doc in \
     fi
 done
 
-# --- the run marker -------------------------------------------------------------
+# --- the fleet's record ---------------------------------------------------------
 
-MINE=0123456789abcdef0123456789abcdef
-OTHER=fedcba9876543210fedcba9876543210
-marked() { owned "$1" ".body = \"Implements x.\\n\\n<!-- shirabe-run: $2 -->\\n\""; }
-
-new_case marker-mine
-printf '%s' "$MINE" > "$CASE/ctx/$S/run_id"
-echo "[$(marked 7 "$MINE")]" > "$CASE/list.out"
+new_case record-mine
+HELD=on
+rec 7
+echo "[$(owned 7)]" > "$CASE/list.out"
 run_adopt --session "$S" --repo o/r --head impl/topic
 if [ "$RC" -eq 0 ] && [ "$(ctx home_pr)" = "$URL" ]; then
-    pass "the PR this run opened (its marker) is adopted"
+    pass "held=on: the PR the fleet's record lists is adopted"
 else
-    fail "marker-mine: exit $RC, home_pr [$(ctx home_pr)]"
+    fail "record-mine: exit $RC, home_pr [$(ctx home_pr)]"
+fi
+if grep -q -- '--json.*body\|,body' "$CASE/gh.log"; then
+    fail "the lookup asked gh for a PR body: [$(grep '^pr list' "$CASE/gh.log")]"
+else
+    pass "no lookup asks gh for a PR body"
 fi
 
-new_case marker-foreign
-printf '%s' "$MINE" > "$CASE/ctx/$S/run_id"
-echo "[$(marked 7 "$OTHER")]" > "$CASE/list.out"
+new_case cant-tell
+HELD=on
+echo "[$(owned 7)]" > "$CASE/list.out"
 run_adopt --session "$S" --repo o/r --head impl/topic --create --plan-slug topic --plan-doc docs/plans/PLAN-topic.md
-if [ "$RC" -eq 6 ] && [ -z "$(ctx home_pr)" ] && [ "$(creates)" -eq 0 ] \
-    && ! grep -q '^pr edit' "$CASE/gh.log"; then
-    pass "another run's PR on the branch: exit 6, not adopted, nothing created or edited"
+if [ "$RC" -eq 6 ] && [ -z "$(ctx home_pr)" ] && [ "$(creates)" -eq 0 ] && [ -z "$(entry 7)" ] \
+    && ! grep -q '^pr edit' "$CASE/gh.log" && grep -q '^next=' "$CASE/stderr"; then
+    pass "held=on, the login's PR not in the record: exit 6, next= on stderr, nothing adopted, created, written or edited"
 else
-    fail "marker-foreign: exit $RC, home_pr [$(ctx home_pr)], creates $(creates)"
+    fail "cant-tell: exit $RC, home_pr [$(ctx home_pr)], creates $(creates)"
 fi
 
 # The same answer releases the takeover rule on stderr: the marker line, the
@@ -276,69 +295,58 @@ else
 fi
 [ -z "$OUT" ] && pass "exit 6 still prints nothing on stdout" || fail "exit 6 printed on stdout: [$OUT]"
 
-new_case marker-takeover
-printf '%s' "$MINE" > "$CASE/ctx/$S/run_id"
-echo "[$(marked 7 "$OTHER")]" > "$CASE/list.out.1"
-echo "[$(marked 7 "$MINE")]" > "$CASE/list.out.2"
-echo 0 > "$CASE/edit.rc"
+new_case take-over-inert
+HELD=on
+echo "[$(owned 7)]" > "$CASE/list.out"
 run_adopt --session "$S" --repo o/r --head impl/topic --take-over --plan-slug topic
-if [ "$RC" -eq 0 ] && [ "$(ctx home_pr)" = "$URL" ] && [ "$(grep -c '^pr edit' "$CASE/gh.log")" -eq 1 ] \
-    && [ "$(creates)" -eq 0 ]; then
-    pass "--take-over restamps the other run's PR on this PLAN's impl/<slug> and adopts it"
+if [ "$RC" -eq 6 ] && [ -z "$(ctx home_pr)" ] && ! grep -q '^pr edit' "$CASE/gh.log"; then
+    pass "--take-over is accepted and changes nothing: no PR is rewritten"
 else
-    fail "marker-takeover: exit $RC, home_pr [$(ctx home_pr)], edits $(grep -c '^pr edit' "$CASE/gh.log")"
+    fail "take-over-inert: exit $RC, edits $(grep -c '^pr edit' "$CASE/gh.log")"
 fi
 
-# Cross-PLAN: the branch the user is on (another PLAN's impl/<slug>, a
-# scoping branch, a node branch) carries a live run's marked PR. A takeover
-# there must be refused before any gh or koto call.
 for head in impl/other-plan docs/topic impl/topic-node-a; do
     new_case "takeover-refused-$(printf '%s' "$head" | tr '/' '-')"
-    echo "[$(marked 7 "$OTHER")]" > "$CASE/list.out"
+    echo "[$(owned 7)]" > "$CASE/list.out"
     run_adopt --session "$S" --repo o/r --head "$head" --take-over --plan-slug topic
-    if [ "$RC" -eq 64 ] && [ ! -s "$CASE/gh.log" ] && ! grep -q '^pr edit' "$CASE/gh.log"; then
-        pass "--take-over on $head (not this PLAN's impl/topic) is refused, nothing read or edited"
+    if [ "$RC" -eq 64 ] && [ ! -s "$CASE/gh.log" ]; then
+        pass "--take-over on $head (not this PLAN's impl/topic) is still a usage error, nothing read"
     else
         fail "--take-over on $head: exit $RC, gh [$(cat "$CASE/gh.log")]"
     fi
 done
 new_case takeover-no-slug
-echo "[$(marked 7 "$OTHER")]" > "$CASE/list.out"
 run_adopt --session "$S" --repo o/r --head impl/topic --take-over
-if [ "$RC" -eq 64 ] && [ ! -s "$CASE/gh.log" ]; then
-    pass "--take-over without --plan-slug is refused"
-else
-    fail "--take-over without --plan-slug: exit $RC"
-fi
+[ "$RC" -eq 64 ] && [ ! -s "$CASE/gh.log" ] && pass "--take-over without --plan-slug is refused" \
+    || fail "--take-over without --plan-slug: exit $RC"
 
-new_case no-identity
-rm -f "$CASE/ctx/$S/run_id"
+new_case no-fleet
+rm -f "$CASE/ctx/$S/fleet_id"
 echo "[$(owned 7)]" > "$CASE/list.out"
 run_adopt --session "$S" --repo o/r --head impl/topic
-if [ "$RC" -eq 70 ] && [ ! -f "$CASE/ctx/$S/run_id" ] && [ ! -s "$CASE/gh.log" ]; then
-    pass "a session with no run_id: exit 70, no id minted, no lookup made"
+if [ "$RC" -eq 0 ] && [ "$(ctx home_pr)" = "$URL" ]; then
+    pass "held=off, a session with no fleet id: the login's PR is adopted"
 else
-    fail "no-identity: exit $RC, run_id [$(ctx run_id)]"
+    fail "no-fleet: exit $RC, home_pr [$(ctx home_pr)]"
 fi
 
-new_case marker-unmarked
-printf '%s' "$MINE" > "$CASE/ctx/$S/run_id"
+new_case unlisted-off
 echo "[$(owned 7 '.body = "A /scope PR."')]" > "$CASE/list.out"
 run_adopt --session "$S" --repo o/r --head impl/topic
 if [ "$RC" -eq 0 ] && [ "$(ctx home_pr)" = "$URL" ] && ! grep -q '^pr edit' "$CASE/gh.log"; then
-    pass "an unmarked PR (a /scope PR) is adopted on the login-and-branch match, unedited"
+    pass "held=off: a PR the record doesn't list (a /scope PR) is adopted on the login-and-branch match, unedited"
 else
-    fail "marker-unmarked: exit $RC, home_pr [$(ctx home_pr)]"
+    fail "unlisted-off: exit $RC, home_pr [$(ctx home_pr)]"
 fi
 
-new_case marker-ambiguous
-printf '%s' "$MINE" > "$CASE/ctx/$S/run_id"
-echo "[$(marked 7 "$MINE"),$(owned 8)]" > "$CASE/list.out"
+new_case create-record-fails
+echo '[]' > "$CASE/list.out"
+rm -f "$CASE/ctx/$S/fleet_id"
 run_adopt --session "$S" --repo o/r --head impl/topic --create --plan-slug topic --plan-doc docs/plans/PLAN-topic.md
-if [ "$RC" -eq 3 ] && [ -z "$(ctx home_pr)" ] && [ "$(creates)" -eq 0 ]; then
-    pass "an ambiguous lookup (owned-pr.sh 4) ends pr-adopt (3), nothing recorded or created"
+if [ "$RC" -eq 5 ] && [ "$(creates)" -eq 1 ] && [ -z "$(ctx home_pr)" ]; then
+    pass "a PR created in a session with no fleet id can't be recorded: exit 5, home_pr not recorded"
 else
-    fail "marker-ambiguous: exit $RC"
+    fail "create-record-fails: exit $RC, creates $(creates)"
 fi
 
 new_case fork-then-create
@@ -510,10 +518,10 @@ done
 NOREG="$WORK/noreg"
 mkdir -p "$NOREG/skills/execute" "$NOREG/scripts"
 cp -R "$SCRIPT_DIR" "$NOREG/skills/execute/"
-cp "$ROOT/scripts/rule-registry.sh" "$NOREG/scripts/"
+cp "$ROOT/scripts/rule-registry.sh" "$ROOT/scripts/held-setting.sh" "$ROOT/scripts/fleet-id.sh" "$NOREG/scripts/"
 new_case no-registry
-printf '%s' "$MINE" > "$CASE/ctx/$S/run_id"
-echo "[$(marked 7 "$OTHER")]" > "$CASE/list.out"
+HELD=on
+echo "[$(owned 7)]" > "$CASE/list.out"
 SAVED_ADOPT=$ADOPT
 ADOPT="$NOREG/skills/execute/scripts/adopt-or-create-pr.sh"
 run_adopt --session "$S" --repo o/r --head impl/topic --create --plan-slug topic --plan-doc docs/plans/PLAN-topic.md

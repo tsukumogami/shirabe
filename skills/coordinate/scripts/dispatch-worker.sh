@@ -17,10 +17,18 @@
 #
 # Inputs, read from the session's context (never from arguments):
 #
-#   dispatch_topic     the topic pick chose; written fresh on the edge into
-#                      dispatch_check and passed through to dispatch
+#   coord/dispatch_check.json
+#                      the detail dispatch_check sealed (deferral-check.sh):
+#                      its `topic` is the topic a new dispatch takes, read
+#                      only when its `verdict` is `ok`. Not dispatch_topic,
+#                      which only the edge from pick writes, so a redispatch
+#                      from failure would find the last unit pick chose there
+#                      (shirabe#2756). A detail that is missing, unreadable,
+#                      not a passing verdict or names no valid topic exits 2
+#                      with nothing written
 #   brief_input.json   the brief input (see render-brief.sh); its topic must
-#                      equal dispatch_topic, or report_topic under --rebrief.
+#                      equal that sealed topic, or report_topic under
+#                      --rebrief and --releg.
 #                      Its optional `grant` is what the worker is dispatched
 #                      holding: the authorities for the landing steps the
 #                      brief hands it (merge-pr, close-issue, cut-release),
@@ -34,17 +42,30 @@
 #                      the topic of the stranded holding this dispatch
 #                      continues: that row alone is named in the brief (its
 #                      branch and last pushed head) and retired once this
-#                      one is dispatched. With no `continues` the dispatch
+#                      one is dispatched, and its leg's request, still open,
+#                      is abandoned with the rationale `superseded` before
+#                      the new leg opens, so a result its worker promotes
+#                      later never passes the wait (shirabe#2681). With no `continues` the dispatch
 #                      takes no stranded row, whatever else is stranded on
 #                      the unit. On a new dispatch, a `continues` that isn't
 #                      a string, isn't a valid topic, is this topic, or
 #                      names no stranded holding of the unit exits 1 with
 #                      nothing written; a resumed `dispatching` run never
 #                      refuses it and takes what it finds
-#   coord/posture.json the coordinator's own `niwa authority check` answer,
-#                      as posture-read.sh stored it under grant_check: `own`
-#                      is its grant when its state is bound, and none
-#                      otherwise, or when the key can't be read
+#   the authority read one fresh read of the coordinator's own grant,
+#                      `posture-read.sh --no-seal --detail`, made before a
+#                      dispatch whose `grant` is a non-empty list or `own`
+#                      (when niwa takes --grant) and recorded with
+#                      `authority-refresh.sh --from-detail`; a dispatch with
+#                      no grant reads nothing. `own` is that read's grant
+#                      when its state is bound, and none when the answer is
+#                      well formed and not bound or niwa isn't found. Under a
+#                      bound read, a list naming an authority the read
+#                      doesn't show exits 1 naming it; a read that failed,
+#                      timed out (DISPATCH_POSTURE_SECONDS, 15) or was
+#                      skipped with niwa present exits 1 naming the read, for
+#                      a list and for `own`; either way nothing is written
+#                      but the read's record, and nothing is launched
 #   the record's Run   its `coordinator` address (DC_RECORD_STATE --list),
 #                      written into the input as reports_to, the address
 #                      every brief tells its worker to report to; none
@@ -114,11 +135,11 @@
 #                      roadmap-issues.sh ensure <roadmap>`, the roadmap the
 #                      run's ROADMAP variable names (coord-log.sh vars);
 #                      a unit with no `issue` key (a discipline or
-#                      assigned unit) or one pick didn't list passes. A
-#                      paired unit's `issue` is written into the brief
-#                      input, over any value it gave, so the brief names
-#                      the issue its pull request closes
-#                      (docs/designs/DESIGN-roadmap-milestone-issues.md,
+#                      assigned unit) or one pick didn't list passes. The
+#                      brief names no milestone issue: any `issue` field
+#                      the brief input carries is dropped before the brief
+#                      is rendered
+#                      (docs/designs/DESIGN-milestone-issue-placement.md,
 #                      Decision 3)
 #
 # The run, in order, under a per-topic lock:
@@ -157,14 +178,33 @@
 #      the row is written, the topic's earlier leg keys still reading `open`
 #      whose request is no longer open are marked `replaced` (shirabe#1759).
 #   6. Launch: `niwa dispatch "<prompt>" --name <topic> --detach` from the
-#      workspace root, under a deadline (DISPATCH_DEADLINE_SECS, default 300),
-#      plus `--brief <brief> --skill shirabe:<entry point>` when the installed
+#      workspace root, under a deadline (DISPATCH_DEADLINE_SECS, default 300).
+#      For an entry point whose opener takes it (scope, deliver, execute,
+#      work-on), the invocation ends `--fleet=<id>`, beside any
+#      `--koto-leg=`: this coordinator session's fleet_id
+#      (scripts/fleet-id.sh get), minted first when it has none. An id that
+#      can't be read or minted is exit 2 before the row is written. With
+#      held pull requests on, a scope or deliver invocation then ends
+#      `--issue=<owner/repo#n>` when coord/held.json records a held pull
+#      request for the unit's issue, so the worker continues in it rather
+#      than opening its own (work-on names the issue as its argument). The id
+#      goes on the prompt's invocation only; the brief and the row don't
+#      carry it, and nothing sends it to GitHub. The launch adds
+#      `--brief <brief> --skill shirabe:<entry point>` when the installed
 #      niwa lists both flags in `niwa dispatch --help`. When it lists
 #      `--grant`, the worker's grant goes on as one `--grant <authority>` per
 #      authority, and none at all for a worker granted nothing; when it
 #      doesn't, no grant goes on and the brief says the worker holds no named
 #      authority (the grant is settled before the brief renders, so the brief
-#      names exactly what the launch asks for). When it lists `--parent-from`
+#      names exactly what the launch asks for). A successor's `own` grant
+#      (resolve_reasons) also carries, as one `--grant-reason
+#      <authority>=<reason>` argument each, the reasons the fresh authority
+#      read shows came from this coordinator's own dispatch flag
+#      (`reason_source: dispatch`), only for an authority also on `--grant`
+#      and only when the help lists --grant-reason; a role's reason is never
+#      passed, since the successor reads it live from the role. When the
+#      help lacks the flag, stderr says so and the brief says the successor
+#      holds no reason for its direct grants. When it lists `--parent-from`
 #      and this script runs inside a niwa instance (the first directory at or
 #      above the current one holding .niwa/instance.json), `--parent-from
 #      <that instance root>` goes on too, so the worker's record names this
@@ -215,6 +255,18 @@
 #      re-brief and a sent execution move the same worker, so rebind copies
 #      both ids to the new key (carry_identity); a new worker's dispatch
 #      writes its own. Neither id goes into the brief or the holding row.
+#      When `niwa dispatch --help` lists --json, the launch passes it and
+#      takes the session name and both ids from niwa's niwa.dispatch/v1
+#      document, and the document's dispatch id, session name, instance
+#      name, session id and workspace root are kept beside the holding
+#      (state-holding.sh --identity), where worker-join.sh pairs the holding
+#      with niwa's listing by them. A niwa without --json gives the same
+#      values another way, on either return path: the session id from the
+#      `Dispatched session` line, the session name from the `session name:`
+#      line, and the dispatch id and instance name from the one listing row
+#      whose session name is exactly that one; a value it can't find is left
+#      out, never kept empty. A handover's re-leg replaces the kept identity
+#      whole with the successor's (handover_identity).
 #      A confirmed launch also sends one `dispatched` event through
 #      scripts/emit-event.sh (docs/designs/DESIGN-fleet-cost-emit.md), run as
 #      a child whose output and status are ignored: the leg's request and
@@ -228,10 +280,16 @@
 #      dispatched, --rebrief, --releg, --releg-imported, a sent execution)
 #      sends it.
 #
-# A topic's session is matched by its whole name, never by prefix (see
-# dc_session_matches). niwa doesn't yet report the launched handle
-# machine-readably (niwa#325), so the name comes from the `session name:` line
-# of its output, or from `niwa list --json`'s session_name.
+# A holding's worker is found in niwa's listing as worker-join.sh pairs it
+# (find_worker): by its kept identity, or before one is kept by its topic's
+# slug as niwa cuts it at 40 characters, with the rows every other holding's
+# identity pairs with left out. So a sibling whose topic shares its first 40
+# characters neither blocks a launch nor is taken for this topic's worker,
+# and two rows that still pair with the topic are ambiguous: a new dispatch
+# refuses beside them (exit 5) and a settle stays `dispatching` (exit 6). A
+# successor's session is matched by its whole name, never by prefix (see
+# dc_session_matches). The name comes from the document --json prints, the
+# `session name:` line of niwa's output, or the listing row's session_name.
 #
 # --rebrief re-renders a held worker's brief after a report that needs a fix.
 # It reads report_topic, takes the repository, entry point and flags from that
@@ -299,8 +357,13 @@
 #
 # --releg replaces a leg spent before its worker reported (shirabe#506): one
 # cancelled, refused at the entry point's preflight, abandoned, or missing,
-# with no promoted result on it. The holding must be `dispatched` on a leg,
-# with no pull request. Its entry point, repository and flags come from the
+# with no promoted result on it. The holding must be `dispatched` on a leg.
+# A holding that links a pull request is re-legged only when its leg was
+# resolved with a result its worker's session did not promote, or abandoned
+# (koto's refused init, a retired batch's cancellation; shirabe#2759), and
+# its worker reads live in niwa's listing (worker-join.sh wj_liveness); its
+# Pull request cell is kept. A worker gone, unread or ambiguous, or any other
+# leg state, is exit 9 with nothing written for it. Its entry point, repository and flags come from the
 # holding; the brief input supplies the rest of the brief, as for --rebrief.
 # Every request still open under the topic's coordinator is abandoned, a new
 # one-leg request is opened, the brief is rendered with the new
@@ -308,7 +371,18 @@
 # worker is not retired and nothing is launched: the coordinator messages its
 # session the brief, to run its entry point again on the new leg. A leg still
 # open, or one holding a promoted result (the worker reported), is not spent
-# early: exit 9 with nothing written.
+# early: exit 9 with nothing written. Three legs are re-legged all the same.
+# One holds a promoted result the owner refused at origin_hold, whose leg key
+# reads origin_answer refuse (origin-hold.sh settle; shirabe#2682): the result
+# stays on koto's record and the unit goes out on a new leg. The other two are
+# legs a nested coordinator answers (shirabe#2681): one koto reads
+# `bound_superseded`, whose request is abandoned with the rationale
+# `superseded` and whose new leg's key holds no identity, and one whose
+# promoted result is `outcome: handed_over` naming a valid successor topic and
+# harness id, whose new leg's key holds the successor's id and which prints
+# `successor=<topic>` before `brief=`. A refused result is re-legged as
+# refused, even when it names a successor. A coordinate holding is re-rendered
+# as held, so its brief takes no role.
 #
 # Every leg this script opens is written to the coordinator's own session as
 # the key legs/<request>/<leg> (dispatch-common.sh dc_leg_put), state `open`,
@@ -349,7 +423,7 @@
 # the run over (docs/designs/DESIGN-coordinate-successor-role.md). The
 # coordinator runs it from the hub, or at discipline scope from rotation_end,
 # at any unit state: it reads no pick fact, no coord/pick.json, no
-# dispatch_topic and no brief_input.json, so an owed verdict, a pause, a
+# coord/dispatch_check.json and no brief_input.json, so an owed verdict, a pause, a
 # parked decision or an empty scope doesn't stop it. Its
 # input is successor_input.json, from the session's context: a brief input
 # (render-brief.sh) with its topic, authority, goal, checkpoints, acceptance
@@ -403,7 +477,9 @@
 #      the same sentence. A re-run with the row's own
 #      topic resumes that dispatch: a listing that can't be read exits 6 with
 #      the row unchanged; a `dispatched` row (confirmed before, or settled
-#      just now) prints `session=<name>` and exits 0 with no write or launch;
+#      just now) prints `session=<name>` and exits 0 with no launch, writing
+#      only a new deadline when the run waits and keeps none (an earlier one
+#      passed, or an older shirabe dispatched it);
 #      an unlisted `dispatching` row is launched again under the same row,
 #      with no second `dispatching` write. A `dispatch-failed` or `stranded`
 #      row of this topic exits 3 (a new attempt takes a new topic), and one
@@ -439,6 +515,15 @@
 #      the run over (coord-log.sh fence names it) is a success: the mode
 #      prints `session=<name>` and `taken_over=<successor run>` and exits 0.
 #      Refused with no fence, it exits 8.
+#      The run then waits for its successor to take it over, no longer than
+#      the deadline kept in its context (coord/handover_by, dispatch-common.sh
+#      dc_handover_arm): written before the launch, so none runs without one
+#      (a write that fails exits 2 with the row `dispatch-failed`), again at
+#      the confirm, and dropped when the launch fails. One stderr line
+#      names the time and the wait-watch.sh --check that says whether a
+#      watcher is needed. A run dispatching from a state that closes it
+#      (rotation_end, roadmap_close_step) ends instead of waiting and keeps
+#      no deadline; its successor takes the ended run over.
 #
 # No Holdings row, leg or leg key is written for a successor, and no
 # dispatched event is sent.
@@ -460,7 +545,9 @@
 # Exit codes:
 #   0  dispatched, confirmed, already dispatched, re-briefed, a leg
 #      replaced (--releg), or an execution sent
-#   1  brief refused, a role_change refused, a coordinate brief on the
+#   1  brief refused, a grant the fresh authority read doesn't show or
+#      a grant passed on a failed authority read (names the authority or the
+#      read), a role_change refused, a coordinate brief on the
 #      worker path naming this run's own scope, as coord-log.sh run-facts
 #      reports it (the message names --successor, the one route to a
 #      successor), a --successor input refused, whose run records no role
@@ -484,8 +571,8 @@
 #      in the run log): the run must restart before it writes again
 #   9  --releg on a leg that isn't spent early (still open, holding the
 #      worker's promoted result, or resolved by hand as a success), on a
-#      holding that links a pull request, or for an entry point that takes no
-#      leg; a send_execution whose scoping leg a worker is still bound to;
+#      holding that links a pull request unless its leg is spent and its
+#      worker reads live, or for an entry point that takes no leg; a send_execution whose scoping leg a worker is still bound to;
 #      a --rebrief of a unit whose leg's result waits on a question koto
 #      still reads open; nothing written. --releg-imported refused: the holding isn't
 #      dispatched on a leg, its leg key is missing, names another worker or
@@ -508,6 +595,10 @@
 #      dc_successor_pending_msg's sentence
 #   13 a decision arrival is unrecorded (names the rule and the write that
 #      records it); nothing written
+#   14 --successor from rotation_end before the rotation's reasoning is
+#      written (state-stored-set.sh --reasoning-file); nothing written. Once
+#      it is, the confirmed dispatch submits the run's `reasoning: written`
+#      itself and prints `ended=<state>` after `session=`
 #
 # Environment: KOTO, NIWA (the binaries), DC_RECORD_HOLDING (the record's
 # script), DISPATCH_DEADLINE_SECS. bash 3.2; needs jq.
@@ -517,6 +608,8 @@ PROG=dispatch-worker
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=dispatch-common.sh
 . "$HERE/dispatch-common.sh"
+# shellcheck source=worker-join.sh
+. "$HERE/worker-join.sh"
 
 KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
@@ -525,6 +618,8 @@ RE_REQ="$DC_RE_REQ"
 # The repository's one event helper, found from this script's own directory;
 # nothing in the environment names another.
 EMIT="$HERE/../../../scripts/emit-event.sh"
+# The fleet id's one helper, found the same way.
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
 
 die() { printf '%s: %s\n' "$PROG" "$2" >&2; exit "$1"; }
 usage() { die 2 "usage: $PROG --session <koto-session> [--rebrief | --releg | --releg-imported <topic> | --successor]"; }
@@ -573,12 +668,32 @@ read_inputs() {
     INPUT="$WORK/brief_input.json"
     ctx brief_input.json >"$INPUT" || die 2 "cannot read brief_input.json from the session's context"
     jq -e 'type == "object"' "$INPUT" >/dev/null || die 2 "brief_input.json is not a JSON object"
-    IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
 
     if [ "$REBRIEF" = 1 ] || [ "$RELEG" = 1 ]; then
+        IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
         TOPIC=$(ctx report_topic) || die 2 "cannot read report_topic from the session's context"
     else
-        TOPIC=$(ctx dispatch_topic) || die 2 "cannot read dispatch_topic from the session's context"
+        # The topic dispatch_check passed, never dispatch_topic: the pick edge
+        # alone writes that key, so a redispatch reached from failure still
+        # holds the last unit pick chose there (shirabe#2756). On a visit from
+        # pick the sealed topic is the one pick just wrote, so the one read
+        # covers both paths. The input's topic and the sealed one come from one
+        # jq, separated by \037 and ended by a `.` field: `!bad` in the second
+        # field (never a valid topic) is a detail that isn't JSON, and an
+        # empty one, or an empty detail, passed nothing.
+        local seal
+        ctx coord/dispatch_check.json >"$WORK/dispatch_check.json" 2>/dev/null ||
+            die 2 "cannot read coord/dispatch_check.json from the session's context"
+        seal=$(jq -nj --rawfile d "$WORK/dispatch_check.json" '
+            (if ($d | test("^\\s*$")) then {} else (try ($d | fromjson) catch "!bad") end) as $s
+            | [(input | .topic // "" | strings // ""),
+               (if $s == "!bad" then $s
+                elif ($s | type) == "object" and $s.verdict == "ok" then ($s.topic // "" | strings // "")
+                else "" end), "."] | join("\u001f")' "$INPUT" 2>/dev/null) ||
+            die 2 "coord/dispatch_check.json is not dispatch_check's JSON detail"
+        IFS=$'\037' read -r -d '' IN_TOPIC TOPIC _ <<<"$seal" || :
+        [ "$TOPIC" != '!bad' ] || die 2 "coord/dispatch_check.json is not dispatch_check's JSON detail"
+        [ -n "$TOPIC" ] || die 2 "coord/dispatch_check.json records no passed topic: dispatch_check did not pass this dispatch"
     fi
     dc_valid_topic "$TOPIC" || die 2 "the topic in context isn't a valid topic: $TOPIC"
     [ "$IN_TOPIC" = "$TOPIC" ] || die 2 "brief_input.json names topic [$IN_TOPIC], not [$TOPIC]"
@@ -602,10 +717,10 @@ read_inputs() {
     # or once a carried or imported run has taken over, it names the run that
     # rendered the new brief, whatever an older input said. A new leg's
     # --requested-by is read from the same field, so it names this run too.
-    # answered_question and fix_round are this script's alone
-    # (rebrief_waiting, from koto, and the /work-on re-leg), so an input's own
-    # are deleted.
-    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round)' "$INPUT" >"$WORK/in.json" \
+    # answered_question, fix_round and reasons_unpassed are this script's
+    # alone (rebrief_waiting, from koto, the /work-on re-leg, and
+    # resolve_reasons), so an input's own are deleted.
+    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round, .reasons_unpassed)' "$INPUT" >"$WORK/in.json" \
         && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
     input_role
 }
@@ -642,7 +757,7 @@ input_role() {
             printf '%s: refused: role_change: manager or director, not %s\n' "$PROG" "$change" >&2
             exit 1
         elif [ "$RELEG" = 1 ]; then
-            printf '%s: refused: role_change: %s goes only on a --rebrief of a held coordinate lane, never with --releg, which no coordinate holding reaches\n' "$PROG" "$change" >&2
+            printf '%s: refused: role_change: %s goes only on a --rebrief of a held coordinate lane, never with --releg, which re-renders a coordinate lane as held\n' "$PROG" "$change" >&2
             exit 1
         elif [ "$REBRIEF" != 1 ]; then
             printf '%s: refused: role_change: %s on a new dispatch, which starts a lane as a manager; a change goes on a --rebrief of the held lane\n' "$PROG" "$change" >&2
@@ -802,24 +917,24 @@ successor_inputs() {
     role=$(jq -r '[(.run // [])[] | select(.key == "role") | .value][0] // empty | strings' "$WORK/state.json")
     [ -n "$role" ] || successor_refuse "role: a successor takes this run's role, the record's Run role row, and the record has none; set it with state-stored-set.sh --session $SESSION --run role <manager|director> --by <who named it>"
     jq --argjson a "$args" --arg h "$host" --arg r "$role" --arg u "$scope $name" --arg addr "$ADDRESS" --arg s "$SESSION" \
-        'del(.held_rerender, .role_change_by, .role_change) + {entry_point: "coordinate", entry_args: $a, repo: $h,
+        'del(.held_rerender, .role_change_by, .role_change, .reasons_unpassed) + {entry_point: "coordinate", entry_args: $a, repo: $h,
           run_mode: "", role: $r, successor: true, grant: "own", unit: $u, phase: "executing",
           reports_to: $addr, dispatcher_session: $s}' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
 }
 
 # resolve_grant: what the worker is dispatched holding, settled before any
-# brief renders. The coordinator's own grant is the answer posture-read.sh
-# stored, never a second lookup. The input's `grant` is replaced by the grant
-# the launch asks for, so the brief's authority line names exactly that: none
-# when niwa can't take --grant. So a worker asking for a grant has the help
-# read here, before its brief renders; any other dispatch reads it only at the
-# launch (launch_flags), as before, and a run that launches nothing (a refusal,
-# a re-brief, a re-leg, a sent execution) makes no niwa call for it. A
-# re-brief, a re-leg and a sent execution resolve the grant the same way, from
-# the input, the stored posture and the help as they read now. niwa never
-# changes a running session's grant, so keep the input's `grant` as it was at
-# the dispatch: the line is then what the worker holds unless niwa or the
-# posture changed since. --releg-imported renders no brief, so it skips this.
+# brief renders. A grant that is a non-empty list or `own` is checked against
+# one fresh read of the coordinator's own grant (authority_read), never the
+# start read stored in context: niwa changes a running session's grant in
+# place, so only a read made now shows what the coordinator can pass on. The
+# input's `grant` is replaced by the grant the launch asks for, so the brief's
+# authority line names exactly that: none when niwa can't take --grant, in
+# which case nothing is read either. So a worker asking for a grant has the
+# help read here, before its brief renders; any other dispatch reads it only
+# at the launch (launch_flags), as before, and a dispatch with no grant makes
+# no niwa call for it. A re-brief, a re-leg and a sent execution resolve the
+# grant the same way, from the input, a fresh read and the help as they read
+# now. --releg-imported renders no brief, so it skips this.
 HELP=""
 PROBED=0
 GRANT='[]'
@@ -831,32 +946,112 @@ probe_help() {
     HELP=$(dc_with_deadline 30 "$NIWA" dispatch --help 2>/dev/null) || HELP=""
     PROBED=1
 }
+# authority_read: one read of the coordinator's own grant, its detail in
+# $WORK/authority.json, recorded on the run's authority entries
+# (authority-refresh.sh --from-detail, which asks niwa nothing more). A side
+# record: its failure never changes the dispatch. Prints the read's outcome:
+# `bound <grant JSON>`, `answered` (well formed, not bound), `absent` (no
+# niwa found) or `failed <why>` (a failed or skipped lookup, a read past its
+# bound, or no detail).
+authority_read() {
+    local d="$WORK/authority.json"
+    rm -f "$d"
+    dc_with_deadline "${DISPATCH_POSTURE_SECONDS:-15}" dc_tree bash "$HERE/posture-read.sh" \
+        --no-seal --detail "$d" </dev/null >/dev/null 2>"$WORK/authority.err"
+    bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$d" </dev/null >/dev/null 2>&1 || :
+    jq -r '(.grant_check | objects) // {} | if .lookup == "answered" and .state == "bound" then
+            "bound " + ([(.grant // [])[] | strings | select(IN("merge-pr", "close-issue", "cut-release"))] | unique | tojson)
+        elif .lookup == "answered" then "answered"
+        elif .niwa == "absent" then "absent"
+        else "failed " + ((.why // "the read gave no answer") | tostring) end' "$d" 2>/dev/null ||
+        echo "failed the read failed or ran past its bound and left no detail"
+}
+
+# resolve_reasons: for `own`, the reasons this coordinator's direct grants
+# carry on to its successor, read from the fresh authority read's detail
+# ($WORK/authority.json, grant_check.reasons) and nowhere else: never the
+# input, a handoff, a prior brief or a worker's output. posture-read.sh keeps
+# a reason there only when niwa's check answer gives it `reason_source:
+# dispatch` (the coordinator was dispatched with --grant-reason), already
+# cleaned, and never one that looks like a credential; a role's reason isn't
+# there, since the successor reads it live from the role, so nothing is ever
+# passed for it. Each reason is cleaned again here (control and format
+# characters dropped, whitespace collapsed, cut at 200 characters) and kept
+# only for an authority in the grant the launch passes (`req`), so every
+# `--grant-reason` pairs with a `--grant` on the same dispatch, as niwa
+# requires. When the help lists --grant-reason, each goes on as one
+# `--grant-reason <authority>=<reason>` argument (REASON_ARGS), never through
+# a shell string. When it doesn't, none goes on, stderr says so, and the
+# input gets `reasons_unpassed: true`, so the brief says the successor holds
+# no reason for its direct grants; an input's own is deleted before this, so
+# only this function sets it. The cleaning here repeats posture-read.sh's as
+# a second guard on what reaches argv; the ANSI strip and the credential test
+# live only there. A grant with no dispatch reason passes
+# nothing and says nothing: a reason is optional everywhere.
+REASON_ARGS=()
+resolve_reasons() {
+    local a r n kept=0
+    REASON_ARGS=()
+    n=$(jq -r --argjson g "$req" '(.grant_check.reasons_withheld // []) | arrays | map(strings | select(. as $a | $g | index($a))) | join(", ")' \
+        "$WORK/authority.json" 2>/dev/null) || n=""
+    [ -n "$n" ] && printf "%s: the reason for %s looks like a credential, so it isn't passed to the successor\n" "$PROG" "$n" >&2
+    while IFS=$'\t' read -r a r; do
+        [ -n "$a" ] && [ -n "$r" ] && REASON_ARGS+=(--grant-reason "$a=$r") && kept=1
+    done <<EOF
+$(jq -r --argjson g "$req" '(.grant_check.reasons // {}) | objects | to_entries[]
+    | select(.key as $a | $g | index($a)) | select(.value | type == "string")
+    | [.key, (.value | gsub("[\\s\u0085\u2028\u2029]+"; " ") | gsub("[\\p{Cc}\\p{Cf}]"; "") | sub("^ +"; "") | .[0:200] | sub(" +$"; ""))]
+    | select(.[1] != "") | join("\t")' "$WORK/authority.json" 2>/dev/null)
+EOF
+    [ "$kept" = 1 ] || return 0
+    help_lists --grant-reason && return 0
+    printf '%s: this niwa dispatch takes no --grant-reason, so the successor is dispatched holding no reason for its direct grants\n' "$PROG" >&2
+    REASON_ARGS=()
+    jq '.reasons_unpassed = true' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
+}
+
 resolve_grant() {
-    local req
+    local req own=0 got held lacking
     req=$(jq -c '.grant // []' "$INPUT") || die 2 "jq failed"
     if [ "$req" = '"own"' ]; then
         if [ "$(jq -r '.entry_point // "" | strings' "$INPUT")" != coordinate ]; then
             printf '%s: refused: grant: own is only for a successor coordinator (entry point coordinate)\n' "$PROG" >&2
             exit 1
         fi
-        # A missing or unreadable key leaves koto's or jq's own message on
-        # stderr, then the line below.
-        req=$(ctx coord/posture.json | jq -c '((.grant_check | objects) // {}) as $g
-            | if $g.state == "bound" then [($g.grant // [])[] | select(IN("merge-pr", "close-issue", "cut-release"))] | unique
-              else [] end') || req=""
-        if [ -z "$req" ]; then
-            printf '%s: coord/posture.json can'\''t be read, so the successor is dispatched holding no named authority\n' "$PROG" >&2
-            req='[]'
-        fi
-    fi
-    if ! jq -e 'type == "array" and all(.[]; IN("merge-pr", "close-issue", "cut-release")) and length == (unique | length)' <<<"$req" >/dev/null; then
+        own=1
+        req='[]'
+    elif ! jq -e 'type == "array" and all(.[]; IN("merge-pr", "close-issue", "cut-release")) and length == (unique | length)' <<<"$req" >/dev/null; then
         printf '%s: refused: grant: a list of distinct authorities from merge-pr, close-issue and cut-release, or own\n' "$PROG" >&2
         exit 1
     fi
-    if [ "$req" != '[]' ]; then
+    if [ "$own" = 1 ] || [ "$req" != '[]' ]; then
         probe_help
         case "$HELP" in
-            *--grant*) ;;
+            *--grant*)
+                got=$(authority_read)
+                case "$got" in
+                    bound\ *)
+                        held=${got#bound }
+                        if [ "$own" = 1 ]; then
+                            req=$held
+                            resolve_reasons
+                        else
+                            lacking=$(jq -nr --argjson r "$req" --argjson h "$held" '$r - $h | join(", ")')
+                            if [ -n "$lacking" ]; then
+                                printf "%s: refused: grant: the coordinator's fresh authority read doesn't hold %s, so the worker can't be dispatched holding it; drop it from the grant, or hand that step back to the coordinator\n" "$PROG" "$lacking" >&2
+                                exit 1
+                            fi
+                        fi
+                        ;;
+                    answered|absent)
+                        [ "$own" = 1 ] && printf "%s: the coordinator's fresh authority read shows no bound grant, so the successor is dispatched holding no named authority\n" "$PROG" >&2
+                        ;;
+                    *)
+                        printf "%s: refused: grant: the coordinator's fresh authority read failed (%s), so no authority is passed on; dispatch again at the next pass\n" "$PROG" "${got#failed }" >&2
+                        exit 1
+                        ;;
+                esac
+                ;;
             *)
                 printf '%s: this niwa dispatch takes no --grant, so the worker is dispatched holding no named authority\n' "$PROG" >&2
                 req='[]'
@@ -871,7 +1066,13 @@ resolve_grant() {
 # of its line, so neither a longer flag nor another flag's text naming it
 # counts.
 help_lists() {
-    grep -Eq -- "^[[:space:]]*(-[A-Za-z], )?$1([[:space:]=]|\$)" <<<"$HELP"
+    # The help's lines matched with bash's own regex, not grep: a launch asks
+    # this for several flags, and each grep is a process.
+    local re="^[[:space:]]*(-[A-Za-z], )?$1([[:space:]=]|\$)" line
+    while IFS= read -r line; do
+        [[ $line =~ $re ]] && return 0
+    done <<<"$HELP"
+    return 1
 }
 
 # launch_flag <flag> <argument...>: add the arguments to LAUNCH_ARGS when the
@@ -887,7 +1088,8 @@ launch_flag() {
 }
 
 # launch_flags: the flags that carry the grant and the parent, from the help:
-# one `--grant <authority>` per authority, and `--parent-from` with the first
+# one `--grant <authority>` per authority, then resolve_reasons'
+# `--grant-reason <authority>=<reason>` pairs, and `--parent-from` with the first
 # directory at or above this one holding .niwa/instance.json. Then the input's
 # launch field, which render-brief.sh has already held to its fixed sets:
 # `--model <model>`, `--permission-mode <mode>`, and
@@ -907,6 +1109,8 @@ launch_flags() {
             done <<EOF
 $(jq -r '.[]' <<<"$GRANT")
 EOF
+            # resolve_reasons' pairs, each already for an authority above.
+            GRANT_ARGS+=(${REASON_ARGS[@]+"${REASON_ARGS[@]}"})
             ;;
     esac
     case "$HELP" in
@@ -992,15 +1196,65 @@ dispatch_prompt() {
 # take, the launch runs once more without it (niwa then applies the
 # workspace's `default_dispatch_profile`), since niwa refuses a profile
 # before it provisions anything.
+#
+# A worker's launch (not a successor's) also passes --json when the help lists
+# it: niwa then prints a niwa.dispatch/v1 document in place of its report, and
+# launch_read reads the worker's identity from it (the confirm's name, and
+# keep_identity for the record).
 LOG=""
 RC=0
+JSON_ARGS=()
+
+# What the launch reported, read once from LOG by launch_read when the launch
+# ends, since the confirm, keep_identity and send_dispatched each ask for it:
+# the `session` object of the niwa.dispatch/v1 document, compact
+# (LAUNCH_DOC), and the session name, session id and dispatch id it names,
+# or, with no document, the name and id from niwa's report lines. All empty
+# before a launch and on a resumed run, which launches nothing.
+LAUNCH_DOC="" LAUNCH_NAME="" LAUNCH_HID="" LAUNCH_DID=""
+launch_read() {
+    local _ out line name=0 hid=0 re_name='^[[:space:]]*session name: (.*)$'
+    LAUNCH_DOC="" LAUNCH_NAME="" LAUNCH_HID="" LAUNCH_DID=""
+    [ -n "${LOG:-}" ] && [ -f "$LOG" ] || return 0
+    out=$(<"$LOG")
+    # Only output that names the document's schema can hold one; niwa's
+    # report lines are read without starting jq.
+    case "$out" in
+        *niwa.dispatch/v1*)
+            LAUNCH_DOC=$(jq -cn 'first(inputs | select(type == "object" and .schema == "niwa.dispatch/v1"
+                and (.session | type) == "object") | .session)' "$LOG" 2>/dev/null) ;;
+    esac
+    if [ -z "$LAUNCH_DOC" ]; then
+        # The first `session name:` line and the first `Dispatched session`
+        # line, the id without carriage returns or trailing whitespace.
+        while IFS= read -r line; do
+            if [ "$name" = 0 ] && [[ $line =~ $re_name ]]; then
+                LAUNCH_NAME=${BASH_REMATCH[1]} name=1
+            fi
+            if [ "$hid" = 0 ] && [[ $line == "Dispatched session "* ]]; then
+                LAUNCH_HID=${line#Dispatched session } hid=1
+            fi
+        done <<<"$out"
+        LAUNCH_HID=${LAUNCH_HID//$'\r'/}
+        while [[ $LAUNCH_HID == *[[:space:]] ]]; do LAUNCH_HID=${LAUNCH_HID%?}; done
+        return 0
+    fi
+    # The three values separated by \037, ended by a `.` field so the last
+    # keeps its own newlines; a value that isn't a string is empty.
+    IFS=$'\037' read -r -d '' LAUNCH_NAME LAUNCH_HID LAUNCH_DID _ <<EOF || :
+$(printf '%s' "$LAUNCH_DOC" | jq -j '[.session_name, .session_id, .dispatch_id, "."]
+    | map(if type == "string" then . else "" end) | join("\u001f")')
+EOF
+}
+
 launch_niwa() {
     local prompt=$1 topic=$2
     shift 2
     LOG="$WORK/niwa.out"
     (cd "$ROOT" && dc_with_deadline "$DEADLINE" "$NIWA" dispatch "$prompt" --name "$topic" --detach \
         ${1+"$@"} ${GRANT_ARGS[@]+"${GRANT_ARGS[@]}"} ${PARENT_ARGS[@]+"${PARENT_ARGS[@]}"} \
-        ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ${LAUNCH_ARGS[@]+"${LAUNCH_ARGS[@]}"}) >"$LOG" 2>"$WORK/niwa.err"
+        ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} ${LAUNCH_ARGS[@]+"${LAUNCH_ARGS[@]}"} \
+        ${JSON_ARGS[@]+"${JSON_ARGS[@]}"}) >"$LOG" 2>"$WORK/niwa.err"
     RC=$?
     cat "$WORK/niwa.err" >&2
     if [ "$RC" -ne 0 ] && [ "$DEFAULT_PROFILE" = 1 ] &&
@@ -1009,7 +1263,9 @@ launch_niwa() {
         PROFILE_ARGS=()
         DEFAULT_PROFILE=0
         launch_niwa "$prompt" "$topic" ${1+"$@"}
+        return
     fi
+    launch_read
 }
 
 if [ -n "$IMPORTED" ]; then
@@ -1029,47 +1285,18 @@ mkdir -p "$BRIEFS" || die 2 "cannot create $BRIEFS"
 
 # --- the per-topic lock --------------------------------------------------------------
 #
-# The lock is a file holding its owner's pid, created with bash's noclobber,
-# which is one open(O_CREAT|O_EXCL) bash makes itself. Not mkdir: the uutils
-# mkdir Ubuntu 26.04 ships reports success when it loses a race to create the
-# directory, so two runs could both take a mkdir lock. flock isn't on macOS.
-# A lock whose owner is gone (its pid no longer runs) is taken over. A lock
-# directory an earlier version left, its pid in `pid` inside, is read the same.
-#
-# A lock with no pid is one whose owner died between creating it and writing
-# its pid, a window of microseconds: once it is over a minute old it's taken
-# over too. Two runs that find the same dead owner at the same moment can both
-# take over; the second's rm then removes the first's lock. That race needs two
+# dispatch-common.sh's dc_lock_take: a lock whose owner is gone is taken over.
+# Two runs that find the same dead owner at the same moment can both take over;
+# the second's rm then removes the first's lock. That race needs two
 # coordinators dispatching one topic at once, which the record's
 # one-holding-per-topic already rules out, so it is left as is.
-LOCK_OWNER=""
+#
 # A successor's lock is named for the run, so one run dispatches one
 # successor at a time whatever topic it names.
 LOCK_FILE="$BRIEFS/.$TOPIC.lock"
 [ "$SUCCESSOR" = 0 ] || LOCK_FILE="$BRIEFS/.successor.$SESSION.lock"
-take_lock() {
-    local l="$LOCK_FILE"
-    if (set -C && printf '%s\n' "$$" >"$l") 2>/dev/null; then
-        LOCK="$l"
-        return 0
-    fi
-    LOCK_OWNER=$(cat "$l" 2>/dev/null) || LOCK_OWNER=$(cat "$l/pid" 2>/dev/null) || LOCK_OWNER=""
-    case "$LOCK_OWNER" in
-        '')
-            [ -n "$(find "$l" -maxdepth 0 -mmin +1)" ] || return 1
-            ;;
-        *[!0-9]*)
-            return 1
-            ;;
-        *)
-            kill -0 "$LOCK_OWNER" >/dev/null 2>&1 && return 1
-            ;;
-    esac
-    rm -rf "$l"
-    (set -C && printf '%s\n' "$$" >"$l") 2>/dev/null || return 1
-    LOCK="$l"
-}
-take_lock || die 7 "another run holds the lock for $TOPIC (pid ${LOCK_OWNER:-not yet written}; the lock is $LOCK_FILE)"
+dc_lock_take "$LOCK_FILE" || die 7 "another run holds the lock for $TOPIC (pid ${DC_LOCK_OWNER:-not yet written}; the lock is $LOCK_FILE)"
+LOCK=$LOCK_FILE
 
 # --- helpers ---------------------------------------------------------------------------
 
@@ -1082,6 +1309,70 @@ find_session() {
     rm -f "$WORK/listed.json"
     found=$(dc_find_session "$ROOT" "$TOPIC" "$WORK/listed.json") || return $?
     printf '%s\n' "${found%%	*}"
+}
+
+# open_step: the worker-join step, opened in this main shell before a read
+# from `$(find_worker)`, so this run's reads share one step (one private
+# directory and one idle pipe) rather than each subshell opening its own. A
+# step that can't be opened here is left to find_worker, which then answers 2.
+open_step() {
+    wj_open "$WORK" "$ROOT" || :
+}
+
+# find_worker: the holding's worker, as worker-join.sh wj_liveness reads it
+# from a fresh `niwa list --json`, for every check on a holding (a successor
+# has none, and keeps find_session). It prints the paired row's session name
+# and leaves the row in $WORK/listed.json, as find_session does. The holding
+# is the topic's row with its kept identity (just the topic before one is
+# written), its dispatch status left out so a resumed `dispatching` row is
+# read rather than answered `dispatching`; the identities every other holding
+# keeps are passed as claimed, so a sibling whose topic shares its first 40
+# characters is never taken for this topic's worker. 0 live, 1 gone, 2 the
+# listing couldn't be read, 3 two or more rows pair (ambiguous).
+find_worker() {
+    local rows claimed out verdict row name id keyed root
+    [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
+    wj_open "$WORK" "$ROOT" || return 2
+    wj_fresh
+    rows=${ALL_ROWS:-}
+    [ -n "$rows" ] || rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
+    # The holding read as wj_liveness reads it, and the identities the other
+    # holdings keep, in one jq: the cleaned identity, whether it is keyed, its
+    # workspace root and the claims, separated by \037 and ended by a `.`
+    # field, so wj_pair takes them without a second read of the holding. A
+    # row that isn't a holding fails the read (2); records that can't be read
+    # claim nothing.
+    out=$(printf '%s' "$rows" | jq -jRs -L "$WJ_HERE" --arg t "$TOPIC" --argjson row "${ROW:-null}" 'include "state-schema";
+        . as $rows
+        | (if $row == null then {}
+           elif ($row.identity | type) == "object" then $row.identity | identity_clean
+           else {} end) as $id
+        | [($id | tojson),
+           (if ($id | has("dispatch_id") or has("instance_name")) then "keyed" else "topic" end),
+           ($id.workspace_root // "" | tostring),
+           (try ($rows | fromjson | [.[]? | select(.worker != $t) | .identity | objects]) catch [] | tojson),
+           "."] | join("\u001f")') || return 2
+    IFS=$'\037' read -r -d '' id keyed root claimed _ <<< "$out" || :
+    # The answer's verdict, its row and the row's session name, one per line,
+    # the last line a `.` so a name ending in a newline keeps it: wj_pair
+    # prints it so itself (WJ_ANSWER_FORM=lines).
+    out=$(WJ_ANSWER_FORM=lines wj_pair "$id" "$keyed" "$root" "$TOPIC" "$claimed") || return 2
+    out=${out%.}
+    verdict=${out%%$'\n'*}
+    out=${out#*$'\n'}
+    row=${out%%$'\n'*}
+    name=${out#*$'\n'}
+    name=${name%$'\n'}
+    case "$verdict" in
+        live\ *)
+            printf '%s\n' "$row" >"$WORK/listed.json" || rm -f "$WORK/listed.json"
+            [ -z "$name" ] || printf '%s\n' "$name"
+            return 0
+            ;;
+        gone\ *) return 1 ;;
+        'unknown ambiguous') return 3 ;;
+        *) return 2 ;;
+    esac
 }
 
 # write_row <json>: write the topic's row; maps the writer's refusal to exit 8.
@@ -1133,11 +1424,89 @@ successor_fenced() {
     exit 0
 }
 
+# successor_keep: the successor's identity in this coordinator's own context
+# (shirabe#2681), so its close answers its leg handed_over: coord/successor,
+# the successor's topic, and coord/successor_id, the harness id niwa's
+# `Dispatched session` line names, kept only when it matches
+# DC_RE_HARNESS_ID. The id is written to koto and never printed, sent or put
+# in the record: the leg result carries it to the parent, which opens the
+# successor's leg with it. No launch output (a confirm from the listing alone)
+# or an id that isn't a session id keeps neither key, and the run closes as
+# before. A write that fails is reported, never fatal.
+successor_keep() {
+    local hid
+    [ -n "${LOG:-}" ] && [ -f "$LOG" ] || return 0
+    hid=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1 | tr -d '\r' | sed 's/[[:space:]]*$//')
+    if ! [[ $hid =~ $DC_RE_HARNESS_ID ]]; then
+        printf '%s: niwa printed no harness id for the successor %s: the run'"'"'s close names no successor\n' "$PROG" "$TOPIC" >&2
+        return 0
+    fi
+    # The id first, then the topic: a run's close names a successor only once
+    # its topic is kept, so a topic write that fails after the id leaves no
+    # successor named, and an id write that fails writes no topic at all.
+    printf '%s' "$hid" | "${KOTO:-koto}" context add "$SESSION" coord/successor_id >/dev/null 2>&1 &&
+        printf '%s' "$TOPIC" | "${KOTO:-koto}" context add "$SESSION" coord/successor >/dev/null 2>&1 &&
+        return 0
+    printf '%s: could not keep the successor %s in the run'"'"'s context: its close names no successor\n' "$PROG" "$TOPIC" >&2
+}
+
+# run_state: the run's current state, or nothing when koto can't say (its
+# stderr kept in $WORK/status.err; a run at no readable state is not at
+# rotation_end).
+run_state() {
+    "$KOTO" status "$SESSION" </dev/null 2>"$WORK/status.err" | jq -r '.current_state // empty'
+}
+
+# rot_end_finish: a rotation dispatching its successor from rotation_end
+# (ROT_END), its reasoning written, submits the `reasoning: written` it still
+# owes as soon as the launch is kept, run as the agent runs this script, from
+# the run's directory. The successor's start, which opens the next rotation,
+# waits up to a minute for this before it cancels a run still at
+# rotation_end (coordinate-open.sh, handing_over_ended); a tick that koto
+# refuses because that start already ended or cancelled the run is said on
+# stderr, and the hand-over stands.
+rot_end_finish() {
+    local out st why
+    [ "${ROT_END:-0}" = 1 ] || return 0
+    out=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>"$WORK/rot-end.err")
+    st=$(jq -r '.state // empty' <<< "$out")
+    if [ -n "$st" ]; then
+        printf 'ended=%s\n' "$st"
+    else
+        why=$(jq -r '.error.code // .error // empty' <<< "$out")
+        [ -n "$why" ] || why=$(head -1 "$WORK/rot-end.err")
+        printf '%s: the successor is dispatched, but %s did not take reasoning: written (%s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done\n' \
+            "$PROG" "$SESSION" "${why:0:200}" >&2
+    fi
+}
+
 # successor_confirm <name>: the launch confirmed.
 successor_confirm() {
+    successor_keep
+    # The deadline written before the launch stands if this write fails.
+    [ "${CLOSING:-0}" = 1 ] || dc_handover_arm "$SESSION" || :
     successor_write dispatched "$1"
     printf 'session=%s\n' "$1"
+    handover_line
+    rot_end_finish
     exit 0
+}
+
+# handover_line: on stderr, the deadline of a hand-over that waits on its
+# successor, and the command that says whether its watcher is armed. Nothing
+# when none waits.
+handover_line() {
+    local by
+    by=$(dc_handover_by "$SESSION") && [ -n "$by" ] || return 0
+    printf '%s: %s waits for its successor to take it over until %s: tick nothing, and arm the watcher as this says: bash %s/wait-watch.sh --check --session %s\n' \
+        "$PROG" "$SESSION" "$(jq -rn --argjson t "$by" '$t | todate')" "$HERE" "$SESSION" >&2
+}
+
+# successor_failed: the launch never ran or failed: the row says so and
+# nothing is waited for.
+successor_failed() {
+    successor_write dispatch-failed
+    "${KOTO:-koto}" context remove "$SESSION" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1 || :
 }
 
 if [ "$SUCCESSOR" = 1 ]; then
@@ -1180,8 +1549,27 @@ if [ "$SUCCESSOR" = 1 ]; then
             fi
             [ "$SRC" = 0 ] || die 6 "niwa list can't be read to settle the successor $TOPIC; the row stays $SSTATUS"
             if [ "$SSTATUS" = dispatched ]; then
-                # Confirmed already, or settled just now: nothing to write.
+                # Confirmed already, or settled just now: nothing to write. A
+                # re-run after a cut that came between the launch and the end
+                # of a rotation_end run ends it now (rot_end_finish). A run that
+                # drives on after an earlier deadline keeps none, so it gets a
+                # new one: without it the wait the caller goes back to would
+                # have no end. A run the successor has taken over can keep no
+                # deadline, and has nothing left to wait for: a dispatch run
+                # again names the run that took over (successor_fenced), as the
+                # confirm does, instead of failing on the deadline.
+                successor_fenced "$SLISTED"
+                case "$(run_state)" in
+                    rotation_end | roadmap_close_step | done_*) ;;
+                    *) SBY=$(dc_handover_by "$SESSION") && { [ -n "$SBY" ] || dc_handover_arm "$SESSION"; } ||
+                        die 2 "the hand-over's deadline couldn't be read or kept in $SESSION's context; run this again before waiting for the successor $TOPIC" ;;
+                esac
                 printf 'session=%s\n' "$SLISTED"
+                handover_line
+                if [ "$(run_state)" = rotation_end ] &&
+                    bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1; then
+                    ROT_END=1 rot_end_finish
+                fi
                 exit 0
             fi
             # An unlisted dispatching row of this topic: launch it again under
@@ -1204,6 +1592,15 @@ if [ "$SUCCESSOR" = 1 ]; then
         *) OWRITE="" ;;
     esac
     [ -z "$OWRITE" ] || die 13 "a decision arrival is unrecorded ($OWED): record it with $OWRITE, then run the dispatch again"
+    # A rotation at rotation_end writes its reasoning before its successor
+    # exists: the write closes the rotation, so the successor opens the next
+    # one instead of taking this run over, whose fence would refuse the write.
+    ROT_END=0 CLOSING=0
+    case "$(run_state)" in rotation_end) ROT_END=1 CLOSING=1 ;; roadmap_close_step) CLOSING=1 ;; esac
+    if [ "$ROT_END" = 1 ]; then
+        bash "$HERE/state-stored-set.sh" --session "$SESSION" --reasoning-check >/dev/null 2>&1 ||
+            die 14 "$SESSION is at rotation_end with no reasoning written: write it with state-stored-set.sh --session $SESSION --reasoning-file <file> first, then run the dispatch again"
+    fi
     NAME=$(find_session)
     case "$?" in
         0) die 5 "a live session already uses $TOPIC: $NAME" ;;
@@ -1217,9 +1614,13 @@ if [ "$SUCCESSOR" = 1 ]; then
         *) die 2 "rendering the brief failed" ;;
     esac
     [ "$RELAUNCH" = 1 ] || successor_write dispatching
+    if [ "$CLOSING" = 0 ] && ! dc_handover_arm "$SESSION"; then
+        successor_failed
+        die 2 "the hand-over's deadline couldn't be kept in $SESSION's context, so the successor $TOPIC isn't launched; the row says dispatch-failed"
+    fi
     BRIEF=$(bash "$HERE/render-brief.sh" --input "$INPUT" --workspace-root "$ROOT" --return-path message --targets-checked)
     if [ "$?" != 0 ]; then
-        successor_write dispatch-failed
+        successor_failed
         die 2 "rendering the successor's brief failed; the row says dispatch-failed"
     fi
     INVOCATION=$(dc_invocation "$INPUT" message) || die 2 "building the invocation failed"
@@ -1238,7 +1639,7 @@ if [ "$SUCCESSOR" = 1 ]; then
     case "$?" in
         0) successor_confirm "$NAME" ;;
         1)
-            successor_write dispatch-failed
+            successor_failed
             if [ "$RC" -ne 0 ] && grep -q "is wider than the dispatcher's grant:" "$WORK/niwa.err"; then
                 die 11 "niwa refused the successor $TOPIC's grant as wider than this coordinator's own; report the refusal and don't dispatch it again asking for more"
             fi
@@ -1280,9 +1681,6 @@ dispatch_leg() {
         # /work-on answers its leg only for an issue or a task, never for a
         # PLAN path.
         work-on) case "$2" in *PLAN-*.md) leg=- ;; esac ;;
-        # skill-session.sh open binds these legs, but the skills don't pass
-        # --koto-leg on to it yet (shirabe#2680).
-        explore | decision | release) leg=- ;;
     esac
     printf '%s\n' "$leg"
 }
@@ -1476,6 +1874,9 @@ EOF
 
 # leg_state <request> <leg>: how koto holds a worker's leg, one word: open
 # (open, nobody attached), bound (open, the worker's session attached),
+# superseded (bound, and koto says the bound session was superseded by one
+# that can't answer the leg: koto 0.49.0's bound_superseded, which an older
+# koto doesn't report, so there the leg reads bound),
 # promoted (the worker's own result), succeeded (resolved by hand as a
 # success), spent (resolved otherwise: cancelled, refused at preflight; or
 # abandoned, or open on a closed request), or missing (the request or the leg
@@ -1491,7 +1892,9 @@ leg_state() {
     printf '%s' "$view" | jq -r --arg l "$2" '(.request // .) as $r | ($r.legs[$l] // null) as $g
         | if $g == null then "missing"
           elif $g.disposition == "open" and (($r.request_state // "open") == "open") then
-            (if $g.bound_child != null then "bound" else "open" end)
+            (if $g.bound_child == null then "open"
+             elif $g.bound_superseded == true then "superseded"
+             else "bound" end)
           elif $g.disposition == "resolved" and $g.result_source == "promoted" then "promoted"
           elif $g.disposition == "resolved" and (($g.result.status // "") == "success") then "succeeded"
           else "spent" end' || die 2 "koto's record of request $1 is not JSON"
@@ -1532,6 +1935,11 @@ carry_identity() {
 # rewrite the holding through <row-jq> (given $rp, $ep, $mode, $d). Prints
 # brief=, leg= and, when the listing finds the worker, session=. Launches
 # nothing: the coordinator messages the worker's session the brief.
+# LEG_IDENTITY decides what the new leg key holds: empty carries the old
+# key's ids (the same worker), `none` carries nothing (a stranded leg, whose
+# worker is gone), and a harness id writes that id (a handed_over leg: the
+# successor's).
+LEG_IDENTITY=""
 rebind() {
     local input=$1 why=$2 rowjq=$3 needleg=$4 ep pos mode brief name
     ep=$(jq -r '.entry_point // "" | strings' "$input")
@@ -1548,7 +1956,11 @@ rebind() {
         *) die 2 "rendering the brief failed" ;;
     esac
     open_leg "$ep" "$pos" "$why"
-    carry_identity "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")"
+    case "$LEG_IDENTITY" in
+        '') carry_identity "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")" ;;
+        none) ;;
+        *) keep_successor_identity "$LEG_IDENTITY" ;;
+    esac
     brief=$(bash "$HERE/render-brief.sh" --input "$input" --workspace-root "$ROOT" --return-path "$RETURN_PATH" --targets-checked)
     case "$?" in
         0) ;;
@@ -1556,11 +1968,67 @@ rebind() {
         *) die 2 "rendering the brief failed" ;;
     esac
     write_row "$(printf '%s' "$ROW" | jq -c --arg rp "$(dc_rp_to_row "$RETURN_PATH")" --arg ep "$ep" --arg mode "$mode" --arg d "$TODAY" "$rowjq")"
+    # A handover moves the holding to another worker: its identity is
+    # replaced after the row is written, which keeps the identity it carries.
+    case "$LEG_IDENTITY" in
+        '' | none) ;;
+        *) handover_identity "$LEG_IDENTITY" "${SUCC_TOPIC:-}" ;;
+    esac
     mark_leg "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")" replaced
     printf 'brief=%s\n' "$brief"
     [ "$RETURN_PATH" = message ] || printf 'leg=%s\n' "$RETURN_PATH"
-    if name=$(find_session); then printf 'session=%s\n' "$name"; fi
+    open_step
+    if name=$(find_worker); then printf 'session=%s\n' "$name"; fi
     exit 0
+}
+
+# keep_successor_identity <harness id>: the successor's harness id into the
+# leg key open_leg just opened, so the parent's wait knows which session
+# answers it. The id is never printed. Failures are reported, never fatal.
+keep_successor_identity() {
+    local key
+    case "$RETURN_PATH" in message | '') return 0 ;; esac
+    key=$(dc_leg_get "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}") &&
+        key=$(dc_leg_field "$key" harness_id "$1") &&
+        dc_leg_put "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}" "$key" && return 0
+    printf '%s: could not keep the successor'"'"'s identity in the leg key for %s\n' "$PROG" "$RETURN_PATH" >&2
+}
+
+# handover_identity <harness id> <successor topic>: the holding's kept
+# identity replaced whole by its successor's, so no value of the worker that
+# handed over is left to pair the holding with a row that is gone. The
+# session id is the result's. The dispatch id, session name and instance name
+# come from the one listing row the successor's topic pairs with (rows other
+# holdings keep left out), and only when wj_storable takes it: a parent field
+# may name this manager or the worker that handed over (its kept session id or
+# dispatch id), which is the session that dispatched the successor. With no
+# such row the identity holds the session id alone. ROW gets the new identity
+# too, so the session= line reads the successor. Failures are reported,
+# never fatal.
+SUCC_TOPIC=""
+handover_identity() {
+    local sid=$1 st=$2 old_sid old_did id rows claimed ans row
+    old_sid=$(printf '%s' "$ROW" | jq -r '.identity.session_id // "" | strings' 2>/dev/null) || old_sid=""
+    old_did=$(printf '%s' "$ROW" | jq -r '.identity.dispatch_id // "" | strings' 2>/dev/null) || old_did=""
+    id=$(jq -nc -L "$HERE" --arg s "$sid" 'include "state-schema"; {session_id: $s} | identity_clean') || id='{}'
+    if [ -n "$st" ] && wj_open "$WORK" "$ROOT"; then
+        wj_fresh
+        rows=${ALL_ROWS:-}
+        [ -n "$rows" ] || rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
+        claimed=$(printf '%s' "$rows" | jq -c --arg t "$TOPIC" '[.[]? | select(.worker != $t) | .identity | objects]' 2>/dev/null) || claimed='[]'
+        ans=$(wj_liveness "$(jq -nc --arg t "$st" '{worker: $t}')" "$claimed") || ans=""
+        row=$(printf '%s' "$ans" | jq -c 'select(.liveness == "live") | .row' 2>/dev/null) || row=""
+        if [ -n "$row" ] && wj_storable "$row" "${CLAUDE_CODE_SESSION_ID:-}" "$old_sid" "$old_did"; then
+            id=$(printf '%s' "$id" | jq -c --argjson r "$(wj_row_identity "$row" "$WJ_OWN_ROOT")" '$r + .') || id='{}'
+        fi
+    fi
+    printf '%s\n' "$id" >"$WORK/identity.json"
+    if bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$TOPIC" --identity "$WORK/identity.json" >/dev/null 2>"$WORK/identity.err"; then
+        ROW=$(printf '%s' "$ROW" | jq -c --argjson i "$id" 'if $i == {} then del(.identity) else .identity = $i end')
+    else
+        printf '%s: the successor'"'"'s identity for %s was not kept beside its holding: %s\n' "$PROG" "$TOPIC" \
+            "$(head -1 "$WORK/identity.err" 2>/dev/null)" >&2
+    fi
 }
 
 # --- --releg-imported -------------------------------------------------------------------------
@@ -1820,8 +2288,8 @@ fi
 if [ "$RELEG" = 1 ]; then
     [ "$HAVE_ROW" = 1 ] || die 2 "no holding for $TOPIC to re-bind"
     [ "$STATUS" = dispatched ] || die 2 "the holding for $TOPIC is $STATUS, not dispatched"
-    [ -z "$(printf '%s' "$ROW" | jq -r '.pull_request // "" | strings')" ] ||
-        die 9 "the holding for $TOPIC links a pull request: its worker produced something, so its leg isn't spent early"
+    LINKED=0
+    [ -z "$(printf '%s' "$ROW" | jq -r '.pull_request // "" | strings')" ] || LINKED=1
     OLD_RP=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
     case "$OLD_RP" in
         message | '') die 9 "the holding for $TOPIC reports by message: it has no leg to replace" ;;
@@ -1833,18 +2301,85 @@ if [ "$RELEG" = 1 ]; then
     # the work was done another way. A leg koto no longer has is missing,
     # which counts as spent.
     SPENT=$(leg_state "$OLD_REQ" "$OLD_LEG") || exit 2
+    # A promoted result the owner refused at origin_hold (origin-hold.sh
+    # settle wrote origin_answer refuse on the coordinator's own leg key) is
+    # not the delegate's report as far as the run goes: the unit goes out on
+    # a new leg, and the result stays on koto's record (shirabe#2682).
+    if [ "$SPENT" = promoted ]; then
+        OKEY=$(dc_leg_get "$SESSION" "$OLD_REQ" "$OLD_LEG")
+        case "$?" in
+            0) [ "$(dc_leg_field "$OKEY" origin_answer 2>/dev/null)" = refuse ] && SPENT=origin-refused ;;
+            1) ;;
+            *) die 2 "cannot read the leg key for $OLD_RP" ;;
+        esac
+    fi
+    RELEG_WHY="the leg $OLD_RP of $TOPIC was spent before the worker reported; it is replaced"
+    # A holding that links a pull request is re-legged only when its leg was
+    # spent early (resolved with a result its worker's session did not
+    # promote, or abandoned: koto's refused init, a retired batch's
+    # cancellation) and its worker reads live (wj_liveness, through
+    # find_worker). The pull request it linked stays linked: the rebind
+    # rewrites only the Return path and Dispatched. Every other leg state
+    # (open, bound, promoted, a hand-made success, superseded, missing) and a
+    # worker gone, unread or ambiguous refuse, with nothing written.
+    if [ "$LINKED" = 1 ]; then
+        [ "$SPENT" = spent ] ||
+            die 9 "the holding for $TOPIC links a pull request and its leg $OLD_RP is $SPENT, not spent before the worker reported: nothing to replace"
+        find_worker >/dev/null
+        case "$?" in
+            0) ;;
+            1) die 9 "the holding for $TOPIC links a pull request and its worker is gone: its leg isn't replaced" ;;
+            3) die 9 "the holding for $TOPIC links a pull request and more than one worker pairs with it: its leg isn't replaced" ;;
+            *) die 9 "the holding for $TOPIC links a pull request and its worker could not be read: its leg isn't replaced" ;;
+        esac
+    fi
     case "$SPENT" in
         open | bound) die 9 "the leg $OLD_RP of $TOPIC is still open: nothing to replace" ;;
-        promoted) die 9 "the leg $OLD_RP of $TOPIC holds the worker's promoted result: it reported, so its leg isn't spent early" ;;
+        # A bound session superseded by one nobody dispatched, for any
+        # worker's leg (a nested coordinator's first among them): the leg
+        # can never be answered. RELEG_WHY is the rationale koto's
+        # abandon-request records, and the bare word `superseded` is the one
+        # the parent and the leg view read as this close (shirabe#2681), so
+        # it is a value here, not prose. The new key holds no identity.
+        superseded)
+            RELEG_WHY=superseded
+            LEG_IDENTITY=none ;;
+        promoted)
+            # A nested coordinator that handed over to a successor it
+            # dispatched: the new leg is the successor's, its key holding the
+            # successor's harness id from the result.
+            HANDOVER=$("$KOTO" request get "$OLD_REQ" </dev/null | jq -r --arg l "$OLD_LEG" '(.request // .) | (.legs[$l] // {})
+                | (.result.payload // {}) | if type == "object" and .outcome == "handed_over"
+                  then "\(.successor // "" | strings)\t\(.successor_id // "" | strings)" else "" end' 2>/dev/null) || HANDOVER=""
+            SUCC_TOPIC=${HANDOVER%%	*}
+            SUCC_ID=${HANDOVER#*	}
+            if [ -z "$HANDOVER" ] || ! [[ $SUCC_ID =~ $DC_RE_HARNESS_ID ]] || ! [[ $SUCC_TOPIC =~ $DC_RE_TOPIC ]]; then
+                die 9 "the leg $OLD_RP of $TOPIC holds the worker's promoted result: it reported, so its leg isn't spent early"
+            fi
+            # The successor's id is trusted only from a result that is the
+            # delegate's: leg-origin.sh confirms it, or the owner accepted it
+            # at origin_hold (origin_answer accept on this leg's key).
+            # Otherwise a session nobody launched could name the successor
+            # the new leg's key keeps.
+            if [ "$(dc_leg_field "${OKEY:-}" origin_answer 2>/dev/null)" != accept ] &&
+                ! bash "$HERE/leg-origin.sh" "$SESSION" "$OLD_REQ:$OLD_LEG" --gate >/dev/null 2>&1; then
+                die 9 "the leg $OLD_RP of $TOPIC was handed over by a result not confirmed as the delegate's: its successor isn't taken from it until the owner accepts it"
+            fi
+            RELEG_WHY="the leg $OLD_RP of $TOPIC was handed over to $SUCC_TOPIC"
+            LEG_IDENTITY=$SUCC_ID
+            printf 'successor=%s\n' "$SUCC_TOPIC" ;;
         succeeded) die 9 "the leg $OLD_RP of $TOPIC was resolved as a success: the work was done, so its leg isn't spent early" ;;
     esac
     # Entry point, repository and flags from the holding, as for --rebrief.
-    # Only a worker holding with a leg gets here, so no role field renders.
+    # A coordinate lane on a leg (shirabe#2681) is re-rendered as a held lane,
+    # with held_rerender and no role, so its next start continues the role its
+    # record holds; any other worker renders no role field.
     jq --argjson row "$ROW" '.repo = $row.repo | .entry_point = $row.entry_point
         | .run_mode = $row.mode | .entry_args = [.entry_args[0]]
-        | del(.role, .role_change_by, .held_rerender, .role_change)' "$INPUT" >"$WORK/releg.json" ||
+        | del(.role, .role_change_by, .held_rerender, .role_change)
+        | if ($row.entry_point // "" | ltrimstr("/shirabe:")) == "coordinate" then .held_rerender = true else . end' "$INPUT" >"$WORK/releg.json" ||
         die 2 "cannot build the re-bound brief input"
-    rebind "$WORK/releg.json" "the leg $OLD_RP of $TOPIC was spent before the worker reported; it is replaced" \
+    rebind "$WORK/releg.json" "$RELEG_WHY" \
         '.return_path = $rp | .dispatched = $d' yes
 fi
 
@@ -2066,7 +2601,7 @@ REPO=$(jq -r '.repo // "" | strings' "$INPUT")
 
 confirm() {
     write_row "$(with_status "$ROW" dispatched)"
-    keep_identity
+    keep_identity "$1"
     clear_rework "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     clear_follow_up "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     retire_stranded
@@ -2084,33 +2619,91 @@ confirm() {
 # has no `Dispatched session` line is reported, and its key keeps no harness
 # id. A resumed run has no niwa output to read. A holding on the message path
 # has no key, and a key that can't be read or written is reported, never
-# fatal: the worker is launched either way.
+# fatal: the worker is launched either way. A launch that printed niwa's
+# niwa.dispatch/v1 document (--json) gives both ids from its `session` object
+# instead, and its dispatch id, session name, instance name, session id and
+# workspace root go beside the holding too (state-holding.sh --identity), on
+# either return path; a write that fails is reported the same way.
+#
+# An older niwa with no --json (or a confirm from the listing) gives the same
+# identity another way: the session id from the `Dispatched session` line,
+# the session name the confirm names (<name>), the dispatch id and instance
+# name from the one listing row whose session_name is exactly that name, never
+# a row matching only the topic, and the workspace root the dispatch ran from.
+# A value it can't find is left out (identity_clean drops an empty one), so the
+# holding keeps what is known and nothing in its place.
 keep_identity() {
-    local rp hid="" did="" key rc
+    local name=${1:-} rp hid="" did="" key rc doc
+    doc=$LAUNCH_DOC
+    if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
+        hid=$LAUNCH_HID
+    fi
+    # niwa's document names the worker whole: its five values go beside the
+    # holding (state-holding.sh --identity, which keeps those that hold their
+    # shape), so every reader pairs the holding with niwa's listing by them.
+    # An identity with nothing in it is no file at all, which the write below
+    # skips as it skips an empty one.
+    if [ -n "$doc" ]; then
+        printf '%s' "$doc" | jq -c '{dispatch_id, session_name, instance_name, session_id, workspace_root}
+            | with_entries(select(.value | type == "string")) | if . == {} then empty else . end' \
+            >"$WORK/identity.json" || rm -f "$WORK/identity.json"
+    else
+        # The listing row named exactly by the confirmed session name: the
+        # one find_worker kept when it names it, else one fresh read. The
+        # build checks the kept row itself, so the usual case, a kept row
+        # that names it, costs one jq: with a name to match, a missing,
+        # unreadable or other row exits non-zero (3 for a row that doesn't
+        # match), and only then is the listing read again and the identity
+        # built from what that read paired.
+        identity_build() {
+            jq -nc -L "$HERE" --arg n "$name" --arg h "$hid" --arg r "$ROOT" --arg need "${1:-}" \
+                --argjson row "$( [ -f "$WORK/listed.json" ] && printf '%s' "$(<"$WORK/listed.json")" || echo null)" 'include "state-schema";
+                (($row | type) == "object" and $row.session_name == $n) as $m
+                | if $need == "1" and ($m | not) then "no kept row\n" | halt_error(3) else . end
+                | {session_name: $n, session_id: $h, workspace_root: $r}
+                + (if $m then {dispatch_id: $row.dispatch_id, instance_name: $row.name} else {} end)
+                | identity_clean | if . == {} then empty else . end' >"$WORK/identity.json" 2>/dev/null
+        }
+        if [ -n "$name" ] && ! { [ -f "$WORK/listed.json" ] && identity_build 1; }; then
+            [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
+            if wj_open "$WORK" "$ROOT"; then
+                wj_fresh
+                wj_listing "$WJ_OWN_ROOT" >/dev/null
+                [ "$WJ_OUTCOME" = good ] &&
+                    jq -c --arg n "$name" '[.[] | objects | select(.session_name == $n)] | if length == 1 then .[0] else empty end' \
+                        "$WJ_LISTING" >"$WORK/listed.json" 2>/dev/null && [ -s "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
+            fi
+            identity_build || rm -f "$WORK/identity.json"
+        elif [ -z "$name" ]; then
+            identity_build || rm -f "$WORK/identity.json"
+        fi
+    fi
+    if [ -s "$WORK/identity.json" ]; then
+        bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$TOPIC" --identity "$WORK/identity.json" >/dev/null 2>"$WORK/identity.err" ||
+            printf '%s: the worker identity for %s was not kept beside its holding: %s\n' "$PROG" "$TOPIC" \
+                "$(head -1 "$WORK/identity.err" 2>/dev/null)" >&2
+    fi
     rp=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
     case "$rp" in message | '') return 0 ;; esac
     if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
-        if ! grep -q '^Dispatched session ' "$LOG"; then
+        if [ -z "$hid" ]; then
             printf '%s: niwa printed no harness id for %s: its leg key keeps no worker identity\n' "$PROG" "$TOPIC" >&2
-        else
-            hid=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1 | tr -d '\r' | sed 's/[[:space:]]*$//')
-            [[ $hid =~ $DC_RE_HARNESS_ID ]] || {
-                printf '%s: niwa printed a harness id for %s that is not a session id: it is not kept\n' "$PROG" "$TOPIC" >&2
-                hid=""
-            }
+        elif ! [[ $hid =~ $DC_RE_HARNESS_ID ]]; then
+            printf '%s: niwa printed a harness id for %s that is not a session id: it is not kept\n' "$PROG" "$TOPIC" >&2
+            hid=""
         fi
     fi
-    # A launch confirmed from niwa's own output hasn't read the listing, which
-    # is where the dispatch id is: read it once here. A listing that can't be
-    # read, or has no row for the topic, leaves the dispatch id absent.
-    if [ ! -f "$WORK/listed.json" ] && [ -n "${LOG:-}" ]; then
-        find_session >/dev/null ||
-            printf '%s: niwa listing gave no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
-    fi
-    if [ -f "$WORK/listed.json" ]; then
+    # The document names the dispatch id; otherwise it is the exact row's
+    # above. A listing that can't be read, or has no row of that name, leaves
+    # the dispatch id absent.
+    if [ -n "$doc" ]; then
+        did=$LAUNCH_DID
+    elif [ -f "$WORK/listed.json" ]; then
         did=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || did=""
-        [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
+    elif [ -n "${LOG:-}" ]; then
+        printf '%s: niwa listing gave no row for %s: its leg key keeps no dispatch id\n' "$PROG" "$TOPIC" >&2
     fi
+    [[ $did =~ $DC_RE_DISPATCH_ID ]] || did=""
     [ -n "$hid$did" ] || return 0
     key=$(dc_leg_get "$SESSION" "${rp%%:*}" "${rp#*:}")
     rc=$?
@@ -2155,11 +2748,16 @@ EOF
         name=$(jq -r 'select(.scope == "roadmap") | .name // empty | strings' "$UNITS_FILE") || name=""
         [ -z "$name" ] || roadmap="ROADMAP-$name"
     fi
-    if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
-        ws=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
-    fi
-    if [ -f "$WORK/listed.json" ]; then
-        wd=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || wd=""
+    if [ -n "$LAUNCH_DOC" ]; then
+        ws=$LAUNCH_HID
+        wd=$LAUNCH_DID
+    else
+        if [ -n "${LOG:-}" ] && [ -f "$LOG" ]; then
+            ws=$(sed -n 's/^Dispatched session //p' "$LOG" | head -1)
+        fi
+        if [ -f "$WORK/listed.json" ]; then
+            wd=$(jq -r '.dispatch_id // "" | strings' "$WORK/listed.json") || wd=""
+        fi
     fi
     slug=$(dc_scope_slug "$SESSION") || slug=""
     # The row's mode is its flags (`--auto --no-merge`); the event carries them
@@ -2305,18 +2903,23 @@ if [ "$STRANDED" != '[]' ]; then
         die 2 "cannot add the stranded worker's branch to the brief input"
 fi
 
+open_step
 if [ "$STATUS" = dispatching ]; then
-    NAME=$(find_session)
+    NAME=$(find_worker)
     case "$?" in
         0) confirm "$NAME" ;;
         1) RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')") ;;
+        3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled" ;;
         *) die 6 "an earlier run left $TOPIC dispatching and niwa list can't be read to settle it" ;;
     esac
 else
-    NAME=$(find_session)
+    NAME=$(find_worker)
     case "$?" in
         0) die 5 "a live session already uses $TOPIC: $NAME" ;;
         1) ;;
+        # Two rows pair with the topic: one of them may be its worker, so
+        # nothing is launched beside it.
+        3) die 5 "two or more listed sessions pair with $TOPIC (ambiguous): nothing launched beside them" ;;
         *) die 2 "niwa list can't be read to check $TOPIC is free" ;;
     esac
     RETURN_PATH=""
@@ -2358,11 +2961,13 @@ if [ "$STATUS" != dispatching ]; then
             "$(jq -r '.unit' "$WORK/unit-facts.json")" "$RM_PATH" >&2
         exit 1
     fi
-    # A paired unit's issue goes into the brief input, over any value it
-    # gave: the brief names the issue the unit's pull request closes.
-    if jq -e '(.issue | type) == "string"' "$WORK/unit-facts.json" >/dev/null; then
-        jq --slurpfile f "$WORK/unit-facts.json" '.issue = $f[0].issue' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" \
-            || die 2 "cannot add the unit's issue to the brief input"
+    # The brief names no milestone issue: the issue lives with its roadmap
+    # and closes through sync, never through the worker's pull request. Any
+    # `issue` the caller gave is dropped from the brief input
+    # (docs/designs/DESIGN-milestone-issue-placement.md, Decision 3).
+    if jq -e 'has("issue")' "$INPUT" >/dev/null; then
+        jq 'del(.issue)' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" \
+            || die 2 "cannot drop the issue from the brief input"
     fi
     PAUSED=$(jq -r '.paused // empty' "$WORK/unit-facts.json")
     [ -z "$PAUSED" ] || die 10 "pause $PAUSED holds this unit, as pick_facts read it: nothing dispatched; submit dispatched: paused"
@@ -2400,8 +3005,39 @@ case "$?" in
     *) die 2 "rendering the brief failed" ;;
 esac
 
+# A stranded holding this dispatch continues may still have its leg open: its
+# worker stopped answering, so nothing will resolve it, and a result promoted
+# on it later must not pass the wait. Its request is closed first, with the
+# rationale `superseded`, before the new leg opens (shirabe#2681). open_leg
+# finds only this topic's own requests, so the old topic's are closed here.
+abandon_stranded_legs() {
+    local rp req st view live
+    while IFS= read -r rp; do
+        rp=$(dc_rp_from_row "$rp")
+        case "$rp" in message | '') continue ;; esac
+        req=${rp%%:*}
+        grep -Eq "$RE_REQ" <<<"$req" || continue
+        # A request a live holding (any holding not stranded) also names is
+        # that holding's too: closing it would end a leg still answering.
+        # Nothing has been written yet, so the dispatch is refused.
+        live=$(jq -r --arg r "$req" '[.[] | select(.dispatch_status != "stranded")
+            | select((.return_path // "" | strings | ltrimstr("leg ") | split(":")[0]) == $r) | .worker // "" | strings] | join(" ")' <<<"$ALL_ROWS") ||
+            die 2 "the holdings are not JSON"
+        [ -z "$live" ] ||
+            die 1 "refused: the stranded leg $rp of unit [$UNIT_IN] is on a request the live holding $live also names; closing it would end that holding's leg"
+        view=$("$KOTO" request get "$req" </dev/null) || view=""
+        st=$(jq -r '(.request // .) | .request_state // "" | strings' <<<"$view") || st=""
+        [ "$st" = open ] || continue
+        "$KOTO" request abandon-request "$req" --rationale superseded </dev/null >/dev/null ||
+            die 2 "could not close the stranded leg $rp of unit [$UNIT_IN] as superseded"
+    done <<EOF
+$(jq -r '.[] | .return_path // "" | strings' <<<"$STRANDED")
+EOF
+}
+
 # The leg, opened once: a resumed run reuses the recorded return path.
 if [ -z "$RETURN_PATH" ]; then
+    [ "$STRANDED" = '[]' ] || abandon_stranded_legs
     open_leg "$ENTRY" "$(jq -r '.entry_args[0]' "$INPUT")" "left by an interrupted dispatch of $TOPIC"
 fi
 
@@ -2413,6 +3049,48 @@ case "$?" in
     *) die 2 "rendering the brief failed" ;;
 esac
 INVOCATION=$(dc_invocation "$INPUT" "$RETURN_PATH") || die 2 "building the invocation failed"
+# The fleet this coordinator roots: a worker whose opener takes --fleet= joins
+# it (see step 6). The id is this session's fleet_id, minted here when it has
+# none; it rides on the invocation only, never on the brief or the row.
+case "$ENTRY" in
+    scope | deliver | execute | work-on)
+        FLEET_OUT=$(KOTO_BIN="$KOTO" bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null)
+        FRC=$?
+        if [ "$FRC" -eq 3 ]; then
+            FLEET_OUT=$(KOTO_BIN="$KOTO" bash "$FLEET_ID_SH" mint "$SESSION" 2>/dev/null)
+            FRC=$?
+        fi
+        FLEET=$(printf '%s\n' "$FLEET_OUT" | sed -n 's/^fleet_id=//p')
+        [ "$FRC" -eq 0 ] && [ -n "$FLEET" ] \
+            || die 2 "$SESSION's fleet id can't be read or minted (fleet-id.sh exit $FRC); nothing was written or launched"
+        INVOCATION="$INVOCATION --fleet=$FLEET"
+        ;;
+esac
+# The issue this run holds the unit by, for an opener that takes --issue=:
+# with held pull requests on, take_milestone opened the unit's held pull
+# request and recorded it in coord/held.json, and the worker's take finds
+# that pull request by its issue. Without the flag its /scope reads held=off
+# and opens a pull request of its own. The unit's issue is pick's, matched to
+# the one key of coord/held.json with its number (and its repository, when
+# pick's form names one). No match, or the setting off, adds nothing.
+case "$ENTRY" in
+    scope | deliver)
+        if [ -s "$WORK/unit-facts.json" ] \
+            && [ "$(bash "$HERE/../../../scripts/held-setting.sh" </dev/null 2>/dev/null)" = held=on ] \
+            && "$KOTO" context exists "$SESSION" coord/held.json </dev/null >/dev/null; then
+            ctx coord/held.json >"$WORK/held.json" || die 2 "cannot read coord/held.json, the pull requests this run holds units by"
+            HELD_ISSUE=$(jq -r --slurpfile f "$WORK/unit-facts.json" '
+                ($f[0].issue // "" | tostring) as $i
+                | ($i | capture("^(?<r>[^#\\s]*)#?(?<n>[0-9]+)$")? // null) as $m
+                | if $m == null then empty else
+                    [keys[] | select(endswith("#" + $m.n) and ($m.r == "" or ascii_downcase == (($m.r + "#" + $m.n) | ascii_downcase)))]
+                    | if length == 1 then .[0] else empty end
+                  end' "$WORK/held.json") || die 2 "coord/held.json is not a map of issues to pull requests"
+            [[ $HELD_ISSUE =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+#[1-9][0-9]*$ ]] \
+                && INVOCATION="$INVOCATION --issue=$HELD_ISSUE"
+        fi
+        ;;
+esac
 PROMPT=$(dispatch_prompt "$INVOCATION" "$BRIEF") || die 2 "building the prompt failed"
 
 # Write ahead, unless a resumed run's row is already there.
@@ -2457,10 +3135,11 @@ case "$HELP" in
         ;;
 esac
 
-# Launch (launch_niwa).
+# Launch (launch_niwa), asking for niwa's document when it can print one.
+help_lists --json && JSON_ARGS=(--json)
 launch_niwa "$PROMPT" "$TOPIC" ${LINEAGE[@]+"${LINEAGE[@]}"}
 if [ "$RC" -eq 0 ]; then
-    NAME=$(sed -n 's/^[[:space:]]*session name: //p' "$LOG" | head -1)
+    NAME=$LAUNCH_NAME
     if dc_session_matches "$TOPIC" "$NAME"; then
         confirm "$NAME"
     fi
@@ -2468,9 +3147,14 @@ if [ "$RC" -eq 0 ]; then
     # the listing like any other unclear outcome.
 fi
 
-NAME=$(find_session)
+# The settle reads niwa afresh (find_worker), the rows other holdings' kept
+# identities pair with left out, so the row it confirms is this launch's
+# worker's and never a sibling's whose topic shares its first 40 characters.
+open_step
+NAME=$(find_worker)
 case "$?" in
     0) confirm "$NAME" ;;
+    3) die 6 "niwa dispatch exited $RC and two or more listed sessions pair with $TOPIC (ambiguous); $TOPIC stays dispatching" ;;
     1)
         write_row "$(with_status "$ROW" dispatch-failed)"
         case "$RETURN_PATH" in

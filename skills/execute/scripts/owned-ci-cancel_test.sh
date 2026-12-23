@@ -8,14 +8,14 @@
 # /work-on's ci_passing passes a MERGED PR whose only non-green checks are
 # those cancels through skills/work-on/scripts/ci-cancel-after-merge.sh
 # (#952). /execute's owned_ci_passing reaches the same script with
-# `--owned <owned-pr.sh arguments>` (#958), so the rule has one copy, and
-# its ci_monitor gates look the PR up with owned-pr.sh's
+# `--owned <held-own.sh arguments>` (#958), so the rule has one copy, and
+# its ci_monitor gates look the PR up with held-own.sh's
 # `--state open-else-merged`, so a MERGED PR is still the run's PR. The
 # fourth gate, owned_pr_merged, answers whether that PR has merged (#917).
 #
 # Two parts:
 #
-#   script   ci-cancel-after-merge.sh --owned, against the real owned-pr.sh,
+#   script   ci-cancel-after-merge.sh --owned, against the real held-own.sh,
 #            in a throwaway git repository whose floor script is a stub
 #   wiring   owned_ci_passing, owned_merge_state_clean, monitor_owned_pr and
 #            owned_pr_merged EXTRACTED FROM execute.md, with {{PLUGIN_ROOT}}
@@ -69,6 +69,8 @@ MINE=0123456789abcdef0123456789abcdef
 OTHER=fedcba9876543210fedcba9876543210
 BRANCH=impl/x
 FIX="$T/fixture"
+# The held pull request setting is off: with no fleet record, the login match decides.
+export SHIRABE_HELD_PR=off
 
 # ---------------------------------------------------------------------------
 # Stubs
@@ -195,7 +197,6 @@ fixture() {
     echo '[]' > "$FIX/prs.json"
     printf '%s' "$R" > "$FIX/ctx-repos"
     printf '%s' "$BRANCH" > "$FIX/ctx-settled_branch"
-    printf '%s' "$MINE" > "$FIX/ctx-run_id"
     cat > "$FIX/runs" <<RUNS
 $R 100 .github/workflows/check-execute-scripts.yml
 $R 101 .github/workflows/check-evals.yml
@@ -207,20 +208,20 @@ RUNS
     : > "$FIX/koto.log"
 }
 
-# pr <number> <state> <run-id|-> <merge-state> -- <check-json...>: adds one PR
-# on the run's branch, owned by $ME, marked with <run-id> (`-` for no marker),
-# with its view and its checks.
+# pr <number> <state> <owner> <merge-state> -- <check-json...>: adds one PR
+# on the run's branch, with its view and its checks. <owner> is $MINE (or `-`)
+# for a PR $ME authored, which the run owns: the session holds no fleet record
+# and the held pull request setting is off, so the login match decides. $OTHER
+# is a PR someone else authored, which the run never owns. The body is plain:
+# ownership never comes from it.
 pr() {
-    local n="$1" state="$2" mark="$3" merge="$4" body=""
+    local n="$1" state="$2" mark="$3" merge="$4" author="$ME"
     shift 4
     [ "${1:-}" = -- ] && shift
-    [ "$mark" = - ] || body="Implements docs/plans/PLAN-x.md.
-
-<!-- shirabe-run: $mark -->
-"
-    jq --arg u "$REPO_URL/pull/$n" --arg s "$state" --arg me "$ME" --arg b "$body" \
-        --arg h "$BRANCH" '. + [{url: $u, state: $s, isCrossRepository: false,
-            author: {login: $me}, baseRefName: "main", headRefName: $h, body: $b}]' \
+    [ "$mark" = "$OTHER" ] && author=someone-else
+    jq --argjson n "$n" --arg u "$REPO_URL/pull/$n" --arg s "$state" --arg me "$author" \
+        --arg h "$BRANCH" '. + [{number: $n, url: $u, state: $s, isCrossRepository: false,
+            author: {login: $me}, baseRefName: "main", headRefName: $h, body: "Implements docs/plans/PLAN-x.md."}]' \
         "$FIX/prs.json" > "$FIX/prs.new" && mv "$FIX/prs.new" "$FIX/prs.json" || return 1
     jq -n --argjson n "$n" --arg s "$state" --arg u "$REPO_URL/pull/$n" --arg m "$merge" \
         '{number: $n, state: $s, url: $u, mergeStateStatus: $m}' > "$FIX/view-$n.json" || return 1
@@ -235,7 +236,7 @@ pr() {
 # Assertions
 # ---------------------------------------------------------------------------
 
-LOOKUP=(--repo "$R" --head "$BRANCH" --state open-else-merged --run-id "$MINE")
+LOOKUP=(--repo "$R" --head "$BRANCH" --state open-else-merged --session execute-x)
 
 # run_fallback <dir> [args...]: the script, in <dir>, with the stubs on PATH.
 run_fallback() {
@@ -301,17 +302,17 @@ if grep -qF "api repos/$R/actions/runs/200 --hostname github.com " "$FIX/gh.log"
 else
     fail "--owned: the run read did not name the URL's host: $(grep '^api' "$FIX/gh.log")"
 fi
-# The arguments reach owned-pr.sh as given: open-else-merged is the one value
+# The arguments reach held-own.sh as given: open-else-merged is the one value
 # that lists every state and still answers the MERGED PR here, while a
 # MERGED PR is no answer to --state open.
 if grep -q -- "pr list --repo $R --head $BRANCH --state all " "$FIX/gh.log"; then
-    pass "--owned: the lookup arguments reach owned-pr.sh, which lists every state"
+    pass "--owned: the lookup arguments reach held-own.sh, which lists every state"
 else
     fail "--owned: no --state all list call: $(cat "$FIX/gh.log")"
 fi
 fixture
 pr 7 MERGED "$MINE" UNKNOWN -- "$CANCEL_REG"
-run_fallback "$REPO" execute-x --owned --repo "$R" --head "$BRANCH" --state open --run-id "$MINE"
+run_fallback "$REPO" execute-x --owned --repo "$R" --head "$BRANCH" --state open --session execute-x
 expect_exit "--owned with --state open finds no MERGED PR, so it blocks" 1
 expect_no_note "--owned with --state open records no note"
 
@@ -327,12 +328,12 @@ else
     fail "--owned: an open PR went on: $(cat "$FIX/gh.log"); stderr: $ERR"
 fi
 
-# --- an earlier run's MERGED PR beside this run's open one: the open one -------
+# --- another author's MERGED PR beside this run's open one: the open one -------
 fixture
 pr 6 MERGED "$OTHER" UNKNOWN -- "$CANCEL_REG"
 pr 7 OPEN "$MINE" CLEAN -- "$CANCEL_REG"
 run_fallback "$REPO" execute-x --owned "${LOOKUP[@]}"
-expect_exit "--owned: another run's MERGED PR never stands in for this run's open one" 1
+expect_exit "--owned: another author's MERGED PR never stands in for this run's open one" 1
 expect_no_note "--owned: the earlier MERGED PR records no note"
 if [ "$(gh_calls "pull/6")" = 0 ]; then pass "--owned: the earlier run's PR is never read"
 else fail "--owned: the earlier run's PR was read: $(cat "$FIX/gh.log")"; fi
@@ -363,11 +364,11 @@ expect_no_note "--owned: a non-floor cancel records no note"
 fixture
 pr 7 MERGED "$OTHER" UNKNOWN -- "$CANCEL_REG"
 run_fallback "$REPO" execute-x --owned "${LOOKUP[@]}"
-expect_exit "--owned: another run's MERGED PR blocks" 1
+expect_exit "--owned: another author's MERGED PR blocks" 1
 if [ "$(gh_calls "pr view")" = 0 ] && [ "$(gh_calls "pr checks")" = 0 ]; then
-    pass "--owned: another run's PR is never read"
+    pass "--owned: another author's PR is never read"
 else
-    fail "--owned: another run's PR was read: $(cat "$FIX/gh.log")"
+    fail "--owned: another author's PR was read: $(cat "$FIX/gh.log")"
 fi
 
 fixture
@@ -385,6 +386,17 @@ if [ "$GOT_MINE" = 0 ] && [ "$GOT" = 1 ]; then
 else
     fail "--owned: author check: own [$GOT_MINE], another author [$GOT]; stderr: $ERR"
 fi
+
+# --- held=on: a PR the fleet can't tell is its own blocks, next= relayed -----------
+fixture
+pr 7 MERGED "$MINE" UNKNOWN -- "$CANCEL_REG"
+SHIRABE_HELD_PR=on run_fallback "$REPO" execute-x --owned "${LOOKUP[@]}"
+expect_exit "--owned, held=on: a PR the fleet can't tell is its own blocks" 1
+expect_no_note "--owned, held=on: the can't-tell PR records no note"
+grep -q '^next=' <<<"$ERR" && pass "--owned, held=on: held-own.sh's next= line is relayed on stderr" \
+    || fail "--owned, held=on: no next= on stderr: $ERR"
+[ "$(gh_calls "pr view")" = 0 ] && pass "--owned, held=on: the can't-tell PR is never read" \
+    || fail "--owned, held=on: the PR was read: $(cat "$FIX/gh.log")"
 
 # --- no PR, or a closed-unmerged one: blocks quietly ---------------------------
 fixture
@@ -417,11 +429,11 @@ run_fallback "$REPO" execute-x --owned
 expect_exit "--owned with no lookup arguments blocks" 1
 run_fallback "$REPO" execute-x --repo "$R"
 expect_exit "an argument other than --owned after the session blocks" 1
-run_fallback "$REPO" execute-x --owned --repo "$R" --head "$BRANCH" --state bogus --run-id "$MINE"
-expect_exit "a lookup owned-pr.sh refuses blocks" 1
+run_fallback "$REPO" execute-x --owned --repo "$R" --head "$BRANCH" --state bogus --session execute-x
+expect_exit "a lookup held-own.sh refuses blocks" 1
 expect_no_note "a refused lookup records no note"
 
-# The script finds owned-pr.sh beside itself under one plugin root; a tree
+# The script finds held-own.sh beside itself under one plugin root; a tree
 # without the execute skill blocks rather than running something else.
 mkdir -p "$T/lone/skills/work-on/scripts" || exit 1
 cp "$FALLBACK" "$T/lone/skills/work-on/scripts/" || exit 1
@@ -432,7 +444,7 @@ pr 7 MERGED "$MINE" UNKNOWN -- "$CANCEL_REG"
     >"$T/out" 2>"$T/err"
 GOT=$?
 ERR=$(cat "$T/err")
-expect_exit "--owned with no owned-pr.sh under the plugin root blocks" 1
+expect_exit "--owned with no held-own.sh under the plugin root blocks" 1
 
 fixture
 pr 7 MERGED "$MINE" UNKNOWN -- "$CANCEL_REG"
@@ -492,7 +504,7 @@ if [ -z "$GATE_CMD" ]; then
     fail "could not read owned_ci_passing from $TEMPLATE"
 else
     case "$GATE_CMD" in
-        *'| grep -q true || "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --run-id '*'|| exit 1') \
+        *'| grep -q true || "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --session execute-'*'|| exit 1') \
             pass "owned_ci_passing falls back to ci-cancel-after-merge.sh --owned and ends in || exit 1" ;;
         *) fail "owned_ci_passing does not end in the --owned fallback: $GATE_CMD" ;;
     esac
@@ -543,15 +555,15 @@ else
     fixture
     pr 7 MERGED "$OTHER" UNKNOWN -- "$PASS_CHECK" "$CANCEL_REG"
     run_gate
-    expect_exit "owned_ci_passing still fails another run's MERGED PR" 1
-    if [ "$(gh_calls "pr checks")" = 0 ]; then pass "another run's PR's checks are never read"
-    else fail "another run's PR's checks were read: $(cat "$FIX/gh.log")"; fi
+    expect_exit "owned_ci_passing still fails another author's MERGED PR" 1
+    if [ "$(gh_calls "pr checks")" = 0 ]; then pass "another author's PR's checks are never read"
+    else fail "another author's PR's checks were read: $(cat "$FIX/gh.log")"; fi
 
     fixture
     pr 6 MERGED "$OTHER" UNKNOWN -- "$PASS_CHECK"
     pr 7 OPEN "$MINE" CLEAN -- "$PASS_CHECK" "$CANCEL_REG"
     run_gate
-    expect_exit "owned_ci_passing reads this run's open PR, not an earlier run's green MERGED one" 1
+    expect_exit "owned_ci_passing reads this run's open PR, not another author's green MERGED one" 1
 
     fixture
     pr 7 CLOSED "$MINE" UNKNOWN -- "$PASS_CHECK"
@@ -626,7 +638,7 @@ else
     fixture
     pr 7 MERGED "$OTHER" UNKNOWN -- "$CANCEL_REG"
     run_gate
-    expect_exit "monitor_owned_pr: another run's MERGED PR is no single owned PR" 3
+    expect_exit "monitor_owned_pr: another author's MERGED PR is no single owned PR" 3
 
     fixture
     pr 7 CLOSED "$MINE" UNKNOWN -- "$CANCEL_REG"
@@ -686,9 +698,9 @@ else
     fixture
     pr 7 MERGED "$OTHER" UNKNOWN -- "$PASS_CHECK"
     run_gate
-    expect_exit "owned_pr_merged: another run's MERGED PR is not this run's" 1
-    if [ "$(gh_calls "pr view")" = 0 ]; then pass "another run's MERGED PR is never read"
-    else fail "another run's MERGED PR was read: $(cat "$FIX/gh.log")"; fi
+    expect_exit "owned_pr_merged: another author's MERGED PR is not this run's" 1
+    if [ "$(gh_calls "pr view")" = 0 ]; then pass "another author's MERGED PR is never read"
+    else fail "another author's MERGED PR was read: $(cat "$FIX/gh.log")"; fi
 
     fixture
     pr 7 MERGED - UNKNOWN -- "$PASS_CHECK"

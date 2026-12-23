@@ -24,7 +24,10 @@
 #    escalated entries), unparseable: [{raw, reason}] (only a written time
 #    that isn't YYYY-MM-DDTHH:MM:SSZ: the record is JSON, read whole or not
 #    at all), reasoning: null | "present" | "not_recorded" | "absent",
-#    successor: null | "<status> <topic> <date>"}
+#    successor: null | "<status> <topic> <date>", identities: {worker topic:
+#    identity} (each holding's kept worker identity, rs_record's <out>.identity),
+#    set_aside: [<section>:<name>] (what a takeover couldn't read and nobody has
+#    settled yet, coord/set-aside.json; only when there is any)}
 # successor is the value of the Run section's `successor` row (the run's
 # pending or settled successor dispatch, which dispatch-worker.sh
 # --successor writes), or null when the record holds none. The Run section
@@ -162,6 +165,19 @@ if [ -n "$SESSION" ]; then
         || refuse 5 failed "the record's host facts are unreadable"
 fi
 
+# What a takeover set aside and nobody has settled yet. A failed read is said,
+# never taken for nothing: a holding in it may still have a worker running.
+ASIDE='[]'
+if [ -n "$SESSION" ]; then
+    rs_key "$SESSION" coord/set-aside.json "$T/aside"
+    case $? in
+        0) ASIDE=$(jq -c -L "$HERE" 'include "state-schema"; [.[] | aside_label]' "$T/aside" 2>"$T/aside.err") \
+               || refuse 5 failed "what the takeover set aside (coord/set-aside.json) is unreadable: $(tr -s '\t\n' '  ' < "$T/aside.err" | head -c 300)" ;;
+        1) ;;
+        *) refuse 5 failed "what the takeover set aside (coord/set-aside.json) could not be read" ;;
+    esac
+fi
+
 # The predecessor's reasoning, at discipline scope: the previous rotation's
 # session, which this rotation's record/rotation names, holds it in
 # record/reasoning; present, or not_recorded when it never closed. With no
@@ -195,8 +211,16 @@ if [ "$SCOPE" = discipline ]; then
     fi
 fi
 
+# The kept worker identities, {worker topic: identity} (rs_record's
+# <out>.identity), which reconcile-pass.sh hands the host and teardown
+# re-checks so they pair each worker as the cap count does.
+IDS='{}'
+if [ -s "$T/rec.identity" ]; then
+    IDS=$(jq -c 'if type == "object" then . else {} end' "$T/rec.identity" 2>/dev/null) || IDS='{}'
+fi
 # The record's rows, each labelled with its source.
-jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" '
+jq -c -L "$HERE" --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMPORT" --argjson ids "$IDS" --argjson aside "$ASIDE" '
+    include "state-schema";
     def labelled($rows; $src): [$rows[] | {row: ., source: $src}];
     # A question identity, <session>/<12 digits>, as standing-provenance.sh
     # reads it; standing alone when scanned out of a sentence.
@@ -237,5 +261,13 @@ jq -c --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson import "$IMP
                  | unique_by(.identity)),
        unparseable: .unparseable,
        reasoning: $reasoning,
-       successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null)}' "$T/record.json" \
+       successor: ([(.run // [])[] | select(.key == "successor") | .value | strings][0] // null),
+       identities: $ids}
+    + (if $aside == [] then {} else {set_aside: $aside} end)
+    # The inferred rule rows no person has reviewed (rule_awaits_review in
+    # state-schema.jq), which the start report lists until one is
+    # confirmed, changed or retired; the key only when there are any.
+    + ([(.standing // [])[] | select(rule_awaits_review)
+        | {standing, what: (.what // ""), rule_kind: (if (.rule_kind // "") == "" then "standing" else .rule_kind end)}]
+       | if length == 0 then {} else {inferred_review: .} end)' "$T/record.json" \
     || refuse 5 failed "the record could not be assembled"

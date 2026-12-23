@@ -49,11 +49,13 @@
 #
 # The owner's answers come from recorded harness sessions, as
 # standing-provenance_engine_test.sh records them, in a folder of their own
-# under the account's .claude/projects/, removed at exit.
+# under .claude/projects/ in the account home scripts/lib/test-account-home.sh
+# picks, removed at exit. Where it picks none, each case that needs a record
+# prints a SKIP line.
 #
 # Needs koto, jq, git and, for criteria 1, 4 and 5, a shirabe with `question
 # answer` (SHIRABE_BIN, else the tree's target/release/shirabe, else PATH);
-# SKIPs (exit 0) without koto, which run-tests.sh --engine turns into a
+# skips itself (exit 87) without koto, which run-tests.sh --engine turns into a
 # failure.
 # Usage: bash skills/coordinate/scripts/standing-cite-manager_engine_test.sh
 set -uo pipefail
@@ -66,7 +68,7 @@ unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 REAL_KOTO=$(command -v koto)
 ORIG_PATH=$PATH
@@ -75,14 +77,23 @@ ORIG_PATH=$PATH
 # suite needs the real koto, so PATH is rebuilt below.
 . "$HERE/testdata/test-lib.sh"
 T=$(cd -P "$T" && pwd -P) || exit 1
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=
+. "$REPO_ROOT/scripts/lib/test-account-home.sh"
 # shellcheck disable=SC2016 # expanded when the exit hook runs
 ktg_on_exit '[ -z "$RECORDS" ] || { chmod -R u+rwx "$RECORDS"; rm -rf "$RECORDS"; }; case "$T" in */coordinate-test.*) rm -rf "$T" ;; esac'
 SHIRABE=
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
 elif [ -x "$REPO_ROOT/target/release/shirabe" ]; then SHIRABE="$REPO_ROOT/target/release/shirabe"
 else SHIRABE=$(command -v shirabe); fi
+# Where the owner's harness records go: scripts/lib/test-account-home.sh.
+records_home_choose "$T" "$REAL_KOTO" "$SHIRABE"
+case $? in
+    0) ;;
+    1) bad "the harness records" "$RECORDS_WHY" ;;
+    *) echo "FAIL: $RECORDS_WHY; no case ran"; exit 1 ;;
+esac
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-standing-cite-manager-test || { echo "FAIL: $RECORDS_WHY; no case ran"; exit 1; }
+fi
 unset KOTO_STORE KOTO_COMPILED_HASH NIWA_BIN CLAUDE_CODE_SESSION_ID NIWA_LOOKUP_SECONDS FORGE_READ_SECONDS KOTO_BIN
 export HOME="$T/home" KOTO_HOME="$T/home/.koto" GIT_CEILING_DIRECTORIES="$T"
 mkdir -p "$HOME" "$T/bin" "$T/fake" "$T/kbin" "$T/mode"
@@ -166,10 +177,14 @@ needf() { WHY="$WHY; $1"; }
 crit() { local n=${1%%.*}; printf -v "CM_$n" '%s' "$1"; printf -v "CW_$n" '%s' "$WHY"; WHY=; }
 LEFT=" "
 LEFT_WHY=
+# A criterion whose every case needs a harness record, with nowhere to write
+# one, printed its SKIP line where it ran; report prints nothing more for it.
+RECORD_LEFT=" "
 report() {
     local n m w
     for n in 1 2 3 4 5 6; do
         case "$LEFT" in *" $n "*) echo "left out $n: $LEFT_WHY"; continue ;; esac
+        case "$RECORD_LEFT" in *" $n "*) continue ;; esac
         m="CM_$n" w="CW_$n"
         [ -n "${!m-}" ] || { bad "criterion $n" "no case reached it"; continue; }
         if [ -z "${!w}" ]; then ok "${!m}"; else bad "${!m}" "${!w#; }"; fi
@@ -322,11 +337,7 @@ harness_id() {
 oanswer() {
     local h now
     ANS_S='' ANS_ID=''
-    if [ -z "$RECORDS" ]; then
-        mkdir -p "$ACCOUNT_HOME/.claude/projects" || { needf "cannot make $ACCOUNT_HOME/.claude/projects"; return 1; }
-        RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-standing-cite-manager-test.XXXXXX") \
-            || { RECORDS=; needf "mktemp under the account's .claude/projects failed"; return 1; }
-    fi
+    [ -n "$RECORDS" ] || { needf "no folder for the harness records"; return 1; }
     if [ -n "${4:-}" ]; then
         cp "$4" "$T/render.out" || { needf "cannot copy the render $4"; return 1; }
     else
@@ -407,9 +418,11 @@ fi
 # Yes, DU an unmarked question's Yes, DN the marked question's No (no rule),
 # DR the marked question's Yes a later answer DR2 replaced. Held in M,
 # answering a question raised in WM: MA the marked question's Yes.
-DA='' DU='' DN='' DR='' MA=''
+DA='' DU='' DN='' DR='' MA='' OWNER_SKIP=''
 if [ -z "$SHIRABE" ] || ! "$SHIRABE" question answer --help > /dev/null 2> "$T/probe.err"; then
     OWNER_WHY="no shirabe with \`question answer\` (SHIRABE_BIN, target/release/shirabe or PATH); build the branch's (cargo build --release)"
+elif [ -z "$RECORDS" ]; then
+    OWNER_WHY='' OWNER_SKIP=1
 else
     oraise "$WK" citem-marked true && oanswer "$QID" Yes "$D" && DA=$ANS_ID
     oraise "$WK" citem-unmarked false && oanswer "$QID" Yes "$D" && DU=$ANS_ID
@@ -429,7 +442,10 @@ DCITE="decision $D ${DA:-$DID}"
 
 # ---- 1 ----------------------------------------------------------------------
 if [ "$XS" = 1 ]; then
-    if [ -z "$DA" ]; then
+    if [ -n "$OWNER_SKIP" ]; then
+        skip_record "1. a manager's row citing the owner's verified standing answer held in the director's session"
+        RECORD_LEFT="${RECORD_LEFT}1 "
+    elif [ -z "$DA" ]; then
         needf "the owner's answer held in D: ${OWNER_WHY:-not recorded}"
     else
         wtry "$M" --standing rule --what "$RULE_YES" --source "decision $D $DA"
@@ -488,7 +504,10 @@ grep -qx 'owner-said 0' "$T/counts" || needf "--rules --counts prints no owner-s
 crit "3. under the same wrapper, the ruling written with --source inferred exits 0 and reads inferred, unconfirmed, confirm true; the handover lists it awaiting confirmation; --rules --counts prints inferred 1 and owner-said 0"
 
 # ---- 4 ----------------------------------------------------------------------
-if [ -z "$MA" ]; then
+if [ -n "$OWNER_SKIP" ]; then
+    skip_record "4. a citation of the owner's answer held in the manager's own session, and a record citing both"
+    RECORD_LEFT="${RECORD_LEFT}4 "
+elif [ -z "$MA" ]; then
     needf "the owner's answer held in M: ${OWNER_WHY:-not recorded}"
 else
     empty_standing "$M"
@@ -511,7 +530,10 @@ crit "4. under the same wrapper, a citation of the owner's answer held in the ma
 # ---- 5 ----------------------------------------------------------------------
 if [ "$XS" = 1 ]; then
     empty_standing "$M"
-    if [ -z "$DA" ] || [ -z "$DU" ] || [ -z "$DN" ] || [ -z "$DR" ]; then
+    if [ -n "$OWNER_SKIP" ]; then
+        skip_record "5. the owner's answers held in the director's session that read inferred for the manager"
+        RECORD_LEFT="${RECORD_LEFT}5 "
+    elif [ -z "$DA" ] || [ -z "$DU" ] || [ -z "$DN" ] || [ -z "$DR" ]; then
         needf "the owner's answers held in D: ${OWNER_WHY:-not all recorded}"
     else
         cited_inferred "an answer to an unmarked question" "decision $D $DU" "$RULE_YES"; W_UNM=$CWHY

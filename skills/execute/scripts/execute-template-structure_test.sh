@@ -108,8 +108,7 @@ fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 if ! command -v koto >/dev/null 2>&1; then
-    echo "SKIP: koto not on PATH -- the template was not compiled, so nothing was checked"
-    exit 0
+    suite_skip "koto not on PATH -- the template was not compiled, so nothing was checked"
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/execute-structure-test.XXXXXX") || exit 1
@@ -171,6 +170,8 @@ CHECKS=(
 "spawn_and_await's edge to escalate does not wait on steps_landed|[.states.spawn_and_await.transitions[] | select(.target == \"escalate\") | .when | has(\"gates.steps_landed.exit_code\")] | (length == 1 and (any | not))"
 "steps_landed runs step-group.sh landed on the run's own session|(.states.spawn_and_await.gates.steps_landed.command // \"\") | contains(\"/skills/execute/scripts/step-group.sh\\\" landed \\\"{{SESSION_NAME}}\\\"\")"
 "pr_finalization's two forward edges need deferral_recorded at 0|[.states.pr_finalization.transitions[] | select(.target == \"paused_for_review\" or .target == \"plan_completion\") | .when[\"gates.deferral_recorded.exit_code\"] == 0] | (length == 2 and all)"
+"pr_finalization's two forward edges need held_closing_line at 0|[.states.pr_finalization.transitions[] | select(.target == \"paused_for_review\" or .target == \"plan_completion\") | .when[\"gates.held_closing_line.exit_code\"] == 0] | (length == 2 and all)"
+"pr_finalization's edit keeps a held pull request's closing line before it posts|.states.pr_finalization.directive | (index(\"/held/held-body.sh keep \") as \$k | index(\"--body-file \\\"\") as \$e | \$k != null and \$e != null and \$k < \$e)"
 "deferral_recorded runs shared-deferral-record.sh with the run's two variables|(.states.pr_finalization.gates.deferral_recorded.command // \"\") | (contains(\"/skills/execute/scripts/shared-deferral-record.sh\\\" --session execute-\") and contains(\"--verification \\\"\") and contains(\"--reason \\\"\"))"
 "worktree_sync merges origin/main in|.states.worktree_sync.default_action.command == \"git merge --no-edit origin/main\""
 "no default action or gate runs git rebase|[.states[] | ((.default_action.command // \"\"), ((.gates // {})[] | (.command // \"\"))) | contains(\"git rebase\")] | any | not"

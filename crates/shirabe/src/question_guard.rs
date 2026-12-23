@@ -569,7 +569,7 @@ struct TypedEntry {
 /// turn nobody typed, and one in a window holding two or more such turns,
 /// or with no readable time while the ledger has entries, is a turn whose
 /// origin isn't established. Neither sets the clock. An unreadable ledger
-/// leaves no typed turn established and no clock readable.
+/// claims nothing: every turn reads as the record labels it, as with none.
 pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Ledger) -> Turn {
     let mut typed = false;
     let mut odd = false;
@@ -683,10 +683,6 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
             last_typed_later = e.at;
         }
     }
-    if *ledger == Ledger::Unreadable {
-        last_typed = Typed::Unreadable;
-        last_typed_later = Typed::Unreadable;
-    }
     Turn {
         origin,
         opening: first || copy || !later,
@@ -700,15 +696,10 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
 fn apply_ledger(origin: Origin, entries: &[TypedEntry], ledger: &Ledger) -> (Origin, Vec<bool>) {
     let mut counts = vec![true; entries.len()];
     let sends = match ledger {
-        Ledger::Empty => return (origin, counts),
-        Ledger::Unreadable => {
-            let origin = if origin == Origin::TypedLabel {
-                Origin::Unknown
-            } else {
-                origin
-            };
-            return (origin, counts);
-        }
+        // The ledger only ever claims a turn as a program's. One that can't
+        // be read claims nothing, so it leaves every turn as the record
+        // labels it rather than making a typed turn nobody's.
+        Ledger::Empty | Ledger::Unreadable => return (origin, counts),
         Ledger::Entries(sends) => sends,
     };
     // The turns a program's prompt could be: typed later turns with a
@@ -811,8 +802,9 @@ pub fn should_deny(input: &[u8], env: &Env) -> bool {
 }
 
 /// Whether a question prompt may open in `turn`. `shirabe question render`
-/// and `answer` apply it outside an unattended session; in one, they apply a
-/// stricter rule (`question::session::person_can_answer`).
+/// and `answer` apply the same rule in every run mode
+/// (`question::session::person_can_answer`), so a prompt the guard lets open
+/// is one whose answer they record.
 pub fn turn_allows_prompt(
     turn: &Turn,
     run_mode: RunMode,
@@ -1694,7 +1686,7 @@ no person is known to have typed in this session in the last 30 minutes, or a su
     }
 
     fn sends(at: &[i64]) -> Ledger {
-        Ledger::Entries(at.to_vec())
+        Ledger::Entries(at.iter().map(|&t| ledger::Send::prompt(t)).collect())
     }
 
     fn allows(t: &Turn, m: RunMode) -> bool {
@@ -1812,17 +1804,53 @@ no person is known to have typed in this session in the last 30 minutes, or a su
     }
 
     #[test]
-    fn an_unreadable_ledger_establishes_no_typed_turn_and_no_clock() {
+    fn an_unreadable_ledger_leaves_a_typed_turn_a_persons() {
+        // The ledger only claims turns as a program's: not being able to read
+        // it hides no person, so a typed later turn still counts and still
+        // sets the clock, exactly as with no ledger.
         let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN)];
         let t = turn_with(&rows, "p", &Ledger::Unreadable);
-        assert_eq!(t.origin, Origin::Unknown);
-        assert!(!allows(&t, RunMode::Unattended));
+        assert_eq!(t, turn_with(&rows, "p", &Ledger::Empty));
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert_eq!(t.last_typed_later, Typed::At(NOW - MIN));
+        assert!(allows(&t, RunMode::Unattended));
         assert!(allows(&t, RunMode::Attended));
         let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN), notice("n", 3)];
         let t = turn_with(&rows, "n", &Ledger::Unreadable);
+        assert_eq!(t, turn_with(&rows, "n", &Ledger::Empty));
         assert_eq!(t.origin, Origin::NotTyped);
-        assert_eq!(t.last_typed_later, Typed::Unreadable);
-        assert!(!allows(&t, RunMode::Unattended));
+        assert_eq!(t.last_typed_later, Typed::At(NOW - MIN));
+        assert!(allows(&t, RunMode::Unattended));
+    }
+
+    #[test]
+    fn a_v2_state_file_with_an_outside_resume_lets_a_typed_turn_through() {
+        // The state file niwa's resumed-turn hook writes: a lone hook entry
+        // whose window holds no typed turn claims nothing, so the person's
+        // turn after it is theirs.
+        let sid = "6b1f2a40-5c3e-4d1a-9e2b-0c4d5e6f7a8b";
+        let at = |ms: i64| {
+            let s = stamp(ms);
+            format!(r#"{{"at":"{s}","kind":"outside-resume"}}"#)
+        };
+        let file = format!(
+            r#"{{"schema":"niwa.session-state/v2","session_id":"{sid}","ledger":[{}]}}"#,
+            at(NOW - 10 * MIN)
+        );
+        let ledger = ledger::parse(file.as_bytes(), sid);
+        assert!(matches!(ledger, Ledger::Entries(_)), "{ledger:?}");
+        let rows = [typed("d", 1), typed_at("p", 2, NOW - MIN)];
+        let t = turn_with(&rows, "p", &ledger);
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert!(allows(&t, RunMode::Unattended));
+        // The turn the resume itself brought in is not a person's.
+        let file = format!(
+            r#"{{"schema":"niwa.session-state/v2","session_id":"{sid}","ledger":[{}]}}"#,
+            at(NOW - MIN - 1_000)
+        );
+        let ledger = ledger::parse(file.as_bytes(), sid);
+        let t = turn_with(&rows, "p", &ledger);
+        assert_eq!(t.origin, Origin::NotTyped);
     }
 
     #[test]
@@ -1960,20 +1988,27 @@ no person is known to have typed in this session in the last 30 minutes, or a su
         assert!(!s.denies(&e));
     }
 
+    /// A state file that is there and can't be trusted claims nothing: the
+    /// ledger only ever claims turns as a program's, so the typed turn the
+    /// prompt opens in stays a person's, as with no file at all.
     #[test]
-    fn decision_refuses_a_state_file_it_cannot_trust() {
+    fn decision_reads_a_state_file_it_cannot_trust_as_claiming_nothing() {
         let s = Store::new("bad");
-        // Bad JSON, an unknown kind, a mode other than 0600.
+        // Bad JSON, an unknown kind, a mode other than 0600, a newer schema.
         for (body, mode) in [
             ("not json".to_string(), 0o600),
             (
                 state_doc(NOW - 60 * MIN).replace("\"observe\"", "\"nudge\""),
                 0o600,
             ),
-            (state_doc(NOW - 60 * MIN), 0o644),
+            (state_doc(NOW - MIN - 1000), 0o644),
+            (
+                state_doc(NOW - MIN - 1000).replace("session-state/v1", "session-state/v3"),
+                0o600,
+            ),
         ] {
             s.write_state(&body, mode);
-            assert!(s.denies(&s.env()), "{body} {mode:o}");
+            assert!(!s.denies(&s.env()), "{body} {mode:o}");
             let attended = Env {
                 run_mode: RunMode::Attended,
                 ..s.env()
@@ -1984,30 +2019,51 @@ no person is known to have typed in this session in the last 30 minutes, or a su
         let p = s.state.join("s-1.json");
         std::fs::remove_file(&p).unwrap();
         let target = s.base.join("elsewhere.json");
-        std::fs::write(&target, state_doc(NOW - 60 * MIN)).unwrap();
+        std::fs::write(&target, state_doc(NOW - MIN - 1000)).unwrap();
         std::os::unix::fs::symlink(&target, &p).unwrap();
-        assert!(s.denies(&s.env()));
+        assert!(!s.denies(&s.env()));
     }
 
+    /// A ledger that can't be found claims nothing either.
     #[test]
-    fn decision_refuses_a_stale_or_unusable_state_directory() {
+    fn decision_reads_a_stale_or_unusable_state_directory_as_claiming_nothing() {
         let s = Store::new("stale");
+        s.write_state(&state_doc(NOW - MIN - 1000), 0o600);
+        assert!(s.denies(&s.env()));
         // The workspace root no longer holds .niwa/workspace.toml.
         std::fs::remove_file(s.base.join("ws/.niwa/workspace.toml")).unwrap();
-        assert!(s.denies(&s.env()));
+        assert!(!s.denies(&s.env()));
         // A relative value.
         let e = Env {
             state_dir: Some("ws/.niwa-launch/session-state".into()),
             ..s.env()
         };
-        assert!(s.denies(&e));
+        assert!(!s.denies(&e));
         // No session id to name the file by.
         let s = Store::new("noid");
         let input = format!(
             r#"{{"tool_name":"AskUserQuestion","prompt_id":"w","transcript_path":"{}"}}"#,
             s.rec.display()
         );
-        assert!(should_deny(input.as_bytes(), &s.env()));
+        assert!(!should_deny(input.as_bytes(), &s.env()));
+    }
+
+    /// The state file niwa's resumed-turn hook writes, which the guard once
+    /// refused every prompt over: read, and a typed turn goes through.
+    #[test]
+    fn decision_reads_niwas_v2_state_file() {
+        let s = Store::new("v2");
+        let doc = |at_ms: i64| {
+            format!(
+                r#"{{"schema":"niwa.session-state/v2","session_id":"s-1","ledger":[{{"at":"{}","kind":"outside-resume"}}]}}"#,
+                stamp(at_ms)
+            )
+        };
+        s.write_state(&doc(NOW - 60 * MIN), 0o600);
+        assert!(!s.denies(&s.env()));
+        // A resume just before the turn claims it: not a person's.
+        s.write_state(&doc(NOW - MIN - 1000), 0o600);
+        assert!(s.denies(&s.env()));
     }
 
     #[test]

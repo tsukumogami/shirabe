@@ -95,7 +95,7 @@
 #
 # Usage: bash skills/work-on/scripts/decide-first-routes_test.sh
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
-#   PATH; it must have `question precedent`. koto 0.48.0 or later, jq, git.
+#   PATH; it must have `question precedent`. koto 0.49.0 or later, jq, git.
 #
 # Exit codes:
 #   0 -- all cases pass
@@ -129,7 +129,7 @@ finish() {
 # The engine cases are all of it: without koto or jq nothing runs, as on the
 # macOS floor runner, which has no koto.
 for tool in koto jq git; do
-    command -v "$tool" > /dev/null || { echo "SKIP: $tool is not on PATH -- no case ran"; exit 0; }
+    command -v "$tool" > /dev/null || suite_skip "$tool is not on PATH -- no case ran"
 done
 SHIRABE=""
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
@@ -250,8 +250,15 @@ KOTO_OPEN="$PLUGIN_ROOT/scripts/koto-open.sh"
 # the paths are written in, since koto passes a command only an allowlisted
 # environment.
 mkdir -p "$WORKDIR/bin" "$WORKDIR/issues"
+# shellcheck source=../../../scripts/lib/gh-issue-testlib.sh
+. "$SRC_ROOT/scripts/lib/gh-issue-testlib.sh"
+mkdir -p "$WORKDIR/claim" && gh_issue_claim "$WORKDIR/claim" '{"assignees":["me"]}'
 {
     echo '#!/usr/bin/env bash'
+    # The claim read work-on-open.sh makes before any session, and take_issue
+    # makes again: every issue here is assigned to the login `me` alone, so
+    # it reads own and the run goes on to setup with no write.
+    printf '[ "$1 $2" = "api graphql" ] && { cat "%s"; exit 0; }\n' "$WORKDIR/claim/claim.json"
     echo '[ "$1 $2" = "issue view" ] || { echo "gh stand-in: unsupported $*" >&2; exit 1; }'
     printf 'f="%s/$3.json"\n' "$WORKDIR/issues"
     echo '[ -f "$f" ] || { echo "gh stand-in: no issue $3" >&2; exit 1; }'
@@ -320,8 +327,8 @@ have=$(q '[.states | to_entries[] | select(.key != "waiting_record") | .key as $
     && pass "decide_first resumes to each covered state on its decide_from code" \
     || fail "resume edges: [$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "resume")]')]"
 [ "$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "stop") | "\(.when["gates.decide_from.exit_code"])>\(.target)"] | sort | join(",")')" \
-    = "10>done_blocked,11>done_blocked,12>done_blocked,13>validation_exit,14>validation_exit,15>validation_exit" ] \
-    && pass "decide_first stops at the old exit for 10 to 15, and has no stop from deferral_approval" \
+    = "10>release_issue,11>release_issue,12>release_issue,13>validation_exit,14>validation_exit,15>validation_exit" ] \
+    && pass "decide_first stops at the old exit for 10 to 15 (10 to 12 through release_issue, the hand-back before done_blocked), and has no stop from deferral_approval" \
     || fail "stop edges: [$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "stop")]')]"
 [ "$(q '[.states.decide_first.transitions[] | select(.target == "waiting_record") | .when | to_entries | map("\(.key)=\(.value)") | join("+")] | join(",")')" \
     = "decide_outcome=raised+gates.attempt_recorded.exit_code=3" ] \
@@ -1164,7 +1171,8 @@ echo "--- a parent from execute.md"
 EXEC="$SRC_ROOT/skills/execute/koto-templates/execute.md"
 XP="$WORKDIR/xplug"
 mkdir -p "$XP/skills/execute/scripts" "$XP/skills/plan/scripts" "$XP/skills/work-on"
-cp "$SRC_ROOT/skills/execute/scripts/parked-state.sh" "$SRC_ROOT/skills/execute/scripts/park-lib.sh" "$XP/skills/execute/scripts/"
+cp "$SRC_ROOT/skills/execute/scripts/parked-state.sh" "$SRC_ROOT/skills/execute/scripts/park-lib.sh" \
+    "$SRC_ROOT/skills/execute/scripts/step-child.sh" "$XP/skills/execute/scripts/"
 ln -s "$SRC_ROOT/skills/work-on/scripts" "$XP/skills/work-on/scripts"
 ln -s "$SRC_ROOT/scripts" "$XP/scripts"
 printf '%s\n' '#!/usr/bin/env bash' 'cat "$1.tasks"' > "$XP/skills/plan/scripts/plan-to-tasks.sh"

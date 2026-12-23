@@ -18,7 +18,8 @@ Session and Keys defines), skip to Phase 1. A direct run opens its session in
   already describes the choice; otherwise ask what needs to be decided
 - If empty and --auto: infer from branch name, recent issues, or error
 - Derive `<topic>` from the question and open the session, as SKILL.md's
-  Session and Keys says (`skill-session.sh open decision <topic>`, then
+  Session and Keys says (`skill-session.sh open decision <topic>`, with the
+  invocation's `--koto-leg` when it carried one, then
   `skill-session.sh adopt decision <topic>`); `<session>` is
   `decision-<topic>`, `<key_dir>` is `work`, `<report_key>` is
   `work/report.md`

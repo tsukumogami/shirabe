@@ -21,10 +21,13 @@ bt_setup() {
     mkdir -p "$S" "$T/plugin/scripts/lib" "$T/plugin/skills/execute/scripts" "$T/plugin/skills/coordinate/koto-templates" "$T/bin" "$T/koto/sessions" "$T/koto/cache" "$T/state"
     for f in board-lib.sh board-verdict.sh board-record.sh land-check.sh land-merge.sh merge-confirm.sh \
              merged-facts.sh coord-log.sh coord-verdict.sh state-common.sh state-read.sh state-schema.jq \
-             panel-evidence.sh merge-order-entry.sh pause-read.sh milestone.sh dispatch-common.sh state-entry.sh; do
+             panel-evidence.sh merge-order-entry.sh pause-read.sh milestone.sh dispatch-common.sh state-entry.sh \
+             authority-refresh.sh state-write-core.sh; do
         cp "$HERE/$f" "$S/$f"
     done
     cp "$HERE/../../../scripts/lib/squash-message.sh" "$T/plugin/scripts/lib/squash-message.sh"
+    # state-common.sh sources the login pattern and scrubber from here.
+    cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/plugin/scripts/lib/claim-state.sh"
     ln -sf "$TD/board/stand-in-shirabe" "$T/bin/shirabe"
     cp "$TD/board/stand-in-posture-read.sh" "$S/posture-read.sh"
     cp "$TD/board/stand-in-state-holding.sh" "$S/state-holding.sh"

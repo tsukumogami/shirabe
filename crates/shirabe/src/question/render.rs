@@ -140,11 +140,22 @@ pub fn text(item: &Item, source: Source) -> String {
                 ));
             }
         }
-        Body::Need { kind, needed } => {
+        Body::Need { kind, needed, .. } => {
             parts.push(format!(
                 "Needed ({kind}): {}",
                 shown(&display(needed), source)
             ));
+            if c.need_without_options() {
+                parts.push(format!(
+                    "Not put to the person: {}.",
+                    super::content::NEED_WITHOUT_OPTIONS
+                ));
+            } else {
+                for (i, o) in c.prompt_options().iter().enumerate() {
+                    parts.push(option_line(o, i == 0, false, false, source));
+                }
+                parts.push(NEED_FREE_TEXT.to_string());
+            }
         }
     }
     parts.push(format!(
@@ -162,34 +173,22 @@ pub fn text(item: &Item, source: Source) -> String {
     parts.join(PARAGRAPH)
 }
 
-/// The two constant options of a need's prompt, in order. A need is stored
-/// with no options, so the prompt adds these and nothing else: the person
-/// says whether what was needed was supplied, never the thing itself.
-pub const NEED_OPTIONS: [(&str, &str); 2] = [
-    (
-        "Provided",
-        "What is needed was supplied, outside this prompt.",
-    ),
-    ("Declined", "What is needed will not be supplied."),
-];
+/// The line a need's plain text ends its options with: the question tool
+/// offers a free-text answer beside them, and a credential's value never
+/// goes in it.
+pub const NEED_FREE_TEXT: &str = "Or answer in your own words. A credential is supplied outside the prompt, never typed into it.";
 
 /// The prompt input for one owner-addressed need: its stored question text
-/// with the constant options [`NEED_OPTIONS`], in the shape `render` prints.
-/// `None` when the item is not a need.
+/// (the context, the problem and the question) with its stored options, each
+/// saying what happens next and the first marked as the recommendation, in
+/// the shape `render` prints. The question tool adds a free-text answer
+/// itself. `None` when the item is not a need, or is a need stored before
+/// needs carried options, which koto would refuse every answer to.
 pub fn need_prompt(item: &Item) -> Option<Value> {
-    if !matches!(item.content.body, Body::Need { .. }) {
+    if !matches!(item.content.body, Body::Need { .. }) || item.content.need_without_options() {
         return None;
     }
-    let options: Vec<Value> = NEED_OPTIONS
-        .iter()
-        .map(|(label, description)| json!({"label": label, "description": description}))
-        .collect();
-    let question = json!({
-        "question": item.content.question_text(),
-        "header": item.header,
-        "multiSelect": false,
-        "options": options,
-    });
+    let question = prompt_question(item, &item.content.prompt_options());
     Some(json!({
         "v": 1,
         "prompts": [{
@@ -239,7 +238,7 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
                     flush(&mut batch, &mut prompts);
                 }
             }
-            Body::Need { kind, needed } => {
+            Body::Need { kind, needed, .. } => {
                 let mut request = json!({
                     "identity": item.identity,
                     "header": item.header,
@@ -249,6 +248,10 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
                 });
                 if source == Source::Untrusted {
                     request["untrusted"] = json!(UNTRUSTED_REQUEST);
+                }
+                // As in `pending`: koto would refuse any answer to it.
+                if item.content.need_without_options() {
+                    request["unanswerable"] = json!(super::content::NEED_WITHOUT_OPTIONS);
                 }
                 requests.push(request);
             }
@@ -261,4 +264,43 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
         "requests": requests,
         "held": held,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A need as shirabe stored it before needs carried options: no `options`
+    // key. koto 0.55.0 and later refuse to store one, so the script suites
+    // can only make it on an older koto; this keeps the path covered on any.
+    const LEGACY_NEED: &str = "{\"context\":\"The release runs a host step.\",\"problem\":\"It needs sudo.\",\"ask\":\"Will you run it?\",\"question\":\"The release runs a host step.\\n\\nIt needs sudo.\\n\\nWill you run it?\",\"need\":\"reserved-step\",\"needed\":\"A sudo install on the host.\",\"ground\":\"reserved-step\",\"waiting\":[\"issue-12\"],\"label\":\"host step\"}";
+
+    fn legacy() -> Item {
+        Item {
+            identity: "sid-raiser/000000000004".into(),
+            header: "host step".into(),
+            content: Content::from_stored(LEGACY_NEED.as_bytes()).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_need_stored_with_no_options_gets_no_prompt() {
+        let item = legacy();
+        assert!(item.content.need_without_options());
+        assert!(need_prompt(&item).is_none());
+    }
+
+    #[test]
+    fn a_need_stored_with_no_options_renders_as_an_unanswerable_request() {
+        let out = render(&[legacy()], &[], Source::Stored);
+        assert_eq!(out["prompts"], json!([]));
+        let requests = out["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 1, "{out}");
+        assert_eq!(requests[0]["identity"], json!("sid-raiser/000000000004"));
+        assert_eq!(requests[0]["need"], json!("reserved-step"));
+        assert_eq!(
+            requests[0]["unanswerable"],
+            json!(crate::question::content::NEED_WITHOUT_OPTIONS)
+        );
+    }
 }

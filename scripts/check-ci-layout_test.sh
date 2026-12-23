@@ -225,23 +225,114 @@ fi
 good "$T/reusable"
 workflow "$T/reusable" reusable.yml "Reusable" "$ON_CALL" "$GROUP"
 guard "$T/reusable"
-if [ "$RC" -eq 1 ] && has "reusable.yml: reusable-concurrency: the workflow has a workflow_call trigger and the workflow has a concurrency block" \
+if [ "$RC" -eq 1 ] && has "reusable.yml: reusable-concurrency: the workflow has a workflow_call trigger and the concurrency group of the workflow names github.workflow" \
     && [ "$(count ': reusable-concurrency: ')" -eq 1 ]; then
-    pass "a workflow_call workflow with a concurrency block fails, naming the file"
+    pass "a workflow_call workflow whose concurrency group names github.workflow fails, naming the file"
 else
-    fail "reusable with a block (rc=$RC): $OUT"
+    fail "reusable with a github.workflow group (rc=$RC): $OUT"
 fi
 
-# A reusable workflow that a pull request also triggers still gets no block.
-good "$T/reusable-pr"
-workflow "$T/reusable-pr" reusable.yml "Reusable" 'on:
+# Its own name written out is a group of its own, never the caller's.
+good "$T/reusable-named"
+workflow "$T/reusable-named" reusable.yml "Reusable" "$ON_CALL" 'Reusable-${{ github.run_id }}' false
+guard "$T/reusable-named"
+if [ "$RC" -eq 0 ]; then
+    pass "a workflow_call workflow whose group writes its own name out passes"
+else
+    fail "reusable with a named group (rc=$RC): $OUT"
+fi
+
+# A reusable workflow that a pull request also triggers carries the
+# pull-request block with its name written out.
+ON_CALL_PR='on:
   workflow_call:
   pull_request:'
+NAMED_GROUP='Reusable-${{ github.event.pull_request.number || github.run_id }}'
+good "$T/reusable-pr"
+workflow "$T/reusable-pr" reusable.yml "Reusable" "$ON_CALL_PR"
 guard "$T/reusable-pr"
-if [ "$RC" -eq 0 ]; then
-    pass "a workflow with both workflow_call and pull_request is not asked for the block"
+if [ "$RC" -eq 1 ] && has "reusable.yml: concurrency-block: the workflow runs on a pull request and has no workflow-level concurrency block; it has a workflow_call trigger" \
+    && has "      group: $NAMED_GROUP" && [ "$(count ': concurrency-block: ')" -eq 1 ]; then
+    pass "a workflow with both workflow_call and pull_request and no block fails, naming the block with its name"
 else
-    fail "reusable that also runs on pull_request (rc=$RC): $OUT"
+    fail "reusable that also runs on pull_request, no block (rc=$RC): $OUT"
+fi
+
+good "$T/reusable-pr-plain"
+workflow "$T/reusable-pr-plain" reusable.yml "Reusable" "$ON_CALL_PR" "$GROUP"
+guard "$T/reusable-pr-plain"
+if [ "$RC" -eq 1 ] && has "reusable.yml: concurrency-block: the workflow-level concurrency block is not the expected one" \
+    && has "reusable.yml: reusable-concurrency: "; then
+    pass "a workflow with both workflow_call and pull_request and the plain block fails both rules"
+else
+    fail "reusable that also runs on pull_request, plain block (rc=$RC): $OUT"
+fi
+
+good "$T/reusable-pr-named"
+workflow "$T/reusable-pr-named" reusable.yml "Reusable" "$ON_CALL_PR" "$NAMED_GROUP"
+guard "$T/reusable-pr-named"
+if [ "$RC" -eq 0 ]; then
+    pass "a workflow with both workflow_call and pull_request and the block with its name passes"
+else
+    fail "reusable that also runs on pull_request, named block (rc=$RC): $OUT"
+fi
+
+# A job that calls a workflow of the tree: exactly the callee's scopes, its
+# workflow's and its jobs' together, and no secrets: inherit.
+# caller <dir> <the caller job's extra lines>
+caller() {
+    {
+        printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n    uses: ./.github/workflows/callee.yml\n'
+        printf '%s\n' "$2"
+    } >"$1/caller.yml"
+}
+callee() {
+    printf 'name: Callee\non:\n  workflow_call:\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions:\n      issues: write\n    steps:\n      - run: "true"\n  b:\n    runs-on: ubuntu-latest\n    permissions:\n      issues: read\n      checks: read\n    steps:\n      - run: "true"\n' >"$1/callee.yml"
+}
+good "$T/calls-exact"
+callee "$T/calls-exact"
+caller "$T/calls-exact" '    permissions:
+      checks: read
+      contents: read
+      issues: write'
+guard "$T/calls-exact"
+if [ "$RC" -eq 0 ]; then
+    pass "a job calling a workflow with exactly its scopes (the higher level of two) passes"
+else
+    fail "caller with the callee's scopes (rc=$RC): $OUT"
+fi
+
+good "$T/calls-undeclared"
+callee "$T/calls-undeclared"
+caller "$T/calls-undeclared" ''
+guard "$T/calls-undeclared"
+if [ "$RC" -eq 0 ]; then
+    pass "a job calling a workflow with no permissions of its own is not reusable-calls'"
+else
+    fail "caller with no permissions (rc=$RC): $OUT"
+fi
+
+good "$T/calls-wider"
+callee "$T/calls-wider"
+caller "$T/calls-wider" '    permissions:
+      checks: read
+      contents: write
+      issues: write'
+guard "$T/calls-wider"
+if [ "$RC" -eq 1 ] && has 'caller.yml: reusable-calls: job call calls ./.github/workflows/callee.yml and declares `permissions: {"checks": "read", "contents": "write", "issues": "write"}`; the called workflow declares {"checks": "read", "contents": "read", "issues": "write"}'; then
+    pass "a job calling a workflow with other scopes than its own fails, naming both"
+else
+    fail "caller with other scopes (rc=$RC): $OUT"
+fi
+
+good "$T/calls-inherit"
+callee "$T/calls-inherit"
+caller "$T/calls-inherit" '    secrets: inherit'
+guard "$T/calls-inherit"
+if [ "$RC" -eq 1 ] && has 'caller.yml: reusable-calls: job call passes `secrets: inherit` to ./.github/workflows/callee.yml'; then
+    pass "a job passing secrets: inherit to a workflow of the tree fails"
+else
+    fail "caller with secrets: inherit (rc=$RC): $OUT"
 fi
 
 good "$T/duplicate"
@@ -602,6 +693,37 @@ with_row() {
     } >"$1/scripts/ci/former-filters.tsv"
 }
 RECORDED_PATHS='scripts/**,docs/guides/*.md'
+
+# A recorded path with no glob characters that names no file in the tree is
+# covered: the file it filtered on is gone. One that still exists, and a
+# recorded glob that matches nothing, keep the rule.
+tree "$T/tree-path-gone"
+with_row "$T/tree-path-gone" pr "$RECORDED_PATHS,tools/gone.yml" - -
+tree_guard "$T/tree-path-gone"
+GONE_RC=$RC GONE_OUT=$OUT
+tree "$T/tree-path-kept"
+with_row "$T/tree-path-kept" pr "$RECORDED_PATHS,tools/kept.yml" - -
+mkdir -p "$T/tree-path-kept/tools"
+: >"$T/tree-path-kept/tools/kept.yml"
+tree_guard "$T/tree-path-kept"
+if [ "$GONE_RC" -eq 0 ] && [ "$RC" -eq 1 ] \
+    && grep -qF "layout rules hold" <<<"$GONE_OUT" \
+    && has "list-paths: entry lint has paths narrower than the recorded filter of old.yml job lint: no glob of the entry matches tools/kept.yml" \
+    && [ "$(count ': list-paths: ')" -eq 1 ]; then
+    pass "a recorded path naming no file is covered; one that still exists is held to the entry"
+else
+    fail "recorded path gone (rc=$GONE_RC): $GONE_OUT; recorded path kept (rc=$RC): $OUT"
+fi
+tree "$T/tree-glob-gone"
+with_row "$T/tree-glob-gone" pr "$RECORDED_PATHS,tools/*.yml" - -
+tree_guard "$T/tree-glob-gone"
+if [ ! -e "$T/tree-glob-gone/tools" ] && [ "$RC" -eq 1 ] \
+    && has "list-paths: entry lint has paths narrower than the recorded filter of old.yml job lint: no glob of the entry matches tools/*.yml" \
+    && [ "$(count ': list-paths: ')" -eq 1 ]; then
+    pass "a recorded glob that matches no file is still held to the entry"
+else
+    fail "recorded glob with no file (rc=$RC): $OUT"
+fi
 
 # Events against the record: an entry that drops one the job ran on fails.
 tree "$T/tree-event-dropped"
@@ -983,6 +1105,36 @@ else
     fail "the layout guard lets a list-running job write statuses or drop contents: read (rc=$RC): $OUT"
 fi
 
+# It may read issues too, for the disabled-case check, and only read them.
+tree "$T/tree-perm-list-issues"
+merged "$T/tree-perm-list-issues" ci-static.yml 'permissions:
+  contents: read
+  statuses: read
+  checks: read
+  issues: read' '' "$LIST_STEP"
+merged "$T/tree-perm-list-issues" ci-issues.yml '' '    permissions:
+      contents: read
+      issues: read' "$LIST_AND_MORE"
+tree_guard "$T/tree-perm-list-issues"
+if [ "$RC" -eq 0 ]; then
+    pass "a job that runs a suite list may add issues: read to contents: read"
+else
+    fail "the layout guard refuses issues: read on a list-running job (rc=$RC): $OUT"
+fi
+
+tree "$T/tree-perm-list-issues-write"
+merged "$T/tree-perm-list-issues-write" ci-static.yml '' '    permissions:
+      contents: read
+      issues: write' "$LIST_STEP"
+tree_guard "$T/tree-perm-list-issues-write"
+if [ "$RC" -eq 1 ] && has "ci-static.yml: permissions: job static-checks runs on a pull request and the job declares" \
+    && has '"issues": "write"' && has '`statuses: read`, `checks: read` and `issues: read`' \
+    && [ "$(count ': permissions: ')" -eq 1 ]; then
+    pass "a list-running job with issues: write fails as a merged job"
+else
+    fail "the layout guard lets a list-running job write issues (rc=$RC): $OUT"
+fi
+
 tree "$T/tree-perm-list-none"
 merged "$T/tree-perm-list-none" ci-static.yml '' '' "$LIST_STEP"
 tree_guard "$T/tree-perm-list-none"
@@ -1126,6 +1278,32 @@ if [ "$MISSING_RC" -eq 1 ] && grep -qF "skill-paths: the runner of plan, scripts
     pass "a row's runner has to be a file of the tree"
 else
     fail "row runner (missing rc=$MISSING_RC: $MISSING_OUT; present rc=$RC: $OUT)"
+fi
+
+# A row whose jobs field is `-` answers for no former job: it needs no record
+# entry, the gate still has to start on its globs on a pull request, and
+# nothing asks the gate to start on a push for it.
+gated "$T/gated-no-job"
+mkdir -p "$T/gated-no-job/skills/review"
+printf 'review\t-\t-\tdocs/review.md\n' >>"$T/gated-no-job/scripts/ci/skill-paths.tsv"
+tree_guard "$T/gated-no-job"
+NO_JOB_RC=$RC
+NO_JOB_OUT=$OUT
+gated "$T/gated-no-job-filter"
+mkdir -p "$T/gated-no-job-filter/skills/review"
+printf 'review\t-\t-\tdocs/review.md\n' >>"$T/gated-no-job-filter/scripts/ci/skill-paths.tsv"
+gate_workflow "$T/gated-no-job-filter" "on:
+  pull_request:
+    paths: ['skills/**', 'scripts/lib/**']
+  push:
+    paths: ['skills/**', 'scripts/lib/**']"
+tree_guard "$T/gated-no-job-filter"
+if [ "$NO_JOB_RC" -eq 0 ] && grep -qF "6 recorded jobs, layout rules hold" <<<"$NO_JOB_OUT" \
+    && [ "$RC" -eq 1 ] && has "gate.yml: skill-paths: the pull_request path filter does not start the workflow on docs/review.md, a path of the row of review" \
+    && [ "$(count ': skill-paths: ')" -eq 1 ]; then
+    pass "a row with jobs - answers for no job and holds the gate to its globs on a pull request only"
+else
+    fail "row with jobs - (rc=$NO_JOB_RC: $NO_JOB_OUT; filter rc=$RC: $OUT)"
 fi
 
 gated "$T/gated-twice"

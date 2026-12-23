@@ -182,8 +182,11 @@ printf '%s' "$SECTION" > "$T/section.json" || lib_die2 "cannot write the Decisio
 # --- questions held by identity -----------------------------------------------------------
 # The questions koto lists as open and waiting on this session, from its
 # walk-backed read of this session's tree across machines (koto decisions open
-# --person owner --at <session> --format v1, items whose waiting_on is
-# session:<session>), whose raiser is the reporting worker: its session
+# --person owner --at <session> --format v1, items that wait on
+# session:<session>: their waiting_on_now, the session a question waits on
+# once a takeover is followed, so one addressed to a superseded run or to an
+# anchor this run took over counts, or their waiting_on from a koto that
+# doesn't give waiting_on_now), whose raiser is the reporting worker: its session
 # (raised_by) is the topic or `<skill>-<topic>` (scripts/skill-session.sh's
 # naming, the skill read from the holding's entry point), or, for a nested
 # coordinator's holding, the latest pass-up of it was recorded by a
@@ -203,7 +206,7 @@ koto_json "$T/open.json" decisions open --person owner --at "$SESSION" --format 
 jq -e '(.items | type) == "array" and (.unread | type) == "array"' "$T/open.json" > /dev/null \
     || lib_die2 "koto's open questions carry no items and unread lists; this koto doesn't give the combined read"
 jq -r --arg s "$SESSION" --arg w1 "$TOPIC" --arg w2 "$SKILL-$TOPIC" '[.items[]
-    | select(.waiting_on == "session:\($s)")
+    | select((.waiting_on_now // .waiting_on) == "session:\($s)")
     | [.identity, (if .raised_by == $w1 or .raised_by == $w2 then "raised" else "other" end)]]
     | unique_by(.[0]) | .[] | @tsv' "$T/open.json" > "$T/open.tsv" || lib_die2 "koto's open questions are not JSON"
 # A part of this session's tree koto couldn't read: what is open there is

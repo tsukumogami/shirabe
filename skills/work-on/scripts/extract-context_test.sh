@@ -48,7 +48,7 @@ pass() { echo -e "${GREEN}PASS${NC}: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo -e "${RED}FAIL${NC}: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 [ -f "$SCRIPT" ] || { echo "FAIL: extract-context.sh not found at $SCRIPT" >&2; exit 1; }
-REAL_JQ=$(command -v jq 2>/dev/null) || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
+REAL_JQ=$(command -v jq 2>/dev/null) || suite_skip "jq not on PATH -- no case ran"
 
 WORKDIR=$(mktemp -d) || { echo "FAIL: could not create a temporary directory" >&2; exit 1; }
 cleanup() { [ -n "${WORKDIR:-}" ] && rm -rf "$WORKDIR"; return 0; }
@@ -71,8 +71,7 @@ run_script() {
 
 # Only reachable if /usr/bin or /bin holds a koto; then the no-koto case can't be built.
 if PATH="$BIN:/usr/bin:/bin" command -v koto >/dev/null 2>&1; then
-    echo "SKIP: a koto in /usr/bin or /bin -- the koto-absent case cannot remove it from PATH"
-    exit 0
+    suite_skip "a koto in /usr/bin or /bin -- the koto-absent case cannot remove it from PATH"
 fi
 
 expect() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: expected [$2], got [$3]"; fi; }

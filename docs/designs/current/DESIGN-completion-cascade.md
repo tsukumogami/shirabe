@@ -247,6 +247,8 @@ run-cascade.sh [--push] <plan-doc-path>
 # --push: commit and push; without this flag, stages only (dry-run-safe)
 # Exit 0: cascade ran (completed, partial, or skipped)
 # Exit 1: PLAN doc not found or path validation failed at the PLAN level
+#   (with --push, a PLAN this clone's own cascade commit deleted is found:
+#   see Pushing and running again)
 # Outputs JSON to stdout (see Output Format below)
 ```
 
@@ -495,6 +497,22 @@ it has recorded at least one staged change, in a single commit,
 commit publishes the whole index. The PLAN's deletion counts toward that record
 only on a run where nothing failed, so a failed run whose only change is the
 deletion commits nothing.
+
+**Pushing and running again.** The push names its target: `HEAD` goes to the
+branch of the same name on the branch's remote, or on origin. A bare `git push`
+isn't enough. It fails on a branch that has no upstream, which is how a held
+pull request's branch is made, and on one that tracks `main`. The push never
+forces. When the branch holds the run's unit, it goes through
+`push-and-record.sh`, which checks that the fleet holds the branch.
+
+Before pushing, the script records the commit's steps in the clone's git
+directory, under `shirabe-cascade/<sha>.json`. A push that fails leaves the
+PLAN deleted in local history, and without that record a second run could only
+say the PLAN isn't there. With it, the same command run again finds the commit
+that deleted the PLAN, pushes it if origin lacks it, runs the verification and
+reports the first run's steps with its own. A step the first run failed stays
+failed in that report. When the commit that deleted the PLAN has no record, the
+script exits 1 as before, because it can't vouch for someone else's deletion.
 
 The script then reports `cascade_status` by the rule under Output format and
 emits the JSON result. The `plan_completion` directive reads the verdict and, on

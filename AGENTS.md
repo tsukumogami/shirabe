@@ -8,12 +8,20 @@ not just code review. These guidelines apply to any agent working on this repo.
 When adding or modifying a skill:
 
 1. **Write eval scenarios** in `skills/<name>/evals/evals.json`. A skill keeps
-   its graded scenarios, which describe its key behaviors and don't run: each
-   has a prompt (what a real user would say), expected output (what the skill
-   should produce), and assertions (objectively verifiable checks). It also
-   keeps a `grader: script` case, with `handoff` naming the target and `run`
-   the command, for each hand-off target the shape check derives from its koto
-   templates.
+   two kinds of case, and every case declares which in its `grader`; the shape
+   check refuses a case with none or any other value.
+   - A **description** (`"grader": "description"`) describes a key behaviour
+     in prose: a prompt (what a real user would say), expected output (what
+     the skill should produce), and assertions (objectively verifiable
+     checks). Descriptions never run.
+   - A **script-graded** case (`"grader": "script"`) names a command in `run`
+     and passes when it exits 0. A skill keeps one, with `handoff` naming the
+     target, for each hand-off target the shape check derives from its koto
+     templates.
+
+   Coverage counts script-graded cases only. A skill with none is
+   **uncovered**: `scripts/check-evals-exist.sh` and `run-evals.sh --all` name
+   it in a warning, `warning: uncovered: <skill>`, and neither fails on it.
 
 2. **Pass the skill gate.** A pull request's definition of done for a skill
    change is `scripts/check-skill.sh --changed <skill-name>`: `shirabe
@@ -22,9 +30,9 @@ When adding or modifying a skill:
    every other skill's that target it.
 
 3. **The release runs the script cases.** `/shirabe:release` runs every
-   skill's script cases and stops on any failing case until the person
+   skill's script-graded cases and stops on any failing case until the person
    releasing confirms it (see `.claude/shirabe-extensions/release.md`). No
-   path runs a graded scenario. To run a skill's script cases before then,
+   path runs a description. To run a skill's script cases before then,
    run `scripts/run-evals.sh <skill-name>` (see Running Evals below) and fix
    the skill if one fails.
 
@@ -41,40 +49,38 @@ Evals are co-located with their skill, not in a central directory:
 skills/<name>/
   SKILL.md
   evals/
-    evals.json                # This skill's eval scenarios + expectations
-    fixtures/                 # Optional. <eval-name>/<path> supplies the content
-                              # for a path that eval declares under files:;
-                              # files/<path> supplies it for the whole suite.
-    workspace/                # gitignored; created by run-evals.sh
-      iteration-N/
-        <eval-name>/
-          workspace/            # This scenario's working tree. Paths declared
-                                # under files: are materialized here before the run.
-          with_skill/outputs/   # Agent outputs with skill loaded, plus
-                                # post_run_tree/ and post_run_tree_manifest.txt:
-                                # the scenario working tree as the run left it
-          without_skill/outputs/ # Baseline outputs without skill
-          eval_metadata.json    # Prompt + resolved criteria for this eval
-          grading.json          # Pass/fail per assertion
-          timing.json           # Token count and duration
-        benchmark.json          # Aggregated results for this iteration
-        validation_summary.json # Machine-readable tally for this iteration
+    evals.json                # This skill's descriptions and script-graded cases
+    fixtures/                 # Optional. Files a description's premise names,
+                              # and shims the skill's script suites use
 ```
 
-A scenario's graded criteria come from its `expectations` key, falling back to
-`assertions` where a suite still uses the older name. A scenario that grades
-zero criteria fails the run: a suite reporting green having graded nothing is
-the failure this harness exists to prevent. Assertions about files a run was
-supposed to produce are graded against `post_run_tree/`, not against the
-agent's account of what it did.
+A script-graded case's `run` is checked against the containment rules in the
+header of `scripts/lib/script-cases.py` before it runs: its command is
+`scripts/check-handoff.sh` or a tracked script under `scripts/cases/`, and it
+runs in a closed environment from the repository root.
+
+Each case has 300 seconds. When a hand-off's route suites take a large share of
+that, split the hand-off: give it a case per part
+(`scripts/check-handoff.sh <from> <to> <part>`: `contract`, each suite, or each
+slice of a suite whose row in `scripts/check-handoff.routes.tsv` declares
+slices). The shape check names any part without a case.
 
 ## Running Evals
 
-`scripts/run-evals.sh` runs script cases only, through
-`scripts/lib/script-cases.py`, which has no code path to a model. Every other
-case, a graded one or one with no or an unknown `grader`, is listed as
-refused, and no flag or environment variable changes that.
-It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
+`scripts/run-evals.sh` runs script-graded cases, through
+`scripts/lib/script-cases.py`, which has no code path to a model. A
+description is listed as `DESCRIBED` and never run or counted; a case with
+no or an unknown `grader` is listed as refused, and no flag or environment
+variable changes that. A selection that runs no script-graded case (a skill
+whose cases are all descriptions, or a `--scenario` that matches none) prints
+one line in place of the total and exits 0:
+
+```text
+no case ran: <skill>: <why>
+```
+
+`--all` keeps its total, and adds `warning: uncovered: <skill>` for each
+uncovered skill. It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
 hand-off cases), and it runs on any host, macOS's `/bin/bash` 3.2 included.
 
 ```bash
@@ -91,33 +97,22 @@ scripts/run-evals.sh --all
 scripts/run-evals.sh --scenario <case-name> <skill-name>
 ```
 
-Exit status: 0 every script case passed (0 of 0 included), 1 a script case
-failed or was refused, or a usage error in the arguments `run-evals.sh` reads
-itself, 2 a usage error `script-cases.py` caught or a file it could not read
-or write, 3 a missing prerequisite (`python3`, `git`) or `--prep-only`, which
-prepared a graded run and is refused. The header of `scripts/run-evals.sh`
-lists every option.
+Exit status: 0 every script-graded case run passed, or the selection ran
+none; 1 a script-graded case failed or was refused, or a usage error in the
+arguments `run-evals.sh` reads itself; 2 a usage error `script-cases.py`
+caught or a file it could not read or write; 3 a missing prerequisite
+(`python3`, `git`). The header of `scripts/run-evals.sh` lists every option.
 
-### The preflight check during evals
+### The preflight check
 
-`scripts/run-evals.sh` exports `SHIRABE_PREFLIGHT_DISABLE=1`, which turns off
-the prerequisite check every skill body injects at load
-(`scripts/skill-preflight.sh`). Tier-2 fixtures put shim binaries under the
-working directory and prepend that directory to PATH; the check refuses to
-probe a binary that resolves under `$PWD` and says so, and since these evals
-are transcript-graded that block would silently change the input to every
-scenario in the corpus. Keep the variable set for every agent the harness
-spawns.
-
-The exception is an eval carrying `"preflight": "live"`. The harness gives
-those a different instruction: run with the variable cleared. They exist to
-prove the injected line still executes, and with the check switched off they
-would assert nothing. `skills/inflight/evals/evals.json` has the pair — one
-fixture skill whose declaration cannot be satisfied, one that every host meets
-— loaded from the self-contained fixture plugin under
-`skills/inflight/evals/fixtures/preflight-liveness/`. The deterministic half of
-the same assertion runs on every pull request in
-`scripts/skill-preflight_test.sh`.
+Every skill body injects a prerequisite check at load
+(`scripts/skill-preflight.sh`). The descriptions carrying
+`"preflight": "live"` in `skills/inflight/evals/evals.json` describe the pair
+that proves the injected line still executes — one fixture skill whose
+declaration cannot be satisfied, one that every host meets, under
+`skills/inflight/evals/fixtures/preflight-liveness/` — and, like every
+description, never run. What does run, on every pull request, is the
+deterministic half of the same assertion in `scripts/skill-preflight_test.sh`.
 
 ## Shell Scripts Target bash 3.2
 
@@ -175,6 +170,77 @@ Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found
 `declare -A` by grep and missed a bash 4.3 nameref entirely. Run the suite.
 
+## A Suite That Skips Itself
+
+A suite that can't run here (koto, jq or a feature missing) says so through
+`suite_skip "<reason>"` from `scripts/lib/suite-skip.sh`, which
+`scripts/lib/koto-test-guard.sh` sources for you. It prints one
+`SUITE-SKIPPED: <reason>` line and exits 87, and every launcher
+(`scripts/run-suites.sh`, `skills/coordinate/scripts/run-tests.sh`,
+`scripts/check-skill.sh`, `scripts/check-bash-floor.sh`) reports the suite
+`self-skipped` instead of passed. Never end a suite with a SKIP print and
+`exit 0`: that reads as a pass with nothing tested. A case that can't run
+prints its own `SKIP:` line and the suite goes on, ending with its real
+result. A Python suite ends through `suite_skip.main()`
+(`scripts/lib/suite_skip.py`) in place of `unittest.main()`.
+
+Call `suite_skip` in the suite's own shell, never inside `( )`, `$( )` or a
+pipeline, where its exit would end only the subshell. In a chained list
+entry (`a && b`), a suite that can skip goes last, since nothing after it runs
+once it exits 87; two suites that can both skip get an entry each.
+
+With `CI` set and not empty, an undeclared skip fails the run. When CI is
+meant to skip a suite (a macOS floor leg with no koto installed, say), add a
+row to `scripts/ci/declared-skips.tsv`: the scope (the list's path, or
+`check-skill:<skill>`), the suite, the expected reason (what its
+`SUITE-SKIPPED:` reason starts with) and why the skip is expected. That row is
+your own route past a red skip, taken on your own judgment without waiting
+for the owner, and the row is the trace of the call; the failure message
+names the fields. A skip that is not expected gets fixed instead.
+
+`scripts/check-whole-suite-skip.sh` enforces all of this, and runs as the
+`check-whole-suite-skip` entry of `scripts/ci/static-checks.list`.
+
+## A Disabled Case
+
+When one case can't run until an issue is fixed (a race on loaded runners,
+an upstream bug), disable that case, not the suite, with `case_disabled`
+from `scripts/lib/case-disabled.sh`:
+
+```bash
+. "$(dirname "$0")/../../../scripts/lib/case-disabled.sh" || exit 1
+
+if case_disabled 15 tsukumogami/shirabe#2546 "the reconcile pass races on loaded runners"; then
+    :
+else
+    # ... the case, kept so re-enabling it is one edit ...
+fi
+```
+
+It prints one line, `DISABLED <case-id>: <issue-ref> <reason>`, and returns
+0. The case id is one word with no blank or colon, and the reason can't be
+empty. The ref is `#<n>` or `<owner>/<repo>#<n>`: `<n>` is digits with no
+leading zero, owner and repo start with a letter or digit and hold only
+letters, digits and `. _ -`, and the owner must be this repository's. Quote a
+`#<n>` ref, which the shell otherwise reads as a comment, and write it as a
+literal: a ref built from a variable fails the check below. Any other call
+ends the suite as a failure.
+
+Every launcher counts the marker in its summary's `disabled` column, whatever
+the suite's result. In CI, `scripts/check-disabled-cases.sh` looks up each
+named issue, and once one closes it prints a warning naming the case, the
+issue and the file and line; the job still passes. That warning means the
+fix has landed: re-enable the case. A ref it can't check (not a literal,
+outside the grammar, another owner's) or a lookup that fails (a deleted or
+transferred issue, a rate limit) fails the job. The check needs a token and
+runs as its own step of `ci-static.yml`; its offline test runs as the
+`check-disabled-cases` entry of `scripts/ci/static-checks.list`.
+
+Only `case_disabled` prints a `DISABLED` line: `check-whole-suite-skip.sh`
+refuses an echo, printf or heredoc that prints one by hand. Reviewers: read a
+change that adds, removes or edits a `case_disabled` call as a change to test
+policy, the same as a change to the case's assertions.
+
 ## Suites That Ask the Owner
 
 A skill that puts questions to the owner, such as `/pending`, is tested
@@ -200,8 +266,8 @@ fixtures under `hooks/testdata/question-guard/` and the guard switched off
 (`SHIRABE_PRE_ACTION_HOOK=off`), so the result doesn't rest on the guard's
 deny. A skill that opens a prompt states, in its `SKILL.md`, that it opens one
 only while the person is there to answer (`references/question-procedure.md`,
-step 5); the model-graded scenarios cover the agent's
-side of that, and no path runs them automatically.
+step 5); the skill's descriptions describe the agent's side of that, and
+they never run.
 
 ## Skill Quality Standards
 

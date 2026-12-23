@@ -79,12 +79,17 @@ PLANDIR="$CT_WORK/plan"
 ct_plan "$PLANDIR"
 
 STUBDIR="$CT_WORK/tree/skills/execute/scripts"
-mkdir -p "$STUBDIR" "$CT_WORK/tree/scripts/lib"
+mkdir -p "$STUBDIR/held" "$CT_WORK/tree/scripts/lib"
 cp "$RECORD" "$STUBDIR/record-coordination-verdict.sh"
-cp "$SCRIPT_DIR/run-id.sh" "$STUBDIR/run-id.sh"
 cp "$SCRIPT_DIR/run-record.sh" "$SCRIPT_DIR/run-record-lib.sh" "$SCRIPT_DIR/coord-common.sh" \
     "$SCRIPT_DIR/coord-render.sh" "$STUBDIR/"
-cp "$SCRIPT_DIR/../../../scripts/lib/coordination-body.sh" "$CT_WORK/tree/scripts/lib/"
+cp "$SCRIPT_DIR/../../../scripts/lib/coordination-body.sh" "$SCRIPT_DIR/../../../scripts/lib/plain-body.sh" \
+    "$CT_WORK/tree/scripts/lib/"
+# The ownership lookup and the held body's keep run from their own place, so
+# they find their library and the setting.
+for t in held-own.sh held-body.sh; do
+    printf '#!/usr/bin/env bash\nexec bash "%s/held/%s" "$@"\n' "$SCRIPT_DIR" "$t" > "$STUBDIR/held/$t"
+done
 cat > "$STUBDIR/coordination-verdict.sh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${VERDICT_ARGS_LOG:?}"

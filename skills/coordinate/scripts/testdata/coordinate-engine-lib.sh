@@ -22,8 +22,9 @@
 # printing its own PASS/FAIL line and running `[ "$FAIL" -eq 0 ]`.
 
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
+. "$REPO_ROOT/scripts/lib/suite-skip.sh" || exit 1
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -45,6 +46,9 @@ unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/board/helpers.sh"
 mkdir -p "$T/bin"
 export GH_BOARD_DIR="$T/ghb" COORD_TESTDATA="$HERE/testdata"
+# A fixed harness id for this run and the stand-in workers it launches; a
+# suite that plays two sessions exports its own.
+export CLAUDE_CODE_SESSION_ID=a1b2c3d4e5f60718
 mkdir -p "$GH_BOARD_DIR"
 
 # `gh` is testdata/gh (the DB stand-in) for everything but the board reads
@@ -53,7 +57,8 @@ mkdir -p "$GH_BOARD_DIR"
 # GraphQL query but the author/editor one) and the REST reads only the board
 # makes (runs, jobs, rules, branch, the ref, files, checks), and the merge
 # confirmation's reads (the pull request's record, the repository, and the
-# comparison of the default branch with the merge commit) when the case
+# comparison of the default branch with the merge commit, and the off-path
+# exit's list of the pull requests from a branch) when the case
 # directory holds them. The DB stand-in is sourced rather than started, and
 # the case directory is read with a glob rather than ls, so a call costs one
 # shell.
@@ -80,6 +85,7 @@ case "${1-} ${2-}" in
             repos/*/*) key=repo ;;
         esac ;;
     "pr view") key="prview-${3-}" ;;
+    "pr list") key=prlist ;;
 esac
 if [ -n "$key" ] && has "$GH_BOARD_DIR/$key."; then exec "$COORD_TESTDATA/gh-board" "$@"; fi
 # The stand-in runs in this shell, so it starts with none of this wrapper's
@@ -193,6 +199,26 @@ tick() { # tick [koto next args...]: one advance of $S from $WD; stdout is koto'
 }
 
 at() { tick "$@" | jq -r '.state // empty'; }            # the state an advance lands on
+# run_why: where $S stands and why, for a failed check: the last advance's
+# stderr, then each action and gate result the log holds since the run entered
+# its state (exit code, time taken, stderr). An action that failed or timed out
+# leaves the run where it was, and only these say so. The log's first line is a
+# header with no type.
+run_why() {
+    local log
+    [ -n "${S:-}" ] || return 0
+    log=$(logf 2>/dev/null)
+    [ -f "$log" ] || return 0
+    printf '     %s is at [%s]\n' "$S" "$(now_at)"
+    [ ! -s "$T/tick.err" ] || tail -n 5 "$T/tick.err" | cut -c1-500 | sed 's/^/     koto: /'
+    jq -rs '
+        (map((.type // "") | . == "transitioned" or . == "directed_transition") | rindex(true) // -1) as $in
+        | .[$in + 1:][]
+        | select((.type // "") | . == "default_action_executed" or . == "gate_evaluated")
+        | "     \(.type) \(.timestamp // "") \(.payload | del(.command) | tojson | .[0:700])"' "$log" 2>&1 | tail -n 8
+}
+# bad replaces test-lib.sh's: the same FAIL line, then run_why.
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; run_why; }
 now_at() { koto status "$S" 2>/dev/null | jq -r '.current_state // .state // empty'; }
 logf() { printf '%s/koto-%s.state.jsonl' "$(koto session dir "$S")" "$S"; }
 entered() { # entered <state>: how many times the run entered it
@@ -287,12 +313,22 @@ empty_row() {
 
 # empty_run <name> [return path]: a run at wait whose one holding has no pull
 # request yet; acme/widgets#12 is open on feat/w-head, board complete.
+# keep_leg <request> <leg> [topic]: the leg key a launch leaves, keeping the
+# harness id of the worker it launched: this session's, which the stand-in
+# workers these suites run share, so leg_origin confirms their results.
+keep_leg() {
+    jq -cn --arg r "$1" --arg l "$2" --arg t "${3:-feat-1}" --arg h "$CLAUDE_CODE_SESSION_ID" \
+        '{request: $r, leg: $l, topic: $t, state: "open", harness_id: $h}' |
+        (cd "$WD" && koto context add "$S" "legs/$1/$2" >/dev/null)
+}
+
 empty_run() {
     db '.prs = [{repo: "acme/widgets", number: 12, title: "feat", body: "", state: "OPEN", isDraft: false,
         isCrossRepository: false, baseRefName: "main", headRefName: "feat/w-head", headRefOid: $h, author: "alice",
         mergeStateStatus: "CLEAN"}]' --arg h "$H"
     bt_board complete-board
     to_pick "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(empty_row "${2-}")" '.holdings = [$h]')" || return 1
+    case "${2-}" in leg\ *:*) local r=${2#leg }; keep_leg "${r%%:*}" "${r#*:}" ;; esac
     [ "$(at --with-data '{"choice":"hold"}')" = wait ]
 }
 

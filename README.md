@@ -244,9 +244,11 @@ either, and where such a change is announced.
   and the plugin's pre-action hook runs it on every guarded command, so
   install it before you use them (see [Local install](#local-install))
 - [koto](https://github.com/tsukumogami/koto): `/scope`, `/execute`,
-  `/deliver`, `/work-on`, and `/coordinate` require koto 0.48.0 or later.
+  `/deliver`, `/work-on`, and `/coordinate` require koto 0.49.0 or later.
   `.tsuku.toml` tracks the newest koto 0.x rather than pinning a release, so
-  `tsuku install` never downgrades a newer koto you already have. 0.48.0
+  `tsuku install` never downgrades a newer koto you already have. 0.49.0
+  stamps a request leg with who bound it and who wrote its result, which
+  `/coordinate` checks before a leg result lands. 0.48.0
   reads a position's whole tree of sessions in one call (`koto decisions open
   --person owner --at <position> --format v1`), which `shirabe question
   pending`, `question render --person owner` and `/coordinate` read through.
@@ -316,6 +318,16 @@ execute-<plan-slug>`), before you upgrade. `/deliver` first shipped against
 koto 0.13.0, so it has no older sessions of its own, but it resumes a topic through
 `/scope` and `/execute` and can't pick up their old sessions either. There is
 no automatic migration.
+
+## Claiming work
+
+A session's claim on an issue is the issue's assignment on GitHub, so a
+session leaves anyone else's assigned issue alone, whatever tools they use. In
+a repository where your account can't assign issues, get the issue assigned
+to you first and then start the session. See
+[`docs/guides/claiming-work.md`](docs/guides/claiming-work.md) for how
+claiming works there and how to give a roadmap's milestone its issue in a
+repository that doesn't use shirabe.
 
 ## What pull requests carry
 
@@ -453,12 +465,19 @@ later turn within 120 seconds of its time, closed at both ends. A claimed
 turn is one nobody typed: it is denied in an unattended session unless a
 person typed within the last 30 minutes, and it never counts as a person
 typing. A window holding two or more such turns claims none of them, and
-each falls back to the run mode. A state file the guard can't trust (not a
-regular file the user owns with mode `0600`, malformed, larger than 64 KiB,
-an entry of a kind niwa doesn't write, or naming another session), or a
-variable that is relative or names a directory not under a niwa workspace,
-places no typed later turn and starts no clock, so an unattended session's
-question is denied. With no variable, or no file
+each falls back to the run mode. The guard reads both schemas niwa writes,
+`niwa.session-state/v1` and `v2`. A v2 file can hold an `outside-resume`
+entry, written by niwa's resumed-turn hook on every resume: one within 120
+seconds after a niwa entry pairs with it and claims nothing more, and one
+with no partner claims the next typed turn in its own window. Its
+`hook_evicted_through` claims every turn no entry claimed up to 120 seconds
+after it. A turn claimed either way isn't a person's. A state file the guard
+can't trust (not a regular file the user owns with mode `0600`, malformed,
+larger than 64 KiB, of a newer schema, holding an entry or fact its schema
+doesn't carry, or naming another session), or a variable that is relative or
+names a directory not under a niwa workspace, claims nothing: the ledger only
+ever marks turns as a program's, so not being able to read it leaves every
+turn as the record labels it. With no variable, or no file
 yet, the guard decides from the record alone, as it always has: niwa writes
 the file only on a session's first delivery. One delivery slips through
 that: a resume whose session comes back under a new id, since niwa moves
@@ -596,7 +615,8 @@ or a session continuing it, no longer needs answered, and takes a reason.
 `question provisional` lists the provisional decisions at and below a session
 with their review, and with `--review` raises the question that asks the owner
 to confirm or overturn one. `render --need` gives a need addressed to the owner
-its prompt, `Provided` or `Declined`. `--in` can be left off: a command then
+its prompt: the need's options, each saying what happens next, or done, can't
+do it and do it another way when the raiser gave none. `--in` can be left off: a command then
 runs in the one workflow session the harness session drives, or in the harness
 session's anchor, and says which. `/pending` runs these commands as one pass. The
 arguments, output fields, exit codes and stored format are in

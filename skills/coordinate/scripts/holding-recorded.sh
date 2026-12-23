@@ -5,9 +5,13 @@
 # The coordinator can't leave the dispatch state with a worker the record
 # doesn't show. This gate reads the record itself, through the record
 # feature's reader, never a value the coordinator submits or a context key it
-# could write. The topic it checks is dispatch_topic, which the pick edge
-# writes fresh on every pass, so the gate never passes on an earlier topic's
-# row.
+# could write. The topic it checks is the one dispatch_check passed, the
+# `topic` of its sealed detail coord/dispatch_check.json (verdict `ok`), as
+# dispatch-worker.sh dispatches it. Not dispatch_topic: only the edge from
+# pick writes that, so on a redispatch from failure it still names the last
+# unit pick chose (shirabe#2756), and the gate would read that unit's row.
+# deferral-check.sh rewrites the detail on every visit to dispatch_check, so
+# the gate never passes on an earlier topic's row.
 #
 # Usage:
 #   holding-recorded.sh --session <koto-session>
@@ -40,11 +44,15 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$SESSION" ] || { printf 'usage: %s --session <s>\n' "$PROG" >&2; exit 2; }
 
-TOPIC=$("$KOTO" context get "$SESSION" dispatch_topic) || {
-    printf '%s: cannot read dispatch_topic\n' "$PROG" >&2
+DC=$("$KOTO" context get "$SESSION" coord/dispatch_check.json) || {
+    printf '%s: cannot read coord/dispatch_check.json\n' "$PROG" >&2
     exit 2
 }
-dc_valid_topic "$TOPIC" || { printf '%s: dispatch_topic is not a valid topic\n' "$PROG" >&2; exit 2; }
+TOPIC=$(printf '%s' "$DC" | jq -r 'if type == "object" and .verdict == "ok" then (.topic // "" | strings) else empty end') || {
+    printf '%s: coord/dispatch_check.json is not dispatch_check'"'"'s JSON detail\n' "$PROG" >&2
+    exit 2
+}
+dc_valid_topic "$TOPIC" || { printf '%s: coord/dispatch_check.json records no passed, valid topic\n' "$PROG" >&2; exit 2; }
 
 ROW=$(dc_record_read "$SESSION" "$TOPIC")
 case "$?" in

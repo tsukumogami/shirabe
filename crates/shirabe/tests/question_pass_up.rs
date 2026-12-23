@@ -403,3 +403,73 @@ fn the_limit_of_twenty_passes_through_as_exit_4_with_kotos_code() {
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].starts_with("decisions readdress"), "{w:?}");
 }
+
+#[test]
+fn a_question_passes_up_to_the_run_that_took_over_the_dispatcher() {
+    // director was superseded by director2 through koto's fence: the
+    // question passes up to director2, not to the fenced director.
+    let s = setup(&att("000000000001", "manager", "undecided", Q), "decision");
+    let chain = json!({"v": 1, "stretches": [{"members": [
+        {"name": "director", "joined_by": null},
+        {"name": "director2", "joined_by": "supersede"}
+    ]}]})
+    .to_string();
+    s.write("chain/director", &chain);
+    s.write("chain/director2", &chain);
+    let out = pass_up(
+        &s,
+        &["--ground", "changes-scope", "--attempt", "000000000001"],
+    )
+    .assert()
+    .success()
+    .get_output()
+    .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["to"], json!("session:director2"));
+    let w = s.writes();
+    assert!(
+        w.iter()
+            .any(|r| r.starts_with("decisions readdress") && r.contains("--to session:director2")),
+        "{w:?}"
+    );
+}
+
+#[test]
+fn a_pass_up_with_no_live_dispatcher_is_refused_and_goes_to_the_owner_when_asked() {
+    // director was cancelled and nothing dispatched it: no dispatcher can
+    // take the question, so the refusal names the owner as the way on, and
+    // --to person:owner takes it there.
+    let s = setup(&att("000000000001", "manager", "undecided", Q), "decision");
+    s.write(
+        "hierarchy/director",
+        json!({"v": 1, "members": [
+            {"name": "director", "kind": "koto_session", "alive": false, "close_kind": "cancelled"}
+        ]})
+        .to_string(),
+    );
+    let j = refused(
+        &s,
+        &["--ground", "changes-scope", "--attempt", "000000000001"],
+        "to",
+    );
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("director"), "{msg}");
+    assert!(msg.contains("--to person:owner"), "{msg}");
+    assert!(!msg.contains("session:<name>"), "{msg}");
+    let out = pass_up(
+        &s,
+        &[
+            "--ground",
+            "changes-scope",
+            "--attempt",
+            "000000000001",
+            "--to",
+            "person:owner",
+        ],
+    )
+    .assert()
+    .success()
+    .get_output()
+    .clone();
+    assert_eq!(json(&out.stdout)["to"], json!("person:owner"));
+}

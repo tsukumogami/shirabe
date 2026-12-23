@@ -268,7 +268,7 @@ Cost of <topic> (<capture key>): <n> sessions, <worker output> output tokens, di
 | Field | Shape |
 |---|---|
 | `schema` | `"unit-cost/1"`; a reader treats any other value as unreadable |
-| `key` | the archive directory's name, `<UTC date>-<topic>-<job id>` |
+| `key` | the archive directory's name, `<topic>-<job id>` (`<UTC date>-<topic>-<job id>` for an archive an older pass took) |
 | `captured_at` | UTC, to the second |
 | `topic` | the dispatch topic |
 | `record` | `{scope, name, repo}` from the run facts, with `ref` kept in the shape and always `""`, or `null` |
@@ -459,8 +459,9 @@ computed what the archive holds, not that the archive holds what happened.
 
 ## Reading entries
 
-The entries are ordinary comments carrying the `kind=cost` marker. A run from
-before the GitHub record was removed posted them all on its record issue; with
+The entries are ordinary comments. A run from before the GitHub record was
+removed posted them all on its record issue, each opening with the
+`kind=cost` marker; with
 `gh` and `jq`, for such a record `owner/repo#n`:
 
 ```bash
@@ -492,7 +493,9 @@ in the session's Holdings, or the ones the roadmap's Delivered lines name),
 one `owner/repo#n` per line in `units.txt`, and read each one's comments.
 Anyone can comment on a pull request, so keep only the comments the
 coordinator posted: filter on the login it posts as (`gh api user` on its
-host), compared without case.
+host), compared without case, and on the comment's second line, the word
+`Cost`. The comment carries no marker; the record's `record/posted/<n>` key
+is what ties a comment to its entry.
 
 ```bash
 # gh's --jq takes no arguments, so the login goes into the filter; a login
@@ -501,7 +504,7 @@ login=$(printf '%s' '<the coordinator login>' | tr 'A-Z' 'a-z')
 while read -r unit; do
   gh api "repos/${unit%#*}/issues/${unit##*#}/comments" --paginate \
     --jq '.[] | select((.user.login | ascii_downcase) == "'"$login"'")
-          | select(.body | startswith("<!-- coordinator-record-entry v1 kind=cost -->")) | .body'
+          | select(.body | split("\n")[1] == "Cost") | .body'
 done < units.txt \
   | sed -n '/^```json$/,/^```$/p' | grep -v '^```' \
   | jq -c 'select(.schema == "unit-cost/1")

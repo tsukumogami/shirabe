@@ -31,7 +31,7 @@ and the host installs the repository declares for after a release.
 ## Invocation
 
 ```
-/release [version] [--commit <sha>] [--dry-run]
+/release [version] [--commit <sha>] [--dry-run] [--koto-leg <request-id>:release]
 ```
 
 - **`/release`** -- analyzes commits and recommends a version
@@ -41,6 +41,8 @@ and the host installs the repository declares for after a release.
   instead of the tip of the base branch; the commit must be on the base branch
   (an abbreviated sha is fine; the skill resolves it to the full one)
 - **`/release --dry-run`** -- previews without side effects
+- **`--koto-leg=<request-id>:release`** -- answers a coordinator's request
+  leg at the close (see "Answering a Caller's Leg"); never part of the version
 
 ## The release grant
 
@@ -135,7 +137,7 @@ writes no file to the `wip/` staging folder.
 ```bash
 topic=$("${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/release-state.sh" topic) || exit
 echo "Release session: release-$topic"
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open release "$topic" || exit
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open release "$topic" [--koto-leg <request-id>:release] || exit
 "${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/release-state.sh" membership "$topic" || exit
 echo "In the release, not in a pull request:"
 "${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/release-state.sh" read "$topic" unattributed
@@ -146,16 +148,18 @@ owner and name from `gh repo view`, joined and lowercased (`tsukumogami-shirabe`
 for this repository). A later phase recomputes it with the same command.
 
 - **`open`** attaches to a live `release-<topic>`, replaces a finished one, or
-  creates it. A non-zero exit stops the run with the script's message: 127 or 69
-  means koto is missing or too old, 6 means HEAD is detached, and the skill
-  never falls back to files.
+  creates it, and passes the invocation's `--koto-leg`, unchanged, only when
+  it carried one. A non-zero exit stops the run with the script's message: 127 or 69
+  means koto is missing or too old, 6 means HEAD is detached, 64 a `--koto-leg`
+  that isn't `<request-id>:release`, and the skill never falls back to files.
 - **`refused=branch_mismatch`** (exit 5) means a `release-<topic>` is still live
   from an interrupted run on another branch. Every run closes its session, so a
   live one is a run that never finished. Stop and tell the author to close it
   and run `/release` again:
 
   ```bash
-  "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned
+  "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned \
+    --outcome abandoned --reason "an interrupted run on another branch"
   ```
 
 - **`membership`** computes the range (`<last v* tag>..HEAD`, or `HEAD` when no
@@ -410,7 +414,7 @@ All must pass before proceeding:
       read as shell.
 
 Report the specific failure and stop on any check, closing the session first:
-`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned`.
+`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned --outcome abandoned --reason "<the check that stopped the run>"`.
 Name the check that stopped the run (clean tree, CI, tag, draft, blockers, or
 the declared check's command and file). These checks stop every run the same
 way, a session holding the release grant included.
@@ -498,7 +502,7 @@ for a session holding the release grant on an ordinary cut, from the grant
    author declines the version or the notes, or the question can't be put to
    a person, stop: close the session `abandoned`
    (`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic>
-   abandoned`) and report that the run stopped at the go, and why.
+   abandoned --outcome abandoned --reason "<why the go was not given>"`) and report that the run stopped at the go, and why.
 
 ### Phase 4: Draft Release
 
@@ -567,7 +571,8 @@ Either way close the session `abandoned`; the stored notes stay readable
 (`release-state.sh read <topic> notes`):
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned \
+  --outcome abandoned --reason "<the step refused and the reason given>"
 ```
 
 Never reach a refused step another way: no other command, API call or
@@ -739,11 +744,38 @@ its two halves.
    run's report; never copy it into an issue or a pull request.
 
 The run ends here, and so does its state. Close the session `done`, whatever
-the monitoring and the installs found; its keys stay readable:
+the monitoring and the installs found, naming how the release ended; its keys
+stay readable:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> done \
+  --outcome <published|failed|running|skill-only> [--version v<version>] \
+  --reason "<one sentence: how the release ended>"
 ```
+
+The outcome follows what Phase 6 recorded: `published` when the workflow
+concluded `success`, with `--version v<version>` (the version `mark
+dispatched` stored); `failed` when it concluded `failure`; `running` when it
+timed out still running; `skill-only` when no release workflow was found.
+
+## Answering a Caller's Leg
+
+A coordinator that dispatches `/release` as a worker passes
+`--koto-leg=<request-id>:release` (or `--koto-leg <request-id>:release`), so
+it reads the result from koto's request store rather than from a message. Set
+the token aside when reading the version, and pass it unchanged to
+`skill-session.sh open` in Phase 1, which binds the session to the leg and
+refuses (exit 64, nothing opened) any other leg. The close is the answer: koto
+promotes `outcome`, `artifact` (always empty here), `version` and `reason`
+onto the leg. Every close names its outcome and a one-sentence reason (at most
+500 characters): `published` with `--version` (a release version such as
+`v1.4.0`, at most 64 characters), `failed`, `running`, `skill-only` or
+`dry-run`, which close `done`, and `abandoned` for every close `abandoned`,
+including the ones the phases above describe without a command. A close that
+breaks a rule, `published` with no version most of all, is refused: `close`
+prints `refused=leg_result_fields` and a `finding=` line, exits 3 and leaves the
+session open, so fix the flags and close again. Without the flag nothing is
+bound and the run is as it always was.
 
 ## Dry-Run Mode
 
@@ -760,7 +792,7 @@ When `--dry-run` is passed:
   command runs, nothing is attached, and no `## After release` command
   runs. The session is closed `done` at the
   end of the dry run: `"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close
-  release-<topic> done`.
+  release-<topic> done --outcome dry-run --reason "<one sentence>"`.
 - Print what would happen: which files change, what tag, what dev version
 
 ## Error Recovery
@@ -768,7 +800,7 @@ When `--dry-run` is passed:
 | Phase | Failure | Recovery |
 |-------|---------|---------|
 | 1 | `version` prints `refused=bad_version` | The version given isn't `X.Y.Z` or `X.Y.Z-<pre>`. Nothing ran and no session is open; run `/release` again with a version that is |
-| 1 | `open` prints `refused=branch_mismatch` | A `release-<topic>` is live from an interrupted run on another branch. Run `skill-session.sh close release-<topic> abandoned`, then `/release` again |
+| 1 | `open` prints `refused=branch_mismatch` | A `release-<topic>` is live from an interrupted run on another branch. Run `skill-session.sh close release-<topic> abandoned --outcome abandoned --reason "<why>"`, then `/release` again |
 | 1 | `work/prs` is empty but the range has commits | Read `work/unattributed` (`release-state.sh read <topic> unattributed`): if every commit is listed there, the repository is not writing `(#N)` suffixes (the merge strategy changed) and the derivation's assumption no longer holds |
 | 1 | `work/range` holds `HEAD` (with `--commit`, the sha alone) on a repo that has tags | No `v*` tag, nor any tag's parent, is on the release commit's history -- check you are on the release branch and that tags are fetched (`git fetch --tags`) |
 | 2, 3 | `read` exits 1 saying Phase 1 did not run | The key is absent: Phase 1's `membership` step did not complete in this session. Run Phase 1 again |

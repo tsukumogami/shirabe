@@ -52,7 +52,7 @@
 # directory, and `koto session dir` must name a directory there for each
 # session before the first koto command, or the suite stops.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/standing-rules_engine_test.sh
 set -uo pipefail
@@ -61,7 +61,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 ORIG_PATH=$PATH
 # test-lib.sh makes the scratch directory T, the gh DB helpers, state_json and
@@ -418,7 +418,9 @@ EXPECT='[
  {"standing":"s9","kind":"rule","class":"unreadable","what":"Merge only on a green board.","owner":null,"said":null,"set":"2026-10-20T09:03Z",
   "pointer":{"decision":"coordinate-roadmap-rules-20261001T100000Z 000000000007"},"words":null,
   "source":"decision coordinate-roadmap-rules-20261001T100000Z 000000000007","status":"unreadable","reversal":null,"confirm":false}
-] | map(if .class == "relayed" then (.standing as $s | ($rec[0].standing[] | select(.standing == $s) | .set) as $t | .said = $t | .set = $t) else . end)'
+] | map(if .class == "relayed" then (.standing as $s | ($rec[0].standing[] | select(.standing == $s) | .set) as $t | .said = $t | .set = $t) else . end)
+  | map(. + {rule_kind: (if .kind == "rule" then "standing" else null end), reviewed: null,
+             review: (.standing == "s6"), citation: null, step: null, quote: null})'
 jq -n --arg a "$A" --slurpfile rec "$T/A.record" "$EXPECT" > "$T/A.rules.want" 2> "$T/A.rules.want.err" || needf "the expected objects don't build: $(cat "$T/A.rules.want.err")"
 need "--rules on A exits 0" 0 "$RC_RULES$(cat "$T/A.rules.err")"
 need "  ... one object per row, in record order" "s1 s2 s3 s4 s5 s6 s7 s8 s9" "$(jq -r .standing "$T/A.rules" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"

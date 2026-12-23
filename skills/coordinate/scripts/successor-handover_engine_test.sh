@@ -24,8 +24,8 @@
 #      brief's tokens in its args file and --dispatched-by naming the
 #      predecessor, prints outcome=continued and predecessor=<run>, only
 #      key=value lines on stdout, and on stderr the takeover's guidance block
-#      once, its line telling the successor to start `koto request watch
-#      --session <its run> --timeout-secs 7200` before the first tick naming
+#      once, its line telling the successor to start `wait-watch.sh
+#      --session <its run>` before the first tick naming
 #      its own run, before the last `coordinate-open:` line; its Run
 #      section holds its own coordinator row, role manager and no successor
 #      row; both runs' chain-start reads the same; and its first reconcile's
@@ -75,13 +75,15 @@
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
 # asserted under the scratch directory before any case runs. Needs koto, jq
-# and git; SKIPs (exit 0) without one, which run-tests.sh --engine turns into
+# and git; skips itself (exit 87) without one, which run-tests.sh --engine turns into
 # a failure. On a koto without init --supersede the takeover cases are left
 # out.
 #
 # Usage: bash skills/coordinate/scripts/successor-handover_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/case-disabled.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 . "$HERE/testdata/takeover-flags.sh"
@@ -102,7 +104,7 @@ mkdir -p "$T/work2/.niwa" "$T/work2/.claude"
 (cd "$T/work2" && git init -q && git remote add origin https://github.com/acme/widgets.git)
 cp "$T/work/.niwa/instance.json" "$T/work2/.niwa/"; cp "$T/work/.claude/settings.json" "$T/work2/.claude/"
 BRIEFS="$T/work/.niwa/dispatch-briefs"
-TODAY=$(date -u +%Y-%m-%d)
+TODAY=$SHIRABE_TEST_DAY
 
 # The niwa stand-in. `dispatch --help` lists the flags the launch reads;
 # `list --json` prints the sessions launched so far; a launch logs its
@@ -118,6 +120,10 @@ cat > "$NS/niwa" <<'EOF'
 case "${1-}" in
     list) [ ! -f "$NS/list-fail" ] || exit 1
           cat "$NS/sessions.json" 2>/dev/null || echo '[]' ;;
+    # The fresh read a successor's `grant: own` dispatch makes (posture-read.sh
+    # finds niwa on PATH, so the dispatch puts $NS first): a coordinator niwa
+    # didn't dispatch, so the successor is passed no named authority.
+    authority) printf '%s\n' '{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}' ;;
     dispatch)
         if [ "${2-}" = --help ]; then
             printf 'Flags:\n      --brief string\n      --detach\n      --grant strings\n      --name string\n      --parent-from string\n      --skill string\n'
@@ -141,7 +147,9 @@ case "${1-}" in
         while [ $# -gt 0 ]; do [ "$1" = --name ] && name=$2; shift; done
         n="$(printf '%s' "$name" | tr 'A-Z-' 'a-z_' | cut -c1-40)-1a2b3c4d"
         jq -c --arg n "$n" '. + [{name: "x", path: "/p", session_name: $n}]' "$NS/sessions.json" > "$NS/s.tmp" && mv "$NS/s.tmp" "$NS/sessions.json"
-        printf 'Dispatched session 0\n  instance: /p\n  session name: %s\n' "$n"
+        # NS_HID, when a case sets it, is the harness id niwa names, which
+        # the dispatch keeps as coord/successor_id; else a `0` it keeps none of.
+        printf 'Dispatched session %s\n  instance: /p\n  session name: %s\n' "${NS_HID:-0}" "$n"
         ;;
     *) exit 64 ;;
 esac
@@ -236,7 +244,7 @@ succ_input() {
 successor() {
     succ_input "$1"
     : > "$T/work/.niwa/workspace.toml"
-    SO=$(cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" --successor 2> "$T/succ.err"); SRC=$?
+    SO=$(cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" --successor 2> "$T/succ.err"); SRC=$?
     SE=$(cat "$T/succ.err")
     rm -f "$T/work/.niwa/workspace.toml"
 }
@@ -245,14 +253,16 @@ successor() {
 worker() {
     brief mv1 "$1" deliver mv1 executing > "$T/wb.json"
     printf 'mv1' > "$T/topic"
+    printf '{"verdict":"ok","topic":"mv1"}' > "$T/sealed"
     (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/wb.json" > /dev/null &&
-        koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null)
+        koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null &&
+        koto context add "$S" coord/dispatch_check.json --from-file "$T/sealed" > /dev/null)
     : > "$T/work/.niwa/workspace.toml"
-    WO=$(cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" 2> "$T/wk.err"); WRC=$?
+    WO=$(cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" 2> "$T/wk.err"); WRC=$?
     WE=$(cat "$T/wk.err")
     rm -f "$T/work/.niwa/workspace.toml"
 }
-run_rows() { (cd "${2:-$WD}" && bash "$PS/state-read.sh" --session "${1:-$S}" --run); }
+run_rows() { (cd "${2:-$WD}" && bash "$PS/state-read.sh" --session "${1:-$S}" --run) | day_fold; }
 succ_row() { run_rows "$@" | jq -c '[.[] | select(.key == "successor")]'; }
 # shape: what a refusal must leave as it was: the Run section, the
 # Holdings, the legs/ keys, the brief directory and niwa's call log.
@@ -308,7 +318,7 @@ if mrun handover owed; then
     eq "1: niwa was called once" 1 "$(grep -c '^niwa dispatch' "$NS/calls.log")"
     eq "1: at the call, the Run section holds one successor row, dispatching, set by the run" \
         "[{\"value\":\"dispatching handover-successor-1 $TODAY\",\"set_by\":\"$A\"}]" \
-        "$(jq -c '[.[] | select(.key == "successor") | {value, set_by}]' "$NS/run-at-call.json" 2>/dev/null)"
+        "$(jq -c '[.[] | select(.key == "successor") | {value, set_by}]' "$NS/run-at-call.json" 2>/dev/null | day_fold)"
     eq "1: afterwards it reads dispatched" "[{\"value\":\"dispatched handover-successor-1 $TODAY\",\"set_by\":\"$A\"}]" \
         "$(run_rows | jq -c '[.[] | select(.key == "successor") | {value, set_by}]')"
     ENTRIES=$(cd "$WD" && bash "$PS/state-entry.sh" --session "$A" --list 2>/dev/null)
@@ -333,7 +343,7 @@ if mrun handover owed; then
         # start the watch on its own run before the first tick, named from
         # session=, comes before the last coordinate-open: line when there is
         # one, and stdout holds only key=value lines.
-        WATCH="start one background \`koto request watch --session $SB --timeout-secs 7200\`"
+        WATCH="start one background \`wait-watch.sh --session $SB\`"
         GN=$(grep '^coordinate-open guide: ' "$T/open.err" | grep -cF -- "$WATCH")
         GL=$(grep -n '^coordinate-open guide: ' "$T/open.err" | tail -1 | cut -d: -f1)
         GM=$(grep -n '^coordinate-open: ' "$T/open.err" | tail -1 | cut -d: -f1)
@@ -555,10 +565,12 @@ for c in ci-noopen:noopen ci-paused:paused ci-parked:parked; do
         BEFORE=$(shape)
         brief issue-12 "#12" work-on "#12" executing > "$T/wb.json"
         printf 'issue-12' > "$T/topic"
+        printf '{"verdict":"ok","topic":"issue-12"}' > "$T/sealed"
         (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/wb.json" > /dev/null &&
-            koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null)
+            koto context add "$S" dispatch_topic --from-file "$T/topic" > /dev/null &&
+            koto context add "$S" coord/dispatch_check.json --from-file "$T/sealed" > /dev/null)
         : > "$T/work/.niwa/workspace.toml"
-        (cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" > /dev/null 2> "$T/wk.err"); WRC=$?
+        (cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" > /dev/null 2> "$T/wk.err"); WRC=$?
         rm -f "$T/work/.niwa/workspace.toml"
         eq "8 pause: a worker dispatch of #12 exits 10" 10 "$WRC"
         case "$(cat "$T/wk.err")" in *"pause s"[0-9]*" holds this unit"*) ok "8 pause: ... naming the pause" ;; *) bad "8 pause: ... naming the pause" "$(cat "$T/wk.err")" ;; esac
@@ -761,7 +773,7 @@ for c in ci-after-clear:clear ci-after-hand:hand ci-after-other:other; do
     if [ "$kind" = clear ]; then
         eq "13 clear: the carried successor row is cleared" "[]" "$(succ_row "$SN" "$WD")"
         eq "13 clear: ... told as an entry" 1 "$( (cd "$WD" && bash "$PS/state-entry.sh" --session "$SN" --list 2>/dev/null) \
-            | jq --arg v "dispatched $name-successor-1 $TODAY" '[.[] | select(.text | startswith("Run successor \($v) cleared by"))] | length')"
+            | day_fold | jq --arg v "dispatched $name-successor-1 $TODAY" '[.[] | select(.text | startswith("Run successor \($v) cleared by"))] | length')"
     else
         eq "13 $kind: the carried successor row is kept, its value and Set by unchanged" "$ROW" "$(succ_row "$SN" "$WD" | jq -c 'map({value, set_by})')"
     fi
@@ -842,20 +854,17 @@ rpass() {
     sd=$(koto session dir "$S")
     PLINE=$(cd "$WD" && NIWA="$NS/niwa" bash "$PS/reconcile-pass.sh" --session "$S" --session-dir "$sd" 2> "$T/rp.err"); PRC=$?
     rm -f "$T/work/.niwa/workspace.toml"
-    REP=$(cd "$WD" && bash "$PS/reconcile-report-get.sh" --session "$S" --md 2>&1)
+    REP=$(cd "$WD" && bash "$PS/reconcile-report-get.sh" --session "$S" --md 2>&1 | day_fold)
     [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] \
         || bad "15: the run goes back to pick after the pass" "$(now_at) $(cat "$T/tick.err")"
 }
 pending_line() { printf '%s\n' "$REP" | sed -n 's/^Successor pending: //p'; }
-# Case 15 is skipped until shirabe#2546 is fixed: under heavy runner load the
+# Case 15 is disabled until shirabe#2546 is fixed: under heavy runner load the
 # reconcile pass can settle the row while the report it returns says nothing
 # changed, which fails the case on pull requests that don't touch it. Both of
-# its runs go through rpass, so both are skipped; every other case still runs.
-# The skip line must not start with SKIP: run-tests reads such a line as the
-# whole suite skipping and fails it in CI.
-case15_skip() { echo "skip 15 $1: skipped: shirabe#2546"; }
+# its runs go through rpass, so both are disabled; every other case still runs.
 ns_reset
-if case15_skip settle; then
+if case_disabled 15 tsukumogami/shirabe#2546 "settle run: the reconcile pass can settle the row while its report says nothing changed"; then
     :
 elif mrun settle owed; then
     : > "$NS/fail-next"; : > "$NS/blind-next"
@@ -881,7 +890,7 @@ elif mrun settle owed; then
     eq "15: ... and no Successor pending: line" "" "$(pending_line)"
 fi
 ns_reset
-if case15_skip unconfirmed; then
+if case_disabled 15 tsukumogami/shirabe#2546 "unconfirmed run: the reconcile pass can settle the row while its report says nothing changed"; then
     :
 elif mrun unconfirmed owed; then
     : > "$NS/fail-next"; : > "$NS/blind-next"
@@ -918,7 +927,7 @@ succ_input_goal() { # succ_input_goal <topic> <goal suffix>: succ_input with the
 successor_goal() { # successor_goal <topic> <goal suffix>: the mode with that input
     succ_input_goal "$1" "$2"
     : > "$T/work/.niwa/workspace.toml"
-    SO=$(cd "$WD" && NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" --successor 2> "$T/succ.err"); SRC=$?
+    SO=$(cd "$WD" && PATH="$NS:$PATH" NIWA="$NS/niwa" NS_RUN="$S" bash "$PS/dispatch-worker.sh" --session "$S" --successor 2> "$T/succ.err"); SRC=$?
     SE=$(cat "$T/succ.err")
     rm -f "$T/work/.niwa/workspace.toml"
 }
@@ -973,6 +982,91 @@ if mrun arrival raising; then
     else
         bad "16 arrival: the park is written and the run reaches wait" "$(cat "$T/w.err" "$T/tick.err" "$T/q.err")"
     fi
+fi
+
+# ---- 17. a discipline hand-over is a takeover, and the predecessor ends cleanly -----------
+# From wait the predecessor ticks nothing after the dispatch: the successor
+# takes the open rotation over (the takeover is what carries a lane), and the
+# predecessor's next tick is refused as superseded. One that ticks `end`
+# anyway lands at rotation_end still open and is taken over the same way. A
+# successor that starts after the rotation's end date still takes the
+# rotation it was dispatched for over, so the reasoning that rotation owes
+# isn't lost. At rotation_end: --successor refuses until the reasoning is
+# written, which closes the rotation, and the confirmed dispatch then submits
+# the run's `reasoning: written` itself; a successor's start that finds the
+# run still at rotation_end waits for that end instead of cancelling it.
+ns_reset
+if drun ci-mid director open; then
+    D=$S
+    NS_HID=$B_ID successor ci-mid-successor-1
+    eq "17 wait: --successor exits 0, keeping the successor's harness id" "0 $B_ID" \
+        "$SRC $( (cd "$WD" && koto context get "$D" coord/successor_id) 2>/dev/null)"
+    succeeds "17 wait" ci-mid-successor-1 "$D" director
+    S=$D WD=$T/work
+    eq "17 wait: the predecessor's next tick is refused as superseded" session_superseded \
+        "$(tick --with-data '{"event":"end"}' | jq -r '.error.code // .state // empty')"
+fi
+ns_reset
+if drun ci-endfirst director open; then
+    D=$S
+    NS_HID=$B_ID successor ci-endfirst-successor-1
+    eq "17 wait, end ticked anyway: it lands at rotation_end, still open" rotation_end "$(at --with-data '{"event":"end"}')"
+    succeeds "17 wait, end ticked anyway" ci-endfirst-successor-1 "$D" director
+fi
+ns_reset
+if drun ci-dated director open; then
+    D=$S
+    NS_HID=$B_ID successor ci-dated-successor-1
+    end_window "$D"
+    eq "17 past the end date: the rotation's window ended yesterday" "0 $(day -1)" "$? $( (cd "$T/work" && koto context get "$D" record/rotation) | jq -r .end)"
+    succeeds "17 past the end date" ci-dated-successor-1 "$D" director
+fi
+ns_reset
+if drun ci-late director open; then
+    D=$S
+    eq "17 rotation_end: end with no successor goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
+    NS_HID=$B_ID successor ci-late-successor-1
+    eq "17 rotation_end: --successor before the reasoning is refused, 14, launching nothing" "14 0" \
+        "$SRC $(grep -c 'niwa dispatch' "$NS/calls.log")"
+    printf 'The deploy job flakes on Mondays; watch it.\n' > "$T/why17.txt"
+    write_as_agent state-stored-set.sh --reasoning-file "$T/why17.txt"
+    eq "17 rotation_end: the reasoning is written before the dispatch" 0 $?
+    NS_HID=$B_ID successor ci-late-successor-1
+    eq "17 rotation_end: --successor then exits 0, ending the run itself" "0 done_succeeded" \
+        "$SRC $(printf '%s\n' "$SO" | sed -n 's/^ended=//p')"
+    eq "17 rotation_end: ... handed over" "done_succeeded handed_over" \
+        "$(now_at) $(cd "$WD" && koto context get "$D" outcome 2>/dev/null)"
+    eq "17 rotation_end: the predecessor's own tick finds the run already ended" terminal_state \
+        "$(tick --with-data '{"reasoning":"written"}' | jq -r '.error.code // .state // empty')"
+    opener_from ci-late-successor-1 "$B_ID" --dispatched-by "$D"
+    SB=$(line session)
+    eq "17 rotation_end: the successor opens the next rotation, taking over and cancelling nothing" "0  " \
+        "$ORC $(line predecessor) $(line cancelled)"
+    eq "17 rotation_end: ... joined to the predecessor" "$D" \
+        "$( (cd "$T/work2" && koto context get "$SB" coord/predecessor) 2>/dev/null)"
+fi
+ns_reset
+if drun ci-race director open; then
+    D=$S
+    eq "17 rotation_end, successor first: end goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
+    write_as_agent state-stored-set.sh --reasoning-file "$T/why17.txt"
+    # The launch kept, but the dispatch's own tick never lands (a koto that
+    # refuses `next` stands in for the cut), so the successor's start finds
+    # the run still at rotation_end; the predecessor's tick lands while the
+    # start waits.
+    printf '#!/usr/bin/env bash\n[ "$1" = next ] && { echo '"'"'{"error":{"code":"cut"}}'"'"'; exit 1; }\nexec koto "$@"\n' > "$T/koto-no-next"
+    chmod +x "$T/koto-no-next"
+    KOTO=$T/koto-no-next NS_HID=$B_ID successor ci-race-successor-1
+    eq "17 rotation_end, successor first: the dispatch's own tick didn't land" "0 rotation_end" "$SRC $(now_at)"
+    ( sleep 3; cd "$WD" && koto next "$D" --with-data '{"reasoning":"written"}' --no-cleanup > /dev/null 2>&1 ) &
+    RACE=$!
+    opener_from ci-race-successor-1 "$B_ID" --dispatched-by "$D"
+    wait "$RACE"
+    eq "17 rotation_end, successor first: the start waits for the run to end, cancelling nothing" "0 $D " \
+        "$ORC $(line ended) $(line cancelled)"
+    S=$D WD=$T/work
+    eq "17 rotation_end, successor first: the predecessor ends handed over" "done_succeeded handed_over" \
+        "$(now_at) $(cd "$WD" && koto context get "$D" outcome 2>/dev/null)"
 fi
 
 echo; echo "successor-handover engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

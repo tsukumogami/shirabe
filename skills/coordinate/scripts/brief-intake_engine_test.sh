@@ -9,7 +9,7 @@
 # written" means every record/ key but the entries byte-identical and no
 # entry key added. Prints one line per criterion:
 #   R47. the first intake of each testdata/brief-golden brief, each on a
-#        fresh record, writes 17, 21 and 21 inferred brief rows, the lines
+#        fresh record, writes 17, 20 and 20 inferred brief rows, the lines
 #        testdata/standing-rules/brief-kept.json lists, each the rule row's
 #        shape, and the Run briefs row, none a heading or a sentence of an
 #        excluded section, and clears brief-unread;
@@ -58,7 +58,7 @@
 # directory, and `koto session dir` must name a directory there for the
 # session before the first koto command, or the suite stops.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/brief-intake_engine_test.sh
 set -uo pipefail
@@ -67,7 +67,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 ORIG_PATH=$PATH
 # test-lib.sh makes the scratch directory T, the gh DB helpers and the ok/bad
@@ -259,7 +259,7 @@ for f in min leg base; do
     done < <(standing | jq -r '.[].what')
     need "$f: brief-unread is cleared" "" "$(gaps)"
 done
-crit "R47. the first intake of each golden brief writes 17, 21 and 21 inferred brief rows and clears brief-unread, with no briefs-read row or entry"
+crit "R47. the first intake of each golden brief writes 17, 20 and 20 inferred brief rows and clears brief-unread, with no briefs-read row or entry"
 
 # ---- idempotent on one digest -----------------------------------------------
 fresh

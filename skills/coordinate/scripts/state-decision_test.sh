@@ -41,7 +41,7 @@
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 RD="$HERE/state-decision.sh"
 CL="$HERE/coord-log.sh"
@@ -242,6 +242,32 @@ rd --settle --outcome merge --reason r --accepts "12 $HD"
 eq "--settle --accepts: a line with no check name is a usage error" 64 "$RC"
 rd --take --accepts "12 $HD test"
 eq "--accepts with any mode but --settle is a usage error" 64 "$RC"
+# --accepts-file: a check name comes from a workflow job the pull request can
+# name, so it is read from a file under TMPDIR, one line per check, and never
+# passes through the coordinator's shell.
+TD="$T/tmpd"
+mkdir -p "$TD/adir" "$T/outside" || exit 1
+HOSTILE='test $(touch pwned-sub) `touch pwned-tick` "quoted" \ back'
+printf '12 %s %s\n#12 %s lint\n' "$HD" "$HOSTILE" "$HD" > "$TD/acc"
+printf '12 %s lint\n' "$HD" > "$T/outside/acc"
+ln -s "$TD/acc" "$TD/acclink"
+setup "[$(E 1 coordinator-verdict)]"
+route "verdict 1" decision_verdict
+OUT=$(cd "$T" && TMPDIR="$TD" bash "$RD" --session "$S" --settle --outcome merge --reason r --accepts-file "$TD/acc" 2>"$T/err"); RC=$?
+wrote "--settle --accepts-file writes"
+eq "--settle --accepts-file: one Accepts line per line, the check name stored as written" \
+    "settled|#12 $HD $HOSTILE|#12 $HD lint" "$(ent 1 | jq -r '"\(.state)|\(.accepts | split("\n") | join("|"))"')"
+[ ! -e "$T/pwned-sub" ] && [ ! -e "$T/pwned-tick" ] && ok "--settle --accepts-file: nothing in a check name ran" || bad "--settle --accepts-file: nothing in a check name ran"
+setup "[$(E 1 coordinator-verdict)]"
+route "verdict 1" decision_verdict
+before=$(body)
+RCS=
+for f in "$TD/acclink" "$TD/adir" "$T/outside/acc" ""; do
+    TMPDIR="$TD" bash "$RD" --session "$S" --settle --outcome merge --reason r --accepts-file "$f" >/dev/null 2>"$T/err"; RCS="$RCS$? "
+done
+TMPDIR="$TD" bash "$RD" --session "$S" --settle --outcome merge --reason r --accepts "12 $HD lint" --accepts-file "$TD/acc" >/dev/null 2>"$T/err"; RCS="$RCS$?"
+eq "--accepts-file refuses a symlink, a directory, a file outside TMPDIR, an empty path and --accepts beside it, writing nothing" \
+    "64 64 64 64 64|same" "$RCS|$([ "$(body)" = "$before" ] && echo same)"
 
 # --- --escalate -----------------------------------------------------------------------------
 
@@ -382,6 +408,13 @@ eq "release: one pending lists under needs counts its waiting work items too" "c
 four_and_two '{"questions":[]}'
 ev
 eq "release: with neither listed by pending, the lower identity goes first" "escalated|coordinator-verdict" "$(f 5 state)|$(f 6 state)"
+# Null question lists (koto's combined read stopped at its cap) are unknown,
+# not empty: the release stops rather than choosing on them.
+four_and_two '{"questions":null,"needs":null,"listing":"partial","unread":["tree"],"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"}}'
+ev
+eq "release: a null question list from pending stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
+case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
+    *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
 # A fifth --escalate for the target queues: nothing is passed up until a place frees.
 four_and_two '{"questions":[]}'
 put_decisions "$(sec | jq -c '.entries | map(if .decision == "5" then .verdict = "" | .grounds = "" | .target = "" else . end)')" 10
@@ -441,6 +474,29 @@ setup "[$(E 1 proposed)]"
 arrive decision_evidence '{"event":"evidence","decision":"-r"}'
 refused "evidence naming a dash-leading decision id is refused" --evidence --source dispatcher --text t
 grep -q "names no decision" "$T/err" && ok "  ... as a bad id" || bad "  ... as a bad id" "$(cat "$T/err")"
+# --evidence-file: evidence is someone else's words, read from a file under
+# TMPDIR so nothing in it runs in the coordinator's shell.
+ETD="$T/etmpd"
+mkdir -p "$ETD/adir" "$T/eoutside" || exit 1
+EHOSTILE='mixed: $(touch pwned-esub) `touch pwned-etick` "quoted" \ back'
+printf '%s\n' "$EHOSTILE" > "$ETD/ev"
+printf '%s' "$EHOSTILE" > "$T/eoutside/ev"
+ln -s "$ETD/ev" "$ETD/evlink"
+setup "[$(E 1 proposed)]"; arrive decision_evidence '{"event":"evidence","decision":"1"}'
+OUT=$(cd "$T" && TMPDIR="$ETD" bash "$RD" --session "$S" --evidence --source dispatcher --evidence-file "$ETD/ev" 2>"$T/err"); RC=$?
+wrote "--evidence --evidence-file writes"
+eq "--evidence-file: the evidence is stored exactly as written" "dispatcher [$RUN wait $(bash "$CL" evidence --session "$S" --state wait | jq -r .seq)]: $EHOSTILE" \
+    "$(f 1 evidence | tail -1 | cut -d' ' -f2-)"
+[ ! -e "$T/pwned-esub" ] && [ ! -e "$T/pwned-etick" ] && ok "--evidence-file: nothing in the evidence ran" || bad "--evidence-file: nothing in the evidence ran"
+setup "[$(E 1 proposed)]"; arrive decision_evidence '{"event":"evidence","decision":"1"}'
+before=$(body)
+RCS=
+for p in "$ETD/evlink" "$ETD/adir" "$T/eoutside/ev" ""; do
+    TMPDIR="$ETD" bash "$RD" --session "$S" --evidence --source dispatcher --evidence-file "$p" >/dev/null 2>"$T/err"; RCS="$RCS$? "
+done
+TMPDIR="$ETD" bash "$RD" --session "$S" --evidence --source dispatcher --text t --evidence-file "$ETD/ev" >/dev/null 2>"$T/err"; RCS="$RCS$?"
+eq "--evidence-file refuses a symlink, a directory, a file outside TMPDIR, an empty path and --text beside it, writing nothing" \
+    "64 64 64 64 64|same" "$RCS|$([ "$(body)" = "$before" ] && echo same)"
 
 # --- --answer -------------------------------------------------------------------------------
 

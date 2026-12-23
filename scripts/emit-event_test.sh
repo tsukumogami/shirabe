@@ -24,7 +24,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 HELPER="$HERE/emit-event.sh"
 BASH_BIN=$(command -v "${BASH:-bash}")
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 umask 022
 
 PASS=0

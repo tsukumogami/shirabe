@@ -79,7 +79,7 @@ pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
 
-command -v jq > /dev/null || { echo "SKIP: jq is not on PATH -- no case ran"; exit 0; }
+command -v jq > /dev/null || suite_skip "jq is not on PATH -- no case ran"
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/park-test.XXXXXX") || { echo "FAIL: mktemp"; exit 1; }
 ktg_on_exit 'rm -rf "$WORK"'
@@ -273,9 +273,9 @@ if [ -n "$REAL_KOTO" ]; then
              == {"resume": 0, "stop": null}'
         holds "decide_first's four gates cannot be overridden" \
             '[.states.decide_first.gates[] | .overridable] | length == 4 and all(. == false)'
-        holds "park_own goes on once the question is recorded and the steps parked, and back to the check when the question closed first" \
+        holds "park_own goes on (through claim_check) once the question is recorded and the steps parked, and back to the check when the question closed first" \
             '(.states.park_own.transitions | map({(.target): .when}) | add) as $p
-             | $p.spawn_and_await == {"gates.question_recorded.exit_code": 0, "gates.own_parked.exists": true}
+             | $p.claim_check == {"gates.question_recorded.exit_code": 0, "gates.own_parked.exists": true}
                and $p.worktree_discipline_check == {"gates.question_recorded.exit_code": 1}'
         holds "escalate_parked escalates whether or not the questions could be read" \
             '.states.escalate_parked.transitions == [{"target": "escalate"}] or (.states.escalate_parked.transitions | length == 1 and .[0].target == "escalate" and ((.[0].when // {}) == {}))'
@@ -293,10 +293,12 @@ if [ -n "$REAL_KOTO" ]; then
             '[.states.spawn_and_await.transitions[] | select(.target == "escalate_upstream_drift")]
              | length == 1 and .[0].when.parked_next == "stop" and .[0].when["gates.parked_stop.exit_code"] == 0
                and .[0].when["gates.parked_state.exit_code"] == 4'
-        holds "waiting_record: questions to done_waiting, none back to spawn_and_await" \
+        holds "waiting_record: questions to done_waiting, none back to spawn_and_await through claim_check" \
             '(.states.waiting_record.transitions | map({(.target): .when}) | add) as $w
              | $w.done_waiting["gates.none_open.matches"] == false and $w.done_waiting["gates.questions_written.exists"] == true
-               and $w.spawn_and_await["gates.none_open.matches"] == true'
+               and $w.claim_check["gates.none_open.matches"] == true'
+        holds "claim_check goes on to spawn_and_await on a decided read (0) and a failed one (2) alone" \
+            '[.states.claim_check.transitions[] | select(.target == "spawn_and_await") | .when["gates.claims_read.exit_code"]] | sort == [0, 2]'
         holds "done_waiting is a failure terminal whose result is outcome waiting and the questions" \
             '.states.done_waiting.terminal == true and .states.done_waiting.failure == true
              and .states.done_waiting.result.question == "${context.waiting_questions}"
@@ -311,7 +313,7 @@ fi
 # --- the scripts, against the stand-in -----------------------------------------------
 
 mkdir -p "$WORK/tree/skills/execute/scripts" "$WORK/tree/skills/plan/scripts" "$WORK/tree/skills/work-on/scripts" "$WORK/bin"
-for f in park.sh park-lib.sh parked-state.sh; do cp "$SCRIPT_DIR/$f" "$WORK/tree/skills/execute/scripts/"; done
+for f in park.sh park-lib.sh step-child.sh parked-state.sh; do cp "$SCRIPT_DIR/$f" "$WORK/tree/skills/execute/scripts/"; done
 # The authority rule is /work-on's decide-first-gate.sh --answer, which reads
 # koto's decision records this stand-in koto does not keep; its stand-in prints
 # what the case wrote to authority/<identity>. The rule itself is walked with
@@ -368,10 +370,10 @@ children() {
         IFS=: read -r st term rs q <<EOF
 ${c#*=}
 EOF
-        # koto's own list carries each child's outcome; parked-state.sh's
-        # cheap path reads it.
-        list=$(printf '%s' "$list" | jq -c --arg n "$name" --arg r "$rs" --argjson t "$term" \
-            '. + [{name: $n, outcome: (if $t | not then "running" elif $r == "failure" then "failure" elif $r == "success" then "success" else "skipped" end)}]')
+        # koto's own list carries each child's step and outcome;
+        # parked-state.sh reads both.
+        list=$(printf '%s' "$list" | jq -c --arg n "$name" --arg s "${c%%=*}" --arg r "$rs" --argjson t "$term" \
+            '. + [{name: $n, task_name: $s, outcome: (if $t | not then "running" elif $r == "failure" then "failure" elif $r == "success" then "success" else "skipped" end)}]')
         jq -cn --arg s "$st" --argjson t "$term" --arg r "$rs" --arg q "${q:-}" \
             '{current_state: $s, is_terminal: $t}
              + (if $r == "none" then {} else {result: ({status: $r} + (if $q == "" then {} else {payload: {outcome: "waiting", question: $q}} end))} end)' \

@@ -174,8 +174,9 @@ stateDiagram-v2
     resume_stale --> finalize : gates.pointer.exit_code: 22, stale_choice: resume
     resume_stale --> exit_abandonment : stale_choice: force_materialize
     resume_stale --> setup : stale_choice: discard
-    setup --> hop_select : gates.resume_hop_set.matches: true, setup_result: ready
-    setup --> discovery : gates.resume_hop_set.matches: false, setup_result: ready
+    setup --> hop_select : gates.held_take_refused.matches: false, gates.resume_hop_set.matches: true, setup_result: ready
+    setup --> discovery : gates.held_take_refused.matches: false, gates.resume_hop_set.matches: false, setup_result: ready
+    setup --> bail : gates.held_take_refused.matches: true, setup_result: ready
     setup --> bail : setup_result: blocked
     waiting_record --> done_waiting : gates.question_recorded.exit_code: 0
     waiting_record --> decide_first : gates.question_recorded.exit_code: 1
@@ -343,6 +344,9 @@ stateDiagram-v2
     end note
     note left of resume_stale
         gate: pointer
+    end note
+    note left of setup
+        gate: held_take_refused
     end note
     note left of setup
         gate: resume_hop_set
