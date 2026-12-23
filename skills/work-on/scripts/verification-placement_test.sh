@@ -32,8 +32,8 @@
 #     nothing; the twin check (ci-argv-jobs.sh twins) reads a matrix job's,
 #     a reusable call's and an expression-named job's check names, and twins
 #     that are at the head place their commands on them; without the coverage
-#     reader a missing workflow file still holds, and a present one keeps its
-#     command on the twin, saying the job wasn't checked;
+#     reader a missing workflow file still holds, and a present one's command
+#     is local_only, saying the job could not be checked;
 #   - a command whose argv is a coverage unit's run, and one whose row names
 #     `units`, are placed as units on the job that runs them, and one whose
 #     units run in two different jobs, none running both, is local_only;
@@ -48,7 +48,8 @@
 #     `if: github.event_name == 'pull_request'` running it;
 #   - a malformed `local_only` or `units` resolves local, naming the row;
 #   - --twins keeps an inferred twin while the default branch's workflow still
-#     runs the argv and loses it once that step is gone;
+#     runs the argv and its job passed at the head, and loses it once that
+#     step is gone;
 #   - --relevant waits on every check of an inferred twin's workflow.
 #
 # The inferred-twin cases need mikefarah yq v4, as the coverage reader does;
@@ -64,6 +65,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 RV="$SCRIPT_DIR/run-verification.sh"
 CIAJ="$SCRIPT_DIR/ci-argv-jobs.sh"
 HOSTED_REASON="hosted twins cover every selected command"
+# shellcheck source=../../../scripts/lib/twin-gh-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/twin-gh-testlib.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -524,7 +527,7 @@ TWINS=$("$CIAJ" twins "$WORKDIR/ciaj-held" '[
     {"key":"suffixed-reusable","workflow":".github/workflows/ci.yml","job":"call (a) / inner"},
     {"key":"expression","workflow":".github/workflows/expr.yml","job":"pull_request build"},
     {"key":"no-job","workflow":".github/workflows/ci.yml","job":"gone-job"},
-    {"key":"no-workflow","workflow":".github/workflows/gone.yml","job":"x"}]' | jq -c 'map({(.key): .present}) | add')
+    {"key":"no-workflow","workflow":".github/workflows/gone.yml","job":"x"}]' '["src/main.rs"]' main | jq -c 'map({(.key): .present}) | add')
 eq "ci-argv-jobs.sh twins: present and missing" \
     '{"plain":true,"matrix":true,"bare-matrix":true,"suffixed-plain":false,"reusable":true,"matrix-reusable":true,"suffixed-reusable":false,"expression":true,"no-job":false,"no-workflow":false}' "$TWINS"
 
@@ -541,8 +544,8 @@ eq "held-ok: both are placed on their declared twins" \
 
 echo "--- without the coverage reader, only the workflow file is checked"
 # A yq that fails stops the reader. gone's workflow file isn't at the head,
-# so the run still holds on it; chk's is, so chk keeps its declared twin, its
-# reason saying the job wasn't checked.
+# so the run still holds on it; chk's is, but nothing says its job is there or
+# starts, so chk runs here, its reason saying the job could not be checked.
 mkdir -p "$WORKDIR/noyq"
 printf '#!/bin/sh\nexit 1\n' > "$WORKDIR/noyq/yq"
 chmod +x "$WORKDIR/noyq/yq"
@@ -553,9 +556,10 @@ REC_JSON=$(cat "$KOTO_STUB_STORE/held-noyq/verification_plan" 2>/dev/null)
 eq "no reader: --plan still exits 5 on the missing workflow" 5 "$RC"
 eq "no reader: the reason names only the missing workflow" \
     "held: a declared twin is not at the head: gone: .github/workflows/gone.yml/x" "$(printf '%s\n' "$OUT" | sed -n 1p)"
-eq "no reader: chk keeps its declared twin" '{"place":"hosted","job":".github/workflows/ci.yml/gone-job"}' \
+eq "no reader: chk runs here" '{"place":"local_only","job":null}' \
     "$(recq '.placements[] | select(.check == "chk") | {place, job} | tojson')"
-has "no reader: chk's reason says its job wasn't checked" "its job could not be checked" \
+has "no reader: chk's reason says its job couldn't be checked" \
+    "its declared twin .github/workflows/ci.yml/gone-job could not be checked at the head" \
     "$(recq '.placements[] | select(.check == "chk") | .reason')"
 # The workflow path is the root's, so a plan run from a subdirectory finds the
 # same file.
@@ -565,7 +569,7 @@ RC=$?
 REC_JSON=$(cat "$KOTO_STUB_STORE/held-noyq-sub/verification_plan" 2>/dev/null)
 eq "no reader, from a subdirectory: the reason still names only the missing workflow" \
     "5 held: a declared twin is not at the head: gone: .github/workflows/gone.yml/x" "$RC $(printf '%s\n' "$OUT" | sed -n 1p)"
-eq "no reader, from a subdirectory: chk keeps its declared twin" '{"place":"hosted","job":".github/workflows/ci.yml/gone-job"}' \
+eq "no reader, from a subdirectory: chk runs here" '{"place":"local_only","job":null}' \
     "$(recq '.placements[] | select(.check == "chk") | {place, job} | tojson')"
 cd "$WORKDIR/r-held" || exit 2
 
@@ -818,8 +822,19 @@ git checkout -q -B twins origin/main
 change a/x.txt
 plan twins
 eq "twins: the run resolves hosted-ci, nothing here" 0 "$RC"
-"$RV" --twins --session twins >/dev/null 2>"$WORKDIR/twins.err"
-eq "twins: the default branch still runs check-a: exit 0" 0 "$?"
+# The job reported and passed: its id is `t`, whatever the placement names.
+twin_gh_init "$WORKDIR/twin-gh" || exit 2
+twin_gh_reset
+twin_gh_run 1 .github/workflows/ci.yml
+JOB=$(recq '.placements[0].job')
+twin_gh_job 1 "${JOB#.github/workflows/ci.yml/}"
+PATH="$WORKDIR/twin-gh/bin:$PATH" "$RV" --twins --session twins >/dev/null 2>"$WORKDIR/twins.err"
+eq "twins: the default branch still runs check-a and its job passed: exit 0" 0 "$?"
+# The same record with the job still running holds.
+twin_gh_reset
+twin_gh_run 1 .github/workflows/ci.yml in_progress
+PATH="$WORKDIR/twin-gh/bin:$PATH" "$RV" --twins --session twins >/dev/null 2>"$WORKDIR/twins.err"
+eq "twins: an inferred twin's job that hasn't reported: exit 2" 2 "$?"
 
 echo "--- --relevant with an inferred twin"
 REL=$("$RV" --relevant --session twins 2>"$WORKDIR/rel.err")

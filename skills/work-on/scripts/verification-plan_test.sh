@@ -48,6 +48,8 @@ RV="$SCRIPT_DIR/run-verification.sh"
 # the shipped rules, and --plan reads it at the merge-base.
 LOCAL_RULES="$SCRIPT_DIR/../../../.claude/shirabe-extensions/review-level-rules.tsv"
 HOSTED_REASON="hosted twins cover every selected command"
+# shellcheck source=../../../scripts/lib/twin-gh-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/twin-gh-testlib.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -368,8 +370,15 @@ git checkout -q -B twins origin/main
 change skills/a/f.txt
 plan t-run
 eq "twins: the run resolves to hosted-ci" 0 "$RC"
+# The job the run left its checks to reported at the head and passed. No other
+# call of this suite reaches gh.
+twin_gh_init "$WORKDIR/twin-gh" || exit 2
+export PATH="$WORKDIR/twin-gh/bin:$PATH"
+twin_gh_reset
+twin_gh_run 1 .github/workflows/ci.yml
+twin_gh_job 1 "gate (ubuntu-latest)"
 "$RV" --twins --session t-run >/dev/null 2>"$WORKDIR/twins.err"
-eq "twins: every twin is on the default branch: exit 0" 0 "$?"
+eq "twins: every twin is on the default branch and passed: exit 0" 0 "$?"
 "$RV" --twins --session p-untwinned >/dev/null 2>"$WORKDIR/twins.err"
 eq "twins: a run that resolved local: exit 0" 0 "$?"
 "$RV" --twins --session t-never >/dev/null 2>"$WORKDIR/twins.err"

@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# twins-reported_test.sh -- at ci_monitor, does a run that left a check to a
+# hosted job stay off the green edge until that job reports at the head and
+# passes, and go back to local verification once nothing there can report it?
+# Part of the work-on skill
+#
+# One throwaway repository under $TMPDIR, pushed to a bare origin, with a koto
+# stand-in that keeps context keys as files and the gh stand-in of
+# scripts/lib/twin-gh-testlib.sh. Nothing here reaches the network. The window
+# is ten minutes by default; a case moves the recorded start back instead of
+# waiting.
+#
+# `run-verification.sh --twins` is ci_monitor's hosted_twins gate: exit 0 opens
+# the green edge, 1 sends the run back to local verification, 2 holds it.
+#
+# Cases:
+#   - the job passed: 0;
+#   - queued, in progress, not listed yet or failed: 2, however long ago the
+#     run started, and no window is recorded;
+#   - never reported, skipped or neutral: 2 while the window is open and 1
+#     past it; a run that turns up in between starts the window over, and so
+#     does a new head;
+#   - a matrix job the row names bare: every leg has to pass;
+#   - a draft marked ready: the second run decides;
+#   - a record from before placements, and one the old plan wrote that left a
+#     check to a job this change never starts, still end, the second here;
+#   - GitHub not readable, or a window that isn't a number: 2;
+#   - --relevant leaves out a job the plan didn't leave its check to and one
+#     past its window at this head, so ci_passing doesn't wait on a job that
+#     can't come, and keeps an always_required one.
+#
+# Usage: twins-reported_test.sh
+# Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
+#
+# Bash 3.2: no associative arrays, no mapfile.
+
+set -u
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+RV="$SCRIPT_DIR/run-verification.sh"
+# shellcheck source=../../../scripts/lib/twin-gh-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/twin-gh-testlib.sh"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
+has() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1: [$2] not in [$3]" ;; esac; }
+
+for tool in git jq; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "$tool is required to run this suite" >&2; exit 2; }
+done
+case "$(yq --version 2>&1)" in
+    *mikefarah/yq*' version v4.'* | *mikefarah/yq*' version 4.'*) ;;
+    *) suite_skip "mikefarah yq v4 not on PATH -- the workflows can't be read, so no check is left to a job" ;;
+esac
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/twins-reported-test.XXXXXX") || exit 2
+WORKDIR=$(cd "$WORKDIR" && pwd -P) || exit 2
+cleanup() { cd / && [ -n "${WORKDIR:-}" ] && rm -rf "$WORKDIR"; return 0; }
+ktg_on_exit cleanup
+
+export HOME="$WORKDIR/home"
+export XDG_STATE_HOME="$WORKDIR/state"
+unset SHIRABE_VERIFY_FULL SHIRABE_VERIFY_BASE SHIRABE_ZERO_CHECKS_WINDOW CI_WAIT
+mkdir -p "$HOME"
+export GIT_CONFIG_NOSYSTEM=1
+git config --global user.email t@example.com
+git config --global user.name t
+git config --global init.defaultBranch main
+
+twin_gh_init "$WORKDIR" || exit 2
+cat > "$WORKDIR/bin/koto" <<'EOF'
+#!/bin/sh
+case "$1 ${2-}" in
+    "context add")
+        mkdir -p "$KOTO_STUB_STORE/$3"
+        if [ "${5-}" = --from-file ]; then cp "$6" "$KOTO_STUB_STORE/$3/$4"; else cat > "$KOTO_STUB_STORE/$3/$4"; fi ;;
+    "context exists") [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
+    "context get") [ -f "$KOTO_STUB_STORE/$3/$4" ] || exit 1; cat "$KOTO_STUB_STORE/$3/$4" ;;
+    "context remove") rm -f "$KOTO_STUB_STORE/$3/$4" ;;
+    *) exit 9 ;;
+esac
+EOF
+chmod +x "$WORKDIR/bin/koto"
+export KOTO_STUB_STORE="$WORKDIR/kotostore"
+mkdir -p "$KOTO_STUB_STORE"
+export PATH="$WORKDIR/bin:$PATH"
+export GH_RETRY_DELAYS=0
+
+# one: a job of ci.yml; legs: a matrix job of ci.yml named bare; far: a job of
+# far.yml, which is filtered to far/** and is always_required too.
+CI=.github/workflows/ci.yml
+REPO="$WORKDIR/repo"
+mkdir -p "$REPO/.claude/shirabe-extensions" "$REPO/.github/workflows"
+cd "$REPO" || exit 2
+git init -q -b main .
+git init -q --bare "$WORKDIR/origin.git" || exit 2
+cat > $CI <<'EOF'
+name: CI
+on:
+  pull_request:
+jobs:
+  one: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  legs: {strategy: {matrix: {v: [a, b]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+EOF
+cat > .github/workflows/far.yml <<'EOF'
+name: Far
+on:
+  pull_request:
+    paths: ['far/**']
+jobs:
+  far: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  always: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
+EOF
+jq -n --arg ci "$CI" --arg far .github/workflows/far.yml '{schema: "shirabe-verification-map/v1",
+    commands: {
+        one: {run: ["true"], hosted: [{workflow: $ci, job: "one", runs: "one"}]},
+        legs: {run: ["true"], hosted: [{workflow: $ci, job: "legs", runs: "legs"}]},
+        far: {run: ["true"], hosted: [{workflow: $far, job: "far", runs: "far"}]},
+        always: {run: ["true"], hosted: [{workflow: $far, job: "always", runs: "always"}]}},
+    entries: [{paths: ["legs/**"], commands: ["legs"]},
+              {paths: ["mixed/**"], commands: ["one", "far", "always"]}],
+    default: ["one"],
+    always_required: [{workflow: $far, job: "always"}]}' > .claude/shirabe-extensions/verification-map.json
+git add -A && git commit -q -m init
+git remote add origin "$WORKDIR/origin.git"
+git push -q origin main && git fetch -q origin || exit 2
+
+# plan <session> <path>: a branch from main changing <path>, then --plan, with
+# no run at the head yet.
+plan() {
+    git checkout -q -B "$1" origin/main
+    mkdir -p "$(dirname "$2")"
+    echo "change $RANDOM" >> "$2"
+    git add -A && git commit -q -m "change $2" || exit 2
+    "$RV" --plan --session "$1" >/dev/null 2>"$WORKDIR/err"
+    RC=$?
+    twin_gh_reset
+}
+twins() { "$RV" --twins --session "$1" >/dev/null 2>"$WORKDIR/err"; RC=$?; ERR=$(cat "$WORKDIR/err"); }
+is() { twins "$2"; eq "$1" "$3" "$RC"; }
+SEEN=verification_twins_seen
+seen() { jq -c '.absent | keys' "$KOTO_STUB_STORE/$1/$SEEN" 2>/dev/null; }
+# age <session> <seconds>: the window started that much earlier.
+age() {
+    jq --argjson s "$2" '.absent |= map_values(. - $s)' "$KOTO_STUB_STORE/$1/$SEEN" > "$WORKDIR/aged" \
+        && mv "$WORKDIR/aged" "$KOTO_STUB_STORE/$1/$SEEN"
+}
+clear_seen() { rm -f "$KOTO_STUB_STORE/$1/$SEEN"; }
+
+echo "--- one job"
+plan one src/a
+eq "the check is left to the job" 0 "$RC"
+twin_gh_run 1 $CI; twin_gh_job 1 one
+is "it passed: the green edge is open" one 0
+
+twin_gh_reset; twin_gh_run 1 $CI queued 2020-01-01T00:00:00Z
+is "its run has been queued for years: hold" one 2
+eq "a queued run starts no window" "" "$(seen one)"
+twin_gh_reset; twin_gh_run 1 $CI in_progress; twin_gh_job 1 other in_progress
+is "its run goes on without listing it: hold" one 2
+eq "a run in progress starts no window" "" "$(seen one)"
+twin_gh_reset; twin_gh_run 1 $CI completed failure; twin_gh_job 1 one completed failure
+is "it failed: hold, for a fix" one 2
+has "it failed: stderr names the job" "$CI/one: one failure" "$ERR"
+
+for how in missing skipped neutral; do
+    clear_seen one
+    twin_gh_reset; twin_gh_run 1 $CI
+    if [ "$how" = missing ]; then twin_gh_job 1 other; else twin_gh_job 1 one completed "$how"; fi
+    is "$how in a completed run: hold at first" one 2
+    eq "$how: the window is recorded" "[\"$CI/one\"]" "$(seen one)"
+    age one 590
+    is "$how, 590 seconds on: still hold" one 2
+    age one 20
+    is "$how, past ten minutes: the check runs here" one 1
+    has "$how: stderr names the job" "$CI/one" "$ERR"
+done
+
+echo "--- the window starts over"
+clear_seen one; twin_gh_reset
+is "no run at all: hold at first" one 2
+age one 700
+twin_gh_run 1 $CI queued
+is "a run turns up past the window: hold" one 2
+eq "the window is gone" '[]' "$(seen one)"
+twin_gh_reset
+is "that run is gone again: hold, on a new window" one 2
+age one 700
+echo more >> src/a; git commit -q -am more; twin_gh_reset
+is "a new head: hold, on a new window" one 2
+
+echo "--- a matrix named bare"
+plan legs legs/a
+eq "the check is left to the matrix" 0 "$RC"
+twin_gh_run 1 $CI in_progress; twin_gh_job 1 "legs (a)"
+is "one leg passed, the run goes on: hold" legs 2
+twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs (b)"
+is "both legs passed: open" legs 0
+twin_gh_reset; twin_gh_run 1 $CI completed failure; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs (b)" completed failure
+is "one leg failed: hold" legs 2
+
+echo "--- a draft marked ready"
+twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"
+is "the draft's one leg passed: open" legs 0
+twin_gh_run 2 $CI in_progress; twin_gh_job 2 "legs (a)"
+is "the ready run goes on: hold" legs 2
+twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"
+twin_gh_run 2 $CI; twin_gh_job 2 "legs (a)"; twin_gh_job 2 "legs (b)"
+is "the ready run passed both legs: open" legs 0
+
+echo "--- records written before this check"
+plan old src/b
+jq 'del(.placements)' "$KOTO_STUB_STORE/old/verification_plan" > "$WORKDIR/old.json" && mv "$WORKDIR/old.json" "$KOTO_STUB_STORE/old/verification_plan"
+twin_gh_run 1 $CI; twin_gh_job 1 one
+is "a record without placements whose job passed: open" old 0
+twin_gh_reset
+is "a record without placements whose job never came: hold at first" old 2
+age old 700
+is "a record without placements, past the window: local" old 1
+clear_seen old
+
+# What the plan used to record for a job this change never starts: hosted. The
+# run is at ci_monitor with every check it can see green.
+plan stuck mixed/b
+jq '.placements |= map(if .check == "far" then {check, place: "hosted", units, job: .declared, twin: "declared",
+        reason: "its map row names it"} else . end)' "$KOTO_STUB_STORE/stuck/verification_plan" > "$WORKDIR/old.json" \
+    && mv "$WORKDIR/old.json" "$KOTO_STUB_STORE/stuck/verification_plan"
+twin_gh_run 1 $CI; twin_gh_job 1 one
+is "a job recorded as hosted that this change never starts: hold at first" stuck 2
+has "stderr names it" ".github/workflows/far.yml/far (its workflow has no run at the head)" "$ERR"
+age stuck 700
+is "past the window: its check runs here, never a green edge" stuck 1
+
+echo "--- what can't be read holds"
+twin_gh_reset; echo "head_sha=" > "$TWIN_GH/fail"
+is "the runs answer HTTP 502: hold" old 2
+eq "a failed read starts no window" "" "$(seen old)"
+twin_gh_reset
+SHIRABE_ZERO_CHECKS_WINDOW=soon "$RV" --twins --session old >/dev/null 2>&1
+eq "a window that isn't a number: hold" 2 "$?"
+
+echo "--- what ci_passing waits on"
+rel() { OUT=$("$RV" --relevant --session "$1" 2>"$WORKDIR/err"); ERR=$(cat "$WORKDIR/err"); REL=$(cut -f2 <<<"$OUT" | sort | tr '\n' ' '); }
+plan mixed mixed/a
+eq "one is hosted; far and always run here" 1 "$RC"
+eq "the placements" '["one hosted","far local_only","always local_only"]' \
+    "$(jq -c '[.placements[] | "\(.check) \(.place)"]' "$KOTO_STUB_STORE/mixed/verification_plan")"
+rel mixed
+eq "a job the check wasn't left to isn't waited on, unless always_required names it" "always one " "$REL"
+has "the one left out is said" ".github/workflows/far.yml/far" "$ERR"
+twins mixed
+age mixed 590
+rel mixed
+eq "a job inside its window is still waited on" "always one " "$REL"
+age mixed 20
+rel mixed
+eq "a job past its window isn't, so the way back to local opens" "always " "$REL"
+twins mixed
+eq "and --twins sends the run back" 1 "$RC"
+echo more >> mixed/a; git commit -q -am more; twin_gh_reset
+rel mixed
+eq "at a new head it is waited on again" "always one " "$REL"
+
+echo
+echo "twins-reported_test: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]

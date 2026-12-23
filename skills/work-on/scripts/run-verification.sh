@@ -190,12 +190,18 @@
 #       twin is not at the head: <check>: <workflow>/<job>[; ...]`: nothing
 #       on the pull request runs that command, and running it here would
 #       hide a map that names a job CI no longer has, so the run holds until
-#       the map or the workflows agree. When the coverage reader can't run,
-#       only the workflow file is checked: a missing one holds the same way,
-#       and a present one keeps the command on its twin, the placement's
-#       reason saying the job wasn't checked.
+#       the map or the workflows agree. A twin that is there but that this
+#       change doesn't start is no twin for it: the workflow's trigger filters
+#       are read against the whole change, and the job's `if`, its `needs` and
+#       a reusable workflow it calls by the rules an inferred twin is found
+#       by. Its command is local_only, the reason naming the workflow, the job
+#       and what stops it, and so is one whose job can't be told to run. When
+#       the coverage reader can't run, only the workflow file is checked: a
+#       missing one holds the same way, and a present one's command is
+#       local_only.
 #       Nothing hosted: `local` (exit 1), reason `no hosted twin, declared
-#       or inferred, for: <checks>`. Otherwise `hosted-ci`: exit 0 with the
+#       or inferred, for: <checks>`, a check whose row names a job followed by
+#       why it isn't left to it. Otherwise `hosted-ci`: exit 0 with the
 #       reason `hosted twins cover every selected command` when nothing is
 #       local_only, else exit 1, the reason naming the local-only checks,
 #       which --start then runs alone. A row whose `units` or `local_only`
@@ -240,8 +246,9 @@
 #       prints `<resolution>: <reason>`, then one line a placement. A
 #       placement is {"check", "place": "unit|hosted|local_only", "units",
 #       "job": "<workflow file>/<job>" or null, "reason"}, with "twin":
-#       "declared|inferred" on a hosted or unit one and the "argvs" an
-#       inferred one was found by. A twins resolution's reason is `hosted twins
+#       "declared|inferred" on a hosted or unit one, the "argvs" an
+#       inferred one was found by, and "declared": "<workflow file>/<job>" on
+#       a local_only one whose row names a job it isn't left to. A twins resolution's reason is `hosted twins
 #       cover every selected command` when nothing is left here, and `hosted
 #       jobs run <n> of <m> started commands; the local-only ones run here:
 #       <ids>` when some are placed local_only. Without koto on PATH it resolves to
@@ -298,9 +305,20 @@
 #       skipped; and one with an inferred twin (hosted or unit) is looked up
 #       again in the default branch's workflows, where one job must still
 #       run every argv it was placed by.
-#       Exit 1, naming each check on stderr, when one has none (or the
-#       map is gone or isn't a map), which sends the run back to local
-#       verification. Exit 2 when koto, the fetch or git can't answer.
+#       Then each job a check was left to has to have reported at the pull
+#       request's head and passed (twin-jobs.sh), every leg of a matrix the
+#       twin names bare included; a skipped or neutral job ran nothing and is
+#       not a pass. While a run of its workflow at the head is queued or in
+#       progress the run holds. Once nothing there can still report the job,
+#       a window of SHIRABE_ZERO_CHECKS_WINDOW seconds (600 by default) runs
+#       from the first read that finds it so, kept per job and head in the
+#       koto key `verification_twins_seen`; past it the check has nowhere
+#       hosted to run.
+#       Exit 1, naming each check or job on stderr, when a twin is gone (or
+#       the map is gone or isn't a map) or a job's window has passed, which
+#       sends the run back to local verification. Exit 2, which holds the
+#       run, for a job still to come, one that failed, one inside its window,
+#       and when koto, the fetch, git or GitHub can't answer.
 #   --relevant --session <s> [--ci-wait <all|>] [--base-ref <ref>]
 #       ci_monitor's relevant set: the checks the run waits on before its
 #       green edge (ci-relevant.sh runs this on every read of ci_passing).
@@ -319,7 +337,12 @@
 #       the merge-base's map, and one of the current default branch's,
 #       fetched first when it is a remote-tracking ref, as --twins does. A
 #       current map that is absent or doesn't parse adds nothing, and says
-#       so; the union never drops a merge-base entry. Each check of the set is
+#       so; the union never drops a merge-base entry. Two kinds of twin are
+#       left out, said on stderr, since nothing would ever report them: one
+#       the plan placed its command local_only over (`declared`, above), and
+#       one --twins found out of reach for its window at this head, which
+#       --twins then sends back to local. An always_required entry is never
+#       left out. Each check of the set is
 #       one line per display name its workflow file has at HEAD, the
 #       merge-base or the default branch (`name:`, or the file's path when it
 #       has none, which is what GitHub shows): `<workflow file>\t<job>\t
@@ -608,6 +631,10 @@ WORKFLOW_DIR=.github/workflows
 ZERO_KEY=zero_checks
 ZERO_SEEN_KEY=zero_checks_seen
 ZERO_WINDOW=${SHIRABE_ZERO_CHECKS_WINDOW:-600}
+# --twins' own window, of the same length: when each job a check was left to
+# was first found out of reach. CANCELLED_KEY is ci-cancel-after-merge.sh's.
+TWINS_SEEN_KEY=verification_twins_seen
+CANCELLED_KEY=ci_cancelled_after_merge.txt
 # ci_monitor's relevant set (--relevant).
 REL_KEY=relevant_checks.txt
 # The job of a relevant line that stands for every check of its workflow.
@@ -2110,17 +2137,10 @@ BEGIN { inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
 # filter, or one listing an event a pull request from this run raises
 # (opened, synchronize, reopened, ready_for_review), whose branches filters
 # admit the target branch, and
-# whose paths filters admit at least one changed path. Filter patterns are
-# GitHub's: `**` crosses `/`, `*` does not, `?` and `+` act on the character
-# before them, and a pattern starting `!` excludes, the last match deciding.
+# whose paths filters admit at least one changed path. The patterns are read by
+# ci-argv-jobs.sh's `admits`, the one reading of GitHub's filter patterns.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's
-NOMAP_REACH_JQ='
-def gh_re: "^" + (split("**")
-                  | map(gsub("(?<c>[.(){}|^$\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*"))
-                  | join(".*")) + "$";
-def admits($s): reduce .[] as $p (false;
-    if ($p | startswith("!")) then (if ($s | test($p[1:] | gh_re)) then false else . end)
-    else (if ($s | test($p | gh_re)) then true else . end) end);
+NOMAP_REACH_JQ="${CIAJ_FILTER_JQ:-}"'
 def raised: ["opened", "synchronize", "reopened", "ready_for_review"];
 split("\n") | map(select(length > 0) | split("\t")) as $rows
 | if any($rows[]; .[0] == "unparsed") then true
@@ -2146,8 +2166,8 @@ nomap_changed() {
 # nomap_workflow: sets NOMAP_WF to the first workflow at the merge-base whose
 # on: block reaches this change through pull_request or pull_request_target
 # (NOMAP_REACH_JQ), or to "" when none does. A workflow directory that can't
-# be listed, a file that can't be read and an on: block the reader doesn't
-# follow all count as reaching: the route then resolves hosted, and a head that
+# be listed, a file that can't be read, an on: block the reader doesn't
+# follow and a root without ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a head that
 # gets no checks comes back through ci_monitor's zero-checks edge.
 nomap_workflow() {
     local list path text lines target
@@ -2158,6 +2178,10 @@ nomap_workflow() {
     list=$(git -C "$ROOT" ls-tree --name-only "$MB" -- "$WORKFLOW_DIR/") \
         || { NOMAP_WF="$WORKFLOW_DIR (could not be listed)"; return 0; }
     nomap_changed || { NOMAP_WF="$WORKFLOW_DIR (the changed paths could not be listed)"; return 0; }
+    if [ -n "$list" ] && [ "$CIAJ_OK" -ne 1 ]; then
+        NOMAP_WF="$WORKFLOW_DIR (its filters could not be read)"
+        return 0
+    fi
     while IFS= read -r path; do
         case "$path" in
             *.yml|*.yaml) ;;
@@ -2323,8 +2347,9 @@ def place_pre:
 # argvs in, as the tree at <ref> says (ci-argv-jobs.sh). Sets PLACE_FOUND,
 # one {key, jobs, missing} per target, and PLACE_TWINS, each declared twin
 # {key, workflow, job} with `present` saying whether its workflow and job
-# are at <ref>. Returns 1, the reason in PLACE_WHY, when the lookup can't be
-# made.
+# are at <ref>, `starts` whether the pull request runs the job, `why` what
+# stops it, and `checks` the names its checks report by. Returns 1, the
+# reason in PLACE_WHY, when the lookup can't be made.
 place_lookup() {
     local dir rc=0 err
     PLACE_FOUND="[]"
@@ -2344,7 +2369,7 @@ place_lookup() {
                 || { rc=1; err=$(head -n 1 "$dir/err"); }
         fi
         if [ "$rc" -eq 0 ] && [ -n "${5-}" ]; then
-            PLACE_TWINS=$(ciaj_twins "$dir/m" "$5" 2>"$dir/err") \
+            PLACE_TWINS=$(ciaj_twins "$dir/m" "$5" "$4" "${BASE_RESOLVED#origin/}" 2>"$dir/err") \
                 || { rc=1; err=$(head -n 1 "$dir/err"); }
         fi
         [ "$rc" -eq 0 ] || PLACE_WHY="the coverage reader could not read the workflows at $1: $(head -n 1 <<<"$err")"
@@ -2381,13 +2406,16 @@ place_twin_files() {
 # workflows at HEAD, which are the merge-base's: a change that edits one is
 # in the ci class and never gets here. A declared twin is checked against
 # the workflows at HEAD: one whose workflow or job isn't there is listed in
-# PLAN_HELD ("<check>: <workflow>/<job>" items joined by "; "), which holds the run. When
+# PLAN_HELD ("<check>: <workflow>/<job>" items joined by "; "), which holds the run.
+# One that is there but that this change doesn't start (a trigger filter that
+# leaves the change out), or that can't be told to run (an `if`, a need or a
+# called workflow the reader can't follow), runs nothing here, so its command
+# is placed local_only, the reason naming the twin and what stops it. When
 # the coverage reader can't run (no mikefarah yq v4, a workflow it can't
 # read), only the workflow file is checked: a missing one still holds, and a
-# present one keeps its command on the twin, the reason saying its job wasn't
-# checked. Nothing checks that job later: ci_monitor's --twins re-reads only
-# the map row and the workflow file. When not even the files can be listed,
-# a command on a declared twin is placed local_only. Only a row's first
+# present one's command is placed local_only too, as it is when not even the
+# files can be listed. Such a placement carries the twin it wasn't left to in
+# `declared`, which --relevant reads to stop waiting for that job. Only a row's first
 # `hosted` entry is checked, the one placement uses. A held plan's
 # placements keep the twin they name, for the record's reader to see which
 # one is missing; they place nothing, since a held run never leaves
@@ -2432,12 +2460,16 @@ plan_place() {
     PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --argjson checked "$checked" --arg why "$PLACE_WHY" --arg twhy "$twin_why" '[.[]
         | . as $p
         | if .twin == "declared" and $checked == null then
-            {check, place: "local_only", units, job: null,
+            {check, place: "local_only", units, job: null, declared: .job,
              reason: "its declared twin \(.job) could not be checked at the head: \($twhy)"}
           elif .twin == "declared" and any($checked[]; .key == $p.check and .present == false) then
             . + {reason: "its declared twin \(.job) is not at the head, so the run holds"}
           elif .twin == "declared" and any($checked[]; .key == $p.check and .present == null) then
-            . + {reason: "\(.reason); its workflow is at the head, but its job could not be checked: \($why)"}
+            {check, place: "local_only", units, job: null, declared: .job,
+             reason: "its declared twin \(.job) could not be checked at the head: \($why)"}
+          elif .twin == "declared" and any($checked[]; .key == $p.check and .starts == false) then
+            {check, place: "local_only", units, job: null, declared: .job,
+             reason: "its declared twin \(.job) can\u0027t be left the check on this change: \(first($checked[] | select(.key == $p.check)) | .why)"}
           elif .need == null then .
           else . as $p | (first($found[] | select(.key == $p.check)) // null) as $f
             | if $f != null and ($f.jobs | length) > 0 and ($f.missing | length) == 0 then
@@ -2479,7 +2511,7 @@ plan_decide() {
     rc=$?
     case "$rc" in
         0)
-            plan_local "a hosted twin left the default branch's map while this run waited at ci_monitor ($GONE_KEY), so it verifies locally from here"
+            plan_local "a hosted twin left the default branch's map, or its job never reported at the head, while this run waited at ci_monitor ($GONE_KEY), so it verifies locally from here"
             return 0
             ;;
         1) ;;
@@ -2595,7 +2627,9 @@ plan_decide() {
         PLAN_REASON="a declared twin is not at the head: $PLAN_HELD"
         return 0
     fi
-    untwinned=$(jq -r '[.[] | select(.place == "local_only") | .check] | join(", ")' <<<"$PLAN_PLACEMENTS")
+    # A command whose map row names a job is said with why it isn't left to it.
+    untwinned=$(jq -r '[.[] | select(.place == "local_only")
+        | if .declared != null then "\(.check) (\(.reason))" else .check end] | join(", ")' <<<"$PLAN_PLACEMENTS")
     if [ "$(jq '[.[] | select(.place != "local_only")] | length' <<<"$PLAN_PLACEMENTS")" -eq 0 ]; then
         plan_local "no hosted twin, declared or inferred, for: $untwinned"
         return 0
@@ -2842,7 +2876,95 @@ if [ "$MODE" = --zero-checks ]; then
     exit "$ROUTE"
 fi
 
+# twins_reported: whether every job this run left a check to reported at the
+# pull request's head and passed (twin-jobs.sh). Returns 0 when each did, 1
+# when one can't any more and has been out of reach for the start window, so
+# its check has to run here, and 2, which holds the run, for everything else: a job
+# still to come, one that failed, one inside its window, or a read that failed.
+# PLACED and CTX_VALUE are --twins' reads of the plan.
+#
+# The jobs come from the placements: a declared twin is its row's first
+# `hosted` entry, the one placement used, and an inferred one its placement's
+# job. A record from before placements left every started command to its
+# declared twin.
+#
+# The window is per job and starts at the first read that finds nothing at the
+# head can still report it, so the time a workflow spends queued or running
+# never counts. TWINS_SEEN_KEY holds the start of each: {"head", "pr_head",
+# "absent": {"<workflow>/<job>": <epoch>}}. A job that turns up again, or a new
+# head, starts over.
+twins_reported() {
+    local dir twins targets now rc=0 seen absent_now expired held
+    twins=$(printf '%s' "$CTX_VALUE" | jq -c --argjson placed "$PLACED" '
+        [.started // [] | .[] | . as $s
+         | (first($placed[] | select(.check == $s.check)) // null) as $p
+         | if $p != null and $p.place == "local_only" then empty
+           elif $p != null and $p.twin == "inferred" then
+             $p.job | capture("^(?<workflow>\\.github/workflows/[^/]+)/(?<job>.*)$")
+           else ($s.hosted // [])[0] // empty | {workflow, job} end
+         | {key: "\(.workflow)/\(.job)", workflow, job}] | unique_by(.key)') \
+        || die "could not read the jobs this run left its checks to from $PLAN_KEY"
+    [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
+    CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
+        || die "could not list the changed paths"
+    # The names those jobs' checks report by, from the workflows at HEAD. When
+    # they can't be read, a job is matched by the name the map gives it.
+    targets="[]"
+    if place_lookup HEAD "$CUR_MAP" "$targets" "$CHANGED" "$twins"; then
+        twins=$PLACE_TWINS
+    else
+        echo "run-verification: twins: $PLACE_WHY; each job is looked for by the name it was recorded with" >&2
+    fi
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/run-verification-twins.XXXXXX") || die "could not create a temporary directory"
+    # shellcheck disable=SC2064 # the directory is this call's, so it is expanded now
+    trap "rm -rf '$dir'" EXIT
+    printf '%s\n' "$twins" > "$dir/twins.json" || die "could not write the twins"
+    ctx_read "$CANCELLED_KEY" || die "could not read $CANCELLED_KEY for session $SESSION"
+    printf '%s\n' "$CTX_VALUE" > "$dir/cancelled" || die "could not write $CANCELLED_KEY's copy"
+    "$HERE/twin-jobs.sh" --cancelled "$dir/cancelled" "$dir/twins.json" > "$dir/states.json" \
+        || die "the jobs this run left its checks to could not be read, so it holds"
+
+    now=$(date +%s)
+    ctx_read "$TWINS_SEEN_KEY" || die "could not read $TWINS_SEEN_KEY for session $SESSION"
+    ctx_malformed && echo "run-verification: $TWINS_SEEN_KEY is not one JSON object; it is recorded again" >&2
+    seen=$(printf '%s' "$CTX_VALUE" | jq -R -s -c --arg h "$HEAD_SHA" --slurpfile st "$dir/states.json" '
+        (try fromjson catch null)
+        | if type == "object" and .head == $h and .pr_head == $st[0].head and (.absent | type) == "object"
+          then .absent | with_entries(select(.value | type == "number")) else {} end') \
+        || die "could not read $TWINS_SEEN_KEY"
+    absent_now=$(jq -c --argjson seen "$seen" --argjson now "$now" --arg h "$HEAD_SHA" '
+        {head: $h, pr_head: .head,
+         absent: ([.twins[] | select(.state == "absent") | {key, value: ($seen[.key] // $now)}] | from_entries)}' \
+        "$dir/states.json") || die "could not read the twins' states"
+    if [ "$(jq -c '.absent' <<<"$absent_now")" != "$seen" ]; then
+        printf '%s\n' "$absent_now" > "$dir/seen.json" \
+            && koto context add "$SESSION" "$TWINS_SEEN_KEY" --from-file "$dir/seen.json" >/dev/null \
+            || die "could not record $TWINS_SEEN_KEY"
+    fi
+    held=$(jq -r '[.twins[] | select(.state == "failed" or .state == "waiting") | "\(.key): \(.why)"] | join("; ")' "$dir/states.json")
+    expired=$(jq -r --argjson seen "$absent_now" --argjson now "$now" --argjson w "$ZERO_WINDOW" '
+        [.twins[] | select(.state == "absent" and $now - $seen.absent[.key] >= $w) | "\(.key) (\(.why))"] | join("; ")' "$dir/states.json") \
+        || die "could not read the twins' windows"
+    if jq -e 'any(.twins[]; .state == "failed")' "$dir/states.json" >/dev/null; then
+        echo "run-verification: twins: a job this run left a check to did not pass: $held" >&2
+        rc=2
+    elif [ -n "$expired" ]; then
+        echo "run-verification: twins: a job this run left a check to can't report at the head any more, ${ZERO_WINDOW}s after that was first seen: $expired; the run goes back to local verification" >&2
+        rc=1
+    elif [ -n "$held" ]; then
+        echo "run-verification: twins: a job this run left a check to has not reported yet: $held" >&2
+        rc=2
+    elif [ "$(jq '.absent | length' <<<"$absent_now")" -gt 0 ]; then
+        echo "run-verification: twins: nothing at the head can report a job this run left a check to; the run waits ${ZERO_WINDOW}s from when that was first seen: $(jq -r '[.twins[] | select(.state == "absent") | "\(.key) (\(.why))"] | join("; ")' "$dir/states.json")" >&2
+        rc=2
+    fi
+    return "$rc"
+}
+
 if [ "$MODE" = --twins ]; then
+    case "$ZERO_WINDOW" in
+        ''|*[!0-9]*) die "SHIRABE_ZERO_CHECKS_WINDOW [$ZERO_WINDOW] is not a number of seconds" ;;
+    esac
     plan_hosted || exit 0
     # A hosted record that started no command has no twin to lose: the
     # no-map hosted case (a pull-request workflow reaches the change) and an
@@ -2922,7 +3044,8 @@ EOF
         echo "run-verification: twins: the default branch ($BASE_RESOLVED) no longer has a hosted twin this run resolved with for: $GONE; the run goes back to local verification" >&2
         exit 1
     fi
-    exit 0
+    twins_reported
+    exit $?
 fi
 
 # --- --relevant -------------------------------------------------------------------------
@@ -2956,8 +3079,9 @@ REL_ALWAYS_JQ='
 
 # rel_set <map json> <1 when always_required must be there, else 0>: sets
 # REL_SET, a JSON array of {workflow, job}: the twins of the commands the
-# selection picks for CHANGED, plus always_required. Returns 1, the reason in
-# REL_WHY, when the map can't give one.
+# selection picks for CHANGED, less those REL_DROP lists, plus
+# always_required. Returns 1, the reason in REL_WHY, when the map can't give
+# one.
 rel_set() {
     local sel err always twins
     REL_SET="[]"
@@ -2982,7 +3106,8 @@ rel_set() {
         REL_WHY="it does not parse: $err"
         return 1
     fi
-    twins=$(printf '%s' "$sel" | jq -c '[.invocations[].hosted[] | {workflow, job}
+    twins=$(printf '%s' "$sel" | jq -c --argjson drop "$REL_DROP" '[.invocations[].hosted[] | {workflow, job}
+        | select("\(.workflow)/\(.job)" as $k | $drop | index([$k]) == null)
         | select((.workflow + .job) | test("[\\t\\n\\r]") | not)]') \
         || { REL_WHY="its twins could not be read"; return 1; }
     REL_SET=$(jq -cn --argjson a "$always" --argjson t "$twins" '$a + $t | unique') \
@@ -3017,6 +3142,31 @@ if [ "$MODE" = --relevant ]; then
     MB_MAP=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "could not read $MAP_PATH at $MB"
     CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
         || die "could not list the changed paths"
+    # The twins with nothing to wait for: one the plan didn't leave its command
+    # to, because this change doesn't start the job (the command ran here), and
+    # one --twins found out of reach for its whole window at this head.
+    # Waiting on either would hold ci_passing for good, and the second kind
+    # keeps the edge that sends the run back to local verification shut.
+    # Dropping it turns nothing green: --twins judges the same job on its own.
+    # An always_required entry is never dropped.
+    INFERRED="[]"
+    REL_DROP="[]"
+    ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
+    PLAN_VALUE=$CTX_VALUE
+    PLAN_PRESENT=$CTX_PRESENT
+    if [ "$PLAN_PRESENT" -eq 1 ]; then
+        REL_DROP=$(printf '%s' "$PLAN_VALUE" | jq -c '
+            [(.placements // []) | if type == "array" then .[] else empty end
+             | select(.place == "local_only" and (.declared | type) == "string") | .declared] | unique' 2>/dev/null) \
+            || REL_DROP="[]"
+    fi
+    ctx_read "$TWINS_SEEN_KEY" || die "could not read $TWINS_SEEN_KEY for session $SESSION"
+    if [ "$CTX_PRESENT" -eq 1 ]; then
+        REL_DROP=$(printf '%s' "$CTX_VALUE" | jq -c --arg h "$HEAD_SHA" --argjson drop "$REL_DROP" --argjson w "$ZERO_WINDOW" '
+            $drop + (if .head == $h then [.absent | to_entries[] | select(now - .value >= $w) | .key] else [] end) | unique' 2>/dev/null) \
+            || die "$TWINS_SEEN_KEY for session $SESSION could not be read"
+    fi
+    [ "$REL_DROP" = "[]" ] || echo "run-verification: relevant: not waited on, since this change's head doesn't run it: $(jq -r 'join(", ")' <<<"$REL_DROP")" >&2
     rel_set "$MB_MAP" 1 || rel_off "$MAP_PATH at the merge-base $MB: $REL_WHY"
     MB_SET=$REL_SET
 
@@ -3044,10 +3194,8 @@ if [ "$MODE" = --relevant ]; then
     # An inferred twin the plan placed a command on: its job id is not the
     # check's name (a job's `name:` or matrix renames the check), so every
     # check of its workflow is waited on.
-    INFERRED="[]"
-    ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
-    if [ "$CTX_PRESENT" -eq 1 ]; then
-        INFERRED=$(printf '%s' "$CTX_VALUE" | jq -c --arg every "$REL_EVERY_JOB" '
+    if [ "$PLAN_PRESENT" -eq 1 ]; then
+        INFERRED=$(printf '%s' "$PLAN_VALUE" | jq -c --arg every "$REL_EVERY_JOB" '
             [(.placements // []) | if type == "array" then .[] else empty end
              | select(.twin == "inferred" and .place != "local_only" and (.job | type) == "string")
              | .job | capture("^(?<workflow>\\.github/workflows/[^/\\t\\n\\r]+)/") | {workflow, job: $every}] | unique' 2>/dev/null) \

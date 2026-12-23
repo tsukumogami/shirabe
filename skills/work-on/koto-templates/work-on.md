@@ -4302,16 +4302,22 @@ states:
         type: command
         command: 'koto context exists "{{SESSION_NAME}}" hosted_of_record; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --settled --session "{{SESSION_NAME}}"'
         timeout: 120
-      # Whether the hosted twins an auto run resolved with are still there.
+      # Whether the hosted twins an auto run resolved with are still there,
+      # and whether each reported at the head and passed.
       # Only an auto run that verification_plan resolved to hosted CI is
       # checked; any other run passes without starting the script past the
       # test. run-verification.sh --twins fetches the default branch and reads
-      # its current map: 0 every started command keeps a twin it resolved
-      # with; 1 one has none, which sends a green run back to local
+      # its current map, then the jobs at the pull request's head
+      # (twin-jobs.sh): 0 every started command keeps a twin it resolved
+      # with, and each job passed; 1 one has none, or nothing at the head has
+      # been able to report its job for ten minutes (a skipped or neutral job
+      # is no report), which sends a green run back to local
       # verification (the run never verified those commands anywhere else);
-      # 2 koto, the fetch or git could not answer, and the green path holds.
-      # A twin that fails is a failing check like any other: ci_passing
-      # holds the run here for a fix.
+      # 2 such a job is still to come, failed or is inside its ten minutes, or
+      # koto, the fetch, git or GitHub could not answer, and the green path
+      # holds. A twin that fails is a failing check like any other:
+      # ci_passing holds the run here for a fix.
+      #   test: skills/work-on/scripts/twins-reported_test.sh
       hosted_twins:
         type: command
         command: 'test "{{VERIFICATION}}" = auto || exit 0; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --twins --session "{{SESSION_NAME}}"'
@@ -4362,10 +4368,11 @@ states:
           gates.hosted_settled.exit_code: 0
           gates.hosted_twins.exit_code: 0
       # Green CI on a run that resolved to hosted CI, but a twin it resolved
-      # with is gone from the default branch's map: the commands it covered
-      # ran nowhere, so the run verifies locally. The key it writes makes
-      # every later verification_plan resolve to local and turns
-      # hosted_twins and the deferral record gate off for the run.
+      # with is gone from the default branch's map, or its job never reported
+      # at the head: the commands it covered ran nowhere, so the run
+      # verifies locally. The key it writes makes every later
+      # verification_plan resolve to local and turns hosted_twins and the
+      # deferral record gate off for the run.
       - target: verification_ready
         when:
           gates.ci_passing.exit_code: 0
@@ -4374,7 +4381,7 @@ states:
           gates.hosted_settled.exit_code: 0
           gates.hosted_twins.exit_code: 1
         context_assignments:
-          verification_twin_gone: "a hosted twin this run resolved with is gone from the default branch's verification map or workflows; it verifies locally"
+          verification_twin_gone: "a hosted twin this run resolved with is gone from the default branch's verification map or workflows, or its job never reported at the head; it verifies locally"
       # Green CI with a hosted-of-record record that isn't settled goes to the
       # read. It returns here once the pull request is ready, so the legs that
       # run only on a ready pull request are waited for like any other check.
@@ -6837,13 +6844,16 @@ run with no record passes the gate without running anything.
 A run whose `verification_plan` resolved to hosted CI (`VERIFICATION=auto`) has one
 more gate on its green edge, `hosted_twins` (`run-verification.sh --twins`). It
 fetches the default branch and re-reads the twins the run resolved with from the
-current map. When each started command still has one, the green edge holds as
-usual. When one is gone, green CI no longer covers that command, and koto sends
-the run back to `verification` to verify locally, writing
-`verification_twin_gone` so the run stays local from then on. It comes back here
-through finalization and `pr_creation`: edit the body's Verification section so it
-no longer says hosted CI is the build of record. When the fetch or koto fails
-(exit 2) the green path holds; tick again. A failing twin is a failing check like
+current map, then reads each twin's job at the pull request's head. When each
+started command still has one and its job passed, the green edge opens as
+usual. When one is gone, or nothing at the head has been able to report its job
+for ten minutes (a skipped or neutral job doesn't count as a report), green CI
+doesn't cover that command, and koto sends the run back to `verification` to
+verify locally, writing `verification_twin_gone` so the run stays local from then
+on. It comes back here through finalization and `pr_creation`: edit the body's Verification section so it
+no longer says hosted CI is the build of record. While such a job is still to
+come, or when the fetch, koto or GitHub can't be read (exit 2), the green path
+holds; tick again. A failing twin is a failing check like
 any other, fixed here with `ci_outcome: failing_fixed`.
 
 ## hosted_record

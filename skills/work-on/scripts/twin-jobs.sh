@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# twin-jobs.sh -- did the hosted jobs a run left its checks to report at the
+# pull request's head, and pass?
+# Part of the work-on skill
+#
+# Usage: twin-jobs.sh [--cancelled <file>] <twins.json> [<pr>]
+#
+# <twins.json> is an array of {key, workflow, job, checks}: a workflow file, a
+# job of it as the verification map or a placement names it, and `checks`, a
+# regular expression over the names GitHub reports that job's checks by
+# (ci-argv-jobs.sh twins); without one the job is matched by `job` itself.
+# Without <pr>, the current branch's pull request is read.
+#
+# Prints {"head": <sha>, "twins": [<the twin> + {state, why}]}, `state` one of:
+#
+#   passed    the job reported and every leg of it the twin names succeeded.
+#   waiting   nothing says so yet and a run of the workflow at the head is not
+#             completed. GitHub lists a job only once the jobs it needs are
+#             done, so a job that isn't listed may still be on its way.
+#   failed    a leg of it failed, timed out or was cancelled.
+#   absent    every run of the workflow at the head is completed, or there is
+#             none, and the job isn't in the newest one, or was skipped or
+#             ended neutral there. Neither ran the check, so neither is a
+#             pass, and nothing at the head can report it any more.
+#
+# What is read, and why that is enough:
+#
+#   - The workflow's runs at the head that pull_request or pull_request_target
+#     started. The newest, by creation time and then id, decides: marking a
+#     draft ready starts a second run at the same head, which may list legs
+#     the draft's run left out.
+#   - The jobs of that run's current attempt. A partial re-run copies the jobs
+#     it kept into the new attempt, so one attempt is the whole run, and a job
+#     an earlier attempt skipped under its bare name, before its matrix was
+#     read, is not mistaken for the legs that ran later. Every attempt is
+#     fetched and the current one picked here: GitHub's latest-attempt filter
+#     often answers HTTP 502.
+#   - While the newest run is still going, a twin counts as passed only when
+#     it names one check. A name that may cover several (a bare matrix job, a
+#     reusable call, a name with an expression) waits for the run to complete,
+#     since a leg that isn't listed yet is one it relies on.
+#
+# --cancelled names ci_cancelled_after_merge.txt, the checks
+# ci-cancel-after-merge.sh accepted on a MERGED pull request, one
+# `<name>\t<workflow>\t<link>` line each: a cancelled leg whose link is listed
+# there counts as passed, as it does for ci_passing.
+#
+# Exit codes: 0 the states were printed, whatever they are; 2 usage, or
+# GitHub could not be read, the reason on stderr. A caller holds on 2: it is
+# never "not reported".
+#
+# Bash 3.2: no associative arrays, no mapfile.
+
+set -uo pipefail
+
+PROG=twin-jobs
+die() { echo "$PROG: $*" >&2; exit 2; }
+
+CANCELLED=/dev/null
+if [ "${1-}" = --cancelled ]; then
+    [ $# -ge 2 ] || die "--cancelled needs a file"
+    CANCELLED=$2
+    shift 2
+fi
+[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: twin-jobs.sh [--cancelled <file>] <twins.json> [<pr>]"
+TWINS=$1
+SEL=${2-}
+
+HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
+# shellcheck source=SCRIPTDIR/pr-url.sh
+. "$HERE/pr-url.sh" || die "cannot load pr-url.sh"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/twin-jobs.XXXXXX") || exit 2
+trap 'rm -rf "$TMP"' EXIT
+
+jq -e 'type == "array" and all(.[]; (.workflow | type) == "string" and (.job | type) == "string")' "$TWINS" >/dev/null \
+    || die "$TWINS is not a list of twins"
+
+gh pr view ${SEL:+"$SEL"} --json headRefOid,url --jq '[.headRefOid, .url] | @tsv' </dev/null >"$TMP/pr" \
+    || die "the pull request could not be read"
+IFS=$'\t' read -r HEAD PR_URL <"$TMP/pr"
+[[ ${HEAD:-} =~ ^[0-9a-f]{40}$ ]] || die "the pull request's head [${HEAD:-}] is not a sha"
+pr_url_parse "${PR_URL:-}" || die "the pull request's URL [${PR_URL:-}] can't be read"
+
+# read_api <out> <path>: every page of a GitHub listing, a 5xx tried again
+# after each of GH_RETRY_DELAYS seconds, as pr-checks.sh does.
+read_api() {
+    local out=$1 path=$2 d delays=${GH_RETRY_DELAYS:-2 5 10} re='^[0-9]+( [0-9]+)*$'
+    [[ $delays =~ $re ]] || delays="2 5 10"
+    for d in $delays last; do
+        gh api --method GET "$path" --hostname "$PR_HOST" --paginate </dev/null >"$out" 2>"$out.err" && return 0
+        if [ "$d" = last ] || ! grep -Eq 'HTTP 5[0-9][0-9]' "$out.err"; then
+            die "could not read $path: $(head -n 1 "$out.err")"
+        fi
+        sleep "$d"
+    done
+}
+
+# The runs at the head. A listing shorter than its own count is a failed read:
+# a run left out of it could be the one that decides.
+read_api "$TMP/runs.raw" "repos/$PR_OWNER/$PR_REPO/actions/runs?head_sha=$HEAD&per_page=100"
+jq -sc --arg h "$HEAD" '
+    (.[0].total_count) as $t | [.[].workflow_runs[]?] as $all
+    | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) runs of \($t)")
+      elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or (.path | type) != "string"
+                       or (.event | type) != "string" or (.created_at | type) != "string") then error("a run outside its pattern")
+      else [$all[] | select(.head_sha == $h and (.event == "pull_request" or .event == "pull_request_target"))
+            | {id, status, conclusion, created_at, attempt: (.run_attempt // 1), path: (.path | split("@")[0])}] end' \
+    "$TMP/runs.raw" >"$TMP/runs.json" 2>"$TMP/jqerr" \
+    || die "the runs at $HEAD could not be read: $(head -n 1 "$TMP/jqerr")"
+
+# The newest run of each twin's workflow, and that run's jobs.
+jq -c --slurpfile runs "$TMP/runs.json" '
+    [.[].workflow | ltrimstr("./")] | unique | map(. as $w | [$runs[0][] | select(.path == $w)] | max_by([.created_at, .id]) // empty)' \
+    "$TWINS" >"$TMP/newest.json" || die "the newest runs could not be picked"
+echo '[]' >"$TMP/jobs.json"
+for id in $(jq -r '.[].id' "$TMP/newest.json"); do
+    read_api "$TMP/jobs.raw" "repos/$PR_OWNER/$PR_REPO/actions/runs/$id/jobs?filter=all&per_page=100"
+    jq -sc --argjson id "$id" --slurpfile acc "$TMP/jobs.json" '
+        (.[0].total_count) as $t | [.[].jobs[]?] as $all
+        | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) jobs of \($t)")
+          elif any($all[]; (.name | type) != "string" or (.status | type) != "string") then error("a job outside its pattern")
+          else $acc[0] + [$all[] | {run: $id, attempt: (.run_attempt // 1), name, status, conclusion, link: (.html_url // "")}] end' \
+        "$TMP/jobs.raw" >"$TMP/jobs.next" 2>"$TMP/jqerr" \
+        || die "the jobs of run $id could not be read: $(head -n 1 "$TMP/jqerr")"
+    mv "$TMP/jobs.next" "$TMP/jobs.json"
+done
+
+jq -c --arg head "$HEAD" --slurpfile runs "$TMP/runs.json" --slurpfile newest "$TMP/newest.json" \
+    --slurpfile jobs "$TMP/jobs.json" --rawfile cancelled "$CANCELLED" '
+    ($cancelled | split("\n") | map(split("\t")[2] // empty)) as $let
+    | def ok: .conclusion == "success" or (.conclusion == "cancelled" and .link != "" and (.link as $l | any($let[]; . == $l)));
+      def words: map("\(.name) \(.conclusion // .status)") | join(", ");
+      {head: $head, twins: [.[] | . as $t
+        | (.workflow | ltrimstr("./")) as $w
+        | ([$runs[0][] | select(.path == $w and .status != "completed")] | length > 0) as $open
+        | (first($newest[0][] | select(.path == $w)) // null) as $run
+        | (if $run == null then [] else [$jobs[0][] | select(.run == $run.id)] end) as $all
+        # An attempt newer than the run listing: a re-run began in between.
+        | any($all[]; .attempt > $run.attempt) as $moved
+        | [$all[] | select(.attempt == $run.attempt)
+           | select(if $t.checks == null then .name == $t.job else (.name | test($t.checks)) end)] as $legs
+        | (($t.checks // "") | contains(".*") or contains("|")) as $many
+        | [$legs[] | select(.status == "completed" and (ok | not))] as $bad
+        | [$bad[] | select(.conclusion != "skipped" and .conclusion != "neutral")] as $broke
+        | $t + (
+            if $moved then {state: "waiting", why: "its workflow is being run again"}
+            elif ($broke | length) > 0 then {state: "failed", why: ($broke | words)}
+            elif ($legs | length) > 0 and all($legs[]; .status == "completed" and ok)
+                 and (($many | not) or $run.status == "completed") then {state: "passed", why: ($legs | words)}
+            elif $open then {state: "waiting", why: "a run of its workflow is not completed"}
+            elif $run == null then {state: "absent", why: "its workflow has no run at the head"}
+            elif ($bad | length) > 0 then {state: "absent", why: ($bad | words)}
+            else {state: "absent", why: "its workflow completed without reporting it"} end)]}' \
+    "$TWINS" || die "the jobs could not be compared with the twins"
