@@ -538,6 +538,16 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   and 0.60.0
 - [ ] `SKILL.md`'s rule, the loop reference and the template's passage each state the
   exception and keep the rest. The copies in the scope and deliver skills are unchanged
+- [ ] `SKILL.md` stays under its ceiling. It renders 8870 bytes on main today and
+  `entry-ceiling_test.sh` allows 8873, read from main, so this pull request can't raise it.
+  The exception needs about 130 bytes. To make room, the last sentence of the Director's
+  alignment duties goes, the one from "Hold a diverging head until a new head is called" to
+  "name each follow-up and relayed lift in your next report" (about 135 bytes).
+  `references/loop.md` gives the hold and its release already, and the follow-ups in the
+  report; this issue adds the relayed lift there if it isn't said. The phrases beside it
+  that `rule-coverage.tsv` quotes from `SKILL.md` stay. Measure again before writing, since
+  [#2926](https://github.com/tsukumogami/shirabe/pull/2926) and
+  [#2996](https://github.com/tsukumogami/shirabe/pull/2996) change `SKILL.md` too
 - [ ] `skills/coordinate/requires.tsv` gives niwa 0.66.0 as the version a teardown needs,
   with the reason
 
