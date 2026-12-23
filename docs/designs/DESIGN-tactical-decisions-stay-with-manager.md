@@ -643,7 +643,75 @@ and 2 don't edit the template and don't wait for it.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+This design changes who answers a question and who is asked. It takes no step for
+anyone. The risks are a session closing or answering something it shouldn't, a person's
+answer being faked, and a real request being lost.
+
+**A session closes the owner's question to avoid the answer.** koto already lets a
+session on the raiser's dispatcher chain close a question as moot, whoever it's
+addressed to. The return adds conditions to that: the caller sits above the manager,
+names one of six decisions, and is refused when the question states a matter that
+holds up. The close carries the session's name and the sentence that the owner gave no
+answer. It lets no step through, because the step meets the gate afterwards. What
+remains is that `withdraw --moot` is still there without those conditions, as today.
+
+**A close is read as the owner's answer.** `answer` stays null, and the sentence about
+the owner is written by the command, before the session's note. A note that imitates
+the sentence sits after `Note from <session>:`, and readers match only the start of the
+reason. A session could run `withdraw --moot` with a reason that starts the same way.
+The run would treat it as a return, which tells the manager to decide something and
+lets nothing through, and the record would still name the session. A verified answer
+that comes later stands.
+
+**A false declaration.** An asker can say `none`, or claim an outward-facing action
+that isn't one. The check doesn't judge truth. A person sees what was declared and
+what it states, and a director can return the question under its own judgment. The
+declaration never lets anything through, so lying gets a question in front of someone,
+which any session can do today without lying. The other direction matters more: a real
+request marked tactical by mistake is refused with the missing part named, and a
+credential needs no declaration at all.
+
+**A quoted refusal that was never given.** A quote counts even when the reading permits
+the step, because GitHub or the harness may refuse what niwa grants. The quote is shown
+to the person, who can't be made to act by it, and the step they allow still meets
+every gate.
+
+**The authority reading is misread.** `niwa authority check` can answer about the wrong
+session when the instance is wrong, and it answers `not-dispatched` rather than fail.
+The reader takes the instance from the child's own parent link, treats a mismatch with
+koto's record as `unavailable`, and never turns `unavailable` into permission. The
+reading only decides who is asked. No step uses it in place of the gate's own reading.
+It passes a session id and a directory as separate arguments, never through a shell,
+and has a timeout.
+
+**A unit is closed on someone else's merge.** The pull request has to be one the unit's
+record named before the result arrived, or the branch recorded at dispatch, in the
+unit's own repository and not in a fork. A link inside the unconfirmed result counts
+for nothing. The result stays unconfirmed and isn't cited as evidence.
+
+**A manager settles a real change of scope as if it were inside its lane.** The raiser
+names the unit, the manager's record has to hold it, and any note on the chain that the
+change reaches outside stops the settle. A manager could still misjudge what a change
+touches. Its statement is recorded with the answer, so its director can check it. The
+session can't claim another manager's worker, because only koto's record of the
+dispatch or of a takeover counts. The change waits for #2982, without which grounds
+stop holding after a takeover.
+
+**A refused step is taken by a session with more authority.** That can be how the
+workspace is meant to work or a way round a gate. The coordinator reads its own live
+grant, uses its own gate, tries once and reports the refusal it was handed. It doesn't
+hand the step to a peer.
+
+**Data and supply chain.** No new dependency, download or service. The new records hold
+what questions hold today: text, links and session names, in koto's store. A quoted
+refusal can contain a path or a command, so the procedure says to quote the refusal and
+never a credential. Text from a question is shown as data and is never run. The
+declaration is parsed as JSON with a closed list of keys and values, inside the
+present 16 KiB limit.
+
+**What remains.** A wrong statement can be recorded, by the session named beside it. A
+few scope questions stay open with nobody able to close them. Neither lets a step
+through.
 
 ## Consequences
 
@@ -663,8 +731,8 @@ Not written yet: a later /design phase replaces this line.
 - Runs keep the release they started on, so old and new behaviour live side by side.
 - A few scope questions stay open with nobody able to close them, such as after a
   handover that no takeover recorded.
-- The coordinate template changes in four of the seven pull requests, and other work
-  edits it too.
+- The coordinate template changes in three of the seven pull requests and its scripts
+  in most of the others. Other work edits both too.
 
 ### Mitigations
 
