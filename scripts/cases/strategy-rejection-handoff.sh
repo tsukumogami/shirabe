@@ -5,12 +5,13 @@
 # Usage: scripts/cases/strategy-rejection-handoff.sh
 #
 # When a draft is rejected, /strategy commits its removal with a fixed
-# subject, and /charter's finalization names that commit by the subject before
-# it takes the SHA from git log. The case reads the subject each side states
-# and compares them:
+# subject, and /charter's finalization states the subject it expects that
+# commit to have. /charter's example lookup takes the SHA by path, not by
+# subject, so a mismatch means the two texts disagree, not that /charter fails
+# to find the commit. The case compares the subject each side states:
 #
 #   written  the message block under "### If Reject" in /strategy's Phase 5
-#   read     the "Commits" item under "### End-to-End Flow" in /charter's
+#   stated   the "Commits" item under "### End-to-End Flow" in /charter's
 #            finalization phase
 #
 # Each is read by its place in the file, not by its wording, so a reworded
@@ -35,7 +36,7 @@ written=$(awk '
 ' "$WRITER")
 
 # The subject in the section's "Commits" item.
-read_by=$(awk '
+stated=$(awk '
     /^#/ { on = ($0 == "### End-to-End Flow"); next }
     on { print }
 ' "$READER" | sed -n 's|^ *- Commits `\([^`]*\)`.*|\1|p')
@@ -53,13 +54,13 @@ one() {
     fi
 }
 one "/strategy writes" "$WRITER" "$written"
-one "/charter reads for /strategy" "$READER" "$read_by"
+one "/charter states for /strategy" "$READER" "$stated"
 [ "$rc" -eq 0 ] || exit 1
 
-if [ "$written" != "$read_by" ]; then
-    echo "FAIL: /charter would miss a rejection by /strategy: the discard commit's subject differs"
+if [ "$written" != "$stated" ]; then
+    echo "FAIL: /charter states a different discard commit subject from the one /strategy writes"
     echo "  /strategy writes: $written   ($WRITER)"
-    echo "  /charter reads:   $read_by   ($READER)"
+    echo "  /charter states:  $stated   ($READER)"
     exit 1
 fi
-echo "ok: /strategy writes and /charter reads '$written'"
+echo "ok: /strategy writes and /charter states '$written'"
