@@ -4486,8 +4486,10 @@ states:
     #
     # The wait is measured from taken_at, not charged to verification's
     # 7,200 s run budget. The poll covers it: 300 s between reads, 480 s
-    # inside one tick, and a deadline past the script's own 120 minutes, so
-    # the script's exit 3 decides the timeout. koto also runs the gate once on
+    # inside one tick, and a deadline past the script's 120 minutes for a
+    # pending job, so its exit 3 decides that timeout. Refusals met once the
+    # jobs have settled can outlast the deadline: the directive says to keep
+    # ticking, and the script's exit 3 ends them. koto also runs the gate once on
     # every tick, so the script answers from the read it saved while that is
     # under 240 s old, and makes no call before the time GitHub named in a
     # refusal (its header, "The wait between reads"). On read 0 the agent runs
@@ -6901,7 +6903,9 @@ pending the run can't reach `ci_pass_counting` or `done`.
 
 If the wait passes its deadline, the record can't be read, or koto could not run
 the read (exit -1) and the cause can't be fixed, submit `hosted_status: blocked`
-with the reason in `detail`. The run stops at `done_blocked`.
+with the reason in `detail`. The run stops at `done_blocked`. A 75 whose message
+says GitHub refused the call is never a reason for `blocked`, even past koto's
+deadline: keep ticking, five minutes apart, until the read settles or exits 3.
 
 Evidence schema (only when the read can't settle):
 - `hosted_status`: `blocked`

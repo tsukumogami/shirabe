@@ -961,6 +961,20 @@ settled_setup
 echo "GraphQL: API rate limit already exceeded for user ID 1." > "$FAKE_GH/edit.fail"
 read_at 130
 expect "--read: a gh pr edit refused for quota is a wait (75)" 75 "GitHub refused the call"
+read_at 136
+[ "$(wait_of s-read | jq -c '[.refusals, .until - .refused_at]')" = "[2,600]" ] && pass "--read: a second refused gh pr edit waits longer" \
+    || fail "--read: a second refused gh pr edit gave $(wait_of s-read)"
+rm -f "$FAKE_GH/edit.fail"
+read_at 147
+expect "--read: once the edit goes through the wait is over (0)" 0
+[ -z "$(wait_of s-read)" ] && pass "--read: and nothing is left saved" || fail "--read: the edit left $(wait_of s-read)"
+settled_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$SECONDARY"
+read_at 130
+read_at 300
+expect "--read: jobs settled, a refusal long after the last one starts a new row (75)" 75
+[ "$(wait_of s-read | jq -c '[.refusals, .since == .refused_at]')" = "[1,true]" ] && pass "--read: the new row counts from its own first refusal" \
+    || fail "--read: after a long gap the wait is $(wait_of s-read)"
 
 echo "--- a refused call after a job that failed"
 # The map at this merge base declares the check on jobs of two workflows.
@@ -1308,7 +1322,7 @@ clear_calls
 parent_at 134
 expect "--parent-read: before the growing wait is over, still waiting (75)" 75
 calls_are "--parent-read: that answer makes no call" . 0
-parent_at 251
+for t in 136 147 168 199 230 251; do parent_at "$t"; done
 expect "--parent-read: 120 minutes of refusals end the wait (3)" 3 "after its first refusal"
 rm -f "$KOTO_STUB_STORE/p-wait/hosted_of_record" "$KOTO_STUB_STORE/p-wait/hosted_read_wait"
 parent_at 1

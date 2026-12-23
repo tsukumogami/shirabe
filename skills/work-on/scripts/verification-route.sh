@@ -137,7 +137,9 @@
 #   - refusals end too, in 3. While a job is unsettled that is 120 minutes
 #     after taken_at, as for a pending job. Once every job has settled, or for
 #     --parent-read's own pull request read, it is 120 minutes after `since`:
-#     a refusal late in a run doesn't undo jobs that passed.
+#     a refusal late in a run doesn't undo jobs that passed. Refusals are in a
+#     row while each call comes within VR_BACKOFF_MAX of the last one's
+#     `until`; after a longer gap the count and `since` start again.
 # --parent-read reads the pull request on every call, for its current head, so
 # there a saved pending read spares the runs and jobs, not that one call.
 # A refusal is one for quota only: a 429, or a 403 with x-ratelimit-remaining
@@ -865,12 +867,13 @@ vr_refuse() {
     VR_WAIT=$(jq -cn --argjson old "${VR_WAIT:-null}" --arg head "$2" --argjson now "$(vr_now)" \
         --argjson until "${VR_QUOTA_UNTIL:-null}" --argjson step "$VR_BACKOFF_SECS" --argjson most "$VR_BACKOFF_MAX" \
         --argjson wait "$VR_WAIT_SECS" '
-        (($old.refusals // 0) + 1) as $n
+        (if $old.until != null and $now - $old.until <= $most then $old else null end) as $row
+        | (($row.refusals // 0) + 1) as $n
         | (if $old != null and $old.head == $head then $old else {} end) as $good
         | (if $until == null then $now + ([$step * pow(2; [$n - 1, 10] | min), $most] | min)
            else [[$until, $now + 60] | max, $now + $wait] | min end) as $u
         | {head: $head, read_at: $good.read_at, pending: ($good.pending // ""),
-           refusals: $n, since: ($old.since // $now), refused_at: $now, until: $u}') || return 2
+           refusals: $n, since: ($row.since // $now), refused_at: $now, until: $u}') || return 2
     vr_wait_save "$1"
 }
 
@@ -1330,7 +1333,6 @@ vr_cmd_read() {
         vr_wait_end "$rhead" "$taken" "still pending" "$pending" "waiting on $pending"
         return "$?"
     fi
-    vr_wait_clear "$VR_S" || return 2
 
     if [ "$VR_DRY" -eq 1 ]; then
         vr_say "hosted_record: every hosted job of record concluded success at $rhead (a dry run: nothing written)"
@@ -1370,6 +1372,8 @@ vr_cmd_read() {
             return 2
         fi
     fi
+    # Only now: a body edit refused again and again is refusals in a row.
+    vr_wait_clear "$VR_S" || return 2
     vr_say "hosted_record: every hosted job of record concluded success at $rhead"
     return 0
 }
