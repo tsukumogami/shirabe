@@ -202,6 +202,24 @@ claim_read() { # claim_read <dir> <session> <owner/repo> <issue> -- as issue-tak
         > "$WORK/claim.out" 2>&1 || fail "could not store the claim of $2: $(cat "$WORK/claim.out")"
 }
 
+case_blind() { # case_blind <session> <other spelling> -- find the session's log under both
+    local base
+    base=$(dirname "$(koto session dir "$1")")
+    [ -e "$base/$2" ] || ln -s "$1" "$base/$2" || fail "could not link $2"
+    [ -e "$base/$2/koto-$2.state.jsonl" ] || ln -s "koto-$1.state.jsonl" "$base/$2/koto-$2.state.jsonl" \
+        || fail "could not link the log of $2"
+}
+case_ignored() { # 0 when this disk ignores letter case
+    : > "$WORK/case-probe"
+    [ -e "$WORK/CASE-PROBE" ]
+}
+record_name() { # record_name <session> <json> -- what the log says the session is called
+    local log
+    log="$(koto session dir "$1")/koto-$1.state.jsonl"
+    jq -c --argjson n "$2" 'if input_line_number <= 1 and has("workflow") then .workflow = $n else . end' \
+        "$log" > "$WORK/log.new" && cat "$WORK/log.new" > "$log" || fail "could not rewrite the log of $1"
+}
+
 live_run_cases() {
     checkout other https://github.com/acme/other.git
 
@@ -329,6 +347,50 @@ live_run_cases() {
     open_run caps MyRepo_issue_24 24
     name_in caps 24
     eq "a live run named with the repository's capitals keeps its name" "0|MyRepo_issue_24" "$RC|$OUT"
+
+    # A disk that ignores letter case, as a Mac's does by default, finds that
+    # run under the lower-case name too. Links under the lower-case spelling
+    # imitate one here; on such a disk the names are already there.
+    case_blind MyRepo_issue_24 myrepo_issue_24
+    name_in caps 24
+    eq "a disk that ignores case: the name the run's log records" "0|MyRepo_issue_24" "$RC|$OUT"
+    open_run caps Acme_MyRepo_issue_29 29
+    case_blind Acme_MyRepo_issue_29 acme_myrepo_issue_29
+    name_in caps 29
+    eq "and so for a run found by the new name" "0|Acme_MyRepo_issue_29" "$RC|$OUT"
+    checkout caps-gone https://github.com/acme/MyRepo.git
+    open_run caps-gone MyRepo_issue_30 30
+    claim_read caps-gone MyRepo_issue_30 acme/MyRepo 30
+    end_run caps-gone MyRepo_issue_30 done_waiting
+    case_blind MyRepo_issue_30 myrepo_issue_30
+    rm -rf "$WORK/caps-gone"
+    name_in caps 30
+    eq "and its claim and state are read under that name" "0|MyRepo_issue_30" "$RC|$OUT"
+
+    # Where case tells names apart, two spellings are two runs.
+    if ! case_ignored; then
+        checkout caps-other https://github.com/other/MyRepo.git
+        open_run caps myrepo_issue_31 31
+        open_run caps MyRepo_issue_31 31
+        name_in caps 31
+        eq "two runs in two spellings: the lower-case one comes first" "0|myrepo_issue_31" "$RC|$OUT"
+        open_run caps-other myrepo_issue_32 32
+        open_run caps MyRepo_issue_32 32
+        name_in caps 32
+        eq "another repository's lower-case run doesn't hide the one in capitals" "0|MyRepo_issue_32" "$RC|$OUT"
+    else
+        echo "SKIP: this disk ignores letter case -- two spellings can't be two runs"
+    fi
+
+    # The log's own name decides: one that names another run, or none, isn't taken.
+    open_run tools issue_33 33
+    record_name issue_33 '"other_issue_33"'
+    name_in tools 33
+    eq "a log that records another name is passed over" "0|acme_tools_issue_33" "$RC|$OUT"
+    open_run tools issue_34 34
+    record_name issue_34 null
+    name_in tools 34
+    eq "a log that records no name is passed over" "0|acme_tools_issue_34" "$RC|$OUT"
 
     # koto refusing to read this repository's run is the caller's to see.
     open_run tools issue_25 25

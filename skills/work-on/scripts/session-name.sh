@@ -38,6 +38,13 @@
 # state, and stderr names it: taking it could hold this issue behind another
 # repository's run.
 #
+# The name printed is the one the run's own log records. A disk that ignores
+# letter case (a Mac's default) finds `MyRepo_issue_<N>` when asked for
+# `myrepo_issue_<N>`, and koto would then work on the one local run under a
+# second spelling, which a backend that tells case apart keeps as another
+# session. A log that records no name, or one that isn't the name asked for in
+# some spelling, is passed over.
+#
 # Why no `.`: when koto moves or replaces a session it takes everything before
 # the last dot of the name as its parent, so a dotted root run would come back
 # as a child. A repository name may hold dots and underscores, so `.` becomes
@@ -106,9 +113,10 @@ state_log() {
 }
 
 # is_this_run <session>: 0 when it is a live run of issue <N> of this
-# repository. See the header for each rule.
+# repository, with FOUND set to the name its log records. See the header for
+# each rule.
 is_this_run() {
-    local s="$1" log facts num repo dir url status state from=.
+    local s="$1" log facts recorded num repo dir url status state from=.
     log=$(state_log "$s")
     if [ -z "$log" ]; then
         # No copy on this host. koto fetches one kept for this directory, as
@@ -125,8 +133,11 @@ is_this_run() {
     facts=$(jq -sr '
         ([.[] | select(.type == "workflow_initialized")][0].payload.variables // {}) as $v
         | ($v.ISSUE_NUMBER // "" | tostring), ($v.ISSUE_REPO // "" | tostring),
-          (.[0].execution_dir // .[0].origin.anchor // "")' "$log") || return 1
-    { IFS= read -r num; IFS= read -r repo; IFS= read -r dir; } <<<"$facts"
+          (.[0].execution_dir // .[0].origin.anchor // ""),
+          (.[0].workflow // "" | tostring)' "$log") || return 1
+    { IFS= read -r num; IFS= read -r repo; IFS= read -r dir; IFS= read -r recorded; } <<<"$facts"
+    [ "$(lower "$recorded")" = "$(lower "$s")" ] || return 1
+    s="$recorded"
     [ "$num" = "$NUM" ] || return 1
     if [ -z "$repo" ] && [ -d "$dir" ] && url=$(git -C "$dir" remote get-url origin); then
         repo=$(slug_of_url "$url")
@@ -137,7 +148,7 @@ is_this_run() {
     # No other repository's new name is this one, so it says whose run it is.
     # The exception is an older run opened by hand as <repo>_issue_<N> in a
     # repository whose own name is this one's <owner>_<repo>.
-    [ -n "$repo" ] || [ "$s" != "$NAME" ] || repo="$SLUG"
+    [ -n "$repo" ] || [ "$(lower "$s")" != "$NAME" ] || repo="$SLUG"
     [ -z "$repo" ] || [ "$(lower "$repo")" = "$SLUG" ] || return 1
 
     # koto answers for a session from the directory it runs in, and from any
@@ -145,8 +156,9 @@ is_this_run() {
     [ -d "$dir" ] && from="$dir"
     status=$(cd "$from" && koto status "$s") || {
         echo "$PROG: koto could not read $s: $status" >&2
-        [ -n "$repo" ]
-        return
+        [ -n "$repo" ] || return 1
+        FOUND="$s"
+        return 0
     }
     state=$(printf '%s' "$status" | jq -r 'if .current_state == "done_waiting" then "waiting"
         elif .is_terminal == true then "over" else "running" end') || return 1
@@ -158,13 +170,15 @@ is_this_run() {
     if [ "$state" = running ] && [ ! -d "$dir" ]; then
         echo "$PROG: $s is a run of this issue whose directory [$dir] is gone; it is not resumed." \
             "If the checkout moved: koto session update $s --execution-dir <its new path>" >&2
-        [ "$s" != "$NAME" ] \
+        [ "$(lower "$s")" != "$NAME" ] \
             || echo "$PROG: until then no new run can open under that name. If the run isn't wanted: koto session cleanup $s" >&2
         return 1
     fi
+    FOUND="$s"
     return 0
 }
 
+FOUND=
 if ! is_this_run "$NAME"; then
     # The last is the repository's name with its own capitals, as a person
     # would have typed it. koto takes no name that starts with `.` or `_`.
@@ -173,9 +187,8 @@ if ! is_this_run "$NAME"; then
         case "$old" in [!A-Za-z0-9]*|"$seen") continue ;; esac
         seen="$old"
         if is_this_run "$old"; then
-            NAME="$old"
             break
         fi
     done
 fi
-printf '%s\n' "$NAME"
+printf '%s\n' "${FOUND:-$NAME}"
