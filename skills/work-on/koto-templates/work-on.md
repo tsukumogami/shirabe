@@ -661,6 +661,12 @@ states:
       - target: release_issue
         when:
           closing_status: blocked
+          gates.worktree_closed.exit_code: -1
+        context_assignments:
+          failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
+      - target: release_issue
+        when:
+          closing_status: blocked
           gates.worktree_closed.exit_code: 0
           gates.brief_written.exit_code: 1
         context_assignments:
@@ -673,6 +679,13 @@ states:
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
 
+      - target: release_issue
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 0
+          gates.brief_written.exit_code: -1
+        context_assignments:
+          failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
   validation_exit:
     terminal: true
     result:
@@ -5054,6 +5067,12 @@ states:
       - target: release_issue
         when:
           closing_status: blocked
+          gates.worktree_closed.exit_code: -1
+        context_assignments:
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: release_issue
+        when:
+          closing_status: blocked
           gates.worktree_closed.exit_code: 3
         context_assignments:
           failure_reason: "closing_check blocked: ${evidence.closing_detail}"
@@ -5140,6 +5159,12 @@ states:
         context_assignments:
           failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
 
+      - target: release_issue
+        when:
+          outcome: blocked
+          gates.brief_written.exit_code: -1
+        context_assignments:
+          failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
   # result-fields.sh check: every cap holds, outcome matches the route, and a
   # done run names its pull request. 0 goes to done, 3 to
   # done_already_complete; anything else holds here with its findings until

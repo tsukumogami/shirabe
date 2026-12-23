@@ -30,8 +30,12 @@
 #   before      files and edits there before the run are named and don't stop
 #               it; a later one does; a successor copies the record, and one
 #               whose predecessor has none gets none
-#   merged      a pull request already merged skips the closing step: the run
-#               goes on to its confirm read with a stray file in the worktree
+#   merged      a pull request already merged when /execute or a coordinated run
+#               reaches its end gets the check and the brief, and always ends
+#               merged: with something left, merged at another head, GitHub
+#               down, the worktree gone, or a check that timed out. What was
+#               left is named in the brief and the result, and still there
+#   timeout     a closing gate that timed out has a way out in every template
 #   children    a child passes both gates; a role that can't be read holds
 #   the script  usage and environment faults exit 2; a branch with no upstream
 #               passes when a remote branch holds HEAD
@@ -82,6 +86,7 @@ cat >"$WORKDIR/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 B="${0%/*}/.."
 [ -f "$B/gh-down" ] && { echo "gh: down" >&2; exit 1; }
+[ -f "$B/gh-slow" ] && sleep 4
 # gh-merged holds the head pull request 7 was merged at; without it, 7 is open.
 if [ -f "$B/gh-merged" ]; then
     case "$*" in
@@ -141,11 +146,10 @@ eq "work-on: validation_exit is entered only from exit_closing" "exit_closing " 
 eq "work-on: decide_first's stops enter exit_closing" "decide_first " "$(edges_to "$WO" exit_closing)"
 eq "execute: what enters closing_check" "merge_route run_brief " "$(edges_to "$EX" closing_check)"
 eq "execute: merge_attempt is entered only from run_brief" "run_brief " "$(edges_to "$EX" merge_attempt)"
-eq "execute: a pull request already merged goes straight to the confirm read" "merge_attempt merge_route " "$(edges_to "$EX" merge_confirm)"
+eq "execute: the confirm read is entered only after the brief" "merge_attempt run_brief " "$(edges_to "$EX" merge_confirm)"
 eq "coordinated: what enters closing_check" "coord_verdict run_brief " "$(edges_to "$CO" closing_check)"
 eq "coordinated: ready_awaiting_merge" "coord_merge_confirm run_brief " "$(edges_to "$CO" ready_awaiting_merge)"
-eq "coordinated: a coordination pull request already merged goes straight to the confirm read" \
-    "coord_verdict " "$(edges_to "$CO" coord_merge_confirm)"
+eq "coordinated: the confirm read is entered only after the brief" "run_brief " "$(edges_to "$CO" coord_merge_confirm)"
 for f in "$WO" "$EX" "$CO"; do
     n=$(grep -c 'scripts/run-close.sh" \(check\|brief\) ' "$f")
     m=$(grep -A2 'scripts/run-close.sh" \(check\|brief\) ' "$f" | grep -c 'overridable: false')
@@ -181,6 +185,10 @@ build() {
                     # The way back: `go` re-enters the closing state.
                     printf '%s\n' "  $t:" '    accepts:' '      go:' '        type: enum' '        values: [again]' \
                         '        required: true' '    transitions:' '      - target: closing_check' '        when:' '          go: again' ;;
+                merge_confirm|coord_merge_confirm)
+                    # The confirm read, which saw the merge.
+                    printf '%s\n' "  $t:" '    transitions:' '      - target: merged' \
+                        '        context_assignments:' '          outcome: merged' ;;
                 *) printf '%s\n' "  $t:" '    terminal: true' ;;
             esac
         done
@@ -196,8 +204,12 @@ build() {
 }
 build "$WORKDIR/workon.md" "$WO" closing_check closing_check result_report result_check
 build "$WORKDIR/exit.md" "$WO" exit_closing exit_closing
-build "$WORKDIR/execute.md" "$EX" merge_route merge_route closing_check run_brief
-build "$WORKDIR/coord.md" "$CO" closing_check closing_check run_brief
+build "$WORKDIR/execute.md" "$EX" merge_route merge_route closing_check run_brief merged
+build "$WORKDIR/coord.md" "$CO" closing_check closing_check run_brief merged
+# The same with a gate timeout short enough to reach.
+for f in workon exit execute coord; do
+    sed 's/^        timeout: 60$/        timeout: 1/' "$WORKDIR/$f.md" >"$WORKDIR/$f-slow.md"
+done
 
 N=0
 k() { (cd "$REPO" && koto "$@"); }
@@ -228,6 +240,15 @@ said() { printf '%s' "$R" | jq -r '[.blocking_conditions[]?.failure.findings[]?.
 # The six endings: name, fixture, the state that checks, the state that wants
 # the brief, the evidence the brief state needs, and where the run ends.
 MERGEABLE="mergeable:squash:0123456789012345678901234567890123456789"
+# result <field>: a field of the finished run's result.
+result() { k status "$S" 2>/dev/null | jq -r --arg f "$1" '(.result.payload // .payload)[$f] // ""'; }
+# brief_direct: the brief of a merged run with something left, as run_brief says.
+brief_direct() {
+    printf 'Merged. Left in the checkout: %s\n' "$1" >"$WORKDIR/job/tmp/left.md"
+    OUT=$(cd "$REPO" && KOTO_SESSION="$S" "$PLUGIN/scripts/handoff-brief.sh" write --event end \
+        --reasoning "$WORKDIR/job/tmp/left.md" 2>&1); WRC=$?
+}
+SLOW=""
 ending() {
     FIX="" CHECK=closing_check WANTS=run_brief DATA="" END=""
     case "$1" in
@@ -239,8 +260,10 @@ ending() {
         mergeable)        FIX=execute END=merge_attempt ;;
         awaiting)         FIX=execute END=ready_awaiting_merge ;;
         coordinated)      FIX=coord END=ready_awaiting_merge ;;
+        merged)           FIX=execute END=merged ;;
+        coord-merged)     FIX=coord END=merged ;;
     esac
-    open "$FIX"
+    open "$FIX$SLOW"
     case "$1" in
         work-on)          put result_route "done"; put pr_url https://github.com/acme/widgets/pull/7 ;;
         already-complete) put result_route already_complete ;;
@@ -248,6 +271,8 @@ ending() {
         mergeable)        put merge_verdict "$MERGEABLE" ;;
         awaiting)         put merge_verdict awaiting:merge-not-requested ;;
         coordinated)      put coord_verdict ready ;;
+        merged)           put merge_verdict merged ;;
+        coord-merged)     put coord_verdict merged ;;
     esac
 }
 GO='{"go":"now"}'
@@ -425,14 +450,6 @@ eq "a predecessor with none leaves none" "0:" "$WRC:$(ctx closing_baseline)"
 # --- already merged -----------------------------------------------------------------------------------
 
 echo "--- already merged"
-new_repo
-open execute
-put merge_verdict merged
-echo x >"$REPO/notes.txt"
-tick "$GO"
-eq "a merged pull request isn't held on a stray file" merge_confirm "$AT"
-eq "and writes no brief" no "$(brief)"
-
 # merge_pr: pull request 7 is squash-merged at HEAD and its branch deleted. The
 # delete drops the remote-tracking ref too, as a fetch with --prune would.
 merge_pr() {
@@ -484,6 +501,159 @@ for e in work-on not-worth-doing awaiting coordinated; do
     rm "$WORKDIR/gh-down"
     tick
     eq "$e: and goes on once GitHub answers" "$WANTS" "$AT"
+done
+
+# --- merged before the run reached its end --------------------------------------------------------
+
+echo "--- merged before the end"
+LEFT='{"closing_status":"blocked","closing_detail":"DETAIL"}'
+NONE='{"brief_status":"blocked","brief_detail":"gh is down"}'
+for e in merged coord-merged; do
+    new_repo
+    ending "$e"
+    merge_pr
+    tick "$GO"
+    eq "$e: nothing left, it asks for the brief" run_brief "$AT"
+    write
+    tick
+    eq "$e: and ends merged" "merged merged" "$AT $(result outcome)"
+    has "$e: the brief names the merged pull request" "pull_request: 7" "$(ctx brief/brief.md)"
+    eq "$e: the result has nothing left to name" "|" "$(result left)|$(result no_brief)"
+
+    new_repo
+    ending "$e"
+    merge_pr
+    echo x >"$REPO/notes.txt"
+    echo v2 >>"$REPO/app.sh"
+    tick "$GO"
+    eq "$e: a stray file stops it" closing_check "$AT"
+    has "$e: named" "stray: notes.txt" "$(said)"
+    T=$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")' | tr '\n' ' ')
+    has "$e: the directive says a landed run commits and pushes nothing" "Commit nothing and push nothing" "$T"
+    tick '{"closing_status":"pushed"}'
+    eq "$e: there is no CI to go back to" closing_check "$AT"
+    rm "$REPO/notes.txt"
+    tick "${LEFT/DETAIL/uncommitted: app.sh}"
+    eq "$e: what can't be cleared doesn't block it" run_brief "$AT"
+    write
+    eq "$e: run-close.sh writes no brief over it" "1 no" "$WRC $(brief)"
+    tick
+    eq "$e: so it waits for one" run_brief "$AT"
+    brief_direct "app.sh is edited, not committed"
+    eq "$e: the direct write works" 0 "$WRC"
+    tick
+    eq "$e: it ends merged" "merged merged" "$AT $(result outcome)"
+    has "$e: the brief names what is left" "app.sh is edited" "$(ctx brief/brief.md)"
+    eq "$e: and so does the result" "uncommitted: app.sh" "$(result left)"
+    eq "$e: the edit is still there" v2 "$(tail -1 "$REPO/app.sh")"
+
+    new_repo
+    ending "$e"
+    merge_pr
+    tick "$GO"
+    echo x >"$REPO/late.txt"
+    tick
+    eq "$e: a file that turns up before the brief goes back to be named" closing_check "$AT"
+
+    new_repo
+    ending "$e"
+    merge_pr
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: after the merge")
+    H=$(cd "$REPO" && git rev-parse HEAD)
+    tick "$GO"
+    has "$e: merged at another head, the extra commit is named" "unpushed: $H" "$(said)"
+    tick "${LEFT/DETAIL/unpushed: $H}"
+    brief_direct "commit $H is only here, in no pull request"
+    tick
+    eq "$e: and it ends merged" "merged merged" "$AT $(result outcome)"
+    has "$e: the brief ties no pull request to that commit" "pull_request: none" "$(ctx brief/brief.md)"
+    eq "$e: the result names the commit" "unpushed: $H" "$(result left)"
+    eq "$e: which is still there" "$H" "$(cd "$REPO" && git rev-parse HEAD)"
+
+    new_repo
+    ending "$e"
+    merge_pr
+    : >"$WORKDIR/gh-down"
+    tick "$GO"
+    eq "$e: with GitHub down and the branch gone it stops" closing_check "$AT"
+    tick "${LEFT/DETAIL/could not tell: gh is down}"
+    brief_direct "nothing known"
+    eq "$e: no brief can be written" "2 no" "$WRC $(brief)"
+    tick "$NONE"
+    eq "$e: it ends merged without one" "merged merged" "$AT $(result outcome)"
+    eq "$e: saying why" "could not tell: gh is down|gh is down" "$(result left)|$(result no_brief)"
+    rm "$WORKDIR/gh-down"
+
+    # A clean checkout whose brief read fails: exit 1, nothing named before.
+    new_repo
+    ending "$e"
+    tick "$GO"
+    : >"$WORKDIR/gh-down"
+    write
+    tick "$NONE"
+    eq "$e: closed, but no brief can be written, it ends merged" "merged merged" "$AT $(result outcome)"
+    eq "$e: with the reason" "gh is down" "$(result no_brief)"
+    rm "$WORKDIR/gh-down"
+
+    # The worktree is gone: its directory is there and is no repository.
+    new_repo
+    ending "$e"
+    rm -rf "$REPO"
+    mkdir "$REPO"
+    tick "$GO"
+    eq "$e: with the worktree gone it stops" closing_check "$AT"
+    tick "${LEFT/DETAIL/the worktree is gone}"
+    eq "$e: and goes on" run_brief "$AT"
+    tick "$NONE"
+    eq "$e: to its merged ending" "merged merged the worktree is gone" "$AT $(result outcome) $(result left)"
+
+    # GitHub hangs until the gate times out.
+    new_repo
+    SLOW=-slow
+    ending "$e"
+    merge_pr
+    : >"$WORKDIR/gh-slow"
+    tick "$GO"
+    eq "$e: a check that times out stops it" "closing_check -1" \
+        "$AT $(printf '%s' "$R" | jq -r '[.blocking_conditions[]? | select(.name == "worktree_closed") | .output.exit_code][0]')"
+    tick "${LEFT/DETAIL/the check timed out}"
+    eq "$e: and goes on" run_brief "$AT"
+    tick "$NONE"
+    eq "$e: to its merged ending, timed out again" "merged merged" "$AT $(result outcome)"
+    rm "$WORKDIR/gh-slow"
+    SLOW=""
+done
+
+# --- a gate that timed out ---------------------------------------------------------------------
+
+echo "--- a gate that timed out"
+for e in work-on not-worth-doing awaiting coordinated; do
+    case "$e" in work-on|not-worth-doing) want=release_issue ;; *) want=done_blocked ;; esac
+    new_repo
+    SLOW=-slow
+    ending "$e"
+    merge_pr
+    : >"$WORKDIR/gh-slow"
+    tick "$GO"
+    eq "$e: stops" "$CHECK" "$AT"
+    tick "${LEFT/DETAIL/the check timed out}"
+    eq "$e: and can end blocked" "$want" "$AT"
+    has "$e: with the reason" "the check timed out" "$(ctx failure_reason)"
+    rm "$WORKDIR/gh-slow"
+
+    [ "$e" != not-worth-doing ] || { SLOW=""; continue; }
+    new_repo
+    ending "$e"
+    tick "$GO"
+    merge_pr
+    : >"$WORKDIR/gh-slow"
+    case "$e" in
+        work-on) tick '{"outcome":"blocked","step":"brief","reason":"it timed out"}' ;;
+        *)       tick '{"brief_status":"blocked","brief_detail":"it timed out"}' ;;
+    esac
+    eq "$e: so can the brief's gate" "$want" "$AT"
+    rm "$WORKDIR/gh-slow"
+    SLOW=""
 done
 
 # --- commits from before the run ------------------------------------------------------
