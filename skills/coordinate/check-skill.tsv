@@ -69,12 +69,12 @@ cost	coordinate-takeover_engine_test.sh	168
 cost	pick-facts_test.sh	144
 cost	land-check_test.sh	138
 cost	state-decision_test.sh	137
-cost	successor-handover-scopes_engine_test.sh	127
-cost	successor-handover-discipline_engine_test.sh	126
 cost	handover_engine_test.sh	123
-cost	successor-handover_engine_test.sh	108
+cost	successor-handover-scopes_engine_test.sh	123
+cost	successor-handover-discipline_engine_test.sh	122
 cost	roadmap-status_test.sh	104
 cost	state-carry_test.sh	104
+cost	successor-handover_engine_test.sh	104
 cost	unit-cost_test.sh	104
 cost	coordinate_3_engine_test.sh	100
 cost	deferral-check_test.sh	100
@@ -83,7 +83,7 @@ cost	take-release_engine_test.sh	93
 cost	coordinate-open_engine_test.sh	86
 cost	coordinate_4_engine_test.sh	85
 cost	state-holding_test.sh	83
-cost	successor-handover-end_engine_test.sh	81
+cost	successor-handover-end_engine_test.sh	78
 cost	coordinate_2_engine_test.sh	69
 cost	decisions-replay_engine_test.sh	69
 cost	coordinate-outcome_engine_test.sh	66
@@ -152,6 +152,7 @@ cost	render-brief_test.sh	18
 cost	coordinate-open-guidance_engine_test.sh	17
 cost	importer-call_engine_test.sh	17
 cost	pause-cite_engine_test.sh	17
+cost	state-entry_test.sh	17
 cost	wait-watch_test.sh	17
 cost	roadmap-status-v4-verdict_test.sh	15
 cost	session-fixture_engine_test.sh	15
@@ -179,7 +180,6 @@ cost	blocked-report_engine_test.sh	7
 cost	coord-log_test.sh	7
 cost	origin-hold_test.sh	7
 cost	read-once_test.sh	7
-cost	state-entry_test.sh	7
 cost	state-write-race_test.sh	7
 cost	teardown-three_test.sh	7
 cost	alignment-read_test.sh	6
