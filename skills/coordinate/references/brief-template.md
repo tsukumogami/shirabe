@@ -356,7 +356,7 @@ is where the land step reads it for a worker with no leg, and a
 skill's text asks the worker to pass either on: the script does.
 
 A worker moved to the message path later (a re-brief of any entry point but
-/work-on, an execution sent to an entry point with no leg, a leg found unwatchable after an import) is
+/work-on, a `report_only` re-brief of any entry point, an execution sent to an entry point with no leg, a leg found unwatchable after an import) is
 re-briefed through `dispatch-worker.sh`, so its new brief carries the command
 when its entry point takes one, and its `dispatcher_session` names the run
 that rendered it.

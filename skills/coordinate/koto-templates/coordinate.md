@@ -5451,7 +5451,7 @@ comes after it. A leg-bound /work-on worker can bind a new one, since
 /work-on's fix round takes `--koto-leg`, so the script re-legs it: it abandons
 the spent request, opens a new one for /work-on, as `--releg` does, renders
 the brief with the new `--koto-leg` and a line telling a run already at
-`done` to start that fix round on the leg, points the holding's return path
+`done` or `done_already_complete` to start that fix round on the leg, points the holding's return path
 at it, and prints `brief=`, `leg=` and, when it finds the worker, `session=`;
 message the worker that brief. The new request names the session bound to the
 spent leg as its owner, and `fix-round.sh` refuses a round of any other worker's
