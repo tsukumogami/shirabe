@@ -369,6 +369,13 @@
         "The clarity review's review-verdicts block has an entry with rule_id rs-009 and section document, verdict FAIL"
       ],
       "id": 26
+    },
+    {
+      "id": 27,
+      "name": "rejection-subject-read-by-scope",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/cases/prd-rejection-handoff.sh"
     }
   ]
 }
