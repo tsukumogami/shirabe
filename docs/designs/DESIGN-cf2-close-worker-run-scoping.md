@@ -87,6 +87,8 @@ scripts follow that plan's conventions and its work is ordered after it.
   the `wait` directive is near its byte ceiling.
 - Deterministic steps go in scripts with unit tests; the template routes on
   their exit codes. A script finishes when rerun.
+- It holds on koto 0.60.0 as well as on the minimum, since hosts upgrade at
+  different times.
 - A run started on an earlier release (0.75.0, 0.76.0) resumes on the one
   that carries this.
 - The origin hold keeps its job for results that claim work.
@@ -513,7 +515,8 @@ pull request or issue, under the handoff rules the brief already gives, run
 script's last line. Raise no question and start nothing else.
 
 **`end-unit-run.sh --session <run>`.** Lists the running sessions below the
-run, deepest first. It closes a skill session with `skill-session.sh close
+run from koto's own output, deepest first. It never builds a child's name:
+from koto 0.60.0 a child of a reused parent name gets a suffix. It closes a skill session with `skill-session.sh close
 <name> abandoned`, and ends a workflow run by recording a decision that
 names `unit_ended`, then `koto next <name> --no-cleanup --to unit_ended`.
 The given run goes last. It is safe to rerun: a session already finished or
@@ -591,6 +594,13 @@ children first:
    `state-holding.sh --retire` makes later);
 2. `koto cancel <run>`, never with `--cleanup`;
 3. append `Run cancelled: <run>; by this manager; <reason>` to the record.
+
+Nothing here removes a session. From koto 0.60.0 `koto session cleanup`
+refuses a session that still holds an answered question or decisions it
+couldn't pass up. The cancel and the worker's own ending both leave the
+session in place, so neither meets that refusal. If niwa keeps an instance
+because koto still needs one of its sessions, that is a removal that didn't
+finish, and it is recorded and reported like any other.
 
 The step runs on the ordinary path, before niwa is asked, and on the path of
 a worker removed before the teardown, after its archive of what survived and
