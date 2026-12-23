@@ -90,6 +90,24 @@
 #       changed from a workflow to an anchor, back, and between anchors; an
 #       anchor above the dispatching one; a dispatcher koto held no session
 #       for when it was linked
+#   the agent session behind the answer, by the ids koto stamps:
+#     passes: the dispatching anchor, answered by its own agent session, also
+#       after an attempt of its own and after a /clear; a parent run answering
+#       the child the same agent session opened
+#     refused: the asking agent session's first anchor, stamped and not; a
+#       second one it opened; the one from before a /clear, with the later one
+#       held and removed; an answer after a /clear in a second anchor, with
+#       the /clear's predecessor recorded, known only by the process, and not
+#       recorded at all; the dispatching anchor, answered by the asking one
+#   names, links and chains:
+#     passes: a step whose holding anchor's dispatcher koto couldn't record; a
+#       dispatcher whose own dispatcher koto didn't hold; a workflow another
+#       anchor ran, before the handover
+#     refused: a parent run named like an anchor opened again; that workflow
+#       after the handover; a session above the dispatcher koto didn't hold
+#       when it was named; the anchor a coordinator has after a /clear (koto's
+#       own refusal); a chain too long to walk, with a finding, and --answer
+#       printing nothing
 #
 # Usage: bash skills/work-on/scripts/decide-first-gate_test.sh
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
@@ -1165,5 +1183,239 @@ origin_is ang anchor-ghost anchor
 defers ang
 answers anchor-ghost ang "$Q"
 judged "a dispatcher koto held no session for when the link was written" 1 ang anchor-ghost
+
+# --- the agent session behind the answer ----------------------------------------------
+#
+# koto stamps the agent session that made each entry (CLAUDE_CODE_SESSION_ID,
+# and KOTO_ANCHOR when it names an anchor it holds) on the raise, the attempts
+# and the answer. as_agent <id> <anchor> <command...> makes a call as that
+# agent session makes it.
+as_agent() {
+    local h=$1 a=$2
+    shift 2
+    CLAUDE_CODE_SESSION_ID="$h" KOTO_ANCHOR="$a" "$@"
+}
+# stamped <answerer> <id> <harness>: the answer in $ANS carries that stamp, so
+# a case can't pass on an answer koto stamped some other way.
+stamped() {
+    local got
+    got=$(koto decisions show -- "$1" "$ANS" | jq -r '.decision.decider.harness.value')
+    [ "$got" = "$2" ] || fail "the answer $1:$ANS is stamped [$got], want [$2]"
+}
+
+# Its first anchor, linked by hand as the dispatcher of a run no anchor holds.
+anchor agent --dispatched-by anchor-boss
+as_agent agent "" open ags1 --dispatched-by anchor-agent
+as_agent agent "" defers ags1
+as_agent agent "" answers anchor-agent ags1 "$Q"
+stamped anchor-agent agent
+judged "the asking agent session's first anchor, holding nothing" 1 ags1 anchor-agent
+
+# The same with no stamp on the answer: the anchor's name still tells.
+as_agent agent "" open ags2 --dispatched-by anchor-agent
+as_agent agent "" defers ags2
+answers anchor-agent ags2 "$Q"
+judged "the asking agent session's first anchor, the answer not stamped" 1 ags2 anchor-agent
+
+# A second one it opened itself, which its name doesn't tell.
+anchor second --dispatched-by anchor-boss
+as_agent agent "" open ags3 --dispatched-by anchor-second
+as_agent agent "" defers ags3
+as_agent agent "" answers anchor-second ags3 "$Q"
+stamped anchor-second agent
+judged "a second anchor the asking agent session opened itself" 1 ags3 anchor-second
+
+# The one from before a /clear, which the anchor after it names as its
+# dispatcher: koto then keeps one link for both, so only the stamp tells.
+PROCESS2="$(uname -n):$$:2"
+anchor cleared --dispatched-by anchor-boss --process "$PROCESS2"
+koto session anchor open --harness-session fresh1 --source clear --dispatched-by anchor-cleared --process "$PROCESS2" > "$T/anchor.out" 2>"$T/anchor.err" \
+    || fail "koto session anchor open fresh1: $(cat "$T/anchor.out" "$T/anchor.err")"
+as_agent fresh1 anchor-fresh1 open ags4
+origin_is ags4 anchor-cleared anchor
+as_agent fresh1 anchor-fresh1 defers ags4
+as_agent fresh1 anchor-fresh1 answers anchor-cleared ags4 "$Q"
+stamped anchor-cleared fresh1
+judged "the anchor from before a clear, named as the dispatcher of the one after it" 1 ags4 anchor-cleared
+
+# The same, with the anchor that held the run since removed: its links go
+# with it.
+anchor cleared3 --dispatched-by anchor-boss --process "$PROCESS2.3"
+koto session anchor open --harness-session fresh3 --source clear --dispatched-by anchor-boss --process "$PROCESS2.3" > "$T/anchor.out" 2>"$T/anchor.err" \
+    || fail "koto session anchor open fresh3: $(cat "$T/anchor.out" "$T/anchor.err")"
+as_agent fresh3 anchor-fresh3 open ags5 --dispatched-by anchor-cleared3
+as_agent fresh3 anchor-fresh3 defers ags5
+as_agent fresh3 anchor-fresh3 answers anchor-cleared3 ags5 "$Q"
+Q_AGS5=$Q
+prints "the anchor from before a clear, while the one after it is there" ags5 "$Q_AGS5" ""
+koto session cleanup anchor-fresh3 > "$T/clean.out" 2>"$T/clean.err" || fail "cleanup anchor-fresh3: $(cat "$T/clean.out" "$T/clean.err")"
+koto session origin anchor-fresh3 > "$T/origin.out" 2>&1 && fail "anchor-fresh3 is still held after its cleanup"
+prints "the anchor from before a clear, once the one after it was removed" ags5 "$Q_AGS5" ""
+
+# Raised before a /clear and answered after it: the attempt that cites the
+# answer carries the new id.
+anchor later4 --dispatched-by anchor-boss
+as_agent cleared4 "" open ags7 --dispatched-by anchor-later4
+as_agent cleared4 "" defers ags7
+as_agent fresh4 "" answers anchor-later4 ags7 "$Q"
+as_agent fresh4 "" judged "an answer by the agent session that cites it, under an id the raise doesn't carry" 1 ags7 anchor-later4
+
+# The same, read before any attempt carries the new id, as --answer reads it
+# for a waiting run: the anchor after the /clear names the one before it.
+# clears <new id> <process or nothing>: the /clear the start hook reports.
+clears() {
+    koto session anchor open --harness-session "$1" --source clear --dispatched-by anchor-boss ${2:+--process "$2"} > "$T/anchor.out" 2>"$T/anchor.err" \
+        || fail "koto session anchor open $1: $(cat "$T/anchor.out" "$T/anchor.err")"
+}
+anchor cleared5 --dispatched-by anchor-boss --process "$PROCESS2.5"
+anchor other5 --dispatched-by anchor-boss
+as_agent cleared5 anchor-cleared5 open ags10 --dispatched-by anchor-other5
+as_agent cleared5 anchor-cleared5 defers ags10
+clears fresh5 "$PROCESS2.5"
+as_agent fresh5 anchor-fresh5 answers anchor-other5 ags10 "$Q"
+stamped anchor-other5 fresh5
+prints "a second anchor the agent opened, answered after a clear" ags10 "$Q" ""
+
+# The second one opened under the agent's own process, so the /clear continues
+# that one: only the process connects them to the one that asked.
+anchor cleared6 --dispatched-by anchor-boss --process "$PROCESS2.6"
+anchor other6 --dispatched-by anchor-boss --process "$PROCESS2.6"
+as_agent cleared6 anchor-cleared6 open ags11 --dispatched-by anchor-other6
+as_agent cleared6 anchor-cleared6 defers ags11
+clears fresh6 "$PROCESS2.6"
+as_agent fresh6 anchor-fresh6 answers anchor-other6 ags11 "$Q"
+prints "a second anchor of the agent's process, answered after a clear" ags11 "$Q" ""
+
+# A /clear koto recorded no predecessor for: nothing connects the agent
+# session that answered to the anchor it answered in.
+anchor cleared7 --dispatched-by anchor-boss
+anchor other7 --dispatched-by anchor-boss
+as_agent cleared7 anchor-cleared7 open ags12 --dispatched-by anchor-other7
+as_agent cleared7 anchor-cleared7 defers ags12
+clears fresh7 ""
+as_agent fresh7 anchor-fresh7 answers anchor-other7 ags12 "$Q"
+prints "an answer by an agent session koto doesn't connect to the anchor" ags12 "$Q" ""
+as_agent cleared7 anchor-cleared7 open ags13 --dispatched-by anchor-other7
+as_agent cleared7 anchor-cleared7 defers ags13
+as_agent fresh7 anchor-other7 answers anchor-other7 ags13 "$Q"
+prints "the same, naming that anchor as its own" ags13 "$Q" ""
+
+# The coordinator, itself cleared since, answers in the anchor the run's link
+# names: koto connects the two, so it counts.
+anchor chief5 --process "$PROCESS2.7"
+anchor hand5 --dispatched-by anchor-chief5
+as_agent hand5 anchor-hand5 open ags14
+as_agent hand5 anchor-hand5 defers ags14
+clears chief6 "$PROCESS2.7"
+as_agent chief6 anchor-chief6 answers anchor-chief5 ags14 "$Q"
+stamped anchor-chief5 chief6
+as_agent hand5 anchor-hand5 judged "the dispatching anchor's answer, its agent session cleared since" 0 ags14 anchor-chief5
+
+# In the dispatcher's own anchor, but given by the asking agent session.
+as_agent own anchor-own open ags6
+as_agent own anchor-own defers ags6
+as_agent own anchor-own answers anchor-boss ags6 "$Q"
+stamped anchor-boss own
+as_agent own anchor-own judged "an answer in the dispatching anchor, given by the asking agent session" 1 ags6 anchor-boss
+
+# The real dispatcher, stamped: its own id is not the run's.
+as_agent own anchor-own open ags8
+as_agent own anchor-own defers ags8
+as_agent boss anchor-boss answers anchor-boss ags8 "$Q"
+stamped anchor-boss boss
+as_agent own anchor-own judged "the dispatching anchor's answer, each call stamped by its own agent session" 0 ags8 anchor-boss
+# A coordinator that recorded an attempt of its own on the question first is
+# still not the run.
+as_agent own anchor-own open ags9
+as_agent own anchor-own defers ags9
+as_agent boss anchor-boss "$SHIRABE" question attempt --in anchor-boss --what "cache store" --result undecided --state deferral_approval:1 > "$T/att.out" 2>"$T/att.err" || true
+as_agent boss anchor-boss answers anchor-boss ags9 "$Q"
+as_agent own anchor-own judged "the dispatching anchor's answer, after an attempt of its own" 0 ags9 anchor-boss
+# One agent session opens both the parent run and its child, as /deliver and
+# /execute do: the parent run's answer counts, as a workflow dispatcher's.
+as_agent own anchor-own open agparent
+as_agent own anchor-own open agchild --dispatched-by agparent
+as_agent own anchor-own defers agchild --to session:agparent
+as_agent own anchor-own answers agparent agchild "$Q"
+as_agent own anchor-own judged "a parent run's answer to the child the same agent session opened" 0 agchild agparent
+
+# --- names and links that don't show what they seem to --------------------------------
+
+# A workflow named as koto names an anchor opened again is matched by its own
+# name too.
+open anchor-p-s2
+open anp2 --parent anchor-p-s2 --dispatched-by anchor-p-s2
+defers anp2
+answers anchor-p-s2 anp2 "$Q"
+judged "a step's parent run named like an anchor opened again" 1 anp2 anchor-p-s2
+
+# Two names for one dispatcher only when that anchor held the workflow: here
+# a sibling opened it.
+KOTO_ANCHOR=anchor-rival open sidelead
+KOTO_ANCHOR=anchor-own open anx --dispatched-by sidelead
+defers anx --to session:sidelead
+answers sidelead anx "$Q"
+prints "a workflow dispatcher another anchor ran, before the handover" anx "$Q" "sidelead:$ANS"
+KOTO_ANCHOR=anchor-heir open anx2 --continues anx --supersede
+origin_is anx2 anchor-boss anchor continues
+prints "a workflow dispatcher another anchor ran, once the run reads its own coordinator's anchor" anx2 "$Q" ""
+
+# A holding anchor whose dispatcher koto couldn't record says nothing about a
+# step, whose parent run has its own.
+koto session anchor open --harness-session lost --source startup --dispatched-by anchor-lost > "$T/anchor.out" 2>"$T/anchor.err" || true
+[ "$(koto session origin anchor-lost | jq -r .origin.state)" = unrecorded ] || fail "anchor-lost's origin reads $(koto session origin anchor-lost)"
+open anq --dispatched-by manager
+open anq.step --parent anq
+defers anq.step --to session:manager
+answers manager anq.step "$Q"
+KOTO_ANCHOR=anchor-lost koto next anq.step --no-cleanup > "$T/tick.out" 2>"$T/tick.err" || true
+[ "$(koto session origin anq.step | jq -r .origin.state)" = unrecorded ] || fail "anq.step's origin reads $(koto session origin anq.step)"
+judged "a step held by an anchor koto recorded no dispatcher for: its parent run's dispatcher" 0 anq.step manager
+
+# Above the dispatcher, a link counts for the session koto held when it was
+# written: not for one opened under that name since, and not for the
+# coordinator's own answer the less.
+open mid --dispatched-by lateboss
+open lateboss
+open anv --dispatched-by mid
+defers anv --to session:lateboss
+answers lateboss anv "$Q"
+judged "a session above the dispatcher koto didn't hold when it was named" 1 anv lateboss
+open anv2 --dispatched-by mid
+defers anv2
+answers mid anv2 "$Q"
+judged "the dispatcher itself, whose own dispatcher koto didn't hold" 0 anv2 mid
+
+# The anchor a coordinator has after it is opened again is not the one the
+# run's link names.
+PROCESS3="$(uname -n):$$:3"
+anchor chief --process "$PROCESS3"
+anchor hand --dispatched-by anchor-chief
+koto session anchor open --harness-session chief2 --source clear --process "$PROCESS3" > "$T/anchor.out" 2>"$T/anchor.err" \
+    || fail "koto session anchor open chief2: $(cat "$T/anchor.out" "$T/anchor.err")"
+KOTO_ANCHOR=anchor-hand open anz --dispatched-by anchor-chief
+defers anz
+if koto decisions readdress --in=anz --to=anchor:anchor-chief2 --by=session --reason "it decides" -- anz "${Q##*/}" > "$T/readdress.out" 2>"$T/readdress.err" \
+    && koto decisions answer --in=anchor-chief2 --text=SQLite --by=session -- anz "${Q##*/}" > "$T/ans.out" 2>"$T/ans.err"; then
+    ANS=$(jq -r '.decision.id // .id // empty' "$T/ans.out")
+    judged "the anchor a coordinator has after a clear" 1 anz anchor-chief2
+else
+    pass "koto refuses an answer by the anchor a coordinator has after a clear"
+fi
+
+# More sessions than the gate walks: refused, and said.
+KOTO_ANCHOR=anchor-own open chain0 --dispatched-by manager
+i=0
+while [ "$i" -lt 20 ]; do
+    open "chain$((i + 1))" --continues "chain$i" --supersede --dispatched-by manager
+    i=$((i + 1))
+done
+defers chain20
+answers manager chain20 "$Q"
+judged "a run that continues more sessions than the gate walks" 1 chain20 manager
+finding_says "a run that continues more sessions than the gate walks" "too long to walk"
+gate --answer chain20 "$Q"
+[ "$RC:$G" = "0:" ] && grep -q 'too long to walk' "$T/gate.err" && pass "--answer says why it prints nothing for it" \
+    || fail "--answer chain20 printed [$G], exit $RC: $(cat "$T/gate.err")"
 
 finish
