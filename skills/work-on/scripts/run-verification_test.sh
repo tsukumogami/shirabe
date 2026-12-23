@@ -3353,7 +3353,13 @@ fi
 settle s-sig-rerun
 expect_rc "sig rerun: the second attempt" 0
 expect_record "sig rerun: the second attempt" s-sig-rerun flaky '.outcome == "passed" and .exit_status == 0'
-sig_skipped "sig rerun: the second attempt" s-sig-rerun "pinned 1.7"
+expect_record "sig rerun: the second attempt" s-sig-rerun sig '.outcome == "skipped-no-signoff" and .exit_status == null and .not_started == false'
+[ ! -e "$WORKDIR/sig.rec" ] && pass "sig rerun: the sign-off-only command ran in the working tree in neither attempt" \
+    || fail "sig rerun: the sign-off-only command ran in the working tree"
+# Both attempts at a head append to one supervisor log.
+[ "$(grep -c 'sig skipped: sign-off only' "$HD/supervisor.log" 2>/dev/null)" = 2 ] \
+    && pass "sig rerun: the log has one skip line for each attempt" \
+    || fail "sig rerun: the skip lines after two attempts: $(head -c 600 "$HD/supervisor.log" 2>&1)"
 [ "$(git rev-parse HEAD)" = "$SIG_HEAD" ] && [ "$(grep -c . "$WORKDIR/sigrr.rec")" = 2 ] && [ "$(grep -c . "$LCI_STUB_CALLS")" = 2 ] \
     && pass "sig rerun: the failed command and the runner each ran twice at one head" \
     || fail "sig rerun: the command ran $(grep -c . "$WORKDIR/sigrr.rec") times, the runner $(grep -c . "$LCI_STUB_CALLS")"
