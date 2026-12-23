@@ -235,6 +235,8 @@ eq "  ... and M2's bare line rewritten to the pointer" "**Issue:** acme/widgets#
 if [ -n "$VALIDATOR" ]; then
     (cd "$T" && "$VALIDATOR" validate "$RM") > "$T/v.out" 2>&1
     eq "shirabe validate passes on the result" 0 $?
+else
+    echo "SKIP: shirabe validate (no shirabe on PATH and SHIRABE_BIN unset)"
 fi
 cp "$RM" "$T/before.md"
 : > "$RI_GH/calls"
