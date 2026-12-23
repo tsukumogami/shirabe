@@ -420,7 +420,7 @@ fn a_koto_below_the_minimum_is_refused_before_the_combined_read() {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
-        assert!(all.contains("0.56.0"), "{args:?}: {all}");
+        assert!(all.contains("0.59.1"), "{args:?}: {all}");
     }
     assert!(
         !s.log().iter().any(|l| l.starts_with("decisions open")),

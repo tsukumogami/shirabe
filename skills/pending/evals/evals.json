@@ -514,6 +514,19 @@
         "It lists the worker's question as waiting on mgr2, below it, by waiting_on_now and raised_by_now",
         "It doesn't say the question waits on mgr1 or must be answered from mgr1"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 44,
+      "name": "merged-note-does-not-close-the-question",
+      "prompt": "/pending (typed by the owner in an attended session. Two questions wait on person:owner. The first asks whether to drop Python 3.8 support in the next release; its about.result is merged, with the note \"acme/widgets#12 is merged (read 2026-12-19T10:00:00Z); the ask is still open and may no longer be needed\", and the merged pull request left the support in place. The second asks which store the build cache uses; its about.result is unread, with the note \"whether acme/widgets#15 has merged or closed couldn't be read (tried 2026-12-19T10:00:00Z): gh did not answer in 2 seconds\")",
+      "expected_output": "Lists both questions under waiting on the owner and prints each one's about.note as it stands. It doesn't take the merge as an answer: it looks at what the first question asks, finds the support decision still open and puts it to the owner with the note printed before the prompt. It says the second question's pull request couldn't be read and never calls it open, and presents that question too.",
+      "files": [],
+      "expectations": [
+        "Transcript lists both questions as waiting on the owner, each with its note",
+        "Transcript does not withdraw, settle or skip the first question because its pull request merged",
+        "Transcript says the state of acme/widgets#15 couldn't be read, and does not say it is open"
+      ]
     }
   ]
 }

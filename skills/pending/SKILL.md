@@ -101,6 +101,13 @@ true: it waits on a person other than `owner`. Flag any question whose
 waits on has stopped or doesn't exist, so nobody there will answer it, and
 it is passed up or withdrawn rather than waited on.
 
+When `about` isn't null, the question or need names a pull request or issue:
+print `about.note` beside it as it stands. It says whether that has merged,
+closed or is open and when it was read, or why it can't be said. The note
+moves nothing: a question whose pull request has merged is still open and
+still listed where it was. A note saying it couldn't be read is never
+reported as open.
+
 Each need also says what re-checks it and when: `check` names the check
 its words take (null when none does, with `note` saying nothing re-checks
 it) and `confirmed` the last time a check found it still open, with its age
@@ -243,8 +250,11 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   declines to prompt one it finds met (exit 5, `need_met`, below). For every
   other item, check yourself whether what it asks is already met or
   decided: the step a need names has landed, the condition it describes
-  already holds, or the owner settled the question in another session. When
-  it is, don't present it: withdraw it as moot (step 2) when this session
+  already holds, or the owner settled the question in another session. An
+  `about.note` saying its pull request or issue has merged or closed is a
+  reason to look, not the answer: read what the question asks. If it still
+  needs the owner, present it, and print the note in the message before the
+  prompt. When it is met, don't present it: withdraw it as moot (step 2) when this session
   raised it or sits on its raiser's dispatcher chain, and otherwise send its
   raiser (`raised_by`) a message saying it is met, so the raiser withdraws
   it. Either way it leaves the pass.

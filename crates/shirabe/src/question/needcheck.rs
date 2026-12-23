@@ -101,7 +101,7 @@ fn number(s: &str) -> Option<u64> {
 
 /// `(repo, number, is_pull)` from a pull request or issue link; `is_pull`
 /// is None for `<o>/<r>#<n>`, which may name either.
-fn link(s: &str) -> Option<(String, u64, Option<bool>)> {
+pub(super) fn link(s: &str) -> Option<(String, u64, Option<bool>)> {
     if let Some(rest) = s.strip_prefix("https://github.com/") {
         let p: Vec<&str> = rest.split('/').collect();
         if p.len() != 4 || !name_ok(p[0]) || !name_ok(p[1]) {
@@ -284,6 +284,25 @@ fn mode_of(path: &str) -> Outcome {
 
 /// `gh api <args>`: its trimmed stdout when it exits 0, else why not.
 fn gh(args: &[&str]) -> Result<String, String> {
+    let out = run_gh(args, CHECK_TIMEOUT)?;
+    if out.ok {
+        Ok(out.stdout.trim().to_string())
+    } else {
+        let why: String = out.stderr.trim().chars().take(200).collect();
+        Err(format!("the GitHub read failed: {why}"))
+    }
+}
+
+/// What one `gh api` call printed, and whether it exited 0.
+pub(super) struct GhOut {
+    pub ok: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// `gh api <args>`, stopped at `bound`. An error is a call that didn't run or
+/// didn't finish; one that finished is returned whatever its exit status.
+pub(super) fn run_gh(args: &[&str], bound: Duration) -> Result<GhOut, String> {
     let bin = std::env::var("GH")
         .ok()
         .filter(|s| !s.is_empty())
@@ -312,11 +331,11 @@ fn gh(args: &[&str]) -> Result<String, String> {
         let _ = err.read_to_string(&mut s);
         let _ = etx.send(s);
     });
-    let deadline = Instant::now() + CHECK_TIMEOUT;
+    let deadline = Instant::now() + bound;
     let late = || {
         format!(
             "the GitHub read ran past {}s and was stopped",
-            CHECK_TIMEOUT.as_secs()
+            bound.as_secs().max(1)
         )
     };
     let status = loop {
@@ -333,12 +352,11 @@ fn gh(args: &[&str]) -> Result<String, String> {
     let left = deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(100);
     let stdout = orx.recv_timeout(left).map_err(|_| late())?;
     let stderr = erx.recv_timeout(left).unwrap_or_default();
-    if status.success() {
-        Ok(stdout.trim().to_string())
-    } else {
-        let why: String = stderr.trim().chars().take(200).collect();
-        Err(format!("the GitHub read failed: {why}"))
-    }
+    Ok(GhOut {
+        ok: status.success(),
+        stdout,
+        stderr,
+    })
 }
 
 // ---------------------------------------------------------------------------
