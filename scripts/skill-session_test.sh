@@ -1074,6 +1074,90 @@ run_parent_stub status scope-pc1
 assert_eq "status of a session koto can't place still exits 4" "4" "$RC"
 assert_eq "status of a session koto can't place prints nothing" "" "$STDOUT"
 
+# --- names no session can have --------------------------------------------------------
+#
+# From tsukumogami/koto#1169 on, koto refuses a name no session can have with
+# exit 2 and invalid_session; before, `status` answered not found. The
+# operations answer both the same: no such session (tsukumogami/shirabe#2953).
+# GUARD_INNER is the stand-in that answers when the name is a valid one. The
+# letter outside ASCII passes the topic pattern only under some locales, so the
+# over-long names stand in for it on a host without en_US.UTF-8.
+GUARD_STUB_DIR="$T/guardbin"
+mkdir -p "$GUARD_STUB_DIR"
+cat >"$GUARD_STUB_DIR/koto" <<'STUB'
+#!/bin/bash
+bad_name() (
+    LC_ALL=C
+    [ "${#1}" -gt 255 ] && exit 0
+    case "$1" in *[!A-Za-z0-9._~-]*) exit 0 ;; esac
+    exit 1
+)
+case "${1:-} ${2:-}" in
+    "session import") [ "${3:-}" = --help ] && name=ok || name="${3:-}" ;;
+    "status "*) name="${2:-}" ;;
+    "context "*) name="${3:-}" ;;
+    *) name=ok ;;
+esac
+if bad_name "$name"; then
+    printf '%s\n' "$*" >>"$STUB_LOG"
+    if [ "$1" = session ]; then
+        printf '{"error":{"code":"invalid_session","details":[],"message":"invalid session name: %s"}}\n' "$name"
+    else
+        printf '{"code":"invalid_session","command":"%s","error":"invalid session name: %s"}\n' "$1" "$name"
+    fi
+    exit 2
+fi
+exec "$GUARD_INNER" "$@"
+STUB
+chmod +x "$GUARD_STUB_DIR/koto"
+
+# run_named <old|guarded> <locale> <inner stand-in> <args...>
+run_named() {
+    local kind="$1" loc="$2" inner="$3" bin
+    shift 3
+    bin="$inner"
+    [ "$kind" = guarded ] && bin="$GUARD_STUB_DIR/koto"
+    rm -f "$STUB_LOG"
+    RC=0
+    (cd "$REPO" && LC_ALL="$loc" GUARD_INNER="$inner" KOTO_BIN="$bin" PATH="$TOOLS:$SYS_PATH" "$BASH_BIN" "$SS" "$@") \
+        >"$T/stdout" 2>"$T/stderr" || RC=$?
+    STDOUT=$(cat "$T/stdout")
+    STDERR=$(cat "$T/stderr")
+}
+
+rm -rf "$PARENT_ANSWERS" "$IMPORT_ANSWERS"
+UTF8=$(locale -a 2>/dev/null | grep -i -m1 -E '^en_us\.utf-?8$')
+[ -n "$UTF8" ] || echo "note: no en_US.UTF-8 on this host; the over-long names stand in for a letter outside ASCII"
+# 248 characters: design-<topic> is 255 bytes, scope-<topic> 254, and
+# charter-<topic> 256, so only the last is a name no session can have.
+EDGE=$(printf '%0248d' 0)
+parent_answer "design-$EDGE" live
+for kind in old guarded; do
+    for case in "an over-long name|$(printf '%0300d' 0)|C" "a letter outside ASCII|$(printf 'caf\303\251')|$UTF8"; do
+        label="${case%%|*}, $kind koto"
+        loc="${case##*|}"
+        [ -n "$loc" ] || continue
+        topic="${case#*|}"
+        topic="${topic%|*}"
+
+        run_named "$kind" "$loc" "$PARENT_STUB_DIR/koto" status "design-$topic"
+        assert_eq "status, $label: absent" "0 absent" "$RC $STDOUT"
+        run_named "$kind" "$loc" "$PARENT_STUB_DIR/koto" has-work design "$topic"
+        assert_eq "has-work, $label: exit 1, nothing printed" "1 " "$RC $STDOUT"
+        run_named "$kind" "$loc" "$PARENT_STUB_DIR/koto" close "design-$topic" done
+        assert_eq "close, $label: a noop on an absent session" "0 closed=noop
+status=absent" "$RC $STDOUT"
+        run_named "$kind" "$loc" "$IMPORT_STUB_DIR/koto" import comp "$topic" --from /src/ws
+        assert_eq "import, $label: skipped as not found, exit 3" \
+            "3 skipped=comp-$topic reason=not-found" "$RC $STDOUT"
+    done
+
+    run_named "$kind" C "$PARENT_STUB_DIR/koto" adopt design "$EDGE"
+    assert_eq "adopt with a parent name too long to exist, $kind koto: no parent" "0 adopted=none" "$RC $STDOUT"
+    run_named "$kind" C "$PARENT_STUB_DIR/koto" dispatch read design "$EDGE"
+    assert_eq "dispatch read with a parent name too long to exist, $kind koto: no parent" "0 " "$RC $STDOUT"
+done
+
 # "Not a parent here" is never absent: status of each such reply can't tell.
 for kind in others-unlisted elsewhere session_lookup_failed-others session_lookup_failed-own session_lookup_failed-bucket; do
     rm -rf "$PARENT_ANSWERS"
