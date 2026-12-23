@@ -156,8 +156,8 @@
 #
 # Narrowing rows. With --session, whatever niwa answered and with no niwa at
 # all, the run record's Standing rows of kind `narrowing`
-# (state-stored-set.sh --session S --rules; references/state-keys.md
-# "Narrowing rows") are read once. An in-force row whose step is merge, close,
+# (state-stored-set.sh --session S --rules --kind narrowing, which reads no
+# entry of the record; references/state-keys.md "Narrowing rows") are read once. An in-force row whose step is merge, close,
 # release or teardown makes that step `deny`, ahead of the grant's, the
 # own-worker rule's or the settings' permit or confirm, its why naming the row
 # and its step (source `record`). A session that holds no found record yet
@@ -165,7 +165,8 @@
 # read (any other failure of the read, or its time bound,
 # POSTURE_RULES_SECONDS, 10) leave every step the grant or the own-worker rule
 # would decide `unread`, why "the run record's narrowing rows couldn't be
-# read"; a step the settings decide keeps their reading. With no --session no
+# read", or, past the bound, "reading the run record's narrowing rows ran past
+# its <n>-second limit"; a step the settings decide keeps their reading. With no --session no
 # row is read and nothing here changes.
 #
 # The own-worker teardown rule. With --teardown-of <dispatch id> and
@@ -768,8 +769,11 @@ fi
 # whatever niwa answered, or with no niwa at all: a row is the brief taking a
 # step away, and the record is the session's own. $T/narrow holds
 # "step<TAB>row" per in-force row. NARROW is `none` (no read), `read` or
-# `unread`.
+# `unread`, and NARROW_WHY says why the rows are unread.
 NARROW=none
+NARROW_WHY="the run record's narrowing rows couldn't be read"
+RULES_BOUND=${POSTURE_RULES_SECONDS:-10}
+NARROW_LATE="reading the run record's narrowing rows ran past its $RULES_BOUND-second limit"
 : > "$T/narrow"
 if [ -n "$SESSION" ]; then
     # A session with no found record (coord-log.sh run-facts exit 1; the
@@ -777,13 +781,16 @@ if [ -n "$SESSION" ]; then
     # than found or not found leaves the rows unread. The lookup runs under
     # the rows' own time bound: one past it returns 124, never 1, so a slow
     # lookup leaves the rows unread rather than read as none.
-    dc_with_deadline "${POSTURE_RULES_SECONDS:-10}" dc_tree bash "$HERE/coord-log.sh" run-facts --session "$SESSION" \
+    dc_with_deadline "$RULES_BOUND" dc_tree bash "$HERE/coord-log.sh" run-facts --session "$SESSION" \
         < /dev/null > /dev/null 2>&1
     case $? in
         1) NARROW="read" ;;
         0)
-            if dc_with_deadline "${POSTURE_RULES_SECONDS:-10}" dc_tree bash "$HERE/state-stored-set.sh" --session "$SESSION" --rules \
-                    < /dev/null > "$T/rules.jsonl" 2> /dev/null \
+            dc_with_deadline "$RULES_BOUND" dc_tree bash "$HERE/state-stored-set.sh" --session "$SESSION" --rules --kind narrowing \
+                < /dev/null > "$T/rules.jsonl" 2> /dev/null
+            RULES_RC=$?
+            [ "$RULES_RC" != 124 ] || NARROW_WHY=$NARROW_LATE
+            if [ "$RULES_RC" = 0 ] \
                 && jq -r 'select(type == "object" and .kind == "narrowing" and .status == "in-force")
                     | select(.step == "merge" or .step == "close" or .step == "release" or .step == "teardown")
                     | "\(.step)\t\(.standing)"' "$T/rules.jsonl" > "$T/narrow" 2> /dev/null; then
@@ -792,6 +799,7 @@ if [ -n "$SESSION" ]; then
                 NARROW=unread
                 : > "$T/narrow"
             fi ;;
+        124) NARROW=unread NARROW_WHY=$NARROW_LATE ;;
         *) NARROW=unread ;;
     esac
 fi
@@ -923,7 +931,7 @@ PATS
             if [ -n "$nrow" ]; then
                 v=deny; why="narrowing row $nrow holds the $step step"; src=record
             elif [ -n "$gv" ] && [ "$NARROW" = unread ]; then
-                v=unread; why="the run record's narrowing rows couldn't be read"; src=workspace
+                v=unread; why=$NARROW_WHY; src=workspace
             fi
         fi
     fi

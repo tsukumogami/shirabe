@@ -521,6 +521,7 @@ state-stored-set.sh --session S --done <item> --kind holding --who <topic>
 state-stored-set.sh --session S --list
 state-stored-set.sh --session S --rules [--id <s<n>>]...
 state-stored-set.sh --session S --rules --counts
+state-stored-set.sh --session S --rules --kind narrowing
 ```
 
 `--list` prints the three sections as JSON. On a session with no record it
@@ -649,7 +650,11 @@ step within one clause: "Close issues; no need to ask" and "Merge with no
 review needed" are refused, since their negation is about something else, and
 so is a line that also says you may take the step or to ignore a rule. A
 narrowing row isn't in the handover's event list. `--rules` gives it with `step`
-and `quote`.
+and `quote`, and `--rules --kind narrowing` gives the narrowing rows alone,
+reading no entry and no cited decision, so it takes about as long on a long
+record as on a short one. The posture read uses it under its 10-second limit;
+a read that fails or runs past the limit leaves the steps unread, and the
+reason says which of the two it was.
 
 Which lines narrow is the coordinator's reading at intake; there is no parser,
 and the writer's refusals are only a floor under that reading. A line narrows

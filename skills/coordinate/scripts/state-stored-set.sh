@@ -33,6 +33,7 @@
 #   state-stored-set.sh --session S --list
 #   state-stored-set.sh --session S --rules [--id s<n>]...
 #   state-stored-set.sh --session S --rules --counts
+#   state-stored-set.sh --session S --rules --kind narrowing
 #   ... [--scope roadmap|discipline --name N --repo O/R
 #        --skip-session-checks]                                  (tests)
 #
@@ -472,6 +473,14 @@
 # plus the Run `rules` rows. It reads the record's Standing and Run sections
 # and no entry, and each cited decision as --rules does. --counts takes no
 # --id (64).
+# --rules --kind narrowing prints the narrowing rows alone, each the object
+# --rules prints for it, and no Run object. It reads the same two sections
+# and refuses the same records (65), but no entry, no cited decision and no
+# grant, so its time doesn't grow with the record's entries: a narrowing
+# row's Source is always `pinned`, so nothing outside the row says anything
+# about it. posture-read.sh reads the rows this way under a time bound
+# (shirabe#2987). --kind takes no other kind here, and neither --id nor
+# --counts goes with it (64).
 #
 # --work writes the next step for ITEM: with --kind holding, ITEM is a
 # holding's Unit and W its Worker, and the holding's first row also records W
@@ -675,7 +684,12 @@ case "$MODE" in
     done) [ -z "$BY$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage
           [ -z "$WHO" ] || [ "$KIND" = holding ] || usage ;;
     list) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
-    rules) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
+    rules) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage
+           case "$KIND" in
+               '') ;;
+               narrowing) [ -z "$RIDS" ] && [ "$COUNTS" = 0 ] || usage ;;
+               *) usage ;;
+           esac
            while IFS= read -r RID; do
                [ -z "$RID" ] || [[ $RID =~ ^s[1-9][0-9]*$ ]] || { echo "$PROG: --id takes a Standing id, s<n>" >&2; exit 64; }
            done <<EOF
@@ -980,6 +994,13 @@ rules_cited() {
     bash "$HERE/standing-provenance.sh" --record "$1" ${CITE_WRITER[@]+"${CITE_WRITER[@]}"} > "$WD/cited.json" < /dev/null \
         || lib_die2 "cannot read the decisions the record's rows cite"
 }
+# --kind narrowing leaves the other rows out here, once the record has passed
+# the schema whole and before anything is read for a row: no row left is
+# relayed or cites a decision, so no entry and no decision is read below.
+if [ "$MODE" = rules ] && [ "$KIND" = narrowing ]; then
+    jq '.standing = [(.standing // [])[] | select(.kind == "narrowing")]' "$WD/parsed.json" > "$WD/narrowing.json" \
+        && mv "$WD/narrowing.json" "$WD/parsed.json" || lib_die2 "jq failed"
+fi
 if [ "$MODE" = rules ]; then
     rules_cited "$WD/parsed.json"
 fi
@@ -1028,7 +1049,7 @@ if [ "$MODE" = rules ]; then
         . + rule_grants($f[0] + {answer: $a[0]})' "$WD/views.json" || lib_die2 "jq failed"
     # The Run rules rows' objects are printed after the grant read and never
     # join $WD/views.json, so none of them can trigger it or stand under it.
-    if [ -z "$RIDS" ]; then
+    if [ -z "$RIDS$KIND" ]; then
         jq -c -L "$HERE" 'include "state-schema"; (.run // [])[] | select(.key == "rules") | run_rule_view' "$WD/parsed.json" \
             || lib_die2 "jq failed"
     fi

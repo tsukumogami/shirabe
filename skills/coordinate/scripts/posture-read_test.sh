@@ -27,7 +27,9 @@
 # isn't on PATH, and every failed lookup (no niwa, a non-zero exit, empty or
 # malformed output, values outside niwa's vocabularies, a hang) and
 # not-dispatched and record-unusable reading as with no grant; the sealed
-# token and its detail, with source=grant on the steps the grant decided.
+# token and its detail, with source=grant on the steps the grant decided; the
+# narrowing rows of a 300-entry record read inside the default bound with no
+# entry read, and a read past the bound named as one.
 #
 # Usage: bash skills/coordinate/scripts/posture-read_test.sh
 set -uo pipefail
@@ -675,18 +677,37 @@ eq "a long record: its narrowing row holds the merge and the grant decides the r
 eq "  ... and its rows are read inside the default bound" "readable merge:deny close:permit teardown:confirm release:permit" "$got"
 eq "  ... by no read of an entry" 0 "$(grep -c 'record/entries' "$KOTO_STORE/calls")"
 eq "  ... and none of a decision" 0 "$(grep -c '^decisions' "$KOTO_STORE/calls")"
+# Ended, the same row on the same record holds nothing.
+db_init # the write asks for the repository's visibility
+RS_SESSION=$LONG bash "$HERE/state-stored-set.sh" --scope roadmap --name plugin-system --repo "$REPO" --skip-session-checks --end s3 --by "the human" > /dev/null 2> "$T/end.err"
+eq "  ... and once the row is ended the grant decides the merge too" \
+    "0 readable merge:permit close:permit teardown:confirm release:permit" "$? $(read_s "$LONG")"
 LONGN=coordinate-plugin-system-20260926T092100Z
 long_run "$LONGN" "[$(rrow s1 approval "" "")]"
 eq "a long record with a relayed row and no narrowing row leaves the grant to decide" \
     "readable merge:permit close:permit teardown:confirm release:permit" "$(KOTO_CALL_DELAY=0.1 read_s "$LONGN")"
-# A narrowing row can't be a relayed one: the record refuses it, so the rows
-# stay unread, never read as none.
+# A narrowing row whose Source isn't `pinned` (a relayed one's is empty) and
+# rows that don't parse are refused by the record, and a failed get isn't an
+# answer: the rows stay unread, never read as none.
 BADN=coordinate-plugin-system-20260926T092200Z
+UNREAD="unread merge:unread close:unread teardown:confirm release:unread the run record's narrowing rows couldn't be read"
+bad_rows() { # bad_rows <label>: $T/standing.bad as the record's rows
+    koto context add "$BADN" record/standing < "$T/standing.bad"
+    eq "$1 leaves the steps unread" "$UNREAD" "$(read_s "$BADN") $(jq -r .steps.merge.why "$T/d.json")"
+}
 run_with "$BADN" "[$(nrow s1 merge "Keep merges for the dispatcher.")]"
-jq -c '.[0].source = "" | .[0].relayed_by = "the process owner"' "$KOTO_STORE/context/$BADN/record/standing" > "$T/standing.bad"
-koto context add "$BADN" record/standing < "$T/standing.bad"
-eq "a relayed narrowing row, which the record refuses, leaves the steps unread" \
-    "unread merge:unread close:unread teardown:confirm release:unread" "$(read_s "$BADN")"
+cp "$KOTO_STORE/context/$BADN/record/standing" "$T/standing.good"
+jq -c '.[0].source = "" | .[0].relayed_by = "the process owner"' "$T/standing.good" > "$T/standing.bad"
+bad_rows "a relayed narrowing row"
+jq -c '.[0].source = "decision coordinate-roadmap-rules-20261001T100000Z 000000000007"' "$T/standing.good" > "$T/standing.bad"
+bad_rows "a narrowing row citing a decision"
+printf '[{"standing":"s1","kind":"narr' > "$T/standing.bad"
+bad_rows "a record whose rows don't parse"
+koto context add "$BADN" record/standing < "$T/standing.good"
+printf '#!/bin/sh\ncase "$*" in "context get "*record/standing*) exit 3 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/no-rows"
+chmod +x "$T/no-rows"
+eq "a rows read koto fails leaves the steps unread" "$UNREAD" \
+    "$(KOTO_BIN="$T/no-rows" read_s "$BADN") $(jq -r .steps.merge.why "$T/d.json")"
 # A rows read past the bound holds the steps as a failed one does, and its
 # why says it ran out of time.
 printf '#!/bin/sh\ncase "$*" in *record/standing*) sleep 6 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/slow-rows"
