@@ -744,8 +744,10 @@ work to keep. The brief still carries its inline files in koto. It doesn't
 carry a file it names by reference, and by default niwa may delete one in the
 job's scratch directory along with the session. Copy such a file somewhere
 durable, or name it in niwa's own record, which can also hold the whole
-instance: see "The keep record" in niwa's
-`docs/guides/ephemeral-session-instances.md`.
+instance. Neither lasts forever: niwa keeps a named file for a limited time
+after it removes the instance, and a hold ends once someone works in the
+session again after the record's `written_at`. See "The keep record" in
+niwa's `docs/guides/ephemeral-session-instances.md`.
 
 If an instance is already kept this way, look at its `.niwa/keep.json` before
 you change it:
@@ -754,11 +756,15 @@ you change it:
   `reason`. Someone else wrote a record there first, and an earlier version of
   this script may have replaced its `protects` and `files`. Ask whoever wrote
   it, then correct it to niwa's format. If it held the instance, put
-  `"protects": ["instance"]` back, or the hold is lost.
+  `"protects": ["instance"]` back and set `written_at` to the current time.
+  With an older time, niwa treats the hold as ended if someone has worked in
+  the session since.
 - **It has only this script's fields**, and `written_by` is
-  `handoff-brief.sh`. Check that you no longer need the instance or any file
-  under `files` with `"inline": false`, then delete the record. niwa judges
-  the instance without it from then on.
+  `handoff-brief.sh`. Before you delete it, check that you no longer need the
+  instance, any file under `files` with `"inline": false`, or anything else in
+  the job's scratch directory. niwa keeps all of that scratch while a record
+  is there. Once the record is gone, niwa judges the instance without it, and
+  by default it may delete the scratch.
 
 The record is a JSON object. These are the fields the script owns:
 
@@ -836,7 +842,9 @@ session as working again:
   `protects` unless the record's `files` names a by-reference file, and
   leaves `files` as written, since the named files stay named after the work
   resumes. If the record write fails, `resume` exits 2 and puts
-  `brief/resumed` back as it was.
+  `brief/resumed` back as it was. A record with a `schema` field is refused
+  as `write` refuses it, and nothing is stored; run `resume` with no record
+  path to mark the session.
 
 The record isn't deleted to void a hold: that would drop the named files.
 

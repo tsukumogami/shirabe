@@ -208,8 +208,8 @@ the reasoning and the files named.
   states. That stretch is being redesigned for #1230, and placement waits for
   that design. Writing a brief outside a work-on run isn't held by it.
 - The remover, the kept set, the move of named files into it at a reap, and
-  the command that says a unit is over. This feature only writes what they
-  read.
+  the command that says a unit is over. This feature writes only its own
+  brief and keep record, which a cleanup tool has to be built to read.
 - Build cleanup at the end of a run, and how long transcripts live.
 
 ## References

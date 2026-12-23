@@ -965,6 +965,15 @@ check "with no record path the same brief is stored" '[ "$rc" -eq 0 ] && kk cont
 OUT=$(WR_KS=run-schema rs --keep-record "$OTHER" 2>&1); rc=$?
 check "resume on that record exits 1, the record and brief/resumed untouched" \
     '[ "$rc" -eq 1 ] && cmp -s "$OTHER" "$B/other.json.before" && ! kk context exists run-schema brief/resumed >/dev/null'
+check "  naming the schema, with no lock left" 'grep -qF "niwa.keep/v1" <<<"$OUT" && [ ! -e "$OTHER.lock" ]'
+# The field's presence is what refuses, not its value.
+mk_session run-null-schema || exit 1
+NULL_SCHEMA="$REC_DIR/null-schema.json"
+printf '{"schema":null,"protects":["instance"]}\n' >"$NULL_SCHEMA"
+cp "$NULL_SCHEMA" "$B/null-schema.json.before"
+OUT=$(WR_KS=run-null-schema wr --event park --reasoning "$SCR/reasoning.md" --keep-record "$NULL_SCHEMA" 2>&1); rc=$?
+check "a null schema is refused too, record untouched, no brief/ key" \
+    '[ "$rc" -eq 1 ] && grep -qF "(schema: " <<<"$OUT" && cmp -s "$NULL_SCHEMA" "$B/null-schema.json.before" && no_brief_keys run-null-schema'
 
 echo "== record paths that are refused write no brief/ key =="
 mk_session run-recref || exit 1

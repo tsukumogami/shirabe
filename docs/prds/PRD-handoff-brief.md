@@ -214,8 +214,9 @@ states them.
   record's `files` (path, sha256, bytes), `brief` (koto session and key of the
   brief just written), `unit`, `written_by`, `written_at` and `protects`; the
   brief renders its list from the record and holds none of its own, and other
-  writers' fields stay intact. The rest of this requirement applies where a
-  record path is given. A park writes a hold; a resume mark voids that
+  writers' fields stay intact. An existing record with a `schema` field is in
+  another tool's format: the script refuses it, leaves it as it was and stores
+  nothing. The rest of this requirement applies where a record path is given. A park writes a hold; a resume mark voids that
   hold but not the named files (R7). A brief at a
   run's end, or from a session that stops because it can't continue or is
   deliberately replaced, writes a preserve instruction when it names files.
@@ -449,8 +450,11 @@ unique string the test plants.
   `instance`. A park naming one inline file writes `protects` including
   `instance`; after a resume mark, `protects` drops
   `instance` and the `files` entry is unchanged, while a park that also names a
-  file by reference keeps `instance`. The remover acting on these waits on the
-  remover. (R5, R6, R7)
+  file by reference keeps `instance`. Acting on these is up to a cleanup tool
+  built to read the record. (R5, R6, R7)
+- [ ] `write` and `resume` given an existing record with a `schema` field,
+  whatever its value, refuse, leave the record byte-identical and store
+  nothing. (R5)
 - [ ] For a scratch file created one second after the brief, and one whose
   mtime is set back before the brief while its ctime falls after it, the
   brief's recorded time sorts before the later of mtime and ctime. Changing a
@@ -651,8 +655,9 @@ first tasks, not left open:
 - A file that existed at the brief and that the session wrongly left unnamed
   is removed at the reap. The checks are mechanical; what to name is the
   model's choice. Accepted untested.
-- Until the kept set exists, a file named by reference keeps its unit and
-  can't reach a session on another host.
+- Until the kept set exists, a file named by reference can't reach a session
+  on another host, and keeps its unit only where a cleanup tool reads the keep
+  record.
 - Reasoning is lost across a compaction too: what survives is the summary,
   the note and the record. A session that didn't keep its note current
   resumes from a summary that says so (R17), not from what it knew.

@@ -270,8 +270,7 @@ unless a named file is by reference, and leaves `files` as written (R7).
 - **A fixed record path inside the workspace manager's directory.** The
   earlier design's choice. Rejected: the script would read and write a file
   in another tool's directory, in a format that tool owns, which ties the two
-  together. A workspace that wants the record there names that path in its
-  own configuration.
+  together.
 - **Recognizing the instance by a workspace manager's marker directory.**
   Rejected for the same reason; the caller names the root, and the script
   checks only that it encloses the current directory and sits above the
@@ -1042,8 +1041,8 @@ reference states each.
   session, even in a workspace with no profiles.
 - A session whose window is set this way can't change it, since the setting
   beats every other compaction control.
-- A named file over 256 KiB keeps its unit and can't cross hosts until the
-  kept set exists.
+- A named file over 256 KiB can't cross hosts until the kept set exists, and
+  keeps its unit only where a cleanup tool reads the keep record.
 - Sessions at the workspace root get no window in v1.
 
 ### Mitigations
