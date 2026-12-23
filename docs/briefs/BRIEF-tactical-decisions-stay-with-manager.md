@@ -40,7 +40,7 @@ evidence for than the session that asked it, and finished work waits until
 they do.
 
 Nobody in the chain is misbehaving. A manager that holds the merge grant is
-told by its generated brief to wait for its coordinator's message before it
+told by its generated brief to wait for word from its director before it
 merges anything. The role lists say a director verifies what reaches the
 owner, but not that some questions shouldn't reach the owner at all. The
 question procedure lists the grounds for going up without first saying which
@@ -59,7 +59,7 @@ when the gate refuses a worker a step, nothing says whether its coordinator
 should run that step or send it up (#2956), so coordinators guess, and one
 wrong guess is a way around the gate.
 
-There's a real line underneath all this. Some questions do need a person: a
+There's a real line underneath these cases. Some questions do need a person: a
 credential, a step reserved to the owner, a judgment only the owner can make.
 Today those arrive mixed in with the lane's own decisions, and the queue
 gives the owner no way to tell them apart.
@@ -130,9 +130,9 @@ what the feature is for, the question would have gone past the manager.
 
 ### The gate refuses a worker's step
 
-A worker is refused a step and reports the refusal. Its coordinator reads its
-own authority afresh. If that names the step for that repository, the
-coordinator runs it and quotes the refusal in its report. If it doesn't, the
+A worker is refused a step and reports the refusal. Its manager reads its own
+authority afresh. If that names the step for that repository, the manager
+runs it and quotes the refusal in its report. If it doesn't, the
 step goes up with the refusal attached, and nobody tries another route.
 
 ## Scope Boundary
