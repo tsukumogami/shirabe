@@ -418,7 +418,7 @@ if snap_load opwait; then
     rm -f "$T/slow-entries"
     eq "  ... as off-path-closed" off-path-closed "$(ctx coord/record_confirm.json | jq -r .verdict)"
     # koto's log says the other 400 were written before the check.
-    eq "  ... having read one of the 401 entries" "record/entries/000401" "$(paste -s -d ' ' "$T/entry-reads")"
+    eq "  ... having read one of the 401 entries" "record/entries/000401" "$(cat "$T/entry-reads")"
 fi
 
 echo "== a pull request that changes after the write: record_conflict, and the write withdrawn =="
