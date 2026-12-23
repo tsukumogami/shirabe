@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: In Progress
+status: Done
 problem: |
   The person who runs a fleet of agent sessions, arranged as a top coordinator,
   managers and workers across more than one machine, cannot list from any one
@@ -20,7 +20,7 @@ upstream: docs/briefs/BRIEF-fleet-pending-scope.md
 
 ## Status
 
-In Progress
+Done
 
 ## Problem Statement
 
@@ -327,6 +327,11 @@ depth three (coordinator, manager, worker) and a second tree on the same machine
   pending questions at the top coordinator (expected: all five), at the machine 2
   lane's manager (expected: the three from its lane), and at the machine 2 worker
   (expected: its own two), and each list matches its expected list exactly.
+  Run on 2026-12-22 on one machine, after the owner dropped the second: all three
+  lists matched. The owner typed the command one level above the tree rather than
+  in the three sessions, and accepted that as the check. Their first try listed
+  no questions (#2942); a second read, at that session's anchor, listed all five.
+  The [record](../measurement/fleet-pending-live-proof/README.md) has the details.
 
 ## Out of Scope
 

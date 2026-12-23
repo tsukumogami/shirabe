@@ -151,8 +151,10 @@ A hook uses an entry only when all of these hold:
   `compaction/note.md`, the branch `[A-Za-z0-9._/-]{1,200}` with no `..` and
   no leading `-` or `/` (so no control character), the pull request a GitHub
   pull request URL or `none`, and each `skill:` line a skill name, arguments
-  from a fixed character set and a `SKILL.md` path in a plugin's layout, with
-  the skills of one plugin under one plugin root and at most eight skills;
+  from a fixed character set (letters, digits and `. _ / = : @ + , # -`,
+  where `#` carries a dispatched worker's `--issue=<owner>/<repo>#<n>`) and
+  a `SKILL.md` path in a plugin's layout, with the skills of one plugin
+  under one plugin root and at most eight skills;
 - where `KOTO_SESSION` is set, the entry's koto session equals it.
 
 An entry that fails any of these is treated as no entry at all, and the hooks

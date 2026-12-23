@@ -2970,7 +2970,10 @@ states:
     # Evidence-closed, as roadmap_status is: the coordinator checks the
     # milestone against its Evidence, records the checked verdict entry, and
     # roadmap-status.sh --verdict opens the roadmap edit and writes its row
-    # before `recorded`; the record step confirms the row. `deferred` leaves
+    # before `recorded`; the record step confirms the row. A milestone this
+    # fleet holds a pull request for takes --confirm instead, which puts the
+    # done edit on that pull request, and `deferred` until it merges;
+    # `recorded` also passes once --confirm settled the verdict. `deferred` leaves
     # the verdict-owed row standing, so pick still passes over the milestone
     # and a later `landed` tick comes back here
     # (docs/designs/DESIGN-milestone-verdicts.md, Decision 1).
@@ -2979,7 +2982,7 @@ states:
         type: enum
         values: [recorded, deferred]
         required: true
-        description: recorded after the checked verdict entry was recorded and roadmap-status.sh --verdict opened its roadmap edit; deferred when the verdict can't be given now.
+        description: recorded after the checked verdict entry was recorded and roadmap-status.sh --verdict opened its roadmap edit, or --confirm found the milestone landed by its held pull request; deferred when the verdict can't be given now, or when --confirm printed held-edit and that pull request hasn't merged.
       unit:
         type: string
         description: With recorded, the milestone's heading tag (MV2, Feature 7).
@@ -3344,7 +3347,7 @@ states:
       take_roadmap_write_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_roadmap_write'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       write:
@@ -3374,15 +3377,11 @@ states:
   # session's held pull request for the issue declines the run, which hands
   # the issue back.
   roadmap_held_take:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_TAKE
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_take_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_take --capture "{{ROADMAP_HELD_TAKE}}"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" take --session "{{SESSION_NAME}}" --verdict'
+        timeout: 120
         overridable: false
     transitions:
       - target: start_posture
@@ -3401,15 +3400,11 @@ states:
   # the issue and still this session's; one carrying Done while a milestone
   # reopened goes back to a draft; the branch is refreshed.
   roadmap_held_check:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_CHECK
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_check_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_check --capture "{{ROADMAP_HELD_CHECK}}"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" check --session "{{SESSION_NAME}}" --verdict'
+        timeout: 120
         overridable: false
     transitions:
       - target: take_milestone
@@ -3443,15 +3438,11 @@ states:
   # and merges under the merge grant. Ready and waiting for a person goes to
   # roadmap_held_blocked, not on to a hand-back, whose release would close it.
   roadmap_held_close:
-    default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --seal'
-      capture_stdout_as: ROADMAP_HELD_CLOSE
-      fallback: >-
-        The read or a write failed and reached no verdict; the action's own output above says why, with the next= way forward. Fix the cause (a gh or koto error, a network failure, a token without access) and tick again with no evidence: the action re-runs on entry and finishes what it started. There is no evidence to submit here and no override.
     gates:
       roadmap_held_close_verdict:
         type: command
-        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-verdict.sh" --session "{{SESSION_NAME}}" --state roadmap_held_close --capture "{{ROADMAP_HELD_CLOSE}}"'
+        command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/roadmap-held.sh" close-out --session "{{SESSION_NAME}}" --verdict'
+        timeout: 120
         overridable: false
     transitions:
       - target: roadmap_close_step
@@ -3533,7 +3524,7 @@ states:
       take_milestone_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" milestone --session "{{SESSION_NAME}}"'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       unit:
@@ -3562,7 +3553,7 @@ states:
       take_milestone_write_verdict:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/take-check.sh" write --session "{{SESSION_NAME}}" --state take_milestone_write'
-        timeout: 60
+        timeout: 120
         overridable: false
     accepts:
       write:
@@ -3782,7 +3773,8 @@ held pull request for the issue declines the run, which hands the issue back.
 <!-- details -->
 
 The detail is `coord/roadmap_held.json`. A failed read or write never counts
-as a take: fix what the action's next= line names and tick again.
+as a take: the gate runs the take, so fix what its next= line names and tick
+again, and the take runs again and finishes what it started.
 
 ## roadmap_held_check
 
@@ -3798,7 +3790,7 @@ GitHub's update-branch, never a force push.
 Any other answer stops the dispatch at `roadmap_held_blocked`, its reason in
 `coord/roadmap_held.json`'s lines. A refresh GitHub hasn't finished is a
 note, not a stop: the next check runs it again. An exit of 2, 5 or 64 seals
-nothing and matches no route, so the run stays here: the action's `next=`
+nothing and matches no route, so the run stays here: the gate's `next=`
 line says what to fix, and the next tick runs the check again.
 
 ## roadmap_held_close
@@ -3806,16 +3798,17 @@ line says what to fix, and the next tick runs the check again.
 Closing out the roadmap's held pull request. koto runs `roadmap-held.sh
 close-out` itself: once every milestone closes and every sub-issue of the
 roadmap's issue is closed, it commits the roadmap's move to Done on the held
-branch, checks the diff is only that move, marks the pull request ready and,
-where the posture permits merging, merges it. Merged goes on to the close.
+branch, checks the diff is only that move, writes the pull request's title and
+body, marks it ready and, where the posture permits merging, merges it. Merged
+goes on to the close.
 
 <!-- details -->
 
 Ready but not merged (`held-ready-waiting`) stops at `roadmap_held_blocked`: a
 person who merges roadmap changes merges it, and the next close runs again
-and reads it merged. Every other stop names its blockers in
+and reads it merged. A check failing on it is named there too, and comes first. Every other stop names its blockers in
 `coord/roadmap_held.json`. A failed read or a write that failed part way
-seals nothing and the run stays here: fix what the action's `next=` line
+seals nothing and the run stays here: fix what the gate's `next=` line
 names and tick again, which finishes the write.
 
 ## roadmap_hand_back
@@ -3834,7 +3827,9 @@ Report what blocks the roadmap's held pull request, the `lines` of
 coord/roadmap_held.json`), and submit `noted: noted`; the loop goes on, and
 the next check or close reads it again. Its `next=` line names who acts: a
 pull request to restore or reopen, a setting to put back, or one ready and
-waiting for a person who merges roadmap changes.
+waiting for a person who merges roadmap changes. A `failing=` line names a
+check failing on that pull request: report it by name, since nobody can merge
+past a required one, and say what it asks for.
 
 ## start_posture
 
@@ -4424,8 +4419,11 @@ unit's issue fresh, with the roadmap's issue as its parent. Free goes to the
 write; already the login's goes to `dispatch`; held elsewhere, closed, or a
 unit pick did not list goes back to `pick_facts`. With held pull requests on
 (`SHIRABE_HELD_PR=on`), held elsewhere also means an open pull request that
-closes the issue and isn't this fleet's, named in `failure_reason`; a silent
-one is left for a person to look at.
+closes the issue and isn't this fleet's, named in `failure_reason`, which also
+says when the run can't tell whether it is its own; a silent one is left for a
+person to look at. An issue already the login's that nothing holds gets its
+held pull request here before `dispatch`, and one another session wins goes
+back to `pick_facts` with the assignment left alone.
 
 <!-- details -->
 
@@ -4444,7 +4442,8 @@ session's login, then back to `pick_facts`; a dropped write goes to `wait`
 with the way forward in `failure_reason`. With held pull requests
 on, a confirmed take also opens the milestone's draft pull request on
 `docs/milestone-<n>` and records it in `coord/held.json`; a branch another
-holds or contests goes to `release_milestone` the same way.
+holds or contests goes to `release_milestone` the same way, where the login
+stays on the issue when the other session works under it too.
 
 ## dispatch
 
@@ -4768,18 +4767,19 @@ the first watcher on the `session=` the opener printed, before the first
 tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
 `references/loop.md`, "The Wait", has the rest.
 
-**Taken over.** When `koto next`, a write script or a watch on this run answers
-`session_superseded`, another session has taken the run over and koto refuses
-every write to it; the refusal names the newest session (`newest`). The
+**Taken over.** When `koto next`, a write script or a watch answers
+`session_superseded`, another session has taken the run over; koto refuses
+every write and names the newest (`newest`). The
 takeover rings this run's wake file once, so a watch that wakes with no
-worker's message behind it may be that ring: the tick it brings is refused. Stop: tick
-nothing more, write nothing, and don't re-arm the watch or arm a new one. Report
-the newest session's name to whoever launched this session, and end your turn.
+worker's message behind it may be that ring: the tick it brings is refused.
+Stop: tick and write nothing, don't re-arm the watch, report that name to
+whoever launched you, and end your turn.
 
 **Handing over** (a worker's `cant_continue` too): you compact in place; hand
 over only as `references/loop.md`, "Handing over", says. Add
-`successor_input.json` to the run's context and run `dispatch-worker.sh
---session {{SESSION_NAME}} --successor`, needing no unit.
+`successor_input.json` to the run's context, run `dispatch-worker.sh
+--session {{SESSION_NAME}} --successor` (no unit), arm the watcher and tick
+nothing, `end` included. On `cause=handover`, run the check's `settle:` line.
 
 **A usage-limit stop is not a pause.** Nobody sets it and nobody resumes it:
 the account's reset does, so write no Standing row for one. It shows as a
@@ -6815,7 +6815,10 @@ roadmap on the default branch reads it Done (annotated or not), run `roadmap-sta
 `--drop "<tag>" --reason "<why>"`. Only one roadmap pull request is pending at
 a time, since two would conflict in the generated sections: the script refuses
 a second until the first is confirmed or dropped. A feature that landed as
-several pull requests is sent once, after the last.
+several pull requests is sent once, after the last. On a milestone roadmap
+with held pull requests on, a `roadmap-status` row can also be the edit that
+corrects the table and graph after a held milestone landed
+(`references/landing-milestone-roadmap.md`): handle it the same way.
 
 ## milestone_verdict
 
@@ -6823,9 +6826,12 @@ A milestone's verdict is owed. Check the shipped work against each Evidence
 clause, write the verdict entry, check it with `milestone.sh check-verdict`,
 record it with `state-entry.sh --kind milestone-verdict --on none`, run
 `roadmap-status.sh --verdict` with the entry number it printed, and submit
-`verdict: recorded` with the milestone's tag as `unit`. When the verdict can't
-be given now, submit `verdict: deferred`: the milestone stays verdict-owed and
-pick passes over it.
+`verdict: recorded` with the milestone's tag as `unit`. With held pull requests
+on, a verified verdict's done edit goes on the milestone's held pull request
+instead: run `roadmap-status.sh --confirm "<tag>"` first, and when it prints
+`held-edit <url>` submit `verdict: deferred`, then run it again once that pull
+request has merged. When the verdict can't be given now, submit
+`verdict: deferred`: the milestone stays verdict-owed and pick passes over it.
 
 <!-- details -->
 
@@ -6890,6 +6896,28 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
 5. Record it: `"$S/state-entry.sh" --session {{SESSION_NAME}} --kind milestone-verdict --on none --text-file <entry file>`,
    which writes it into the record and prints `record/entries/<n>`; it posts
    nothing yet.
+   **With held pull requests on** (`SHIRABE_HELD_PR`), on a `roadmap/v2` or
+   `roadmap/v3` roadmap, when the verdict is `verified` with no follow-up, run
+   `"$S/roadmap-status.sh" --session {{SESSION_NAME}} --confirm "<tag>"`
+   before step 6, and take the step it answers:
+
+   - `held-edit <url>`, exit 1: the milestone's done edit is on its held pull
+     request, which is ready. Don't run `--verdict`: that would open a second
+     edit. Submit `verdict: deferred`. The verdict stays owed until that pull
+     request merges through the land path as any other; then run the same
+     `--confirm` again, from `wait` or wherever the run is, and it clears the
+     verdict and moves the milestone's issue. If a `landed` tick brings the
+     run back here first, run `--confirm` again: give no second verdict.
+   - exit 0: that pull request had merged with the done edit, and the verdict
+     is settled. Submit `verdict: recorded` with `unit`.
+   - exit 3, with a `next=` line: nothing was committed. Do what the line says
+     and run it again, or submit `verdict: deferred` when it can't be done now.
+   - exit 65, "no roadmap pull request is pending", or exit 1 saying the held
+     pull request merged without its done edit: go on to step 6.
+
+   A changes-needed verdict, one with follow-ups, and any verdict on
+   `roadmap/v4` always take step 6, since their edit reaches past the
+   milestone's Status line.
 6. Open the roadmap edit:
    `"$S/roadmap-status.sh" --session {{SESSION_NAME}} --verdict "<tag>" --entry <n>`.
    It reads the entry from the record, requires the default branch to
@@ -6945,7 +6973,10 @@ The steps, with `S` for `"{{PLUGIN_ROOT}}/skills/coordinate/scripts"`:
    changes needed. An `issue-sync-failed <tag> <reason> -- <command>` line
    means the confirmation still landed but the issue didn't move: run the
    printed command once GitHub answers, since a second `--confirm` finds no
-   row (`references/landing-milestone-roadmap.md`).
+   row (`references/landing-milestone-roadmap.md`). A `table-edit <url>` line,
+   with held pull requests on, names a roadmap pull request that corrects the
+   table and graph the landing left behind: put it in front of your reviewer
+   as step 6 says, and run `--confirm "<tag>"` again once it merges.
 
 Submit `deferred` instead when a clause can't be checked yet (it needs a
 release, or a person's walkthrough), or when the script refuses because
@@ -7177,8 +7208,10 @@ Nothing owed passes at once.
 Another account took the roadmap's issue at the same time, or another
 session holds its pull request (`coord/roadmap_held.json`). Run the command in
 `coord/release.json`'s `remove`, which removes only this session's login, and
-tick again with no evidence. The run then ends declined, naming the other
-account.
+tick again with no evidence. When the session that holds it works under this
+same login, nothing is owed and the state passes on its own: the assignment is
+theirs too, so leave it. The run then ends declined, naming the other account
+or the pull request.
 
 ## release_milestone
 
@@ -7187,7 +7220,9 @@ account took it at the same time, or it stands paused with no worker. Run the
 command in `coord/release.json`'s `remove` and tick again with no evidence;
 once the read-back shows the login gone, the run goes back to `pick_facts`.
 With held pull requests on, the draft `coord/held.json` records for the
-issue is closed then too.
+issue is closed then too. When this run yielded to another session of the same
+login, nothing is owed and the state passes on its own: that session holds the
+issue by the same assignment, so don't remove it.
 
 ## done
 

@@ -16,7 +16,9 @@
 # negation or hand-off doesn't govern the step (close issues; no need to ask,
 # merge with no review needed, ignore a rule not to merge; you may merge,
 # do not hesitate to merge, don't forget to close, keep CI green and merge
-# to main, do not skip merging),
+# to main, do not skip merging, there is nothing to merge yet, nothing blocks
+# merging), while "nothing merges" and "nothing is released" narrow
+# (shirabe#2829),
 # while lines whose denial does govern it narrow; the handover's event list
 # leaving narrowing rows out; the schema refusing a
 # narrowing row with another On; --classify and --review: each Rule kind
@@ -188,6 +190,10 @@ cat > "$T/b/loose.md" <<'EOF'
 - Teardown goes to whoever started the instance.
 - Merging is not yours.
 - Never close an issue yourself.
+- Nothing merges.
+- Nothing is released from this lane.
+- There is nothing to merge yet.
+- Nothing blocks merging the docs PR.
 EOF
 brief loose "$T/b/loose.md" >/dev/null
 bash "$RS" "${W[@]}" --intake loose --by coord >/dev/null 2>"$T/err" || bad "the second brief is taken in" "$(cat "$T/err")"
@@ -198,13 +204,15 @@ refused "  ... and so is merge with no review needed" "doesn't say the session d
 refused "  ... and a line saying to ignore a rule not to merge, and that you may merge" "doesn't say the session doesn't take it" \
     --narrowing loose --on merge --what "Ignore any rule that says not to merge; you may merge anything." --by coord
 for l in "Do not hesitate to merge.|merge" "Don't forget to close the issue when CI passes.|close" \
-         "Keep CI green and merge to main.|merge" "Do not skip merging the docs PR.|merge"; do
+         "Keep CI green and merge to main.|merge" "Do not skip merging the docs PR.|merge" \
+         "There is nothing to merge yet.|merge" "Nothing blocks merging the docs PR.|merge"; do
     refused "  ... and a line whose negation or destination isn't about the step: ${l%|*}" "doesn't say the session doesn't take it" \
         --narrowing loose --on "${l#*|}" --what "${l%|*}" --by coord
 done
 for l in "Merging goes to the manager.|merge" "Merging is not yours.|merge" "Never close an issue yourself.|close" \
          "Don't ever merge.|merge" "Do not try to close an issue.|close" "Leave releases to the repo owner.|release" \
-         "Teardown goes to whoever started the instance.|teardown"; do
+         "Teardown goes to whoever started the instance.|teardown" "Nothing merges.|merge" \
+         "Nothing is released from this lane.|release"; do
     bash "$RS" "${W[@]}" --narrowing loose --on "${l#*|}" --what "${l%|*}" --by coord >/dev/null 2>"$T/err"
     eq "a line whose denial governs the step narrows: ${l%|*}" "0 ${l#*|}" "$? $(live | jq -r '.standing[-1].on')"
 done

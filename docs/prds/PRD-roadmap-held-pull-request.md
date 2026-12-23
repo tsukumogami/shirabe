@@ -181,13 +181,16 @@ success.
 **R3. A roadmap held elsewhere is declined.** When a closing pull request of
 the roadmap's issue isn't listed as held in the fleet's record, the manager
 declines the roadmap, prints the pull request's URL, and drives nothing: it
-assigns nothing, opens nothing, and dispatches nothing. A closed, unmerged
-pull request doesn't hold the roadmap.
+assigns nothing, opens nothing, and dispatches nothing. A manager that had
+already assigned the issue when it lost the race removes its login only when
+the holder is another account: on a shared login the assignment is the
+holder's too. A closed, unmerged pull request doesn't hold the roadmap.
 
 **R4. A roadmap held by this fleet is resumed.** When the fleet's record
 lists a closing pull request of the roadmap's issue as held, a manager of
 that fleet keeps holding it and opens no second one. A successor that takes
-over the run inside the same fleet inherits the held pull request this way.
+over the run, or that a start opens carrying its record, stays in the same
+fleet and inherits the held pull request this way.
 
 **R5. Two managers that take a roadmap at once settle it.** The manager
 reads the issue's closing pull requests again right after opening its own
@@ -208,7 +211,10 @@ opened from one commit that changes no file. Its title, body, branch name
 and commit messages contain none of the content the per-unit work forbids:
 no HTML comment, none of the words shirabe, koto or niwa, no run, session or
 fleet identifier, and no `key=value` line. Until R10 its diff against the
-default branch is empty.
+default branch is empty. The early title and body are replaced before it, or
+a milestone's held pull request, is marked ready: a Conventional Commits
+title, and a body that says what the pull request does, keeps the closing
+line, and has the `---` separator. Text a person already wrote there stays.
 
 **R8. Progress lands while the roadmap is held.** A milestone's status on the
 default branch changes only through its checked verdict, never through a
@@ -217,10 +223,15 @@ milestone's held pull request merges, beside the roadmap's held pull request
 in the same repository; the manager's other roadmap edits (a reopen, a drop)
 keep landing as their own pull requests. All of them merge while the
 roadmap's held pull request is open. The roadmap's held pull request never
-carries a milestone's status, Delivered line, Progress row or any other
-milestone edit: it changes only the roadmap's own status, and a milestone's
-held pull request changes only that milestone's section, so neither can
-conflict with the other.
+changes a milestone's section: it changes the roadmap's own status and, at
+close-out, the table, graph and Progress rows that repeat each milestone's
+status, and a milestone's held pull request changes only that milestone's
+section, so neither can conflict with the other. Two milestones can be in
+flight at once: one landing first never blocks the other's done edit.
+The table and graph on the default branch agree with the milestones' Status
+lines soon after each landing: the confirmation that finds a milestone's held
+pull request merged opens a roadmap pull request correcting them when they're
+behind.
 
 **R9. The held pull request stays mergeable.** Before each dispatch, and
 again at close-out just before R10's commit, the manager merges the default
@@ -239,7 +250,8 @@ Dropped milestone's issue as not planned, so an all-Dropped roadmap still
 qualifies) and no roadmap edit is pending does the
 manager commit the
 roadmap's own move to Done onto the held pull request's branch and mark the
-pull request ready. Its diff is then that move and nothing else. It merges
+pull request ready. Its diff is then that move and the roadmap's table and
+graph brought in line with its milestones, and nothing else. It merges
 through the same merge-last step the capstone pull request takes: merged
 only at the head it was checked at, by a merge commit or a squash, never a
 rebase. The manager merges it only when the run holds a recorded merge grant
@@ -374,6 +386,14 @@ record file.
   both milestone issues are closed, and the roadmap's held pull request is
   open, its diff still empty, with GitHub's merge state not
   `DIRTY` and no failing required check.
+- [ ] With two milestones in flight, the second one's done edit goes on its
+  held pull request after the first has landed, and merging it leaves both
+  done on the default branch.
+- [ ] After a milestone's held pull request merges and its landing is
+  confirmed, a roadmap pull request corrects the table and graph, and the
+  finished roadmap shows no landed milestone as "Not started".
+- [ ] A coordinator following the verdict step's own words takes a held
+  milestone from its landing back to waiting with no forced transition.
 - [ ] With every milestone at Done on the default branch but one milestone's
   held pull request still open, close-out refuses, names that pull request,
   and writes nothing.
@@ -387,11 +407,20 @@ record file.
   edit, refuses, names each milestone or edit, and changes nothing; with all
   milestones Dropped it proceeds.
 - [ ] When every milestone closes, close-out leaves the held pull request
-  ready with a diff that is only the roadmap's status move to Done; once it
+  ready with a diff that is only the roadmap's status move to Done, with the
+  table and graph corrected when they were behind; once it
   merges, the roadmap on the default branch reads Done and the roadmap's
   issue is closed.
+- [ ] When close-out marks the held pull request ready, its title passes a
+  Conventional Commits check and its body passes `shirabe validate --pr-body`
+  and still closes the roadmap's issue.
+- [ ] A milestone whose held pull request still has its early title or body
+  isn't marked ready: the confirm commits nothing and says what to write.
+- [ ] Close-out whose pull request doesn't show the Done commit yet waits for
+  it and never reports its own commit as someone else's change.
 - [ ] Without a recorded merge grant, close-out leaves the pull request ready
-  and unmerged and prints that it waits for whoever merges roadmap changes.
+  and unmerged and prints that it waits for whoever merges roadmap changes,
+  after naming each check that is failing on it.
 - [ ] A reopen that lands while the held pull request is ready leaves it in
   draft with an empty diff, and the manager's next dispatch still runs.
 - [ ] A required check made to fail on the Done commit leaves the held pull
@@ -417,6 +446,11 @@ record file.
 - [ ] A hand-back made to fail after unassigning and before closing the
   pull request, run again, ends with the pull request closed and released and
   no other change.
+- [ ] A run started on a roadmap nobody holds, with the held scripts as
+  shipped, takes it before it has dispatched anything.
+- [ ] A run that takes another over, or that a start opens carrying its
+  record, has the earlier run's fleet id, and its take keeps the held pull
+  request and opens none.
 - [ ] After a hand-back, a take from a second fleet with an empty record of
   its own succeeds, and its first pick offers no milestone the default
   branch's roadmap shows finished.

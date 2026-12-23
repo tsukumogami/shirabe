@@ -180,8 +180,12 @@ valid_pr() {
 valid_skill_name() {
     [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,63}(:[a-z0-9][a-z0-9-]{0,63})?$ ]]
 }
+# `#` is in the set for an issue argument, --issue=<owner>/<repo>#<n>, which
+# a coordinator hands every /scope and /deliver worker it dispatches with the
+# held pull request setting on. The compaction reader in the shirabe binary
+# (crates/shirabe/src/compaction.rs, SKILL_ARG_RE) allows the same set.
 valid_skill_arg() {
-    [[ "$1" =~ ^[A-Za-z0-9._/=:@+,-]{1,200}$ ]]
+    [[ "$1" =~ ^[A-Za-z0-9._/=:@+,#-]{1,200}$ ]]
 }
 valid_skill_path() {
     # The length is checked apart from the pattern: bash's regex (POSIX ERE)

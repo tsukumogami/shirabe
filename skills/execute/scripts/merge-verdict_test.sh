@@ -271,6 +271,29 @@ expect "row 5 cancel" "error:execute:ci"
 new_case r5u; fixture checks '[{"name":"build","bucket":"pass"},{"name":"codecov","bucket":"unreadable"}]'
 expect "row 5 a required check pr-checks.sh couldn't see (unreadable)" "error:execute:ci"
 
+# Edits to a pull request's title and body start a new run of a workflow that
+# listens for `edited`, at the same head, and cancel the run it replaces. The
+# live sequence: two cancelled runs of pr-body, then one in progress, then a
+# pass. The cancelled runs are not the check's answer; the newest run is.
+PRB='{"name":"pr-body","workflow":"PR body","bucket":"cancel","startedAt":"2026-12-20T21:20:01Z"},{"name":"pr-body","workflow":"PR body","bucket":"cancel","startedAt":"2026-12-20T21:21:30Z"}'
+new_case r5-superseded-running
+fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"lint\",\"workflow\":\"CI\",\"bucket\":\"pass\"},$PRB,{\"name\":\"pr-body\",\"workflow\":\"PR body\",\"bucket\":\"pending\",\"startedAt\":$(jq -cn '(now - 30) | todate')}]"
+expect "row 5 cancelled runs a running one replaced: pending, not ci" "pending:checks"
+if [ "$(calls 'pr checks .*--json name,bucket,startedAt,workflow')" -eq 1 ]; then
+    pass "row 5 the check read asks for each check's workflow"
+else
+    fail "row 5 the check read does not ask for workflow: $(grep 'pr checks' "$CASE/calls.log")"
+fi
+new_case r5-superseded-passed
+fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"lint\",\"workflow\":\"CI\",\"bucket\":\"pass\"},$PRB,{\"name\":\"pr-body\",\"workflow\":\"PR body\",\"bucket\":\"pass\",\"startedAt\":\"2026-12-20T21:23:00Z\"}]"
+expect "row 5 ... then the newest run passes: mergeable" "mergeable:squash:$HEAD"
+new_case r5-cancel-newest
+fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"pr-body\",\"workflow\":\"PR body\",\"bucket\":\"pass\",\"startedAt\":\"2026-12-20T21:19:00Z\"},$PRB]"
+expect "row 5 a cancelled run with no newer run of its check still fails" "error:execute:ci"
+new_case r5-cancel-other-workflow
+fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"pr-body\",\"workflow\":\"Other\",\"bucket\":\"pass\",\"startedAt\":\"2026-12-20T21:23:00Z\"},$PRB]"
+expect "row 5 a newer run of another workflow's same-named check hides nothing" "error:execute:ci"
+
 new_case r6-pass-skip; fixture checks '[{"name":"build","bucket":"pass"},{"name":"docs","bucket":"skipping"}]'
 expect "row 6 pass and skipping count as succeeded" "mergeable:squash:$HEAD"
 new_case r6-pending; fixture checks '[{"name":"build","bucket":"pass"},{"name":"lint","bucket":"pending"}]'

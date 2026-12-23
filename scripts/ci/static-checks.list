@@ -102,6 +102,9 @@ check-template-consistency | pr | skills/*/koto-templates/**,skills/*/koto-templ
 
 # -- the workflow guards ------------------------------------------------------
 check-ci-layout | pr | * | - | bash scripts/check-ci-layout_test.sh && bash scripts/check-ci-layout.sh && bash scripts/check-former-filters_test.sh && bash scripts/check-former-filters.sh
+# The skill gate's path table against the shared helpers the skills' suites
+# source: a row that misses one would let a change to it pass unrun.
+skill-paths-helpers | pr | skills/*/scripts/**,scripts/lib/**,scripts/ci/skill-paths.tsv,scripts/ci/skill-paths_test.sh | - | bash scripts/ci/skill-paths_test.sh
 # The drift check between the workflows and the verification map's units. It
 # reads every workflow, the map and the suite lists, so any path can change
 # its result. Its suite skips without mikefarah yq, which this job installs.

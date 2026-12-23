@@ -303,6 +303,22 @@ for g in '["merge"]' '"merge-pr"' '["merge-pr","merge-pr"]' '"own"' '[1]'; do
     has "grant: $g's refusal names the field" "$(cat "$T/err")" "grant: must be an array of distinct authorities"
 done
 
+# reasons_unpassed (dispatch-worker.sh writes it when niwa can't take
+# --grant-reason): one Goal line right after the Named authority line, saying
+# the successor holds no reason for its direct grants; no reason text. Only
+# true, only beside a non-empty grant on a coordinate brief.
+RU_IN='.entry_point = "coordinate" | .entry_args = ["docs/roadmaps/ROADMAP-sub.md"] | .run_mode = "" | .role = "manager" | .grant = ["merge-pr"]'
+RU=$(bash "$S" --input "$(variant reasons-unpassed "$RU_IN | .reasons_unpassed = true")" --stdout)
+eq  "reasons_unpassed: the line follows Named authority" "Grant reasons: the niwa that dispatched you couldn't pass a reason with a --grant, so you hold no reason for your direct grants; a role's reason, if a role gives you one, still reads live from the role. A reason grants nothing either way." \
+    "$(printf '%s\n' "$RU" | awk '/^Named authority:/ { getline; print; exit }')"
+lacks "reasons_unpassed: absent, no such line" "$(bash "$S" --input "$(variant reasons-absent "$RU_IN")" --stdout)" "Grant reasons:"
+for v in "$RU_IN | .reasons_unpassed = false" "$RU_IN | .reasons_unpassed = \"yes\"" "$RU_IN | .grant = [] | .reasons_unpassed = true" \
+         '.grant = ["merge-pr"] | .reasons_unpassed = true'; do
+    bash "$S" --input "$(variant reasons-bad "$v")" --stdout >/dev/null 2>"$T/err"
+    eq  "reasons_unpassed: [$v] is refused" "1" "$?"
+    has "reasons_unpassed: [$v]'s refusal names the field" "$(cat "$T/err")" "reasons_unpassed: true or absent"
+done
+
 # --- the worker's launch flags ------------------------------------------------------
 #
 # launch is for dispatch-worker.sh, not the worker: the brief is the golden one
