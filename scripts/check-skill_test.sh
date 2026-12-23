@@ -1963,6 +1963,37 @@ else
     fail "summary: a suite saw SHIRABE_SUITE_SUMMARY set"
 fi
 
+# Stopped by TERM while the running suite had already printed a failure: that
+# suite is failed, not running, in the summary and in the log, and its failure
+# line is in the log. The suite ignores TERM, so stopping it takes the script's
+# whole two-second wait, and the KILL here comes inside the second the
+# verification gate gives: both have to be written before the suites are
+# stopped.
+summary_tree 30
+printf 'trap "" TERM\necho "PASS: case a"\necho "FAIL: case b: expected 3, got 4"\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' \
+    > "$ROOT/skills/demo/scripts/slow_test.sh"
+start_summarized
+wait_slow_started
+kill -TERM "$CHECKER"
+sleep 0.9
+kill -KILL "$CHECKER" 2>/dev/null
+wait "$CHECKER" 2>/dev/null
+kill_slow
+read_summary "$SUMF"
+if [ "$SUM_ALL" = "$SUM_SELECTED" ] && [ "$SUM_DUP" = nodup ] \
+    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh,slow_test.sh self_skipped= running= not_started=later_test.sh" ]; then
+    pass "summary: a suite still running that had already failed is failed when the check is stopped"
+else
+    fail "summary: a running suite that had failed is lost: all [$SUM_ALL], $SUM_DUP, lists [$SUM_LISTS]"
+fi
+if grep -q '^FAIL: bash skills/demo/scripts/slow_test\.sh (' "$WORK/summary.out" \
+    && grep -q '^ .*FAIL: case b: expected 3, got 4' "$WORK/summary.out"; then
+    pass "a stopped check's log names the running suite that had failed, with its failure line"
+else
+    fail "a stopped check's log doesn't have the running suite's failure"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
 # A run that finishes: nothing running or not started, the same total.
 summary_tree 1
 start_summarized

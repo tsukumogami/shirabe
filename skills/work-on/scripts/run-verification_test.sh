@@ -1171,6 +1171,78 @@ expect_rule "stopped at the limit with a finished-failed suite" verification/com
 expect_record "stopped at the limit with a finished-failed suite" s-sumfailed chk \
     '.timed_out == true and .outcome == "failed" and .suites.failed == ["s/x_test.sh"]'
 
+# A stopped command's log can hold a failure its summary doesn't: a command
+# that writes no summary, or a suite that failed and was still running. The
+# failure decides, and a stop with none stays a timeout whose record says how
+# far the command got, or that it can't tell.
+#   stoplog.sh <kind>  prints a failure line in one runner's form (shell, go,
+#                      cargo), a line the row's timeout_form matches (inner)
+#                      or no failure (clean), leaves a summary with no failed
+#                      suite when the kind is summary, then sleeps past its
+#                      limit.
+echo "--- outcome: stopped at the limit, with a failure in the log"
+STOP_CMDS=$(jq -cn --arg form "$FORM" '{
+    shell: {run: ["bin/stoplog.sh", "shell"], timeout_secs: 3},
+    summary: {run: ["bin/stoplog.sh", "summary"], timeout_secs: 3},
+    go: {run: ["bin/stoplog.sh", "go"], timeout_secs: 3},
+    cargo: {run: ["bin/stoplog.sh", "cargo"], timeout_secs: 3},
+    inner: {run: ["bin/stoplog.sh", "inner"], timeout_secs: 3, timeout_form: $form},
+    clean: {run: ["bin/stoplog.sh", "clean"], timeout_secs: 3}}')
+add_stoplog() {
+    cat > bin/stoplog.sh <<'EOF'
+#!/bin/sh
+echo "ok 1 - setup"
+case "$1" in
+    shell) echo "FAIL: case b: expected 3, got 4" ;;
+    summary)
+        echo "FAIL: case b: expected 3, got 4"
+        printf '{"passed":["s/a_test.sh"],"failed":[],"running":["s/b_test.sh"],"not_started":[]}\n' > "$SHIRABE_SUITE_SUMMARY" ;;
+    go) printf '=== RUN   TestA/sub\n    --- FAIL: TestA/sub (0.00s)\n' ;;
+    cargo) echo "test parse::empty ... FAILED" ;;
+    inner) echo "FAIL: case b: timed out after 30s" ;;
+    clean) echo "0 failed so far; no test FAILED yet" ;;
+esac
+sleep 30
+EOF
+    chmod +x bin/stoplog.sh
+}
+mkrepo stoplog "$(map "$STOP_CMDS" '[]' '["shell", "summary", "go", "cargo", "inner", "clean"]')"
+add_stoplog
+change top.txt
+start s-stoplog
+settle s-stoplog
+expect_rc "stopped at the limit, failures in the logs" 1
+expect_rule "stopped at the limit, failures in the logs" verification/command-failed
+case "$OUT" in
+    *'command shell '*'its log has a failure line'*) pass "the verdict says the log has the failure" ;;
+    *) fail "the verdict doesn't say where the failure is: [$OUT]" ;;
+esac
+expect_record "a shell suite's failure, no summary" s-stoplog shell '.timed_out == true and .outcome == "failed"'
+expect_record "a failure beside a summary that lists none" s-stoplog summary \
+    '.timed_out == true and .outcome == "failed" and .suites.failed == []'
+expect_record "a failure line go test indents" s-stoplog go '.timed_out == true and .outcome == "failed"'
+expect_record "a cargo test failure" s-stoplog cargo '.timed_out == true and .outcome == "failed"'
+expect_record "a failure the row's timeout_form declares a timeout" s-stoplog inner \
+    '.timed_out == true and .outcome == "timed-out-limit"'
+expect_record "a stop with no failure" s-stoplog clean \
+    '.timed_out == true and .outcome == "timed-out-limit" and .progress.known == false
+     and (.progress.note | contains("may be missing"))'
+
+# With a summary, the record says how far the check got.
+mkrepo sumfar "$(map '{"chk": {"run": ["bin/sumslow.sh", "clean"], "timeout_secs": 3}}' '[]' '["chk"]')"
+add_outcome_fixtures
+change top.txt
+start s-sumfar
+settle s-sumfar
+expect_record "a stop with a summary says how far it got" s-sumfar chk \
+    '.outcome == "timed-out-limit" and .progress.known == true
+     and .progress.passed == ["s/a_test.sh"] and .progress.failed == []
+     and .progress.cut_off == ["s/b_test.sh"] and .progress.not_started == ["s/c_test.sh"]'
+case "$OUT" in
+    *'cut off: s/b_test.sh'*'never started: s/c_test.sh'*) pass "the verdict says what was cut off and what never started" ;;
+    *) fail "the verdict doesn't say what was cut off or never started: [$OUT]" ;;
+esac
+
 echo "--- outcome: timeout_form"
 CMDS=$(jq -cn --arg form "$FORM" '{
     inside: {run: ["bin/inner.sh", "match"], timeout_form: $form},
@@ -3249,6 +3321,51 @@ expect_rc "lci no runner" 0
 [ -s "$WORKDIR/cov.rec" ] && pass "lci no runner: the unit ran in the working tree" \
     || fail "lci no runner: the unit did not run"
 expect_record "lci no runner" s-lci-none cov '(.local_ci.fallback | type) == "string"'
+
+echo "--- coverage units: the runner is stopped at its bound"
+# A stopped runner leaves no record, and its log says how each unit stood. The
+# stand-in prints what the real runner prints, then sleeps past the budget.
+# The failed unit's tail holds a line that reads as another unit's failure.
+LCI_STOP="$WORKDIR/bin/local-ci-stop.sh"
+cat > "$LCI_STOP" <<'EOF'
+#!/bin/sh
+trap '[ "$LCI_STOP_LAST" = none ] || echo "local-ci: stopped while running ur: its output $LCI_STOP_LAST" >&2; exit 143' TERM
+echo "local-ci: running up" >&2
+printf 'unit %-32s %-12s %-11s %6s\n' up neutral passed 1s
+echo "local-ci: running uf@linux" >&2
+printf 'unit %-32s %-12s %-11s %6s  %s\n' uf@linux per-platform failed 1s "exit status 1"
+echo "--- uf@linux: the last 40 lines of its output" >&2
+printf 'unit %-32s %-12s %-11s %6s\n' un neutral failed 1s
+echo "--- uf@linux: end of output" >&2
+echo "local-ci: running ur" >&2
+sleep 30 &
+wait
+EOF
+chmod +x "$LCI_STOP"
+mkrepo lcistop "$(jq -cn '
+    [("up", "uf", "ur", "un") | {id: ., run: ["bin/rec.sh", "/dev/null", .], class: "neutral"}] as $units
+    | {schema: "shirabe-verification-map/v1", entries: [], default: [$units[].id],
+       commands: ([$units[] | {key: .id, value: {run: .run}}] | from_entries), coverage: $units}')"
+for lci_last in "shows no failure so far" "already shows a failure" none; do
+    lci_s="s-lcistop-$(printf '%s' "$lci_last" | cut -d' ' -f1)"
+    change top.txt
+    SHIRABE_LOCAL_CI_RUNNER=$LCI_STOP LCI_STOP_LAST=$lci_last SHIRABE_VERIFICATION_BUDGET_SECS=4 start "$lci_s"
+    settle "$lci_s"
+    expect_rc "runner stopped, $lci_last" 1
+    expect_record "runner stopped, $lci_last: a unit it had failed" "$lci_s" uf \
+        '.timed_out == true and .outcome == "failed" and .progress.failed == ["uf"]'
+    expect_record "runner stopped, $lci_last: a unit it had passed" "$lci_s" up \
+        '.outcome == "timed-out-limit" and .progress.known == true and .progress.passed == ["up"]'
+    expect_record "runner stopped, $lci_last: a unit it never started" "$lci_s" un \
+        '.outcome == "timed-out-limit" and .progress.not_started == ["un"]'
+    if [ "$lci_last" = "already shows a failure" ]; then
+        expect_record "runner stopped while a unit that had failed was running" "$lci_s" ur \
+            '.outcome == "failed" and .progress.failed == ["ur"]'
+    else
+        expect_record "runner stopped, $lci_last: the unit it was running" "$lci_s" ur \
+            '.outcome == "timed-out-limit" and .progress.cut_off == ["ur"] and (.progress.note | contains("may be missing"))'
+    fi
+done
 
 # A sign-off-only command (`signoff_only: true`) exists only so its unit can
 # be signed off on this host. When the runner says it can't run the unit here,
