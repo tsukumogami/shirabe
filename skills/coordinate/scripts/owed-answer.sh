@@ -39,8 +39,9 @@
 #      `shirabe question answer` gives it) plus 35 for its other reads and
 #      its write, 575 at most: the flag's own limit is 540, and a larger
 #      SHIRABE_KOTO_READ_TIMEOUT is held to it here. A whole --retry pass is
-#      held to PASS_SECS, under the ten minutes a caller's tool call can
-#      have: a retry that doesn't fit in what is left isn't started, and the
+#      held to PASS_SECS, half a minute under the ten minutes a caller's tool
+#      call can have, which leaves time to start up, stop a late retry and
+#      write the record: a retry that doesn't fit in what is left isn't started, and the
 #      next pass takes it first. Nothing waits this long unless an answer is
 #      owed. The try is stored before it runs, so a pass killed partway
 #      leaves the answer owed with the same retry, behind the others in the
@@ -113,8 +114,9 @@ refuse() { echo "$PROG: $*" >&2; exit 1; }
 
 MODE="" SESSION="" FILE="" LABEL="" IDENTITY="" HOLDER="" JSON=0 REASON=""
 READ_SECS=10 RETRY_SECS=""
-# The longest one --retry pass may take, and whether it has run a retry yet.
-PASS_SECS=595 RAN=0
+# When one --retry pass's last read has to be over, and whether the pass has
+# run a retry yet.
+PASS_SECS=570 RAN=0
 setmode() { [ -z "$MODE" ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -198,7 +200,7 @@ next_line() { # next_line <state> <label>
         withdrawn)
             printf 'koto shows this question withdrawn while your answer (%s) was owed: tell the coordinator whether your answer still stands' "$2" ;;
         needs_person)
-            printf 'your answer (%s) is kept but koto could not finish the read that records it, even with the longest time it is given: enroll your owner key on this machine (koto owner trust), which makes that read unnecessary, and the next retry records it' "$2" ;;
+            printf 'your answer (%s) is kept but could not be recorded: koto first has to confirm that the question was asked on this computer, and that check does not finish. Run "koto owner trust" on this computer: it creates a key that signs your answers, so the check is no longer needed and your answer is recorded at the next try' "$2" ;;
         *)
             printf 'nothing to do: your answer (%s) is kept and will be recorded when koto answers' "$2" ;;
     esac

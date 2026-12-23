@@ -207,15 +207,15 @@ f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 eq "  ... until a retry records it" "recorded []" "$(jq -r .state <<<"$f") $(rows)"
 
 echo "== several slow answers in one pass =="
-# Each may take 575 seconds, and the first takes 12 of the pass's 595.
+# Each may take 545 of the pass's 570 seconds, and the first takes 20.
 fresh
 for q in "$QA" "$QB"; do
     err_file "$q" harness_session h-owner
-    jq -c '.error.retry += ["--read-timeout", "540"]' "$T/err.json" > "$T/answer.json"
+    jq -c '.error.retry += ["--read-timeout", "510"]' "$T/err.json" > "$T/answer.json"
     bash "$OA" --session "$SR" --add "$T/answer.json" > /dev/null 2>&1
     hist "$q" true
 done
-echo 12 > "$D/retry-delay"
+echo 20 > "$D/retry-delay"
 echo 1 > "$D/retry-exit"
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 first=$(jq -r 'select(.tries == 1) | .identity' <<<"$f")
