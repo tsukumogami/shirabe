@@ -180,6 +180,19 @@ OWED_ANSWER_WRITER=1 bash "$T/stored-set" --work "$QA" --kind owed-answer --who 
 hist "$QA" true
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 eq "an older owed answer is turned, not run" "needs_person 0 needs_person $AGAIN" "$(jq -r .state <<<"$f") $(answers) $(key "$QA" | jq -r .state) $(next_of "$QA")"
+# The same row while koto can't read the question: asked again all the same.
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+koto context add "$SR" "coord/owed-answer/$QA.json" --from-file "$T/old.json" > /dev/null 2>&1
+OWED_ANSWER_WRITER=1 bash "$T/stored-set" --work "$QA" --kind owed-answer --who "$SR" --next "nothing to do" > /dev/null 2>&1
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "  ... also when koto can't read the question" "ok needs_person 0 needs_person $AGAIN" "$(jq -r '"\(.status) \(.state)"' <<<"$f") $(answers) $(key "$QA" | jq -r .state) $(next_of "$QA")"
+hist "$QA" false withdrawn
+retry > /dev/null
+rm -f "$D/history/$(printf '%s' "$QA" | tr '/' '_').json"
+f=$(retry)
+eq "  ... but one koto showed withdrawn stays withdrawn" "not_verified withdrawn" "$(jq -r .status <<<"$f") $(key "$QA" | jq -r .state)"
 
 echo "== withdrawn while owed =="
 fresh

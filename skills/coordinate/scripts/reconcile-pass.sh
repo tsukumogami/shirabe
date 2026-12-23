@@ -540,7 +540,8 @@ plan() {
               else {id: "q\(.key)", sub: "question", args: ["--identity", .value.identity], natural: 8} end),
           (($rec.answers // []) | to_entries[] | select(.value.owed != true)
             | {id: "a\(.key)", sub: "question", args: ["--identity", .value.identity], natural: 8}),
-          # An owner answer koto has not recorded is retried, one of the
+          # A settle koto has not recorded is retried (an answer is only
+          # looked up, since its question has to be asked again), one of the
           # pass'"'"'s writes (owed-answer.sh --retry), by the session holding it.
           (($rec.owed_answers // []) | to_entries[]
             | {id: "o\(.key)", sub: "owed",

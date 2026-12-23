@@ -366,7 +366,9 @@ sections, in this order, each line carrying its grade:
      escalated to them, with its recommendation and reason, a finishing
      step reserved for them, such as a merge that didn't confirm, and CI
      that GitHub never started (a job with no step, such as one refused for
-     an account billing block), which only whoever holds the account clears. A holding
+     an account billing block), which only whoever holds the account clears.
+     So is a choice of theirs koto didn't record in its turn, which they have
+     to be asked for again. A holding
      whose pull request was closed is yours to re-dispatch or drop, so it is
      in Ongoing. It is derived at each report and never stored. A decision
      held by an owner question also follows koto's read of that question: one
@@ -375,8 +377,8 @@ sections, in this order, each line carrying its grade:
      listed as not verified. An entry with no recommended option names the
      question that holds its options instead of printing an empty one.
   3. **Ongoing:** every other session in flight, with its pull request link if
-     it has one, its status as just read, and what happens next. An owner
-     answer koto hasn't recorded is an Ongoing row saying so, with its tries
+     it has one, its status as just read, and what happens next. A
+     settle koto hasn't recorded is an Ongoing row saying so, with its tries
      and last cause, until a retry records it; the report's "Owner answers"
      section then names it. Keep these rows as printed.
   4. **Waiting to be assigned:** reconcile reads the record, not the scope's
@@ -506,8 +508,9 @@ made it in (shirabe#2601), while a settle can be recorded at any time.
   allow the call the seconds its message names, up to 590; a default retry
   takes up to 370, longer than a two-minute call. If that exits 10 too, tell
   the owner their answer isn't recorded and they will be asked again, and keep
-  the second error with `owed-answer.sh --session <run> --add <file>`.
-- A `settle`: keep its error with the same `--add`.
+  the second error with `owed-answer.sh --session <run> --add <file> --label
+  <the option they chose>`.
+- A `settle`: keep its error with the same `--add`, without the label.
 
 `--add` writes an `owed-answer` Work row naming the question and keeps the
 error. Every wait turn and reconcile pass reads the question's history in koto

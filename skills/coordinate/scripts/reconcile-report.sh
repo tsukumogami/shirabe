@@ -730,8 +730,9 @@ def changes_of($written):
   def owed_needs_person: .fact != null and (.fact.status // "") == "ok" and .fact.state == "needs_person";
   .owner_answers = [.owed_answers[] | select(owed_done)
       | answer_unit + ": " + (if .fact.state == "recorded" then "recorded in koto by this pass" else "koto already held it" end) + "; its Work row left"]
-  # A question the owner has answered, with that answer owed to koto, waits on
-  # koto rather than on them: its owed row says so, under Ongoing.
+  # A question with an owed-answer row has that one row and no decision row
+  # beside it: an unrecorded settle waits on koto, under Ongoing, and a choice
+  # that has to be asked for again is under Blocked on you.
   | [.owed_answers[] | select(owed_done | not) | .identity] as $oids
   | def owed: . as $d | $d.identity != null and any($oids[]; . == $d.identity);
   .table = (
@@ -765,7 +766,7 @@ def changes_of($written):
        | {kind: "Ongoing", unit: .question, session: null, pr: null,
           status: ("closed in koto" + (if (.koto.outcome // "") != "" then " (" + .koto.outcome + ")" else "" end)),
           next: "the record settles it at its next decision step"}]
-    # An owner answer koto has not recorded yet: owed, retried, never dropped.
+    # A settle koto has not recorded yet: owed, retried, never dropped.
     + [.owed_answers[] | select((owed_done or owed_needs_person) | not)
        | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
           status: ("owner answered; not recorded in koto"

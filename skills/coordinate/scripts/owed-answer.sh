@@ -3,10 +3,11 @@
 # a settle is recorded once koto answers, and a choice the owner made in a
 # prompt waits for the question to be put again (shirabe#2941).
 #
-# When `shirabe question answer` or `settle` exits 10 (`not_recorded`), the
-# owner's answer is owed to koto, not lost: the error carries the exact
-# command that records it (`retry`) and who may run it (`retry_from`). This
-# script is the only writer of what keeps it:
+# When `shirabe question answer` or `settle` exits 10 (`not_recorded`), koto
+# holds nothing of what the owner decided. The error carries the command to
+# run again (`retry`) and who may run it (`retry_from`): a settle's records it
+# at any time, an answer's only in the turn it was made in. This script is the
+# only writer of what keeps it:
 #
 #   - a Work row of kind `owed-answer` in the run's record: Item the
 #     question's identity, Who the koto session holding the retry, Next one
@@ -47,7 +48,8 @@
 # failed its retry in that turn, so its command is never run here. --add writes
 # its row `needs_person`: its Next says the question has to be asked again, and
 # an attempt does step 1 alone, which still ends the row when koto turns out to
-# hold the answer.
+# hold the answer. A read that fails there changes nothing about that: the
+# question has to be asked again either way.
 #
 # Nothing here drops an owed answer or withdraws its question. The row
 # leaves Work only on koto's word that the question is answered, or by
@@ -253,6 +255,16 @@ save_key() {
         '.tries = $tries | .cause = $c | .state = $s | .last_try = $t' "$T/key.json" > "$T/key.next" \
         && ctx_put "$2" "$(key_of "$1")" "$T/key.next"
 }
+# is_answer: whether the stored command is an answer's, never run here.
+is_answer() { [ "$(jq -r '.owed.retry[2] // ""' "$T/key.json")" = answer ]; }
+# ask_again <identity> <holder> <label>: an answer koto isn't known to hold.
+# Turns a row an older version left owed, the row before the key, so a pass
+# stopped between the two gets here again.
+ask_again() {
+    [ "$(jq -r '.state // ""' "$T/key.json")" = needs_person ] || {
+        write_row "$1" "$2" needs_person "$3" && save_key "$1" "$2" needs_person; }
+    unlock; fact needs_person "$(next_line needs_person "$3")"
+}
 
 # attempt <identity> <holder>: one attempt, its fact in
 # $T/fact.json.
@@ -280,7 +292,12 @@ attempt() {
     label=$(jq -r '.label // ""' "$T/key.json")
     # 1. Does koto hold it already?
     history "$id"
-    if [ "$H_OK" = 0 ]; then unlock; fact not_verified "$H_WHY"; return; fi
+    if [ "$H_OK" = 0 ]; then
+        if is_answer && [ "$(jq -r '.state // ""' "$T/key.json")" != withdrawn ]; then
+            ask_again "$id" "$holder" "$label"; return
+        fi
+        unlock; fact not_verified "$H_WHY"; return
+    fi
     if [ "$H_OPEN" = false ]; then
         if [ "$H_OUTCOME" = withdrawn ]; then
             [ "$(jq -r '.state // ""' "$T/key.json")" = withdrawn ] || {
@@ -298,14 +315,8 @@ attempt() {
         fi
         return
     fi
-    # A choice counts only in the turn it was made in: it is never run here. A
-    # row an older version left owed is turned, the row before the key, so a
-    # pass stopped between the two gets here again.
-    if [ "$(jq -r '.owed.retry[2] // ""' "$T/key.json")" = answer ]; then
-        [ "$(jq -r '.state // ""' "$T/key.json")" = needs_person ] || {
-            write_row "$id" "$holder" needs_person "$label" && save_key "$id" "$holder" needs_person; }
-        unlock; fact needs_person "$(next_line needs_person "$label")"; return
-    fi
+    # A choice counts only in the turn it was made in: it is never run here.
+    if is_answer; then ask_again "$id" "$holder" "$label"; return; fi
     # 2. Who may run it.
     from=$(jq -r '.owed.retry_from // ""' "$T/key.json")
     if [ "$from" != any ]; then
