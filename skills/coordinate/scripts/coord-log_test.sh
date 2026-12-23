@@ -210,6 +210,25 @@ event_reads() { # event_reads <label>: entry, evidence, captures, unit, count, s
     bash "$CL" unit --session "$S" >/dev/null 2>&1; eq "$L: a leg whose captures are not a request id is unusable" 3 $?
     log_to "$S" record take_report                                             # 18
     eq "$L: an entry into take_report from elsewhere is not the leg path" "topic gamma" "$(bash "$CL" unit --session "$S")"
+    # unit: an accept at origin_hold re-enters take_report from there, and
+    # what opened the hold says which path the result came by.
+    H=$S-hold
+    rm -rf "$KOTO_STORE/sessions/$H" "$KOTO_STORE/context/$H"
+    log_new "$H" "$(roadmap_vars events)"
+    log_evidence "$H" wait '{"event":"progress","unit":"beta"}'                # 3
+    log_to "$H" wait leg_pick; log_capture "$H" WAIT_REQ "req-3 sealed:7:ab"   # 4 5
+    log_to "$H" leg_pick wait_leg; log_capture "$H" WAIT_LEG deliver           # 6 7
+    log_to "$H" wait_leg origin_hold; log_to "$H" origin_hold origin_hold      # 8 9
+    eq "$L: a leg result still held is not an arrival" "topic beta" "$(bash "$CL" unit --session "$H")"
+    log_to "$H" origin_hold take_report                                        # 10
+    eq "$L: a leg result accepted at the hold names the leg" "leg req-3:deliver" "$(bash "$CL" unit --session "$H")"
+    eq "$L: and with --event too" "leg req-3:deliver" "$(bash "$CL" unit --session "$H" --event 'report|progress')"
+    eq "$L: before the accept it is the message's" "topic beta" "$(bash "$CL" unit --session "$H" --before 10)"
+    log_evidence "$H" wait '{"event":"report","unit":"gamma"}'                 # 11
+    eq "$L: a message after the accepted leg wins" "topic gamma" "$(bash "$CL" unit --session "$H")"
+    log_to "$H" wait take_report; log_to "$H" take_report origin_hold          # 12 13
+    log_to "$H" origin_hold origin_hold; log_to "$H" origin_hold take_report   # 14 15
+    eq "$L: a held message, accepted, names the message's unit, not an older leg" "topic gamma" "$(bash "$CL" unit --session "$H")"
     # captures.
     eq "$L: captures lists every value, oldest first" "req-1 sealed:7:ab|req-2|Bad:Req" \
         "$(bash "$CL" captures --session "$S" --name WAIT_REQ | jq -r .value | tr '\n' '|' | sed 's/|$//')"

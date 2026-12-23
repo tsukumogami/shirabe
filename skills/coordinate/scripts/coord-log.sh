@@ -236,7 +236,10 @@
 #       arrival is a `wait` evidence naming a unit (with --event, any `wait`
 #       evidence whose event is E, or one of the events E lists separated by
 #       `|`, naming a unit or not), or the leg path: the
-#       latest entry into take_report, when it came from wait_leg. Prints
+#       latest entry into take_report, when it came from wait_leg, or from
+#       origin_hold when wait_leg opened that hold (a leg result the owner
+#       accepted; a held message, which take_report sent there, stays the
+#       `wait` evidence it was). Prints
 #       `topic <unit>` (the evidence's unit, unchecked, possibly empty) or
 #       `leg <request>:<leg>` (the first words of the latest WAIT_REQ and
 #       WAIT_LEG captures before that entry), whichever arrival is later.
@@ -1203,10 +1206,15 @@ unit)
             | (.payload.value // "") | tostring | split(" ") | .[0] // "";
           ([$e[] | select((.type == "transitioned" or .type == "directed_transition" or .type == "rewound")
             and .payload.to == "take_report")] | last) as $leg
+        # Where the arrival came from: past a hold, the state that opened it.
+        # A self-loop (the question raised) and a rewind open no hold.
+        | (if ($leg.payload.from // "") != "origin_hold" then $leg.payload.from // ""
+           else [$e[] | select((.type == "transitioned" or .type == "directed_transition") and .seq < $leg.seq
+               and .payload.to == "origin_hold" and .payload.from != "origin_hold")] | last | .payload.from // "" end) as $from
         | ([$e[] | select(.type == "evidence_submitted" and .payload.state == "wait"
             and (if $ev == "" then (.payload.fields.unit // null) != null
                  else ((.payload.fields.event // "") | tostring) as $got | ($ev | split("|") | index([$got]) != null) end))] | last) as $w
-        | if $leg != null and ($leg.payload.from // "") == "wait_leg" and ($w == null or $leg.seq > $w.seq) then
+        | if $from == "wait_leg" and ($w == null or $leg.seq > $w.seq) then
             cap("WAIT_REQ"; $leg.seq) as $r | cap("WAIT_LEG"; $leg.seq) as $l
             | if ($r | test("^[a-z0-9_][a-z0-9_-]{0,63}$")) and ($l | test("^[a-z0-9_-]+$")) then "leg \($r):\($l)" else "unusable" end
           elif $w != null then "topic \(($w.payload.fields.unit // "") | tostring)"

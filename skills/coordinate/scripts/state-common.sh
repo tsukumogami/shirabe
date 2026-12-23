@@ -402,8 +402,9 @@ lib_log_readable() {
 # lib_unit <before-seq> <event> <holdings-fn>: set UNIT to the dispatch topic
 # of the unit the run's latest arrival names (coord-log.sh unit, with
 # --before and --event when given). On the message path that is the wait
-# evidence's unit. On the leg path (wait_leg, then take_report) the hub's
-# evidence carries no unit, so the unit is the one Holdings row whose Return
+# evidence's unit. On the leg path (wait_leg, then take_report, through
+# origin_hold when the owner had to accept the result) the hub's evidence
+# carries no unit, so the unit is the one Holdings row whose Return
 # path is the `leg <request>:<leg>` coord-log.sh prints; <holdings-fn> is a
 # function printing the Holdings rows as a JSON array, called only then (it
 # may exit the script on a failed read). On the leg path UNIT_LEG is that

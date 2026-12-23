@@ -126,7 +126,8 @@
 #
 # The unit is always found by its Worker (dispatch topic) from the log, as
 # report-facts.sh finds it (state-common.sh lib_unit): the latest `wait`
-# evidence naming a unit, or on the leg path (wait_leg, then take_report) the
+# evidence naming a unit, or on the leg path (wait_leg, then take_report,
+# through origin_hold when the owner had to accept the result) the
 # Holdings row whose Return path is the leg the engine captured, whichever
 # arrived later; with neither, the latest `dispatch` evidence's `topic`. A
 # pull request is never found by its bare number, since two units in

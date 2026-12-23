@@ -223,7 +223,9 @@ enter)
     # report_source names the path that came here: take_report's exit 5 edge
     # leaves it at message, as wait's report edge wrote it, and every
     # wait_leg edge into origin_hold writes leg. A new edge into origin_hold
-    # must set it too, or a leg result would be read as a held message.
+    # must set it too, or a leg result would be read as a held message. coord-log.sh
+    # unit tells the two apart by the state that opened the hold, so an edge from
+    # any other state needs a case there as well.
     SRC=$(ctx report_source) || die 2 "cannot read report_source"
     if [ "$SRC" = message ]; then
         # A message held from take_report: the leg is the holding's own, read

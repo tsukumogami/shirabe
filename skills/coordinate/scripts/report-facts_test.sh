@@ -122,13 +122,21 @@ report '{"event":"report","unit":"iota"}'
 eq "a link whose numbers differ is refused" "refused iota bad-link" "${OUT% sealed:*}"
 
 echo "== the leg path =="
-leg_report() { # leg_report <request-id> <leg>: a report arriving on a koto request leg
+# leg_report <request-id> <leg> [held]: a report arriving on a koto request
+# leg; held: one the owner accepted at origin_hold.
+leg_report() {
     log_evidence "$S" wait '{"event":"leg"}'
     log_to "$S" wait leg_pick
     log_capture "$S" WAIT_REQ "$1"
     log_to "$S" leg_pick wait_leg
     log_capture "$S" WAIT_LEG "$2"
-    log_to "$S" wait_leg take_report
+    if [ "${3-}" = held ]; then
+        log_to "$S" wait_leg origin_hold
+        log_to "$S" origin_hold origin_hold
+        log_to "$S" origin_hold take_report
+    else
+        log_to "$S" wait_leg take_report
+    fi
     log_to "$S" take_report report_facts
     OUT=$(bash "$RF" --session "$S" 2>"$T/err")
     RC=$?
@@ -137,6 +145,11 @@ leg_report() { # leg_report <request-id> <leg>: a report arriving on a koto requ
 report '{"event":"report","unit":"alpha"}'
 leg_report req-1 execute
 eq "a leg report finds the holding whose Return path is that leg, not the last message's unit" "holding 18 theta" "${OUT% sealed:*}"
+leg_report req-1 execute held
+eq "accepted at the hold after another worker's report, it is the leg's holding" "holding 18 theta" "${OUT% sealed:*}"
+report '{"event":"progress","unit":"alpha","report":"checkpoint 1 reached"}'
+leg_report req-1 execute held
+eq "and after another worker's progress, never progress itself" "holding 18 theta" "${OUT% sealed:*}"
 leg_report req-9 execute
 eq "a leg no holding carries is unknown" "unknown -" "${OUT% sealed:*}"
 report '{"event":"report","unit":"alpha"}'
