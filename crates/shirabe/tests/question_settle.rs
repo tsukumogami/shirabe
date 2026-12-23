@@ -892,7 +892,7 @@ fn a_ground_counts_as_above_only_when_every_read_shows_it() {
             ),
         )
     };
-    let cases: [(&str, (&str, String)); 13] = [
+    let cases: [(&str, (&str, String)); 15] = [
         ("the chain is cut at a broken hop", cut("broken_hop")),
         (
             "the chain may miss an older successor",
@@ -932,6 +932,21 @@ fn a_ground_counts_as_above_only_when_every_read_shows_it() {
             (
                 "hierarchy/director",
                 r#"{"v":1,"root":"director","members":[]}"#.to_string(),
+            ),
+        ),
+        (
+            "the hierarchy doesn't say whether director was closed",
+            (
+                "hierarchy/director",
+                r#"{"v":1,"root":"director","members":[{"name":"director"}]}"#.to_string(),
+            ),
+        ),
+        (
+            "the hierarchy's close kind isn't one koto prints",
+            (
+                "hierarchy/director",
+                r#"{"v":1,"root":"director","members":[{"name":"director","close_kind":7}]}"#
+                    .to_string(),
             ),
         ),
         ("the key listing fails", fail("context list")),
@@ -981,6 +996,36 @@ fn a_raiser_closes_its_question_on_an_owner_answer_past_its_dispatchers_ground()
     .assert()
     .success();
     assert!(the_write(&s).contains("--outcome settled"));
+}
+
+#[test]
+fn a_raiser_refused_on_a_ground_is_told_to_leave_a_question_that_moved_up() {
+    // koto takes a pass-up only from the session a question waits on, so
+    // the raiser is told where it waits; a raiser still holding it passes it up.
+    for (addressee, holds) in [("person:owner", false), ("session:w2", true)] {
+        let s = setup_with(addressee, &entry("attempt", "w2", "000000000004"));
+        show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+        let out = settle_in(&s, "w2").output().unwrap();
+        let j = refused(&out, "ground");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert_eq!(msg.contains("pass-up"), holds, "{addressee}: {msg}");
+        assert_eq!(
+            msg.contains("already waits on person:owner"),
+            !holds,
+            "{addressee}: {msg}"
+        );
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_history_entry_with_a_malformed_id_stops_the_settle_and_is_named() {
+    let s = setup_with("session:manager", &entry("attempt", "w2", "not-an-id"));
+    let out = plain_settle(&s).output().unwrap();
+    let j = refused(&out, "ground");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("not-an-id"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
 #[test]

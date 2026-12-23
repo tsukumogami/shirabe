@@ -812,8 +812,8 @@ pub fn cancelled(session: &str) -> Result<bool, Refused> {
 }
 
 /// `session`'s `close_kind` in `koto session hierarchy --json`, itself `None`
-/// for a session that isn't closed. The outer `None` is a listing that
-/// doesn't hold `session`.
+/// for a session that isn't closed, which koto prints as `null`. The outer
+/// `None` is a listing that doesn't hold `session`, or doesn't say.
 fn close_kind(session: &str) -> Result<Option<Option<String>>, Refused> {
     let h = run(&["session", "hierarchy", "--json", "--", session])?;
     Ok(h.get("members")
@@ -822,10 +822,10 @@ fn close_kind(session: &str) -> Result<Option<Option<String>>, Refused> {
             ms.iter()
                 .find(|m| m.get("name").and_then(Value::as_str) == Some(session))
         })
-        .map(|m| {
-            m.get("close_kind")
-                .and_then(Value::as_str)
-                .map(str::to_string)
+        .and_then(|m| match m.get("close_kind") {
+            Some(Value::Null) => Some(None),
+            Some(Value::String(k)) => Some(Some(k.clone())),
+            _ => None,
         }))
 }
 

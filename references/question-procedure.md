@@ -117,9 +117,11 @@ reusing it binds nobody else.
 step 3, in an attempt or a pass-up: that question is the owner's and is passed
 up (step 4). It doesn't matter which session recorded the ground, so a
 coordinator that took over from another is refused as the old one was. Only a
-recorded ground is found. A ground nobody wrote down, or one recorded only
-above the settling session by a run nothing has replaced, doesn't stop the
-settle, so the sorting in step 3 still rests on the session applying it.
+recorded ground is found. A ground nobody wrote down doesn't stop the settle.
+Neither does one recorded only above the settling session, and then only when
+koto shows that the session that recorded it is above and still in its own
+place; when koto can't show both, the ground holds. So the sorting in step 3
+still rests on the session applying it.
 
 A ground reserves the choice for the owner, not the question's closing. When
 the person rules a question moot (the work it was about closed, or the

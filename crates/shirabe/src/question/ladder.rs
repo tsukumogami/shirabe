@@ -880,9 +880,16 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
                     i.session
                 )
             };
+            // koto takes a pass-up only from the session a question waits on,
+            // so a raiser whose question moved up has none to make.
+            let next = if i.session == raiser && addressee != format!("session:{raiser}") {
+                format!("It already waits on {addressee}: leave it there until it is answered")
+            } else {
+                format!("Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>)", i.session)
+            };
             return Err(Failure::refused(
                 "ground",
-                format!("{identity} carries the ground {ground}, recorded by {by} {place}: that ground reserves the question for the owner, so {} does not settle it. Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>). If the person ruled the question moot, close it choosing no option: {moot}", i.session, i.session),
+                format!("{identity} carries the ground {ground}, recorded by {by} {place}: that ground reserves the question for the owner, so {} does not settle it. {next}. If the person ruled the question moot, close it choosing no option: {moot}", i.session),
             )
             .with("ground", json!(ground))
             .with("recorded_by", json!(by))

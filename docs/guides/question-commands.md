@@ -1025,14 +1025,17 @@ up on a ground; koto still checks the basis. It applies only when koto shows
 both that the session is above and that it is still in its own place. A
 session another run continues, superseded or carried, or one that was
 cancelled, doesn't count, since it may be the run the settling session took
-over from. Neither does one whose place can't be read, or whose succession
+over from. Neither does one whose place can't be read, one koto lists without
+saying whether it was closed, or whose succession
 chain koto doesn't call `complete`: the settle is then refused on the ground,
 as for any other session. koto calls no chain complete in the cloud backend's
 local mirror, in a store that has never recorded a successor, or for a session
 older than the first successor its store recorded, so there every reserved
 ground holds. It also holds against the raiser when the
 coordinator that took over recorded it, since the raiser's origin doesn't name
-that one. In each case the question is passed up.
+that one. In each case the question is the owner's: a session that holds it
+passes it up, and a raiser whose question already moved up leaves it with the
+one it waits on, which is what the refusal then says.
 
 The question's chains are the dispatch chains of its raiser, its addressee
 and each session that passed it up, followed up with `koto session origin` as
