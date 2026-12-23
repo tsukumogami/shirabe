@@ -338,8 +338,9 @@ just recorded, with a reason naming the failed write, and exits 4.
 shirabe question pending [--in <session>] [--at <session-or-anchor>] [--person owner]
 ```
 
-`pending` lists what is open in one session's tree, across machines, from one
-koto call: `koto decisions open --person owner --at <position> --format v1`.
+`pending` lists what is open in one session's tree, across machines, from
+koto's combined read, `koto decisions open --person owner --at <position>
+--format v1`: one call, unless several anchors hold the session (below).
 It reads only, and never runs `koto next`. The position is the session or
 anchor `--at` names; without it, the anchor of the session `--in` names or of
 the one resolved for the harness session, else that session. koto's read
@@ -355,7 +356,8 @@ koto links a run to the anchor of every harness session that ticks it, so a
 run, named with `--in` or resolved for the harness session, can have several.
 Each one's tree is read, with one koto call each, and a question in more than
 one is listed once. `at` names the calling harness session's own anchor when
-it is among them, and `also_at`, printed only then, the others. An anchor's
+it is among them, else the first by name; `also_at` names the others, and is
+printed only when there are any. An anchor's
 whole tree is read, so other work the same harness session dispatched is
 listed too: nothing koto records says which run a session on the anchor was
 dispatched for. When the anchors can't be looked up, the listing reads from
