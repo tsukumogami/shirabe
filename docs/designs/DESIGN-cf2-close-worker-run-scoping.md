@@ -848,7 +848,7 @@ PLAN. This is every kind of unit against each merge it can see:
 |---|---|---|---|
 | `/work-on` on an issue or a task | its pull request | yes | `landed` |
 | `/deliver` or `/execute`, `single-pr` plan | its pull request, which deletes the PLAN | yes | `landed` |
-| the same | one merged with the PLAN still in it: the scoping merged early, or the work merged partway | no; `/execute` opens another pull request | `executing` |
+| the same | one merged with the PLAN still in it: the scoping merged early, or the work merged partway | no; part of the plan isn't built | `executing` |
 | scoping sent out alone | the scoping's | no, but its worker has nothing more to do | `landed`, with the follow-up row |
 | scoping ahead of its execution | the scoping's | no | `scoping-ahead` |
 | the same unit once its execution is sent | the scoping's, still on the row | no | `executing` |
@@ -908,17 +908,29 @@ unit for every worker, still running or not, except for these:
 **Where the unit's PLAN is.** `/deliver <topic>` always writes
 `docs/plans/PLAN-<topic>.md`. `/execute` is given the PLAN, and so is
 `/work-on` for a `multi-pr` one: any argument that ends in `.md` is taken as
-one. For these two `dispatch-worker.sh` keeps the path as a sixth value of
-the worker's identity beside the row, which a takeover copies. It sets or
-clears that value when it dispatches, re-briefs or sends an execution. The other writes
+one, also by `dispatch_leg`, which today gives a leg to one not named
+`PLAN-*.md` that no worker would bind. For these two `dispatch-worker.sh` keeps the path as a sixth value of
+the worker's identity beside the row, which a takeover copies. It writes that
+value in the same write as the row when it dispatches or sends an execution, and
+names an empty one to clear it. A re-brief leaves it alone, and so do the other writes
 that replace an identity (the one that confirms the launch, a handover's and
-`pick-facts.sh`'s) keep it as it was.
+`pick-facts.sh`'s): an identity that doesn't name the value keeps the one there.
+A plain task that ends in `.md` is taken for a PLAN too. That costs one read,
+and at worst leaves its unit open. The value is a path relative to the
+repository, with no `./`, no `..` and no leading `/`. The script turns a path inside the
+repository into that form, and any other is a failed read, never a PLAN that is gone.
 
 A row without that value has the key of its request leg in the manager's run
 (`legs/<request>/<leg>`), which keeps the topic or the PLAN's slug the leg was
-opened with. It is the leg the row's return path names, or for a row on the
-message path the one it was moved off, which `dc_rebriefed_leg` finds whatever
-day that was. For `/deliver` and `/execute`, one an earlier release sent out
+opened with. It is the leg the row's return path names, or for a row that a
+re-brief moved to the message path the one it was moved off, which
+`dc_rebriefed_leg` finds whatever day that was. That function finds nothing
+for a row `reconcile-legs.sh` moved, after an import that left the worker's
+request on another host, nor for a leg no session ever bound. Then it is the
+topic's newest leg key of the row's own entry point. For `/work-on` that key
+also has to read `unwatchable`, or hold the harness id or the dispatch id of the row's identity,
+since an older issue's leg could belong to a unit an earlier release sent out
+again on a PLAN. For `/deliver` and `/execute`, one an earlier release sent out
 included, the path is `docs/plans/PLAN-<topic or slug>.md`, in the row's
 repository. For
 `/work-on` such a leg means an issue or a task. A takeover copies every leg
@@ -927,7 +939,8 @@ failed read, and so is a `/deliver`
 one opened with a description in place of a topic slug.
 
 **A PLAN that stays.** Someone can merge a pull request before its worker had
-finished, and `/execute` then builds the rest on a new one. The last pull request of
+finished. After a scoping merged early `/execute` builds on a new pull request.
+After a merge partway its run ends, and what is left waits for the manager. The last pull request of
 a `multi-pr` plan often merges with the PLAN still there too: `/work-on` deletes
 it only when every issue of the plan is closed, and the last pull request closes the last issue by
 merging. So the unit stays open while its worker is listed. It lands once the
@@ -987,7 +1000,7 @@ unreadable. It never changes whether the merge itself is confirmed, and the
 phase stays. The second line of the table names such a unit once the test says
 its merge finished it.
 
-Three finished units can keep an open phase with nothing in that table to name
+Besides a unit whose PLAN stayed, three finished ones can keep an open phase with nothing in that table to name
 them: one whose merge matches no pull request, or several, by its Verified
 head; an `/execute` one merged on its dispatch day before a takeover, with no
 dispatch in any log; and one whose merge is older than a passed
@@ -1417,14 +1430,18 @@ entry is taken back too. `prior` also says whether the row had its follow-up
 row, so `--withdraw` takes back only one that write added, and the queued report
 item with it. One gap stays: `--withdraw` puts the row back before it appends
 its entry, and when another manager takes over between the two, the reconcile
-finds only the closing entry and closes the unit again. The handoff check then
-refuses the open pull request, so nothing is removed.
+finds only the closing entry and closes the unit again. The worker is then asked
+to close its run, and stopped if it doesn't. The seal of the handoff
+and the pass refuse on the open pull request the entry doesn't name (below), so
+the manager cancels no run and removes no instance.
 
-**Work left open, later on.** These checks run after the entry stands and
-refuse an open pull request or an unmerged branch today: both of
-`state-holding.sh --retire`'s routes,
+**Work left open, later on.** Three checks run after the entry stands: both of
+`state-holding.sh --retire`'s routes, which refuse an open pull request or an unmerged branch today,
 `teardown-handoff.sh` when it seals, and `teardown-pass.sh` when it reads the
-branch again. Each now accepts what the unit's latest off-path entry
+branch again. The last two compare the branch only when no pull request of the
+unit has merged. With one merged they list no open one, so a worker that opened
+another would lose its run. Both now list the unit's open pull requests in every
+case, and the pass does so before its first cancel. Each of the three accepts what the unit's latest off-path entry
 names, by pull request number or branch name and not by head, since the
 pass's own act may push the worker's last commits there. `--retire` also
 refuses, today, a unit that reads `ended` after a merge onto the default

@@ -147,9 +147,15 @@ manager's side reads this.
     reconcile
 - [ ] The test finds the unit's PLAN from what the dispatch kept, never from the merged pull
   request's files: the path `dispatch-worker.sh` now keeps with the worker's identity for an
-  `/execute` or a `/work-on` given a PLAN, under any name that ends in `.md`, or else the leg key the row's
-  return path names or was moved off. A re-brief keeps that path, the sending of an execution
-  sets it, and a dispatch on an issue clears it. The launch's confirm, a handover and
+  `/execute` or a `/work-on` given a PLAN, under any name that ends in `.md`, for which
+  `dispatch_leg` then opens no `work-on` leg. An absolute path inside the repository is kept as
+  the relative one, and one outside it is a failed read. Without a kept path it is the leg key the row's
+  return path names or was moved off. When `dc_rebriefed_leg` finds none it is the topic's newest
+  key of the row's entry point, by the DESIGN's rule for `/work-on`. Two cases each for a `/deliver`
+  row and a `/work-on` row on an issue, which read `landed` after a finishing merge: one that
+  `reconcile-legs.sh` moved, whose key reads `unwatchable` and has no stamp, and one whose leg no
+  session ever bound. A re-brief keeps the kept path, the sending of an execution
+  sets it, and a dispatch on an issue clears it, each in the write of the row. The launch's confirm, a handover and
   `pick-facts.sh`, which each write an identity whole, leave it as it was.
   A `/work-on` row on an issue whose leg was opened one day and which was re-briefed for a
   report only the next day, then merged, reads `landed`.
@@ -283,7 +289,9 @@ explaining what happened. Covers
 - [ ] The checks after that (both routes of `--retire`, the handoff seal and the pass's own
   read of the branch) accept what the unit's latest off-path entry names, by number or
   branch name and not by head, and refuse an open pull request it doesn't name. One case
-  for each. A named pull request that merges later doesn't hold the row, and the retiring
+  for each. The seal and the pass, which list only merged pull requests today, get one more
+  case each: one pull request merged and another opened after the entry. The pass refuses
+  before it cancels anything. A named pull request that merges later doesn't hold the row, and the retiring
   entry says it merged
 - [ ] With one pull request merged onto the default branch and another open, a gone
   worker's unit reads `landed` and the entry names the open one
