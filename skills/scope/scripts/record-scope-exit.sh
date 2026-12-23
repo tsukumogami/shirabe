@@ -37,7 +37,7 @@
 #   startable            multi-pr only: startable-issues.sh's `#<N> <title>`
 #                        lines, newline-joined; for a plan/v2 step plan <N> is
 #                        a step number, not a GitHub issue
-#   pr                   --stage exit only: the owned open PR on the current
+#   pr                   --stage exit only: the owned open PR on the pushed
 #                        branch when the intent is continue or stop, empty
 #                        when it is none (no gh call is made then)
 #   exit_record          --stage exit only: ok | error, written last. error
@@ -49,6 +49,10 @@
 #
 # Keys are written even when empty, so a terminal result lists in `missing`
 # only a value that genuinely failed to resolve.
+#
+# The pushed branch is named with held-lib.sh's held_branch_name, the rule
+# publish-scoping-pr.sh pushes under: a niwa worktree's local session/<hex> is
+# docs/<topic> on origin, and any other branch keeps its own name.
 #
 # The lookup names this session (held-own.sh --session), so the fleet's record
 # decides which PR is this topic's: the publish step writes the PR it opens
@@ -66,6 +70,9 @@ set -uo pipefail
 PROG=record-scope-exit
 HERE=$(cd "$(dirname "$0")" && pwd)
 OWN="$HERE/../../execute/scripts/held/held-own.sh"
+# held_branch_name: the pull request's head branch, named as the publish named it.
+# shellcheck source=../../execute/scripts/held/held-lib.sh disable=SC1091
+. "$HERE/../../execute/scripts/held/held-lib.sh"
 STARTABLE="$HERE/startable-issues.sh"
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
@@ -185,6 +192,8 @@ record_error() {
 }
 
 BRANCH=$(git symbolic-ref --quiet --short HEAD) || record_error "HEAD is not on a named branch"
+BRANCH=$(held_branch_name "$TOPIC" "$BRANCH") || record_error "the pushed branch cannot be named"
+BRANCH=${BRANCH#branch=}
 REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner </dev/null) || REPO=""
 [[ "$REPO" =~ $RE_REPO ]] || record_error "could not read the repository name"
 
