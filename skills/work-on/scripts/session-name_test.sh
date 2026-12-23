@@ -283,7 +283,7 @@ live_run_cases() {
     eq "a run left behind under the new name leaves only that name" "0|acme_tools_issue_26" "$RC|$OUT"
     has "and stderr says a new run can't open under it" "no new run can open under that name" "$ERR"
     has "and how to drop it" "koto session cleanup acme_tools_issue_26" "$ERR"
-    has "and how to move it" "koto session rebind acme_tools_issue_26 --to" "$ERR"
+    has "and how to move it" "koto session update acme_tools_issue_26 --execution-dir" "$ERR"
     name_in tools 27
     eq "a waiting run under the new name is found by it" "0|acme_tools_issue_27" "$RC|$OUT"
     eq "its name says whose it is, so nothing is said" "" "$(said)"

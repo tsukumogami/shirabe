@@ -32,8 +32,8 @@ const SKILL_PREFIXES: [&str; 18] = [
 /// one of shirabe's skills, or one of work-on's `<owner>_<repo>_issue_<digits>`
 /// and `task_<slug>` names. Work-on's runs from before names carried the
 /// repository are `issue_<digits>`, and some `<repo>_issue_<digits>`. An
-/// anchor session's name (`anchor-...`) never is seat-shaped, and neither is
-/// a name a koto template that isn't shirabe's gives.
+/// anchor session's name (`anchor-...`) never is seat-shaped. Any other name
+/// that ends in `_issue_<digits>` is, whoever gave it.
 ///
 /// The test looks at the name's shape only: it opens nothing. A name that
 /// passes still has to pass koto's session-name check before any path is

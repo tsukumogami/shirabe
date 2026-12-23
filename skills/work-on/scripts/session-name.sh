@@ -134,7 +134,9 @@ is_this_run() {
     if [ -z "$repo" ]; then
         repo=$(koto context get "$s" work/take_read | sed -n 's/^issue=\(.*\)#[0-9]*$/\1/p')
     fi
-    # The new name is one repository's alone, so it says whose run it is.
+    # No other repository's new name is this one, so it says whose run it is.
+    # The exception is an older run opened by hand as <repo>_issue_<N> in a
+    # repository whose own name is this one's <owner>_<repo>.
     [ -n "$repo" ] || [ "$s" != "$NAME" ] || repo="$SLUG"
     [ -z "$repo" ] || [ "$(lower "$repo")" = "$SLUG" ] || return 1
 
@@ -155,7 +157,7 @@ is_this_run() {
     fi
     if [ "$state" = running ] && [ ! -d "$dir" ]; then
         echo "$PROG: $s is a run of this issue whose directory [$dir] is gone; it is not resumed." \
-            "If the checkout moved: koto session rebind $s --to <its new path>" >&2
+            "If the checkout moved: koto session update $s --execution-dir <its new path>" >&2
         [ "$s" != "$NAME" ] \
             || echo "$PROG: until then no new run can open under that name. If the run isn't wanted: koto session cleanup $s" >&2
         return 1
