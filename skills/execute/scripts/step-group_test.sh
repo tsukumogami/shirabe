@@ -60,9 +60,10 @@
 #              names again, and the same cases hold it to those;
 #   unlisted   a due step koto lists no child for is reported by next, with
 #              the tick that starts it, and refused by cut and land before
-#              they write anything; so is the step koto leaves out when a
-#              finished child of an earlier run holds its name, and the steps
-#              behind it wait for it;
+#              they write anything; when a finished child of an earlier run
+#              holds the step's name, next follows the child koto starts under
+#              another name, reports the step for as long as koto 0.59.x
+#              leaves it out, and keeps the steps behind it waiting for it;
 #   usage      an unknown subcommand and a bad session name exit 64; land
 #              refuses a step whose child is still running, and check waits
 #              on a step that is still verifying;
@@ -896,10 +897,11 @@ expect "unlisted: land refuses the step" 1
 check "unlisted: land says why and what to do" 'grep -q "for step step-2; tick the session again" "$ERR"'
 PATH=$REAL_PATH
 
-# A finished child left over from an earlier run of the same name. An older
-# koto takes it for this run's child; from 0.59.0 the tick that submits the
-# tasks leaves the step out, though it starts the steps behind it, and the next
-# tick starts the step under another name.
+# A finished child left over from an earlier run of the same name. From 0.60.0
+# koto passes it over (koto#1100): the tick that submits the tasks starts the
+# step under another name, and the steps behind it wait. On 0.59.x that tick
+# leaves the step out, though it starts the steps behind it, and the next tick
+# starts the step. An older koto takes the leftover for this run's child.
 setup leftover-a "$THREE"
 (cd "$REPO" && koto next leftover-a.step-1 --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1 \
     && koto session cleanup "$SESSION" >/dev/null 2>&1 \
@@ -907,11 +909,13 @@ setup leftover-a "$THREE"
     && koto next "$SESSION" --with-data @"$WORK/$SESSION/evidence.json" --no-cleanup >/dev/null 2>&1)
 sg next "$SESSION" 2 "$TASKS"
 if [ -n "$SECOND" ]; then
-    expect "leftover: the step koto left out is reported" 0 "group=none" "unlisted=step-1"
-    lacks "leftover: a step behind it is not started early" "step=step-2"
-    (cd "$REPO" && koto next "$SESSION" --no-cleanup >/dev/null 2>&1)
-    sg next "$SESSION" 2 "$TASKS"
-    expect "leftover: the next tick starts it, and next names its child" 0 "group=1 mode=checkout" "step=step-1 child=leftover-a.step-1-2"
+    if [ "${KOTO_VERSION%%.*}" -eq 0 ] && [ "$KOTO_MINOR" -lt 60 ]; then
+        expect "leftover: the step koto left out is reported" 0 "group=none" "unlisted=step-1"
+        lacks "leftover: a step behind it is not started early" "step=step-2"
+        (cd "$REPO" && koto next "$SESSION" --no-cleanup >/dev/null 2>&1)
+        sg next "$SESSION" 2 "$TASKS"
+    fi
+    expect "leftover: next names the child koto started for the step" 0 "group=1 mode=checkout" "step=step-1 child=leftover-a.step-1-2"
     lacks "leftover: the steps behind it still wait for it" "step=step-2"
     finish step-1
     sg next "$SESSION" 2 "$TASKS"

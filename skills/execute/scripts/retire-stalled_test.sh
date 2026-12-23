@@ -23,7 +23,8 @@
 #                       session=, exit 0. The old batch is kept under
 #                       execute-t_r1 with its three steps at their states.
 #                       The new batch has no steps yet; it holds two
-#                       open owner questions with the old content, park.sh
+#                       open owner questions with the old content and the
+#                       pull request a's is about, park.sh
 #                       list shows a and b parked on them, open, and
 #                       retired_batch.json names the old batch and maps each
 #                       old identity to its new one. The owner's open list
@@ -255,16 +256,20 @@ content() {
         label: $label
     }' > "$1"
 }
-# ask <session> <label>: an undecided attempt and a question to the owner
-# raised in <session>; its identity in $Q.
+# ask <session> <label> [<raise argument>...]: an undecided attempt and a
+# question to the owner raised in <session>; its identity in $Q.
 ask() {
+    local in="$1"
     content "$T/q.json" "$2"
-    "$SHIRABE" question attempt --in "$1" --what "$2" --result undecided > "$T/att.out" 2>&1 \
-        || { fail "attempt in $1: $(cat "$T/att.out")"; return 1; }
-    "$SHIRABE" question raise --in "$1" --content "$T/q.json" --attempt "$(jq -r '.id' "$T/att.out")" --to person:owner \
-        > "$T/raise.out" 2>&1 || { fail "raise in $1: $(cat "$T/raise.out")"; return 1; }
+    "$SHIRABE" question attempt --in "$in" --what "$2" --result undecided > "$T/att.out" 2>&1 \
+        || { fail "attempt in $in: $(cat "$T/att.out")"; return 1; }
+    shift 2
+    "$SHIRABE" question raise --in "$in" --content "$T/q.json" --attempt "$(jq -r '.id' "$T/att.out")" --to person:owner "$@" \
+        > "$T/raise.out" 2>&1 || { fail "raise in $in: $(cat "$T/raise.out")"; return 1; }
     Q=$(jq -r '.identity // empty' "$T/raise.out")
 }
+# about <session> <identity>: the pointers koto holds for a question.
+about() { koto decisions show "$1" "${2##*/}" | jq -r '[.decision.evidence[]? | .value] | join(" ")'; }
 owner_open() { koto decisions open --person owner | jq -r '[.questions[].identity] | sort | join(" ")'; }
 question_open() { koto decisions history -- "$1" 2> /dev/null | jq -r '.open'; }
 
@@ -272,13 +277,14 @@ question_open() { koto decisions history -- "$1" 2> /dev/null | jq -r '.open'; }
 # (waiting on a) and c materialized; a raises a question and is blocked, the
 # batch raises one and parks b on it. c is left at work: finish it with
 # `submit execute-<slug>.c '{"r":"ok"}'` and a tick of the batch. QA and QB
-# are the two questions.
+# are the two questions; a's names the pull request $ABOUT, the batch's none.
+ABOUT=https://github.com/acme/widgets/pull/12
 stall() {
     local s="execute-$1"
     open "[\"docs/plans/PLAN-$1.md\"]"
     has_line "$s opens" "opened=new" "$OUT"
     submit "$s" '{"tasks":[{"name":"a","waits_on":[]},{"name":"b","waits_on":["a"]},{"name":"c","waits_on":[]}]}'
-    ask "$s.a" "step a store" || return 1
+    ask "$s.a" "step a store" --about "$ABOUT" || return 1
     QA=$Q
     ask "$s" "step b store" || return 1
     QB=$Q
@@ -345,6 +351,19 @@ eq "listed: the owner's open questions are the two carried ones" "$(printf '%s\n
 eq "listed: the new batch lists both at its position" 2 "$(koto decisions open --at execute-t | jq '[.questions[] | select(.session == "execute-t")] | length')"
 eq "the content: a's question carries its label" "step a store" "$(koto decisions content read "$NEW_A" | jq -r '.label')"
 eq "the content: the asked question is the same" "Which store should the build cache use?" "$(koto decisions content read "$NEW_A" | jq -r '.ask')"
+eq "the reference: a's question still names its pull request" "about:$ABOUT" "$(about execute-t "$NEW_A")"
+eq "the reference: the batch's question still names none" "" "$(about execute-t "$NEW_B")"
+
+# A stored reference `raise` would refuse is left behind, so it can't stop a carry.
+eval "$(sed -n '/^about_of() {/,/^}/p' "$P/skills/execute/scripts/retire-batch.sh")"
+shown() { jq -cn --args '{decision: {evidence: [$ARGS.positional[] | {kind: "pointer", value: .}]}}' "$@"; }
+eq "a reference read back: one whole URL" "https://github.com/a/b.c/issues/7" "$(shown "x" "about:https://github.com/a/b.c/issues/7" | about_of)"
+for bad in "a/b#7" "https://github.com/a/../pull/7" "https://github.com/a/b/pull/0" "https://github.com/a/b/pull/7/files" \
+    "https://evil.example/a/b/pull/7" "https://github.com/a/b/pull/7
+x"; do
+    eq "a reference read back: [$bad] is dropped" "" "$(shown "about:$bad" | about_of)"
+done
+eq "a reference read back: two are dropped" "" "$(shown "about:$ABOUT" "about:$ABOUT" | about_of)"
 
 RB=$(koto context get execute-t retired_batch.json)
 eq "retired_batch.json: the batch it retired" execute-t "$(jq -r '.retired' <<<"$RB")"
@@ -394,6 +413,8 @@ has_line "resumed: the new batch is attached" "opened=attached" "$OUT"
 has_line "resumed: two questions carried" "carried_questions=2" "$OUT"
 eq "resumed: a and b are parked, open" "a open b open" \
     "$(bash "$P/skills/execute/scripts/park.sh" list execute-u 2>&1 | awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }')"
+eq "resumed: a's question still names its pull request" "about:$ABOUT" \
+    "$(about execute-u "$(bash "$P/skills/execute/scripts/park.sh" list execute-u 2>&1 | awk '$1 == "a" { print $2 }')")"
 eq "resumed: retired_batch.json names execute-u_r1" execute-u_r1 "$(koto context get execute-u retired_batch.json | jq -r '.moved_to')"
 if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-u.retire.json" ]; then
     pass "resumed: the snapshot is gone"

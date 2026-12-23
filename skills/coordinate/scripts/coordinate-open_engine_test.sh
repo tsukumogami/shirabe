@@ -33,7 +33,7 @@
 # nothing bound (shirabe#2681). Behind a koto
 # that refuses reads of a live source as bound to another directory
 # (session_bound_elsewhere): a carry refused part way is refused=bound-elsewhere
-# naming `koto session rebind <run> --to <this directory>` and the order, and
+# naming the koto upgrade and the order, never `koto session rebind`, and
 # one cut short by another failure is failed=carry, each with the source live
 # and uncancelled and the new run cancelled holding no record; a start whose
 # candidate can't be read is refused with no session= and nothing opened; both
@@ -441,10 +441,9 @@ open_be write bound "$BS"; rc=$?
 NB=$(opened_by "$BEFORE")
 eq "a carry whose source read is refused with session_bound_elsewhere is refused=bound-elsewhere, exit 2" "2 refused=bound-elsewhere" "$rc $(grep '^refused=' "$T/out")"
 grep -q '^session=' "$T/out" && fail "  ... printing no session=" "$(cat "$T/out")" || pass "  ... printing no session="
-grep -qF "koto session rebind $BS --to $(pwd -P)" "$T/err" && pass "  ... naming koto session rebind <run> --to <this directory>" \
-    || fail "  ... naming koto session rebind <run> --to <this directory>" "$(cat "$T/err")"
-grep -q 'stop the coordinator session.*rebind.*only then reap' "$T/err" && pass "  ... and the order: stop, rebind or carry, only then reap" \
-    || fail "  ... and the order: stop, rebind or carry, only then reap" "$(cat "$T/err")"
+grep -q 'stop the coordinator session.*upgrade koto.*start again here.*only then reap' "$T/err" && pass "  ... and the order: stop, upgrade koto, start again, only then reap" \
+    || fail "  ... and the order: stop, upgrade koto, start again, only then reap" "$(cat "$T/err")"
+grep -q 'session rebind' "$T/err" && fail "  ... not naming koto session rebind" "$(cat "$T/err")" || pass "  ... not naming koto session rebind"
 handover_guided "  ... its stderr carrying the handover's guidance block before the refusal's line"
 eq "  ... the source still live and uncancelled" "$BS 0" "$(live_bound) $(cancelled "$BS")"
 eq "  ... the new run cancelled" 1 "$( [ -n "$NB" ] && cancelled "$NB")"
@@ -465,7 +464,8 @@ open_be always bound "$BS"; rc=$?
 eq "a start whose candidate holds a record it can't read (session_bound_elsewhere) is refused=bound-elsewhere, exit 2" "2 refused=bound-elsewhere" "$rc $(grep '^refused=' "$T/out")"
 grep -q '^session=' "$T/out" && fail "  ... printing no session=" "$(cat "$T/out")" || pass "  ... printing no session="
 eq "  ... opening nothing" "$BEFORE" "$(sessions)"
-grep -qF "koto session rebind $BS --to $(pwd -P)" "$T/err" && pass "  ... naming the rebind" || fail "  ... naming the rebind" "$(cat "$T/err")"
+grep -q '^coordinate-open: .*upgrade koto' "$T/err" && pass "  ... naming the koto upgrade" || fail "  ... naming the koto upgrade" "$(cat "$T/err")"
+grep -q 'session rebind' "$T/err" && fail "  ... not naming koto session rebind" "$(cat "$T/err")" || pass "  ... not naming koto session rebind"
 handover_guided "  ... its stderr carrying the handover's guidance block before the refusal's line"
 
 sleep 1
@@ -498,7 +498,7 @@ open_be always bound "$NB"; rc=$?
 eq "a second start after a cancelled source it can't read (session_bound_elsewhere) is refused, exit 2" "2 refused=bound-elsewhere" "$rc $(grep '^refused=' "$T/out")"
 grep -q '^session=' "$T/out" && fail "  ... printing no session=" "$(cat "$T/out")" || pass "  ... printing no session="
 eq "  ... opening nothing" "$BEFORE" "$(sessions)"
-# Once it reads again (rebound here), the next start carries the cancelled run.
+# Once it reads again, the next start carries the cancelled run.
 sleep 1
 open_be none bound "$NB"
 grep -qx "carried=$NB" "$T/out" && pass "once it can be read, the next start carries the cancelled run" \

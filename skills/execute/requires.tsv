@@ -97,7 +97,7 @@
 # shared script, which the one-directional requires check does not treat as a
 # finding.
 # The records catch a koto older than 0.13.0 only. shirabe's koto minimum is
-# 0.56.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
+# 0.59.1 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
 # keeps its session, and a child's result is delivered under --no-cleanup) is
 # behaviour with no flag to declare, so no record here carries it. The preflight
 # compares koto's version with that minimum at load instead
@@ -167,12 +167,13 @@ koto	session cleanup	-	always
 # under the records above. The `-n` the scan finds there is tail's, in the
 # messages that quote koto's stderr.
 #not-a-call-site	skills/execute/scripts/ci-fix-tests.sh	koto	-n	The -n is tail's, in error messages quoting koto's stderr; koto itself is called without it.
-# The lead shape's groups (scripts/step-group.sh): `cut` binds a step's child
-# to the step's own worktree with `koto session rebind --to`, and a landed or
-# stopped step's child is bound back to the checkout the same way. Its other
+# The lead shape's groups (scripts/step-group.sh): `cut` sets a step's child to
+# run in the step's own worktree with `koto session update --execution-dir`,
+# and a landed or stopped step's child is set back to the checkout the same
+# way. Its other
 # koto calls (status, workflows --children, context exists/get/add) fall under
 # the records above.
-koto	session rebind	--to	always
+koto	session update	--execution-dir	always
 koto	rewind	--rationale	always
 koto	context list	-	always
 koto	decisions history	-	always
@@ -185,7 +186,8 @@ koto	session hierarchy	--json	always
 # `/execute <PLAN> --retire-stalled` (execute-open.sh, through retire-batch.sh):
 # the owner's open questions are listed with `koto decisions open --person`,
 # each withdrawn with `shirabe question withdraw` and raised again in the new
-# batch with `shirabe question attempt --what` and `raise --to`, and the
+# batch with `shirabe question attempt --what` and `raise --to`, its `--about`
+# read back with `koto decisions show`, and the
 # stalled batch is pinned (`koto session pin --reason`) and cancelled
 # (`koto cancel`) so the replace moves it aside with its steps.
 koto	decisions open	--person	always
@@ -193,7 +195,7 @@ koto	session pin	--reason	always
 koto	cancel	-	always
 shirabe	question precedent	--in,--label	always
 shirabe	question attempt	--in,--state,--result,--basis,--what	always
-shirabe	question raise	--in,--attempt,--state,--to,--content	always
+shirabe	question raise	--in,--attempt,--state,--to,--content,--about	always
 shirabe	question withdraw	--in,--reason	always
 shirabe	validate	--lifecycle-chain,--format,--mode,--allow-untracked-acs,--pr-body,--pr-title,--writing-style,--visibility	always
 shirabe	finalize-chain	-	always
