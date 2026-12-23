@@ -487,6 +487,18 @@ else
     fail "a question on the run's anchor: waits on '$WAITS', passed_up $UP, settle --in coord exit $RUN_RC, settle at the anchor exit $RC: $(cat "$T/st-an.out" "$T/an.err")"
 fi
 
+# A moot withdrawal follows the raiser's dispatcher chain, which holds the
+# anchor for a child of the anchor and not the run.
+q withdraw "$ON_ANCHOR" --in coord --moot --reason "Not needed any more." >"$T/wd-run.out" 2>&1
+RUN_RC=$?
+q withdraw "$ON_ANCHOR" --in "$AN1" --moot --reason "Not needed any more." >"$T/wd-an.out" 2>&1
+RC=$?
+if [ "$RUN_RC" -eq 1 ] && grep -q "dispatcher chain" "$T/wd-run.out" && [ "$RC" -eq 0 ]; then
+    pass "a question below the run's anchor is withdrawn as moot from the anchor, and refused from the run"
+else
+    fail "a moot withdrawal below the run's anchor: --in coord exit $RUN_RC: $(cat "$T/wd-run.out"); --in the anchor exit $RC: $(cat "$T/wd-an.out")"
+fi
+
 fi # anchors
 
 # --- settle or pass up what is addressed to manager --------------------------
