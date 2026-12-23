@@ -100,7 +100,8 @@ manager's side reads this.
   whose unit has an off-path closing entry later than its last dispatch, gets its phase
   on the first reconcile. One dispatched again after that entry keeps `executing`
 - [ ] A row whose `scoping` or `scoping-ahead` is replaced by `landed`, `ended`, `kept` or
-  `worker-gone` keeps the old phase as `phase_before`, also through a second change.
+  `worker-gone` keeps the old phase as `phase_before`, also through a second change. One
+  whose execution is sent moves to `executing` and keeps none.
   With it, a landed scoping with no follow-up row still waits at `record`, and a holding
   update after the landing keeps the follow-up row
 - [ ] Dispatching a replacement for a unit sets the phase it is dispatched at, with a case

@@ -986,9 +986,11 @@ Two checks look for the phase `scoping` by name after a landing: the one at
 that keeps that row when the holding is written again (`state-stored-set.sh`).
 A new phase over the old would switch both off, and `worker-gone` over
 `scoping` or `scoping-ahead` would hide a scoping from the test of what a
-merge finishes. So every write of a new phase that replaces `scoping` or
-`scoping-ahead` keeps the old one on the row as `phase_before`, and a later
-new phase leaves it there. The two checks, that test and the follow-up write
+merge finishes. So a write of `landed`, `ended`, `kept` or `worker-gone` that
+replaces `scoping` or `scoping-ahead` keeps the old one on the row as
+`phase_before`, and a later one of the four leaves it there. Sending a scoping
+its execution moves the row to `executing` as today and keeps no
+`phase_before`. The two checks, that test and the follow-up write
 read it as they read the phase.
 
 **The exit's outcomes, in order.** The new order of `off-path-facts.sh`:
