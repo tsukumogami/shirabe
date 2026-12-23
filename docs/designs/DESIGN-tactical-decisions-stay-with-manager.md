@@ -477,8 +477,15 @@ of the grant. A row that takes the step away makes it `not-held` for that sessio
 that can't be read give `unavailable`. A session nobody dispatched has no grant to read.
 Its step is read as `posture-read.sh` reads it today, from the workspace's settings with
 the narrowing rows of its run: `permit` is `held`, `deny` and `confirm` are `not-held`,
-and `unread` is `unavailable`. Once #2926 has merged, its rows for the parent's word
-count the same way, as that change reads them.
+and `unread` is `unavailable`. niwa lists the gate table only in the answer for a
+dispatched session, so that reading can say `permit` for a step the table refuses. For a
+session nobody dispatched the table is read with `niwa gate explain --json`, given the
+step's command and the session, inside the time limit the other reads share. A step the
+table refuses there is `not-held`. So is any step when the table can't be read that way,
+and the need then goes to the person, as it does today. We've read that command's help
+and not run it, so change 4 first confirms that the installed niwa answers it for such a
+session. Once #2926 has merged, its rows for the parent's word count the same way, as
+that change reads them.
 
 **`question return` and `question notice`.** New subcommands, under Key Interfaces. The
 `pending` skill, which serves a session no workflow drives, offers the return too.
@@ -528,7 +535,9 @@ and writes nothing, when:
 - a `contradicts-answer` or `outward-facing` ground is recorded with nothing stated for
   it. The refusal says to pass the question up, or to have the raiser withdraw it and
   raise it again without a ground that isn't true;
-- the question asks for review of the manager's own work or of an unconfirmed result.
+- the question asks for review of the manager's own work or of an unconfirmed result. A
+  held result's question is known by the record or its label, as `settle` knows it
+  below, so it's refused before it carries any declaration.
 
 For these refusals the command reads every reserved ground on every counted attempt and
 pass-up of the question, not only the first. An entry that can't be read, or that
@@ -537,10 +546,15 @@ chain, refuses the return. No flag sets a refusal aside.
 
 **Who is above the manager.** A session above the manager on the raiser's dispatcher
 chain, as koto's record gives it, and no other. It's the chain `withdraw --moot` walks
-today. One shared check answers this for the return and for reading a return back. A new
-run under the dispatcher's own anchor may still return a question, because it's the same
-recorded session: it gives the anchor's name as `--in`, and koto counts a close written
-under that name. A message, or a session's word that it took over, counts for nothing.
+today. One shared check answers this for the return and for reading a return back. A
+message, or a session's word that it took over, counts for nothing.
+
+What counts is how koto recorded the dispatcher, and this is read first. When it
+recorded an anchor, a new run under that anchor may return a question by giving the
+anchor's name as `--in`, as `withdraw --moot` lets it today. When it recorded a run, as
+`/coordinate` does for a manager, only that run may return it. A later run under the
+same anchor isn't on the chain, so it asks the manager to withdraw, like any other
+session that took over. The refusal below is for a session outside what koto recorded.
 
 **A session that took over from a director can't return a question.** koto counts some
 of these closes, but `withdraw --moot` refuses the session today, so letting it return
@@ -594,12 +608,15 @@ keep the key, as they keep everything under `record/`.
 | Moot (a return is one, limited further to sessions above the manager) | the raiser, a session continuing it, or one on its dispatcher chain | `closed_by` with that session and the reason; `answer` is null |
 | Withdraw | the raiser or a session continuing it | an answer of `withdrawn` by that session, with no text |
 | Carry | the raiser, a session on its dispatcher chain, or a run that took its anchor over | the question still open, addressed elsewhere, with the session that moved it |
+| Settle as moot, on the person's ruling | the session it waits on | that session's own answer, with the person's ruling as it quoted it; it isn't a moot close |
+| Settle on the owner's intent | the session at the root of the question's tree | closed as `settled-on-intent`, with the owner's words as that session quoted them; `answer` is null |
 | Owner's verified answer | a verified person | the owner's answer; it stands even after a moot |
 
-Three of the four are sessions' acts and none fills in an answer from the owner. The
-listing, the history and the precedent search read the owner's answers only from the
-last row. A later verified answer overrides a return, and the raiser and the manager
-are told of it. If the manager has already acted, it reports that to its director.
+All but the last are sessions' acts, and none of those fills in an answer from the
+owner. The listing, the history and the precedent search read the owner's answers only
+from the last row. A later verified answer overrides a return, and the raiser and the
+manager are told of it. If the manager has already acted, it reports that to its
+director.
 
 **Check.** `shirabe question check --content <file> --to <target> --in <session>`
 prints the same verdict `raise` would reach and writes nothing. `need-check.sh` calls
@@ -677,16 +694,18 @@ another session takes it over.
 The two answers count differently. `refuse` counts from a verified person, from a settle
 by the session that dispatched the manager, or from a settle by a run that koto's
 takeover record shows superseded it. The run it superseded has to be the coordinate run
-that dispatched the manager. An anchor can hold other runs, and a takeover of one of
-those says nothing about this manager. When koto's record can't tell which run
-dispatched it, the successor's `refuse` isn't counted. `accept` counts only from a
-verified person's answer to this question, or from a settle whose basis is a verified
-person's `accept` of this same held result: the same unit, and the same leg or message.
-An accept of an earlier result of the unit doesn't count. The question it answered has
-to be one that the unit's present entry names. The successor gets the refusal and
-nothing more: its `accept` is refused like any director's. `settle` reads that entry
-from the run that raised the question, or from the run koto records as having taken that
-one over, since a director may be the one settling.
+that dispatched the manager, which is the one the manager's dispatched-by link names. An
+anchor can hold other runs, and a takeover of one of those says nothing about this
+manager. So when the link names an anchor, the run can be told only if that anchor held
+a single coordinate run. When koto's record can't tell which run dispatched it, the
+successor's `refuse` isn't counted. `accept` counts only from a verified person's answer
+to this question, or from a settle whose basis is a verified person's `accept` of this
+same held result: the same unit, and the same leg or message. An accept of an earlier
+result of the unit doesn't count. The question it answered has to be one that the unit's
+present entry names. The successor gets the refusal and nothing more: its `accept` is
+refused like any director's. `settle` reads that entry from the run that raised the
+question, or from the run koto records as having taken that one over, since a director
+may be the one settling.
 
 **What koto takes from a run that replaced the director's.** We ran koto 0.59.2 to see.
 Each case had its own temporary home and store. A manager's run asked its director a
@@ -705,11 +724,12 @@ answer`, and `koto decisions history` showed what koto made of it:
 When the question waits on the old anchor, koto's source sets two conditions for a
 successor outside it. The runs that anchor held must lead to one newest successor and no
 other. And the anchor must be closed, or every other run under it must have ended. Where
-they don't hold, koto refuses the answer and the unit waits for a person. A run under
-the dispatcher's own anchor needs no takeover: it answers under the anchor's name as the
-same recorded session. A close it writes under that name counts too, which is why it may
-also return a question. The engine tests of the change that holds a unit run these cases
-against the koto that CI installs, so a later koto that answers otherwise fails them.
+they don't hold, koto refuses the answer and the unit waits for a person. When the
+question waits on the dispatcher's anchor, a run that anchor holds needs no takeover: it
+answers under the anchor's name as the same recorded session. That's about answers only.
+Who may return a question is under "Who is above the manager". The engine tests of the
+change that holds a unit run these cases against the koto that CI installs, so a later
+koto that answers otherwise fails them.
 
 **The name a refusal is written under.** koto takes a session's answer only under the
 name the question waits on, or from a run continuing it. A question addressed to a
@@ -723,25 +743,37 @@ session's other one, it prints the same command with that name in place. When it
 it says the question waits on another session. `origin-hold.sh` reads the refusal the
 same under either of the dispatcher's names.
 
-**A held unit always has someone who can release it.** A session that replaced the
-director outside its anchor and with no takeover on record has its `refuse` refused,
-whatever it says about itself. While the session the question waits on is live, that
-session passes it up, and a verified person refuses or accepts. When it's gone, the
-manager withdraws the question and raises it again to a live session above it, which
-passes it up. `raise` finds that session by itself in some cases: shirabe's own walk
-steps past a dispatcher that koto shows superseded or cancelled. It doesn't step past
-one recorded as an anchor, even a closed one, or past a run that ended with neither on
-record. There the manager gives `--to`. No command checks that a session given that way
-is live or above the manager, so the workflow text says how to pick: follow `koto
-session origin` upward from the manager's own run and take the first session koto still
-shows running.
+**Who releases a held unit.** A session that replaced the director outside its anchor
+and with no takeover on record has its `refuse` refused, whatever it says about itself.
+While the session the question waits on is live, that session passes it up, and a
+verified person refuses or accepts. When it's gone, the manager withdraws the question
+and raises it again to a live session above it. That session can only pass it up.
 
-Only when koto shows none does the manager raise the question to the person, with `--to
-person:owner`. It's the one case where a dispatched manager asks a person about a held
-result, and the question says that no session above it is live. It lets the manager ask
-and nothing more. Its own `refuse` and `accept` still don't count. A merge GitHub shows
-closes the unit too. These routes are inferred from the present code and haven't been
-run, so the change that holds a unit proves each with an engine test.
+**When a session above counts as gone.** Only when it, the newest run that superseded it
+and the run that carried it have all ended. A director that was superseded by a live run
+isn't gone, and a session koto can't read isn't taken for gone. The workflow text and
+the check before a person both use this meaning.
+
+The manager raises without `--to` first. `raise` finds the next session by itself in
+some cases: shirabe's own walk steps past a dispatcher that koto shows superseded or
+cancelled. It doesn't step past one recorded as an anchor, even a closed one, or past a
+run that ended with neither on record. So the manager picks by hand only when `raise`
+refuses, or when it names a session that has ended, and then it withdraws that question
+first. No command checks that a session given with `--to` is live or above the manager,
+so the workflow text says how to pick: follow `koto session origin` upward from the
+manager's own run and take the first session that isn't gone, or the live run that took
+its place.
+
+Only when every session above is gone does the manager raise the question to the person,
+with `--to person:owner`. It's the one case where a dispatched manager asks a person
+about a held result, and the question says that no session above it is live. It lets the
+manager ask and nothing more. Its own `refuse` and `accept` still don't count. A merge
+GitHub shows closes the unit too. These routes are inferred from the present code and
+haven't been run, so the change that holds a unit proves each with an engine test.
+
+Two limits stay. The unit waits while koto can't read a session above the manager, and
+while a director whose agent stopped still shows as running. In both, only a merge or an
+answer to the question already open releases it.
 
 `settle` knows a held-result question by the record and not by its options. It's one
 when an entry of `record/held-results` in that run names its identity, or, on an older
@@ -817,6 +849,16 @@ pull request. From `held_read` it checks each one it was given, and the unit goe
 merged only when all of them are. So a unit matched only by its branch closes too. A
 `merged` event from `wait` is read as today.
 
+Both of that state's merge results go to `record`, whose action, `state-confirm.sh`,
+reads one pull request today, finds the unit from the latest arrival and takes the
+repository from the holding's link. On this path `merged-facts.sh` seals the unit, its
+repository and one line for each pull request with its merged head, and
+`state-confirm.sh` takes them from there. It looks up no arrival and needs no link in
+the holding. When each was merged at the head the record had verified, it expects the
+holding's pull request cell to be blank, as today. Otherwise the merge is recorded as
+`unconfirmed`, and it expects a Side effects row for each pull request, with its
+repository, number and merged head. `record`'s text says to write one for each.
+
 The outcome comes from these rules, in order:
 
 1. At least one pull request belongs to the unit, every one that does is merged, and
@@ -842,17 +884,18 @@ reported last.
 repository and the quoted refusal, reads this coordinator's authority through
 `posture-read.sh`, and prints one of three answers:
 
-- `take`: the reading names that step for that repository, and no narrowing row in this
-  run's record takes it away. The coordinator takes it once, through its own gate and
-  with no administrator or bypass option, and its next report quotes the worker's
-  refusal.
+- `take`: the reading names that step for that repository, the gate table doesn't refuse
+  it, and no narrowing row in this run's record takes it away. For a session nobody
+  dispatched the table is read as `authority.rs` reads it. The coordinator takes it
+  once, through its own gate and with no administrator or bypass option, and its next
+  report quotes the worker's refusal.
 - `up`: the reading doesn't name it or fails, this coordinator already tried, or only a
-  person can lift the refusal, such as a GitHub rule that wants a person's review or an
-  operation the gate table refuses. The step goes up with the refusal quoted, as a
-  denied step when it reaches a person. Where #2926's rule covers the step, because the
-  parent directed it and a workspace gate refused it, the refusal goes in the next
-  report, which goes to the person when the session has no parent session, and no
-  question is raised.
+  person can lift the refusal, such as a GitHub rule that wants a person's review, an
+  operation the gate table refuses, or any of the table's operations while it can't be
+  read. The step goes up with the refusal quoted, as a denied step when it reaches a
+  person. Where #2926's rule covers the step, because the parent directed it and a
+  workspace gate refused it, the refusal goes in the next report, which goes to the
+  person when the session has no parent session, and no question is raised.
 - `back`: the step was handed up with its decision made, and the head has moved or a check
   isn't passing. It returns to the manager.
 
@@ -930,40 +973,43 @@ changes.
 **4. The return.** `raise` accepts the four keys. `question return`, `question notice`,
 `tactical.rs`, `authority.rs`, the late-answer notice, the `pending` skill, and `return`
 in the coordinate template's `decision_verdict` with its notice, through
-`state-decision.sh` and `decision-next.sh`. It ships at least one release after changes
-2 and 3. The command replaces the interim text for a director on the raiser's chain. For
-a session that took over from one, the text keeps the message and the raiser's
-withdrawal. `loop.md` says which returned questions a manager acts on.
+`state-decision.sh` and `decision-next.sh`. It starts by confirming that `niwa gate
+explain --json` shows the gate table's answer for a session nobody dispatched. It ships
+at least one release after changes 2 and 3. The command replaces the interim text for a
+director on the raiser's chain. For a session that took over from one, the text keeps
+the message and the raiser's withdrawal. `loop.md` says which returned questions a
+manager acts on.
 
 **5. The check before a person.** `raise`, `pass-up`, `render`, the listings,
 `need-check.sh` and `need-raise.sh`. It takes two pull requests: first every script and
 skill that asks a person says what it asks, then the refusals turn on. Between them
 nothing is refused for want of a declaration, so no asker is caught half way. The first
-builds on change 4 and waits for a release that holds it, because an older binary
-refuses `asks` as an unknown key. The second builds on the first and on change 6, and
-waits for a release that holds the first. #2926's refusal in `need-check.sh` stays
-beside it, whichever merges first. Every script that puts a question to a person sends
-the declaration from this change on: `state-decision.sh`'s pass-up, which takes it from
-the session and never fills one in, `origin-hold.sh`, `question provisional --review`,
-the question `loop.md` has a coordinator raise for a rule the owner types, `/decision`'s
-question file, which `/design` and `/explore` raise unchanged, and `/execute`'s
-`retire-batch.sh`, which raises a parked batch's open questions again. That last one
-keeps what a question and its pass-ups declared, and every reserved ground recorded for
-it, so a return refused before the carry is refused after it. A question opened before
-this change declares nothing and was already before the person, so it's carried with
-`asks: none`. A merge question with no `checks` is carried as `not-read`. Before it
-withdraws anything, the script runs `question check` from the old batch on each question
-as it would be raised, with what its pass-ups declared. If one would be refused it
-stops, names that question and withdraws nothing, so no question is lost between the two
-halves. The skills that write their own question, `/execute`, `/scope` and `/work-on`,
-take the key from the question procedure, and so does a worker from its brief.
+builds on changes 4 and 6 and waits for a release that holds change 4, because an older
+binary refuses `asks` as an unknown key. The second builds on the first and waits for a
+release that holds it. #2926's refusal in `need-check.sh` stays beside it, whichever
+merges first. Every script that puts a question to a person sends the declaration from
+this change on: `state-decision.sh`'s pass-up, which takes it from the session and never
+fills one in, `origin-hold.sh`, which sends none before this change, `question
+provisional --review`, the question `loop.md` has a coordinator raise for a rule the
+owner types, `/decision`'s question file, which `/design` and `/explore` raise
+unchanged, and `/execute`'s `retire-batch.sh`, which raises a parked batch's open
+questions again. That last one keeps what a question and its pass-ups declared, and
+every reserved ground recorded for it, so a return refused before the carry is refused
+after it. A question opened before this change declares nothing and was already before
+the person, so it's carried with `asks: none`. A merge question with no `checks` is
+carried as `not-read`. Before it withdraws anything, the script runs `question check`
+from the old batch on each question as it would be raised, with what its pass-ups
+declared. If one would be refused it stops, names that question and withdraws nothing,
+so no question is lost between the two halves. The skills that write their own question,
+`/execute`, `/scope` and `/work-on`, take the key from the question procedure, and so
+does a worker from its brief.
 
 **6. Held results.** `origin-hold.sh`, `coord-log.sh`, `merged-facts.sh`,
-`report-facts.sh`, `settle`'s refusal of an unbacked `accept`, and the template's
-`origin_hold`, `wait` and `take_report`. It adds the `held` event and the state
-`held_read`, which touches `resume-route.sh` and `wait-target.sh`, and it adds the older
-hold keys to what a takeover carries. #2971 is fixed ahead of it, and its tests keep
-passing here.
+`state-confirm.sh`, `report-facts.sh`, `settle`'s refusal of an unbacked `accept`, and
+the template's `origin_hold`, `wait` and `take_report`. It adds the `held` event and the
+state `held_read`, which touches `resume-route.sh` and `wait-target.sh`, and it adds the
+older hold keys to what a takeover carries. #2971 is fixed ahead of it, and its tests
+keep passing here.
 
 **7. The scoped settle.** `question settle`, its refusal texts, and the settle step in
 `state-decision.sh`. It waits for change 4.
@@ -1097,8 +1143,9 @@ them. None of these lets a merge, a close or a release past its gate.
 - Runs keep the release they started on, so old and new behaviour live side by side.
 - A few scope questions stay open with nobody able to close them, such as after a
   handover that no takeover recorded.
-- A director that took over from another can't use the return. It asks the manager to
-  withdraw the question.
+- A director that took over from another can't use the return, and neither can its own
+  later run when koto recorded the earlier run and not its anchor. It asks the manager
+  to withdraw the question.
 - The coordinate template changes in six of the nine pull requests and its scripts in
   most of the others. Other work edits both too.
 

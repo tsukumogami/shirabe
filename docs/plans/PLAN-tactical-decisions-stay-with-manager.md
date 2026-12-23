@@ -345,10 +345,14 @@ Key Interfaces first: it has the syntax of `question return` and `question notic
   director dispatched, from a worker below the manager and from an unrelated session.
   It's refused the same way for a question already answered, withdrawn or returned, and
   when `--decision` is missing or isn't one of the six. (AC8)
-- [ ] A return is accepted from a new run under the director's own anchor, given with
-  the anchor's name, and the manager's run reads it as a return. An engine test in an
-  isolated home, against the koto CI installs, shows that koto counts that close. If
-  koto answers otherwise, the work stops and the design is corrected first. (AC8)
+- [ ] What decides a return from a new run under the director's anchor is how koto
+  recorded the director, and that is read before the takeover refusal. With the anchor
+  recorded, the return is accepted when it's given with the anchor's name, and the
+  manager's run reads it as a return. With the director's run recorded, as `/coordinate`
+  does for a manager, it's refused under either name, nothing is written, and the
+  refusal says to ask the manager to withdraw. Engine tests in an isolated home, against
+  the koto CI installs, cover both. If koto answers otherwise, the work stops and the
+  design is corrected first. (AC8)
 - [ ] A return is refused from a session that took over from the director: with the
   takeover on koto's record, with none, after a carry, and when the session only says it
   took over. The question's history is unchanged. The refusal says to ask the manager to
@@ -425,9 +429,16 @@ Key Interfaces first: it has the syntax of `question return` and `question notic
   step while niwa answers that the table can't be read, reads as not held for every
   session, also when a grant names the step. A return of a merge question that states
   such a step is refused. (AC13)
+- [ ] Before anything is built on it, a run of the installed niwa confirms that `niwa
+  gate explain --json` shows the gate table's answer for a session nobody dispatched,
+  since `niwa authority check` lists the table only for a dispatched one. If it doesn't,
+  the work stops and the design is corrected first, and the need of such a session goes
+  to the person, as it does today.
 - [ ] A session nobody dispatched is read as `posture-read.sh` reads it today, narrowing
-  rows included. With such a director and no grant below it, a return is accepted for a
-  step the settings permit, and refused once a row in its run takes the step away.
+  rows included, with the gate table read ahead of that through `niwa gate explain
+  --json`. With such a director and no grant below it, a return is accepted for a step
+  the settings permit. It's refused once a row in its run takes the step away, when the
+  settings permit the step and the table refuses it, and when the table can't be read.
   (AC13)
 - [ ] The reading also takes the narrowing rows in force in the run record of each
   coordinator on the chain, through the same reader `posture-read.sh` uses. With a grant
@@ -446,11 +457,16 @@ Key Interfaces first: it has the syntax of `question return` and `question notic
   say that the manager may withdraw its own question on its own judgment, whichever
   address asked. The limit to the six decisions, the ban for a person's matter and the
   two routes for a wrong ground stay. (AC35)
-- [ ] The `pending` skill offers the return for a question about one of the six decisions
-  from a lane below, so a session no workflow drives can send it back. It names the
-  command and `question notice`, and `skills/pending/requires.tsv` declares both.
-- [ ] If issue 6 has merged, `origin-hold.sh` writes `asks: none` with the matter
-  `own-review` and the unit on a held result's question, and a return of it is refused.
+- [ ] The `pending` skill offers the return for a question about one of the six
+  decisions from a lane below, so a session no workflow drives can send it back. It
+  names the command and `question notice`, and `skills/pending/requires.tsv` declares
+  both.
+- [ ] A return of a held result's question is refused although the question carries no
+  declaration. It's known by the record of the run that raised it, an entry of
+  `record/held-results` or an older `origin_question` that names it, or by the label
+  `leg result origin`, which `origin-hold.sh` writes today. A test covers each, with a
+  fixture for the record that issue 6 adds. `origin-hold.sh` isn't changed here, and
+  issue 9 has it send the declaration. (AC13)
 
 **Validation**: `cargo test -p shirabe` for `question_content`, `question_withdraw`,
 `question_pass_up`, `question_precedent` and `question_pending_carried`, and new suites
@@ -480,8 +496,6 @@ Hosted CI runs the rest, macOS included.
 `skills/coordinate/scripts/state-common.sh`,
 `skills/coordinate/scripts/progress-view.sh`,
 `skills/coordinate/scripts/decision-render.sh`, `skills/coordinate/requires.tsv`,
-`skills/coordinate/scripts/origin-hold.sh`,
-`skills/coordinate/scripts/origin-hold_test.sh`,
 `skills/coordinate/koto-templates/coordinate.mermaid.md`,
 `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`,
 the coordinate suites named above,
@@ -529,7 +543,8 @@ published release has to hold it, so this issue only turns the refusals on.
   authority reading denies the whole chain, one for a step the gate table refuses or for
   any step while that table can't be read, whatever a grant says, one that quotes a
   refusal only a person can lift, one that asks for review of an undispatched manager's
-  own pull request, and a director's pass-up of an unconfirmed result. (AC15)
+  own pull request, and a pass-up of an unconfirmed result by the director or by the
+  live session above it that the manager raised to. (AC15)
 - [ ] Both commands refuse a question naming an owner answer that doesn't exist, isn't
   the owner's or is no longer in effect, one that claims scope outside the lane without
   saying what changes, one for a step the chain may take with no refusal quoted or with
@@ -550,11 +565,13 @@ published release has to hold it, so this issue only turns the refusals on.
   may take the step. It accepts one whose reading shows none may, one the gate table
   refuses, one where the only grant that names the step is narrowed by a row in that
   run's record, and one that quotes GitHub's refusal for want of a human review. For a
-  session nobody dispatched, it refuses one for a step the settings permit, and accepts
-  it once a row in that run takes the step away. The refusal #2926 adds for a step the
-  parent directed and a workspace gate refused stays beside this one, and both hold
-  whichever of the two changes merges first. A step that refusal covers goes in the next
-  report and is never accepted here. (AC16)
+  session nobody dispatched, it refuses one for a step the settings permit. It accepts
+  it once a row in that run takes the step away, when the settings permit the step and
+  the gate table refuses it, and when that table can't be read. The read of the table
+  for such a session stays inside `need-check.sh`'s present time limit. The refusal
+  #2926 adds for a step the parent directed and a workspace gate refused stays beside
+  this one, and both hold whichever of the two changes merges first. A step that refusal
+  covers goes in the next report and is never accepted here. (AC16)
 - [ ] When the reading fails for a denied step with no such refusal quoted,
   `need-check.sh`, `raise` and `pass-up` each refuse and name the session's dispatcher,
   or accept for the person when there is none. Both answers say the reading failed.
@@ -571,20 +588,30 @@ published release has to hold it, so this issue only turns the refusals on.
   listing. The session is told to withdraw it if it raised it, or to return it if it
   may. When it may do neither, the request is shown. (AC18)
 - [ ] The same request is shown when the reading fails, when the gate table refuses the
-  step or can't be read, when no session on the chain may take the step, and when it
-  records any of these: a refusal only a person can lift, the stuck-ground reason from a
-  manager nobody dispatched, an owner's answer it would reverse, an outward-facing
-  action, a change outside the lane, or a review of an undispatched manager's own work
-  or of an unconfirmed result. An open question on another subject with no declaration
-  is in the prompt. (AC18)
+  step or can't be read, also for a session nobody dispatched whose settings permit it,
+  when no session on the chain may take the step, and when it records any of these: a
+  refusal only a person can lift, the stuck-ground reason from a manager nobody
+  dispatched, an owner's answer it would reverse, an outward-facing action, a change
+  outside the lane, or a review of an undispatched manager's own work or of an
+  unconfirmed result. An open question on another subject with no declaration is in the
+  prompt. (AC18)
 - [ ] A credential request, an access request and a step the gate table denies each
   reach the owner's listing in no more commands than on `main` before the change. (AC19)
-- [ ] The question about a held result declares `asks: none` with the matter
-  `own-review`, and names the unit. Addressed to a person, it's accepted from a manager
-  nobody dispatched and on a director's pass-up, and refused when a dispatched manager
-  raises it directly. The one exception is a manager with no live session above it on
-  koto's record: its raise to the person is accepted. The check reads the chain itself,
-  and a session it can't read isn't taken for gone. (AC23)
+- [ ] The question about a held result, which declares `asks: none`, the matter
+  `own-review` and the unit since issue 9, is accepted for a person from a manager
+  nobody dispatched. It's accepted on a pass-up by the director, and on one by the live
+  session above it that the manager raised the question to. It's refused when a
+  dispatched manager raises it directly. The one exception is a manager with no live
+  session above it on koto's record: its raise to the person is accepted. An engine test
+  takes the second pass-up all the way: the director is gone, the manager raises the
+  question to the session above it, that session passes it up, and the person's refusal
+  releases the unit. (AC23)
+- [ ] The check reads the chain itself. A session above the manager counts as gone only
+  when it, the newest run that superseded it and the run that carried it have all ended.
+  One that can't be read isn't taken for gone. Tests cover the manager's raise to the
+  person refused with a superseded director whose successor is live and nobody above
+  them, refused with a session above that can't be read, and accepted with all of them
+  ended. (AC23)
 - [ ] An engine test escalates a worker's question that declares nothing from a
   coordinator nobody dispatched to a person, with the declaration given on the command,
   and the pass-up lands. Without one the pass-up is refused, the entry isn't escalated
@@ -636,7 +663,8 @@ taken in), `skills/coordinate/references/loop.md`, `crates/shirabe/src/question/
 `crates/shirabe/src/question/authority.rs`, `crates/shirabe/tests/question_content.rs`,
 `crates/shirabe/tests/question_pass_up.rs`, `crates/shirabe/tests/question_render.rs`,
 `crates/shirabe/tests/question_settle.rs`, `crates/shirabe/tests/question_cli.rs`,
-`skills/execute/scripts/retire-batch.sh`,
+`skills/execute/scripts/retire-batch.sh`, `skills/execute/requires.tsv` (it declares
+`shirabe question check`, which `retire-batch.sh` now calls),
 `skills/execute/scripts/retire-stalled_test.sh`, `skills/pending/SKILL.md`,
 `skills/pending/requires.tsv`, `references/question-procedure.md`,
 `docs/guides/question-commands.md`
@@ -671,15 +699,24 @@ covers only what happens when that can't be done.
   today, accepted goes to `take_report` with the entry's topic, leg, text and source
   set, refused goes to `leg_spent` with `report_topic` set and the worker's report
   cleared, ask goes to `origin_hold` with the unit to ask about, and anything else goes
-  back to `wait` with the time of the read stored. An engine test takes each edge. On
-  `ask`, `origin-hold.sh enter` raises the question for the unit the edge names and
-  doesn't pick one from `report_source`, `report_topic` or `wait_target`. A test has
-  another worker's report in those keys and finds the question about the held unit.
+  back to `wait` with the time of the read stored. An engine test takes each edge, and
+  takes the merged one on through `record` to the state after it. On `ask`,
+  `origin-hold.sh enter` raises the question for the unit the edge names and doesn't
+  pick one from `report_source`, `report_topic` or `wait_target`. A test has another
+  worker's report in those keys and finds the question about the held unit.
 - [ ] On `merged`, `held_read` hands over the unit and every pull request that belongs
   to it, and `merged-facts.sh` takes them from what that state sealed on this visit. It
   checks each one, and the unit goes on as merged only when all are. A holding with no
   pull request link isn't refused on this path, so a unit matched only by its branch
   closes. A `merged` event from `wait` is read as before (AC20).
+- [ ] `record` gets the unit, its repository, and each pull request with its merged head
+  from what `merged-facts.sh` sealed on this path. `state-confirm.sh` doesn't look for
+  the unit in the latest arrival and doesn't refuse a holding with no link. For a merge
+  recorded as `unconfirmed` it confirms only when there is a Side effects row for every
+  one of those pull requests. Tests cover a unit matched only by its branch, a unit with
+  two merged pull requests and one of the two rows missing, and another worker's arrival
+  later in the log than the held unit's. A merge that came from `wait` is confirmed as
+  before (AC20).
 - [ ] `wait-target.sh select` passes over a held unit's leg and names it as held, and
   still picks another unit's leg.
 - [ ] `record/held-results` is a new key, apart from the merge holds in `record/holds`,
@@ -741,9 +778,11 @@ covers only what happens when that can't be done.
 - [ ] A `refuse` settled by the manager itself, or by any session other than the one
   that dispatched it or one koto's takeover record shows superseded that one, with no
   verified person's answer behind it, reads as no answer, and the unit stays held. The
-  superseded run has to be the coordinate run that dispatched the manager. A successor
-  of another run under the same anchor doesn't count, and neither does one when koto's
-  record can't tell which run dispatched the manager.
+  superseded run has to be the coordinate run that dispatched the manager, the one its
+  dispatched-by link names. When the link names an anchor, that run can be told only if
+  the anchor held a single coordinate run. A successor of another run under the same
+  anchor doesn't count, and neither does one when koto's record can't tell which run
+  dispatched the manager.
 - [ ] Engine tests replace the manager's director in three ways, against the koto CI
   installs. With a takeover on koto's record, the new run's `refuse` releases the unit
   and its `accept` is refused. This runs with the new run on the replaced run's anchor,
@@ -762,22 +801,25 @@ covers only what happens when that can't be done.
   writes nothing, names the one the question waits on and prints the command with it.
   When the question waits on another session, it says so and prints no command to run
   (AC23).
-- [ ] Engine tests prove that a held unit always has someone who can release it after a
-  replacement with no takeover on record. In the first case the session the question
-  waits on passes it up, and a verified person's refusal releases the unit. In the
-  second that session is gone: the manager withdraws the question and raises it to a
-  live session above it, which passes it up, and the person's refusal releases the unit.
-  That case runs three times: with the gone session recorded by its run's name and
-  cancelled, where `raise` finds the next one itself; with it ended and still named; and
-  with it recorded as an anchor that is closed. In the last two the manager gives
-  `--to`. In the third case koto shows no live session above the manager, which raises
-  the question to the person. The manager's own refuse and accept still don't count
-  there. If any case doesn't work, the work stops and the design is corrected first
-  (AC23).
-- [ ] The workflow text tells the manager how to pick that session, since no command
-  checks it: follow `koto session origin` upward from its own run, take the first
-  session koto still shows running, and raise to the person only when there is none
-  (AC23).
+- [ ] Engine tests show who releases a held unit after a replacement with no takeover on
+  record. In the first case the session the question waits on passes it up, and a
+  verified person's refusal releases the unit. In the second that session is gone: the
+  manager withdraws the question and raises it to a live session above it, which passes
+  it up, and the person's refusal releases the unit. That case runs three times: with
+  the gone session recorded by its run's name and cancelled, where `raise` finds the
+  next one itself; with it ended and still named; and with it recorded as an anchor that
+  is closed. In the last two the manager gives `--to`. In a third case, separate from
+  those runs, koto shows no live session above the manager, which raises the question to
+  the person. The manager's own refuse and accept still don't count there. If any case
+  doesn't work, the work stops and the design is corrected first (AC23).
+- [ ] The workflow text tells the manager to raise without `--to` first, and to pick a
+  session by hand only when `raise` refuses or names one that has ended, whose question
+  it withdraws first. No command checks a session picked by hand, so the text says how:
+  follow `koto session origin` upward from its own run and take the first session that
+  isn't gone, or the live run that took its place. A session above counts as gone only
+  when it, the newest run that superseded it and the run that carried it have all ended,
+  and one koto can't read isn't taken for gone. The manager raises to the person only
+  when every session above is gone (AC23).
 - [ ] An accept by the manager and one by the director are refused. `shirabe question
   settle` exits non-zero, writes nothing and says to pass the question up when an
   `accept` rests on no owner answer, or on an owner answer about anything but this same
@@ -801,22 +843,24 @@ covers only what happens when that can't be done.
   for its own unit when the log already holds another worker's progress message, when it
   holds another worker's report, and when the accepted result itself came by message
   (AC24).
-- [ ] If issue 4 has merged, the question about a held result, to the director or to a
-  person, declares `asks: none` with the matter `own-review`, and names the unit. A return
-  of it is refused, and `raise` accepts it.
+- [ ] `origin-hold.sh` sends no `asks` in this issue, since an older binary would refuse
+  the question and nobody would be asked. Issue 9 adds the declaration. If issue 4 has
+  merged, a return of the question is refused by the entry that names it and by its
+  label.
 
 **Validation**: `skills/coordinate/scripts/origin-hold_test.sh`, `coord-log_test.sh`,
-`merged-facts_test.sh`, `report-facts_test.sh`, `resume-route_test.sh`,
-`wait-target_test.sh`, `reconcile-report_test.sh`, `coordinate-takeover_engine_test.sh`,
-`dispatch-worker_test.sh`, `rule-coverage_test.sh`,
-`coordinate-template-structure_engine_test.sh` and `dispatch-path_engine_test.sh`,
-`scripts/template-waits_engine_test.sh`, which today expects the run to stop at
-`origin_hold`, and the Rust suite `crates/shirabe/tests/question_settle.rs`. A new
-engine suite drives a real run through the hold, the merge, the refusal and the accept.
-Every suite that runs koto sources `scripts/lib/koto-test-guard.sh`, which keeps it off
-the caller's koto store and bucket. Run `scripts/check-template-waits.sh` and
-`scripts/check-template-compat.sh`; `coordinate.compat.json` is regenerated after `main`
-is taken in. Hosted CI runs the rest, macOS included.
+`merged-facts_test.sh`, `state-confirm_test.sh`, `report-facts_test.sh`,
+`resume-route_test.sh`, `wait-target_test.sh`, `reconcile-report_test.sh`,
+`coordinate-takeover_engine_test.sh`, `dispatch-worker_test.sh`,
+`rule-coverage_test.sh`, `coordinate-template-structure_engine_test.sh` and
+`dispatch-path_engine_test.sh`, `scripts/template-waits_engine_test.sh`, which today
+expects the run to stop at `origin_hold`, and the Rust suite
+`crates/shirabe/tests/question_settle.rs`. A new engine suite drives a real run through
+the hold, the merge, the refusal and the accept. Every suite that runs koto sources
+`scripts/lib/koto-test-guard.sh`, which keeps it off the caller's koto store and bucket.
+Run `scripts/check-template-waits.sh` and `scripts/check-template-compat.sh`;
+`coordinate.compat.json` is regenerated after `main` is taken in. Hosted CI runs the
+rest, macOS included.
 
 **Dependencies**: Issue 2
 
@@ -825,8 +869,8 @@ is taken in. Hosted CI runs the rest, macOS included.
 **Complexity**: critical
 
 **Files**: `skills/coordinate/koto-templates/coordinate.md` (`origin_hold`, `wait`,
-`resume_read`, `held_read`, `leg_pick`, `leg_spent`, `take_report`),
-`skills/coordinate/scripts/resume-route.sh`,
+`resume_read`, `held_read`, `merged_facts`, `record`, `leg_pick`, `leg_spent`,
+`take_report`), `skills/coordinate/scripts/resume-route.sh`,
 `skills/coordinate/scripts/resume-route_test.sh`,
 `skills/coordinate/scripts/wait-target.sh`,
 `skills/coordinate/scripts/wait-target_test.sh`,
@@ -843,6 +887,8 @@ is taken in. Hosted CI runs the rest, macOS included.
 `skills/coordinate/scripts/origin-hold.sh`, `skills/coordinate/scripts/coord-log.sh`,
 `skills/coordinate/scripts/merged-facts.sh`,
 `skills/coordinate/scripts/merged-facts_test.sh`,
+`skills/coordinate/scripts/state-confirm.sh`,
+`skills/coordinate/scripts/state-confirm_test.sh`,
 `skills/coordinate/scripts/report-facts.sh`,
 `skills/coordinate/scripts/state-write-core.sh`,
 `skills/coordinate/scripts/coordinate-template-structure_engine_test.sh`,
@@ -972,11 +1018,13 @@ approver.
   again, with no grant, a grant that a narrowing row in this run's record takes the step
   out of, a grant for another repository, a grant for another step, a grant withdrawn
   since the start, a reading that fails, and its own attempt refused. A refusal only a
-  person can lift prints `up` too, a step the gate table refuses included, even when the
-  grant names the step. (AC28)
+  person can lift prints `up` too, a step the gate table refuses and any of its
+  operations while it can't be read included, even when the grant names the step. (AC28)
 - [ ] The step goes up to the coordinator's dispatcher. A coordinator nobody dispatched
   is read as `posture-read.sh` reads it today: `take` for a step the settings permit,
-  and `up` once a narrowing row in its run takes the step away. It sends its own refused
+  and `up` once a narrowing row in its run takes the step away. The gate table is read
+  for it as issue 4 reads it, so a step the settings permit and the table refuses prints
+  `up`, and so does any step while the table can't be read. It sends its own refused
   step to the person who started it, and `need-check.sh` accepts it. A step that reaches
   a person this way is declared as a denied step. Where #2926's rule covers the step,
   because the parent directed it and a workspace gate refused it, the refusal goes in
@@ -1040,21 +1088,22 @@ Hosted CI runs the rest, macOS included.
 
 **Complexity**: testable
 
-**Files**: `skills/coordinate/koto-templates/coordinate.md` (`pick`,
-`decision_verdict`, `decision_raise`, `land`, `milestone_verdict`, `milestone_reopen`,
-`posture_ask`, `roadmap_close_step`),
-`skills/coordinate/scripts/refused-step.sh` (new),
+**Files**: `skills/coordinate/koto-templates/coordinate.md` (`pick`, `decision_verdict`,
+`decision_raise`, `land`, `milestone_verdict`, `milestone_reopen`, `posture_ask`,
+`roadmap_close_step`), `skills/coordinate/scripts/refused-step.sh` (new),
 `skills/coordinate/scripts/coordinate-open.wording.tsv`,
 `skills/coordinate/scripts/land-merge.sh`,
 `skills/coordinate/scripts/merge-order-entry.sh`,
-`skills/coordinate/scripts/roadmap-held.sh`, `skills/coordinate/scripts/render-brief.sh`,
-`skills/coordinate/references/loop.md`, `skills/coordinate/references/brief-template.md`,
+`skills/coordinate/scripts/roadmap-held.sh`,
+`skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/references/loop.md`,
+`skills/coordinate/references/brief-template.md`,
 `skills/coordinate/references/state-keys.md`,
 `skills/coordinate/koto-templates/coordinate.compat.json` (regenerated after `main` is
 taken in), `skills/coordinate/check-skill.tsv`,
 `skills/coordinate/scripts/testdata/rule-coverage.tsv`,
 `skills/coordinate/scripts/refused-step_test.sh` (new),
 `skills/coordinate/scripts/lane-decision-text_test.sh` (new),
+`scripts/bash-floor/coordinate.list` (it gains both new suites, so they run on macOS),
 `skills/coordinate/scripts/render-brief_test.sh`,
 `skills/coordinate/scripts/manager-role_test.sh`,
 `skills/coordinate/scripts/milestone-verdict_engine_test.sh`,
@@ -1071,9 +1120,10 @@ taken in), `skills/coordinate/check-skill.tsv`,
 for none, and why it came to them, whichever script or skill raised it. Nothing is
 refused for want of a declaration yet, so issue 5 can turn the refusals on without
 catching an asker that hasn't been changed. It waits for a published release that holds
-issue 4, because an older binary refuses `asks` as an unknown key. It has the last
-number and merges before issue 5, so that the other issues keep the numbers they're
-already known by.
+issue 4, because an older binary refuses `asks` as an unknown key. It follows issue 6
+too, whose question about a held result it gives a declaration. It has the last number
+and merges before issue 5, so that the other issues keep the numbers they're already
+known by.
 
 **Acceptance Criteria**:
 
@@ -1091,9 +1141,13 @@ already known by.
 - [ ] `state-decision.sh --escalate` takes the declaration options and passes them to
   `pass-up`, for queued entries too, and `decision_verdict` says when to give them. The
   script never fills in a declaration.
-- [ ] A teardown, transition or host need raised by `need-raise.sh` declares
-  `asks: none`, and reaches the person in no more commands than on `main` before the
-  change, also when the authority reading fails.
+- [ ] The question `origin-hold.sh` raises about a held result, to the director or to a
+  person, declares `asks: none` with the matter `own-review`, and names the unit.
+  `raise` accepts it, and a return of it is still refused. A held result's question from
+  before this change is still read as one.
+- [ ] A teardown, transition or host need raised by `need-raise.sh` declares `asks:
+  none`, and reaches the person in no more commands than on `main` before the change,
+  also when the authority reading fails.
 - [ ] `shirabe question provisional --review` stores `asks: none`, and its question
   still reaches the owner. This covers only the review of a decision already recorded as
   provisional, and never carries an undecided question.
@@ -1120,7 +1174,7 @@ already known by.
 **Validation**: `cargo test -p shirabe` for the unit tests in `question/` and for every
 suite that puts a question to a person, listed under Files;
 `skills/coordinate/scripts/need-raise_engine_test.sh`, `state-decision_test.sh`,
-`question-ladder_engine_test.sh`, `render-brief_test.sh` and
+`origin-hold_test.sh`, `question-ladder_engine_test.sh`, `render-brief_test.sh` and
 `coordinate-template-structure_engine_test.sh`;
 `skills/execute/scripts/retire-stalled_test.sh`;
 `skills/decision/scripts/check-undecided_test.sh` and `undecided-result_test.sh`; the
@@ -1132,7 +1186,7 @@ each skill it changes. Every suite that runs koto sources
 `scripts/lib/koto-test-guard.sh`, which keeps it off the caller's koto store and bucket.
 Hosted CI runs the rest, macOS included.
 
-**Dependencies**: Issue 4
+**Dependencies**: Issue 4, Issue 6
 
 **Type**: code
 
@@ -1145,6 +1199,8 @@ taken in), `skills/coordinate/scripts/need-raise.sh`,
 `skills/coordinate/scripts/need-raise_engine_test.sh`,
 `skills/coordinate/scripts/state-decision.sh`,
 `skills/coordinate/scripts/state-decision_test.sh`,
+`skills/coordinate/scripts/origin-hold.sh`,
+`skills/coordinate/scripts/origin-hold_test.sh`,
 `skills/coordinate/scripts/question-ladder_engine_test.sh`,
 `skills/coordinate/scripts/testdata/engine-questions.sh`,
 `skills/coordinate/scripts/render-brief.sh`,
@@ -1263,6 +1319,7 @@ graph TD
     I4 --> I7
     I5 --> I8
     I6 --> I5
+    I6 --> I9
     I6 --> I8
     I7 --> I8
     G0 --> I2
@@ -1300,7 +1357,7 @@ graph TD
 | 2 | issue 1, and issues 1 and 2 of [#2901](https://github.com/tsukumogami/shirabe/pull/2901)'s plan. It's the second to merge |
 | 3 | issue 2, so both can go in the same release. It touches no coordinate file and can be written at any time |
 | 4 | a published release holding issues 2 and 3, and the same first issues |
-| 9 | a published release holding issue 4, so the binary an asker runs accepts the declaration. It has the last number and comes before issue 5 |
+| 9 | a published release holding issue 4, so the binary an asker runs accepts the declaration, and issue 6, whose question about a held result it gives one. It has the last number and comes before issue 5 |
 | 5 | a published release holding issue 9, so every asker already declares, and issue 6, so a held result's question already goes to the director when the check starts |
 | 6 | issue 2, the same first issues and the fix of [#2971](https://github.com/tsukumogami/shirabe/issues/2971). It doesn't wait for the release |
 | 7 | issue 4 |
@@ -1313,7 +1370,8 @@ is in how `coord-log.sh unit` reads it. It needs no template change and goes ahe
 issue 6, which takes it in.
 
 Issue 6 can run beside issues 3, 4 and 7, and issue 7 beside issues 5 and 9. The
-critical path is 1, 2, 3, a release, 4, a release, 9, a release, 5, then 8.
+critical path is 1, 2, 3, a release, 4, a release, 9, a release, 5, then 8. Issue 6
+isn't on it, but it has to merge before issue 9.
 
 Until issue 2 is in, the text from issue 1 says plainly that a scope question no command
 can close stays open. Until issue 4 is released, a question goes back by the raiser's
@@ -1377,7 +1435,7 @@ The numbers are the requirements document's acceptance criteria.
 | 2 | AC34 (the second route, and who closes), AC37 |
 | 3 | none of its own: it's what AC6 to AC19 need from the release before |
 | 4 | AC6 to AC13, AC35 |
-| 5 | AC14 to AC19 |
+| 5 | AC14 to AC19, AC23 (who may put a held result to a person) |
 | 9 | none in full: AC14 to AC19 need every asker to declare first |
 | 6 | AC20 to AC24 |
 | 7 | AC25 to AC27 |
