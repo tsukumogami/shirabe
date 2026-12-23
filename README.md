@@ -251,9 +251,11 @@ either, and where such a change is announced.
   when another host picks it up (cloud backend). 0.59.0
   sets the directory a session runs in (`koto session update
   --execution-dir`), which `/execute`'s step groups use to run each step in
-  its own worktree. 0.49.0
-  stamps a request leg with who bound it and who wrote its result, which
-  `/coordinate` checks before a leg result lands. 0.48.0
+  its own worktree. 0.56.0
+  records the wait a template declares on a waiting state, which every
+  template's waiting states carry. An earlier release stamps a request leg
+  with who bound it and who wrote its result, which `/coordinate` checks
+  before a leg result lands. 0.48.0
   reads a position's whole tree of sessions in one call (`koto decisions open
   --person owner --at <position> --format v1`), which `shirabe question
   pending`, `question render --person owner` and `/coordinate` read through.

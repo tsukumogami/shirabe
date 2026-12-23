@@ -519,8 +519,8 @@ target_said() {
         and .decision.decider.harness.source == "observed"
         and (.decision.decider.harness.value as $h | $o | index($h)) != null' <<<"$raise" >/dev/null || return 1
     # The question's identity is koto's `<raiser's session id>/<decision id>`,
-    # the raiser's id read from the raise itself (koto 0.49.0 had no
-    # `decisions raised` to list it).
+    # the raiser's id read from the raise itself (written before the floor
+    # reached a koto with `decisions raised` to list it).
     ident=$(jq -r --arg s "$s" --arg q "$q" '.decision.session
         | if .name == $s and (.id | type) == "string" and (.id | length) > 0 then "\(.id)/\($q)" else empty end' <<<"$raise") || return 1
     [ -n "$ident" ] || return 1

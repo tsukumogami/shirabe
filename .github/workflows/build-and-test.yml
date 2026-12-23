@@ -365,7 +365,7 @@ jobs:
             0.37.0) KOTO_SHA256=35fbb66349d45e84c4854bf2b6bdeec8add9d3730a5107c86db8a160f2a07205 ;;
             0.42.0) KOTO_SHA256=e4974d96fa3b66ac5e553f9a289aac852e557ad24e38e4ddc9e8ad19c02388be ;;
             0.48.0) KOTO_SHA256=f7a1585e1f37e275dcbbd24b7e82dfbda038012d4a5addef7cc04b28fc387ec8 ;;
-            0.49.0) KOTO_SHA256=94d80de397c95508cbde3cd003eae436cabe5849464413fd122a51d3b4c3c973 ;;
+            0.56.0) KOTO_SHA256=57fed1fb7e4614288e301f70528d8a9ac118d4e6ce338e06a660b9d48b41bfbc ;;
             0.59.0) KOTO_SHA256=48e4fa0ce4bdebed924c9ad7ac8a0cfd0294114106fc93a5b7d2f669002bba49 ;;
             0.59.1) KOTO_SHA256=d283db830d520870e91e2971f66ff2c2d2e6614d5dfe300ba55edfda64c1210c ;;
             *) echo "no recorded sha256 for koto $KOTO_FLOOR_RELEASE, the repository floor; add one here" >&2; exit 1 ;;

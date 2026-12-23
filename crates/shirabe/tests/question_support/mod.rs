@@ -164,7 +164,7 @@ impl Drop for Standin {
 }
 
 /// The koto version the stand-in reports for a listing test: shirabe's koto
-/// minimum, which is past the first release with the combined read.
+/// minimum, which every combined read the listings make needs.
 pub const FLEET_KOTO: &str = "0.59.1";
 
 /// One item of the combined read: `identity` raised by `raised_by` on

@@ -82,6 +82,10 @@
 # self-attached leg, tsukumogami/koto#930 and #931): /coordinate's
 # leg-origin.sh compares them with the worker it launched before a leg result
 # lands, and an older koto writes neither stamp.
+# 0.56.0 is the release that accepts a state's `wait:` list and records it as
+# the session's declared wait on every tick that ends there: the templates
+# mark their waiting states with it (references/template-waits.tsv), and a
+# template that has one doesn't compile on an older koto.
 # 0.59.0 is the release that sets the directory a session runs in (`koto
 # session update --execution-dir`) and deprecates `koto session rebind`:
 # /execute's step-group.sh sets each step's child to run in the step's own

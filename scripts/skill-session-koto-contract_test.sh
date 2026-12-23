@@ -801,6 +801,14 @@ adopt_again() {
 
 # case_widened <mode> <label>: the two shapes the releases refuse with
 # session_lookup_failed, on the parent held elsewhere and the one held here.
+#
+# Since koto 0.54.0 a context write on a cloud session starts with a check
+# that lists the session's prefix; when that listing fails, koto keeps the
+# write on this host, sends nothing, and exits 3 push_owed (reason
+# unreachable), and a later write first pushes what is owed, exiting 3 with
+# applied false when it still can't. An unconfirmed write is a failure, so
+# from 0.54.0 on adopt fails closed in every one of these modes, on both
+# parents: it never reports a parent, or none, that the bucket didn't get.
 case_widened() {
     local mark key
     case_start "$2, held elsewhere"
