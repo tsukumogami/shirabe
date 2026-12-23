@@ -1484,8 +1484,8 @@ run)
         # --intervention, a change from above (shirabe#2726). A new address
         # for the same seat, which alignment-call.sh's succession writes, and
         # a person's row renamed keep the seat and write as before. With no
-        # row yet, the first one is the run's seat unless an entry was already
-        # escalated to another.
+        # row yet, a first row naming a seat needs a dispatched-by link to
+        # its address, and no entry already escalated to another seat.
         OLD=$(jq -r '[(.run // [])[] | select(.key == "reports-to") | .value][0] // ""' "$P") || lib_die2 "jq failed"
         HAD_ROW=$(jq -r 'any((.run // [])[]; .key == "reports-to")' "$P") || lib_die2 "jq failed"
         # A name the target can't hold is compared as it is written, here and

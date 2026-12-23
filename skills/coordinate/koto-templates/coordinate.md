@@ -4136,8 +4136,8 @@ new address for the same seat writes as before. With no row yet, a first row
 naming a seat writes only when that coordinator dispatched this run (a
 dispatched-by link to its address, which the opener's `--dispatched-by`
 writes, or `koto session link <this run> --dispatched-by <address>` when it
-did); one you worked out yourself is refused, `--inferred` included. When the dispatcher or a
-person moves the run to another seat, write it with
+did); one you worked out yourself is refused, `--inferred` included. When the
+dispatcher or a person moves the run to another seat, write it with
 `--intervention dispatcher` or `--intervention person` beside
 `--run reports-to`, which records the change from above in the run entry.
 
