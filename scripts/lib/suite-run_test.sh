@@ -502,7 +502,7 @@ cat > "$LIST" <<EOF
 quiet | pr | * | - | gh auth status >/dev/null 2>&1; echo "quiet went on"
 cleared | pr | * | - | env -i PATH="\$PATH" sh -c 'gh api user' >/dev/null 2>&1; true
 stands-in | pr | * | - | PATH="$REPO/scripts/lib/stand-in-gh:\$PATH"; if gh auth status 2>/dev/null; then exit 1; fi
-no-gh | pr | * | - | echo "tokens=[\${GH_TOKEN-}\${GITHUB_TOKEN-}] real=\$SHIRABE_TEST_REAL_GH token=\$SHIRABE_TEST_REAL_GH_TOKEN"
+no-gh | pr | * | - | echo "tokens=[\${GH_TOKEN-}\${GITHUB_TOKEN-}] real=\$SHIRABE_TEST_REAL_GH elsewhere=\$(export -p | grep -c 't-one\|t-two')"
 EOF
 for jobs in 1 4; do
     run_list SUITE_JOBS=$jobs PATH="$T/realgh:$PATH" GH_TOKEN=t-one GITHUB_TOKEN=t-two
@@ -513,10 +513,10 @@ for jobs in 1 4; do
     else
         bad "SUITE_JOBS=$jobs: a suite that calls gh and exits 0 fails, naming the call, with a cleared environment too; one with a stand-in passes" "exit $RC; $got; $(cat "$T/out")"
     fi
-    if grep -qxF "tokens=[] real=$T/realgh/gh token=t-one" "$T/out"; then
-        ok "SUITE_JOBS=$jobs: a suite starts with no GitHub token, and with the real gh's path and the token under names of their own"
+    if grep -qxF "tokens=[] real=$T/realgh/gh elsewhere=0" "$T/out"; then
+        ok "SUITE_JOBS=$jobs: a suite starts with no GitHub token under any name, and with the real gh's path"
     else
-        bad "SUITE_JOBS=$jobs: a suite starts with no GitHub token, and with the real gh's path and the token under names of their own" "$(grep 'tokens=' "$T/out")"
+        bad "SUITE_JOBS=$jobs: a suite starts with no GitHub token under any name, and with the real gh's path" "$(grep 'tokens=' "$T/out")"
     fi
 done
 if [ ! -s "$T/realgh/calls" ]; then

@@ -10,11 +10,11 @@
 # report names the test program and the arguments, not the single test.
 #
 # A test whose program can reach gh puts a stand-in first on PATH:
-# crates/shirabe/tests/gh_support/mod.rs. One that needs the real gh takes its
-# path from SHIRABE_TEST_REAL_GH (empty when there is none) and the caller's
-# token from SHIRABE_TEST_REAL_GH_TOKEN, with the reason written beside it. A
-# test program started without cargo (target/debug/deps/<name>-<hash>) has no
-# guard.
+# crates/shirabe/tests/gh_support/mod.rs. One that needs the real gh runs
+# the one at SHIRABE_TEST_REAL_GH (empty when there is none), with the reason
+# written beside the call. It signs in with gh's stored sign-in, or with a token
+# the person running it sets under a name that test chooses. A test program
+# started without cargo (target/debug/deps/<name>-<hash>) has no guard.
 #
 # `cargo run` comes through here too, and is handed straight over: this script
 # becomes the program, with the environment, arguments, exit status and signals

@@ -257,9 +257,10 @@ one makes a call.
   `gh_support::stand_in_path()` (`crates/shirabe/tests/gh_support/mod.rs`).
   One that calls the validator in its own process uses
   `gh_support::reran_with_stand_in`.
-- **A test that needs the real `gh`** runs the one named in
-  `SHIRABE_TEST_REAL_GH` with the token in `SHIRABE_TEST_REAL_GH_TOKEN`, and
-  says beside the call why it needs it.
+- **A test that needs the real `gh`** runs the one at the path in
+  `SHIRABE_TEST_REAL_GH` and says beside the call why it needs it. It signs in
+  with gh's stored sign-in, or with a token the person running it sets for that
+  one test under a name the test chooses.
 
 A suite or a test program you start directly has no guard: run it through
 `scripts/run-suites.sh <suite>` or `cargo test`. The guard is in

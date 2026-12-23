@@ -210,9 +210,10 @@
 #   the GitHub tokens unset. A suite whose run left a record fails, whatever its
 #   own exit status: a program under test can take the refusal as "not signed
 #   in" and carry on. A suite with its own stand-in first on PATH never reaches
-#   the recorder. One that needs the real gh takes it from SHIRABE_TEST_REAL_GH
-#   (its path, empty when there is none) and the token from
-#   SHIRABE_TEST_REAL_GH_TOKEN, with the reason written beside the call.
+#   the recorder. One that needs the real gh runs the one at
+#   SHIRABE_TEST_REAL_GH (its path, empty when there is none), with the reason
+#   written beside the call. It signs in with gh's stored sign-in, or with a
+#   token the person running it sets under a name that test chooses.
 #   scripts/lib/cargo-test-runner.sh gives cargo's test programs the same guard.
 #
 #   suite_run_gh_guard <dir>
@@ -603,11 +604,10 @@ EOF_GH
         return 1
     fi
     # Under another guard the first gh on PATH is that guard's recorder, so
-    # the values it exported stand.
+    # the path it exported stands.
     if [ -z "${SHIRABE_TEST_REAL_GH+set}" ]; then
         real=$(type -P gh) || real=""
         export SHIRABE_TEST_REAL_GH="$real"
-        export SHIRABE_TEST_REAL_GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
     fi
     unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
     export PATH="$dir:$PATH"
