@@ -19,10 +19,11 @@
 #       it: park_own's question_recorded gate then takes the way out); 2 when
 #       koto or the PLAN can't be read.
 #   park.sh mark <run> --child <child>
-#       Parks the child's step on the question in the child's result. Prints
-#       the identity. Refuses, writing nothing (exit 1), a child that is not at
-#       done_waiting, one whose result names no question, and one whose
-#       question is closed.
+#       Parks the child's step, as koto's list of the run's children names
+#       it, on the question in the child's result. Prints the identity.
+#       Refuses, writing nothing (exit 1), a child koto doesn't list under
+#       the run, one that is not at done_waiting, one whose result names no
+#       question, and one whose question is closed.
 #   park.sh clear <run> <step>
 #       Removes parked/<step> once its question is closed with an answer that
 #       carries authority (pk_answer in park-lib.sh, which calls /work-on's
@@ -158,10 +159,11 @@ mark)
     --child)
         child="${2:-}"
         [ -n "$child" ] || usage
-        case "$child" in
-            "$RUN".*) step="${child#"$RUN".}" ;;
-            *) refuse "$child is not a child of $RUN" ;;
-        esac
+        list=$(koto workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
+        listed=$(printf '%s\n' "$list" | jq -r --arg c "$child" 'any(.[]; .name == $c)') \
+            || unreadable "could not read the children of $RUN"
+        [ "$listed" = true ] || refuse "$child is not a child of $RUN that koto lists"
+        step=$(pk_label "$RUN" "$list" "$child") || unreadable "could not read the children of $RUN"
         st=$(koto status "$child") || unreadable "koto status $child failed"
         state=$(printf '%s\n' "$st" | jq -r '.current_state') || unreadable "could not read the status of $child"
         [ "$state" = done_waiting ] || refuse "$child stands at $state, not done_waiting: only a child waiting on a question is parked"
@@ -210,19 +212,24 @@ clear)
         1) ;;
         *) unreadable "could not read the decisions of $RUN" ;;
     esac
+    holders="$RUN"
     if [ "$cited" -ne 0 ]; then
-        ex=0
-        koto status "$RUN.$step" > /dev/null || ex=$?
-        if [ "$ex" -eq 0 ]; then
-            pk_cites "$RUN.$step" "$answer"; rc=$?
+        # A step the run's own question parked may have no child yet.
+        list=$(koto workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
+        child=$(pk_child_of "$RUN" "$list" "$step") || unreadable "could not read the children of $RUN"
+        if [ -n "$child" ]; then
+            holders="$RUN or $child"
+            pk_cites "$child" "$answer"; rc=$?
             case "$rc" in
                 0) cited=0 ;;
                 1) ;;
-                *) unreadable "could not read the decisions of $RUN.$step" ;;
+                *) unreadable "could not read the decisions of $child" ;;
             esac
+        else
+            holders="$RUN (koto lists no child for $step)"
         fi
     fi
-    [ "$cited" -eq 0 ] || refuse "no decision in $RUN or $RUN.$step cites the answer $answer yet; record one with --basis $answer first"
+    [ "$cited" -eq 0 ] || refuse "no decision in $holders cites the answer $answer yet; record one with --basis $answer first"
     koto context remove "$RUN" "parked/$step" > /dev/null || unreadable "could not remove parked/$step"
     exit 0
     ;;

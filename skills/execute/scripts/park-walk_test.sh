@@ -25,6 +25,10 @@
 #                   then. a goes back to implementation and finishes; clear
 #                   removes the key; c runs and finishes; the batch reaches
 #                   pr_finalization.
+#   the walk again  the same, on a run rewound before its batch and given the
+#                   same tasks a second time, whose children koto 0.59.0 and
+#                   later name <run>.<step>-2: every step is parked, listed and
+#                   cleared under its own name
 #   the refusals    a second run with independent steps x and y, each parked.
 #                   x's question answered by the run itself and y's by an
 #                   unrelated session: koto refuses both (exit 2,
@@ -47,6 +51,11 @@
 #   The earlier template is the parent of the commit that added decide_first
 #   to execute.md (git log -S). With no such commit in the clone these two
 #   cases skip, saying so, and under CI (GITHUB_ACTIONS) they fail instead.
+#
+# The owner's answer in both walks comes from a harness record, written where
+# scripts/lib/test-account-home.sh says. Where it says nowhere, each walk
+# prints a SKIP line at the answer and leaves the rest of that walk out; the
+# other cases run to their own result.
 #
 # Usage: bash skills/execute/scripts/park-walk_test.sh
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
@@ -73,7 +82,7 @@ pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 finish() {
     echo
-    echo "park-walk_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    echo "park-walk_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed, ${RECORD_SKIPS:-0} skipped"
     [ "$FAIL_COUNT" -eq 0 ]
     exit $?
 }
@@ -97,8 +106,7 @@ if [ -z "$SHIRABE" ] || ! "$SHIRABE" question precedent --help > /dev/null; then
 fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/park-walk-test.XXXXXX") || { fail "mktemp failed"; finish; }
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=""
+. "$REPO/scripts/lib/test-account-home.sh"
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
@@ -106,6 +114,12 @@ cleanup() {
 }
 ktg_on_exit cleanup
 cd "$T" || { fail "cd $T"; finish; }
+records_home_choose "$T" "$(command -v koto)" "$SHIRABE"
+case $? in
+    0) ;;
+    1) fail "$RECORDS_WHY" ;;
+    *) fail "$RECORDS_WHY"; finish ;;
+esac
 
 mkdir -p "$T/bin"
 ln -s "$SHIRABE" "$T/bin/shirabe"
@@ -115,7 +129,7 @@ export PATH="$T/bin:$PATH"
 
 P="$T/plugin"
 mkdir -p "$P/skills/execute/scripts" "$P/skills/work-on/scripts" "$P/skills/plan/scripts"
-for f in park.sh park-lib.sh parked-state.sh claim-check.sh; do
+for f in park.sh park-lib.sh step-child.sh parked-state.sh claim-check.sh; do
     ln -s "$REPO/skills/execute/scripts/$f" "$P/skills/execute/scripts/$f"
 done
 ln -s "$REPO/skills/work-on/scripts/decide-first-gate.sh" "$P/skills/work-on/scripts/decide-first-gate.sh"
@@ -314,9 +328,9 @@ finish_child() {
 
 # The owner's verified answer, from a recorded prompt, as the gate's suite
 # makes one.
-mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
-RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-park-walk-test.XXXXXX") \
-    || { fail "mktemp under the account's .claude/projects failed"; finish; }
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-park-walk-test || { fail "$RECORDS_WHY"; finish; }
+fi
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
         | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/'
@@ -474,77 +488,138 @@ fi
 
 # --- the walk -------------------------------------------------------------------------
 
-RUN=execute-walk
-printf '%s\n' '[{"name":"a","waits_on":[]},{"name":"b","waits_on":[]},{"name":"c","waits_on":["a"]}]' > "$T/PLAN-walk.md.tasks"
-: > "$T/PLAN-walk.md"
-jq -n --slurpfile t "$T/PLAN-walk.md.tasks" '{tasks: $t[0]}' > "$T/walk-tasks.json"
-koto init "$RUN" --template "$T/execute.md" --var "PLAN_DOC=$T/PLAN-walk.md" --var PLAN_SLUG=walk --var "PLUGIN_ROOT=$P" > "$T/init.out" 2> "$T/init.err" \
-    || { fail "koto init $RUN: $(cat "$T/init.out" "$T/init.err")"; finish; }
-tick "$RUN" "$T/walk-tasks.json"
-eq "the batch is spawned and waits on its children" spawn_and_await "$(state "$RUN")"
+# kid <step>: the child koto's own list names for the step, read here without
+# the scripts' help.
+kid() {
+    koto workflows --children "$RUN" 2> "$T/kid.err" | jq -r --arg s "$1" '.[] | select(.task_name == $s) | .name'
+}
 
-tick "$RUN.a"
-eq "a starts at implementation" implementation "$(state "$RUN.a")"
-ask "$RUN.a"
-QA=$Q
-tick "$RUN.b"
-finish_child "$RUN.b"
-park mark "$RUN" --child "$RUN.a"
-eq "park.sh mark parks a's step on its question" "0:$QA" "$PARK_RC:$(cat "$T/park.out")"
+# walk <slug> <template> <suffix>: the walk on a run opened from <template>,
+# where a's child is named <run>.a<suffix>. A template with a state before the
+# batch is rewound to it and given the same tasks again first.
+walk() {
+    RUN="execute-$1"
+    printf '%s\n' '[{"name":"a","waits_on":[]},{"name":"b","waits_on":[]},{"name":"c","waits_on":["a"]}]' > "$T/PLAN-$1.md.tasks"
+    : > "$T/PLAN-$1.md"
+    jq -n --slurpfile t "$T/PLAN-$1.md.tasks" '{tasks: $t[0]}' > "$T/walk-tasks.json"
+    koto init "$RUN" --template "$2" --var "PLAN_DOC=$T/PLAN-$1.md" --var "PLAN_SLUG=$1" --var "PLUGIN_ROOT=$P" > "$T/init.out" 2> "$T/init.err" \
+        || { fail "koto init $RUN: $(cat "$T/init.out" "$T/init.err")"; finish; }
+    if [ "$2" != "$T/execute.md" ]; then
+        submit "$RUN" '{"ready":"yes"}'
+        tick "$RUN" "$T/walk-tasks.json"
+        koto rewind "$RUN" > "$T/rewind.out" 2> "$T/rewind.err" || fail "koto rewind $RUN: $(cat "$T/rewind.out" "$T/rewind.err")"
+        eq "the run is back before its batch" before "$(state "$RUN")"
+        submit "$RUN" '{"ready":"yes"}'
+    fi
+    tick "$RUN" "$T/walk-tasks.json"
+    eq "the batch is spawned and waits on its children" spawn_and_await "$(state "$RUN")"
+    A=$(kid a)
+    B=$(kid b)
+    eq "a's child has the name this koto gives it" "$RUN.a$3" "$A"
 
-tick "$RUN"
-eq "with a parked and c waiting on it, the run ends at done_waiting" done_waiting "$(state "$RUN")"
-eq "done_waiting's result names a's question" "$QA" "$(koto status "$RUN" | jq -r '.result.payload.question // empty')"
-c_state=$(state "$RUN.c")
-case "$c_state" in
-    ''|skipped_due_to_dep_failure) pass "c never started while a was parked ($c_state)" ;;
-    *) fail "c stands at $c_state while a is parked" ;;
-esac
+    tick "$A"
+    eq "a starts at implementation" implementation "$(state "$A")"
+    ask "$A"
+    QA=$Q
+    tick "$B"
+    finish_child "$B"
+    park mark "$RUN" --child "$A"
+    eq "park.sh mark parks a's step on its question" "0:$QA" "$PARK_RC:$(cat "$T/park.out")"
+    eq "under the step's own name" "$QA" "$(koto context get "$RUN" parked/a 2> "$T/ctx.err" || cat "$T/ctx.err")"
+    park list "$RUN"
+    eq "park.sh list names the step, once" "a $QA open" "$(awk '{ print $1, $2, $3 }' "$T/park.out")"
 
-owner_answers "$QA"
+    tick "$RUN"
+    eq "with a parked and c waiting on it, the run ends at done_waiting" done_waiting "$(state "$RUN")"
+    eq "done_waiting's result names a's question" "$QA" "$(koto status "$RUN" | jq -r '.result.payload.question // empty')"
+    C=$(kid c)
+    c_state=""
+    [ -z "$C" ] || c_state=$(state "$C")
+    case "$c_state" in
+        ''|skipped_due_to_dep_failure) pass "c never started while a was parked ($c_state)" ;;
+        *) fail "c stands at $c_state while a is parked" ;;
+    esac
 
-# Re-invocation: execute-open.sh rewinds a run at done_waiting once its
-# questions are closed.
-koto rewind "$RUN" > "$T/rewind.out" 2> "$T/rewind.err" || fail "koto rewind $RUN: $(cat "$T/rewind.out" "$T/rewind.err")"
-eq "the rewind lands at waiting_record, the state the last tick chained through" waiting_record "$(state "$RUN")"
-tick "$RUN"
-eq "waiting_record finds no open question and returns to spawn_and_await" spawn_and_await "$(state "$RUN")"
-eq "waiting_questions reads none" none "$(koto context get "$RUN" waiting_questions)"
-eq "the batch holds while a's key stands on an answered question" spawn_and_await "$(state "$RUN")"
+    if [ -z "$RECORDS" ]; then
+        if [ "$1" = walk ]; then w="the walk"; else w="the walk again"; fi
+        skip_record "$w: the owner's answer to a's question, and the rest of the walk from it"
+        return 0
+    fi
+    owner_answers "$QA"
 
-park clear "$RUN" a
-[ "$PARK_RC" -eq 1 ] && pass "park.sh clear refuses before any decision cites the answer" \
-    || fail "park.sh clear before a citation: exit $PARK_RC: $(cat "$T/park.out" "$T/park.err")"
+    # Re-invocation: execute-open.sh rewinds a run at done_waiting once its
+    # questions are closed.
+    koto rewind "$RUN" > "$T/rewind.out" 2> "$T/rewind.err" || fail "koto rewind $RUN: $(cat "$T/rewind.out" "$T/rewind.err")"
+    eq "the rewind lands at waiting_record, the state the last tick chained through" waiting_record "$(state "$RUN")"
+    tick "$RUN"
+    eq "waiting_record finds no open question and returns to spawn_and_await" spawn_and_await "$(state "$RUN")"
+    eq "waiting_questions reads none" none "$(koto context get "$RUN" waiting_questions)"
+    eq "the batch holds while a's key stands on an answered question" spawn_and_await "$(state "$RUN")"
 
-jq -n '{retry_failed: {children: ["a"], include_skipped: true}}' > "$T/retry.json"
-tick "$RUN" "$T/retry.json"
-[ "$TICK_RC" -eq 0 ] && pass "retry_failed with include_skipped is accepted at the batch" \
-    || fail "retry_failed: exit $TICK_RC: $(cat "$T/tick.out" "$T/tick.err")"
-tick "$RUN" "$T/walk-tasks.json"
-[ "$TICK_RC" -eq 0 ] && pass "the same tasks are submitted again" \
-    || fail "the tasks again: exit $TICK_RC: $(cat "$T/tick.out" "$T/tick.err")"
-eq "a is back at its first state" entry "$(state "$RUN.a")"
-eq "a keeps its decide_question" "$QA" "$(koto context get "$RUN.a" decide_question)"
+    park clear "$RUN" a
+    [ "$PARK_RC" -eq 1 ] && pass "park.sh clear refuses before any decision cites the answer" \
+        || fail "park.sh clear before a citation: exit $PARK_RC: $(cat "$T/park.out" "$T/park.err")"
 
-tick "$RUN.a"
-eq "a resumes at resume_waiting and holds until its attempt cites the answer" resume_waiting "$(state "$RUN.a")"
-"$SHIRABE" question attempt --in "$RUN.a" --what "cache store" --result decided --chosen SQLite --basis "$OWNER_ANS" --state implementation:1 > "$T/att.out" 2> "$T/att.err" \
-    || fail "a's deciding attempt: $(cat "$T/att.out" "$T/att.err")"
-tick "$RUN.a"
-eq "once cited, a goes back to implementation" implementation "$(state "$RUN.a")"
-finish_child "$RUN.a"
+    jq -n '{retry_failed: {children: ["a"], include_skipped: true}}' > "$T/retry.json"
+    tick "$RUN" "$T/retry.json"
+    [ "$TICK_RC" -eq 0 ] && pass "retry_failed with include_skipped is accepted at the batch" \
+        || fail "retry_failed: exit $TICK_RC: $(cat "$T/tick.out" "$T/tick.err")"
+    tick "$RUN" "$T/walk-tasks.json"
+    [ "$TICK_RC" -eq 0 ] && pass "the same tasks are submitted again" \
+        || fail "the tasks again: exit $TICK_RC: $(cat "$T/tick.out" "$T/tick.err")"
+    eq "a is back at its first state" entry "$(state "$A")"
+    eq "a keeps its decide_question" "$QA" "$(koto context get "$A" decide_question)"
 
-park clear "$RUN" a
-eq "park.sh clear removes a's key once a cites the answer" 0 "$PARK_RC"
-koto context exists "$RUN" parked/a > /dev/null 2>&1
-eq "parked/a is gone" 1 "$?"
+    tick "$A"
+    eq "a resumes at resume_waiting and holds until its attempt cites the answer" resume_waiting "$(state "$A")"
+    "$SHIRABE" question attempt --in "$A" --what "cache store" --result decided --chosen SQLite --basis "$OWNER_ANS" --state implementation:1 > "$T/att.out" 2> "$T/att.err" \
+        || fail "a's deciding attempt: $(cat "$T/att.out" "$T/att.err")"
+    tick "$A"
+    eq "once cited, a goes back to implementation" implementation "$(state "$A")"
+    finish_child "$A"
 
-tick "$RUN"
-tick "$RUN.c"
-eq "c starts once a is done" implementation "$(state "$RUN.c")"
-finish_child "$RUN.c"
-tick "$RUN"
-eq "every step landed: the batch reaches pr_finalization" pr_finalization "$(state "$RUN")"
+    park clear "$RUN" a
+    eq "park.sh clear removes a's key once a cites the answer" 0 "$PARK_RC"
+    koto context exists "$RUN" parked/a > /dev/null 2>&1
+    eq "parked/a is gone" 1 "$?"
+
+    tick "$RUN"
+    C=$(kid c)
+    tick "$C"
+    eq "c starts once a is done" implementation "$(state "$C")"
+    finish_child "$C"
+    tick "$RUN"
+    eq "every step landed: the batch reaches pr_finalization" pr_finalization "$(state "$RUN")"
+}
+walk walk "$T/execute.md" ""
+
+# The same walk when koto has named the steps' children otherwise: the batch
+# is given its tasks twice, and from 0.59.0 the second children are
+# <run>.<step>-2, the first ones keeping the plain names. An older koto uses
+# the plain names again.
+KOTO_VERSION=$(koto version | head -n 1 | sed -n 's/^koto v\{0,1\}\([0-9][0-9.]*\).*$/\1/p')
+KOTO_MINOR=${KOTO_VERSION#*.}
+KOTO_MINOR=${KOTO_MINOR%%.*}
+if [ "${KOTO_VERSION%%.*}" -gt 0 ] || [ "$KOTO_MINOR" -ge 59 ]; then SECOND=-2; else SECOND=""; fi
+awk '
+    $0 == "initial_state: spawn_and_await" { print "initial_state: before"; next }
+    $0 == "states:" { print; print "  before:"; print "    accepts:"; print "      ready:"; print "        type: enum"
+                      print "        values: [\"yes\"]"; print "        required: true"; print "    transitions:"
+                      print "      - target: spawn_and_await"; print "        when:"; print "          ready: \"yes\""; next }
+    $0 == "## spawn_and_await" { print "## before"; print ""; print "The before state."; print "" }
+    { print }
+' "$T/execute.md" > "$T/execute-twice.md"
+echo "# koto ${KOTO_VERSION:-unknown}: a's second child is named <run>.a$SECOND"
+walk again "$T/execute-twice.md" "$SECOND"
+
+# A child koto doesn't list under the run is refused, whatever its name says.
+koto init execute-again.zz --template "$T/desk.md" > "$T/init.out" 2> "$T/init.err" || fail "koto init execute-again.zz: $(cat "$T/init.out" "$T/init.err")"
+park mark "$RUN" --child execute-again.zz
+if [ "$PARK_RC" -eq 1 ] && grep -q "is not a child of execute-again that koto lists" "$T/park.err" "$T/park.out"; then
+    pass "park.sh mark refuses a session that is only named like a child"
+else
+    fail "park.sh mark of an unlisted child: exit $PARK_RC: $(cat "$T/park.out" "$T/park.err")"
+fi
 
 # --- the refusals ---------------------------------------------------------------------
 

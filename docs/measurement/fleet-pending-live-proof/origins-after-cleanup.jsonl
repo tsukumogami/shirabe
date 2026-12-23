@@ -1,0 +1,2 @@
+{"session":"top coordinator","via":"top coordinator","origin":{"state":"dispatched","dispatcher":"session above the tree","dispatcher_kind":"anchor"}}
+{"session":"lane B manager","via":"lane B manager","origin":{"state":"dispatched","dispatcher":"top coordinator","dispatcher_kind":"anchor"}}

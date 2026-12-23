@@ -28,6 +28,11 @@
 # after it landed settles the role first: a change its first run didn't write
 # is written then, and a role-less landed copy given --role gets the row.
 #
+# core_fit_carried, which a takeover runs on what koto's fence copied: every
+# row and key that reads is left as it was, every one that doesn't is moved
+# whole into coord/set-aside.json and named, the record then reads, and a
+# second call changes nothing.
+#
 # Usage: bash skills/coordinate/scripts/state-carry_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -318,6 +323,36 @@ eq "  ... and its entry names the old role, the new one and the source" \
     "$(RS_SESSION=$RDST bash "$HERE/state-entry.sh" --scope roadmap --name lanes --repo "$REPO" --list | jq -r '.[-1] | "\(.kind)|\(.text)"')"
 eq "  ... the source run left as it was" "director" "$(koto context get "$RSRC" record/run | jq -r '.[] | select(.key == "role") | .value')"
 
+echo "== a takeover carries the authority entries =="
+# record/authority.jsonl is a record key: core_carry copies it as it found it,
+# byte for byte, while coord/authority_read.json, a context key, stays behind.
+ASRC=coordinate-roadmap-grants-20260926T070000Z
+ADST=coordinate-roadmap-grants-20260926T080000Z
+rm -rf "$KOTO_STORE/context/$ASRC" "$KOTO_STORE/context/$ADST"
+seed_session "$ASRC" "$(record_json roadmap grants)"
+printf '%s\n' '{"read_at":"2026-09-26T07:00:00Z","kind":"start","authority":"merge-pr","since":"2026-09-26T06:00:00Z"}' \
+    '{"read_at":"2026-09-26T07:00:00Z","kind":"start","level":"autonomous"}' | koto context add "$ASRC" record/authority.jsonl
+echo '{"latest":{"read_at":"2026-09-26T07:00:00Z","lookup":"answered","state":"bound"}}' | koto context add "$ASRC" coord/authority_read.json
+log_new "$ADST" "$(roadmap_vars grants)"
+( PROG=carry SCOPE=roadmap NAME=grants
+  . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; RS_RETRY_PAUSE=0
+  core_carry "$ASRC" "$ADST" ) > /dev/null 2>"$T/err"
+eq "a carry of a run holding authority entries lands" 0 $?
+cmp -s "$KOTO_STORE/context/$ASRC/record/authority.jsonl" "$KOTO_STORE/context/$ADST/record/authority.jsonl" \
+    && ok "  ... with record/authority.jsonl copied as it was" || bad "  ... with record/authority.jsonl copied as it was" "$(cat "$T/err")"
+eq "  ... and the baseline, a context key, left behind" 1 "$([ ! -e "$KOTO_STORE/context/$ADST/coord/authority_read.json" ] && echo 1)"
+
+echo "== a carry takes along what an earlier takeover set aside =="
+rm -rf "$KOTO_STORE/context/$ASRC" "$KOTO_STORE/context/$ADST"
+seed_session "$ASRC" "$(record_json roadmap grants)"
+echo '[{"key":"record/holdings","name":"feat-b","value":{"unit":"Feature 9"}}]' | koto context add "$ASRC" coord/set-aside.json
+log_new "$ADST" "$(roadmap_vars grants)"
+( PROG=carry SCOPE=roadmap NAME=grants
+  . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; RS_RETRY_PAUSE=0
+  core_carry "$ASRC" "$ADST" ) > /dev/null 2>"$T/err"
+eq "a carry of a run with a row still set aside lands" 0 $?
+eq "  ... and the new run has the row to settle" "Feature 9" "$(koto context get "$ADST" coord/set-aside.json 2> /dev/null | jq -r '.[0].value.unit')"
+
 echo "== state-open.sh --carry --role =="
 # A discipline rotation that carries its predecessor: P, an ended rotation
 # holding the given Run rows, and S, the next rotation, its find sealed
@@ -402,6 +437,88 @@ OUT=$(bash "$HERE/state-open.sh" --session "$S" --carry --role manager 2>"$T/err
 eq "  ... run again with --role it reads as carried" "0 carried=$P" "$rc $(printf '%s\n' "$OUT" | grep '^carried=')"
 eq "  ... having written the row, set by the start's --role" "manager|start --role" "$(srole)"
 grep -Eq '^(pr create|pr ready|api --method (POST|DELETE|PUT))' "$GH_DB.calls" && bad "no role write reached GitHub" "$(cat "$GH_DB.calls")" || ok "no role write reached GitHub"
+
+echo "== a fenced record is made readable: core_fit_carried =="
+# What koto's fence copied as it was, with none of core_carry's checks.
+FIT=coordinate-roadmap-fit-20260926T090000Z
+fit() { # the opener's call; its output in $T/fit.out
+    ( PROG=fit SCOPE=roadmap NAME=fit SESSION=$FIT SKIP_CHECKS=0 REPO=$REPO
+      . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; . "$HERE/dispatch-common.sh"; RS_RETRY_PAUSE=0
+      core_fit_carried "$FIT" ) > "$T/fit.out" 2> "$T/err"
+}
+fkey() { printf '%s' "$2" | koto context add "$FIT" "$1" > /dev/null; }
+fget() { koto context get "$FIT" "$1"; }
+freads() { RS_SESSION=$FIT bash "$HERE/state-read.sh" --session "$FIT" --record > /dev/null 2>&1; echo $?; }
+fnames() { tr ',' '\n' < "$T/fit.out" | sort | tr '\n' ' ' | sed 's/^ *//; s/ *$//'; }
+fseed() {
+    rm -rf "$KOTO_STORE/context/$FIT"
+    seed_session "$FIT" "$(record_json roadmap fit | jq -c --argjson a "$(holding feat-a)" --argjson b "$(holding feat-b '{"unit":"Feature 3"}')" \
+        '.holdings = [$a, $b] | .run = [{key: "role", value: "manager", set_by: "the human", set: "2026-09-26T07:00Z"}]')"
+    found_session "$FIT" "$(roadmap_vars fit)"
+    fkey legs/req-1/work-on '{"request":"req-1","leg":"work-on","topic":"feat-a","state":"open"}'
+    fkey legs/req-0/work-on '{"request":"req-0","worker":"feat-a"}'
+    fkey record/entries/000001 '{"n":1,"stamp":"2026-09-26T08:00:00Z","kind":"entry","text":"a note"}'
+}
+fseed; fkey record/authority.jsonl '{"read_at":"2026-09-26T07:00:00Z","kind":"start","authority":"merge"}'; SNAP=$(session_snapshot "$FIT")
+fit; eq "a record that reads: nothing is set aside" "0 " "$? $(cat "$T/fit.out")"
+eq "  ... and no key changes" "$SNAP" "$(session_snapshot "$FIT")"
+
+fseed
+fkey record/holdings "$(fget record/holdings | jq -c '.[1].lane = "plugins"')"
+fkey record/deferrals '{"not":"a list"}'
+fkey record/notes '"later"'
+fkey legs/req-2/work-on '{"request":"another","leg":"work-on"}'
+fkey wait_target '[]'; fkey leg_consumed 'x'
+fkey record/meta "$(fget record/meta | jq -c '.pending = true')"
+A_ROW=$(fget record/holdings | jq -cS '.[0]')
+fit; eq "a record of another shape is fitted" 0 $?
+[ -s "$T/err" ] && cat "$T/err"
+eq "  ... naming everything it set aside" "deferrals:all holdings:feat-b legs/req-2/work-on:all meta:pending notes:all wait_target:all" "$(fnames)"
+eq "  ... each value kept whole" '"plugins" {"not":"a list"} "later" "another" []' \
+    "$(fget coord/set-aside.json | jq -r '(map({(.name + " " + .key): .value}) | add) as $v
+        | [$v["feat-b record/holdings"].lane, $v["all record/deferrals"], $v["all record/notes"], $v["all legs/req-2/work-on"].request, $v["all wait_target"]] | map(tojson) | join(" ")')"
+eq "  ... the row that reads left as it was" "[$A_ROW]" "$(fget record/holdings | jq -cS .)"
+eq "  ... the keys that don't read gone, the rest kept" "legs/req-0/work-on legs/req-1/work-on " \
+    "$(for k in record/deferrals record/notes legs/req-0/work-on legs/req-1/work-on legs/req-2/work-on wait_target leg_consumed; do koto context exists "$FIT" "$k" && printf '%s ' "$k"; done)"
+eq "  ... the cut-short write marked over" false "$(fget record/meta | jq -r .pending)"
+eq "  ... and the record reads" 0 "$(freads)"
+SNAP=$(session_snapshot "$FIT"); WAS=$(fnames)
+fit; eq "run again it changes nothing, and says the same" "0 $WAS $SNAP" "$? $(fnames) $(session_snapshot "$FIT")"
+
+# A missing key reads as it does everywhere: a section with no rows.
+fseed; koto context remove "$FIT" record/holdings > /dev/null; koto context remove "$FIT" record/run > /dev/null
+fit; eq "missing sections set nothing aside, and the record reads" "0  0" "$? $(cat "$T/fit.out") $(freads)"
+# Every decision id stays spent when the section can't be read.
+fseed; fkey record/decisions '{"next":7,"entries":[{"decision":"9","ballot":"x"}],"later":1}'
+fit; eq "a decisions section of another shape keeps its next id above every one named" "0 10 []" "$? $(fget record/decisions | jq -rc '"\(.next) \(.entries)"')"
+case ",$(cat "$T/fit.out")," in *,decisions:9,*) ok "  ... naming the entry" ;; *) bad "  ... naming the entry" "$(cat "$T/fit.out")" ;; esac
+# Cut short between the aside key and the record: the next call finishes it.
+fseed; fkey record/holdings "$(fget record/holdings | jq -c '.[1].lane = "plugins"')"; WAS=$(fget record/holdings)
+fit; fkey record/holdings "$WAS"; fit
+eq "a call cut short after the first write is finished by the next, nothing doubled" "0 holdings:feat-b 1" "$? $(cat "$T/fit.out") $(fget coord/set-aside.json | jq length)"
+# What an earlier takeover set aside stays until it is settled, and each item
+# has a name of its own.
+fseed; fkey coord/set-aside.json '[{"key":"record/holdings","name":"feat-b","value":{"unit":"Feature 9"}},{"key":"record/notes","name":"all","value":"earlier"}]'
+fkey record/holdings "$(fget record/holdings | jq -c '.[1].lane = "plugins"')"
+fit; eq "items set aside before are kept beside the new one, each named apart" "0 holdings:feat-b holdings:feat-b-2 notes:all" "$? $(fnames)"
+eq "  ... with their own values" "Feature 9 plugins earlier" \
+    "$(fget coord/set-aside.json | jq -r '[(.[] | select(.name == "feat-b") | .value.unit), (.[] | select(.name == "feat-b-2") | .value.lane), (.[] | select(.name == "all") | .value)] | join(" ")')"
+SNAP=$(session_snapshot "$FIT"); WAS=$(fnames)
+fit; eq "  ... and again, the same" "0 $WAS $SNAP" "$? $(fnames) $(session_snapshot "$FIT")"
+fseed; fkey coord/set-aside.json '{"not":"a list"}'
+fit; eq "a set-aside key of another shape is an item itself" '0 coord/set-aside.json:all {"not":"a list"}' "$? $(fnames) $(fget coord/set-aside.json | jq -c '.[0].value')"
+
+echo "== an item is settled: set-aside.sh =="
+aside() { bash "$HERE/set-aside.sh" --session "$FIT" --scope roadmap --name fit --repo "$REPO" --skip-session-checks "$@" 2> "$T/err"; }
+fseed; fkey coord/set-aside.json '[{"key":"record/holdings","name":"feat-b","value":{"unit":"Feature 9"}},{"key":"record/notes","name":"all","value":"earlier"}]'
+eq "with no --settle it lists them" 'item=holdings:feat-b value={"unit":"Feature 9"}|item=notes:all value="earlier"|left=2|' "$(aside | tr '\n' '|')"
+SNAP=$(session_snapshot "$FIT")
+OUT=$(aside --settle holdings:other); eq "a name nothing has is refused, saying what is there" "65  1 $SNAP" "$? $OUT $(grep -c 'holdings:feat-b, notes:all' "$T/err") $(session_snapshot "$FIT")"
+OUT=$(aside --settle holdings:feat-b); eq "one is dropped, the other left" '0 settled=holdings:feat-b value={"unit":"Feature 9"}|left=1| notes:all' "$? $(tr '\n' '|' <<< "$OUT") $(fit; fnames)"
+OUT=$(aside --settle notes:all); eq "the last one settled removes the key" "0 1" "$? $(koto context exists "$FIT" coord/set-aside.json; echo $?)"
+eq "with nothing set aside it says so" "left=0" "$(aside)"
+KOTO_READ_FAIL=$FIT aside > /dev/null; eq "a failed read is no empty list" 2 $?
+bash "$HERE/set-aside.sh" --session "$FIT" --settle > /dev/null 2>&1; eq "--settle needs a name" 64 $?
 
 echo "== the flush's retry follows koto's code, not its message =="
 # core_flush_window decides by the `code` of the object koto prints; the

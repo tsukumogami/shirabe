@@ -131,7 +131,8 @@ roadmap() { # roadmap <status> <ms1> <ms2>
 }
 file_at() { db '.files["acme/widgets"][$k] = $t' --arg k "$1:$2" --arg t "$3"; }
 pr_add() { # pr_add <n> <state> <draft> [<head-branch>]
-    db '.prs += [{repo: "acme/widgets", number: $n, title: "Plugin system", body: "Closes #100.", state: $s, isDraft: $d,
+    db '.prs += [{repo: "acme/widgets", number: $n, title: "Plugin system", state: $s,
+        body: "Closes #100.\n\nThe description is written when there is work to show.\n", isDraft: $d,
         isCrossRepository: false, baseRefName: "main", headRefName: $h, headRefOid: $o, author: "coord", editor: null}]
         | .branches["acme/widgets"][$h] = $o | .history["acme/widgets"] = [$m]' \
         --argjson n "$1" --arg s "$2" --argjson d "$3" --arg h "${4:-docs/roadmap-100}" --arg o "$SHA_HEAD" --arg m "$SHA_MAIN"
@@ -157,8 +158,16 @@ OPENED='pr=acme/widgets#200
 url=https://github.com/acme/widgets/pull/200
 state=held
 '
-# held: the take has recorded #200 for the roadmap's issue.
-held() { put coord/held.json '{"acme/widgets#100":"acme/widgets#200"}'; }
+# held: the take has recorded #200 for the roadmap's issue, in the run and in
+# its fleet's record, which the real held-body.sh reads.
+HF=0123456789abcdef0123456789abcdef
+held() {
+    put coord/held.json '{"acme/widgets#100":"acme/widgets#200"}'
+    put fleet_id "$HF"
+    mkdir -p "$KOTO_STORE/context/fleet-$HF/held/acme/widgets"
+    jq -nc '{branch: "docs/roadmap-100", issue: "acme/widgets#100", number: 200, plan: null, repo: "acme/widgets", state: "held"}' \
+        > "$KOTO_STORE/context/fleet-$HF/held/acme/widgets/200.json"
+}
 LINKED='holder=mine
 pr=acme/widgets#200 class=mine silent=no
 '
@@ -187,7 +196,7 @@ stand held-open 0 "$OPENED"
 run take
 eq "take opens the held pull request: held=taken, exit 0" "0 taken acme/widgets#200" "$RC $(out held) $(out pr)"
 eq "  ... through held-open.sh on the roadmap's issue and docs/roadmap-100" 1 \
-    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --session $S$")"
+    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --next-name --session $S$")"
 eq "  ... and coord/held.json maps the issue to it" '{"acme/widgets#100":"acme/widgets#200"}' "$(ctx coord/held.json | jq -c .)"
 eq "  ... printing its url" https://github.com/acme/widgets/pull/200 "$(out url)"
 put coord/held.json '{"acme/widgets#101":"acme/widgets#201"}'
@@ -232,6 +241,20 @@ bash "$CL" check --session "$S" --state roadmap_held_take --sealed "$TOK" > /dev
     && ok "  ... sealed to roadmap_held_take" || bad "  ... sealed to roadmap_held_take" "$TOK"
 eq "  ... the lines on stderr" taken "$(sed -n 's/^held=//p' "$T/err")"
 eq "  ... and the detail in coord/roadmap_held.json" "take held-taken" "$(ctx coord/roadmap_held.json | jq -r '"\(.subcommand) \(.verdict)"')"
+
+# The command gate's form: one script, sealed and routed, with no shell
+# variable carrying the token between two commands.
+fresh
+stand held-open 0 "$OPENED"
+log_to "$S" take_roadmap_write roadmap_held_take
+run take --verdict
+eq "--verdict exits with coord-verdict.sh's code for held-taken" 111 "$RC"
+eq "  ... and leaves the detail in coord/roadmap_held.json" "take held-taken" "$(ctx coord/roadmap_held.json | jq -r '"\(.subcommand) \(.verdict)"')"
+fresh
+put coord/roadmap_issue acme/gadgets#100
+log_to "$S" take_roadmap_write roadmap_held_take
+run take --verdict
+eq "--verdict keeps a refused read's 2, unsealed" 2 "$RC"
 
 echo "== discipline =="
 SD=coordinate-discipline-ci-health-20260926T070000Z
@@ -293,6 +316,16 @@ next=acme/widgets#150 holds acme/widgets#100; hand the roadmap back
 '
 run check
 eq "held-check's withdraw declines: 3" "3 declined acme/widgets#150" "$RC $(out held) $(out yielded_to)"
+put coord/takes.json '[{"issue":"acme/widgets#100","action":"took","login":"coord","time":"t"}]'
+run check
+eq "  ... and the login is still owed back" took "$(ctx coord/takes.json | jq -r 'last | .action')"
+stand held-check 4 'login=keep
+state=withdrawn
+yielded_to=acme/widgets#150
+next=acme/widgets#150 holds acme/widgets#100; hand the roadmap back
+'
+run check
+eq "a withdraw to the login's own pull request declines and keeps the login" "3 kept coord" "$RC $(ctx coord/takes.json | jq -r 'last | .action + " " + .login')"
 stand held-check 3 'next=the record does not hold acme/widgets#200
 '
 run check
@@ -355,6 +388,26 @@ eq "no call forces or rebases" "" "$(grep -iE 'force|rebase|\+refs' "$GH_DB.call
 bash "$RH" refresh --session "$S" --seal > /dev/null 2>&1; eq "refresh has no sealed form" 64 $?
 unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
 
+# A stand-in shirabe: `roadmap populate <file>` regenerates the file's Table:
+# line from its milestones' Status lines, as the real one regenerates the
+# table and graph, and fails while $T/populate.fail exists. Anything else goes
+# to the host's shirabe, when there is one.
+REAL_SHIRABE=$(command -v shirabe || true)
+mkdir -p "$T/shbin"
+cat > "$T/shbin/shirabe" <<EOS
+#!/usr/bin/env bash
+if [ "\${1-} \${2-}" = "roadmap populate" ]; then
+    [ ! -e "$T/populate.fail" ] || { echo "the graph can't be drawn" >&2; exit 2; }
+    awk 'NR == FNR { if (/^### /) t = \$2 substr(\$3, 1, length(\$3) - 1); if (/^\*\*Status:\*\* / && t != "") { s = s " " t "=" substr(\$0, 13); t = "" } next }
+         /^Table:/ { print "Table:" s; next } { print }' "\$3" "\$3" > "\$3.new" && mv "\$3.new" "\$3"
+    exit
+fi
+[ -n "$REAL_SHIRABE" ] && exec "$REAL_SHIRABE" "\$@"
+exit 127
+EOS
+chmod +x "$T/shbin/shirabe"
+PATH="$T/shbin:$PATH"
+
 echo "== close-out =="
 export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
 POST="$T/posture"
@@ -392,6 +445,16 @@ eq "  ... and the record marks it merged" 1 "$(held_calls "^held-mark --pr acme/
 eq "  ... through merge-exec.sh, given the repository, the pull request and that head" \
     "acme/widgets 200 $(pr200 .headRefOid)" "$(cat "$MX/merge-exec.calls")"
 eq "  ... with the fixed message" "Mark the roadmap done" "$(cat "$MX/merge-exec.msg")"
+eq "  ... its title a Conventional Commits one" "docs(roadmap): mark plugin-system done" "$(pr200 .title)"
+printf '%s\n' "$(pr200 .body)" > "$T/pr-body.md"
+PART1=$(sed '/^---$/,$d' "$T/pr-body.md")
+case "$PART1" in *"Marks the plugin-system roadmap as done."*"Closes #100."*) ok "  ... its body describes the change and closes the roadmap's issue, above the ---" ;; *) bad "  ... its body describes the change and closes the roadmap's issue, above the ---" "$(cat "$T/pr-body.md")" ;; esac
+eq "  ... with one --- line, and the opening text gone" "1 0" "$(grep -c '^---$' "$T/pr-body.md") $(grep -c 'description is written when' "$T/pr-body.md")"
+eq "  ... written before it was marked ready" "edit ready" "$(sed -n -E 's/^pr (edit|ready) .*/\1/p' "$GH_DB.calls" | tr '\n' ' ' | sed 's/ $//')"
+if command -v shirabe > /dev/null && shirabe validate --help 2>&1 | grep -q -- --pr-body; then
+    shirabe validate --pr-body "$T/pr-body.md" --pr-title "$(pr200 .title)" > "$T/v" 2>&1 \
+        && ok "  ... and shirabe validate passes both" || bad "  ... and shirabe validate passes both" "$(cat "$T/v")"
+fi
 rm -f "$MX/merge-exec.calls"
 N=$(writes | wc -l | tr -d ' ')
 run close-out
@@ -399,12 +462,37 @@ eq "run again after the merge: held=merged, no second write" "0 merged $N" "$RC 
 eq "  ... the record marked again, which it takes" 2 "$(held_calls '^held-mark ')"
 eq "  ... and merge-exec.sh isn't called again" "" "$(cat "$MX/merge-exec.calls" 2>/dev/null)"
 
+# Another session took the run over: nothing is marked ready or merged, the
+# second time with the takeover coming after the pull request was made ready.
+closing
+FENCED='{"by":"coordinate-roadmap-plugin-system-20260926T115900Z"}'
+log_ev "$S" session_superseded "$FENCED"
+run close-out
+eq "a run taken over marks nothing ready and merges nothing" "2 true OPEN" "$RC $(pr200 .isDraft) $(pr200 .state)"
+case "$(cat "$T/err")" in *"coordinate-roadmap-plugin-system-20260926T115900Z has taken the run over"*) ok "  ... naming the run that holds it" ;; *) bad "  ... naming the run that holds it" "$(cat "$T/err")" ;; esac
+closing
+log_ev "$S" session_superseded "$FENCED"
+LOGF="$KOTO_STORE/sessions/$S/koto-$S.state.jsonl"
+tail -1 "$LOGF" > "$T/fence.line"; sed '$d' "$LOGF" > "$T/log" && cp "$T/log" "$LOGF"
+printf '#!/usr/bin/env bash\ncat "%s" >> "%s"\necho "readable merge:permit close:permit teardown:permit release:deny"\n' "$T/fence.line" "$LOGF" > "$POST"
+run close-out
+eq "  ... nor when the takeover comes after it was made ready: no merge" "2 false OPEN" "$RC $(pr200 .isDraft) $(pr200 .state)"
+eq "  ... merge-exec.sh never called" "" "$(cat "$MX/merge-exec.calls" 2>/dev/null)"
+
 # merge-exec.sh's own verdict refuses: 10, naming the verdict; nothing marked.
 closing
 echo "merge-refused:not-mergeable:checks-pending" > "$MX/merge-exec.out"
 run close-out
 eq "merge-exec's verdict refusing: 10" "10 ready-waiting OPEN" "$RC $(out held) $(pr200 .state)"
 case "$(out next)" in *"merge verdict reads not-mergeable:checks-pending"*) ok "  ... next= names the verdict" ;; *) bad "  ... next= names the verdict" "$(cat "$T/out")" ;; esac
+eq "  ... not marked merged" 0 "$(held_calls '^held-mark ')"
+# A pending verdict is a wait, not a person's merge: 11, and the close-out
+# runs again. The live sequence: an edit's new run still going.
+closing
+echo "merge-refused:pending:checks" > "$MX/merge-exec.out"
+run close-out
+eq "merge-exec's verdict pending: 11, a wait, never ready-waiting" "11 refresh-pending OPEN" "$RC $(out held) $(pr200 .state)"
+case "$(out next)" in *"checks are still running; the close-out runs again"*) ok "  ... next= says the close-out runs again" ;; *) bad "  ... next= says the close-out runs again" "$(cat "$T/out")" ;; esac
 eq "  ... not marked merged" 0 "$(held_calls '^held-mark ')"
 # merge-called with the pull request not reading merged: 10, nothing marked.
 closing
@@ -426,6 +514,53 @@ posture permit
 run close-out
 eq "  ... and the grant on a later run merges it" "0 merged" "$RC $(out held)"
 eq "  ... without a second Done commit" 1 "$(jq '[.commits[] | select(.message == "Mark the roadmap done")] | length' "$GH_DB")"
+
+
+# Text a person wrote stays; a body with no --- gets the part below it.
+closing confirm
+db '(.prs[] | select(.number == 200)) |= (.title = "docs: close the plugin roadmap" | .body = "All of it shipped.\n\nCloses #100.\n\n---\n\nNotes.")'
+run close-out
+eq "a title and body someone wrote are left alone" "10 docs: close the plugin roadmap 0" "$RC $(pr200 .title) $(grep -c '^pr edit' "$GH_DB.calls")"
+closing confirm
+db '(.prs[] | select(.number == 200)).body = "All of it shipped.\n\nCloses #100."'
+run close-out
+eq "  ... and a body with no --- keeps its words above one" "All of it shipped.|Closes #100.|---|" "$(pr200 .body | awk 'NF && n++ < 3 { printf "%s|", $0 }')"
+closing confirm
+db '.fail = [{match: "pr edit", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+run close-out
+eq "a title and body that can't be written: 5, still a draft" "5 true" "$RC $(pr200 .isDraft)"
+
+# A failing check is named, beside whoever merges.
+closing confirm
+db '.pr_checks = {"acme/widgets#200": [{name: "title-lint", bucket: "fail"}, {name: "build", bucket: "pass"}, {name: "docs", bucket: "pending"}]}'
+run close-out
+eq "ready and waiting with a failing check: 10, the check named" "10 title-lint" "$RC $(sed -n 's/^failing=//p' "$T/out" | tr '\n' ' ' | sed 's/ $//')"
+case "$(out next)" in "these checks fail on https://github.com/acme/widgets/pull/200: title-lint."*"merges https://github.com/acme/widgets/pull/200") ok "  ... next= names it first, then who merges" ;; *) bad "  ... next= names it first, then who merges" "$(cat "$T/out")" ;; esac
+# Two runs of pr-body cancelled by the edits that replaced them, the third
+# still running: none of them is failing. A cancelled run with nothing newer
+# still is.
+closing confirm
+db '.pr_checks = {"acme/widgets#200": [
+    {name: "pr-body", workflow: "PR body", bucket: "cancel", startedAt: "2026-12-20T21:20:01Z"},
+    {name: "pr-body", workflow: "PR body", bucket: "cancel", startedAt: "2026-12-20T21:21:30Z"},
+    {name: "pr-body", workflow: "PR body", bucket: "pending", startedAt: "2026-12-20T21:23:00Z"},
+    {name: "lint", workflow: "CI", bucket: "cancel", startedAt: "2026-12-20T21:19:00Z"}]}'
+run close-out
+eq "cancelled runs a newer run replaced aren't failing; the lone cancelled run is" "10 lint" "$RC $(sed -n 's/^failing=//p' "$T/out" | tr '\n' ' ' | sed 's/ $//')"
+
+# GitHub shows the pull request's new head some reads after the commit.
+export ROADMAP_HELD_WAIT_SECONDS=3 ROADMAP_HELD_POLL_SECONDS=1
+closing
+db '.pr_lag = 2'
+run close-out
+eq "a pull request that shows the Done commit late: the close-out waits and merges" "0 merged" "$RC $(out held)"
+eq "  ... with one Done commit" 1 "$(jq '[.commits[] | select(.message == "Mark the roadmap done")] | length' "$GH_DB")"
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
+closing
+db '.pr_lag = 9'
+run close-out
+eq "one that doesn't show it in the wait: 11, and not blocked on its own commit" "11 refresh-pending OPEN" "$RC $(out held) $(pr200 .state)"
+eq "  ... the merge not called" "" "$(cat "$MX/merge-exec.calls" 2>/dev/null)"
 
 closing
 db '.fail = [{match: "pr merge", rc: 1, stderr: "gh: Merge method squash merging is not allowed on this repository (HTTP 405)"}]'
@@ -487,6 +622,50 @@ TOK=$(cat "$T/out")
 eq "--seal prints held-merged with the pull request" "held-merged acme/widgets/200" "${TOK% sealed:*}"
 bash "$CL" check --session "$S" --state roadmap_held_close --sealed "$TOK" > /dev/null \
     && ok "  ... sealed to roadmap_held_close" || bad "  ... sealed to roadmap_held_close" "$TOK"
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
+
+echo "== the close-out's table and graph =="
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0
+# tabled <status> <ms1> <ms2> <table ms1> <table ms2>: a roadmap with the
+# generated sections, the table possibly behind.
+tabled() { printf '%s\n\n## Implementation Issues\n\nTable: Milestone1=%s Milestone2=%s\n\n## Dependency Graph\n' "$(roadmap "$1" "$2" "$3")" "$4" "$5"; }
+closing
+file_at main "$RP" "$(tabled Active Done Done Done 'Not started')"
+file_at docs/roadmap-100 "$RP" "$(tabled Active Done Done Done 'Not started')"
+run close-out
+eq "a table left behind is corrected with the move to Done, and merged" "0 merged" "$RC $(out held)"
+eq "  ... the finished roadmap agrees with itself, and nothing else changed" "$(tabled Done Done Done Done Done)" "$(main_rm)"
+eq "  ... in the one commit" "Mark the roadmap done" "$(jq -r '[.commits[] | .message // empty] | join(",")' "$GH_DB")"
+eq "  ... which the pull request's text says" 1 "$(pr200 .body | grep -c 'its table and graph now give each milestone')"
+# The status alone was committed (an earlier version's close-out, or one a
+# person made): the close-out finishes it.
+closing
+file_at main "$RP" "$(tabled Active Done Done Done 'Not started')"
+file_at docs/roadmap-100 "$RP" "$(tabled Done Done Done Done 'Not started')"
+run close-out
+eq "a head with the status moved and the table behind is finished" "0 merged" "$RC $(out held)"
+eq "  ... to the same end" "$(tabled Done Done Done Done Done)" "$(main_rm)"
+closing
+file_at main "$RP" "$(tabled Active Done Done Done 'Not started')"
+file_at docs/roadmap-100 "$RP" "$(tabled Active Done Done Done 'Not started')"
+: > "$T/populate.fail"
+run close-out
+eq "a table that can't be regenerated stops the close-out: 2, nothing written" "2 " "$RC $(writes)"
+case "$(out next)" in *"shirabe roadmap populate"*) ok "  ... next= names the command" ;; *) bad "  ... next= names the command" "$(cat "$T/out")" ;; esac
+rm -f "$T/populate.fail"
+# The held head carries the whole close-out commit and Milestone 2 reopens:
+# the branch goes back to what it had from the default branch.
+BASE_AT=b000000000000000000000000000000000000001
+fresh; held
+file_at main "$RP" "$(tabled Active Done 'In progress' Done 'In progress')"
+file_at "$BASE_AT" "$RP" "$(tabled Active Done Done Done 'Not started')"
+file_at docs/roadmap-100 "$RP" "$(tabled Done Done Done Done Done)"
+pr_add 200 OPEN false
+db '.merge_base["acme/widgets"] = {($k): $b, ($h): $b}' --arg k "main...$SHA_HEAD" --arg h "main...docs/roadmap-100" --arg b "$BASE_AT"
+stand held-read 0 "$LINKED"
+run check
+eq "a milestone reopened after it: held=ok, draft=back" "0 ok back" "$RC $(out held) $(out draft)"
+eq "  ... and the branch's table goes back with the status" "$(tabled Active Done Done Done 'Not started')" "$(head_rm)"
 unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS
 
 echo "== back to draft =="
@@ -607,6 +786,59 @@ TOK=$(cat "$T/out")
 eq "--seal prints held-clear with the pull request" "held-clear acme/widgets/200" "${TOK% sealed:*}"
 bash "$CL" check --session "$S" --state roadmap_hand_back --sealed "$TOK" > /dev/null \
     && ok "  ... sealed to roadmap_hand_back" || bad "  ... sealed to roadmap_hand_back" "$TOK"
+
+echo "== the template's gates, run twice =="
+# coordinate.md runs take, check and close-out as one command gate each, with
+# a 120-second limit, and koto runs a gate again on every tick that stays in
+# the state. Each gate here is the template's own command, run twice on the
+# same fixtures: the second run finds the first's work and routes the same
+# way, opening nothing and committing nothing again.
+TPL="$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md"
+gate_cmd() { # gate_cmd <state>: the state's gate command, substituted
+    awk -v st="  $1:" '$0 == st { f = 1; next } f && /^  [a-z_0-9]+:$/ { exit } f && /^        command: / { sub(/^        command: \x27/, ""); sub(/\x27$/, ""); print; exit }' "$TPL" \
+        | sed -e "s#{{PLUGIN_ROOT}}#$PLUG#g" -e "s#{{SESSION_NAME}}#$S#g"
+}
+gate_twice() { # gate_twice <state>: RC1 and RC2, the two runs' exits
+    G=$(gate_cmd "$1")
+    sh -c "$G" > /dev/null 2> "$T/err"; RC1=$?
+    sh -c "$G" > /dev/null 2> "$T/err"; RC2=$?
+}
+for st in roadmap_held_take roadmap_held_check roadmap_held_close; do
+    case "$(gate_cmd "$st")" in
+        *roadmap-held.sh*--verdict) ok "gate $st: runs roadmap-held.sh, which seals and routes its own token" ;;
+        *) bad "gate $st: runs roadmap-held.sh, which seals and routes its own token" "$(gate_cmd "$st")" ;;
+    esac
+    eq "gate $st: ... with a 120-second limit" 120 \
+        "$(awk -v st="  $st:" '$0 == st { f = 1; next } f && /^  [a-z_0-9]+:$/ { exit } f && /^        timeout: / { print $2; exit }' "$TPL")"
+done
+
+# take: held-open's second answer is the reuse, as the real one gives.
+fresh
+stand held-open 0 "$OPENED"
+log_to "$S" take_roadmap_write roadmap_held_take
+gate_twice roadmap_held_take
+eq "take gate twice: held-taken (111) both times" "111 111" "$RC1 $RC2"
+eq "  ... held-open asked each time for the same issue and branch, never a second branch" 2 \
+    "$(grep -c '^held-open .*docs/roadmap-100' "$FX/calls")"
+eq "  ... and coord/held.json still maps the issue to its one pull request" '{"acme/widgets#100":"acme/widgets#200"}' "$(ctx coord/held.json | jq -c .)"
+
+# check: an open, linked pull request reads held-ok both times, writing nothing.
+fresh; held; pr_add 200 OPEN true; stand held-read 0 "$LINKED"; stand held-check 0 "held=ok"
+log_to "$S" dispatch_check roadmap_held_check
+gate_twice roadmap_held_check
+eq "check gate twice: held-ok (113) both times" "113 113" "$RC1 $RC2"
+eq "  ... and nothing written to GitHub" "" "$(writes)"
+
+# close-out: one Done commit, one merge, the second run reading it merged.
+export ROADMAP_HELD_WAIT_SECONDS=0 ROADMAP_HELD_POLL_SECONDS=0 ROADMAP_HELD_POSTURE_BIN="$POST"
+closing
+log_to "$S" roadmap_close roadmap_held_close
+gate_twice roadmap_held_close
+eq "close-out gate twice: held-merged (119) both times" "119 119" "$RC1 $RC2"
+eq "  ... one Done commit" 1 "$(jq '[.commits[] | select(.message == "Mark the roadmap done")] | length' "$GH_DB")"
+eq "  ... one merge" 1 "$(wc -l < "$MX/merge-exec.calls" | tr -d ' ')"
+eq "  ... and the pull request marked ready once" 1 "$(grep -c '^pr ready 200' "$GH_DB.calls")"
+unset ROADMAP_HELD_WAIT_SECONDS ROADMAP_HELD_POLL_SECONDS ROADMAP_HELD_POSTURE_BIN
 
 echo "== no identifying text =="
 HITS=$(jq -r '.prs[] | .title, .body' "$GH_DB" | grep -nE -i -e '<!--' -e shirabe -e koto -e niwa -e "$S" -e '^[a-z_]+=' || true)

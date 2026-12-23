@@ -49,7 +49,10 @@
 #                        other repositories, when the result names them
 #                        (/deliver's own stop does; one /execute relayed
 #                        doesn't), then a fixed message built from them that
-#                        says what to do
+#                        says what to do. A message= line also comes, with
+#                        held pull requests on, on step=execute:pr-adopt:
+#                        /execute couldn't go on in the pull request /scope
+#                        published, which the pr= line then names
 #   repos=<owner/repo[,owner/repo...]>
 #   pr=<url>             on merged, and on every outcome but waiting that
 #                        names one PR (a waiting run's PR stays a draft, and
@@ -107,6 +110,8 @@
 set -uo pipefail
 
 PROG=deliver-report
+SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 64
+HELD_SETTING="$SELF_DIR/../../../scripts/held-setting.sh"
 
 RE_OUTCOME='^(merged|ready-awaiting-merge|paused-awaiting-merges|paused-for-review|scoped|handed-off-multi-pr|scope-ended-early|waiting|error)$'
 RE_QUESTION='^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$'
@@ -169,6 +174,7 @@ QUESTIONS=$(field question)
 EXECUTE_STATE=$(pattern "$(field execute_state)" "$RE_EXECUTE_STATE")
 WORKTREE_REPO=$(pattern "$(field worktree_repo)" "$RE_REPO")
 OTHER_REPOS=$(pattern "$(field other_repos)" "$RE_REPO_LIST")
+CHECKED_PR=$(pattern "$(field checked_pr)" "$RE_URL")
 
 # startable is several lines by design; each `#<N> <title>` line is kept on its
 # own, and a line holding anything else is dropped.
@@ -203,6 +209,10 @@ case "$OUTCOME" in
             else
                 printf "message=Stopped before any node was cut: this session is isolated in one repository's worktree, and the PLAN has nodes in other repositories. Run this again from a session that isn't isolated in one repository's worktree.\n"
             fi
+        fi
+        if [ "$STEP" = execute:pr-adopt ] && [ "$("$BASH" "$HELD_SETTING" </dev/null 2>/dev/null)" = held=on ]; then
+            [ -n "$PR" ] || PR="$CHECKED_PR"
+            printf "message=/execute stopped because it couldn't find exactly one open pull request of this fleet's on the branch. Either the branch has a pull request this fleet can't tell is its own, or it has none or several. Close any pull request there that isn't this work's, then run /deliver again with the same topic: it goes on from the published PLAN.\n"
         fi
         ;;
     scope-ended-early)

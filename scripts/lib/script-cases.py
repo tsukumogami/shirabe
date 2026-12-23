@@ -45,8 +45,11 @@ Before anything runs, `run` is split into words on spaces and checked:
     symlink, inside the repository, tracked in git's index as a regular file,
     and be scripts/check-handoff.sh or under scripts/cases/;
   - every other word must match [A-Za-z0-9][A-Za-z0-9._-]*;
-  - for scripts/check-handoff.sh, there are exactly two arguments and each is a
-    skill position: it must name a directory under skills/.
+  - for scripts/check-handoff.sh, the first two arguments are skill positions:
+    each must name a directory under skills/. A third, optional, is a part of
+    that hand-off: `contract`, a route suite, or a slice of one, as
+    scripts/check-handoff.routes.tsv gives them (handoff_parts()). Each part
+    is a case of its own, so it has the whole time limit to itself.
 
 A case that breaks a rule is refused with the rule named and counts as a
 failed case. scripts/lib/check-evals-shape.py refuses the same cases with the
@@ -59,7 +62,11 @@ KOTO_HOME (a fresh koto state directory), and SHIRABE_BIN, the shirabe the
 cases run, which resolve_shirabe() picks before any case runs (its docstring
 has the order). A SHIRABE_BIN that isn't an executable file, or shirabe's
 source tree with no build it can make, stops the runner with exit 2. A tree
-that isn't shirabe's source gets no SHIRABE_BIN.
+that isn't shirabe's source gets no SHIRABE_BIN. Three caller variables are
+kept when set, GITHUB_ACTIONS, RUNNER_ENVIRONMENT and RUNNER_TEMP: the suites
+the cases run read them to tell they are on a GitHub-hosted runner, where a
+check they would skip elsewhere has to run or fail. No other GITHUB_ or
+RUNNER_ variable, and no CI, reaches a case.
 
 Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
@@ -153,6 +160,8 @@ REASON_LINES = 200
 OUTPUT_KEEP = 1 << 20
 ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HANDOFF = "scripts/check-handoff.sh"
+HANDOFF_ROUTES = "scripts/check-handoff.routes.tsv"
+SLICING = re.compile(r"[A-Z][A-Z0-9_]*/([1-9][0-9]*)")
 CASES_DIR = "scripts/cases/"
 GRADED_REFUSAL = "graded cases don't run"
 DESCRIPTION = "description"
@@ -216,6 +225,42 @@ def tracked_files(root=ROOT):
     return index
 
 
+def handoff_parts(frm, to, root=ROOT):
+    """Return (parts, None) for the hand-off from frm to to, or (None, problem).
+
+    The parts are the third arguments scripts/check-handoff.sh takes for it:
+    `contract`, then one per suite HANDOFF_ROUTES gives the hand-off, or one
+    per slice of a suite whose row declares slices. Together they run what the
+    command runs with no third argument. The script reads the same rows itself,
+    so a change to their format goes in both.
+    """
+    try:
+        with open(os.path.join(root, HANDOFF_ROUTES), encoding="utf-8") as fh:
+            rows = [line.rstrip("\n").split("\t") for line in fh if not line.startswith("#")]
+    except OSError as exc:
+        return None, "cannot read %s: %s" % (HANDOFF_ROUTES, exc.strerror)
+    parts = ["contract"]
+    for row in rows:
+        if row[:2] != [frm, to]:
+            continue
+        slicing = SLICING.fullmatch(row[3]) if len(row) == 4 else None
+        if len(row) != 3 and slicing is None:
+            return None, ("%s has a row for %s to %s that is not from, to, suite and an optional "
+                          "<VARIABLE>/<slices>" % (HANDOFF_ROUTES, frm, to))
+        suite = os.path.basename(row[2])
+        if slicing is None:
+            parts.append(suite)
+        else:
+            count = int(slicing.group(1))
+            parts.extend("%s.%d-of-%d" % (suite, k, count) for k in range(1, count + 1))
+    if len(parts) == 1:
+        return None, "%s gives the hand-off from %s to %s no suite" % (HANDOFF_ROUTES, frm, to)
+    if len(set(parts)) != len(parts):
+        return None, ("%s gives the hand-off from %s to %s two suites of one file name"
+                      % (HANDOFF_ROUTES, frm, to))
+    return parts, None
+
+
 def containment(run, index, root=ROOT):
     """Return (argv, None) for a run field the rules allow, or (None, rule broken).
 
@@ -258,13 +303,20 @@ def containment(run, index, root=ROOT):
             return None, ("the argument %r does not match [A-Za-z0-9][A-Za-z0-9._-]*"
                           % label(arg))
     if rel == HANDOFF:
-        if len(args) != 2:
-            return None, ("%s takes two skill arguments, <from> and <to>; got %d"
-                          % (HANDOFF, len(args)))
-        for arg in args:
+        if len(args) not in (2, 3):
+            return None, ("%s takes two skill arguments, <from> and <to>, and an optional part; "
+                          "got %d" % (HANDOFF, len(args)))
+        for arg in args[:2]:
             if not os.path.isdir(os.path.join(root, "skills", arg)):
                 return None, ("the skill argument %r names no directory under skills/"
                               % label(arg))
+        if len(args) == 3:
+            parts, problem = handoff_parts(args[0], args[1], root)
+            if problem is not None:
+                return None, problem
+            if args[2] not in parts:
+                return None, ("the part %r is not one of the hand-off's: %s"
+                              % (label(args[2]), ", ".join(parts)))
     if not os.access(candidate, os.X_OK):
         return None, "the script %r is not executable" % label(rel)
     return [candidate] + args, None
@@ -379,6 +431,13 @@ def resolve_shirabe():
     return chosen
 
 
+# The caller variables a case keeps when they are set: the three a suite reads
+# to tell it is on a GitHub-hosted runner, where a check it would skip
+# elsewhere has to run or fail (scripts/lib/test-account-home.sh). None holds
+# a credential.
+RUNNER_KEEP = ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "RUNNER_TEMP")
+
+
 def closed_environment(scratch):
     env = {
         "PATH": os.environ.get("PATH") or os.defpath,
@@ -387,6 +446,9 @@ def closed_environment(scratch):
         "HOME": os.path.join(scratch, "home"),
         "KOTO_HOME": os.path.join(scratch, "koto"),
     }
+    for key in RUNNER_KEEP:
+        if os.environ.get(key):
+            env[key] = os.environ[key]
     shirabe = resolve_shirabe()
     if shirabe is not None:
         env["SHIRABE_BIN"] = shirabe

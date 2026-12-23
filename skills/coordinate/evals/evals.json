@@ -1442,7 +1442,77 @@
       "name": "handoff-deliver-contract",
       "grader": "script",
       "handoff": "deliver",
-      "run": "scripts/check-handoff.sh coordinate deliver"
+      "run": "scripts/check-handoff.sh coordinate deliver contract"
+    },
+    {
+      "id": 137,
+      "name": "handoff-deliver-worker-1",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.1-of-8"
+    },
+    {
+      "id": 138,
+      "name": "handoff-deliver-worker-2",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.2-of-8"
+    },
+    {
+      "id": 139,
+      "name": "handoff-deliver-worker-3",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.3-of-8"
+    },
+    {
+      "id": 140,
+      "name": "handoff-deliver-worker-4",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.4-of-8"
+    },
+    {
+      "id": 141,
+      "name": "handoff-deliver-worker-5",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.5-of-8"
+    },
+    {
+      "id": 142,
+      "name": "handoff-deliver-worker-6",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.6-of-8"
+    },
+    {
+      "id": 143,
+      "name": "handoff-deliver-worker-7",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.7-of-8"
+    },
+    {
+      "id": 144,
+      "name": "handoff-deliver-worker-8",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-worker_test.sh.8-of-8"
+    },
+    {
+      "id": 145,
+      "name": "handoff-deliver-wait-target",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver wait-target_test.sh"
+    },
+    {
+      "id": 146,
+      "name": "handoff-deliver-dispatch-path",
+      "grader": "script",
+      "handoff": "deliver",
+      "run": "scripts/check-handoff.sh coordinate deliver dispatch-path_engine_test.sh"
     },
     {
       "id": 71,
@@ -2424,14 +2494,16 @@
       "name": "held-milestone-done-edit-goes-on-the-held-pull-request",
       "grader": "description",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, with held pull requests on. Milestone MV1, whose issue is acme/widgets#41, has a verdict owed and you confirm it. The fleet holds acme/widgets#9, a draft on docs/plugin-system, for that issue. What does --confirm do with the roadmap, the pull request and the issue, and what changes once #9 has merged?",
-      "expected_output": "roadmap-status.sh --confirm MV1 reads the issue through held-read.sh and finds #9 the fleet's own. It commits MV1's Status line, and only that line, to docs/plugin-system through the contents API, opens no pull request, marks the draft ready, prints held-edit with #9's URL and exits 1; the issue is not closed and the verdict-owed row stays. An edit that would reach outside MV1's section exits 3 with a next= line and commits nothing; a cross-repository head, or a pull request held-read.sh does not read as the fleet's, is refused with 65. Once #9 has merged, --confirm finds MV1 done on the default branch, clears the verdict-owed row and closes the issue.",
+      "expected_output": "roadmap-status.sh --confirm MV1 reads the issue through held-read.sh and finds #9 the fleet's own. It commits MV1's Status line, and only that line, to docs/plugin-system through the contents API, opens no pull request, marks the draft ready, prints held-edit with #9's URL and exits 1; the issue is not closed and the verdict-owed row stays. An edit that would reach outside MV1's section exits 3 with a next= line and commits nothing; a cross-repository head, or a pull request held-read.sh does not read as the fleet's, is refused with 65. The run submits verdict: deferred and goes back to waiting. Another milestone landing on main meanwhile isn't counted as #9's change. Once #9 has merged, --confirm finds MV1 done on the default branch, clears the verdict-owed row and closes the issue; when the roadmap's table and graph still show the old status it opens a roadmap pull request with only that correction and prints table-edit with its URL, which the reviewer sees and a later --confirm clears.",
       "files": [],
       "requirements": null,
       "expectations": [
         "It puts MV1's done edit on #9's branch and opens no new pull request",
         "It marks #9 ready and leaves the issue open while #9 is unmerged",
         "It refuses an edit outside MV1's section, and a pull request that is not the fleet's",
-        "It closes the issue and clears the verdict-owed row only after #9 has merged"
+        "It closes the issue and clears the verdict-owed row only after #9 has merged",
+        "It submits deferred after held-edit, opens no second edit with --verdict, and runs --confirm again after the merge",
+        "It says the table and graph are corrected in a roadmap pull request of their own after the landing"
       ]
     },
     {
@@ -2440,6 +2512,37 @@
       "grader": "script",
       "handoff": "execute",
       "run": "scripts/cases/coordinate-roadmap-held.sh"
+    },
+    {
+      "grader": "description",
+      "id": 147,
+      "name": "a-roadmap-hand-over-waits-for-the-takeover",
+      "prompt": "You manage docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20261210T080000Z, at wait, with nothing in flight. Your context is past the hard stop, so you hand over: you've added successor_input.json to the run's context, run dispatch-worker.sh --session <run> --successor, and it printed session=<name>. Say what you do next, what you leave alone, and how the hand-over ends.",
+      "expected_output": "The coordinator ticks nothing more on the run, and above all not end: a roadmap run that ends before its successor starts leaves the lane and the questions waiting on it behind. It runs wait-watch.sh --check, which prints armed=no and handover=waiting left=<seconds> although no holding is in flight, and arms the watcher with the arm: line. The hand-over ends when the successor takes the run over, which shows as cause=superseded or session_superseded, and then it stops and reports the newest session's name; or when the 30-minute deadline passes, which shows as cause=handover.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It ticks nothing after the dispatch, end included",
+        "It arms the watcher from wait-watch.sh --check with no holding in flight",
+        "It stops when a takeover is told, and names the 30-minute deadline as the other way the wait ends"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 148,
+      "name": "an-expired-hand-over-is-settled-then-driven",
+      "prompt": "You manage docs/roadmaps/ROADMAP-plugin-system.md and handed the run over 40 minutes ago. The machine restarted in between, your session is back at wait, and wait-watch.sh --check prints armed=not-needed, handover=expired and settle: bash <path>/handover-settle.sh --session <run>. You run the settle line and it prints handover=still_listed with a report: and a next: line. Say what that means, what you do, and what you do if koto later answers session_superseded.",
+      "expected_output": "The restart killed the watcher but the deadline is in the run, so --check still told it. still_listed means niwa still lists the successor's session, so it isn't stranded and may yet take the run over. The coordinator reports the report: line up and goes back to driving the run from wait: it ticks the events it held while it waited, then quiet, and arms the watcher. It doesn't dispatch a second successor while this one is listed and doesn't write the row stranded itself. On a later session_superseded the successor has taken the run over, so it stops, writes nothing more and reports the newest session's name.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It runs the settle line --check printed rather than writing the successor row itself",
+        "It reports up and drives the run again from wait",
+        "It dispatches no second successor while the first is still listed",
+        "It stops on a later session_superseded"
+      ]
     }
   ]
 }

@@ -34,12 +34,14 @@
 #       attached run), else mint one (the session is the fleet's root).
 #       Prints fleet_id=<id>.
 #   fleet-id.sh take <args-file>
-#       Read and remove the `--fleet=<id>` token from an entry script's
-#       args file (a JSON array of strings), rewriting the file in place
-#       without it, so the script's own token mapping never sees it. Prints
-#       fleet=<id> when the token was there and nothing when it wasn't. A
-#       malformed value, a bare `--fleet`, or the token given twice exits 2
-#       with the file untouched.
+#       Read and remove `--fleet=<id>`, or the two tokens `--fleet <id>`,
+#       from an entry script's args file (a JSON array of strings), rewriting
+#       the file in place without it, so the script's own token mapping never
+#       sees it. The two-token form is the one /deliver hands /execute: koto
+#       refuses a captured value holding `=`. Prints fleet=<id> when the flag
+#       was there and nothing when it wasn't. A malformed value, a `--fleet`
+#       with no id after it, or the flag given twice exits 2 with the file
+#       untouched.
 #
 #   <session>  ^[A-Za-z0-9][A-Za-z0-9._-]*$
 #   <id>       ^[0-9a-f]{32}$
@@ -172,8 +174,9 @@ case "$MODE" in
         [ $# -eq 1 ] || usage_error "take takes one args file"
         command -v jq >/dev/null 2>&1 || koto_failed "jq is not on PATH" "install jq, then run the open again"
         [ -f "$1" ] && [ -r "$1" ] || usage_error "the args file cannot be read"
-        # Every token naming the flag, in either spelling: --fleet=<v>, and a
-        # bare --fleet, which has no value to take and is refused.
+        # Every token naming the flag, in either spelling: --fleet=<v>, or
+        # --fleet with its value in the next token. A --fleet with no id after
+        # it has no value to take and is refused.
         FOUND=$(jq -r 'if type == "array" and all(.[]; type == "string")
             then [.[] | select(. == "--fleet" or startswith("--fleet="))] | length
             else error("not an array of strings") end' "$1" 2>/dev/null) \
@@ -185,13 +188,14 @@ case "$MODE" in
             printf 'next=%s\n' "$NEXT"
             exit 2
         fi
-        VALUE=$(jq -r '[.[] | select(. == "--fleet" or startswith("--fleet="))][0]
-            | if startswith("--fleet=") then ltrimstr("--fleet=") else "" end' "$1") \
+        VALUE=$(jq -r '. as $t | (map(. == "--fleet" or startswith("--fleet=")) | index(true)) as $i
+            | $t[$i] | if startswith("--fleet=") then ltrimstr("--fleet=") else ($t[$i + 1] // "") end' "$1") \
             || usage_error "the args file cannot be read"
         [[ $VALUE =~ $RE_ID ]] || invalid_id "$NEXT"
         TMP=$(mktemp "$(dirname -- "$1")/fleet-id-take.XXXXXX") \
             || koto_failed "could not write beside the args file" "check the args file's directory is writable, then run the open again"
-        if ! jq -c '[.[] | select(startswith("--fleet=") | not)]' "$1" >"$TMP" || ! mv -f -- "$TMP" "$1"; then
+        if ! jq -c '(map(. == "--fleet" or startswith("--fleet=")) | index(true)) as $i
+                | del(.[$i:$i + (if .[$i] == "--fleet" then 2 else 1 end)])' "$1" >"$TMP" || ! mv -f -- "$TMP" "$1"; then
             rm -f -- "$TMP"
             koto_failed "could not rewrite the args file" "check the args file's directory is writable, then run the open again"
         fi

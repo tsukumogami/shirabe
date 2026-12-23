@@ -42,7 +42,9 @@ git config --global user.email t@example.com
 git config --global user.name t
 
 # --- koto stand-in: `workflows --children <s>` lists the directories under
-# $SHIM_STORE/<s>/ as children (exit 1 when $SHIM_STORE/<s>.fail exists);
+# $SHIM_STORE/<s>/ as children (exit 1 when $SHIM_STORE/<s>.fail exists), each
+# with the step its `task` file names as task_name, as koto does, and with no
+# task_name when it has no such file;
 # `context exists|get <child> <key>` reads $SHIM_STORE/children/<child>/<key>.
 # Every other call is logged to $SHIM_LOG as a write and fails.
 BIN="$W/bin"
@@ -56,7 +58,10 @@ if [ "$1 ${2-}" = "workflows --children" ]; then
     [ ! -e "$SHIM_STORE/$3.fail" ] || { echo "shim: listing failed" >&2; exit 1; }
     for d in "$SHIM_STORE/$3"/*/; do
         [ -d "$d" ] || continue
-        jq -nc --arg n "$(basename "$d")" --arg p "$3" '{name: $n, parent_workflow: $p}'
+        t=""
+        [ ! -f "$d/task" ] || t=$(cat "$d/task")
+        jq -nc --arg n "$(basename "$d")" --arg p "$3" --arg t "$t" \
+            '{name: $n, parent_workflow: $p} + (if $t == "" then {} else {task_name: $t} end)'
     done | jq -s .
     exit 0
 fi
@@ -73,9 +78,14 @@ SHIM
 chmod +x "$BIN/koto"
 
 # child <parent> <child> [<counted head> [<rules file>]]: a child session,
-# with the keys given.
+# with the keys given. It belongs to the step TASK names, else the one its
+# name says; a fix round belongs to none.
 child() {
     mkdir -p "$STORE/$1/$2" "$STORE/children/$2"
+    case "$2" in
+        *-fix-*) ;;
+        *) printf '%s' "${TASK:-${2#"$1".}}" > "$STORE/$1/$2/task" ;;
+    esac
     [ -z "${3:-}" ] || printf '%s\n' "$3" > "$STORE/children/$2/counted_head"
     [ -z "${4:-}" ] || cp "$4" "$STORE/children/$2/review_level_rules.tsv"
 }
@@ -187,6 +197,22 @@ printf '%s\n' '{"event":"cut","step":"step-2","branch":"main--step-2"}' \
 run p12
 eq "a landed step's rebased head stands in for its counted head: exit 0" 0 "$RC"
 has "the landed head is the one compared" "$C3, the counted head p12.step-2" "$OUT"
+# The same, with step-2's child named step-2-2 because step-2 was taken, and a
+# step of its own called step-2-2: the record is found by the step koto's list
+# gives, never by the child's name.
+child p16 p16.step-1 "$C1"
+TASK=step-2 child p16 p16.step-2-2 "$SIDE"
+mkdir -p "$STORE/children/p16"
+printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"head\":\"$C3\"}" > "$STORE/children/p16/step_group.jsonl"
+run p16
+eq "a child named <step>-2 is read under its step: exit 0" 0 "$RC"
+has "its step's landed head is the one compared" "$C3, the counted head p16.step-2-2" "$OUT"
+child p17 p17.step-1 "$C3"
+TASK=step-2 child p17 p17.step-2-2 "$SIDE"
+mkdir -p "$STORE/children/p17"
+printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2-2\",\"head\":\"$C3\"}" > "$STORE/children/p17/step_group.jsonl"
+run p17
+eq "another step's record of that name isn't read for it: exit 2" 2 "$RC"
 child p13 p13.step-1 "$C2"
 child p13 p13.step-2 "$SIDE"
 mkdir -p "$STORE/children/p13"

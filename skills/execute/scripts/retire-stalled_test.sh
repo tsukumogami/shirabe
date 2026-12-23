@@ -38,6 +38,9 @@
 #                       open, without the flag, attaches the new batch and
 #                       carries: carried_questions=2, exit 0, parked keys
 #                       written, the snapshot gone.
+#   renamed             execute-v, given its tasks twice so that koto 0.59.0
+#                       and later name step a's child execute-v.a-2: its
+#                       question is carried to step a
 #   nothing to retire   --retire-stalled with no session opens a new one
 #
 # Usage: bash skills/execute/scripts/retire-stalled_test.sh
@@ -212,7 +215,7 @@ FIXREPO="$T/repo"
 mkdir -p "$FIXREPO/docs/plans"
 (cd "$FIXREPO" && git init -q . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m init) > /dev/null 2>&1
-for s in t u fresh; do
+for s in t u v fresh; do
     printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: %s\n' "$s" \
         > "$FIXREPO/docs/plans/PLAN-$s.md"
 done
@@ -418,6 +421,49 @@ if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-u.retire.json" ]; then
 else
     fail "resumed: the snapshot is left behind"
 fi
+
+# --- a step whose child koto named otherwise ----------------------------------------------------
+
+# The batch is rewound and given its tasks twice, so from koto 0.59.0 step a's
+# child is execute-v.a-2 (an older koto uses execute-v.a again). Its question
+# is carried to step a, the name the PLAN knows.
+EXEC_STAND_IN="$P/skills/execute/koto-templates/execute.md"
+cp "$EXEC_STAND_IN" "$T/execute-stand-in.md"
+awk '
+    $0 == "initial_state: spawn_and_await" { print "initial_state: before"; next }
+    $0 == "states:" { print; print "  before:"; print "    accepts:"; print "      ready:"; print "        type: enum"
+                      print "        values: [\"yes\"]"; print "        required: true"; print "    transitions:"
+                      print "      - target: spawn_and_await"; print "        when:"; print "          ready: \"yes\""; next }
+    $0 == "## spawn_and_await" { print "## before"; print ""; print "Before the batch."; print "" }
+    { print }
+' "$T/execute-stand-in.md" > "$EXEC_STAND_IN"
+kid() { koto workflows --children "$1" 2> /dev/null | jq -r --arg s "$2" '.[] | select(.task_name == $s) | .name'; }
+open '["docs/plans/PLAN-v.md"]'
+has_line "renamed: the batch opens" "opened=new" "$OUT"
+V_TASKS='{"tasks":[{"name":"a","waits_on":[]},{"name":"b","waits_on":["a"]}]}'
+submit execute-v '{"ready":"yes"}'
+submit execute-v "$V_TASKS"
+# Step a's first child has ended, as the opener never replaces a batch with
+# live work under it. The batch isn't ticked, so step b never starts.
+submit "$(kid execute-v a)" '{"r":"bad"}'
+koto rewind execute-v > "$T/rewind.out" 2>&1 || fail "koto rewind execute-v: $(cat "$T/rewind.out")"
+submit execute-v '{"ready":"yes"}'
+submit execute-v "$V_TASKS"
+VA=$(kid execute-v a)
+# koto can need a second tick to start a step whose plain name is taken.
+[ -n "$VA" ] || { koto next execute-v --no-cleanup > /dev/null 2>&1; VA=$(kid execute-v a); }
+KOTO_MINOR=$(koto version | head -n 1 | sed -n 's/^koto v\{0,1\}0\.\([0-9]*\).*$/\1/p')
+if [ "${KOTO_MINOR:-99}" -ge 59 ]; then V_WANT=execute-v.a-2; else V_WANT=execute-v.a; fi
+eq "renamed: step a's child has the name this koto gives it" "$V_WANT" "$VA"
+ask "$VA" "step a store"
+submit "$VA" '{"r":"bad"}'
+koto next execute-v --no-cleanup > /dev/null 2>&1
+open '["docs/plans/PLAN-v.md","--retire-stalled"]'
+eq "renamed: exit 0" 0 "$RC"
+has_line "renamed: one question carried" "carried_questions=1" "$OUT"
+eq "renamed: it parks step a, not a step named after the child" "a open" \
+    "$(bash "$P/skills/execute/scripts/park.sh" list execute-v 2>&1 | awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }')"
+cp "$T/execute-stand-in.md" "$EXEC_STAND_IN"
 
 # --- nothing to retire ----------------------------------------------------------------------------
 

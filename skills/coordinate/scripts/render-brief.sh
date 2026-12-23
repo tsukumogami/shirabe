@@ -101,6 +101,19 @@
 #                                 to say; the line adds no ban of its own.
 #                                 Absent, the brief
 #                                 is what it was before the field existed.
+#   reasons_unpassed    optional, written by dispatch-worker.sh and never by
+#                                 hand: true when this coordinator's direct
+#                                 grants carry reasons it would pass to its
+#                                 successor with --grant-reason and the
+#                                 installed niwa takes no such flag. Only
+#                                 with a non-empty grant on a coordinate
+#                                 brief. Rendered as one Goal line, after
+#                                 the `Named authority:` line, saying the
+#                                 worker holds no reason for its direct
+#                                 grants, while a role's reason still reads
+#                                 live from the role. It carries
+#                                 no reason text. Absent, the brief is what
+#                                 it was before the field existed
 #   role                coordinate only, written by dispatch-worker.sh and
 #                                 never by hand: manager or director, the
 #                                 role of the coordinator the brief starts
@@ -409,6 +422,9 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
       or (all(.grant[]; type == "string" and IN("merge-pr", "close-issue", "cut-release")) | not)
       or (.grant | length) != (.grant | unique | length))
   then "grant: must be an array of distinct authorities from merge-pr, close-issue and cut-release" else empty end ),
+( if has("reasons_unpassed") and (.reasons_unpassed != true or .entry_point != "coordinate"
+       or (.grant | type) != "array" or (.grant | length) == 0)
+  then "reasons_unpassed: true or absent, only beside a non-empty grant on a coordinate brief, not \(shown(.reasons_unpassed))" else empty end ),
 ( if has("launch") then
     ( .launch as $l
       | if ($l | type) != "object" or ($l | length) == 0 then "launch: must be an object with model, permission_mode, accept_session_messages, profile, purpose or any of them"
@@ -742,6 +758,8 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
       ( if (.grant | length) > 0
         then "Named authority: you hold \(.grant | join(", ")) and nothing else. Report your finished work to the coordinator for review before you merge anything, and merge only after the coordinator'"'"'s own message clears that pull request at a \($at) it names, and merge it pinned to that \($at). A merge, close or release that needs an authority you don'"'"'t hold isn'"'"'t yours to take: hand it back to the coordinator in a report, and don'"'"'t reach the same result another way."
         else "Named authority: you hold no named authority. A merge, close or release isn'"'"'t yours to take: hand it back to the coordinator in a report, and don'"'"'t reach the same result another way." end ),
+      ( if .reasons_unpassed == true
+        then "Grant reasons: the niwa that dispatched you couldn'"'"'t pass a reason with a --grant, so you hold no reason for your direct grants; a role'"'"'s reason, if a role gives you one, still reads live from the role. A reason grants nothing either way." else empty end ),
       ""
     else empty end ),
   .goal,

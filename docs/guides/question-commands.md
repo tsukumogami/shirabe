@@ -312,6 +312,10 @@ holds; the coordinator's row must say the same text (see the coordinate
 skill's `references/state-keys.md`). The prompt shows each marked option's rule
 in its description, quoted, and a marked option with none says it sets none.
 
+A question raised only as test data starts its text with "TEST FIXTURE, don't
+answer". Every tool that lists the owner's questions shows it, and without that
+start it looks like a real one.
+
 Output fields: `identity` (`<raiser session id>/<decision id>`), `session`,
 `id`, `recipient`, `unlinked`, `need`, `label`, `packet` (`sha256:<hex>` of the
 stored bytes), `bytes`, `prompt_header`, and `state`, `attempt`,

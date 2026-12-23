@@ -54,9 +54,14 @@ jobs:
   run-evals:
     runs-on: ubuntu-latest
     steps:
+      # Full history, as in the skill gate's suite jobs: the decide-first
+      # routes suites some cases run compare against the merge-base, and on a
+      # runner a shallow clone makes each of them fetch it first, inside the
+      # case's time limit, and fail if that fetch fails.
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.ref || github.ref }}
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:

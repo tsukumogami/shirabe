@@ -100,6 +100,8 @@ snapshot() {
     local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s
     open=$(koto decisions open --person owner) || fail "could not list the owner's open questions"
     parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
+    local list
+    list=$(koto workflows --children "$run") || fail "could not list the children of $run"
     prior='{"questions": []}'
     if [ -f "$file" ]; then
         prior=$(cat -- "$file") || fail "could not read the snapshot of $run"
@@ -117,9 +119,11 @@ snapshot() {
         steps=$(printf '%s\n' "$parked" | awk -v q="$q" 'NF == 2 && $2 == q { print $1 }')
         case "$raiser" in
             "$run".*)
+                # The raiser is a step's child, or a session under one.
                 s=${raiser#"$run".}
+                s=$(pk_label "$run" "$list" "$run.${s%%.*}") || fail "could not read the children of $run"
                 steps="$steps
-${s%%.*}"
+$s"
                 ;;
         esac
         steps=$(printf '%s\n' "$steps" | jq -R -s -c 'split("\n") | map(select(length > 0)) | unique')
