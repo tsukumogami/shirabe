@@ -342,9 +342,9 @@
 #       whose command the plan placed local_only over it (`declared`, above)
 #       and that can't report at this head, and one --twins found out of
 #       reach for its window at this head, which --twins then sends back to
-#       local. The first is asked again on every read (rel_unreportable): it
-#       goes at once when no event starts its workflow at this head, and
-#       otherwise only after nothing there could report it for the same
+#       local. Both are asked again on every read (rel_unreportable). The
+#       first goes at once when no event starts its workflow at this head,
+#       and otherwise only after nothing there could report it for the same
 #       window, kept in the koto key `verification_relevant_seen`. A job
 #       that does run is waited on, whatever the plan recorded. An
 #       always_required entry is never left out. Each check of the set is
@@ -3158,15 +3158,19 @@ wf_display() {
     printf '%s\n' "$name"
 }
 
-# rel_unreportable: sets REL_DROP to the declared twins the plan ran the command
-# of here (`declared`) and that can't report at this head. The plan's word isn't
-# enough: it placed the command here on a doubt too, and a fix pushed since may
-# start the job, whose failure must hold the run. So each is asked again:
+# rel_unreportable <keys json>: sets REL_DROP to the twins with nothing to wait
+# for at this head, out of those the plan ran the command of here (`declared`)
+# and those in <keys json>, which --twins found out of reach for their whole
+# window at this head. Neither record is enough: the plan placed a command here
+# on a doubt too, a fix pushed since may start the job, and --twins stops
+# reading the head once the run is back here, so a job may still come, and its
+# failure must hold the run. So each is asked again:
 #
 #   - no event can start its workflow at this head, by the workflow at HEAD and
 #     the whole change: dropped at once;
-#   - otherwise nothing at the head has been able to report it for the window
-#     (twin_windows, over the newest run of every event), and none of those
+#   - otherwise nothing at the head can report it now, or has been able to for
+#     the window (twin_windows, over the newest run of every event; a window
+#     --twins saw run out isn't waited for again), and none of those
 #     runs of its workflow failed: a job is skipped too when one it needs
 #     failed. When the names its checks report by can't be read, a
 #     workflow with a run is never enough to say the job isn't there.
@@ -3174,27 +3178,28 @@ wf_display() {
 # A read that fails drops nothing, so the run waits. Reads PLAN_VALUE, MB_MAP
 # and CHANGED.
 rel_unreportable() {
-    local twins states dropped
-    twins=$(printf '%s' "$PLAN_VALUE" | jq -c '
-        [(.placements // []) | if type == "array" then .[] else empty end
-         | select(.place == "local_only" and (.declared | type) == "string") | .declared
+    local gone=$1 twins states dropped
+    twins=$(printf '%s' "$PLAN_VALUE" | jq -R -s -c --argjson gone "$gone" '
+        [((try (fromjson | .placements) catch null) | if type == "array" then .[] else empty end
+          | select(.place == "local_only" and (.declared | type) == "string") | .declared), $gone[]
          | {key: .} + capture("^(?<workflow>(\\./)?\\.github/workflows/[^/]+)/(?<job>.*)$")] | unique_by(.key)' 2>/dev/null) \
         || return 0
     [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
     if place_lookup HEAD "$MB_MAP" "[]" "$CHANGED" "$twins"; then
         twins=$PLACE_TWINS
     else
-        echo "run-verification: relevant: $PLACE_WHY; a job whose command ran here is waited on while its workflow has a run" >&2
+        echo "run-verification: relevant: $PLACE_WHY; a job that hasn't reported is waited on while its workflow has a run" >&2
     fi
     REL_DROP=$(jq -c '[.[] | select(.never == true) | .key]' <<<"$twins") || { REL_DROP="[]"; return 0; }
     twins=$(jq -c '[.[] | select(.never != true)]' <<<"$twins") || return 0
     [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
     if ! states=$(twin_windows "$REL_SEEN_KEY" "$twins" --any-event); then
-        echo "run-verification: relevant: so each job whose command ran here is waited on: $(jq -r '[.[].key] | join(", ")' <<<"$twins")" >&2
+        echo "run-verification: relevant: so each of these jobs is waited on:$(jq -r '[.[].key] | join(", ")' <<<"$twins")" >&2
         return 0
     fi
-    dropped=$(jq -c --argjson drop "$REL_DROP" '
-        $drop + [.twins[] | select(.expired and (.ended == []
+    dropped=$(jq -c --argjson drop "$REL_DROP" --argjson gone "$gone" '
+        $drop + [.twins[] | select((.expired or (.state == "absent" and (.key as $k | $gone | index([$k]) != null)))
+            and (.ended == []
             or (.checks != null and .ended - ["success", "skipped", "neutral"] == []))) | .key]' <<<"$states") \
         && REL_DROP=$dropped
     return 0
@@ -3207,11 +3212,11 @@ if [ "$MODE" = --relevant ]; then
     MB_MAP=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "could not read $MAP_PATH at $MB"
     CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
         || die "could not list the changed paths"
-    # The twins with nothing to wait for at this head: one whose command the
-    # plan ran here and that rel_unreportable finds can't report, and one
-    # --twins found out of reach for its whole window. Waiting on either would
-    # hold ci_passing for good, and the second kind keeps the edge that sends
-    # the run back to local verification shut. Dropping the second turns
+    # The twins with nothing to wait for at this head (rel_unreportable): one
+    # whose command the plan ran here, and one --twins found out of reach for
+    # its whole window, when nothing can report them now. Waiting on either
+    # would hold ci_passing for good, and the second kind keeps the edge that
+    # sends the run back to local verification shut. Dropping the second turns
     # nothing green: --twins judges the same job on its own. An always_required
     # entry is never dropped.
     INFERRED="[]"
@@ -3219,13 +3224,14 @@ if [ "$MODE" = --relevant ]; then
     ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
     PLAN_VALUE=$CTX_VALUE
     PLAN_PRESENT=$CTX_PRESENT
-    [ "$PLAN_PRESENT" -eq 0 ] || rel_unreportable
+    REL_GONE="[]"
     ctx_read "$TWINS_SEEN_KEY" || die "could not read $TWINS_SEEN_KEY for session $SESSION"
     if [ "$CTX_PRESENT" -eq 1 ]; then
-        REL_DROP=$(printf '%s' "$CTX_VALUE" | jq -c --arg h "$HEAD_SHA" --argjson drop "$REL_DROP" --argjson w "$ZERO_WINDOW" '
-            $drop + (if .head == $h then [.absent | to_entries[] | select(now - .value >= $w) | .key] else [] end) | unique' 2>/dev/null) \
+        REL_GONE=$(printf '%s' "$CTX_VALUE" | jq -c --arg h "$HEAD_SHA" --argjson w "$ZERO_WINDOW" '
+            if .head == $h then [.absent | to_entries[] | select(now - .value >= $w) | .key] else [] end' 2>/dev/null) \
             || die "$TWINS_SEEN_KEY for session $SESSION could not be read"
     fi
+    rel_unreportable "$REL_GONE"
     [ "$REL_DROP" = "[]" ] || echo "run-verification: relevant: not waited on, since nothing at the head will report it: $(jq -r 'join(", ")' <<<"$REL_DROP")" >&2
     rel_set "$MB_MAP" 1 || rel_off "$MAP_PATH at the merge-base $MB: $REL_WHY"
     MB_SET=$REL_SET

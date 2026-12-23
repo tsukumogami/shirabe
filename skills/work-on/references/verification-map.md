@@ -989,7 +989,10 @@ change touches against its base, not the last push alone:
   on a longer change a workflow with one counts as not started;
 - the job has no `if` other than `github.event_name == 'pull_request'`, and neither has any
   job it `needs:`, followed through their own `needs:`. A job that calls a reusable workflow
-  of the repository is held to the same rules inside it.
+  of the repository is held to the same rules inside it;
+- a job the row names by its id has some text of its own in its `name`, if it has one. With
+  an expression alone there, its checks can't be told from the workflow's others; name the
+  check GitHub reports instead.
 
 When any of these fails, or can't be read (a called workflow of another repository, say),
 nothing on the pull request is known to run the command, so it is placed `local_only`. The
@@ -1117,9 +1120,10 @@ carries `always_required`. With it, the run waits only on the checks the change 
 the `hosted` twins of the commands the change selects, plus the `always_required` list.
 Two kinds of twin are left out, since the run would wait on them for good: one that couldn't
 report at this head for its ten minutes (see [Resolution](#resolution)), and one whose
-command the plan ran here and that can't report at this head either. The second is asked on
-every read, because the plan runs a command here on a doubt too, and a fix pushed since may
-start the job:
+command the plan ran here and that can't report at this head either. Both are asked again on
+every read, and one that turns up is waited on: a late run may still report the first, the
+plan runs a command here on a doubt too, and a fix pushed since may start the job. For the
+second:
 
 - a job whose workflow no event starts at this head is left out at once: the trigger's
   filters leave the change out, and the workflow has no other trigger, such as `push`;

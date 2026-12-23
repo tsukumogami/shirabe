@@ -263,6 +263,15 @@ on far-hand '  workflow_dispatch:\n  pull_request:\n    paths-ignore: ["*.txt"]'
 on far-push '  push:\n  pull_request:\n    paths: ["far/**"]'
 on other-branch '  pull_request:\n    branches: [release]'
 on hand '  workflow_dispatch:'
+on both '  pull_request:\n    paths: ["far/**"]\n  pull_request_target:'
+on both-far '  pull_request:\n    paths: ["far/**"]\n  pull_request_target:\n    paths: ["far/**"]'
+cat > .github/workflows/named.yml <<'EOF'
+on:
+  pull_request:
+jobs:
+  all-expr: {name: "${{ matrix.n }}", strategy: {matrix: {n: [a, b]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  part-expr: {name: "part ${{ matrix.n }}", strategy: {matrix: {n: [a, b]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+EOF
 git add -A && git commit -q -m init
 "$CIAJ" model "$REPO" HEAD .claude/map.json "$WORKDIR/jobs.m" >/dev/null 2>"$WORKDIR/err" \
     || { echo "the jobs' workflows could not be read: $(cat "$WORKDIR/err")" >&2; exit 2; }
@@ -323,6 +332,12 @@ never far-hand j true
 never far-push j false
 never other-branch j true
 never hand j true
+never both j false
+never both-far j true
+
+echo "--- a job whose checks can't be told from the others of its workflow"
+job named all-expr false "is named by an expression alone"
+job named part-expr true -
 
 echo "--- the legs of a matrix a name covers"
 job ci legs true - '^(legs( \(.*\))?)$'

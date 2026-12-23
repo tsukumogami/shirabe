@@ -123,7 +123,8 @@
 #       the rules above; the job a reusable workflow of this tree runs is held
 #       to the same `if` and `needs` rules there, and a called workflow that
 #       can't be read starts nothing. When a name may stand for several jobs,
-#       every one of them has to start. The runner's system and
+#       every one of them has to start. A job named by an expression alone is
+#       a doubt too: no check could be told to be another's. The runner's system and
 #       `continue-on-error` don't count: the map's author chose the job. `why`
 #       says what stops it, null when nothing does. `starts` is false on a
 #       doubt; `never` is true only when no event can start the workflow at
@@ -179,12 +180,11 @@ def pr_on:
 def by_pull_request:
   (.on // .["true"] // null)
   | if type == "object" then has("pull_request") else (list | index(["pull_request"])) != null end;
-# The filter of the trigger that leaves this change out for certain, as words
+# The filter of a trigger, $f, that leaves this change out for certain, as words
 # to print, or null. Null too when there is only a doubt (a `types` filter, a
 # change past the files GitHub compares): filter_stops names those.
-def leaves_out($changed; $base):
-  pr_on as $f
-  | if ($f | has("branches")) and ($f.branches | list | admits($base) | not) then
+def leaves_out($f; $changed; $base):
+    if ($f | has("branches")) and ($f.branches | list | admits($base) | not) then
       "its workflow\u0027s `branches` filter leaves out `\($base)`"
     elif ($f | has("branches-ignore")) and ($f["branches-ignore"] | list | admits($base)) then
       "its workflow\u0027s `branches-ignore` filter lists `\($base)`"
@@ -200,20 +200,22 @@ def filter_stops($changed; $base):
   pr_on as $f
   | if ($f | has("types")) and (($f.types | list) as $t | ($t | index(["opened"])) == null or ($t | index(["synchronize"])) == null) then
       "its workflow\u0027s `types` filter does not list both `opened` and `synchronize`"
-    else leaves_out($changed; $base)
+    else leaves_out($f; $changed; $base)
       // (if (($f | has("paths")) or ($f | has("paths-ignore"))) and ($changed | length) > path_filter_files then
             "its workflow filters on paths, and GitHub compares only the first \(path_filter_files) of the \($changed | length) changed files"
           else null end) end;
 # Whether no event can start the workflow at the head of this pull request:
-# the filters leave the change out, or no pull request starts it, and it has
-# no trigger besides, such as `push`, that could. One started by hand or on a
+# each pull request trigger it has leaves the change out, and it has no trigger
+# besides, such as `push`, that could. One started by hand or on a
 # schedule is not counted, nor is a call, which reports under its caller.
 def never_starts($changed; $base):
   (.on // .["true"] // null)
   as $on | ($on | if type == "object" then keys else list end) as $events
   | ($events | length) > 0
     and ($events - ["pull_request", "pull_request_target", "workflow_dispatch", "workflow_call", "schedule"]) == []
-    and (($events - ["pull_request", "pull_request_target"]) == $events or leaves_out($changed; $base) != null);
+    and all($events[] | select(startswith("pull_request"));
+            . as $e | leaves_out(($on | if type == "object" then .[$e] else null end | if type == "object" then . else {} end);
+                                 $changed; $base) != null);
 def reaches($changed; $base): filter_stops($changed; $base) == null;
 # A job a pull request runs, by its if: none, or exactly
 # the comparison of github.event_name with the pull_request string (either
@@ -337,6 +339,8 @@ CIAJ_TWINS_JQ="$CIAJ_FILTER_JQ"'
 def bare: ltrimstr("./");
 def entries: (.jobs? // {}) | if type == "object" then to_entries[] | select((.value | type) == "object") else empty end;
 def name_of: (.name // null) | if type == "string" and . != "" then . else null end;
+# A `name` with no text of its own: a check of any name could be this job`s.
+def nameless: name_of | . != null and ([splits("\\$\\{\\{.*?\\}\\}")] | join("") | test("\\S") | not);
 def has_matrix: (.strategy.matrix? // null) != null;
 # How a check of this workflow names the job (.key, .value): by its id or its
 # name, a matrix job`s with its values in parentheses, a reusable call`s with
@@ -416,6 +420,8 @@ def check_re($docs; $doc; $m; $job; $deep):
            else ($doc | by_pull_request) as $pr
              | (if ($started | index([$wf])) == null then "no pull request starts its workflow"
                 else ($doc | filter_stops($changed; $base))
+                     // (first($found[] | select(.sure and ($doc.jobs[.id] | nameless))
+                               | "its job `\(.id)` is named by an expression alone, so its checks can not be told from the others") // null)
                      // ([$found[] as $m | job_stops($docs; $doc; $m; $pr; 0) | select(. != null)] | .[0]) end) as $why
              | {present: true, starts: ($why == null), why: $why, never: ($doc | never_starts($changed; $base)),
                 checks: ("^(" + ([$found[] as $m | check_re($docs; $doc; $m; $t.job; 0)] | join("|")) + ")$")} end)]

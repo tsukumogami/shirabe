@@ -293,6 +293,23 @@ echo more >> mixed/a; git commit -q -am more; twin_gh_reset
 rel mixed
 eq "at a new head it is waited on again" "always one " "$REL"
 
+# Once the run is back here --twins no longer reads the head, so its record of
+# the window stands still.
+plan late mixed/a
+twins late
+age late 700
+twins late
+eq "a job never came: the run goes back" 1 "$RC"
+twin_gh_run 1 $CI in_progress; twin_gh_job 1 one in_progress
+rel late
+eq "it comes after all: waited on again" "always one " "$REL"
+twin_gh_reset; twin_gh_run 1 $CI completed failure; twin_gh_job 1 one completed failure
+rel late
+eq "and when it fails" "always one " "$REL"
+twin_gh_reset; echo "head_sha=" > "$TWIN_GH/fail"
+rel late
+eq "and when GitHub can't be read" "always one " "$REL"
+
 echo "--- a check that ran here still waits on its job when the job starts"
 # age_rel <session> <seconds>: as age, for the window --relevant keeps.
 age_rel() { SEEN=verification_relevant_seen; age "$@"; SEEN=verification_twins_seen; }
