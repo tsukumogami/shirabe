@@ -57,6 +57,7 @@ on:
       # resume-probe.sh reads the children's sessions through the shared
       # skill-session.sh, which opens them from the store template.
       - 'scripts/skill-session.sh'
+      - 'scripts/lib/dispatch-link.sh'
       - 'koto-templates/skill-session.md'
       - 'skills/plan/scripts/resolve-split-mode.sh'
       # The publish and executed-report scripts call /execute's shared
@@ -146,6 +147,7 @@ on:
       - 'scripts/bash-floor/scope-shared.list'
       - 'scripts/koto-open.sh'
       - 'scripts/skill-session.sh'
+      - 'scripts/lib/dispatch-link.sh'
       - 'koto-templates/skill-session.md'
       - 'skills/plan/scripts/resolve-split-mode.sh'
       - 'skills/work-on/scripts/decide-first-gate.sh'
