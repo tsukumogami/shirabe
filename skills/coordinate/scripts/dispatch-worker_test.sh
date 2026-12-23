@@ -287,6 +287,12 @@ case "$1" in
     list)
         echo "niwa list" >>"$ST/calls.log"
         [ "${NIWA_LIST_FAIL:-}" = 1 ] && exit 1
+        # NIWA_LIST_AT=<n> is the one read, counted from the first, that
+        # fails, or that shows $ST/at.json when there is one.
+        if [ -n "${NIWA_LIST_AT:-}" ] && [ "$(grep -c '^niwa list' "$ST/calls.log")" = "$NIWA_LIST_AT" ]; then
+            [ -f "$ST/at.json" ] || exit 1
+            cat "$ST/at.json"; exit 0
+        fi
         cat "$ST/sessions.json"
         ;;
     authority)
@@ -4295,6 +4301,25 @@ lacks "successor, an instance still being made: the row stays dispatching" "$(ca
 sreset; export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
 worker_row | jq -sc . >"$ST/left.json"
 OUT=$(srun 2>/dev/null); eq "successor, listed after the deadline: confirmed" "0 session=$SUCC_S" "$? $OUT"
+# Reads 1 and 2 come before the launch, 3 and 4 after it: the last one
+# settles the row as the third does.
+sreset; export NIWA_LIST_AT=2; rm -f "$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, the second read before the launch fails: exits 2" 2 "$?"
+nothing_written "successor, the second read before the launch fails"
+sreset; export NIWA_MODE=fail NIWA_LIST_AT=4; rm -f "$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, the last read fails: exits 6" 6 "$?"
+lacks "successor, the last read fails: never dispatch-failed" "$(calls)" "--successor dispatch-failed"
+sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
+worker_row | jq -sc . >"$ST/at.json"
+OUT=$(srun 2>/dev/null); eq "successor, first listed at the last read: confirmed" "0 session=$SUCC_S" "$? $OUT"
+sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
+{ left_row being-made; left_row being-made; } | jq -sc . >"$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, two rows at the last read: exits 6" 6 "$?"
+lacks "successor, two rows at the last read: never dispatch-failed" "$(calls)" "--successor dispatch-failed"
+sreset; unset NIWA_LIST_AT; rm -f "$ST/at.json"
+left_row being-made | jq -sc . >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor, an instance still being made before the launch: exits 5" 5 "$?"
+nothing_written "successor, an instance still being made before the launch"
 # The run's lock, held by a live process, exits 7.
 sreset
 mkdir -p "$W/.niwa/dispatch-briefs"; printf '%s\n' "$$" >"$W/.niwa/dispatch-briefs/.successor.coord.lock"

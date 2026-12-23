@@ -1655,9 +1655,19 @@ if [ "$SUCCESSOR" = 1 ]; then
         *) die 2 "niwa list can't be read to check $TOPIC is free" ;;
     esac
     # find_session reads session names alone, and an instance still being
-    # made has none yet.
+    # made has none yet, so the row is read as a worker's is too: only a
+    # listing that shows nothing for the topic lets the launch go on.
     find_worker >/dev/null
-    [ "$?" != 4 ] || die 5 "niwa is still making an instance for $TOPIC: nothing launched beside it"
+    case "$?" in
+        1) ;;
+        0) die 5 "niwa lists an instance for $TOPIC: nothing launched beside it" ;;
+        3) die 5 "two or more listed sessions pair with $TOPIC (ambiguous): nothing launched beside them" ;;
+        4)
+            [ "$RELAUNCH" = 0 ] || die 6 "an earlier run left the successor $TOPIC dispatching and niwa is still making an instance for it"
+            die 5 "niwa is still making an instance for $TOPIC: nothing launched beside it"
+            ;;
+        *) die 2 "niwa list can't be read to check $TOPIC is free" ;;
+    esac
     bash "$HERE/render-brief.sh" --input "$INPUT" --stdout >/dev/null
     case "$?" in
         0) ;;
@@ -1690,8 +1700,16 @@ if [ "$SUCCESSOR" = 1 ]; then
     case "$?" in
         0) successor_confirm "$NAME" ;;
         1)
-            find_worker >/dev/null
-            [ "$?" != 4 ] || die 6 "$(launch_ended) and niwa is still making an instance for the successor $TOPIC, which stays dispatching"
+            # The second read finds what a session name alone can't, and is a
+            # later one: the launch failed only when it shows no worker too.
+            NAME=$(find_worker)
+            case "$?" in
+                1) ;;
+                0) successor_confirm "$NAME" ;;
+                3) die 6 "$(launch_ended) and two or more listed sessions pair with the successor $TOPIC (ambiguous), which stays dispatching" ;;
+                4) die 6 "$(launch_ended) and niwa is still making an instance for the successor $TOPIC, which stays dispatching" ;;
+                *) die 6 "$(launch_ended) and niwa list can't be read; the successor $TOPIC stays dispatching" ;;
+            esac
             successor_failed
             if [ "$RC" -ne 0 ] && grep -q "is wider than the dispatcher's grant:" "$WORK/niwa.err"; then
                 die 11 "niwa refused the successor $TOPIC's grant as wider than this coordinator's own; report the refusal and don't dispatch it again asking for more"
