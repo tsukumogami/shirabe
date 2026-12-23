@@ -180,7 +180,7 @@ result already takes. Resolves
 - [ ] The loop reference lists code 6 beside the others
 - [ ] After the last merge of main the compatibility number is main's plus one, and a
   manager run opened on v0.76.0 resumes at its waiting state
-- [ ] A search of this pull request's files, commits, title and body finds no name, link or
+- [ ] A search of this pull request's files, commit messages, title and body finds no name, link or
   path of a private repository, no real session's name and no person's name
 
 **Dependencies**: Blocked by <<ISSUE:1>>
@@ -278,7 +278,7 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
 - [ ] No path forces a removal niwa refused or deletes anything niwa named: a stub niwa
   that fails the test on a forced removal is never called with one
 - [ ] The teardown agent's charter, the loop reference and `MAINTAINING.md` say what each
-  outcome leaves behind
+  outcome leaves behind, and the loop reference gives the command that stops a worker
 
 **Dependencies**: Blocked by <<ISSUE:1>>
 
@@ -423,7 +423,7 @@ is what shows the parts agree before anything ships.
   a stop the hook refuses, an instance niwa can't check, a teardown defect, a run already
   cancelled, two runs in one instance, a worker that can't end its run, and a worker with
   no leg
-- [ ] A search of this pull request's files, commits, title and body finds no name, link or
+- [ ] A search of this pull request's files, commit messages, title and body finds no name, link or
   path of a private repository, no real session's name and no person's name
 
 **Dependencies**: Blocked by <<ISSUE:7>>
@@ -502,7 +502,7 @@ elsewhere and the manager closes it or says exactly what is in the way. Covers
   the version that has it
 - [ ] After the last merge of main the compatibility number is main's plus one, and a
   manager run opened on v0.76.0 resumes at its waiting state
-- [ ] A search of this pull request's files, commits, title and body finds no name, link or
+- [ ] A search of this pull request's files, commit messages, title and body finds no name, link or
   path of a private repository, no real session's name and no person's name
 - [ ] The loop and state-key references describe the route, and a script-graded eval
   covers a typed closure and a refused one
