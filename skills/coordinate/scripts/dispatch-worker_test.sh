@@ -1097,6 +1097,10 @@ if section "execute" "the leg path: /execute's templates and plan slug"; then
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "execute" | .entry_args = ["docs/plans/PLAN-plugin-api.md"]')"
 run >/dev/null 2>&1
 has "leg: execute admits both templates and pins the plan slug" "$(calls)" '"template":["execute.md","execute-coordinated.md"],"inputs":{"PLAN_SLUG":"plugin-api"}'
+# A request opened and never named on the invocation leaves the coordinator
+# waiting on a leg /execute was never told to answer.
+has "leg: execute's prompt carries --koto-leg" "$(cat "$ST/prompt")" "--koto-leg=req_1:execute"
+has "leg: execute's brief carries --koto-leg" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "--koto-leg=req_1:execute"
 fi
 
 if section "scope" "the leg path: a failed create"; then
