@@ -1994,6 +1994,39 @@ else
     sed 's/^/    /' "$WORK/summary.out"
 fi
 
+# What a suite prints once it has been told to stop. A suite that is itself a
+# runner reports the suites under it that had failed only then, so that report
+# counts. Any other failure line may be the stop's own doing, so it doesn't.
+stopping_suite() { # stopping_suite <line printed on TERM>
+    summary_tree 30
+    printf 'trap '\''echo "%s"; exit 1'\'' TERM\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' "$1" \
+        > "$ROOT/skills/demo/scripts/slow_test.sh"
+    start_summarized
+    wait_slow_started
+    kill -TERM "$CHECKER"
+    wait "$CHECKER" 2>/dev/null
+    kill_slow
+    read_summary "$SUMF"
+}
+stopping_suite "FAIL: inner_test.sh (still running; had failed before the stop)"
+if [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh,slow_test.sh self_skipped= running= not_started=later_test.sh" ] \
+    && grep -q '^ .*FAIL: inner_test\.sh (still running; had failed before the stop)$' "$WORK/summary.out"; then
+    pass "summary: a nested runner that reports a failure as it stops makes its suite failed"
+else
+    fail "summary: a nested runner's report is lost: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+stopping_suite "FAIL: case c: the process went away"
+if ! grep -q '^FAIL: bash skills/demo/scripts/slow_test\.sh' "$WORK/summary.out"; then
+    case "$SUM_LISTS" in
+        *" failed=fail_test.sh self_skipped= running=slow_test.sh "*) pass "summary: a failure line a suite prints only because it was stopped doesn't make it failed" ;;
+        *) fail "summary: a suite stopped with no failure before it: lists [$SUM_LISTS]" ;;
+    esac
+else
+    fail "a stopped check names a suite that had not failed"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
 # A run that finishes: nothing running or not started, the same total.
 summary_tree 1
 start_summarized

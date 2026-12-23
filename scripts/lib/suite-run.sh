@@ -38,8 +38,20 @@
 #   suite_run_stop
 #       Stop the suites still running; for a caller's TERM or INT trap. The
 #       trap calls suite_run_summary after it, so a stopped run still writes
-#       its table: the suites that ended keep their results, and every suite
-#       that was running or had not started is `not run`.
+#       its table: the suites that ended keep their results, a running suite
+#       that had already failed is `failed`, and every other suite that was
+#       running or had not started is `not run`. A running suite's output goes
+#       with the temporary directory, so before it stops anything it prints
+#       `FAIL: <name> (<how>; had failed before the stop)` and the failure
+#       lines of each that had failed. A suite that is itself a runner prints
+#       its own such line only once it is stopped, so the output is read again
+#       a moment after, for that line alone: any other failure line that came
+#       after the stop may be the stop's own doing.
+#   suite_run_failed_before_stop <log>
+#       Returns 0 when the log has such a line of a nested runner's.
+#   suite_run_failure_lines <log>
+#       Print the first 20 lines of the log that say a test failed
+#       (SUITE_RUN_FAILURE_RE), for a suite stopped before it could exit.
 #   suite_run_direct <command>...
 #       Run a command with SIGINT and SIGQUIT at their default dispositions;
 #       what a SUITE_RUN_EXEC function starts its suite through (see "What a
@@ -811,8 +823,55 @@ _sr_descendants() {
         }'
 }
 
+# The lines that say a test failed, for a suite that was stopped and so has no
+# exit status to go by. VL_FAILURE_RE in
+# skills/work-on/scripts/verification-lib.sh is the same pattern, and says what
+# it covers; verification-lib_test.sh fails when the two differ.
+SUITE_RUN_FAILURE_RE='^[[:space:]]*('$'\033''\[[0-9;]*m)*(FAIL|not ok)([^A-Za-z]|$)'
+SUITE_RUN_FAILURE_RE=$SUITE_RUN_FAILURE_RE'|^[[:space:]]*--- FAIL: |^\{.*"Action":"fail"|^\{.*"Output":"[[:space:]]*--- FAIL: '
+SUITE_RUN_FAILURE_RE=$SUITE_RUN_FAILURE_RE'|^test .+ \.\.\. ('$'\033''\[[0-9;]*m)*FAILED|^test result: ('$'\033''\[[0-9;]*m)*FAILED'
+SUITE_RUN_FAILURE_RE=$SUITE_RUN_FAILURE_RE'|^error: test failed|^error: could not compile|^::error title='
+
+suite_run_failure_lines() {
+    LC_ALL=C grep -aE "$SUITE_RUN_FAILURE_RE" "$1" 2>/dev/null | head -n 20
+}
+
+suite_run_failed_before_stop() {
+    LC_ALL=C grep -qaE '^[[:space:]]*FAIL: .*; had failed before the stop\)$' "$1" 2>/dev/null
+}
+
+# _sr_stop_report [late]: name each running suite that had already failed, by a
+# failure line in its output or by an exit status nobody had collected yet; a
+# signal's status is the stop's. With `late`, after the suites were sent TERM,
+# only a nested runner's own report counts.
+_sr_stop_report() {
+    local i log rc lines how
+    for i in $SR_RUNNING; do
+        [ "${SR_STATE[$i]}" != failed ] || continue
+        if [ "${1:-}" = late ]; then
+            suite_run_failed_before_stop "$SR_DIR/$i.log" || continue
+        fi
+        log="$SR_DIR/$i.log"
+        rc=""
+        [ ! -f "$SR_DIR/$i.rc" ] || read -r rc < "$SR_DIR/$i.rc"
+        case "$rc" in
+            0|"$SUITE_SKIP_CODE") continue ;;
+            129|130|137|143) rc="" ;;
+        esac
+        lines=$(suite_run_failure_lines "$log")
+        [ -n "$rc$lines" ] || continue
+        how="still running"
+        [ -z "$rc" ] || how="exited $rc"
+        echo "FAIL: ${SR_NAME[$i]} ($how; had failed before the stop)"
+        [ -z "$lines" ] || printf '%s\n' "$lines" | sed 's/^/    /'
+        SR_STATE[$i]=failed
+        SR_SECS[$i]=-
+    done
+}
+
 suite_run_stop() {
     local i pids="" below
+    [ -z "$SR_DIR" ] || _sr_stop_report
     for i in $SR_RUNNING; do
         pids="$pids ${SR_PID[$i]}"
     done
@@ -821,6 +880,10 @@ suite_run_stop() {
         below=$(_sr_descendants $pids)
         # shellcheck disable=SC2086
         kill $pids $below 2>/dev/null || true
+        if [ -n "$SR_DIR" ]; then
+            sleep 0.2
+            _sr_stop_report late
+        fi
     fi
     SR_RUNNING=""
     [ -z "$SR_DIR" ] || rm -rf "$SR_DIR"

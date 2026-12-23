@@ -269,7 +269,8 @@ cv_hold_message() {
     local elig="" lead three
     lead="check-verification: a check timed out, none failed, and the hosted-of-record route is open, so the run holds here."
     three="verification_status: hosted_of_record with the reason in detail (public text: it reaches the pull"
-    three="$three request body) to settle the timed-out checks on their hosted jobs; fix to go back to"
+    three="$three request body) to settle the timed-out checks on their hosted jobs, which what was cut off or"
+    three="$three never started here then rests on alone; fix to go back to"
     three="$three implementation; or blocked with the reason in detail to stop."
     if [ "$LEDGER_READ" -eq 1 ]; then
         if cv_attempts_listing; then
@@ -414,7 +415,18 @@ LEDGER_FILE=$(mktemp "${TMPDIR:-/tmp}/check-verification.XXXXXX") || { LEDGER_FI
 LINES=$(jq -r '
     def argv: (.argv // []) | join(" ");
     def logpart: if .log then " (log: \(.log))" else "" end;
-    def stopped: "command \(.id) [\(argv)] ran past its timeout_secs or the total run budget and was killed\(logpart)";
+    def names: if . == null or length == 0 then "none"
+               elif length > 8 then "\(.[:8] | join(", ")) and \(length - 8) more"
+               else join(", ") end | gsub("[[:cntrl:]]"; " ");
+    # How far a stopped command got, from its progress; a result written
+    # before the field existed says nothing.
+    def far: if (.progress | type) != "object" then ""
+             elif .progress.known then "; passed: \(.progress.passed | length), cut off: \(.progress.cut_off | names), never started: \(.progress.not_started | names); \(.progress.note)"
+             else "; \(.progress.note)" end;
+    def stopped: "command \(.id) [\(argv)] ran past its timeout_secs or the total run budget and was killed\(logpart)\(far)";
+    def cause: if ((.suites.failed // []) | length) > 0 then "after suites finished failed: \(.suites.failed | join(", "))"
+               elif .local_ci.reason then "with a failure: \(.local_ci.reason)"
+               else "and its log has a failure line" end;
     if .status == "done" or .status == "timed-out" then
         (.commands[]
          | if .not_started then "4\tnot-started\tcommand \(.id) did not start: [\(.argv[0])] is not an executable program\(logpart)"
@@ -427,7 +439,7 @@ LINES=$(jq -r '
                 else empty end)
            elif .outcome == "failed" then
                (if .timed_out
-                then "1\tcommand-failed\tcommand \(.id) [\(argv)] was stopped at its limit after suites finished failed: \((.suites.failed // []) | join(", "))\(logpart)"
+                then "1\tcommand-failed\tcommand \(.id) [\(argv)] was stopped at its limit \(cause)\(logpart)\(far)"
                 else "1\tcommand-failed\tcommand \(.id) [\(argv)] exited \(.exit_status)\(logpart)" end)
            elif .outcome == "timed-out-limit" then "T\ttimed-out\t\(stopped)"
            elif .outcome == "timed-out-inside"

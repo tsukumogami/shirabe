@@ -428,7 +428,7 @@
 #    timed-out|supervisor-error|removal-running", "detail": "...", "finished_at": "<UTC
 #    ISO-8601>", "commands": [{"id", "check", "argv", "exit_status",
 #    "duration_secs", "timed_out", "runaway", "not_started", "pgid", "log",
-#    "outcome", "suites", "carried_from", "local_ci"}]}
+#    "outcome", "suites", "progress", "carried_from", "local_ci"}]}
 #
 # `carried_from` ({session, head}) is on a carried record only. `local_ci` is
 # on a coverage unit's record only (below).
@@ -484,8 +484,12 @@
 #     unit's definition) or 17 (the drift check found the workflows and the
 #     map disagree): every unit of the call failed, exit_status the runner's
 #     exit, since hosted CI would fail the same way;
-#   - the runner stopped at its bound: timed-out-limit, or failed for a
-#     runaway, as a command;
+#   - the runner stopped at its bound: it leaves no record, so its log says
+#     how each unit stood (unit_stood). A unit it had failed, or one it was
+#     running whose output already showed a failure: failed. One it had
+#     passed, was running or never started: timed-out-limit, with `progress`
+#     and `local_ci.reason` saying which. For a runaway, every unit is failed,
+#     as a command;
 #   - anything else (the runner missing, exit 2 such as no network to fetch
 #     the default branch, 10, 11, 14, 15, a signal, no readable record, or no
 #     line for the unit): the runner refused for a reason outside the change,
@@ -511,16 +515,33 @@
 #                     could not run on this host (above); the verdict counts
 #                     it neither as a failure nor as a pass, and a fix round
 #                     never carries it;
-#   timed-out-limit   stopped at its timeout_secs (or the run's budget), unless
-#                     its suite summary lists a finished-failed suite;
+#   timed-out-limit   stopped at its timeout_secs (or the run's budget), with
+#                     no failure before the stop: none in its suite summary
+#                     and no failure line in its log;
 #   timed-out-inside  a nonzero exit from a row that declares `timeout_form`,
 #                     where the log reports at least one failure line and every
 #                     failure line matches the form;
 #   failed            anything else: a nonzero exit, a stop at the limit with
-#                     a finished-failed suite, a runaway, a command that never
-#                     started (whose flags still say which).
-# A failure line is one check-skill.sh's own report counts as one: optional
-# leading space and a colour code, then FAIL or `not ok` (FAILURE_LINE_RE).
+#                     a failed suite in the summary or a failure line in the
+#                     log, a runaway, a command that never started (whose
+#                     flags still say which).
+# For timed-out-inside, a failure line is one check-skill.sh's own report
+# counts as one: optional leading space and a colour code, then FAIL or
+# `not ok` (FAILURE_LINE_RE). For a stop at the limit, which leaves no exit
+# status, it is any line of VL_FAILURE_RE (verification-lib.sh), which holds
+# those and the forms of go test and cargo test; a line the row's own
+# timeout_form matches is that row's declared timeout and is passed over.
+#
+# `progress` is on a record whose timed_out is true, and says how far the
+# check got: {known, passed, failed, cut_off, not_started, note}, with
+# self_skipped too when the summary has it. With a suite summary (or, for a
+# coverage unit, from the runner's log) `known` is true and each list names
+# suites (or the unit). With neither, `known` is false and the lists are null:
+# nobody can tell what passed, was cut off or never started. `note` says which
+# it is, and that a failure before the stop may be missing from the log. `go
+# test` is why: over several packages it holds back a package's output until
+# the package ends, so a stopped run's log has nothing of a failure in one
+# still running. `go test -json` prints each result as it comes.
 # `suites` is the summary the command left at $SHIRABE_SUITE_SUMMARY, which the
 # supervisor sets to <head dir>/<index>-<id>.suites.json for each command and
 # clears before it starts, so a file an earlier run left is never read: an
@@ -1345,17 +1366,33 @@ suites_of() {
     printf '%s\n' "${s:-null}"
 }
 
+# stopped_failure <log> <timeout_form>: 0 when the log of a command stopped at
+# its limit has a failure line that the row's timeout_form, when it has one,
+# doesn't match.
+stopped_failure() {
+    [ -f "$1" ] || return 1
+    if [ -z "$2" ]; then
+        LC_ALL=C grep -qaE "$VL_FAILURE_RE" "$1"
+    else
+        LC_ALL=C grep -aE "$VL_FAILURE_RE" "$1" \
+            | jq -Rne --arg form "$2" 'any(inputs; test($form) | not)' >/dev/null
+    fi
+}
+
 # outcome_of <exit status> <timed_out> <runaway> <suites json> <timeout_form> <log>:
 # the record's outcome (see the header). A stop at the limit with a
 # finished-failed suite is failed: the change broke a check before the clock
-# ran out. A nonzero exit counts as timed-out-inside only when the row
+# ran out. So is one whose log has a failure line (stopped_failure), whatever
+# the summary says: a suite can fail and still be running, and most commands
+# write no summary. A nonzero exit counts as timed-out-inside only when the row
 # declares a form and the log has at least one failure line, all of which
 # match it; an empty set of failures never reads as a timeout.
 outcome_of() {
     if [ "$3" = true ]; then
         echo failed
     elif [ "$2" = true ]; then
-        if printf '%s' "$4" | jq -e '. != null and (.failed | length) > 0' >/dev/null; then
+        if printf '%s' "$4" | jq -e '. != null and (.failed | length) > 0' >/dev/null \
+            || stopped_failure "$6" "$5"; then
             echo failed
         else
             echo timed-out-limit
@@ -1370,18 +1407,66 @@ outcome_of() {
     fi
 }
 
-# unit_record <index> <outcome> <exit status> <local_ci json>: one coverage
-# unit's record, from the runner's run (see the header), written to
+# progress_of <suites json>: the `progress` of a command stopped at its limit
+# (see the header), from its suite summary, or null.
+progress_of() {
+    printf '%s' "$1" | jq -c '
+        "a failure before the stop may be missing from the log" as $missing
+        | if . == null then
+            {known: false, passed: null, failed: null, cut_off: null, not_started: null,
+             note: "no suite summary, so what passed, was cut off or never started is not known, and \($missing)"}
+          else
+            {known: true, passed, failed, cut_off: .running, not_started}
+            + (if has("self_skipped") then {self_skipped} else {} end)
+            + {note: "what was cut off or never started is not known to pass, and \($missing)"}
+          end'
+}
+
+# unit_stood <id>: how a coverage unit stood when the local runner was stopped,
+# from LCI_LOG: failed, cut_off, passed or not_started. The runner prints
+# `local-ci: running <unit>` as it starts a unit, the unit's result line as it
+# ends, and when it is stopped `local-ci: stopped while running <unit>: ...`,
+# where <unit> is the id, with @<platform> for a per-platform one. The output
+# of a unit it quotes, between `--- <unit>: ...` lines, is passed over, so
+# nothing a unit prints reads as a result.
+unit_stood() {
+    LC_ALL=C awk -v id="$1" '
+        function ours(s) { if (s == id) return 1; sub(/@[^@]*$/, "", s); return s == id }
+        quoted != "" { if ($0 == quoted) quoted = ""; next }
+        /^--- .*: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/ {
+            quoted = $0
+            sub(/: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/, "", quoted)
+            quoted = quoted ": end of output"
+            next
+        }
+        /^local-ci: running / { if (ours(substr($0, 19))) running = 1; next }
+        /^local-ci: stopped while running .*: its output already shows a failure$/ {
+            s = substr($0, 33)
+            sub(/: its output already shows a failure$/, "", s)
+            if (ours(s)) failed = 1
+            next
+        }
+        $1 == "unit" && ours($2) {
+            running = 0
+            if ($4 == "failed") failed = 1
+            if ($4 == "passed") passed = 1
+        }
+        END { print failed ? "failed" : running ? "cut_off" : passed ? "passed" : "not_started" }' "$LCI_LOG"
+}
+
+# unit_record <index> <outcome> <exit status> <local_ci json> [<progress json>]:
+# one coverage unit's record, from the runner's run (see the header), written to
 # <dir>/.unit-<index>.json for the loop to take in order. Reads RUN, the
 # runner's VL_ variables and LCI_LOG.
 unit_record() {
     jq -cn --argjson i "$1" --slurpfile run "$RUN" --arg outcome "$2" --argjson status "$3" \
         --argjson dur "$VL_DURATION_SECS" --argjson to "$VL_TIMED_OUT" --argjson ra "$VL_RUNAWAY" \
-        --argjson pgid "${VL_PID:-null}" --arg log "$LCI_LOG" --argjson lci "$4" \
+        --argjson pgid "${VL_PID:-null}" --arg log "$LCI_LOG" --argjson lci "$4" --argjson progress "${5:-null}" \
         '$run[0].invocations[$i] as $inv
          | {id: $inv.id, check: $inv.check, argv: $inv.argv, exit_status: $status, duration_secs: $dur,
             timed_out: $to, runaway: $ra, not_started: false, pgid: $pgid, log: $log,
-            outcome: $outcome, suites: null, local_ci: $lci}' > "$SUP_DIR/.unit-$1.json"
+            outcome: $outcome, suites: null, local_ci: $lci}
+           + (if $progress == null then {} else {progress: $progress} end)' > "$SUP_DIR/.unit-$1.json"
 }
 
 # run_units <logdir>: run every coverage unit of run.json (an invocation with
@@ -1389,7 +1474,7 @@ unit_record() {
 # leave each unit's record, or its fallback reason in .unit-<index>.fallback,
 # for the loop (see the header). Uses the supervisor's sup_start and budget.
 run_units() {
-    local logdir=$1 idx i id runner rc rec lcirec unit outcome reason left maxp mp args ustatus
+    local logdir=$1 idx i id runner rc rec lcirec unit outcome reason left maxp mp args ustatus stood
     rm -f "$SUP_DIR"/.unit-*
     idx=$(jq -r '.invocations | to_entries[] | select(.value.unit == true and .value.carried == null) | .key' "$RUN")
     [ -n "$idx" ] || return 0
@@ -1425,12 +1510,31 @@ EOF
         else
             rec=""
         fi
-        if [ "$VL_TIMED_OUT" = true ] || [ "$VL_RUNAWAY" = true ]; then
-            outcome=failed
-            [ "$VL_TIMED_OUT" = true ] && [ "$VL_RUNAWAY" != true ] && outcome=timed-out-limit
+        if [ "$VL_RUNAWAY" = true ]; then
             while IFS= read -r i; do
-                unit_record "$i" "$outcome" "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" \
+                unit_record "$i" failed "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" \
                     '{exit: $e, outcome: null, reason: "the local runner was stopped", record: $r}')"
+            done <<EOF
+$idx
+EOF
+            return 0
+        fi
+        if [ "$VL_TIMED_OUT" = true ]; then
+            while IFS= read -r i; do
+                id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
+                stood=$(unit_stood "$id")
+                outcome=timed-out-limit
+                case "$stood" in
+                    failed) outcome=failed; reason="its log shows this unit had failed" ;;
+                    passed) reason="it had passed this unit" ;;
+                    cut_off) reason="it was running this unit, whose output showed no failure" ;;
+                    *) reason="it had not started this unit" ;;
+                esac
+                unit_record "$i" "$outcome" "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" --arg why "$reason" \
+                    '{exit: $e, outcome: null, reason: "the local runner was stopped: \($why)", record: $r}')" \
+                    "$(progress_of "$(jq -cn --arg id "$id" --arg stood "$stood" \
+                        '{passed: [], failed: [], running: [], not_started: []}
+                         | .[if $stood == "cut_off" then "running" else $stood end] = [$id]')")"
             done <<EOF
 $idx
 EOF
@@ -1563,7 +1667,7 @@ supervise() {
     verification_exec_probe_scope
 
     local n i id safe limit maxp prog log pid status timed_out runaway carried vbase
-    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome attempt logdir fallback
+    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome progress attempt logdir fallback
     # The attempt's folder holds its logs; a run.json without one (written
     # before attempt folders) keeps them in the head directory.
     logdir=$dir
@@ -1677,12 +1781,16 @@ supervise() {
         pid=$VL_PID; status=$VL_STATUS; timed_out=$VL_TIMED_OUT; runaway=$VL_RUNAWAY
         suites=$(suites_of "$sumf")
         outcome=$(outcome_of "$status" "$timed_out" "$runaway" "$suites" "$form" "$log")
+        progress=null
+        [ "$timed_out" = true ] && progress=$(progress_of "$suites")
         jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --argjson status "$status" \
             --argjson dur "$VL_DURATION_SECS" --argjson to "$timed_out" --argjson ra "$runaway" \
             --argjson pgid "$pid" --arg log "$log" --arg outcome "$outcome" --argjson suites "$suites" --arg fb "$fallback" \
+            --argjson progress "${progress:-null}" \
             '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: $status, duration_secs: $dur,
               timed_out: $to, runaway: $ra, not_started: false, pgid: $pgid, log: $log,
               outcome: $outcome, suites: $suites}
+             + (if $progress == null then {} else {progress: $progress} end)
              + (if $fb == "" then {} else {local_ci: {fallback: $fb}} end)' >> "$SUP_ENTRIES"
         i=$((i + 1))
         if [ "$timed_out" = true ] && [ "$capped" -eq 1 ]; then

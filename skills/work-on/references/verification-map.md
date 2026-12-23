@@ -787,22 +787,45 @@ before it.
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1 or 13, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and its suite summary lists no finished-failed suite, or it wrote no summary. `timed_out` is `true`. |
+  | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
-  | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a finished-failed suite, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
+  | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
 
-  A failure line is one that, after optional leading space and a terminal colour code,
+  For `timed-out-inside`, a failure line is one that, after optional leading space and a terminal colour code,
   starts with `FAIL` or `not ok` followed by anything but a letter: the same lines
   `scripts/check-skill.sh` collects from a failed suite. A log with no failure line never
   reads as a timeout, whatever the form, so a row without `timeout_form` records every
   nonzero exit as `failed`, even one whose log prints a line that looks like a timeout.
+
+  A command stopped at its limit has no exit status to go by, so more lines count there:
+  the ones above, `go test`'s `--- FAIL:` (indented for a subtest) and its `-json` form,
+  `cargo test`'s `test <name> ... FAILED`, `test result: FAILED` and build errors, and the
+  `::error title=` line a suite runner prints for a failed suite. A line the row's
+  `timeout_form` matches is passed over. A test that passes while printing such a line as
+  data makes a stopped check `failed`: read the log it names.
+
+  A coverage unit whose local runner was stopped is read from the runner's log. It is
+  `failed` when the runner had failed it, or was running it and its output already showed a
+  failure; otherwise it is `timed-out-limit`, and `local_ci.reason` says whether the runner
+  had passed it, was running it or never started it.
+
+- `progress` — on a record whose `timed_out` is `true`: how far the check got, as `known`,
+  the lists `passed`, `failed`, `cut_off` and `not_started` (and `self_skipped` when the
+  summary has it), and a `note`. The lists come from the suite summary, or for a coverage
+  unit from the runner's log. Without either, `known` is `false` and the lists are `null`:
+  the record can't tell. Whichever it is, no failure found doesn't mean nothing failed. A
+  failure in what was cut off may never have reached the log. `go test` over several
+  packages is the common case: it prints a package's output only once the package ends, so
+  a row that should keep such failures runs `go test -json`, which prints each result as it
+  comes. `cargo test` prints a failed test's name as it fails.
 
 - `suites` — the suite summary the command left, or `null` when it left none (or left
   something that isn't one). The supervisor sets `SHIRABE_SUITE_SUMMARY` in each command's
   environment to `<head dir>/<index>-<id>.suites.json`, removing any file already there
   first, so a summary from an earlier run is never copied into a new record. A command that
   writes one writes a JSON object of four arrays of suite names, `passed`, `failed`,
-  `running` and `not_started`, each suite in exactly one. `scripts/check-skill.sh` writes
+  `running` and `not_started`, each suite in exactly one. A suite still running at a stop
+  whose output already has a failure line is in `failed`. `scripts/check-skill.sh` writes
   it, by the names `--changed --list` prints, when the suite set is known, at each launch,
   as each suite ends and when it is stopped by TERM, each time to a temporary file renamed
   into place, so a command killed outright still leaves the last whole summary. It unsets
@@ -814,7 +837,7 @@ before it.
   and `runaway` false, and `pgid`, `log` and `suites` null.
 
 The verdict reads `outcome`. A `carried` record counts as `passed`. A `skipped-no-signoff` record is neither a failure nor a pass: it adds no finding, and a fix round never carries it, since nothing tested the change. A `failed` record exits 1, a stop at the limit with a
-finished-failed suite included, since that suite says the change broke something. A
+failure before it included, since that failure says the change broke something. A
 `timed-out-limit` or `timed-out-inside` record exits 5 when the hosted-of-record route is
 open and 4 when it isn't. A record without `outcome` (a result written before outcomes
 existed) ranks by its flags, and the route stays closed for it.
@@ -832,7 +855,7 @@ for the current head. A settled result is also recorded in koto context as
 | 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one | `verification_go` there |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` | none |
-| 1 | a check failed (`outcome: failed`), including a stop at its limit with a finished-failed suite | `verification/command-failed` |
+| 1 | a check failed (`outcome: failed`), including a stop at its limit with a failure before it | `verification/command-failed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |
 | 3 | a map that does not parse | `verification/bad-map` |
 | 4 | a selected command is `unattended: false`; nothing was started | `verification/needs-person` |
@@ -878,7 +901,10 @@ commands after it are not started.
 ## The hosted-of-record route
 
 A check that timed out locally, with no check failed, may be settled by the hosted jobs its
-row declares in `hosted`, run at the same head on the pull request. At exit 5 the work-on
+row declares in `hosted`, run at the same head on the pull request. What was cut off or
+never started here then rests on those hosted checks alone: the local run says nothing
+about it, and no failure found in its log doesn't mean nothing failed (`progress`, above).
+At exit 5 the work-on
 run holds in `verification` and may run the suite again (`verification_status: rerun`,
 with a reason in `detail`; see **Re-running an attempt**), take the route
 (`verification_status: hosted_of_record`, with a reason in `detail`), go back to

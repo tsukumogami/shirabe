@@ -131,7 +131,11 @@
 # Each suite's launch prints `check-skill: started bash <suite> (<n> of <m>)`,
 # and a TERM or INT first prints `check-skill: stopped with <k> of <m> suites
 # done; still running: <suites>`, so a check stopped at a time limit says
-# where it stood.
+# where it stood. A suite's output is in a temporary file until the suite is
+# reported, so the stop then prints `FAIL: bash <suite> (<how>; had failed
+# before the stop)` and the failure lines for each suite that had failed and was not reported yet: one
+# that had ended, or one still running whose output already has a failure
+# line (suite_run_failure_lines). The summary lists both under failed.
 #
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
 # `#` comments, and has four kinds of row:
@@ -197,7 +201,10 @@
 #                      selection is known, at each launch, as each suite ends,
 #                      at the end and first thing on TERM or INT, each time to
 #                      a temporary file renamed over the last, so a KILL leaves
-#                      the last whole summary. The variable is unset before any
+#                      the last whole summary. On TERM or INT it is written
+#                      again once the running suites' output has been read: one
+#                      that had already printed a failure line moves from
+#                      running to failed. The variable is unset before any
 #                      check runs, so no suite can write the summary itself.
 #                      Unset, nothing is written and nothing else changes.
 #   GITHUB_STEP_SUMMARY
@@ -409,6 +416,7 @@ stop_suites() {
         sleep 0.1
         n=$((n + 1))
     done
+    report_failing late
     # shellcheck disable=SC2086,SC2046 # lists of pids
     kill -KILL $first $(our_processes) 2>/dev/null
 }
@@ -430,9 +438,56 @@ report_stopped() {
     done
     echo "check-skill: stopped with $finished of ${#suites[@]} suites done; still running: ${running:-none}"
 }
+# report_failing [late]: print each suite that had failed and was not reported before
+# the stop (see the header), once, and put the running ones among them in
+# FAILING (indexes between spaces), which write_summary lists as failed; then
+# write the summary again. NEXT is the first suite report_ready had not
+# printed yet. A signal's exit status is the stop's, not a failure. With
+# `late`, once the suites have had a TERM, a running suite counts only by a
+# nested runner's own report (suite_run_failed_before_stop): any other failure
+# line that came since may be the stop's own doing.
+FAILING=" "
+SAID=" "
+NEXT=0
+report_failing() {
+    local i=$NEXT kind how lines rc new=0
+    [ "$LAUNCHED" -gt 0 ] || return 0
+    while [ "$i" -lt "${#suites[@]}" ]; do
+        how="" lines="" rc=""
+        case "$SAID" in *" $i "*) i=$((i + 1)); continue ;; esac
+        if [ -f "$RUNS/$i.rc" ]; then
+            kind=failed
+            [ ! -f "$RUNS/$i.verdict" ] || read -r kind _ < "$RUNS/$i.verdict"
+            read -r rc < "$RUNS/$i.rc"
+            case "$kind:$rc" in
+                failed:129|failed:130|failed:137|failed:143) ;;
+                failed:*)
+                    how="exited $rc"
+                    lines=$(suite_run_failure_lines "$RUNS/$i.log") ;;
+            esac
+        elif [ -f "$RUNS/$i.log" ]; then
+            if [ "${1:-}" != late ] || suite_run_failed_before_stop "$RUNS/$i.log"; then
+                lines=$(suite_run_failure_lines "$RUNS/$i.log")
+            fi
+            if [ -n "$lines" ]; then
+                how="still running"
+                FAILING="$FAILING$i "
+                new=1
+            fi
+        fi
+        if [ -n "$how" ]; then
+            SAID="$SAID$i "
+            echo "FAIL: bash ${suites[$i]} ($how; had failed before the stop)"
+            [ -z "$lines" ] || printf '%s\n' "$lines" | sed 's/^/      /'
+        fi
+        i=$((i + 1))
+    done
+    [ "$new" = 0 ] || write_summary
+}
 # write_summary [final]: the suite summary, when one is asked for (see the
 # header), from each suite's files under $RUNS: a status file, finished (passed
-# on 0, failed otherwise); a log and no status, running, or failed once every
+# on 0, failed otherwise); a log and no status, running, or failed when
+# report_failing found a failure in it or once every
 # job has ended (`final`), which report_ready reports as no exit status
 # recorded; neither, not started. Builtins only but the rename, since the TERM
 # trap runs it with the verification gate's KILL a second away. QSUITES holds
@@ -454,7 +509,10 @@ write_summary() {
                 *) f="$f${f:+,}$q" ;;
             esac
         elif [ -f "$RUNS/$i.log" ]; then
-            if [ "${1:-}" = final ]; then f="$f${f:+,}$q"; else r="$r${r:+,}$q"; fi
+            kind=running
+            [ "${1:-}" != final ] || kind=failed
+            case "$FAILING" in *" $i "*) kind=failed ;; esac
+            if [ "$kind" = failed ]; then f="$f${f:+,}$q"; else r="$r${r:+,}$q"; fi
         else
             n="$n${n:+,}$q"
         fi
@@ -481,8 +539,23 @@ summary_tick() {
     SUMMARY_SEEN="$LAUNCHED:$ended"
     write_summary
 }
-trap 'write_summary; report_stopped; stop_suites; exit 143' TERM
-trap 'write_summary; report_stopped; stop_suites; exit 130' INT
+# on_stop: the summary first, since it needs no other program, then what had
+# failed. A suite that starts through a runner (run-suites.sh, run-tests.sh)
+# has its output in the runner's own temporary file until it ends, and the
+# runner prints its failures only when a TERM reaches it. The verification
+# gate's TERM goes to the whole process group, so the runner has it by now:
+# give it a moment and read again before stop_suites sends another. All of it
+# fits in the second before that gate's KILL.
+on_stop() {
+    write_summary
+    report_stopped
+    report_failing
+    [ "$LAUNCHED" -eq 0 ] || sleep 0.4
+    report_failing late
+    stop_suites
+}
+trap 'on_stop; exit 143' TERM
+trap 'on_stop; exit 130' INT
 
 FAILURES=""
 fail() {
@@ -1240,8 +1313,8 @@ fi # the checks part, steps 2 and 3
 # They launch in ORDER, the costliest first, so the longest suites don't start
 # last and set the tail. Results print in the glob's order, each as soon as it
 # and every suite before it are done, so the output reads as it did when the
-# suites ran one after another.
-NEXT=0
+# suites ran one after another. NEXT, the first suite not printed yet, starts
+# at 0 beside report_failing.
 # suite_verdict <i> <rc>: one line, `<kind><TAB><disabled><TAB><reason>`, for
 # suite i that exited rc: kind is passed, failed, skipped (it skipped itself),
 # declared (a row of scripts/ci/declared-skips.tsv for check-skill:$SKILL

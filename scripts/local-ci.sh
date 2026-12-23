@@ -624,10 +624,45 @@ cleanup() {
     fi
     lci_slot_release
 }
+# The unit running now and its log, empty between units, and whether
+# report_cut_off has said the unit had failed.
+CUT_OFF_UNIT=""
+CUT_OFF_LOG=""
+CUT_OFF_FAILED=0
+# report_cut_off [late]: when the running unit's output has a failure line, say
+# so and print the lines, once. With `late`, once the unit has had its TERM,
+# only a suite runner's own report of a suite that `had failed before the stop`
+# counts (scripts/lib/suite-run.sh): any other failure line that came since may
+# be the stop's own doing. The unit's log goes with the throwaway directory
+# and a stopped run writes no record, so this report is all that is left of
+# it; run-verification.sh reads the `stopped while running` line.
+report_cut_off() {
+    local lines
+    [ -n "$CUT_OFF_UNIT" ] && [ "$CUT_OFF_FAILED" -eq 0 ] || return 0
+    if [ "${1:-}" = late ]; then
+        LC_ALL=C grep -qaE '^[[:space:]]*FAIL: .*; had failed before the stop\)$' "$CUT_OFF_LOG" 2>/dev/null || return 0
+    fi
+    lines=$(vl_failure_lines "$CUT_OFF_LOG")
+    [ -n "$lines" ] || return 0
+    CUT_OFF_FAILED=1
+    {
+        echo "local-ci: stopped while running $CUT_OFF_UNIT: its output already shows a failure"
+        echo "--- $CUT_OFF_UNIT: its failure lines"
+        printf '%s\n' "$lines"
+        echo "--- $CUT_OFF_UNIT: end of output"
+    } >&2
+}
+report_cut_off_late() { report_cut_off late; }
 interrupted() {
     # The unit has its own process group, so the signal that reached this
-    # shell never reached it.
-    verification_exec_stop
+    # shell never reached it. Its log is read before the unit is stopped and
+    # again as it stops, since a suite runner prints its running suites'
+    # failures only then.
+    report_cut_off
+    if [ -n "$CUT_OFF_UNIT" ] && [ "$CUT_OFF_FAILED" -eq 0 ]; then
+        echo "local-ci: stopped while running $CUT_OFF_UNIT: its output shows no failure so far" >&2
+    fi
+    verification_exec_stop report_cut_off_late
     container_stop
     echo "local-ci: interrupted" >&2
     exit "$1"
@@ -1694,7 +1729,9 @@ run_unit() {
     SETUP_STATE=ok
 
     echo "local-ci: running $shown" >&2
+    CUT_OFF_UNIT=$shown CUT_OFF_LOG=$log
     unit_exec "$limit" "$maxp" "$log" "$image" "${cmd[@]}" "${argv[@]}"
+    CUT_OFF_UNIT=""
     CONTAINER=""
     if [ "$VL_TIMED_OUT" = true ]; then
         reason="timed out after ${limit}s"
