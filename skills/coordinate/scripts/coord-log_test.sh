@@ -44,6 +44,17 @@ run_suite() { # run_suite <label>: every case, under the current PATH
     bash "$CL" run-store --session "$S" > /dev/null 2>&1; eq "$L: run-store is no subcommand" 64 $?
     eq "$L: run-start" 2026-09-26T08:00:00.000Z "$(bash "$CL" run-start --session "$S")"
     eq "$L: vars" roadmap "$(bash "$CL" vars --session "$S" | jq -r .SCOPE)"
+    local SL=coordinate-demo-20260927T080000Z
+    # The dispatched-by links a run opened with: logged before it left start,
+    # and naming no run of its own scope.
+    rm -rf "$KOTO_STORE/sessions/$SL"
+    log_new "$SL" "$(roadmap_vars demo)"
+    for k in coord-lead coordinate-demo-20260925T080000Z; do log_ev "$SL" context_added "{\"key\":\"koto/links/dispatched-by/$k\"}"; done
+    log_to "$SL" start start_posture
+    log_ev "$SL" context_added '{"key":"koto/links/dispatched-by/added-later"}'
+    eq "$L: opened-links names the links the run opened with" "coord-lead" "$(bash "$CL" opened-links --session "$SL")"
+    eq "$L: opened-links prints nothing for a run with none" "" "$(bash "$CL" opened-links --session "$S")"
+    bash "$CL" opened-links --session no-such-run > /dev/null 2>&1; eq "$L: opened-links on no readable log" 2 $?
     bash "$CL" entered --session "$S" --state record_find; eq "$L: entered finds a visited state" 0 $?
     bash "$CL" entered --session "$S" --state dispatch; eq "$L: entered reports an unvisited state" 1 $?
     eq "$L: current is the latest transition's target and its sequence" "reconcile 5" "$(bash "$CL" current --session "$S")"

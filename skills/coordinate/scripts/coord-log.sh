@@ -194,6 +194,13 @@
 #   coord-log.sh vars --session S
 #       Prints the workflow_initialized variables object as compact JSON, the
 #       run's scope, roadmap or discipline, and host. Exit 0; 2 read failure.
+#   coord-log.sh opened-links --session S
+#       Prints, one per line, the names of the dispatched-by links S opened
+#       with: those koto logged before S left its first state, where
+#       coordinate-open.sh writes its route. Not one added later, which the
+#       run's own session can write with `koto session link`, nor one naming a
+#       run of S's own scope (coordinate-open.sh's own_run). Exit 0, printing
+#       nothing for none; 2 read failure.
 #   coord-log.sh entered --session S --state ST
 #       Exit 0 when the log shows any entry into ST in this run; 1 none; 2 read
 #       failure. Write scripts ask it whether the run has dispatched yet.
@@ -1112,6 +1119,17 @@ vars)
     VARS=$(jq -c 'select(.type == "workflow_initialized") | .payload.variables' "$LOG" | head -1)
     [ -n "$VARS" ] || die "no workflow_initialized event"
     printf '%s\n' "$VARS"
+    ;;
+opened-links)
+    need SESSION
+    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+    jq -nr --arg scope "${SESSION%-*}" '
+        label $left | inputs
+        | if (.type | IN("transitioned", "directed_transition")) and .payload.from != null then break $left
+          elif .type == "context_added" then .payload.key | strings
+              | select(startswith("koto/links/dispatched-by/")) | ltrimstr("koto/links/dispatched-by/")
+              | select((startswith($scope + "-") and (ltrimstr($scope + "-") | test("^[0-9]{8}T[0-9]{6}Z$"))) | not)
+          else empty end' "$LOG" || die "cannot read $LOG"
     ;;
 entered)
     need SESSION STATE

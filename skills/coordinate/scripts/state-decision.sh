@@ -971,7 +971,7 @@ evidence|answer)
         [ -n "$OUTC" ] || refuse "an answer needs an outcome"
         # decided_by names the seat the entry went to, as a field; a final
         # decider further up is kept in the evidence line (shirabe#1742). A
-        # settled entry whose Target compact_settled blanked keeps the seat
+        # settled entry whose Target an earlier compaction blanked keeps the seat
         # that decided it (entry_seat). An entry escalated before entries
         # carried a Target falls back to the seat the run opened with
         # (OPEN_TARGET), never to a reports-to row written since (shirabe#2726).

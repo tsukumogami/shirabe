@@ -474,12 +474,19 @@ eq "the handover read lists the keys' gaps" "no-arguments no-cap no-coordinator 
 "${SEN[@]}" bash "$RS" "${W[@]}" --run arguments "--roadmap x --cap 2" --by "the human" >/dev/null 2>&1
 "${SEN[@]}" bash "$RS" "${W[@]}" --run cap 2 --by "the human" >/dev/null 2>&1
 "${SEN[@]}" bash "$RS" "${W[@]}" --run coordinator lane-v2 --by lane-v2 >/dev/null 2>&1
+# link_at <session> <dispatcher>: a dispatched-by link, and the log event koto
+# writes with it. Before the log's first transition it is one the run opened
+# with; after it, one added later.
+link_at() {
+    printf '{}' | koto context add "$1" "koto/links/dispatched-by/$2"
+    log_ev "$1" context_added "{\"key\":\"koto/links/dispatched-by/$2\"}"
+}
 # The reports-to row names ws-lead, the session that dispatched the lane, so
 # the run's session holds its dispatched-by link: a first row naming a seat
 # writes only then (shirabe#2726), and the handover reads it as sourced. Its
 # log carries REPORTS_TO, empty: the run opened reporting to a person.
 log_new "$SD" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
-printf '{}' | koto context add "$SD" koto/links/dispatched-by/ws-lead
+link_at "$SD" ws-lead
 "${SEN[@]}" bash "$RS" "${W[@]}" --run reports-to "the lane's dispatcher at ws-lead" --by "the human" >/dev/null 2>"$T/err"
 eq "a reports-to row is written with no store row" 0 $?
 "${SEN[@]}" bash "$RS" "${W[@]}" --run role manager --by "the human" >/dev/null 2>"$T/err"
@@ -1076,7 +1083,7 @@ usage_case "  ... or with no sentence" "Usage" --run cap 2 --by x --inferred
 # writes (shirabe#2726 refuses one with no dispatched-by link). The run's log
 # carries REPORTS_TO, the seat a bare name or no row stands for.
 log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
-printf '{}' | koto context add "$SR" koto/links/dispatched-by/coord-lead
+link_at "$SR" coord-lead
 seed "$TWO"
 N_BEFORE=$(entries | jq length)
 bash "$RS" "${W[@]}" --run reports-to "director at coord-lead" --by x >/dev/null 2>"$T/err"
@@ -1166,21 +1173,35 @@ seed "$(printf '%s' "$ESC_TWO" | jq -c '.decisions.entries[0] |= (.state = "sett
 rule_case "  ... and so is one while that entry is settled, its target blanked" 65 \
     "an entry already went to a person, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by x
 # A first row naming another seat than the run opened with holds only when a
-# session dispatched the run: a dispatched-by link in the run's own session,
+# session dispatched the run: a dispatched-by link it opened with, in its own session,
 # which holds the dispatcher's koto run name (coordinate-open.sh), never the
 # address the row carries. In a run nobody dispatched, one the coordinator
 # worked out itself is refused, --inferred included; --intervention takes a
 # change from above.
+log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
 seed "$TWO"
 rule_case "a first row naming a seat in a run nobody dispatched is refused" 65 \
-    "it holds no dispatched-by link), so it reports to a person" --run reports-to "deputy at deputy-lead" --by "the coordinator"
+    "it opened with no dispatched-by link), so it reports to a person" --run reports-to "deputy at deputy-lead" --by "the coordinator"
 rule_case "  ... and so is it with --inferred, neither row written" 65 \
-    "it holds no dispatched-by link), so it reports to a person" \
+    "it opened with no dispatched-by link), so it reports to a person" \
     --run reports-to "deputy at deputy-lead" --inferred "Report to deputy-lead: worked out from the lane." --by "the coordinator"
-printf '{}' | koto context add "$SR" koto/links/dispatched-by/coordinate-roadmap-lead-20261001T000000Z
+link_at "$SR" "${SR%-*}-20260901T000000Z"
+rule_case "  ... and a link naming an earlier run of this scope isn't a dispatch" 65 \
+    "it opened with no dispatched-by link), so it reports to a person" --run reports-to "deputy at deputy-lead" --by "the coordinator"
+link_at "$SR" coordinate-roadmap-lead-20261001T000000Z
+log_to "$SR" start start_posture
 bash "$RS" "${W[@]}" --run reports-to "lead at lead-of-2726" --by "the coordinator" >/dev/null 2>"$T/err"
 eq "  ... one in a run linked to its dispatcher's koto run writes, the row carrying the address" "0 lead at lead-of-2726" "$? $(rt_row)"
 koto context remove "$SR" koto/links/dispatched-by/coordinate-roadmap-lead-20261001T000000Z >/dev/null 2>&1
+# The coordinator can link its run to any name with koto session link, so a
+# link added once the run has left start says nothing about who dispatched it.
+log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
+log_to "$SR" start start_posture
+link_at "$SR" deputy-lead
+seed "$TWO"
+rule_case "  ... a link added after the run opened doesn't let a first row through" 65 \
+    "it opened with no dispatched-by link), so it reports to a person" --run reports-to "deputy at deputy-lead" --by "the coordinator"
+koto context remove "$SR" koto/links/dispatched-by/deputy-lead >/dev/null 2>&1
 seed "$TWO"
 bash "$RS" "${W[@]}" --run reports-to "deputy at deputy-lead" --by x --intervention person --reason "the owner named the deputy." >/dev/null 2>"$T/err"
 eq "  ... and --intervention person writes one with no link" "0 deputy at deputy-lead" "$? $(rt_row)"
@@ -1190,7 +1211,7 @@ log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = "ws"')"
 seed "$TWO"
 rule_case "opened reporting to ws, a first row naming another seat is refused" 65 \
     "the run opened reporting to the seat ws" --run reports-to "deputy at deputy-lead" --by "the coordinator"
-printf '{}' | koto context add "$SR" koto/links/dispatched-by/coordinate-roadmap-lead-20261001T000000Z >/dev/null 2>&1
+link_at "$SR" coordinate-roadmap-lead-20261001T000000Z
 rule_case "  ... and a dispatched-by link doesn't let it through" 65 \
     "the run opened reporting to the seat ws" --run reports-to "deputy at deputy-lead" --inferred "Report to deputy-lead: named by the lead" --by "the coordinator"
 koto context remove "$SR" koto/links/dispatched-by/coordinate-roadmap-lead-20261001T000000Z >/dev/null 2>&1

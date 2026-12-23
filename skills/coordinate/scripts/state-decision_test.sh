@@ -593,6 +593,13 @@ ans 1 --outcome wait
 eq "--answer: a settled entry with its target blanked keeps the seat that decided it" "settled|coordinator lead" "$(f 1 state)|$(f 1 decided_by)"
 case "$(f 1 evidence)" in *"answer for round 1 again: wait"*) ok "  ... the same answer again doesn't reopen it" ;;
     *) bad "  ... the same answer again doesn't reopen it" "$(f 1 evidence)" ;; esac
+# One settled through koto carries koto's decider, which isn't a seat, so
+# compaction keeps the target: it alone says where the entry went.
+setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "person owner", target: "a person", verdict: "settle", reason: "r"}'), $(E 2 proposed)]"
+route "take 2" decision_take
+rd --take
+eq "compaction: a settled entry keeps its target, its other cells blanked" "settled|person owner|a person||" \
+    "$(f 1 state)|$(f 1 decided_by)|$(f 1 target)|$(f 1 verdict)|$(f 1 reason)"
 # One the coordinator settled itself has no seat to keep: an answer to it is
 # new evidence, as before.
 RT_ROW="lead at lead-addr" setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "the coordinator"}')]"

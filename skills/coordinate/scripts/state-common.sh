@@ -320,9 +320,9 @@ lib_row_seat() {
 }
 
 # LIB_ENTRY_SEAT_JQ defines entry_seat, the seat a Decisions entry went to:
-# its target or, once compact_settled has blanked that, the seat that decided
-# it. Empty for an entry with neither, one the coordinator settled itself among
-# them.
+# its target or, where an earlier compact_settled blanked that, the seat that
+# decided it. Empty for an entry with neither, one the coordinator settled
+# itself among them.
 LIB_ENTRY_SEAT_JQ='def entry_seat: if (.target // "") != "" then .target
     elif .state == "settled" and ((.decided_by // "") | . == "a person" or startswith("coordinator ")) then .decided_by
     else "" end;'
