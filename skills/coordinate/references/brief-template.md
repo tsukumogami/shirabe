@@ -153,11 +153,12 @@ niwa that takes no `--grant`). When the worker holds an authority, the line
 then tells it two things: report its finished work to you for review before
 it merges anything, and merge only after your own message clears that pull
 request at a head it names, pinned to that head. A `coordinate` brief's line
-waits for no clearance: it says which decisions are the reader's own, that the
+says which decisions are the reader's own when it runs one lane, that the
 grant was read at dispatch, that the `niwa authority check` answer replaces
 that grant and nothing else (a brief line that narrows the grant, or your word,
 still decides), that a pull
-request the reader wrote still comes to you for review, and that a step its
+request the reader wrote itself, and only that, merges once you have cleared it
+at a commit you name, and that a step its
 grant doesn't cover comes to you with the decision made. No line bans what the grant
 allows: whether a merge is allowed is the grant's to say, not the brief's.
 Either way a worker's line ends by telling it

@@ -622,7 +622,7 @@ case "$RETURN_REASON" in
 esac
 grep -qF 'shirabe question withdraw <identity> --in <its own session> \' "$PROCEDURE" \
     && pass "the procedure's return is the raiser's own withdrawal" || fail "the procedure doesn't name the raiser's withdrawal"
-if grep -qE 'withdraw[^.]*--moot' "$PROCEDURE"; then fail "the procedure tells someone to run withdraw --moot"
+if tr '\n' ' ' < "$PROCEDURE" | grep -qE 'withdraw[^.]*--moot'; then fail "the procedure tells someone to run withdraw --moot"
 else pass "the procedure never says to run withdraw --moot"; fi
 
 # LANE: a manager under director whose run holds questions in its record, in a
@@ -821,6 +821,10 @@ for q in "$LANE $RQ1 waiting-on-the-director" "lw $RQ2 passed-up-to-the-owner" "
     H=$(jq -r '"\(.open) \(.answer.outcome // "none") [\(.answer.text // "")]"' "$T/history.json")
     [ "$H" = "false withdrawn []" ] && pass "$how: the raiser's withdrawal closes it as withdrawn, with no answer text" \
         || fail "$how: koto shows it $H"
+    E=$(jq -r '.entry' "$T/withdraw.out")
+    koto decisions show "$s" "${E##*:}" > "$T/entry.json" 2> "$T/entry.err"
+    jq -e --arg r "$RETURN_REASON" 'any(.. | strings; . == $r)' "$T/entry.json" > /dev/null \
+        && pass "$how: koto stored the procedure's reason" || fail "$how: entry $E: $(cat "$T/entry.json" "$T/entry.err")"
     N=$(listed "$id")
     [ "$N" = 0 ] && pass "$how: it leaves the director's and the owner's listings" || fail "$how: still in $N of the two listings"
 done

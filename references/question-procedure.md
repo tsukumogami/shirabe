@@ -150,8 +150,9 @@ decision afterwards. Deciding a step isn't taking it: a merge or a close needs
 the same authority as before, and a manager without it hands up the step with
 its decision made.
 
-**A question about one of the six goes to a person only for a person's
-matter**, and these are the only ones:
+**A question about one of the six leaves the lane only for a person's
+matter.** Both lists below are a person's matters, and there are no others.
+These go to a person:
 
 - a credential or an access;
 - a denied step: one that a live `niwa authority check` shows neither this
@@ -159,19 +160,31 @@ matter**, and these are the only ones:
   one refused in a way only a person can lift;
 - reversing an answer the owner gave that is still in effect;
 - an outward-facing action, or one that can't be taken back, other than the
-  merge or close itself;
+  merge or close itself.
+
+These go first to the manager's director: the coordinator that dispatched the
+manager, or the person who started it when no session did:
+
 - scope outside the lane;
-- the review of a manager's own work, or of a result that can't be tied to its
-  worker.
+- the review of a manager's own work;
+- a result that can't be tied to its worker. Only a person accepts one; the
+  director refuses it or passes it up.
 
-The last two go to the manager's director first: the coordinator that
-dispatched it, or the person who started it when no session did. Only a person
-can lift two kinds of refusal: a GitHub rule that asks for a person's review
-or approval, and a refusal by the gate or the harness of a session no session
-dispatched. Any other refusal goes to the session's dispatcher. These limits
-are for the six decisions; every other question keeps the grounds below.
+Only a person can lift these refusals:
 
-**A failing check is fixed, never asked about.**
+- a GitHub rule that asks for a person's review or approval;
+- a merge, close, release or teardown that the workspace's gate table marks
+  refused, or any of them while that table can't be read, whoever dispatched
+  the session;
+- a refusal by the gate or the harness, when the session it refused was
+  started by a person and not by another session.
+
+Any other refusal goes to the dispatcher of the session it refused. These
+limits are for the six decisions; every other question keeps the grounds below.
+
+**A failing check is fixed, never asked about.** The one exception is a check
+that billing or access keeps from starting: only the account's holder can clear
+it.
 
 **A worker names the unit its question is about**, in the question's
 `context`, so its manager can tell whether the answer stays in the lane. In an
@@ -222,11 +235,16 @@ answers it nor passes it up: it returns it. Until a command does this:
    sends that decision to the worker.
 
 Only the six decisions are returned. A person's matter never is, even when the
-question is about a merge. Where another of shirabe's own texts still sends one
-of the six up or has a session wait for its answer (the loop or state-key
-reference, the command guide, a workflow directive, a resumed run's guidance),
-the whole of this step (step 3 of the procedure) wins. It changes who decides,
-never who may take the step.
+question is about a merge. When a reserved ground is true of it, or you're
+unsure whether it is a person's matter, leave the question where it is.
+
+Where another of shirabe's own texts still sends one of the six up or has a
+session wait for its answer (the loop or state-key reference, the command
+guide, a workflow directive, a resumed run's guidance), the whole of this step
+(step 3 of the procedure) wins. It also wins over `settle`'s refusal, which
+says to pass the question up, but only when the ground is untrue: when it's
+true, the refusal is right. This step never wins over a gate-table denial,
+which stays a person's. It changes who decides, never who may take the step.
 It lifts no limit a brief or a parent set: a brief line that narrows a grant or
 makes a merge wait still holds, in a brief already sent too.
 
@@ -242,6 +260,11 @@ one of these:
 - a question about one of the six decisions that carries another reserved
   ground.
 
+A manager whose `settle` is refused over such a ground tells the raiser to
+correct it. When the manager raised the question itself, it withdraws it as in
+step 1 and decides, unless the decision is outside its own brief: then it
+raises the question again to its director.
+
 The route, all of it run by the raiser:
 
 1. Withdraw the question, with a reason that says the ground was wrong.
@@ -249,23 +272,24 @@ The route, all of it run by the raiser:
    costly` when that is true. The old attempt can't be used again, since it
    carries its ground. In an unattended run, a choice inside the
    raiser's own brief that is cheap to undo is decided provisionally instead
-   (step 1), and the route ends here.
+   (step 1), and the route ends here. One outside that brief that is cheap to
+   undo can't be recorded this way: don't withdraw the question, and treat it
+   as a refused command, below.
 3. Raise the question again to the manager on the new attempt. Give
    `outside-scope` as the content's `ground` when the decision really is
    outside the raiser's own brief.
 
 The manager's `settle` then records a real answer.
 
-Nobody picks a ground, or drops one, to get past a check. Stop, and don't use
-this route, when:
+Nobody picks a ground, or drops one, to get past a check. Stop, and leave the
+question open, when:
 
-- the matter reaches outside the lane: it goes to the manager's director and
-  stays open;
-- you are unsure whether it does, or whether a reserved ground is true: the
-  same;
-- a command of the route is refused: tell the manager, which takes the refusal
-  to its director unless the next section keeps the question open. Nobody tries
-  another way.
+- the matter reaches outside the lane, or you're unsure whether it does or
+  whether a reserved ground is true: a worker tells its manager, which takes it
+  to its director;
+- a command of the route is refused: a worker tells its manager, which takes
+  the refusal to its director unless the next section keeps the question open.
+  Nobody tries another way.
 
 A question of which a reserved ground is true stays with the person it's for,
 even when the ground recorded on it is a different, untrue one.

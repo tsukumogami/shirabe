@@ -849,7 +849,7 @@ eq  "successor, gained: ... the detail niwa's bound answer" "answered bound" "$(
 has "successor, gained: the brief names its grant" "$(named)" "Named authority: you hold close-issue, merge-pr and nothing else."
 has "successor, gained: ... and says the live reading replaces only the grant" "$(named)" "its answer replaces the grant named here and nothing else"
 has "successor, gained: ... and that a narrowing line still decides" "$(named)" "a line of this brief that narrows the grant, or the coordinator's word, still decides"
-has "successor, gained: ... and that its lane's decisions are its own" "$(named)" "For your own lane you decide whether a pull request or an issue is reviewed, merged, closed or left open"
+has "successor, gained: ... and that its lane's decisions are its own" "$(named)" "you decide for that lane whether a pull request or an issue is reviewed, merged, closed or left open"
 lacks "successor, gained: ... and waits for no clearing message" "$(named)" "clears that pull request"
 WCHECK=$(niwa authority check --json --session 0 -C "$W/inst" --point merge-pr)
 eq  "successor, gained: the worker's own check in the double shows merge-pr held" "bound merge-pr" \
