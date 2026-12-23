@@ -221,6 +221,10 @@ Keeping `check-skill.tsv` current:
   `static-checks` job (`ci-static.yml`) runs it on every pull request that adds or
   removes a skill suite or edits a `check-skill.tsv`, and `scripts/check-skill_test.sh`
   runs it for coordinate on the macOS floor.
+- Add an `own-slice` row (`own-slice<TAB><suite>`) for a suite that loads the whole host,
+  so it never shares a CI runner with the skill's other suites. Under `SUITE_SLICE` i/n the
+  skill gate gives it slice n alone and splits the rest over slices 1 to n-1. A cost row
+  can't do this: re-weighting only changes which suite lands beside it.
 - A skill opts in by adding the file. Until it has one, its suites have never been
   classified, so `--changed` runs them all.
 - A suite that drives a script only through a variable, never by name, can't be found by

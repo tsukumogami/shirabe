@@ -56,8 +56,9 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 # costed differently: coordinate-outcome_engine_test.sh measured alone on an
 # idle host, coordinate-open-carry-window_engine_test.sh and
 # state-carry_test.sh each measured alone in one run on main at 214a06cb, and
-# coordinate-takeover-load_engine_test.sh at the cost of its skip, since it
-# runs on CI only (CI set) and SKIPs anywhere check-skill.sh runs it;
+# coordinate-takeover-load_engine_test.sh at the cost of its skip, which is
+# all it does where CI is unset. With CI set it runs in full, for minutes, and
+# its own-slice row below, not its cost, decides which gate slice runs it;
 # rule-sources_engine_test.sh, brief-intake_engine_test.sh,
 # discipline-carry_engine_test.sh, review-round-telemetry_engine_test.sh,
 # review-round-audit_engine_test.sh,
@@ -304,3 +305,11 @@ cost	handover-deadline_engine_test.sh	480
 cost	authority-refresh_test.sh	5
 cost	resume-route_test.sh	1
 cost	authority-resume_engine_test.sh	47
+
+# own-slice <suite>: the suite takes the last skill-gate slice to itself, so no
+# other suite of this skill runs on its runner. The takeover load suite raises
+# the host's load average to 25 or more for minutes, and a suite sharing its
+# runner can run past a time limit: land-check.sh's 30 seconds, reached by
+# every engine suite that drives a run through land. Re-weighting its cost row
+# only moves which suite lands beside it.
+own-slice	coordinate-takeover-load_engine_test.sh
