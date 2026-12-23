@@ -237,26 +237,33 @@ hand_off steps '### 3.S5 Write Artifact'
 # write each key. Markdown fields are `name:` or `Name:` at a line's start or in
 # backticks, or a heading; manifest fields are JSON members.
 fields_from() { printf '%s\n' "$extracts" | awk -v k="**From \`$1\`:**" 'index($0, "**From ") == 1 { on = (index($0, k) == 1); next } on'; }
-fields() { # <key> <file under /plan's phases> <heading, or "" for all of it> <names>
-    local name re text missing=""
-    [ -n "$4" ] || { fail "fields: Phase 0 extracts nothing by name from $1"; return; }
-    if [ -n "$3" ]; then text=$(section "$PLAN_PHASES/$2" "$3"); else text=$(cat "$PLAN_PHASES/$2"); fi
+fields() { # <key> <where in /plan's phases> <the text there> <names>
+    local name re missing=""
+    [ -n "$(printf '%s' "$4" | tr -d ' \n')" ] || { fail "fields: Phase 0 extracts nothing by name from $1"; return; }
     for name in $4; do
         case "$1" in
             *.json) re="\"$name\":" ;;
             *) re=$(printf '%s' "$name" | sed 's/_/[_ ]/g'); re="(^|\`)$re:|^#+ $re\$" ;;
         esac
-        grep -qiE "$re" <<< "$text" || missing="$missing $name"
+        grep -qiE "$re" <<< "$3" || missing="$missing $name"
     done
-    [ -z "$missing" ] && pass "fields: $2 ${3:+($3) }writes what Phase 0 takes from $1 ($(printf '%s' "$4" | flat))" \
-        || fail "fields: Phase 0 takes fields from $1 that $2 ${3:+($3) }doesn't write:$missing"
+    [ -z "$missing" ] && pass "fields: $2 writes what Phase 0 takes from $1 ($(printf '%s' "$4" | flat))" \
+        || fail "fields: Phase 0 takes fields from $1 that $2 doesn't write:$missing"
 }
 # snake: the field names Phase 0 puts in backticks: one that opens a list item or
 # follows `plan/v2`, whatever its form, and elsewhere one with an underscore,
 # since a single backticked word there is a value (`design`).
 snake() { grep -oE '^- `[a-z_]+`|`plan/v2`, `[a-z_]+`|`[a-z]+_[a-z_]+[`:]' | sed 's/.*`\([a-z_]*\)[`:]$/\1/' | sort -u; }
-fields work/analysis.md phase-1-analysis.md '### 1.4 Write Artifact' \
-    "$( (fields_from work/analysis.md; printf '%s\n' "$need" | grep '^| `work/analysis.md`') | snake)"
+# Phase 1 writes one of two templates, so each has to hold the fields itself: a
+# search over both would pass on the other one. review_rounds is in neither, since
+# Phase 1's prose adds it on a loop-back.
+names=$( (fields_from work/analysis.md; printf '%s\n' "$need" | grep '^| `work/analysis.md`') | snake)
+text=$(section "$PLAN_PHASES/phase-1-analysis.md" '### 1.4 Write Artifact')
+fields work/analysis.md "phase-1-analysis.md (1.4)" "$text" "$names"
+for h in doc-name roadmap-name; do
+    fields work/analysis.md "phase-1-analysis.md (1.4, the <$h> template)" \
+        "$(printf '%s\n' "$text" | block "^# Plan Analysis: <$h>")" "$(printf '%s\n' "$names" | grep -vx review_rounds)"
+done
 # phrase: the list items Phase 0 words as a phrase, as field names. "Full
 # dependency graph" and "Critical path length" lose the word that isn't in the
 # heading /plan writes.
@@ -271,12 +278,22 @@ for h in '#### 3.5 Write Artifact' '### 3.R4 Write Artifact' '### 3.S5 Write Art
     case "$h" in
         *3.S5*) names="$(printf '%s\n' "$names" | grep -vx issue_count) $(printf '%s\n' "$decomp" | snake)" ;;
     esac
-    fields work/decomposition.md phase-3-decomposition.md "$h" "$names"
+    fields work/decomposition.md "phase-3-decomposition.md ($h)" "$(section "$PLAN_PHASES/phase-3-decomposition.md" "$h")" "$names"
 done
-fields work/dependencies.md phase-5-dependencies.md '### 5.6 Write Artifact' \
+fields work/dependencies.md "phase-5-dependencies.md (5.6)" "$(section "$PLAN_PHASES/phase-5-dependencies.md" '### 5.6 Write Artifact')" \
     "$(fields_from work/dependencies.md | phrase)"
-fields work/manifest.json phase-4-agent-generation.md "" \
-    "$(fields_from work/manifest.json | flat | grep -oE "entry's \`[a-z_]+\`" | sed 's/^[^`]*`\(.*\)`$/\1/' | sort -u)"
+# The same for the manifest: 4.10 shows a list of entries and a roadmap's entry,
+# and each entry has to hold the fields. `detail` is in none, since Phase 4's prose
+# adds it for a step plan.
+names=$(fields_from work/manifest.json | flat | grep -oE "entry's \`[a-z_]+\`" | sed 's/^[^`]*`\(.*\)`$/\1/' | sort -u)
+fields work/manifest.json phase-4-agent-generation.md "$(cat "$PLAN_PHASES/phase-4-agent-generation.md")" "$names"
+for h in '^[[]' '^[{]'; do
+    case "$h" in *'{'*) label="the roadmap entry" ;; *) label="an entry of the list" ;; esac
+    text=$(printf '%s\n' "$compiled" | block "$h" | jq -c 'if type == "array" then .[] else . end' 2>/dev/null)
+    while IFS= read -r entry; do
+        fields work/manifest.json "phase-4-agent-generation.md (4.10, $label)" "$entry" "$(printf '%s\n' "$names" | grep -vx detail)"
+    done <<< "$text"
+done
 
 echo ""
 echo "plan-review-handoff: $PASS_COUNT passed, $FAIL_COUNT failed"
