@@ -1009,9 +1009,20 @@ echo "== one reader of niwa's authority =="
 # skills/coordinate/ (comments, tests and eval prompts aside), and nothing
 # opens niwa's own record file.
 SKILL_DIR=$(cd "$HERE/.." && pwd)
+# A coordinator's brief tells its reader to run the command: that one sentence
+# of render-brief.sh is text, so it is taken out before the match, and nothing
+# else in the file is.
+BRIEF_TEXT='`niwa authority check` gives the live answer'
+names_authority() { # <file>
+    sed "s/$BRIEF_TEXT//" "$1" | grep -qE '^[^#]*authority (check|show|decide|grant)'
+}
 runners=$(cd "$SKILL_DIR" && find . -type f ! -name '*_test.sh' ! -path '*/testdata/*' ! -path './evals/*' ! -name '*.md' -print0 \
-    | xargs -0 grep -lE '^[^#]*authority (check|show|decide|grant)' | sed 's|.*/||' | sort | tr '\n' ' ')
+    | xargs -0 grep -lE '^[^#]*authority (check|show|decide|grant)' | while IFS= read -r f; do
+        if names_authority "$f"; then printf '%s\n' "${f##*/}"; fi
+    done | sort | tr '\n' ' ')
 eq "niwa authority is run only by posture-read.sh and state-stored-set.sh" "posture-read.sh state-stored-set.sh " "$runners"
+{ cat "$HERE/render-brief.sh"; echo 'niwa authority check --json'; } > "$T/calls.sh"
+if names_authority "$T/calls.sh"; then ok "  ... and a call added to render-brief.sh would be caught"; else bad "  ... and a call added to render-brief.sh would be caught" "not matched"; fi
 eq "no file under skills/coordinate/ opens .niwa/authority.json" "" \
     "$(cd "$SKILL_DIR" && grep -rlF '.niwa/authority.json' . | grep -v '_test\.sh$')"
 
