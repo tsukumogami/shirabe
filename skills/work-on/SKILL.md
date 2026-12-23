@@ -548,7 +548,7 @@ as an issue-backed run on that issue does.
      --repo <owner/repo> --title "<first line>" --file <body-file>
    ```
    It prints the new issue's number. Remove the body file either way.
-4. Run issue-backed on `#<N>` from here on: `<WF>` is `issue_<N>`, the open is the
+4. Run issue-backed on `#<N>` from here on: `<WF>` is the name `session-name.sh <N>` prints, the open is the
    **Issue-backed mode** open under **Initialize** with the same tokens, and the
    entry evidence is `{"mode": "issue_backed", "issue_number": "<N>"}`. Nothing else
    differs from a run started with `/work-on #<N>`.
@@ -623,7 +623,13 @@ The plan-level orchestrator — shared branch and draft PR, child spawning, esca
 
 ---
 
-You are assigned to work on the resolved issue. The issue number determined above replaces `<N>` throughout this workflow. The workflow name `<WF>` is the ARTIFACT_PREFIX value: `issue_<N>` for issue-backed, `task_<slug>` for free-form.
+You are assigned to work on the resolved issue. The issue number determined above replaces `<N>` throughout this workflow. The workflow name `<WF>` is `task_<slug>` for free-form, and for issue-backed the name this prints:
+
+```bash
+${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/session-name.sh <N> [<owner/repo>]
+```
+
+Pass `<owner/repo>` when the issue is in another repository (`ISSUE_REPO`), and nothing otherwise. A new run is named `<owner>_<repo>_issue_<N>`, since koto keys a session on its name alone and two repositories can each have an issue `<N>`. A run already open under `issue_<N>` or `<repo>_issue_<N>` keeps that name: the script prints it, and the run resumes. Use the printed name as it is. `ARTIFACT_PREFIX` is separate and stays `issue_<N>`: it names context keys and branches, and a request leg can pin it. If the script exits 64, report its message and stop; don't fall back to `issue_<N>`.
 
 ## Koto Orchestration
 
@@ -1008,6 +1014,10 @@ leg, since one leg answers one session.
   `panel-retry-budget.sh --remaining`, never from a ledger line but the header.
   Exit codes are in its header; `scripts/test-change_test.sh` and
   `scripts/test-change-routes_test.sh` are its harnesses.
+- `scripts/session-name.sh <N> [<owner/repo>]` — prints an issue-backed run's
+  `<WF>`: the name of this repository's live run of the issue when there is one,
+  else `<owner>_<repo>_issue_<N>`. Exits 64, printing nothing, on a bad number or
+  when no repository can be read. `scripts/session-name_test.sh` is its suite.
 - `scripts/work-on-open.sh --workflow <WF> [--var NAME=VALUE]... <tokens-file>`
   — the one entry for every issue-backed and free-form run (see **Initialize**
   and **Answering a Caller's Leg**): maps `--review-floor=`/`--review-ceiling=`,
@@ -1281,7 +1291,10 @@ to `resume_waiting` instead.
 
 ### Resume
 
-1. `koto workflows` — find a workflow matching this issue.
+1. Find this issue's workflow. For an issue-backed run, `session-name.sh <N>`
+   prints the name to look for; `koto workflows` also shows a renamed run or a
+   continuation (`<WF>-r2`). A session of the same issue number in another
+   repository is another run: never tick it or clean it up.
 2. **If found, read its state before ticking it:**
    ```bash
    koto status <WF>
@@ -1290,7 +1303,7 @@ to `resume_waiting` instead.
    resumable, and this run has done no work — do not report the issue complete.
    Start fresh instead: `koto session cleanup <WF>` when its record is no longer
    wanted and then open as **Initialize** says, or open under a different
-   workflow name (`--workflow`) to keep the record. (An open on a name still in
+   workflow name (`--workflow <WF>_<suffix>`, with no dot in it) to keep the record. (An open on a name still in
    use is refused and says the same.) Either open goes through
    `work-on-open.sh`; a renamed run still passes `ARTIFACT_PREFIX=issue_<N>`, so
    a leg that pins it still admits the session.

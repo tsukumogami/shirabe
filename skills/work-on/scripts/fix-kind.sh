@@ -78,7 +78,9 @@
 #         CLAUDE.md that declares `## Fix Labels:` twice
 #   66 -- a koto call failed (the rebind, a context read or write, the
 #         state read), or the issue couldn't be read with gh. After 66
-#         neither the variable nor the ledger has changed
+#         neither the variable nor the ledger has changed. For kind without
+#         --exit, a name held only under another directory's prefix is no
+#         session, not a failed read
 #
 # Bash 3.2: no associative arrays, no mapfile.
 set -uo pipefail
@@ -147,7 +149,8 @@ clean() {
 }
 
 # ctx_has <session> <key>: 0 when the key is present, 1 when koto answers that
-# it is absent, 2 when the read failed. koto's `context exists` answers an
+# it is absent, 3 when only another directory's prefix holds the name, 2 when
+# the read failed. koto's `context exists` answers an
 # absent key with exit 1 and nothing on stdout; a refusal (a session bound to
 # another workspace, say) prints its JSON on stdout and exits 2. An exit 1
 # that prints anything is a failed read too, never an absent key. What koto
@@ -161,17 +164,25 @@ ctx_has() {
         1) [ -s "$WORK/exists.out" ] || return 1 ;;
     esac
     echo "koto context exists $1 $2 exited $rc" >> "$ERRLOG"
+    # The rule is review-level.sh's ctx_has: a name only another directory's
+    # prefix holds, with no live session it was moved to.
+    if [ "$rc" -eq 2 ] && jq -e '.code == "session_unlocated" and .reason == "no_local_copy" and (.locations | length) == 1' \
+        "$WORK/exists.out" >/dev/null 2>>"$ERRLOG"; then
+        return 3
+    fi
     return 2
 }
 
 # ctx_get <session> <key> <file>: the key's content into <file>, empty when the
-# key is absent. Returns 1 when the read failed, with <file> empty.
+# key is absent. Returns 1 when the read failed and 3 when ctx_has did, with
+# <file> empty. Every caller but `kind` takes both for a failed read.
 ctx_get() {
     : > "$3"
     ctx_has "$1" "$2"
     case $? in
         0) ;;
         1) return 0 ;;
+        3) return 3 ;;
         *) return 1 ;;
     esac
     koto context get "$1" "$2" > "$3" 2>>"$ERRLOG" && return 0
@@ -520,7 +531,7 @@ cmd_agree() {
 
 cmd_kind() {
     [ $# -ge 1 ] || usage "kind takes <session> [--exit [--current <kind>]]"
-    local s="$1" route=0 current="" last
+    local s="$1" route=0 current="" last rc=0
     shift
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -532,7 +543,12 @@ cmd_kind() {
     valid_session "$s" || usage "bad session name [$s]"
     [ "$route" -eq 1 ] || [ -z "$current" ] || usage "--current is read only with --exit"
     [ -z "$current" ] || valid_kind "$current" || usage "--current [$current] is not change or fix"
-    ctx_get "$s" "$LEDGER" "$WORK/ledger" || die 66 "could not read $LEDGER"
+    ctx_get "$s" "$LEDGER" "$WORK/ledger" || rc=$?
+    # The read work-on-open.sh makes before `koto init`: a name held only under
+    # another directory's prefix has no session here, so no kind. --exit is a
+    # gate of a session already open, where the same refusal is a failed read.
+    [ "$rc" -ne 3 ] || [ "$route" -eq 1 ] || exit 0
+    [ "$rc" -eq 0 ] || die 66 "could not read $LEDGER"
     last=$(last_kind "$WORK/ledger")
     [ -z "$last" ] || echo "$last"
     [ "$route" -eq 1 ] || exit 0

@@ -396,6 +396,8 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # has none either, but another directory's prefix does (names carry no repo,
 # so another directory's earlier run of the same issue claims it). It is still
 # a failed read, and every caller but `level` treats it as one; see cmd_level.
+# A second entry in `locations` is a live session the name was moved to, so
+# that refusal stays 2.
 ctx_has() {
     local rc=0
     koto context exists "$1" "$2" > "$WORK/exists.out" || rc=$?
@@ -405,7 +407,7 @@ ctx_has() {
         1) [ -s "$WORK/exists.out" ] || return 1 ;;
     esac
     echo "review-level: koto context exists $1 $2 exited $rc" >&2
-    if [ "$rc" -eq 2 ] && jq -e '.code == "session_unlocated" and .reason == "no_local_copy"' \
+    if [ "$rc" -eq 2 ] && jq -e '.code == "session_unlocated" and .reason == "no_local_copy" and (.locations | length) == 1' \
         "$WORK/exists.out" >/dev/null 2>&1; then
         return 3
     fi
