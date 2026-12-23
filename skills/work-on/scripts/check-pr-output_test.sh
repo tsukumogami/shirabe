@@ -1756,6 +1756,18 @@ rr_case "--rerun-record: --line with a skipped command passes a body that carrie
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD; attempt 2 passed.")
 run --rerun-record --line "$RR_SKIP_LINE"
 rr_case "--rerun-record: --line with a skipped command refuses a body that leaves it out" 1 "does not say attempt 2 skipped command signoff"
+# The command that failed is the one the re-run skipped: its skipped mention
+# doesn't also stand for the failure.
+rr_store s-skipself verification_attempts "$(rr_ledger_line 1 "$RRH" 1)"
+rr_skip s-skipself 0
+jq -c '.commands |= [.[1] | .id = "unit"]' "$KOTO_STUB_STORE/s-skipself/verification_results.json" > "$WORKDIR/rr-skip.json" \
+    && mv "$WORKDIR/rr-skip.json" "$KOTO_STUB_STORE/s-skipself/verification_results.json"
+FAKE_GH_BRANCH_JSON=$(rr_body 'Re-run attempt 1 at `fedcba9`: reason `flaky "net" test`; attempt 2 passed, `unit` skipped.')
+run --rerun-record --session s-skipself
+rr_case "--rerun-record: a skipped mention does not name the same command's failure" 1 "names no failed command unit"
+FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `unit` skipped.')
+run --rerun-record --session s-skipself
+rr_case "--rerun-record: a command named as failed and then as skipped passes" 0 "records every verification re-run"
 rr_skip s-skip 1
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_LINE")
 run --rerun-record --session s-skip

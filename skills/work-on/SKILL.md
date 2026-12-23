@@ -172,7 +172,7 @@ Outcomes:
   timed-out hold's `rerun`; a third request is refused, and verification's message
   names the ways out: a real fix (a new head) or `implementation_status: blocked`.
   The PR body's Verification section then carries one re-run line per archived
-  attempt, ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed.``,
+  attempt, ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].``,
   and `pr_creation`'s `verification_rerun_recorded` gate
   (`check-pr-output.sh --rerun-record`) refuses a body without it (see **Pull
   Request Text**).

@@ -149,7 +149,9 @@
 #           a failure. With neither, only the ids and the reason are asked for;
 #         - when the next result passed with commands skipped, each of them
 #           appears as a code span holding its id followed by `skipped`, so
-#           the line never lets a skipped check read as a passed one;
+#           the line never lets a skipped check read as a passed one. That
+#           mention doesn't name the command as failed: one that failed in
+#           attempt n and was skipped in the next is named for both;
 #         - no absolute path (a token starting / or ~/ after the line's start,
 #           whitespace, a backtick, (, [, =, or a quote, or a drive-letter
 #           path): log paths stay out of the body, which may be public.
@@ -840,7 +842,7 @@ def hexes: [scan("[0-9A-Fa-f]{7,}") | ascii_downcase];
 def abspath:
     test("(^|[\\s`(\\[=\"'"'"'])(~/|/)[^\\s]")
     or test("(^|[\\s`(\\[=\"'"'"'])[A-Za-z]:[\\\\/]");
-def skipped: .outcome == "skipped-no-signoff";
+def skipped: .outcome == "skipped-no-signoff" and .runaway != true and .not_started != true;
 def word:
     if ((.commands // []) | any(.[]; .timed_out == true)) then "timed out"
     elif .status == "done" and ((.commands // []) | all(.[]; skipped or (.exit_status == 0 and .timed_out != true))) then "passed"
@@ -922,6 +924,9 @@ $LN[0] as $lines
     [$cands[] as $L
      | [ (if ($L | abspath) then "the re-run line for \($what) holds an absolute path; log paths stay out of the PR body, which may be public, so name each command by its id only" else empty end),
          ($ids[] as $id
+          # A command that failed and was then skipped is named twice: its
+          # skipped mention does not say that it failed.
+          | ($L | gsub("`[^`]+`\\s+skipped"; "skipped"; "i")) as $L
           | if ($L | spans | any(.[]; . == $id)) then empty
             elif ($L | index($id)) != null then "the re-run line for \($what) has command id \($id) outside a code span; write it in backticks"
             else "the re-run line for \($what) names no failed command \($id); add its id in a code span" end),
