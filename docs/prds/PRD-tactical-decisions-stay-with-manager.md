@@ -232,16 +232,15 @@ the lane. A failing check is never one.
 
 ### A manager's standing
 
+- **R31.** The milestone verdict step says who approves a verdict pull request: the
+  director when one dispatched the manager, otherwise the person who started it.
+  Whoever wrote the verdict still never approves it. Once it is approved, a manager
+  that holds the merge grant merges it at the approved head and asks nobody.
 - **R32.** A manager that no session dispatched reports to the person who started
   it, without asking. A manager's review of a worker's pull request checks fit
   with the roadmap item and the lane's other work. A manager tears down each
   finished worker. A run whose authority can be read never asks which of merge,
   close and teardown it may do.
-
-- **R31.** The milestone verdict step says who approves a verdict pull request: the
-  director when one dispatched the manager, otherwise the person who started it.
-  Whoever wrote the verdict still never approves it. Once it is approved, a manager
-  that holds the merge grant merges it at the approved head and asks nobody.
 
 ### Constraints
 
@@ -344,7 +343,7 @@ named here by what it drives may live in a new or an existing suite.
   three cases: the log already holds another worker's progress message, it holds
   another worker's report, and the accepted result itself came by message.
 
-- [ ] **AC30** (R25). With the pull request open, a manager that a director
+- [ ] **AC22** (R25). With the pull request open, a manager that a director
   dispatched sends the held result to that director and raises nothing to the
   owner. The director's refusal releases the unit for a new attempt. Its pass-up
   reaches the owner with the director's reading attached. A manager nobody
@@ -352,37 +351,37 @@ named here by what it drives may live in a new or an existing suite.
 
 **Briefs, refused steps and a manager's standing**
 
-- [ ] **AC22** (R26, R28). In a fresh repository a worker raises a question about its
+- [ ] **AC23** (R26, R28). In a fresh repository a worker raises a question about its
   brief's scope and its dispatcher settles it. koto records the dispatcher as the
   decider, with no undecided attempt by it and no withdrawal. A second case has the
   worker name the wrong ground: the record keeps that ground and shows who set it
   aside and why.
-- [ ] **AC23** (R27). The same settle on a question about the plan's own scope is
+- [ ] **AC24** (R27). The same settle on a question about the plan's own scope is
   refused, and so is one from a session that didn't dispatch the raiser.
-- [ ] **AC24** (R29, R30). A test gives a coordinator a worker's refused merge. With
+- [ ] **AC25** (R29, R30). A test gives a coordinator a worker's refused merge. With
   the grant for that repository the coordinator is told to take the step and its
   report carries the refusal. With no grant, with a grant for another repository
   and with a grant for another step, the step goes up with the refusal quoted.
   The rule appears once in `references/brief-template.md` and once in
   `references/loop.md`.
-- [ ] **AC25** (R32). `scripts/manager-role_test.sh` asserts the reporting, review and
+- [ ] **AC26** (R32). `scripts/manager-role_test.sh` asserts the reporting, review and
   teardown rules, and a start whose authority reading succeeds never reaches the
   step that asks about merge and close.
-- [ ] **AC31** (R31). The milestone verdict step names the approver in both cases,
+- [ ] **AC27** (R31). The milestone verdict step names the approver in both cases,
   a dispatched manager and one nobody dispatched, and tells a manager with the
   merge grant to merge at the approved head without asking again.
 
 **Constraints**
 
-- [ ] **AC26** (R33). For each change the design states what stops it from adding a
+- [ ] **AC28** (R33). For each change the design states what stops it from adding a
   permission or passing a step a gate refuses. The suites that cover the authority
   reading and the merge gate pass with no expectation loosened.
-- [ ] **AC27** (R34). The first pull request changes no file that defines a workflow
+- [ ] **AC29** (R34). The first pull request changes no file that defines a workflow
   state, and every command its text names exists on `main` at its base.
-- [ ] **AC28** (R35). A manager that got a return while the #2926 rule is in force
+- [ ] **AC30** (R35). A manager that got a return while the #2926 rule is in force
   acts on it: the notice comes from its dispatcher's address, or is the outcome of
   a question the manager raised.
-- [ ] **AC29** (R36). Each engine test here runs with a temporary home and with the
+- [ ] **AC31** (R36). Each engine test here runs with a temporary home and with the
   variables that select a shared session store cleared.
 
 ### Where the issues' criteria are covered
@@ -399,12 +398,12 @@ named here by what it drives may live in a new or an existing suite.
 | #2977: a test drives "may this merge?" through a director | AC6 |
 | #2977: a credential still reaches the owner | R15, R20; AC12, AC16 |
 | #2977, first comment: a merged unit closes with no owner question | R21, R23; AC18, AC20 |
-| #2977, first comment: who first reads an unmerged result | R25; AC30 |
+| #2977, first comment: who first reads an unmerged result | R25; AC22 |
 | #2971: an accepted result is processed for its own unit | R24; AC21 |
-| #2834: who approves and merges a verdict pull request | R31; AC31 |
-| #2501: a dispatcher settles a question about its brief | R26, R27, R28; AC22, AC23 |
-| #2956: what a coordinator does with a refused step | R29, R30; AC24 |
-| #2665: reporting, review coverage and posture | R32; AC25 |
+| #2834: who approves and merges a verdict pull request | R31; AC27 |
+| #2501: a dispatcher settles a question about its brief | R26, R27, R28; AC23, AC24 |
+| #2956: what a coordinator does with a refused step | R29, R30; AC25 |
+| #2665: reporting, review coverage and posture | R32; AC26 |
 
 ## Out of Scope
 
