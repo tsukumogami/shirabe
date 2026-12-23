@@ -242,9 +242,12 @@ jobs:
   # The pull request gate's script suites: check-skill.sh's step 4 for each
   # skill with changed files under skills/<name>/, spread over eight slices per
   # platform. A change under skills/coordinate/ runs tens of minutes of
-  # suites, so each slice runs a cost-balanced eighth of each selected
+  # suites, so each slice runs a cost-balanced share of each selected
   # skill's suites (scripts/lib/suite-slice.sh, on the skill's
   # check-skill.tsv) and the eight together run every suite exactly once.
+  # A suite on an own-slice row of its skill's check-skill.tsv takes the last
+  # slice to itself (coordinate's takeover load suite, which loads the whole
+  # runner), and that skill's other suites split over the slices before it.
   # Eight rather than four so a ready pull request's macOS legs, about
   # twice as slow as Linux, finish near its Linux time. On
   # macOS the skill-gate floor list passes the slice through (`slice: pass`),

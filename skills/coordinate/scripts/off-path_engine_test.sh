@@ -30,6 +30,9 @@
 #     carrying it reads unmerged-work, each back at wait with nothing written;
 #   - a unit no holding names reads unknown-topic, and a branch list of 100
 #     reads unreadable, each back at wait with nothing written;
+#   - on a record of 400 older entries, with each entry read slowed to 0.1 s,
+#     one koto next confirms the close inside koto's 30-second action limit,
+#     reading only the entry written since the check;
 #   - a landed write whose pull request changes before the record check
 #     (#12's merge commit off main): the check reads conflict, the run is at
 #     record_conflict with teardown_topic empty and a directive naming
@@ -380,6 +383,42 @@ if snap_load oprecord; then
     eq "facts that no longer match their key seal: refused" 65 $?
     eq "  ... and the record is unchanged" "$SUM" "$(record_sum)"
     eq "no directed transition" 0 "$(directed)"
+fi
+
+echo "== the close is confirmed in one tick on a record of several hundred entries (shirabe#2976) =="
+# koto stops an action at 30 seconds. 400 entries from long before the check,
+# and a koto stand-in in front of the real one for the scripts' own calls
+# (KOTO_BIN): it logs each entry read and, while $T/slow-entries exists, makes
+# it take 0.1 s, as a read does on a busy host. Reading every entry is 40 s
+# of reads alone, so the action times out and the run stays at record.
+cat > "$X/koto" <<EOF
+#!/usr/bin/env bash
+case "\${1-} \${2-} \${4-}" in
+    "context get record/entries/"*)
+        printf '%s\n' "\$4" >> "$T/entry-reads"
+        [ ! -e "$T/slow-entries" ] || sleep 0.1 ;;
+esac
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$X/koto"
+if snap_load opwait; then
+    for ((i = 1; i <= 400; i++)); do
+        printf '{"n":%d,"stamp":"2026-01-01T00:00:00Z","kind":"entry","text":"note %d"}' "$i" "$i" \
+            | (cd "$WD" && koto context add "$S" "record/entries/$(printf '%06d' "$i")" > /dev/null) || break
+    done
+    eq "the record holds 400 entries before the off-path one" 400 \
+        "$(cd "$WD" && koto context list "$S" --prefix record/entries/ | jq length)"
+    eq "off_path_facts reads landed and goes on to record" record "$(off_path)"
+    sleep 1
+    write_as_agent state-holding.sh --topic feat-1 --off-path
+    eq "state-holding.sh --off-path writes the outcome" 0 $?
+    : > "$T/entry-reads"
+    : > "$T/slow-entries"
+    eq "one koto next confirms the close and goes on to teardown" teardown "$(KOTO_BIN="$X/koto" at)"
+    rm -f "$T/slow-entries"
+    eq "  ... as off-path-closed" off-path-closed "$(ctx coord/record_confirm.json | jq -r .verdict)"
+    # koto's log says the other 400 were written before the check.
+    eq "  ... having read one of the 401 entries" "record/entries/000401" "$(cat "$T/entry-reads")"
 fi
 
 echo "== a pull request that changes after the write: record_conflict, and the write withdrawn =="
