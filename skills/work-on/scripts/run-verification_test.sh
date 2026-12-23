@@ -3367,6 +3367,44 @@ for lci_last in "shows no failure so far" "already shows a failure" none; do
     fi
 done
 
+# A quoted log with no final newline runs into its end line, and the units
+# after it still count. A unit with one leg not run hasn't passed, and one the
+# runner says nothing about is not said to show no failure.
+LCI_CUT="$WORKDIR/bin/local-ci-cut.sh"
+cat > "$LCI_CUT" <<'EOF'
+#!/bin/sh
+[ "$LCI_CUT_DRIFT" != yes ] || echo "local-ci: drift check: 1 finding(s): the hosted workflows of the merged tree and its map disagree, so a hosted run starts something this run does not"
+echo "local-ci: running the setup of up@linux: ci/setup.sh" >&2
+printf 'unit %-32s %-12s %-11s %6s  %s\n' up@linux per-platform not-run - "its setup failed"
+echo "--- up@linux: the last 40 lines its setup printed" >&2
+printf 'local-ci: drift check: 1 finding(s): quoted--- up@linux: end of output\n' >&2
+printf 'unit %-32s %-12s %-11s %6s\n' up@any per-platform passed 1s
+echo "local-ci: running uf" >&2
+printf 'unit %-32s %-12s %-11s %6s  %s\n' uf neutral failed 1s "exit status 1"
+echo "local-ci: running ur" >&2
+sleep 30
+EOF
+chmod +x "$LCI_CUT"
+for lci_drift in no yes; do
+    lci_s="s-lcicut-$lci_drift"
+    change top.txt
+    SHIRABE_LOCAL_CI_RUNNER=$LCI_CUT LCI_CUT_DRIFT=$lci_drift SHIRABE_VERIFICATION_BUDGET_SECS=4 start "$lci_s"
+    settle "$lci_s"
+    expect_record "runner stopped after a log with no final newline, drift $lci_drift: a later failed unit" "$lci_s" uf \
+        '.outcome == "failed" and .progress.failed == ["uf"]'
+    if [ "$lci_drift" = yes ]; then
+        expect_record "runner stopped after a drift finding: a unit it never started" "$lci_s" un \
+            '.outcome == "failed" and (.local_ci.reason | contains("drift check"))'
+    else
+        expect_record "runner stopped: a unit with one leg not run" "$lci_s" up \
+            '.outcome == "timed-out-limit" and .progress.passed == []'
+        expect_record "runner stopped: a unit it said nothing about" "$lci_s" ur \
+            '.outcome == "timed-out-limit" and .progress.cut_off == ["ur"] and (.local_ci.reason | contains("did not say"))'
+        expect_record "runner stopped with no drift finding: a unit it never started" "$lci_s" un \
+            '.outcome == "timed-out-limit" and .progress.not_started == ["un"]'
+    fi
+done
+
 # A sign-off-only command (`signoff_only: true`) exists only so its unit can
 # be signed off on this host. When the runner says it can't run the unit here,
 # for any host reason, the command is skipped with outcome skipped-no-signoff

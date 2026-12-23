@@ -87,7 +87,7 @@ Each value under `commands` is an object with these fields:
 | `network` | boolean | `false` | Whether the command reaches the network. A command that does must say so. |
 | `unattended` | boolean | `true` when `network` is `false`; none when `network` is `true` | Whether the command may be started with no person present. A command marked `network: true` must set `unattended` explicitly; a map that omits it there does not parse. A command marked `unattended: false` is never started by the gate on its own; the run stops for a person instead. |
 | `max_procs` | integer | `256` | The most processes the command's process group may hold at once. A command that grows past it is killed and counts as not passed. |
-| `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. See [Command records](#command-records). |
+| `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. When the command is stopped at `timeout_secs`, a failure line that matches is passed over, and any other makes it `failed`. See [Command records](#command-records). |
 | `signoff_only` | boolean | `false` | The command exists only so its coverage unit can be signed off on this machine: the hosted pull-request job already runs it, so a local run is worth its time only when it saves that hosted run. The runner reads it only for a command whose id is a unit of [`coverage`](#coverage), which the gate runs through `scripts/local-ci.sh`. When the runner reports such a unit not run here, for any reason about this host (a platform the unit's class doesn't cover, a tool off its pin, no container runtime), a command without the flag falls back to running in the working tree, and a `signoff_only` command is skipped instead: it runs nothing, its record's `outcome` is `skipped-no-signoff`, and the supervisor's log gets one line naming the runner's reason. A runner that is missing, refuses the call or leaves no readable record still falls back, flag or not, since then nobody knows whether this host could sign the unit off. See [Command records](#command-records). Placement reads the flag on every row: `--plan` keeps a `signoff_only` command `local_only` even when a pull-request job runs it (see [Placement](#placement)). |
 | `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: a run whose every started command has one verifies on hosted CI instead of here (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
 | `units` | array of strings | absent | The [`coverage`](#coverage) units this command runs, by `id`. Placement reads it: the command is placed as those units, on its declared twin, or else on a pull-request job that runs every one of the units' `run` argvs. Without it, a command whose `run` is exactly a unit's `run` is that unit. Every id must name a unit of `coverage`. |
@@ -803,11 +803,17 @@ before it.
   `::error title=` line a suite runner prints for a failed suite. A line the row's
   `timeout_form` matches is passed over. A test that passes while printing such a line as
   data makes a stopped check `failed`: read the log it names.
+  The log is read once the command is gone, so a failure line it printed because it was
+  being stopped counts too. The suite runners leave such lines out for the suites they
+  run. The supervisor can't tell them apart in a plain command's log, and counts them
+  rather than miss a real failure.
 
   A coverage unit whose local runner was stopped is read from the runner's log. It is
   `failed` when the runner had failed it, or was running it and its output already showed a
   failure; otherwise it is `timed-out-limit`, and `local_ci.reason` says whether the runner
   had passed it, was running it or never started it.
+  A finding of the runner's drift check, which it makes before any unit, fails every unit,
+  as it does in a run that ends.
 
 - `progress` — on a record whose `timed_out` is `true`: how far the check got, as `known`,
   the lists `passed`, `failed`, `cut_off` and `not_started` (and `self_skipped` when the
@@ -825,7 +831,9 @@ before it.
   first, so a summary from an earlier run is never copied into a new record. A command that
   writes one writes a JSON object of four arrays of suite names, `passed`, `failed`,
   `running` and `not_started`, each suite in exactly one. A suite still running at a stop
-  whose output already has a failure line is in `failed`. `scripts/check-skill.sh` writes
+  whose output already has a failure line is in `failed`. When `scripts/check-skill.sh` is
+  stopped in one of the checks that follow its suites, those checks are listed too, by name
+  (`script cases`). `scripts/check-skill.sh` writes
   it, by the names `--changed --list` prints, when the suite set is known, at each launch,
   as each suite ends and when it is stopped by TERM, each time to a temporary file renamed
   into place, so a command killed outright still leaves the last whole summary. It unsets

@@ -625,7 +625,8 @@ cleanup() {
     lci_slot_release
 }
 # The unit running now and its log, empty between units, and whether
-# report_cut_off has said the unit had failed.
+# report_cut_off has said the unit had failed. One unit runs at a time; a
+# runner that started several would have to keep these for each of them.
 CUT_OFF_UNIT=""
 CUT_OFF_LOG=""
 CUT_OFF_FAILED=0
@@ -653,6 +654,15 @@ report_cut_off() {
     } >&2
 }
 report_cut_off_late() { report_cut_off late; }
+# quote_tail <unit> <what> <log>: the last lines of a unit's log, between the
+# two lines run-verification.sh passes over. A unit stopped mid-line leaves no
+# final newline, and the end line has to start its own line.
+quote_tail() {
+    echo "--- $1: the last $FAILED_LOG_LINES lines $2"
+    tail -n "$FAILED_LOG_LINES" "$3"
+    if [ -s "$3" ] && [ "$(tail -c 1 "$3" | wc -l)" -eq 0 ]; then echo; fi
+    echo "--- $1: end of output"
+}
 interrupted() {
     # The unit has its own process group, so the signal that reached this
     # shell never reached it. Its log is read before the unit is stopped and
@@ -1719,11 +1729,7 @@ run_unit() {
         CONTAINER=""
         SETUP_STATE="its setup failed, so the unit was not started: $setup_shown ($reason)"
         not_run "$shown" "$class" "$SETUP_STATE"
-        {
-            echo "--- $shown: the last $FAILED_LOG_LINES lines its setup printed"
-            tail -n "$FAILED_LOG_LINES" "$setup_log"
-            echo "--- $shown: end of output"
-        } >&2
+        quote_tail "$shown" "its setup printed" "$setup_log" >&2
         return
     done
     SETUP_STATE=ok
@@ -1746,11 +1752,7 @@ run_unit() {
     fi
     FAILED=$((FAILED + 1))
     unit_line "$shown" "$class" failed "$VL_DURATION_SECS" "$reason"
-    {
-        echo "--- $shown: the last $FAILED_LOG_LINES lines of its output"
-        tail -n "$FAILED_LOG_LINES" "$log"
-        echo "--- $shown: end of output"
-    } >&2
+    quote_tail "$shown" "of its output" "$log" >&2
 }
 
 # not_covered <shown id> <class> <reason>

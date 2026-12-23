@@ -2027,6 +2027,39 @@ else
     sed 's/^/    /' "$WORK/summary.out"
 fi
 
+# Stopped after the suites, while the script cases run: a case that had failed
+# is in the log and the summary, and either way the summary says which check
+# was cut off and which never started.
+stopping_cases() { # stopping_cases <script of the case that runs first>
+    case_repo
+    rm -f "$SUMF"
+    set_case demo 2 run "scripts/cases/$1"
+    set_case caller 7 run scripts/cases/hang.sh
+    SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
+    local n=0
+    while [ ! -s "$ROOT/case.pid" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+    kill -TERM "$CHECKER"
+    wait "$CHECKER" 2>/dev/null
+    read_summary "$SUMF"
+}
+stopping_cases broken.sh
+if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+    && grep -q '^FAIL: script cases (still running; had failed before the stop)$' "$WORK/summary.out" \
+    && grep -q '^ .*FAIL: script case: demo 2 own-check: ' "$WORK/summary.out"; then
+    pass "a script case that had failed when the check is stopped is in the summary and the log"
+else
+    fail "a script case's failure is lost at a stop: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+stopping_cases ok.sh
+if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
+    && ! grep -q '^ *FAIL' "$WORK/summary.out"; then
+    pass "a stop while the script cases run, none failed, says what was cut off and what never started"
+else
+    fail "a stop while the script cases run, none failed: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
 # A run that finishes: nothing running or not started, the same total.
 summary_tree 1
 start_summarized

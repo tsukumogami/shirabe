@@ -46,7 +46,8 @@
 #       cause found is of a rule below the `block` stage
 #   1   a check failed (outcome failed,        verification/command-failed
 #       including a stop at its limit with a
-#       finished-failed suite)
+#       failed suite in its summary or a
+#       failure line in its log)
 #   3   no map, or a map that selects nothing, verification/no-map
 #       and no test entry point to run in its
 #       place (run-verification.sh runs the

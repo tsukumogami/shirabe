@@ -1419,21 +1419,27 @@ progress_of() {
           else
             {known: true, passed, failed, cut_off: .running, not_started}
             + (if has("self_skipped") then {self_skipped} else {} end)
-            + {note: "what was cut off or never started is not known to pass, and \($missing)"}
+            + {note: "the lists hold only what the check reports on; what was cut off or never started is not known to pass, and \($missing)"}
           end'
 }
 
 # unit_stood <id>: how a coverage unit stood when the local runner was stopped,
-# from LCI_LOG: failed, cut_off, passed or not_started. The runner prints
+# from LCI_LOG: failed, cut_off, unread (cut off, with no word from the runner
+# on its output), passed or not_started. The runner prints
 # `local-ci: running <unit>` as it starts a unit, the unit's result line as it
 # ends, and when it is stopped `local-ci: stopped while running <unit>: ...`,
 # where <unit> is the id, with @<platform> for a per-platform one. The output
 # of a unit it quotes, between `--- <unit>: ...` lines, is passed over, so
-# nothing a unit prints reads as a result.
+# nothing a unit prints reads as a result; its last line is looked for at the
+# end of a line, since output with no final newline runs into it. A
+# per-platform unit with a leg that was not run hasn't passed.
 unit_stood() {
     LC_ALL=C awk -v id="$1" '
         function ours(s) { if (s == id) return 1; sub(/@[^@]*$/, "", s); return s == id }
-        quoted != "" { if ($0 == quoted) quoted = ""; next }
+        quoted != "" {
+            if (length($0) >= length(quoted) && substr($0, length($0) - length(quoted) + 1) == quoted) quoted = ""
+            next
+        }
         /^--- .*: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/ {
             quoted = $0
             sub(/: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/, "", quoted)
@@ -1447,12 +1453,27 @@ unit_stood() {
             if (ours(s)) failed = 1
             next
         }
+        /^local-ci: stopped while running .*: its output shows no failure so far$/ { told = 1; next }
         $1 == "unit" && ours($2) {
             running = 0
             if ($4 == "failed") failed = 1
             if ($4 == "passed") passed = 1
+            if ($4 == "not-run") missed = 1
         }
-        END { print failed ? "failed" : running ? "cut_off" : passed ? "passed" : "not_started" }' "$LCI_LOG"
+        END {
+            print failed ? "failed" : running ? (told ? "cut_off" : "unread") \
+                : passed && !missed ? "passed" : "not_started"
+        }' "$LCI_LOG"
+}
+
+# drift_found: 0 when the runner's drift check, which it makes before it starts
+# any unit, had a finding. That fails every unit of a run that ends (exit 17),
+# so it fails every unit of a stopped one.
+drift_found() {
+    LC_ALL=C awk '
+        /^local-ci: running / { exit }
+        /^local-ci: drift check: [0-9]+ finding\(s\): / { found = 1; exit }
+        END { exit !found }' "$LCI_LOG"
 }
 
 # unit_record <index> <outcome> <exit status> <local_ci json> [<progress json>]:
@@ -1529,8 +1550,15 @@ EOF
                     failed) outcome=failed; reason="its log shows this unit had failed" ;;
                     passed) reason="it had passed this unit" ;;
                     cut_off) reason="it was running this unit, whose output showed no failure" ;;
-                    *) reason="it had not started this unit" ;;
+                    unread)
+                        reason="it was running this unit, and did not say whether the output showed a failure"
+                        stood=cut_off ;;
+                    *) reason="it had not started this unit, or not all of it" ;;
                 esac
+                if [ "$stood" != failed ] && drift_found; then
+                    outcome=failed
+                    reason="its drift check found the hosted workflows and the map disagree, and $reason"
+                fi
                 unit_record "$i" "$outcome" "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" --arg why "$reason" \
                     '{exit: $e, outcome: null, reason: "the local runner was stopped: \($why)", record: $r}')" \
                     "$(progress_of "$(jq -cn --arg id "$id" --arg stood "$stood" \

@@ -450,6 +450,35 @@ report_stopped() {
     done
     echo "check-skill: stopped with $finished of ${#suites[@]} suites done; still running: ${running:-none}"
 }
+# The checks that follow the suites, in the order they run, and the one running
+# now (empty before the first and after the last), and those that failed, each
+# between bars. A stop there has every suite done, so without these the record
+# would say nothing was cut off.
+CHECKS=("eval shape" "script cases" "pipe readers" "mktemp guards")
+CHECK_NOW=""
+CHECK_FAILED="|"
+# report_stopped_check: on a stop during one of those checks, say which it was
+# and which never started, and print the script cases that had failed: the case
+# runner writes each as it ends to $LOG, which goes when this script exits. The
+# other checks print their own failure as they end.
+report_stopped_check() {
+    [ -n "$CHECK_NOW" ] || return 0
+    local c later="" past=0 lines=""
+    for c in "${CHECKS[@]}"; do
+        [ "$past" = 0 ] || later="$later${later:+, }$c"
+        [ "$c" != "$CHECK_NOW" ] || past=1
+    done
+    echo "check-skill: stopped while running the check: $CHECK_NOW; never started: ${later:-none}"
+    [ "$CHECK_NOW" = "script cases" ] || return 0
+    lines=$(LC_ALL=C awk '
+        /^== / { skill = substr($0, 4) }
+        /^FAIL / { print "      FAIL: script case: " skill " " substr($0, 6) }' "$LOG" 2>/dev/null)
+    [ -n "$lines" ] || return 0
+    CHECK_FAILED="$CHECK_FAILED$CHECK_NOW|"
+    echo "FAIL: script cases (still running; had failed before the stop)"
+    printf '%s\n' "$lines"
+    write_summary
+}
 # report_failing [late]: print each suite that had failed and was not reported before
 # the stop (see the header), once, and put the running ones among them in
 # FAILING (indexes between spaces), which write_summary lists as failed; then
@@ -504,12 +533,14 @@ report_failing() {
 # recorded; neither, not started. Builtins only but the rename, since the TERM
 # trap runs it with the verification gate's KILL a second away. QSUITES holds
 # the suites' names already quoted for JSON, and SUMMARY_READY says they are
-# known: a TERM before that has no selection to report.
+# known: a TERM before that has no selection to report. During a check that
+# follows the suites (CHECK_NOW), the checks are listed too: the ones before it
+# as passed or failed, it as running or failed, the ones after as not started.
 SUMMARY_READY=0
 SUMMARY_SEEN=""
 write_summary() {
     [ -n "$SUMMARY" ] && [ "$SUMMARY_READY" = 1 ] || return 0
-    local i=0 rc kind q p="" f="" s="" r="" n="" tmp="$SUMMARY.$$.tmp"
+    local i=0 rc kind q p="" f="" s="" r="" n="" past=0 tmp="$SUMMARY.$$.tmp"
     while [ "$i" -lt "${#suites[@]}" ]; do
         q=${QSUITES[$i]}
         if [ -f "$RUNS/$i.rc" ]; then
@@ -530,6 +561,22 @@ write_summary() {
         fi
         i=$((i + 1))
     done
+    if [ -n "$CHECK_NOW" ]; then
+        for q in "${CHECKS[@]}"; do
+            if [ "$past" = 1 ]; then
+                n="$n${n:+,}\"$q\""
+                continue
+            fi
+            kind=passed
+            [ "$q" != "$CHECK_NOW" ] || { past=1; kind=running; }
+            case "$CHECK_FAILED" in *"|$q|"*) kind=failed ;; esac
+            case "$kind" in
+                passed) p="$p${p:+,}\"$q\"" ;;
+                running) r="$r${r:+,}\"$q\"" ;;
+                *) f="$f${f:+,}\"$q\"" ;;
+            esac
+        done
+    fi
     if printf '{"passed":[%s],"failed":[%s],"self_skipped":[%s],"running":[%s],"not_started":[%s]}\n' \
             "$p" "$f" "$s" "$r" "$n" > "$tmp" 2>/dev/null; then
         mv -f "$tmp" "$SUMMARY" 2>/dev/null || rm -f "$tmp"
@@ -562,6 +609,7 @@ on_stop() {
     write_summary
     report_stopped
     report_failing
+    report_stopped_check
     [ "$LAUNCHED" -eq 0 ] || sleep 0.4
     report_failing late
     stop_suites
@@ -573,6 +621,7 @@ FAILURES=""
 fail() {
     FAILURES="$FAILURES
   $1"
+    [ -z "$CHECK_NOW" ] || CHECK_FAILED="$CHECK_FAILED$CHECK_NOW|"
     echo "FAIL: $1"
 }
 
@@ -1531,6 +1580,7 @@ fi
 
 if run_part checks; then
 # 5. The shape of the eval scenarios.
+CHECK_NOW="eval shape"
 evals_json="$SKILL_DIR/evals/evals.json"
 if python3 "$SHAPE_CHECK" "$evals_json" "$SKILL_DIR/SKILL.md" >"$LOG" 2>&1; then
     echo "ok: eval shape ($evals_json)"
@@ -1590,6 +1640,7 @@ EOF
     show_log
     fail "script cases: the runner exited $rc ($CASE_RUNNER --for $SKILL)"
 }
+CHECK_NOW="script cases"
 if [ ! -f "$CASE_RUNNER" ]; then
     fail "script cases: no runner at $CASE_RUNNER"
 else
@@ -1600,6 +1651,7 @@ fi
 
 # 7. No shell value piped into a reader that stops early (grep -q, head):
 #    under pipefail the writer can be cut off and a match read as no match.
+CHECK_NOW="pipe readers"
 if bash "$SCRIPT_DIR/check-pipe-readers.sh" "$SKILL_DIR" >"$LOG" 2>&1; then
     echo "ok: pipe readers ($SKILL_DIR)"
 else
@@ -1609,12 +1661,14 @@ fi
 
 # 8. No unchecked mktemp feeding a cd, rm, mv or git: a failed mktemp leaves
 #    the value empty, and `cd ""` stays in the caller's directory.
+CHECK_NOW="mktemp guards"
 if bash "$SCRIPT_DIR/check-mktemp-guards.sh" "$SKILL_DIR" >"$LOG" 2>&1; then
     echo "ok: mktemp guards ($SKILL_DIR)"
 else
     show_log
     fail "mktemp guards: $SKILL_DIR (scripts/check-mktemp-guards.sh)"
 fi
+CHECK_NOW=""
 fi # the checks part, steps 5 to 8
 
 if [ -n "$FAILURES" ]; then

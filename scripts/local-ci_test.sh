@@ -1310,6 +1310,20 @@ interrupted_unit "is a runner whose suite had failed" "ok so far" \
     "FAIL: a_test.sh (still running; had failed before the stop)" "its output already shows a failure"
 interrupted_unit "had no failure" "ok so far" "FAIL: case one: the process went away" "its output shows no failure so far"
 
+# A failed unit's quoted output ends on a line of its own even when the unit
+# left no final newline: run-verification.sh reads what follows that line.
+new_fixture "no-final-newline" '[{"id": "cut", "run": ["ci/cut.sh"], "class": "neutral"}]'
+printf '#!/usr/bin/env bash\nprintf "FAIL: case one"\nexit 1\n' > "$WORK/ci/cut.sh"
+chmod +x "$WORK/ci/cut.sh"
+commit_all "$WORK" "cut unit"
+q "$WORK" push origin main
+(cd "$WORK" && exec "$RUNNER" >"$WORKDIR/cut.out" 2>"$WORKDIR/cut.err")
+if grep -qx 'FAIL: case one' "$WORKDIR/cut.err" && grep -qx -- '--- cut: end of output' "$WORKDIR/cut.err"; then
+    pass "quoted output with no final newline still ends on a line of its own"
+else
+    fail "quoted output with no final newline runs into its end line: [$(cat "$WORKDIR/cut.err")]"
+fi
+
 echo "--- the drift check is part of a run"
 # A run in which a unit is declared runs scripts/check-ci-coverage.sh on the merged
 # tree before a pass counts, so a commit that edits a hosted step and leaves
