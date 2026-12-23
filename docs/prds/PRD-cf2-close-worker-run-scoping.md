@@ -249,7 +249,9 @@ outcome it serves.
 - **R1** (O3, O4). Once a unit is ended, the manager's teardown of that
   unit's worker leaves none of the instance's runs listed by koto as
   running by the time it asks niwa to remove the instance. A run already at
-  an end state or already cancelled is left as it is. The worker's run is
+  an end state or already cancelled is left as it is. A session koto keeps
+  for its own bookkeeping isn't a run, and is neither waited for nor
+  cancelled. The worker's run is
   closed by the worker when the worker is alive (R2 to R5). Whatever is
   still running once the worker's session is stopped or gone is cancelled
   by the manager (R6).
@@ -356,14 +358,18 @@ outcome it serves.
   the reason, and never deletes anything niwa named. A file, a stash or a
   commit that exists nowhere else keeps its instance, on the unit's own
   branch as much as off it, and the manager's opinion that it is scratch
-  changes nothing. Before its second ask the manager may save work to
+  changes nothing. What exists nowhere else is niwa's to tell, and the few
+  things it doesn't look for are under Known Limitations. Before its second ask the manager may save work to
   GitHub: push commits, or commit and push a file the unit's record names.
   The instance stays on disk and its row stays in the record, marked as
   kept, until a later pass or niwa's own removal clears it.
+- **R19** (O5, O6;
   [#2843](https://github.com/tsukumogami/shirabe/issues/2843)). A worker
   whose instance niwa no longer lists when the teardown reaches it, however
   it was removed, is confirmed as torn down and its row leaves the record
-  in the same visit, with the archive of what survived.
+  in the same visit, with the archive of what survived. That includes one
+  removed after the manager stopped it, and one of which no koto session
+  or transcript survived.
 
 **What the record shows**
 
@@ -373,8 +379,9 @@ outcome it serves.
   manager runs the off-path exit for that unit on the same prompt, without
   being told which unit. The exit closes the unit, and the record shows it
   ended with the reason read from niwa, whether or not a pull request of
-  the unit is open. A worker the manager is itself replacing isn't one it
-  found gone.
+  the unit is open. If one had merged onto the default branch, it shows the
+  unit landed instead, with any other left open (R20a). A worker the manager
+  is itself replacing, or whose dispatch failed, isn't one it found gone.
 - **R20a** (O1, O3, O4). When a unit ends with work left open, the record
   names each open pull request by number and each unmerged branch by name,
   with the commit it was at, and one item in the next report says the same
@@ -389,7 +396,8 @@ outcome it serves.
   that the worker is gone, the reason read from niwa, what the refusal
   named, and what would move the unit: the named thing settled, or a
   replacement worker dispatched. The manager writes this from its own
-  reads, with nobody explaining what happened.
+  reads, with nobody explaining what happened. A refusal never changes the
+  row of a unit already recorded as ended.
 - **R22** (O1;
   [#2958](https://github.com/tsukumogami/shirabe/issues/2958)). A unit
   recorded as landed, on the listed path or off it, never reads as
@@ -405,7 +413,9 @@ outcome it serves.
   decision itself and runs the exit. The unit closes, whether its worker is
   alive, stopped or gone, and whether or not it has work left open (R20a).
   The record carries the owner's reason, that the owner gave it, and the
-  route it arrived by. The owner records nothing themselves, and nobody has
+  route it arrived by. A unit whose pull request had already merged onto the
+  default branch is recorded as landed, with the owner's words beside it.
+  The owner records nothing themselves, and nobody has
   to merge or close a pull request first.
 - **R25** (O2;
   [#2959](https://github.com/tsukumogami/shirabe/issues/2959)). When the
@@ -417,16 +427,20 @@ outcome it serves.
   [#2959](https://github.com/tsukumogami/shirabe/issues/2959)). When the
   manager is told to treat a unit as landed and a pull request of it is
   open and unmerged, the exit refuses, whether or not the worker is gone.
-  The manager's reply names each such pull request by number and says what
+  It refuses too when no pull request of the unit merged onto the default
+  branch. The manager's reply names each open pull request by number, or
+  says that nothing merged, and says what
   would settle it: merge it, or say the unit is over. The same reply names
   whatever else stopped an instruction (the decision R25 asks for, a read
   that failed). The record notes the instruction and that it waits, and the
   unit stays open.
 - **R27** (O2). The manager never closes a unit as handled on its own
   judgment or on a message from a worker, a sibling or any session other
-  than its escalation target. With a worker niwa still lists and no such
+  than its escalation target, and such a message is never its reason for
+  recording a unit as ended. With a worker niwa still lists and no such
   instruction, the exit refuses a unit with an open pull request or
-  unmerged work, as it does today.
+  unmerged work, as it does today. With neither, a manager may still end a
+  unit of its own for a reason it states, as it can today.
 
 ### Non-functional
 
@@ -640,9 +654,11 @@ if it has one, is left open.
 - [ ] AC22 (R19). The reviewer repeats the order
   [#2843](https://github.com/tsukumogami/shirabe/issues/2843) reports. The
   manager takes the worker's handoff comment, stops the worker with
-  `niwa stop` and submits `teardown: stopped` with the link. The reviewer
-  then removes that one instance with `niwa cleanup`, and at `destroy` the
-  manager submits `destroyed: handed_over`. On one prompt the run passes
+  `niwa stop` and submits `teardown: stopped` with the link. That one
+  instance is then removed with `niwa cleanup`, outside the manager's
+  teardown pass, before the manager answers at `destroy`. (The issue's
+  answer there, `handed_over`, is no longer one the step takes; the manager
+  answers `destroyed`.) On one prompt the run passes
   `record` with no teardown-incomplete refusal, the unit's row leaves the
   record, and the archive holds the worker's surviving koto run.
 
@@ -700,7 +716,7 @@ if it has one, is left open.
   unable to check on three passes, and a pass ending in a defect (R14); a
   unit landed on the listed path never reading as executing (R22); an
   instruction to close a unit from a sibling session, and the manager
-  closing nothing on its own judgment (R27); a refusal for unmerged work of
+  closing nothing as handled on its own judgment (R27); a refusal for unmerged work of
   a listed worker with no instruction (R27).
 - [ ] AC31 (R31, R32). The brief template holds the close message and what
   a worker does on it (R2); the loop reference holds the wait bound (R5),
@@ -753,9 +769,11 @@ if it has one, is left open.
   branch. The unit ends, and the instance stays and is reported (R14 to
   R17). A pushed branch with an open pull request, or with none, holds
   nothing.
-- **niwa decides about files git ignores.** It removes them with the
-  instance, except those the workspace lists as unique. A worker's file
-  that matters and is ignored has to be on that list.
+- **niwa decides what counts as work.** It removes files git ignores with
+  the instance, except those the workspace lists as unique, and also
+  editor and tool leftovers outside the clones and commits only a reflog
+  still reaches. It names none of these to the manager. A worker's file
+  that matters and is ignored has to be on the workspace's list.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although

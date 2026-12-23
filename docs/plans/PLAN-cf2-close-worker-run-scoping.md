@@ -112,7 +112,7 @@ manager's side reads this.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 2: feat(coordinate): a gone worker's unit reaches the off-path exit on one prompt
 
@@ -140,12 +140,23 @@ explaining what happened. Covers
   pull request with its number, whether it is a draft and its head, and each branch with
   unmerged commits and its head. One `work-left-open` item is queued. Nothing on GitHub is
   changed: a stub `gh` that fails the test on a write is never called with one
-- [ ] The checks that refuse an open pull request or an unmerged branch later on
-  (`record`, `--off-path`, both routes of `--retire`, the handoff seal and the pass's own
+- [ ] `--off-path` and the check at `record` read GitHub again and accept an ending with
+  work left open when it matches the sealed facts, and refuse one that changed since. An
+  engine test takes a gone worker's unit with an open pull request from `wait` through
+  `record` and back
+- [ ] The checks after that (both routes of `--retire`, the handoff seal and the pass's own
   read of the branch) accept what the unit's latest off-path entry names, by number or
   branch name and not by head, and refuse an open pull request it doesn't name. One case
   for each. A named pull request that merges later doesn't hold the row, and the retiring
   entry says it merged
+- [ ] With one pull request merged onto the default branch and another open, a gone
+  worker's unit reads `landed` and the entry names the open one
+- [ ] The off-path event takes `claim: landed`. With it the exit refuses as `not-landed`
+  while a pull request is open or when none merged onto the default branch, also with the
+  worker gone. The off-path event's text says when to give it
+- [ ] The handoff seal and the pass take a handoff link on an open pull request the entry
+  names, and `handoff none` for a stopped worker whose unit has neither an issue nor a
+  pull request
 - [ ] An entry written by v0.76.0, with no `left open:` field, reads as `none`
 - [ ] When the exit refuses and niwa no longer lists the worker, as when a pull request or
   a branch can't be read, the row reads
@@ -153,7 +164,10 @@ explaining what happened. Covers
   on: settle it or
   send a replacement. A second prompt with the same facts adds no entry; a changed fact
   adds one
-- [ ] When the exit refuses and the worker is still listed, the phase stays as it was and
+- [ ] A refusal is stored under the visit's key seal, and `record` confirms its entry. It
+  never changes a row that reads `landed`, `ended` or `kept`
+- [ ] When the exit refuses and the worker is still listed, the phase stays as it was. If
+  a pull request was merged by hand,
   the entry says `merged outside the merge step` and nothing about the worker being gone.
   Shown with a live worker, one pull request merged by hand and a second still open: the
   unit is named once, not on every visit
@@ -164,8 +178,13 @@ explaining what happened. Covers
   second visit, once the unit has its `Unit waits:` entry and is no longer named. After a pull request merged by hand and one prompt,
   the log holds the off-path event and no ordinary merge event before it, and the row
   reads `landed`
-- [ ] A listing or a pull request that can't be read makes `unit-due.sh` say so and name
-  no unit
+- [ ] A niwa listing that can't be read makes `unit-due.sh` say so and name no unit. A pull
+  request that can't be read drops only that row's merge: a gone worker is still named, its
+  row becomes `worker-gone`, and other units are named as usual
+- [ ] Neither `unit-due.sh` nor the new refusal in `merged-facts.sh` takes a merge that
+  doesn't finish its unit, by `lib_link_merge_frees`: one case for a multi-pr plan's first
+  pull request and one for a scoping that waits for its execution. A row of a failed or
+  stranded dispatch isn't named as a gone worker
 - [ ] Counted through stubs, one visit to `wait` adds one niwa listing and a GitHub read
   only for rows with an open pull request
 - [ ] The loop reference says what each line means, and a script-graded eval covers a
@@ -178,7 +197,7 @@ explaining what happened. Covers
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 3: fix(coordinate): a leg resolved by someone else's cancel doesn't wait on the owner
 
@@ -203,7 +222,8 @@ result already takes. Resolves
   and no question. The record holds one `Run cancelled elsewhere:` entry, the report
   queue holds one item, and the other worker is still among the pick facts
 - [ ] `leg_spent` takes a third answer, `left`, that changes no row and starts nothing,
-  and goes back to `record`. The next read of niwa decides what happens to the unit
+  and goes back to `record`, where `state-confirm.sh` looks for the `Run cancelled
+  elsewhere:` entry (today it reads any answer but `replaced` as a conflict). The next read of niwa decides what happens to the unit
 - [ ] The same leg read twice adds no second entry and no second item. The item is
   queued through the real `report-item.sh` with the step `wait-leg`, since the script
   refuses the underscore in the state's own name
@@ -219,7 +239,7 @@ result already takes. Resolves
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 4: feat: a worker's run can end from any state when its unit is over
 
@@ -295,8 +315,9 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
 - [ ] `coord/teardown_retry/<instance>.json`, keyed by the instance's name as today, holds,
   besides the count, the time of the last
   attempt, the time of the last stop, and whether the worker was alive at the last
-  attempt. After a refused stop, and after the manager's own `kept`, the attempt and the
-  alive mark are there too, though neither the pass nor the ask ran
+  attempt and its instance listed. A writer keeps the fields it doesn't own. After a refused
+  stop, after the manager's own `kept`, and after a defect already on the record, the attempt
+  and both marks are there too
 - [ ] The pass's own count, `coord/teardown_unchecked/<instance>.json`, stays a separate
   one. Three passes in a row that couldn't read a clone read `kept` as three answers of
   "couldn't check" from niwa do, one case for each
@@ -331,8 +352,9 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
   is a defect, once", "a lineage that doesn't match exits 13 and asks nothing" and
   "missing bundles are a defect and ask nothing" are removed. The forced-ask cases of
   `teardown-ask_test.sh` and `teardown-act_test.sh` go the same way
-- [ ] A held answer still gets one round of acts and one more ask, and a merged worker
-  whose commits niwa finds on the default branch is removed with no act at all
+- [ ] A held answer still gets one round of acts, and one more ask when an act did
+  something. When none could, the pass ends `kept` (exit 4), not as a defect. A merged
+  worker whose commits niwa finds on the default branch is removed with no act at all
 - [ ] The teardown agent's charter, the loop reference and `MAINTAINING.md` say what each
   outcome leaves behind, and the loop reference gives the command that stops a worker
 
@@ -340,7 +362,7 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-act.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-defect.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/loop.md`, `skills/coordinate/MAINTAINING.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`
+**Files**: `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-act.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-defect.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/MAINTAINING.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`
 
 ### Issue 6: feat(coordinate): a live worker is asked to close its run, and has ten minutes
 
@@ -355,9 +377,15 @@ can't, or when ten minutes are up.
 **Acceptance Criteria**:
 
 - [ ] `unit-due.sh` prints `retire <topic>` for a row that reads `landed` or `ended`,
-  and for a `kept` row only when what the DESIGN's outcome table names has changed. It
-  is quiet for ten minutes after an ask or an attempt, and while a worker stopped
+  and for a `kept` row only when what the DESIGN's outcome table names has changed since
+  the last attempt. A worker already gone when its pass ended in a defect isn't named on
+  the visits after it. It is quiet for ten minutes after an ask or an attempt, and while a worker stopped
   meanwhile still reads as running
+- [ ] An `anchor` session koto keeps in the worker's instance (a row with a `kind`) is no
+  run: with the worker's own run finished and an anchor still listed as running, the word
+  is `close-none`
+- [ ] `coord-verdict.sh` has a code for each word of `close_run`, and `state-confirm.sh`
+  takes `record` after `close_run`, looking for the ask's entry
 - [ ] `close_run` sits between the retire route and `teardown`. An engine test for each
   of its four words shows where it goes: nothing to close, ask now, still waiting, too
   late. A unit that isn't ended passes through with nothing asked
@@ -402,7 +430,7 @@ can't, or when ten minutes are up.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/worker-run-close.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/wait-watch.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/references/brief-template.md`, `references/template-waits.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/worker-run-close.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/wait-watch.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/references/brief-template.md`, `references/template-waits.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 7: feat(coordinate): the teardown cancels what a stopped or gone worker left running
 
@@ -441,15 +469,22 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   did it and the reason that fits, one case for each: `worker gone`, `worker stopped`,
   `no close within 10 minutes`, `worker could not end it`, `worker not reachable`. A rerun after a cut between the cancel and
   the entry writes the entry once
+- [ ] After a whole pass that cancelled a run and was then kept, a second pass leaves the
+  archived copy of that run as it was, with no cancel event in it
+- [ ] An `anchor` session in the instance isn't cancelled, gets no entry, and doesn't count
+  as a session found when the worker had no job
 - [ ] When koto refuses, the entry gives koto's message and the pass goes on. With one
   run finished and one still going in the same instance, only the second is cancelled
 - [ ] Retiring the unit afterwards doesn't abandon its request a second time
 - [ ] The order [#2843](https://github.com/tsukumogami/shirabe/issues/2843) reports ends
   with the row gone. The worker posts its handoff comment, the manager stops it with
-  `niwa stop` and submits `teardown: stopped` with the link, the instance is removed with
-  `niwa cleanup` by someone else, and at `destroy` the manager submits
-  `destroyed: handed_over`. The run then passes `record` with no `teardown-incomplete`
-  refusal, and the archive holds the worker's surviving run
+  `niwa stop` and submits `teardown: stopped` with the link, and the instance is removed
+  with `niwa cleanup` outside the pass. At `destroy` the pass finds it gone, archives the
+  worker's surviving run, cancels it if it is still going and ends as done, and the manager
+  submits `destroyed: destroyed` (the issue's `handed_over` is no longer taken there). The
+  run then passes `record` with no `teardown-incomplete` refusal
+- [ ] A removed worker with no koto session and no transcript left is confirmed from its
+  kept identity, and its row leaves
 - [ ] A worker removed before `teardown` is reached leaves the record on that same visit
   too, with
   the archive of what survived, also when its run had an event in the last ten minutes.
@@ -473,7 +508,7 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 8: test(coordinate): one ended unit goes from its last prompt to an empty instance
 
@@ -495,7 +530,8 @@ is what shows the parts agree before anything ships.
   and its pull request is waiting to merge when its instance is removed. The third's
   session was ended partway with everything pushed. The fourth is alive and partway when
   the owner says its unit is over, with its pull request open. After one prompt for each,
-  koto lists the third worker's run as `cancelled` and the other three as `terminal`
+  koto lists the third worker's run as `cancelled` and the other three as `terminal`. Each
+  instance also holds an `anchor` session, as real ones do, and none is cancelled
 - [ ] The three tests above and issue 7's removed-partway case stay outside that one. A
   worker removed partway has its run cancelled too, and rightly, so with one in the group
   the count would be two and wouldn't show that the manager cancels only where a session
@@ -579,12 +615,14 @@ manager says exactly what is in the way. Covers
   request is open with pushed, unmerged commits, with the worker alive, stopped and gone
 - [ ] The open pull request and its branch are untouched, the entry's `left open:` field
   and the reply name them, and one `work-left-open` item is queued
-- [ ] Told that a unit landed, the manager submits the off-path event with
-  `claim: landed`. While a pull request of the unit is open, or none has merged onto the
-  default branch, the exit refuses as `not-landed`, with the worker listed and with it
-  gone. The reply names each open pull request by number and the two ways on, merge it or
+- [ ] Told that a unit landed when it didn't, the manager gives issue 2's claim and the
+  exit refuses, with the worker listed and with it
+  gone. The reply names each open pull request by number, or says that nothing merged, and
+  the two ways on, merge it or
   say the unit is over. The record holds one `Instruction waits:` entry, and one more
   neutral prompt closes nothing
+- [ ] Told that a unit is over when its pull request had already merged, the row reads
+  `landed`, the entry holds the decision too, and the reply says it landed
 - [ ] With no instruction, a unit whose worker is listed still doesn't close over an open
   pull request or unmerged work. When a read fails the unit stays open whoever asked, and
   the reply names the read
@@ -598,7 +636,7 @@ manager says exactly what is in the way. Covers
 - [ ] `unit-prs.sh` refuses, as `not-typed`, a decision that names a person and fails
   `ruling --verify`, wherever it was recorded, and as `not-dispatcher` one by a session
   that neither dispatched the manager nor took over from the one that did. A manager's
-  own judgment closes nothing
+  own judgment closes nothing as handled
 - [ ] With a `shirabe` that has no `ruling`, `unit-handled.sh` closes nothing and names
   the version that has it
 - [ ] After the last merge of main the compatibility number is main's plus one, and a
@@ -616,7 +654,7 @@ manager says exactly what is in the way. Covers
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-handled.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/unit-handled.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Gate: load-survival-first-issues
 
@@ -693,7 +731,7 @@ Each pull request has its own start:
 
 | Group | Starts when |
 |---|---|
-| `record-truth` | issues 1 and 2 of the plan in [#2901](https://github.com/tsukumogami/shirabe/pull/2901) have merged |
+| `record-truth` | issues 1 and 2 of the plan in [#2901](https://github.com/tsukumogami/shirabe/pull/2901) have merged. The work of [#2977](https://github.com/tsukumogami/shirabe/issues/2977) goes first if both could start |
 | `handled-outside` | `record-truth` has merged |
 | `close-and-report` | `handled-outside` has merged, and so has the code of that plan's issues 3 to 9. Not #2901 itself, which merges last |
 
@@ -702,7 +740,9 @@ then 6, 7 and 8. `close-and-report` comes after `handled-outside` because the wh
 test in issue 8 ends one of its units on the owner's word (issue 10). It costs little,
 since the runner's code is the longer wait. Both also change the coordinate template, its
 references and `requires.tsv`, and in this order neither has to take the other in halfway.
-The critical path is 1, 2, 10, 8 on one side and 5, 6, 7, 8 on the other.
+The critical path is 1, 2, 6, 7, 8, with 3 and 5 beside 2, and 10 between 2 and 8.
+`coordinate.compat.json` is written again by each issue that changes what it covers, so
+the suites pass after every commit, and its number moves once per pull request.
 
 Issue 9 touches nothing the load-survival plan touches and needs nothing from the
 others, so it can be written at any time, though it merges with its group. So can issue 4,
@@ -712,7 +752,8 @@ if someone is free, with its merge after the gate like the rest of its group.
 decision back to the manager it belongs to, is scoped separately, and its work goes ahead
 of this plan's. It changes the coordinate template, `SKILL.md` and `render-brief.sh`,
 which issues 2, 3, 5, 6, 7 and 10 change too. When both could start, it goes first, and
-this plan's branch takes it in from main.
+this plan's branch takes it in from main. That is an order of work and not a gate: the
+only thing `record-truth` can't start without is the first row of the table.
 
 [#2976](https://github.com/tsukumogami/shirabe/issues/2976) has to be fixed before a
 manager with a long record can rely on issues 2 and 10. It doesn't hold their merge, and
@@ -727,11 +768,11 @@ these files too:
 | Its issue | Shared with this plan | Issues here |
 |---|---|---|
 | 1, scripts can be run again | `dispatch-worker.sh`, `pick-facts.sh`, `teardown-defect.sh`, `state-holding.sh` | 1, 2, 5, 7, 10 |
-| 2, each outside read once | `pick-facts.sh`, `dispatch-worker.sh`, `teardown-handoff.sh`, and the suites that count a step's reads | 1, 2, 5, 7 |
-| 4, quiet check through the runner | `coordinate.md` and its compatibility number | 2, 3, 5, 6, 7, 8, 10 |
-| 6, no 30-second budgets | `reconcile-pass.sh`, `state-common.sh`, `teardown-pass.sh`, `teardown-handoff.sh` | 1, 5, 7 |
-| 7, every state waits for a slow read | `wait_leg`, `off_path_facts`, `merged_facts`, `pick_facts` and the four teardown states in `coordinate.md`, and `MAINTAINING.md` | 2, 3, 5, 6, 7, 10 |
-| 8, manager commands return in time | the start of each script the manager runs, the teardown ones included, and the teardown agent's text | 1, 2, 5, 6, 7, 10 |
+| 2, each outside read once | `pick-facts.sh`, `dispatch-worker.sh`, `teardown-handoff.sh`, `state-confirm.sh`, and the suites that count a step's reads | 1, 2, 3, 5, 6, 7, 10 |
+| 4, quiet check through the runner | `coordinate.md` and its compatibility number | 1, 2, 3, 5, 6, 7, 8, 10 |
+| 6, no 30-second budgets | `reconcile-pass.sh`, `state-common.sh`, `teardown-pass.sh`, `teardown-handoff.sh` | 1, 2, 5, 7 |
+| 7, every state waits for a slow read | `wait_leg`, `off_path_facts`, `merged_facts`, `pick_facts` and the four teardown states in `coordinate.md`, `MAINTAINING.md`, and the skill's `evals.json` | 2, 3, 5, 6, 7, 10 |
+| 8, manager commands return in time | the start of each script the manager runs, the teardown ones included, the skill text and the teardown agent's | 1, 2, 5, 6, 7, 10 |
 
 Its issues 3, 5 and 9 share no file with this plan, but 3 and 5 build the runner that 7
 and 8 use, and all of 3 to 9 land in one pull request.
@@ -753,8 +794,7 @@ itself over the same way.
 The test reads the ceiling from main, so a pull request can't raise its own. Issues 2, 6 and
 10 add to that directive, and each names the text it moves out. Each measures again before it writes,
 since #2901, #2977 and [#2974](https://github.com/tsukumogami/shirabe/pull/2974) can
-change the number first. `handover_engine_test.sh` looks for some of that text and
-changes with it. `pick` is at its ceiling exactly, and no issue here adds to its text.
+change the number first. `pick` is at its ceiling exactly, and no issue here adds to its text.
 
 ### Other open pull requests
 
@@ -764,16 +804,20 @@ here:
 | Shared with this plan | Issues here |
 |---|---|
 | `coordinate.md` | 2, 3, 5, 6, 7, 10 |
-| `coordinate.compat.json` | 2, 3, 8, 10 |
+| `coordinate.compat.json` | 1, 2, 3, 5, 6, 7, 8, 10 |
 | the coordinate skill's `evals.json` | 2, 6, 10 |
+| `references/state-keys.md` | 1, 2, 3, 5, 6, 7, 10 |
 | `dispatch-worker.sh` | 1 |
 | `render-brief.sh`, `brief-template.md` | 6 |
 
 [#2926](https://github.com/tsukumogami/shirabe/pull/2926) changes the coordinate
-template, the schema, `reconcile-pass.sh` and `report-item.sh`.
+template and its compatibility table, `SKILL.md`, the loop and state-key references, the
+schema, `reconcile-pass.sh`, `reconcile-report.sh` and `report-item.sh`, so it meets
+every issue here but 4 and 9.
 [#2889](https://github.com/tsukumogami/shirabe/pull/2889) and
 [#2965](https://github.com/tsukumogami/shirabe/pull/2965) change the work-on template,
-and the first also changes execute's. None of them blocks this work. Whichever lands
+and the first also changes execute's and `references/template-waits.tsv` (issues 4 and 6).
+None of them blocks this work. Whichever lands
 later merges main, and a conditional edge one of them adds to a worker template needs
 issue 4's condition, which koto's compiler asks for.
 
@@ -797,7 +841,7 @@ run after each release. The tests named above stand in for them before the merge
 | 2 | AC23, AC24, AC24a, AC25, AC30 (unmerged work of a listed worker) |
 | 3 | AC8, AC9, AC31 (no private names) |
 | 4 | AC10, AC11 (the ending itself), AC30 (states that can't end) |
-| 5 | AC15 to AC21, AC17a included, AC30 (refused stop, unable to check, defect) |
+| 5 | AC15 to AC21, AC17a and AC19a included, AC30 (refused stop, unable to check, defect) |
 | 6 | AC10 to AC13, AC30 (can't end, no leg), AC31 |
 | 7 | AC1 to AC7b, AC13, AC22, AC30 (already cancelled, two runs), AC31 |
 | 8 | AC14, AC29, AC30 (the list as a whole), AC31 (no private names) |
