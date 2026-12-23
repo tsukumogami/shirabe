@@ -72,10 +72,9 @@ tool. The Terms entry, R5 and their criteria say so.
   The brief script writes the record only when given that path, and never
   assumes where any tool keeps its files. A hold is a record
   whose `protects` includes `instance`; a preserve instruction protects
-  `files` and not `instance`. The kept set is where the remover will move a
-  record and its named files at a reap. The record's `review_by` date is set
-  by the removal work's rules; after it passes, the removal work decides what
-  the record still protects.
+  `files` and not `instance`. The kept set is where the remover moves its own
+  record and the files that record names at a reap. A `review_by` date is
+  another tool's field, which this script never writes.
 - **Watch, re-arm command.** A watch is a long-running command a session
   starts so that it is woken when something arrives, such as a koto leg watch
   or a pull request check watch. Its re-arm command is the exact command line
