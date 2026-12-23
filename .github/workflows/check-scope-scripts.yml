@@ -91,6 +91,9 @@ on:
       - 'scripts/lib/doc-validate.sh'
       - 'scripts/lib/doc-session.sh'
       - 'scripts/lib/doc-check-testlib.sh'
+      - 'scripts/lib/rule-findings-testlib.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/suite-skip.sh'
       - 'scripts/doc-check.sh'
       - 'scripts/doc-check_test.sh'
       - 'scripts/doc-events.sh'
@@ -164,6 +167,9 @@ on:
       - 'scripts/lib/doc-validate.sh'
       - 'scripts/lib/doc-session.sh'
       - 'scripts/lib/doc-check-testlib.sh'
+      - 'scripts/lib/rule-findings-testlib.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/suite-skip.sh'
       - 'scripts/doc-check.sh'
       - 'scripts/doc-check_test.sh'
       - 'scripts/doc-events.sh'
@@ -211,10 +217,12 @@ jobs:
   test-scope-scripts:
     # macOS only, and never on a pull request: the skill gate's macOS legs
     # already run every suite on this list, on the same bash 3.2, on a ready
-    # pull request that changes /scope, so a second run there would add
-    # macOS minutes and no coverage. This job runs on the push to main, and
-    # macos-floor.yml runs the list daily and before a release. The floor
-    # suites the gate doesn't run are test-scope-shared-scripts's, below.
+    # pull request that changes skills/scope, so a second run there would add
+    # macOS minutes and no coverage. A pull request that changes only a file
+    # these suites use outside skills/ gets no macOS run of them until this
+    # job runs on the push to main. macos-floor.yml also runs the list daily
+    # and before a release. The floor suites the gate doesn't run are
+    # test-scope-shared-scripts's, below.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     runs-on: macos-latest

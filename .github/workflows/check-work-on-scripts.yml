@@ -31,14 +31,19 @@ on:
       - 'scripts/lib/suite-slice.sh'
       - 'scripts/bash-floor/work-on.list'
       - 'scripts/bash-floor/work-on-shared.list'
-      # The work-on-shared suites outside scripts/lib, with the scripts and
-      # the guide they test, so a change to those alone runs their macOS job.
+      # The work-on-shared suites, with the scripts and the guide they test
+      # and the libraries those source, so a change to any of them alone runs
+      # their macOS job. The rest of the suites' libraries are listed below.
       - 'scripts/local-ci*.sh'
       - 'scripts/local-ci/**'
       - 'scripts/signoff-*.sh'
       - 'scripts/check-ci-coverage*.sh'
       - 'scripts/check-ci-coverage/**'
       - 'docs/guides/local-ci.md'
+      - 'scripts/ci-coverage-lib.sh'
+      - 'scripts/lib/suite-run.sh'
+      - 'scripts/lib/suite-skip.sh'
+      - 'scripts/lib/koto-test-guard.sh'
       # The engine-backed suites run the newest koto 0.x, checked against the floor.
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
@@ -118,6 +123,10 @@ on:
       - 'scripts/check-ci-coverage*.sh'
       - 'scripts/check-ci-coverage/**'
       - 'docs/guides/local-ci.md'
+      - 'scripts/ci-coverage-lib.sh'
+      - 'scripts/lib/suite-run.sh'
+      - 'scripts/lib/suite-skip.sh'
+      - 'scripts/lib/koto-test-guard.sh'
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
       - 'references/rule-registry.json'
@@ -192,10 +201,12 @@ jobs:
   test-work-on-scripts:
     # macOS only, and never on a pull request: the skill gate's macOS legs
     # already run every suite on this list, on the same bash 3.2, on a ready
-    # pull request that changes /work-on, so a second run there would add
-    # macOS minutes and no coverage. This job runs on the push to main, and
-    # macos-floor.yml runs the list daily and before a release. The floor
-    # suites the gate doesn't run are test-work-on-shared-scripts's, below.
+    # pull request that changes skills/work-on, so a second run there would add
+    # macOS minutes and no coverage. A pull request that changes only a file
+    # these suites use outside skills/ gets no macOS run of them until this
+    # job runs on the push to main. macos-floor.yml also runs the list daily
+    # and before a release. The floor suites the gate doesn't run are
+    # test-work-on-shared-scripts's, below.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     strategy:

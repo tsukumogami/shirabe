@@ -1,6 +1,7 @@
 workflow: .github/workflows/check-work-on-scripts.yml
 # Only suites the skill gate runs on macOS too, skills/work-on/scripts/*_test.sh:
-# this list's job stays off pull requests because the gate covers them there.
+# this list's job stays off pull requests because the gate covers them on one
+# that changes skills/work-on.
 # A suite anywhere else goes on work-on-shared.list, which pull requests run;
 # scripts/check-macos-floor-legs.sh fails one added here.
 # Drives real koto sessions to assert that a cleared context key

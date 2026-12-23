@@ -1,6 +1,7 @@
 workflow: .github/workflows/check-scope-scripts.yml
 # Only suites the skill gate runs on macOS too, skills/scope/scripts/*_test.sh:
-# this list's job stays off pull requests because the gate covers them there.
+# this list's job stays off pull requests because the gate covers them on one
+# that changes skills/scope.
 # A suite anywhere else goes on scope-shared.list, which pull requests run;
 # scripts/check-macos-floor-legs.sh fails one added here.
 # Citations, intake, the /plan hop's consistency check, resume
