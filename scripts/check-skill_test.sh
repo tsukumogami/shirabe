@@ -1699,7 +1699,8 @@ coord_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scri
 # <dir>. The archive goes to a file and is read back from it: piped straight
 # into a second tar, the first can take a broken pipe when the reader stops at
 # the end-of-archive marker, and pipefail then fails a copy that is whole.
-# COPY_STEP names the step that failed.
+# COPY_STEP names the step that failed; each caller sets it before preparing
+# its directory.
 COPY_STEP=""
 copy_files() {
     local dir="$1" archive="$WORK/copy-files.tar"
@@ -1714,6 +1715,7 @@ copy_files() {
 }
 WALK_COPY="$WORK/walk-copy"
 rm -rf "$WALK_COPY"
+COPY_STEP="preparing the directory"
 if mkdir -p "$WALK_COPY/scripts/lib" \
     && cp "$SCRIPT_DIR/lib/script-cases.py" "$WALK_COPY/scripts/lib/" \
     && copy_files "$WALK_COPY" "$CS"; then
@@ -1818,6 +1820,7 @@ run_copy() {
     RC=$?
 }
 COPY="$WORK/real-copy"
+COPY_STEP="preparing the directory"
 EXEC_TPL="skills/execute/koto-templates/execute.md"
 if ! PATH="$NOKOTO:$PATH" command -v koto >/dev/null; then
     fail "real-tree copy: merged renamed to landed: no koto on PATH, which case 34 needs"
