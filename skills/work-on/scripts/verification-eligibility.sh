@@ -37,8 +37,8 @@
 # timed-out-limit or timed-out-inside; one without timed out when timed_out
 # is true. A failure is any other record that did not pass, did not grow past
 # max_procs, did start, and has a numeric exit_status (a stop at the limit
-# whose suite summary lists a finished-failed suite is `outcome: failed`, so a
-# failure). A pass exits 0 with every flag false.
+# whose suite summary lists a failed suite, or whose log has a failure line, is
+# `outcome: failed`, so a failure). A pass exits 0 with every flag false.
 #
 # verification_eligibility's line:
 #
