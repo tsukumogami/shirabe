@@ -951,9 +951,12 @@ call's succession) and a bare name renamed keep the seat and write. With no
 row yet, a first row naming a seat is refused when an entry was already
 escalated to another; when the run opened with `--reports-to` and the row
 names another seat; and when it opened reporting to a person with no
-dispatched-by link. A link added after the opener's, with `koto session link`,
-closes a `reports-to-unsourced` gap but doesn't let a first row through, since
-the coordinator can write one itself. The opener's link holds the dispatcher's
+dispatched-by link. A link added with `koto session link` once the run has left
+`start` closes a `reports-to-unsourced` gap but doesn't let a first row
+through, since the coordinator can write one itself. koto's log doesn't say who
+wrote a link, so one added before the run's first tick counts as the opener's,
+and so does one a run added late, in the successor that carries it over with no
+row yet. The opener's link holds the dispatcher's
 run name, not its address, so in a dispatched run opened without `--reports-to`
 the first row's seat is the coordinator's own reading, once, before anything is
 escalated. `--intervention dispatcher|person` with `--reason "<why>"` takes a
