@@ -648,8 +648,8 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   `lib_ended`, the cap, and how they read. The last keeps a phase list of its
   own and reads one it doesn't know as `executing`, not verified.
   `scripts/reconcile-pass.sh`: phases for rows written by an earlier release.
-  `scripts/state-confirm.sh`, `scripts/state-stored-set.sh`: `scoped_alone`.
-- `scripts/dispatch-worker.sh`: `executing` on a replacement, and the
+  `scripts/state-confirm.sh`, `scripts/state-stored-set.sh`: `phase_before`.
+- `scripts/dispatch-worker.sh`: a replacement's phase, and the
   identity it replaces kept.
 - `scripts/off-path-facts.sh`, `scripts/unit-prs.sh`,
   `scripts/state-confirm.sh`, `scripts/merged-facts.sh`,
@@ -770,7 +770,8 @@ unit's only pull request before its worker had finished. The unit has landed,
 and the entry and one report item name the PLAN left behind, since the work
 may be partial.
 
-The phase is tested first. After it, the merge of a `/work-on` row finishes
+The phase is tested first, or the one it replaced (`phase_before`, below).
+After it, the merge of a `/work-on` row finishes
 its unit and nothing more is read. For every `/deliver` and `/execute` row,
 with a Verified head or without, the script reads the merged pull request's
 files. `lib_link_merge_frees` doesn't decide this. It says when a slot may be
@@ -983,8 +984,12 @@ or its off-path entry after the row reads `kept`.
 Two checks look for the phase `scoping` by name after a landing: the one at
 `record` that asks for the follow-up row (`state-confirm.sh`), and the one
 that keeps that row when the holding is written again (`state-stored-set.sh`).
-A new phase over the old would switch both off. So the write that replaces
-`scoping` also sets a field on the row, `scoped_alone`, and both read either.
+A new phase over the old would switch both off, and `worker-gone` over
+`scoping` or `scoping-ahead` would hide a scoping from the test of what a
+merge finishes. So every write of a new phase that replaces `scoping` or
+`scoping-ahead` keeps the old one on the row as `phase_before`, and a later
+new phase leaves it there. The two checks, that test and the follow-up write
+read it as they read the phase.
 
 **The exit's outcomes, in order.** The new order of `off-path-facts.sh`:
 
@@ -1074,7 +1079,9 @@ On the first reconcile after the upgrade, a row that holds the merged pair,
 or whose unit has an off-path closing entry later than its last dispatch,
 gets the phase it should have had.
 
-A dispatch of a replacement sets `executing` again. A `worker-gone` row
+A dispatch of a replacement sets the phase it is dispatched at, as today
+(`scoping`, `scoping-ahead` or `executing`), and clears `phase_before`. A
+`worker-gone` row
 comes with one entry: `Unit waits: <unit>; worker gone, <niwa's reason>;
 <each failed read, or each open pull request a claim met>; settle it or send a
 replacement`. The same facts read twice add no second entry. When the exit

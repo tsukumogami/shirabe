@@ -99,10 +99,12 @@ manager's side reads this.
 - [ ] A row written by v0.76.0 that reads `executing` but holds the merged pair, or
   whose unit has an off-path closing entry later than its last dispatch, gets its phase
   on the first reconcile. One dispatched again after that entry keeps `executing`
-- [ ] A row that leaves the phase `scoping` for `landed` or `ended` carries `scoped_alone`.
+- [ ] A row whose `scoping` or `scoping-ahead` is replaced by `landed`, `ended`, `kept` or
+  `worker-gone` keeps the old phase as `phase_before`, also through a second change.
   With it, a landed scoping with no follow-up row still waits at `record`, and a holding
   update after the landing keeps the follow-up row
-- [ ] Dispatching a replacement for a unit sets its phase to `executing`, and the
+- [ ] Dispatching a replacement for a unit sets the phase it is dispatched at, with a case
+  for `scoping`, `scoping-ahead` and `executing`, and clears `phase_before`. The
   identity it overwrites on the row is first appended to
   `coord/unit_dispatches/<topic>.json`. Shown for a leg-bound worker and for one that
   reports by message, whose identity is kept nowhere else
@@ -183,7 +185,9 @@ explaining what happened. Covers
   `unknown-topic`, an unreadable niwa listing, a listed worker's `open-pr`, and a row that
   already reads `landed`, `ended` or `kept`, which no refusal changes
 - [ ] When the last entry names a failed read, the next visit makes that read again, for a
-  branch and for a pull request search too, and names the unit once it succeeds
+  branch and for a pull request search too, and names the unit once it succeeds. For a gone
+  worker whose scoping merged, a failed read and then a good one end with the row at
+  `ended` and `execution not sent` in the entry, at `scoping` and at `scoping-ahead`
 - [ ] When the exit refuses and the worker is still listed, the phase stays as it was. If
   a pull request was merged by hand,
   the entry says `merged outside the merge step` and nothing about the worker being gone.
