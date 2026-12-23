@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A coordinate manager records a unit as ended and then leaves its worker's
   koto run unfinished, because nothing in the skill closes it. A cancel made
@@ -23,7 +23,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-cf2-close-worker-run-scoping](docs/briefs/BRIEF-cf2-close-worker-run-scoping.md); carried in Absorbed Brief.
 
