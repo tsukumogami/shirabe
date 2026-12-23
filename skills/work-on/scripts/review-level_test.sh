@@ -109,8 +109,8 @@ case "$1" in
             exit "${SHIM_REFUSE_RC:-2}"
         fi
         if [ -n "${SHIM_UNLOCATED:-}" ] && [ "$3" = "$SHIM_UNLOCATED" ]; then
-            printf '{"code":"session_unlocated","command":"context %s","error":"session_unlocated: session %s has no copy here","locations":["b04857cbacbe6c90"],"reason":"%s","session":"%s"}\n' \
-                "$2" "$3" "${SHIM_UNLOCATED_REASON:-no_local_copy}" "$3"
+            printf '{"code":"session_unlocated","command":"context %s","error":"session_unlocated: session %s has no copy here","locations":%s,"reason":"%s","session":"%s"}\n' \
+                "$2" "$3" "${SHIM_UNLOCATED_AT:-[\"b04857cbacbe6c90\"]}" "${SHIM_UNLOCATED_REASON:-no_local_copy}" "$3"
             exit 2
         fi
         f="$SHIM_STORE/$3/$4"
@@ -2760,6 +2760,11 @@ unlocated() {
 unlocated "level of a name held only under another directory's prefix" 0 no_local_copy level "$SESSION"
 [ -z "$OUT" ] && pass "level of a name held elsewhere prints no level" || fail "level of a name held elsewhere printed [$OUT]"
 unlocated "level of a session whose recorded copy is missing" 66 recorded_copy_mismatch level "$SESSION"
+unlocated "level --exit of a name held elsewhere" 66 no_local_copy level "$SESSION" --exit
+SHIM_UNLOCATED_AT='["b04857cbacbe6c90","0f1e2d3c4b5a6978"]'
+export SHIM_UNLOCATED_AT
+unlocated "level of a name koto knows a live session of elsewhere" 66 no_local_copy level "$SESSION"
+unset SHIM_UNLOCATED_AT
 unlocated "set on a name held elsewhere" 66 no_local_copy set "$SESSION" standard
 unlocated "facts on a name held elsewhere" 66 no_local_copy facts "$SESSION" standard
 unlocated "check on a name held elsewhere" 1 no_local_copy check "$SESSION" standard

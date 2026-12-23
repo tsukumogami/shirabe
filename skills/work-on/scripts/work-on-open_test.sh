@@ -1489,6 +1489,34 @@ else
     done
 fi
 
+# --- the same issue number in two repositories (#1842) -------------------------
+#
+# Two checkouts whose origins name different repositories each open their own
+# issue 750 as SKILL.md says, under session-name.sh's name. The second open is
+# not refused on the first's name, and a resume from the first checkout finds
+# its run. Without session-name.sh the name is the one SKILL.md gave before it,
+# issue_<N>, the same for both.
+name_of() { # name_of <checkout>
+    if [ -f "$SCRIPT_DIR/session-name.sh" ]; then
+        (cd "$1" && bash "$SCRIPT_DIR/session-name.sh" 750 2>/dev/null)
+    else
+        printf 'issue_750'
+    fi
+}
+for r in alpha beta; do
+    mkdir -p "$WORK/collide-$r"
+    (cd "$WORK/collide-$r" && git init -q . && git config user.email t@example.com && git config user.name t \
+        && git commit -q --allow-empty -m init \
+        && git remote add origin "https://github.com/acme/$r.git") >/dev/null 2>&1
+    WF=$(name_of "$WORK/collide-$r")
+    tokens '["750"]'
+    OUT=$(cd "$WORK/collide-$r" && bash "$OPEN" --workflow "$WF" --var ISSUE_NUMBER=750 \
+        --var ARTIFACT_PREFIX=issue_750 "$TOKENS" 2>"$WORK/stderr")
+    eq "issue 750 in acme/$r opens as a new session of its own" "0|opened=new
+session=$WF" "$?|$OUT"
+    eq "a resume from acme/$r finds the same name" "$WF" "$(name_of "$WORK/collide-$r")"
+done
+
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

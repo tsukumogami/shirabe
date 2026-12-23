@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# session-name_test.sh -- the name of an issue-backed /work-on run.
+#
+# The naming and refusal cases need git and jq only: koto is a stand-in that
+# holds no session. The cases about runs already open (#1387, #1842) drive the
+# real koto on a small template and don't run without it.
+#
+# Usage: session-name_test.sh
+# Exit codes: 0 all pass, 1 a failure
+
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+NAMES="$SCRIPT_DIR/session-name.sh"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
+has() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1: want [$2] in [$3]" ;; esac; }
+
+command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/session-name-test.XXXXXX") || exit 1
+WORK=$(cd -P "$WORK" && pwd -P) || exit 1
+ktg_on_exit 'case "$WORK" in */session-name-test.*) rm -rf "$WORK" ;; esac'
+export HOME="$WORK/home"
+mkdir -p "$HOME"
+export GIT_CEILING_DIRECTORIES="$WORK"
+
+checkout() { # checkout <dir> [<origin url>]
+    mkdir -p "$WORK/$1"
+    git -C "$WORK/$1" init -q
+    [ -z "${2:-}" ] || git -C "$WORK/$1" remote add origin "$2"
+}
+name_in() { # name_in <dir> <args>... -- sets OUT, ERR and RC
+    local d="$WORK/$1"
+    shift
+    OUT=$(cd "$d" && bash "$NAMES" "$@" 2>"$WORK/stderr")
+    RC=$?
+    ERR=$(cat "$WORK/stderr")
+}
+name_case() { # name_case <label> <want> <dir> <args>...
+    local label="$1" want="$2"
+    shift 2
+    name_in "$@"
+    eq "$label" "0|$want" "$RC|$OUT"
+    # koto's own rule for a workflow name, less the dot: koto reads what comes
+    # before a name's last dot as its parent when it moves a session.
+    if [[ "$OUT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && [ "${#OUT}" -le 255 ]; then
+        pass "$label: koto takes the name, and it holds no dot"
+    else
+        fail "$label: [$OUT] is not a dotless koto name"
+    fi
+}
+refusal() { # refusal <label> <dir> <args>...
+    local label="$1"
+    shift
+    name_in "$@"
+    eq "refuses $label: exit 64, nothing on stdout" "64|" "$RC|$OUT"
+}
+
+# --- the name of a new run --------------------------------------------------------
+
+STUB_BIN="$WORK/stub-bin"
+mkdir -p "$STUB_BIN"
+cat > "$STUB_BIN/koto" <<'STUB'
+#!/usr/bin/env bash
+case "$1 ${2:-}" in
+    "session dir") printf '%s\n' "/nonexistent/$3" ;;
+    "status issue_66")
+        printf '{"code":"session_lookup_failed","error":"the bucket is unreachable","reason":"unreachable"}\n'
+        exit 3 ;;
+    "status "*) printf '{"error":"workflow not found"}\n'; exit 1 ;;
+    *) exit 9 ;;
+esac
+STUB
+chmod +x "$STUB_BIN/koto"
+REAL_PATH=$PATH
+PATH="$STUB_BIN:$PATH"
+
+checkout tools https://github.com/acme/tools.git
+name_case "no repository given: the checkout's origin" acme_tools_issue_7 tools 7
+name_case "an empty repository is none given" acme_tools_issue_7 tools 7 ""
+name_case "the repository given wins over origin" other_thing_issue_7 tools 7 other/thing
+name_case "case is folded" acme_my-repo_issue_7 tools 7 Acme/My-Repo
+name_case "a dot in the repository" acme_tools_dv2_issue_7 tools 7 acme/tools.v2
+name_case "a repository that starts with a dot" acme__dgithub_issue_7 tools 7 acme/.github
+name_case "an underscore in the repository" acme_my_utools_issue_7 tools 7 acme/my_tools
+LONG_OWNER=$(printf 'o%.0s' {1..39})
+LONG_REPO=$(printf 'r%.0s' {1..100})
+name_case "the longest owner and repository" "${LONG_OWNER}_${LONG_REPO}_issue_9999999999" \
+    tools 9999999999 "$LONG_OWNER/$LONG_REPO"
+
+N=0
+for url in https://github.com/acme/tools ssh://git@github.com/acme/tools.git \
+    git@github.com:acme/tools.git git@github.com:Acme/Tools https://github.com/acme/tools/; do
+    N=$((N + 1))
+    checkout "url$N" "$url"
+    name_case "origin $url" acme_tools_issue_7 "url$N" 7
+done
+
+# Pairs that a plain join, or a plain dot-to-underscore, would give one name.
+distinct() { # distinct <owner/repo> <owner/repo>
+    local a
+    name_in tools 7 "$1"
+    a=$OUT
+    name_in tools 7 "$2"
+    if [ -n "$a" ] && [ -n "$OUT" ] && [ "$a" != "$OUT" ]; then
+        pass "$1 and $2 get distinct names"
+    else
+        fail "$1 and $2: [$a] and [$OUT]"
+    fi
+}
+distinct a-b/c a/b-c
+distinct acme/x.y acme/x_y
+distinct acme/x.y acme/x_dy
+distinct acme/x.y acme/xdy
+
+checkout no-origin
+checkout bad-origin tools
+refusal "a checkout with no origin" no-origin 7
+refusal "an origin that names no owner/repo" bad-origin 7
+name_case "no origin, but the repository given" acme_tools_issue_7 no-origin 7 acme/tools
+refusal "no issue number" tools
+refusal "a non-numeric issue number" tools x7
+refusal "issue number 0" tools 0
+refusal "a zero-padded issue number" tools 07
+refusal "an extra argument" tools 7 acme/tools more
+for bad in acme acme/ /tools a/b/c ac.me/tools acme_x/tools -acme/tools acme/.. acme/. "acme/to ols"; do
+    refusal "the repository [$bad]" tools 7 "$bad"
+done
+
+# koto that can't say whether an older name is held is not a refusal: the new
+# name is printed, and stderr says which name was not checked.
+name_in tools 66
+eq "a failed lookup of an older name: the new name" "0|acme_tools_issue_66" "$RC|$OUT"
+has "a failed lookup of an older name is said on stderr" "could not ask koto about issue_66" "$ERR"
+
+PATH=$REAL_PATH
+
+# --- runs already open --------------------------------------------------------------
+
+if ! command -v koto >/dev/null 2>&1; then
+    echo
+    echo "SKIP: no koto on PATH -- the cases about runs already open did not run"
+    echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
+fi
+
+cat > "$WORK/run.md" <<'TEMPLATE'
+---
+name: run
+version: "1.0"
+description: A stand-in for work-on.md with its live and terminal states
+initial_state: entry
+variables:
+  ISSUE_NUMBER:
+    description: The issue
+    default: ""
+  ISSUE_REPO:
+    description: The issue's repository
+    default: ""
+states:
+  entry:
+    accepts:
+      to:
+        type: enum
+        values: [done, done_waiting]
+        required: true
+    transitions:
+      - target: done
+        when:
+          to: done
+      - target: done_waiting
+        when:
+          to: done_waiting
+  done:
+    terminal: true
+  done_waiting:
+    terminal: true
+---
+
+## entry
+
+Submit `to`.
+
+## done
+
+Done.
+
+## done_waiting
+
+Waiting.
+TEMPLATE
+
+open_run() { # open_run <dir> <session> <issue> [<issue repo>]
+    (cd "$WORK/$1" && koto init "$2" --template "$WORK/run.md" --var "ISSUE_NUMBER=$3" \
+        --var "ISSUE_REPO=${4:-}") > "$WORK/init.out" 2>&1 || fail "could not open $2: $(cat "$WORK/init.out")"
+}
+end_run() { # end_run <dir> <session> <state>
+    (cd "$WORK/$1" && koto next "$2" --with-data "{\"to\":\"$3\"}" --no-cleanup) > "$WORK/next.out" 2>&1 \
+        || fail "could not end $2: $(cat "$WORK/next.out")"
+}
+
+checkout other https://github.com/acme/other.git
+
+# Each name a live run of this issue can have is the one printed.
+open_run tools issue_11 11
+name_in tools 11
+eq "a live run called issue_<N> keeps its name" "0|issue_11" "$RC|$OUT"
+open_run tools tools_issue_12 12
+name_in tools 12
+eq "a live run called <repo>_issue_<N> keeps its name" "0|tools_issue_12" "$RC|$OUT"
+open_run tools acme_tools_issue_13 13
+name_in tools 13
+eq "a live run called <owner>_<repo>_issue_<N> keeps its name" "0|acme_tools_issue_13" "$RC|$OUT"
+
+# Another worktree of the same repository finds it too: koto then refuses the
+# second open, as it did when both were called issue_<N>.
+checkout tools-again git@github.com:acme/tools.git
+name_in tools-again 11
+eq "a second checkout of the repository prints the live run's name" "0|issue_11" "$RC|$OUT"
+
+# The same number in another repository is another run.
+name_in other 11
+eq "another repository's issue_<N> is passed over" "0|acme_other_issue_11" "$RC|$OUT"
+eq "and nothing is said about it" "" "$(printf '%s\n' "$ERR" | grep '^session-name:')"
+checkout fork https://github.com/someone/tools.git
+name_in fork 12
+eq "another owner's <repo>_issue_<N> is passed over" "0|someone_tools_issue_12" "$RC|$OUT"
+
+# A run's recorded ISSUE_REPO says whose issue it is, before its origin does.
+open_run tools issue_14 14 Acme/Tracker
+name_in tools 14
+eq "a run on another repository's issue is not this repository's run" "0|acme_tools_issue_14" "$RC|$OUT"
+name_in tools 14 acme/tracker
+eq "and is found when that repository is given" "0|issue_14" "$RC|$OUT"
+
+# A finished run doesn't hold the name; a waiting one is continued under it.
+open_run tools issue_15 15
+end_run tools issue_15 "done"
+name_in tools 15
+eq "a finished run's name is not taken again" "0|acme_tools_issue_15" "$RC|$OUT"
+open_run tools issue_16 16
+end_run tools issue_16 done_waiting
+name_in tools 16
+eq "a run at done_waiting keeps its name" "0|issue_16" "$RC|$OUT"
+
+# A session of that name that isn't this issue's run.
+open_run tools issue_17 71
+name_in tools 17
+eq "a session recording another issue number is passed over" "0|acme_tools_issue_17" "$RC|$OUT"
+
+# A run whose checkout is gone has no worker in it.
+checkout gone https://github.com/acme/tools.git
+open_run gone issue_18 18
+rm -rf "$WORK/gone"
+name_in tools 18
+eq "a run whose directory is gone doesn't hold the name" "0|acme_tools_issue_18" "$RC|$OUT"
+has "and stderr names the run left behind" "issue_18 is a run of an issue 18 whose directory" "$ERR"
+
+echo
+echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]
