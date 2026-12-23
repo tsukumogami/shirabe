@@ -1044,6 +1044,9 @@ or its off-path entry after the row reads `kept`.
 Two checks look for the phase `scoping` by name after a landing: the one at
 `record` that asks for the follow-up row (`state-confirm.sh`), and the one
 that keeps that row when the holding is written again (`state-stored-set.sh`).
+Neither looks for `scoping-ahead`, whose worker is normally still there to be
+sent the execution. Both now take it as well for a unit the off-path exit
+closed as `ended`.
 A new phase over the old would switch both off, and `worker-gone` over
 `scoping` or `scoping-ahead` would hide a scoping from the test of what a
 merge finishes. So a write of `landed`, `ended`, `kept` or `worker-gone` that
@@ -1071,11 +1074,16 @@ of the unit with unmerged commits and its head. When a merge didn't finish the
 unit, they also store what was still to come: `execution not sent`, the
 PLAN's path, or the coordination pull request's number. So a gone worker's half-done unit reads `ended` and not
 `landed`, and its report item says what nobody is doing. For a row at phase
-`scoping` that closes as `ended` after its pull request merged, the same write
+`scoping` or `scoping-ahead` that closes as `ended` after its pull request
+merged, the same write
 adds the follow-up Work row that the ordinary merge
-event would have added, and `state-confirm.sh` looks for it, so the next pick
-doesn't scope the unit again. One closed as `handled` gets no such row, since
-a person said the unit is over. The entry gains a last field,
+event adds for `scoping`, and `state-confirm.sh` looks for it, so the next pick
+doesn't scope the unit again. A `scoping-ahead` unit needs it as much: the
+worker that would have been sent the execution is gone. The next
+pick lists the unit with `follow_up` set. While the feature it waits for hasn't
+landed it reads as blocked, and the pick leaves it alone; once that has
+landed, the pick dispatches its execution to a new worker. One closed as
+`handled` gets no such row, since a person said the unit is over. The entry gains a last field,
 `left open: <...>|none`, which holds all of this. An entry from an earlier release has no such field
 and reads as `none`. `state-holding.sh --off-path` queues the report item in
 the same write.

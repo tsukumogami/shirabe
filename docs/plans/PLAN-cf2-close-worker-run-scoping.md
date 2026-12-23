@@ -176,7 +176,10 @@ explaining what happened. Covers
   a scoping whose execution was never sent, at phase `scoping-ahead` and at `scoping`, one
   for a `multi-pr` PLAN still on the default branch and
   one for a node of a coordinated plan whose coordination pull request is open. At
-  `scoping` the next pick shows a `follow_up` for the unit.
+  `scoping` and at `scoping-ahead` alike the write adds the follow-up row, and the next pick
+  shows a `follow_up` for the unit and never its scoping again. For `scoping-ahead` the unit
+  still reads as blocked until the feature it waits for lands, and its execution goes to a
+  new worker after that, one case for each side. A unit closed as `handled` gets no such row.
   With the worker listed and no decision, the exit refuses for the reason `not-landed`
 - [ ] The off-path event takes `claim: landed`. With it the exit refuses for the reason
   `not-landed`
@@ -202,7 +205,8 @@ explaining what happened. Covers
 - [ ] When the last entry names a failed read, the next visit makes that read again, for a
   branch and for a pull request search too, and names the unit once it succeeds. For a gone
   worker whose scoping merged, a failed read and then a good one end with the row at
-  `ended` and `execution not sent` in the entry, at `scoping` and at `scoping-ahead`
+  `ended`, `execution not sent` in the entry and the follow-up row written, at `scoping` and
+  at `scoping-ahead`
 - [ ] When the exit refuses and the worker is still listed, the phase stays as it was. If
   a pull request was merged by hand,
   the entry says `merged outside the merge step` and nothing about the worker being gone.
