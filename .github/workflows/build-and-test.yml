@@ -228,7 +228,7 @@ jobs:
       # The releases the koto contract suite runs, each opened through
       # scripts/skill-session.sh, so each must be at or above shirabe's koto
       # floor; scripts/koto-minimum-consistency_test.sh fails when one isn't.
-      KOTO_RELEASES: "0.56.0"
+      KOTO_RELEASES: "0.59.1"
       # The release that writes the contract suite's parent sessions before
       # the name index existed. It runs koto directly and never through
       # skill-session.sh, so the floor doesn't apply to it.
@@ -366,6 +366,8 @@ jobs:
             0.42.0) KOTO_SHA256=e4974d96fa3b66ac5e553f9a289aac852e557ad24e38e4ddc9e8ad19c02388be ;;
             0.48.0) KOTO_SHA256=f7a1585e1f37e275dcbbd24b7e82dfbda038012d4a5addef7cc04b28fc387ec8 ;;
             0.56.0) KOTO_SHA256=57fed1fb7e4614288e301f70528d8a9ac118d4e6ce338e06a660b9d48b41bfbc ;;
+            0.59.0) KOTO_SHA256=48e4fa0ce4bdebed924c9ad7ac8a0cfd0294114106fc93a5b7d2f669002bba49 ;;
+            0.59.1) KOTO_SHA256=d283db830d520870e91e2971f66ff2c2d2e6614d5dfe300ba55edfda64c1210c ;;
             *) echo "no recorded sha256 for koto $KOTO_FLOOR_RELEASE, the repository floor; add one here" >&2; exit 1 ;;
           esac
           dir="$SHIRABE_KOTO_PINS/floor"
