@@ -46,6 +46,9 @@
 # read's by-reference lines and resumed time; a koto fault on
 # `context exists`; and a failed record store putting back the earlier brief.
 # The koto stand-in refuses a stored value over 1 MiB, as shirabe's put does.
+# The record's shape is also pinned, field by field, against what niwa's
+# reader refuses, with the guide's statement and example; and a record that
+# declares another tool's schema is refused by write and resume, untouched.
 #
 # Usage: bash scripts/handoff-brief_test.sh
 #   (put a built shirabe on PATH to run the hook cases, e.g.
@@ -919,6 +922,48 @@ OUT=$(WR_KS=run-rec wr --event end --reasoning "$SCR/reasoning.md" --file "$SCR/
     --keep-record "$REC_DIR/byref.json" 2>&1); rc=$?
 check "protects for end naming a by-reference file: instance, files, transcript" \
     '[ "$rc" -eq 0 ] && [ "$(jq -c .protects "$REC_DIR/byref.json")" = "[\"instance\",\"files\",\"transcript\"]" ] && [ "$(jq -c ".files[0].inline" "$REC_DIR/byref.json")" = false ]'
+
+echo "== the keep record is this script's own shape, which niwa's reader refuses =="
+# niwa's instance cleanup reads .niwa/keep.json in its own format, niwa.keep/v1
+# (its reader as of niwa v0.67.12). Each shape check pins a difference that
+# makes that reader refuse this record, so a change to the record's shape fails
+# here until the guide's statement about niwa is looked at again.
+SHAPE="$REC_DIR/shape.json"
+OUT=$(WR_REC="$SHAPE" WR_KS=run-rec wr --event end --reasoning "$SCR/reasoning.md" --file "$SCR/draft.md" \
+    --instance "$INST" 2>&1); rc=$?
+check "the record holds only the seven documented fields: no schema, no top-level instance" \
+    '[ "$rc" -eq 0 ] && [ "$(jq -r "keys | join(\" \")" "$SHAPE")" = "brief files protects resumed_at unit written_at written_by" ]'
+check "brief holds key and koto_session, and no written_at" \
+    '[ "$(jq -r ".brief | keys | join(\" \")" "$SHAPE")" = "key koto_session" ]'
+check "each file holds bytes, inline, path and sha256" \
+    '[ "$(jq -r ".files[] | keys | join(\" \")" "$SHAPE")" = "bytes inline path sha256" ]'
+check "each file's path is absolute" '[[ "$(jq -r ".files[].path" "$SHAPE")" == /* ]]'
+check "protects holds transcript" 'jq -r ".protects[]" "$SHAPE" | grep -qx transcript'
+KEEP_DOC=$(sed -n '/^### The keep record$/,/^### Park and resume$/p' "$HERE/../references/handoff-brief.md")
+KEEP_FLAT=$(tr '\n' ' ' <<<"$KEEP_DOC")
+check "the guide says niwa can't read the record, and names niwa.keep/v1 as what niwa reads" \
+    'grep -q "niwa can.t read this record" <<<"$KEEP_FLAT" && grep -qF "niwa.keep/v1" <<<"$KEEP_FLAT"'
+# A tool's author builds a reader from the guide's example, so it has the
+# written record's fields.
+sed -n '/^```json$/,/^```$/p' <<<"$KEEP_DOC" | grep -v '^```' >"$B/guide-record.json"
+FIELDS='[keys, (.unit | keys), (.brief | keys), (.files[0] | keys)]'
+check "the guide's example has the written record's fields" \
+    '[ -n "$(jq -c "$FIELDS" "$SHAPE")" ] && [ "$(jq -c "$FIELDS" "$B/guide-record.json")" = "$(jq -c "$FIELDS" "$SHAPE")" ]'
+
+echo "== a record that declares another tool's format is refused =="
+mk_session run-schema || exit 1
+OTHER="$REC_DIR/other.json"
+printf '{"schema":"niwa.keep/v1","instance":"ws-1","protects":["instance"],"files":[]}\n' >"$OTHER"
+cp "$OTHER" "$B/other.json.before"
+OUT=$(WR_KS=run-schema wr --event park --reasoning "$SCR/reasoning.md" --keep-record "$OTHER" 2>&1); rc=$?
+check "write to a record with a schema field exits 1 naming the schema, no brief/ key" \
+    '[ "$rc" -eq 1 ] && grep -qF "niwa.keep/v1" <<<"$OUT" && no_brief_keys run-schema'
+check "  and leaves it byte-identical, with no lock" 'cmp -s "$OTHER" "$B/other.json.before" && [ ! -e "$OTHER.lock" ]'
+OUT=$(WR_KS=run-schema wr --event park --reasoning "$SCR/reasoning.md" 2>&1); rc=$?
+check "with no record path the same brief is stored" '[ "$rc" -eq 0 ] && kk context exists run-schema brief/brief.md >/dev/null'
+OUT=$(WR_KS=run-schema rs --keep-record "$OTHER" 2>&1); rc=$?
+check "resume on that record exits 1, the record and brief/resumed untouched" \
+    '[ "$rc" -eq 1 ] && cmp -s "$OTHER" "$B/other.json.before" && ! kk context exists run-schema brief/resumed >/dev/null'
 
 echo "== record paths that are refused write no brief/ key =="
 mk_session run-recref || exit 1
