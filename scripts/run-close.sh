@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# run-close.sh -- the end of a /work-on or /execute run: is the worktree
+# closed, and is the run-end brief written?
+#
+# Usage:
+#   scripts/run-close.sh baseline <session> [<from-session>]
+#   scripts/run-close.sh enter <session>
+#   scripts/run-close.sh check <session>
+#   scripts/run-close.sh write <session> <reasoning-file>
+#   scripts/run-close.sh brief <session>
+#
+# Run it from the run's worktree. It wraps closing-step.sh (stray files and
+# unpushed commits) and handoff-brief.sh (the brief), and adds what only the
+# run knows: what was in the worktree before the run opened, and which head CI
+# passed on. It deletes, commits and pushes nothing.
+#
+# baseline records, in the session's closing_baseline key, the head and every
+# stray or uncommitted file present as the run opens, so the end of the run
+# doesn't stop on files the run didn't make. The openers call it, only for a
+# session they just created: recorded on a resume, it would cover the run's
+# own leftovers. With <from-session>, a session that carries on another's
+# work copies that session's record instead; when that one has none, nothing
+# is recorded and every leftover counts.
+#
+# enter records, in closing_head, the head the remote branch has as the run
+# reaches its end (the upstream's commit, `none` without one, or HEAD when a
+# remote branch already holds it). It keeps a value already there, so ticking
+# again changes nothing; an empty value, which the route back to CI writes, is
+# recorded afresh.
+#
+# check is the gate. Each thing in the way is one line and one
+# ::koto-finding:: line:
+#   stray: <path>         a file git doesn't track or ignore
+#   uncommitted: <path>   a tracked file with a change that isn't committed
+#   unpushed: <commit>    a commit the remote branch doesn't have
+#   no-upstream: <branch> / detached:   nothing says where the commits went;
+#                         no-upstream is followed by an unpushed line per
+#                         commit that is only here
+# A leftover the baseline names is printed as `there before this run` and
+# doesn't stop it. no-upstream and detached stop it only when HEAD is on no
+# remote branch and moved since the run opened. With nothing in the way, a
+# head other than closing_head is head-moved: CI has not passed on it. A head
+# the run opened on is never head-moved, since the run committed nothing.
+#
+# A pull request merged at HEAD settles no-upstream and head-moved: a merge
+# often deletes the branch, and a squash leaves HEAD on no remote branch. gh is
+# asked only when one of the two would stop the run, and a read that fails
+# leaves the run stopped.
+#
+# write runs the same check, then `handoff-brief.sh write --event end` for the
+# session, and records the head the brief was written at in
+# closing_brief_head.
+#
+# brief is the second gate: the end brief is there and was written at HEAD,
+# and check still passes.
+#
+# A child run (session-role.sh) passes check and brief at once: its parent
+# owns the shared worktree, checks it, and writes the brief. A run whose
+# result_route is already_complete opened no pull request, so no head of its
+# has a CI result to hold it to.
+#
+# Exit codes:
+#   0  baseline, enter, write: done. check: closed. brief: written, at HEAD
+#   1  check, write: something is in the way, named. brief: not written, or
+#      written at another head. write: the brief was refused
+#   2  could not tell: git, koto or jq failed, or a usage error
+#   3  check: the head moved since CI passed. brief: check no longer passes
+#
+# bash 3.2.
+
+set -uo pipefail
+
+PROG=run-close.sh
+HERE=$(cd "$(dirname "$0")" && pwd)
+BASELINE_KEY=closing_baseline
+HEAD_KEY=closing_head
+BRIEF_HEAD_KEY=closing_brief_head
+BRIEF_KEY=brief/brief.md
+NL='
+'
+
+fault() {
+    printf '%s: %s\n' "$PROG" "$1" >&2
+    exit 2
+}
+
+usage() {
+    sed -n '6,10p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+}
+
+g() {
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
+}
+
+# clean <text>: control characters shown as ?, as closing-step.sh prints them.
+clean() {
+    printf '%s' "$1" | LC_ALL=C tr '[:cntrl:]' '?'
+}
+
+# get <key>: the key's value, empty when it isn't set. A session koto can't
+# read is a fault, never an unset key.
+get() {
+    local rc
+    koto context exists "$SESSION" "$1" >/dev/null
+    rc=$?
+    case "$rc" in
+        0) koto context get "$SESSION" "$1" ;;
+        1) return 0 ;;
+        *) return 2 ;;
+    esac
+}
+
+put() {
+    printf '%s\n' "$2" | koto context add "$SESSION" "$1" >/dev/null \
+        || fault "could not record $1 in session [$SESSION]"
+}
+
+# finding <rule> <message>
+finding() {
+    jq -rn --arg r "closing/$1" --arg m "$2" \
+        '"::koto-finding::" + ({rule_id: $r, level: "error", message: $m} | tojson)'
+}
+
+# leftovers: one line per thing in the worktree, from closing-step.sh plus the
+# tracked files it doesn't look at. Sets LEFT; faults when either can't tell.
+LEFT=""
+leftovers() {
+    local out rc rec path skip=0 tmp l
+    out=$("$HERE/closing-step.sh" "$TOP" 2>&1)
+    rc=$?
+    [ "$rc" -le 1 ] || fault "closing-step.sh could not check the worktree: $out"
+    LEFT=""
+    while IFS= read -r l; do
+        case "$l" in
+            stray:*|detached:*|no-upstream:*|unpushed:*) LEFT="$LEFT$l$NL" ;;
+        esac
+    done <<EOF
+$out
+EOF
+    tmp=$(umask 077 && mktemp "${TMPDIR:-/tmp}/run-close.XXXXXX") || fault "cannot create a temporary file"
+    if ! g -C "$TOP" status --porcelain=v1 -z --untracked-files=no >"$tmp"; then
+        rm -f -- "$tmp"
+        fault "git status failed in [$TOP]"
+    fi
+    # -z writes a rename as two records, the new path then the old one.
+    while IFS= read -r -d '' rec; do
+        if [ "$skip" -eq 1 ]; then
+            skip=0
+            continue
+        fi
+        path="${rec:3}"
+        case "${rec:0:2}" in
+            *R*|*C*) skip=1 ;;
+        esac
+        LEFT="${LEFT}uncommitted: $(clean "$path")$NL"
+    done <"$tmp"
+    rm -f -- "$tmp"
+}
+
+# on_remote: a remote branch already holds HEAD, so no commit is only here.
+on_remote() {
+    [ -n "$(g branch -r --contains HEAD 2>/dev/null)" ]
+}
+
+# merged_here: a pull request from this branch was merged at HEAD. Asked once;
+# MERGED holds the head of each pull request merged from the branch.
+MERGED=""
+ASKED=0
+merged_here() {
+    local branch
+    if [ "$ASKED" -eq 0 ]; then
+        ASKED=1
+        branch=$(g symbolic-ref --quiet --short HEAD) || return 1
+        MERGED=$(gh pr list --head "$branch" --state merged --json headRefOid --jq '.[].headRefOid') || MERGED=""
+    fi
+    grep -qxF -- "$HEAD" <<<"$MERGED"
+}
+
+# only_here: one `unpushed:` line per commit that no remote branch has and no
+# merged pull request held. With no upstream, closing-step.sh names none.
+only_here() {
+    local oid out l
+    local not=(--remotes)
+    while IFS= read -r oid; do
+        [[ "$oid" =~ ^[0-9a-f]+$ ]] || continue
+        if g cat-file -e "$oid^{commit}" 2>/dev/null; then not+=("$oid"); fi
+    done <<<"$MERGED"
+    out=$(g log --format='%H %s' HEAD --not "${not[@]}") || fault "git log failed in [$TOP]"
+    while IFS= read -r l; do
+        [ -z "$l" ] || printf 'unpushed: %s\n' "$(clean "$l")"
+    done <<<"$out"
+}
+
+# closed: run the check. Sets FOUND to what is in the way, prints what the
+# baseline excuses, and returns 0, 1 or 3 (see the header).
+FOUND=""
+closed() {
+    local base l at route unmoved=0
+    FOUND=""
+    leftovers
+    base=$(get "$BASELINE_KEY") || fault "could not read $BASELINE_KEY in session [$SESSION]"
+    if grep -qxF -- "head: $HEAD" <<<"$base"; then unmoved=1; fi
+    if [ -n "$LEFT" ]; then
+        while IFS= read -r l; do
+            case "$l" in
+                "") continue ;;
+                stray:*|uncommitted:*)
+                    if grep -qxF -- "$l" <<<"$base"; then
+                        printf 'there before this run: %s\n' "$l"
+                        continue
+                    fi
+                    ;;
+                *)
+                    if [ "$unmoved" -eq 1 ]; then
+                        printf 'there before this run: %s\n' "$l"
+                        continue
+                    fi
+                    case "$l" in
+                        no-upstream:*|detached:*) on_remote && continue ;;
+                    esac
+                    case "$l" in
+                        no-upstream:*)
+                            merged_here && continue
+                            l="$l$NL$(only_here)" || exit 2
+                            ;;
+                    esac
+                    ;;
+            esac
+            FOUND="$FOUND$l$NL"
+        done <<EOF
+$LEFT
+EOF
+        [ -z "$FOUND" ] || return 1
+    fi
+    route=$(get result_route) || fault "could not read result_route in session [$SESSION]"
+    [ "$route" != already_complete ] || return 0
+    at=$(get "$HEAD_KEY") || fault "could not read $HEAD_KEY in session [$SESSION]"
+    if [ -n "$at" ] && [ "$at" != "$HEAD" ] && [ "$unmoved" -eq 0 ] && ! merged_here; then
+        FOUND="head-moved: HEAD is $HEAD, and the run reached its end on $at$NL"
+        return 3
+    fi
+    return 0
+}
+
+# report <findings 0|1>: FOUND, as lines and, for a gate, as findings.
+report() {
+    local l
+    while IFS= read -r l; do
+        [ -n "$l" ] || continue
+        printf '%s\n' "$l"
+        [ "$1" -eq 0 ] || finding "${l%%:*}" "$l"
+    done <<EOF
+$FOUND
+EOF
+}
+
+# is_child: true for a child run. session-role.sh answers child, on stderr
+# too, when it can't tell; here that must hold the run, not pass it.
+is_child() {
+    local err role l
+    err=$(umask 077 && mktemp "${TMPDIR:-/tmp}/run-close.XXXXXX") || fault "cannot create a temporary file"
+    role=$("$HERE/../skills/work-on/scripts/session-role.sh" "$SESSION" 2>"$err")
+    if [ "$role" != root ] && [ -s "$err" ]; then
+        l=$(cat "$err")
+        rm -f -- "$err"
+        fault "$l"
+    fi
+    rm -f -- "$err"
+    [ "$role" = child ]
+}
+
+MODE="${1:-}"
+SESSION="${2:-}"
+[ -n "$SESSION" ] || usage
+case "$MODE" in
+    baseline) [ "$#" -le 3 ] || usage ;;
+    write)    [ "$#" -eq 3 ] || usage ;;
+    enter|check|brief) [ "$#" -eq 2 ] || usage ;;
+    *) usage ;;
+esac
+for t in koto git jq; do
+    command -v "$t" >/dev/null || fault "$t is not on PATH"
+done
+
+if [ "$MODE" = baseline ] && [ -n "${3:-}" ]; then
+    TO=$SESSION
+    SESSION=$3
+    base=$(get "$BASELINE_KEY") || fault "could not read $BASELINE_KEY in session [$SESSION]"
+    SESSION=$TO
+    [ -z "$base" ] || put "$BASELINE_KEY" "$base"
+    exit 0
+fi
+
+TOP=$(g rev-parse --show-toplevel) || fault "not inside a git work tree"
+HEAD=$(g rev-parse HEAD) || fault "HEAD has no commit"
+
+case "$MODE" in
+    baseline)
+        leftovers
+        put "$BASELINE_KEY" "head: $HEAD$NL$(grep -E '^(stray|uncommitted): ' <<<"$LEFT")"
+        ;;
+    enter)
+        at=$(get "$HEAD_KEY") || fault "could not read $HEAD_KEY in session [$SESSION]"
+        [ -z "$at" ] || exit 0
+        if ! at=$(g rev-parse --verify --quiet '@{u}'); then
+            if on_remote; then at=$HEAD; else at=none; fi
+        fi
+        put "$HEAD_KEY" "$at"
+        ;;
+    check)
+        if is_child; then
+            echo "closing=not-ours (a child run: its parent checks the shared worktree)"
+            exit 0
+        fi
+        closed
+        rc=$?
+        report 1
+        [ "$rc" -ne 0 ] || echo "closing=pass"
+        exit "$rc"
+        ;;
+    write)
+        closed
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            echo "$PROG: the worktree isn't closed, so no brief was written" >&2
+            report 0
+            exit 1
+        fi
+        KOTO_SESSION="$SESSION" "$HERE/handoff-brief.sh" write --reasoning "$3" --event end || exit $?
+        put "$BRIEF_HEAD_KEY" "$HEAD"
+        ;;
+    brief)
+        if is_child; then
+            echo "brief=not-ours (a child run: its parent writes the brief)"
+            exit 0
+        fi
+        closed
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            report 1
+            exit 3
+        fi
+        brief=$(get "$BRIEF_KEY") || fault "could not read $BRIEF_KEY in session [$SESSION]"
+        at=$(get "$BRIEF_HEAD_KEY") || fault "could not read $BRIEF_HEAD_KEY in session [$SESSION]"
+        if ! grep -qx 'event: end' <<<"${brief%%"$NL## "*}"; then
+            finding brief-missing "the run-end brief is not written yet"
+            exit 1
+        fi
+        if [ "$at" != "$HEAD" ]; then
+            finding brief-stale "the run-end brief was written at ${at:-no recorded head}, and HEAD is $HEAD: write it again"
+            exit 1
+        fi
+        echo "brief=written"
+        ;;
+esac
+exit 0

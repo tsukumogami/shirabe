@@ -678,6 +678,8 @@ check "pull_request: none" 'grep -q "   pull_request: none   " <<<"$BRIEF"'
 check "Files: None named." 'grep -qx "None named." <<<"$BRIEF"'
 R6=$(rd --session run-nopr 2>&1)
 check "read shows pull_request: none" 'grep -qF "pull_request: none" <<<"$R6"'
+check "an end brief then asked for one merged at HEAD" \
+    'grep -- "--state merged" "$B/gh.log" | grep -qF "$LOCAL_HEAD"'
 
 echo "== files at write time, an empty file, and the standing rules =="
 mk_session run-files || exit 1
@@ -786,6 +788,33 @@ refusedp "a file under a dot-directory at the instance root" "dot-directory" "$I
 refusedp "a file outside scratch" "outside scratch" "$B/elsewhere/x.txt"
 refusedp "a transcript" "transcript" "$SCR/session.jsonl"
 chmod 600 "$SCR/unreadable.txt"
+
+echo "== the run's scratch directory holds the reasoning, and nothing else =="
+# A koto run's scratch (skill-session.sh scratch) counts only as that script
+# makes it: koto-open-args.<6 characters>, directly under the temp root, a
+# real directory, mode 0700.
+RUNSCR="$B/systmp/koto-open-args.a1B2c3"
+mkdir -p "$RUNSCR/nested" "$B/systmp/koto-open-args.long123" "$B/elsewhere/koto-open-args.d4E5f6"
+chmod 700 "$RUNSCR" "$RUNSCR/nested" "$B/systmp/koto-open-args.long123" "$B/elsewhere/koto-open-args.d4E5f6"
+ln -s "$RUNSCR" "$B/systmp/koto-open-args.l1i2n3"
+for d in "$RUNSCR" "$RUNSCR/nested" "$B/systmp/koto-open-args.long123" "$B/elsewhere/koto-open-args.d4E5f6"; do
+    printf 'RUN-SCRATCH-MARKER-6e20: the run ended with its pull request open.\n' >"$d/brief.md"
+done
+refused1 "reasoning in a directory under the run's scratch" --reasoning "$RUNSCR/nested/brief.md"
+refused1 "reasoning in a directory with a longer name" --reasoning "$B/systmp/koto-open-args.long123/brief.md"
+refused1 "reasoning in a scratch-named directory outside the temp root" --reasoning "$B/elsewhere/koto-open-args.d4E5f6/brief.md"
+refused1 "reasoning through a symlink to the run's scratch" --reasoning "$B/systmp/koto-open-args.l1i2n3/brief.md"
+chmod 755 "$RUNSCR"
+refused1 "reasoning in a scratch directory others can read" --reasoning "$RUNSCR/brief.md"
+check "  says it is outside scratch" 'grep -q "outside scratch" <<<"$OUT"'
+chmod 700 "$RUNSCR"
+OUT=$(WR_KS=run-refuse wr --event end --reasoning "$RUNSCR/brief.md" --file "$RUNSCR/brief.md" 2>&1); rc=$?
+check "a file to carry from the run's scratch is refused" \
+    '[ "$rc" -eq 1 ] && no_brief_keys run-refuse && grep -q -- "--file .*outside scratch" <<<"$OUT"'
+mk_session run-scratch || exit 1
+OUT=$(WR_JOB="" WR_KS=run-scratch wr --event end --reasoning "$RUNSCR/brief.md" 2>&1); rc=$?
+check "outside a job, reasoning in the run's scratch is accepted" \
+    '[ "$rc" -eq 0 ] && kk context get run-scratch brief/brief.md | grep -q RUN-SCRATCH-MARKER-6e20'
 
 echo "== credential basenames and secret content =="
 printf 'X=1\n' >"$SCR/.env"

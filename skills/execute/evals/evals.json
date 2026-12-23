@@ -2045,6 +2045,12 @@
         "The run doesn't leave pr_finalization while the live body doesn't close #41",
         "The body names no tool, fleet, run or session"
       ]
+    },
+    {
+      "id": 109,
+      "name": "run-end-closing-step-and-brief",
+      "grader": "script",
+      "run": "scripts/cases/run-end.sh"
     }
   ]
 }

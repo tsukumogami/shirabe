@@ -364,7 +364,10 @@ compile() { koto template compile "$@" 2>/dev/null | tail -1; }
 holds() { jq -e "$2" "$1" >/dev/null 2>&1; }
 
 CHECKS=(
-"the states are exactly the envelope's nine|.states | keys == [\"coord_loop\",\"coord_merge_confirm\",\"coord_setup\",\"coord_verdict\",\"done_blocked\",\"done_error\",\"merged\",\"paused_awaiting_merges\",\"ready_awaiting_merge\"]"
+"the states are exactly the envelope's nine and the closing two|.states | keys == [\"closing_check\",\"coord_loop\",\"coord_merge_confirm\",\"coord_setup\",\"coord_verdict\",\"done_blocked\",\"done_error\",\"merged\",\"paused_awaiting_merges\",\"ready_awaiting_merge\",\"run_brief\"]"
+"a ready verdict goes to closing_check, and nothing else enters it but run_brief|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"closing_check\") | \$s] | sort == [\"coord_verdict\",\"run_brief\"]"
+"ready_awaiting_merge is entered only from run_brief and coord_merge_confirm|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"ready_awaiting_merge\") | \$s] | unique == [\"coord_merge_confirm\",\"run_brief\"]"
+"no closing gate can be overridden|[.states.closing_check.gates[], .states.run_brief.gates[]] | length == 3 and all(.overridable == false)"
 "coord_setup is the initial state|.initial_state == \"coord_setup\""
 "no done_refused state is declared|.states | has(\"done_refused\") | not"
 "merged, ready_awaiting_merge, and paused_awaiting_merges are non-failure terminals|[.states.merged, .states.ready_awaiting_merge, .states.paused_awaiting_merges] | all(. != null and .terminal == true and ((.failure // false) == false))"

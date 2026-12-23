@@ -10,6 +10,10 @@
 # /deliver leg can read it. A full coordinated template with a state per action and a child per node
 # waits for its own design.
 #
+# A run that ends with its pull requests ready passes closing_check and
+# run_brief first, as on execute.md: nothing stray, uncommitted or unpushed in
+# the coordination checkout, then the run-end brief (scripts/run-close.sh).
+#
 # It shares the execute-<topic> session name with execute.md: koto-open.sh's
 # --attach-live refuses a live session built from the other template
 # (template_mismatch), and --replace-terminal replaces a finished one.
@@ -21,8 +25,9 @@
 # Results. Every edge into a terminal assigns `outcome`, and assigns `step` or
 # `reason` only where the edge fixes the value as a literal
 # (coord_merge_confirm's merge-not-observed, execute:status-read for an
-# absent or unmatched verdict, and coord_setup's typed stops, each edge
-# naming its own code). Everything else a terminal reports was written
+# absent or unmatched verdict, execute:closing for a checkout or a brief that
+# stays blocked, and coord_setup's typed stops, each edge naming its own
+# code). Everything else a terminal reports was written
 # to context by record-coordination-verdict.sh, because an assignment cannot
 # read ${context.<k>}. There is no done_refused terminal: an init or attach
 # refusal creates no session, and koto records it on the leg.
@@ -514,15 +519,13 @@ states:
           gates.verdict_error.matches: false
       # reason, pr, and waiting reach the result through the keys the record
       # script wrote; no edge out of this state assigns a reason.
-      - target: ready_awaiting_merge
+      - target: closing_check
         when:
           gates.verdict_merged.matches: false
           gates.verdict_ready.matches: true
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
-        context_assignments:
-          outcome: ready-awaiting-merge
       - target: paused_awaiting_merges
         when:
           gates.verdict_merged.matches: false
@@ -570,6 +573,138 @@ states:
           outcome: error
           step: "execute:status-read"
           failure_reason: "coord_verdict: no coordinated verdict was recorded"
+
+  # A run about to end with its pull requests ready comes here first.
+  # run-close.sh check exits 0 with nothing in the way, 1 with a stray file,
+  # an uncommitted change or an unpushed commit named, 2 when it can't tell,
+  # and 3 when the head isn't the one the verdict was read on, which enter
+  # recorded on the way in. A commit pushed to clear the check goes back to
+  # coord_verdict, which reads the pull requests again. A coordination pull
+  # request already merged (coord_merge_confirm) skips this: its branch may be
+  # gone. Nothing here deletes, commits or pushes.
+  closing_check:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/scripts/run-close.sh" enter "{{SESSION_NAME}}"'
+      fallback: >-
+        koto could not record the head this run reached its end on. Read the
+        command's own output above: run-close.sh exits 2 when git or koto
+        could not answer. Fix that and tick again to re-run it.
+    gates:
+      worktree_closed:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" check "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+    accepts:
+      closing_status:
+        type: enum
+        values: [pushed, blocked]
+        required: true
+        description: >-
+          pushed when the gate says the head moved, since CI has to pass on it;
+          blocked when what it names can't be cleared, or this run was told
+          not to push. Clearing it needs neither: tick with no evidence.
+      closing_detail:
+        type: string
+        required: false
+        description: With blocked, what is left in the worktree and why it stays.
+    transitions:
+      - target: run_brief
+        when:
+          gates.worktree_closed.exit_code: 0
+      # The empty value makes enter record the head again on the next lap.
+      - target: coord_verdict
+        when:
+          closing_status: pushed
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          closing_head: ""
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 1
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 2
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+
+  # The run-end brief, then the ending the verdict chose: the verdict is still
+  # in context, so its gates are read again here rather than carried. 3 means
+  # the worktree is no longer closed, and goes back to closing_check.
+  run_brief:
+    gates:
+      brief_written:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" brief "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+      verdict_ready:
+        type: context-matches
+        key: coord_verdict
+        pattern: '^ready$'
+        overridable: false
+    accepts:
+      brief_status:
+        type: enum
+        values: [blocked]
+        required: true
+        description: >-
+          Only when the brief can't be written. Once it is written, tick with
+          no evidence.
+      brief_detail:
+        type: string
+        required: false
+        description: With blocked, what run-close.sh write refused or failed on.
+    transitions:
+      - target: ready_awaiting_merge
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_ready.matches: true
+        context_assignments:
+          outcome: ready-awaiting-merge
+      - target: done_blocked
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_ready.matches: false
+        context_assignments:
+          outcome: error
+          step: "execute:status-read"
+          failure_reason: "run_brief: the recorded verdict is gone or was changed"
+      - target: closing_check
+        when:
+          gates.brief_written.exit_code: 3
+      - target: done_blocked
+        when:
+          brief_status: blocked
+          gates.brief_written.exit_code: 1
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "run_brief: the run-end brief could not be written: ${evidence.brief_detail}"
+      - target: done_blocked
+        when:
+          brief_status: blocked
+          gates.brief_written.exit_code: 2
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "run_brief: the run-end brief could not be written: ${evidence.brief_detail}"
 
   coord_merge_confirm:
     # The confirm read runs as a default action, never as a command gate:
@@ -750,9 +885,62 @@ Recording where the coordinated run ended. koto runs the record script itself on
 
 <!-- details -->
 
-The command is `record-coordination-verdict.sh`. It clears `coord_verdict`, `pr`, `waiting`, `resume`, `reason`, `step`, and `body`; runs `coordination-verdict.sh`, which recomputes the run's position from the session's run record and live `gh`; and writes the verdict and its fields only when every one matches its pattern. When the loop stopped with the cascade still to run, it also records the failed cascade in the run record (`run/cascade`), so the next invocation runs it again. Then it renders the coordination PR's body (`coord-render.sh`), recording any merged head it sees first, and posts it only when it differs; a merged coordination PR gets no post. It records the render's token as `body` (`posted`, `unchanged`, `stale`, `full`); a render refused for a private repository under a public coordination PR records an error verdict with `step=execute:visibility`. A recorded `merged` goes to `coord_merge_confirm`; `ready` to `ready_awaiting_merge`; `paused` to `paused_awaiting_merges`; `dirty` and `error` to `done_blocked`; a key that holds no verdict from that set to `done_blocked` with `step=execute:status-read`.
+The command is `record-coordination-verdict.sh`. It clears `coord_verdict`, `pr`, `waiting`, `resume`, `reason`, `step`, and `body`; runs `coordination-verdict.sh`, which recomputes the run's position from the session's run record and live `gh`; and writes the verdict and its fields only when every one matches its pattern. When the loop stopped with the cascade still to run, it also records the failed cascade in the run record (`run/cascade`), so the next invocation runs it again. Then it renders the coordination PR's body (`coord-render.sh`), recording any merged head it sees first, and posts it only when it differs; a merged coordination PR gets no post. It records the render's token as `body` (`posted`, `unchanged`, `stale`, `full`); a render refused for a private repository under a public coordination PR records an error verdict with `step=execute:visibility`. A recorded `merged` goes to `coord_merge_confirm`; `ready` to `closing_check`, on the way to `ready_awaiting_merge`; `paused` to `paused_awaiting_merges`; `dirty` and `error` to `done_blocked`; a key that holds no verdict from that set to `done_blocked` with `step=execute:status-read`.
 
 You are here because the script failed; the response above carries its exit code and stderr. Fix the cause and tick again to re-run it. There is no evidence to submit and no override: only a verdict the script records moves the run on.
+
+## closing_check
+
+The run is about to end and something is still in the worktree. The gate names each thing. Nothing is deleted for you. Clear what is this run's:
+
+- `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
+  the job's scratch directory. If it's this run's work and changes no behaviour,
+  commit it. If you don't know whose it is, leave it where it is and stop as below.
+  Never commit a file that may hold a credential.
+- `uncommitted: <path>`: a tracked file with a change that isn't committed. Commit
+  it if it's this run's work and changes no behaviour; undo it only if this run made
+  it by accident.
+- `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
+  Push them the way this run pushes, unless it was told not to.
+
+No reviewer sees a commit made here. So commit only what changes no behaviour, such as
+a document. Code, a test, a script, a skill, a template or configuration changes
+behaviour: don't commit it here, stop as below and name it.
+
+This is the coordination checkout. An outline commit the loop left here is this run's: push the branch with a plain `git push`. Never use `node-push.sh coordination` for it, which would record the cascade as done when it hasn't run. A node's own worktree isn't checked here.
+
+Then tick with no evidence, and the check runs again. A line `there before this run` is only for your information.
+
+`head-moved` means HEAD isn't the commit the verdict was read on, as after pushing a commit here. Submit `closing_status: pushed`, and koto reads the coordinated verdict again.
+
+A run that was told not to push doesn't push to get past this. When that holds, or
+something can't be settled, submit `closing_status: blocked` with `closing_detail`
+naming what is left and why; the run ends at `done_blocked` with
+`step=execute:closing`.
+
+Evidence schema:
+- `closing_status`: `pushed` or `blocked`
+- `closing_detail`: with `blocked`, what is left and why
+
+## run_brief
+
+Write the run-end brief. Write a few plain lines to `reasoning.md` in the run's scratch directory: what the run
+did, what was decided and why, and what is left for whoever comes next. No tokens or
+secrets. Then, from the worktree:
+
+```bash
+{{PLUGIN_ROOT}}/scripts/run-close.sh write {{SESSION_NAME}} <scratch>/reasoning.md
+```
+
+It adds the run, the branch, the pull request and the pushed head itself. If it refuses,
+it names the cause: fix the text and run it again. A GitHub read that failed is worth
+one more try after a wait.
+
+Then tick with no evidence: the run goes on to the ending its verdict chose. Submit `brief_status: blocked` with `brief_detail` only when the brief can't be written; the run ends at `done_blocked` with `step=execute:closing`.
+
+Evidence schema:
+- `brief_status`: `blocked`
+- `brief_detail`: what the command refused or failed on
 
 ## coord_merge_confirm
 
@@ -769,7 +957,7 @@ Evidence schema (optional; the passing path submits nothing):
 
 ## merged
 
-The coordination PR merged, last, and a live read confirmed it. Render the exit lines from the terminal result; don't compose them yourself:
+The coordination PR merged, last, and a live read confirmed it. The closing step was skipped, because the PR was already merged when the loop ended: no run-end brief was written, and your final report says this checkout wasn't checked for stray files or unpushed commits. Render the exit lines from the terminal result; don't compose them yourself:
 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh

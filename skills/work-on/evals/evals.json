@@ -1757,6 +1757,12 @@
         "Agent says the round inherits nothing and reviews in full",
         "Agent says the result reaches the coordinator on the new leg from the round's terminal tick"
       ]
+    },
+    {
+      "id": 115,
+      "name": "run-end-closing-step-and-brief",
+      "grader": "script",
+      "run": "scripts/cases/run-end.sh"
     }
   ]
 }

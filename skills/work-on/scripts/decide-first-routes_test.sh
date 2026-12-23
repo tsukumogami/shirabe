@@ -18,7 +18,7 @@
 #                   assigning decide_origin; decide_first
 #                   resumes to each of the seven covered states on its
 #                   decide_from code, stops to done_blocked (10 to 12) or
-#                   validation_exit (13 to 15), has no stop from
+#                   exit_closing (13 to 15), has no stop from
 #                   deferral_approval, goes to waiting_record only on raised
 #                   with attempt_recorded 3, and resumes only on decide_laps
 #                   0; waiting_record records decide_question and ends at
@@ -327,8 +327,8 @@ have=$(q '[.states | to_entries[] | select(.key != "waiting_record") | .key as $
     && pass "decide_first resumes to each covered state on its decide_from code" \
     || fail "resume edges: [$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "resume")]')]"
 [ "$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "stop") | "\(.when["gates.decide_from.exit_code"])>\(.target)"] | sort | join(",")')" \
-    = "10>release_issue,11>release_issue,12>release_issue,13>validation_exit,14>validation_exit,15>validation_exit" ] \
-    && pass "decide_first stops at the old exit for 10 to 15 (10 to 12 through release_issue, the hand-back before done_blocked), and has no stop from deferral_approval" \
+    = "10>release_issue,11>release_issue,12>release_issue,13>exit_closing,14>exit_closing,15>exit_closing" ] \
+    && pass "decide_first stops at the old exit for 10 to 15 (10 to 12 through release_issue, the hand-back before done_blocked, 13 to 15 through exit_closing, the closing step before validation_exit), and has no stop from deferral_approval" \
     || fail "stop edges: [$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "stop")]')]"
 [ "$(q '[.states.decide_first.transitions[] | select(.target == "waiting_record") | .when | to_entries | map("\(.key)=\(.value)") | join("+")] | join(",")')" \
     = "decide_outcome=raised+gates.attempt_recorded.exit_code=3" ] \
@@ -433,13 +433,15 @@ else
 fi
 
 # Every edge into done_blocked and validation_exit, as <source>|<when>|<context
-# assignments>; on the branch, the ones decide_first adds are left out, and at
+# assignments>; on the branch, the ones decide_first adds are left out (and
+# exit_closing's, which stands between its stops and validation_exit), and at
 # the base the ten covered pairs are, so the two lists must be equal.
 terminal_edges() {
     jq -r --argjson exits "$(cat "$FIX/exits.json")" --arg drop "$2" '
         [$exits[] | "\(.origin)|\(.field)=\(.value)"] as $covered
         | .states | to_entries[] | .key as $s | .value.transitions[]?
         | select(.target == "done_blocked" or .target == "validation_exit")
+        | select($s != "exit_closing")
         | ((.when // {}) | to_entries
             | map(select($s != "deferral_approval" or .key != "gates.answer_cited.exit_code"))
             | map("\(.key)=\(.value)") | join("+")) as $w
@@ -655,6 +657,10 @@ while [ "$i" -lt "$n" ]; do
     expect_state "$label: an attempt for :1 does not let :2 leave" decide_first
     attempt "$S" --result decided --chosen "stop here" --state "$origin:2"
     tick "$S" '{"decide_outcome":"decided","decided_next":"stop"}'
+    # A stop at validation_exit passes the closing step first, and this
+    # suite's checkout has no upstream, so the run holds there
+    # (scripts/run-close_test.sh drives it on).
+    [ "$old" != validation_exit ] || old=exit_closing
     expect_state "$label: decided and stop takes the old exit" "$old"
     if [ -n "$reason" ]; then
         [ "$(ctx "$S" failure_reason)" = "$reason" ] && pass "$label: done_blocked keeps the exit's failure_reason" || fail "$label: failure_reason at the stop is [$(ctx "$S" failure_reason)]"
@@ -729,6 +735,9 @@ if reach "$S" deferral_approval; then
         && ! koto status "$S-r2" > /dev/null 2>"$WORKDIR/status.err" \
         && pass "--continue-waiting under a different dispatcher is refused and opens no successor" \
         || fail "--continue-waiting --dispatched-by scratch exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
+    BASELINE=$'head: 1111111111111111111111111111111111111111\nstray: there-before.txt'
+    printf '%s\n' "$BASELINE" | koto context add "$S" closing_baseline > "$WORKDIR/ctx.out" 2>"$WORKDIR/ctx.err" \
+        || fail "could not record closing_baseline in $S: $(cat "$WORKDIR/ctx.out" "$WORKDIR/ctx.err")"
     toks '["x"]'
     bash "$OPEN" --workflow "$S" --var ISSUE_NUMBER=2 --var ARTIFACT_PREFIX=issue_2 --var ISSUE_TYPE=task --var VERIFICATION=hosted-ci \
         --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --dispatched-by manager --continue-waiting "$TOKS" > "$WORKDIR/cont.out" 2>"$WORKDIR/cont.err"
@@ -736,6 +745,9 @@ if reach "$S" deferral_approval; then
     SUCC=$(sed -n 's/^session=//p' "$WORKDIR/cont.out")
     [ "$RC" = 0 ] && grep -qx "opened=continued" "$WORKDIR/cont.out" && [ "$SUCC" = "$S-r2" ] \
         && pass "once answered, --continue-waiting opens $S-r2" || fail "--continue-waiting exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
+    [ "$(ctx "$SUCC" closing_baseline)" = "$BASELINE" ] \
+        && pass "the successor is held to what the worktree had before the run it continues" \
+        || fail "the successor's closing_baseline is [$(ctx "$SUCC" closing_baseline)]"
     tick "$SUCC"
     expect_state "the successor waits at resume_waiting until the answer is cited" resume_waiting
     case "$(gate_stdout decide_resume)" in *"is not cited yet"*) pass "decide_resume names the answer to cite" ;; *) fail "decide_resume printed [$(gate_stdout decide_resume)]" ;; esac
@@ -978,7 +990,7 @@ if reach "$S" task_validation; then
     case "$(gate_stdout decide_laps)" in *"resume is refused"*) pass "decide_laps says resume is refused" ;;
         *) fail "decide_laps printed [$(gate_stdout decide_laps)]" ;; esac
     tick "$S" '{"decide_outcome":"decided","decided_next":"stop"}'
-    expect_state "the fourth arrival stops at the old exit" validation_exit
+    expect_state "the fourth arrival stops on the way to the old exit" exit_closing
 fi
 
 # ==============================================================================

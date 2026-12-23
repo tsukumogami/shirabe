@@ -13,7 +13,8 @@
 #
 # It reads these context keys of the session:
 #   result_route    `done` or `already_complete`, written by the edge that
-#                   sent the run to result_report
+#                   sent the run to closing_check, in front of
+#                   result_report
 #   result_outcome  `pr_ready` (route done) or `already_complete` (route
 #                   already_complete)
 #   result_step     1 to 120 characters

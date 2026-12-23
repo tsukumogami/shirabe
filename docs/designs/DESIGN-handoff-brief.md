@@ -632,8 +632,12 @@ Resolved inline.
 
 R9 orders the closing step before the brief; R22 forbids a second format.
 
-Key assumption: placement inside a work-on run stays held while the design for
-#1230 is in progress (R24).
+Placement inside a run came later, with #3001 (R24): `scripts/run-close.sh`
+wraps both scripts, and `closing_check` with a brief gate behind it sits in
+front of each ending a finished /work-on or /execute run can reach. Blocked
+endings get no brief: the result already carries the reason, and a brief there
+would describe a worktree the closing step had just refused. The endings
+without one are listed in `references/handoff-brief.md`.
 
 #### Chosen: a separate closing-step script and four fixed sections
 
@@ -882,7 +886,8 @@ hand.
 
 `handoff-brief.sh` with `write`, `read`, `resume` and `note`;
 `closing-step.sh`; their tests; and `references/handoff-brief.md` with both
-limits by name and value. None of it is placed in a work-on run (R24).
+limits by name and value. This phase placed none of it in a run; #3001 did
+(R24).
 
 ### Phase 3: The hooks, the reader and the thrash check
 

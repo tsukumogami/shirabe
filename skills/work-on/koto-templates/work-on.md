@@ -611,6 +611,67 @@ states:
           decide_origin: task_validation
           failure_reason: "task_validation exit: ${evidence.rationale}"
 
+  # The same two checks in front of validation_exit, the ending of a run that
+  # found its task not worth doing: it is a success, so it leaves a brief. No
+  # head was watched by CI on this path, so run-close.sh never answers 3 for a
+  # moved head. koto can't copy a context key into an assignment, so a stop here
+  # takes the verdict from closing_detail, which the directive asks for.
+  exit_closing:
+    gates:
+      worktree_closed:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" check "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+      brief_written:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" brief "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+    accepts:
+      closing_status:
+        type: enum
+        values: [blocked]
+        required: true
+        description: >-
+          blocked when what the gate names can't be cleared, or this run was
+          told not to push. Clearing it needs nothing: tick with no evidence.
+      closing_detail:
+        type: string
+        required: false
+        description: With blocked, what is left in the worktree and why it stays.
+    transitions:
+      - target: validation_exit
+        when:
+          gates.worktree_closed.exit_code: 0
+          gates.brief_written.exit_code: 0
+      - target: release_issue
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 1
+        context_assignments:
+          failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
+      - target: release_issue
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 2
+        context_assignments:
+          failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
+      - target: release_issue
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 0
+          gates.brief_written.exit_code: 1
+        context_assignments:
+          failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
+      - target: release_issue
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 0
+          gates.brief_written.exit_code: 2
+        context_assignments:
+          failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
+
   validation_exit:
     terminal: true
     result:
@@ -1104,7 +1165,7 @@ states:
           plan_outcome: plan_ready
           gates.plan_artifact.exists: true
       # Through result_report, where the run states its leg result's fields.
-      - target: result_report
+      - target: closing_check
         when:
           plan_outcome: already_complete
         context_assignments:
@@ -3686,19 +3747,19 @@ states:
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 12
-      - target: validation_exit
+      - target: exit_closing
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 13
-      - target: validation_exit
+      - target: exit_closing
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 14
-      - target: validation_exit
+      - target: exit_closing
         when:
           decide_outcome: decided
           decided_next: stop
@@ -4752,10 +4813,17 @@ states:
     # finder is simply not found, the gate exits 127, koto discards its output,
     # and the run holds with no diagnostic. With it, a plugin root that does not
     # resolve fails closed to exit 2 and stops loudly at done_blocked.
+    #
+    # closing_check can send a run back through ci_monitor, so this state can
+    # be entered twice. result_route is this run's own record: only the edges
+    # of a first pass that found no anchor, or whose cascade was verified,
+    # write `done`. The second pass then has nothing to cascade: a PLAN named
+    # in PLAN_DOC is deleted by then, which the finder would read as a caller's
+    # mistake (exit 2). A PLAN missing without that record still exits 2.
     gates:
       anchor_present:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/find-anchor-plan.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/find-anchor-plan.sh" "{{ISSUE_NUMBER}}" "{{PLAN_DOC}}"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/find-anchor-plan.sh" || exit 2; [ "$(koto context get "{{SESSION_NAME}}" result_route 2>/dev/null)" != "done" ] || exit 1; "{{PLUGIN_ROOT}}/skills/work-on/scripts/find-anchor-plan.sh" "{{ISSUE_NUMBER}}" "{{PLAN_DOC}}"'
     accepts:
       anchor_note:
         type: string
@@ -4768,7 +4836,7 @@ states:
       - target: cascade_run
         when:
           gates.anchor_present.exit_code: 0
-      - target: result_report
+      - target: closing_check
         when:
           gates.anchor_present.exit_code: 1
         context_assignments:
@@ -4853,13 +4921,13 @@ states:
           cascade_status: partial
         context_assignments:
           failure_reason: "cascade_run: cascade reported partial: ${evidence.cascade_detail}"
-      - target: result_report
+      - target: closing_check
         when:
           cascade_status: completed
           post_state: verified
         context_assignments:
           result_route: done
-      - target: result_report
+      - target: closing_check
         when:
           cascade_status: skipped
           post_state: verified
@@ -4926,21 +4994,96 @@ states:
         context_assignments:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
 
+  # Every root run that finishes comes through here first. run-close.sh check
+  # exits 0 with nothing in the way, 1 with a stray file, an uncommitted
+  # change or an unpushed commit named, 2 when it can't tell, and 3 when the
+  # head isn't the one CI passed on, which enter recorded on the way in: a
+  # commit pushed to clear the check goes back through ci_monitor. Nothing
+  # here deletes, commits or pushes. A run that can't clear it, or was told
+  # not to push, ends at done_blocked with its reason, through release_issue.
+  closing_check:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/scripts/run-close.sh" enter "{{SESSION_NAME}}"'
+      fallback: >-
+        koto could not record the head this run reached its end on. Read the
+        command's own output above: run-close.sh exits 2 when git or koto
+        could not answer. Fix that and tick again to re-run it.
+    gates:
+      worktree_closed:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" check "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+    accepts:
+      closing_status:
+        type: enum
+        values: [pushed, blocked]
+        required: true
+        description: >-
+          pushed when the gate says the head moved, since CI has to pass on it;
+          blocked when what it names can't be cleared, or this run was told
+          not to push. Clearing it needs neither: tick with no evidence.
+      closing_detail:
+        type: string
+        required: false
+        description: With blocked, what is left in the worktree and why it stays.
+    transitions:
+      - target: result_report
+        when:
+          gates.worktree_closed.exit_code: 0
+      # The empty value makes enter record the head again on the next lap.
+      - target: ci_monitor
+        when:
+          closing_status: pushed
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          closing_head: ""
+      - target: release_issue
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 1
+        context_assignments:
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: release_issue
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 2
+        context_assignments:
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: release_issue
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+
   # A root run states its leg result's fields here before either success
   # terminal. koto refuses a submission that leaves out outcome, step or
   # reason; it has no length cap on a string, so result_check enforces the
   # caps, and the pull request a done run opened, before the terminal
   # resolves its result map from these keys. result_route was written by the
   # edge in: `done` from the cascade, `already_complete` from analysis.
+  #
+  # brief_written holds the submission until the run-end brief is there and
+  # was written at HEAD; 3 means the worktree is no longer closed, and goes
+  # back to closing_check. A brief that can't be written ends the run at
+  # done_blocked on outcome: blocked.
   result_report:
+    gates:
+      brief_written:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" brief "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
     accepts:
       outcome:
         type: enum
-        values: [pr_ready, already_complete]
+        values: [pr_ready, already_complete, blocked]
         required: true
         description: >-
           pr_ready when the run opened its pull request and CI passed;
-          already_complete when analysis found the issue already done.
+          already_complete when analysis found the issue already done;
+          blocked only when the run-end brief can't be written.
       step:
         type: string
         required: true
@@ -4963,6 +5106,7 @@ states:
       - target: result_check
         when:
           outcome: pr_ready
+          gates.brief_written.exit_code: 0
         context_assignments:
           result_outcome: "${evidence.outcome}"
           result_step: "${evidence.step}"
@@ -4972,12 +5116,28 @@ states:
       - target: result_check
         when:
           outcome: already_complete
+          gates.brief_written.exit_code: 0
         context_assignments:
           result_outcome: "${evidence.outcome}"
           result_step: "${evidence.step}"
           result_reason: "${evidence.reason}"
           result_artifact: "${evidence.artifact}"
           result_record: "${evidence.record}"
+      - target: closing_check
+        when:
+          gates.brief_written.exit_code: 3
+      - target: release_issue
+        when:
+          outcome: blocked
+          gates.brief_written.exit_code: 1
+        context_assignments:
+          failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
+      - target: release_issue
+        when:
+          outcome: blocked
+          gates.brief_written.exit_code: 2
+        context_assignments:
+          failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
 
   # result-fields.sh check: every cap holds, outcome matches the route, and a
   # done run names its pull request. 0 goes to done, 3 to
@@ -5239,6 +5399,47 @@ write a design doc).
 Evidence schema:
 - `verdict`: `proceed` or `exit`
 - `rationale`: reasoning behind your assessment
+
+## exit_closing
+
+The task stops here by its own verdict. Before it ends, the worktree has to be closed
+and the run-end brief written.
+
+When `worktree_closed` fails, it names each thing in the way. Clear what is this run's:
+
+- `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
+  the job's scratch directory. If it's this run's work and changes no behaviour,
+  commit it. If you don't know whose it is, leave it where it is and stop as below.
+  Never commit a file that may hold a credential.
+- `uncommitted: <path>`: a tracked file with a change that isn't committed. Commit
+  it if it's this run's work and changes no behaviour; undo it only if this run made
+  it by accident.
+- `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
+  Push them the way this run pushes, unless it was told not to.
+
+No reviewer sees a commit made here. So commit only what changes no behaviour, such as
+a document. Code, a test, a script, a skill, a template or configuration changes
+behaviour: don't commit it here, stop as below and name it.
+
+When `brief_written` fails, write the brief. Write a few plain lines to `reasoning.md` in the run's scratch directory: what the run
+did, what was decided and why, and what is left for whoever comes next. No tokens or
+secrets. Then, from the worktree:
+
+```bash
+{{PLUGIN_ROOT}}/scripts/run-close.sh write {{SESSION_NAME}} <scratch>/reasoning.md
+```
+
+It adds the run, the branch, the pull request and the pushed head itself. If it refuses,
+it names the cause: fix the text and run it again. A GitHub read that failed is worth
+one more try after a wait.
+
+Tick with no evidence after either.
+
+A run that was told not to push doesn't push to get past this. When that holds, or
+something can't be settled, submit `closing_status: blocked` with `closing_detail`
+naming what is left and why; the run ends at `done_blocked` with that
+reason. Start `closing_detail` with the verdict, which
+`koto context get {{SESSION_NAME}} failure_reason` prints: the stop replaces it.
 
 ## validation_exit
 
@@ -7009,14 +7210,57 @@ a follow-up commit or a revert rather than a reset. Inspect the `steps` array to
 tell which shape you have; the verdict alone does not say. A failed `push` left
 the commit in local history: fix its cause and run the same command again.
 
+## closing_check
+
+The run is done and something is still in the worktree. The gate names each thing.
+Nothing is deleted for you. Clear what is this run's:
+
+- `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
+  the job's scratch directory. If it's this run's work and changes no behaviour,
+  commit it. If you don't know whose it is, leave it where it is and stop as below.
+  Never commit a file that may hold a credential.
+- `uncommitted: <path>`: a tracked file with a change that isn't committed. Commit
+  it if it's this run's work and changes no behaviour; undo it only if this run made
+  it by accident.
+- `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
+  Push them the way this run pushes, unless it was told not to.
+
+No reviewer sees a commit made here. So commit only what changes no behaviour, such as
+a document. Code, a test, a script, a skill, a template or configuration changes
+behaviour: don't commit it here, stop as below and name it.
+
+Then tick with no evidence, and the check runs again. A line `there before this run`
+is only for your information.
+
+`head-moved` means HEAD isn't the commit CI passed on, as after pushing a commit here.
+Submit `closing_status: pushed`, and the run watches CI on it.
+
+A run that was told not to push doesn't push to get past this. When that holds, or
+something can't be settled, submit `closing_status: blocked` with `closing_detail`
+naming what is left and why; the run ends at `done_blocked` with that reason.
+
 ## result_report
 
-State the run's result. These fields become the result koto promotes onto a
+**Write the run-end brief first.** Write a few plain lines to `reasoning.md` in the run's scratch directory: what the run
+did, what was decided and why, and what is left for whoever comes next. No tokens or
+secrets. Then, from the worktree:
+
+```bash
+{{PLUGIN_ROOT}}/scripts/run-close.sh write {{SESSION_NAME}} <scratch>/reasoning.md
+```
+
+It adds the run, the branch, the pull request and the pushed head itself. If it refuses,
+it names the cause: fix the text and run it again. A GitHub read that failed is worth
+one more try after a wait.
+
+Then state the run's result. These fields become the result koto promotes onto a
 caller's leg, so a coordinator reads them from koto's record. Write the JSON to
 `evidence.json` in the run's scratch directory and tick with `--with-data @<file>`:
 
 - `outcome` (required): `pr_ready` when the run opened its pull request and CI
-  passed, `already_complete` when analysis found the issue already done.
+  passed, `already_complete` when analysis found the issue already done, `blocked`
+  only when the brief can't be written, with the cause as `reason`; that ends the run
+  at `done_blocked`.
 - `step` (required, at most 120 characters): the step the run ended on, such as
   `ci_green` or `analysis`.
 - `reason` (required, at most 500 characters): one plain sentence on why the run

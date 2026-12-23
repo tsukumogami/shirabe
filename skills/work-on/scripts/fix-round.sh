@@ -316,6 +316,11 @@ ARGS+=(--var "PLUGIN_ROOT=$PLUGIN_ROOT_SELF")
 
 koto "${ARGS[@]}" >/dev/null || die 2 "koto init $NAME failed"
 
+# What was in the worktree before the original run, for the round's own
+# closing step. Best effort: without it the round names those files as its own.
+bash "$PLUGIN_ROOT_SELF/scripts/run-close.sh" baseline "$NAME" "$ORIG" </dev/null >/dev/null 2>&1 \
+    || echo "fix-round: could not copy $ORIG's record of what the worktree held before it" >&2
+
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 jq -nc --arg from "$ORIG" --argjson round "$N" --arg base "$BASE" --argjson fresh "$FRESH" \
     '{from: $from, round: $round, base: $base} + (if $fresh == 1 then {fresh: true} else {} end)' | koto context add "$NAME" "$ROUND_KEY" >/dev/null \

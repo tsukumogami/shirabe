@@ -130,10 +130,11 @@ mkdir -p "$HOME"
 # only script that may spell it out.
 HV="SHIRABE_HELD""_PR"
 export "$HV=off"
-# not_fleet -- drop the fleet_id reads and writes an open makes once it is
-# open (fleet-id.sh ensure), from a koto call log; the cases below count the
-# other calls, and the fleet cases at the end assert on these.
-not_fleet() { grep -v ' fleet_id$'; }
+# not_records -- drop, from a koto call log, the two records an open makes once
+# it is open: the fleet id (fleet-id.sh ensure) and what the worktree held
+# (run-close.sh baseline). The cases below count the other calls, and the
+# engine-backed cases at the end assert on these.
+not_records() { grep -v -e ' fleet_id$' -e ' closing_baseline$'; }
 # task_validation's exit goes to decide_first, which lets the run stop only
 # with an attempt recorded for the arrival; decided_stop records one.
 . "$SCRIPT_DIR/fixtures/decide-first/testlib.sh"
@@ -466,7 +467,7 @@ plain_open() { # plain_open <json tokens> [opener args]...
         bash "$OPEN" "$@" "$TOKENS" 2>"$WORK/stderr")
     RC=$?
     ERR=$(cat "$WORK/stderr")
-    CALLS=$(not_fleet < "$WORK/stub.log")
+    CALLS=$(not_records < "$WORK/stub.log")
 }
 
 plain_open '["7"]' --workflow issue_7 --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7
@@ -638,7 +639,7 @@ for mode in bound-elsewhere unreadable; do
     # attaches, so the one koto call is its init.
     level_fail_open "$mode" '["7"]'
     if [ "$RC" -eq 0 ] && [ "$OUT" = "opened=new
-session=issue_7" ] && [ -z "$(grep -v '^init ' "$WORK/stub.log" | not_fleet)" ] && [ -n "$INITS" ] \
+session=issue_7" ] && [ -z "$(grep -v '^init ' "$WORK/stub.log" | not_records)" ] && [ -n "$INITS" ] \
         && [ ! -e "$(dirname "$TOKENS")" ]; then
         pass "a failing level read ($mode) without --koto-leg: never run; the plain open goes ahead"
     else
@@ -660,7 +661,7 @@ eq "a fix ledger under --koto-leg: no REVIEW_LEVEL with no level ledger" "<none>
     "$(jq -r '(map(select(.[0] == "REVIEW_LEVEL") | .[1]) | first) // "<none>"' "$WORK/vars.json" 2>/dev/null)"
 level_fail_open kind-fix '["7"]'
 eq "a fix ledger without --koto-leg: exit 0" 0 "$RC"
-eq "a fix ledger without --koto-leg: the kind is never read" "" "$(grep -v '^init ' "$WORK/stub.log" | not_fleet)"
+eq "a fix ledger without --koto-leg: the kind is never read" "" "$(grep -v '^init ' "$WORK/stub.log" | not_records)"
 eq "a fix ledger without --koto-leg: no UNIT_KIND" "<none>" \
     "$(jq -r '(map(select(.[0] == "UNIT_KIND") | .[1]) | first) // "<none>"' "$WORK/vars.json" 2>/dev/null)"
 level_fail_open unset '["7","--koto-leg=r1:work-on"]'
@@ -698,8 +699,8 @@ case "${1:-} ${2:-}" in
         printf '%s\n' "$n" > "$LINK_KEYS/count"
         [ "$n" -gt "${LINK_FAILS:-0}" ] || { printf '{"error":"stub"}\n'; exit 1; }
         printf '{"written":true}\n'; exit 0 ;;
-    # The fleet id an open records is not the link warning.
-    "context add") if [ "${4:-}" = fleet_id ]; then cat > /dev/null; else cat > "$LINK_KEYS/added"; fi; exit 0 ;;
+    # The two records an open makes are not the link warning.
+    "context add") case "${4:-}" in fleet_id|closing_baseline) cat > /dev/null ;; *) cat > "$LINK_KEYS/added" ;; esac; exit 0 ;;
     "context remove") exit 0 ;;
 esac
 exit 1
@@ -742,7 +743,7 @@ session=issue_7
 warning=link-failed dispatched_by=execute-plan-x" "$OUT"
 eq "--dispatched-by, a link that fails twice: tried twice and no more" 2 "$(printf '%s\n' "$LINKS" | grep -c .)"
 eq "--dispatched-by, a link that fails twice: recorded in the run's own session" \
-    "context add issue_7 session/link-warning" "$(grep '^context add ' "$WORK/stub.log" | not_fleet)"
+    "context add issue_7 session/link-warning" "$(grep '^context add ' "$WORK/stub.log" | not_records)"
 eq "--dispatched-by, a link that fails twice: the record's value" "warning=link-failed
 dispatched_by=execute-plan-x" "$(cat "$LINK_KEYS/added")"
 
@@ -751,7 +752,7 @@ eq "no --dispatched-by: the open exits 0" 0 "$RC"
 eq "no --dispatched-by: the same lines as before" "opened=new
 session=issue_7" "$OUT"
 eq "no --dispatched-by: no link call" "" "$LINKS"
-eq "no --dispatched-by: no key written or removed" "" "$(grep -E '^context (add|remove) ' "$WORK/stub.log" | not_fleet)"
+eq "no --dispatched-by: no key written or removed" "" "$(grep -E '^context (add|remove) ' "$WORK/stub.log" | not_records)"
 
 # A refused open links nothing.
 cat > "$WORK/refuse-bin-koto" <<'STUB'
@@ -932,6 +933,8 @@ if ! command -v koto >/dev/null 2>&1 || ! koto init --help 2>/dev/null | grep -q
     exit $?
 fi
 
+# shellcheck source=../../../scripts/lib/closing-testlib.sh
+. "$REPO_ROOT/scripts/lib/closing-testlib.sh"
 k() { (cd "$FIXREPO" && koto "$@"); }
 state_of() { k status "$1" 2>/dev/null | jq -r '.current_state // "none"'; }
 leg() { k request get "$1" 2>/dev/null | jq -c ".legs[\"work-on\"]$2"; }
@@ -978,6 +981,9 @@ tick task_ff --with-data '{"mode":"free_form","task_description":"do a thing"}'
 tick task_ff --with-data '{"verdict":"exit","rationale":"not needed"}'
 eq "exit goes to decide_first" decide_first "$(state_of task_ff)"
 (cd "$FIXREPO" && decided_stop task_ff) || fail "task_ff: the stop at decide_first was not taken"
+eq "the stop waits for the run-end brief" exit_closing "$(state_of task_ff)"
+(cd "$FIXREPO" && closed_run task_ff) || fail "task_ff: could not close the run"
+tick task_ff
 eq "the run ends at validation_exit" validation_exit "$(state_of task_ff)"
 eq "the leg records the terminal state" '"validation_exit"' "$(leg "$REQ" .result_final_state)"
 eq "the leg's status is success" '"success"' "$(leg "$REQ" .result.status)"
@@ -1071,6 +1077,25 @@ for id in "$(fleet_of task_hon)" "$HFID" "$(fleet_of task_hun)" "$(fleet_of task
     [ -n "$id" ] && grep -qF -- "$id" "$WORK/ghgit.log" && LEAK="$LEAK $id"
 done
 if [ -z "$LEAK" ]; then pass "no gh or git call carried a fleet id"; else fail "a fleet id reached gh or git:$LEAK"; fi
+
+# What the worktree held as the run opened (run-close.sh baseline): recorded by
+# the open that creates the session, and left alone by one that attaches, so a
+# file the run itself left is never taken for an older one.
+printf 'x\n' > "$FIXREPO/there-before.txt"
+run_open issue_61 '["61"]' --var ISSUE_NUMBER=61 --var ARTIFACT_PREFIX=issue_61
+BASELINE=$(k context get issue_61 closing_baseline 2>/dev/null)
+if [ "$RC" -eq 0 ] && grep -qxF "head: $(git -C "$FIXREPO" rev-parse HEAD)" <<<"$BASELINE" \
+    && grep -qxF "stray: there-before.txt" <<<"$BASELINE"; then
+    pass "a new run records the head and the stray file that were there before it"
+else
+    fail "a new run's closing_baseline: exit $RC, [$BASELINE]; $ERR"
+fi
+printf 'x\n' > "$FIXREPO/left-by-run.txt"
+REQ=$(new_request '{"ISSUE_NUMBER":"61"}')
+run_open issue_61 "[\"61\",\"--koto-leg=$REQ:work-on\"]" --var ISSUE_NUMBER=61 --var ARTIFACT_PREFIX=issue_61
+case "$OUT" in *opened=attached*) pass "the live run is attached with a file of its own in the worktree" ;; *) fail "attach output: [$OUT] [$ERR]" ;; esac
+eq "an attach keeps the record the run opened with" "$BASELINE" "$(k context get issue_61 closing_baseline 2>/dev/null)"
+rm -f "$FIXREPO/there-before.txt" "$FIXREPO/left-by-run.txt"
 
 # --dispatched-by against the real koto: the link lands in the run's own
 # session, and the leg is bound as before.

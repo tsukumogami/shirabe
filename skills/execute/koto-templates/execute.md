@@ -1708,7 +1708,7 @@ states:
           gates.verdict_awaiting.matches: false
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
-      - target: merge_attempt
+      - target: closing_check
         when:
           gates.verdict_merged.matches: false
           gates.verdict_mergeable.matches: true
@@ -1716,16 +1716,14 @@ states:
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
       # The condition reaches the result through the `reason` key the record
-      # script wrote; this edge assigns no reason of its own.
-      - target: ready_awaiting_merge
+      # script wrote; neither this edge nor run_brief's assigns a reason.
+      - target: closing_check
         when:
           gates.verdict_merged.matches: false
           gates.verdict_mergeable.matches: false
           gates.verdict_awaiting.matches: true
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
-        context_assignments:
-          outcome: ready-awaiting-merge
       # The step reaches the result through the `step` key the record script
       # wrote; this edge assigns no step of its own.
       - target: done_blocked
@@ -1769,6 +1767,150 @@ states:
           outcome: error
           step: "execute:status-read"
           failure_reason: "merge_route: the recorded merge verdict is outside the verdict grammar"
+
+  # A run about to end with its pull request ready, or about to merge it,
+  # comes here first. run-close.sh check exits 0 with nothing in the way, 1
+  # with a stray file, an uncommitted change or an unpushed commit named, 2
+  # when it can't tell, and 3 when the head isn't the one the verdict was
+  # read on, which enter recorded on the way in. A commit pushed to
+  # clear the check goes back through ci_monitor and a new verdict. A pull
+  # request already merged (merge_confirm) skips this: its branch may be gone.
+  # Nothing here deletes, commits or pushes.
+  closing_check:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/scripts/run-close.sh" enter "{{SESSION_NAME}}"'
+      fallback: >-
+        koto could not record the head this run reached its end on. Read the
+        command's own output above: run-close.sh exits 2 when git or koto
+        could not answer. Fix that and tick again to re-run it.
+    gates:
+      worktree_closed:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" check "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+    accepts:
+      closing_status:
+        type: enum
+        values: [pushed, blocked]
+        required: true
+        description: >-
+          pushed when the gate says the head moved, since CI has to pass on it;
+          blocked when what it names can't be cleared, or this run was told
+          not to push. Clearing it needs neither: tick with no evidence.
+      closing_detail:
+        type: string
+        required: false
+        description: With blocked, what is left in the worktree and why it stays.
+    transitions:
+      - target: run_brief
+        when:
+          gates.worktree_closed.exit_code: 0
+      # The empty value makes enter record the head again on the next lap.
+      - target: ci_monitor
+        when:
+          closing_status: pushed
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          closing_head: ""
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 1
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 2
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+
+  # The run-end brief, then the ending the verdict chose: the verdict is still
+  # in context, so its gates are read again here rather than carried. 3 means
+  # the worktree is no longer closed, and goes back to closing_check.
+  run_brief:
+    gates:
+      brief_written:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" brief "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+      verdict_mergeable:
+        type: context-matches
+        key: merge_verdict
+        pattern: '^mergeable:(squash|merge|rebase):[0-9a-f]{40}$'
+        overridable: false
+      verdict_awaiting:
+        type: context-matches
+        key: merge_verdict
+        pattern: '^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?)$'
+        overridable: false
+    accepts:
+      brief_status:
+        type: enum
+        values: [blocked]
+        required: true
+        description: >-
+          Only when the brief can't be written. Once it is written, tick with
+          no evidence.
+      brief_detail:
+        type: string
+        required: false
+        description: With blocked, what run-close.sh write refused or failed on.
+    transitions:
+      - target: merge_attempt
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_mergeable.matches: true
+          gates.verdict_awaiting.matches: false
+      - target: ready_awaiting_merge
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_mergeable.matches: false
+          gates.verdict_awaiting.matches: true
+        context_assignments:
+          outcome: ready-awaiting-merge
+      - target: done_blocked
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_mergeable.matches: false
+          gates.verdict_awaiting.matches: false
+        context_assignments:
+          outcome: error
+          step: "execute:status-read"
+          failure_reason: "run_brief: the recorded verdict is gone or was changed"
+      - target: closing_check
+        when:
+          gates.brief_written.exit_code: 3
+      - target: done_blocked
+        when:
+          brief_status: blocked
+          gates.brief_written.exit_code: 1
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "run_brief: the run-end brief could not be written: ${evidence.brief_detail}"
+      - target: done_blocked
+        when:
+          brief_status: blocked
+          gates.brief_written.exit_code: 2
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "run_brief: the run-end brief could not be written: ${evidence.brief_detail}"
 
   merge_attempt:
     # Agent-run on purpose: a successful `gh pr merge` is the externally
@@ -2420,7 +2562,7 @@ The `ci_fix_tests_judged` gate (`ci-fix-tests.sh`) checks this. It reads the new
 
 If failures are unresolvable, submit `ci_outcome: failing_unresolvable` with rationale.
 
-**CI repair is capped at 3 fix pushes, all within this one visit to `ci_monitor`.** Nothing routes back here: `failing_fixed` goes to `merge_readiness`, which waits on the new head's checks and records a failed one as the `error:execute:ci` verdict, so a head that is red after the run leaves `ci_monitor` ends the run at `done_blocked` (`execute:ci`). More than one fix push happens only when you read a fix's checks here before submitting. Once a third fix push has failed, submit `ci_outcome: failing_unresolvable` with rationale, which ends the run at `done_blocked` (`execute:ci`). Never stop to ask the user in an unattended run. The cap is set by `docs/decisions/DECISION-contradiction-retry-caps-2026-09-28.md`, and is stated here only until koto enforces retry caps from its own attempt counts; the number stays 3 when it does, and this paragraph goes.
+**CI repair is capped at 3 fix pushes, all within this one visit to `ci_monitor`.** Only `closing_check` routes back here, for a commit pushed after CI passed; that is a new visit with its own cap. `failing_fixed` never comes back: it goes to `merge_readiness`, which waits on the new head's checks and records a failed one as the `error:execute:ci` verdict, so a head that is red after the run leaves `ci_monitor` ends the run at `done_blocked` (`execute:ci`). More than one fix push happens only when you read a fix's checks here before submitting. Once a third fix push has failed, submit `ci_outcome: failing_unresolvable` with rationale, which ends the run at `done_blocked` (`execute:ci`). Never stop to ask the user in an unattended run. The cap is set by `docs/decisions/DECISION-contradiction-retry-caps-2026-09-28.md`, and is stated here only until koto enforces retry caps from its own attempt counts; the number stays 3 when it does, and this paragraph goes.
 
 **Waiting on CI is bounded, and not here.** If checks are still pending, don't loop in this state: submit `ci_outcome: pending`. `merge_readiness` reads the checks itself and waits on them against a CI deadline (1800 s from each pending check's start, or from the head commit's date for a check that reports no start, `EXECUTE_CI_WAIT_LIMIT_SECS`), after which the run ends at `step=execute:ci-timeout`. Green CI (on the gates), `failing_fixed`, and `pending` all go to `merge_readiness`; nothing here ends the run as green on your word.
 
@@ -2539,6 +2681,59 @@ Read it with `koto context get {{SESSION_NAME}} merge_verdict`. Wait a minute or
 Evidence schema:
 - `recheck`: `waited`
 
+## closing_check
+
+The run is about to end and something is still in the worktree. The gate names each thing. Nothing is deleted for you. Clear what is this run's:
+
+- `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
+  the job's scratch directory. If it's this run's work and changes no behaviour,
+  commit it. If you don't know whose it is, leave it where it is and stop as below.
+  Never commit a file that may hold a credential.
+- `uncommitted: <path>`: a tracked file with a change that isn't committed. Commit
+  it if it's this run's work and changes no behaviour; undo it only if this run made
+  it by accident.
+- `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
+  Push them the way this run pushes, unless it was told not to.
+
+No reviewer sees a commit made here. So commit only what changes no behaviour, such as
+a document. Code, a test, a script, a skill, a template or configuration changes
+behaviour: don't commit it here, stop as below and name it.
+
+Push with `{{PLUGIN_ROOT}}/skills/execute/scripts/push-and-record.sh {{SESSION_NAME}}`, which records the pushed commit as the run's expected head; after a bare `git push` the merge step would refuse (`head-moved`).
+
+Then tick with no evidence, and the check runs again. A line `there before this run` is only for your information.
+
+`head-moved` means HEAD isn't the commit the verdict was read on, as after pushing a commit here. Submit `closing_status: pushed`, and the run watches CI on it and reads a new verdict.
+
+A run that was told not to push doesn't push to get past this. When that holds, or
+something can't be settled, submit `closing_status: blocked` with `closing_detail`
+naming what is left and why; the run ends at `done_blocked` with
+`step=execute:closing`.
+
+Evidence schema:
+- `closing_status`: `pushed` or `blocked`
+- `closing_detail`: with `blocked`, what is left and why
+
+## run_brief
+
+Write the run-end brief. Write a few plain lines to `reasoning.md` in the run's scratch directory: what the run
+did, what was decided and why, and what is left for whoever comes next. No tokens or
+secrets. Then, from the worktree:
+
+```bash
+{{PLUGIN_ROOT}}/scripts/run-close.sh write {{SESSION_NAME}} <scratch>/reasoning.md
+```
+
+It adds the run, the branch, the pull request and the pushed head itself. If it refuses,
+it names the cause: fix the text and run it again. A GitHub read that failed is worth
+one more try after a wait.
+
+Then tick with no evidence: the run goes on to the ending its verdict chose. Submit `brief_status: blocked` with `brief_detail` only when the brief can't be written; the run ends at `done_blocked` with `step=execute:closing`.
+
+Evidence schema:
+- `brief_status`: `blocked`
+- `brief_detail`: what the command refused or failed on
+
 ## merge_attempt
 
 The verdict is `mergeable`, and this invocation asked to merge (`--merge`). Run the merge call exactly once:
@@ -2579,7 +2774,7 @@ Evidence schema (optional; the passing path submits neither):
 
 ## merged
 
-The PR merged, and a live read confirmed it. Render the exit lines from the terminal result; don't compose them yourself:
+The PR merged, and a live read confirmed it. When it was already merged before this run reached its end, the closing step was skipped and there is no run-end brief: `koto context exists {{SESSION_NAME}} closing_brief_head` fails then, and your final report says the worktree wasn't checked. Render the exit lines from the terminal result; don't compose them yourself:
 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh

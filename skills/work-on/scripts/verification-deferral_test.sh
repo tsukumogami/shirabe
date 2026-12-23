@@ -464,7 +464,9 @@ cat > "$FAKE_ROOT/skills/work-on/scripts/session-role.sh" <<'EOF'
 #!/usr/bin/env bash
 echo root
 EOF
-chmod +x "$FAKE_ROOT"/skills/work-on/scripts/*
+mkdir -p "$FAKE_ROOT/scripts"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKE_ROOT/scripts/run-close.sh"
+chmod +x "$FAKE_ROOT"/skills/work-on/scripts/* "$FAKE_ROOT/scripts/run-close.sh"
 set_rc() { printf '%s\n' "$2" > "$RC_DIR/$1"; }
 set_out() { printf '%s\n' "$2" > "$RC_DIR/$1.out"; }
 reset_rc() { rm -f "$RC_DIR"/*; }
@@ -1117,8 +1119,9 @@ echo "--- a deferred run's pull request"
 
 URL=https://github.com/o/r/pull/7
 CREATED="{\"pr_status\":\"created\",\"pr_url\":\"$URL\"}"
-# A root run states its leg result's fields at result_report on the way to
-# done; result_check's gate is stubbed to pass (leg-result_test.sh and
+# A root run passes closing_check, whose run-close.sh passes here
+# (scripts/run-close_test.sh drives the real one), and states its leg result's
+# fields at result_report on the way to done; result_check's gate is stubbed to pass (leg-result_test.sh and
 # result-fields_test.sh check the fields themselves).
 FIELDS='{"outcome":"pr_ready","step":"ci_green","reason":"CI passed on the pull request"}'
 
@@ -1131,7 +1134,7 @@ open_leg() {
     S="vd-leg-$N"
     mkdir -p "$DIR"
     build "$DIR/work-on.md" work-on pr_creation \
-        "pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check done done_already_complete done_blocked" \
+        "pr_creation ci_monitor ci_pass_counting cascade_entry closing_check result_report result_check done done_already_complete done_blocked" \
         closing_keyword=0 ci_passing=0 merge_state_clean=0 result_fields=0
     REQ=$(cd "$REPO" && koto request create \
         --with-data '{"legs":[{"name":"work-on","role":"work-on","template":"work-on.md","inputs":{}}]}' \

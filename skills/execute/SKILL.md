@@ -375,8 +375,9 @@ child's re-run lines (`pr_finalization`), the cascade's verdict (`plan_completio
 `cascade_result.json` that `run-cascade.sh --session` records), the CI and merge
 state, whether GitHub reports the PR `MERGED`, and whether a CI fix changed a
 test no fix round's panels judged (`ci_monitor`, the last through
-`ci-fix-tests.sh`), and the pause
-(`PAUSE_BEFORE_FINALIZE`). A failing output check holds the run in its state
+`ci-fix-tests.sh`), whether this checkout is closed (`closing_check`) and the
+run-end brief written (`run_brief`), both through `scripts/run-close.sh`, and
+the pause (`PAUSE_BEFORE_FINALIZE`). A failing output check holds the run in its state
 with findings naming the rule; fix the output
 and tick again. The evidence a state still takes is the agent's own account:
 `completed` (the setup steps ran), `override` and `blocked` at setup,
@@ -876,7 +877,8 @@ line by `print-exit.sh`:
   `--merge` a run that finishes ends `ready-awaiting-merge`: for single-pr the
   `plan_completion` finalization cascade has run DRAFT-before-READY and the PR is
   ready; for coordinated nothing is left to start and a node PR or the
-  coordination PR waits on a human. The `merged` terminal is reached only with
+  coordination PR waits on a human. Either way the checkout is closed and the
+  run-end brief written first. The `merged` terminal is reached only with
   `--merge` and only through a confirm read that sees the PR `MERGED`; for
   coordinated that is the coordination PR, whose merge comes **last** and is gated
   on `shirabe validate --merge-gate --mode=ready`. `exit: full-run` on its own
@@ -1011,6 +1013,16 @@ against its chain shape:
      on coordinated (from `node-push.sh node`, on every push). `pin` writes a
      key once and keeps the first value, and `carry` restores it into a
      replacement session, on single-pr as on coordinated.
+   - **The run-end brief**, `brief/brief.md` in the run's own session, written
+     only by `scripts/run-close.sh write` at `run_brief`, after `closing_check`
+     found nothing stray, uncommitted or unpushed in this checkout. Both come
+     before the merge or `ready_awaiting_merge`; a pull request already merged
+     by then skips both, which is every coordinated run that merged its
+     coordination PR. `closing_check` deletes, commits and pushes nothing. No
+     reviewer sees a commit made there, so only a leftover that changes no
+     behaviour is committed. One that does, or a run told not to push, ends at
+     `done_blocked` (`execute:closing`) with that reason. A coordinated run checks the coordination checkout, not the
+     node worktrees.
    - **Declared build output**, the paths a repository's verification map
      lists in `build_output`, removed from each recorded worktree only at the
      run's successful end, by `build-output-end.sh` from the `merged` and

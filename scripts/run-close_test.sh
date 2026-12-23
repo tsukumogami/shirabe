@@ -1,0 +1,564 @@
+#!/usr/bin/env bash
+# run-close_test.sh -- a /work-on or /execute run stops at its end while its
+# worktree isn't closed, and leaves a run-end brief once it is.
+#
+# The shipped closing states of work-on.md, execute.md and
+# execute-coordinated.md run under a real koto with the real run-close.sh,
+# closing-step.sh, handoff-brief.sh and session-role.sh, in a real repository
+# with a real (bare) remote. The states around them are stubs, and gh is a
+# stand-in that answers `pr list` with one number.
+#
+# Cases:
+#   routes      in each template, every edge that ends a finished run enters the
+#               closing state, and the ones that don't are the ones the design
+#               lists; the gates can't be overridden
+#   each ending work-on (pr_ready, already_complete), exit_closing, execute
+#               (mergeable, awaiting) and coordinated (ready): a stray file, an
+#               uncommitted change and an unpushed commit each hold the run and
+#               are named; no brief is written meanwhile; once cleared the run
+#               asks for the brief, and once it's written the run reaches its
+#               own ending; the brief names the run, the branch and the pull
+#               request
+#   the head    a commit pushed to clear the check, or pushed after the check
+#               passed, sends the run back to CI (coordinated: to a new
+#               verdict); an unpushed commit found on arrival does too; the
+#               second lap records the head afresh; an already_complete run
+#               has no head to hold to
+#   no push     a run told not to push ends at done_blocked with that reason,
+#               and the directive says it doesn't push; no brief
+#   no brief    a brief that can't be written ends the run at done_blocked
+#   before      files and edits there before the run are named and don't stop
+#               it; a later one does; a successor copies the record, and one
+#               whose predecessor has none gets none
+#   merged      a pull request already merged skips the closing step: the run
+#               goes on to its confirm read with a stray file in the worktree
+#   children    a child passes both gates; a role that can't be read holds
+#   the script  usage and environment faults exit 2; a branch with no upstream
+#               passes when a remote branch holds HEAD
+#
+# Usage: bash scripts/run-close_test.sh
+# Exit codes: 0 all pass, 1 a failure, 87 koto or jq absent.
+#
+# bash 3.2.
+
+set -uo pipefail
+# shellcheck source=lib/koto-test-guard.sh disable=SC1091
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
+
+SRC_ROOT=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
+for tool in koto jq git; do
+    command -v "$tool" >/dev/null || suite_skip "$tool is not on PATH -- no case ran"
+done
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
+has() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1: [$2] is not in [$(printf '%s' "$3" | head -c 600)]" ;; esac; }
+hasnt() { case "$3" in *"$2"*) fail "$1: [$2] is in [$(printf '%s' "$3" | head -c 600)]" ;; *) pass "$1" ;; esac; }
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/run-close-test.XXXXXX") || exit 1
+WORKDIR=$(CDPATH='' cd -P "$WORKDIR" && pwd -P) || exit 1
+cleanup() { case "${WORKDIR:-}" in */run-close-test.*) rm -rf "$WORKDIR" ;; esac; return 0; }
+ktg_on_exit cleanup
+
+export HOME="$WORKDIR/home"
+mkdir -p "$HOME" "$WORKDIR/bin" "$WORKDIR/job/tmp"
+unset CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID KOTO_SESSION HANDOFF_KEEP_RECORD
+export CLAUDE_JOB_DIR="$WORKDIR/job"
+export GIT_CONFIG_NOSYSTEM=1
+git config --global user.email t@example.com
+git config --global user.name t
+git config --global init.defaultBranch main
+git config --global commit.gpgsign false
+
+# koto takes no `+` in a --var value, and a checkout's path may hold one.
+ln -s "$SRC_ROOT" "$WORKDIR/plugin"
+PLUGIN="$WORKDIR/plugin"
+RC="$PLUGIN/scripts/run-close.sh"
+
+cat >"$WORKDIR/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+B="${0%/*}/.."
+[ -f "$B/gh-down" ] && { echo "gh: down" >&2; exit 1; }
+# gh-merged holds the head pull request 7 was merged at; without it, 7 is open.
+if [ -f "$B/gh-merged" ]; then
+    case "$*" in
+        *"--state merged"*"$(cat "$B/gh-merged")"*) echo 7 ;;
+        *"--state merged"*"--jq .[].headRefOid") cat "$B/gh-merged" ;;
+    esac
+    exit 0
+fi
+case "$*" in *"--state open"*) echo 7 ;; esac
+EOF
+chmod +x "$WORKDIR/bin/gh"
+export PATH="$WORKDIR/bin:$PATH"
+printf 'Built the thing. The next step is its review.\n' >"$WORKDIR/job/tmp/reasoning.md"
+
+REPO="$WORKDIR/repo"
+new_repo() {
+    rm -rf "$REPO" "$WORKDIR/remote.git" "$WORKDIR/gh-merged"
+    git init -q --bare "$WORKDIR/remote.git"
+    git init -q "$REPO"
+    (cd "$REPO" && printf 'v1\n' >app.sh && git add app.sh && git commit -q -m "feat: start" \
+        && git remote add origin "$WORKDIR/remote.git" && git push -q -u origin main \
+        && git checkout -q -b feature/x && git commit -q --allow-empty -m "feat: x" \
+        && git push -q -u origin feature/x) >/dev/null 2>&1
+}
+
+WO="$SRC_ROOT/skills/work-on/koto-templates/work-on.md"
+EX="$SRC_ROOT/skills/execute/koto-templates/execute.md"
+CO="$SRC_ROOT/skills/execute/koto-templates/execute-coordinated.md"
+
+extract_state() {
+    awk -v want="  $2:" '
+        $0 == want { found = 1; print; next }
+        found && /^  [a-zA-Z_][a-zA-Z0-9_]*:$/ { exit }
+        found && /^---$/ { exit }
+        found && /^  #/ { next }
+        found { print }' "$1"
+}
+directive() {
+    awk -v want="## $2" '
+        $0 == want { f = 1; next }
+        f && /^## / { exit }
+        f { print }' "$1"
+}
+# edges_to <template> <target>: the states with an edge to it, sorted.
+edges_to() {
+    awk -v t="      - target: $2" '
+        /^  [a-zA-Z_][a-zA-Z0-9_]*:$/ { s = $1; sub(/:$/, "", s) }
+        $0 == t { print s }' "$1" | sort -u | tr '\n' ' '
+}
+
+# --- routes -----------------------------------------------------------------------
+
+echo "--- routes"
+eq "work-on: what enters closing_check" "analysis cascade_entry cascade_run result_report " "$(edges_to "$WO" closing_check)"
+eq "work-on: result_report is entered only through it" "closing_check result_check " "$(edges_to "$WO" result_report)"
+eq "work-on: validation_exit is entered only from exit_closing" "exit_closing " "$(edges_to "$WO" validation_exit)"
+eq "work-on: decide_first's stops enter exit_closing" "decide_first " "$(edges_to "$WO" exit_closing)"
+eq "execute: what enters closing_check" "merge_route run_brief " "$(edges_to "$EX" closing_check)"
+eq "execute: merge_attempt is entered only from run_brief" "run_brief " "$(edges_to "$EX" merge_attempt)"
+eq "execute: a pull request already merged goes straight to the confirm read" "merge_attempt merge_route " "$(edges_to "$EX" merge_confirm)"
+eq "coordinated: what enters closing_check" "coord_verdict run_brief " "$(edges_to "$CO" closing_check)"
+eq "coordinated: ready_awaiting_merge" "coord_merge_confirm run_brief " "$(edges_to "$CO" ready_awaiting_merge)"
+eq "coordinated: a coordination pull request already merged goes straight to the confirm read" \
+    "coord_verdict " "$(edges_to "$CO" coord_merge_confirm)"
+for f in "$WO" "$EX" "$CO"; do
+    n=$(grep -c 'scripts/run-close.sh" \(check\|brief\) ' "$f")
+    m=$(grep -A2 'scripts/run-close.sh" \(check\|brief\) ' "$f" | grep -c 'overridable: false')
+    eq "$(basename "$f"): no closing gate can be overridden" "$n" "$m"
+done
+
+# --- the engine fixture -------------------------------------------------------------
+
+# targets <state blocks>: every state their edges lead to, once each.
+targets() { awk '/^      - target:/ { print $3 }' <<<"$1" | sort -u; }
+
+# build <file> <template> <entry> <state>...: a template whose start waits for
+# `go`, then enters <entry>; the named states are the shipped ones and every
+# other target is a stub that stops.
+build() {
+    local out="$1" tpl="$2" entry="$3" s t blocks=""
+    shift 3
+    for s in "$@"; do
+        blocks="$blocks$(extract_state "$tpl" "$s")
+"
+    done
+    {
+        printf '%s\n' '---' 'name: run-close-fixture' 'version: "1.0"' \
+            'description: The shipped closing states.' 'initial_state: start' 'variables:' \
+            '  PLUGIN_ROOT:' '    description: root' '    required: true' \
+            'states:' '  start:' '    accepts:' '      go:' '        type: enum' '        values: [now]' \
+            '        required: true' '    transitions:' "      - target: $entry" '        when:' '          go: now'
+        printf '%s' "$blocks"
+        for t in $(targets "$blocks"); do
+            case " $* " in *" $t "*) continue ;; esac
+            case "$t" in
+                ci_monitor|coord_verdict)
+                    # The way back: `go` re-enters the closing state.
+                    printf '%s\n' "  $t:" '    accepts:' '      go:' '        type: enum' '        values: [again]' \
+                        '        required: true' '    transitions:' '      - target: closing_check' '        when:' '          go: again' ;;
+                *) printf '%s\n' "  $t:" '    terminal: true' ;;
+            esac
+        done
+        printf '%s\n' '---' '' '## start' '' 'Start.'
+        for s in "$@"; do
+            printf '\n## %s\n%s\n' "$s" "$(directive "$tpl" "$s")"
+        done
+        for t in $(targets "$blocks"); do
+            case " $* " in *" $t "*) continue ;; esac
+            printf '\n## %s\n\nStub.\n' "$t"
+        done
+    } >"$out"
+}
+build "$WORKDIR/workon.md" "$WO" closing_check closing_check result_report result_check
+build "$WORKDIR/exit.md" "$WO" exit_closing exit_closing
+build "$WORKDIR/execute.md" "$EX" merge_route merge_route closing_check run_brief
+build "$WORKDIR/coord.md" "$CO" closing_check closing_check run_brief
+
+N=0
+k() { (cd "$REPO" && koto "$@"); }
+# koto prints a missing key's error on stdout, so the key is asked for first.
+ctx() { k context exists "$S" "$1" >/dev/null 2>&1 && k context get "$S" "$1" 2>/dev/null; }
+put() { printf '%s' "$2" | k context add "$S" "$1" >/dev/null 2>&1; }
+tick() {
+    if [ $# -gt 0 ]; then
+        printf '%s' "$1" >"$WORKDIR/ev.json"
+        R=$(k next "$S" --no-cleanup --with-data @"$WORKDIR/ev.json" 2>&1)
+    else
+        R=$(k next "$S" --no-cleanup 2>&1)
+    fi
+    AT=$(k status "$S" 2>/dev/null | jq -r '.current_state')
+}
+# tick_data: a tick with the ending's evidence, or a bare one when it needs none.
+tick_data() { if [ -n "$DATA" ]; then tick "$DATA"; else tick; fi; }
+open() {
+    N=$((N + 1))
+    S="run-$N"
+    k init "$S" --template "$WORKDIR/$1.md" --var PLUGIN_ROOT="$PLUGIN" ${2:+--parent "$2"} >"$WORKDIR/init.out" 2>&1 \
+        || fail "koto init $1: $(head -c 400 "$WORKDIR/init.out")"
+}
+write() { OUT=$(cd "$REPO" && "$RC" write "$S" "$WORKDIR/job/tmp/reasoning.md" 2>&1); WRC=$?; }
+brief() { if k context exists "$S" brief/brief.md >/dev/null 2>&1; then echo yes; else echo no; fi; }
+said() { printf '%s' "$R" | jq -r '[.blocking_conditions[]?.failure.findings[]?.message] | join("\n")' 2>/dev/null; }
+
+# The six endings: name, fixture, the state that checks, the state that wants
+# the brief, the evidence the brief state needs, and where the run ends.
+MERGEABLE="mergeable:squash:0123456789012345678901234567890123456789"
+ending() {
+    FIX="" CHECK=closing_check WANTS=run_brief DATA="" END=""
+    case "$1" in
+        work-on)          FIX=workon WANTS=result_report END="done"
+                          DATA='{"outcome":"pr_ready","step":"ci_green","reason":"CI passed."}' ;;
+        already-complete) FIX=workon WANTS=result_report END=done_already_complete
+                          DATA='{"outcome":"already_complete","step":"analysis","reason":"It was there."}' ;;
+        not-worth-doing)  FIX="exit" CHECK=exit_closing WANTS=exit_closing END=validation_exit ;;
+        mergeable)        FIX=execute END=merge_attempt ;;
+        awaiting)         FIX=execute END=ready_awaiting_merge ;;
+        coordinated)      FIX=coord END=ready_awaiting_merge ;;
+    esac
+    open "$FIX"
+    case "$1" in
+        work-on)          put result_route "done"; put pr_url https://github.com/acme/widgets/pull/7 ;;
+        already-complete) put result_route already_complete ;;
+        not-worth-doing)  put failure_reason "task_validation exit: a duplicate" ;;
+        mergeable)        put merge_verdict "$MERGEABLE" ;;
+        awaiting)         put merge_verdict awaiting:merge-not-requested ;;
+        coordinated)      put coord_verdict ready ;;
+    esac
+}
+GO='{"go":"now"}'
+
+for e in work-on already-complete not-worth-doing mergeable awaiting coordinated; do
+    echo "--- ending: $e"
+    new_repo
+    ending "$e"
+    echo x >"$REPO/notes.txt"
+    echo v2 >>"$REPO/app.sh"
+    tick "$GO"
+    eq "$e: stops at $CHECK" "$CHECK" "$AT"
+    has "$e: names the stray file" "stray: notes.txt" "$(said)"
+    has "$e: names the uncommitted change" "uncommitted: app.sh" "$(said)"
+    has "$e: says how to clear it" "scratch directory" "$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")')"
+    write
+    eq "$e: write refuses while something is in the way" 1 "$WRC"
+    eq "$e: no brief while it is held" no "$(brief)"
+    rm "$REPO/notes.txt"
+    (cd "$REPO" && git checkout -q -- app.sh)
+    tick
+    eq "$e: cleared, it asks for the brief" "$WANTS" "$AT"
+    tick_data
+    eq "$e: and holds until the brief is there" "$WANTS" "$AT"
+    has "$e: saying so" "the run-end brief is not written yet" "$(said)"
+    write
+    eq "$e: the brief is written" 0 "$WRC"
+    tick_data
+    eq "$e: the run reaches its ending" "$END" "$AT"
+    B=$(ctx brief/brief.md)
+    has "$e: the brief is an end brief" "event: end" "$B"
+    has "$e: it names the run" "koto_session: $S" "$B"
+    has "$e: it names the branch, the pull request and the head" \
+        "branch: feature/x   pull_request: 7   pushed_head: $(cd "$REPO" && git rev-parse HEAD)" "$B"
+    has "$e: it holds the reasoning" "Built the thing." "$B"
+done
+
+# --- an outcome each ending carries -----------------------------------------------------
+
+new_repo
+ending awaiting
+tick "$GO"; write; tick
+eq "awaiting: the outcome reaches the result" ready-awaiting-merge "$(ctx outcome)"
+
+# --- the head -----------------------------------------------------------------------------
+
+echo "--- the head"
+for e in work-on awaiting coordinated; do
+    back=ci_monitor
+    [ "$e" != coordinated ] || back=coord_verdict
+    new_repo
+    ending "$e"
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: late")
+    tick "$GO"
+    eq "$e: an unpushed commit stops it" "$CHECK" "$AT"
+    has "$e: the commit is named" "unpushed: " "$(said)"
+    (cd "$REPO" && git push -q) 2>/dev/null
+    tick
+    eq "$e: pushed, it doesn't slip past CI" "$CHECK" "$AT"
+    has "$e: the moved head is named" "head-moved: " "$(said)"
+    write
+    eq "$e: no brief for a head CI hasn't seen" "1 no" "$WRC $(brief)"
+    tick '{"closing_status":"pushed"}'
+    eq "$e: pushed goes back to $back" "$back" "$AT"
+    tick '{"go":"again"}'
+    eq "$e: the second lap passes on the new head" "$WANTS" "$AT"
+    write
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: later" && git push -q) 2>/dev/null
+    tick
+    eq "$e: a commit pushed after the brief goes back to the check" "$CHECK" "$AT"
+    tick '{"closing_status":"pushed"}'
+    tick '{"go":"again"}'
+    tick_data
+    eq "$e: the brief of the old head doesn't count" "$WANTS" "$AT"
+    has "$e: saying why" "write it again" "$(said)"
+    write
+    tick_data
+    eq "$e: written again, it ends" "$END" "$AT"
+done
+
+new_repo
+ending already-complete
+(cd "$REPO" && git commit -q --allow-empty -m "docs: note")
+tick "$GO"
+(cd "$REPO" && git push -q) 2>/dev/null
+tick
+eq "already-complete: with no pull request, a pushed head isn't sent to CI" result_report "$AT"
+
+# --- told not to push ----------------------------------------------------------------------
+
+echo "--- told not to push"
+for e in work-on not-worth-doing awaiting coordinated; do
+    new_repo
+    ending "$e"
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: late")
+    tick "$GO"
+    eq "$e: stops" "$CHECK" "$AT"
+    # The directive is wrapped, so the line breaks are taken out first.
+    T=$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")' | tr '\n' ' ')
+    has "$e: the directive says it doesn't push" "told not to push doesn't push to get past this" "$T"
+    tick '{"closing_status":"blocked","closing_detail":"told not to push; 1 commit is only here"}'
+    case "$e" in
+        work-on|not-worth-doing) eq "$e: ends blocked, through the hand-back" release_issue "$AT" ;;
+        *) eq "$e: ends blocked" done_blocked "$AT"
+           eq "$e: with the closing step named" execute:closing "$(ctx step)" ;;
+    esac
+    has "$e: with the reason" "told not to push; 1 commit is only here" "$(ctx failure_reason)"
+    eq "$e: and leaves no brief" no "$(brief)"
+done
+# A head that moved, on a run that then can't go back to CI.
+new_repo
+ending work-on
+(cd "$REPO" && git commit -q --allow-empty -m "fix: late")
+tick "$GO"
+(cd "$REPO" && git push -q) 2>/dev/null
+tick
+tick '{"closing_status":"blocked","closing_detail":"no CI left"}'
+eq "work-on: a moved head can end blocked too" release_issue "$AT"
+
+# --- no brief can be written ------------------------------------------------------------------
+
+echo "--- no brief can be written"
+for e in work-on not-worth-doing awaiting coordinated; do
+    new_repo
+    ending "$e"
+    tick "$GO"
+    : >"$WORKDIR/gh-down"
+    write
+    rm "$WORKDIR/gh-down"
+    eq "$e: a failed read writes nothing" "2 no" "$WRC $(brief)"
+    case "$e" in
+        work-on)         tick '{"outcome":"blocked","step":"brief","reason":"gh is down"}'; want=release_issue ;;
+        not-worth-doing) tick '{"closing_status":"blocked","closing_detail":"gh is down"}'; want=release_issue ;;
+        *)               tick '{"brief_status":"blocked","brief_detail":"gh is down"}'; want=done_blocked ;;
+    esac
+    eq "$e: the run can end without it" "$want" "$AT"
+    has "$e: saying why" "gh is down" "$(ctx failure_reason)"
+done
+new_repo
+ending mergeable
+tick "$GO"
+write
+k context remove "$S" merge_verdict >/dev/null 2>&1
+tick
+eq "execute: a verdict gone at run_brief isn't read as progress" "done_blocked execute:status-read" "$AT $(ctx step)"
+
+# --- there before the run -----------------------------------------------------------------------
+
+echo "--- there before the run"
+new_repo
+echo x >"$REPO/old.txt"
+echo v2 >>"$REPO/app.sh"
+ending work-on
+(cd "$REPO" && "$RC" baseline "$S")
+tick "$GO"
+eq "files from before the run don't stop it" result_report "$AT"
+OUT=$(cd "$REPO" && "$RC" check "$S")
+has "the stray one is named" "there before this run: stray: old.txt" "$OUT"
+has "the edited one is named" "there before this run: uncommitted: app.sh" "$OUT"
+echo y >"$REPO/new.txt"
+tick "$DATA"
+eq "a later file sends it back" closing_check "$AT"
+eq "naming only that one" "stray: new.txt" "$(said)"
+P=$S
+open workon
+(cd "$REPO" && "$RC" baseline "$S" "$P")
+eq "a successor copies the record" "$(k context get "$P" closing_baseline)" "$(ctx closing_baseline)"
+hasnt "without the predecessor's own leftover" "new.txt" "$(ctx closing_baseline)"
+open workon
+P=$S
+open workon
+(cd "$REPO" && "$RC" baseline "$S" "$P"); WRC=$?
+eq "a predecessor with none leaves none" "0:" "$WRC:$(ctx closing_baseline)"
+
+# --- already merged -----------------------------------------------------------------------------------
+
+echo "--- already merged"
+new_repo
+open execute
+put merge_verdict merged
+echo x >"$REPO/notes.txt"
+tick "$GO"
+eq "a merged pull request isn't held on a stray file" merge_confirm "$AT"
+eq "and writes no brief" no "$(brief)"
+
+# merge_pr: pull request 7 is squash-merged at HEAD and its branch deleted. The
+# delete drops the remote-tracking ref too, as a fetch with --prune would.
+merge_pr() {
+    (cd "$REPO" && git rev-parse HEAD >"$WORKDIR/gh-merged" && git push -q origin --delete feature/x) 2>/dev/null
+}
+for e in work-on not-worth-doing awaiting coordinated; do
+    new_repo
+    ending "$e"
+    merge_pr
+    tick "$GO"
+    eq "$e: merged and its branch gone before the end, the check passes" "$WANTS" "$AT"
+    write
+    tick_data
+    eq "$e: and the run ends normally" "$END" "$AT"
+    has "$e: its brief names the merged pull request" \
+        "branch: feature/x   pull_request: 7   pushed_head: none" "$(ctx brief/brief.md)"
+
+    new_repo
+    ending "$e"
+    tick "$GO"
+    write
+    merge_pr
+    tick_data
+    eq "$e: merged between the brief and the last tick, it still ends" "$END" "$AT"
+
+    new_repo
+    ending "$e"
+    merge_pr
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: after the merge")
+    tick "$GO"
+    eq "$e: a commit made after the merge stops it" "$CHECK" "$AT"
+    has "$e: saying it has nowhere to go" "no-upstream: feature/x" "$(said)"
+    has "$e: naming the commit" "unpushed: $(cd "$REPO" && git log -1 --format='%H %s')" "$(said)"
+    hasnt "$e: and not the one that was merged" "$(cat "$WORKDIR/gh-merged")" "$(said)"
+
+    new_repo
+    ending "$e"
+    (cd "$REPO" && git rev-parse HEAD >"$WORKDIR/gh-merged" && git commit -q --allow-empty -m "fix: after the merge")
+    tick "$GO"
+    eq "$e: the same with the merged branch still there" "$CHECK" "$AT"
+    has "$e: naming the commit too" "unpushed: $(cd "$REPO" && git log -1 --format='%H %s')" "$(said)"
+
+    new_repo
+    ending "$e"
+    merge_pr
+    : >"$WORKDIR/gh-down"
+    tick "$GO"
+    eq "$e: with GitHub down it can't tell, and stops" "$CHECK" "$AT"
+    rm "$WORKDIR/gh-down"
+    tick
+    eq "$e: and goes on once GitHub answers" "$WANTS" "$AT"
+done
+
+# --- commits from before the run ------------------------------------------------------
+
+echo "--- commits from before the run"
+for e in work-on awaiting coordinated; do
+    new_repo
+    (cd "$REPO" && git commit -q --allow-empty -m "docs: from before")
+    ending "$e"
+    (cd "$REPO" && "$RC" baseline "$S")
+    tick "$GO"
+    eq "$e: opened ahead of its remote and adding nothing, it isn't stopped" "$WANTS" "$AT"
+    write
+    tick_data
+    eq "$e: and ends" "$END" "$AT"
+    new_repo
+    (cd "$REPO" && git commit -q --allow-empty -m "docs: from before")
+    ending "$e"
+    (cd "$REPO" && "$RC" baseline "$S" && git commit -q --allow-empty -m "fix: this run's")
+    tick "$GO"
+    eq "$e: a commit of its own on top does stop it" "$CHECK" "$AT"
+    has "$e: naming it" "fix: this run's" "$(said)"
+done
+
+# --- no unreviewed commit -----------------------------------------------------------------
+
+echo "--- no unreviewed commit"
+for p in "$WO closing_check" "$WO exit_closing" "$EX closing_check" "$CO closing_check"; do
+    T=$(directive "${p% *}" "${p##* }" | tr '\n' ' ')
+    has "$(basename "${p% *}") ${p##* }: only what changes no behaviour is committed" \
+        "No reviewer sees a commit made here. So commit only what changes no behaviour" "$T"
+done
+has "coordinated: an outline commit isn't pushed as the cascade" \
+    "node-push.sh coordination\` for it, which would record the cascade as done" "$(directive "$CO" closing_check)"
+
+# --- children ---------------------------------------------------------------------------------------
+
+echo "--- children"
+new_repo
+open workon
+P=$S
+open workon "$P"
+echo x >"$REPO/other.txt"
+OUT=$(cd "$REPO" && "$RC" check "$S"); eq "a child passes the check" 0 $?
+has "saying whose worktree it is" "its parent checks the shared worktree" "$OUT"
+(cd "$REPO" && "$RC" brief "$S") >/dev/null; eq "a child passes the brief gate" 0 $?
+(cd "$REPO" && "$RC" check no-such-run) >/dev/null 2>&1; eq "a role that can't be read holds" 2 $?
+
+# --- the script -----------------------------------------------------------------------------------------
+
+echo "--- the script"
+new_repo
+open workon
+(cd "$REPO" && "$RC") >/dev/null 2>&1; eq "no arguments is a usage error" 2 $?
+(cd "$REPO" && "$RC" clean "$S") >/dev/null 2>&1; eq "an unknown mode is a usage error" 2 $?
+(cd "$WORKDIR" && "$RC" check "$S") >/dev/null 2>&1; eq "outside a work tree it can't tell" 2 $?
+(cd "$REPO" && git branch -q --unset-upstream)
+(cd "$REPO" && "$RC" check "$S") >/dev/null; eq "no upstream passes when a remote branch holds HEAD" 0 $?
+(cd "$REPO" && git commit -q --allow-empty -m "fix: local")
+OUT=$(cd "$REPO" && "$RC" check "$S"); eq "and stops when none does" 1 $?
+has "naming the branch" "no-upstream: feature/x" "$OUT"
+(cd "$REPO" && "$RC" baseline "$S" && "$RC" check "$S") >/dev/null; eq "commits from before the run don't stop it" 0 $?
+(cd "$REPO" && git checkout -q feature/x && git mv app.sh "b c.sh" && echo n >staged.txt && git add staged.txt)
+OUT=$(cd "$REPO" && "$RC" check "$S")
+has "a renamed file is named by its new path" "uncommitted: b c.sh" "$OUT"
+hasnt "and not by its old one" "uncommitted: app.sh" "$OUT"
+has "a file added but not committed is named" "uncommitted: staged.txt" "$OUT"
+H=$(cd "$REPO" && git rev-parse HEAD)
+open workon
+(cd "$REPO" && "$RC" enter "$S")
+eq "enter records no head for a commit no remote has" none "$(ctx closing_head)"
+put closing_head "$H"
+(cd "$REPO" && "$RC" enter "$S")
+eq "enter keeps a head already recorded" "$H" "$(ctx closing_head)"
+
+echo
+echo "run-close_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]

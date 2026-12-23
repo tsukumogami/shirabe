@@ -234,6 +234,9 @@ ledger_at "$DONE_HEAD" | koto context add par.kid verdict_ledger.json >/dev/null
 # The criteria review-level.sh stored from the child's context.md.
 printf 'criteria\n' | koto context add par.kid review_level_criteria.txt >/dev/null
 OFF_BRANCH=$(git -C "$REPO" commit-tree "HEAD^{tree}" -m "not on the branch")
+# What the worktree held before the child opened, as its opener records it.
+BASELINE=$'head: 1111111111111111111111111111111111111111\nstray: there-before.txt'
+printf '%s\n' "$BASELINE" | koto context add par.kid closing_baseline >/dev/null
 
 OUT=$(in_repo bash "$FIX_ROUND" start --from par.kid); RC=$?
 if [[ $RC -eq 0 && "$OUT" == $'session=par.kid-fix-1\nround=1\ninherited=par.kid' ]]; then
@@ -251,6 +254,11 @@ else
 fi
 
 R1=par.kid-fix-1
+if [[ $(koto context get "$R1" closing_baseline 2>/dev/null) == "$BASELINE" ]]; then
+    pass "the round is held to what the worktree had before the child opened"
+else
+    fail "the round's closing_baseline is [$(koto context get "$R1" closing_baseline 2>&1)]"
+fi
 PARENT=$(koto session list | jq -r --arg s "$R1" 'map(select(.id == $s))[0].parent_workflow // empty')
 if [[ $PARENT == par && $(bash "$SCRIPT_DIR/session-role.sh" "$R1" 2>/dev/null) == child ]]; then
     pass "the round is a child of the same parent, so it never cascades"

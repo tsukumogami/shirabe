@@ -122,6 +122,8 @@ command -v git >/dev/null 2>&1 || { echo "FAIL: git is required" >&2; exit 1; }
 # koto accepts it (scripts/lib/koto-legacy-env.sh; temporary, #483).
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
+# shellcheck source=../../../scripts/lib/closing-testlib.sh
+. "$REPO_ROOT/scripts/lib/closing-testlib.sh"
 
 # shellcheck source=coord-test-helpers.sh
 . "$SCRIPT_DIR/coord-test-helpers.sh"
@@ -240,6 +242,9 @@ finish() {
     local s="execute-$1" line="$2" exit_kind flag="--no-cleanup"
     case "$line" in done:*) exit_kind=done ;; pause) exit_kind=pause ;; *) exit_kind=error ;; esac
     [ "${3:-}" = --bare ] && flag=""
+    # The closing step holds a ready run until its checkout is closed and the
+    # run-end brief is written.
+    (cd "$REPO" && closed_run "$s") || fail "$s: could not leave the run closed"
     tick "$s" --with-data "{\"loop_exit\":\"$exit_kind\",\"loop_line\":\"$line\"}" ${flag:+"$flag"}
 }
 
@@ -336,6 +341,48 @@ expect_terminal ready ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COO
     reason=merge-not-requested "repos=acme/repo-a,acme/repo-b" body=posted
 body_posts ready 1
 if ct_calls | grep -q '^pr merge'; then fail "a run without --merge called pr merge"; else pass "no pr merge without --merge"; fi
+
+# The same ending with a file left in the coordination checkout: held at
+# closing_check with the file named, then on once it's gone.
+# ready_run <slug> -- a run with both nodes recorded and a stray file, its
+# loop finished.
+ready_run() {
+    fixture "$1" two-repo
+    ct_pr acme/repo-a 11 "impl/$1-pr-repo-a-default"
+    ct_pr acme/repo-b 21 "impl/$1-pr-repo-b-default"
+    ct_write_db
+    open_run "$1" false || return 1
+    record "$1" ct_record_node pr-repo-a-default acme/repo-a 11
+    record "$1" ct_record_node pr-repo-b-default acme/repo-b 21
+    (cd "$REPO" && closed_run "execute-$1") || return 1
+    echo x > "$REPO/leftover.txt"
+    tick "execute-$1" --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+}
+ct_case ready-stray
+ready_run rstray
+if [ "$(state_of rstray)" = closing_check ] && grep -q 'stray: leftover.txt' "$CASE/next.json"; then
+    pass "a stray file holds a ready run at closing_check, named"
+else
+    fail "a stray file: at $(state_of rstray): $(head -c 600 "$CASE/next.json")"
+fi
+rm -f "$REPO/leftover.txt"
+tick execute-rstray --no-cleanup
+expect_terminal rstray ready_awaiting_merge outcome=ready-awaiting-merge reason=merge-not-requested
+
+# A run opened before the template had the closing step keeps the states it was
+# opened with, and today's scripts run from them: it reaches its ending with
+# the stray file there.
+ct_case ready-before-closing
+NOW_TPL="$TPL"
+TPL="$CT_WORK/before-closing/skills/execute/koto-templates/execute-coordinated.md"
+mkdir -p "$(dirname "$TPL")"
+before_closing "$NOW_TPL" > "$TPL"
+if grep -qE '^  (closing_check|run_brief):$|target: (closing_check|run_brief)' "$TPL"; then
+    fail "the before-closing copy still has the closing states"
+fi
+ready_run rbefore
+expect_terminal rbefore ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+TPL="$NOW_TPL"
 
 # --- paused_awaiting_merges -------------------------------------------------------
 

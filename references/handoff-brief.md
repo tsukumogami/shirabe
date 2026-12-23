@@ -532,6 +532,49 @@ its working directory and records `none` for each when that isn't the
 worktree. Only then move to the instance root and run the closing step again,
 which now prints `done=yes`.
 
+### Inside a /work-on or /execute run
+
+A run doesn't follow that order by hand. Its template stops it, and
+`scripts/run-close.sh` wraps the two scripts:
+
+| Run | Closing check | Brief |
+| --- | --- | --- |
+| `/work-on`, on its way to `done` or `done_already_complete` | `closing_check` | `result_report` |
+| `/work-on`, on its way to `validation_exit` | `exit_closing` | `exit_closing` |
+| `/execute`, before it merges or ends at `ready_awaiting_merge` | `closing_check` | `run_brief` |
+
+The check blocks on what `closing-step.sh` names, and on a tracked file with a
+change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
+doesn't look at. It deletes, commits and pushes nothing. What was in the
+worktree when the run opened is recorded then, named at the end and not blocked
+on. A run that was opened before this existed keeps its own template and ends
+as it did. When the pushed head isn't the one the run reached its end on, the
+run goes back to its CI state rather than end on an unchecked commit.
+
+No reviewer sees a commit made at the check, so only a leftover that changes no
+behaviour is committed there. Anything else ends the run as blocked. A pull
+request merged at HEAD closes the run even when the merge deleted its branch.
+
+The brief is written with `run-close.sh write <session> <reasoning-file>`,
+which runs the check again first. It has no `--keep-record`: with no path set,
+no keep record is written.
+
+These endings get neither, each for its own reason:
+
+- `done_blocked` and `done_error`: the run stopped on something it couldn't
+  settle, which can be the closing check itself, and its reason is in its
+  result. A brief there would have to be written over the stray file or the
+  unpushed commit it describes.
+- `done_waiting`, `paused_for_review` and `paused_awaiting_merges`: the run
+  isn't over. The same session or its successor goes on from koto's record.
+- a pull request already merged when `/execute` reaches its end: the work has
+  landed and its branch may be gone. A coordinated run with `--merge` always
+  ends this way, since its loop merges the coordination pull request before the
+  run's verdict.
+- `skipped_due_to_dep_failure`, and any child run: its parent owns the
+  worktree, checks it and writes the brief.
+- `/execute`'s `done`: only a run opened on an older template reaches it.
+
 ## The brief at a run's end
 
 ```
@@ -568,8 +611,9 @@ None stated.
 
 Pointers are read, not passed. The branch is `git branch --show-current`
 (`none` outside a repository or on a detached HEAD). The pull request is the
-first number from `gh pr list --head <branch> --state open`, or `none` when
-gh runs and finds none. The pushed head is the commit `git ls-remote` reports
+first number from `gh pr list --head <branch> --state open`. With none open,
+an `end` brief names the one merged at local HEAD. It's `none` when gh runs
+and finds neither. The pushed head is the commit `git ls-remote` reports
 for the branch's upstream, looked up by remote name and never by URL. When
 local HEAD is ahead of it, the brief still shows the remote's commit. The
 Files section reads `None named.` with no `--file`, and Standing rules reads
@@ -626,7 +670,11 @@ scratch:
 - the job's scratch directory, `$CLAUDE_JOB_DIR/tmp`;
 - with `--instance <root>`, loose files at that root, outside every repository
   worktree and every dot-directory there (`.git/`, `.claude/` and the like);
-- for the reasoning and rules files only, the job directory itself.
+- for the reasoning and rules files only, the job directory itself, or the koto
+  run's own scratch directory, the one `scripts/skill-session.sh scratch`
+  makes: `koto-open-args.<6 characters>` directly under `$TMPDIR` or `/tmp`,
+  owned by the caller, mode 0700 and not a link. A run outside a job has no
+  other private place for them.
 
 `--instance` must be an existing directory that encloses the working
 directory and doesn't itself sit inside a git worktree.

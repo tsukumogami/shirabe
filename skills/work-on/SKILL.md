@@ -820,9 +820,10 @@ The payload carries the leg result's named fields that a `/work-on` run fills:
 `outcome`, `step` and `reason` at every terminal, `pr` at the success terminals,
 and `artifact` and `record` when the run states them. `version`, `scope`, `host`,
 `successor` and `successor_id` stay empty. A root run reaches `done` or
-`done_already_complete` through `result_report`, whose evidence schema requires
-`outcome` (`pr_ready` or `already_complete`), `step` and `reason`, so koto refuses
-a submission that leaves one out. `result_check` then runs `result-fields.sh
+`done_already_complete` through `closing_check` and `result_report` (see **The End
+of a Run**). `result_report`'s evidence schema requires `outcome` (`pr_ready` or
+`already_complete`), `step` and `reason`, so koto refuses a submission that leaves
+one out. `result_check` then runs `result-fields.sh
 check`, which caps `step` at 120 characters, `reason` at 500 and `artifact` and
 `record` at 300, checks that `outcome` matches how the run got there, and requires
 the pull request URL on a `pr_ready` run; a run that breaks a rule holds there
@@ -1169,6 +1170,27 @@ other way, carry on without a note and say so in your next report.
 **Errors:** exit 1 = gate failed (fix and retry), exit 2 = bad evidence (check `expects`).
 Use `koto rewind <WF>` to step back. A rewind doesn't reopen a round at `done`;
 see **A Fix Round After Done**.
+
+### The End of a Run
+
+A root run stops before it ends while its worktree holds a stray file, an
+uncommitted change or a commit only this checkout has, and it ends with a run-end
+brief a later session can read. `closing_check` runs the check
+(`scripts/run-close.sh check`) and names each thing. Clear what is the run's own and
+tick again; nothing is deleted, committed or pushed for you, and a file that was
+there before the run is named but doesn't stop it. No reviewer sees a commit made
+here, so commit only a leftover that changes no behaviour; code, a test, a script or
+configuration ends the run as blocked. A commit pushed to clear the
+check goes back through `ci_monitor` (`closing_status: pushed`). A pull request
+merged at this head ends normally, its branch deleted or not. A run that was told
+not to push, or that can't settle something, submits `closing_status: blocked` with
+the reason and ends at `done_blocked`; it doesn't push to get past the check.
+`result_report` then holds until the brief is written, with
+`scripts/run-close.sh write <WF> <scratch>/reasoning.md`. A run stopped by its own
+verdict passes both at `exit_closing`, before `validation_exit`. A child of
+`/execute` passes at once: its parent checks the shared worktree.
+`references/handoff-brief.md` (**Inside a /work-on or /execute run**) lists the
+endings that get no brief, and why.
 
 ### Review Level
 

@@ -93,8 +93,8 @@ tool. The Terms entry, R5 and their criteria say so.
   under the home directory; niwa reads a session as live only while it exists
   with a matching `sessionId`.
 - **Issues cited.** #1527: shirabe has no supported route for a session at its
-  line. #1230: the redesign of the end of a work-on run, where the closing step
-  would sit. #1556: a long-lived session never picks up a new shirabe release.
+  line. #1230: the redesign of the end of a work-on run. #3001: the closing step and
+  the brief placed in /work-on and /execute runs. #1556: a long-lived session never picks up a new shirabe release.
   tsukumogami/niwa#545: hook entries in launch settings are assigned whole.
 
 ## Problem Statement
@@ -383,9 +383,16 @@ states them.
   than compact. The coordinator default switches on only after a decision
   that supersedes it is recorded where that one lives. This work names the
   dependency and doesn't write it. Serves: E2.
-- **R24. Placement held for #1230.** Where the closing step and the brief step
-  sit inside a work-on run is held while the design for #1230 is in progress.
-  The brief script of R1 is not held by it. Serves: E1, E4.
+- **R24. Placement in a run.** A /work-on or /execute run that finishes stops
+  at a closing step while its worktree holds a stray file, an uncommitted
+  change or an unpushed commit, names each, and goes on once they're cleared;
+  it then writes its run-end brief before it reaches its ending. A file there
+  before the run is named and doesn't stop it. A run that can't clear
+  something, or was told not to push, ends blocked with its reason and no
+  brief. `references/handoff-brief.md` lists the endings that get neither,
+  with the reason for each. A run opened before the change ends as it did.
+  This was held while the design for #1230 was in progress, and was placed by
+  #3001. Serves: E1, E4.
 
 ### Traceability
 
@@ -398,8 +405,8 @@ states them.
 
 ## Acceptance Criteria
 
-Where a check waits on the out-of-scope remover or on the placement held for
-#1230, the criterion says what is checked now and what waits. A marker is a
+Where a check waits on the out-of-scope remover, the criterion says what is
+checked now and what waits. A marker is a
 unique string the test plants.
 
 - [ ] With a koto run, the brief is a key in that koto session, and no file
@@ -430,8 +437,8 @@ unique string the test plants.
   under the inline size, one named. From another session the brief shows the
   markers, the pointers checked above and the named file with a hash equal to
   `sha256sum`; the keep record's `files` lists exactly that file; the unnamed
-  file's path is in neither. Checked now with the script called at a run's
-  end; the same check through a work-on run waits on placement. (R5, E1)
+  file's path is in neither. Checked with the script called at a run's end;
+  through a run, the brief is checked and no file is named. (R5, E1)
 - [ ] The brief's file list is rendered from the record's `files` and names
   exactly the same files, sha256 values and sizes; another writer's `reason`,
   `owner` and `wake` are unchanged. The record's `brief` resolves to the brief
@@ -464,13 +471,13 @@ unique string the test plants.
 - [ ] In an adopting workflow with no brief setting anywhere, a run that ends,
   parks or stops for R20 or R21 leaves a brief recorded after that event, and
   no documented switch stops it; a non-adopting run leaves no brief or keep
-  record from the script. The work-on case waits on placement. (R8)
+  record from the script. (R8)
 - [ ] Checked now on the closing step alone: it blocks on a stray file, naming
   it, and on an unpushed commit; once both are resolved it passes, the
   worktree still exists at the pushed head, and the session's working
-  directory is outside it. Waits on placement: in a work-on run, red CI
-  reaches neither step, a blocked closing step leaves no brief, and the
-  brief's recorded time follows the closing step's pass. Checked now: a brief
+  directory is outside it. In a /work-on and an /execute run, red CI reaches
+  neither step, a blocked closing step leaves no brief, and the brief is
+  written only after the closing step passes. A brief
   refused at a run's end (empty reasoning) leaves the run short of done, with
   no brief key and no keep record written. (R9, E4)
 - [ ] In a test instance with the window and both hooks set, compacting a
@@ -549,8 +556,7 @@ unique string the test plants.
 - [ ] No change adds a second brief format for any supervising session or
   writes the standing-rules section's content (R22); the coordinator
   default isn't switched on by any task ahead of the superseding decision
-  (R23); none edits the work-on run to place the closing step or brief step,
-  and the script's checks pass with no work-on run (R24).
+  (R23); the script's checks pass with no work-on run (R24).
 
 ## Out of Scope
 
@@ -560,8 +566,6 @@ unique string the test plants.
   command sent to a running session. Compaction fires at a size.
 - A second brief format for supervising sessions; the standing-rules
   section's content and budget.
-- Where the closing step and the brief step sit inside a work-on run's final
-  states (#1230).
 - The remover, the kept set, the move of named files into it at a reap, and
   the command that says a unit is over. Build cleanup; how long transcripts
   live.

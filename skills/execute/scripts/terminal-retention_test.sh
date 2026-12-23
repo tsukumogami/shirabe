@@ -250,6 +250,8 @@ command -v koto >/dev/null 2>&1 || skip_engine_cases "koto not on PATH"
 # koto accepts it (scripts/lib/koto-legacy-env.sh; temporary, #483).
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
+# shellcheck source=../../../scripts/lib/closing-testlib.sh
+. "$REPO_ROOT/scripts/lib/closing-testlib.sh"
 # jq skips rather than failing, matching koto. A runner with koto but no jq is
 # an environment gap, not a defect in what this suite tests, and the Linux leg
 # installs both so the cases genuinely run where it matters.
@@ -618,6 +620,9 @@ at_ci_monitor() {
         echo "FAIL: the walk to ci_monitor stopped at $(state_of "execute-$1")" >&2
         exit 1
     fi
+    # The closing step holds an ending until the worktree is closed and the
+    # run-end brief is written; a case about that step clears one of them.
+    (cd "$FIXREPO" && closed_run "execute-$1") || fail "execute-$1: could not leave the run closed"
 }
 
 # decide <session> <json> <flag|""> — the deciding tick; sets RESP.
@@ -855,6 +860,53 @@ at_ci_monitor payload-ready-ctl false
 k session cleanup execute-payload-ready-ctl.step-1 >/dev/null 2>&1
 decide execute-payload-ready-ctl '{"ci_outcome":"pending"}' ""
 expect_control "ready_awaiting_merge" execute-payload-ready-ctl ready-awaiting-merge
+
+# The same ending with a file left in the worktree: the run holds at
+# closing_check with the file named, and goes on once it's gone.
+gh_fixture stray
+at_ci_monitor payload-stray false
+echo x > "$FIXREPO/leftover.txt"
+decide execute-payload-stray '{"ci_outcome":"pending"}' --no-cleanup
+if [ "$(state_of execute-payload-stray)" = closing_check ] && grep -q 'stray: leftover.txt' <<<"$RESP"; then
+    pass "a stray file holds the run at closing_check, named"
+else
+    fail "a stray file: state [$(state_of execute-payload-stray)], response [$(head -c 600 <<<"$RESP")]"
+fi
+rm -f "$FIXREPO/leftover.txt"
+decide_plain execute-payload-stray --no-cleanup
+expect_payload "ready_awaiting_merge once the stray file is gone" execute-payload-stray ready_awaiting_merge ready-awaiting-merge "" "merge-not-requested"
+
+# A run opened before the template had the closing step keeps the states it
+# was opened with, and calls today's scripts from them. It reaches both
+# endings with nothing recorded for a closing step, the stray file included.
+NOW_TPL="$TPL"
+TPL="$WORKDIR/before-closing/skills/execute/koto-templates/execute.md"
+mkdir -p "$(dirname "$TPL")"
+ln -s "$REPO_ROOT/skills/work-on" "$WORKDIR/before-closing/skills/work-on"
+before_closing "$NOW_TPL" > "$TPL"
+if grep -qE '^  (closing_check|run_brief):$|target: (closing_check|run_brief)' "$TPL"; then
+    fail "the before-closing copy still has the closing states"
+fi
+echo x > "$FIXREPO/leftover.txt"
+gh_fixture before-ready
+at_ci_monitor before-ready false
+for key in closing_baseline closing_head closing_brief_head brief/brief.md; do
+    k context remove execute-before-ready "$key" >/dev/null 2>&1
+done
+decide execute-before-ready '{"ci_outcome":"pending"}' --no-cleanup
+expect_payload "a run opened before the closing step" execute-before-ready ready_awaiting_merge ready-awaiting-merge "" "merge-not-requested"
+gh_fixture before-merged
+at_ci_monitor before-merged true
+k next execute-before-merged --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+if [ "$(state_of execute-before-merged)" = merge_attempt ]; then
+    pass "a run opened before the closing step goes straight to merge_attempt"
+else
+    fail "a run opened before the closing step, mergeable: [$(state_of execute-before-merged)]"
+fi
+decide execute-before-merged '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' --no-cleanup
+expect_payload "a run opened before the closing step, merged" execute-before-merged merged merged "" ""
+rm -f "$FIXREPO/leftover.txt"
+TPL="$NOW_TPL"
 
 # merged: --merge, a mergeable verdict, merge_attempt, and a confirm read of
 # MERGED. The merge call itself is not made here (merge-exec.sh has its own

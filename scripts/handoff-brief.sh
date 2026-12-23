@@ -21,8 +21,9 @@
 # file: its path under its scratch root, sha256, byte count, and inline:yes or
 # inline:no) and Standing rules (the --standing-rules file, or `None stated.`).
 # Pointers are read, never passed: the branch from git, the pull request from
-# `gh pr list --head <branch> --state open`, the pushed head from
-# `git ls-remote <remote name>`. write refuses a brief whose named files total
+# `gh pr list --head <branch> --state open` (at a run's end with none open, the
+# one merged at HEAD), the pushed head from `git ls-remote <remote name>`.
+# write refuses a brief whose named files total
 # over 2,097,152 bytes (the record cap), by-reference files included, or whose
 # rendered brief/brief.md is over the inline size.
 #
@@ -60,7 +61,9 @@
 # regular file with link count 1 and no symlink anywhere in its path, inside
 # scratch: the job's scratch directory ($CLAUDE_JOB_DIR/tmp), or loose files
 # at --instance outside every repository worktree and every dot-directory at
-# that root. The reasoning and rules files may also sit in the job directory.
+# that root. The reasoning and rules files may also sit in the job directory,
+# or in the koto run's own scratch directory, as `skill-session.sh scratch`
+# makes it (koto-open-args.* under $TMPDIR or /tmp, the caller's own, 0700).
 # write refuses, writing nothing: empty reasoning; a line beginning `## ` in
 # the reasoning, the rules or a watch; a credential basename; a transcript; a
 # token-shaped string, a private key block, a JWT, a bearer header, a URL with
@@ -348,6 +351,27 @@ add_root() {
     ROOT_K+=("$2")
 }
 
+# add_run_scratch <file> -- a koto run's own scratch directory, the one
+# `skill-session.sh scratch` makes, is a place for the reasoning and rules
+# files, as the job directory is: a run outside a job has no other. It counts
+# only in that exact shape: koto-open-args.<6 characters> directly under
+# $TMPDIR or /tmp, a real directory, the caller's own, mode 0700.
+add_run_scratch() {
+    local d="${1%/*}" up mode t
+    case "$1" in /*) ;; *) return 0 ;; esac
+    [[ "${d##*/}" =~ ^koto-open-args\.[A-Za-z0-9]{6}$ ]] || return 0
+    [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 0
+    mode=$(stat -c '%a' -- "$d" 2>/dev/null || stat -f '%Lp' -- "$d" 2>/dev/null)
+    [ "$mode" = 700 ] || return 0
+    up=$(cd "${d%/*}/" && pwd -P) || return 0
+    for t in "${TMPDIR:-/tmp}" /tmp; do
+        if [ -d "$t" ] && [ "$(cd "$t" && pwd -P)" = "$up" ]; then
+            add_root "$d" job
+            return 0
+        fi
+    done
+}
+
 # in_git <dir> -- true when the directory is inside a git work tree or a git
 # directory. git's own environment overrides are dropped for the question.
 in_git() {
@@ -406,7 +430,7 @@ check_path() {
         root="$rp"
         break
     done
-    [ -n "$kind" ] || refuse "$what [$p]: outside scratch (the job's scratch directory, or loose files at --instance)"
+    [ -n "$kind" ] || refuse "$what [$p]: outside scratch (the job's scratch directory, loose files at --instance or, for the reasoning and rules, the run's scratch directory)"
     # Every component under the root, the last included, must not be a link.
     pre="$root"
     rest="$rel"
@@ -822,6 +846,8 @@ cmd_write() {
         check_instance "$instance"
         add_root "$instance" instance
     fi
+    add_run_scratch "$reasoning"
+    [ -z "$rules" ] || add_run_scratch "$rules"
     record_path "$keep"
 
     make_priv
@@ -919,6 +945,12 @@ cmd_write() {
         command -v gh >/dev/null 2>&1 || fault "gh is not on PATH"
         prs=$(gh pr list --head "$branch" --state open --json number --jq '.[].number' 2>"$PRIV/gh.err") \
             || fault "gh pr list --head $branch failed: $(shown "$(cat "$PRIV/gh.err")")"
+        # An end brief can come after the merge: then the one merged at HEAD.
+        if [ -z "$prs" ] && [ "$event" = end ] && line=$("${G[@]}" rev-parse --verify --quiet HEAD); then
+            prs=$(gh pr list --head "$branch" --state merged --json number,headRefOid \
+                --jq ".[] | select(.headRefOid == \"$line\") | .number" 2>"$PRIV/gh.err") \
+                || fault "gh pr list --head $branch failed: $(shown "$(cat "$PRIV/gh.err")")"
+        fi
         line="${prs%%$'\n'*}"
         if [ -n "$line" ]; then
             [[ "$line" =~ ^[0-9]{1,10}$ ]] || fault "gh pr list returned [$(shown "$line")], not a pull request number"
