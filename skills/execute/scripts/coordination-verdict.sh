@@ -50,7 +50,7 @@
 #
 # reason is drawn from the merge decision table's conditions
 # (merge-not-requested, head-moved, no-checks, base-unprotected, review,
-# workflow-change, merge-method-unresolved, merge-state:<S>[:review=<R>]),
+# workflow-change, workflow-director, merge-method-unresolved, merge-state:<S>[:review=<R>]),
 # merge-call-failed, merge-not-observed and merge-refused (a merge
 # coord-merge.sh refused: the merge-last gate, a missing head, or a squash
 # message it couldn't build), merge-refused:body-stale and

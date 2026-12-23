@@ -768,13 +768,16 @@ printf '%s\n' 'rotation_role() {' "    jq '.run = [{key: \"role\", value: \"mana
 # successor_inputs alone, which writes a successor brief's role from it
 # (Decision 2); its input_role, the worker path, reads none. land-check.sh's
 # run_role alone reads it there, for the director's call check
-# (docs/designs/DESIGN-director-alignment-review.md, Decision 2). The script's
+# (docs/designs/DESIGN-director-alignment-review.md, Decision 2), and
+# workflow-look.sh's run_role, for whether the run landing a workflow change is
+# a director's (docs/designs/current/DESIGN-coordinate-merge-policy.md,
+# Decision 9). dispatch-worker.sh's
 # resolve_grant, and every function that one calls, stays role-blind, so a
 # grant never depends on a role. An entry
 # `<path>:<function>` pins a script with two paths to the function that may
 # read it, so a read in any other function of that script (or outside one)
 # fails, the readers' list below included.
-ROLE_ALLOW="scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-open.sh scripts/state-handover.sh scripts/coordinate-open.sh scripts/dispatch-worker.sh:successor_inputs scripts/coordinate-report.sh scripts/land-check.sh:run_role"
+ROLE_ALLOW="scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-open.sh scripts/state-handover.sh scripts/coordinate-open.sh scripts/dispatch-worker.sh:successor_inputs scripts/coordinate-report.sh scripts/land-check.sh:run_role scripts/workflow-look.sh:run_role"
 # ROLE_READERS: the scripts that read the Run section or the record at the
 # branch base this test landed on. Each may keep its whole reads for other rows,
 # and may read record/run directly; any other script that adds a direct

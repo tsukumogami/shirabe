@@ -184,7 +184,7 @@ case $? in
     0) refuse "$(jq -r '.by' <<<"$FENCE") has taken the run over; stop, and merge nothing" ;;
     *) refuse "whether another session has taken the run over couldn't be read" ;;
 esac
-OUT=$(bash "$HERE/../../execute/scripts/merge-exec.sh" "$REPO" "$PR" "$SHA" "$MS.msg")
+OUT=$(bash "$HERE/../../execute/scripts/merge-exec.sh" "$REPO" "$PR" "$SHA" "$MS.msg" "look-session=$SESSION")
 RC=$?
 [ -n "$OUT" ] && printf '%s\n' "$OUT"
 if [ "$RC" -eq 0 ]; then

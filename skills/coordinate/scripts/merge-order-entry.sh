@@ -116,6 +116,12 @@ fi
 printf '%s' "$DETAIL" | jq -e '.evidence.status == "ok" and (.message | type) == "string"' >/dev/null \
     || { echo "$PROG: coord/land.json carries no evidence or message; the land check didn't reach them; $RECOVER" >&2; exit 2; }
 
+# A pull request held for its workflow change alone has no hold on the list
+# below, so the line names the decision it waits on.
+if [ "$1" = held ] && [ "$(printf '%s' "$DETAIL" | jq -r '.workflow.state // "" | strings')" = director ]; then
+    WHY="held; its workflow change needs a director's recorded decision at this head"
+fi
+
 # A deny or confirm names what held the merge, from the fresh read's merge
 # step that land-check.sh put in the detail as `posture`: the gate table, the
 # grant, a narrowing row, or the workspace (a deny or ask rule, else its
@@ -155,6 +161,8 @@ printf '%s' "$DETAIL" | jq -r --arg pr "$PR" --arg repo "$REPO" --arg why "$WHY"
     (if ((.pauses.pauses // []) | length) == 0 then empty
      else "- Pauses: " + ([.pauses.pauses[] | "\(.standing) on \(.on) until \(.until) (\(.state))"] | join(", "))
           + ((.pauses.through // {})[.pauses.unit] // null | if . == null then "" else "; let through by go-ahead \(.)" end) end),
+    (.workflow // null | if . == null then empty
+     else "- Workflow change: \(.why | gsub("[[:cntrl:]]"; " "))" + (if .needs == null then "" else " (\(.needs | gsub("[[:cntrl:]]"; " ")))" end) end),
     "- Squash message:",
     "",
     "  ```text",

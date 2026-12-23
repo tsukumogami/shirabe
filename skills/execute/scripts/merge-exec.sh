@@ -17,19 +17,23 @@
 # call, and niwa's workspace hook makes it on the `gh pr merge` call itself;
 # a refusal there fails the call and prints the merge-call-failed line below.
 #
-# Usage: merge-exec.sh <owner/repo> <pr> <expected-head> [<message-file>]
+# Usage: merge-exec.sh <owner/repo> <pr> <expected-head> [<message-file> [look-session=<run>]]
 #
-# Three positional arguments and an optional fourth, no flags, and nothing
-# passed through. The fourth names a readable regular file holding the commit
+# Three positional arguments and an optional fourth and fifth, no flags, and
+# nothing else passed through. The fourth names a readable regular file holding the commit
 # message: its first line is the subject and everything after the blank line
 # that follows it is the body. For a squash or merge it is passed as --subject
 # and --body-file; a rebase has no message of its own, so it is ignored there.
 # /coordinate's land-merge.sh passes the squash message it built from the pull
-# request's Part 1. Closed patterns, checked before any gh call:
+# request's Part 1. The fifth, exactly `look-session=<run>`, names the
+# coordinator run a second look on a workflow change is recorded in; it goes to
+# merge-verdict.sh as --look-session <run>, and land-merge.sh passes its own
+# run. Closed patterns, checked before any gh call:
 #   <owner/repo>     ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$  (neither half `.`/`..`)
 #   <pr>             ^[1-9][0-9]*$
 #   <expected-head>  ^[0-9a-f]{40}$  (`none` is refused: with no recorded head
 #                    there is nothing to merge at)
+#   <run>            ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$
 #
 # Output: exactly one line on stdout. Diagnostics, including gh's own output
 # from the merge call, go to stderr. The grammar, as anchored extended regular
@@ -56,7 +60,7 @@
 #
 # Exact gh invocations: those merge-verdict.sh makes with
 # `--repo <repo> --pr <pr> --merge true --expected-head <expected-head>` (its
-# header lists them), then at most one merge call, byte-for-byte:
+# header lists them), with `--look-session <run>` when one was given, then at most one merge call, byte-for-byte:
 #
 #   gh pr merge <pr> --repo <repo> --<method> --match-head-commit <expected-head>
 #
@@ -72,22 +76,29 @@ PROG=merge-exec
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 RE_PR='^[1-9][0-9]*$'
 RE_SHA='^[0-9a-f]{40}$'
+RE_RUN='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 RE_MERGEABLE='^mergeable:(squash|merge|rebase):[0-9a-f]{40}$'
 
 usage_error() {
     echo "$PROG: $*" >&2
-    echo "usage: merge-exec.sh <owner/repo> <pr> <expected-head> [<message-file>]" >&2
+    echo "usage: merge-exec.sh <owner/repo> <pr> <expected-head> [<message-file> [look-session=<run>]]" >&2
     exit 2
 }
 
-[ $# -eq 3 ] || [ $# -eq 4 ] || usage_error "expected 3 or 4 arguments, got $#"
+[ $# -ge 3 ] && [ $# -le 5 ] || usage_error "expected 3 to 5 arguments, got $#"
 
 REPO="$1"
 PR="$2"
 EXPECTED="$3"
 MSGFILE="${4-}"
 SUBJECT=
-if [ $# -eq 4 ]; then
+LOOKARGS=()
+if [ $# -eq 5 ]; then
+    case "$5" in look-session=*) ;; *) usage_error "[$5] is not look-session=<run>" ;; esac
+    [[ ${5#look-session=} =~ $RE_RUN ]] || usage_error "[$5] names no run"
+    LOOKARGS=(--look-session "${5#look-session=}")
+fi
+if [ $# -ge 4 ]; then
     case "$MSGFILE" in -*|"") usage_error "[$MSGFILE] is not a message file" ;; esac
     [ -f "$MSGFILE" ] && [ -r "$MSGFILE" ] || usage_error "[$MSGFILE] is not a readable regular file"
     SUBJECT=$(head -1 "$MSGFILE")
@@ -116,7 +127,7 @@ VERDICT_SCRIPT="$SELF_DIR/merge-verdict.sh"
 
 # Run by the interpreter already running this script, from this directory, so
 # neither a merge-verdict.sh nor a bash planted earlier on PATH is ever run.
-VERDICT=$("$BASH" "$VERDICT_SCRIPT" --repo "$REPO" --pr "$PR" --merge true --expected-head "$EXPECTED" </dev/null)
+VERDICT=$("$BASH" "$VERDICT_SCRIPT" --repo "$REPO" --pr "$PR" --merge true --expected-head "$EXPECTED" ${LOOKARGS[@]+"${LOOKARGS[@]}"} </dev/null)
 RC=$?
 if [ "$RC" -ne 0 ]; then
     echo "$PROG: merge-verdict.sh exited $RC" >&2

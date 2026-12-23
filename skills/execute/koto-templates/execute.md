@@ -1674,7 +1674,7 @@ states:
       verdict_awaiting:
         type: context-matches
         key: merge_verdict
-        pattern: '^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?)$'
+        pattern: '^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|workflow-director|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?)$'
         overridable: false
       verdict_error:
         type: context-matches

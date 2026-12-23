@@ -12,7 +12,7 @@
 # 2. The head, re-read live: board-verdict.sh --head-only. A head other than
 #    <sha> is `moved <pr> <sha> <new>`.
 # 3. The merge state, body, title and base branch, in one read (gh pr view
-#    --json mergeStateStatus,body,title,baseRefName,files): DIRTY is `dirty <pr>`.
+#    --json mergeStateStatus,body,title,baseRefName,files,reviewDecision): DIRTY is `dirty <pr>`.
 # 3a. The record's pauses (board-lib.sh's bl_pauses_on, over the record read
 #    live): a pause on `all`, or on the unit of the pull request's holding, in
 #    force or unreadable and with no go-ahead on that unit, is
@@ -55,6 +55,17 @@
 #    `manager`, gets no gate; a row that can't be read, or reads anything
 #    else, is `unready` with reason `role-unreadable`. It comes after the
 #    holds, so a director's own `diverges` hold reads `held`, not `uncalled`.
+# 7b. The second look on a workflow change, unless GitHub reads APPROVED
+#    (docs/designs/current/DESIGN-coordinate-merge-policy.md, Decision 9):
+#    when the pull request may touch a file the merge table's workflow row
+#    covers, workflow-class.sh says which look it needs and workflow-look.sh
+#    whether one is recorded at <sha>. The detail gains `workflow: {class,
+#    state, why, needs}` (class ordinary or director; state cleared, look,
+#    director or author). A missing director's decision is
+#    `held <pr> <sha>`; one no director can give is `unready` with reason
+#    `workflow-no-director`; a missing ordinary look changes no token, since
+#    the coordinator reads the change at goal_fit and records it before
+#    land_merge. The merge step makes the same check for itself.
 # 8. The merge posture, read fresh at the step by posture-read.sh
 #    (board-lib.sh's bl_merge_posture), which decides in both directions;
 #    the start's POSTURE capture counts only for a fresh unread on the
@@ -83,7 +94,7 @@
 # pull request it is about; the pauses as read (pause-read.sh's JSON, with
 # the unit and the pause that holds it); for `unready`, the reason (no-evidence,
 # malformed:<rule>, too-few-seats, not-unanimous, level-mismatch, stale:<why>,
-# role-unreadable,
+# role-unreadable, workflow-no-director,
 # body-checks or message); the changed files, the evidence as parsed, the freshness result, the body checks' findings, the
 # built message and the holds with their states, as far as the check got;
 # and from step 9, `milestone` ({tag, evidence}) when the milestone's
@@ -191,7 +202,7 @@ fi
 
 MS=$(mktemp "${TMPDIR:-/tmp}/land-check.XXXXXX") || exit 2
 trap 'rm -rf "$MS" "$MS".* "$ONCE"' EXIT
-bl_gh "$MS" pr view "$PR" --repo "$REPO" --json mergeStateStatus,body,title,baseRefName,files || { echo "$PROG: the pull request read failed" >&2; exit 2; }
+bl_gh "$MS" pr view "$PR" --repo "$REPO" --json mergeStateStatus,body,title,baseRefName,files,reviewDecision || { echo "$PROG: the pull request read failed" >&2; exit 2; }
 STATE=$(jq -r '.mergeStateStatus // ""' "$MS")
 [[ $STATE =~ ^[A-Z_]+$ ]] || { echo "$PROG: merge state [$STATE]" >&2; exit 2; }
 if [ "$STATE" = DIRTY ]; then
@@ -399,6 +410,40 @@ case "$ROLE" in
         echo "$PROG: the Run role row reads [$ROLE], neither manager nor director" >&2
         unready role-unreadable ;;
 esac
+
+# 7b. The second look on a workflow change. GitHub's answer above lists at
+# most 100 files and only a rename's new path, so either of those reads the
+# complete list too.
+if jq -e '.reviewDecision != "APPROVED" and ((.files // []) | length >= 100 or any(.[]; .changeType == "RENAMED"
+        or (.path | strings | startswith(".github/workflows/") or startswith(".github/actions/") or . == "CODEOWNERS" or endswith("/CODEOWNERS"))))' "$MS" > /dev/null; then
+    bl_gh "$MS.wfpages" api --method GET "repos/$REPO/pulls/$PR/files?per_page=100" --paginate \
+        || { echo "$PROG: the pull request's files couldn't be read" >&2; exit 2; }
+    jq -sc 'if all(.[]; type == "array") then add // [] else error("not a list") end' "$MS.wfpages" > "$MS.wffiles" 2> /dev/null \
+        || { echo "$PROG: the pull request's files read as no list" >&2; exit 2; }
+    [ "$(jq length "$MS.wffiles")" -lt 3000 ] || { echo "$PROG: the pull request lists as many files as GitHub gives: whether it changes a workflow can't be settled" >&2; exit 2; }
+    [ "$(bl_left)" -gt 0 ] || { echo "$PROG: no time left to read the workflow change" >&2; exit 2; }
+    dc_with_deadline "$(bl_left)" bash "$HERE/workflow-class.sh" --repo "$REPO" --head "$SHA" --files "$MS.wffiles" < /dev/null > "$MS.wfclass" \
+        || { echo "$PROG: how the pull request changes its workflow files couldn't be read" >&2; exit 2; }
+    CLASS=$(cat "$MS.wfclass")
+    if [ "$CLASS" != none ]; then
+        LOOK=$(env -u RS_ONCE -u RS_ONCE_FIELDS bash "$HERE/workflow-look.sh" check --session "$SESSION" --repo "$REPO" --pr "$PR" \
+            --head "$SHA" --level "${CLASS%% *}" < /dev/null)
+        case "$?:${LOOK%% *}" in
+            0:cleared|1:look|1:director|1:author) ;;
+            *) echo "$PROG: the recorded look on the workflow change couldn't be read" >&2; exit 2 ;;
+        esac
+        detail '($c | split(" ")[0]) as $k | .workflow = {class: $k, state: ($l | split(" ")[0]), why: ($l | sub("^[a-z]+ "; "")),
+            needs: (if $k == "director" then ($c | sub("^director "; "")) else null end)}' --arg c "$CLASS" --arg l "$LOOK"
+        case "${LOOK%% *}" in
+            director)
+                echo "$PROG: held: ${LOOK#director } (${CLASS#director })" >&2
+                finish "held $PR $SHA" ;;
+            author)
+                echo "$PROG: ${LOOK#author } (${CLASS#director })" >&2
+                unready workflow-no-director ;;
+        esac
+    fi
+fi
 
 # bl_merge_posture's fresh read decides the merge (the start's read no longer
 # narrows or pins it); the copy of its detail in $MS.posture is for the

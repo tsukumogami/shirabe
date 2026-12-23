@@ -94,13 +94,13 @@ RE_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*
 RE_V_MERGED='^merged$'
 RE_V_PENDING='^pending:(checks|merge-state)$'
 RE_V_MERGEABLE='^mergeable:(squash|merge|rebase):[0-9a-f]{40}$'
-RE_V_AWAITING='^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved)$'
+RE_V_AWAITING='^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|workflow-director|merge-method-unresolved)$'
 RE_V_AWAITING_STATE='^awaiting:merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?$'
 RE_V_ERROR='^error:execute:(pr-closed|ready|ci|ci-timeout|status-read)$'
 RE_V_NOT_MERGED='^not-merged:(merge-call-failed|merge-not-observed)$'
 
 # The decision table's closed condition set, and the verdict steps.
-RE_REASON='^(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?|merge-call-failed|merge-not-observed)$'
+RE_REASON='^(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|workflow-director|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?|merge-call-failed|merge-not-observed)$'
 RE_STEP='^execute:(pr-closed|ready|ci|ci-timeout|status-read)$'
 RE_CONFIRM='^(merged|not-merged:merge-not-observed)$'
 

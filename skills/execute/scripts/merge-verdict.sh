@@ -9,9 +9,11 @@
 # itself immediately before merging rather than trusting a verdict someone
 # stored.
 #
-# Everything it decides on arrives as an argument or from GitHub. It reads no
-# stdin (every gh call runs with stdin from /dev/null), no workflow session
-# context, and no state file. The CI deadline for a pending check is measured
+# Everything it decides on arrives as an argument or from GitHub, with one
+# exception: under --look-session, row 14 asks /coordinate's workflow-class.sh
+# and workflow-look.sh, which read the recorded second look from that run and
+# the runs around it. It reads no stdin (every gh call runs with stdin from
+# /dev/null), and nothing else of any workflow session. The CI deadline for a pending check is measured
 # from that check's `startedAt` in the check read, so a re-run, or the checks a
 # ready event starts on an old head, gets the full deadline. A pending check
 # with no usable start time, a required check not yet reported and the
@@ -26,7 +28,7 @@
 #
 # Usage:
 #   merge-verdict.sh --repo <owner/repo> --pr <n> --merge <true|false>
-#                    --expected-head <sha|none> [--confirm]
+#                    --expected-head <sha|none> [--look-session <run>] [--confirm]
 #
 # Flags may come in any order; each appears at most once, and only the
 # space-separated `--flag value` form is accepted. Closed patterns, checked
@@ -37,6 +39,9 @@
 #   --merge          exactly `true` or `false`
 #   --expected-head  ^[0-9a-f]{40}$ or the literal `none` (`none` makes row 8
 #                    fire)
+#   --look-session   ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$, the coordinator run
+#                    landing the PR (row 14). Without it no recorded look is
+#                    read, and only a GitHub approval clears the row.
 #
 # --confirm reads only the PR's state, re-reading about once a second until it
 # reports MERGED or the confirm window (20 s) elapses, and evaluates no other
@@ -57,7 +62,7 @@
 #   ^merged$
 #   ^pending:(checks|merge-state)$
 #   ^mergeable:(squash|merge|rebase):[0-9a-f]{40}$
-#   ^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved)$
+#   ^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|workflow-director|merge-method-unresolved)$
 #   ^awaiting:merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?$
 #   ^error:execute:(pr-closed|ready|ci|ci-timeout|status-read)$
 #   ^not-merged:(merge-call-failed|merge-not-observed)$
@@ -98,7 +103,16 @@
 #   14 the PR touches .github/workflows/,            awaiting:workflow-change
 #      .github/actions/, or a CODEOWNERS file, not
 #      APPROVED (an incomplete file list gives
-#      error:execute:status-read)
+#      error:execute:status-read), and, with
+#      --look-session, no recorded look by a session
+#      that didn't write the change clears this head
+#      ... the same, when the edit isn't one of the  awaiting:workflow-director
+#      ordinary ones workflow-class.sh lists (it
+#      removes, skips or loosens a check, adds a
+#      permission or a secret, changes how releases
+#      are cut, or can't be classified) or its
+#      author isn't known: only a director's
+#      recorded decision at this head clears it
 #   15 no allowed merge method readable              awaiting:merge-method-unresolved
 #   16 otherwise                                     mergeable:<method>:<headRefOid>
 #   17 --confirm, a read reports MERGED              merged
@@ -149,6 +163,9 @@
 #   Changed files, only when row 14 can fire (reviewDecision not APPROVED); the
 #   complete list, never the snapshot's first 100 files:
 #     gh api repos/<repo>/pulls/<pr>/files --paginate
+#   Each covered workflow file at the head, only with --look-session and when
+#   the row can fire (workflow-class.sh's reads, retried as these are):
+#     gh api --method GET repos/<repo>/contents/<path>?ref=<headRefOid>
 #   Allowed merge methods (row 15):
 #     gh api repos/<repo>
 #   Confirm read (--confirm only, once per poll):
@@ -157,11 +174,13 @@ set -uo pipefail
 
 PROG=merge-verdict
 PR_CHECKS="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../work-on/scripts/pr-checks.sh"
+LOOK_DIR="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../coordinate/scripts"
 SUPERSEDED="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../work-on/scripts/checks-superseded.jq"
 
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 RE_PR='^[1-9][0-9]*$'
 RE_SHA='^[0-9a-f]{40}$'
+RE_RUN='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
 RE_UINT='^[0-9]+$'
 RE_UPPER='^[A-Z_]+$'
 RE_UPPER_OR_EMPTY='^[A-Z_]*$'
@@ -171,7 +190,7 @@ GRACE_SECS=120
 READ_ATTEMPTS=3
 
 usage() {
-    echo "usage: merge-verdict.sh --repo <owner/repo> --pr <n> --merge <true|false> --expected-head <sha|none> [--confirm]" >&2
+    echo "usage: merge-verdict.sh --repo <owner/repo> --pr <n> --merge <true|false> --expected-head <sha|none> [--look-session <run>] [--confirm]" >&2
 }
 
 usage_error() {
@@ -193,10 +212,12 @@ HAVE_REPO=0
 HAVE_PR=0
 HAVE_MERGE=0
 HAVE_EXPECTED=0
+LOOK_SESSION=""
+HAVE_LOOK=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --repo|--pr|--merge|--expected-head)
+        --repo|--pr|--merge|--expected-head|--look-session)
             FLAG="$1"
             [ $# -ge 2 ] || usage_error "$FLAG needs a value"
             VALUE="$2"
@@ -221,6 +242,11 @@ while [ $# -gt 0 ]; do
                     [ "$HAVE_EXPECTED" -eq 0 ] || usage_error "--expected-head given more than once"
                     HAVE_EXPECTED=1
                     EXPECTED="$VALUE"
+                    ;;
+                --look-session)
+                    [ "$HAVE_LOOK" -eq 0 ] || usage_error "--look-session given more than once"
+                    HAVE_LOOK=1
+                    LOOK_SESSION="$VALUE"
                     ;;
             esac
             ;;
@@ -251,6 +277,9 @@ case "$MERGE" in
 esac
 if [ "$EXPECTED" != none ] && ! [[ $EXPECTED =~ $RE_SHA ]]; then
     usage_error "--expected-head [$EXPECTED] is not a 40-character lowercase sha or none"
+fi
+if [ "$HAVE_LOOK" -eq 1 ] && ! [[ $LOOK_SESSION =~ $RE_RUN ]]; then
+    usage_error "--look-session [$LOOK_SESSION] names no run"
 fi
 
 # ---------------------------------------------------------------------------
@@ -615,7 +644,29 @@ if [ "$REVIEW" != APPROVED ]; then
         | any(startswith(".github/workflows/") or startswith(".github/actions/")
               or . == "CODEOWNERS" or endswith("/CODEOWNERS"))' <<<"$FILES") \
         || status_read "the PR's changed-file list is malformed"
-    [ "$TOUCHES_GATE" = true ] && verdict "awaiting:workflow-change"
+    if [ "$TOUCHES_GATE" = true ]; then
+        [ "$HAVE_LOOK" -eq 1 ] || verdict "awaiting:workflow-change"
+        # Which look the edit needs, then whether one that counts is recorded
+        # at this head. Neither script merges or records anything.
+        printf '%s\n' "$FILES" > "$TMPD/files.json"
+        CLASS=$("$BASH" "$LOOK_DIR/workflow-class.sh" --repo "$REPO" --head "$HEAD_OID" --files "$TMPD/files.json" </dev/null) \
+            || status_read "how the PR changes its workflow files could not be read"
+        LEVEL=${CLASS%% *}
+        case "$LEVEL" in
+            ordinary) ;;
+            director) echo "$PROG: this workflow change needs a director's recorded decision: ${CLASS#director }" >&2 ;;
+            *) status_read "the workflow change was classed as [$CLASS]" ;;
+        esac
+        LOOK=$("$BASH" "$LOOK_DIR/workflow-look.sh" check --session "$LOOK_SESSION" --repo "$REPO" --pr "$PR" \
+            --head "$HEAD_OID" --level "$LEVEL" </dev/null)
+        LOOK_RC=$?
+        case "$LOOK_RC:${LOOK%% *}" in
+            0:cleared) echo "$PROG: workflow change cleared: ${LOOK#cleared }" >&2 ;;
+            1:look) echo "$PROG: ${LOOK#look }" >&2; verdict "awaiting:workflow-change" ;;
+            1:director|1:author) echo "$PROG: ${LOOK#* }" >&2; verdict "awaiting:workflow-director" ;;
+            *) status_read "the recorded look on the workflow change could not be read" ;;
+        esac
+    fi
 fi
 
 # ---------------------------------------------------------------------------
