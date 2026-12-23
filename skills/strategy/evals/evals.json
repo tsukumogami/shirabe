@@ -263,6 +263,13 @@
         "The same block has an entry with rule_id rs-067 and section document, verdict PASS"
       ],
       "id": 17
+    },
+    {
+      "id": 18,
+      "name": "rejection-subject-read-by-charter",
+      "grader": "script",
+      "handoff": "charter",
+      "run": "scripts/cases/strategy-rejection-handoff.sh"
     }
   ]
 }
