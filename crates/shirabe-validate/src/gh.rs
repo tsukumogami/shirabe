@@ -29,7 +29,7 @@
 //! review.
 
 use std::process::{Command, Stdio};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
@@ -49,7 +49,7 @@ pub enum IssueState {
 /// doc-comment).
 #[derive(Clone, Debug)]
 pub enum ClientError {
-    /// `gh auth status` reported no usable token at construction; every
+    /// `gh auth status` reported no usable token at the first read; every
     /// subsequent `fetch_*` returns this variant.
     Auth,
     /// The issue or PR does not exist, or the `(owner, repo, number)`
@@ -359,35 +359,50 @@ fn read_nonempty_env(name: &str) -> Option<String> {
     }
 }
 
-/// Production [`IssueStateClient`] backed by `gh api`. The `auth_ok`
-/// field is set once at construction by running `gh auth status`; when
-/// the probe exits non-zero, every subsequent `fetch_*` short-circuits
-/// to `Err(ClientError::Auth)` without spawning `gh api`.
+/// Whether `gh` has a usable sign-in, once this process has asked.
+///
+/// `gh auth status` calls GitHub and so spends the account's hourly quota.
+/// The answer is shared by every client, so a run that validates many
+/// documents asks once. A failed check is remembered too: after a passing
+/// failure, the rest of the run reports missing credentials rather than
+/// spending a call per document to ask again.
+static SIGNED_IN: OnceLock<bool> = OnceLock::new();
+
+/// The program every client runs, resolved on the PATH.
+#[cfg(not(test))]
+const GH_BIN: &str = "gh";
+/// This crate's unit tests never start a real `gh`: with a pull request in
+/// the environment, validating a fixture plan would otherwise read GitHub.
+#[cfg(test)]
+const GH_BIN: &str = "/does/not/exist/gh";
+
+/// Production [`IssueStateClient`] backed by `gh api`. The first read in
+/// the process runs `gh auth status`; when that exits non-zero, it and
+/// every later `fetch_*` return `Err(ClientError::Auth)` without spawning
+/// `gh api`.
 pub struct GhSubprocessClient {
     timeout: Duration,
     gh_bin: String,
-    auth_ok: bool,
+    signed_in: &'static OnceLock<bool>,
 }
 
 impl GhSubprocessClient {
-    /// Constructs a new client. Runs `gh auth status` once; the exit
-    /// code determines `auth_ok`. The `gh` binary path is the literal
+    /// Constructs a new client and starts nothing: a document that needs
+    /// no GitHub read costs no call. The `gh` binary path is the literal
     /// `"gh"` (resolved via `$PATH`); there is no attacker-controllable
     /// surface that re-points the binary.
     pub fn new() -> Self {
-        let gh_bin = "gh".to_string();
-        let auth_ok = probe_auth(&gh_bin);
         Self {
             timeout: Duration::from_secs(SUBPROCESS_TIMEOUT_SECS),
-            gh_bin,
-            auth_ok,
+            gh_bin: GH_BIN.to_string(),
+            signed_in: &SIGNED_IN,
         }
     }
 
     /// Run `gh api <path>` and return its stdout as a `String`. Returns
-    /// `Err(ClientError::Auth)` immediately when `auth_ok` is false.
+    /// `Err(ClientError::Auth)` without running it when nobody is signed in.
     fn run_gh_api(&self, path: &str) -> Result<String, ClientError> {
-        if !self.auth_ok {
+        if !*self.signed_in.get_or_init(|| probe_auth(&self.gh_bin)) {
             return Err(ClientError::Auth);
         }
         let mut child = Command::new(&self.gh_bin)
@@ -1210,42 +1225,47 @@ mod tests {
         ));
     }
 
-    // --- GhSubprocessClient::new() ---
+    // --- GhSubprocessClient ---
 
-    #[test]
-    fn gh_subprocess_client_constructs_without_panicking() {
-        // The `gh auth status` probe should not panic regardless of
-        // whether gh is on the PATH.
-        let _client = GhSubprocessClient::new();
+    /// A client whose `gh` does not exist, so no test here starts a real one.
+    fn client_without_gh(signed_in: &'static OnceLock<bool>) -> GhSubprocessClient {
+        assert_ne!(GH_BIN, "gh", "unit tests must not name the real gh");
+        GhSubprocessClient {
+            timeout: Duration::from_secs(SUBPROCESS_TIMEOUT_SECS),
+            gh_bin: GH_BIN.to_string(),
+            signed_in,
+        }
     }
 
     #[test]
-    fn gh_subprocess_client_auth_failure_short_circuits_fetch() {
-        // Force auth_ok false by constructing the struct with an
-        // intentionally-missing gh binary path. Note: this exercises
-        // the auth_ok short-circuit; a missing gh binary triggers
-        // ClientError::Auth from the `!auth_ok` check at the top of
-        // run_gh_api.
-        let client = GhSubprocessClient {
-            timeout: Duration::from_secs(SUBPROCESS_TIMEOUT_SECS),
-            gh_bin: "/does/not/exist/gh".to_string(),
-            auth_ok: false,
-        };
+    fn gh_subprocess_client_asks_on_the_first_read_and_remembers() {
+        static ANSWER: OnceLock<bool> = OnceLock::new();
+        let client = client_without_gh(&ANSWER);
+        assert_eq!(ANSWER.get(), None, "construction must not ask");
+        // A missing `gh` counts as nobody signed in.
         assert!(matches!(
             client.fetch_issue_state("tsukumogami", "shirabe", 1),
             Err(ClientError::Auth)
         ));
+        assert_eq!(ANSWER.get(), Some(&false));
     }
 
     #[test]
-    fn gh_subprocess_client_rejects_invalid_owner() {
-        // Even with auth_ok true, an invalid owner/repo string must
-        // short-circuit to NotFound before spawning gh.
-        let client = GhSubprocessClient {
-            timeout: Duration::from_secs(SUBPROCESS_TIMEOUT_SECS),
-            gh_bin: "/does/not/exist/gh".to_string(),
-            auth_ok: true,
-        };
+    fn gh_subprocess_client_uses_the_remembered_answer() {
+        // Asking this `gh` again would answer "not signed in" (Auth). Getting
+        // as far as the failed `gh api` spawn (Network) shows it wasn't asked.
+        static ANSWER: OnceLock<bool> = OnceLock::new();
+        ANSWER.set(true).unwrap();
+        assert!(matches!(
+            client_without_gh(&ANSWER).fetch_issue_state("tsukumogami", "shirabe", 1),
+            Err(ClientError::Network)
+        ));
+    }
+
+    #[test]
+    fn gh_subprocess_client_rejects_invalid_owner_before_asking() {
+        static ANSWER: OnceLock<bool> = OnceLock::new();
+        let client = client_without_gh(&ANSWER);
         assert!(matches!(
             client.fetch_issue_state("has space", "shirabe", 1),
             Err(ClientError::NotFound)
@@ -1254,5 +1274,6 @@ mod tests {
             client.fetch_issue_state("tsukumogami", "has/slash", 1),
             Err(ClientError::NotFound)
         ));
+        assert_eq!(ANSWER.get(), None);
     }
 }
