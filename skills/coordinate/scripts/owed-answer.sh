@@ -28,7 +28,8 @@
 #
 # Inside the lock an attempt is:
 #   1. one bounded `koto decisions history <identity>` read. Read failing or
-#      timing out: unknown, nothing is written, the row stays. Closed with an
+#      timing out: a settle is unknown, nothing is written, the row stays
+#      (for an answer, see below). Closed with an
 #      answer: koto holds it, the row leaves Work, no retry runs. Closed as
 #      withdrawn: the row stays, its Next saying so, and a person ends it.
 #   2. a retry with `retry_from: any` runs anywhere; one with
