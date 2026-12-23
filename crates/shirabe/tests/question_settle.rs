@@ -1132,8 +1132,9 @@ fn refused_on_an_anchor(kind: &str, session: &str) -> (String, Value) {
 
 #[test]
 fn a_session_that_took_over_an_anchor_is_told_to_act_as_the_anchor() {
-    // koto takes a pass-up from the anchor the question waits on, not from the
-    // run that took it over, so each command has to name the anchor.
+    // koto always takes a pass-up in the name of the anchor the question waits
+    // on, and only sometimes in the name of the run that took it over, so each
+    // command has to name the anchor.
     for kind in ["anchor", "session"] {
         let (msg, e) = refused_on_an_anchor(kind, "manager2");
         assert!(
@@ -1182,6 +1183,34 @@ fn the_anchor_itself_and_its_raiser_are_told_what_they_were() {
         assert!(!msg.contains("pass-up"), "{msg}");
         assert!(e.get("moot_command").is_none(), "{e}");
     }
+}
+
+#[test]
+fn an_anchor_that_raised_the_question_it_holds_is_given_no_moot_close() {
+    // A moot close is refused for a raiser, so acting as this anchor can only
+    // pass the question up or withdraw it.
+    let s = setup("session:anchor-h1");
+    s.write(
+        "history/sid-w2_000000000005",
+        format!(
+            r#"{{"v":1,"identity":"{Q}","raiser":{{"name":"anchor-h1","id":"sid-w2"}},"question":{{"id":"000000000005","need":"decision","label":"cache"}},"addressee":{{"kind":"session","name":"anchor-h1","typed":true}},"open":true,"answer":null,"entries":[{}]}}"#,
+            entry("attempt", "w2", "000000000004")
+        ),
+    );
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = settle_in(&s, "manager2").output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    let msg = e["message"].as_str().unwrap();
+    assert!(e.get("moot_command").is_none(), "{e}");
+    assert!(!msg.contains("--moot"), "{msg}");
+    assert!(
+        msg.contains("--in anchor-h1 --ground changes-scope"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains(&format!("shirabe question withdraw {Q} --in anchor-h1")),
+        "{msg}"
+    );
 }
 
 #[test]

@@ -964,11 +964,12 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             //
             // Every other caller is given the pass-up and the moot close.
             // koto takes both from the session the question waits on, by name
-            // or as an anchor, and from a run continuing that one. A run that
-            // took over an anchor's work doesn't continue the anchor itself,
-            // so koto refuses its name and takes the anchor's: the commands
-            // give that one. A moot close is refused for a raiser
-            // (`moot_checks`), so none is given one.
+            // or as an anchor, and from a run continuing that one. When it
+            // waits on an anchor, koto takes the name of a run that took the
+            // anchor over in some cases only, never when the recipient is
+            // typed as a session. It takes the anchor's own name every time,
+            // so the commands give that one. A moot close is refused for a
+            // raiser (`moot_checks`), so none is given one.
             let waits_on_it = addressee == format!("session:{}", i.session)
                 || addressee == format!("anchor:{}", i.session);
             let leave = addressee.starts_with("person:") || (i.session == raiser && !waits_on_it);
@@ -979,7 +980,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             } else {
                 let holds = match anchor {
                     _ if waits_on_it => String::new(),
-                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that took over that anchor or runs under it, which acts in the anchor's name with --in {a}; any other session leaves it there. "),
+                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that took over that anchor or the run that anchor drives, which acts in the anchor's name with --in {a}; any other session leaves it there. "),
                     None => format!("It waits on {addressee}, so what follows is only for a session that continues that one; otherwise leave it there. "),
                 };
                 let attempt = match anchor {

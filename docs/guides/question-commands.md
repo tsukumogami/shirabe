@@ -1036,9 +1036,11 @@ one session and another that isn't its raiser tries to settle it, the refusal
 says these commands are only for a session that continues that one.
 `outside-scope` reserves nothing.
 
-A question that waits on an anchor is passed up in the anchor's name. koto
-refuses the name of a run that took the anchor over, or that runs under it, so
-such a session acts with `--in <anchor>`:
+A question that waits on an anchor is passed up in the anchor's name. koto takes
+the name of a run that took the anchor over in some cases only, never when it
+lists the recipient as `session:anchor-<id>`, and it takes the anchor's name
+every time. So a session that took the anchor over, or the run the anchor
+drives, acts with `--in <anchor>`:
 
 ```bash
 shirabe question attempt --in <anchor> --what <question> --result undecided --basis <raiser>:<question id>

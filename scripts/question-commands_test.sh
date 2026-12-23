@@ -57,7 +57,8 @@
 #     its dispatcher passed it up on. A run that carried the one before it is
 #     refused on that one's ground. A run that took over an anchor is told to
 #     pass the question up in the anchor's name; koto takes that, and refuses
-#     the run's own name
+#     the run's own name for a recipient typed as a session, and an
+#     unrelated run's
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -807,19 +808,33 @@ fi
 # session that took the anchor over runs, so koto has to take them.
 koto session anchor open --harness-session qct --source startup >"$T/anchor.out" 2>&1 \
     || fail "koto session anchor open: $(cat "$T/anchor.out")"
+koto session anchor open --harness-session qct2 --source startup >"$T/anchor.out" 2>&1 \
+    || fail "koto session anchor open: $(cat "$T/anchor.out")"
+# held <anchor> <session> [koto init flags...]: start a session the anchor holds
+held() {
+    local a=$1
+    shift
+    KOTO_ANCHOR=$a
+    export KOTO_ANCHOR
+    start "$@"
+    unset KOTO_ANCHOR
+}
+held anchor-qct helm
 start deck --dispatched-by anchor-qct
+# helm2 takes over what helm drove, under an anchor of its own.
+held anchor-qct2 helm2 --continues helm --supersede --expect-state "$BS"
 a=$(grounded deck changes-scope)
 content "$T/g.json" "store deck" "Which store, asked of an anchor?"
 raise deck "$T/g.json" --attempt "$a"
 ANCHORED=$(jq -r '.identity' "$T/raise.out")
-settled "$ANCHORED" boss3
+settled "$ANCHORED" helm2
 if holds changes-scope "deck:$a" \
     && jq -e --arg up "shirabe question pass-up $ANCHORED --in anchor-qct --ground changes-scope" \
         '.error | (.message | contains($up) and contains("any other session leaves it there"))
             and (.moot_command | contains("--in anchor-qct --moot"))' "$T/settle.out" >/dev/null; then
     pass "a session that took over an anchor is told to pass the question up in the anchor's name"
 else
-    fail "boss3's settle of the anchor's question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    fail "helm2's settle of the anchor's question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 fi
 # anchored_up <session>: pass the anchor's question up from it, exit in $RC.
 # The attempt is named with its session: a continued run's list holds its
@@ -830,12 +845,14 @@ anchored_up() {
     "$SHIRABE" question pass-up "$ANCHORED" --in "$1" --ground changes-scope --attempt "$1:$own" >"$T/up.out" 2>"$T/up.err"
     RC=$?
 }
-anchored_up boss3
-if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/up.out" >/dev/null; then
-    pass "koto refuses the pass-up in the name of the run that took the anchor over"
-else
-    fail "boss3's pass-up in its own name exited $RC: $(cat "$T/up.out" "$T/up.err")"
-fi
+for who in helm2 boss3; do
+    anchored_up "$who"
+    if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/up.out" >/dev/null; then
+        pass "koto refuses the anchor's pass-up in the name of $who (helm2 took the anchor over, boss3 is unrelated)"
+    else
+        fail "$who's pass-up in its own name exited $RC: $(cat "$T/up.out" "$T/up.err")"
+    fi
+done
 anchored_up anchor-qct
 if [ "$RC" -eq 0 ] && [ "$(jq -r '.addressee' "$T/up.out")" = "person:owner" ]; then
     pass "koto takes the pass-up the refusal names, in the anchor's name"
@@ -850,12 +867,14 @@ mooted() {
     "$SHIRABE" question settle "$MOOT" --in "$1" --moot --owner-note "not needed" --reason "ruled moot" >"$T/settle.out" 2>"$T/settle.err"
     RC=$?
 }
-mooted boss3
-if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/settle.out" >/dev/null; then
-    pass "koto refuses the moot close in the name of the run that took the anchor over"
-else
-    fail "boss3's moot close in its own name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
-fi
+for who in helm2 boss3; do
+    mooted "$who"
+    if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/settle.out" >/dev/null; then
+        pass "koto refuses the anchor's moot close in the name of $who"
+    else
+        fail "$who's moot close in its own name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    fi
+done
 mooted anchor-qct
 if [ "$RC" -eq 0 ] && jq -e '.moot == true' "$T/settle.out" >/dev/null; then
     pass "koto takes the moot close the refusal names, in the anchor's name"
