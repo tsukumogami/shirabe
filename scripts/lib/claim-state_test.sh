@@ -44,9 +44,10 @@ cls() {
         closing: [], referencing: [], parent: null} + .' | cs_classify me "${2:-$NOW}"
 }
 # pick <facts-json> <fields>: the named fields of the reading, space-joined.
-# A double-quoted object with more than one top-level field goes through a
-# variable first: written straight into "$(pick "{...,...}" ...)", bash 3.2
-# (macOS's /bin/bash) brace-expands it at the comma and calls pick once per field.
+# A double-quoted object with a comma written anywhere inside its braces goes
+# through a variable first: straight in "$(pick "{...,...}" ...)", bash 3.2
+# (macOS's /bin/bash) brace-expands it at each comma and calls pick once per
+# piece. A comma that only comes from an expansion, as in $(pr ...), is safe.
 pick() { cls "$1" "${3:-$NOW}" | jq -r "[$2] | map(tostring) | join(\" \")"; }
 pr() { # pr <author or null> <association> [state] [merged]
     local author='"'"$1"'"'
