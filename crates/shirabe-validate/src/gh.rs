@@ -363,7 +363,9 @@ fn read_nonempty_env(name: &str) -> Option<String> {
 ///
 /// `gh auth status` calls GitHub and so spends the account's hourly quota.
 /// The answer is shared by every client, so a run that validates many
-/// documents asks once.
+/// documents asks once. A failed check is remembered too: after a passing
+/// failure, the rest of the run reports missing credentials rather than
+/// spending a call per document to ask again.
 static SIGNED_IN: OnceLock<bool> = OnceLock::new();
 
 /// The program every client runs, resolved on the PATH.
@@ -1227,6 +1229,7 @@ mod tests {
 
     /// A client whose `gh` does not exist, so no test here starts a real one.
     fn client_without_gh(signed_in: &'static OnceLock<bool>) -> GhSubprocessClient {
+        assert_ne!(GH_BIN, "gh", "unit tests must not name the real gh");
         GhSubprocessClient {
             timeout: Duration::from_secs(SUBPROCESS_TIMEOUT_SECS),
             gh_bin: GH_BIN.to_string(),

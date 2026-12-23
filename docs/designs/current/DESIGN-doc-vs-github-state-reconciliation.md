@@ -705,9 +705,9 @@ discipline follows Decision 5.
   FC09 dispatch in the `Plan` and `Roadmap` arms of `validate_file`.
   The dispatch constructs a `GhSubprocessClient` once at function
   entry and calls `detect_pr_context()` once; both are passed by
-  reference to `check_fc09`. A construction failure (e.g., `gh
-  auth status` returns non-zero) results in the client returning
-  `Err(ClientError::Auth)` on its first use; `check_fc09` converts
+  reference to `check_fc09`. When `gh auth status`, run at the first
+  read, returns non-zero, the client returns
+  `Err(ClientError::Auth)` from every read; `check_fc09` converts
   that to the missing-credentials skip notice.
 
 - **`crates/shirabe-validate/src/lib.rs` (modified).** Adds
@@ -926,9 +926,9 @@ Decision 3. Unit-test:
   non-zero).
 - The mock's behavior across all six pinned cases (Decision 3).
 
-The subprocess unit tests gate on the presence of `gh` on `$PATH`;
-absent `gh`, they skip with a `cargo test` warning, not a failure
-(the workspace CI installs `gh`, so they run there).
+The crate's unit tests never start a real `gh`.
+`crates/shirabe/tests/validate_sign_in.rs` runs the binary with a
+stand-in first on `$PATH` and counts the calls one run makes.
 
 ### Step 3: Add `check_fc09` and wire it into `validate_file`
 
@@ -1148,9 +1148,8 @@ in-crate debugging and unit tests.
 The token is consumed by `gh` itself. The validator process never
 reads `GITHUB_TOKEN` and never invokes `gh auth token` (which would
 expose the token to FC09's address space). The `gh auth status`
-probe at the first read uses only the exit code; the
-probe's stderr is captured but not interpreted beyond the
-auth-success classification. The `gh api` calls themselves consume
+probe at the first read uses only the exit code and discards the
+probe's output. The `gh api` calls themselves consume
 the token transparently. No notice body, no log message, no panic
 backtrace mentions the token value.
 
