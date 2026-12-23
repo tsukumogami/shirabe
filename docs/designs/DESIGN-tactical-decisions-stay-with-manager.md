@@ -39,12 +39,13 @@ director. Six decisions about a lane belong to the manager: whether a pull reque
 or issue is reviewed, merged, closed or left open, the order of the work, and who
 does it. Today those decisions travel up, for reasons spread over four layers.
 
-**The text.** `render-brief.sh` writes "merge only after the coordinator's own
-message clears that pull request" into every brief whose grant doesn't include
-merging, a coordinator's brief included. `SKILL.md` and `loop.md` describe a
-director as a relay for what its managers can't decide. Step 3 of
-`references/question-procedure.md` lists the grounds that send a question up and
-never says which questions shouldn't be asked.
+**The text.** `render-brief.sh` writes "merge only after the coordinator's own message
+clears that pull request" into every brief that names a grant, the merge grant included,
+and "A merge, close or release isn't yours to take" into one that names none. A
+coordinator's brief gets the same lines. `SKILL.md` and `loop.md` describe a director as
+a relay for what its managers can't decide. Step 3 of `references/question-procedure.md`
+lists the grounds that send a question up and never says which questions shouldn't be
+asked.
 
 **The question commands.** `crates/shirabe/src/question/` can raise a question, settle
 it, pass it up and withdraw it. A director's decision step in the coordinate template
@@ -264,9 +265,9 @@ A pull request belongs to a unit when the unit's record named it before the resu
 arrived, or when its head is the branch recorded at dispatch, in the unit's own
 repository and not in a fork. The unit closes when at least one belongs to it, every one
 that does is merged, and each was merged after the unit's current dispatch. One that's
-open, closed without merging, or merged before that dispatch stops the close. An
-accept goes to `take_report` with the held unit's own topic and leg, which fixes #2971
-for results that came on a leg and by message.
+open, closed without merging, or merged before that dispatch stops the close. An accept
+goes to `take_report` with the held unit's own topic and leg. #2971 is fixed ahead of
+this work, on its own, and this keeps what it gives once each unit has its own record.
 
 #### Alternatives Considered
 
@@ -360,8 +361,9 @@ Key assumptions:
 The wording ships first and adds no instruction that needs the fix. The fix of #2835
 ships second, by itself. A small change that lets every release read the new declaration
 keys goes out with it or right after. The return command follows both by at least one
-release. Then the check before a person is asked, held results, the scope settle once
-#2982 is fixed, and last the remaining workflow text and a manager's standing.
+release. Then held results, the check before a person is asked, which builds on them,
+the scope settle once #2982 is fixed, and last the remaining workflow text and a
+manager's standing.
 
 #### Alternatives Considered
 
@@ -439,7 +441,7 @@ present ones so that stored bytes of existing questions don't change:
 | Key | Values |
 |---|---|
 | `asks` | `review`, `merge`, `close`, `leave-open`, `order`, `assign`, `none` |
-| `matter` | `kind` (`credential`, `denied-step`, `earlier-answer`, `outward-facing`, `outside-lane` or `own-review`), `states`, and `refusal` with the quoted text |
+| `matter` | `kind` (`credential`, `denied-step`, `earlier-answer`, `outward-facing`, `outside-lane` or `own-review`), `states`, and optionally `refusal` with the quoted text |
 | `checks` | `read` or `not-read`, for a merge asked of a person |
 | `unit` | the unit's topic in the manager's record |
 
@@ -467,8 +469,9 @@ directory, or `not-dispatched` for a session koto shows as dispatched all give
 
 **Late answers.** When `question pending` or `decision_next` reads a question that was
 returned, withdrawn, closed as moot or carried and has since got a verified answer, it
-records a notice owed to the raiser and one to the manager. Both are delivered like the
-return's own.
+records a notice owed to the raiser and one to the manager, once per answer, in the
+session that reads it. A notice already cleared isn't recorded again. Both are delivered
+like the return's own.
 
 **`question settle --inside-lane`.** The scoped settle of Decision 4.
 
@@ -508,7 +511,7 @@ and writes nothing, when:
 
 For these refusals the command reads every reserved ground on every counted attempt and
 pass-up of the question, not only the first. An entry that can't be read, or that
-carries a reserved ground and can't be tied to a session on the raiser's dispatcher
+carries a reserved ground and can't be tied to the raiser or a session on its dispatcher
 chain, refuses the return. No flag sets a refusal aside.
 
 Otherwise the command closes the question with koto's moot.
@@ -601,10 +604,12 @@ older record, with `origin_hold` and `origin_question` set, is read as one held 
 The two answers count differently. `refuse` counts from a verified person or from a
 settle by the session that dispatched the manager. `accept` counts only from a verified
 person's answer to this question, or from a settle whose basis is a verified person's
-`accept` of this same unit's held result. `settle` refuses an `accept` that rests on any
-other owner answer, or on none, writes nothing, and says to pass the question up. If one
-is written through koto directly, `origin-hold.sh` reads it as no answer and the unit
-stays held.
+`accept` of this same held result: the same unit, and the same leg or message. An accept
+of an earlier result of the unit doesn't count. The question it answered has to be one
+that the unit's present `record/holds` entry names, and a new held result starts a new
+entry. `settle` refuses an `accept` that rests on any other owner answer, or on none,
+writes nothing, and says to pass the question up. If one is written through koto
+directly, `origin-hold.sh` reads it as no answer and the unit stays held.
 
 ### Data Flow
 
@@ -661,9 +666,9 @@ repository and the quoted refusal, reads this coordinator's authority through
 - `up`: the reading doesn't name it or fails, this coordinator already tried, or only a
   person can lift the refusal, such as a GitHub rule that wants a person's review. The
   step goes up with the refusal quoted, as a denied step when it reaches a person. Where
-  #2926's rule covers the step, because the parent directed it and a gate refused it, the
-  refusal goes in the next report, which goes to the person when the session has no
-  parent session, and no question is raised.
+  #2926's rule covers the step, because the parent directed it and a workspace gate
+  refused it, the refusal goes in the next report, which goes to the person when the
+  session has no parent session, and no question is raised.
 - `back`: the step was handed up with its decision made, and the head has moved or a check
   isn't passing. It returns to the manager.
 
@@ -684,6 +689,7 @@ down each finished worker.
 |---|---|
 | Texts and briefs | the gate reads the live grant, and `land` still wants verified checks at the head |
 | #2835 fix | nothing is taken; it reads a close koto already accepted |
+| Readers | nothing is taken; they store and list a declaration, and no command acts on it yet |
 | Return | koto accepts the moot only from the chain that may write one today; a true or unjudged reserved ground refuses it; the manager's step still meets the gate |
 | Check before a person | it only refuses; `unavailable` is never read as permission |
 | Leaving a request out of the prompt | the request stays open and listed, and nothing is answered |
@@ -691,6 +697,7 @@ down each finished worker.
 | Scoped settle | it answers a question and grants no step; every other ground refuses as today |
 | Refused step | the coordinator's own live grant and its own gate, tried once, and never for a refusal only a person can lift |
 | Verdict approver | nobody approves what they wrote, and the merge needs the approved head |
+| `posture_ask` | the live authority reading; when it fails the person is asked, as today |
 
 Two changes let a session answer something it can't answer today. The scoped settle
 covers only questions about the manager's own lane. A director's `refuse` of a held result
@@ -739,19 +746,25 @@ in the coordinate template's `decision_verdict` with its notice, through
 questions a manager acts on.
 
 **5. The check before a person.** `raise`, `pass-up`, `render`, the listings,
-`need-check.sh` and `need-raise.sh`. It builds on changes 4 and 6 and on #2926's refusal
-in `need-check.sh`, which stays beside it. Every script that puts a question to a person
-sends the declaration from this change on: `state-decision.sh`'s pass-up, which takes it
-from the session and never fills one in, `origin-hold.sh`, `question provisional
---review`, and `/execute`'s `retire-batch.sh`, which raises a parked batch's open
-questions again. That last one keeps what a question and its pass-ups declared, and every
-reserved ground recorded for it, so a return refused before the carry is refused after
-it. A question opened before this change declares nothing and was already before the
-person, so it's carried with `asks: none`.
+`need-check.sh` and `need-raise.sh`. It builds on changes 4 and 6. #2926's refusal in
+`need-check.sh` stays beside it, whichever merges first. Every script that puts a
+question to a person sends the declaration from this change on: `state-decision.sh`'s
+pass-up, which takes it from the session and never fills one in, `origin-hold.sh`,
+`question provisional --review`, `/decision`'s question file, which `/design` and
+`/explore` raise unchanged, and `/execute`'s `retire-batch.sh`, which raises a parked
+batch's open questions again. That last one keeps what a question and its pass-ups
+declared, and every reserved ground recorded for it, so a return refused before the
+carry is refused after it. A question opened before this change declares nothing and was
+already before the person, so it's carried with `asks: none`. A merge question with no
+`checks` is carried as `not-read`. Before it withdraws anything, the script runs
+`question check` on each question. If one would be refused it stops, names that question
+and withdraws nothing, so no question is lost between the two halves. The skills that
+write their own question, `/execute`, `/scope` and `/work-on`, take the key from the
+question procedure, and so does a worker from its brief.
 
 **6. Held results.** `origin-hold.sh`, `coord-log.sh`, `report-facts.sh`, `settle`'s
 refusal of an unbacked `accept`, and the template's `origin_hold`, `wait` and
-`take_report`. It closes #2971.
+`take_report`. #2971 is fixed ahead of it, and its tests keep passing here.
 
 **7. The scoped settle.** `question settle`, its refusal texts, and the settle step in
 `state-decision.sh`. It waits for #2982 and for change 4.
@@ -794,12 +807,14 @@ the raiser nor the manager can forge one. A director could, and the record would
 it. Free text can't add a `declares:` part or a ground, since the commands always write
 that part first and escape the separator. A verified answer that comes later stands.
 
-**A false declaration.** An asker can say `none`, or claim an outward-facing action
-that isn't one. The check doesn't judge truth. A person sees what was declared and
-what it states, and a director can return the question under its own judgment. The
-declaration never lets anything through, so lying gets a question in front of someone,
-which any session can do today without lying. The other direction matters more: a real
-request marked tactical by mistake is refused with the missing part named, and a
+**A false declaration.** An asker can say `none`, or claim an outward-facing action that
+isn't one. The check doesn't judge truth. A person sees what was declared and what it
+states. A director can return a question that declares `none` and asks for one of the
+six. One that states an outward-facing action or a change outside the lane can't be
+returned while that statement stands, so a false one is passed up and the person reads
+it. The declaration never lets anything through, so lying gets a question in front of
+someone, which any session can do today without lying. The other direction matters more:
+a real request marked tactical by mistake is refused with the missing part named, and a
 credential needs no declaration at all.
 
 **A quoted refusal that was never given.** A quote counts even when the reading permits
@@ -880,12 +895,13 @@ them. None of these lets a merge, a close or a release past its gate.
 ### Mitigations
 
 - The matter and its statement are shown to the person, and a director can return a
-  question that declares itself as something else.
+  question that asks for one of the six and declares `none`.
 - The reading runs only for a denied step and for old merge and close requests. It
   has a timeout, and a failed one never blocks any other question.
-- The wording says it wins over older text, and it reaches a running lane with its
-  next brief.
-- A stuck scope question holds up nobody. The manager's recorded decision stands and
-  goes to the worker.
+- The wording says it wins over older text, and it reaches a running lane with its next
+  brief.
+- A stuck scope question holds up no decision. The manager's recorded one stands and
+  goes to the worker. The open question can hold up removing the finished worker's
+  instance.
 - The compatibility record is regenerated after `main` is taken in, in each pull
   request.

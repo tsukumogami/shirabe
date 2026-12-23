@@ -265,16 +265,18 @@ actions.
   for any answer. A manager can't return its own worker's question: that
   decision is the manager's. It settles it. When a reserved ground stops the
   settle, R39 says what happens.
-- **R15.** A question whose stated person's matter passes the check in the table
-  can't be returned. The refusal names the matter and says to pass the question
-  up. A credential or access is the exception: stating one on a question about a
-  tactical decision doesn't block the return, since it's requested on its own. A
-  question that states a denied step, an earlier answer, an outward-facing
-  action or scope outside the lane can be returned when that check fails. One
-  that asks for review of a manager's own work, or of a result that can't be
-  tied to its worker, is never returned, since the manager can't act on it: the
-  director handles it. When a denied step's authority reading is unavailable,
-  the return is refused until it can be read.
+- **R15.** A question whose stated person's matter passes the check in the table can't
+  be returned. The refusal names the matter and says to pass the question up. A
+  credential or access is the exception: stating one on a question about a tactical
+  decision doesn't block the return, since it's requested on its own. A question that
+  states a denied step, an earlier answer, an outward-facing action or scope outside the
+  lane can be returned when that check fails. One that asks for review of a manager's
+  own work, or of a result that can't be tied to its worker, is never returned, since
+  the manager can't act on it: the director handles it. When a denied step's authority
+  reading is unavailable, the return is refused until it can be read. The return is also
+  refused when an earlier-answer or outward-facing ground is recorded with nothing
+  stated for it, and when an entry can't be read or carries a reserved ground that can't
+  be tied to the raiser or a session above it.
 
 ### Before a question reaches the owner
 
@@ -385,31 +387,30 @@ actions.
   the manager as the one who decided. It works on questions that were open
   before the change.
 - **R31.** A manager that took the lane over counts as the one that dispatched the
-  raiser only when koto's record shows the takeover. The manager's own statement,
-  or a link it wrote itself, isn't enough. Without that record the settle is
-  refused. When the question is wholly inside the manager's lane and its only
-  reserved ground is the scope ground, a dispatched manager reports it to its
-  director by message, and one no session dispatched sends it to nobody. Any other
-  goes as R29 says, or is passed up for its true ground. When a dispatched manager
-  reports it and the question is wholly inside that manager's lane, the director
-  has the manager record its decision, then closes the question as in the second
-  route of R39, citing that entry, which koto allows when the director is on the
-  raiser's dispatcher chain. When the director isn't on it, a coordinator that
-  koto's record shows on that chain closes the question instead. It cites the
-  manager's recorded decision and decides nothing itself. If no such coordinator
-  is live, the question stays open and the director reports it. This is a known
-  limit. These closes wait for the fix of #2835 too. Before it the question stays
-  open, and nobody sends it to a person for that reason. The raiser can still
-  withdraw it. If the raiser has ended too, the question stays listed until a
-  command records the handover (tsukumogami/niwa#1666), and the manager's recorded
-  decision stands meanwhile. A question with any other reserved ground that is
-  true is passed up, not closed. A question that reaches outside the lane stays
-  open, and the director decides it or takes it up. One inside the lane whose only
-  reserved ground is the scope ground never reaches the owner because a command
-  can't close it. It stays open, the manager's recorded decision stands, and the
-  manager sends that decision to the worker if it's still running, so the open
-  question holds up nobody. No command records a handover where no takeover
-  happened (tsukumogami/niwa#1666), so that case stays refused until one does.
+  raiser only when koto's record shows the takeover. The manager's own statement, or a
+  link it wrote itself, isn't enough. Without that record the settle is refused. When
+  the question is wholly inside the manager's lane and its only reserved ground is the
+  scope ground, a dispatched manager reports it to its director by message, and one no
+  session dispatched sends it to nobody. Any other goes as R29 says, or is passed up for
+  its true ground. When a dispatched manager reports it and the question is wholly
+  inside that manager's lane, the director has the manager record its decision, then
+  closes the question as in the second route of R39, citing that entry, which koto
+  allows when the director is on the raiser's dispatcher chain. When the director isn't
+  on it, a coordinator that koto's record shows on that chain closes the question
+  instead. It cites the manager's recorded decision and decides nothing itself. If no
+  such coordinator is live, the question stays open and the director reports it. This is
+  a known limit. These closes wait for the fix of #2835 too. Before it the question
+  stays open, and nobody sends it to a person for that reason. The raiser can still
+  withdraw it. If the raiser has ended too, the question stays listed until a command
+  records the handover (tsukumogami/niwa#1666), and the manager's recorded decision
+  stands meanwhile. A question with any other reserved ground that is true is passed up,
+  not closed. A question that reaches outside the lane stays open, and the director
+  decides it or takes it up. One inside the lane whose only reserved ground is the scope
+  ground never reaches the owner because a command can't close it. It stays open, the
+  manager's recorded decision stands, and the manager sends that decision to the worker
+  if it's still running, so the open question holds up no decision. No command records a
+  handover where no takeover happened (tsukumogami/niwa#1666), so that case stays
+  refused until one does.
 - **R32.** After a recorded takeover, a ground recorded below the manager that
   was replaced still counts. The new manager may settle a question that carries
   the scope ground when R28 is met, and none that carries another reserved
@@ -493,23 +494,22 @@ actions.
      when the decision really is outside the worker's own scope. The manager's
      `settle` then records a real answer. The old attempt can't be reused, since
      it carries its ground. No ground is ever picked to pass a check.
-  2. **The manager withdraws it**, when the raiser has stopped or can't raise it
-     again. This route is written down from the change that fixes #2835 on. Before
-     it, the first change says plainly that such a question stays open for now and
-     isn't passed up. A dispatched manager reports it to its director by message,
-     recording no undecided attempt. A manager no session dispatched leaves the
-     question where it is and sends it to nobody. Either way the manager records
-     its decision, that decision stands, and the manager sends it to the worker if
-     it's still running, so the open question holds up nobody. From that change
-     on, the manager records its decision first, citing the question, then runs
-     `shirabe question withdraw` with `--moot`. This is a use of its own, with its
-     own reason and not the fixed one in R38. The reason says the question was the
-     manager's to decide and names the entry that holds the decision. It doesn't
-     say the question stopped mattering, and it never stands for the owner's
-     answer. The manager uses the one of its own two names that dispatched the
-     worker, and never another session's. When that is refused, as it is today
-     after any takeover or handover, the manager stops. A dispatched manager takes
-     the refusal to its director. One no session dispatched leaves the question
+  2. **The manager withdraws it**, when the raiser has stopped or can't raise it again.
+     This route is written down from the change that fixes #2835 on. Before it, the
+     first change says plainly that such a question stays open for now and isn't passed
+     up. A dispatched manager reports it to its director by message, recording no
+     undecided attempt. A manager no session dispatched leaves the question where it is
+     and sends it to nobody. Either way the manager records its decision, that decision
+     stands, and the manager sends it to the worker if it's still running, so the open
+     question holds up no decision. From that change on, the manager records its
+     decision first, citing the question, then runs `shirabe question withdraw` with
+     `--moot`. This is a use of its own, with its own reason and not the fixed one in
+     R38. The reason says the question was the manager's to decide and names the entry
+     that holds the decision. It doesn't say the question stopped mattering, and it
+     never stands for the owner's answer. The manager uses the one of its own two names
+     that dispatched the worker, and never another session's. When that is refused, as
+     it is today after any takeover or handover, the manager stops. A dispatched manager
+     takes the refusal to its director. One no session dispatched leaves the question
      open and sends it to nobody.
 
   Any other reserved ground that is true keeps the question for a person: it's
@@ -614,16 +614,18 @@ by what it drives may live in a new or an existing suite.
   manager as the one who decides, and both get a notice. The manager's recorded
   decision is sent to the worker. A return by that manager is refused, and the
   refusal says to settle it.
-- [ ] **AC13** (R15). A return is refused for a question stating each of the
-  person's matters other than a credential or access with its check passing, and
-  for a denied step whose authority reading fails. It is accepted for a merge
-  question that states a missing credential or access, and when the stated
-  matter fails its check: a step the chain may take, an answer that isn't the
-  owner's, or a scope claim with no statement. It is refused for a dispatched
-  manager's own-work review and for its unconfirmed result, and the refusal says
-  the director handles it. A quoted refusal that a person has to lift blocks the
-  return, and one that needs no person doesn't. Each refusal names the matter
-  and says to pass the question up, or that the reading must succeed first.
+- [ ] **AC13** (R15). A return is refused for a question stating each of the person's
+  matters other than a credential or access with its check passing, and for a denied
+  step whose authority reading fails. It is accepted for a merge question that states a
+  missing credential or access, and when the stated matter fails its check: a step the
+  chain may take, an answer that isn't the owner's, or a scope claim with no statement.
+  It is refused for a dispatched manager's own-work review and for its unconfirmed
+  result, and the refusal says the director handles it. A quoted refusal that a person
+  has to lift blocks the return, and one that needs no person doesn't. Each refusal
+  names the matter and says to pass the question up, or that the reading must succeed
+  first. A return is refused too for a `contradicts-answer` or `outward-facing` ground
+  with nothing stated, and for an entry that can't be read or tied to the raiser's
+  chain.
 
 **Before a question reaches the owner**
 
@@ -855,13 +857,13 @@ by what it drives may live in a new or an existing suite.
 | #2977, scope comment: a change outside the lane goes to the reviewer first | R29; AC26 |
 | #2977, scope comment: the procedure says what the scope ground means | R4; AC2 |
 | #2977, scope comment: questions already open settle the same way | R30; AC25 |
-| #2971: an accepted result is processed for its own unit | R26; AC24 |
+| #2971: an accepted result is processed for its own unit, fixed ahead of this work in its own pull request | R26; AC24 |
 | #2834, in part: who approves and merges a verdict pull request | R35; AC30 |
 | #2501: a dispatcher settles a question about its brief | R27 to R32; AC25 to AC27 |
 | #2982: a reserved ground still holds after a takeover, fixed in its own pull request | R32; AC27 |
 | #2835: a question closed as moot stops the run that holds it | R42; AC37 |
 | #2956: what a coordinator does with a refused step | R33, R34; AC28, AC29 |
-| #2665: reporting, review coverage and posture | R36; AC31 |
+| #2665, in part: reporting, review coverage and posture | R36; AC31 |
 
 ## Out of Scope
 
@@ -880,7 +882,9 @@ by what it drives may live in a new or an existing suite.
   else's approval. That approval is a control and stays, so #2834 stays open.
 - Accepting a result that can't be tied to its worker on a session's word. Only a
   verified person accepts one, as today.
-- The rest of #2665: anything beyond reporting, review coverage and posture.
+- The rest of #2665. It asks that a manager's review leave out correctness, security and
+  pragmatism. This document says what the review covers and not what it leaves out, so
+  #2665 stays open.
 - Changes to koto or niwa. Where one would help, the design names it.
 - `/execute` and `/deliver` leaving a ready pull request unmerged without their
   merge flag. That is the caller's own choice, not a question to the owner.
@@ -889,17 +893,23 @@ by what it drives may live in a new or an existing suite.
 
 ## Known Limitations
 
-- A scope question can stay open when the worker that raised it has ended and no
-  command lets the manager close it: before the fix of #2835, after a handover
-  with no recorded takeover, or after a recorded takeover when it names no unit.
-  It isn't passed up to a person. The manager's recorded decision stands
-  meanwhile, so nothing waits on it but the listing.
-- The check on the way up reads declarations. A session that asks about a merge in
-  prose and declares that it asks for no tactical decision gets through, and the
-  director's return is what catches it.
-- A return relies on the returning session's judgment that the matter is tactical.
-  The record names that session, and the raiser and the owner can both still act
-  on the question afterwards.
+- A scope question wholly inside the manager's lane, with no other true ground, can stay
+  open when the worker that raised it has ended and no command lets the manager close
+  it: before the fix of #2835, after a handover with no recorded takeover, or after a
+  recorded takeover when it names no unit. It isn't passed up to a person. The manager's
+  recorded decision stands meanwhile. The open question stays listed, and it can hold up
+  removing the finished worker's instance.
+- The check on the way up reads declarations. A session that asks about a merge in prose
+  and declares that it asks for no tactical decision gets through, and the director's
+  return is what catches it.
+- `withdraw --moot` stays as it is, without the conditions a return has. A session on
+  the raiser's chain can still close a question that way, under its own name.
+- A question can't be returned when a manager passed it up with a reserved ground and
+  koto's record doesn't put that manager on the raiser's chain, as after some takeovers.
+  The director passes it up, or has its raiser withdraw it.
+- A return relies on the returning session's judgment that the matter is tactical. The
+  record names that session, and the raiser and the owner can both still act on the
+  question afterwards.
 - A brief already sent keeps its old text, and its manager keeps waiting for
   clearance until its coordinator sends a new one. Overriding a sent brief from
   the skill's text would let general wording undo a limit someone set on purpose.
