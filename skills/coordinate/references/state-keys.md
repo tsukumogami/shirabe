@@ -697,9 +697,14 @@ absent, no answer, a parent with no session name, or a session started with
 no parent, whose launcher is no parent), and a sender that is neither the
 parent's address nor the address the latest `name` row names. The named
 session may lift or hold; only the parent names or revokes, and a new naming
-ends the old one. A person revokes a naming with `--end <its id>`. A refused
-write is direction that isn't the parent's: report it
-(`references/loop.md`). Parent-word rows aren't handed over, and the start
+ends the old one, and one made by an earlier parent doesn't count. A person
+revokes a naming with `--end <its id>`. A write refused for its sender, or
+because niwa answered with no parent address, is direction that isn't the
+parent's: report it (`references/loop.md`). One refused for its form (an
+empty quote, one over 400 bytes, an id that isn't a narrowing or rule row) is
+still the parent's word: fix the call and write it again. Parent-word rows
+aren't handed over or carried into the next rotation, so a narrowing row one
+of them lifted holds its step there until the parent lifts it again. The start
 report lists those set since the last start under "Parent's word since the
 last start", after the Parent line.
 

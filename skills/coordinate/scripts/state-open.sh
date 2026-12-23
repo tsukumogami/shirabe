@@ -418,13 +418,16 @@ if [ "$CARRY" = 1 ]; then
     jq -e --arg n "$NAME" '.scope == {kind: "discipline", name: $n}' "$T/pred" > /dev/null \
         || carry_report refused "$PRED's record is not this discipline's"
     # This rotation's first state: the predecessor's sections and its unsettled
-    # decisions under the same next number.
+    # decisions under the same next number. Its parent-word rows stay behind:
+    # they are its own parent's word, and this run may have another parent. A
+    # narrowing row one of them lifted holds its step again here.
     jq -c --arg n "$NAME" '{scope: {kind: "discipline", name: $n},
             holdings: (.holdings // []), deferrals: (.deferrals // []),
             side_effects: (.side_effects // []), reversals: (.reversals // [])}
         + (if (.holds // []) == [] then {} else {holds: .holds} end)
         + (if (.run // []) == [] then {} else {run: .run} end)
-        + (if (.standing // []) == [] then {} else {standing: .standing} end)
+        + ([(.standing // [])[] | select(.kind != "parent-word")]
+           | if . == [] then {} else {standing: .} end)
         + (if (.work // []) == [] then {} else {work: .work} end)
         + (if .decisions == null then {}
            else {decisions: {next: .decisions.next, entries: [(.decisions.entries // [])[] | select(.state != "settled")]}} end)

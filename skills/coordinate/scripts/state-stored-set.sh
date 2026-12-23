@@ -386,7 +386,9 @@
 # The row stores the brief's own sentence as its What, the step as its On,
 # and `pinned LABEL D` as its Source, with the next id; it passes the checks
 # a rule row's What does, the caps excepted, since it is no rule row. The
-# same line already held for the same step writes nothing and exits 0. An
+# same line already held for the same step writes nothing and exits 0, unless
+# a parent-word row lifted it and it came from another brief: the new brief's
+# line then gets a row of its own. An
 # `inferred brief LABEL` rule row whose What is the same sentence ends in the
 # same write, so the line is kept apart from every other row. Its entries: the
 # rule entry `s<n> (narrowing on <step>): <What>. Source: pinned LABEL D.`,
@@ -400,7 +402,8 @@
 # records no parent address (niwa absent, no answer, a parent with no
 # session_name, or a parentless session: its launcher is no parent), and a
 # --from that is neither that address nor the address the latest
-# parent-word `name` row names. A named session may lift or hold; only the
+# parent-word `name` row names, which counts only while its Source is that
+# same parent. A named session may lift or hold; only the
 # parent names or revokes. ACTION is:
 #   lift --id s<n>...  the narrowing or rule rows the message lifts: a lifted
 #                      row reads status `lifted` in --rules and a narrowing
@@ -1705,9 +1708,13 @@ narrowing)
     jq -e .narrows "$WD/quote.json" > /dev/null \
         || refuse "the line names $ON but doesn't say the session doesn't take it or sends it elsewhere, so it doesn't narrow the grant"
     WHAT=$(jq -r .text "$WD/quote.json") || lib_die2 "jq failed"
-    # The same line already held for the same step: nothing to write.
-    if jq -e --arg w "$WHAT" --arg st "$ON" -L "$HERE" 'include "state-schema";
-            any((.standing // [])[]; .kind == "narrowing" and .on == $st and ((.what // "") | norm_match($w)))' "$P" > /dev/null; then
+    # The same line already held for the same step: nothing to write. A row a
+    # parent's word lifted doesn't count when it came from another brief: this
+    # brief is the later word, and its line holds the step again.
+    if jq -e --arg w "$WHAT" --arg st "$ON" --arg src "pinned $ILABEL $IDIG" -L "$HERE" 'include "state-schema";
+            (.standing // []) as $rows | parent_word_effects($rows) as $e
+            | any($rows[]; .kind == "narrowing" and .on == $st and ((.what // "") | norm_match($w))
+                and (.source == $src or $e[.standing].action != "lift"))' "$P" > /dev/null; then
         exit 0
     fi
     SOURCE="pinned $ILABEL $IDIG"
@@ -1737,10 +1744,15 @@ parent-word)
         || lib_die2 "cannot read the parent's address: $(lib_scrub < "$WD/parent.err")"
     PADDR=$(jq -r '.address // ""' "$WD/parent.json") || lib_die2 "jq failed"
     PLINE=$(jq -r '.parent_line // ""' "$WD/parent.json") || lib_die2 "jq failed"
-    NAMED_NOW=$(jq -r -L "$HERE" 'include "state-schema"; parent_named(.standing // []) // ""' "$P") || lib_die2 "jq failed"
+    # A naming another parent made, before a takeover say, names nobody here.
+    NAMED_NOW=$(jq -r -L "$HERE" --arg p "parent $PADDR" 'include "state-schema"; parent_named([(.standing // [])[] | select(.source == $p)]) // ""' "$P") || lib_die2 "jq failed"
     NAMED_ROW=$(jq -r '[(.standing // [])[] | select(.kind == "parent-word" and ((.on // "") | startswith("name ")))] | sort_by(.standing[1:] | tonumber) | last | .standing // ""' "$P") \
         || lib_die2 "jq failed"
     REPORT="it is direction that isn't the parent's: put it in the next report with report-item.sh add --kind direction"
+    # With no niwa answer nobody's word is recorded, and whom to follow is the
+    # reports-to row's to say, so the refusal doesn't call the message foreign.
+    [ "$(jq -r .source "$WD/parent.json")" != brief ] \
+        || refuse "no parent address is recorded (Parent: $PLINE), so no parent-word row is written; a message from the session the reports-to row names is followed as before, without a row"
     [ -n "$PADDR" ] \
         || refuse "no parent address is recorded (Parent: $PLINE), so no message is the parent's word; $REPORT"
     if [ "$PWFROM" = "$PADDR" ]; then

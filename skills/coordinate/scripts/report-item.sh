@@ -43,7 +43,9 @@
 #
 # add appends one item and prints `added`; an item with the same kind, step,
 # target and for already there is kept as it is and `exists` is printed, so
-# a check that runs again doesn't add it twice. list prints the array (`[]`
+# a check that runs again doesn't add it twice. A direction item is the same
+# only when its message is too, so one sender's second, different direction is
+# kept as well. list prints the array (`[]`
 # when no item was added). clear empties it, once the report that carried the
 # items has gone, and prints `cleared`. A value (--target, --message, --for)
 # that is empty, holds a control or format character (a line break or a
@@ -193,8 +195,8 @@ case "$MODE" in
         URGENT=
         case "$KIND/$STEP" in direction/stop|direction/hand-over|direction/undo) URGENT=" urgent" ;; esac
         items
-        if jq -e --arg k "$KIND" --arg s "$STEP" --arg t "$ON" --arg f "$TARGET" \
-            'any(.[]; .kind == $k and .step == $s and .target == $t and .for == $f)' "$T/items" > /dev/null 2>&1; then
+        if jq -e --arg k "$KIND" --arg s "$STEP" --arg t "$ON" --arg f "$TARGET" --arg m "$MESSAGE" \
+            'any(.[]; .kind == $k and .step == $s and .target == $t and .for == $f and ($k != "direction" or .message == $m))' "$T/items" > /dev/null 2>&1; then
             echo "exists$URGENT"
             exit 0
         fi

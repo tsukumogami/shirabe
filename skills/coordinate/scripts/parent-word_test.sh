@@ -189,6 +189,17 @@ eq "the person ends a naming with --end" "0 0" "$? $(live | jq '[.standing[] | s
 refused "  ... and the session it named is refused again" "neither the parent's address" \
     --parent-word hold --id s2 --from deputy-coord --what "Hold closes." --by coord
 
+echo "== another parent's word after a change of parent =="
+run
+pw --parent-word name --named deputy-coord --from lead-coord --what "deputy-coord directs you while I'm away." --by coord
+answer "$(printf '%s' "$CHILD" | jq -c '.parent.session_name = "next-lead"')"
+refused "a session an earlier parent named isn't followed under a new parent" "neither the parent's address" \
+    --parent-word lift --id s1 --from deputy-coord --what "Merge it." --by coord
+pw --parent-word name --named other-deputy --from next-lead --what "other-deputy directs you." --by coord
+eq "  ... and the new parent's naming replaces it" "0 name other-deputy" \
+    "$? $(live | jq -r '[.standing[] | select(.kind == "parent-word") | .on] | join(",")')"
+answer "$CHILD"
+
 echo "== no parent address recorded =="
 run
 answer "$IDONLY"
@@ -200,7 +211,7 @@ refused_no_niwa() {
     snap=$(session_snapshot "$S")
     no_niwa env RS_SESSION="$S" bash "$RS" --scope roadmap --name plugin-system --repo "$REPO" --skip-session-checks --parent-word lift --id s1 --from lead-coord \
         --what "Merge it." --by coord > /dev/null 2> "$T/err"; rc=$?
-    if [ "$rc" = 65 ] && grep -qF "no parent address is recorded" "$T/err" && [ "$snap" = "$(session_snapshot "$S")" ]; then ok "$1"
+    if [ "$rc" = 65 ] && grep -qF "no parent address is recorded" "$T/err" && ! grep -qF "isn't the parent's" "$T/err" && [ "$snap" = "$(session_snapshot "$S")" ]; then ok "$1"
     else bad "$1" "exit $rc: $(cat "$T/err")"; fi
 }
 refused_no_niwa "niwa absent: no row, the brief and reports-to row decide as before"
@@ -226,6 +237,9 @@ eq "  ... for the parent, naming the sender" "parent lead-coord|sibling-coord|st
     "$(in_inst bash "$RI" list --session "$S" 2>/dev/null | jq -r '.[-1] | "\(.for)|\(.target)|\(.step)"')"
 OUT=$(in_inst bash "$RI" add --session "$S" --kind direction --step stop --target sibling-coord --message-file "$T/msg" 2>"$T/err")
 eq "  ... kept once" "exists urgent" "$OUT"
+printf 'Stop the release as well.' > "$T/msg"
+eq "  ... while the same sender's second, different stop is kept too" "added urgent 2" \
+    "$(in_inst bash "$RI" add --session "$S" --kind direction --step stop --target sibling-coord --message-file "$T/msg" 2>"$T/err") $(in_inst bash "$RI" list --session "$S" 2>/dev/null | jq length)"
 printf 'Use the other branch.' > "$T/msg"
 eq "other direction is a plain item" "added" \
     "$(in_inst bash "$RI" add --session "$S" --kind direction --step direct --target lead-coord-2 --message-file "$T/msg" 2>"$T/err")"
