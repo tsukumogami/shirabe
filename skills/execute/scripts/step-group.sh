@@ -96,7 +96,8 @@
 #           nothing.
 #   cut     for a step of the current worktrees group: makes (or finds again)
 #           the step's worktree and branch at the shared branch's head and
-#           binds the step's child to it with `koto session rebind`. The
+#           sets the step's child to run in it with `koto session update
+#           --execution-dir`. The
 #           owning session commits a step's PLAN entry before it cuts the
 #           step, so the entry is in the step's tree. Prints worktree=,
 #           branch= and cut=new|reused. The worktree is
@@ -291,7 +292,7 @@ round_done() {
     return 0
 }
 
-# release <session> <step>: bind the child back to the checkout and remove the
+# release <session> <step>: set the child back to run in the checkout and remove the
 # step's worktree. Neither failing undoes a landing.
 release() {
     local wt top
@@ -299,10 +300,10 @@ release() {
     top=$(git rev-parse --show-toplevel) || return 0
     find_child "$1" "$2"
     if [ -z "$CHILD" ]; then
-        echo "step-group: warning: no child to bind back to $top: koto lists none of $1 for step $2" >&2
+        echo "step-group: warning: no child to set back to run in $top: koto lists none of $1 for step $2" >&2
     else
-        koto session rebind "$CHILD" --to "$top" >/dev/null \
-            || echo "step-group: warning: could not bind $CHILD back to $top" >&2
+        koto session update "$CHILD" --execution-dir "$top" >/dev/null \
+            || echo "step-group: warning: could not set $CHILD back to run in $top" >&2
     fi
     [ -d "$wt" ] || return 0
     git worktree remove "$wt" \
@@ -483,8 +484,8 @@ cmd_cut() {
         fi
     fi
     wt=$(CDPATH='' cd -- "$wt" && pwd -P) || die 2 "the worktree $wt is not a directory"
-    koto session rebind "$CHILD" --to "$wt" >/dev/null \
-        || die 2 "could not bind $CHILD to $wt"
+    koto session update "$CHILD" --execution-dir "$wt" >/dev/null \
+        || die 2 "could not set $CHILD to run in $wt"
     if [ "$(state_of "$step")" != cut ] || [ "$(field_of "$step" cut worktree)" != "$wt" ]; then
         append "$session" "$(jq -nc --arg s "$step" --arg wt "$wt" --arg b "$branch" --arg base "$base" \
             --arg at "$(now)" '{event: "cut", step: $s, worktree: $wt, branch: $b, base: $base, at: $at}')"
