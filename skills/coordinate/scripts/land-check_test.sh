@@ -1079,6 +1079,8 @@ wf() {
 }
 DIR=coordinate-discipline-demo-20260926T080000Z
 bt_session "$DIR"; bt_held "$DIR" dir
+echo '[{"key": "role", "value": "director", "set_by": "alice", "set": "2026-09-26T08:00Z"}]' > "$T/dir-run.json"
+"$KOTO_BIN" context add "$DIR" record/run --from-file "$T/dir-run.json"
 workflow() { landjson | jq -r '.workflow | "\(.class) \(.state)"'; }
 moe12() { bt_capture "$S" LAND "$(bash "$LC" --session "$S" --repo acme/widgets 2>/dev/null)"; bash "$PS/merge-order-entry.sh" --session "$S" --repo acme/widgets 2>&1; }
 scenario "$PERMIT" "$PERMIT"
@@ -1097,6 +1099,16 @@ eq "the director's decision lets it go on" "permit 12 $H director cleared" "$(to
 rm -f "$KOTO_BOARD_DIR/sessions/$DIR/decisions.json"
 scenario "$PERMIT" "$PERMIT"; wf removal
 eq "with no director it goes back to its author" "unready 12 $H workflow-no-director" "$(token) $(reason)"
+# A workflow file deleted, or moved out of the directory: GitHub's own view
+# names only the new path of a rename.
+for f in 'DELETED|.github/workflows/ci.yml|{filename: ".github/workflows/ci.yml", status: "removed"}' \
+    'RENAMED|docs/ci.yml|{filename: "docs/ci.yml", status: "renamed", previous_filename: ".github/workflows/ci.yml"}'; do
+    scenario "$PERMIT" "$PERMIT"; wf removal; bt_dispatched "$S" "$DIR"
+    KIND=${f%%|*} REST=${f#*|}
+    jq -c --arg k "$KIND" --arg p "${REST%%|*}" '.files = [{path: $p, additions: 0, deletions: 8, changeType: $k}]' "$GH_BOARD_DIR/prview-12.out" > "$T/p" && mv "$T/p" "$GH_BOARD_DIR/prview-12.out"
+    jq -nc "[${REST#*|} + {additions: 0, deletions: 8}]" > "$GH_BOARD_DIR/files.out"
+    eq "a workflow file $KIND waits on the director" "held 12 $H director director" "$(token) $(workflow)"
+done
 scenario "$PERMIT" "$PERMIT"; wf removal
 jq -c '.reviewDecision = "APPROVED"' "$GH_BOARD_DIR/prview-12.out" > "$T/p" && mv "$T/p" "$GH_BOARD_DIR/prview-12.out"
 eq "a GitHub approval needs no look" "permit 12 $H" "$(token)"

@@ -112,7 +112,10 @@
 #      permission or a secret, changes how releases
 #      are cut, or can't be classified) or its
 #      author isn't known: only a director's
-#      recorded decision at this head clears it
+#      recorded decision at this head clears it (one
+#      a director's own run lands reads
+#      awaiting:workflow-change until that run
+#      records it)
 #   15 no allowed merge method readable              awaiting:merge-method-unresolved
 #   16 otherwise                                     mergeable:<method>:<headRefOid>
 #   17 --confirm, a read reports MERGED              merged

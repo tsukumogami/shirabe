@@ -1365,7 +1365,9 @@ unmerged PR `pr=<url> waiting=human|predecessor reason=<condition>`. For a
 pause it adds the resume command.
 
 **Script interfaces.** Both merge scripts take everything they decide on as
-arguments, and neither reads koto context or state files:
+arguments, and neither reads koto context or state files, except that
+`--look-session` has the verdict ask `/coordinate`'s scripts for the second look
+recorded in the run it names:
 
 - `merge-verdict.sh --repo <owner/repo> --pr <n> --merge <true|false>
   --expected-head <sha|none> [--look-session <run>] [--confirm]` prints one

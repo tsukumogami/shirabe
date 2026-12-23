@@ -59,8 +59,11 @@ record() {
 }
 
 echo "== the runs =="
-WD="$T/work"
+# The director works from a checkout of its own.
+cp -R "$T/work" "$T/dir-work"
 for id in "$MGR" "$DIR" "$AUTHOR"; do
+    WD="$T/work"
+    [ "$id" != "$DIR" ] || WD="$T/dir-work"
     as "$id" koto session anchor open --harness-session "$id" --source startup > "$T/anchor.out" 2>&1 \
         || stop "the anchor of $id opens" "$(tail -3 "$T/anchor.out")"
 done
@@ -69,8 +72,15 @@ db '.prs = [{repo: "acme/widgets", number: 12, title: "ci: run the new suite", b
     mergeStateStatus: "CLEAN"}]' --arg h "$H"
 
 seed_roadmap look-dir
-CLAUDE_CODE_SESSION_ID=$DIR KOTO_ANCHOR=anchor-$DIR OPEN_ROLE=director open_run look-dir || stop "the director's run opens" "$(tail -3 "$T/open.err")"
+CLAUDE_CODE_SESSION_ID=$DIR KOTO_ANCHOR=anchor-$DIR OPEN_ROLE=director open_run look-dir "$T/dir-work" || stop "the director's run opens" "$(tail -3 "$T/open.err")"
 D=$S
+# Its start writes its role to its record, which the check reads from the
+# manager's checkout.
+AT=$(KOTO_ANCHOR=anchor-$DIR CLAUDE_CODE_SESSION_ID=$DIR at)
+as "$DIR" bash "$PS/state-open.sh" --session "$D" --role director > "$T/open.out" 2>&1
+[ "$(cd "$WD" && bash "$PS/state-read.sh" --session "$D" --run 2> /dev/null | jq -r '.[] | select(.key == "role") | .value')" = director ] \
+    || stop "the director's run records its role" "at $AT: $(tail -3 "$T/open.out")"
+WD="$T/work"
 case "$(as "$DIR" koto session dir "$D")" in
     "$T"/*) ok "the koto store is under the suite's scratch directory" ;;
     *) stop "the koto store is under the suite's scratch directory" "$(as "$DIR" koto session dir "$D")" ;;

@@ -34,7 +34,7 @@ landing() {
     bt_session "$S"; bt_held "$S" mgr; bt_dispatched "$S" "$D"
     bt_session "$D"; bt_held "$D" dir
     bt_authored issue_12 author
-    bt_role "$S" manager
+    bt_role "$S" manager; bt_role "$D" director
 }
 # bt_role <S> <role>: the run's Run role row.
 bt_role() {
@@ -99,13 +99,25 @@ landing; bt_decided "$D" mgr pass; bt_held "$D" mgr; look director 1 director "t
 landing; bt_decided "$D" author pass; bt_held "$D" author; look director 1 director "the author writing in the director's run"
 landing; bt_decided "$D" other pass; look director 1 director "a session that doesn't hold the director's run"
 landing; bt_decided "$S" dir pass; look director 1 director "the director's word in the manager's run, which it doesn't hold"
-landing; D2=coordinate-discipline-demo-20260927T090000Z; bt_session "$D2"; bt_held "$D2" dir2; bt_append "$D" session_superseded "{\"by\":\"$D2\"}"
+landing; D2=coordinate-discipline-demo-20260927T090000Z; bt_session "$D2"; bt_held "$D2" dir2; bt_role "$D2" director; bt_append "$D" session_superseded "{\"by\":\"$D2\"}"
 bt_decided "$D2" dir2 pass; look director 0 cleared "a run that took the director's over decides"
 landing; rm -rf "${KOTO_BOARD_DIR:?}/sessions/$D"; look director 1 director "a director's run this machine doesn't hold"
 says "land it from its own run"
 case "$WHY" in *approv*|*person*|*human*) bad "  ... and asks no person" "$WHY" ;; *) ok "  ... and asks no person" ;; esac
 landing; rm -f "$KOTO_BOARD_DIR/sessions/$S/origin.json"; look director 1 author "no director at all: back to the author"
 landing; bt_dispatched "$S" issue_12; bt_decided issue_12 author pass; look director 1 author "a run dispatched by something that isn't a coordinator has no director"
+# Only a run whose recorded role is director decides as one: a manager that
+# dispatched another manager is passed over for the director above it.
+MID=coordinate-lane-20260926T100000Z
+between() { landing; bt_session "$MID"; bt_held "$MID" mid; bt_role "$MID" manager; bt_dispatched "$S" "$MID"; }
+between; bt_decided "$MID" mid pass; look director 1 author "a manager that dispatched the landing run is no director"
+between; bt_dispatched "$MID" "$D"; bt_decided "$MID" mid pass; look director 1 director "  ... nor with a director above it"
+bt_decided "$D" dir pass; look director 0 cleared "  ... whose own decision clears it"
+between; bt_dispatched "$MID" "$D"; bt_decided "$S" mgr pass; bt_decided "$D" dir fail; look ordinary 1 director "  ... and whose refusal holds an ordinary change too"
+between; bt_dispatched "$MID" "$MID"; look director 1 director "a chain of dispatchers that never ends is refused"
+landing; rm -f "$KOTO_BOARD_DIR/sessions/$D/ctx/record__"*; bt_decided "$D" dir pass; look director 1 director "a dispatcher whose role can't be read decides nothing"
+landing; bt_role "$D" observer; bt_decided "$D" dir pass; look director 1 director "  ... nor one whose role is neither"
+landing; rm -rf "${KOTO_BOARD_DIR:?}/sessions/$D"; bt_decided "$S" mgr pass; look ordinary 0 cleared "an ordinary look needs no director's run"
 
 echo "== a director landing a pull request itself =="
 # lane: <S> is the director's run, and #12 came up from a manager's run, whose
@@ -125,12 +137,15 @@ STUB
     jq -c '.[0].return_path = "leg req-2:coordinate"' "$BT_STATE/holdings" > "$BT_STATE/holdings.$S"
     jq -nc --arg c "$M" '{request_id: "req-2", legs: {coordinate: {name: "coordinate", bound_child: $c, bound_by: {harness_id: "h-mgr", anchor: "anchor-h-mgr"}}}}' > "$KOTO_BOARD_DIR/requests/req-2.json"
 }
-lane; look director 1 director "with nothing recorded"
+lane; look director 1 look "with nothing recorded, the look is its own to give"
+says "the director landing it"
+lane; bt_decided "$S" dir fail; look director 1 look "its own refusal"
+says "goes back to its author"
 lane; bt_decided "$S" dir pass; look director 0 cleared "its own decision counts for a change that needs a director"
 look ordinary 0 cleared "  ... and for an ordinary one"
 lane manager; bt_decided "$S" dir pass; look director 1 author "a run whose role is manager never counts as its own director"
-lane; bt_decided "$S" author pass; bt_held "$S" author; look director 1 director "the worker two runs down is still the author"
-lane; bt_decided "$S" mgr pass; bt_held "$S" mgr; look director 1 director "and so is the manager between them"
+lane; bt_decided "$S" author pass; bt_held "$S" author; look director 1 look "the worker two runs down is still the author"
+lane; bt_decided "$S" mgr pass; bt_held "$S" mgr; look director 1 look "and so is the manager between them"
 lane; echo '[]' > "$BT_STATE/holdings.$M"; bt_decided "$S" dir pass; look director 1 author "a lane whose author isn't known"
 cp "$HERE/testdata/board/stand-in-state-holding.sh" "$PS/state-holding.sh"
 
@@ -196,6 +211,17 @@ change() {
 }
 verdict() { PATH="$T/gh2:$PATH" bash "$P/skills/execute/scripts/merge-verdict.sh" --repo acme/widgets --pr 12 --merge true --expected-head "$H" "$@" 2> "$T/err"; }
 v() { local label=$1 want=$2; shift 2; eq "$label" "$want" "$(verdict "$@")"; }
+
+# gone <removed|renamed>: #12 deletes the workflow file, or moves it away.
+gone() {
+    change removal
+    jq -n --arg s "$1" '[{status: $s, additions: 0, deletions: 8} + (if $s == "renamed" then {filename: "docs/ci.yml", previous_filename: ".github/workflows/ci.yml"} else {filename: ".github/workflows/ci.yml"} end)]' > "$GH2/files"
+}
+for k in removed renamed; do
+    landing; gone "$k"; bt_decided "$S" mgr pass
+    v "a workflow file $k, with only the landing run's look" "awaiting:workflow-director" --look-session "$S"
+    v "  ... and with no landing session, as before" "awaiting:workflow-change"
+done
 
 landing; change ordinary
 v "with no landing session, a workflow change is what it was" "awaiting:workflow-change"

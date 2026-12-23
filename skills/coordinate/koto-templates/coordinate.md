@@ -5679,10 +5679,11 @@ A pull request that changes a workflow, an action or a CODEOWNERS file needs a
 second look at its head, by a session that didn't write it, unless GitHub shows
 an approval: such an edit can change what CI checks, so green checks don't show
 it's safe. `coord/land.json`'s `workflow` says which look and where it stands.
-`state: look` is yours to give at `goal_fit`. `held` with `state: director` is
+`state: look` is yours to give at `goal_fit`; for a director that includes the
+edits below, since it lands them on its own decision. `held` with `state: director` is
 an edit that removes, skips or loosens a check, adds a permission or a secret,
 changes how releases are cut, or can't be classified, or one whose author isn't
-known: it goes to your director at `surface`. `unready` with
+known, landed by a manager: it goes to your director at `surface`. `unready` with
 `workflow-no-director` is one no director can decide: the re-brief asks the
 worker to take out the part `needs` names, or to record a review round at the
 head when `why` says the author isn't known. No person is asked to approve it.
@@ -6270,7 +6271,8 @@ A pull request held because its workflow change needs a director's decision
 and never as a `reserved-step`. Give the pull request, its head, what the edit
 does and your own reading. The director reads the diff and records its decision
 in its own run, with the `workflow-look.sh record` command the block's reason
-prints. When it says it has, verify the pull request again: the land check
+prints. Submit `surfaced: merge_table` once it is sent. A manager dispatched by
+another manager sends it through that one to the director above. When it says it has, verify the pull request again: the land check
 reads the decision, and a push since then needs a new one. As a director asked
 for one, record it only if you wrote no part of the change.
 

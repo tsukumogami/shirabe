@@ -110,6 +110,11 @@ want ordinary "a new step of a name and one literal test script"
 after 'last_test' <<< '      - run: python3 scripts/x_test.py'; want ordinary "a new step of one literal test script"
 after '^name:' <<< ''; want ordinary "a blank line"
 
+echo "== a new step ahead of an existing one =="
+# It runs before a check that was there, and can change what that check reads.
+after 'unit_test' <<< '      - run: bash scripts/x_test.sh'; want director "a new test step in the middle of a job"
+after '^    steps:' <<< '      - run: bash scripts/x_test.sh'; want director "a new test step at the start of a job"
+
 echo "== an added line that isn't lined up with the list it seems to join =="
 after 'src/docs' <<< "        - 'scripts/**'"; want director "a path indented deeper than the paths beside it"
 after 'src/docs' <<< "    - 'scripts/**'"; want director "a path indented less than the paths beside it"

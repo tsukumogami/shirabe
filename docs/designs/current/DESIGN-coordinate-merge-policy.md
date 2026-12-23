@@ -544,8 +544,10 @@ request, an issue, a comment or a log is read.
 
 **Which look.** `workflow-class.sh` sorts the edit by an allow-list. Ordinary is
 an added comment or blank line, a path added to a `paths:` list the event
-already had, or a new step that runs one literal test script, in a file with no
-secret, write permission or release trigger and with no line removed. Everything
+already had, or a new step that runs one literal test script after every step its
+job already had, in a file with no secret, write permission or release trigger
+and with no line removed. A step ahead of an existing one could change what that
+one checks, so it isn't ordinary. Everything
 else, and everything it can't read, is a director's: an edit that removes, skips
 or loosens a check, narrows when checks run, adds a permission or secret access,
 or changes how releases are cut. So is a change whose author isn't known.
@@ -553,13 +555,22 @@ or changes how releases are cut. So is a change whose author isn't known.
 | Edit | Record that clears it | Without it |
 |------|-----------------------|------------|
 | ordinary, author known | a pass in the landing run by a session that didn't write it | `awaiting:workflow-change` |
-| anything else | a pass in the director's own run, by a session that neither wrote it nor holds the landing run | `awaiting:workflow-director`; the land check reads `held` and the pull request goes to the director |
+| anything else, landed by a manager | a pass in the director's own run, by a session that neither wrote it nor holds the landing run | `awaiting:workflow-director`; the land check reads `held` and the pull request goes to the director |
+| anything else, landed by a director | a pass in its own run, by a session that didn't write it | `awaiting:workflow-change` |
 | anything else, with no director above the run | none | `awaiting:workflow-director`; the land check reads `unready` with `workflow-no-director`, back to the author |
 
+**Whose run is the director's.** The nearest run up the chain of dispatchers
+whose recorded role is director. A manager can dispatch a manager, so the run
+that dispatched the landing one isn't enough: a manager's is passed over, and a
+run whose role can't be read ends the search with no decision. The director can
+then land the change from its own run. An ordinary look needs no director's run,
+so it stands when that run can't be read here.
+
 A run whose own role is director decides for itself at both levels when it
-didn't write the change. A standing `fail` in either run refuses both levels.
-A director's run this machine can't read is refused, and the director can land
-the change from its own run. No route asks a person to approve a merge.
+didn't write the change. There the missing decision is the landing run's own
+look to give, so the land check goes on to `goal_fit`, where it's recorded, and
+the merge step reads `awaiting:workflow-change` until it is. A standing `fail`
+in either run refuses both levels. No route asks a person to approve a merge.
 `/execute` names no landing run, so it still stops at `workflow-change` and
 hands the pull request to the coordinator that dispatched it.
 

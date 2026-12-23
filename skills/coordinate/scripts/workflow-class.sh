@@ -24,9 +24,10 @@
 #   - a blank line or a comment, outside any block of text (a comment that
 #     speaks to a checker, `# <tool>: ignore`, is not one)
 #   - a path, with no `!`, in a `paths:` list its event already had
-#   - a whole new step at the end of a step, of an optional `name` and one
-#     `run` that is exactly `bash|sh|python3 <path>_test.sh|_test.py`, in a
-#     job and workflow that set no `defaults`
+#   - a whole new step after every step its job already had, of an optional
+#     `name` and one `run` that is exactly
+#     `bash|sh|python3 <path>_test.sh|_test.py`, in a file that sets no
+#     `defaults`. Ahead of one, it could change what that step's check reads.
 #
 # So a removed, skipped or loosened check, a permission, a secret and a change
 # to a release are never ordinary, and neither is an edit this doesn't know.
@@ -182,6 +183,16 @@ END {
         if (name[i] == "run") runs[where[i]] = 1
     }
     for (w in step) if (!(w in runs)) no("an added step runs nothing")
+    # A step's number rises through the file, so one numbered below an
+    # existing step of its job runs before it.
+    for (i = 1; i <= n; i++) if (kind[i] == "key" && match(where[i], /^\/jobs\/[^\/]+\/steps\/-[0-9]+$/) && !(where[i] in step)) {
+        job = where[i]; sub(/-[0-9]+$/, "", job); num = substr(where[i], length(job) + 2) + 0
+        if (!(job in old) || num > old[job]) old[job] = num
+    }
+    for (w in step) {
+        job = w; sub(/-[0-9]+$/, "", job); num = substr(w, length(job) + 2) + 0
+        if ((job in old) && num < old[job]) no("an added step runs before one the job already had")
+    }
 }
 AWK
 

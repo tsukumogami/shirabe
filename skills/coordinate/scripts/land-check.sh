@@ -63,7 +63,8 @@
 #    state, why, needs}` (class ordinary or director; state cleared, look,
 #    director or author). A missing director's decision is
 #    `held <pr> <sha>`; one no director can give is `unready` with reason
-#    `workflow-no-director`; a missing ordinary look changes no token, since
+#    `workflow-no-director`; a look the landing run itself owes (an ordinary
+#    one, or any when that run is a director's) changes no token, since
 #    the coordinator reads the change at goal_fit and records it before
 #    land_merge. The merge step makes the same check for itself.
 # 8. The merge posture, read fresh at the step by posture-read.sh

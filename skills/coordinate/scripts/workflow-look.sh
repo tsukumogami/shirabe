@@ -18,8 +18,10 @@
 # clears the change. It makes no GitHub call, and prints one line:
 #
 #   cleared <why>     a record that counts lets it merge
-#   look <why>        an ordinary look is missing or was refused
-#   director <why>    a director's decision is missing or was refused
+#   look <why>        the landing run's own look is missing or was refused; at
+#                     the director level, only when that run is a director's
+#   director <why>    the decision of a director above the landing run is
+#                     missing or was refused
 #   author <why>      a director's decision is needed and there is no director
 #                     to make it: the change goes back to its author
 #
@@ -36,14 +38,19 @@
 # too. A review seat a worker starts carries the worker's session, so it is an
 # author here. The author is known only when every row names one and a review
 # round recorded by the worker names exactly this head, so a commit pushed
-# after it makes the author unknown.
+# after it makes the author unknown. A worker a later one replaced is on no
+# row, but it holds neither run read here, so nothing it records counts.
 #
 # ordinary: a counted pass in the landing run. An unknown author takes the
 # director level instead.
-# director: a counted pass in the run of the director that dispatched the
-# landing run (its newest member), by a session that doesn't hold the landing
-# run. A landing run whose recorded role is director decides for itself, when
-# the author is known. A standing `fail` in either run holds both levels.
+# director: a counted pass in the director's run, by a session that doesn't
+# hold the landing run. That run is the nearest one up the chain of dispatchers
+# (each one's newest member) whose recorded role is director: a manager that
+# dispatched a manager is passed over, and a run whose role can't be read stops
+# the search with no decision. A landing run whose recorded role is director
+# decides for itself, when the author is known. A standing `fail` in either run
+# holds both levels. An ordinary look doesn't need the director's run, so one
+# that can't be read here leaves it to stand.
 #
 # This ties a decision to a session. It is no proof against someone who
 # controls the machine the records are on.
@@ -172,8 +179,12 @@ authors_of() {
             view=$(printf '%s' "$view" | jq -c --arg l "$leg" '(.request // .) | .legs[$l] // {}') || fail "request $req is not JSON"
             printf '%s' "$view" | jq -r '(.bound_by, .promoted_by) | objects | (.anchor // empty), (.harness_id // empty | "anchor-\(.)") | strings' >> "$D/authors"
             child=$(printf '%s' "$view" | jq -r '.bound_child // "" | strings')
-            key=$(dc_leg_get "$run" "$req" "$leg" 2>/dev/null) \
-                && printf '%s' "$key" | jq -r '.harness_id // empty | strings | select(. != "") | "anchor-\(.)"' >> "$D/authors"
+            key=$(dc_leg_get "$run" "$req" "$leg" 2>/dev/null)
+            case "$?" in
+                0) printf '%s' "$key" | jq -r '.harness_id // empty | strings | select(. != "") | "anchor-\(.)"' >> "$D/authors" ;;
+                1) ;;
+                *) fail "the leg record of $req couldn't be read" ;;
+            esac
         elif [ -n "$worker" ]; then
             best=$(dc_rebriefed_leg "$run" "$worker" "$row")
             rc=$?
@@ -255,25 +266,32 @@ holders "$SESSION" > "$D/landing" || fail "who holds $SESSION couldn't be read"
 # --- the director's run ----------------------------------------------------
 # DIRECTOR is the run to read, `self`, `none` or `unreadable`.
 DIRECTOR=none
-# run_role: the landing run's Run `role` row, the one read of the row here
+# run_role <run>: that run's Run `role` row, the one read of the row here
 # (coordinate-template-structure_engine_test.sh allows it in this function).
 run_role() {
-    bash "$HERE/state-read.sh" --session "$SESSION" --run </dev/null 2>/dev/null \
+    bash "$HERE/state-read.sh" --session "$1" --run </dev/null 2>/dev/null \
         | jq -r '[.[] | select(.key == "role") | .value] | last // ""' 2>/dev/null
 }
-ROLE=$(run_role) || fail "the role of $SESSION couldn't be read"
+ROLE=$(run_role "$SESSION") || fail "the role of $SESSION couldn't be read"
 if [ "$ROLE" = director ]; then
     DIRECTOR=self
 else
-    ORIGIN=$("$KOTO" session origin "$SESSION" </dev/null 2>/dev/null) || fail "who dispatched $SESSION couldn't be read"
-    BY=$(printf '%s' "$ORIGIN" | jq -r '.origin | select(.state == "dispatched" and .dispatcher_kind == "workflow") | .dispatcher | strings' 2>/dev/null) \
-        || fail "who dispatched $SESSION couldn't be read"
-    case "$BY" in
-        coordinate-*)
-            if NEWEST=$(dc_newest_member "$BY"); then DIRECTOR=${NEWEST%%	*}
-            else DIRECTOR=unreadable; fi
-            ;;
-    esac
+    AT=$SESSION HOPS=0
+    while :; do
+        ORIGIN=$("$KOTO" session origin "$AT" </dev/null 2>/dev/null) || fail "who dispatched $AT couldn't be read"
+        BY=$(printf '%s' "$ORIGIN" | jq -r '.origin | select(.state == "dispatched" and .dispatcher_kind == "workflow") | .dispatcher | strings' 2>/dev/null) \
+            || fail "who dispatched $AT couldn't be read"
+        case "$BY" in coordinate-*) ;; *) break ;; esac
+        HOPS=$((HOPS + 1))
+        [ "$HOPS" -le 8 ] && NEWEST=$(dc_newest_member "$BY") || { DIRECTOR=unreadable; break; }
+        AT=${NEWEST%%	*}
+        ROLE=$(run_role "$AT") || ROLE=
+        case "$ROLE" in
+            director) DIRECTOR=$AT; break ;;
+            manager) ;;
+            *) DIRECTOR=unreadable; break ;;
+        esac
+    done
 fi
 THEIRS=none
 case "$DIRECTOR" in
@@ -301,12 +319,12 @@ case "$DIRECTOR" in
         [ -z "$UNKNOWN" ] || answer author "who wrote the change at this head isn't known ($UNKNOWN), and the director landing it can't be told from its author; its worker records a review round at this head"
         case "$OWN" in
             pass) answer cleared "the director landing it, who didn't write the change, passed it at this head ($OWN_WHO)" ;;
-            fail) answer director "the director's recorded decision at this head refuses the change; it goes back to its author" ;;
-            *) answer director "$NEED; the director landing it reads the change and records it: $RECORD" ;;
+            fail) answer look "the director's recorded decision at this head refuses the change; it goes back to its author" ;;
+            *) answer look "$NEED; the director landing it reads the change and records it: $RECORD" ;;
         esac
         ;;
     none) answer author "$NEED, and no director dispatched this run; its author takes out the part that needs one, or a run with a director lands it" ;;
-    unreadable) answer director "$NEED, and the director's run can't be read on this machine; the director can land it from its own run, or its author takes out the part that needs the decision" ;;
+    unreadable) answer director "$NEED, and a director's run above this one can't be read on this machine; the director can land it from its own run, or its author takes out the part that needs the decision" ;;
 esac
 case "$THEIRS" in
     pass) answer cleared "the director, who didn't write the change, passed it at this head ($THEIRS_WHO)" ;;
