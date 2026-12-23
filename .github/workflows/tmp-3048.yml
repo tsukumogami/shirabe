@@ -1,0 +1,46 @@
+name: tmp-3048 macOS evidence
+
+# Throwaway: runs only on this branch, never merged.
+on:
+  push:
+    branches: [tmp/3048-macos-evidence]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: command -v jq || brew install jq
+      - name: The six checks, old and new
+        run: /bin/bash tmp/probe-3048.sh checks c1e41ecf8
+      - name: Tar loop
+        if: always()
+        run: /bin/bash tmp/probe-3048.sh tar 60
+      - name: Suites
+        if: always()
+        run: >-
+          /bin/bash tmp/probe-3048.sh suites
+          skills/coordinate/scripts/panel-evidence_test.sh
+          skills/execute/scripts/print-exit_test.sh
+          skills/roadmap/scripts/roadmap-issues_test.sh
+
+  copies:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'
+          koto: 'true'
+      - name: Suites
+        run: >-
+          /bin/bash tmp/probe-3048.sh suites
+          scripts/check-handoff_test.sh
+          scripts/mktemp-failure_test.sh
