@@ -10,7 +10,8 @@
 # workflow that installs koto runs; check-koto-entry-floor.yml also runs the
 # koto-backed suites on exactly that release.
 # Invalid session names: scripts/lib/session-name.sh decides one before koto is
-# called, so its callers answer the same on koto 0.59.1 and on a build of
-# tsukumogami/koto#1169 (b20133e64), which refuses such a name with exit 2.
+# called, so its callers answer the same whether or not koto refuses the name.
+# Their tests were run on koto 0.59.1 and on tsukumogami/koto#1169 (b20133e64)
+# merged onto koto 0.60.1, which refuses such a name with exit 2.
 "tsukumogami/koto" = "0"
 # gh = "latest"  # disabled: segfaults on Linux (tsukumogami/tsuku#2245)
