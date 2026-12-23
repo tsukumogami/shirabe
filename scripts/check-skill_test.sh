@@ -1237,6 +1237,12 @@ else
     pass "  ... and prints no 0 of 0 count"
 fi
 
+if out_has "exempt: demo: It hands work to nothing."; then
+    pass "  ... and shows the exemption it passes by"
+else
+    fail "  ... and shows the exemption it passes by"
+fi
+
 new_tree
 rm "$ROOT/skills/demo/evals/evals.json"
 printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\n' \
@@ -1244,12 +1250,6 @@ printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\
 run_check
 expect "a skill with no evals.json has no script cases of its own" 0 \
     "no case ran: demo: no script case of its own and none hands off to it"
-
-if out_has "exempt: demo: It hands work to nothing."; then
-    pass "  ... and shows the exemption it passes by"
-else
-    fail "  ... and shows the exemption it passes by"
-fi
 
 new_tree
 write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "expectations": ["e"]}]}'
