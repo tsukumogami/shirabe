@@ -100,7 +100,9 @@
 #                                 A coordinate brief waits for no clearance:
 #                                 its line says which decisions are the
 #                                 reader's, and that the live authority
-#                                 check wins over the grant it names.
+#                                 check replaces the grant it names and
+#                                 nothing else: a narrowing brief line or the
+#                                 coordinator's word still decides.
 #                                 Whether a step is allowed is the grant's
 #                                 to say; the line adds no ban of its own.
 #                                 Absent, the brief
@@ -760,7 +762,7 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   "",
   ( if (.grant | type) == "array" then
       ( if .entry_point == "coordinate"
-        then "Named authority: you hold \(if (.grant | length) > 0 then (.grant | join(", ")) + " and nothing else" else "no named authority" end). That was read when you were dispatched: `niwa authority check` gives the live answer, and its answer wins over this line. For your own lane you decide whether a pull request or an issue is reviewed, merged, closed or left open, in what order the work goes, and who does it: ask nobody first, and report it afterwards. A pull request you wrote yourself still goes to the coordinator for review before it merges. When a step needs an authority you don'"'"'t hold, hand the step up to the coordinator in a report with your decision made, and don'"'"'t reach the same result another way."
+        then "Named authority: you hold \(if (.grant | length) > 0 then (.grant | join(", ")) + " and nothing else" else "no named authority" end). That was read when you were dispatched: `niwa authority check` gives the live answer, and its answer replaces the grant named here and nothing else: a line of this brief that narrows the grant, or the coordinator'"'"'s word, still decides, and a step either one takes away is no longer yours. For your own lane you decide whether a pull request or an issue is reviewed, merged, closed or left open, in what order the work goes, and who does it: ask nobody first, and report it afterwards. A pull request you wrote yourself still goes to the coordinator for review before it merges. When a step needs an authority you don'"'"'t hold, hand the step up to the coordinator in a report with your decision made, and don'"'"'t reach the same result another way."
         elif (.grant | length) > 0
         then "Named authority: you hold \(.grant | join(", ")) and nothing else. Report your finished work to the coordinator for review before you merge anything, and merge only after the coordinator'"'"'s own message clears that pull request at a head it names, and merge it pinned to that head. A merge, close or release that needs an authority you don'"'"'t hold isn'"'"'t yours to take: hand it back to the coordinator in a report, and don'"'"'t reach the same result another way."
         else "Named authority: you hold no named authority. A merge, close or release isn'"'"'t yours to take: hand it back to the coordinator in a report, and don'"'"'t reach the same result another way." end ),

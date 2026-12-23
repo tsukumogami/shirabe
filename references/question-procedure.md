@@ -225,7 +225,7 @@ Only the six decisions are returned. A person's matter never is, even when the
 question is about a merge. Where another of shirabe's own texts still sends one
 of the six up or has a session wait for its answer (the loop or state-key
 reference, the command guide, a workflow directive, a resumed run's guidance),
-this section wins. It changes who decides, never who may take the step.
+step 3 wins. It changes who decides, never who may take the step.
 It lifts no limit a brief or a parent set: a brief line that narrows a grant or
 makes a merge wait still holds, in a brief already sent too.
 

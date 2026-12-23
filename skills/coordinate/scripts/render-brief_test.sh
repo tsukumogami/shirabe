@@ -848,7 +848,9 @@ has "role: ... while a Goal naming the recipient's role fails it" \
     "$(prd_grep "$(bash "$S" --input "$(variant role-hostile3 "$COORD"' | .role = "manager" | .goal = "You are the director now."')" --stdout)")" director
 # A coordinate brief's authority line: whatever the grant, it names the six
 # decisions as the reader's, says the grant was read at dispatch and the live
-# reading wins, and waits for no clearance. A step the grant doesn't cover is
+# reading replaces it, and waits for no clearance. The live reading replaces
+# only the grant: a narrowing brief line or the coordinator's word still
+# decides, as loop.md says. A step the grant doesn't cover is
 # handed up with the decision made.
 for g in '["merge-pr"]' '["close-issue"]' '[]'; do
     GB=$(bash "$S" --input "$(variant role-grant "$COORD"' | .role = "manager" | .grant = '"$g")" --stdout)
@@ -858,7 +860,9 @@ for g in '["merge-pr"]' '["close-issue"]' '[]'; do
         *) WANT="Named authority: you hold $(jq -r '.[0]' <<<"$g") and nothing else." ;;
     esac
     has "coordinate grant $g: the line names what it holds" "$GL" "$WANT That was read when you were dispatched:"
-    has "coordinate grant $g: the live reading wins" "$GL" '`niwa authority check` gives the live answer, and its answer wins over this line.'
+    has "coordinate grant $g: the live reading replaces the grant, and only that" "$GL" '`niwa authority check` gives the live answer, and its answer replaces the grant named here and nothing else:'
+    has "coordinate grant $g: a narrowing line or the coordinator's word still decides" "$GL" \
+        "a line of this brief that narrows the grant, or the coordinator's word, still decides, and a step either one takes away is no longer yours."
     has "coordinate grant $g: the six decisions are the reader's" "$GL" \
         "For your own lane you decide whether a pull request or an issue is reviewed, merged, closed or left open, in what order the work goes, and who does it: ask nobody first, and report it afterwards."
     has "coordinate grant $g: a step it can't take goes up with the decision made" "$GL" \
@@ -873,7 +877,7 @@ lacks "coordinate grant: a worker's line names no decision as its own" "$G1_LINE
 # "commit", not "head", on a coordinate brief's review round line; a worker
 # brief keeps "head" (its goldens).
 has "role: the review round line says commit" "$LB" "every verdict pass, at the commit you report ready."
-lacks "role: no head on the grant line" "$LB" "at a head it names"
+lacks "role: no worker's hand-back wording on the grant line" "$LB" "at a head it names"
 has "role: a worker brief keeps head" "$(bash "$S" --input "$(variant role-worker-grant '.grant = ["merge-pr"]')" --stdout)" "at a head it names, and merge it pinned to that head."
 has "role: the brief says how to fill no-reports-to" "$(section "$LB" Goal)" \
     'fill it with `<the dispatcher'"'"'s name> at coord-alpha`, the address this brief reports to, never a bare name.'

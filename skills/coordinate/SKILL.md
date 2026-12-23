@@ -87,15 +87,15 @@ host; add `--trust-template` only when the operator says so.
 - Between work the run waits at `wait`: tick each message or
   `wait-watch.sh` wake as its event; never poll.
 - `koto status <session>` re-reads a lost directive without ticking.
-- For authority reads and a step the gate table denies, follow loop.md's
-  Standing Procedure.
+- Either role: authority reads and a step the gate table denies follow
+  loop.md's Standing Procedure.
 - Write the record only through the scripts a state names, and an entry only
   with `state-entry.sh`; keep no state in a local file.
 - A person's word that stops, parks or holds work is a pause: write it with
   `state-stored-set.sh --standing pause` before anything else. An `answer`
   row holds nothing.
 - Asked why you follow something, answer from `state-stored-set.sh --rules`.
-  One it doesn't list is first written as an `inferred` rule row.
+  Write one it doesn't list as an `inferred` rule row first.
 - A finding about any session's behavior goes through the `misbehavior`
   event, never closed by a rule row or a brief line alone.
 - At `"action": "done"`, print the closing lines verbatim:
@@ -169,7 +169,7 @@ The first report, at reconcile, precedes the first pick and has no
 progress table; a start told to stop after it stops before submitting
 `reconciled`. End every later report with the progress table
 `progress-view.sh` prints, run as loop.md says. In tables, pull requests are links `[#<n>](<URL>)`,
-sessions inline code, with no commit hash.
+sessions inline code, no commit hash.
 
 Source asks: loop.md.
 
