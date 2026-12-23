@@ -325,11 +325,13 @@ that doesn't drive the root: run it from the root's own session.
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time, or for `answer` that koto's combined read left out
 part of the tree, and nothing was written. The answer is owed, never
-done: tell the person their answer is kept and not yet recorded, keep the
-printed `retry_command`, and run it as printed when the message says to: at
-once when it carries a longer `--read-timeout`, otherwise once koto answers,
-and from the same session for `answer` (`retry_from: harness_session`). Don't ask the person again and
-don't treat the question as answered until a retry exits 0. Exit 6 from the
+done, and the question isn't answered until a retry exits 0. For `answer`, tell
+the person it isn't recorded yet and run the printed `retry_command` once, at
+once, from the same session and in the same turn, allowing the call the seconds
+its message names (up to 570): a reply can't be recorded once its turn ends. If
+that exits 10 too, tell them the question has to be asked again, and present it
+again in a later turn. For `settle`, keep the command and run it once koto
+answers. Exit 6 from the
 write itself is different: whether it landed is unknown, so read the
 question's history before anything else.
 

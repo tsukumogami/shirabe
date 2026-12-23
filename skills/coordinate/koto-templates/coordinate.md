@@ -4662,9 +4662,7 @@ First, each time, check that this run has reconciled on this host:
 Exit 3 means it was imported here and hasn't reconciled since: tick `moved`
 first, and take the event you came with on the tick after that. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
-for owed answers, and allow that call ten minutes: it takes seconds when none
-is owed, and leaves a retry that doesn't fit for the next wait. Tell the owner
-what a `needs_person` line asks of them. Then run `shirabe question recheck --in {{SESSION_NAME}}`, which
+for owed answers, and `shirabe question recheck --in {{SESSION_NAME}}`, which
 withdraws a need of yours already met. Run any `withdraw` it prints whose
 answer you no longer need.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
@@ -5226,15 +5224,19 @@ the asker's, so a question this session raised itself can't be answered here:
 it stays open for the owner, who answers it from another session.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
-the answer and the owner isn't asked again: tell them it is owed, not yet
-recorded, keep what it printed in a file and
+the answer. Run the `retry_command` it printed once, now, in this same turn,
+and allow the call the seconds its message names (up to 570): once this turn
+ends the answer can't be recorded any more. If the retry exits 10 too, tell the
+owner their answer isn't recorded and they will be asked again, keep what it
+printed in a file and
 run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
 {{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then
-submit `answered: recorded`. The answer is owed from then on, retried at every
-wait turn and every reconcile until koto holds it; `decision_next` settles the
-entry once it does. Exit 6 means the write's outcome is unknown: read the
-question's history (`koto decisions history <identity>`) before doing anything
-else, since it may be recorded.
+submit `answered: recorded`. The row it writes is tried once more, then asks
+for the question to be put again (`references/loop.md`, "An answer koto didn't
+record"); `decision_next` settles the entry once koto holds an answer. Exit 6
+means the write's outcome is unknown: read the question's history (`koto
+decisions history <identity>`) before doing anything else, since it may be
+recorded.
 
 <!-- details -->
 

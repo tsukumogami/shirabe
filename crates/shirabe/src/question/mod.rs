@@ -85,9 +85,7 @@ const READ_BUDGET: Duration = Duration::from_secs(20);
 /// allows its own walk, where a listing gets `koto::FLEET_READ_TIMEOUT`. With
 /// READ_BUDGET and the write's `koto::CALL_TIMEOUT` the whole command comes
 /// to about 110 seconds, short of two minutes, a common limit on one tool
-/// call. The coordinate skill's owed-answer.sh works out how long a retry may
-/// run from this number, READ_TIMEOUT_MAX_SECS and those two bounds: a change
-/// to one goes there too.
+/// call.
 const ANSWER_FLEET_READ_TIMEOUT: Duration = Duration::from_secs(80);
 
 /// The longest --read-timeout, in seconds. With READ_BUDGET and the write's
@@ -108,7 +106,7 @@ fn shell_word(a: &str) -> String {
 }
 
 /// How long the combined read that didn't answer had, and how long its retry
-/// gives it: longer, or the same when it can't usefully be longer.
+/// gives it: longer, up to the longest --read-timeout takes.
 #[derive(Clone, Copy)]
 struct ReadTime {
     had: u64,
@@ -116,31 +114,25 @@ struct ReadTime {
 }
 
 impl ReadTime {
-    /// Four times what it had, up to the longest --read-timeout takes.
+    /// Four times what it had, up to the longest --read-timeout takes. A
+    /// SHIRABE_KOTO_READ_TIMEOUT past that is brought back to it, so no
+    /// printed retry outlasts ten minutes.
     fn longer(had: Duration) -> Self {
         let had = had.as_secs();
-        let retry = had.saturating_mul(4).min(READ_TIMEOUT_MAX_SECS).max(had);
+        let retry = had.saturating_mul(4).min(READ_TIMEOUT_MAX_SECS);
         ReadTime { had, retry }
     }
 
-    /// The value --read-timeout needs for the retry; `None` when `had` came
-    /// from SHIRABE_KOTO_READ_TIMEOUT and is past what the flag takes, where
-    /// a plain repeat keeps it.
-    fn flag(&self) -> Option<u64> {
-        (self.retry <= READ_TIMEOUT_MAX_SECS).then_some(self.retry)
-    }
-
     fn advice(&self) -> String {
-        let whole = self.retry + READ_BUDGET.as_secs() + koto::CALL_TIMEOUT.as_secs();
         if self.retry > self.had {
             format!(
-                "now (it gives koto's combined read {} seconds instead of {}, so allow the command {whole} seconds)",
+                "now (it gives koto's combined read {} seconds instead of {})",
                 self.retry, self.had
             )
         } else {
             format!(
-                "once koto is quicker (its combined read already had {} seconds; allow the command {whole} seconds)",
-                self.had
+                "now (koto's combined read already had {} seconds, and {} is the longest a retry gives it, so it helps only if koto is quicker)",
+                self.had, self.retry
             )
         }
     }
@@ -150,11 +142,8 @@ impl ReadTime {
 /// records the answer when run again (`retry`, and `retry_command` as one
 /// shell line), and who can run it (`retry_from`: `any` process, or only one
 /// in the harness session named in `harness_session`). `read_time` is set when
-/// koto's combined read was what fell short, and the message then says whether
-/// the retry gives it longer and how long to allow. The error then carries
-/// `combined_read` too (`had_secs`, and `retry_secs`, the same when a longer
-/// read wouldn't help), so a caller can tell this read from any other that
-/// stopped. `fields` are the command's own (`in`, `call`, `chosen`, ...).
+/// koto's combined read was what fell short, and the message then says how long
+/// the retry gives it. `fields` are the command's own (`in`, `call`, `chosen`, ...).
 fn not_recorded(
     what: &str,
     identity: Option<&str>,
@@ -186,12 +175,6 @@ fn not_recorded(
         "cause".into(),
         json!({"code": cause.code, "message": cause.message}),
     );
-    if let Some(r) = read_time {
-        f.extra.insert(
-            "combined_read".into(),
-            json!({"had_secs": r.had, "retry_secs": r.retry}),
-        );
-    }
     f.extra.insert("retry".into(), json!(retry));
     f.extra.insert("retry_command".into(), json!(line));
     f.extra.insert("retry_from".into(), json!(retry_from));
@@ -4415,12 +4398,27 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         fields.insert("prompt".into(), json!(format!("{sid}/{c}/{p}")));
     }
     // A plain repeat would give the combined read the time that was too
-    // short, so the retry carries a longer one.
-    if let Some(secs) = known.read_time.map_or(a.read_timeout, |l| l.flag()) {
+    // short, so the retry carries a longer one. When another read stopped it
+    // carries the time given, or the longest the flag takes when the variable
+    // asks for more, so the whole retry stays inside ten minutes.
+    let set = koto::fleet_read_timeout_set()
+        .ok()
+        .flatten()
+        .map(|d| d.as_secs());
+    let flag = match known.read_time {
+        Some(t) => Some(t.retry),
+        None => a.read_timeout.or(set
+            .filter(|s| *s > READ_TIMEOUT_MAX_SECS)
+            .map(|_| READ_TIMEOUT_MAX_SECS)),
+    };
+    if let Some(secs) = flag {
         retry.extend(["--read-timeout".to_string(), secs.to_string()]);
     }
+    let whole = flag.or(set).unwrap_or(ANSWER_FLEET_READ_TIMEOUT.as_secs())
+        + READ_BUDGET.as_secs()
+        + koto::CALL_TIMEOUT.as_secs();
     fields.insert("in".into(), json!(known.in_));
-    not_recorded(
+    let mut f = not_recorded(
         &format!("The owner's answer to {}", a.identity),
         Some(&a.identity),
         cause,
@@ -4428,7 +4426,12 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         "harness_session",
         known.read_time,
         fields,
-    )
+    );
+    // `answer` takes a reply only in the turn it was given in
+    // (`session::answer_verdict`, `session::owner_typed_turn`), so this is
+    // the one chance to record it.
+    f.message.push_str(&format!(" Allow the command {whole} seconds. It works only in this turn: once the turn ends the answer can't be recorded, and the question has to be asked again."));
+    f
 }
 
 /// Where the question was put in the record: found by its question text and
@@ -4585,13 +4588,8 @@ fn cross_machine_key(
             }
             // koto ends its own walk early and names what it left out, so
             // the question may be in there. A longer read helps a koto whose
-            // walk follows it; asking again longer after one that had more
-            // time and still left parts out would not.
-            let had = cap.as_secs();
-            *read_time = Some(match read_timeout {
-                None => ReadTime::longer(cap),
-                Some(_) => ReadTime { had, retry: had },
-            });
+            // walk follows it.
+            *read_time = Some(ReadTime::longer(cap));
             return Err(Failure::new(
                 EXIT_KOTO_TIMEOUT,
                 "koto_partial",
@@ -5215,15 +5213,14 @@ mod tests {
     #[test]
     fn a_combined_reads_retry_is_longer_until_the_flag_can_give_no_more() {
         let of = |had| ReadTime::longer(Duration::from_secs(had));
-        assert_eq!(of(80).flag(), Some(320));
-        assert_eq!(of(320).flag(), Some(540));
-        assert_eq!(of(540).flag(), Some(540));
-        // Set by the variable, past what the flag takes: the plain repeat
-        // keeps it, and never asks for less.
-        assert_eq!(of(900).retry, 900);
-        assert_eq!(of(900).flag(), None);
-        assert!(of(80).advice().contains("allow the command 350 seconds"));
-        assert!(of(900).advice().starts_with("once koto is quicker"));
+        assert_eq!(of(80).retry, 320);
+        assert_eq!(of(320).retry, 540);
+        assert_eq!(of(540).retry, 540);
+        // Set by the variable, past what the flag takes: a retry that long
+        // would outlast ten minutes.
+        assert_eq!(of(900).retry, 540);
+        assert!(of(80).advice().contains("320 seconds instead of 80"));
+        assert!(of(900).advice().contains("only if koto is quicker"));
     }
 
     #[test]

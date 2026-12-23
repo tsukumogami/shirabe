@@ -1745,6 +1745,13 @@ fn not_recorded(s: &Standin, c: &mut assert_cmd::Command, cause: &str) -> Value 
     assert_eq!(e["code"], json!("not_recorded"), "{e}");
     assert_eq!(e["cause"]["code"], json!(cause), "{e}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
+    // Whatever stopped it, the message says this turn is the only chance.
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("It works only in this turn")
+            && msg.contains("the question has to be asked again"),
+        "{msg}"
+    );
     e
 }
 
@@ -1794,7 +1801,10 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
     assert!(line.ends_with("--read-timeout 8"), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(
-        msg.contains("2-second cap") && msg.contains(line) && msg.contains("8 seconds"),
+        msg.contains("2-second cap")
+            && msg.contains(line)
+            && msg.contains("8 seconds instead of 2")
+            && msg.contains("Allow the command 38 seconds"),
         "{msg}"
     );
     // One combined read per run, never a second.
@@ -1845,17 +1855,13 @@ fn a_combined_read_koto_ended_early_names_a_retry_that_records_the_answer() {
     assert!(msg.contains("koto owner trust"), "{msg}");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--read-timeout 320"), "{e}");
-    assert_eq!(
-        e["combined_read"],
-        json!({"had_secs": 80, "retry_secs": 320}),
-        "{e}"
-    );
+    assert!(msg.contains("Allow the command 350 seconds"), "{msg}");
     retry_of(&s, &c, &e).success();
     assert_eq!(the_answer(&s), the_quick_answer());
 }
 
 #[test]
-fn a_longer_read_that_still_leaves_the_question_out_is_owed_and_repeats() {
+fn a_longer_read_that_still_leaves_the_question_out_records_nothing() {
     // A koto whose walk ignores the longer read: nothing is accepted, and
     // the same command records the answer once the walk reaches the part.
     let s = Standin::new();
@@ -1864,15 +1870,31 @@ fn a_longer_read_that_still_leaves_the_question_out_is_owed_and_repeats() {
     c.args(["--read-timeout", "320"]);
     let e = not_recorded(&s, &mut c, "koto_partial");
     let line = e["retry_command"].as_str().unwrap();
-    assert!(line.ends_with("--read-timeout 320"), "{e}");
-    assert_eq!(
-        e["combined_read"],
-        json!({"had_secs": 320, "retry_secs": 320}),
-        "{e}"
-    );
+    assert!(line.ends_with("--read-timeout 540"), "{e}");
     s.write("fleet-needs", "0");
     retry_of(&s, &c, &e).success();
     assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn no_printed_retry_can_outlast_ten_minutes() {
+    // The variable may ask for up to an hour, whichever read stopped.
+    for (sleep, cause) in [("", "koto_partial"), ("owner trust\n", "koto_timeout")] {
+        let s = Standin::new();
+        let mut c = answer_in_a_tree_read_in_part(&s);
+        c.env("SHIRABE_KOTO_READ_TIMEOUT", "3600");
+        s.write("fleet-needs", "9999");
+        s.write("sleep", sleep);
+        let e = not_recorded(&s, &mut c, cause);
+        let line = e["retry_command"].as_str().unwrap();
+        assert!(line.ends_with("--read-timeout 540"), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("Allow the command 570 seconds"), "{msg}");
+        s.write("fleet-needs", "0");
+        s.write("sleep", "");
+        retry_of(&s, &c, &e).success();
+        assert_eq!(the_answer(&s), the_quick_answer());
+    }
 }
 
 #[test]
@@ -1984,12 +2006,7 @@ fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
         ("CLAUDE_CODE_SESSION_ATTENDED", "1"),
         ("CLAUDE_CODE_SESSION_ID", HID),
     ];
-    type Case = (
-        &'static str,
-        Option<&'static str>,
-        Vec<(&'static str, &'static str)>,
-    );
-    let cases: Vec<Case> = vec![
+    let cases: Vec<(&str, Option<&str>, Vec<(&str, &str)>)> = vec![
         ("no variables at all", None, vec![]),
         (
             "attended, a harness id with no record",

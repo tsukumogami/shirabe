@@ -334,15 +334,16 @@ the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again. Exit 10
 (`not_recorded`) means a koto read was too slow or came back in part, and
-nothing was written: the answer is owed, not done. Tell the person their
-answer is kept and not yet recorded, and run the printed `retry_command` as
-printed from this same session: in this same turn when the message says to
-run it now, since it carries a longer read (`--read-timeout`), and give the
-call the seconds the message names; otherwise once koto answers, before the
-pass ends or at the next pass. If it exits 10 too, keep the command it prints
-for the next pass. Never ask the person again for an answer you hold. A
-`settle` in step 2 that exits 10 is owed the same way and is retried with its
-`retry_command`. While the pass goes on, run `render --person owner` again
+nothing was written: the answer is owed, not done. Tell the person it isn't
+recorded yet, and run the printed `retry_command` once, as printed, from this
+same session and in this same turn, since an answer can't be recorded once its
+turn ends. Allow the call the seconds the message names: 350 for a default
+retry, longer than a two-minute call, and never more than 570. If the retry
+exits 10 too, tell the person their answer couldn't be recorded, that the
+question stays open and that a later pass asks it again; don't put it to them
+again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't
+tied to the turn: keep its `retry_command` and run it before the pass ends or
+at the next pass. While the pass goes on, run `render --person owner` again
 before the next prompt, since an answer can free a question `held` behind it
 and another session may have closed one. When it prints no prompt, move on to
 the needs, unless the Order rule above ends an unscoped pass in a looping

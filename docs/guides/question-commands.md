@@ -126,28 +126,27 @@ unread and doesn't list the question, since the question may be in one of
 them (`cause.code` is `koto_partial`). The error
 carries `recorded: false`, `owed: true`, `identity`, `cause` (the read's code
 and message), and `retry`, the command that records the answer, as an
-argument list and as one shell line in `retry_command`. Run it once koto
-answers, or at once when the message says so; the person isn't asked again. What the retry needs is in it:
+argument list and as one shell line in `retry_command`. Run a `settle`'s once
+koto answers. Run an `answer`'s at once: it works only in the turn the person
+answered in, and after that the question has to be asked again, as the message
+says. What the retry needs is in it:
 
 - for `answer`, the identity, `--in` when given, and `--call` and
   `--position` once the call was found (also as `call`, `position` and
   `prompt`). koto checks the prompt pointer against the harness session the
   answering command runs in, so `retry_from` is `harness_session` and
-  `harness_session` names it: run the retry in that harness session. A person
-  is asked twice only when that harness session is gone before the retry
-  runs. koto's other checks (`call-position-reused`, the reply in the record)
-  are the same for the retry as for the first call.
+  `harness_session` names it: run the retry in that harness session. koto's
+  other checks (`call-position-reused`, the reply in the record) are the same
+  for the retry as for the first call.
 
   When the combined read was what fell short, the retry also carries
   `--read-timeout` with four times the seconds that read had (540 at most),
-  since a plain repeat would stop at the same place, and the message says how
-  long to allow the command. The error then also carries `combined_read`:
-  `had_secs`, and `retry_secs`, which is the same number when a longer read
-  wouldn't help. A `SHIRABE_KOTO_READ_TIMEOUT` above 540 is kept
-  instead, with no flag on the retry. koto may still end its walk of the tree early
-  whatever it is given (tsukumogami/koto#1038). A retry that comes back in
-  part again repeats with the same time, and enrolling an owner key on this
-  machine (`koto owner trust`) makes the read unnecessary;
+  since a plain repeat would stop at the same place. The message says how many
+  seconds to allow the command: 350 after a default run, and never more than
+  570, so a `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the
+  retry. koto may still end its walk of the tree early whatever it is given
+  (tsukumogami/koto#1038); enrolling an owner key on this machine
+  (`koto owner trust`) makes the read unnecessary;
 - for `settle`, the identity, the session given or resolved before the stop
   as `--in`, and `--chosen`, `--reason`, `--basis`, `--owner-note` and
   `--what` as given, also as fields. With `--in` in it, any process can run it
@@ -163,7 +162,7 @@ unlikely to finish until the chain changes. Any other stop is `true`.
 A write that itself runs past its bound still exits 6: whether it landed isn't
 known, so it's never called owed. Read the question's history before trying
 again. A caller treats exit 10 as owed, never as done, and tells the person
-their answer is kept and waits on koto.
+their answer isn't recorded yet.
 
 **The limits until koto#841.** `settle` reads each `--basis` that names an
 owner answer, and each attempt and pass-up of the question, with

@@ -744,10 +744,12 @@ def changes_of($written):
        | {kind: "Blocked on you", unit: .question, session: null, pr: null,
           status: ("decide" + (if qunread then "; " + unread_note(.koto) else "" end)),
           next: rec_cell}]
-    # An owner answer that repeating its retry may never record: the owner acts.
+    # An owner answer whose one retry failed: they have to be asked again. The
+    # fact says so; the row was read before this pass ran that retry.
     + [.owed_answers[] | select(owed_needs_person)
        | {kind: "Blocked on you", unit: answer_unit, session: null, pr: null,
-          status: "answered; not recorded in koto (tries \(.fact.tries // 0))", next: .next}]
+          status: "answered; not recorded in koto (tries \(.fact.tries // 0))",
+          next: (if (.fact.reason // "") != "" then .fact.reason else .next end)}]
     # CI that GitHub never started waits on whoever holds the account.
     + [.holdings[] | select(.next_code == "not_run") | row("Blocked on you")]
     + [.side_effects[] | select(.action == "merge" and .code == "not_confirmed")
