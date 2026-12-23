@@ -40,14 +40,20 @@
 # whose suite summary lists a finished-failed suite is `outcome: failed`, so a
 # failure). A pass exits 0 with every flag false.
 #
+# A command check-verification.sh skipped is a fourth kind: `outcome:
+# skipped-no-signoff`, a sign-off-only command the local runner couldn't run on
+# this host. It is neither a pass, a failure nor a timeout, so it counts
+# neither for nor against a re-run: eligibility is judged on the commands that
+# ran, and the fresh suite asks the runner about the skipped one again.
+#
 # verification_eligibility's line:
 #
 #   eligible             the result's status is `done` or `timed-out` (a stop at
-#                        the run's total budget), at least one command did not
-#                        pass (or the status is `timed-out`), every command
-#                        that did not pass is a failure or a timeout, no
-#                        command grew past max_procs or failed to start, a
-#                        budget stop left no command unstarted, and fewer than
+#                        the run's total budget), at least one command failed
+#                        or timed out (or the status is `timed-out`), every
+#                        other command passed or was skipped, no command grew
+#                        past max_procs or failed to start, a budget stop
+#                        left no command unstarted, and fewer than
 #                        VE_CAP ledger lines are at the result's head and
 #                        merge-base. A failed command beside a timed-out one is
 #                        eligible too
@@ -57,6 +63,10 @@
 #                          no-result    there is no result file (a suite still
 #                                       running, or none started)
 #                          passed       every command passed
+#                          skipped-no-signoff
+#                                       nothing failed or timed out, and at
+#                                       least one command was skipped: there is
+#                                       no failure to run again
 #                          <status>     the status of a result that is neither
 #                                       `done` nor `timed-out`: attended,
 #                                       dirty-tree, no-map, bad-map,
@@ -120,12 +130,13 @@ def clean: tostring
 # verification_gate_exit.
 VE_RECORD_JQ='
 def flag($k): .[$k] == true;
-def passed: (.exit_status == 0) and (flag("timed_out") | not)
+def skipped_rec: .outcome == "skipped-no-signoff" and (flag("runaway") | not) and (flag("not_started") | not);
+def passed: (skipped_rec | not) and (.exit_status == 0) and (flag("timed_out") | not)
             and (flag("runaway") | not) and (flag("not_started") | not);
 def timed_out_rec: if has("outcome")
                    then (.outcome == "timed-out-limit" or .outcome == "timed-out-inside")
                    else flag("timed_out") end;
-def failed_rec: (passed | not) and (flag("runaway") | not) and (flag("not_started") | not)
+def failed_rec: (passed | not) and (skipped_rec | not) and (flag("runaway") | not) and (flag("not_started") | not)
                 and (timed_out_rec | not) and ((.exit_status | type) == "number");
 '
 
@@ -170,13 +181,15 @@ verification_eligibility() {
           elif (.commands | type) != "array" then "ineligible unreadable"
           elif (.commands | all(type == "object") | not) then "ineligible unreadable"
           else [.commands[] | select(passed | not)] as $bad
+          | [$bad[] | select(skipped_rec | not)] as $ran
           | if any($bad[]; flag("runaway")) then "ineligible runaway"
             elif any($bad[]; flag("not_started")) then "ineligible not-started"
             elif .status == "timed-out" and $inv == "bad" then "ineligible unreadable"
             elif .status == "timed-out" and $inv != "" and (.commands | length) < ($inv | tonumber)
             then "ineligible not-started"
             elif ($bad | length) == 0 and .status == "done" then "ineligible passed"
-            elif all($bad[]; failed_rec or timed_out_rec) then "eligible"
+            elif ($ran | length) == 0 and .status == "done" then "ineligible skipped-no-signoff"
+            elif all($ran[]; failed_rec or timed_out_rec) then "eligible"
             else "ineligible unreadable" end
           end
         end

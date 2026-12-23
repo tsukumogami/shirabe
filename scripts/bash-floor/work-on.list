@@ -122,6 +122,9 @@ skills/work-on/scripts/run-verification_test.sh
 # The library the runner sources, alone: jq, ps and awk, a koto stub that
 # must not be called, and no repository, so every case runs on the floor.
 skills/work-on/scripts/verification-lib_test.sh
+# Which verification results may be run again at the same head, against
+# result files: bash and jq only, so every case runs on the floor.
+skills/work-on/scripts/verification-eligibility_test.sh
 # The local runner, which sources that library: git fixtures with a local
 # bare repository standing in for GitHub, jq, and no network or koto, so
 # every case runs on the floor.
@@ -276,6 +279,7 @@ cost: skills/work-on/scripts/verification-lib_test.sh 4
 cost: skills/work-on/scripts/ci-cancel-after-merge_test.sh 3
 cost: skills/work-on/scripts/check-staleness_test.sh 3
 cost: skills/work-on/scripts/verification-deferral_test.sh 2
+cost: skills/work-on/scripts/verification-eligibility_test.sh 1
 cost: skills/work-on/scripts/work-on-requires_test.sh 1
 cost: skills/work-on/scripts/setup-plan-backed-baseline_test.sh 1
 cost: skills/work-on/scripts/settled-policy_test.sh 1

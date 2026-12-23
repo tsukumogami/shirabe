@@ -127,7 +127,7 @@
 #       code, each CRLF or lone CR a line break) for one re-run line per
 #       archived attempt:
 #
-#         Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+#         Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 #
 #       A line belongs to attempt n at head H when it starts (after an
 #       optional `- ` or `* ` list marker) with `Re-run attempt <n>`, without
@@ -142,9 +142,14 @@
 #           attempt n+1 at the same head and merge-base, or, for the last
 #           archived attempt there, verification_results.json when its head
 #           and merge-base match and its logs aren't the archived attempt's
-#           own. <word> is `passed` (status done, every command exit 0, none
-#           timed out), `timed out` (one timed out) or `failed`. With neither,
-#           only the ids and the reason are asked for;
+#           own. <word> is `passed` (status done, every command that wasn't
+#           skipped exit 0, none timed out), `timed out` (one timed out) or
+#           `failed`. A command is skipped when its outcome is
+#           skipped-no-signoff, which the verdict counts as neither a pass nor
+#           a failure. With neither, only the ids and the reason are asked for;
+#         - when the next result passed with commands skipped, each of them
+#           appears as a code span holding its id followed by `skipped`, so
+#           the line never lets a skipped check read as a passed one;
 #         - no absolute path (a token starting / or ~/ after the line's start,
 #           whitespace, a backtick, (, [, =, or a quote, or a drive-letter
 #           path): log paths stay out of the body, which may be public.
@@ -161,7 +166,7 @@
 #       and prints the line each archived attempt asks for, one per line, the
 #       same line once, and exits 0 without reading GitHub (nothing printed
 #       when no ledger holds a line):
-#         Re-run attempt <n> at `<12 hex of head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`[; attempt <n+1> <word>].
+#         Re-run attempt <n> at `<12 hex of head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`[; attempt <n+1> <word>[, `<id>` skipped]].
 #       with each part after the colon left out when the attempt has none
 #       (no failed id, an empty reason, no next result). /execute records
 #       these lines for a coordinated node (run/node/<node>'s reruns,
@@ -170,8 +175,8 @@
 #       --line <line>, once per line, gives the re-runs as those recorded
 #       lines in place of the sessions: no koto read at all. Each line is
 #       read back in the shape --print writes (the attempt, 7 to 40 hex of
-#       its head, and the ids, the reason and the next attempt's word it
-#       carries), and the body is checked against it as against a ledger's
+#       its head, and the ids, the reason, the next attempt's word and the
+#       skipped ids it carries), and the body is checked against it as against a ledger's
 #       attempt: a body line claiming that attempt at that head, with each id
 #       and the reason in code spans and the next word when the line gives
 #       one. A line in another shape, or one spanning lines, is 2. It can't
@@ -814,10 +819,11 @@ verification_section() {
 
 # The re-run line check, in jq programs sharing RERUN_DEFS. Each archived
 # attempt becomes one expectation, {n, H, short, what, add, ids, fails,
-# reason, next}: the attempt number, its head (the full head from a ledger,
+# reason, next, skipped}: the attempt number, its head (the full head from a ledger,
 # the hex a recorded line gives when short is true), how a message names it,
 # the line a missing one is told to add, the failed command ids, the ids with
-# their outcome, the reason, and the next result's word or null.
+# their outcome, the reason, the next result's word or null, and the ids a
+# passing next result skipped.
 # RERUN_FROM_SESSIONS builds them from the sessions' ledgers ($S, slurped:
 # [{session, entries, results}]) and RERUN_FROM_LINES from recorded re-run
 # lines ($R, slurped: an array of strings), stopping with an error on a line
@@ -834,16 +840,17 @@ def hexes: [scan("[0-9A-Fa-f]{7,}") | ascii_downcase];
 def abspath:
     test("(^|[\\s`(\\[=\"'"'"'])(~/|/)[^\\s]")
     or test("(^|[\\s`(\\[=\"'"'"'])[A-Za-z]:[\\\\/]");
+def skipped: .outcome == "skipped-no-signoff";
 def word:
     if ((.commands // []) | any(.[]; .timed_out == true)) then "timed out"
-    elif .status == "done" and ((.commands // []) | all(.[]; .exit_status == 0 and .timed_out != true)) then "passed"
+    elif .status == "done" and ((.commands // []) | all(.[]; skipped or (.exit_status == 0 and .timed_out != true))) then "passed"
     else "failed" end;
 def dedupe: reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end);
 def render:
     "Re-run attempt \(.n) at `\(.H[0:12])`"
     + ([ (if (.fails | length) > 0 then ([.fails[] | "`\(.id)` \(.out)"] | join(", ")) else empty end),
          (if .reason != "" then "reason `\(.reason)`" else empty end),
-         (if .next != null then "attempt \(.n + 1) \(.next)" else empty end) ]
+         (if .next != null then "attempt \(.n + 1) \(.next)" + ([.skipped[] | ", `\(.)` skipped"] | join("")) else empty end) ]
        | if length > 0 then ": " + join("; ") else "" end)
     + ".";
 '
@@ -866,6 +873,9 @@ $S[0] as $sessions
              | any(.[]; . as $l | $elogs | any(.[]; . as $r | $l | endswith("/" + $r))) | not)
    then ($s.results | word)
    else null end) as $next
+| (if $nx == null and $next == "passed"
+   then ([($s.results.commands // [])[] | select(skipped) | .id | strings | clean | select(. != "")] | dedupe)
+   else [] end) as $skipped
 | ([($e.commands // [])[]
     | select(((.exit_status | type) == "number" and .exit_status != 0) or .timed_out == true)
     | {id: (.id | strings | clean), out: (if .timed_out == true then "timed out" else "failed" end)}
@@ -874,15 +884,16 @@ $S[0] as $sessions
 | (($e.reason // "") | clean) as $reason
 | {n: $n, H: $H, short: false,
    what: ("attempt \($n) at \($H[0:12])" + (if $multi then " (session \($s.session))" else "" end)),
-   add: ("Re-run attempt \($n) at `\($H[0:12])`: `<id>` failed; reason `<reason>`" + (if $next then "; attempt \($n + 1) \($next)." else "." end)),
-   ids: [$fails[] | .id], fails: $fails, reason: $reason, next: $next}
+   add: ("Re-run attempt \($n) at `\($H[0:12])`: `<id>` failed; reason `<reason>`" + (if $next then "; attempt \($n + 1) \($next)" + ([$skipped[] | ", `\(.)` skipped"] | join("")) + "." else "." end)),
+   ids: [$fails[] | .id], fails: $fails, reason: $reason, next: $next, skipped: $skipped}
 '
 # A recorded line is read in the shape render writes: the attempt, 7 to 40
 # hex of its head, then, each optional, the failed ids with their outcome,
-# the reason, and the next attempt with its word, ending in a period.
+# the reason, and the next attempt with its word and the ids it skipped,
+# ending in a period.
 RERUN_FROM_LINES='
 $R[0][] as $l
-| ([$l | capture("^Re-run attempt (?<n>[1-9][0-9]*) at `(?<h>[0-9a-f]{7,40})`(?:: (?<f>`[^`]+` (?:failed|timed out)(?:, `[^`]+` (?:failed|timed out))*))?(?:(?:: |; )reason `(?<r>[^`]+)`)?(?:(?:: |; )attempt (?<nn>[1-9][0-9]*) (?<w>passed|failed|timed out))?\\.$")] | .[0]) as $c
+| ([$l | capture("^Re-run attempt (?<n>[1-9][0-9]*) at `(?<h>[0-9a-f]{7,40})`(?:: (?<f>`[^`]+` (?:failed|timed out)(?:, `[^`]+` (?:failed|timed out))*))?(?:(?:: |; )reason `(?<r>[^`]+)`)?(?:(?:: |; )attempt (?<nn>[1-9][0-9]*) (?<w>passed|failed|timed out)(?<sk>(?:, `[^`]+` skipped)*))?\\.$")] | .[0]) as $c
 | if $c == null then error("the recorded line [\($l)] is not a re-run line in the shape this check reads") else . end
 | ($c.n | tonumber) as $n
 | if $c.nn != null and ($c.nn | tonumber) != $n + 1 then error("the recorded line [\($l)] gives attempt \($c.nn) as the one after attempt \($n)") else . end
@@ -890,7 +901,8 @@ $R[0][] as $l
    what: "attempt \($n) at \($c.h[0:12])",
    add: $l,
    ids: ([($c.f // "") | scan("`([^`]+)`") | .[0] | clean] | dedupe),
-   fails: [], reason: (($c.r // "") | clean), next: $c.w}
+   fails: [], reason: (($c.r // "") | clean), next: $c.w,
+   skipped: ([($c.sk // "") | scan("`([^`]+)`") | .[0] | clean] | dedupe)}
 '
 RERUN_CHECK='
 $LN[0] as $lines
@@ -901,6 +913,7 @@ $LN[0] as $lines
 | ($x.ids) as $ids
 | ($x.reason) as $reason
 | ($x.next) as $next
+| ($x.skipped) as $skipped
 | [$lines[] | select(lead | ascii_downcase | test("^re-run attempt\\s+\($n)([^0-9]|$)"))
             | select(hexes | any(.[]; . as $y | ($H | startswith($y)) or ($x.short and ($y | startswith($H)))))] as $cands
 | if ($cands | length) == 0 then
@@ -918,7 +931,10 @@ $LN[0] as $lines
           else "the re-run line for \($what) carries no reason; add the \(if $x.short then "recorded" else "ledger'"'"'s" end) reason in a code span: \($reason)" end),
          (if $next == null then empty
           elif ($L | ascii_downcase | index("attempt \($n + 1) \($next)")) != null then empty
-          else "the re-run line for \($what) does not say what attempt \($n + 1) showed; add: attempt \($n + 1) \($next)" end) ]] as $P
+          else "the re-run line for \($what) does not say what attempt \($n + 1) showed; add: attempt \($n + 1) \($next)" end),
+         ($skipped[] as $id
+          | if ($L | gsub("\\s+"; " ") | ascii_downcase | index("`\($id | ascii_downcase)` skipped")) != null then empty
+            else "the re-run line for \($what) does not say attempt \($n + 1) skipped command \($id); add: `\($id)` skipped" end) ]] as $P
     | if any($P[]; length == 0) then empty else $P[0][] end
   end
 '

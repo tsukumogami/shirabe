@@ -6689,13 +6689,15 @@ Under either workflow-content setting, the body's Verification section (a `##` o
 shape:
 
 ```text
-Re-run attempt <n> at `<head, 7 or more hex characters>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head, 7 or more hex characters>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 Name every command of that attempt whose `exit_status` was non-zero or whose
 `timed_out` was true, each id in its own code span. Write the attempt's `reason`
 in one code span, with any backticks removed and runs of whitespace as one space.
-End with what the next attempt showed, `passed`, `failed` or `timed out`. Put no
+End with what the next attempt showed, `passed`, `failed` or `timed out`, and,
+after `passed`, each command it skipped (`outcome: skipped-no-signoff` in
+`verification_results.json`), as `` `<id>` skipped ``. Put no
 path in the line, and no log excerpt: the body may be public. `pr_status: created`
 also needs the `verification_rerun_recorded` gate to pass. It runs
 `check-pr-output.sh --rerun-record --session <session>`, which passes

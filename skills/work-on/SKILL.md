@@ -448,12 +448,13 @@ A run that re-ran verification at the same head says so under either setting. It
 Verification section has one re-run line for each attempt in `verification_attempts`:
 
 ```text
-Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 The head is 7 or more of its hex characters; each failed or timed-out command id and
 the reason sit in code spans; the line ends with what the next attempt showed
-(`passed`, `failed` or `timed out`), and holds no path and no log excerpt.
+(`passed`, `failed` or `timed out`), names each command a passing attempt skipped
+as `` `<id>` skipped ``, and holds no path and no log excerpt.
 `pr_creation`'s `verification_rerun_recorded` gate runs
 `check-pr-output.sh --rerun-record --session <session>` and refuses a body that
 leaves a line out, puts an id or the reason outside a code span, or holds an absolute

@@ -459,7 +459,8 @@ All paths are under `skills/work-on/`.
   ledger; any other failed read is not, and the caller refuses rather than count
   it as empty. Eligible: status `done` or
   `timed-out` whose commands that didn't pass are only failed or timed-out ones (a
-  failed command beside a timed-out one included), with no command left unstarted
+  failed command beside a timed-out one included; one skipped as
+  `skipped-no-signoff` counts neither way), with no command left unstarted
   by a budget stop and fewer than two ledger lines at this head and merge-base.
   Ineligible: any `runaway` or `not_started` command, a budget stop that left
   commands unstarted, `attended`, `dirty-tree`, `no-map`, `bad-map` and
