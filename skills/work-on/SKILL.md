@@ -241,7 +241,9 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   left to start. A repository with no map at the merge-base, or a map that selects
   nothing for the change, is one of three cases. A pull-request workflow that
   reaches the change makes hosted CI the build of record, with the reason
-  `no verification map: hosted CI is the build of record`. Otherwise the
+  `no verification map: hosted CI is the build of record`; one only
+  `pull_request_target` starts doesn't count, since its run usually checks out the
+  base branch. Otherwise the
   repository's own test entry point (a Makefile `test` target, `scripts/test.sh`,
   `go.mod`, `Cargo.toml` or a `package.json` test script) runs here in the map's
   place. With neither, the plan resolves `none`: the run goes on through
@@ -320,8 +322,9 @@ at the merge-base carries `always_required` (`references/verification-map.md`,
 **Waiting only on relevant checks**). With it, `ci_passing` waits only on the
 checks the change can reach: the `hosted` twins of the commands the change selects
 (less a twin the plan checked that can't report at the head: no event starts its
-workflow there, or nothing there has been able to report it for ten minutes; one that
-does run is waited on, wherever its command ran),
+workflow there and the default branch has the same workflow file, or nothing there has
+been able to report it for ten minutes; one that does run is waited on, wherever its
+command ran),
 and the `always_required` list, read from the merge-base's map and again from the
 current default branch's on every read, keeping the union
 (`run-verification.sh --relevant`, recorded as `relevant_checks.txt`). Checks match

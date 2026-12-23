@@ -219,9 +219,10 @@
 #       A repository with no map at the merge-base, or a map that selects
 #       nothing for the change, is one of three cases (plan_nomap):
 #         - a pull-request workflow at the merge-base reaches the change (its
-#           pull_request or pull_request_target trigger admits the target
-#           branch and the changed paths, and raises the default activity
-#           types; a trigger it can't parse counts as reaching):
+#           pull_request trigger admits the target branch and the changed
+#           paths, and raises the default activity types; a trigger it can't
+#           parse counts as reaching; pull_request_target doesn't count, since
+#           its run usually checks out the base branch):
 #           `hosted-ci` (exit 0), reason `no verification map: hosted CI is
 #           the build of record`, the workflow in the record's `workflow`;
 #         - otherwise, a test entry point (see --start step 4): `local`
@@ -313,12 +314,13 @@
 #       a window of SHIRABE_ZERO_CHECKS_WINDOW seconds (600 by default) runs
 #       from the first read that finds it so, kept per job and head in the
 #       koto key `verification_twins_seen`; past it the check has nowhere
-#       hosted to run.
+#       hosted to run. While HEAD isn't in the pull request no job has seen
+#       it, so the run holds, whatever the jobs say.
 #       Exit 1, naming each check or job on stderr, when a twin is gone (or
 #       the map is gone or isn't a map) or a job's window has passed, which
 #       sends the run back to local verification. Exit 2, which holds the
 #       run, for a job still to come, one that failed, one inside its window,
-#       and when koto, the fetch, git or GitHub can't answer.
+#       a HEAD that isn't in the pull request, and when koto, the fetch, git or GitHub can't answer.
 #   --relevant --session <s> [--ci-wait <all|>] [--base-ref <ref>]
 #       ci_monitor's relevant set: the checks the run waits on before its
 #       green edge (ci-relevant.sh runs this on every read of ci_passing).
@@ -343,8 +345,9 @@
 #       and that can't report at this head, and one --twins found out of
 #       reach for its window at this head, which --twins then sends back to
 #       local. Both are asked again on every read (rel_unreportable). The
-#       first goes at once when no event starts its workflow at this head,
-#       and otherwise only after nothing there could report it for the same
+#       first goes at once when no event starts its workflow at this head and
+#       the default branch has the same workflow file (GitHub reads it from
+#       the merge of the two), and otherwise only after nothing there could report it for the same
 #       window, kept in the koto key `verification_relevant_seen`. A job
 #       that does run is waited on, whatever the plan recorded. An
 #       always_required entry is never left out. Each check of the set is
@@ -2054,7 +2057,7 @@ carry() {
 # way, as a one-command map.
 
 # The on: block of one workflow file, as lines "<event>\ton\t" for each
-# pull_request or pull_request_target trigger and "<event>\t<filter>\t<value>"
+# pull_request trigger and "<event>\t<filter>\t<value>"
 # for each value of its types, branches, branches-ignore, paths and
 # paths-ignore filters (a filter with no value yet is "<event>\t<filter>\t").
 # A shape this reader doesn't follow (a flow mapping, a tab indent, an
@@ -2071,7 +2074,7 @@ function unq(s) {
 }
 function keyof(s) { sub(/:.*$/, "", s); return unq(s) }
 function valof(s) { if (index(s, ":") == 0) return ""; return trim(substr(s, index(s, ":") + 1)) }
-function isev(s) { return s == "pull_request" || s == "pull_request_target" }
+function isev(s) { return s == "pull_request" }
 function flow(s, e, k,   n, a, i, v) {
     s = trim(s)
     if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { print "unparsed"; return }
@@ -2175,8 +2178,9 @@ nomap_changed() {
 }
 
 # nomap_workflow: sets NOMAP_WF to the first workflow at the merge-base whose
-# on: block reaches this change through pull_request or pull_request_target
-# (NOMAP_REACH_JQ), or to "" when none does. A workflow directory that can't
+# on: block reaches this change through pull_request (NOMAP_REACH_JQ), or to ""
+# when none does. pull_request_target is passed over: its run usually checks
+# out the base branch, so its pass says nothing about the change. A workflow directory that can't
 # be listed, a file that can't be read, an on: block the reader doesn't
 # follow and a root without ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a head that
 # gets no checks comes back through ci_monitor's zero-checks edge.
@@ -2980,7 +2984,7 @@ twins_reported() {
     # checkout has to fetch first.
     pr_head=$(jq -r '.head' <<<"$states") || die "could not read the pull request's head"
     if [ "$pr_head" != "$HEAD_SHA" ] && ! git -C "$ROOT" merge-base --is-ancestor "$HEAD_SHA" "$pr_head" 2>/dev/null; then
-        echo "run-verification: twins: HEAD $HEAD_SHA is not in the pull request, whose head is $pr_head, so no job has checked it: push it, or fetch the pull request's branch" >&2
+        echo "run-verification: twins: HEAD $HEAD_SHA is not in the pull request, whose head is $pr_head, so no job has checked it: push it, or fetch the pull request's branch; when that branch was rebased or force-pushed, move this one to its head and run again the checks that ran here" >&2
         return 2
     fi
     held=$(jq -r '[.twins[] | select(.state == "failed" or .state == "waiting") | "\(.key): \(.why)"] | join("; ")' <<<"$states") \

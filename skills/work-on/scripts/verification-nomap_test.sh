@@ -16,9 +16,10 @@
 # Cases:
 #   - a workflow whose on: block reaches the change resolves to hosted-ci
 #     (exit 0) and records the workflow; the trigger forms it reads (a list,
-#     a flow list, pull_request_target, types, branches, branches-ignore,
-#     paths, paths-ignore, a `!` pattern, a quoted "on", a shape it can't
-#     follow) each reach or don't as GitHub would;
+#     a flow list, types, branches, branches-ignore, paths, paths-ignore, a
+#     `!` pattern, a quoted "on", a shape it can't follow) each reach or don't
+#     as GitHub would; pull_request_target never reaches, since its run usually
+#     checks out the base branch;
 #   - with no workflow that reaches it, the entry point resolves to local
 #     (exit 1), in the order Makefile test target, scripts/test.sh, go.mod,
 #     Cargo.toml, package.json test script; npm's placeholder and a Makefile
@@ -217,7 +218,8 @@ wfcase list hosted-ci 'on:\n  - push\n  - pull_request\n' top.txt
 wfcase flow-list hosted-ci 'on: [push, pull_request]\n' top.txt
 wfcase scalar hosted-ci 'on: pull_request\n' top.txt
 wfcase quoted-on hosted-ci '"on":\n  pull_request:\n' top.txt
-wfcase target hosted-ci 'on:\n  pull_request_target:\n' top.txt
+wfcase target none 'on:\n  pull_request_target:\n' top.txt
+wfcase target-beside hosted-ci 'on: [pull_request, pull_request_target]\n' top.txt
 wfcase push-only none 'on:\n  push:\n    branches: [main]\n' top.txt
 wfcase types-opened hosted-ci 'on:\n  pull_request:\n    types: [opened, synchronize]\n' top.txt
 wfcase types-closed none 'on:\n  pull_request:\n    types: [closed, labeled]\n' top.txt
@@ -230,7 +232,7 @@ wfcase paths-miss none "on:\n  pull_request:\n    paths: ['src/**']   # code onl
 wfcase paths-ignore-all none "on:\n  pull_request:\n    paths-ignore: ['docs/**', '*.txt']\n" top.txt docs/d.md
 wfcase paths-ignore-some hosted-ci "on:\n  pull_request:\n    paths-ignore: ['docs/**']\n" top.txt docs/d.md
 wfcase flow-mapping hosted-ci 'on: {pull_request: {branches: [nope]}}\n' top.txt
-wfcase second-event hosted-ci "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n" top.txt
+wfcase second-event none "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n" top.txt
 
 echo "--- a workflow file that is not YAML by name is not read"
 mkrepo wf-md

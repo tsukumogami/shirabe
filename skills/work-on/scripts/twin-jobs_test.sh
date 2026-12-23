@@ -19,7 +19,8 @@
 #     counts as one that may report;
 #   - a re-run: the current attempt's jobs decide, and a job an earlier
 #     attempt skipped under its bare name is not read as a leg;
-#   - a run of another event, or of another workflow, reports nothing, unless
+#   - a run of another event, pull_request_target among them whatever state
+#     it's in, or of another workflow, reports nothing, unless
 #     --any-event asks for the newest run of every event; how each run read
 #     ended is printed;
 #   - a cancelled leg ci-cancel-after-merge.sh accepted counts as passed;
@@ -159,10 +160,17 @@ state t "$T" --any-event
 eq "it failed on the pull request and a newer push run skipped it: failed" failed "$GOT"
 eq "and how each event's run ended is printed" '["failure","success"]' "$(jq -c '.twins[0].ended | sort' <<<"$OUT")"
 fresh; twin_gh_run 1 $CI completed failure; twin_gh_job 1 t completed failure
+twin_gh_run 2 $CI completed success "" push; twin_gh_job 2 t
+is "it failed on pull_request and a newer push run passed it: failed" t "$T" failed
+fresh; twin_gh_run 1 $CI completed failure; twin_gh_job 1 t completed failure
 twin_gh_run 2 $CI completed success "" pull_request_target; twin_gh_job 2 t
 is "it failed on pull_request and a newer pull_request_target run passed it: failed" t "$T" failed
+fresh; twin_gh_run 1 $CI queued; twin_gh_run 2 $CI completed success "" pull_request_target; twin_gh_job 2 t
+is "its pull_request run is queued and a pull_request_target run passed it: waiting" t "$T" waiting
 fresh; twin_gh_run 1 $CI completed success "" pull_request_target; twin_gh_job 1 t
-is "only pull_request_target started it, and it passed: passed" t "$T" passed
+is "only pull_request_target started it, and it passed: absent, not a pass" t "$T" absent
+fresh; twin_gh_run 1 $CI queued "" "" pull_request_target
+is "only a pull_request_target run is queued: absent, since it would say nothing" t "$T" absent
 fresh; twin_gh_run 1 .github/workflows/other.yml; twin_gh_job 1 t
 is "a job of the same name in another workflow: absent" t "$T" absent
 

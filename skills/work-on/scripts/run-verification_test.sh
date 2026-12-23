@@ -1780,6 +1780,27 @@ ran "a fix round touching only skills/a runs that skill's check and carries the 
 expect_check "a fix round touching only skills/a" s-skillonly chk:b \
     ".outcome == \"carried\" and .carried_from == {session: \"s-shared\", head: \"$SKILL_BASE\"}"
 
+echo "--- fix round: shared code in a list of paths too long for one argument"
+# 2,500 paths of about 75 characters, past the 128 KiB Linux allows one
+# argument, all but one in skills/a: the one outside it still means nothing is
+# carried.
+rm -f "$CR"
+LONG_BASE=$(git rev-parse HEAD)
+fix_round s-long s-skillonly 1 "$LONG_BASE"
+mkdir -p skills/a/a-directory-with-a-name-that-is-long-enough-to-matter
+(cd skills/a/a-directory-with-a-name-that-is-long-enough-to-matter \
+    && awk 'BEGIN { for (i = 1; i <= 2500; i++) { f = sprintf("a-file-%05d.txt", i); print i > f; close(f) } }')
+change scripts/lib/y.sh
+start s-long
+grep -qF 'touches shared code (scripts/lib/y.sh)' "$WORKDIR/start.out" \
+    && pass "a long list with shared code: --start says the round reruns the full selection" \
+    || fail "a long list with shared code: --start's stderr: $(head -c 600 "$WORKDIR/start.out")"
+settle s-long
+expect_rc "a fix round of 2,500 files and scripts/lib/y.sh" 0
+ran "a fix round of 2,500 files and scripts/lib/y.sh runs everything, with no base" "chk a base= chk b base= flaky base= plain base= "
+jq -e '[.commands[] | select(.outcome == "carried")] | length == 0' "$(result_of s-long)" >/dev/null 2>&1 \
+    && pass "a long list with shared code: no record is carried" || fail "a long list with shared code: a record was carried"
+
 echo "--- fix round: the parent verified an earlier head"
 # s-anc verified at ANC1; a later commit touching skills/b is the head the
 # round starts from. The round finds the result at ANC1, an ancestor of its

@@ -14,14 +14,17 @@
 #     the `!` and paths-ignore rules of the same page: each expected answer is
 #     the page's;
 #   - the same rows read by the no-map route's filter (run-verification.sh
-#     --plan in a repository without a map), for a root file under `**/`;
+#     --plan in a repository without a map), for a root file under `**/`, and
+#     for a change whose list of paths is too long for one argument;
 #   - a change of more than 3,000 files: GitHub compares a path filter with
 #     the first 3,000 only, so no job behind one is said to start, and a job
 #     behind none still is;
-#   - a named job's `if` and `needs`, a workflow no pull request starts, one
-#     only pull_request_target starts, and a reusable workflow's called job,
-#     read by the same rules: whatever isn't known to run is said not to, with
-#     what stops it;
+#   - a named job's `if` and `needs`, a workflow no pull request starts, and a
+#     reusable workflow's called job, read by the same rules: whatever isn't
+#     known to run is said not to, with what stops it;
+#   - a workflow only pull_request_target starts, whose run usually checks out
+#     the base branch: no check is left to it, named or found by its command,
+#     and one pull_request starts too is judged by its pull_request filters;
 #   - a job no event can start at this head, told apart from one that only
 #     might not start: a doubt, or another trigger such as push, is not never;
 #   - the check names a twin is looked for by: a matrix job named bare covers
@@ -268,6 +271,7 @@ on far-push '  push:\n  pull_request:\n    paths: ["far/**"]'
 on other-branch '  pull_request:\n    branches: [release]'
 on hand '  workflow_dispatch:'
 on both '  pull_request:\n    paths: ["far/**"]\n  pull_request_target:'
+on both-near '  pull_request:\n  pull_request_target:'
 on both-far '  pull_request:\n    paths: ["far/**"]\n  pull_request_target:\n    paths: ["far/**"]'
 cat > .github/workflows/named.yml <<'EOF'
 on:
@@ -314,11 +318,21 @@ job ci "called-far / x" false "calls can not be read"
 job ci "twice / mid / ok" true -
 job ci "twice / mid / only-push" false "its job \`only-push\` has an \`if\`"
 job push p false "no pull request starts its workflow"
-job target plain true -
-job target only-pr false "its job \`only-pr\` has an \`if\`"
+job target plain false "only \`pull_request_target\` starts its workflow"
+job target only-pr false "only \`pull_request_target\` starts its workflow"
+job both j false "\`paths\` filter matches no changed file"
+job both-near j true -
 job labeled l false "\`types\` filter"
 job typed j true -
 job opened-only j false "\`types\` filter"
+
+echo "--- a job found by its command, in a workflow pull_request_target starts"
+# Every job here runs `true`, so the lookup lists each one a pull request runs.
+FOUND=$("$CIAJ" jobs "$WORKDIR/jobs.m" '[{"key": "k", "argvs": [["true"]]}]' '["a.txt"]' main \
+    | jq -c '[.[0].jobs[].workflow | ltrimstr(".github/workflows/")] | unique')
+eq "only pull_request_target starts it: not found" false "$(jq 'any(.[]; . == "target.yml")' <<<"$FOUND")"
+eq "pull_request starts it too: found" true "$(jq 'any(.[]; . == "both-near.yml")' <<<"$FOUND")"
+eq "pull_request starts it too, on other files: not found" false "$(jq 'any(.[]; . == "both.yml")' <<<"$FOUND")"
 
 echo "--- a job no event can start, told from one that only might not start"
 # never <file> <job> <never> [<changed json>]
@@ -385,6 +399,15 @@ eq "no map: a root .txt file reaches the workflow" hosted-ci \
     "$(jq -r .resolution "$KOTO_STUB_STORE/nomap-notes.txt/verification_plan")"
 eq "no map: a root .md file doesn't" local \
     "$(jq -r .resolution "$KOTO_STUB_STORE/nomap-notes.md/verification_plan")"
+# 2,500 paths of about 70 characters: past the 128 KiB Linux allows one
+# argument, and short of the 3,000 files GitHub compares with a path filter.
+git checkout -q -B work-long origin/main
+mkdir -p a-directory-with-a-name-that-is-long-enough-to-matter
+(cd a-directory-with-a-name-that-is-long-enough-to-matter && awk 'BEGIN { for (i = 1; i <= 2500; i++) { f = sprintf("a-file-%05d.txt", i); print i > f; close(f) } }')
+git add -A && git commit -q -m "a long change" || exit 2
+PATH="$WORKDIR/bin:$PATH" "$RV" --plan --session nomap-long >/dev/null 2>"$WORKDIR/err"
+eq "no map: 2,500 long .txt paths reach the workflow" "hosted-ci .github/workflows/txt.yml" \
+    "$(jq -r '"\(.resolution) \(.workflow)"' "$KOTO_STUB_STORE/nomap-long/verification_plan")"
 
 echo
 echo "workflow-start_test: $PASS_COUNT passed, $FAIL_COUNT failed"

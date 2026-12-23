@@ -23,7 +23,8 @@
 #   - a matrix job the row names bare: every leg has to pass;
 #   - a draft marked ready: the second run decides;
 #   - a record from before placements, and one the old plan wrote that left a
-#     check to a job this change never starts, still end, the second here;
+#     check to a job this change never starts, still end, the second here,
+#     even when a push or pull_request_target run passed that job;
 #   - GitHub not readable, or a window that isn't a number: 2;
 #   - --relevant leaves out a job a filter keeps off this head and one past
 #     its window at this head, so ci_passing doesn't wait on a job that can't
@@ -32,7 +33,8 @@
 #     job when it does: a push that starts it, a condition that passes, a run a
 #     push event started. It is left out only once nothing at the head has been
 #     able to report it for the window, and never when its run failed. A
-#     workflow the default branch has changed since is no proof it won't start;
+#     workflow the default branch has changed since is no proof it won't
+#     start, even when only this read's fetch brings the change;
 #   - a job cancelled when the pull request merged, once the run's record
 #     accepted it: 0;
 #   - a commit the pull request doesn't have yet: 2, whatever its older head's
@@ -267,9 +269,18 @@ jq '.placements |= map(if .check == "far" then {check, place: "hosted", units, j
     && mv "$WORKDIR/old.json" "$KOTO_STUB_STORE/stuck/verification_plan"
 twin_gh_run 1 $CI; twin_gh_job 1 one
 is "a job recorded as hosted that this change never starts: hold at first" stuck 2
-has "stderr names it" ".github/workflows/far.yml/far (its workflow has no run at the head)" "$ERR"
+has "stderr names it" ".github/workflows/far.yml/far (its workflow has no pull request run at the head)" "$ERR"
 age stuck 700
 is "past the window: its check runs here, never a green edge" stuck 1
+# Its pull_request run was filtered out, and a run of another event passed it.
+for how in push pull_request_target; do
+    clear_seen stuck
+    twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 one
+    twin_gh_run 2 .github/workflows/far.yml completed success "" "$how"; twin_gh_job 2 far
+    is "filtered out, and a $how run passed it: hold at first" stuck 2
+    age stuck 700
+    is "filtered out, and a $how run passed it, past the window: its check runs here" stuck 1
+done
 
 echo "--- what can't be read holds"
 twin_gh_reset; echo "head_sha=" > "$TWIN_GH/fail"
@@ -405,7 +416,10 @@ echo "--- the default branch's copy of the workflow has changed since"
 plan widened mixed/c
 sed "s|'far/\*\*'|'**'|" .github/workflows/far.yml > "$WORKDIR/far.yml"
 git checkout -q main && cp "$WORKDIR/far.yml" .github/workflows/far.yml
-git commit -q -am "far runs on every change" && git push -q origin main && git fetch -q origin && git checkout -q widened || exit 2
+git commit -q -am "far runs on every change" && git push -q origin main && git checkout -q widened || exit 2
+# A push moves this clone's origin/main too: put it back, as when somebody
+# else changed the workflow, so only --relevant's own fetch can see the copy.
+git update-ref refs/remotes/origin/main "$(git merge-base widened main)" || exit 2
 rel widened
 eq "GitHub may run the newer copy: the job is waited on" "always far one " "$REL"
 twin_gh_run 1 .github/workflows/far.yml completed failure; twin_gh_job 1 far completed failure

@@ -4247,7 +4247,11 @@ states:
       # green the checks are. pr-checks.sh's fallback is several REST reads in
       # a row, one pass of them took about 28 s on a loaded host, and the
       # not-green path can make up to three (the filter's read, then each
-      # fallback script's own). 180 s covers three at about twice that.
+      # fallback script's own). 180 s covers three at about twice that. With
+      # always_required in the map, ci-relevant.sh first fetches the default
+      # branch, reads its workflows and reads the runs and jobs at the head,
+      # usually a few seconds; GitHub errors tried again can take that past
+      # the limit, and the run then holds, never passes.
       # owned_ci_passing in execute.md carries the same limit.
       #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
       #
@@ -4313,9 +4317,10 @@ states:
       # been able to report its job for ten minutes (a skipped or neutral job
       # is no report), which sends a green run back to local
       # verification (the run never verified those commands anywhere else);
-      # 2 such a job is still to come, failed or is inside its ten minutes, or
-      # koto, the fetch, git or GitHub could not answer, and the green path
-      # holds. A twin that fails is a failing check like any other:
+      # 2 such a job is still to come, failed or is inside its ten minutes, HEAD
+      # isn't in the pull request (a commit not pushed yet, say), so no job
+      # has seen it, or koto, the fetch, git or GitHub could not answer, and
+      # the green path holds. A twin that fails is a failing check like any other:
       # ci_passing holds the run here for a fix.
       #   test: skills/work-on/scripts/twins-reported_test.sh
       hosted_twins:
@@ -5913,7 +5918,8 @@ run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
   `verification_deferred` with the reason `hosted twins cover every selected
   command`, and the pull request's hosted CI is its build of record. A repository
   with no verification map, or one that selects nothing for the change, resolves
-  here too when a pull-request workflow at the merge-base reaches the change.
+  here too when a pull-request workflow at the merge-base reaches the change (one
+  only `pull_request_target` starts doesn't count).
 - **Something runs here** (exit 1) otherwise: the run goes to `verification_ready`,
   and on your go to `verification`. When the plan resolves local, it runs the map's selection here. When it resolves
   hosted-ci with some commands placed `local_only`, it starts only those, and the
@@ -6853,7 +6859,9 @@ verify locally, writing `verification_twin_gone` so the run stays local from the
 on. It comes back here through finalization and `pr_creation`: edit the body's Verification section so it
 no longer says hosted CI is the build of record. While such a job is still to
 come, or when the fetch, koto or GitHub can't be read (exit 2), the green path
-holds; tick again. A failing twin is a failing check like
+holds; tick again. It holds too while your HEAD isn't in the pull request, since
+no job has seen that commit: push it, or, when the pull request's branch moved on
+without you, fetch it, then tick again. stderr says which. A failing twin is a failing check like
 any other, fixed here with `ci_outcome: failing_fixed`.
 
 ## hosted_record

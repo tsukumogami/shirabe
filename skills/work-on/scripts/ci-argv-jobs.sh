@@ -16,9 +16,10 @@
 # the coverage library as is.
 #
 # A job runs a command for a pull request when all of these hold:
-#   - its workflow is started by the pull request itself (`pull_request`, or
-#     `pull_request_target` without it; the reader's `pr_started`), and that
-#     trigger's filters admit this change: `types`, when present, lists both
+#   - its workflow is started by `pull_request`, and that trigger's filters
+#     admit this change (a workflow only `pull_request_target` starts is no
+#     twin: its run usually checks out the base branch, so its pass says
+#     nothing about the change): `types`, when present, lists both
 #     `opened` and `synchronize`, so every head of the pull request runs it;
 #     `branches` admits the default branch and `branches-ignore` does not;
 #     `paths` admits at least one changed path and `paths-ignore` leaves at
@@ -29,8 +30,7 @@
 #     the first 3,000 changed files with a path filter, so a longer change is
 #     read as not admitted;
 #   - the job has no `if`, or one that is exactly
-#     `github.event_name == 'pull_request'` in a workflow `pull_request`
-#     starts (any other `if`, even one a pull
+#     `github.event_name == 'pull_request'` (any other `if`, even one a pull
 #     request passes, such as `always()`, is read as no twin: a later reading
 #     can admit more), and every job it `needs`, followed through their own
 #     `needs`, has such an `if` too (GitHub skips a job whose needed job was
@@ -118,8 +118,8 @@
 #       reports (a bare id or matrix job passes too): it only has to tell a
 #       twin that is gone from one that is there. A job whose `name` is an
 #       expression can't be read and counts as present.
-#       `starts` is true when the pull request runs that job: its workflow is
-#       started and admits the change, and the job's `if` and `needs` pass, by
+#       `starts` is true when the pull request runs that job on this change:
+#       `pull_request` starts its workflow and admits the change, and the job's `if` and `needs` pass, by
 #       the rules above; the job a reusable workflow of this tree runs is held
 #       to the same `if` and `needs` rules there, and a called workflow that
 #       can't be read starts nothing. When a name may stand for several jobs,
@@ -169,15 +169,14 @@ def admits($s): reduce .[] as $p (false;
 # them does not start the workflow. The order it lists them in is its own, so
 # a longer change can not be judged here.
 def path_filter_files: 3000;
-# The trigger a pull request starts the workflow by: pull_request, else
-# pull_request_target, as the reader reads it. {} when it carries no filter.
+# The filters of the pull_request trigger, {} when it carries none. It is
+# asked only of a workflow by_pull_request holds for.
 def pr_on:
-  (.on // .["true"] // null) as $on
-  | if ($on | type) != "object" then {}
-    elif $on | has("pull_request") then ($on.pull_request // {} | if type == "object" then . else {} end)
-    else ($on.pull_request_target // {} | if type == "object" then . else {} end) end;
-# Whether github.event_name reads pull_request in the run a pull request
-# starts: not in a workflow only pull_request_target starts.
+  (.on // .["true"] // null)
+  | if type == "object" then (.pull_request // {} | if type == "object" then . else {} end) else {} end;
+# Whether pull_request itself starts the workflow. The run of one that only
+# pull_request_target starts usually checks out the base branch, so no check
+# is ever left to it.
 def by_pull_request:
   (.on // .["true"] // null)
   | if type == "object" then has("pull_request") else (list | index(["pull_request"])) != null end;
@@ -221,16 +220,16 @@ def reaches($changed; $base): filter_stops($changed; $base) == null;
 # A job a pull request runs, by its if: none, or exactly
 # the comparison of github.event_name with the pull_request string (either
 # order, inside an expression or not), which only a run that pull_request
-# itself started passes ($pr).
-def job_pr_if($pr): . == null or ($pr and type == "string" and test("^\\s*(\\$\\{\\{\\s*)?(github\\.event_name\\s*==\\s*\u0027pull_request\u0027|\u0027pull_request\u0027\\s*==\\s*github\\.event_name)\\s*(\\}\\}\\s*)?$"));
+# itself started passes.
+def job_pr_if: . == null or (type == "string" and test("^\\s*(\\$\\{\\{\\s*)?(github\\.event_name\\s*==\\s*\u0027pull_request\u0027|\u0027pull_request\u0027\\s*==\\s*github\\.event_name)\\s*(\\}\\}\\s*)?$"));
 # Every job the named one needs, followed through their own needs, is one a
 # pull request runs by its if: GitHub skips a job whose needed job was
 # skipped, so a need behind any other if keeps the job off the pull request.
 # A need the workflow does not define, or a cycle, is read the same way.
-def needs_run($doc; $name; $seen; $pr):
+def needs_run($doc; $name; $seen):
   ($doc.jobs[$name].needs | list) | all(.[]; . as $n
     | ($seen | index([$n])) == null and ($doc.jobs[$n] | type) == "object"
-      and ($doc.jobs[$n].if | job_pr_if($pr)) and needs_run($doc; $n; $seen + [$n]; $pr));
+      and ($doc.jobs[$n].if | job_pr_if) and needs_run($doc; $n; $seen + [$n]));
 '
 
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
@@ -309,11 +308,11 @@ def list_argvs($j; $runs; $changed):
 | [$model[0].jobs[]
    | . as $j
    | $docs[$j.workflow] as $doc
-   | ($doc | by_pull_request) as $pr
-   | select($j.pr_started == true and $j.uses == null and ($j.if | job_pr_if($pr)) and ($j.workdir | not))
+   | select($j.pr_started == true and ($doc | by_pull_request))
+   | select($j.uses == null and ($j.if | job_pr_if) and ($j.workdir | not))
    | select($doc | reaches($changed; $base))
    | select($doc.jobs[$j.job]["continue-on-error"] | fails_check)
-   | select(needs_run($doc; $j.job; [$j.job]; $pr))
+   | select(needs_run($doc; $j.job; [$j.job]))
    | pr_oses($j; $doc) as $os
    | select($os | length > 0)
    | {workflow: $j.workflow, job: $j.job,
@@ -377,18 +376,18 @@ def called($docs):
 # Why a pull request that starts the workflow might still not run the job, as
 # words to print, or null when it runs. The job a reusable call runs is held
 # to the same rules in the called workflow, which reads the event of its
-# caller ($pr). $deep stops a call that comes back to itself; GitHub allows
-# fewer levels than that.
-def job_stops($docs; $doc; $m; $pr; $deep):
+# caller. $deep stops a call that comes back to itself; GitHub allows fewer
+# levels than that.
+def job_stops($docs; $doc; $m; $deep):
   $doc.jobs[$m.id] as $j
-  | if ($j.if | job_pr_if($pr) | not) then "its job `\($m.id)` has an `if` that is not known to pass on a pull request"
-    elif (needs_run($doc; $m.id; [$m.id]; $pr) | not) then "a job that `\($m.id)` needs is not known to run on a pull request"
+  | if ($j.if | job_pr_if | not) then "its job `\($m.id)` has an `if` that is not known to pass on a pull request"
+    elif (needs_run($doc; $m.id; [$m.id]) | not) then "a job that `\($m.id)` needs is not known to run on a pull request"
     elif ($j.uses // null) == null then null
     else ($j | called($docs)) as $c
       | if $c == null or $deep > 10 then "the workflow its job `\($m.id)` calls can not be read"
         else ($c | if $m.inner == null then [entries | {id: .key, inner: null}] else named($m.inner) end) as $in
           | if ($in | length) == 0 then "the workflow its job `\($m.id)` calls has no such job"
-            else [$in[] as $i | job_stops($docs; $c; $i; $pr; $deep + 1) | select(. != null)] | .[0] end
+            else [$in[] as $i | job_stops($docs; $c; $i; $deep + 1) | select(. != null)] | .[0] end
         end
     end;
 # The names GitHub reports the checks of a twin by, as a regular expression
@@ -418,12 +417,13 @@ def check_re($docs; $doc; $m; $job; $deep):
    | ($docs[$wf] // null) as $doc
    | (if ($doc | type) == "object" then ($doc | named($t.job)) else [] end) as $found
    | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, never: false, checks: null, many: null}
-           else ($doc | by_pull_request) as $pr
-             | (if ($started | index([$wf])) == null then "no pull request starts its workflow"
+           else (if ($started | index([$wf])) == null then "no pull request starts its workflow"
+                elif ($doc | by_pull_request | not) then
+                  "only `pull_request_target` starts its workflow, and such a run usually checks out the base branch, so its pass says nothing about this change"
                 else ($doc | filter_stops($changed; $base))
                      // (first($found[] | select(.sure and ($doc.jobs[.id] | nameless))
                                | "its job `\(.id)` is named by an expression alone, so its checks can not be told from the others") // null)
-                     // ([$found[] as $m | job_stops($docs; $doc; $m; $pr; 0) | select(. != null)] | .[0]) end) as $why
+                     // ([$found[] as $m | job_stops($docs; $doc; $m; 0) | select(. != null)] | .[0]) end) as $why
              | {present: true, starts: ($why == null), why: $why, never: ($doc | never_starts($changed; $base)),
                 checks: ("^(" + ([$found[] as $m | check_re($docs; $doc; $m; $t.job; 0)] | join("|")) + ")$")}
                # Open text and an alternative are the two ways check_re lets

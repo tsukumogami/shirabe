@@ -110,7 +110,9 @@ The plan itself checks part of that on every run: that the workflow and the job 
 that a pull request starts the workflow, that its `paths`, `branches` and `types` filters
 admit the change, and that no `if` or `needs` keeps the job off it (see
 [Placement](#placement)). So a row may name a job in a workflow with a `paths` filter, and
-the test needn't prove the filter covers every path the row selects. What the plan can't see
+the test needn't prove the filter covers every path the row selects, unless the map has
+`always_required`, which can leave a run waiting on such a job (see
+[Waiting only on relevant checks](#waiting-only-on-relevant-checks)). What the plan can't see
 is what the job does once it starts, so the project's own test still has to cover it: that
 the job runs the suites the row stands for, for each change that selects the row, and that a
 step's own `if`, a script's path check or a `continue-on-error` doesn't leave them out.
@@ -979,8 +981,10 @@ A declared twin that is there takes the command only when this change starts it.
 reads the workflow's `on:` block as GitHub does for a pull request, over every file the
 change touches against its base, not the last push alone:
 
-- the workflow is started by `pull_request` or `pull_request_target`, and a `types` filter
-  lists both `opened` and `synchronize`;
+- the workflow is started by `pull_request`, and a `types` filter lists both `opened` and
+  `synchronize`. A workflow only `pull_request_target` starts is never left a check: its run
+  usually checks out the base branch, so its pass says nothing about the change. One that both
+  start is judged by its `pull_request` filters alone;
 - `branches` or `branches-ignore` admits the default branch;
 - `paths` matches at least one changed file, or `paths-ignore` leaves at least one out. The
   patterns are GitHub's: `*` stops at a `/`, `**` doesn't, `**/` also matches no directory
@@ -1012,7 +1016,7 @@ An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.
 over the whole tree at the head so that it reads the suite lists and scripts the
 workflows run, by `skills/work-on/scripts/ci-argv-jobs.sh`, which says in its header which
 jobs count. In
-short: the workflow is started by `pull_request` (or `pull_request_target`) with filters
+short: the workflow is started by `pull_request` with filters
 that admit the change on every push; the job has no `if` other than
 `github.event_name == 'pull_request'`, calls no reusable workflow, sets no working directory
 and runs on a Linux or macOS runner for a pull request; and the step has no `if` other
@@ -1110,11 +1114,14 @@ does. A skipped or neutral job ran nothing, so it isn't a pass. The run then:
   `verification_twins_seen`, and after that goes back to local verification the same way as
   for a twin that is gone. A run of the workflow that turns up, or a new head, starts the
   ten minutes over;
-- holds while the commit it verified isn't in the pull request, since no job has seen it:
-  it isn't pushed yet, or the pull request's branch has to be fetched here first.
+- holds while the commit it verified isn't in the pull request, since no job has seen it.
+  Push it, or fetch the pull request's branch when that has moved on. When that branch was
+  rebased or force-pushed, move the local branch to its head and run again the checks that
+  ran here, since they ran on a commit the pull request no longer has.
 
-A workflow that both `pull_request` and `pull_request_target` start is judged by its
-`pull_request` run, since the other usually checks out the base branch.
+Only runs that `pull_request` started count. One that `pull_request_target` started usually
+checks out the base branch, so its pass says nothing about the change, and it is neither a
+pass nor a reason to wait.
 
 A run opened before this check existed has it too, on the record it already has.
 
@@ -1140,10 +1147,11 @@ second:
 So a job that runs at the head is waited on, and its failure holds the run, wherever its
 command ran. Only a job the plan checked can be left out: the first `hosted` entry of a
 command it placed. A twin of a `local_only: true` or `signoff_only` row, a second `hosted`
-entry, and every twin of a run that resolved local before placing anything are waited on
-even when nothing starts them, so with `always_required` in the map, such a row names only
-jobs that report on every change its paths select. Each twin left out is said on stderr. An `always_required` entry is always
-waited on.
+entry, and every twin of a run that resolved local before placing anything (one that edits
+a workflow, say) are waited on even when nothing starts them. Any row can be in that last
+case, so in a map with `always_required`, a row names only jobs that report on every change
+its paths select; one that doesn't can hold a run for good, though it never passes one. Each
+twin left out is said on stderr. An `always_required` entry is always waited on.
 An empty `always_required` array counts as present, so the run then waits on the twins alone.
 A map without the key waits on every check, as before the key existed, so a repository whose
 code scanning or secret scanning isn't on any list keeps waiting on it.
