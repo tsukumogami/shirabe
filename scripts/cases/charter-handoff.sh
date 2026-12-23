@@ -258,9 +258,10 @@ check_strategy_arguments() {
 
 # ------------------------------------------------------------ /roadmap's scope
 
-# fields_given: the fields /charter says it fills in, in order.
+# fields_given: the fields /charter says it fills in, the bullets that open
+# with a bold name. How many there are is the two skills' business.
 fields_given() {
-    section "$CHAIN" '^The `[^`]*` schema has seven' '^### ' | sed -n 's/^- \*\*\([^*]*\)\*\*.*/\1/p'
+    section "$CHAIN" '^### Handoff Pre-Population' '^##+ ' | sed -n 's/^- \*\*\([^*]*\)\*\*.*/\1/p'
 }
 # fields_read: the headings of the scope /roadmap's Phase 1 persists.
 fields_read() {
@@ -274,7 +275,8 @@ write_scope() {
     want=$(fields_read)
     [ -n "$given" ] || die "$CHAIN no longer lists the scope's fields"
     [ -n "$want" ] || die "skills/roadmap/references/phases/phase-1-scope.md no longer shows its scope"
-    [ "$given" = "$want" ] && ok "/charter fills in the fields of /roadmap's scope" \
+    # The fields are read by name, so their order isn't part of the hand-off.
+    [ "$(sort <<<"$given")" = "$(sort <<<"$want")" ] && ok "/charter fills in the fields of /roadmap's scope" \
         || bad "the scope's fields differ: /charter gives [$(printf '%s' "$given" | tr '\n' ',')], /roadmap reads [$(printf '%s' "$want" | tr '\n' ',')]"
     {
         printf '# /roadmap Scope: %s\n' "$TOPIC"
@@ -308,7 +310,7 @@ each_read() {
                 && ok "[$line] ($file) returns what [$SCOPE_WRITE] wrote" \
                 || bad "/charter writes the scope with [$SCOPE_WRITE] ($CHAIN), and /roadmap's [$line] ($file) does not return it: $(why)"
         else
-            [ "$RC" -ne 0 ] && ok "[$SCOPE_REMOVE] takes the scope away after /roadmap returns" \
+            [ "$RC" -ne 0 ] && ok "[$SCOPE_REMOVE] takes away the scope [$line] ($file) read" \
                 || bad "/charter's [$SCOPE_REMOVE] ($CHAIN) leaves the scope at [$line] ($file)"
         fi
     done <<<"$SCOPE_READS"
