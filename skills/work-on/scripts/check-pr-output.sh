@@ -939,9 +939,11 @@ $LN[0] as $lines
          # and the next result is what it says after.
          (($L | gsub("\\s+"; " ") | ascii_downcase) as $T
           | "attempt \($n + 1)" as $sep
-          | ($T | rindex($sep)) as $at
-          | (if $at == null then $T else $T[:$at] end) as $before
-          | (if $at == null then "" else $T[$at:] end) as $after
+          # split, not rindex: jq 1.7 answers rindex in bytes and slices in
+          # characters, so a non-ASCII reason would move the cut.
+          | ($T | split($sep)) as $parts
+          | (if ($parts | length) < 2 then $T else ($parts[:-1] | join($sep)) end) as $before
+          | (if ($parts | length) < 2 then "" else $parts[-1] end) as $after
           | ($ids[] as $id
              | if ($before | index("`\($id | ascii_downcase)` passed")) != null
                then "the re-run line for \($what) says command \($id) passed in attempt \($n), where it did not; write what it did: `\($id)` failed, or timed out" else empty end),

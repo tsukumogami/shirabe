@@ -1779,6 +1779,13 @@ rr_case "--rerun-record: a command called both skipped and passed is refused" 1 
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `unit` passed, `signoff` skipped.')
 run --rerun-record --session s-skip
 rr_case "--rerun-record: the failed command's real pass in the next attempt is accepted" 0 "records every verification re-run"
+# Many two-byte characters before attempt 2 don't move where the line is cut.
+FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"' (éééééééééééééééééééééééééééééé); attempt 2 passed, `unit` passed, `signoff` skipped.')
+run --rerun-record --session s-skip
+rr_case "--rerun-record: a real pass after non-ASCII text is accepted" 0 "records every verification re-run"
+FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"' (éééééééééééééééééééééééééééééé); attempt 2 passed, `signoff` passed, `signoff` skipped.')
+run --rerun-record --session s-skip
+rr_case "--rerun-record: a false pass after non-ASCII text is refused" 1 "says command signoff passed in attempt 2"
 rr_skip s-skip 1
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_LINE")
 run --rerun-record --session s-skip
