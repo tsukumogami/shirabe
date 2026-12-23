@@ -990,8 +990,10 @@ skips its later looks for a job, and the pass decides, since the pass has
 `live` and the count of three. Nothing is removed on that path, and the pass
 cancels nothing until it has read the jobs itself. The seal used to be what
 showed that no job was running before the row could leave, so for a removed
-worker the pass's `check` and `confirm` now ask for a 0 from `wj_jobs_clear`
-too. The reconcile check reports a 1 as not confirmed and a 2 as not verified,
+worker the pass's `check`, which `--retire` runs while the row still stands, now asks
+for a 0 from `wj_jobs_clear` too. `confirm` doesn't: it runs once the row and
+the identity on it are gone, and by topic alone the finished jobs of a unit
+sent out twice can't be told apart. The reconcile check reports a 1 as not confirmed and a 2 as not verified,
 as today, and goes on.
 
 niwa's listing isn't a source for the third. Its rows say an instance
