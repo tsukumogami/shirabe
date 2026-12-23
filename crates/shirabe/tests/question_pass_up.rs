@@ -473,3 +473,320 @@ fn a_pass_up_with_no_live_dispatcher_is_refused_and_goes_to_the_owner_when_asked
     .clone();
     assert_eq!(json(&out.stdout)["to"], json!("person:owner"));
 }
+
+// ---------------------------------------------------------------------------
+// A run linked by hand to a name koto holds nothing for (#3019)
+
+/// The name `manager`'s own link gives, which koto holds nothing for.
+const SEAT: &str = "director_lead-1a2b3c4d";
+/// The anchor holding `manager`, and the one it was dispatched from.
+const HELD_IN: &str = "anchor-manager";
+const ABOVE: &str = "anchor-director";
+
+fn koto_fails(s: &Standin, call: &str, code: &str, error: &str) {
+    let path = s.data.join("fail");
+    let mut all = std::fs::read_to_string(&path).unwrap_or_default();
+    all.push_str(&format!("{call}|{code}|{error}\n"));
+    std::fs::write(path, all).unwrap();
+}
+
+fn not_held(s: &Standin, name: &str) {
+    koto_fails(
+        s,
+        &format!("session origin {name}"),
+        "session_not_found",
+        "the session does not exist",
+    );
+}
+
+/// A link of `manager`'s, as koto keeps it in the run's context.
+fn link(s: &Standin, kind: &str, peer: &str, at: &str) {
+    s.write(
+        &format!("context/manager/koto/links/{kind}/{peer}"),
+        json!({"v": 1, "session": peer, "at": at}).to_string(),
+    );
+}
+
+fn run_origin(s: &Standin, dispatcher: &str) {
+    s.write(
+        "origin/manager",
+        json!({"session": "manager", "via": null, "origin": {
+            "state": "dispatched", "dispatcher": dispatcher, "dispatcher_kind": "workflow"}})
+        .to_string(),
+    );
+}
+
+fn anchor_origin(s: &Standin, origin: Value) {
+    s.write(
+        &format!("origin/{HELD_IN}"),
+        json!({"session": HELD_IN, "via": HELD_IN, "origin": origin}).to_string(),
+    );
+}
+
+/// `manager`, linked by hand to SEAT, held by an anchor that was dispatched
+/// from ABOVE.
+fn linked_to_a_seat() -> Standin {
+    let s = setup(&att("000000000001", "manager", "undecided", Q), "decision");
+    run_origin(&s, SEAT);
+    not_held(&s, SEAT);
+    link(&s, "dispatched-by", SEAT, "2026-12-20T10:00:05Z");
+    link(&s, "held-by", HELD_IN, "2026-12-20T10:00:00Z");
+    anchor_origin(
+        &s,
+        json!({"state": "dispatched", "dispatcher": ABOVE, "dispatcher_kind": "anchor"}),
+    );
+    s
+}
+
+const WITH_ATTEMPT: [&str; 4] = ["--ground", "changes-scope", "--attempt", "000000000001"];
+
+/// Pass up with no `--to`; the recipient printed, which is the one recorded.
+fn goes_to(s: &Standin) -> String {
+    let out = pass_up(s, &WITH_ATTEMPT).output().unwrap();
+    assert!(
+        out.status.success(),
+        "pass-up failed: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let to = json(&out.stdout)["to"].as_str().unwrap().to_string();
+    let w = s.writes();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].starts_with("decisions readdress"), "{w:?}");
+    assert!(w[0].contains(&format!("--to {to}")), "{w:?}");
+    to
+}
+
+/// Pass up with no `--to` is refused with `exit` and nothing recorded, and
+/// `--to person:owner` still goes through. Returns the refusal's message.
+fn stops(s: &Standin, exit: i32) -> String {
+    let out = pass_up(s, &WITH_ATTEMPT).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(out.status.code(), Some(exit), "{text}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let mut owner = WITH_ATTEMPT.to_vec();
+    owner.extend(["--to", "person:owner"]);
+    pass_up(s, &owner).assert().success();
+    text
+}
+
+#[test]
+fn a_link_to_a_name_koto_does_not_hold_passes_up_to_the_holding_anchors_dispatcher() {
+    let s = linked_to_a_seat();
+    assert_eq!(goes_to(&s), format!("anchor:{ABOVE}"));
+}
+
+#[test]
+fn past_such_a_link_to_takes_that_dispatcher_and_no_other_session() {
+    let s = linked_to_a_seat();
+    for to in [
+        format!("session:{SEAT}"),
+        format!("anchor:{HELD_IN}"),
+        "session:w2".to_string(),
+        "anchor:anchor-other".to_string(),
+    ] {
+        let mut args = WITH_ATTEMPT.to_vec();
+        args.extend(["--to", to.as_str()]);
+        let j = refused(&s, &args, "to");
+        // The refusal names what is taken instead.
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(msg.contains(&format!("anchor:{ABOVE}")), "{to}: {msg}");
+    }
+    let to = format!("anchor:{ABOVE}");
+    let mut args = WITH_ATTEMPT.to_vec();
+    args.extend(["--to", to.as_str()]);
+    pass_up(&s, &args).assert().success();
+}
+
+#[test]
+fn with_the_wrong_link_first_the_question_goes_to_the_dispatcher_koto_holds() {
+    let s = linked_to_a_seat();
+    link(&s, "dispatched-by", "director", "2026-12-20T10:00:09Z");
+    assert_eq!(goes_to(&s), "session:director");
+}
+
+#[test]
+fn with_the_right_link_first_the_question_goes_to_it_and_no_link_is_read() {
+    let s = linked_to_a_seat();
+    run_origin(&s, "director");
+    link(&s, "dispatched-by", "director", "2026-12-20T10:00:01Z");
+    assert_eq!(goes_to(&s), "session:director");
+    let log = s.log();
+    assert!(!log.iter().any(|l| l.starts_with("context ")), "{log:?}");
+}
+
+#[test]
+fn two_other_links_koto_holds_are_refused_whichever_was_written_first() {
+    for (first, second) in [("a-run", "z-run"), ("z-run", "a-run")] {
+        let s = linked_to_a_seat();
+        link(&s, "dispatched-by", first, "2026-12-20T10:00:08Z");
+        link(&s, "dispatched-by", second, "2026-12-20T10:00:09Z");
+        let text = stops(&s, 1);
+        assert!(text.contains("a-run") && text.contains("z-run"), "{text}");
+    }
+    // Neither is taken with --to either: koto's origin names neither.
+    let s = linked_to_a_seat();
+    link(&s, "dispatched-by", "a-run", "2026-12-20T10:00:08Z");
+    link(&s, "dispatched-by", "z-run", "2026-12-20T10:00:09Z");
+    for to in ["session:a-run", "session:z-run"] {
+        let mut args = WITH_ATTEMPT.to_vec();
+        args.extend(["--to", to]);
+        refused(&s, &args, "to");
+    }
+}
+
+#[test]
+fn a_cancelled_dispatcher_found_past_the_link_is_stepped_past_as_any_other() {
+    let s = linked_to_a_seat();
+    link(&s, "dispatched-by", "old", "2026-12-20T10:00:09Z");
+    s.write(
+        "hierarchy/old",
+        json!({"v": 1, "members": [
+            {"name": "old", "kind": "koto_session", "alive": false, "close_kind": "cancelled"}
+        ]})
+        .to_string(),
+    );
+    s.write(
+        "origin/old",
+        json!({"session": "old", "via": null, "origin": {
+            "state": "dispatched", "dispatcher": "director", "dispatcher_kind": "workflow"}})
+        .to_string(),
+    );
+    assert_eq!(goes_to(&s), "session:director");
+}
+
+#[test]
+fn a_read_that_fails_never_goes_past_the_link() {
+    // Whether koto holds the linked name, the run's links, whether it holds
+    // another link's name, the anchor's origin, and whether it holds the
+    // anchor's dispatcher.
+    for call in [
+        format!("session origin {SEAT}"),
+        "context list manager".to_string(),
+        "session origin director".to_string(),
+        format!("session origin {HELD_IN}"),
+        format!("session origin {ABOVE}"),
+    ] {
+        let s = linked_to_a_seat();
+        if call.ends_with(" director") {
+            link(&s, "dispatched-by", "director", "2026-12-20T10:00:09Z");
+        }
+        // The first matching line answers, so this one goes on top.
+        let rest = std::fs::read_to_string(s.data.join("fail")).unwrap();
+        s.write(
+            "fail",
+            format!("{call}|session_lookup_failed|the store could not be reached\n{rest}"),
+        );
+        let text = stops(&s, 4);
+        assert!(text.contains("could not be reached"), "{call}: {text}");
+    }
+}
+
+#[test]
+fn a_read_that_times_out_never_goes_past_the_link() {
+    let s = linked_to_a_seat();
+    s.write("sleep", format!("session origin {HELD_IN}\n"));
+    let text = stops(&s, 4);
+    assert!(text.contains("koto_timeout"), "{text}");
+}
+
+#[test]
+fn an_incomplete_read_never_goes_past_the_link() {
+    // The anchor's origin with no origin in it.
+    let s = linked_to_a_seat();
+    s.write(&format!("origin/{HELD_IN}"), "{}");
+    assert!(stops(&s, 1).contains(SEAT));
+}
+
+#[test]
+fn two_holding_anchors_are_taken_only_when_they_name_one_dispatcher() {
+    for (second, to) in [
+        (ABOVE, Some(format!("anchor:{ABOVE}"))),
+        ("anchor-elsewhere", None),
+    ] {
+        let s = linked_to_a_seat();
+        link(&s, "held-by", "anchor-a-later", "2026-12-20T11:00:00Z");
+        s.write(
+            "origin/anchor-a-later",
+            json!({"session": "anchor-a-later", "via": "anchor-a-later", "origin": {
+                "state": "dispatched", "dispatcher": second, "dispatcher_kind": "anchor"}})
+            .to_string(),
+        );
+        match to {
+            Some(to) => assert_eq!(goes_to(&s), to),
+            None => assert!(stops(&s, 1).contains("anchor-elsewhere")),
+        }
+    }
+}
+
+#[test]
+fn a_holding_anchor_that_names_no_dispatcher_koto_holds_is_refused() {
+    let gone = json!({"state": "dispatched", "dispatcher": ABOVE, "dispatcher_kind": "anchor"});
+    for (origin, unheld) in [
+        (json!({"state": "none"}), None),
+        (
+            json!({"state": "unrecorded", "named": ABOVE, "reason": "link not found"}),
+            None,
+        ),
+        (gone.clone(), Some(ABOVE)),
+        (gone.clone(), Some(HELD_IN)),
+    ] {
+        let s = linked_to_a_seat();
+        anchor_origin(&s, origin.clone());
+        if let Some(n) = unheld {
+            not_held(&s, n);
+        }
+        let text = stops(&s, 1);
+        assert!(text.contains(SEAT), "{origin}: {text}");
+        assert!(text.contains("--to person:owner"), "{origin}: {text}");
+        // It asks for no name the --to check would refuse.
+        assert!(!text.contains("Give the koto session"), "{text}");
+    }
+}
+
+#[test]
+fn a_run_no_anchor_holds_is_refused() {
+    let s = linked_to_a_seat();
+    std::fs::remove_dir_all(s.data.join("context/manager/koto/links/held-by")).unwrap();
+    assert!(stops(&s, 1).contains(SEAT));
+    // A held-by link to a session that is no anchor holds nothing either.
+    let s = linked_to_a_seat();
+    s.write(
+        &format!("origin/{HELD_IN}"),
+        json!({"session": HELD_IN, "via": null, "origin": {
+            "state": "dispatched", "dispatcher": "director", "dispatcher_kind": "workflow"}})
+        .to_string(),
+    );
+    assert!(stops(&s, 1).contains(SEAT));
+}
+
+#[test]
+fn an_unheld_name_that_is_not_the_runs_own_link_is_refused() {
+    // The name came from the anchor holding the run, so there is no bad link
+    // of the run's own to go past.
+    let s = linked_to_a_seat();
+    std::fs::remove_dir_all(s.data.join("context/manager/koto/links/dispatched-by")).unwrap();
+    link(&s, "dispatched-by", "director", "2026-12-20T10:00:09Z");
+    assert!(stops(&s, 1).contains(SEAT));
+}
+
+#[test]
+fn a_raise_still_refuses_a_dispatcher_koto_does_not_hold() {
+    let s = linked_to_a_seat();
+    undecided_attempt(&s, "manager");
+    let file = s.file("c.json", good().to_string());
+    let out = s
+        .cmd(&[
+            "raise",
+            "--in",
+            "manager",
+            "--content",
+            &file,
+            "--attempt",
+            "000000000001",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
