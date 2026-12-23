@@ -119,6 +119,14 @@ skill: shirabe:scope handoff-brief $SCOPE" ]'
 check "prints the ledger path" 'grep -q "^ledger=$ENTRY$" <<<"$OUT"'
 check "no stray temporary files" '[ "$(ls -A "$T/state/shirabe/compaction" | wc -l | tr -d " ")" = 1 ]'
 
+echo "== a dispatched worker's issue argument =="
+# The /deliver line a coordinator's worker records, as dispatch-worker.sh
+# builds it with the held pull request setting on: --issue= carries a #.
+OUT=$(run_note --reasoning "$T/reasoning.md" --koto-session probe-run \
+    --skill "shirabe:deliver milestone-12 --fleet=0123456789abcdef0123456789abcdef --issue=acme/widgets#12 $DELIVER" 2>&1); rc=$?
+check "a --issue=<owner>/<repo>#<n> argument is accepted" '[ "$rc" -eq 0 ]'
+check "  ... and written to the entry as given" 'grep -qxF "skill: shirabe:deliver milestone-12 --fleet=0123456789abcdef0123456789abcdef --issue=acme/widgets#12 $DELIVER" "$ENTRY"'
+
 echo "== --koto-session wins, --pr defaults to none =="
 OUT=$(RUN_KOTO_SESSION=other run_note --reasoning "$T/reasoning.md" --koto-session probe-run \
     --skill "shirabe:scope $SCOPE" 2>&1); rc=$?
@@ -164,6 +172,7 @@ OUT=$(run_note --reasoning "$T/reasoning.md" --koto-session k --skill "shirabe:d
 check "two plugins may sit under two roots" '[ "$rc" -eq 0 ]'
 refused "skill argument with shell characters" run_note --reasoning "$T/reasoning.md" --koto-session k --skill "a \$(id) $SCOPE"
 refused "skill with double spaces" run_note --reasoning "$T/reasoning.md" --koto-session k --skill "a  $SCOPE"
+refused "an issue argument with a shell character" run_note --reasoning "$T/reasoning.md" --koto-session k --skill "a --issue=acme/widgets#12;id $SCOPE"
 refused "bad --pr" run_note --reasoning "$T/reasoning.md" --koto-session k --pr http://evil/pull/1
 refused "bad koto session name" run_note --reasoning "$T/reasoning.md" --koto-session ../x
 rm -f "$ENTRY" "$T/koto.log"

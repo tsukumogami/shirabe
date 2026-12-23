@@ -457,6 +457,9 @@ if [ -f "$RC_DIR/review-level.sh\${1-}" ]; then rc=\$(cat "$RC_DIR/review-level.
 elif [ -f "$RC_DIR/review-level.sh" ]; then rc=\$(cat "$RC_DIR/review-level.sh"); fi
 exit "\$rc"
 EOF
+# pr_creation's pr_url_exact reads the fixture's own session log, so it is the
+# real script.
+cp "$SCRIPT_DIR/check-pr-url.sh" "$FAKE_ROOT/skills/work-on/scripts/check-pr-url.sh"
 cat > "$FAKE_ROOT/skills/work-on/scripts/session-role.sh" <<'EOF'
 #!/usr/bin/env bash
 echo root

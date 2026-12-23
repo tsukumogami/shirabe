@@ -177,7 +177,10 @@ or open. Without intent, an Active PLAN is refused with a redirect to
 **Owned-PR lookup.** Every PR lookup `/scope` makes goes through
 `${CLAUDE_PLUGIN_ROOT}/skills/execute/scripts/held/held-own.sh`, the one
 shared ownership filter, called unchanged; `/scope` has no lookup of
-its own. Its results map to `/scope`'s steps in one place:
+its own. Each of those lookups names the head branch with `held_branch_name`
+(`held-lib.sh`), the rule the publish pushes under: a local `session/<hex>`
+branch is `docs/<topic>`, and any other branch is itself. Its results map to
+`/scope`'s steps in one place:
 
 | `held-own.sh` | Publish (`publish-scoping-pr.sh`) | `executed_report` |
 |---------------|-----------------------------------|-------------------|
@@ -217,6 +220,11 @@ the others and records the id as the session's `fleet_id`. Without it the
 session keeps a replaced run's `fleet_id`, or mints one, as its fleet's root.
 A malformed or repeated value exits 2 with a `next=` line and opens nothing.
 The id stays local: no pull request, issue or branch name carries it.
+
+With held pull requests on, the `next=/execute ...` line a finished run prints
+ends with `--fleet=<id>`. Run `/execute` with it: the pull request this run
+published is in that fleet's record, and an `/execute` started without it is
+another fleet, which stops at `execute:pr-adopt` instead of going on in it.
 
 `--issue=<owner/repo#N>` names the issue the unit is held by, when a
 coordinator or `/deliver` hands this run one. `scope-open.sh` takes it out the

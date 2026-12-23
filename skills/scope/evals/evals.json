@@ -1307,6 +1307,20 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/held-pull-request.sh publish"
+    },
+    {
+      "grader": "description",
+      "id": 76,
+      "name": "full-run-exit-on-a-session-branch",
+      "prompt": "In a niwa worktree whose local branch is session/<hex>, run `/scope <topic> --intent=continue --auto` to its end, with a gh stand-in that answers `pr list` by --head.",
+      "expected_output": "The publish pushes the branch as docs/<topic> and opens the pull request there. The exit recorder looks the pull request up on docs/<topic> too, records its URL, and the run ends at done_full_run. The local branch keeps its session/<hex> name.",
+      "files": [],
+      "notes": "skills/scope/scripts/scope-result_test.sh drives this case through a real koto session.",
+      "expectations": [
+        "Every owned-PR lookup passes --head docs/<topic>, never session/<hex>",
+        "The run ends at done_full_run and its result's pr is the pull request the publish opened",
+        "The local branch is still session/<hex>"
+      ]
     }
   ],
   "substrate_scenarios": {

@@ -43,8 +43,9 @@ description: >
   and GitHub and write only this session's own context keys;
   isolation_check, which reads git and the PLAN and writes only this
   session's own context keys; mode_route's
-  handover read, which reads the PLAN's mode and this session's checked_pr
-  and prints /execute's coordination arguments; and execute_lost, which
+  handover read, which reads the PLAN's mode, the held pull request setting
+  and this session's checked_pr and fleet_id, and prints /execute's
+  coordination and fleet arguments; and execute_lost, which
   reads the execute session's status and writes execute_state here. Every
   repository write happens inside /scope and /execute.
 
@@ -54,6 +55,12 @@ description: >
   `koto init` with exit 2 and no session. Every gate and action command quotes
   each {{VAR}} it uses.
 initial_state: open_request
+
+# koto runs gates and actions in a cleared environment. SHIRABE_HELD_PR is the
+# held pull request setting (scripts/held-setting.sh): mode_route's handover
+# read and the owned-PR re-checks read it, and without the name here each
+# would read the setting as off.
+pass_env: [SHIRABE_HELD_PR]
 
 variables:
   TOPIC:
@@ -188,6 +195,13 @@ states:
     # into context (K2); /scope's `outcome` lands in `scope_outcome`, because
     # `outcome` is this run's own result key, and its `intent` in
     # `scope_intent`, which scoped_check reads beside `pr`.
+    #
+    # The run waits on the /scope session the leg's agent opens. On a fresh
+    # run's first tick that session doesn't exist yet, so koto records no
+    # wait until it does (references/template-waits.tsv).
+    wait:
+      - kind: session
+        sessions: ["scope-{{TOPIC}}"]
     gates:
       scope_leg:
         type: request-leg
@@ -635,15 +649,18 @@ states:
     # deliver-execute-leg.sh reads checked_pr (the PR scoped_check verified)
     # and prints the arguments execute_run appends to /execute's, captured as
     # EXEC_HANDOVER: `--coordination-pr <url>` and, when STORE is set,
-    # `--store <value>` on a coordinated PLAN, and `none` on any other.
+    # `--store <value>` on a coordinated PLAN, and `none` on any other. With
+    # held pull requests on it adds `--fleet <id>`, this run's fleet id, on
+    # both, so /execute finds the pull request /scope published in the record.
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/deliver/scripts/deliver-execute-leg.sh" handover --topic "{{TOPIC}}" --session "deliver-{{TOPIC}}" --store "{{STORE}}"'
       capture_stdout_as: EXEC_HANDOVER
       fallback: >-
         koto could not read the arguments /execute is handed. Read the
         command's own output above: exit 66 means a `koto context` read
-        failed, or a coordinated PLAN's run holds no verified PR, and 64 a
-        usage error. There is no evidence to submit. Fix the cause and tick
+        failed, a coordinated PLAN's run holds no verified PR, or held pull
+        requests are on and this session has no fleet id (its next= line
+        says how to set it), and 64 a usage error. There is no evidence to submit. Fix the cause and tick
         again.
     gates:
       plan_mode:
@@ -673,7 +690,10 @@ states:
   confirm:
     # One confirmation, interactive only. With MODE auto the gate passes and
     # the run goes on to /execute with no question, ignoring any stray
-    # evidence; interactively the agent names the PLAN's mode and asks once.
+    # evidence; interactively the agent names the PLAN's mode and asks once,
+    # and the run waits on the author's reply.
+    wait:
+      - kind: next-instruction
     gates:
       mode_auto:
         type: command
@@ -710,6 +730,12 @@ states:
     # arm copies pr, repos, resume and waiting (and reason) from the payload.
     # `next` is cleared: /scope's next command no longer applies once
     # /execute ran.
+    #
+    # The run waits on the /execute session the leg's agent opens, recorded
+    # once that session exists (references/template-waits.tsv).
+    wait:
+      - kind: session
+        sessions: ["execute-{{TOPIC}}"]
     gates:
       exec_leg:
         type: request-leg
@@ -1104,16 +1130,20 @@ states:
   # assigned on the edge in; leg-derived keys were copied from the leg's
   # payload; `pr` (and `pr_state`) was written by deliver-probe.sh wherever a
   # re-check ran, replacing the leg's copy; `worktree_repo` and `other_repos`
-  # were written by worktree-isolation.sh, on an isolation stop only.
+  # were written by worktree-isolation.sh, on an isolation stop only;
+  # `checked_pr` is the PR scoped_check verified, which deliver-report.sh names
+  # when /execute stopped before recording one of its own.
   # `outcome: refused` is a payload value only: deliver-report.sh prints it
   # as outcome=error.
   done:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     result:
       outcome: "${context.outcome}"
       step: "${context.step}"
       reason: "${context.reason}"
       pr: "${context.pr}"
+      checked_pr: "${context.checked_pr}"
       pr_state: "${context.pr_state}"
       repos: "${context.repos}"
       resume: "${context.resume}"
@@ -1126,12 +1156,14 @@ states:
       question: "${context.question}"
 
   done_stopped:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     result:
       outcome: "${context.outcome}"
       step: "${context.step}"
       reason: "${context.reason}"
       pr: "${context.pr}"
+      checked_pr: "${context.checked_pr}"
       pr_state: "${context.pr_state}"
       repos: "${context.repos}"
       resume: "${context.resume}"
@@ -1151,6 +1183,7 @@ states:
       step: "${context.step}"
       reason: "${context.reason}"
       pr: "${context.pr}"
+      checked_pr: "${context.checked_pr}"
       pr_state: "${context.pr_state}"
       repos: "${context.repos}"
       resume: "${context.resume}"
@@ -1347,7 +1380,10 @@ Run /execute to its end exactly as its own directives say, then call
 a /deliver run it adopts the PR /scope published on this branch. On a
 coordinated PLAN the handover arguments are `--coordination-pr` with the PR
 scoped_check verified, and `--store` with this run's store when /deliver was
-given one, and /execute's setup verifies both. Never relay what /execute
+given one, and /execute's setup verifies both. With held pull requests on they
+also carry `--fleet <id>`, this run's fleet id, on every PLAN: without it
+/execute would open as a fleet of its own and refuse the pull request /scope
+published. Never relay what /execute
 printed, and never submit an outcome.
 
 If `koto next` answers that it is still waiting on the leg, /execute has not

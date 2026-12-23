@@ -673,6 +673,98 @@ lib_heading_tag() {
     if [[ $1 =~ $re ]]; then printf '%s %s\n' "$RM_WORD" "${BASH_REMATCH[2]}"; else printf '%s\n' "$1"; fi
 }
 
+# status_row_edit <src> <out> <status>: SRC with TAG's milestone moved to
+# STATUS on a roadmap/v4 roadmap, and nothing else: its block's **Status:**
+# reads STATUS, and so does the Status cell of each row naming TAG in the
+# first table under `## Progress` with a Status column (its first cell the
+# milestone's tag, `Feature N` and `Milestone N` naming each other, followed
+# by its end, `:` or a space). The one edit of a v4 status that --unit,
+# --verdict and --reopen share. Values reach awk through the environment,
+# which takes them as written. TAG's block is HEAD_TAG under RM_SECTION (call
+# lib_roadmap_words first). OUT has LF endings; the caller restores CRLF ones.
+status_row_edit() {
+    local mnum=
+    [[ $HEAD_TAG =~ ^(Feature|Milestone)\ ([0-9]+)$ ]] && mnum=${BASH_REMATCH[2]}
+    tr -d '\r' < "$1" | RS_TAG="$HEAD_TAG" RS_NUM="$mnum" RS_SECTION="## $RM_SECTION" RS_STATUS="$3" awk '
+        BEGIN { tag = ENVIRON["RS_TAG"]; num = ENVIRON["RS_NUM"]; sect = ENVIRON["RS_SECTION"]; status = ENVIRON["RS_STATUS"] }
+        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+        # names(cell): the row names TAG.
+        function names(c,   t, rest) {
+            c = trim(c)
+            if (num != "" && match(c, /^(Feature|Milestone) [0-9]+/)) {
+                t = substr(c, 1, RLENGTH); rest = substr(c, RLENGTH + 1)
+                if (substr(t, index(t, " ") + 1) != num) return 0
+            } else {
+                if (index(c, tag) != 1) return 0
+                rest = substr(c, length(tag) + 1)
+            }
+            return (rest == "" || rest ~ /^[: \t]/)
+        }
+        /^## / {
+            h = $0; sub(/[ \t]+$/, "", h); infeat = (h == sect); inblock = 0
+            inprog = (h == "## Progress") && !tabled; intable = 0; col = 0
+            print; next
+        }
+        infeat && /^### / { inblock = (index($0, "### " tag ": ") == 1); print; next }
+        inblock && /^\*\*Status:\*\*/ { print "**Status:** " status; next }
+        inprog && /^\|/ {
+            n = split($0, c, "|")
+            if (!intable) {
+                intable = 1
+                for (i = 2; i < n; i++) if (trim(c[i]) == "Status") col = i
+                if (col) tabled = 1
+                print; next
+            }
+            if (col && col < n && trim(c[2]) !~ /^:?-+:?$/ && names(c[2])) {
+                # A row that already reads STATUS, struck through or not, stays.
+                v = c[col]; gsub(/~~/, "", v)
+                if (trim(v) == status) { print; next }
+                c[col] = " " status " "
+                line = c[1]; for (i = 2; i <= n; i++) line = line "|" c[i]
+                print line; next
+            }
+            print; next
+        }
+        inprog && intable { intable = 0; if (col) inprog = 0 }
+        { print }' > "$2" || return 1
+}
+# lib_roadmap_regen <in> <out> <name>: the roadmap IN with everything that
+# repeats a milestone's status brought in line with the milestone's own
+# section: on v4 the Progress rows, and on every version the generated table
+# and graph (`shirabe roadmap populate`, run on a copy called NAME). A
+# milestone landed through its held pull request leaves them behind, since
+# that pull request changes only its own section. roadmap-status.sh corrects
+# them after such a landing and roadmap-held.sh at the close-out. Keeps CRLF
+# endings. Returns 1 with the reason on stderr. Sets RM_SCHEMA, RM_SECTION,
+# RM_WORD and HEAD_TAG: run it in a subshell to keep them.
+lib_roadmap_regen() {
+    local d id st crlf=0 rc=1 ok=1
+    d=$(mktemp -d "${TMPDIR:-/tmp}/roadmap-regen.XXXXXX") || return 1
+    grep -q $'\r$' "$1" && crlf=1
+    while :; do
+        tr -d '\r' < "$1" > "$d/$3" || break
+        lib_roadmap_words "$d/$3"
+        if [ "$(lib_status_family "$RM_SCHEMA")" = v4 ]; then
+            lib_roadmap_features "$d/$3" > "$d/features.json" || { echo "cannot read the milestones" >&2; break; }
+            jq -r '.[] | select((.status // "") != "") | [.id, .status] | @tsv' "$d/features.json" > "$d/rows" || break
+            while IFS=$'\t' read -r id st; do
+                HEAD_TAG=$(lib_heading_tag "$id")
+                status_row_edit "$d/$3" "$d/row" "$st" && cat "$d/row" > "$d/$3" || { ok=0; break; }
+            done < "$d/rows"
+            [ "$ok" = 1 ] || { echo "cannot write the Progress rows" >&2; break; }
+        fi
+        # A roadmap without the generated sections has no table or graph.
+        ! { grep -q '^## Implementation Issues[ \t]*$' "$d/$3" && grep -q '^## Dependency Graph[ \t]*$' "$d/$3"; } \
+            || (cd "$d" && shirabe roadmap populate "$3" > /dev/null 2> "$d/err") \
+            || { echo "shirabe roadmap populate failed: $(lib_scrub < "$d/err" | tr '\n' ' ')" >&2; break; }
+        if [ "$crlf" = 1 ]; then sed 's/$/\r/' "$d/$3" > "$2"; else cat "$d/$3" > "$2"; fi || break
+        rc=0
+        break
+    done
+    rm -rf "$d"
+    return "$rc"
+}
+
 # lib_roadmap_features <roadmap.md>: the items under the roadmap's items
 # section (lib_roadmap_words: `## Milestones` on roadmap/v3 and v4,
 # `## Features` otherwise), as a JSON array in source order: {number, id,
@@ -1195,3 +1287,31 @@ lib_findings_owed() {
 # The one reader of the record's state, whichever store the run is on
 # (state-read.sh); every script that sources this file gets it.
 [ -n "${RS_LOADED:-}" ] || . "$HERE/state-read.sh"
+
+# The run's own takes, coord/takes.json: take-check.sh's header has its shape.
+# These need the caller's ctx_get, ctx_put and $T.
+takes_load() { ctx_get coord/takes.json "$T/takes.json" || echo '[]' > "$T/takes.json"; }
+# takes_add <issue> <action> <login>: append an entry, unless the issue's
+# latest entry already records the same action.
+takes_add() {
+    takes_load
+    jq -c --arg i "$1" --arg a "$2" --arg l "$3" --arg t "$(lib_now)" '
+        if ([.[] | select(.issue == $i)] | last | .action) == $a then .
+        else . + [{issue: $i, action: $a, login: $l, time: $t}] end' "$T/takes.json" > "$T/takes.new" \
+        || lib_die2 "coord/takes.json is not a JSON array"
+    ctx_put coord/takes.json "$T/takes.new"
+}
+# owed <issue>: the login this run took or adopted <issue> under, when no
+# later entry released or kept it; prints nothing otherwise.
+owed() {
+    takes_load
+    jq -r --arg i "$1" '[.[] | select(.issue == $i and (.action | IN("took", "adopted", "released", "kept")))] | last
+        | if . != null and (.action | IN("took", "adopted")) then .login else empty end' "$T/takes.json" || lib_die2 "coord/takes.json is not a JSON array"
+}
+# takes_keep <issue>: the login's assignment is another session's now, so
+# nothing is owed back for it.
+takes_keep() {
+    local l
+    l=$(owed "$1") || exit 2
+    [ -z "$l" ] || takes_add "$1" kept "$l"
+}

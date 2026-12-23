@@ -10,9 +10,11 @@
 #   R1. a roadmap issue already the login's opens the roadmap's held pull
 #       request at roadmap_held_take, on docs/roadmap-100, recorded in
 #       coord/held.json, and the start goes on to reconcile;
-#   R2. held-open's yield to another session's pull request declines the run
+#   R2. held-open's yield to another account's pull request declines the run
 #       at release_roadmap_declined, which hands the issue back and ends
 #       declined;
+#   R2a. a yield to a pull request of the same login (login=keep) ends the run
+#       declined with the login still assigned and no command to remove it;
 #   R3. a dispatch passes roadmap_held_check between dispatch_check and
 #       take_milestone while the held pull request is open and linked;
 #   R4. a closed held pull request stops the dispatch at
@@ -79,8 +81,8 @@ for e in "$REPO_ROOT"/skills/coordinate/scripts/*; do ln -s "$e" "$HP/skills/coo
 for e in "$REPO_ROOT"/skills/execute/*; do [ "${e##*/}" = scripts ] || ln -s "$e" "$HP/skills/execute/${e##*/}"; done
 for e in "$REPO_ROOT"/skills/execute/scripts/*; do case "${e##*/}" in held|merge-exec.sh) ;; *) ln -s "$e" "$HP/skills/execute/scripts/${e##*/}" ;; esac; done
 merge_standin "$HP/skills/execute/scripts/merge-exec.sh" "$FX"
-# held-lib.sh is sourced, not stood in.
-ln -s "$REPO_ROOT/skills/execute/scripts/held/held-lib.sh" "$HP/skills/execute/scripts/held/held-lib.sh"
+# held-lib.sh is sourced and held-body.sh runs as shipped, neither stood in.
+for s in held-lib held-body; do ln -s "$REPO_ROOT/skills/execute/scripts/held/$s.sh" "$HP/skills/execute/scripts/held/$s.sh"; done
 for s in held-read held-open held-check held-mark held-release; do
     printf '#!/usr/bin/env bash\necho "%s $*" >> "%s/calls"\n' "$s" "$FX" > "$HP/skills/execute/scripts/held/$s.sh"
 done
@@ -106,8 +108,12 @@ held_start() {
 }
 # held_pr <name> <state> <draft>: #200 on GitHub, closing #100 from
 # docs/roadmap-100, its head holding the default branch's roadmap; and
-# held-read lists it for #100.
+# held-read lists it for #100. The fleet the start gave the run records it, as
+# the stood-in held-open doesn't.
 held_pr() {
+    (cd "$WD" && . "$REPO_ROOT/skills/execute/scripts/held/held-lib.sh" \
+        && hl_held_json acme/widgets 200 'acme/widgets#100' docs/roadmap-100 held | hl_write "$(koto context get "$S" fleet_id)" held/acme/widgets/200.json) \
+        || bad "the fleet's record holds #200" ""
     db '.prs += [{repo: "acme/widgets", number: 200, title: "Roadmap", body: "Closes #100.", state: $s, isDraft: $d,
             isCrossRepository: false, baseRefName: "main", headRefName: "docs/roadmap-100", headRefOid: $o, author: "coord", editor: null}]
         | .branches["acme/widgets"]["docs/roadmap-100"] = $o | .history["acme/widgets"] = [$m]
@@ -123,12 +129,12 @@ eq "the start goes on to reconcile" reconcile "$(at)"
 from_to take_roadmap roadmap_held_take && from_to roadmap_held_take start_posture \
     && ok "  ... through roadmap_held_take" || bad "  ... through roadmap_held_take" "$(now_at)"
 eq "  ... held-open ran once, on the roadmap's issue and docs/roadmap-100" 1 \
-    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --session $S$")"
+    "$(held_calls "^held-open --issue acme/widgets#100 --branch docs/roadmap-100 --next-name --session $S$")"
 eq "  ... and coord/held.json maps the issue to its pull request" '{"acme/widgets#100":"acme/widgets#200"}' "$(ctx coord/held.json | jq -c .)"
 eq "  ... the detail reads held-taken" held-taken "$(ctx coord/roadmap_held.json | jq -r .verdict)"
 keep_writes
 
-echo "== R2. a yield to another session's pull request declines the run =="
+echo "== R2. a yield to another account's pull request declines the run =="
 held_start r2 Planned
 printf 'yielded_to=acme/widgets#150\nnext=acme/widgets#150 holds acme/widgets#100; take another roadmap\n' > "$FX/open.out"; echo 4 > "$FX/open.rc"
 eq "the start holds at release_roadmap_declined" release_roadmap_declined "$(at)"
@@ -136,6 +142,15 @@ case "$(ctx failure_reason)" in *"acme/widgets#150"*) ok "  ... the reason names
 run_cmd coord/release.json remove
 eq "  ... and once the login is gone ends declined" done_declined "$(at)"
 eq "  ... nothing recorded in coord/held.json" "" "$(ctx coord/held.json | jq -r '.["acme/widgets#100"] // empty' 2>/dev/null)"
+keep_writes
+
+echo "== R2a. a yield to the login's own other session leaves the login assigned =="
+held_start r2a Planned
+printf 'yielded_to=acme/widgets#150\nlogin=keep\nnext=acme/widgets#150 holds acme/widgets#100; take another roadmap\n' > "$FX/open.out"; echo 4 > "$FX/open.rc"
+eq "the start ends declined at once" done_declined "$(at)"
+eq "  ... with no command that removes the login" "" "$(ctx coord/release.json | jq -r '.remove // empty')"
+eq "  ... the login still assigned, recorded as kept" '["coord"] adopted kept' \
+    "$(jq -c '.issues[] | select(.number == 100) | .assignees' "$GH_DB") $(ctx coord/takes.json | jq -r 'map(.action) | join(" ")')"
 keep_writes
 
 echo "== R3. a dispatch passes the held check =="
@@ -172,6 +187,8 @@ eq "  ... the Done commit is on the held branch" "Mark the roadmap done" "$(jq -
 eq "  ... the roadmap reads Done on main once merged" Done \
     "$(jq -r --arg k "main:$(RP_OF r5)" '.files["acme/widgets"][$k]' "$GH_DB" | awk '/^status:/ { print $2; exit }')"
 eq "  ... the pull request ready and merged" "false MERGED" "$(pr200 .isDraft) $(pr200 .state)"
+eq "  ... with a title and a body of its own, closing the issue" "docs(roadmap): mark r5 done 1 1" \
+    "$(pr200 .title) $(pr200 .body | grep -c '^Closes #100\.$') $(pr200 .body | grep -c '^---$')"
 eq "  ... a squash merge pinned to the head" 1 "$(grep -c '^pr merge 200 --repo acme/widgets --squash --match-head-commit ' "$GH_DB.calls")"
 eq "  ... through merge-exec.sh (stood in), once" 1 "$(grep -c "^acme/widgets 200 " "$FX/merge-exec.calls" 2>/dev/null)"
 eq "  ... the record marked merged" 1 "$(held_calls "^held-mark --pr acme/widgets#200 --state merged --session $S$")"
@@ -192,7 +209,7 @@ unset SHIRABE_HELD_PR
 
 echo "== R7. the writes =="
 eq "every write is an assignee edit of coord or the held pull request's own" "" \
-    "$(grep -vE '^issue edit [0-9]+ --repo acme/widgets --(add|remove)-assignee coord$|^pr ready 200 --repo acme/widgets$|^pr merge 200 --repo acme/widgets --squash --match-head-commit [0-9a-f]{40}$|^api --method PUT repos/acme/widgets/contents/docs/roadmaps/ROADMAP-r[0-9]\.md ' "$T/writes")"
+    "$(grep -vE '^issue edit [0-9]+ --repo acme/widgets --(add|remove)-assignee coord$|^pr edit 200 --repo acme/widgets --title docs\(roadmap\): mark r[0-9] done --body-file |^pr ready 200 --repo acme/widgets$|^pr merge 200 --repo acme/widgets --squash --match-head-commit [0-9a-f]{40}$|^api --method PUT repos/acme/widgets/contents/docs/roadmaps/ROADMAP-r[0-9]\.md ' "$T/writes")"
 eq "  ... none forced" "" "$(grep -iE 'force|rebase' "$T/writes")"
 
 echo

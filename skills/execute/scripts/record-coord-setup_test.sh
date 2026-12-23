@@ -756,8 +756,8 @@ fi
 (cd "$MOVED" && bash "$SETUP" --reroot-plan --session "$S" --plan docs/plans/PLAN-t.md --store github >/dev/null 2>&1); rc=$?
 [ "$rc" -eq 64 ] && pass "--reroot-plan with another flag exits 64" || fail "reroot usage: rc=$rc"
 
-# --reroot-plan with the old checkout kept: the run's sessions were rebound
-# (koto session rebind) to a new clone of the same coordination branch while
+# --reroot-plan with the old checkout kept: the run's sessions were set to run
+# (koto session update --execution-dir) in a new clone of the same coordination branch while
 # the first checkout stayed on disk, so the recorded PLAN still exists.
 # plan_abs moves only when the session's execution_dir is the new checkout and
 # the old PLAN is the same file at the same commit; every other case keeps it.

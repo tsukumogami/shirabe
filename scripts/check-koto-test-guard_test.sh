@@ -330,6 +330,22 @@ case "$(cat "$MARK"):$LEFT" in
     *) bad "its own trap ... EXIT: the guard's directory is left in TMPDIR" "mark=$(cat "$MARK") left=$LEFT" ;;
 esac
 
+echo "== a push from a suite =="
+# The suite's own git, over a local bare repository and a remote on a host.
+PUSHED=$(
+    . "$REPO/scripts/lib/koto-test-guard.sh" || exit 1
+    D="$KOTO_TEST_GUARD_DIR/push"
+    mkdir "$D" && cd "$D" || exit 1
+    git init -q --bare origin.git && git init -q -b main clone && cd clone || exit 1
+    git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m start
+    git push -q ../origin.git main 2>/dev/null && echo local-pushed
+    for u in https://example.invalid/o/r.git ssh://git@example.invalid/o/r.git git@example.invalid:o/r.git; do
+        git push -q "$u" main 2>&1 | grep -c "transport .* not allowed"
+    done
+)
+[ "$PUSHED" = $'local-pushed\n1\n1\n1' ] && ok "a suite's git pushes to a local path and to no host" \
+    || bad "a suite's git pushes to a local path and to no host" "$PUSHED"
+
 echo "== deliver-open_test.sh =="
 run outside "$BIN:$SYS" "$T/tmp" "$REPO/skills/deliver/scripts/deliver-open_test.sh"
 stopped "koto resolving its store elsewhere: deliver-open_test.sh stops"

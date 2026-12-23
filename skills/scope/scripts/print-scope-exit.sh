@@ -13,7 +13,11 @@
 #                                                 full-run, executed, or error
 #   step=<step>                                   error only
 #   next=<command>                                full-run (and a refusal that
-#                                                 names where to go instead)
+#                                                 names where to go instead);
+#                                                 a full-run's /execute command
+#                                                 ends with --fleet=<id> when
+#                                                 held pull requests are on and
+#                                                 --session names the run
 #   pr=<url>                                      intent runs only
 #   question=<identity>                           waiting only
 #   pr_state=<merged|open>                        executed only
@@ -61,6 +65,8 @@
 set -uo pipefail
 
 PROG=print-scope-exit
+SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 64
+TOP="$SELF_DIR/../../.."
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_PR_URL='^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*$'
@@ -187,6 +193,21 @@ closing_line() {
         printf 'These items can start once the PLAN is on the default branch.\n'
     fi
 }
+
+# With held pull requests on, /execute finds the pull request this run
+# published only as a session of the same fleet, so the command carries the
+# fleet id. It is local state, printed to the person at the terminal, and goes
+# into nothing on GitHub.
+case "$STATE:$NEXT" in
+    done_full_run:/execute*|done_republished:/execute*)
+        if [ -n "$SESSION" ] && [ "$("$BASH" "$TOP/scripts/held-setting.sh" </dev/null 2>/dev/null)" = held=on ]; then
+            FLEET=$("$BASH" "$TOP/scripts/fleet-id.sh" get "$SESSION" </dev/null 2>/dev/null) || FLEET=""
+            if [[ "$FLEET" =~ ^fleet_id=[0-9a-f]{32}$ ]]; then
+                NEXT="$NEXT --fleet=${FLEET#fleet_id=}"
+            fi
+        fi
+        ;;
+esac
 
 case "$STATE" in
     done_full_run|done_republished)

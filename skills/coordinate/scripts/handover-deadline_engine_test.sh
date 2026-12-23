@@ -211,7 +211,8 @@ lane_ask() {
 # lists it there.
 # lane_follows: koto lists a question to the old run's anchor at the new run,
 # so the opener can carry it, only after 0.54.1 (coordinate-open.sh,
-# carry_questions); koto's minimum, 0.49.0, carries none.
+# carry_questions); koto's minimum, 0.59.1, does, so only an older koto run
+# locally takes the other branch below.
 lane_follows() {
     koto version 2>/dev/null | awk '{ split($2, v, "."); exit !(v[1] > 0 || v[2] > 54 || (v[2] == 54 && v[3] > 1)) }'
 }

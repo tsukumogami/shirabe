@@ -241,7 +241,7 @@ if [ -n "$CHILD_PLAN_DOC" ] && [ -n "$PARENT" ]; then
     if [ -z "$PARENT_DIR" ]; then
         PARENT_DIR=.
     elif [ ! -d "$PARENT_DIR" ]; then
-        die 2 "$PARENT is bound to $PARENT_DIR, which no longer exists; rebind it to its checkout (koto session rebind) and start the round again"
+        die 2 "$PARENT is bound to $PARENT_DIR, which no longer exists; point it at its checkout (koto session update $PARENT --execution-dir <checkout>) and start the round again"
     fi
     (cd "$PARENT_DIR" && koto context exists "$PARENT" plan_abs >/dev/null)
     case $? in
