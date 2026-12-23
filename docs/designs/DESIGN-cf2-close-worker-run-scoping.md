@@ -123,8 +123,8 @@ plan's, except the worker's side, which shares no file with it.
   their exit codes. A script finishes when rerun.
 - It holds on koto 0.60.0 as well as on the minimum, since hosts upgrade at
   different times.
-- A run started on an earlier release (0.75.0, 0.76.0) resumes on the one
-  that carries this.
+- A run started on an earlier release (0.75.0, 0.76.0, 0.76.1) resumes on the
+  one that carries this.
 - The origin hold keeps its job for results that claim work.
 
 ## Considered Options
@@ -148,7 +148,7 @@ an evidence field shares nothing with them.
 
 Key assumptions:
 
-- The states keep the shape they have on main at v0.76.0. A template that
+- The states keep the shape they have on main after v0.76.1. A template that
   changes before this is built changes the counts, not the approach.
 
 #### Chosen: one `unit_ended` terminal, reached by a directed transition
@@ -375,7 +375,7 @@ These things still go when an instance is removed, each for a stated reason:
 | commits whose changes are on the default branch | niwa compared the content with GitHub's current default branch |
 | commits on a branch GitHub has now, with an open pull request or none | niwa read the branch from GitHub, and nothing there is about to delete it |
 | commits a release names | a person made the release. niwa checked that a merged pull request's head holds them, unless the person recorded it as unchecked |
-| the job files: `state.json`, `timeline.jsonl` and the job's `tmp/` | the pass copied them to the archive first and checked its manifest. Any other file in the job's directory isn't copied; niwa's rule on job scratch, below, decides it. The transcript and the koto sessions stay where they are, and are archived too |
+| the job files: `state.json`, `timeline.jsonl` and the job's `tmp/` | the pass copied them to the archive first and checked its manifest. A file written anywhere else in the job's directory isn't copied, and goes with the job unless niwa counts it as unique (below). The transcript and the koto sessions stay where they are, and are archived too |
 | build trees in the job's `tmp/` (cargo targets, `node_modules`) | they can be built again, and the archive's `SKIPPED` lists each |
 
 A commit on a branch whose pull request was closed unmerged isn't in the
@@ -390,16 +390,26 @@ because niwa's rule doesn't count them as unique:
   the patterns the workspace declares disposable, inside a clone and outside
   every clone alike;
 - files git ignores, by the repository's rules or by the clone's own
-  `info/exclude`, unless the workspace sets `ignored_files = "unique"`;
+  `info/exclude`, unless the workspace sets `ignored_files = "unique"` or niwa
+  can't read the workspace's settings;
 - build trees in a clone: a directory the workspace declares as one, or an
   ignored directory with a `CACHEDIR.TAG`, whatever `ignored_files` says;
 - files niwa's own setup generated that nobody has changed since, and the ones
   niwa takes as its own by name or place, such as its entries under `.niwa/`;
-- the job's scratch directory, unless the workspace sets
-  `job_scratch = "unique"`, a handoff brief may be in it, or niwa can't read
-  the workspace's settings;
+- every file in the job's directory, in `tmp/` or not, unless the workspace
+  sets `job_scratch = "unique"`, a handoff brief may be in it, or niwa can't
+  read the workspace's settings. `state.json` and `timeline.jsonl` at its top
+  go in any case, as Claude Code's own. The pass has archived those two and
+  `tmp/`, so what is lost is a file written elsewhere in that directory;
+- a loose file in the instance, outside every clone, that niwa's keep record
+  names. A reap moves such a file to niwa's kept set first, but the teardown
+  removes with `niwa cleanup`, which moves nothing. One named in the job's
+  directory does hold the instance;
 - commits only a reflog still reaches, as after an amend or a reset. niwa
   doesn't judge these, so they have no class.
+
+A path a person released with `niwa discard` still holds the instance here,
+since `niwa cleanup` doesn't read that record.
 
 A pattern the workspace lists as unique wins over the class a path would
 otherwise get. It has to match the path niwa looks at, and niwa takes some
@@ -689,6 +699,7 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   `lib_ended`, the cap, and how they read. The last keeps a phase list of its
   own and reads one it doesn't know as `executing`, not verified.
   `scripts/reconcile-pass.sh`: phases for rows written by an earlier release.
+  `scripts/quiet-check.sh`: skips a row for which `lib_ended` is true.
   `scripts/state-confirm.sh`, `scripts/state-stored-set.sh`: `phase_before`.
 - `scripts/dispatch-worker.sh`: a replacement's phase, and the
   identity it replaces kept.
@@ -852,9 +863,9 @@ after fixing what a defect named.
 | Outcome | Row | Report item | Named again when |
 |---|---|---|---|
 | done | removed | none | never |
-| live (the job still runs) | phase unchanged | none | the job has finished |
-| niwa couldn't check, first and second time | phase unchanged | none | ten minutes later |
-| niwa couldn't check, third time | `kept` | one | niwa stops listing the instance |
+| live (a job is shown to be running) | phase unchanged | none | the job has finished |
+| niwa or the pass couldn't check, first and second time | phase unchanged | none | ten minutes later |
+| niwa or the pass couldn't check, third time | `kept` | one | niwa stops listing the instance |
 | niwa keeps the instance | `kept` | one | niwa stops listing the instance |
 | any other defect | `kept` | one | niwa stops listing the instance |
 | stop refused | `kept` | one | the worker goes from alive to not alive |
@@ -869,7 +880,8 @@ Two files in the run's context are keyed by the instance's name, made safe
 for a key, and not by the unit. `coord/teardown_retry/<instance>.json` is
 `teardown-ask.sh`'s count of answers niwa couldn't give.
 `coord/teardown_unchecked/<instance>.json` is `teardown-pass.sh`'s own count
-of passes that couldn't read what a clone holds. Both stay, each with its own
+of passes that couldn't read what a clone holds. The cancel step's failed
+reads count there too. Both stay, each with its own
 limit of three, and "third time" in the table above means either one. The
 retry file also gains the time of the last attempt and of the last stop, and
 whether the worker was alive, and its instance listed, at the last attempt.
@@ -925,19 +937,62 @@ first cancel:
 `archive_check` alone proves only that the files the manifest lists are there.
 An archive that never copied the run passes it. So the last fact is read for
 each run: one with no copy in the manifest isn't cancelled and gets a `Run not
-cancelled:` entry that says the archive doesn't hold it, and the pass goes on
-with the others.
+cancelled:` entry that says the archive doesn't hold it. The pass still
+cancels the others. Then that dispatch's part ends as a check that couldn't be
+made, and niwa isn't asked: if it were, the instance could go and the run
+would read `running` for good. The next pass copies the koto sessions again
+before it cancels, so it normally finds the copy. The entry is written once
+for a run, however many passes meet it.
 
 A job state that can't be read is unknown, never clear. Today
 `wj_jobs_clear` reads one as clear: it finds the job files with a `grep` whose
-errors are dropped, and it returns 0 when there is no jobs directory. Now a
-`state.json` it can't read, or a jobs directory that is missing or can't be
-listed, makes it return 2. Its callers (this pass, the handoff seal and the
-reconcile check) already take a 2 as a read that failed. The change is in the
-scan it shares with `wj_jobs_finished`, which then returns 2 as well. With no
-jobs directory it returns 1 today, and its callers treat the two alike. With one
-paired job finished and another's `state.json` unreadable it returns 0 today,
-so such a worker no longer counts as finished until the file can be read.
+errors are dropped, and it returns 0 when there is no jobs directory. Now it
+returns 2 when the jobs directory is missing or can't be listed, and when a
+`state.json` that may be this worker's can't be read, which is found by
+reading each file, not by its mode. Whose it may be is told
+without its contents. A job's directory is named after the first characters of
+its session id, and `claude agents --json --all` gives each job's session id,
+name and directory. The file may be this worker's when:
+
+- the directory's name is the verdict's job id, which the pass hands in, or
+  starts the kept session id, which is all the handoff seal and the reconcile
+  check have;
+- the list gives that job the worker's session name, or, with no name kept, one
+  that matches the topic;
+- the list puts that job's working directory inside the instance.
+
+Any other unreadable file is taken as another job's. The pass names it in its
+output and goes on, so one damaged file never stops the cancels of every unit.
+A file whose job isn't in the list at all is treated that way too: Claude Code
+lists every job that has a process, which the pass's second read relies on
+already. The list is read only when a job pairs or a file can't be read, and
+when it is needed and can't be read, the answer is 2.
+
+`wj_jobs_clear` also returns 1 for two different things today: a job that is
+running, and one it can't place. Now 1 means that one of the worker's jobs has
+a live process, whatever else can't be read, and everything it can't tell is
+2: a state it doesn't know, two session names matching the topic, or a file
+that reads `working` with no process, as a crash leaves. Read as running, that
+last one would come back as `live` on every pass and never be reported. The
+pass's own look at a listed worker's job keeps its reading of `working`, since
+the handoff seal has just refused that state as a defect.
+
+The scan is shared with `wj_jobs_finished`, whose callers treat 1 and 2 alike
+and whose answers stay as they are but for one. A worker with one finished job
+and another whose file can't be read counts as finished today, and no longer
+does until the file can be read.
+
+For a removed worker the handoff seal calls `wj_jobs_clear` before the pass
+does. Today it refuses on 1, which makes a running job a defect, and stops
+with a failed read on 2, which leaves `teardown_handoff` with no way out but a
+tick that reads the same again. Now it seals the unit as ready on either and
+skips its later looks for a job, and the pass decides, since the pass has
+`live` and the count of three. Nothing is removed on that path, and the pass
+cancels nothing until it has read the jobs itself. The seal used to be what
+showed that no job was running before the row could leave, so for a removed
+worker the pass's `check` and `confirm` now ask for a 0 from `wj_jobs_clear`
+too. The reconcile check reports a 1 as not confirmed and a 2 as not verified,
+as today, and goes on.
 
 niwa's listing isn't a source for the third. Its rows say an instance
 exists. Two fields say something about whether the session runs, and neither
@@ -950,11 +1005,29 @@ object. `state` tells only an instance half made, being made or half removed.
 A listed instance is therefore no sign of a live worker. There is no log of dispatches to read for the first either; the kept
 identity is the only trace.
 
-One of the first four facts that is false, missing or can't be read cancels
-nothing and ends that dispatch's part of the pass, with niwa not asked. A job
-found running, at either read, ends it as `live`, so the phase is unchanged and
-nothing is queued. Any other ends it the way an unreadable listing ends the pass
-today, as a defect. So does a session listing that fails as a whole, whatever else is
+When one of the first four facts doesn't hold, nothing is cancelled, niwa
+isn't asked, and that dispatch's part of the pass ends in one of three ways:
+
+- a job shown to be running ends it as `live`, so the phase is unchanged and
+  nothing is queued. That holds wherever `run --cleanup` finds one, the checks
+  at the start of the pass included, which refuse today for a removed worker.
+  A job that is only listed for the instance, when the verdict says there is
+  none, still refuses, since the verdict is out of date;
+- a read of the cancel step that failed (the jobs, the list of them, koto's
+  session listing as a whole) is a check that couldn't be made, and so is a 2
+  from `wj_jobs_clear` for a removed worker at the start of the pass. It counts
+  in `coord/teardown_unchecked/<instance>.json`: tried again ten minutes later,
+  and a defect the third time. A removed worker's verdict has `-` for the
+  instance's name, so every file kept per instance, the retry and the defect
+  files among them, is then keyed by the last part of its path. The other
+  reads at the start of the pass refuse as they do today;
+- a fact that is false or missing (another worker's identity, a unit still
+  open, an archive that doesn't match its manifest) is a defect at once.
+
+In all three niwa gave no reason, so the entry and the report item give the
+pass's own: the fact, and the file or command that failed.
+
+A failed session listing does so whatever else is
 known. A fact does so only when there is a run to cancel. A missing
 dispatch id is the case that matters: the
 first fact can't hold without one. When koto lists no running run in the
@@ -1015,8 +1088,14 @@ a running one is left to the cancel step's own checks.
 
 The reason is one of `worker gone`, `worker stopped`, `no close within 10
 minutes`, `worker could not end it`, `worker not reachable`. When koto refuses, the
-entry is `Run not cancelled: <run>; <koto's message>` and the pass goes on,
-unless it refuses because the run is already cancelled (below).
+entry is `Run not cancelled: <run>; <koto's message>`, written once, unless the
+run turns out to be over already (below). The pass cancels the other runs.
+Then, if koto still reads the refused run as going, that dispatch's part ends
+as a check that couldn't be made, with niwa not asked, as for a run the
+archive lacks: after the third pass the row reads `kept` and the report names
+the run. If koto can't read or locate it, it is treated like a run listed as
+unreadable, and niwa is asked. For a removed worker there is no instance left
+to hold, so the entry is all: the pass finishes and the row leaves.
 
 **A second pass over the same archive.** A pass that runs again reuses a
 whole archive and copies the koto sessions over the old copies, so today the
@@ -1033,8 +1112,12 @@ naming it gets one:
   shows;
 - with no mark and archived as running, `Run cancelled elsewhere:`.
 
-When koto refuses because the run is already cancelled, the entry is
-`Run cancelled elsewhere:` instead of `Run not cancelled:`. A cancel by someone else that falls between
+koto exits 2 both for a run already cancelled and for one that has finished,
+and it refuses a run that was cancelled and then rewound, which it lists as
+running. So after a refusal the pass reads the run's status again. A run that
+reads `cancelled` gets `Run cancelled elsewhere:`, one that has finished gets no
+entry, and any other gets `Run not cancelled:` with koto's message, and the
+pass goes on as said above. A cancel by someone else that falls between
 the mark and a cut would be put down to this manager. koto's log names no
 caller, so that narrow case is accepted.
 
@@ -1048,6 +1131,16 @@ manager appends `Run cancelled elsewhere:
 <unit>; run <run>; origin not the worker` (`origin not checked` when no
 harness id was kept) or `Run ended early: <unit>`, queues one
 report item, and leaves the row as it was.
+
+**The quiet check.** `quiet-check.sh` skips a row today only when it holds a
+verified head and no open pull request. A unit closed as `ended` or `handled`
+seldom does, and neither does the same row once it reads `kept`. It would be
+swept as a silent worker: a status message first, then the `failure` state,
+whose two ways on send the work out again or raise a decision about a unit
+that is over. So the check also skips every row for which `lib_ended` is true.
+Asking such a worker to close its run has its own ten-minute bound. A
+`worker-gone` row is still swept, as it is today: its unit is open, and sending
+a replacement is one of its two ways on.
 
 **Row phases.**
 

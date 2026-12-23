@@ -291,9 +291,16 @@ outcome it serves.
   reached it: the archive holds what survived, and a run koto can still
   read is cancelled the same way. It holds too for a worker Claude Code
   lists no job for: no transcript is looked for, and its koto runs are
-  archived before the cancel like any other worker's. A run koto lists but
-  can't read, or knows only from another host, isn't cancelled. The record
-  says so and the removal goes on to niwa's answer.
+  archived before the cancel like any other worker's. Three kinds of run
+  aren't cancelled, and the record names each. When koto can't read or locate
+  the run, or knows it only from another host, the removal goes on to niwa's
+  answer. When the archive holds no copy of the run, niwa isn't asked: the next
+  pass archives the run first and then cancels it. When koto refuses the
+  cancel and still reads the run as going, niwa isn't asked either, and after
+  three such passes R14 applies. For a worker already removed there is no
+  instance to hold, so the record names the run koto refused and the unit's row
+  leaves. So niwa is never asked while koto shows a run
+  of the instance as going, except one koto can't read.
 - **R7** (O3). The manager's cancel never removes a run: koto still lists
   the run afterwards, as cancelled, and its log is readable. The removing
   form of koto's cancel is not a step of the workflow.
@@ -339,20 +346,22 @@ outcome it serves.
   record keeps the refusal's message, R15's report item is written, and the
   run leaves the teardown step.
 - **R14** (O5, O6). When niwa answers that the instance is held and the
-  pass's own acts and second ask don't clear it, or niwa can't check it on
-  three passes in a row, or the pass ends in a defect, the record entry for
-  that outcome carries niwa's reason: the reason and detail of each blocker
-  niwa named, quoted as data.
+  pass's own acts and second ask don't clear it, or niwa or the pass can't
+  check it on three passes in a row, or the pass ends in a defect, the record
+  entry for that outcome carries niwa's reason: the reason and detail of each
+  blocker niwa named, quoted as data. When the pass ended before it asked
+  niwa, the entry carries the pass's own cause instead.
 - **R15** (O5). Each outcome in R13 and R14 puts one item in the manager's
   next report to its escalation target: the session that dispatched it, or
   the person who started a manager nothing dispatched. The item names the
-  unit, the worker, the step that didn't finish and niwa's reason or the
-  hook's message. One item is queued per unit and cause: a later pass that
+  unit, the worker, the step that didn't finish and niwa's reason, the
+  pass's own cause or the hook's message. One item is queued per unit and cause: a later pass that
   meets the same outcome adds no second item, and the item leaves the queue
   when a report delivers it.
 - **R16** (O5). No outcome in R13 or R14 raises a question, opens a hold or
   waits on an answer, whether the escalation target is a session or a
-  person. The manager's next pick runs as if the teardown had finished.
+  person. A worker whose unit has ended is never chased for being silent
+  either, so its unit isn't sent out again. The manager's next pick runs as if the teardown had finished.
 - **R17** (O5, O6). After any outcome in R13 or R14 for an ended unit, the
   worker no longer counts against the cap, and the manager dispatches its next unit when one
   is ready and a slot is free. This holds for a worker whose stop was
@@ -363,9 +372,12 @@ outcome it serves.
   commit that exists nowhere else keeps its instance, on the unit's own
   branch as much as off it, and the manager's opinion that it is scratch
   changes nothing. What exists nowhere else is niwa's to tell, and what it
-  clears without counting it as unique is under Known Limitations. Before its second ask the manager may save work to
-  GitHub: push commits, or commit and push changed tracked files and the files
-  the unit's record names.
+  clears without counting it as unique is under Known Limitations. Before its
+  second ask the manager may save work to GitHub: push commits, or commit and
+  push changed tracked files and the files the unit's record names. It may
+  also stop the unit's own session, and try a release for commits a merged
+  pull request holds. A release lets those commits go rather than saving them,
+  and niwa takes one only from a person's own shell.
   The instance stays on disk and its row stays in the record, marked as
   kept, until a later pass or niwa's own removal clears it.
 - **R19** (O5, O6;
@@ -585,7 +597,12 @@ if it has one, is left open.
 - [ ] AC7b (R6). Test. A worker Claude Code lists no job for, with a run
   partway, has its koto runs archived with a complete manifest and then
   cancelled. A run koto reports as unreadable is not cancelled, the record
-  names it, and niwa is still asked.
+  names it, and niwa is still asked. A run the archive holds no copy of is not
+  cancelled, the record names it, and niwa isn't asked on that pass. The same
+  holds for a run whose cancel koto refuses while it still reads it as going.
+- [ ] AC7c (R16). Test. A unit recorded as ended, with an open pull request or
+  with none, and the same unit once its instance is kept, is never found
+  silent, however long its worker says nothing.
 
 **A cancellation by someone else (O3)**
 
@@ -629,8 +646,8 @@ if it has one, is left open.
   shows exactly one of the four runs as `cancelled`: the third worker's. A
   worker removed while its run is partway (AC7a) isn't one of the four. Its
   run is cancelled too, and rightly, so with it here the count would be two
-  and would no longer show that the manager cancels only where a session is
-  gone and its run isn't finished. It has a check of its own.
+  and would no longer show that the manager cancels only where a worker is
+  stopped or gone and its run isn't finished. It has a check of its own.
 
 **A teardown that fails (O5, O6)**
 
@@ -727,15 +744,17 @@ if it has one, is left open.
 
 **The change itself**
 
-- [ ] AC29 (R29). A manager run started on 0.76.0 with a unit at its
-  teardown step resumes on the new release and finishes that teardown.
+- [ ] AC29 (R29). A manager run started on the release before this one
+  (0.76.1 as this is written) with a unit at its teardown step resumes on the new release and finishes that teardown.
 - [ ] AC30 (R30). Test. The change adds, and CI passes with niwa absent, a
   named test for each of: a worker workflow state that can't reach the new
   ending (one per workflow, failing when a state is added without it); a
   worker that answers it can't end its run (R5); a worker with no request
   leg whose close is read from koto's listing (R4); a run already cancelled
-  left as it is (R1); two running runs in one
-  instance, one already finished (R1, R6); a stop niwa refuses (R13); niwa
+  left as it is (R1); a session koto keeps for its own bookkeeping left alone
+  (R1); two running runs in one
+  instance, one already finished (R1, R6); a unit sent out more than once,
+  each worker torn down for its own runs (R8); a stop niwa refuses (R13); niwa
   unable to check on three passes, and a pass ending in a defect (R14); a
   unit landed on the listed path never reading as executing (R22); an
   instruction to close a unit from a sibling session, and the manager
@@ -798,12 +817,17 @@ if it has one, is left open.
     the like) and files matching a pattern the workspace declares disposable,
     inside the clones as well as outside them, tracked files excepted;
   - files git ignores, unless the workspace sets ignored files to count as
-    unique;
+    unique or niwa can't read the workspace's settings;
   - build trees, files niwa's own setup generated that nobody changed, and
     files niwa takes as its own by name or place;
-  - the job's scratch directory, unless the workspace sets it to count as
-    unique, a handoff brief may be in it, or niwa can't read the workspace's
-    settings.
+  - every file in the job's directory, unless the workspace sets job scratch
+    to count as unique, a handoff brief may be in it, or niwa can't read the
+    workspace's settings. The teardown's archive has a copy of the job's
+    `tmp/` and of the two files Claude Code keeps at the top, and of nothing
+    else there: a file a worker writes elsewhere in that directory is lost;
+  - a loose file outside every clone that niwa's keep record names. niwa's
+    own reap moves it to safety first, and the command the teardown uses
+    doesn't.
 
   A path that matches a pattern the workspace lists as unique is unique
   whatever else it matches, so a worker's file that matters and falls in one

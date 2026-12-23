@@ -78,7 +78,8 @@ anyone.
 
 ## Issue Outlines
 
-A path marked (new) under Files doesn't exist on main yet. Each script that is new gets a
+"The latest release" in a criterion is the one that is out when the issue is built: v0.76.1
+as this is written. A path marked (new) under Files doesn't exist on main yet. Each script that is new gets a
 `_test.sh` beside it, new as well. A new suite has to be started by a macOS job or have a
 row in `scripts/ci/macos-exemptions.tsv`, or `scripts/check-macos-suites.sh` fails.
 
@@ -106,14 +107,15 @@ manager's side reads this.
   niwa still lists the worker
 - [ ] With a cap of one, one ended unit whose worker is still listed, and one ready
   unit, the pick facts say a slot is free
-- [ ] A row written by v0.76.0 that reads `executing` but holds the merged pair, or
+- [ ] A row written by the latest release that reads `executing` but holds the merged pair, or
   whose unit has an off-path closing entry later than its last dispatch, gets its phase
   on the first reconcile. One dispatched again after that entry keeps `executing`
 - [ ] A row whose `scoping` or `scoping-ahead` is replaced by `landed`, `ended`, `kept` or
   `worker-gone` keeps the old phase as `phase_before`, also through a second change. One
   whose execution is sent moves to `executing` and keeps none.
   With it, a landed scoping with no follow-up row still waits at `record`, and a holding
-  update after the landing keeps the follow-up row. `kept` and `worker-gone` have no
+  update after the landing keeps the follow-up row. So does one after an off-path `ended`
+  over `scoping-ahead`, which `state-stored-set.sh` doesn't test for today. `kept` and `worker-gone` have no
   writer in this issue, so their cases hand the row over with
   `state-holding.sh --row-file`: a row at `scoping` is replaced by one at `kept`, and one at
   `scoping-ahead` by one at `worker-gone`, and each reads its old phase as `phase_before`.
@@ -127,6 +129,11 @@ manager's side reads this.
   refuses one it doesn't list. The progress view has words for each, and the state-key
   reference describes each. Issue 2 is the first to write `worker-gone`, and issue 5 the
   first to write `kept`
+- [ ] `quiet-check.sh` skips a row for which `lib_ended` is true. Its suite sweeps twice,
+  each more than 30 minutes after the last activity, over an `ended` row with an open pull
+  request, an `ended` row with none, and a `kept` row, none of them holding a verified head
+  with a blank pull request cell, and each gives `quiet-none`. All three are found silent
+  without the change. A `worker-gone` row is still found silent
 - [ ] Row C152 of `rule-coverage.tsv` quotes the state-key reference's list of phases word
   for word, so it changes in the same commit as the list, and `rule-coverage_test.sh`
   passes
@@ -135,7 +142,7 @@ manager's side reads this.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
+**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/quiet-check.sh`, `skills/coordinate/scripts/quiet-check_test.sh`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
 
 ### Issue 2: feat(coordinate): a gone worker's unit reaches the off-path exit on one prompt
 
@@ -191,12 +198,14 @@ explaining what happened. Covers
 - [ ] The handoff seal and the pass take a handoff link on an open pull request the entry
   names, and `handoff none` for a stopped worker whose unit has neither an issue nor a
   pull request
-- [ ] An entry written by v0.76.0, with no `left open:` field, reads as `none`
+- [ ] An entry written by the latest release, with no `left open:` field, reads as `none`
 - [ ] When the exit refuses and niwa no longer lists the worker, as when a pull request or
   a branch can't be read, the row reads
   `worker-gone` and one entry gives niwa's reason, each read that failed, and the two ways
   on: settle it or
-  send a replacement. A second prompt with the same facts adds no entry; a changed fact
+  send a replacement. With `worker-gone` over `scoping-ahead`, `lib_link_merge_frees` reads
+  `phase_before`, so a merged link doesn't mark the row `merged` in the pick facts, as it
+  doesn't today at `scoping-ahead`. A second prompt with the same facts adds no entry; a changed fact
   adds one
 - [ ] A refusal that writes a `Unit waits:` entry (a gone worker, or a hand merge with the
   worker listed) comes out as `unit-waits` with its reason, is stored under the visit's key
@@ -249,13 +258,14 @@ explaining what happened. Covers
   gone worker with an open pull request
 - [ ] `wait` stays under its ceiling. To make room, the paragraph "A usage-limit stop is
   not a pause" (520 bytes) and "Handing over" (361) move to the loop reference and leave
-  one line each
+  one line each. The eval description `a-usage-limit-stop-is-not-a-pause` is read against
+  the moved text and points at it
 
 **Dependencies**: Blocked by <<ISSUE:1>>, <<ISSUE:11>>
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-due.sh` (new), `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/unit-due.sh` (new), `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/pick-facts.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 3: fix(coordinate): a leg resolved by someone else's cancel doesn't wait on the owner
 
@@ -294,7 +304,7 @@ result already takes. Resolves
   session
 - [ ] The loop reference lists code 6 beside the others
 - [ ] After the last merge of main the compatibility number is main's plus one, and a
-  manager run opened on v0.76.0 resumes at its waiting state
+  manager run opened on the latest release resumes at its waiting state
 - [ ] A search of this pull request's files, commit messages, title and body finds no name, link or
   path of a private repository, no real session's name and no person's name
 
@@ -343,7 +353,7 @@ each is in, at an end state koto lists as finished and no parent takes for succe
 - [ ] The five diagrams are regenerated, or leave the new edges out and say so in one
   line, and `references/template-waits.tsv` has a row for `unit_ended` in each of the
   five templates
-- [ ] A run started on v0.76.0 of each template still resumes
+- [ ] A run of each template started on the latest release still resumes
 
 **Dependencies**: None
 
@@ -373,8 +383,9 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
   niwa couldn't check on three passes in a row; a pass that ends in a defect; a refused
   stop; the manager's own `kept`. `lib_ended` is true for it and it doesn't count
   against the cap
-- [ ] After the first and the second pass niwa couldn't check, and after a pass that finds
-  the job still running, the phase is unchanged and no item is queued
+- [ ] After the first and the second pass that niwa or the pass itself couldn't check, and
+  after a pass that finds a job running, the phase is unchanged and no item is queued. An
+  entry for a pass that ended before niwa was asked gives the pass's own cause
 - [ ] `coord/teardown_retry/<instance>.json`, keyed by the instance's name as today, holds,
   besides the count, the time of the last
   attempt, the time of the last stop, and whether the worker was alive at the last
@@ -471,8 +482,11 @@ can't, or when ten minutes are up.
 - [ ] `references/template-waits.tsv` has a row for `close_run`, and the diagram shows it
 - [ ] `wait` stays under its ceiling. To make room, the paragraph that begins "After
   writing a pause, send each live worker it holds the pause line" (1555 bytes) moves to
-  the loop reference and leaves one line that names the pause line, the resume line and
-  where they are described
+  the loop reference. The line left behind names the pause line and the resume line, and
+  says to read the reference before acting on a pause or a resume, since the ticks, the
+  go-aheads and the Work rows are described there. The eval description
+  `a-scheduled-pause-holds-dispatch-and-merge` is read against the moved text and points
+  at it
 
 **Dependencies**: Blocked by <<ISSUE:2>>, <<ISSUE:3>>, <<ISSUE:4>>, <<ISSUE:5>>
 
@@ -500,23 +514,53 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   dispatched the worker (the identity kept on the row, in `coord/unit_dispatches/` or a
   leg key's dispatch id); the unit has ended (`lib_ended`); no session of the worker is
   running (Claude Code's job list and each job's `state.json`); the archive matches its
-  manifest. With a run still going, niwa isn't asked for that dispatch either. A job found
-  running ends the pass as `live`, with the phase unchanged and nothing queued, also when it
-  is a second job in the instance; the other failures end it as a defect. One case has a unit
-  that is still open with its run going. A worker niwa still lists, whose job has finished, has its run cancelled:
+  manifest. With a run still going, niwa isn't asked for that dispatch either. That
+  dispatch's part of the pass ends as the DESIGN says, each with a case: `live` for a job
+  shown to be running, with the phase unchanged and nothing queued, also for a second job in
+  the instance and for a removed worker's; a read of the cancel step that failed is tried
+  again and becomes a defect on the third pass in a row; a false or missing fact is a defect
+  at once. The reads at the start of the pass refuse as today, but for a removed worker's
+  jobs, so w7 and w8 of `teardown-three_test.sh` don't change. One case has
+  a unit that is still open with its run going. A worker niwa still lists, whose job has finished, has its run cancelled:
   niwa's listing says the instance exists, not that its session is live
-- [ ] The manifest's line for the run's own copy, under `koto/<run>/`, is read for each run:
-  one without it isn't cancelled, and the others are
-- [ ] With two runs still going and only one of them in the manifest, that one is cancelled
-  and the other gets `Run not cancelled:` with the archive as the reason
-- [ ] `wj_jobs_clear` returns 2, not 0, for a job's `state.json` it can't read and for a jobs
-  directory that is missing or can't be listed, one case each. Nothing is cancelled then.
-  The change is in the scan it shares with `wj_jobs_finished`, whose case with no jobs
-  directory goes from 1 to 2, with a new case where one paired job has finished and
-  another's `state.json` can't be read: 0 today, 2 after. A suite whose fixture has no jobs directory gets an empty one
+- [ ] The manifest's line for the run's own copy, under `koto/<run>/`, is read for each run.
+  With two runs still going and only one of them in the manifest, that one is cancelled and
+  the other gets `Run not cancelled:` with the archive as the reason. niwa isn't asked for
+  that dispatch on this pass, which counts as one that couldn't check. A second pass, with the
+  copy made, cancels the run and asks niwa. Two passes that both miss the copy write one entry
+- [ ] `wj_jobs_clear` returns 1 only when a job of the worker has a live process, also with
+  another of its files unreadable. It returns 2, not 0, for a jobs directory that is missing or
+  can't be listed and for a `state.json` it can't read that may be the worker's: one case for
+  each of the DESIGN's three ways to tell. It returns 2, not 1, for a state it doesn't know,
+  for `working` with no process and for two session names matching the topic. Nothing is
+  cancelled on a 2
+- [ ] For a removed worker the handoff seal is ready when `wj_jobs_clear` gives 1 or 2, so two
+  cases of `teardown-handoff_test.sh` are turned round: "removed, gone but a paired job is
+  unfinished" and "removed, gone but the agents read fails with a paired job". On either it
+  doesn't look for a job again, the looks in `no_handoff_checks` included. An engine case for
+  each, one of them with no handoff link, goes from `teardown_handoff` through `destroy` to
+  `record`: a live process ends as `live`, and a missing jobs directory as a check that
+  couldn't be made, then as a defect on the third pass. Neither stays at `teardown_handoff`,
+  and the next pick runs. Two removed workers keep separate counts and separate times of
+  their last attempt, so the ten-minute wait holds for each. The entry of the third pass
+  doesn't say that a removed unit stays on disk
+- [ ] `teardown-pass.sh check` and `confirm` refuse a removed worker's verdict while
+  `wj_jobs_clear` gives 1 or 2, so a `--retire` sent after a `live` pass keeps the row
+- [ ] Two cases with a job that reads `working` and no process change, since that is a 2 now:
+  the message of "gone, but a paired job is unfinished" in `teardown-pass_test.sh`, whose
+  refusal stays, and the unfinished-job case in `reconcile-check_test.sh`, which reads
+  `not_verified`. Each file gains a case with a live process that gives today's answer
+- [ ] An unreadable `state.json` of a job that belongs to someone else changes nothing: the
+  worker's run is cancelled and the output names the file. The case has two units and one
+  damaged file, and both units' runs are cancelled. The unreadable file in these cases is a
+  directory named `state.json`, which can't be read as root either
+- [ ] The answers of `wj_jobs_finished`, which shares the scan, stay as `worker-join_test.sh`
+  has them, with one new case: one paired job has finished, and another that may be the
+  worker's has a `state.json` that can't be read. That gives 0 today and 2 after. A suite whose
+  fixture has no jobs directory gets an empty one where it expects `wj_jobs_clear` to pass
 - [ ] With no dispatch id kept and no run going, that dispatch is archived and niwa is
   asked. With no dispatch id and a run still going, nothing is cancelled, niwa isn't asked,
-  and that dispatch's part ends as one whose facts couldn't be read
+  and that dispatch's part ends as a defect
 - [ ] A worker Claude Code has no job for gets an archive of its koto sessions, with a
   manifest, its digest and a README that says there was no job. Then its run is
   cancelled. With no koto session either, no archive is made and nothing is cancelled
@@ -524,10 +568,12 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   entry with its name. koto's warning about a session it left out because its directory or
   log header can't be read, and the count in
   `excluded_remote_only`, go in the pass's output only. In each case niwa is still asked.
-  A session listing that fails as a whole cancels nothing and ends the pass
+  A session listing that fails as a whole cancels nothing, and counts as a check that
+  couldn't be made
 - [ ] The cancel step belongs to `run --cleanup`, the only form the template runs. The plain
   form of `teardown-pass.sh`, which removes with `niwa destroy` and is there for the suites, is
-  out of scope: it cancels nothing, is never forced, and its cases don't change
+  out of scope: it cancels nothing, is never forced, and its cases don't change but for the
+  message named above
 - [ ] Only runs anchored at the instance's path or below it are taken. A case with a
   sibling directory whose name starts with the instance's name cancels nothing there
 - [ ] Children go first, and the unit's request is abandoned before the first cancel, so
@@ -538,14 +584,18 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   the entry writes the entry once, with the reason in the mark stored before the cancel,
   also when the archive had to be made again. With no mark, a
   run someone else cancelled after it was archived gets `Run cancelled elsewhere:`, once,
-  though the leg may have recorded it already. When koto refuses, the mark is removed, and
-  a refusal because the run is already cancelled writes `Run cancelled elsewhere:`
+  though the leg may have recorded it already. When koto refuses, the mark is removed and the
+  run's status is read again: `cancelled` writes `Run cancelled elsewhere:`, finished writes
+  nothing, and anything else, as for a run that was cancelled and then rewound, writes
+  `Run not cancelled:`. One case for each
 - [ ] After a whole pass that cancelled a run and was then kept, a second pass leaves the
   archived copy of that run as it was, with no cancel event in it
 - [ ] An `anchor` session in the instance isn't cancelled, gets no entry, and doesn't count
   as a session found when the worker had no job
-- [ ] When koto refuses for any other reason, the entry gives koto's message and the pass
-  goes on. With one
+- [ ] When koto refuses and still reads the run as going, one entry gives koto's message, the
+  other runs are cancelled, and niwa isn't asked. After the third such pass the row reads
+  `kept` with one item. When koto can't read or locate the run after refusing, niwa is asked.
+  For a removed worker the entry is written and the row leaves. With one
   run finished and one still going in the same instance, only the second is cancelled
 - [ ] Retiring the unit afterwards doesn't abandon its request a second time
 - [ ] The order [#2843](https://github.com/tsukumogami/shirabe/issues/2843) reports ends
@@ -577,7 +627,7 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   `entry-ceiling_test.sh` allows 8873, and this issue doesn't raise it.
   The exception needs about 130 bytes. To make room, the last sentence of the Director's
   alignment duties goes, the one from "Hold a diverging head until a new head is called" to
-  "name each follow-up and relayed lift in your next report" (about 135 bytes).
+  "name each follow-up and relayed lift in your next report" (143 bytes).
   `references/loop.md` gives the hold and its release already, and the follow-ups in the
   report; this issue adds the relayed lift there if it isn't said. The phrases beside it
   that `rule-coverage.tsv` quotes from `SKILL.md` stay. Measure again before writing, since
@@ -594,7 +644,7 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 
 **Type**: code
 
-**Files**: `scripts/assert-koto-floor.sh`, `crates/shirabe/src/question/koto.rs`, `crates/shirabe/tests/fixtures/question/koto-standin.sh`, `crates/shirabe/tests/question_support/mod.rs`, `crates/shirabe/tests/question_fleet.rs`, `crates/shirabe/tests/question_cli.rs`, `crates/shirabe/tests/question_lifecycle.rs`, `crates/shirabe/tests/question_session.rs`, `crates/shirabe/tests/question_content.rs`, `crates/shirabe/tests/question_slow_reads.rs`, `crates/shirabe/tests/question_typed_answer.rs`, `skills/deliver/requires.tsv`, `references/skill-session-convention.md`, `docs/guides/execute-friction.md`, `docs/guides/question-commands.md`, `skills/decision/scripts/undecided-result_test.sh`, `skills/coordinate/scripts/question-ladder_engine_test.sh`, `skills/work-on/scripts/record-choice_test.sh`, `skills/work-on/scripts/decide-first-gate_test.sh`, `skills/work-on/scripts/decide-first-routes_test.sh`, `skills/coordinate/scripts/worker-join_test.sh`, `skills/coordinate/scripts/handover-deadline_engine_test.sh`, `skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh`, `skills/coordinate/scripts/testdata/takeover-flags.sh`, `scripts/ci/declared-skips.tsv`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `scripts/assert-koto-floor.sh`, `crates/shirabe/src/question/koto.rs`, `crates/shirabe/tests/fixtures/question/koto-standin.sh`, `crates/shirabe/tests/question_support/mod.rs`, `crates/shirabe/tests/question_fleet.rs`, `crates/shirabe/tests/question_cli.rs`, `crates/shirabe/tests/question_lifecycle.rs`, `crates/shirabe/tests/question_session.rs`, `crates/shirabe/tests/question_content.rs`, `crates/shirabe/tests/question_slow_reads.rs`, `crates/shirabe/tests/question_typed_answer.rs`, `skills/deliver/requires.tsv`, `references/skill-session-convention.md`, `docs/guides/execute-friction.md`, `docs/guides/question-commands.md`, `skills/decision/scripts/undecided-result_test.sh`, `skills/coordinate/scripts/question-ladder_engine_test.sh`, `skills/work-on/scripts/record-choice_test.sh`, `skills/work-on/scripts/decide-first-gate_test.sh`, `skills/work-on/scripts/decide-first-routes_test.sh`, `skills/coordinate/scripts/worker-join_test.sh`, `skills/coordinate/scripts/teardown-handoff_test.sh`, `skills/coordinate/scripts/teardown-pass_test.sh`, `skills/coordinate/scripts/reconcile-check_test.sh`, `skills/coordinate/scripts/handover-deadline_engine_test.sh`, `skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh`, `skills/coordinate/scripts/testdata/takeover-flags.sh`, `scripts/ci/declared-skips.tsv`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 8: test(coordinate): one ended unit goes from its last prompt to an empty instance
 
@@ -628,7 +678,7 @@ is what shows the parts agree before anything ships.
   `kept`, one report item, and the second unit dispatched
 - [ ] A fifth, with a live worker that never answers, shows the stop and the cancel after
   the bound, with the clock set by the test, and the record saying why
-- [ ] A manager run opened on v0.76.0 with a unit at `teardown` resumes on this branch
+- [ ] A manager run opened on the latest release with a unit at `teardown` resumes on this branch
   and finishes that teardown. After the last merge of main the compatibility number is
   main's plus one
 - [ ] Every test runs koto in a temporary home with the session backend and bucket
@@ -729,7 +779,7 @@ manager says exactly what is in the way. Covers
 - [ ] With a `shirabe` that has no `ruling`, `unit-handled.sh` closes nothing and names
   the version that has it
 - [ ] After the last merge of main the compatibility number is main's plus one, and a
-  manager run opened on v0.76.0 resumes at its waiting state
+  manager run opened on the latest release resumes at its waiting state
 - [ ] A search of this pull request's files, commit messages, title and body finds no name, link or
   path of a private repository, no real session's name and no person's name
 - [ ] The loop and state-key references describe the route, and a script-graded eval
@@ -977,13 +1027,13 @@ run after each release. The tests named above stand in for them before the merge
 
 | Issue | Acceptance criteria |
 |---|---|
-| 1 | AC25 (the row), AC30 (landed unit) |
+| 1 | AC7c, AC25 (the row), AC30 (landed unit) |
 | 2 | AC23, AC24, AC24a, AC24b, AC25, AC30 (unmerged work of a listed worker) |
 | 3 | AC8, AC9, AC31 (no private names) |
 | 4 | AC10, AC11 (the ending itself), AC30 (states that can't end) |
 | 5 | AC15 to AC17a (the row, the slot and the item), AC19 to AC21, AC19a included, AC30 (refused stop, unable to check, defect) |
 | 6 | AC10 to AC13, AC30 (can't end, no leg), AC31 |
-| 7 | AC1 to AC7b, AC13, AC22, AC30 (already cancelled, two runs), AC31 |
+| 7 | AC1 to AC7b, AC13, AC22, AC30 (already cancelled, bookkeeping session, two runs, sent out twice), AC31 |
 | 8 | AC14, AC29, AC30 (the list as a whole), AC31 (no private names) |
 | 9 | AC26 (the record of the turn) |
 | 10 | AC3a (the owner's word), AC26, AC27, AC28, AC30 (sibling, own judgment), AC31 (no private names) |
