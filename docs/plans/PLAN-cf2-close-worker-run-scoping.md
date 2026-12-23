@@ -153,7 +153,9 @@ explaining what happened. Covers
   worker's unit reads `landed` and the entry names the open one
 - [ ] When the merge doesn't finish the unit, a gone worker's unit reads `ended`, the entry
   and one report item say what was still to come, and `--retire` accepts it: one case for
-  a scoping whose execution was never sent and one for a PLAN still on the default branch.
+  a scoping whose execution was never sent, at phase `scoping-ahead` and at `scoping`, one
+  for a `multi-pr` PLAN still on the default branch and
+  one for a node of a coordinated plan whose coordination pull request is open.
   With the worker listed and no decision, the exit refuses as `not-landed`
 - [ ] The off-path event takes `claim: landed`. With it the exit refuses as `not-landed`
   while a pull request is open or when none merged onto the default branch, also with the
@@ -169,7 +171,8 @@ explaining what happened. Covers
   send a replacement. A second prompt with the same facts adds no entry; a changed fact
   adds one
 - [ ] A refusal that writes a `Unit waits:` entry (a gone worker, or a hand merge with the
-  worker listed) is stored under the visit's key seal, and `record` confirms the entry.
+  worker listed) comes out as `unit-waits` with its reason, is stored under the visit's key
+  seal, and `record` confirms the entry.
   Every other refusal goes back to `wait` with nothing to confirm: one case each for
   `unknown-topic`, an unreadable niwa listing, a listed worker's `open-pr`, and a row that
   already reads `landed`, `ended` or `kept`, which no refusal changes
@@ -192,15 +195,22 @@ explaining what happened. Covers
   row becomes `worker-gone`, and other units are named as usual
 - [ ] Neither `unit-due.sh` nor the new refusal in `merged-facts.sh` takes a merge that
   doesn't finish its unit: one case for a `/deliver` unit whose merged pull request added a
-  PLAN the default branch still has, and one for a scoping that waits for its execution.
-  The first is named once the PLAN is gone. A row of a failed or
+  `multi-pr` PLAN the default branch still has, one for a scoping that waits for its
+  execution, one for a scoping sent out alone, whose ordinary merge event still makes
+  `record` ask for the follow-up row, and
+  one each for a coordinated plan's node found through the worker's run and through the
+  coordination pull request's body.
+  The first is named once the PLAN is gone, the nodes once the coordination pull request
+  has merged, and a read that fails names neither. A row of a failed or
   stranded dispatch isn't named as a gone worker
 - [ ] A hand merge of the only pull request is named, and the ordinary event refused, for a
   live worker whatever its entry point: one case each for `/work-on`, `/deliver` and
-  `/execute`, the last two with no verified head
+  `/execute`, the last two with no verified head. In one more, a live `/deliver` worker's
+  only pull request is merged while its `single-pr` PLAN is still on the branch: the unit
+  reads `landed`, and the entry and one report item name the PLAN left behind
 - [ ] Counted through stubs, one visit to `wait` adds one niwa listing and a GitHub read
   only for rows with a pull request the record doesn't show as merged or whose last entry
-  names a failed read, and the PLAN reads
+  names a failed read, and the reads for a PLAN or a coordination pull request
   only for a `/deliver` or `/execute` row whose pull request merged
 - [ ] The loop reference says what each line means, and a script-graded eval covers a
   gone worker with an open pull request
@@ -484,8 +494,11 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 - [ ] Each cancelled run has one `Run cancelled:` entry with the manager as the one who
   did it and the reason that fits, one case for each: `worker gone`, `worker stopped`,
   `no close within 10 minutes`, `worker could not end it`, `worker not reachable`. A rerun after a cut between the cancel and
-  the entry writes the entry once, by the mark stored before the cancel. With no mark, a
-  run someone else cancelled after it was archived gets `Run cancelled elsewhere:`
+  the entry writes the entry once, with the reason in the mark stored before the cancel,
+  also when the archive had to be made again. With no mark, a
+  run someone else cancelled after it was archived gets `Run cancelled elsewhere:`, once,
+  though the leg may have recorded it already. When koto refuses, the mark is removed, and
+  a refusal because the run is already cancelled writes `Run cancelled elsewhere:`
 - [ ] After a whole pass that cancelled a run and was then kept, a second pass leaves the
   archived copy of that run as it was, with no cancel event in it
 - [ ] An `anchor` session in the instance isn't cancelled, gets no entry, and doesn't count
@@ -856,7 +869,7 @@ run after each release. The tests named above stand in for them before the merge
 | Issue | Acceptance criteria |
 |---|---|
 | 1 | AC25 (the row), AC30 (landed unit) |
-| 2 | AC23, AC24, AC24a, AC25, AC30 (unmerged work of a listed worker) |
+| 2 | AC23, AC24, AC24a, AC24b, AC25, AC30 (unmerged work of a listed worker) |
 | 3 | AC8, AC9, AC31 (no private names) |
 | 4 | AC10, AC11 (the ending itself), AC30 (states that can't end) |
 | 5 | AC15 to AC21, AC17a and AC19a included, AC30 (refused stop, unable to check, defect) |

@@ -410,8 +410,12 @@ outcome it serves.
   manager's own facts name the off-path route for a unit, the manager
   submits the off-path event for it and not the ordinary merge event. A
   merge by hand names it for any worker, still running or not, unless the
-  unit has more to come: a scoping that waits for its execution, or a plan
-  the merge left on the default branch with pull requests still to open.
+  unit has more to come: a scoping, whose execution is still to be sent or
+  recorded, a plan
+  the merge left on the default branch with pull requests still to open, or
+  one part of a coordinated plan whose coordination pull request hasn't
+  merged. When the only pull request of a unit is merged before its worker
+  finished, the unit has landed, and the record names the plan left behind.
 - **R24** (O2, O3, O4;
   [#2959](https://github.com/tsukumogami/shirabe/issues/2959)). When the
   owner of the run, in a turn they typed to the manager, names a unit and
@@ -685,8 +689,11 @@ if it has one, is left open.
   unit's pull requests failing, the unit stays open, its line doesn't read
   as executing, and it names the worker as gone, the read that failed and
   the two ways the unit moves on.
-- [ ] AC25 (R22, R23). The reviewer merges a worker's pull request by hand
-  and prompts the manager once. The manager's log shows an off-path event
+- [ ] AC24b (R20, R23). Test. With the worker gone and its merged pull
+  request leaving more to come, the unit reads as ended, not landed, and the
+  record and one item in the next report name what was still to come.
+- [ ] AC25 (R22, R23). The reviewer merges by hand a worker's pull request
+  that leaves nothing more to come, and prompts the manager once. The manager's log shows an off-path event
   for the unit and no ordinary merge event before it, and the record and
   progress view show the unit as landed, nowhere as executing.
 - [ ] AC26 (R24). The reviewer, as the owner of the run, types that a unit

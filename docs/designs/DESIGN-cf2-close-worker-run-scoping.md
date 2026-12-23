@@ -635,8 +635,8 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   removed worker whose run was recently active, and a unit with work left
   open.
 - `scripts/wait-watch.sh`: the times something falls due.
-- `scripts/coord-verdict.sh`: codes for `close_run`'s four words and for
-  `not-landed`.
+- `scripts/coord-verdict.sh`: codes for `close_run`'s four words, for
+  `not-landed` and for `unit-waits`.
 - `scripts/leg-origin.sh`, `scripts/wait-target.sh`: reading a cancelled leg
   and a closed one, and skipping an ended unit's abandoned leg.
 - `scripts/teardown-ask.sh`, `scripts/teardown-pass.sh`,
@@ -751,17 +751,40 @@ sent. Prints a unit only when acting would change something:
 | `kept` | `retire <topic>` | nothing in the next table has changed |
 
 A hand merge finishes its unit for every worker, still running or not,
-except in two cases: a scoping that waits for its execution (phase
-`scoping-ahead`), and a `/deliver` or `/execute` unit whose merged pull
-request added a PLAN that is still on the default branch, since the rest of
-that plan's pull requests are to come. When `lib_link_merge_frees` says yes,
+except in three cases:
+
+- a scoping: one that waits for its execution (phase `scoping-ahead`), or one
+  sent out alone (phase `scoping`), whose hand merge stays on the ordinary
+  merge event, because that is what records its execution as a follow-up;
+- a `/deliver` or `/execute` unit whose merged pull request added a PLAN that
+  is still on the default branch and whose `execution_mode` there is
+  `multi-pr` or `coordinated`, since the rest of that plan's pull requests
+  are to come;
+- a `/deliver` or `/execute` unit whose merged pull request is one node of a
+  coordinated plan, until the coordination pull request, which holds the PLAN
+  and merges last, has merged.
+
+A `single-pr` PLAN still on the default branch means that someone merged the
+unit's only pull request before its worker had finished. The unit has landed,
+and the entry and one report item name the PLAN left behind, since the work
+may be partial.
+
+The phase is tested first. After it, when `lib_link_merge_frees` says yes,
 the merge finishes the unit and nothing more is read. Its no isn't an answer
 here: it was written
 for freeing a slot, and says no for every `/execute` row and for a `/deliver`
 row nobody verified. Then the script reads the merged pull request's files
-and, if one is a PLAN, whether the default branch still has it. While the
+and, if one is a PLAN, reads it from the default branch. If none is,
+it looks for a coordinated plan in two places: the worker's koto runs, where
+one from the template `execute-coordinated.md` says so (the test
+`unit-cost.sh` uses) and names its coordination pull request, and the open
+pull requests of the run's repositories, where a coordination one lists the
+merged one in its body. Either is enough. A row can link such a node when its
+Branch cell was empty at the worker's first report. A read that fails, a PLAN
+with no mode it knows included, makes the row unreadable, never finished. While the
 unit waits, `merged-facts.sh` behaves as today. The unit is named once the
-PLAN is gone, when its worker is, or when someone says it is over.
+PLAN is gone or the coordination pull request has merged, when its worker is
+gone, or when someone says it is over.
 
 When niwa's listing can't be read it says so and names no unit. A pull
 request it can't read costs only that row's second line of the table: a gone
@@ -916,18 +939,27 @@ whole archive and copies the koto sessions over the old copies, so today the
 copy taken before the cancel would be replaced by one that shows it. The pass
 now leaves an archived copy alone when koto lists that run as cancelled. That
 also lets a rerun repair a cut between the cancel and its entry. The pass
-stores a mark for the run in `coord/cancelling/<run>` just before
-`koto cancel`. A run cancelled now, archived as running, with neither a
-`Run cancelled:` nor a `Run cancelled elsewhere:` entry, gets the first when
-the mark stands and the second when it doesn't, since then someone else
-cancelled it.
+stores a mark for the run in `coord/cancelling/<run>`, with the reason and
+the time, just before
+`koto cancel`, and removes it when koto refuses. A run that is cancelled now
+and has neither a `Run cancelled:` nor a `Run cancelled elsewhere:` entry
+naming it gets one:
+
+- with a mark, `Run cancelled:` with the stored reason, whatever the archive
+  shows;
+- with no mark and archived as running, `Run cancelled elsewhere:`.
+
+When koto refuses because the run is already cancelled, the entry is
+`Run cancelled elsewhere:` too. A cancel by someone else that falls between
+the mark and a cut would be put down to this manager. koto's log names no
+caller, so that narrow case is accepted.
 
 **`leg-origin.sh --gate` exit codes.** 0 confirmed, 2 unreadable, 3
 unchecked and 4 not confirmed keep their meaning. New: 5, a `unit-ended`
 result for an ended unit; 6, a cancellation the worker's session didn't make,
 or a `unit-ended` result for a unit still open. Both are read before the
 stamp decides anything. On 6 the manager appends `Run cancelled elsewhere:
-<unit>; origin not the worker` or `Run ended early: <unit>`, queues one
+<unit>; run <run>; origin not the worker` or `Run ended early: <unit>`, queues one
 report item, and leaves the row as it was.
 
 **Row phases.**
@@ -960,8 +992,8 @@ or its off-path entry after the row reads `kept`.
 `landed`, `handled` and `ended` store what is left open: each open pull
 request with its number, whether it is a draft and its head, and each branch
 of the unit with unmerged commits and its head. When a merge didn't finish the
-unit, they also store what was still to come: `execution not sent`, or the
-PLAN's path. So a gone worker's half-done unit reads `ended` and not
+unit, they also store what was still to come: `execution not sent`, the
+PLAN's path, or the coordination pull request's number. So a gone worker's half-done unit reads `ended` and not
 `landed`, and its report item says what nobody is doing. The entry gains a last field,
 `left open: <...>|none`, which holds all of this. An entry from an earlier release has no such field
 and reads as `none`. `state-holding.sh --off-path` queues the report item in
@@ -974,7 +1006,10 @@ are stored under the visit's key seal too, which today only a close is, and
 `worker-gone` phase where that applies. Every other refusal goes straight back
 to `wait`, as today, with nothing to confirm: `unknown-topic`, one for a unit
 already ended, an unreadable niwa listing, and those for a listed worker with
-no hand merge.
+no hand merge. So that one word never needs two routes, a refusal that writes
+an entry comes out as the one new word `unit-waits`, which leads to `record`,
+with the word from the table stored beside it as the reason. The other words
+keep the edges they have today.
 
 **The write of the ending, and work left open.** `state-holding.sh
 --off-path` and `state-confirm.sh` read GitHub again and compare the word
