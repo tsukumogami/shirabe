@@ -28,9 +28,10 @@ order and the commands, nothing more.
 Pass `--in <session>` to every command but `answer` when the argument names a
 session or this session runs a workflow session of its own. Leave it off
 otherwise: the command resolves the session for this harness session, and its
-output says where it recorded (`recorded_in`). Name the run, never its
-anchor: a listing at a run reads the anchors that hold it too, so it gives
-what hangs off either, once. `answer` never takes `--in`: koto
+output says where it recorded (`recorded_in`). To list and to render, name
+the run: a listing at a run reads the anchors that hold it too, so it gives
+what hangs off either, once. A question that waits on one of those anchors is
+settled or passed up from that anchor (step 2). `answer` never takes `--in`: koto
 records an answer beside the session that raised the question, never in it,
 and the command picks that place itself.
 
@@ -137,9 +138,11 @@ says when), the list is the whole of it.
 
 ## 2. Settle or pass up what is addressed to this session
 
-For each listed question whose `addressee` is this session
-(`session:<name>`, or `anchor:<name>` for a session no workflow drives), the
-procedure's steps 3 and 4 decide between the two records:
+For each question listed under `passed_up`, the procedure's steps 3 and 4
+decide between the two records. When `waiting_on_now` names an anchor (the
+name `at` or `also_at` gives), `<session>` below is that anchor, given even
+where `--in` was left off for the listing: koto refuses the run's name, since
+the question isn't addressed to the run. Otherwise it's this session:
 
 ```bash
 shirabe question settle <identity> --in <session> --chosen <choice> --reason <why>

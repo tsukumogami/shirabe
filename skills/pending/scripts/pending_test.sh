@@ -32,7 +32,9 @@
 #     questions, each once, and the listing is complete. Once a second
 #     harness session ticks coord and its anchor dispatches a third child,
 #     the listing gives all three, `at` naming one anchor and `also_at` the
-#     other; so does the second session's own `pending` with no --in
+#     other; so does the second session's own `pending` with no --in. A question
+#     that waits on an anchor is listed at the run as passed up, and settled
+#     from that anchor, not from the run
 #   settle or pass up: manager settles one question addressed to it and
 #     passes another up after an undecided attempt; a pass-up with no attempt
 #     is refused
@@ -465,6 +467,24 @@ if [ "$RC" -eq 0 ] && lists_each_once "$T/an.out" "$ON_RUN" "$ON_ANCHOR" "$RID" 
     pass "the harness session now driving the run gets the same questions with --in left off"
 else
     fail "pending with no --in in a session driving a run with two anchors: exit $RC: $(jq -c '{resolved, in, at, also_at, listing, questions: [.questions[]?.identity]}' "$T/an.out") $(cat "$T/an.err")"
+fi
+
+# A child on the anchor asks its dispatcher, the anchor: the run's listing
+# shows it as passed up to this session, and the anchor's name settles it.
+koto init asks-up --template "$T/two.md" --dispatched-by "$AN2" >/dev/null 2>"$T/init.err" || { fail "koto init asks-up: $(cat "$T/init.err")"; finish; }
+raise asks-up "asks-up store" "Which store should asks-up use?"
+[ "$RC" -eq 0 ] || { fail "raise in asks-up: $(cat "$T/raise.out" "$T/raise.err")"; finish; }
+q pending --in coord >"$T/an.out" 2>"$T/an.err"
+WAITS=$(jq -r --arg q "$RID" '.questions[] | select(.identity == $q) | .waiting_on_now // .waiting_on' "$T/an.out" 2>>"$T/stderr.log")
+UP=$(jq --arg q "$RID" '[.groups[] | select(.name == "passed_up") | .items[] | select(. == $q)] | length' "$T/an.out" 2>>"$T/stderr.log")
+q settle "$RID" --in coord --chosen SQLite --reason "One runner." >"$T/st-run.out" 2>&1
+RUN_RC=$?
+q settle "$RID" --in "${WAITS#*:}" --chosen SQLite --reason "One runner." >"$T/st-an.out" 2>&1
+RC=$?
+if [ "${WAITS#*:}" = "$AN2" ] && [ "$UP" = 1 ] && [ "$RUN_RC" -ne 0 ] && [ "$RC" -eq 0 ]; then
+    pass "a question that waits on the run's anchor is listed at the run as passed up, and settled from the anchor it waits on, not from the run"
+else
+    fail "a question on the run's anchor: waits on '$WAITS', passed_up $UP, settle --in coord exit $RUN_RC, settle at the anchor exit $RC: $(cat "$T/st-an.out" "$T/an.err")"
 fi
 
 fi # anchors
