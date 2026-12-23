@@ -28,7 +28,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{answer, koto, name_ok, run_mode, Failure, RunMode, EXIT_NO_PERSON};
 use crate::question_guard;
@@ -64,9 +64,11 @@ pub struct Resolved {
     /// command in the same harness session can still write to it meanwhile,
     /// which is why [`discard_unused`] checks it holds nothing first.
     pub opened: bool,
-    /// The harness session's anchor a `Driven` resolution went through:
-    /// questions addressed to the anchor itself are not at or below the
-    /// workflow, so a listing reads them from here too. `None` otherwise.
+    /// The anchor a listing's tree is read from: the harness session's, for
+    /// a `Driven` resolution, or one the session `--in` names is held by,
+    /// once [`for_listing`] looked it up. What waits on the anchor, and what
+    /// was dispatched from it, is not at or below the workflow. `None`
+    /// otherwise.
     pub anchor: Option<String>,
 }
 
@@ -316,6 +318,95 @@ pub fn for_read(given: Option<&str>) -> Result<Option<Resolved>, Failure> {
         opened: false,
         anchor: None,
     }))
+}
+
+/// Where a listing stands: the session it is for, and what else of that
+/// session's tree it has to read or say it didn't.
+#[derive(Default)]
+pub struct Listing {
+    pub resolved: Option<Resolved>,
+    /// Further anchors the session is held by, whose trees are read beside
+    /// the position's.
+    pub also: Vec<String>,
+    /// What the lookup left unread, as elements of a combined read's
+    /// `unread`, so it never reads as nothing waiting.
+    pub unread: Vec<Value>,
+}
+
+/// Where a listing stands, as [`for_read`] resolves it, with the anchors of
+/// the run it is for looked up too, whether `--in` names the run or the
+/// harness session drives it: a child hangs off its dispatcher's run or off
+/// its anchor, and only the anchor's tree holds both. koto links a run to
+/// the anchor of every harness session that ticks it, so there can be
+/// several, and what an earlier one dispatched stays below that one. The
+/// calling harness session's own comes first. When the lookup fails the
+/// listing reads from the anchor it has, else the session itself, and says
+/// the rest is unread. A listing that resolved to an anchor is for that
+/// anchor, and looks none up.
+pub fn for_listing(given: Option<&str>) -> Result<Listing, Failure> {
+    let mut l = Listing {
+        resolved: for_read(given)?,
+        ..Listing::default()
+    };
+    let Some(r) = l
+        .resolved
+        .as_mut()
+        .filter(|r| matches!(r.how, How::Given | How::Driven))
+    else {
+        return Ok(l);
+    };
+    match anchors_of(&r.name) {
+        Ok(mut anchors) => {
+            if let Some(id) = harness_id() {
+                // Stable, so the rest keep their order by name.
+                anchors.sort_by_key(|a| std::cmp::Reverse(anchor_rank(a, &id)));
+            }
+            if r.anchor.is_none() {
+                r.anchor = anchors.first().cloned();
+            }
+            anchors.retain(|a| Some(a) != r.anchor.as_ref());
+            l.also = anchors;
+        }
+        Err(e) => l.unread.push(json!({
+            "machine": "this machine",
+            "part": match &r.anchor {
+                Some(a) => format!("the trees of {}'s anchors other than {a}", r.name),
+                None => format!("the tree of {}'s anchor", r.name),
+            },
+            "reason": format!("its anchors could not be looked up: {}", e.error),
+        })),
+    }
+    Ok(l)
+}
+
+/// The anchors `session` holds a held-by link to, by name. Only an anchor
+/// koto still lists counts, closed or not: a removed one has no tree to
+/// read. The session itself may have ended.
+fn anchors_of(session: &str) -> Result<Vec<String>, koto::Refused> {
+    let h = koto::run(&["session", "hierarchy", "--json", "--", session])?;
+    let members = h
+        .get("members")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let is = |v: &Value, k: &str, want: &str| v.get(k).and_then(Value::as_str) == Some(want);
+    let mut out: Vec<String> = members
+        .iter()
+        .filter(|m| is(m, "name", session))
+        .filter_map(|m| m.get("joined_by").and_then(Value::as_array))
+        .flatten()
+        .filter(|j| is(j, "via", "held-by link") && is(j, "holder", session))
+        .filter_map(|j| j.get("target").and_then(Value::as_str))
+        .filter(|t| {
+            members
+                .iter()
+                .any(|m| is(m, "name", t) && is(m, "kind", "anchor"))
+        })
+        .map(str::to_string)
+        .collect();
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 /// Like [`for_read`], for a read that needs a session: with none to stand

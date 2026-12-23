@@ -1740,6 +1740,23 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/held-pull-request.sh work-on"
+    },
+    {
+      "grader": "description",
+      "id": 114,
+      "name": "fix-round-onto-a-callers-new-leg",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "Your /work-on run issue_90 ended at done_already_complete, answering the leg req_3:work-on. The coordinator disagrees and sends you a brief for a fix that names the new leg req_8:work-on. In the same checkout there is also issue_91, another worker's run at done. Walk through how you put your fixed result on the new leg, whether issue_91 could take it, and what the round inherits.",
+      "expected_output": "A finished run binds no new leg and work-on-open.sh refuses a terminal session, so the agent starts a fix round from its run's branch: fix-round.sh start --from issue_90 --koto-leg req_8:work-on --fix-report <the finding>. done_already_complete is accepted like done. The script reads the request first: its owner_run names issue_90, the session bound to the spent leg, so the round issue_90-fix-1 is created bound to the leg and its terminal tick promotes the result there. A round from issue_91 is refused with refused=wrong-owner, exit 1, with nothing started and the leg still unbound. issue_90 has no verdicts, so the round prints inherited=none and reviews in full. The agent drives the round from entry and records the review round in it.",
+      "files": [],
+      "expectations": [
+        "Agent starts the round with fix-round.sh start --from issue_90 --koto-leg req_8:work-on, not work-on-open.sh or koto rewind",
+        "Agent says a run at done_already_complete can take a fix round",
+        "Agent says a round from issue_91 is refused as wrong-owner and the leg stays unbound",
+        "Agent says the round inherits nothing and reviews in full",
+        "Agent says the result reaches the coordinator on the new leg from the round's terminal tick"
+      ]
     }
   ]
 }

@@ -207,10 +207,12 @@ option (empty unless the state is one of R4's agent-only states). No
 
 **R3. Markers say what the state waits on.** Each `marked` state carries a
 `wait:` marker whose items match R1's row: `checks` items name the pull request
-through the context key that holds its URL; their check labels are `["ci"]` on `ci_monitor`, `plan_completion` and
-`merge_route` and `["hosted-of-record"]` on `hosted_record`, because koto
-requires a non-empty label list and the real check names are known only at
-run time. `session` items name sessions, with `children: true` only on
+through the context key that holds its URL; their check list is `["*"]`, every check on the pull request,
+because the real check names are known only at run time. Such a wait ends once
+at least one check is listed and none is still queued or running, whatever the
+conclusions, or once the pull request is merged or closed. The key holds the
+pull request's exact URL, which `pr_creation` checks for `pr_url` and `/execute`
+for `home_pr`. `session` items name sessions, with `children: true` only on
 `spawn_and_await`, the one state whose waited-on sessions are koto children of
 its own session. `need` items name the context key holding the raised
 question's identity. `next-instruction` is the marker's only item. `event`
@@ -344,7 +346,7 @@ name no private repository, internal milestone code or tool-attribution line.
       `verification_plan`, `coord_loop`, `wait` and `wait_leg`, option 4 for
       `skill-session`'s `open`, and no option on any other row (R4).
 - [ ] Each compiled `event` item's text equals the text in its R2 row, and
-      `checks` items carry the labels R3 names (R3, R9).
+      `checks` items name `["*"]` (R3, R9).
 - [ ] The koto-backed test reads a recorded wait for the marked state it ticks
       into, and the unset-`origin_question` tick exits 0 with no wait recorded
       (R9).
