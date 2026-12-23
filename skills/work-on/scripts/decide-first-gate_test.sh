@@ -76,10 +76,12 @@
 #       run of an agent session that continued one before; a run handed over
 #       before its question, and one handed over after it; a workflow's answer
 #       in a run another of its coordinator's workers continued; the anchor
-#       above a workflow dispatcher
+#       above a workflow dispatcher; a run opened after a /clear
 #     refused: the anchor that holds the run, for a run, for a step, and
-#       linked as the run's own dispatcher; a dispatcher whose anchor joined
-#       the run after the raise; a step's parent run; the run itself and a
+#       linked as the run's own dispatcher; the anchor its agent session had
+#       before a /clear, linked the same way; a dispatcher whose anchor joined
+#       the run after the raise; a step's parent run, also when linked as the
+#       step's dispatcher; the run itself and a
 #       session it continues (koto's own refusals); a predecessor's anchor and
 #       a successor worker's; a fresh run of a worker whose dispatcher changed
 #       by a takeover; the run, or its holding anchor, linked after the raise;
@@ -906,13 +908,15 @@ anchor boss --dispatched-by anchor-top
 anchor own --dispatched-by anchor-boss
 anchor heir --dispatched-by anchor-boss
 
+# Each call as its own session makes it, with its KOTO_ANCHOR: answering the
+# run's question doesn't make the dispatcher one of the anchors that hold it.
 KOTO_ANCHOR=anchor-own open an1
-defers an1
+KOTO_ANCHOR=anchor-own defers an1
 Q_AN1=$Q
 origin_is an1 anchor-boss anchor
-answers anchor-boss an1 "$Q_AN1"
+KOTO_ANCHOR=anchor-boss answers anchor-boss an1 "$Q_AN1"
 ANS_AN1=$ANS
-judged "an answer settled by the anchor that dispatched the run, linked before the question was raised, passes the gate" 0 an1 anchor-boss
+KOTO_ANCHOR=anchor-own judged "an answer settled by the anchor that dispatched the run, linked before the question was raised, passes the gate" 0 an1 anchor-boss
 prints "--answer prints the dispatching anchor's answer" an1 "$Q_AN1" "anchor-boss:$ANS_AN1"
 
 # A step: a batch child is read against its parent run's dispatcher.
@@ -933,6 +937,10 @@ defers anp.up
 readdress anp.up "$Q" session:anp
 answers anp anp.up "$Q"
 judged "a step answered by its parent run" 1 anp.up anp
+KOTO_ANCHOR=anchor-own open anp.lk --parent anp --dispatched-by anp
+defers anp.lk
+answers anp anp.lk "$Q"
+judged "a step answered by its parent run, linked as its dispatcher" 1 anp.lk anp
 
 # The run continued in the same agent session (--resume): koto marks the
 # anchor's origin changed_by continues, with the same dispatcher.
@@ -1007,6 +1015,21 @@ defers ano3
 answers anchor-heir ano3 "$Q"
 joins ano3 anchor-heir
 prints "--answer prints nothing for a dispatcher whose anchor joined the run after the raise" ano3 "$Q" ""
+# After a /clear the agent session has a new anchor, linked to its dispatcher
+# and to the anchor it had before: that one is the same agent too.
+PROCESS="$(uname -n):$$:1"
+anchor before --dispatched-by anchor-boss --process "$PROCESS"
+koto session anchor open --harness-session after --source clear --dispatched-by anchor-boss --process "$PROCESS" > "$T/anchor.out" 2>"$T/anchor.err" \
+    || fail "koto session anchor open after a clear: $(cat "$T/anchor.out" "$T/anchor.err")"
+koto context exists anchor-after koto/links/dispatched-by/anchor-before > /dev/null || fail "anchor-after holds no link to anchor-before"
+KOTO_ANCHOR=anchor-after open ano4 --dispatched-by anchor-before
+defers ano4
+answers anchor-before ano4 "$Q"
+judged "the anchor the agent session had before a clear, linked as the run's dispatcher" 1 ano4 anchor-before
+KOTO_ANCHOR=anchor-after open ano5
+defers ano5
+answers anchor-boss ano5 "$Q"
+judged "the dispatching anchor's answer to a run opened after a clear" 0 ano5 anchor-boss
 
 # The run itself, and one it continues: koto takes no such answer.
 KOTO_ANCHOR=anchor-own open anl
@@ -1053,10 +1076,17 @@ cat > "$T/timekoto/koto" <<EOF
 case "\$1 \$2 \$4" in
     "context history koto/links/dispatched-by/anchor-boss")
         "$KOTO_BIN" "\$@" | jq --arg t "\$LINK_TIME" 'map(if \$t == "" then del(.timestamp) else .timestamp = \$t end)' ;;
+    "context list --prefix")
+        [ "\$3" != "\${UNLISTED:-}" ] || { echo "list failed" >&2; exit 1; }
+        exec "$KOTO_BIN" "\$@" ;;
     *) exec "$KOTO_BIN" "\$@" ;;
 esac
 EOF
 chmod +x "$T/timekoto/koto"
+G=$(UNLISTED=anchor-own LINK_TIME=2020-01-01T00:00:00.000Z PATH="$T/timekoto:$PATH" bash "$GATE" --answer an1 "$Q_AN1" 2>"$T/gate.err")
+RC=$?
+expect "a holding anchor whose links can't be read" 2
+[ -z "$G" ] && pass "and no answer is printed for it" || fail "an answer was printed: [$G]"
 RAISED=$(koto decisions history -- "$Q_AN1" | jq -r '[.entries[] | select(.entry == "raise")][0].time')
 # timed <label> <time> <want>
 timed() {

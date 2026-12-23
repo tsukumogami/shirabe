@@ -930,8 +930,9 @@ child goes back to its first state with its context kept, and from there to
 `park.sh clear` then drops the step's key. Only an answer that carries
 authority over the run counts: a verified person's answer, a session answer
 from the run's dispatcher linked before the question was raised, or a settle
-resting on a verified person's answer. The run's own answer never counts, and
-neither does an unrelated session's; `park.sh` asks /work-on's
+resting on a verified person's answer. The dispatcher may be a workflow or an
+anchor. The run's own answer never counts, nor does one given in an anchor that
+holds the run, nor an unrelated session's; `park.sh` asks /work-on's
 `decide-first-gate.sh --answer` for that rule rather than keeping a copy.
 Leaving a parked step's child alone until then is an instruction to the
 agent, not something koto enforces: nothing stops a tick of that child. What
