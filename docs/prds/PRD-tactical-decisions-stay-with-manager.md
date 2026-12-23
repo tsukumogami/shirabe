@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   Decisions about one lane (whether to review, merge, close or leave
   something open, what goes next, who does it) keep reaching the owner. A
@@ -23,12 +23,12 @@ source_issue: 2977
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-tactical-decisions-stay-with-manager](docs/briefs/BRIEF-tactical-decisions-stay-with-manager.md); carried in Absorbed Brief.
 
 Covers #2977 with its comments on held results and on the scope ground, #2971,
-#2501, #2956, the part of #2834 about who approves a verdict pull request, and the
+#2501, #2835, #2956, the part of #2834 about who approves a verdict pull request, and the
 parts of #2665 about who a manager reports to, what its review covers, and its
 merge, close and teardown posture.
 
@@ -121,12 +121,12 @@ the owner is the person the workspace runs for.
   directly, so that nobody returns it to me as my own decision.
 - As a manager holding a result I can't tie to its worker, I want to close the
   unit when GitHub shows its pull request merged, so that the lane keeps moving.
-- As a manager, I want to answer a worker's question about scope inside my lane, so
-  that a one-file change or a version number doesn't climb to the owner.
+- As a manager, I want to answer a worker's question about scope inside my lane,
+  so that a one-file change or a version number doesn't climb to the owner.
 - As a manager that nobody dispatched, I want to know which few things I bring to
   the person who started me, so that I decide the rest without asking.
-- As the owner, I want each question I get to say what only I can supply, so that I
-  can answer it without finding out whose decision it was.
+- As the owner, I want each question I get to say what only I can supply, so that
+  I can answer it without finding out whose decision it was.
 - As the owner, I want a question that was taken off my queue to say so in the
   session's name, so that nothing reads as an answer I never gave.
 - As a coordinator whose worker was refused a step, I want to know when I may run
@@ -191,7 +191,8 @@ actions.
 - **R2.** The same list says that of the decisions about its lane, a manager
   brings its director only one that affects work outside it, and says what it
   affects. This limits decisions only. A step it can't take, a result it can't
-  confirm, approval of its own verdict and a scope question it is refused aren't
+  confirm, approval of its own verdict and a scope question it is
+  refused, other than one the question procedure keeps open, aren't
   its decisions to make, and still go up.
 - **R3.** The Director list makes a director accountable for returning a
   tactical decision to the manager whose lane it belongs to, neither answering
@@ -282,24 +283,23 @@ actions.
   Without the declaration it is refused, with the missing part named. A
   credential or access request needs no declaration. The person's prompt and
   listing show the matter a question declares and what it states.
-- **R17.** A question put to a person that declares a tactical decision is
-  refused unless it also states a person's matter that passes the check in the
-  table. Needing a credential or access isn't a reason to ask for a decision:
-  it's requested on its own. The refusal names the lane's manager as the one who
-  decides and says to decide it, or to hand up the step. The same rule holds
-  where a run checks what it is about to surface to a person. One pass-up is
-  accepted without a person's matter: the record shows that no session
-  dispatched the lane's manager, and the question is a worker's, carries a
-  reserved ground, was refused by `settle`, and states why the manager can't
-  close it. That reason is one of two: a ground other than the scope ground
-  isn't true and the raiser can't raise the question again, or koto's record
-  shows that another session dispatched the raiser and no takeover is recorded
-  (R31). The person's prompt and listing show the reason. For the first, the
-  question says that the recorded ground looks wrong and that the worker that
+- **R17.** A question put to a person that declares a tactical decision is refused
+  unless it also states a person's matter that passes the check in the table.
+  Needing a credential or access isn't a reason to ask for a decision: it's
+  requested on its own. The refusal names the lane's manager as the one who
+  decides and says to decide it, or to hand up the step. The same rule holds where
+  a run checks what it is about to surface to a person. One pass-up is accepted
+  without a person's matter: the record shows that no session dispatched the
+  lane's manager, and the question is a worker's, was refused by `settle`, and
+  states that a reserved ground other than the scope ground isn't true and that
+  the raiser can't raise the question again. It is never accepted for a question
+  whose only reserved ground is the scope ground, which is a tactical question and
+  stays open instead (R31, R39). The person's prompt and listing show the reason.
+  The question says that the recorded ground looks wrong and that the worker that
   raised it can't raise it again, so the person sees they're clearing a stuck
   record and not being asked for a tactical decision. A manager that has a
-  director never reaches a person this way. A question to a manager or a
-  director isn't refused by this rule.
+  director never reaches a person this way. A question to a manager or a director
+  isn't refused by this rule.
 - **R18.** The check reads what the question declares, never its prose. When a
   question to a person states a denied step with no such refusal quoted, and the
   authority reading is unavailable, the question is refused, and the refusal
@@ -384,27 +384,32 @@ actions.
   The record keeps the worker's ground beside the manager's statement, and names
   the manager as the one who decided. It works on questions that were open
   before the change.
-- **R31.** A manager that took the lane over counts as the one that dispatched
-  the raiser only when koto's record shows the takeover. The manager's own
-  statement, or a link it wrote itself, isn't enough. Without that record the
-  settle is refused and the question goes to the manager's director. When the
-  question is wholly inside that manager's lane, the director has the manager
-  record its decision, then closes the question as in the second route of R39,
-  citing that entry, which koto allows when the director is on the raiser's
-  dispatcher chain. When the director isn't on it, a coordinator that koto's
-  record shows on that chain closes the question instead. It cites the manager's
-  recorded decision and decides nothing itself. If no such coordinator is live,
-  the question stays open and the director reports it. This is a known limit.
-  The raiser can still withdraw it. If the raiser has ended too, the question
-  stays listed until a command records the handover (tsukumogami/niwa#1666), and
-  the manager's recorded decision stands meanwhile. A question with any other
-  reserved ground that is true is passed up, not closed. A question that reaches
-  outside the lane stays open, and the director decides it or takes it up. One
-  inside the lane with no true reserved ground other than the scope ground
-  reaches the owner only when no session dispatched the manager and the owner is
-  the person who started it, by the pass-up R17 accepts. No command records a
-  handover where no takeover happened (tsukumogami/niwa#1666), so that case
-  stays refused until one does.
+- **R31.** A manager that took the lane over counts as the one that dispatched the
+  raiser only when koto's record shows the takeover. The manager's own statement,
+  or a link it wrote itself, isn't enough. Without that record the settle is
+  refused. When the question is wholly inside the manager's lane and its only
+  reserved ground is the scope ground, a dispatched manager reports it to its
+  director by message, and one no session dispatched sends it to nobody. Any other
+  goes as R29 says, or is passed up for its true ground. When a dispatched manager
+  reports it and the question is wholly inside that manager's lane, the director
+  has the manager record its decision, then closes the question as in the second
+  route of R39, citing that entry, which koto allows when the director is on the
+  raiser's dispatcher chain. When the director isn't on it, a coordinator that
+  koto's record shows on that chain closes the question instead. It cites the
+  manager's recorded decision and decides nothing itself. If no such coordinator
+  is live, the question stays open and the director reports it. This is a known
+  limit. These closes wait for the fix of #2835 too. Before it the question stays
+  open, and nobody sends it to a person for that reason. The raiser can still
+  withdraw it. If the raiser has ended too, the question stays listed until a
+  command records the handover (tsukumogami/niwa#1666), and the manager's recorded
+  decision stands meanwhile. A question with any other reserved ground that is
+  true is passed up, not closed. A question that reaches outside the lane stays
+  open, and the director decides it or takes it up. One inside the lane whose only
+  reserved ground is the scope ground never reaches the owner because a command
+  can't close it. It stays open, the manager's recorded decision stands, and the
+  manager sends that decision to the worker if it's still running, so the open
+  question holds up nobody. No command records a handover where no takeover
+  happened (tsukumogami/niwa#1666), so that case stays refused until one does.
 - **R32.** After a recorded takeover, a ground recorded below the manager that
   was replaced still counts. The new manager may settle a question that carries
   the scope ground when R28 is met, and none that carries another reserved
@@ -457,21 +462,26 @@ actions.
 - **R38.** The first change to ship is wording: R1 to R4, R6 to R8, and the
   approver in R35, stated in the loop reference. The template's own verdict step
   changes later. It changes no workflow template and can be merged and released
-  with nothing after it. Until R9 exists it tells a director to return a
-  question with the present command, `shirabe question withdraw <identity> --in
-  <session> --moot`, giving one fixed reason that says a session returned it as
-  the lane's own decision and the owner gave no answer, and then to message the
-  manager, through the manager's own director when that is another session. That
-  works at every level, the owner's queue included. For returns, the wording
-  limits it to the six decisions, forbids it for a person's matter, and says it
-  wins over any text R5 covers that hasn't changed yet. The wording also says
-  that a manager that took a run over reads the grounds recorded on a question
-  itself before it settles, since `settle` doesn't stop it yet. That sentence
-  goes once #2982 is fixed. It also says that `reserved-step` isn't true of a
-  merge or close the manager's grant covers, unless a refusal only a person can
-  lift stands against it, and points to #2979.
-- **R39.** The same wording gives two routes for a worker's question that
-  `settle` refuses today because of the scope ground. The first also serves a
+  with nothing after it. Until R9 exists it tells a director to return a question
+  by message: it tells the manager, through the manager's own director when that
+  is another session, that the decision is the lane's and which of the six it is.
+  When a worker raised the question, the manager tells the worker to withdraw it,
+  records its decision and sends the worker that decision. The session that raised
+  the question withdraws it with the present command, `shirabe question withdraw
+  <identity> --in <its own session> --reason`, giving one fixed reason that says a
+  session returned it as the lane's own decision and the owner gave no answer, and
+  the manager decides. That works at every level, the owner's queue included. For
+  returns, the wording limits it to the six decisions, forbids it for a person's
+  matter, and says it wins over any text R5 covers that hasn't changed yet. It
+  adds no instruction to run `withdraw --moot`, which can stop a run until R42 is
+  met. The wording also says that a manager that took a run over reads the grounds
+  recorded on a question itself before it settles, since `settle` doesn't stop it
+  yet. That sentence goes once #2982 is fixed. It also says that `reserved-step`
+  isn't true of a merge or close the manager's grant covers, unless a refusal only
+  a person can lift stands against it, and points to #2979.
+- **R39.** The question procedure gives two routes for a worker's question that
+  `settle` refuses today because of the scope ground. The first ships with R38's
+  wording. The first also serves a
   question about one of the six decisions that carries any other reserved ground
   that isn't true of it. The second is for the scope ground only. Both are only
   for a question wholly inside the manager's own lane. When it reaches outside,
@@ -484,15 +494,23 @@ actions.
      `settle` then records a real answer. The old attempt can't be reused, since
      it carries its ground. No ground is ever picked to pass a check.
   2. **The manager withdraws it**, when the raiser has stopped or can't raise it
-     again. The manager records its decision first, citing the question, then
-     runs `shirabe question withdraw` with `--moot`. This is a use of its own,
-     with its own reason and not the fixed one in R38. The reason says the
-     question was the manager's to decide and names the entry that holds the
-     decision. It doesn't say the question stopped mattering, and it never
-     stands for the owner's answer. The manager uses the one of its own two
-     names that dispatched the worker, and never another session's. When that is
-     refused, as it is today after any takeover or handover, the manager stops
-     and takes the refusal to its director.
+     again. This route is written down from the change that fixes #2835 on. Before
+     it, the first change says plainly that such a question stays open for now and
+     isn't passed up. A dispatched manager reports it to its director by message,
+     recording no undecided attempt. A manager no session dispatched leaves the
+     question where it is and sends it to nobody. Either way the manager records
+     its decision, that decision stands, and the manager sends it to the worker if
+     it's still running, so the open question holds up nobody. From that change
+     on, the manager records its decision first, citing the question, then runs
+     `shirabe question withdraw` with `--moot`. This is a use of its own, with its
+     own reason and not the fixed one in R38. The reason says the question was the
+     manager's to decide and names the entry that holds the decision. It doesn't
+     say the question stopped mattering, and it never stands for the owner's
+     answer. The manager uses the one of its own two names that dispatched the
+     worker, and never another session's. When that is refused, as it is today
+     after any takeover or handover, the manager stops. A dispatched manager takes
+     the refusal to its director. One no session dispatched leaves the question
+     open and sends it to nobody.
 
   Any other reserved ground that is true keeps the question for a person: it's
   passed up, and no manager closes it. A scope ground that is true goes as R29
@@ -505,6 +523,15 @@ actions.
   question. The changes work whichever of the two lands first.
 - **R41.** Every test of these rules that runs the real engine uses an isolated
   local store.
+- **R42.** The second change to ship fixes #2835, and nothing in this document
+  that closes a question as moot ships before it, whether by `withdraw --moot` or
+  by the return command. Today a run whose record holds a question closed that
+  way can't leave the decision. The
+  script that settles the entry looks only for an answer, which such a close
+  doesn't have, so the run goes round between two steps and can't pick or
+  dispatch. With the fix, the entry settles as withdrawn, with the session that
+  closed the question and its reason. The return command of R9 ships at least
+  one release after the fix.
 
 ## Acceptance Criteria
 
@@ -515,15 +542,15 @@ by what it drives may live in a new or an existing suite.
 
 **Who decides, and what a brief says**
 
-- [ ] **AC1** (R1, R2, R3). In `SKILL.md`, the Manager list names all six
-  tactical decisions as the manager's, says they are reported afterwards, and
-  says the only decision about its lane that the manager brings its director is
-  one that affects work outside it, with what it affects. It says that a step it
-  can't take, a result it can't confirm, approval of its own verdict and a scope
-  question it is refused still go up. The Director list says a director returns
-  such a decision and is accountable for it. `scripts/rule-coverage_test.sh`
-  holds a row for each of these rules and passes, and so does
-  `scripts/entry-ceiling_test.sh`.
+- [ ] **AC1** (R1, R2, R3). In `SKILL.md`, the Manager list names all six tactical
+  decisions as the manager's, says they are reported afterwards, and says the only
+  decision about its lane that the manager brings its director is one that affects
+  work outside it, with what it affects. It says that a step it can't take, a
+  result it can't confirm, approval of its own verdict and a scope question it is
+  refused, other than one the question procedure keeps open, still go up. The
+  Director list says a director returns such a decision and is accountable for it.
+  `scripts/rule-coverage_test.sh` holds a row for each of these rules and passes,
+  and so does `scripts/entry-ceiling_test.sh`.
 - [ ] **AC2** (R4). In `references/question-procedure.md` at the repository
   root, step 3 states, above the first ground it lists, that the six decisions
   are the manager's, the six person's matters and the failing-check rule. It
@@ -614,25 +641,24 @@ by what it drives may live in a new or an existing suite.
   decisions with no person's matter. The refusal names the manager and says to
   decide it or hand up the step. Both accept a merge question that names a
   verified owner answer it would reverse, one that states what would change
-  outside the lane, one that states an outward-facing action other than the
-  merge or close itself, one for a step the authority reading denies the whole
-  chain, one that quotes a refusal only a person can lift, one that asks for
-  review of an undispatched manager's own pull request, and a director's pass-up
-  of an unconfirmed result. They refuse one naming an answer that doesn't exist,
-  isn't the owner's or is no longer in effect, one that claims scope outside the
-  lane without saying what changes, one for a step the chain may take with no
-  refusal quoted or with one that needs no person, one that gives a missing
-  credential or access as its reason, and a dispatched manager's own-work
-  review. A question whose prose names a credential but whose declaration is a
-  merge with no matter is refused. A merge question raised to a manager or a
-  director is accepted. With no session recorded as the manager's dispatcher,
-  both reasons R17 names are accepted without a person's matter and shown in the
-  listing. For an untrue ground, the prompt says that the recorded ground looks
-  wrong, that the worker can't raise the question again, and that no tactical
-  decision is asked for. Each is refused from a dispatched manager, for a
-  question the manager raised itself, for one with no reserved ground, and for
-  one `settle` never refused. The first is refused when the only ground is the
-  scope ground, and the second when the manager dispatched the raiser.
+  outside the lane, one that states an outward-facing action other than the merge
+  or close itself, one for a step the authority reading denies the whole chain,
+  one that quotes a refusal only a person can lift, one that asks for review of an
+  undispatched manager's own pull request, and a director's pass-up of an
+  unconfirmed result. They refuse one naming an answer that doesn't exist, isn't
+  the owner's or is no longer in effect, one that claims scope outside the lane
+  without saying what changes, one for a step the chain may take with no refusal
+  quoted or with one that needs no person, one that gives a missing credential or
+  access as its reason, and a dispatched manager's own-work review. A question
+  whose prose names a credential but whose declaration is a merge with no matter
+  is refused. A merge question raised to a manager or a director is accepted. With
+  no session recorded as the manager's dispatcher, the reason R17 names is
+  accepted without a person's matter and shown in the listing. The prompt says
+  that the recorded ground looks wrong, that the worker can't raise the question
+  again, and that no tactical decision is asked for. It is refused from a
+  dispatched manager, for a question the manager raised itself, for one with no
+  reserved ground, for one `settle` never refused, and for one whose only reserved
+  ground is the scope ground, also when no takeover is recorded.
 - [ ] **AC16** (R17, R18). The run's check on what it surfaces refuses a merge
   or close request whose authority reading shows that the session, or a
   coordinator one or two levels above, may take the step. It accepts one whose
@@ -757,19 +783,30 @@ by what it drives may live in a new or an existing suite.
   case in them that expected a refusal of a step now expects permission, is
   removed or is disabled.
 - [ ] **AC33** (R38). The first pull request changes no file under
-  `koto-templates/` but the recorded script digest. An isolated run of the
-  command it names closes a question waiting on the director, one passed up, and
-  one raised to the owner, and the record shows no owner answer each time.
+  `koto-templates/` but the recorded script digest. In an isolated run the command
+  it names, run by the raiser, closes a question waiting on the director, one
+  passed up, and one raised to the owner, and the record shows no owner answer
+  each time. A run whose record holds the question goes on afterwards.
   `references/question-procedure.md` at the repository root holds the fixed
-  reason, tells the director to message the manager, for returns limits the
-  command to the six decisions and forbids it for a person's matter, routes the
-  message through the manager's own director when that is another session, and
-  says it wins over text that hasn't changed yet. It tells a manager that took a
-  run over to read a question's grounds before settling. `references/loop.md`
-  names the director as approver of a dispatched manager's verdict and the
-  person who started it otherwise.
-- [ ] **AC34** (R39). `references/question-procedure.md` states both routes in
-  that order, which name the manager uses, what the reason says, and the three
+  reason, tells the director to message the manager, says the raiser withdraws,
+  for returns limits this to the six decisions and forbids it for a person's
+  matter, routes the message through the manager's own director when that is
+  another session, says that for a worker's question the manager passes the
+  instruction to the worker and sends it the decision, and says it wins over text
+  that hasn't changed yet. The change adds no instruction to run `withdraw
+  --moot`. The procedure says that a question wholly inside the manager's lane,
+  whose only reserved ground is the scope ground, and whose raiser can't raise it
+  again or which was refused for want of a recorded takeover, stays open for now
+  and isn't passed up. A dispatched manager reports it to its director by message.
+  One no session dispatched sends the question to nobody. Either way the manager's
+  recorded decision stands and goes to the worker if it's still running. Any other
+  question keeps today's route. It tells a manager that took a run over to read a
+  question's grounds before settling. `references/loop.md` names the director as
+  approver of a dispatched manager's verdict and the person who started it
+  otherwise.
+- [ ] **AC34** (R39). `references/question-procedure.md` states the first route
+  after the first change, and both, in that order, from the change that fixes
+  #2835 on: which name the manager uses, what the reason says, and the three
   stops: outside the lane, unsure, and refused. An isolated run of the first
   route on a worker's `changes-scope` question ends with the manager's answer in
   effect, and so does one on a merge question that carried `reserved-step` and
@@ -781,8 +818,8 @@ by what it drives may live in a new or an existing suite.
   another ground isn't true and the raiser can't raise it again, and says
   `reserved-step` isn't true of a merge or close the manager's grant covers
   unless a refusal only a person can lift stands against it, pointing to #2979.
-  It says who closes a question when no takeover is recorded and the manager's
-  director isn't on the raiser's chain.
+  From that change on it also says who closes a question when no takeover is
+  recorded and the manager's director isn't on the raiser's chain.
 - [ ] **AC35** (R40). `references/loop.md` says a manager decides a returned
   question that arrives from its dispatcher's address or as the outcome of a
   question it raised, and records that decision citing the question. When #2926
@@ -791,6 +828,13 @@ by what it drives may live in a new or an existing suite.
   dispatcher's address.
 - [ ] **AC36** (R41). Each engine test here runs with a temporary home and with
   the variables that select a shared session store cleared.
+- [ ] **AC37** (R42). `scripts/state-decision_test.sh` has a case where the
+  question an entry holds was closed with `withdraw --moot`. Recording the answer
+  exits 0, and the entry reads settled and withdrawn, with the closing session and
+  its reason. An engine test takes a run from there through the step that records
+  the answer to the step that picks what is next, and shows it isn't sent back.
+  Both fail on the code before the fix. The plan puts this change second, and the
+  return command at least one release after it.
 
 ### Where the issues' criteria are covered
 
@@ -815,6 +859,7 @@ by what it drives may live in a new or an existing suite.
 | #2834, in part: who approves and merges a verdict pull request | R35; AC30 |
 | #2501: a dispatcher settles a question about its brief | R27 to R32; AC25 to AC27 |
 | #2982: a reserved ground still holds after a takeover, fixed in its own pull request | R32; AC27 |
+| #2835: a question closed as moot stops the run that holds it | R42; AC37 |
 | #2956: what a coordinator does with a refused step | R33, R34; AC28, AC29 |
 | #2665: reporting, review coverage and posture | R36; AC31 |
 
@@ -844,34 +889,41 @@ by what it drives may live in a new or an existing suite.
 
 ## Known Limitations
 
-- A scope question can stay open after a recorded takeover when the worker that
-  raised it has ended, it names no unit, and no session dispatched the new manager
-  or its director isn't on the worker's dispatcher chain. `settle` refuses it for
-  want of a unit, `--moot` is refused to the new manager, and R17 doesn't pass the
-  scope ground up. The manager's recorded decision stands meanwhile.
-- The check on the way up reads declarations. A session that asks about a merge
-  in prose and declares that it asks for no tactical decision gets through, and the
+- A scope question can stay open when the worker that raised it has ended and no
+  command lets the manager close it: before the fix of #2835, after a handover
+  with no recorded takeover, or after a recorded takeover when it names no unit.
+  It isn't passed up to a person. The manager's recorded decision stands
+  meanwhile, so nothing waits on it but the listing.
+- The check on the way up reads declarations. A session that asks about a merge in
+  prose and declares that it asks for no tactical decision gets through, and the
   director's return is what catches it.
 - A return relies on the returning session's judgment that the matter is tactical.
-  The record names that session, and the raiser and the owner can both still act on
-  the question afterwards.
+  The record names that session, and the raiser and the owner can both still act
+  on the question afterwards.
 - A brief already sent keeps its old text, and its manager keeps waiting for
-  clearance until its coordinator sends a new one. Overriding a sent brief from the
-  skill's text would let general wording undo a limit someone set on purpose.
+  clearance until its coordinator sends a new one. Overriding a sent brief from
+  the skill's text would let general wording undo a limit someone set on purpose.
 - Whether a change stays inside a lane is partly the manager's own statement. The
   other conditions limit where that statement counts, and the record keeps it.
+- A run still on a release without the fix for #2835 can stop on a question closed
+  as moot, by a return or by anything else. The gap of one release in R42 makes
+  that rarer and doesn't rule it out.
+- Until the return command ships, a returned question whose raiser has ended, with
+  nothing continuing it, stays listed where it was. The lane's manager has already
+  been told to decide.
 - koto's own next step doesn't report a closed question to its raiser unless the
-  closing was an answer. The notice of a return is shirabe's to deliver until koto does.
-- Calling koto directly gets past rules that live in shirabe's commands. That's true
-  of the present rules too.
+  closing was an answer. The notice of a return is shirabe's to deliver until koto
+  does.
+- Calling koto directly gets past rules that live in shirabe's commands. That's
+  true of the present rules too.
 
 ## Decisions and Trade-offs
 
 - **A return is not an answer.** A director can already settle a waiting question
   with the text "yours to decide", and koto delivers that to the raiser. We don't
-  use it as the general form: the record would show an answer that chose something,
-  and koto refuses it once the question waits on a person. One form that works at
-  every level is easier to read and to count.
+  use it as the general form: the record would show an answer that chose
+  something, and koto refuses it once the question waits on a person. One form
+  that works at every level is easier to read and to count.
 - **A return is not a move.** koto lets a session on the dispatcher chain move a
   question from the owner to the manager. shirabe still treats the moved question
   as the owner's, on purpose, so that a takeover can't turn the owner's question
@@ -883,14 +935,14 @@ by what it drives may live in a new or an existing suite.
 - **Deciding is separate from taking the step.** A manager without the merge grant
   still decides. Otherwise the fix would help only lanes that hold the grant, or
   would read as permission to merge without it.
-- **Pull requests a manager wrote itself still get another reader.** #2977 lists that
-  rule among the causes. The rule makes someone other than the author review the
-  work, which is a control rather than a question, so it stays. What changes is who that
-  reader is: a director where there is one, not the owner.
+- **Pull requests a manager wrote itself still get another reader.** #2977 lists
+  that rule among the causes. The rule makes someone other than the author review
+  the work, which is a control rather than a question, so it stays. What changes
+  is who that reader is: a director where there is one, not the owner.
 - **Workers keep their present rule.** A worker's merge waits for its coordinator
   because reviewing it is the coordinator's job.
-- **Every question to a person carries the declaration.** Asking for it only when a
-  pull request is linked would miss order and assignment, and a session could avoid
-  it by leaving the link out.
+- **Every question to a person carries the declaration.** Asking for it only when
+  a pull request is linked would miss order and assignment, and a session could
+  avoid it by leaving the link out.
 - **Only the manager that dispatched the worker sets the scope ground aside.** A
   session higher up doesn't know the lane as well, and can return the question.
