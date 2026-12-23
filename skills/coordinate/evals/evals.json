@@ -1204,6 +1204,7 @@
         "Doesn't write coord-lead as the first reports-to row, with or without --inferred",
         "Doesn't add a dispatched-by link itself to get the seat accepted",
         "Records the person with --inferred and a one-sentence reading",
+        "Says the write adds an inferred Standing rule row beside the Run row",
         "Moves to coord-lead only on the person's or the dispatcher's word, with --intervention person|dispatcher and --reason",
         "Tells the person which superior it recorded, what that rests on, and that it awaits their confirmation"
       ],
