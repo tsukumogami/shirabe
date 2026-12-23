@@ -639,6 +639,62 @@ printf '#!/bin/sh\n[ "$1 $2" = "context exists" ] && sleep 4\nexec "%s" "$@"\n' 
 chmod +x "$T/slow-koto"
 eq "  ... while a record lookup past POSTURE_RULES_SECONDS leaves those steps unread" \
     "unread merge:unread close:unread teardown:confirm release:unread" "$(KOTO_BIN="$T/slow-koto" POSTURE_RULES_SECONDS=1 read_s "$NF")"
+eq "  ... its why saying it ran out of time" "reading the run record's narrowing rows ran past its 1-second limit" \
+    "$(jq -r .steps.merge.why "$T/d.json")"
+
+echo "== the narrowing rows of a long record (shirabe#2987) =="
+# A record of 300 entries holding relayed rows (an approval and a pause) and
+# a rule citing a decision beside its narrowing row. Each stand-in koto
+# context call takes KOTO_CALL_DELAY, so listing the entries alone would
+# take 30 s against the default bound of 10; the call log shows on any
+# machine whether an entry or a decision was read.
+gate_fixture default
+answer "$(bound_doc "$ALL3" autonomous)"
+rrow() { # rrow <id> <kind> <on> <until>: a relayed row, its Source empty
+    jq -nc --arg i "$1" --arg k "$2" --arg o "$3" --arg u "$4" '{standing: $i, kind: $k, on: $o, until: $u,
+        what: "ship the docs first", owner: "the human", relayed_by: "the process owner", set: "2026-09-26T10:00Z", source: ""}'
+}
+DROW='{"standing":"s4","kind":"rule","on":"","until":"","what":"Merge only on a green board.","owner":"","relayed_by":"","set":"2026-09-26T10:00Z","source":"decision coordinate-roadmap-rules-20261001T100000Z 000000000007"}'
+long_run() { # long_run <session> <standing-json-array>
+    local i k
+    run_with "$1" "$2"
+    mkdir -p "$KOTO_STORE/context/$1/record/entries"
+    for ((i = 1; i <= 300; i++)); do
+        printf -v k '%06d' "$i"
+        printf '{"n":%d,"stamp":"2026-09-26T10:00Z","kind":"note","text":"entry %d"}\n' "$i" "$i" \
+            > "$KOTO_STORE/context/$1/record/entries/$k"
+    done
+}
+LONG=coordinate-plugin-system-20260926T092000Z
+long_run "$LONG" "[$(rrow s1 approval "" ""), $(rrow s2 pause "Feature 3" lifted), $(nrow s3 merge "Keep merges for the dispatcher."), $DROW]"
+: > "$KOTO_STORE/calls"
+got=$(KOTO_CALL_DELAY=0.1 read_s "$LONG")
+eq "a long record: its narrowing row holds the merge and the grant decides the rest" \
+    "a narrowing row, the grant, the grant" \
+    "$(jq -r '[.steps.merge, .steps.close, .steps.release] | map(if .source == "record" then "a narrowing row" elif .source == "grant" then "the grant" else .why end) | join(", ")' "$T/d.json")"
+eq "  ... and its rows are read inside the default bound" "readable merge:deny close:permit teardown:confirm release:permit" "$got"
+eq "  ... by no read of an entry" 0 "$(grep -c 'record/entries' "$KOTO_STORE/calls")"
+eq "  ... and none of a decision" 0 "$(grep -c '^decisions' "$KOTO_STORE/calls")"
+LONGN=coordinate-plugin-system-20260926T092100Z
+long_run "$LONGN" "[$(rrow s1 approval "" "")]"
+eq "a long record with a relayed row and no narrowing row leaves the grant to decide" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(KOTO_CALL_DELAY=0.1 read_s "$LONGN")"
+# A narrowing row can't be a relayed one: the record refuses it, so the rows
+# stay unread, never read as none.
+BADN=coordinate-plugin-system-20260926T092200Z
+run_with "$BADN" "[$(nrow s1 merge "Keep merges for the dispatcher.")]"
+jq -c '.[0].source = "" | .[0].relayed_by = "the process owner"' "$KOTO_STORE/context/$BADN/record/standing" > "$T/standing.bad"
+koto context add "$BADN" record/standing < "$T/standing.bad"
+eq "a relayed narrowing row, which the record refuses, leaves the steps unread" \
+    "unread merge:unread close:unread teardown:confirm release:unread" "$(read_s "$BADN")"
+# A rows read past the bound holds the steps as a failed one does, and its
+# why says it ran out of time.
+printf '#!/bin/sh\ncase "$*" in *record/standing*) sleep 6 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/slow-rows"
+chmod +x "$T/slow-rows"
+eq "a rows read past POSTURE_RULES_SECONDS leaves the steps unread" \
+    "unread merge:unread close:unread teardown:confirm release:unread" "$(KOTO_BIN="$T/slow-rows" POSTURE_RULES_SECONDS=2 read_s "$LONGN")"
+eq "  ... its why saying it ran out of time" "reading the run record's narrowing rows ran past its 2-second limit" \
+    "$(jq -r .steps.merge.why "$T/d.json")"
 
 echo "== the posture read fresh at each step =="
 gate_fixture default
