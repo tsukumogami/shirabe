@@ -159,6 +159,14 @@ runner. A new script in an existing suite goes on that suite's list, and the
 workflow's path filter names the list, so the change re-runs that suite's
 floor and no other.
 
+`scripts/check-macos-suites.sh` fails a `*_test.sh` that no macOS job starts:
+one on no list a macOS job runs, not under `skills/<skill>/scripts/` (the skill
+gate runs those), and started by no script-graded eval case. Put the suite on a
+list, or, if it stays on Linux, add a row to `scripts/ci/macos-exemptions.tsv`
+with the reason. Remove the row in the change that puts the suite on macOS or
+deletes it. `scripts/check-macos-suites.sh --routes` prints how each suite gets
+there.
+
 The macOS leg skips draft pull requests. A suite workflow's matrix takes its
 `os` from the one expression the lint holds, which drops `macos-latest` while
 the pull request is a draft, and its `pull_request` trigger lists
