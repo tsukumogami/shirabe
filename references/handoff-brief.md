@@ -754,8 +754,9 @@ you change it:
 
 - **It has fields this script doesn't write**, such as `schema`, `owner` or
   `reason`. Someone else wrote a record there first, and an earlier version of
-  this script may have replaced its `protects` and `files`. Ask whoever wrote
-  it, then correct it to niwa's format. If it held the instance, put
+  this script may have replaced its `protects` and `files`. Copy any file under
+  `files` with `"inline": false` that you still need somewhere durable. Ask
+  whoever wrote the record, then correct it to niwa's format. If it held the instance, put
   `"protects": ["instance"]` back and set `written_at` to the current time.
   With an older time, niwa treats the hold as ended if someone has worked in
   the session since.

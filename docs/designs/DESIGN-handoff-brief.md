@@ -74,9 +74,9 @@ call. It refuses empty reasoning and any named path that isn't a readable
 regular file. It hashes each named file from disk, stores a small file inside
 the brief and names a larger one by reference, enforces two named limits, and,
 where a workspace gives it a record path, writes the keep record's file list
-once, with a hold computed from the event. A park holds the instance until a resume mark
-voids the hold; a file named by reference holds it until the kept set exists.
-A closing step runs before the brief at a run's end and blocks on a stray file
+once, with a hold computed from the event. Where a cleanup tool can read that
+record, a park holds the instance until a resume mark voids the hold, and a
+file named by reference holds it until the kept set exists. A closing step runs before the brief at a run's end and blocks on a stray file
 or an unpushed commit.
 
 **Compaction in place (R10-R18).** A compaction note is a koto key the session

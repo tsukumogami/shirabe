@@ -216,8 +216,9 @@ states them.
   brief renders its list from the record and holds none of its own, and other
   writers' fields stay intact. An existing record with a `schema` field is in
   another tool's format: the script refuses it, leaves it as it was and stores
-  nothing. The rest of this requirement applies where a record path is given. A park writes a hold; a resume mark voids that
-  hold but not the named files (R7). A brief at a
+  nothing. The rest of this requirement applies where a record path is given.
+  A park writes a hold; a resume mark voids that hold but not the named files
+  (R7). A brief at a
   run's end, or from a session that stops because it can't continue or is
   deliberately replaced, writes a preserve instruction when it names files.
   While the interim rule applies (R6), a file named by reference makes any
