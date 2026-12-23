@@ -530,7 +530,8 @@
 # `not ok` (FAILURE_LINE_RE). For a stop at the limit, which leaves no exit
 # status, it is any line of VL_FAILURE_RE (verification-lib.sh), which holds
 # those and the forms of go test and cargo test; a line the row's own
-# timeout_form matches is that row's declared timeout and is passed over.
+# timeout_form matches is how that row says it ran out of time, so it is
+# passed over.
 #
 # `progress` is on a record whose timed_out is true, and says how far the
 # check got: {known, passed, failed, cut_off, not_started, note}, with
