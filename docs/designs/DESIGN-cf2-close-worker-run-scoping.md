@@ -69,7 +69,8 @@ koto judgment whose subject is exactly `unit:<topic>`.
 Another change is in flight on the same files: the plan for steps that
 survive load reworks how every command state waits, how scripts finish when
 rerun, and which commands a manager runs by hand. This design's states and
-scripts follow that plan's conventions and its work is ordered after it.
+scripts follow that plan's conventions. Its work is ordered after that
+plan's, except the worker's side, which shares no file with it.
 
 ## Decision Drivers
 
@@ -296,8 +297,12 @@ Key assumptions:
 #### Chosen: the recording scripts queue the report item, and an ended unit is off the cap
 
 The scripts that write the `Teardown held:`, `Teardown kept:` and `Teardown
-defect:` entries already hold niwa's reason. Each now also calls
-`report-item.sh add`, which addresses the item to the escalation target and
+defect:` entries already hold niwa's reason, and each entry now carries it.
+The report item is queued only once an outcome is final. A `Teardown held:`
+entry isn't: it is written at the first ask, before the pass tries to clear
+what niwa named, so it queues nothing. `Teardown kept:` and `Teardown
+defect:` are, and the functions that write those two also call
+`report-item.sh add`. It addresses the item to the escalation target, and
 adds nothing for a repeat of the same kind, step and target.
 
 `teardown` names `niwa stop <instance>` and gains a fourth answer,
@@ -359,9 +364,11 @@ with the owner as decider and the turn as evidence.
 The off-path check today takes a decision from any session outside the
 manager's run, and any that names a person. It is narrowed to two sources. A
 decision that names a person counts, wherever it was recorded, only when its
-evidence is a typed turn that still reads as typed and as naming the unit. A
+evidence is a typed turn that still passes the checks `ruling` made, in the
+manager's own session and after the unit was sent out. A
 decision a session made counts only when that session dispatched the manager,
-or is the run that took over from the one that did. For the session above
+or is the run that took over from the one that did. The requirements
+rule out a closure on any other session's word. For the session above
 the manager the rule stays as it is, and a script prints the one command
 that session runs.
 
@@ -482,8 +489,9 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
 - `scripts/wait-watch.sh`: the times something falls due.
 - `scripts/leg-origin.sh`, `scripts/wait-target.sh`: reading a cancelled leg
   and a closed one, and skipping an ended unit's abandoned leg.
-- `scripts/teardown-ask.sh`, `scripts/teardown-defect.sh`: niwa's reason on
-  every entry, and the report item.
+- `scripts/teardown-ask.sh`, `scripts/teardown-pass.sh`,
+  `scripts/teardown-defect.sh`: niwa's reason on every entry, and the report
+  item beside each kept or defect entry, never beside a held one.
 - `scripts/state-holding.sh`, `scripts/state-common.sh`,
   `scripts/state-schema.jq`, `scripts/progress-view.sh`: the four phases,
   `lib_ended`, the cap, and how they read. `scripts/reconcile-pass.sh`: phases
@@ -536,7 +544,8 @@ started in.
 
 **`worker-run-close.sh`.** `check --session <s>` is `close_run`'s action. It
 takes the unit from `teardown_topic`, or from `report_topic` when the
-manager came from a leg, and seals one word:
+manager came from a leg, and then writes it to `teardown_topic`, which the
+teardown scripts read. It seals one word:
 
 | Word | When | Next |
 |---|---|---|
@@ -554,7 +563,8 @@ the record, then prints the block. A rerun for the same dispatch prints the
 same block and adds no entry.
 `cannot --session <s> --topic <t> --reason-file <f>` records the worker's
 answer that it can't. The manager runs it on a reply whose last line begins
-`cannot-end`, then submits `retire`. `unreachable` records that the message
+`cannot-end` and whose sender is the worker it asked, then submits `retire`.
+The same line from anyone else is ignored. `unreachable` records that the message
 couldn't be delivered. Every ask gets one answer entry. A
 `close-none` that follows an ask appends `Run closed: <unit>; <dispatch>`.
 `close-late` appends `Close not made: <unit>; <dispatch>; <no answer within
@@ -580,8 +590,8 @@ the ten minutes beside the two-hour bound.
 | `kept` | `retire <topic>` | nothing in the next table has changed |
 
 On `early` the script has written the same entry and report item as leg code
-6, and the manager decides on a replacement as it does for a worker that went
-quiet. The manager may still submit `retire` itself for any row, for instance
+6. It is a notice with no event to submit: the manager decides on a
+replacement as it does for a worker that went quiet. The manager may still submit `retire` itself for any row, for instance
 after fixing what a defect named.
 
 **What each teardown outcome leaves.** For a unit that has ended:
@@ -595,6 +605,12 @@ after fixing what a defect named.
 | niwa keeps the instance | `kept` | one | niwa no longer lists the instance |
 | any other defect | `kept` | one | niwa no longer lists the instance |
 | stop refused | `kept` | one | the worker is no longer alive |
+| the manager answers `kept` at `teardown` | `kept` | one, with its reason | the worker is no longer alive |
+
+`coord/teardown_retry/<unit>.json`, which holds the could-not-check count
+today, also holds the time of the last attempt and of the last stop.
+`teardown-ask.sh` and `teardown-pass.sh` write the first, and
+`teardown-handoff.sh` the second when it seals a stopped worker.
 
 **A unit sent out more than once.** One teardown covers every dispatch this
 run made for the unit, from its dispatch log. `teardown-locate.sh` prints one
@@ -603,7 +619,8 @@ sealed verdict lists them. `close_run` asks each live worker, one per visit
 to the state, before it goes on. The pass takes the dispatches in order,
 earliest first: archive, cancel, ask niwa. Only the latest worker owes a
 handoff comment. The pass says done when every dispatch is done, and
-otherwise gives the first outcome that isn't. A rerun skips the ones already
+otherwise gives the first outcome that isn't. `teardown` stops each worker
+that is still alive before it submits `stopped`. A rerun skips the ones already
 done. The row is retired once, after the whole pass, so the check that holds
 `destroyed` until the row is gone stays as it is.
 
@@ -694,19 +711,33 @@ settled judgment with `--by person:owner`, `--surface terminal`,
 the pointer `unit:<topic>`, the typed text as the reason, and
 `--evidence typed-turn:<harness session>/<turn>`, and prints `<session>
 <id>`, the form an off-path event cites. `ruling --verify <session> <id>
---unit <topic>` reads the cited turn again from the harness record and
-answers whether it was typed and names the unit. `unit-prs.sh` calls it for
-every decision that names a person, and an answer other than yes is the
-refusal `not-typed`. A decision by a session other than the manager's
-dispatcher is the refusal `not-dispatcher`.
+--unit <topic> --manager <session> --after <time>` reads the cited turn
+again from the harness record. It answers yes only when all of these hold,
+and otherwise names the first that doesn't:
+
+- the turn is one the owner typed, and not its session's opening turn;
+- it belongs to the manager's harness session, or to one that drove the same
+  coordinator run earlier;
+- it is later than the unit's latest dispatch, the same time the check on the
+  decision itself uses;
+- it names the unit.
+
+So the turn that asked for the work can't be cited to close it.
+`unit-prs.sh` calls it for every decision that names a person, and an answer
+other than yes is the refusal `not-typed` with that reason. A decision by a
+session that neither dispatched the manager nor took over from the one that
+did is the refusal `not-dispatcher`.
 
 **`unit-handled.sh`.** `owner --topic <t>` runs `ruling` and prints the
-citation. `dispatcher --topic <t>` prints the one `koto decisions record`
+citation. On a `shirabe` without that verb it closes nothing and names the
+version that has it. `dispatcher --topic <t>` prints the one `koto decisions record`
 command for the session above, with the pointer filled in. `other --topic
 <t> --from <sender>` appends `Instruction not taken:` with the sender, and
-closes nothing. `reply` reads `coord/off_path_facts.json`, appends
-`Instruction waits: <unit>; from <owner or session>; <what is missing>`, and
-prints each missing thing with what to do about it.
+closes nothing. `reply` reads `coord/off_path_facts.json` and prints the
+answer the manager gives whoever asked. For a unit closed as handled it says
+so, naming the unit and quoting the words it acted on. For a refusal it
+appends `Instruction waits: <unit>; from <owner or session>; <what is
+missing>` and prints each missing thing with what to do about it.
 
 ### Data Flow
 
@@ -732,6 +763,9 @@ once. The other phases start after that plan's first two issues have merged,
 since the first changes seven of the same scripts. Where that plan
 later wraps every command state, `close_run` follows the pattern then on
 main.
+
+Phases 2 to 5 go out in one release. Without the last two, a teardown that
+doesn't finish would be named on every visit.
 
 ### Phase 1: The worker's ending
 
@@ -781,8 +815,9 @@ Depends on Phase 2.
 Deliverables:
 - `niwa stop` named at `teardown`, `stop-refused`, and the scripts that write
   `kept`
-- niwa's reason and the report item in `teardown-ask.sh`,
-  `teardown-pass.sh` and `teardown-defect.sh`
+- niwa's reason in every entry of `teardown-ask.sh`, `teardown-pass.sh` and
+  `teardown-defect.sh`, and the report item for the final ones, with a test
+  that a hold the pass clears queues none
 
 ### Phase 6: Units handled outside the run
 
@@ -861,13 +896,18 @@ harness record, labelled as typed and after the opening turn, so a dispatch
 brief, a wake-up or another session's message never passes. The turn has to
 name the unit, so a "yes" typed about something else closes nothing. The
 off-path check reads the cited turn again for every decision that names a
-person, wherever it was recorded, so evidence written by hand fails, and it
-takes a session's decision only from the dispatcher. Whether the words ask
+person, wherever it was recorded. A decision written by hand passes only if
+it cites a turn `ruling` would have taken: typed to this manager, after the
+unit was sent out, naming it. A session's decision counts only from the
+dispatcher or the run that took over from it. Whether the words ask
 for a closure ("handled elsewhere") or not ("don't close it yet") is the
 manager's reading, and no script can settle it. The entry quotes the words,
-so a wrong reading shows in the record and in the reply the owner gets.
+and the reply quotes them back with the unit it closed, so the owner sees a
+wrong reading at once.
 The exit still refuses a unit with an open pull
-request or unmerged work. A manager that writes koto's store or the harness
+request or unmerged work. It can't see commits that were never pushed. For
+those the protection is niwa's own refusal to remove the instance, which the
+pass never overrides without a bundle in the archive. A manager that writes koto's store or the harness
 record directly could defeat this. All of these processes run as one user,
 so the evidence is attribution, not proof, as the leg check already states.
 
@@ -912,7 +952,8 @@ rewrites the harness record.
 - After a refused stop, a live worker can exist beyond the cap.
 - An owner's instruction has to name the unit; one that doesn't gets a reply
   instead of a closure.
-- A decision by a session other than the dispatcher no longer closes a unit,
+- A decision by a session other than the dispatcher, or the run that took
+  over from it, no longer closes a unit,
   which today's check allows.
 - `unit-due.sh` adds a read of niwa and GitHub to each visit to `wait`.
 
