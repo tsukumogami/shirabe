@@ -85,7 +85,9 @@
 #                   [--dispatched-by <dispatcher>] [--continue-waiting]
 #                   <tokens-file>
 #
-#   --workflow     the session name, <WF> in SKILL.md: issue_<N> or task_<slug>.
+#   --workflow     the session name, <WF> in SKILL.md: what session-name.sh prints
+#                  for an issue, or task_<slug>. Not checked here: a run opened
+#                  under an older name is attached by it.
 #   --dispatched-by
 #                  the session that dispatched this run, when one did: any koto
 #                  session name (^[A-Za-z0-9][A-Za-z0-9._-]*$, at most 200
@@ -213,7 +215,12 @@
 # level event's `to`). An attach resets every rebind variable it isn't passed,
 # and without this a resume through this script would empty the run's chosen
 # level. With no session or no ledger nothing is added, so a new session's
-# variables are unchanged. Without --koto-leg the level is not read: that open
+# variables are unchanged. A name that only another directory's prefix holds
+# reads the same as no session (koto refuses the read with session_unlocated,
+# reason no_local_copy, naming no place but this one, and `level` prints
+# nothing): koto init checks only this
+# host and this directory's prefix, so the open goes ahead as a new session
+# here. Without --koto-leg the level is not read: that open
 # never attaches, so a live session is refused whatever it is handed, and a
 # new one has no ledger. A read that fails stops the open before koto init: `level`
 # exiting non-zero, or printing anything but one level name. The second is
@@ -225,7 +232,8 @@
 # UNIT_KIND is carried the same way, for the same reason: under --koto-leg it
 # is added when the session's fix_kind.jsonl ledger records a kind
 # (`fix-kind.sh kind`, `fix` or `change`), and nothing is added with no
-# session or no ledger. A kind read that fails, or prints anything but one
+# session or no ledger, a name only another directory's prefix holds included.
+# A kind read that fails, or prints anything but one
 # kind, stops the open before koto init with `failed=kind_unreadable` and exit
 # 66, as a failed level read does.
 #
@@ -629,7 +637,9 @@ fi
 ROOT="${CLAUDE_PLUGIN_ROOT:-$PLUGIN_DIR}"
 
 # Under --koto-leg, the level the live session's ledger last recorded, or
-# nothing. Anything but a clean read of nothing or one level name stops the
+# nothing. A name held only under another directory's prefix reads as nothing
+# (`level` exits 0 and prints nothing), so the open goes ahead as a new session.
+# Anything but a clean read of nothing or one level name stops the
 # open here, before koto init: passed on, it would reach koto as REVIEW_LEVEL,
 # and koto's invalid_var would resolve a still-open leg as refused. The plain
 # open never attaches, so it reads nothing.
