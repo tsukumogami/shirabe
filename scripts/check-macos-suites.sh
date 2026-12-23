@@ -19,8 +19,8 @@
 #     route while a macOS job runs a list naming scripts/skill-gate.sh. It has
 #     no daily run: macos-floor.yml's skill-gate job runs only the script cases;
 #   - a script case: a skill's evals.json has a `"grader": "script"` case whose
-#     `run` starts a script under scripts/cases/, and that script names the
-#     suite by its path from the root outside a comment. On a one-line `case`
+#     `run` starts a script under scripts/cases/, and a line of that script runs
+#     `bash` on the suite, by its path from the root. On a one-line `case`
 #     arm (`take) ... ;;`) it counts only when some eval case passes that word.
 #     The skill gate's macOS jobs run the cases, the daily run included.
 #
@@ -133,8 +133,14 @@ def floor_lists():
     return found
 
 
-def names_path(text, path):
-    return re.search(r"(?<![\w.-])" + re.escape(path) + r"(?![\w./-])", text) is not None
+def starts(line, suite):
+    """The line runs `bash <suite>`, quoted or not, from the root it names:
+    `bash "$ROOT/<suite>"`, `bash "$(dirname "$0")/../../<suite>"`. A message,
+    a trailing comment, or a longer path ending the same doesn't count."""
+    line = re.sub(r"(^|\s)#.*", "", line)
+    root_dir = r"(?:\./|\$\w+/|\$\{\w+\}/|\$\(dirname \"\$0\"\)/(?:\.\./)+)?"
+    return re.search(r"(?:^|[\s;&|(])bash\s+\"?" + root_dir + re.escape(suite)
+                     + r"(?=[\"\s;&|)]|$)", line) is not None
 
 
 def case_routes(suites):
@@ -157,13 +163,11 @@ def case_routes(suites):
         if not os.path.isfile(os.path.join(root, script)):
             continue
         for line in read(script):
-            if line.lstrip().startswith("#"):
-                continue
             arm = ARM.match(line)
             if arm and not passed & set(re.split(r"\s*\|\s*", arm.group(1))):
                 continue
             for suite in suites:
-                if suite not in found and names_path(line, suite):
+                if suite not in found and starts(line, suite):
                     found[suite] = script
     return found
 

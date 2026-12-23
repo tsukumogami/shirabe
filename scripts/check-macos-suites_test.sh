@@ -182,9 +182,20 @@ evals web script 'scripts/cases/run-it.sh retake'
 expect "an arm no eval case passes is no route" 1 "scripts/beta_test.sh: never runs"
 evals web script 'scripts/cases/run-it.sh take'
 expect "an arm one passes is" 0
-script_case 'bash scripts/beta_test.sh.bak'
+# not_run <line> <label>: an eval case runs the script, and <line> still starts
+# nothing.
+not_run() {
+    script_case "$1"
+    evals web script 'scripts/cases/run-it.sh'
+    expect "$2" 1 "scripts/beta_test.sh: never runs"
+}
+not_run 'bash scripts/beta_test.sh.bak' "a longer path starting with the suite's is no route"
+not_run 'bash "$ROOT/skills/web/scripts/beta_test.sh"' "a longer path ending with the suite's is no route"
+not_run 'echo "FAIL: scripts/beta_test.sh"' "a message naming the suite is no route"
+not_run 'true # bash scripts/beta_test.sh' "a trailing comment is no route"
+script_case 'exec bash "$(dirname "$0")/../../scripts/beta_test.sh"'
 evals web script 'scripts/cases/run-it.sh'
-expect "a longer path holding the suite's is no route" 1 "scripts/beta_test.sh: never runs"
+expect "a path climbing to the root from the case script is a route" 0
 
 # --- the exemption table -----------------------------------------------------
 tree
