@@ -311,8 +311,11 @@ queues it:
 A defect can have two entries today, the pass's own and the state's. The pass
 queues nothing for its own. When the pass recorded a cause on this visit,
 `teardown-defect.sh` takes that cause and niwa's reason from
-`coord/teardown_defect/<instance>.json` and names the item by it, and
-otherwise uses the cause it works out itself. `report-item.sh add` addresses
+`coord/teardown_defect/<instance>.json`, and otherwise uses the cause it
+works out itself. Its own entry and the item are both keyed by the cause it
+used, so a second, different defect gets its own. That file holds a key and a
+fingerprint today. It gains the reason and the pass's id, and the pass writes
+it for a clone it couldn't read three times too. `report-item.sh add` addresses
 the item to the escalation target, and adds nothing for a repeat of the same
 kind, step and target.
 
@@ -592,7 +595,7 @@ record names which it was.
 earliest time something falls due, when that comes before its own two hours.
 Two things fall due: an ask with no answer entry, ten minutes after it was
 made, and a teardown niwa couldn't check, ten minutes after the attempt, while the
-row doesn't read `kept`. On
+row reads `landed` or `ended`. On
 that visit `unit-due.sh` names the unit. Acting on it writes the answer or a
 new attempt, so a time in the past never ends a second wait. `loop.md` states
 the ten minutes beside the two-hour bound.
@@ -622,8 +625,8 @@ after fixing what a defect named.
 | niwa couldn't check, third time | `kept` | one | niwa no longer lists the instance |
 | niwa keeps the instance | `kept` | one | niwa no longer lists the instance |
 | any other defect | `kept` | one | niwa no longer lists the instance |
-| stop refused | `kept` | one | the worker is no longer alive |
-| the manager answers `kept` at `teardown` | `kept` | one, with its reason | the worker is no longer alive |
+| stop refused | `kept` | one | the worker goes from alive to not alive |
+| the manager answers `kept` at `teardown` | `kept` | one, with its reason | the worker goes from alive to not alive |
 
 `coord/teardown_retry/<unit>.json`, which holds the could-not-check count
 today, also holds the time of the last attempt and of the last stop.
@@ -636,8 +639,9 @@ line per dispatch that still has an instance or a running run, and the
 sealed verdict lists them. `close_run` asks each live worker, one per visit
 to the state, before it goes on. The pass takes the dispatches in order,
 earliest first: archive, cancel, ask niwa. Only the latest worker owes a
-handoff comment. The pass says done when every dispatch is done, and
-otherwise gives the first outcome that isn't. `teardown` stops each worker
+handoff comment. A dispatch that doesn't finish
+doesn't stop the pass, which goes on to the next. The pass says done when
+every dispatch is done, and otherwise gives the first outcome that isn't. `teardown` stops each worker
 that is still alive before it submits `stopped`. A rerun skips the ones already
 done. The row is retired once, after the whole pass, so the check that holds
 `destroyed` until the row is gone stays as it is.
@@ -734,8 +738,11 @@ again from the harness record. It answers yes only when all of these hold,
 and otherwise names the first that doesn't:
 
 - the turn is one the owner typed, and not its session's opening turn;
-- it belongs to a session that drove this coordinator run: the `driver` in
-  the run's `record/meta`, or in that of a run it took over from;
+- it belongs to a session that drove this coordinator run: one in the
+  `sessions` list of the run's `record/meta`, which every start, resume,
+  takeover, carry and import already adds its session to. A turn from a
+  session not on the list is refused, and so is every turn when the list is
+  missing;
 - it is later than the unit's latest dispatch, the same time the check on the
   decision itself uses;
 - it names the unit.
@@ -762,7 +769,7 @@ missing>` and prints each missing thing with what to do about it.
 
 The row's phase is written only by `state-holding.sh` and `dispatch-worker.sh`.
 The teardown scripts call the first with `--kept <topic>` when a stop or a
-removal didn't finish, and the reconcile calls it for an earlier release's
+removal didn't finish (it does nothing when the row is already gone), and the reconcile calls it for an earlier release's
 rows. Every other part reads it. The unit's topic travels in `teardown_topic`, as
 it does today, and is cleared on each edge that leaves the teardown states.
 Text from niwa, koto, hooks and workers is stored as quoted data, cut to a
@@ -881,11 +888,13 @@ unit is open or merged, that a present worker's branch holds no unmerged
 work, and the manager's stated reason. The requirements ask for it when a
 worker is gone and nothing is left to settle. A manager can also use it for a
 live worker that has pushed nothing, and that is accepted: the unit is the
-manager's own to end, the worker is told first and has ten minutes, and what
+manager's own to end, a worker whose run is still going is told first and
+has ten minutes, and what
 a cancel takes away is the run's position, while the branch, the log and the
 archive stay. The removal after it can lose untracked files and stashes the
 record doesn't name, as it can today, so the brief tells the worker to commit
-and push first. A `worker-gone` row isn't an ended unit, and nothing of it is
+and push first. A worker dispatched by an earlier release has no such lines
+in its brief, and is asked for its handoff comment as it is today. A `worker-gone` row isn't an ended unit, and nothing of it is
 cancelled.
 
 **A forged close message.** Another session could send a worker the `UNIT
