@@ -241,5 +241,6 @@ git	-	-	always
 jq	-	-	always
 ps	-	-	always
 python3	-	-	always
+#not-a-call-site	skills/work-on/scripts/session-name.sh	koto	--execution-dir	The script prints the `koto session update` command for a person whose checkout moved; it never runs it.
 #not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	koto	--text	a test fixture sourced by the route suites, never by a run
 #not-a-call-site	skills/work-on/scripts/fixtures/decide-first/testlib.sh	shirabe	--content	a test fixture sourced by the route suites, never by a run
