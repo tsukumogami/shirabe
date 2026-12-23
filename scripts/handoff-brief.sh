@@ -655,7 +655,7 @@ record_base() {
     schema=$(jq -r 'if has("schema") then .schema | tojson else "" end' "$PRIV/record.old") \
         || fault "jq could not read the keep record [$RECORD]"
     [ -z "$schema" ] \
-        || refuse "the keep record [$RECORD] declares another tool's format (schema: $(shown "$schema")), which this script doesn't write; it was left as it was. Run again with no keep record path, or with another one"
+        || refuse "the keep record [$RECORD] declares another tool's format (schema: $(shown "$schema")), which this script doesn't write; it was left as it was. Run again with another record path, or with none (leave out --keep-record and unset HANDOFF_KEEP_RECORD)"
 }
 
 # put_record -- $PRIV/record.new renamed over the record from a temporary

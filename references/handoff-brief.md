@@ -545,8 +545,9 @@ scripts/handoff-brief.sh read [--session <name>]
 `write` stores one brief as `brief/brief.md` in the session's koto session,
 and the exact bytes of each named file that fits the inline size at
 `brief/files/<sha256>`. `end` is a run's end, `stop` a session stopping
-before its run ends, and `park` a stop that holds the instance until a later
-`resume`. The brief has a fixed layout:
+before its run ends, and `park` a stop until a later `resume`, which holds the
+instance where a cleanup tool reads the keep record. The brief has a fixed
+layout:
 
 ```markdown
 # Handoff brief

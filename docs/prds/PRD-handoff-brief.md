@@ -73,8 +73,7 @@ tool. The Terms entry, R5 and their criteria say so.
   assumes where any tool keeps its files. A hold is a record
   whose `protects` includes `instance`; a preserve instruction protects
   `files` and not `instance`. The kept set is where the remover moves its own
-  record and the files that record names at a reap. A `review_by` date is
-  another tool's field, which this script never writes.
+  record and the files that record names at a reap.
 - **Watch, re-arm command.** A watch is a long-running command a session
   starts so that it is woken when something arrives, such as a koto leg watch
   or a pull request check watch. Its re-arm command is the exact command line
@@ -226,15 +225,16 @@ states them.
   Serves: E1.
 - **R6. The interim rule.** Until the kept set and the move into it exist, a
   file counts as handed forward only if it travels inside the brief. A file
-  named by reference keeps its unit through the hold R5 states and can't
-  reach a session on another host. Serves: E1.
+  named by reference keeps its unit through the hold R5 states, where a
+  cleanup tool reads that record, and can't reach a session on another host.
+  Serves: E1.
 - **R7. Disposability tied to the brief's time.** A brief records when it was
   written and declares disposable only the scratch that existed then and that
   it did not name. A scratch file created or changed later (by mtime or ctime,
   whichever is later) is unique and keeps the unit until a newer brief names
   it or declares it disposable. Named files stay named, entries as written,
-  until the session's next brief replaces the list or the record's `review_by`
-  date passes, including after a resume mark voids a park's hold. Serves: E1, E3.
+  until the session's next brief replaces the list, including after a resume
+  mark voids a park's hold. Serves: E1, E3.
 - **R8. Brief on by default.** Every workflow that adopts the brief step
   writes a brief at a run's end, a park, and a stop for R20 or R21, with no
   setting to turn it on or off. A workflow opts out only by not adopting the

@@ -959,6 +959,7 @@ OUT=$(WR_KS=run-schema wr --event park --reasoning "$SCR/reasoning.md" --keep-re
 check "write to a record with a schema field exits 1 naming the schema, no brief/ key" \
     '[ "$rc" -eq 1 ] && grep -qF "niwa.keep/v1" <<<"$OUT" && no_brief_keys run-schema'
 check "  and leaves it byte-identical, with no lock" 'cmp -s "$OTHER" "$B/other.json.before" && [ ! -e "$OTHER.lock" ]'
+check "  and says how to run with no record path" 'grep -qF "unset HANDOFF_KEEP_RECORD" <<<"$OUT"'
 OUT=$(WR_KS=run-schema wr --event park --reasoning "$SCR/reasoning.md" 2>&1); rc=$?
 check "with no record path the same brief is stored" '[ "$rc" -eq 0 ] && kk context exists run-schema brief/brief.md >/dev/null'
 OUT=$(WR_KS=run-schema rs --keep-record "$OTHER" 2>&1); rc=$?
