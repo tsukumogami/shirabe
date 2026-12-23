@@ -72,7 +72,7 @@ shirabe	roadmap populate	-	always
 # --owner-note), records the owner's answer from the prompt, and marks an
 # answer seen, as coordinate.md's directives say.
 shirabe	question attempt	--in,--what,--result,--basis,--undo,--undo-reason	always
-shirabe	question raise	--in,--content,--attempt	always
+shirabe	question raise	--in,--content,--attempt,--about	always
 shirabe	question pass-up	--in,--ground,--attempt,--to	always
 shirabe	question pending	--in	always
 shirabe	question render	--in	always
