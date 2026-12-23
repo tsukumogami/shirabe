@@ -29,11 +29,14 @@
 #   - any state that isn't terminal, while its directory is there. With the
 #     directory gone no worker is in it and koto won't tick it from elsewhere,
 #     so it isn't taken, and a line on stderr names it and the command that
-#     points it at another directory, for a checkout that was only moved;
+#     points it at another directory, for a checkout that was only moved. A run
+#     left behind under the new name still holds it, so the name is printed, the
+#     open is refused until the run is moved or dropped, and stderr says how;
 #   - one koto refuses to read. The caller reads the state next and stops on
 #     koto's own words, where a new name would hide them behind a second run.
-# A run whose repository nothing records isn't taken in any state, and stderr
-# names it: taking it could hold this issue behind another repository's run.
+# A run under an older name whose repository nothing records isn't taken in any
+# state, and stderr names it: taking it could hold this issue behind another
+# repository's run.
 #
 # Why no `.`: when koto moves or replaces a session it takes everything before
 # the last dot of the name as its parent, so a dotted root run would come back
@@ -131,6 +134,8 @@ is_this_run() {
     if [ -z "$repo" ]; then
         repo=$(koto context get "$s" work/take_read | sed -n 's/^issue=\(.*\)#[0-9]*$/\1/p')
     fi
+    # The new name is one repository's alone, so it says whose run it is.
+    [ -n "$repo" ] || [ "$s" != "$NAME" ] || repo="$SLUG"
     [ -z "$repo" ] || [ "$(lower "$repo")" = "$SLUG" ] || return 1
 
     # koto answers for a session from the directory it runs in, and from any
@@ -151,6 +156,8 @@ is_this_run() {
     if [ "$state" = running ] && [ ! -d "$dir" ]; then
         echo "$PROG: $s is a run of this issue whose directory [$dir] is gone; it is not resumed." \
             "If the checkout moved: koto session rebind $s --to <its new path>" >&2
+        [ "$s" != "$NAME" ] \
+            || echo "$PROG: until then no new run can open under that name. If the run isn't wanted: koto session cleanup $s" >&2
         return 1
     fi
     return 0
@@ -159,8 +166,10 @@ is_this_run() {
 if ! is_this_run "$NAME"; then
     # The last is the repository's name with its own capitals, as a person
     # would have typed it. koto takes no name that starts with `.` or `_`.
+    seen=
     for old in "issue_$NUM" "${REPO}_issue_$NUM" "${GIVEN#*/}_issue_$NUM"; do
-        case "$old" in [!A-Za-z0-9]*) continue ;; esac
+        case "$old" in [!A-Za-z0-9]*|"$seen") continue ;; esac
+        seen="$old"
         if is_this_run "$old"; then
             NAME="$old"
             break

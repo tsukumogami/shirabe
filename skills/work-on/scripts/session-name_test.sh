@@ -212,9 +212,11 @@ live_run_cases() {
     open_run tools tools_issue_12 12
     name_in tools 12
     eq "a live run called <repo>_issue_<N> keeps its name" "0|tools_issue_12" "$RC|$OUT"
+    # With an older name live beside it, so a lookup that skips the new name fails.
     open_run tools acme_tools_issue_13 13
+    open_run tools issue_13 13
     name_in tools 13
-    eq "a live run called <owner>_<repo>_issue_<N> keeps its name" "0|acme_tools_issue_13" "$RC|$OUT"
+    eq "a live run called <owner>_<repo>_issue_<N> comes before an older name" "0|acme_tools_issue_13" "$RC|$OUT"
 
     # Another worktree of the same repository finds it too: koto then refuses the
     # second open, as it did when both were called issue_<N>.
@@ -269,8 +271,24 @@ live_run_cases() {
     end_run gone-other issue_22 done_waiting
     open_run gone-other issue_23 23
     claim_read gone-other issue_23 acme/other 23
+    open_run gone acme_tools_issue_26 26
+    open_run gone acme_tools_issue_27 27
+    end_run gone acme_tools_issue_27 done_waiting
+    open_run gone tools_issue_28 28
+    claim_read gone tools_issue_28 acme/tools 28
     rm -rf "$WORK/gone" "$WORK/gone-other"
     said() { printf '%s\n' "$ERR" | grep '^session-name:'; }
+    # A run left behind under the new name holds the very name a new one needs.
+    name_in tools 26
+    eq "a run left behind under the new name leaves only that name" "0|acme_tools_issue_26" "$RC|$OUT"
+    has "and stderr says a new run can't open under it" "no new run can open under that name" "$ERR"
+    has "and how to drop it" "koto session cleanup acme_tools_issue_26" "$ERR"
+    has "and how to move it" "koto session rebind acme_tools_issue_26 --to" "$ERR"
+    name_in tools 27
+    eq "a waiting run under the new name is found by it" "0|acme_tools_issue_27" "$RC|$OUT"
+    eq "its name says whose it is, so nothing is said" "" "$(said)"
+    name_in tools 28
+    eq "each name is looked up once, so a message comes once" "1" "$(said | wc -l | tr -d ' ')"
     name_in tools 18
     eq "a running run whose directory is gone has no worker and doesn't hold the name" \
         "0|acme_tools_issue_18" "$RC|$OUT"
