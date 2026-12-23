@@ -381,7 +381,7 @@ fn long_chain_store(secs: &str) -> Standin {
             format!(r#"{{"session":"{name}","via":"init","origin":{{"state":"dispatched","dispatcher":"{up}","dispatcher_kind":"session"}}}}"#),
         );
         entries.push(format!(
-            r#"{{"entry":"attempt","session":"{name}","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}}"#
+            r#"{{"entry":"attempt","session":"{name}","session_id":"sid-{name}","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}}"#
         ));
     }
     s.write(

@@ -114,9 +114,10 @@ Deciding that an answer covers the case is the session's own judgment;
 reusing it binds nobody else.
 
 `settle` also refuses a question whose history holds one of the grounds in
-step 3, in an attempt or a pass-up: that question is the owner's. A session
-that holds it passes it up (step 4); one already waiting on a person, or no
-longer held by its raiser, is left there. It doesn't matter which session recorded the ground, so a
+step 3, in an attempt or a pass-up: that question is the owner's. The session
+it waits on passes it up (step 4). A question that already waits on a person
+stays there, and a raiser whose question waits on another session leaves it to
+that session. It doesn't matter which session recorded the ground, so a
 coordinator that took over from another is refused as the old one was. Only a
 recorded ground is found. A ground nobody wrote down doesn't stop the settle.
 Neither does one recorded only above the settling session, and then only when

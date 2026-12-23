@@ -716,6 +716,27 @@ past "$(jq -r '.identity' "$T/raise.out")" hand lead
 if [ "$RC" -eq 0 ]; then pass "a raiser closes its question past a ground its dispatcher passed it up on"
 else fail "hand's settle past lead's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
 
+# lead2 records a ground on its worker's question and finishes; its name then
+# passes to a new run, whose own decision takes the same id. The old run's
+# ground still holds.
+start lead2 --dispatched-by top
+start hand2 --dispatched-by lead2
+content "$T/g.json" "store hand2" "Which store, with a ground by a run whose name was reused?"
+raise hand2 "$T/g.json" --attempt "$(attempt hand2)"
+REUSED=$(jq -r '.identity' "$T/raise.out")
+OLD=$(grounded lead2 outward-facing --basis "hand2:${REUSED#*/}")
+printf '{"done":"yes"}\n' > "$T/done.json"
+koto next lead2 --no-cleanup --with-data "@$T/done.json" >"$T/next.out" 2>&1 || fail "lead2's finish: $(cat "$T/next.out")"
+start lead2 --dispatched-by top --replace-terminal
+NEW=$(attempt lead2)
+settled "$REUSED" lead2
+if [ -n "$OLD" ] && [ "$OLD" = "$NEW" ] && [ "$RC" -eq 1 ] \
+    && jq -e --arg e "lead2:$OLD" '.error | .field == "ground" and .entry == $e' "$T/settle.out" >/dev/null; then
+    pass "a ground by a finished run holds after its name passed to a new one"
+else
+    fail "lead2's settle past the old lead2's ground (ids $OLD, $NEW) exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
 BS=$(koto status boss 2>/dev/null | jq -r '.current_state')
 start boss2 --continues boss --supersede --expect-state "$BS"
 

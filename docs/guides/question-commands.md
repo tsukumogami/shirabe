@@ -1011,9 +1011,12 @@ with field `ground`, the ground and the entry that recorded it. The refusal
 says what to do next. A session that holds the question passes it up with
 `shirabe question pass-up`, or, when the person has ruled it moot, closes it
 with the command in `moot_command` (below). A question already waiting on a
-person, or one its raiser no longer holds, is left where it waits. A raiser
-closes its own by withdrawing it, so the refusal names `withdraw` there and
-carries no `moot_command`. `outside-scope` reserves nothing.
+person is left there. So is a raiser's own question once it waits on another
+session: that session passes it up, not the raiser. A raiser closes its own by
+withdrawing it, so the refusal names `withdraw` to it, and for a question
+waiting on a person, and carries no `moot_command`. To a session that is neither
+the raiser nor the one the question waits on, the refusal says koto takes these
+commands only if it continues that one. `outside-scope` reserves nothing.
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to
@@ -1044,12 +1047,15 @@ far as the settling session, each session read once. They tell whether an
 entry was recorded at or below the settling session. No other entry's chain is
 walked: a long-running run collects dozens of anchors, and one walk per entry
 used to run out of the read budget before the settle could record. An entry
-costs one `koto decisions show`, eight at a time. When a ground turns up off the
-question's chains, the settling session's own chain is walked once, and each
-session above it that recorded one costs up to three more reads, once: its
+costs one `koto decisions show`, eight at a time. When a ground turns up that
+wasn't recorded at or below the settling session, that session's own chain is
+walked once, and each session above it that recorded one costs up to three more
+reads, once: its
 `koto session chain`, `koto session hierarchy` and `koto context list`. An entry
 that can't be read stops the settle and is named, since it may hold a ground,
-and so does one koto answers for as `unreadable`, with no decision. So does
+and so does one koto answers for as `unreadable`, with no decision, or with a
+decision whose session id isn't the one the history lists: a finished session's
+name can pass to a new run, whose decisions count from the same first id. So does
 running out of the read budget: nothing is settled on the entries read by then.
 
 The limits: only a ground koto lists for the question can be found.
@@ -1058,7 +1064,9 @@ The limits: only a ground koto lists for the question can be found.
   allows, and nothing checks that the matter wasn't the owner's.
 - koto stops listing a decision by a session in another dispatch tree once that
   session ends, and a ground in it with it. A session in the question's own
-  tree stays listed.
+  tree stays listed after it finishes, unless it is removed, as `koto cancel
+  --cleanup` or `koto session cleanup` does.
+- Under the cloud backend, an attempt held only on another machine isn't listed.
 - A damaged pass-up file is listed by `koto decisions history` as an
   `unreadable` entry that doesn't count, and a damaged attempt isn't listed at
   all. `settle` skips the first and never receives the second, so a ground in
@@ -1098,9 +1106,9 @@ Refusals:
   `<session>:<id>` form; a `--basis` naming an owner answer that the
   precedent read doesn't list in the session's chain, or that doesn't read as
   `verified` (with koto's `reading`); a ground reserved for the owner, recorded
-  by any session but one koto shows still running above this one (field
-  `ground`, with `moot_command` where a moot close would be taken), or a
-  history entry koto can't be asked about or doesn't show the decision of
+  by any session but one koto shows above this one, still running and not taken
+  over (field `ground`, with `moot_command` unless `--moot` would be refused
+  before koto is asked), or a history entry koto can't be asked about or doesn't show the decision of
   (field `ground`);
   `--owner-note` on a question waiting on a person; `--what` with an
   identity, or a claim with no identity missing `--what` or `--owner-note`;

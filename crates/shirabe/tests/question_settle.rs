@@ -421,13 +421,13 @@ fn a_basis_naming_a_sessions_decision_is_only_shape_checked() {
 fn entry(kind: &str, session: &str, id: &str) -> String {
     match kind {
         "attempt" => format!(
-            r#"{{"entry":"attempt","session":"{session}","id":"{id}","kind":"judgment","result":"undecided","status":"in-effect"}}"#
+            r#"{{"entry":"attempt","session":"{session}","session_id":"sid-{session}","id":"{id}","kind":"judgment","result":"undecided","status":"in-effect"}}"#
         ),
         "reversed-attempt" => format!(
-            r#"{{"entry":"attempt","session":"{session}","id":"{id}","kind":"judgment","result":"undecided","status":"reversed"}}"#
+            r#"{{"entry":"attempt","session":"{session}","session_id":"sid-{session}","id":"{id}","kind":"judgment","result":"undecided","status":"reversed"}}"#
         ),
         _ => format!(
-            r#"{{"entry":"pass-up","session":"{session}","id":"{id}","kind":"readdress","outcome":"passed","counted":true}}"#
+            r#"{{"entry":"pass-up","session":"{session}","session_id":"sid-{session}","id":"{id}","kind":"readdress","outcome":"passed","counted":true}}"#
         ),
     }
 }
@@ -997,6 +997,11 @@ fn a_ground_counts_as_above_only_when_every_read_shows_it() {
         assert_eq!(e["recorded_by"], json!("director:000000000007"), "{case}");
         let msg = e["message"].as_str().unwrap();
         assert!(msg.contains("director:000000000007"), "{case}: {msg}");
+        assert_eq!(
+            msg.contains("a read failed: ") && msg.contains("the bucket could not be reached"),
+            case.ends_with(" fails"),
+            "{case}: {msg}"
+        );
         assert_eq!(s.writes().len(), before, "{case}: {:?}", s.writes());
     }
 }
@@ -1056,6 +1061,36 @@ fn a_raiser_refused_on_a_ground_is_told_to_leave_a_question_that_moved_up() {
         assert!(j["error"].get("moot_command").is_none(), "{addressee}: {j}");
         assert!(s.writes().is_empty(), "{:?}", s.writes());
     }
+}
+
+#[test]
+fn a_session_neither_holding_nor_raising_is_told_who_the_commands_are_for() {
+    let s = setup_with("session:director", &entry("attempt", "w2", "000000000004"));
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = plain_settle(&s).output().unwrap();
+    let j = refused(&out, "ground");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("It waits on session:director"), "{msg}");
+    assert!(msg.contains("otherwise leave it there"), "{msg}");
+}
+
+#[test]
+fn a_history_with_no_session_id_or_no_entries_stops_the_settle() {
+    let bare = r#"{"entry":"attempt","session":"w2","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}"#;
+    let s = setup_with("session:manager", bare);
+    let out = plain_settle(&s).output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    assert_eq!(e["entry"], json!("w2:000000000004"), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+
+    let s = setup("session:manager");
+    let file = "history/sid-w2_000000000005";
+    let with = std::fs::read_to_string(s.data.join(file)).unwrap();
+    s.write(file, with.replace(r#","entries":[]"#, ""));
+    let out = plain_settle(&s).output().unwrap();
+    let msg = refused(&out, "ground")["error"]["message"].to_string();
+    assert!(msg.contains("no list of entries"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
 #[test]
@@ -1142,6 +1177,14 @@ fn an_entry_koto_answers_for_without_its_decision_stops_the_settle_and_is_named(
         (
             "another session's",
             r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"w9","id":"sid-w9"},"kind":"judgment","reason":"r"}}"#,
+        ),
+        (
+            "a later session's of the same name",
+            r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"w2","id":"sid-w2-later"},"kind":"judgment","reason":"r"}}"#,
+        ),
+        (
+            "one that names no session id",
+            r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"w2"},"kind":"judgment","reason":"r"}}"#,
         ),
         (
             "another id's",
