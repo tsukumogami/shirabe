@@ -153,6 +153,30 @@ case "$(next_of "$QA")" in "nothing to do while the session you answered in is o
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 eq "  ... it runs from the one it belongs to" "recorded 1" "$(jq -r .state <<<"$f") $(answers)"
 
+echo "== how long a retry may run =="
+# Both retries take 31 seconds, side by side: past a settle's 30, inside the
+# 36 an answer gets with a 1-second combined read.
+fresh
+err_file "$QA" harness_session h-owner
+jq -c '.error.retry += ["--read-timeout", "1"]' "$T/err.json" > "$T/answer.json"
+bash "$OA" --session "$SR" --add "$T/answer.json" > /dev/null 2>&1
+err_file "$QB" any
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+hist "$QB" true
+echo 31 > "$D/retry-delay"
+CLAUDE_CODE_SESSION_ID=h-owner retry --identity "$QA" > "$T/first.json" &
+p1=$!
+bash "$OA" --session "$SR" --retry --json --identity "$QB" > "$T/second.json" 2> /dev/null &
+p2=$!
+wait "$p1" "$p2"
+eq "an answer's retry gets the time its combined read may take" recorded "$(jq -r .state "$T/first.json")"
+eq "  ... a settle's keeps 30 seconds" "owed the retry ran past 30s" "$(jq -r '"\(.state) \(.cause)"' "$T/second.json")"
+echo 3 > "$D/retry-delay"
+f=$(retry --identity "$QB" --retry-deadline 1)
+eq "  ... and --retry-deadline still sets it" "the retry ran past 1s" "$(jq -r .cause <<<"$f")"
+rm -f "$D/retry-delay"
+
 echo "== withdrawn while owed =="
 fresh
 err_file "$QA" any

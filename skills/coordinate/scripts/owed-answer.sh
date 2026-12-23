@@ -33,7 +33,12 @@
 #      harness session (CLAUDE_CODE_SESSION_ID); elsewhere it isn't run and
 #      the row says it waits on the session the owner answered in. A
 #      settle's (`retry_from: any`) runs anywhere.
-#   3. the retry, bounded. Only the question command's own exits are read,
+#   3. the retry, bounded: by --retry-deadline when given, else 30 seconds
+#      for a settle, and for an answer the time its combined read may take
+#      (its --read-timeout, else SHIRABE_KOTO_READ_TIMEOUT, else the 80 that
+#      `shirabe question answer` gives it) plus 35 for its other reads and
+#      its write, 575 at most (the flag's own limit is 540). Nothing waits
+#      this long unless an answer is owed. Only the question command's own exits are read,
 #      never koto's: 0 written, 7 already recorded, 10 still not recorded
 #      (its cause kept), 6 the write's outcome unknown, anything else a
 #      failure. Every one but 0 and 7 keeps the row as owed.
@@ -96,7 +101,7 @@ die() { echo "$PROG: $*" >&2; exit 66; }
 refuse() { echo "$PROG: $*" >&2; exit 1; }
 
 MODE="" SESSION="" FILE="" LABEL="" IDENTITY="" HOLDER="" JSON=0 REASON=""
-READ_SECS=10 RETRY_SECS=30
+READ_SECS=10 RETRY_SECS=""
 setmode() { [ -z "$MODE" ] || usage; MODE=$1; }
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -120,7 +125,7 @@ while [ $# -gt 0 ]; do
     shift 2
 done
 [ -n "$MODE" ] && [[ $SESSION =~ $RE_SESSION ]] || usage
-rd_valid_secs "$READ_SECS" && rd_valid_secs "$RETRY_SECS" || usage
+rd_valid_secs "$READ_SECS" && { [ -z "$RETRY_SECS" ] || rd_valid_secs "$RETRY_SECS"; } || usage
 [ -z "$IDENTITY" ] || [[ $IDENTITY =~ $RE_IDENTITY ]] || usage
 [ -z "$HOLDER" ] || [[ $HOLDER =~ $RE_SESSION ]] || usage
 case "$MODE" in
@@ -142,6 +147,20 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 rd_idle "$T" || die "cannot open the read deadline's pipe"
+
+# retry_secs answer|settle ARG... -- how long this retry may run (step 3).
+retry_secs() {
+    [ "$1" = answer ] || { echo 30; return; }
+    local cap="" prev="" a
+    for a in "$@"; do
+        [ "$prev" != --read-timeout ] || cap=$a
+        prev=$a
+    done
+    [ -n "$cap" ] || cap=${SHIRABE_KOTO_READ_TIMEOUT:-80}
+    rd_valid_secs "$cap" || cap=80
+    [ "$cap" -le 540 ] || cap=540
+    echo $((cap + 35))
+}
 
 key_of() { printf 'coord/owed-answer/%s.json' "$1"; }
 ctx_get() { # ctx_get <session> <key> <out>: 0 got, 1 absent, 2 failed
@@ -306,14 +325,15 @@ attempt() {
         unlock; fact not_verified "its stored retry is not a shirabe question answer or settle of $id"; return
     fi
     TRIES=$((TRIES + 1))
-    out=$(rd_deadline "$RETRY_SECS" "$SHIRABE" "${argv[@]:1}" < /dev/null 2> /dev/null)
+    secs=${RETRY_SECS:-$(retry_secs "${argv[@]:2}")}
+    out=$(rd_deadline "$secs" "$SHIRABE" "${argv[@]:1}" < /dev/null 2> /dev/null)
     rc=$?
     case "$rc" in
         0 | 7) ;;
         10) CAUSE=$(printf '%s' "$out" | jq -r '(.error // .).cause.code // "not_recorded"' 2> /dev/null) || CAUSE=not_recorded
             [ -n "$CAUSE" ] || CAUSE=not_recorded ;;
         6) CAUSE="the write's outcome is unknown" ;;
-        124) CAUSE="the retry ran past ${RETRY_SECS}s" ;;
+        124) CAUSE="the retry ran past ${secs}s" ;;
         *) CAUSE="the retry exited $rc" ;;
     esac
     if [ "$rc" != 0 ] && [ "$rc" != 7 ]; then
