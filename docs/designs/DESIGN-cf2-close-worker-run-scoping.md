@@ -1485,10 +1485,11 @@ goes with the instance.
   the reasons in [niwa#1628](https://github.com/tsukumogami/niwa/issues/1628).
 - A unit whose worker vanished ends even when its pull request was verified
   and only waiting to merge.
-- Closing more units off the listed path makes
-  [#2976](https://github.com/tsukumogami/shirabe/issues/2976) more likely to
-  be met: the confirmation times out on a record with several hundred
-  entries. Another change is fixing it, and this one depends on that.
+- More units close off the listed path, so more rests on the confirmation of
+  such a close staying quick on a long record. It timed out on several hundred
+  entries until
+  [#2976](https://github.com/tsukumogami/shirabe/issues/2976) was fixed on
+  main.
 - An owner's instruction has to name the unit; one that doesn't gets a reply
   instead of a closure.
 - A decision by a session other than the dispatcher, or the run that took

@@ -33,13 +33,12 @@ unit whose worker is gone, or that the owner says is over or handled elsewhere, 
 with its open pull request left as it is and named.
 
 The work is in this repository only, and no issue waits on a change in niwa or koto.
-Two dependencies are open elsewhere. Where
+One dependency is open elsewhere: where
 [niwa#1628](https://github.com/tsukumogami/niwa/issues/1628) makes niwa hold a clean
-instance, that instance is kept and reported. And
-[#2976](https://github.com/tsukumogami/shirabe/issues/2976), where the off-path exit
-can't finish once a run's record holds several hundred entries, is being fixed
-separately. No issue here covers it, and until it is in, what issues 2 and 10 build
-works only for a manager with a short record.
+instance, that instance is kept and reported. A second is met. The off-path exit couldn't
+finish once a run's record held several hundred entries, and the fix for
+[#2976](https://github.com/tsukumogami/shirabe/issues/2976) is on main, so what issues 2
+and 10 build works for a manager with a long record too.
 
 ## Decomposition Strategy
 
@@ -880,15 +879,13 @@ others, so it can be written at any time, though it merges with its group. So ca
 if someone is free, with its merge after the gate like the rest of its group.
 
 [#2977](https://github.com/tsukumogami/shirabe/issues/2977), which sends a tactical
-decision back to the manager it belongs to, is scoped separately, and its work goes ahead
+decision back to the manager it belongs to, is scoped separately in
+[#2992](https://github.com/tsukumogami/shirabe/pull/2992), and its work goes ahead
 of this plan's. It changes the coordinate template, `SKILL.md` and `render-brief.sh`,
 which issues 2, 3, 5, 6, 7 and 10 change too. When both could start, it goes first, and
 this plan's branch takes it in from main. That is an order of work and not a gate: the
 only thing `record-truth` can't start without is the first row of the table.
 
-[#2976](https://github.com/tsukumogami/shirabe/issues/2976) has to be fixed before a
-manager with a long record can rely on issues 2 and 10. It doesn't hold their merge, and
-nothing here fixes it.
 
 ### After the load-survival plan
 
@@ -925,30 +922,24 @@ itself over the same way.
 `skills/coordinate/scripts/directive-ceiling.tsv` gives `wait` 10802 bytes at an arrival, and main uses 10793.
 The test reads the ceiling from main, so a pull request can't raise its own. Issues 2, 6 and
 10 add to that directive, and each names the text it moves out. Each measures again before it writes,
-since #2901, #2977 and [#2974](https://github.com/tsukumogami/shirabe/pull/2974) can
-change the number first. `pick` is at its ceiling exactly, and no issue here adds to its text.
+since #2901 and #2977 can change the number first. `pick` is at its ceiling exactly, and no issue here adds to its text.
 
 ### Other open pull requests
 
-[#2974](https://github.com/tsukumogami/shirabe/pull/2974) shares files with most issues
-here:
+These are open and share files with this plan:
 
-| Shared with this plan | Issues here |
+| Pull request | Shared files |
 |---|---|
-| `coordinate.md` | 2, 3, 5, 6, 7, 10 |
-| `coordinate.compat.json` | 1, 2, 3, 5, 6, 7, 8, 10 |
-| the coordinate skill's `evals.json` | 2, 6, 10 |
-| `references/state-keys.md` | 1, 2, 3, 5, 6, 7, 10 |
-| `dispatch-worker.sh` | 1 |
-| `render-brief.sh`, `brief-template.md` | 6 |
+| [#3031](https://github.com/tsukumogami/shirabe/pull/3031) | `coordinate.md`, `coordinate.compat.json`, `state-schema.jq`, `state-common.sh`, `state-stored-set.sh`, `state-keys.md`, `brief-template.md`, the coordinate skill's `evals.json` |
+| [#2996](https://github.com/tsukumogami/shirabe/pull/2996) | `SKILL.md`, `coordinate.compat.json`, `loop.md`, `render-brief.sh`, `brief-template.md`, `rule-coverage.tsv`, the same `evals.json` |
+| [#2995](https://github.com/tsukumogami/shirabe/pull/2995) | `coordinate.compat.json`, `state-keys.md`, `state-stored-set.sh` |
+| [#3029](https://github.com/tsukumogami/shirabe/pull/3029) | `coordinate.compat.json` |
+| [#3016](https://github.com/tsukumogami/shirabe/pull/3016) | the work-on and execute templates |
 
 [#2926](https://github.com/tsukumogami/shirabe/pull/2926) changes the coordinate
 template and its compatibility table, `SKILL.md`, the loop and state-key references, the
 schema, `reconcile-pass.sh`, `reconcile-report.sh` and `report-item.sh`, so it meets
 every issue here but 4 and 9.
-[#2889](https://github.com/tsukumogami/shirabe/pull/2889) and
-[#2965](https://github.com/tsukumogami/shirabe/pull/2965) change the work-on template,
-and the first also changes execute's and `references/template-waits.tsv` (issues 4 and 6).
 None of them blocks this work. Whichever lands
 later merges main, and a conditional edge one of them adds to a worker template needs
 issue 4's condition, which koto's compiler asks for.

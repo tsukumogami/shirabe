@@ -500,11 +500,10 @@ with what holds without it.
   content, so the manager doesn't depend on a release, which niwa takes
   only from a person's shell.
 - **shirabe, the exit's confirmation on a long run**
-  ([#2976](https://github.com/tsukumogami/shirabe/issues/2976), open, being
-  fixed separately). Closing a unit off the listed path times out once the
-  record holds several hundred entries. More units close that way here, so
-  the fix has to be in before a manager with a long record relies on R20 or
-  R24. Until then those requirements hold on a short record.
+  ([#2976](https://github.com/tsukumogami/shirabe/issues/2976), fixed on
+  main). Closing a unit off the listed path timed out once the record held
+  several hundred entries. More units close that way here, so R20 and R24
+  rest on that fix for a manager with a long record.
 - **koto, who cancelled a run and why.** koto's cancel takes no caller and
   no reason, and writes a constant in their place. R9 puts both in the
   manager's record. A koto change that records them in the run's own log
