@@ -97,8 +97,12 @@
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
 #   PATH; it must have `question precedent`. koto 0.59.1 or later, jq, git.
 #
+# The owner's answer comes from a harness record, written where
+# scripts/lib/test-account-home.sh says. Where it says nowhere, each case that
+# rests on one prints a SKIP line, and the result line counts them.
+#
 # Exit codes:
-#   0 -- all cases pass
+#   0 -- all cases pass, or the ones that need a harness record skipped
 #   0 -- also when koto or jq is absent, every case skipped
 #   1 -- one or more cases failed, or shirabe has no `question precedent`
 #
@@ -121,7 +125,7 @@ pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 finish() {
     echo
-    echo "decide-first-routes_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    echo "decide-first-routes_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed, ${RECORD_SKIPS:-0} skipped for want of a harness record"
     [ "$FAIL_COUNT" -eq 0 ]
     exit $?
 }
@@ -146,14 +150,19 @@ if [ -z "$SHIRABE" ] || ! "$SHIRABE" question precedent --help > /dev/null; then
 fi
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/decide-first-routes.XXXXXX") || { fail "mktemp failed"; finish; }
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=""
+. "$SRC_ROOT/scripts/lib/test-account-home.sh"
 cleanup() {
     [ -n "${WORKDIR:-}" ] && rm -rf "$WORKDIR"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
     return 0
 }
 ktg_on_exit cleanup
+records_home_choose "$WORKDIR" "$(command -v koto)" "$SHIRABE"
+case $? in
+    0) ;;
+    1) fail "$RECORDS_WHY" ;;
+    *) fail "$RECORDS_WHY"; finish ;;
+esac
 
 # The base template is read from this checkout before HOME moves. Its copy is
 # named work-on.md, as the branch's is: fix-kind.sh attaches to the session
@@ -1007,9 +1016,9 @@ fi
 # ==============================================================================
 echo "--- attended, then precedent"
 
-mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
-RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-decide-first-routes-test.XXXXXX") \
-    || { fail "mktemp under the account's .claude/projects failed"; finish; }
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-decide-first-routes-test || { fail "$RECORDS_WHY"; finish; }
+fi
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
         | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/'
@@ -1033,7 +1042,10 @@ S=att
 git checkout -q main
 git checkout -q -b "case-$S"
 toks '["x"]'
-if bash "$OPEN" --workflow "$S" --var ISSUE_NUMBER=2 --var ARTIFACT_PREFIX=issue_2 --var ISSUE_TYPE=task "$TOKS" > "$WORKDIR/open.out" 2>"$WORKDIR/open.err"; then
+if [ -z "$RECORDS" ]; then
+    skip_record "attended: the owner's verified answer, and going on from it"
+    skip_record "precedent: the run reads the owner's answer and takes the exit on it"
+elif bash "$OPEN" --workflow "$S" --var ISSUE_NUMBER=2 --var ARTIFACT_PREFIX=issue_2 --var ISSUE_TYPE=task "$TOKS" > "$WORKDIR/open.out" 2>"$WORKDIR/open.err"; then
     issue_walk "$S" 2
     tick "$S" '{"plan_outcome":"plan_ready"}'
     tick "$S" '{"implementation_status":"blocked","rationale":"no cache store is chosen"}'

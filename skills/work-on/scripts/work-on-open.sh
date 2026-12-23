@@ -291,9 +291,9 @@
 # dispatcher check are the ones above. Then:
 #
 #   - decide-first-gate.sh --answer <newest> <identity> must print the
-#     answer: an answer with no authority over the run (its own, its agent
-#     session's, or a session's that is not its dispatcher linked before the
-#     raise) prints
+#     answer: an answer with no authority over the run (its own, a session's
+#     that is not its dispatcher linked before the raise, or, to a deferral,
+#     its own agent session's) prints
 #     `refused=answer_without_authority`, `question=` and `session=` and
 #     exits 2, with nothing changed;
 #   - `koto rewind <newest>` moves it from done_waiting back to
@@ -779,7 +779,7 @@ if [ "$CONTINUE" -eq 1 ]; then
             || { printf 'failed=question_unreadable\n'; echo "$PROG: could not read whose answer closed $QID (decide-first-gate.sh exit $ARC)" >&2; finish_continue 2; }
         if [ -z "$ANSWER" ]; then
             printf 'refused=answer_without_authority\nquestion=%s\nsession=%s\n' "$QID" "$HEAD"
-            echo "$PROG: the answer that closed $QID carries no authority over $HEAD (its own, its agent session's, or from a session that is not its dispatcher linked before the raise): raise the question again" >&2
+            echo "$PROG: the answer that closed $QID carries no authority over $HEAD (its own, or from a session that is not its dispatcher linked before the raise): raise the question again" >&2
             finish_continue 2
         fi
         RW=$("$KOTO" rewind "$HEAD" --rationale "continued under the leg $LEG on the answer $ANSWER to $QID")

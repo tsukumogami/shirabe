@@ -30,10 +30,13 @@
 #       decide-first-gate.sh --answer) and a decision in the run, or in the
 #       step's child run, names that answer in its basis. Exit 1, with the key
 #       kept, before that, and when the answer carries no authority: the
-#       run's own, one given in an anchor that holds the run, or a session's
-#       that is not the run's dispatcher linked before the raise. A question withdrawn with no answer clears at once
-#       and prints `withdrawn`: the withdrawal and its reason are the
-#       decision, and the step runs as the PLAN states it.
+#       run's own, or a session's that is not the run's dispatcher linked
+#       before the raise, or, for a step's deferral, the run's own agent
+#       session's. The child then raises the question again (`koto rewind`
+#       from done_waiting) and `mark --child` parks the step on the new one.
+#       A question withdrawn with no answer clears at once and prints
+#       `withdrawn`: the withdrawal and its reason are the decision, and the
+#       step runs as the PLAN states it.
 #   park.sh list <run>
 #       One line per parked step: `<step> <identity> open`,
 #       `<step> <identity> answered <session>:<id>` for an answer with
@@ -196,7 +199,7 @@ clear)
     answer=$(pk_answer "$RUN" "$q") || unreadable "could not read the answer to $q"
     raw=$(pk_raw_answer "$h") || unreadable "could not read the history of $q"
     if [ -z "$answer" ] && [ -n "$raw" ]; then
-        refuse "the answer $raw to $q carries no authority over this run (the run's own, its agent session's, or a session's that is not its dispatcher linked before the raise); $step stays parked"
+        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until its child raises the question again (koto rewind the child from done_waiting) and park.sh mark --child parks it on the new one"
     fi
     if [ -z "$answer" ]; then
         # Withdrawn with no answer: the withdrawal, recorded with its reason,

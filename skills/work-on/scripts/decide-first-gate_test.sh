@@ -105,6 +105,23 @@
 #       and not, held by no anchor, and answered after a /clear; that workflow
 #       answered by an agent session koto connects to neither; a coordinator
 #       whose /clear koto recorded nothing for
+#   ordinary questions, raised from any covered state but deferral_approval:
+#     passes: a run's answer to its own node's, the node then carrying on; an
+#       anchor the asking agent session opened, linked as the dispatcher; a
+#       session above the dispatcher koto didn't hold when it was named; a run
+#       another coordinator's worker continued; a chain longer than the walk; a
+#       batch child's own dispatcher (each as before an anchor counted); the
+#       dispatching anchor
+#     refused: the anchor that holds the run; a dispatcher linked after the
+#       raise
+#   a deferral the run answered itself: refused in every mode, saying to raise
+#     it again, since koto passes up no answered question; raised again, the
+#     dispatcher's answer takes the node on, and so does a verified person's
+#     where nothing dispatched the run
+#   a deferral by another name: an ordinary question asked at the deferral,
+#     cited, written as decide_question, and as a settle's basis (1 each); a
+#     state that names the deferral loosely, an unknown one, none, and one of
+#     another type are held to a deferral's rules
 #   names, links and chains:
 #     passes: a step whose holding anchor's dispatcher koto couldn't record; a
 #       dispatcher whose own dispatcher koto didn't hold; a workflow another
@@ -119,8 +136,12 @@
 #   shirabe from SHIRABE_BIN, else the tree's target/release/shirabe, else
 #   PATH; it must have `question precedent`. koto 0.59.1 or later on PATH; jq.
 #
+# The owner's answers come from a harness record, written where
+# scripts/lib/test-account-home.sh says. Where it says nowhere, each case that
+# rests on one prints a SKIP line, and the result line counts them.
+#
 # Exit codes:
-#   0 -- all cases pass
+#   0 -- all cases pass, or the ones that need a harness record skipped
 #   0 -- also when koto or jq is absent, every case skipped
 #   1 -- one or more cases failed, or shirabe has no `question precedent`
 #
@@ -142,7 +163,7 @@ pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 finish() {
     echo
-    echo "decide-first-gate_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    echo "decide-first-gate_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed, ${RECORD_SKIPS:-0} skipped"
     [ "$FAIL_COUNT" -eq 0 ]
     exit $?
 }
@@ -167,8 +188,7 @@ if [ -z "$SHIRABE" ] || ! "$SHIRABE" question precedent --help > /dev/null; then
 fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/decide-first-gate-test.XXXXXX") || { fail "mktemp failed"; finish; }
-ACCOUNT_HOME=$(eval echo "~$(id -un)")
-RECORDS=""
+. "$REPO/scripts/lib/test-account-home.sh"
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
@@ -176,6 +196,12 @@ cleanup() {
 }
 ktg_on_exit cleanup
 cd "$T" || { fail "cd $T"; finish; }
+records_home_choose "$T" "$(command -v koto)" "$SHIRABE"
+case $? in
+    0) ;;
+    1) fail "$RECORDS_WHY" ;;
+    *) fail "$RECORDS_WHY"; finish ;;
+esac
 
 # The gate finds shirabe on PATH, as koto's gate commands do.
 mkdir -p "$T/bin"
@@ -591,9 +617,9 @@ expect "--laps in a session continuing the run counts the predecessor's laps" 1
 
 # --- presenting: an owner question answered from a recorded prompt ---------------
 
-mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
-RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-decide-first-gate-test.XXXXXX") \
-    || { fail "mktemp under the account's .claude/projects failed"; finish; }
+if [ -n "$RECORDS_HOME" ]; then
+    records_dir_make shirabe-decide-first-gate-test || { fail "$RECORDS_WHY"; finish; }
+fi
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
         | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/'
@@ -621,39 +647,47 @@ raise solo8 --content "$T/q.json" --attempt "$A" --state analysis:1
 Q_SOLO8=$Q
 gate solo8
 expect "presenting: before the answer" 3
-"$SHIRABE" question render "$Q_SOLO8" > "$T/render.out" 2>"$T/render.err" || fail "render: $(cat "$T/render.err")"
-sleep 1
-H=$(harness_id)
-record "$T/render.out" "$H" SQLite
-CLAUDE_CODE_SESSION_ID="$H" "$SHIRABE" question answer "$Q_SOLO8" --in manager > "$T/answer.out" 2>"$T/answer.err"
-RC=$?
-OWNER_ANS="$(jq -r '.session // empty' "$T/answer.out"):$(jq -r '.id // empty' "$T/answer.out")"
-if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/answer.out")" = verified ]; then
-    pass "presenting: the recorded prompt's answer reads verified"
+if [ -n "$RECORDS" ]; then
+    "$SHIRABE" question render "$Q_SOLO8" > "$T/render.out" 2>"$T/render.err" || fail "render: $(cat "$T/render.err")"
+    sleep 1
+    H=$(harness_id)
+    record "$T/render.out" "$H" SQLite
+    CLAUDE_CODE_SESSION_ID="$H" "$SHIRABE" question answer "$Q_SOLO8" --in manager > "$T/answer.out" 2>"$T/answer.err"
+    RC=$?
+    OWNER_ANS="$(jq -r '.session // empty' "$T/answer.out"):$(jq -r '.id // empty' "$T/answer.out")"
+    if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/answer.out")" = verified ]; then
+        pass "presenting: the recorded prompt's answer reads verified"
+    else
+        fail "presenting: answer exited $RC: $(cat "$T/answer.out" "$T/answer.err")"
+    fi
+    gate solo8
+    expect "presenting: after the answer, raised holds" 1
+    attempt solo8 --result decided --chosen SQLite --basis "$OWNER_ANS" --state analysis:1
+    gate solo8
+    expect "presenting: once an attempt cites the answer" 0
 else
-    fail "presenting: answer exited $RC: $(cat "$T/answer.out" "$T/answer.err")"
+    skip_record "presenting: the owner's verified answer, and going on from it"
 fi
-gate solo8
-expect "presenting: after the answer, raised holds" 1
-attempt solo8 --result decided --chosen SQLite --basis "$OWNER_ANS" --state analysis:1
-gate solo8
-expect "presenting: once an attempt cites the answer" 0
 
 open solo9
 at solo9 deferral_approval deferral_approval:1
 attempt solo9 --result undecided --state deferral_approval:1
 raise solo9 --content "$T/q.json" --attempt "$A" --state deferral_approval:1
 Q_SOLO9=$Q
-"$SHIRABE" question render "$Q_SOLO9" > "$T/render.out" 2>"$T/render.err" || fail "render: $(cat "$T/render.err")"
-sleep 1
-H=$(harness_id)
-record "$T/render.out" "$H" SQLite
-CLAUDE_CODE_SESSION_ID="$H" "$SHIRABE" question answer "$Q_SOLO9" --in manager > "$T/answer.out" 2>"$T/answer.err" \
-    || fail "the owner's answer to $Q_SOLO9: $(cat "$T/answer.out" "$T/answer.err")"
-OWNER9="$(jq -r '.session // empty' "$T/answer.out"):$(jq -r '.id // empty' "$T/answer.out")"
-attempt solo9 --result decided --chosen "defer it" --basis "$OWNER9" --state deferral_approval:1
-gate --approval solo9
-expect "--approval citing the owner's verified answer to the question raised for the arrival" 0
+if [ -n "$RECORDS" ]; then
+    "$SHIRABE" question render "$Q_SOLO9" > "$T/render.out" 2>"$T/render.err" || fail "render: $(cat "$T/render.err")"
+    sleep 1
+    H=$(harness_id)
+    record "$T/render.out" "$H" SQLite
+    CLAUDE_CODE_SESSION_ID="$H" "$SHIRABE" question answer "$Q_SOLO9" --in manager > "$T/answer.out" 2>"$T/answer.err" \
+        || fail "the owner's answer to $Q_SOLO9: $(cat "$T/answer.out" "$T/answer.err")"
+    OWNER9="$(jq -r '.session // empty' "$T/answer.out"):$(jq -r '.id // empty' "$T/answer.out")"
+    attempt solo9 --result decided --chosen "defer it" --basis "$OWNER9" --state deferral_approval:1
+    gate --approval solo9
+    expect "--approval citing the owner's verified answer to the question raised for the arrival" 0
+else
+    skip_record "--approval citing the owner's verified answer to the question raised for the arrival"
+fi
 
 # --- --approval ---------------------------------------------------------------------
 
@@ -771,10 +805,14 @@ open set2 --dispatched-by manager
 at set2 deferral_approval deferral_approval:1
 attempt set2 --result undecided --state deferral_approval:1
 raise set2 --content "$T/q.json" --attempt "$A" --state deferral_approval:1
-settle set2 "$Q" "$OWNER9"
-attempt set2 --result decided --chosen "defer it" --basis "set2:$SET" --state deferral_approval:1
-gate --approval set2
-expect "--approval citing a settle whose basis is the owner's verified answer" 0
+if [ -n "$RECORDS" ]; then
+    settle set2 "$Q" "$OWNER9"
+    attempt set2 --result decided --chosen "defer it" --basis "set2:$SET" --state deferral_approval:1
+    gate --approval set2
+    expect "--approval citing a settle whose basis is the owner's verified answer" 0
+else
+    skip_record "--approval citing a settle whose basis is the owner's verified answer"
+fi
 
 # koto's own refusals: the run answering itself, and a person's answer with
 # no prompt evidence.
@@ -857,9 +895,13 @@ finding_says "the check in a session whose question a late-linked dispatcher ans
 gate --answer worker4 "$Q4"
 [ "$RC:$G" = "0:manager:$ANS4" ] && pass "--answer prints the answer of the dispatcher linked before the raise" \
     || fail "--answer worker4 printed [$G], exit $RC: $(cat "$T/gate.err")"
-gate --answer solo8 "$Q_SOLO8"
-[ "$RC:$G" = "0:$OWNER_ANS" ] && pass "--answer prints a verified person's answer" \
-    || fail "--answer solo8 printed [$G], exit $RC: $(cat "$T/gate.err")"
+if [ -n "$RECORDS" ]; then
+    gate --answer solo8 "$Q_SOLO8"
+    [ "$RC:$G" = "0:$OWNER_ANS" ] && pass "--answer prints a verified person's answer" \
+        || fail "--answer solo8 printed [$G], exit $RC: $(cat "$T/gate.err")"
+else
+    skip_record "--answer prints a verified person's answer"
+fi
 gate --answer late "$Q_LATE"
 [ "$RC:$G" = "0:" ] && pass "--answer prints nothing for a dispatcher linked after the raise" \
     || fail "--answer late printed [$G], exit $RC: $(cat "$T/gate.err")"
@@ -1412,6 +1454,214 @@ as_agent own anchor-own answers anchor-boss agtwo "$Q"
 raise agtwo --content "$T/q.json" --attempt "$A" --state deferral_approval:1
 as_agent boss anchor-boss answers anchor-boss agtwo "$Q"
 as_agent own anchor-own judged "a second question's answer by the dispatcher, after the run answered the first itself" 0 agtwo anchor-boss
+
+# --- ordinary questions ----------------------------------------------------------------
+#
+# The rules above are a deferral's. A question raised from any other covered
+# state is a coordinator's to answer for its own nodes, from whichever agent
+# session: the cases marked "as before" pass on the gate from before an anchor
+# counted, too.
+
+# asks <session> <state> [raise args...]: the session's first arrival, from
+# that state, asked about; the question's identity in $Q.
+asks() {
+    local s=$1 o=$2
+    shift 2
+    at "$s" "$o" "$o:1"
+    attempt "$s" --result undecided --state "$o:1"
+    raise "$s" --content "$T/q.json" --attempt "$A" --state "$o:1" "$@"
+}
+
+# A coordinated run and the nodes it dispatched, all one agent session's.
+as_agent own anchor-own open coord --dispatched-by anchor-boss
+for o in implementation analysis worktree_discipline_check hop_plan; do
+    as_agent own anchor-own open "node.$o" --dispatched-by coord
+    as_agent own anchor-own asks "node.$o" "$o" --to session:coord
+    as_agent own anchor-own answers coord "node.$o" "$Q"
+    stamped coord own
+    prints "the run's answer to its node's question at $o, as before" "node.$o" "$Q" "coord:$ANS"
+    if [ "$o" = implementation ]; then
+        as_agent own anchor-own open node2 --continues "node.$o" --supersede --dispatched-by coord
+        put node2 decide_question "$Q"
+        as_agent own anchor-own attempt node2 --result decided --chosen SQLite --basis "coord:$ANS"
+        gate --resume node2
+        expect "the node carries on from it, as before" 11
+    fi
+done
+# Main's walk, whose links ask less than a deferral's: an anchor linked by
+# hand, a session above the dispatcher koto didn't hold when it was named, a
+# newer session held by another coordinator's worker, and a long chain.
+as_agent agent "" open ord1 --dispatched-by anchor-second
+as_agent agent "" asks ord1 implementation
+as_agent agent "" answers anchor-second ord1 "$Q"
+prints "an anchor the asking agent session opened, linked as the dispatcher, as before" ord1 "$Q" "anchor-second:$ANS"
+open ordmid --dispatched-by ordboss
+open ordboss
+open ord2 --dispatched-by ordmid
+asks ord2 implementation --to session:ordboss
+answers ordboss ord2 "$Q"
+prints "a session above the dispatcher koto didn't hold when it was named, as before" ord2 "$Q" "ordboss:$ANS"
+open ord3 --dispatched-by lead
+asks ord3 implementation
+answers lead ord3 "$Q"
+KOTO_ANCHOR=anchor-rivalhand open ord4 --continues ord3 --supersede
+prints "a run another coordinator's worker continued, as before" ord4 "$Q" "lead:$ANS"
+open ordc0 --dispatched-by manager
+i=0
+while [ "$i" -lt 20 ]; do
+    open "ordc$((i + 1))" --continues "ordc$i" --supersede --dispatched-by manager
+    i=$((i + 1))
+done
+asks ordc20 implementation
+answers manager ordc20 "$Q"
+prints "a run that continues more sessions than the gate walks, as before" ordc20 "$Q" "manager:$ANS"
+
+# An anchor that dispatched the run counts here too; the anchor that holds it,
+# its parent run and a dispatcher linked after the raise don't.
+as_agent own anchor-own open ord5
+as_agent own anchor-own asks ord5 implementation
+as_agent boss anchor-boss answers anchor-boss ord5 "$Q"
+prints "the dispatching anchor's answer to an ordinary question" ord5 "$Q" "anchor-boss:$ANS"
+KOTO_ANCHOR=anchor-own open ord6
+KOTO_ANCHOR=anchor-own asks ord6 implementation
+readdress ord6 "$Q" anchor:anchor-own
+answers anchor-own ord6 "$Q"
+prints "the anchor that holds the run, on an ordinary question" ord6 "$Q" ""
+open anchor-o-s2
+open ord7 --parent anchor-o-s2 --dispatched-by manager
+asks ord7 implementation --to session:manager
+answers manager ord7 "$Q"
+prints "a batch child's own dispatcher, on an ordinary question, as before" ord7 "$Q" "manager:$ANS"
+open ord8
+asks ord8 implementation
+koto session link ord8 --dispatched-by manager > "$T/link.out" 2>"$T/link.err" || fail "link ord8: $(cat "$T/link.out" "$T/link.err")"
+readdress ord8 "$Q" session:manager
+answers manager ord8 "$Q"
+prints "a dispatcher linked after an ordinary question was raised" ord8 "$Q" ""
+
+# --- a deferral the run answered itself ------------------------------------------------
+
+# koto keeps the question closed, so the refusal says to raise it again; the
+# second one goes to the run's own dispatcher, whose answer takes the node on.
+as_agent own anchor-own open defn --dispatched-by coord
+as_agent own anchor-own defers defn --to session:coord
+Q_DEFN=$Q
+as_agent own anchor-own answers coord defn "$Q_DEFN"
+ANS_DEFN=$ANS
+as_agent own anchor-own judged "the run's answer to its node's deferral" 1 defn coord
+finding_says "the run's answer to its node's deferral" "raise the question again"
+put defn decide_question "$Q_DEFN"
+gate defn
+expect "decide_first holds the node on that answer" 1
+finding_says "decide_first holds the node on that answer" "raise the question again"
+gate --resume defn
+expect "--resume on that answer" 1
+finding_says "--resume on that answer" "write its identity to this session's decide_question"
+gate --answer defn "$Q_DEFN"
+[ "$RC:$G" = "0:" ] && grep -q "raise the question again" "$T/gate.err" && pass "--answer says why it prints nothing for that answer" \
+    || fail "--answer defn printed [$G], exit $RC: $(cat "$T/gate.err")"
+koto decisions readdress --in=coord --to=anchor:anchor-boss --by=session --reason "it decides" -- defn "${Q_DEFN##*/}" > "$T/readdress.out" 2>"$T/readdress.err"
+RC=$?
+[ "$RC" -ne 0 ] && grep -q "already closed" "$T/readdress.out" "$T/readdress.err" && pass "koto doesn't pass up a question once it is answered" \
+    || fail "readdress of the answered $Q_DEFN: exit $RC: $(cat "$T/readdress.out" "$T/readdress.err")"
+as_agent own anchor-own attempt defn --result undecided --state deferral_approval:1
+as_agent own anchor-own raise defn --content "$T/q.json" --attempt "$A" --state deferral_approval:1 --to session:coord
+as_agent own anchor-own readdress defn "$Q" anchor:anchor-boss
+as_agent boss anchor-boss answers anchor-boss defn "$Q"
+put defn decide_question "$Q"
+as_agent own anchor-own judged "the dispatcher's answer once the node raised it again and it was passed up" 0 defn anchor-boss
+gate defn
+expect "decide_first lets the node go on it" 0
+gate --resume defn
+expect "--resume goes back to deferral_approval on it" 16
+
+# The same with no dispatcher above the run: a verified person answers.
+as_agent lone "" open lonerun
+as_agent lone "" open lonenode --dispatched-by lonerun
+as_agent lone "" defers lonenode --to session:lonerun
+as_agent lone "" answers lonerun lonenode "$Q"
+as_agent lone "" judged "a run nothing dispatched, answering its node's deferral" 1 lonenode lonerun
+as_agent lone "" attempt lonenode --result undecided --state deferral_approval:1
+as_agent lone "" raise lonenode --content "$T/q.json" --attempt "$A" --state deferral_approval:1 --to person:owner
+if [ -n "$RECORDS" ]; then
+    "$SHIRABE" question render "$Q" > "$T/render.out" 2>"$T/render.err" || fail "render: $(cat "$T/render.err")"
+    sleep 1
+    H=$(harness_id)
+    record "$T/render.out" "$H" SQLite
+    CLAUDE_CODE_SESSION_ID="$H" "$SHIRABE" question answer "$Q" --in manager > "$T/answer.out" 2>"$T/answer.err" \
+        || fail "the owner's answer to $Q: $(cat "$T/answer.out" "$T/answer.err")"
+    ANS=$(jq -r '.id // empty' "$T/answer.out")
+    as_agent lone "" judged "a verified person's answer once that node raised it again" 0 lonenode "$(jq -r '.session // empty' "$T/answer.out")"
+else
+    skip_record "a verified person's answer once that node raised it again"
+fi
+
+# --- a deferral asked for by another name ----------------------------------------------
+
+# The node stands at deferral_approval and asks under another state; the run
+# answers. The answer counts for the question, and approves no deferral.
+as_agent own anchor-own open alias1 --dispatched-by coord
+at alias1 deferral_approval deferral_approval:1
+as_agent own anchor-own attempt alias1 --result undecided --state deferral_approval:1
+ALIAS_A=$A
+as_agent own anchor-own raise alias1 --content "$T/q.json" --attempt "$ALIAS_A" --state implementation:1 --to session:coord
+Q_ALIAS=$Q
+as_agent own anchor-own answers coord alias1 "$Q_ALIAS"
+prints "an ordinary question's answer, asked at a deferral" alias1 "$Q_ALIAS" "coord:$ANS"
+as_agent own anchor-own judged "that answer, cited for the deferral" 1 alias1 coord
+finding_says "that answer, cited for the deferral" "no question is raised for deferral_approval:1"
+put alias1 decide_question "$Q_ALIAS"
+gate --approval alias1
+expect "that answer, its question written as the one the run waits on" 1
+gate --resume alias1
+expect "a continued run goes back to the state the question names, not to the deferral" 11
+# The deferral's own question, settled by the node on that answer.
+as_agent own anchor-own attempt alias1 --result undecided --state deferral_approval:1
+as_agent own anchor-own raise alias1 --content "$T/q.json" --attempt "$A" --state deferral_approval:1 --to session:coord
+as_agent own anchor-own settle alias1 "$Q" "coord:$ANS"
+as_agent own anchor-own attempt alias1 --result decided --chosen "defer it" --basis "alias1:$SET" --state deferral_approval:1
+gate --approval alias1
+expect "the deferral's question, settled on that answer" 1
+
+# States that name the deferral loosely, one koto's templates don't hold, and
+# none at all: each is held to a deferral's rules, and none is the arrival's.
+i=0
+for o in deferral_approval deferral_approval:9 Deferral_approval:1 "deferral_approval :1" nowhere:1 none; do
+    i=$((i + 1))
+    as_agent own anchor-own open "odd$i" --dispatched-by coord
+    at "odd$i" deferral_approval deferral_approval:1
+    as_agent own anchor-own attempt "odd$i" --result undecided --state deferral_approval:1
+    if [ "$o" = none ]; then
+        as_agent own anchor-own raise "odd$i" --content "$T/q.json" --attempt "$A" --to session:coord
+    else
+        "$SHIRABE" question raise --in "odd$i" --content "$T/q.json" --attempt "$A" --state "$o" --to session:coord > "$T/raise.out" 2>"$T/raise.err" \
+            || { pass "shirabe raises no question for the state '$o'"; continue; }
+        Q=$(jq -r '.identity // empty' "$T/raise.out")
+    fi
+    as_agent own anchor-own answers coord "odd$i" "$Q"
+    prints "the run's answer to a question whose state is '$o'" "odd$i" "$Q" ""
+    as_agent own anchor-own judged "the same, cited for the deferral" 1 "odd$i" coord
+done
+# A state koto's record gives in no form the gate reads, for a question whose
+# answer counts otherwise. The stand-in changes only that field.
+mkdir -p "$T/statekoto"
+cat > "$T/statekoto/koto" <<EOF
+#!/bin/sh
+case "\$1 \$2" in
+    "decisions history") "$KOTO_BIN" "\$@" | jq --argjson s "\$STATE_JSON" '.question.state = \$s' ;;
+    *) exec "$KOTO_BIN" "\$@" ;;
+esac
+EOF
+chmod +x "$T/statekoto/koto"
+Q=$Q_ALIAS
+for o in '"implementation:1"' null 7 '["implementation:1"]' '""'; do
+    want=""
+    [ "$o" = '"implementation:1"' ] && want=1
+    G=$(STATE_JSON="$o" PATH="$T/statekoto:$PATH" bash "$GATE" --answer alias1 "$Q" 2>"$T/gate.err")
+    RC=$?
+    [ "$RC" -eq 0 ] && [ "${G:+1}" = "$want" ] && pass "the run's answer, the question's state read as $o: ${want:+counts}${want:-refused}" \
+        || fail "the question's state read as $o: printed [$G], exit $RC: $(cat "$T/gate.err")"
+done
 
 # --- names and links that don't show what they seem to --------------------------------
 

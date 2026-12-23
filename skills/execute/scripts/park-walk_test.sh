@@ -44,6 +44,11 @@
 #                   answer authority, p resumes on citing it and clear takes
 #                   it up. The holding anchor answers q: list names it
 #                   unauthorized and clear refuses it.
+#   a step's deferral  step r asks at deferral_approval, and the run's own
+#                   agent session answers: clear refuses, saying to raise it
+#                   again. r is rewound, raises it again and is parked on the
+#                   new question; the dispatching anchor answers that one, and
+#                   r goes back to deferral_approval, is approved and finishes.
 #   no covered exit execute.md's states from worktree_discipline_check to
 #                   pr_finalization, cut from the template before decide_first
 #                   was added and from the branch's, each driven the same way
@@ -215,7 +220,7 @@ for s in decide_first waiting_record resume_waiting; do
 done
 # Keep, of each transition list, the edges whose target the child holds.
 awk '
-    /^      - target: / { keep = ($3 == "implementation" || $3 == "waiting_record" || $3 == "done_waiting" || $3 == "decide_first") }
+    /^      - target: / { keep = ($3 == "implementation" || $3 == "waiting_record" || $3 == "done_waiting" || $3 == "decide_first" || $3 == "deferral_approval") }
     /^  [a-z_]+:$/ { keep = 1 }
     /^    [a-z_]+:/ { keep = 1 }
     keep
@@ -244,7 +249,7 @@ states:
     accepts:
       impl:
         type: enum
-        values: [done, ask]
+        values: [done, ask, defer]
         required: true
     transitions:
       - target: done
@@ -255,6 +260,30 @@ states:
           impl: ask
         context_assignments:
           decide_origin: implementation
+      - target: deferral_approval
+        when:
+          impl: defer
+  deferral_approval:
+    gates:
+      answer_cited:
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" --approval "{{SESSION_NAME}}"'
+        overridable: false
+    accepts:
+      approval:
+        type: enum
+        values: [approved, needs_answer]
+        required: true
+    transitions:
+      - target: done
+        when:
+          approval: approved
+          gates.answer_cited.exit_code: 0
+      - target: decide_first
+        when:
+          approval: needs_answer
+        context_assignments:
+          decide_origin: deferral_approval
 EOF
     cat "$T/child-states.yaml"
     cat <<'EOF'
@@ -270,7 +299,7 @@ EOF
     skipped_marker: true
 ---
 EOF
-    for s in entry implementation decide_first waiting_record resume_waiting done_waiting done skipped_due_to_dep_failure; do
+    for s in entry implementation deferral_approval decide_first waiting_record resume_waiting done_waiting done skipped_due_to_dep_failure; do
         printf '\n## %s\n\nThe %s state.\n' "$s" "$s"
     done
 } | sed "s|{{PLUGIN_ROOT}}|$P|g" > "$T/child.md"
@@ -767,6 +796,77 @@ if [ "$PARK_RC" -eq 1 ] && grep -q "carries no authority" "$T/park.err" "$T/park
 else
     fail "park.sh clear q: exit $PARK_RC: $(cat "$T/park.out" "$T/park.err")"
 fi
+
+# --- a step's deferral, answered first by the run's own agent session ---------------------
+
+# as <harness id> <command...>: a call as that agent session makes it.
+as() {
+    local h=$1
+    shift
+    CLAUDE_CODE_SESSION_ID="$h" KOTO_ANCHOR="anchor-$h" "$@"
+}
+RUN=execute-defers
+printf '%s\n' '[{"name":"r","waits_on":[]}]' > "$T/PLAN-defers.md.tasks"
+: > "$T/PLAN-defers.md"
+jq -n --slurpfile t "$T/PLAN-defers.md.tasks" '{tasks: $t[0]}' > "$T/defers-tasks.json"
+as worker koto init "$RUN" --template "$T/execute.md" --var "PLAN_DOC=$T/PLAN-defers.md" --var PLAN_SLUG=defers --var "PLUGIN_ROOT=$P" > "$T/init.out" 2> "$T/init.err" \
+    || { fail "koto init $RUN: $(cat "$T/init.out" "$T/init.err")"; finish; }
+as worker tick "$RUN" "$T/defers-tasks.json"
+R="$RUN.r"
+# raise_deferral: r's question for its deferral, raised at decide_first.
+raise_deferral() {
+    as worker "$SHIRABE" question attempt --in "$R" --what "cache store" --result undecided --state deferral_approval:1 > "$T/att.out" 2> "$T/att.err" \
+        || fail "attempt in $R: $(cat "$T/att.out" "$T/att.err")"
+    as worker "$SHIRABE" question raise --in "$R" --content "$T/q.json" --attempt "$(jq -r '.id' "$T/att.out")" --state deferral_approval:1 > "$T/raise.out" 2> "$T/raise.err" \
+        || fail "raise in $R: $(cat "$T/raise.out" "$T/raise.err")"
+    Q=$(jq -r '.identity // empty' "$T/raise.out")
+    as worker submit "$R" '{"decide_outcome":"raised"}'
+    eq "r waits at done_waiting on its deferral" done_waiting "$(state "$R")"
+    as worker park mark "$RUN" --child "$R"
+    eq "park.sh mark parks r on that question" "$Q" "$(koto context get "$RUN" parked/r)"
+}
+as worker tick "$R"
+as worker submit "$R" '{"impl":"defer"}'
+as worker submit "$R" '{"approval":"approved"}'
+eq "r's deferral isn't approved with no answer" deferral_approval "$(state "$R")"
+as worker submit "$R" '{"approval":"needs_answer"}'
+eq "r goes to decide_first with its deferral" decide_first "$(state "$R")"
+raise_deferral
+Q_r=$Q
+as worker koto decisions readdress --in="$R" --to=anchor:anchor-worker --by=session --reason "it decides" -- "$R" "${Q_r##*/}" > "$T/readdress.out" 2> "$T/readdress.err" \
+    && as worker koto decisions answer --in=anchor-worker --text=SQLite --by=session -- "$R" "${Q_r##*/}" > "$T/ans.out" 2> "$T/ans.err" \
+    || fail "anchor-worker's answer to r: $(cat "$T/readdress.err" "$T/ans.out" "$T/ans.err")"
+as worker park clear "$RUN" r
+if [ "$PARK_RC" -eq 1 ] && grep -q "raises the question again" "$T/park.err" "$T/park.out"; then
+    pass "park.sh clear refuses the run's own answer to r's deferral, and says to raise it again"
+else
+    fail "park.sh clear r: exit $PARK_RC: $(cat "$T/park.out" "$T/park.err")"
+fi
+as worker koto rewind "$R" > "$T/rewind.out" 2> "$T/rewind.err" || fail "koto rewind $R: $(cat "$T/rewind.out" "$T/rewind.err")"
+as worker tick "$R"
+eq "r, rewound, is back at decide_first" decide_first "$(state "$R")"
+raise_deferral
+[ "$Q" != "$Q_r" ] && pass "r's second question is a new one" || fail "r raised $Q twice"
+as lead koto decisions answer --in=anchor-lead --text=SQLite --by=session -- "$R" "${Q##*/}" > "$T/ans.out" 2> "$T/ans.err" \
+    || fail "anchor-lead's answer to r: $(cat "$T/ans.out" "$T/ans.err")"
+LEAD_ANS="anchor-lead:$(jq -r '.decision.id // .id // empty' "$T/ans.out")"
+as worker park list "$RUN"
+eq "park.sh list names the dispatcher's answer to it, with authority" "r $Q answered $LEAD_ANS" "$(grep '^r ' "$T/park.out")"
+[ "$(state "$RUN")" != done_waiting ] || as worker koto rewind "$RUN" > "$T/rewind.out" 2> "$T/rewind.err" || fail "koto rewind $RUN: $(cat "$T/rewind.out" "$T/rewind.err")"
+as worker tick "$RUN"
+jq -n '{retry_failed: {children: ["r"], include_skipped: true}}' > "$T/retry.json"
+as worker tick "$RUN" "$T/retry.json"
+as worker tick "$RUN" "$T/defers-tasks.json"
+as worker tick "$R"
+eq "r holds at resume_waiting until its attempt cites that answer" resume_waiting "$(state "$R")"
+as worker "$SHIRABE" question attempt --in "$R" --what "cache store" --result decided --chosen "defer it" --basis "$LEAD_ANS" --state deferral_approval:1 > "$T/att.out" 2> "$T/att.err" \
+    || fail "r's deciding attempt: $(cat "$T/att.out" "$T/att.err")"
+as worker tick "$R"
+eq "once cited, r goes back to deferral_approval" deferral_approval "$(state "$R")"
+as worker submit "$R" '{"approval":"approved"}'
+eq "r's deferral is approved on the dispatcher's answer, and r finishes" done "$(state "$R")"
+as worker park clear "$RUN" r
+eq "park.sh clear takes r up" 0 "$PARK_RC"
 unset KOTO_ANCHOR
 
 # A history that reads neither open nor closed keeps the step parked: koto,
