@@ -38,7 +38,8 @@
 #   - a job cancelled when the pull request merged, once the run's record
 #     accepted it: 0;
 #   - a commit the pull request doesn't have yet: 2, whatever its older head's
-#     jobs say;
+#     jobs say; and 2 when the pull request is ahead of HEAD and a check ran
+#     here, which never saw the newer commits;
 #   - a map without always_required: --relevant is off and asks GitHub nothing;
 #   - a change of 3,001 long paths, more than one argument can hold: --plan,
 #     --twins and --relevant all read it.
@@ -400,6 +401,15 @@ git reset -q --hard HEAD~1
 is "the pull request is ahead of HEAD: open" unpushed 0
 twin_gh_reset 2222222222222222222222222222222222222222; twin_gh_run 1 $CI; twin_gh_job 1 one
 is "its head is a commit this checkout doesn't have: hold" unpushed 2
+# Some checks ran here, and somebody else pushed a commit they never saw.
+plan ahead mixed/d
+echo more >> mixed/d; git commit -q -am "somebody else's" || exit 2
+twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 one
+git reset -q --hard HEAD~1
+is "the pull request is ahead of HEAD and a check ran here: hold" ahead 2
+has "and stderr says to run it again" "run those checks again" "$ERR"
+git reset -q --hard "ahead@{1}" || exit 2
+is "this checkout is at its head: open" ahead 0
 
 echo "--- no always_required, so every check is waited on"
 git checkout -q main

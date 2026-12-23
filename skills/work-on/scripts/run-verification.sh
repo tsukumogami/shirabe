@@ -315,12 +315,15 @@
 #       from the first read that finds it so, kept per job and head in the
 #       koto key `verification_twins_seen`; past it the check has nowhere
 #       hosted to run. While HEAD isn't in the pull request no job has seen
-#       it, so the run holds, whatever the jobs say.
+#       it, so the run holds, whatever the jobs say. It holds too while the
+#       pull request is ahead of HEAD and a command was placed local_only,
+#       since that check never saw the newer commits.
 #       Exit 1, naming each check or job on stderr, when a twin is gone (or
 #       the map is gone or isn't a map) or a job's window has passed, which
 #       sends the run back to local verification. Exit 2, which holds the
 #       run, for a job still to come, one that failed, one inside its window,
-#       a HEAD that isn't in the pull request, and when koto, the fetch, git or GitHub can't answer.
+#       a HEAD that isn't in the pull request or is behind it with a check
+#       that ran here, and when koto, the fetch, git or GitHub can't answer.
 #   --relevant --session <s> [--ci-wait <all|>] [--base-ref <ref>]
 #       ci_monitor's relevant set: the checks the run waits on before its
 #       green edge (ci-relevant.sh runs this on every read of ci_passing).
@@ -2061,7 +2064,9 @@ carry() {
 # for each value of its types, branches, branches-ignore, paths and
 # paths-ignore filters (a filter with no value yet is "<event>\t<filter>\t").
 # A shape this reader doesn't follow (a flow mapping, a tab indent, an
-# indentation it can't place) prints "unparsed", which counts as reaching.
+# indentation it can't place) prints "unparsed", which counts as reaching, when
+# the block names pull_request itself. One that doesn't, such as
+# `on: {pull_request_target: {}}`, prints nothing for it.
 # shellcheck disable=SC2016 # an awk program: its $names are awk's
 NOMAP_ON_AWK='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
@@ -2075,9 +2080,10 @@ function unq(s) {
 function keyof(s) { sub(/:.*$/, "", s); return unq(s) }
 function valof(s) { if (index(s, ":") == 0) return ""; return trim(substr(s, index(s, ":") + 1)) }
 function isev(s) { return s == "pull_request" }
+function names(s) { return s ~ /(^|[^A-Za-z0-9_-])pull_request([^A-Za-z0-9_-]|$)/ }
 function flow(s, e, k,   n, a, i, v) {
     s = trim(s)
-    if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { print "unparsed"; return }
+    if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { bad = 1; return }
     n = split(substr(s, 2, length(s) - 2), a, ",")
     for (i = 1; i <= n; i++) {
         v = unq(a[i])
@@ -2086,30 +2092,33 @@ function flow(s, e, k,   n, a, i, v) {
         else print e "\t" k "\t" v
     }
 }
-BEGIN { inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
+BEGIN { bad = 0; named = 0; inblk = 0; inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
 {
     line = $0
     sub(/\r$/, "", line)
     if (line ~ /^[ \t]*(#|$)/) next
     sub(/[ \t]+#.*$/, "", line)
-    if (line ~ /^ *\t/) { if (inon) print "unparsed"; next }
+    if (inblk && line ~ /^[ \t]/ && names(line)) named = 1
+    if (line ~ /^ *\t/) { if (inon) bad = 1; next }
     match(line, /^ */)
     ind = RLENGTH
     body = substr(line, ind + 1)
     if (ind == 0) {
         inon = 0; ev = ""; key = ""
         k = keyof(body)
-        if (k != "on" && k != "true") next
+        inblk = (k == "on" || k == "true")
+        if (!inblk) next
         rest = valof(body)
+        if (names(rest)) named = 1
         if (rest == "") { inon = 1; onind = -1; next }
         if (substr(rest, 1, 1) == "[") flow(rest, "", "")
-        else if (substr(rest, 1, 1) == "{") print "unparsed"
+        else if (substr(rest, 1, 1) == "{") bad = 1
         else if (isev(unq(rest))) print unq(rest) "\ton\t"
         next
     }
     if (!inon) next
     if (onind < 0) onind = ind
-    if (ind < onind) { print "unparsed"; next }
+    if (ind < onind) { bad = 1; next }
     if (ind == onind) {
         ev = ""; key = ""
         if (substr(body, 1, 2) == "- ") {
@@ -2121,12 +2130,12 @@ BEGIN { inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
         ev = k; evind = -1
         print ev "\ton\t"
         rest = valof(body)
-        if (rest != "" && rest != "null" && rest != "~" && rest != "{}") print "unparsed"
+        if (rest != "" && rest != "null" && rest != "~" && rest != "{}") bad = 1
         next
     }
     if (ev == "") next
     if (evind < 0) evind = ind
-    if (ind < evind) { print "unparsed"; next }
+    if (ind < evind) { bad = 1; next }
     if (ind == evind && substr(body, 1, 2) != "- ") {
         key = ""
         k = keyof(body)
@@ -2144,8 +2153,9 @@ BEGIN { inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
         if (v != "") print ev "\t" key "\t" v
         next
     }
-    print "unparsed"
-}'
+    bad = 1
+}
+END { if (bad && named) print "unparsed" }'
 
 # Whether the on: lines above reach this change: a trigger with no types
 # filter, or one listing an event a pull request from this run raises
@@ -2182,7 +2192,7 @@ nomap_changed() {
 # when none does. pull_request_target is passed over: its run usually checks
 # out the base branch, so its pass says nothing about the change. A workflow directory that can't
 # be listed, a file that can't be read, an on: block the reader doesn't
-# follow and a root without ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a head that
+# follow that names pull_request, and a root without ci-argv-jobs.sh all count as reaching: the route then resolves hosted, and a head that
 # gets no checks comes back through ci_monitor's zero-checks edge.
 nomap_workflow() {
     local list path text lines target
@@ -2985,6 +2995,12 @@ twins_reported() {
     pr_head=$(jq -r '.head' <<<"$states") || die "could not read the pull request's head"
     if [ "$pr_head" != "$HEAD_SHA" ] && ! git -C "$ROOT" merge-base --is-ancestor "$HEAD_SHA" "$pr_head" 2>/dev/null; then
         echo "run-verification: twins: HEAD $HEAD_SHA is not in the pull request, whose head is $pr_head, so no job has checked it: push it, or fetch the pull request's branch; when that branch was rebased or force-pushed, move this one to its head and run again the checks that ran here" >&2
+        return 2
+    fi
+    # The pull request has commits this checkout doesn't: the jobs saw them, and
+    # the checks placed here didn't.
+    if [ "$pr_head" != "$HEAD_SHA" ] && jq -e 'any(.[]; .place == "local_only")' <<<"$PLACED" >/dev/null; then
+        echo "run-verification: twins: the pull request's head $pr_head has commits HEAD $HEAD_SHA doesn't, and the checks that ran here never saw them: move this branch to that head and run those checks again" >&2
         return 2
     fi
     held=$(jq -r '[.twins[] | select(.state == "failed" or .state == "waiting") | "\(.key): \(.why)"] | join("; ")' <<<"$states") \

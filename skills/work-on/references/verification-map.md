@@ -1114,10 +1114,14 @@ does. A skipped or neutral job ran nothing, so it isn't a pass. The run then:
   `verification_twins_seen`, and after that goes back to local verification the same way as
   for a twin that is gone. A run of the workflow that turns up, or a new head, starts the
   ten minutes over;
-- holds while the commit it verified isn't in the pull request, since no job has seen it.
-  Push it, or fetch the pull request's branch when that has moved on. When that branch was
-  rebased or force-pushed, move the local branch to its head and run again the checks that
-  ran here, since they ran on a commit the pull request no longer has.
+- holds while the commit it verified isn't in the pull request, since no job has seen it:
+  push it, or fetch the pull request's branch when that has moved on;
+- holds while the pull request has commits this checkout doesn't and some check ran here,
+  since that check never saw them.
+
+Whenever the pull request's head isn't the local one because somebody else pushed, rebased or
+force-pushed, move the local branch to that head and run again the checks that ran here. The
+gate can tell that the branch moved, not that the checks ran again.
 
 Only runs that `pull_request` started count. One that `pull_request_target` started usually
 checks out the base branch, so its pass says nothing about the change, and it is neither a

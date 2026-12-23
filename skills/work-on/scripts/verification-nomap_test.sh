@@ -232,6 +232,10 @@ wfcase paths-miss none "on:\n  pull_request:\n    paths: ['src/**']   # code onl
 wfcase paths-ignore-all none "on:\n  pull_request:\n    paths-ignore: ['docs/**', '*.txt']\n" top.txt docs/d.md
 wfcase paths-ignore-some hosted-ci "on:\n  pull_request:\n    paths-ignore: ['docs/**']\n" top.txt docs/d.md
 wfcase flow-mapping hosted-ci 'on: {pull_request: {branches: [nope]}}\n' top.txt
+wfcase target-mapping none 'on: {pull_request_target: {}}\n' top.txt
+wfcase target-mapping-lines none 'on: {\n  push: {},\n  pull_request_target: {}\n  }\njobs:\n  a:\n    if: github.event_name == '"'pull_request'"'\n' top.txt
+wfcase target-list-lines none 'on: [\n  pull_request_target\n  ]\n' top.txt
+wfcase mapping-lines hosted-ci 'on: {\n  pull_request_target: {},\n  pull_request: {}\n  }\n' top.txt
 wfcase second-event none "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n" top.txt
 
 echo "--- a workflow file that is not YAML by name is not read"
