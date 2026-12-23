@@ -393,7 +393,10 @@ units' pull requests and prints one line per unit whose situation has
 changed since the manager last acted on it: `off-path <topic>` or `retire
 <topic>`. The `wait` directive runs it on each visit and submits what it
 names. `pick-facts.sh` uses the same function, and
-`merged-facts.sh` refuses the ordinary merge event for a unit it names.
+`merged-facts.sh` refuses the ordinary merge event for a unit whose facts
+are that a pull request was merged outside the merge step. It tests the
+facts, not whether the line was printed, so the refusal holds on later visits
+too.
 
 For the owner's instruction, `shirabe question` gains a verb, `ruling`. It
 uses the check `answer --typed` uses, that the session's latest turn is one
@@ -628,7 +631,7 @@ the ten minutes beside the two-hour bound.
 | Row | Line | Silent when |
 |---|---|---|
 | worker gone, unit open | `off-path <topic>` | the last `Unit waits:` entry names the same facts |
-| pull request merged outside the merge step | `off-path <topic>` | the phase already says it ended |
+| pull request merged outside the merge step | `off-path <topic>` | the phase already says it ended, or the last `Unit waits:` entry names the same facts |
 | unit open, no request leg, its run at `unit_ended` | `early <topic>` | the entry for that run is written |
 | `landed` or `ended` | `retire <topic>` | an ask or an attempt is less than ten minutes old, or a stopped worker still reads as running |
 | `kept` | `retire <topic>` | nothing in the next table has changed |
@@ -654,8 +657,11 @@ after fixing what a defect named.
 `coord/teardown_retry/<unit>.json`, which holds the could-not-check count
 today, also holds the time of the last attempt and of the last stop, and
 whether the worker was alive at the last attempt.
-`teardown-ask.sh` and `teardown-pass.sh` write the first, and
-`teardown-handoff.sh` the second when it seals a stopped worker.
+`teardown-ask.sh` and `teardown-pass.sh` write the time of the attempt,
+`teardown-handoff.sh` the time of the stop when it seals a stopped worker, and
+`teardown-defect.sh` the attempt for a refused stop and for the manager's own
+`kept`, which reach neither of the first two. Whichever writes the attempt
+writes whether the worker was alive.
 
 **A unit sent out more than once.** One teardown covers every dispatch this
 run made for the unit, from its dispatch log. `teardown-locate.sh` prints one
@@ -741,11 +747,18 @@ gets the phase it should have had.
 A dispatch of a replacement sets `executing` again. A `worker-gone` row
 comes with one entry: `Unit waits: <unit>; worker gone, <niwa's reason>;
 <each open pull request, unmerged branch or failed read>; settle it or send a
-replacement`. The same facts read twice add no second entry.
+replacement`. The same facts read twice add no second entry. When the exit
+refuses for a unit whose worker is still there, as after one of two pull
+requests was merged by hand, the phase stays as it was and the same entry says
+`merged outside the merge step` in place of the worker's part.
 
 **Report items.** `report-item.sh add --kind teardown-kept --step teardown
---target <unit and cause>`, or `--kind hook-stop` for a refused stop. The
-message holds the unit, the worker, the step and niwa's or the hook's words.
+--target <unit and cause>`, for a refused stop too: a `hook-stop` item takes
+only a GitHub link as its target, and a worker's instance has none. The
+message holds the unit, the worker, the step and niwa's or the hook's words,
+made one line, stripped of control and format characters and cut to 500
+characters before the call, since the script
+refuses a longer or many-lined message for this kind.
 Code 6 uses `--kind run-stopped --step wait_leg`. An item is queued only when
 its record entry is first written, so one already delivered isn't sent again.
 
