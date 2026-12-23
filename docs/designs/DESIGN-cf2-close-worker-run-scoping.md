@@ -294,11 +294,19 @@ finished work. Code 5 is the close the manager asked for: the outcome is
 `unit-ended` and the record shows the unit as ended. It routes to
 `close_run`. Code 6 is a run that stopped with nothing to verify: a
 cancellation not made by the worker (`result_final_state` and outcome
-`cancelled`, and a stamp that isn't the worker's), or a `unit-ended` result
+`cancelled`, and a stamp that isn't the worker's or can't be compared), or a
+`unit-ended` result
 for a unit that is still open. It routes to `leg_spent`, the route a leg with
 no usable result already takes, with an entry in the record and an item in
 the next report. Every other result is judged as before, so a claim of
 finished work that can't be confirmed still goes to the owner.
+
+A record that kept no harness id has nothing to compare a stamp with. Today
+that alone gives code 3, unchecked, and the owner is asked. Codes 5 and 6 are
+decided from the result's content first, so it no longer matters for them: a
+`cancelled` result gives 6 and the entry says its origin wasn't checked, and a
+`unit-ended` result gives 5 for an ended unit and 6 for an open one. Code 3 is
+left for a result that claims work.
 
 For the manager's own cancel, the pass abandons the unit's request first.
 Retiring a unit already does that, only later. The leg is then closed when
@@ -419,7 +427,11 @@ works out itself. Its own entry and the item are both keyed by the cause it
 used, so a second, different defect gets its own. That file holds a key and a
 fingerprint today. It gains the reason and the visit's sealed handoff
 verdict, which `teardown-defect.sh` can read too, so it can tell this
-visit's cause from an old one. The pass also writes the file for a clone it
+visit's cause from an old one. Both are written on every visit that records
+or meets a defect, also when the same defect is already on the record and no new
+entry is made. Today the script returns before it writes in that case, which
+would leave an earlier visit's verdict there, and `teardown-defect.sh` would
+take this visit's cause for an old one. The pass also writes the file for a clone it
 couldn't read three times. When several dispatches fail in one pass, the item
 names the first, and the record has an entry for each. `report-item.sh add` addresses
 the item to the escalation target, and adds nothing for a repeat of the same
@@ -850,7 +862,8 @@ retry file also gains the time of the last attempt and of the last stop, and
 whether the worker was alive, and its instance listed, at the last attempt.
 Every writer changes its own fields and keeps the rest; today
 `teardown-ask.sh` writes the file whole, and leaves it alone when a defect it
-already recorded comes back.
+already recorded comes back. Both the attempt here and the verdict in the
+defect file are written in that case too.
 `teardown-ask.sh` and `teardown-pass.sh` write the time of the attempt,
 `teardown-handoff.sh` the time of the stop when it seals a stopped worker, and
 `teardown-defect.sh` the attempt for a refused stop and for the manager's own
@@ -893,7 +906,20 @@ first cancel:
 | this run dispatched that worker | the identity on the unit's holding row, or in `coord/unit_dispatches/<topic>.json`, or a leg key's dispatch id as above. While niwa lists the instance, its dispatch id must be the kept one |
 | the unit has ended | `lib_ended` on the row, read again |
 | the worker's session isn't running | Claude Code's job list and each job's `state.json`, in two reads: `wj_jobs_clear` in `worker-join.sh` for the jobs paired with that worker, and the pass's own look through the same list for any job whose directory is in the instance |
-| the archive is complete | `archive_check`: the `MANIFEST` matches `MANIFEST.sha256`, and every file in it is there at its recorded size |
+| the archive is complete and holds this run | `archive_check`: the `MANIFEST` matches `MANIFEST.sha256`, and every file in it is there at its recorded size. And the `MANIFEST` has a line for the run's own copy, under `koto/<run>/` |
+
+`archive_check` alone proves only that the files the manifest lists are there.
+An archive that never copied the run passes it. So the last fact is read for
+each run: one with no copy in the manifest isn't cancelled and gets a `Run not
+cancelled:` entry that says the archive doesn't hold it, and the pass goes on
+with the others.
+
+A job state that can't be read is unknown, never clear. Today
+`wj_jobs_clear` reads one as clear: it finds the job files with a `grep` whose
+errors are dropped, and it returns 0 when there is no jobs directory. Now a
+`state.json` it can't read, or a jobs directory that is missing or can't be
+listed, makes it return 2. Its callers (this pass, the handoff seal and the
+reconcile check) already take a 2 as a read that failed.
 
 niwa's listing isn't a source for the third. Its rows say an instance
 exists and carry no session state, so a listed instance is no sign of a live
@@ -902,7 +928,12 @@ identity is the only trace.
 
 A fact that is missing or can't be read cancels nothing and ends that
 dispatch's part of the pass the way an unreadable listing ends the pass
-today. So does a session listing that fails as a whole. What koto lists
+today. So does a session listing that fails as a whole. That holds only when
+there is a run to cancel. A missing dispatch id is the case that matters: the
+first fact can't hold without one. When koto lists no running run in the
+instance, there is nothing to cancel, so the id isn't asked for and that
+dispatch goes on to the archive and to niwa. When a run is still going,
+nothing is cancelled and that dispatch's part ends there. What koto lists
 without a usable status doesn't:
 
 - a run listed as `unreadable`, or a session left out because its log header
@@ -977,10 +1008,13 @@ caller, so that narrow case is accepted.
 
 **`leg-origin.sh --gate` exit codes.** 0 confirmed, 2 unreadable, 3
 unchecked and 4 not confirmed keep their meaning. New: 5, a `unit-ended`
-result for an ended unit; 6, a cancellation the worker's session didn't make,
+result for an ended unit; 6, a cancellation the worker's session didn't make
+or, with no harness id kept, one that can't be shown to be the worker's,
 or a `unit-ended` result for a unit still open. Both are read before the
-stamp decides anything. On 6 the manager appends `Run cancelled elsewhere:
-<unit>; run <run>; origin not the worker` or `Run ended early: <unit>`, queues one
+stamp decides anything, and before a missing harness id gives 3. On 6 the
+manager appends `Run cancelled elsewhere:
+<unit>; run <run>; origin not the worker` (`origin not checked` when no
+harness id was kept) or `Run ended early: <unit>`, queues one
 report item, and leaves the row as it was.
 
 **Row phases.**

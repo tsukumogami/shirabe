@@ -268,6 +268,9 @@ result already takes. Resolves
 - [ ] A cancellation the worker made itself, and codes 0, 2, 3 and 4, are judged as they
   are today. A result that claims finished work under another session's stamp still
   exits 4 and reaches the owner's hold
+- [ ] With no harness id kept for the worker, a `cancelled` result exits 6 and its entry
+  says the origin wasn't checked, and a result that claims finished work still exits 3 and
+  reaches the owner's hold. Issue 4 brings the outcome `unit-ended`, and issue 6 its code 5
 - [ ] In an engine test with two workers on legs, a real `koto cancel` of one worker's
   run from a third session, then one tick, leaves a log with no visit to `origin_hold`
   and no question. The record holds one `Run cancelled elsewhere:` entry, the report
@@ -381,6 +384,10 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
   item already delivered isn't sent again. A second, different defect gets its own
 - [ ] A hold the pass clears on its second ask queues nothing, and a pass that ends in a
   defect with two entries queues one item
+- [ ] `coord/teardown_defect/<instance>.json` holds the reason and the visit's sealed
+  handoff verdict after every visit that meets a defect, also when that defect is already on
+  the record. A case meets the same defect on two visits: the second adds no entry, the file
+  holds the second visit's verdict, and `teardown-defect.sh` takes the pass's cause on both
 - [ ] With a second unit ready, an engine test shows it dispatched after each outcome,
   with no question and no hold in the log, for a manager another session dispatched and
   for one a person started
@@ -484,8 +491,15 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   dispatched the worker (the identity kept on the row, in `coord/unit_dispatches/` or a
   leg key's dispatch id); the unit has ended (`lib_ended`); no session of the worker is
   running (Claude Code's job list and each job's `state.json`); the archive matches its
-  manifest. A worker niwa still lists, whose job has finished, has its run cancelled:
+  manifest and the manifest lists the run's own copy under `koto/<run>/`. A worker niwa still lists, whose job has finished, has its run cancelled:
   niwa's listing says the instance exists, not that its session is live
+- [ ] With two runs still going and only one of them in the manifest, that one is cancelled
+  and the other gets `Run not cancelled:` with the archive as the reason
+- [ ] `wj_jobs_clear` returns 2, not 0, for a job's `state.json` it can't read and for a jobs
+  directory that is missing or can't be listed, one case each. Nothing is cancelled then
+- [ ] With no dispatch id kept and no run going, that dispatch is archived and niwa is
+  asked. With no dispatch id and a run still going, nothing is cancelled, niwa isn't asked,
+  and that dispatch's part ends as one whose facts couldn't be read
 - [ ] A worker Claude Code has no job for gets an archive of its koto sessions, with a
   manifest, its digest and a README that says there was no job. Then its run is
   cancelled. With no koto session either, no archive is made and nothing is cancelled
@@ -559,7 +573,7 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 
 **Type**: code
 
-**Files**: `scripts/assert-koto-floor.sh`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `scripts/assert-koto-floor.sh`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 8: test(coordinate): one ended unit goes from its last prompt to an empty instance
 
