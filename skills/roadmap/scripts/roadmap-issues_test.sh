@@ -868,7 +868,7 @@ eq "  ... but not under a private roadmap" "0 preview repository acme/site priva
 
 echo "== publish: the text =="
 for bad_text in "see acme/widgets for the plan" "tracked at https://github.com/ACME/widgets/issues/3" "follows acme/widgets#3" \
-    "the widgets repository" "(widgets)" "Widgets, then" "read ROADMAP-one.md first" "notes in plan.MD, then"; do
+    "the widgets repository" "(widgets)" "Widgets, then" "This comes from widgets." "from widgets. Then more" "(from widgets.)" "from widgets..." "read ROADMAP-one.md first" "notes in plan.MD, then"; do
     pub_world; printf '%s\n' "$bad_text" > "$T/body"; pub --confirm
     case "$OUT" in
         "refused M1 text -- the body names "*) eq "the body [$bad_text] refuses, quoting the part" "2|" "$RC|$(pwrites)" ;;
@@ -877,7 +877,9 @@ for bad_text in "see acme/widgets for the plan" "tracked at https://github.com/A
 done
 pub_world; printf 'Fix widgets search\n' > "$T/title"; pub --confirm
 eq "a title naming the repository refuses, quoting it" "2 refused M1 text -- the title names the roadmap's repository: \"widgets\"" "$RC $OUT"
-for near in "the widgets-ui package" "widgets_v2 and gadgets" "a widgetsmith" "widgets.io" "file.mdx" "a .mdpi screen" "markdown docs"; do
+pub_world; printf 'Fix the search in widgets.\n' > "$T/title"; pub --confirm
+eq "a title ending in the name and a full stop refuses, quoting the name alone" "2 refused M1 text -- the title names the roadmap's repository: \"widgets\"" "$RC $OUT"
+for near in "the widgets-ui package" "widgets_v2 and gadgets" "a widgetsmith" "widgets.io" "see widgets.io." "file.mdx" "a .mdpi screen" "markdown docs"; do
     pub_world; printf '%s\n' "$near" > "$T/body"; pub
     eq "the near-miss [$near] is accepted" "0 preview repository acme/site public" "$RC $(sed -n 1p <<< "$OUT")"
 done

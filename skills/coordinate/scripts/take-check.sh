@@ -48,9 +48,11 @@
 #   waiting                  the state holds for its evidence
 #
 # coord/takes.json is a JSON array of {issue, action, login, time}, action one
-# of took, adopted, crowded, released. A release acts only on an issue whose
-# latest took, adopted or released entry is took or adopted, so a run that
-# never reached a take releases nothing.
+# of took, adopted, crowded, released, kept. A release acts only on an issue
+# whose latest entry, crowded ones aside, is took or adopted, so a run that
+# never reached a take releases nothing. `kept` says the login stays assigned
+# because another of its sessions holds the issue: a login is assigned once,
+# so removing it would unassign that session too.
 #
 # Held pull requests (scripts/held-setting.sh prints held=on) add three steps
 # to the take and the hand-back, and nothing else; with the setting off none
@@ -67,7 +69,16 @@
 #     held-open.sh on branch docs/milestone-<n>: exit 0 records the pull
 #     request in coord/held.json and confirms the take; exit 3 or 4 (another
 #     holds the unit, or the branch is contested) is take-crowded, so
-#     release_milestone hands the assignment back and the pick moves on.
+#     release_milestone hands the assignment back and the pick moves on. When
+#     held-open.sh prints login=keep the assignment is recorded as kept, and
+#     release_milestone passes with nothing to hand back.
+#   - take_milestone does the same for an issue already assigned to the login
+#     that no pull request holds (holder=free), since it skips the write: an
+#     assignment alone doesn't hold a unit, and another session of the login
+#     would take it too. Exit 3 or 4 is take-held there, and the assignment,
+#     which this run didn't make, stays. coord/held_opening names the issue
+#     while the open runs, so an attempt that stopped partway is finished by
+#     the next tick although the issue then reads holder=mine.
 #   - a hand-back confirmed by its read-back runs held-release.sh on the pull
 #     request coord/held.json holds for the issue, after the unassign.
 #
@@ -132,25 +143,6 @@ roadmap_issue() {
     [ -z "$RMI" ] || [[ $RMI =~ $RE_REF ]] || lib_die2 "the roadmap's frontmatter issue [$RMI] is not owner/repo#n"
 }
 
-takes_load() { ctx_get coord/takes.json "$T/takes.json" || echo '[]' > "$T/takes.json"; }
-# takes_add <issue> <action> <login>: append an entry, unless the issue's
-# latest entry already records the same action.
-takes_add() {
-    takes_load
-    jq -c --arg i "$1" --arg a "$2" --arg l "$3" --arg t "$(lib_now)" '
-        if ([.[] | select(.issue == $i)] | last | .action) == $a then .
-        else . + [{issue: $i, action: $a, login: $l, time: $t}] end' "$T/takes.json" > "$T/takes.new" \
-        || lib_die2 "coord/takes.json is not a JSON array"
-    ctx_put coord/takes.json "$T/takes.new"
-}
-# owed <issue>: the login this run took or adopted <issue> under, when no
-# later entry released it; prints nothing otherwise.
-owed() {
-    takes_load
-    jq -r --arg i "$1" '[.[] | select(.issue == $i and (.action == "took" or .action == "adopted" or .action == "released"))] | last
-        | if . != null and .action != "released" then .login else empty end' "$T/takes.json" || lib_die2 "coord/takes.json is not a JSON array"
-}
-
 # tok <token>: the token with each issue written owner/repo/n, since koto's
 # capture allowlist has no `#`.
 tok() { printf '%s' "${1//\#//}"; }
@@ -175,8 +167,18 @@ held_on() {
     [ "$s" = held=on ]
 }
 
+# cant_tell <owner/repo#n>: when the held read classed that pull request
+# cant-tell, the words that say the run can't tell whether it is its own.
+cant_tell() {
+    grep -qF -- "pr=$1 class=cant-tell " "$T/held" \
+        && printf '%s' ", and this run can't tell whether that pull request is its own: the run's login opened it, and the run's record doesn't list it"
+    return 0
+}
+
 # held_gate <issue>: with the setting on, held-read.sh decides whether the
-# take goes on; another's claim, or a silent one, finishes take-held.
+# take goes on; another's claim, or a silent one, finishes take-held. Leaves
+# the holder in HOLDER.
+HOLDER=
 held_gate() {
     local rc=0 holder by
     bash "$HELD_DIR/held-read.sh" --issue "$1" --session "$SESSION" > "$T/held" 2> "$T/held.err" || rc=$?
@@ -188,15 +190,15 @@ held_gate() {
     holder=$(line holder "$T/held")
     by=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) silent=yes.*/\1/p' "$T/held" | sed -n 1p)
     if [ -n "$by" ]; then
-        printf '%s\n' "$STATE: $1 is held by $by, which is silent; next: a person checks $by, and nothing is taken, closed or edited" > "$T/reason"
+        printf '%s\n' "$STATE: $1 is held by $by, which is silent$(cant_tell "$by"); next: a person checks $by, and nothing is taken, closed or edited" > "$T/reason"
         ctx_put failure_reason "$T/reason"
         finish "take-held $1"
     fi
     case "$holder" in
-        mine|free) return 0 ;;
+        mine|free) HOLDER=$holder; return 0 ;;
         other)
             by=$(sed -En 's/^pr=([^ ]*) class=(other|cant-tell) .*/\1/p' "$T/held" | sed -n 1p)
-            printf '%s\n' "$STATE: $1 is held by $by; next: take another unit, or a person checks $by" > "$T/reason"
+            printf '%s\n' "$STATE: $1 is held by $by$(cant_tell "$by"); next: take another unit, or a person checks $by" > "$T/reason"
             ;;
         assigned-elsewhere)
             printf '%s\n' "$STATE: $1 is assigned to another account; next: take another unit" > "$T/reason"
@@ -207,13 +209,14 @@ held_gate() {
     finish "take-held $1"
 }
 
-# held_open <issue>: open the milestone's held pull request once its
-# assignment is confirmed. Returns on exit 0, recording it in coord/held.json;
-# finishes take-crowded when another holds the unit or the branch is
-# contested.
+# held_open <issue> <lost verdict>: open the milestone's held pull request once
+# the issue is assigned to the login. Returns on exit 0, recording it in
+# coord/held.json; finishes with the lost verdict (take-crowded after the
+# write, take-held when the login was assigned already) when another holds
+# the unit or the branch is contested.
 held_open() {
     local rc=0 pr
-    bash "$HELD_DIR/held-open.sh" --issue "$1" --branch "docs/milestone-${1##*#}" --session "$SESSION" \
+    bash "$HELD_DIR/held-open.sh" --issue "$1" --branch "docs/milestone-${1##*#}" --next-name --session "$SESSION" \
         > "$T/open" 2> "$T/open.err" || rc=$?
     case "$rc" in
         0)
@@ -224,9 +227,10 @@ held_open() {
             ctx_put coord/held.json "$T/held.new"
             ;;
         3|4)
+            if [ "$(line login "$T/open")" = keep ]; then takes_keep "$1"; fi
             printf '%s\n' "$STATE: $1 is not this fleet's to hold$(sed -n 's/^yielded_to=/: it yielded to /p; s/^contested=/: the branch is contested, /p' "$T/open" | sed -n 1p); next: $(line next "$T/open")" > "$T/reason"
             ctx_put failure_reason "$T/reason"
-            finish "take-crowded $1"
+            finish "$2 $1"
             ;;
         *)
             echo "$PROG: held-open.sh failed for $1: $(lib_scrub < "$T/open.err" | tr '\n' ' ')" >&2
@@ -234,6 +238,19 @@ held_open() {
             exit 2
             ;;
     esac
+}
+
+# held_own <issue>: hold a milestone whose issue was already the login's. One
+# this fleet's pull request holds goes on as it is, unless an earlier tick
+# stopped inside its open.
+held_own() {
+    local opening=
+    ctx_get coord/held_opening "$T/opening" && opening=$(tr -d '\n\r' < "$T/opening")
+    [ "$HOLDER" = free ] || [ "$opening" = "$1" ] || return 0
+    printf '%s\n' "$1" > "$T/opening"
+    ctx_put coord/held_opening "$T/opening"
+    held_open "$1" take-held
+    "$KOTO" context remove "$SESSION" coord/held_opening > /dev/null || lib_die2 "koto context remove coord/held_opening failed"
 }
 
 # held_release <issue>: close the held pull request coord/held.json names for
@@ -274,6 +291,7 @@ claim_read() {
                  remove: "gh issue edit \($n) --repo \($r) --remove-assignee \($l)"}' > "$T/take.json" || lib_die2 "jq failed"
             ctx_put coord/take.json "$T/take.json"
             if [ "$(line verdict "$T/read")" = take-own ]; then
+                [ "$STATE" != take_milestone ] || [ -z "$HOLDER" ] || held_own "$ref"
                 takes_add "$ref" adopted "$login"
                 finish "take-own $ref"
             fi
@@ -361,7 +379,7 @@ write)
     bash "$UC" verify-take --issue "$ISSUE" --login "$LOGIN" > "$T/read" 2> "$T/read.err"
     case $? in
         0)
-            if [ "$STATE" = take_milestone_write ] && held_on; then held_open "$ISSUE"; fi
+            if [ "$STATE" = take_milestone_write ] && held_on; then held_open "$ISSUE" take-crowded; fi
             finish "take-confirmed $ISSUE"
             ;;
         10)

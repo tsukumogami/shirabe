@@ -459,18 +459,9 @@ commit_all() {
     git commit -m "test fixtures" > /dev/null 2>&1
 }
 
-# Commit the fixtures and give the branch an upstream.
-#
-# setup_test_repo creates a file-based bare origin but never sets a tracking
-# branch, and the cascade's `--push` path runs a bare `git push`, which exits 128
-# without one. The cascade now guards that call, so the missing upstream no
-# longer kills the script -- it produces a complete report carrying a failed
-# `push` step and a `partial` verdict. That is what this call is load-bearing for
-# now: every `--push` scenario that asserts `completed` needs the push to
-# actually succeed, because a failed push sets ANY_FAILED and the verdict drops
-# to `partial`. It is the VERDICT that needs it, not the post-verify, which runs
-# on a landed commit whether or not the push succeeded -- scenario_push_failure_
-# still_reports omits the tracking branch deliberately and asserts exactly that.
+# Commit the fixtures and push them, so the branch has an upstream and origin
+# has the state the cascade starts from. The cascade pushes by branch name, so
+# it needs neither (scenario_push_by_name).
 #
 # HEAD rather than `main` because setup_test_repo's fallback path can leave the
 # branch on `master`.
@@ -478,6 +469,10 @@ commit_and_push_all() {
     commit_all
     git push -u origin HEAD > /dev/null 2>&1
 }
+
+# Point origin at a path that isn't there, so a push fails; mend_origin undoes it.
+break_origin() { git remote set-url origin "$PWD.gone"; }
+mend_origin() { git remote set-url origin "${PWD}_bare"; }
 
 # A stub that logs every shirabe argv line and then execs the real binary.
 #
@@ -2644,6 +2639,7 @@ EOF
     write_plan "$repo/docs/plans/PLAN-cascade-test-short.md" \
         "docs/designs/DESIGN-cascade-test-short.md"
     commit_all
+    break_origin
     : > "$stub_dir/koto.log"
     output=$(run_cascade "docs/plans/PLAN-cascade-test-short.md" --push --session execute-cascade-test-short)
     assert_json "$scenario" "$output" \
@@ -2688,6 +2684,7 @@ data=""
 [ -t 0 ] || data=$(cat)
 printf '%s|%s\n' "$*" "$data" >> "$dir/koto.log"
 case "$1 $2" in
+    "context exists") [ -f "$dir/store/$4" ]; exit ;;
     "context add") printf '%s' "$data" > "$dir/store/$4" ;;
     "context remove")
         [ -f "$dir/remove.rc" ] && exit "$(cat "$dir/remove.rc")"
@@ -2742,6 +2739,7 @@ EOF
     write_plan "$repo/docs/plans/PLAN-cascade-test-short.md" \
         "docs/designs/DESIGN-cascade-test-short.md"
     commit_all
+    break_origin
     printf '%s' "$stale" > "$key"
     output=$(run_cascade "docs/plans/PLAN-cascade-test-short.md" --push --session execute-cascade-test-short)
     assert_json "$scenario" "$output" '.cascade_status == "partial"' \
@@ -2801,10 +2799,190 @@ EOF
     cd "$SCRIPT_DIR"
 }
 
+# ── The push names the branch, and a second run finishes ─────────────────────
+#
+# short_chain <repo>: a repo with a DESIGN -> ROADMAP chain under a PLAN.
+short_chain() {
+    setup_test_repo "$1"
+    write_roadmap "$1/docs/roadmaps/ROADMAP-cascade-test.md"
+    write_design "$1/docs/designs/DESIGN-cascade-test-short.md" \
+        "docs/roadmaps/ROADMAP-cascade-test.md"
+    write_plan "$1/docs/plans/PLAN-cascade-test-short.md" \
+        "docs/designs/DESIGN-cascade-test-short.md"
+}
+origin_tip() { git ls-remote origin "refs/heads/$1" | cut -f1; }
+is() { [[ "$1" == "$2" ]] && echo true || echo false; }
+
+scenario_push_by_name() {
+    local scenario="Scenario 36: --push pushes to the branch of the same name, whatever it tracks"
+    echo "Running $scenario..."
+    local tmpdir repo output main ok=true plan="docs/plans/PLAN-cascade-test-short.md"
+    tmpdir=$(mktemp -d)
+
+    # A branch cut from origin/main tracks main: a bare push refuses there.
+    repo="$tmpdir/tracks-main"
+    short_chain "$repo"
+    commit_and_push_all
+    main=$(git rev-parse HEAD)
+    git branch -M main
+    git push -q origin main 2>/dev/null
+    git checkout -q -b docs/unit --track origin/main 2>/dev/null
+    output=$(run_cascade "$plan" --push)
+    assert_json "$scenario" "$output" '.cascade_status == "completed"' \
+        "a branch that tracks main completes" || ok=false
+    assert_shell "$scenario" "$(is "$(origin_tip docs/unit)" "$(git rev-parse HEAD)")" \
+        "  ... its own name on origin has the commit" || ok=false
+    assert_shell "$scenario" "$(is "$(origin_tip main)" "$main")" "  ... and main is untouched" || ok=false
+    cd "$SCRIPT_DIR"
+
+    # A branch held-branch.sh makes has no upstream.
+    repo="$tmpdir/no-upstream"
+    short_chain "$repo"
+    commit_all
+    git checkout -q -b docs/unit
+    output=$(run_cascade "$plan" --push)
+    assert_json "$scenario" "$output" '.cascade_status == "completed"' \
+        "a branch with no upstream completes" || ok=false
+    assert_shell "$scenario" "$(is "$(origin_tip docs/unit)" "$(git rev-parse HEAD)")" \
+        "  ... and is pushed" || ok=false
+    cd "$SCRIPT_DIR"
+
+    # Someone else's commit on origin's branch: refused, and left there.
+    repo="$tmpdir/diverged"
+    short_chain "$repo"
+    commit_and_push_all
+    git checkout -q -b docs/unit
+    git commit -q --allow-empty -m "theirs"
+    git push -q origin docs/unit 2>/dev/null
+    local theirs
+    theirs=$(git rev-parse HEAD)
+    git reset -q --hard HEAD~1
+    output=$(run_cascade "$plan" --push)
+    assert_json "$scenario" "$output" \
+        '.cascade_status == "partial" and ([.steps[] | select(.action == "push" and .status == "failed")] | length == 1)' \
+        "a branch origin has other commits on is refused" || ok=false
+    assert_shell "$scenario" "$(is "$(origin_tip docs/unit)" "$theirs")" \
+        "  ... and those commits stay" || ok=false
+
+    [[ "$ok" == "true" ]] && pass "$scenario" || true
+    rm -rf "$tmpdir"
+    cd "$SCRIPT_DIR"
+}
+
+scenario_second_run_finishes() {
+    local scenario="Scenario 37: a second run after the cascade's own commit pushes it and finishes"
+    echo "Running $scenario..."
+    local tmpdir repo output first head ok=true plan="docs/plans/PLAN-cascade-test-short.md"
+    tmpdir=$(mktemp -d)
+    local stub_dir="$tmpdir/koto-stub" rc_file="$tmpdir/rc" saved_stub="${GH_STUB_DIR:-}"
+    mkdir -p "$stub_dir/store"
+    cat > "$stub_dir/koto" <<'EOF'
+#!/usr/bin/env bash
+store="$(dirname "$0")/store"
+case "$1 $2" in
+    "context exists") [ -f "$store/$4" ] ;;
+    "context add") cat > "$store/$4" ;;
+    "context remove") rm -f "$store/$4" ;;
+    "context get") cat "$store/$4" 2>/dev/null ;;
+esac
+EOF
+    chmod +x "$stub_dir/koto"
+    GH_STUB_DIR="$stub_dir"
+
+    repo="$tmpdir/repo"
+    short_chain "$repo"
+    commit_all
+    git checkout -q -b docs/unit
+    break_origin
+    first=$(run_cascade "$plan" --push --session execute-x)
+    head=$(git rev-parse HEAD)
+    assert_json "$scenario" "$first" \
+        '.cascade_status == "partial" and ([.steps[] | select(.action == "push")][0].detail | test("run the same cascade command again"))' \
+        "the first run commits, can't push, and says to run it again" || ok=false
+    mend_origin
+    output=$(run_cascade_rc "$rc_file" "$plan" --push --session execute-x)
+    assert_shell "$scenario" "$(is "$(cat "$rc_file")" 0)" "the second run exits 0" "rc=$(cat "$rc_file")" || ok=false
+    assert_json "$scenario" "$output" '.cascade_status == "completed"' "  ... completed" || ok=false
+    assert_json "$scenario" "$output" \
+        '[.steps[] | "\(.action) \(.status)"] as $s | ($s | index("delete_plan ok")) != null and ($s | index("transition_design ok")) != null and ($s[-2:] == ["push ok", "lifecycle_post_verify ok"])' \
+        "  ... with the first run's steps, the push and the verification" || ok=false
+    assert_shell "$scenario" "$(is "$(git rev-parse HEAD) $(origin_tip docs/unit)" "$head $head")" \
+        "  ... the same commit, pushed, and no other" || ok=false
+    assert_shell "$scenario" "$(is "$(jq -r .cascade_status "$stub_dir/store/cascade_result.json") $(cat "$stub_dir/store/expected_head")" "completed $head")" \
+        "  ... and the session's records say so" || ok=false
+    output=$(run_cascade "$plan" --push --session execute-x)
+    assert_json "$scenario" "$output" '.cascade_status == "completed"' "a third run says the same" || ok=false
+    assert_shell "$scenario" "$([[ -z "$(git status --porcelain)" ]] && echo true || echo false)" \
+        "  ... with nothing left in the tree" || ok=false
+
+    # Pushed by other means in between, with a commit after it.
+    rm -f "$stub_dir/store/cascade_result.json"
+    git commit -q --allow-empty -m "fix: after it"
+    output=$(run_cascade "$plan" --push --session execute-x)
+    assert_json "$scenario" "$output" '.cascade_status == "completed"' "a later commit on top doesn't stop it" || ok=false
+    cd "$SCRIPT_DIR"
+
+    # What the first run failed at is still reported: the ROADMAP names no
+    # feature for this PLAN, and a DESIGN is in the chain, so the commit lands.
+    repo="$tmpdir/failed-earlier"
+    short_chain "$repo"
+    mv docs/plans/PLAN-cascade-test-short.md docs/plans/PLAN-orphan.md
+    commit_all
+    break_origin
+    run_cascade docs/plans/PLAN-orphan.md --push --session execute-x > /dev/null
+    mend_origin
+    output=$(run_cascade docs/plans/PLAN-orphan.md --push --session execute-x)
+    assert_json "$scenario" "$output" \
+        '.cascade_status == "partial" and ([.steps[] | select(.status == "failed") | .action] == ["update_roadmap_feature"])' \
+        "a step the first run failed keeps the second one partial" || ok=false
+    cd "$SCRIPT_DIR"
+
+    # A PLAN someone else's commit deleted isn't this cascade's to finish.
+    repo="$tmpdir/by-hand"
+    short_chain "$repo"
+    commit_and_push_all
+    git rm -q "$plan"
+    git commit -q -m "docs: update the status of the documents this work completes"
+    output=$(run_cascade_rc "$rc_file" "$plan" --push --session execute-x)
+    assert_shell "$scenario" "$(is "$(cat "$rc_file")$output" 1)" \
+        "a PLAN another commit deleted still exits 1 with no verdict" "rc=$(cat "$rc_file") out=$output" || ok=false
+    cd "$SCRIPT_DIR"
+
+    # The branch that holds the unit goes through the held push, which refuses
+    # a branch origin has and this fleet has no record of.
+    repo="$tmpdir/held"
+    short_chain "$repo"
+    commit_all
+    git checkout -q -b docs/unit
+    printf 'docs/unit' > "$stub_dir/store/held_branch"
+    printf 'acme/widgets' > "$stub_dir/store/held_repo"
+    rm -f "$stub_dir/store/expected_head"
+    output=$(run_cascade "$plan" --push --session execute-x)
+    assert_json "$scenario" "$output" '.cascade_status == "completed"' "the held branch is pushed by name" || ok=false
+    assert_shell "$scenario" "$(is "$(origin_tip docs/unit) $(cat "$stub_dir/store/expected_head")" "$(git rev-parse HEAD) $(git rev-parse HEAD)")" \
+        "  ... and its head recorded" || ok=false
+    cd "$SCRIPT_DIR"
+    repo="$tmpdir/held-other"
+    short_chain "$repo"
+    commit_and_push_all
+    git checkout -q -b docs/unit
+    git push -q origin docs/unit 2>/dev/null
+    head=$(git rev-parse HEAD)
+    output=$(SHIRABE_HELD_PR=on run_cascade "$plan" --push --session execute-x)
+    assert_json "$scenario" "$output" \
+        '[.steps[] | select(.action == "push" and .status == "failed")] | length == 1' \
+        "a held branch this fleet can't tell is its own is not pushed" || ok=false
+    assert_shell "$scenario" "$(is "$(origin_tip docs/unit)" "$head")" "  ... and stays as it was" || ok=false
+
+    [[ "$ok" == "true" ]] && pass "$scenario" || true
+    GH_STUB_DIR="$saved_stub"
+    rm -rf "$tmpdir"
+    cd "$SCRIPT_DIR"
+}
+
 # ── A failed push still produces a report ─────────────────────────────────────
 #
-# setup_test_repo makes a bare origin but sets no tracking branch, so the
-# cascade's bare `git push` exits 128. Unguarded under `set -euo pipefail` with
+# Origin is gone, so the cascade's `git push` exits 128. Unguarded under `set -euo pipefail` with
 # no trap, that killed the script before emit_result: no JSON on stdout at all,
 # and the caller saw exit 128 with nothing to parse.
 scenario_push_failure_still_reports() {
@@ -2822,9 +3000,9 @@ scenario_push_failure_still_reports() {
     write_plan "$repo/docs/plans/PLAN-cascade-test-short.md" \
         "docs/designs/DESIGN-cascade-test-short.md"
 
-    # commit_all, deliberately NOT commit_and_push_all: no tracking branch is
-    # exactly what makes the push fail.
+    # An origin that isn't there is what makes the push fail.
     commit_all
+    break_origin
 
     local head_before
     head_before=$(git rev-parse HEAD)
@@ -4938,6 +5116,12 @@ scenario_roadmap_schema_line_shapes
 cd "$ORIG_DIR"
 
 scenario_push_session_records_expected_head
+cd "$ORIG_DIR"
+
+scenario_push_by_name
+cd "$ORIG_DIR"
+
+scenario_second_run_finishes
 cd "$ORIG_DIR"
 
 scenario_session_records_cascade_result

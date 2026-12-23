@@ -10,7 +10,7 @@
 # declare, is the declared floor: the policy allows no version number here, and
 # preflight on an older koto names the missing flags.
 # The records catch a koto older than 0.13.0 only. shirabe's koto minimum is
-# 0.49.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
+# 0.59.1 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
 # keeps its session, a child's result is delivered under --no-cleanup, and
 # `koto next --to` is refused past a failing non-overridable gate) is behaviour
 # with no flag to declare, so no record here carries it. The preflight compares
@@ -72,7 +72,7 @@ shirabe	roadmap populate	-	always
 # --owner-note), records the owner's answer from the prompt, and marks an
 # answer seen, as coordinate.md's directives say.
 shirabe	question attempt	--in,--what,--result,--basis,--undo,--undo-reason	always
-shirabe	question raise	--in,--content,--attempt	always
+shirabe	question raise	--in,--content,--attempt,--about	always
 shirabe	question pass-up	--in,--ground,--attempt,--to	always
 shirabe	question pending	--in	always
 shirabe	question render	--in	always

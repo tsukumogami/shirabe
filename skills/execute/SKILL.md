@@ -143,7 +143,9 @@ Two more flags, on both paths:
   until the shared PR's body records it. Whatever the setting,
   `pr_finalization` also holds until the shared PR's body carries each
   child's re-run lines, one per verification attempt the child archived
-  (`rerun_recorded`, through `shared-rerun-record.sh`). On a
+  (`rerun_recorded`, through `shared-rerun-record.sh`), and, when the PR holds
+  an issue (held pull requests on), until the body still closes it
+  (`held_closing_line`, through `held/held-body.sh check`). On a
   coordinated PLAN, whatever the setting, the dispatch step gives both to every
   work item's child on every node; `node-push.sh` writes the section into each node PR it opens
   and refuses to push to a node PR already open that doesn't carry it (exit
@@ -217,8 +219,8 @@ Two more flags, on both paths:
   `/execute` answers; both are checked before any koto call. It changes nothing
   but where the result goes: the run, its prints, and its exit lines are the same
   as without it.
-- `--fleet=<id>` — the fleet a dispatching coordinator runs this session in, 32
-  lowercase hexadecimal characters. `execute-open.sh` takes it out of the
+- `--fleet=<id>`, or `--fleet <id>` — the fleet a dispatching coordinator or
+  `/deliver` runs this session in, 32 lowercase hexadecimal characters. `execute-open.sh` takes it out of the
   tokens before anything else reads them and records it as the session's
   `fleet_id`; without it the session keeps a replaced run's `fleet_id`, or
   mints one as its fleet's root. A malformed or repeated value exits 2 with a
@@ -470,8 +472,8 @@ is printed as `unlisted=<step>`, and another tick of the session starts it.
 worktree on its own step branch. `scripts/step-group.sh cut` makes the
 worktree `<top-level>-step-worktrees/<session>.<step>`, next to the checkout
 and outside every work tree, on the branch `<shared branch>--<step>` cut from
-the shared branch's head, and binds the step's child to it with `koto session
-rebind`, so no two steps share a tree or a koto session. The group's step
+the shared branch's head, and sets the step's child to run in it with `koto session
+update --execution-dir`, so no two steps share a tree or a koto session. The group's step
 agents are started together, each in its step's worktree. A child at `done`
 there was built, reviewed and verified on its step branch. It has not landed.
 
@@ -624,7 +626,8 @@ MERGED, a follow-up recorded or removed, the cascade pushed or failed) and
 before every terminal, and posts it only when it differs from the live body, so a change in live state alone (checks finishing, a ready toggle)
 posts nothing. The body is plain, a body a person would write: it keeps the
 live Part 1 (everything above its first top-level `---`) byte for byte, or
-composes one sentence when there is none (`/scope`'s body is replaced whole),
+composes one sentence when there is none (`/scope`'s body is replaced whole;
+a held coordination PR keeps the line closing its issue),
 then lists one line per recorded node and follow-up PR under `## Node pull
 requests` (`- <owner/repo>#<n> (<state>)`, where `<state>` is `open`, `merged`,
 `closed` or `unknown`). It carries no declaration, no `store=` or `run=` line,
@@ -1030,8 +1033,8 @@ against its chain shape:
      `coord_branch`, `plan_abs` (fixed at setup, except that the opener
      re-roots it on a moved attach: when this checkout is on `coord_branch`
      with `home_repo` as its origin and the recorded PLAN is gone, or the old
-     checkout was kept and the session was rebound here (`koto session
-     rebind`) with the old PLAN the same file at the same commit, it becomes
+     checkout was kept and the session was set to run here (`koto session
+     update --execution-dir`) with the old PLAN the same file at the same commit, it becomes
      the PLAN here, through `record-coord-setup.sh --reroot-plan`),
      `merge_attempts` (`<id>:<result>` entries,
      the id a node, a follow-up's `<node>/follow-up-<n>` or `coordination`:

@@ -817,7 +817,7 @@ else
         fail "the leg script mutation matched nothing"
     fi
     cp "$T/leg.orig" "$FULL/$LEG"
-    if mut "$FULL/$LEG" line-replace "        printf -- '--coordination-pr %s --store %s\\n' \"\$PR\" \"\$STORE\"" \
+    if mut "$FULL/$LEG" line-replace "        printf -- '--coordination-pr %s --store %s%s\\n' \"\$PR\" \"\$STORE\" \"\$FLEET_ARG\"" \
         "        printf -- '--coordination-pr %s\\n' \"\$PR\""; then
         run_check "$FULL" deliver execute
         expect_fail "deliver-execute-leg.sh dropping --store from the handover" \

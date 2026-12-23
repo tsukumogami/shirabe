@@ -368,6 +368,11 @@ states:
   # while the question is open, after it was withdrawn, or before the answer
   # is cited. Only a continued run comes here, so a missing script holds it.
   resume_waiting:
+    # The run waits on the answer to the question its predecessor raised,
+    # whose identity is in decide_question (references/template-waits.tsv).
+    wait:
+      - kind: need
+        needs: ["context:decide_question"]
     gates:
       decide_resume:
         type: command
@@ -2442,6 +2447,10 @@ states:
           failure_reason: ${evidence.failure_reason}
 
   verification_plan:
+    # A hold here ends when the map's owner fixes the map or the workflows and
+    # tells the run to go on (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Where an auto run decides, on each way into verification, whether hosted
     # CI is its build of record (VERIFICATION=auto, the default). Every edge
     # into verification_ready or verification_deferred from another state has a
@@ -2533,6 +2542,10 @@ states:
           failure_reason: "verification_plan blocked: ${evidence.detail}"
 
   verification_ready:
+    # The host's turn is handed out outside koto, by a person's or a
+    # coordinator's word to go on (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # The go point in front of the local suite (shirabe#2485). koto runs a
     # state's default_action on entry, so the tick that enters verification
     # starts its suite. A host that runs one suite at a time needs a point
@@ -2582,6 +2595,9 @@ states:
           failure_reason: "verification not started: ${evidence.detail}"
 
   verification:
+    # No wait marker: the agent waits out the pool's queue and the running
+    # suite inside its turn, in bounded `run-verification.sh --hold` calls and
+    # re-ticks, so the state isn't a stop (references/template-waits.md).
     # The definition-of-done gate, run by koto rather than reported by the
     # agent (DESIGN-output-gates Decision 2). koto gives one command 30
     # seconds and a test suite takes minutes, so the work is split in two:
@@ -3726,6 +3742,7 @@ states:
   # succession) is held at entry until it cites the answer. outcome, step and
   # reason are literals, so the leg result's required fields are never empty.
   done_waiting:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     result:
@@ -4151,6 +4168,12 @@ states:
       - target: release_issue
 
   ci_monitor:
+    # The run waits on CI on its pull request, recorded once pr_url is set
+    # (references/template-waits.tsv).
+    wait:
+      - kind: checks
+        ref: "context:pr_url"
+        checks: ["ci"]
     gates:
       # Gate on `bucket`, not `state`: gh folds check states into
       # pass / skipping / fail / cancel / pending, and buckets any state it
@@ -4412,6 +4435,12 @@ states:
           failure_reason: "ci_monitor: unresolvable CI failures: ${evidence.rationale}"
 
   hosted_record:
+    # The run waits on the hosted jobs of record on its pull request
+    # (references/template-waits.tsv).
+    wait:
+      - kind: checks
+        ref: "context:pr_url"
+        checks: ["hosted-of-record"]
     # The hosted read of the hosted-of-record route, entered from ci_monitor's
     # green edge while the record isn't settled. It settles each recorded
     # check on its declared jobs' latest attempt at the record's head, then
@@ -5006,6 +5035,7 @@ states:
   # its timeout exit; skipped_due_to_dep_failure, which no edge
   # of this run reaches, uses a literal. So no terminal leaves one out.
   done:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     result:
       outcome: "${context.result_outcome}"
@@ -5026,6 +5056,7 @@ states:
       record: "${context.result_record}"
 
   done_blocked:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     result:
@@ -5167,7 +5198,9 @@ koto context get {{SESSION_NAME}} work/release_write
 ```
 
 That prints `gh issue edit <n> --repo <owner/repo> --remove-assignee <login>`.
-Run it once; remove no other account and write nothing else to the issue.
+Run it once; remove no other account and write nothing else to the issue. Run
+it only when this state stopped for you: a run whose unit went to another
+session of the same login passes through without stopping, and the login stays.
 Then tick again (`koto next {{SESSION_NAME}} --no-cleanup`): the `release`
 gate reads the issue back and the run ends at done_blocked once your login is
 gone. If it still shows your login, or the read failed, do what the gate's
@@ -5264,7 +5297,9 @@ pull request: a free unit's draft is opened on this branch and recorded as
 `work/held_pr`, and a unit this fleet already holds is reused. When it printed
 `held=bail` or `held=failed`, submit your status with `detail` set to its
 `holder=`, `pr=` and `next=` lines as printed: koto routes the run to
-`release_issue` rather than on, and those lines are the reason.
+`release_issue` rather than on, and those lines are the reason. When the unit
+went to another session of the same login, `release_issue` leaves the login on
+the issue, since it's how that session holds it.
 
 ## setup_free_form
 
@@ -6953,7 +6988,8 @@ to disagree about what a partial result means. A refused transition *without*
 `commit` and `push` at `ok` published nothing, so recovery is local. One *with*
 them published what it reached: the remote carries that commit, and recovery is
 a follow-up commit or a revert rather than a reset. Inspect the `steps` array to
-tell which shape you have; the verdict alone does not say.
+tell which shape you have; the verdict alone does not say. A failed `push` left
+the commit in local history: fix its cause and run the same command again.
 
 ## result_report
 

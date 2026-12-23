@@ -2,7 +2,7 @@
 # coordinate engine suites. Not shipped behaviour.
 #
 # entry-floor runs the engine suites against the oldest koto shirabe supports
-# (scripts/assert-koto-floor.sh --print-floor). That floor, 0.49.0, lists both
+# (scripts/assert-koto-floor.sh --print-floor). That floor, 0.59.1, lists both
 # `koto init --continues` and `--supersede` in its `koto init --help`, so every
 # takeover case runs there; this file still guards a koto below it, run
 # locally. A case that needs the flags can't run on such a koto, so a suite

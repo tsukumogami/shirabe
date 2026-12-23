@@ -82,6 +82,18 @@
 # self-attached leg, tsukumogami/koto#930 and #931): /coordinate's
 # leg-origin.sh compares them with the worker it launched before a leg result
 # lands, and an older koto writes neither stamp.
+# 0.56.0 is the release that accepts a state's `wait:` list and records it as
+# the session's declared wait on every tick that ends there: the templates
+# mark their waiting states with it (references/template-waits.tsv), and a
+# template that has one doesn't compile on an older koto.
+# 0.59.0 is the release that sets the directory a session runs in (`koto
+# session update --execution-dir`) and deprecates `koto session rebind`:
+# /execute's step-group.sh sets each step's child to run in the step's own
+# worktree and back with it, and an older koto refuses the flag.
+# 0.59.1 is the release that, on the cloud backend, registers the children of a
+# batch an older koto started when this host holds no copy of them
+# (tsukumogami/koto#1112): 0.59.0 skips them and starts each one a second time,
+# so an /execute batch taken up on another host would run its steps twice.
 # Raise it in the pull request that adopts a feature from a
 # newer koto: change FLOOR, run scripts/koto-minimum-consistency_test.sh, and
 # update each restatement it names, adding to this paragraph what the new
@@ -120,7 +132,7 @@ if [ "${1-}" = "--print-floor" ]; then
     unset KOTO_FLOOR
 fi
 
-FLOOR="${KOTO_FLOOR:-0.49.0}"
+FLOOR="${KOTO_FLOOR:-0.59.1}"
 KOTO="${KOTO_BIN:-koto}"
 
 # semver_ge A B -- exit 0 when MAJOR.MINOR.PATCH A >= B, compared numerically

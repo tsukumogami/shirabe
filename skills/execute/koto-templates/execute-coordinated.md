@@ -414,6 +414,9 @@ states:
           failure_reason: "coord_setup: the session is isolated in one repository's worktree and the PLAN has nodes in others: ${evidence.detail}"
 
   coord_loop:
+    # No wait marker: the loop polls node checks and drives step agents in
+    # the foreground inside its turn, so the state isn't a stop
+    # (references/template-waits.md).
     # Agent-run. The agent runs coordinated-next.sh, performs exactly the
     # action it prints, and repeats. Evidence is accepted only when the script
     # printed a stopping line; which terminal the run reaches is decided by
@@ -631,6 +634,7 @@ states:
       recovered: "${context.recovered}"
 
   ready_awaiting_merge:
+    # no wait: terminal (references/template-waits.md)
     # Nothing is left to start, and something is unmerged: a node PR or the
     # coordination PR waits on a human (or a later /execute --merge).
     terminal: true
@@ -646,6 +650,7 @@ states:
       recovered: "${context.recovered}"
 
   paused_awaiting_merges:
+    # no wait: terminal (references/template-waits.md)
     # A node waits on an unmerged predecessor. The run record stays in the
     # session, and a later /execute on the same PLAN carries it into the
     # replacement session and resumes from it; the coordination PR stays open.
@@ -662,6 +667,7 @@ states:
       recovered: "${context.recovered}"
 
   done_blocked:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     failure: true
     result:

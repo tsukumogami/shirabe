@@ -291,10 +291,14 @@ Between `dispatch_check` and `dispatch`, `take_milestone` reads the one issue
 again, fresh, with the roadmap's issue as its parent, for the unit you submit
 (its tag in `coord/pick.json`). A free issue goes to `take_milestone_write`:
 run the add-assignee command `coord/take.json` names, which adds only this
-session's login, and submit `write: ran`; the state reads it back. Held or
+session's login, and submit `write: ran`; the state reads it back. An issue
+already the login's goes to `dispatch` with no write; with held pull requests
+on, one that nothing holds gets its held pull request first, so another fleet
+of the login reads it as held rather than as its own. Held or
 closed goes back to `pick_facts` with no write, and another account taking it
 at the same time sends the run through `release_milestone`, which removes this
-session's login. The run's takes and hand-backs are in `coord/takes.json`;
+session's login. A run that yields to another session of its own login removes
+nothing, since the assignment is that session's too. The run's takes and hand-backs are in `coord/takes.json`;
 the roadmap's own issue is taken the same way at `take_roadmap`, and handed
 back before the run stops or hands over.
 
@@ -421,7 +425,8 @@ carries everything needed to decide without asking back. You don't write the
 message: the question's content is what koto holds, stored when it was raised
 (`shirabe question raise`, by the worker or by you), with its context,
 problem, question, two to four options each with its reason (the
-recommendation first), its ground, the work waiting on it and its label. At
+recommendation first), its ground, the work waiting on it and its label, and
+with `--about` the pull request or issue it is about. At
 `decision_verdict` you pass the entry up on your own undecided attempt at it
 (`shirabe question attempt`, then `state-decision.sh --escalate --attempt`);
 a need takes no attempt.
@@ -1008,9 +1013,9 @@ successor its brief. A dispatch the launch can't confirm from niwa's output
 keeps no id, and the run closes as before.
 
 A parent whose nested coordinator was superseded by a session nobody
-dispatched sees the leg `superseded` (koto's `bound_superseded`, from koto
-0.49.0): `--releg` closes the request with the rationale `superseded` and
-opens a new leg whose key holds no identity. A new dispatch that `continues`
+dispatched sees the leg `superseded` (koto's `bound_superseded`, which every
+koto at shirabe's floor reports): `--releg` closes the request with the
+rationale `superseded` and opens a new leg whose key holds no identity. A new dispatch that `continues`
 a stranded holding closes that holding's open leg the same way before its
 own leg opens, so a result the stranded worker promotes later never passes
 the wait.

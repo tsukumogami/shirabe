@@ -183,7 +183,11 @@
 #      work-on), the invocation ends `--fleet=<id>`, beside any
 #      `--koto-leg=`: this coordinator session's fleet_id
 #      (scripts/fleet-id.sh get), minted first when it has none. An id that
-#      can't be read or minted is exit 2 before the row is written. The id
+#      can't be read or minted is exit 2 before the row is written. With
+#      held pull requests on, a scope or deliver invocation then ends
+#      `--issue=<owner/repo#n>` when coord/held.json records a held pull
+#      request for the unit's issue, so the worker continues in it rather
+#      than opening its own (work-on names the issue as its argument). The id
 #      goes on the prompt's invocation only; the brief and the row don't
 #      carry it, and nothing sends it to GitHub. The launch adds
 #      `--brief <brief> --skill shirabe:<entry point>` when the installed
@@ -1858,8 +1862,8 @@ EOF
 # leg_state <request> <leg>: how koto holds a worker's leg, one word: open
 # (open, nobody attached), bound (open, the worker's session attached),
 # superseded (bound, and koto says the bound session was superseded by one
-# that can't answer the leg: koto 0.49.0's bound_superseded, which an older
-# koto doesn't report, so there the leg reads bound),
+# that can't answer the leg: koto's bound_superseded; a record without the
+# field reads bound),
 # promoted (the worker's own result), succeeded (resolved by hand as a
 # success), spent (resolved otherwise: cancelled, refused at preflight; or
 # abandoned, or open on a closed request), or missing (the request or the leg
@@ -3024,6 +3028,31 @@ case "$ENTRY" in
         [ "$FRC" -eq 0 ] && [ -n "$FLEET" ] \
             || die 2 "$SESSION's fleet id can't be read or minted (fleet-id.sh exit $FRC); nothing was written or launched"
         INVOCATION="$INVOCATION --fleet=$FLEET"
+        ;;
+esac
+# The issue this run holds the unit by, for an opener that takes --issue=:
+# with held pull requests on, take_milestone opened the unit's held pull
+# request and recorded it in coord/held.json, and the worker's take finds
+# that pull request by its issue. Without the flag its /scope reads held=off
+# and opens a pull request of its own. The unit's issue is pick's, matched to
+# the one key of coord/held.json with its number (and its repository, when
+# pick's form names one). No match, or the setting off, adds nothing.
+case "$ENTRY" in
+    scope | deliver)
+        if [ -s "$WORK/unit-facts.json" ] \
+            && [ "$(bash "$HERE/../../../scripts/held-setting.sh" </dev/null 2>/dev/null)" = held=on ] \
+            && "$KOTO" context exists "$SESSION" coord/held.json </dev/null >/dev/null; then
+            ctx coord/held.json >"$WORK/held.json" || die 2 "cannot read coord/held.json, the pull requests this run holds units by"
+            HELD_ISSUE=$(jq -r --slurpfile f "$WORK/unit-facts.json" '
+                ($f[0].issue // "" | tostring) as $i
+                | ($i | capture("^(?<r>[^#\\s]*)#?(?<n>[0-9]+)$")? // null) as $m
+                | if $m == null then empty else
+                    [keys[] | select(endswith("#" + $m.n) and ($m.r == "" or ascii_downcase == (($m.r + "#" + $m.n) | ascii_downcase)))]
+                    | if length == 1 then .[0] else empty end
+                  end' "$WORK/held.json") || die 2 "coord/held.json is not a map of issues to pull requests"
+            [[ $HELD_ISSUE =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+#[1-9][0-9]*$ ]] \
+                && INVOCATION="$INVOCATION --issue=$HELD_ISSUE"
+        fi
         ;;
 esac
 PROMPT=$(dispatch_prompt "$INVOCATION" "$BRIEF") || die 2 "building the prompt failed"

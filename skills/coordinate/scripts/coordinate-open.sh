@@ -28,9 +28,9 @@
 # carries again. When koto refuses a read of the old run as
 # session_bound_elsewhere (its cloud backend answers a run only in the
 # directory it is bound to; shirabe#1257) the start is refused instead,
-# `refused=bound-elsewhere` (exit 2), naming `koto session rebind <run> --to
-# <this directory>` and the order to run it in: stop the predecessor, rebind
-# or carry, and only then reap. A run of the scope newer than every holder
+# `refused=bound-elsewhere` (exit 2). Only a koto older than 0.31.0 refuses
+# so, and the refusal says to upgrade it, in order: stop the predecessor,
+# upgrade koto, start again here, and only then reap. A run of the scope newer than every holder
 # whose keys koto won't list may hold the record, so the start opens nothing
 # and is refused: `refused=bound-elsewhere` as above, or
 # `refused=candidate-unreadable` with koto's reason (exit 2), never a
@@ -399,6 +399,8 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
+HELD_SETTING_SH="$HERE/../../../scripts/held-setting.sh"
 KOTO_OPEN="$HERE/../../../scripts/koto-open.sh"
 WORDING="$HERE/coordinate-open.wording.tsv"
 KOTO="${KOTO_BIN:-koto}"
@@ -881,6 +883,38 @@ brief_store() {
     echo "warning=brief-unrecorded"
     guide brief-unrecorded "$1" "$BRIEF_LABEL"
     echo "coordinate-open: $1's brief wasn't stored for record_open to record; the start goes on" >&2
+}
+# fleet_ensure <run> [<predecessor>]: the run's fleet id, the key its pull
+# requests are recorded under (scripts/fleet-id.sh). A run that has one keeps
+# it. A successor takes its predecessor's, with coord/held.json, the pull
+# requests the predecessor held its units through, so it still knows them as
+# its own; any other run is its fleet's root and gets a new one. Both are
+# local. A step that fails is said and the start goes on: held-open.sh then
+# stops the take with the command to run. With held pull requests off it does
+# nothing, so a start writes what it always did; a run whose setting is
+# turned on later gets its id at its next start.
+fleet_ensure() {
+    local id= rc=0 f=
+    [ "$(bash "$HELD_SETTING_SH" < /dev/null 2> /dev/null)" = held=on ] || return 0
+    if [ -n "${2-}" ] && ! bash "$FLEET_ID_SH" get "$1" < /dev/null > /dev/null 2>&1; then
+        id=$(bash "$FLEET_ID_SH" get "$2" < /dev/null 2> /dev/null) || rc=$?
+        id=${id#fleet_id=}
+        case "$rc" in
+            0) ;;
+            3) id= ;;
+            *) echo "coordinate-open: $2's fleet id couldn't be read, so $1 has none yet; run scripts/fleet-id.sh get $2, then scripts/fleet-id.sh ensure $1 <that id>" >&2
+               return 0 ;;
+        esac
+    fi
+    bash "$FLEET_ID_SH" ensure "$1" ${id:+"$id"} < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: could not record a fleet id in $1; run scripts/fleet-id.sh ensure $1${id:+ $id}" >&2
+    [ -n "${2-}" ] || return 0
+    "$KOTO" context exists "$2" coord/held.json < /dev/null > /dev/null 2>&1 || return 0
+    "$KOTO" context exists "$1" coord/held.json < /dev/null > /dev/null 2>&1 && return 0
+    f=$(mktemp "${TMPDIR:-/tmp}/coordinate-open-held.XXXXXX") && "$KOTO" context get "$2" coord/held.json < /dev/null > "$f" 2> /dev/null \
+        && "$KOTO" context add "$1" coord/held.json --from-file "$f" < /dev/null > /dev/null 2>&1 \
+        || echo "coordinate-open: $1 doesn't hold $2's coord/held.json, the pull requests its units are held through; a hand-back from $1 leaves them open" >&2
+    [ -z "$f" ] || rm -f "$f"
 }
 # The run's role (docs/designs/DESIGN-coordinator-named-roles.md, Decision 1;
 # PRD R5): --role, and a change from above, --role-change-by and
@@ -1633,6 +1667,7 @@ finish_takeover() {
             || { rm -f "$d"; takeover_failed "$succ's takeover entry wasn't written: $(head -c 400 "$T_ERR")"; }
         rm -f "$d"
     fi
+    fleet_ensure "$succ" "$pred"
     meta_set "$succ" '.takeover_done = true' \
         || takeover_failed "$succ's takeover wasn't marked done"
     [ -n "${WATCH_READ:-}" ] || read_watch "$pred"
@@ -1918,15 +1953,16 @@ EOF
 }
 # refuse_bound <run> <what this start left>: koto refused a read of <run> as
 # session_bound_elsewhere, its cloud backend answering a run only in the
-# directory it is bound to (shirabe#1257). The way out, in its order: the
-# predecessor stops, the run is rebound here (or carried), and only then is
-# the predecessor's instance reaped. Exit 2.
+# directory it is bound to (shirabe#1257). Only a koto older than 0.31.0
+# does. The way out, in its order: the predecessor stops, koto is upgraded, a
+# start here carries the run, and only then is the predecessor's instance
+# reaped. Exit 2.
 refuse_bound() {
     local here
     here=$(pwd -P)
     echo "refused=bound-elsewhere"
     guide handover
-    echo "coordinate-open: koto refused a read of $1 from $here as session_bound_elsewhere: it is bound to another directory, and $2. In this order: stop the coordinator session that drives $1, run koto session rebind $1 --to $here from $here, start again here to carry it, and only then reap the predecessor's instance" >&2
+    echo "coordinate-open: koto refused a read of $1 from $here as session_bound_elsewhere: it is bound to another directory, and $2. In this order: stop the coordinator session that drives $1, upgrade koto (only one older than 0.31.0 refuses this read), start again here to carry it, and only then reap the predecessor's instance" >&2
     exit 2
 }
 
@@ -1936,7 +1972,7 @@ refuse_bound() {
 # after the candidate's own refusals and before anything is written. An absent
 # record/run reads as [], a role-less record; a read that fails is
 # failed=role_read (exit 1), never role-less, except that koto's
-# session_bound_elsewhere keeps its own refusal and its rebind order. A start
+# session_bound_elsewhere keeps its own refusal and its order. A start
 # with no --role and no recorded role to continue is asked (ask=role, exit
 # 10); an import never is. A --role that differs from the recorded one is
 # refused role-mismatch unless the change flags name an intervention from
@@ -2186,6 +2222,7 @@ if [ -n "$IMPORT" ]; then
                 fi
                 if [ -n "$FINISHED" ]; then
                     role_write_or_stop "$IMPORT_SUCC" "run the same import again to resume $IMPORT_SUCC"
+                    fleet_ensure "$IMPORT_SUCC" "$IMPORT"
                     printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$IMPORT_SUCC"
                     aside_lines "$IMPORT_SUCC"
                     compat_guide "$IMPORT_SUCC"
@@ -2380,6 +2417,7 @@ EOF
     # An older koto's import is a resume of the copy: its role row is written
     # as a resume writes it, before the result lines.
     role_write_or_stop "$IMPORT" "$IMPORT is imported here; run the same import again to write it"
+    fleet_ensure "$IMPORT"
     printf 'resumed=1\nsession=%s\n' "$IMPORT"
     compat_guide "$IMPORT"
     role_lines
@@ -2503,6 +2541,7 @@ if [ "$SCOPE" = roadmap ] || [ "$SCOPE" = discipline ]; then
             # fails is said and the resume goes on: the next start writes it.
             chain_set "$OLD" '{}' resume \
                 || echo "coordinate-open: $OLD's record/meta run chain (sessions, lineage) wasn't written; the next start writes it" >&2
+            fleet_ensure "$OLD"
             printf 'outcome=resumed\nresumed=1\nsession=%s\n' "$OLD"
             aside_lines "$OLD"
             bind_leg "$OLD"
@@ -2774,6 +2813,7 @@ if [ "$ROLE_WARN" != 0 ]; then
     echo "warning=role-change-unwritten"
     guide role-unwritten
 fi
+fleet_ensure "$SESSION" "$CARRY_FROM"
 printf 'session=%s\n' "$SESSION"
 # A new run whose brief names a run of this scope (a discipline's next
 # rotation, dispatched by the rotation it follows) is joined to that run, not

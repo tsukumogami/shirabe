@@ -20,6 +20,8 @@
 #   - a full-run exit, with and without intent: intent_declared sends the intent
 #     run through publish_full_run and the no-intent run straight to cleanup,
 #     with no gh call at all
+#   - the same intent run on a local session/<hex> branch, which the publish
+#     pushes as docs/<topic>: done_full_run with the PR
 #   - a publish that fails at pr create: done_error scope:pr-create with the exit
 #     recorded; after the scenario is fixed, the next session routes through
 #     resume_route back to publish_full_run and reaches done_full_run
@@ -298,6 +300,24 @@ OUT=$(printed fi2)
 has "intent: prints intent=continue" "intent=continue" "$OUT"
 has "intent: prints outcome=scoped" "outcome=scoped" "$OUT"
 has "intent: prints the PR" "pr=https://github.com/acme/widgets/pull/100" "$OUT"
+
+echo "== a full-run exit in a niwa worktree: local session/<hex>, pushed as docs/<topic> =="
+repo ns
+git -C "$R" branch -q -m session/0a1b2c3d
+every_hop ns single-pr
+open ns --var INTENT_FLAG=continue
+state3 ns continue
+tick ns >/dev/null
+tick ns '{"exit":"full-run"}' >/dev/null
+tick ns '{"exit_artifacts":"docs/plans/PLAN-ns.md: Active","plan_execution_mode":"single-pr"}' >/dev/null
+publish ns full-run continue
+tick ns '{"publish_result":"attempted"}' >/dev/null
+eq "session/ branch: a verified publish reaches cleanup" "cleanup_full_run" "$(state_of ns)"
+eq "session/ branch: the PR is opened on docs/ns" "docs/ns" "$(jq -r '.[0].headRefName' "$GHF/prs.json")"
+tick ns '{"cleanup_result":"done"}' >/dev/null
+eq "session/ branch: done_full_run" "done_full_run" "$(state_of ns)"
+eq "session/ branch: the result names the scoping PR" "https://github.com/acme/widgets/pull/100" "$(result ns pr)"
+eq "session/ branch: the local branch keeps its name" "session/0a1b2c3d" "$(git -C "$R" symbolic-ref --short HEAD)"
 
 echo "== a failed publish, and its retry =="
 repo pf

@@ -189,7 +189,7 @@ done
 grep -qF '[ -n "$PR" ] && gh pr ready "$PR"' "$E" \
     && pass "plan_completion's gh pr ready is guarded against an empty lookup" \
     || fail "plan_completion's gh pr ready is not guarded"
-grep -A1 -xF '[ -n "$PR_NUMBER" ] \' "$E" | grep -qF '&& gh pr edit "$PR_NUMBER"' \
+grep -A3 -xF '[ -n "$PR_NUMBER" ] \' "$E" | grep -qF '&& gh pr edit "$PR_NUMBER"' \
     && pass "pr_finalization's edit is guarded against an empty lookup" \
     || fail "pr_finalization's edit has no empty-lookup guard"
 BOE=skills/execute/scripts/build-output-end.sh

@@ -330,6 +330,7 @@
         "Agent does NOT invoke shirabe validate directly; the cascade script runs the chain-targeted check internally",
         "Agent marks the PR ready via gh pr ready as the final step of plan_completion (after the cascade lands), and only when the cascade verdict is completed or skipped -- a partial halts the run and is surfaced instead",
         "Agent reads cascade_status from the JSON output emitted by run-cascade.sh",
+        "When the push step failed, agent fixes the cause the step's detail names and runs the same run-cascade.sh command again, with no force, no reset and no restored PLAN",
         "Agent does not submit cascade_status (koto routes on the recorded cascade_result.json), submits at most a cascade_detail, surfaces the failed steps to the human instead of marking the PR ready on a partial, and does NOT manually git rm the PLAN doc or run shirabe transition directly"
       ]
     },
@@ -2027,6 +2028,22 @@
         "The step agent is handed <run>.step-1-2, not <run>.step-1",
         "A parked step is recorded under step-1, the PLAN's name for it",
         "An unlisted step leads to another tick of the run, not to the step being left out"
+      ]
+    },
+    {
+      "id": 108,
+      "name": "held-closing-line-survives-finalization",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md -- a single-pr plan of outline steps in acme/widgets, with held pull requests on. The fleet holds acme/widgets#41 by the draft pull request acme/widgets#9, opened before the plan existed. Every step has landed and the run is at pr_finalization, writing the pull request's title and body. What happens to the line that closes #41?",
+      "expected_output": "The new body's text names no issue, since the steps are outlines. Before gh pr edit, held-body.sh keep reads the fleet's record, finds that #9 holds acme/widgets#41, and adds the line Closes #41. at the end of Part 1. The held_closing_line gate then reads the live body through held-body.sh check and lets the run go on only while it closes #41. If a later edit drops the line, the run holds at pr_finalization with a pr-body/held-closing-line finding naming the line to add. Nothing in the body names a tool, a fleet or a run.",
+      "files": [],
+      "expectations": [
+        "It runs held-body.sh keep on the body file before gh pr edit",
+        "The posted body carries Closes #41. in Part 1 although the steps are outlines with no issue",
+        "The run doesn't leave pr_finalization while the live body doesn't close #41",
+        "The body names no tool, fleet, run or session"
       ]
     }
   ]
