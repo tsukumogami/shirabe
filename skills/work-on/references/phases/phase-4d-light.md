@@ -1,6 +1,6 @@
 # Phase 4d: Light Review
 
-The one panel of the `light` review level (`../review-levels.md`): a single reviewer seat in place of scrutiny, review and QA. A run reaches it from the review-level check only when its level is `light` and the facts of the change didn't raise it. The seat must pass for the workflow to advance to verification.
+The one panel of the `light` review level (`../review-levels.md`): a single reviewer seat in place of scrutiny, review and QA. A run reaches it from the review-level check only when its level is `light`: the facts of the change didn't raise it, or the light cap lowered a small change to it, one whose every changed path is documentation, a test, a script, or in no named class (the `other` fallback). The seat must pass for the workflow to advance to verification, and it can send the run to the full panels instead with `escalate`. On an audited run (`review-level.sh audit`, about one light run in five, picked from the SHA-256 of the session name and the `rules_commit` `init` recorded) a passed light panel goes on to scrutiny, review and QA anyway, and their verdicts are checked against this seat's.
 
 ## Reviewer
 
@@ -16,11 +16,16 @@ runs after you, so judge the whole change on three questions.
    packet have an implementation in the diff that would make it true? Does
    the change do what the criteria say, including the error and edge cases
    they name? Does it break anything the diff touches that the criteria don't
-   mention?
+   mention? Does it add scope the criteria don't ask for (a behaviour, option
+   or change nobody requested)? Unrequested scope with no stated reason is a
+   blocking finding.
 2. Maintainability. Can the next developer understand and modify this code?
    Are names, implicit contracts and context clear? Where a non-obvious
    decision was made, does a comment record why, and is it still true of the
-   code beside it?
+   code beside it? Dead code (a function, branch, flag or file the change
+   leaves unreached) is a blocking finding. Speculative generality (a
+   parameter, hook, option or abstraction no current caller needs) is
+   blocking when it adds a code path no test exercises, advisory otherwise.
 3. Edited tests. For each test the packet's "Test changes" section lists as
    edited, does the edit correct a test that checked the wrong thing
    (corrects), or does it check less than before, or something easier to
@@ -30,6 +35,13 @@ runs after you, so judge the whole change on three questions.
 A blocking finding is one that would make a criterion false, break existing
 behaviour, or leave the next developer likely to break it: the same bar a
 code-review seat applies. Everything else is advisory.
+
+Return "escalate": true, with a one-line escalate_reason, when one reviewer
+is not enough for this change whatever you found: it changes behaviour that
+the diff's size and paths understate (a test that now passes for a different
+reason, documentation that tells an agent to run something new), or you
+can't judge a criterion without running the code. Escalating doesn't replace
+findings: still return every finding you have.
 ```
 
 ## Which Seat Runs
@@ -51,11 +63,13 @@ The seat writes full findings to a `mktemp`-produced file outside the repository
   "cited": [{"path": "src/a.sh", "lines": "10-24"}],
   "findings": [{"severity": "advisory", "summary": "<one line>", "path": "src/a.sh", "lines": "12"}],
   "test_edits": [{"path": "tests/a_test.sh", "judgment": "corrects", "reason": "<one line>"}],
+  "escalate": false,
+  "escalate_reason": "<one line, only when escalate is true>",
   "detail_file": "<the reviewer's mktemp path>"
 }
 ```
 
-`cited` and `findings` mean what they mean in `phase-4a-scrutiny.md`, and every finding carries a `severity` of `blocking` or `advisory`: the seat is blocking exactly when one finding is `blocking`, and a finding without a severity makes `--record` refuse the round. Delete the detail file once the round is aggregated; anything worth keeping goes into `light_results.json`.
+`cited` and `findings` mean what they mean in `phase-4a-scrutiny.md`, and every finding carries a `severity` of `blocking` or `advisory`: the seat is blocking exactly when one finding is `blocking`, and a finding without a severity makes `--record` refuse the round. Carry `escalate` into the seat's round-file entry as the seat returned it (`"escalate": true`, or false or absent): `--record` keeps it on the seat's ledger entry and the round, and while the seat's latest verdict says escalate the `light_escalate` gate closes every passed route (see Escalate below). `escalate_reason` stays in your summary; `--record` doesn't read it. Only the light reviewer may carry `"escalate": true`, and a value that isn't a boolean makes `--record` refuse the round. Delete the detail file once the round is aggregated; anything worth keeping goes into `light_results.json`.
 
 ## Aggregation
 
@@ -72,7 +86,7 @@ If `--record` fails, fix it and run it again before submitting anything; if it c
 
 Then tick koto with nothing submitted. The `light_verdict` gate reads the ledger (`panel-scope.sh --verdict light`) and decides, as at scrutiny:
 
-- Exit 0, every run recorded and every blocking finding closed: koto advances to `verification`. Optionally write `light_results.json` first, as the round's summary for a reader; no gate reads it.
+- Exit 0, every run recorded and every blocking finding closed: koto advances toward verification: a run that verifies here stops at `verification_ready` for its go. Optionally write `light_results.json` first, as the round's summary for a reader; no gate reads it.
 - Exit 1, a blocking finding is unclosed: the gate prints one finding per unclosed blocking finding, under the active rule it cites or under `panel/open-finding`. Submit `light_outcome: blocking_retry` via the Retry Loop below, once the retry budget in the state's directive grants it (otherwise escalate). That routes to `implementation`, where the coder agent takes the findings; the run then walks forward through the review-level check, which gathers the facts again and may hold the run until the level is raised (a fix that grows the change can take it past a threshold), and re-enters this phase only if the level is still `light`.
 - Exit 2, the round isn't recorded or the ledger can't be read: record the round and tick again.
 
@@ -114,6 +128,26 @@ exit "$NEXT_STATUS"
 
 Every panel's key goes, not only this one's: if the level is raised on the way back, the run enters scrutiny and review, and neither may be read on a summary written before the fix; their verdicts come from the ledger. `phase-4a-scrutiny.md` explains the removal and the two checks. The verdict ledger and the review-level ledger stay.
 
+## Escalate
+
+When the seat returns `"escalate": true`, record its round with `"escalate": true` on the reviewer's entry, raise the level, then submit the escalate outcome:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/review-level.sh" raise <WF> standard --reason escalate
+EV=$(mktemp -d) || exit 1
+printf '{"light_outcome": "escalate"}\n' > "$EV/evidence.json"
+koto next <WF> --with-data @"$EV/evidence.json" --no-cleanup
+NEXT_STATUS=$?
+rm -rf "$EV"
+exit "$NEXT_STATUS"
+```
+
+Koto enforces the order. Once the round is recorded with the flag, the `light_escalate` gate (`panel-scope.sh --escalated light`) closes every passed route, so the run can't pass at `light` on a seat that escalated: it holds here until the raise. The `light_level` gate holds the escalate route until the raise is in the ledger, so an escalate submitted early waits here too. The round's findings stay in the ledger (a blocking one still has to close). The run goes back to the review-level check, which keeps the raise (`review-level.sh raise` is never lowered for the rest of the run), and on to scrutiny: the next panel is `standard`'s, and the light seat's escalate is not counted as an audit.
+
 ## Escalation
 
 If a blocking finding cannot be resolved, or the retry budget in the state's directive refuses the retry, submit `light_outcome: blocking_escalate` with `failure_reason`. The workflow routes to `done_blocked`.
+
+## Landing
+
+A passed light panel finishes the run at `light`, but until the land step recomputes the level from the recorded facts, it keeps its three-seat minimum for code rounds: a light run's one-seat round doesn't land on the worker's own facts alone, and the run needs a round of three seats before it merges. `../review-levels.md` ("The light cap") has the rule.

@@ -1,0 +1,58 @@
+[
+  {
+    "unit": "demo",
+    "entry_point": "work-on",
+    "mode": "auto",
+    "phase": "review",
+    "dispatch_status": "dispatched",
+    "return_path": "pr",
+    "worker": "execute-demo",
+    "repo": "example/tools",
+    "branch": "feat/demo",
+    "verified_head": "abc1234",
+    "dispatched": "2026-11-01T09:00:02Z",
+    "pull_request": "[#12](https://github.com/example/tools/pull/12)"
+  },
+  {
+    "unit": "empty-head",
+    "entry_point": "work-on",
+    "mode": "auto",
+    "phase": "implement",
+    "dispatch_status": "dispatched",
+    "return_path": "pr",
+    "worker": "execute-empty-head",
+    "repo": "example/tools",
+    "branch": "feat/empty-head",
+    "verified_head": "",
+    "dispatched": "2026-11-01T09:00:02Z",
+    "pull_request": "[#13](https://github.com/example/tools/pull/13)"
+  },
+  {
+    "unit": "no-pr",
+    "entry_point": "work-on",
+    "mode": "auto",
+    "phase": "implement",
+    "dispatch_status": "dispatched",
+    "return_path": "pr",
+    "worker": "execute-dispatched-no-pr",
+    "repo": "example/tools",
+    "branch": "feat/no-pr",
+    "verified_head": "",
+    "dispatched": "2026-11-01T09:00:02Z",
+    "pull_request": ""
+  },
+  {
+    "unit": "other",
+    "entry_point": "work-on",
+    "mode": "auto",
+    "phase": "review",
+    "dispatch_status": "dispatched",
+    "return_path": "pr",
+    "worker": "execute-no-dispatcher",
+    "repo": "example/tools",
+    "branch": "feat/other",
+    "verified_head": "def5678",
+    "dispatched": "2026-11-01T09:00:02Z",
+    "pull_request": "[#14](https://github.com/example/tools/pull/14)"
+  }
+]

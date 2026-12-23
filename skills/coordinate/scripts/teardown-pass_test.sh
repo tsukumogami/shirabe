@@ -29,11 +29,31 @@
 # linked pull request leaves the pass done (credit never gates); and a
 # capture whose credit reads hang still ends inside TEARDOWN_CAPTURE_SECS.
 #
-# And the remove step after niwa destroy took the job itself: `claude rm`
-# printing No job matching for a job with no directory and no row ends the
-# pass done, RESULT saying destroy already removed it; the same rm while the
-# job's directory or its row is still there, or niwa still lists the
-# instance, or any other rm failure, ends it incomplete at remove.
+# And the worker's open questions, through stand-ins for koto's open read and
+# its carry: of three the worker raised, the two waiting on a person and on
+# another session are each carried to the coordinator's session (the pass's
+# --session), recorded there, the reason naming the retirement, before niwa
+# destroy, and the one already waiting on the coordinator is named as needing
+# no carry; the pass is done. One koto won't carry refuses the pass at
+# `questions`, naming it and koto's reason, with no destroy; an open read that
+# fails refuses with nothing carried.
+#
+# And the remove step after niwa destroy took the job itself: a failed
+# `claude rm`, whatever it printed (No job matching, No session matching,
+# permission denied), for a job with no directory and no row that niwa no
+# longer lists ends the pass done, RESULT saying destroy already removed it;
+# the same rm while the job's directory, a dangling link in its place or its
+# row is still there, or niwa still lists the instance by name or by path, or
+# either listing can't be read, ends it incomplete at remove, rm's message
+# first in the reason.
+#
+# And the destroy itself: niwa gets `destroy <name>`, never forced, with
+# stdin /dev/null though the pass's own stdin holds a typed confirmation.
+# niwa's loss-scan refusal, its running-session refusal, a one-line refusal,
+# a 600-character one (capped at 400 with `...`), a refusal with no output,
+# and an exit 0 that leaves the instance directory each end the pass
+# incomplete at destroy, exit 2, the reason on RESULT's one line, niwa called
+# once, no claude rm, the instance listed and on disk and the job kept.
 #
 # And the retired event, through a stand-in for scripts/emit-event.sh in the
 # whole passes' plugin tree: one call, before niwa destroy, naming the topic,
@@ -43,6 +63,12 @@
 # sessions name it, each left out when the pass lacks it; a refused pass
 # sends none; and a helper that exits non-zero or is missing leaves the exit
 # code, output, stderr and RESULT as they were.
+#
+# And removed mode's read of the worker, worker-join.sh's: a worker niwa
+# lists, a listing that fails, the instance path or an instance directory
+# for the topic still on disk, a paired Claude Code job unfinished, and an
+# agents read that fails with a paired job each refuse the pass, nothing
+# destroyed; gone, off the disk and every paired job finished is done.
 #
 # And `confirm` over an archive of 3,000 files: it confirms inside its
 # archive read's bound, reading sizes with a few wc runs rather than one
@@ -81,7 +107,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-pass-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */teardown-pass-test.*) rm -rf "$T" ;; esac'
@@ -96,7 +122,7 @@ bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 # prints whatever verdict the case put in $T/verdict.
 S="$T/plugin/skills/coordinate/scripts"
 mkdir -p "$S" "$T/bin" "$T/ws/.niwa"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$S/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$S/"
 cat >"$S/teardown-handoff.sh" <<'EOF'
 #!/usr/bin/env bash
 cat "$VERDICT_FILE"
@@ -142,13 +168,15 @@ refused "a job id that isn't one" "job id is not a job id"
 verdict tsuku+w5 /i/w5 4b3597d2 'x y'
 refused "a session id that isn't one" "session id is not a session id"
 
-# Removed mode's two forms, `instance - <path>` and `job -`, stand only beside
-# `removed yes`, and beside it the instance name must be `-`.
+# `instance - <path>` stands only beside `removed yes`, and beside it the
+# instance name must be `-`. `job -` also stands beside a named instance (a
+# worker whose Claude session was removed by hand), but then only --cleanup
+# runs it.
 verdict - /i/w5 4b3597d2 4b3597d2-6184-4a48
 refused "instance - without removed yes" "instance name is not a plain name"
 verdict tsuku+w5 /i/w5 4b3597d2 4b3597d2-6184-4a48
 sed -i.bak 's/^job .*/job -/' "$VERDICT_FILE"
-refused "job - without removed yes" "job id is not a job id"
+refused "job - without removed yes, without --cleanup" "a verdict with no job is torn down only with --cleanup"
 verdict tsuku+w5 /i/w5 4b3597d2 4b3597d2-6184-4a48
 printf 'removed yes\n' >>"$VERDICT_FILE"
 refused "removed yes beside a named instance" "must be -"
@@ -163,7 +191,7 @@ refused "removed yes with a job id that isn't one" "job id is not a job id"
 # Whole passes, and the cost capture inside them.
 #
 # A second plugin tree with the real pass, its libraries and
-# unit-cost.sh; stand-ins for the verdict reader, the inventory and the record
+# unit-cost.sh; stand-ins for the verdict reader and the record
 # scripts the capture calls (run facts, the Holdings row, the entry list and
 # the post, which goes through the stand-in gh). niwa, claude and gh log every
 # call to one file, so the order of the POST and the destroy can be read.
@@ -172,9 +200,8 @@ mkdir -p "$ST"
 P2="$T/plugin2/skills/coordinate/scripts"
 B2="$T/bin2"
 mkdir -p "$P2" "$B2"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/unit-cost.sh" "$P2/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/unit-cost.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$P2/"
 cp "$S/teardown-handoff.sh" "$P2/"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$P2/teardown-inventory.sh"
 cat >"$P2/coord-log.sh" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = run-facts ] || exit 64
@@ -210,6 +237,13 @@ case "$*" in
     "api --method GET repos/acme/widgets/actions/runs?head_sha=0123456789012345678901234567890123456789&per_page=100&page=1")
         echo '{"total_count":1,"workflow_runs":[{"id":7,"head_sha":"0123456789012345678901234567890123456789","run_attempt":1,"status":"completed","conclusion":"success","updated_at":"2026-10-01T11:00:00Z"}]}' ;;
     "api --method GET repos/acme/widgets --jq .private") echo false ;;
+    # A branch read for a unit that ended with no pull request (shirabe#1075):
+    # $ST/branch says `absent` or how far the branch runs ahead.
+    "api repos/acme/widgets/git/ref/heads/feat/w5 --jq .ref")
+        [ "$(cat "$ST/branch" 2>/dev/null)" = absent ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        echo refs/heads/feat/w5 ;;
+    "api repos/acme/widgets --jq .default_branch") echo main ;;
+    "api repos/acme/widgets/compare/main...feat/w5 --jq .ahead_by") cat "$ST/branch" ;;
     "pr view 601 --repo acme/widgets --json state,createdAt,mergedAt,mergeCommit,headRefName,baseRefName,headRepositoryOwner")
         hang; echo "HTTP 502" >&2; exit 1 ;;
     "pr view 6"[0-9][0-9]" --repo acme/widgets --json state,createdAt,mergedAt,mergeCommit,headRefName,baseRefName,headRepositoryOwner")
@@ -226,16 +260,47 @@ EOF
 cat >"$B2/niwa" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
-    list) cat "$ST/niwa.json" ;;
+    list) [ -f "$ST/list-fails" ] && { echo "niwa stand-in: list failed" >&2; exit 1; }
+          cat "$ST/niwa.json" ;;
     destroy)
-        echo "niwa $*" >>"$ST/log"; echo '[]' >"$ST/niwa.json"
+        echo "niwa $*" >>"$ST/log"
+        # Its argv, and whether its stdin is /dev/null, one pair per call.
+        { printf '%s\n' "$*"; if [ /dev/fd/0 -ef /dev/null ]; then echo stdin=devnull; else echo stdin=other; fi; } >>"$ST/destroy.calls"
+        # $ST/destroy-mode makes it refuse as unforced niwa does, removing
+        # nothing: its loss scan, its running-session check, a one-line
+        # refusal, a 600-character one, a refusal with no output, or an exit
+        # 0 that leaves the instance directory where it was.
+        case "$(cat "$ST/destroy-mode" 2>/dev/null)" in
+            scan)
+                echo
+                echo "  acme-widgets: 1 stash (stash@{0}: WIP on feat/w5)" >&2
+                echo 'Type "tsuku+w5" to confirm deletion (or Ctrl-C to abort):' >&2
+                echo "Error: tsuku+w5 holds work that would be lost; nothing was destroyed" >&2
+                exit 1 ;;
+            session)
+                echo "niwa: tsuku+w5 is still needed:" >&2
+                echo "  - session demo-running-session is running" >&2
+                echo "1 instance kept; nothing was destroyed"
+                exit 1 ;;
+            short) echo "Error: tsuku+w5 is locked by another niwa command" >&2; exit 1 ;;
+            long) printf '%0600d\n' 0 | tr 0 x >&2; exit 1 ;;
+            silent) exit 3 ;;
+            stays) exit 0 ;;
+        esac
+        echo '[]' >"$ST/niwa.json"
+        rm -rf "$IP"
         # niwa 0.34.1 on: destroy removes the instance's owning job too, its
         # directory and its row; a case can leave the row behind.
         [ -f "$ST/destroy-takes-job" ] && [ ! -f "$ST/dir-stays" ] && rm -rf "$HOME/.claude/jobs/$JID"
         [ -f "$ST/destroy-takes-job" ] && [ ! -f "$ST/row-stays" ] && echo '[]' >"$ST/agents.json"
+        # Or leave a dangling link where the job's directory was.
+        [ -f "$ST/dir-dangles" ] && ln -s "$ST/no-such-job" "$HOME/.claude/jobs/$JID"
         # And a case can have the instance outlive its destroy: the
         # listing it saved there is put back.
         [ -f "$ST/instance-stays" ] && cp "$ST/instance-stays" "$ST/niwa.json"
+        # Or have a listing fail to be read from here on.
+        [ -f "$ST/list-fails-after" ] && : >"$ST/list-fails"
+        [ -f "$ST/agents-fails-after" ] && : >"$ST/agents-fails"
         : ;;
     *) exit 64 ;;
 esac
@@ -243,7 +308,8 @@ EOF
 cat >"$B2/claude" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
-    agents) cat "$ST/agents.json" ;;
+    agents) [ -f "$ST/agents-fails" ] && { echo "claude stand-in: agents failed" >&2; exit 1; }
+            cat "$ST/agents.json" ;;
     rm)
         echo "claude $*" >>"$ST/log"
         [ -f "$ST/rm-says" ] && { cat "$ST/rm-says" >&2; exit 1; }
@@ -251,6 +317,31 @@ case "$1" in
     *) exit 64 ;;
 esac
 EOF
+# koto answers the question step's open reads: $ST/open.<session>.json when a
+# case wrote one, else no open question. It reads every session's origin as
+# dispatched by the workflow session s, and carries a question unless
+# $ST/carry-refused names its decision id (the last argument), which it
+# refuses as outside the raiser's tree, exit 2, writing nothing. Anything else
+# fails as before.
+cat >"$B2/koto" <<'EOF'
+#!/usr/bin/env bash
+echo "koto $*" >>"$ST/log"
+case "$1 $2 $3" in
+    "decisions open --at")
+        [ -f "$ST/open-fails" ] && { echo '{"error":{"code":"read_deadline"}}'; exit 4; }
+        if [ -f "$ST/open.$4.json" ]; then cat "$ST/open.$4.json"; else echo '{"at":"'"$4"'","questions":[],"v":1}'; fi ;;
+    "session origin --")
+        echo '{"session":"'"$4"'","via":null,"origin":{"state":"dispatched","dispatcher":"s","dispatcher_kind":"workflow"}}' ;;
+    "decisions carry --in")
+        for last in "$@"; do :; done
+        if [ -f "$ST/carry-refused" ] && grep -qxF -- "$last" "$ST/carry-refused"; then
+            echo '{"code":"recipient_outside_tree","command":"decisions carry","error":"outside the fleet tree; nothing was written"}'; exit 2
+        fi
+        echo '{"counts":true,"id":"000000000001","session":"s","status":"in-effect","v":1}' ;;
+    *) exit 97 ;;
+esac
+EOF
+cp "$HERE/teardown-questions.sh" "$P2/"
 chmod +x "$P2"/*.sh "$B2"/*
 # The event helper's stand-in, where the repository keeps it relative to the
 # pass: each call's arguments, one per line and then `--`, appended to
@@ -267,8 +358,9 @@ echo "emit-event stand-in: stderr" >&2
 exit "$(cat "$ST/emit.rc" 2>/dev/null || echo 0)"
 EOF
 
-IP="$T/inst/w5"
-# Exported: the niwa stand-in's destroy removes this job's directory.
+# Exported: the niwa stand-in's destroy removes the instance directory
+# and this job's directory.
+export IP="$T/inst/w5"
 export JID=4b3597d2
 SID=$JID-6184-4a48
 # Claude Code's project directories: the instance's own (ENC), a worktree's
@@ -315,12 +407,14 @@ setup_run() {
     cp "$T/unit-cost.real" "$P2/unit-cost.sh"
 }
 # run_pass: one pass; RC, OUT (stdout), ERR (stderr), LAST, ARCHD, RES.
+# Its stdin holds a typed confirmation, so a niwa that read the pass's stdin
+# would take it; the pass must give niwa /dev/null instead.
 run_pass() {
-    OUT=$(cd "$T/ws" && PATH="$B2:$PATH" bash "$P2/teardown-pass.sh" run --session s --keyseal "$KS" 2>"$ST/err")
+    OUT=$(printf 'tsuku+w5\n' | (cd "$T/ws" && PATH="$B2:$PATH" bash "$P2/teardown-pass.sh" run --session s --keyseal "$KS" 2>"$ST/err"))
     RC=$?
     ERR=$(cat "$ST/err")
     LAST=$(printf '%s\n' "$OUT" | tail -n 1)
-    ARCHD=$(ls -d "$T/archive"/*-w5-4b3597d2 2>/dev/null | head -n 1)
+    ARCHD=$(ls -d "$T/archive"/w5-4b3597d2 2>/dev/null | head -n 1)
     RES=$(cut -d' ' -f1 "$ARCHD/RESULT" 2>/dev/null)
 }
 line_of() { grep -n -- "$1" "$ST/log" | head -n 1 | cut -d: -f1; }
@@ -357,10 +451,13 @@ BASE_LAST="teardown-pass: done $ARCHD"
 [ "$RC" = 0 ] && [ "$LAST" = "$BASE_LAST" ] && [ "$RES" = "done" ] && ok "the pass is done" || bad "the pass is done" "exit $RC: $OUT $ERR"
 [ -z "$ERR" ] && ok "a capture that posts prints no warning" || bad "a capture that posts prints no warning" "$ERR"
 POST=$(line_of 'gh api --method POST repos/acme/widgets/issues/7/comments')
-DESTROY=$(line_of 'niwa destroy --force tsuku+w5')
+DESTROY=$(line_of 'niwa destroy tsuku+w5')
 [ -n "$POST" ] && [ -n "$DESTROY" ] && [ "$POST" -lt "$DESTROY" ] && ok "the comment POST comes before niwa destroy" \
     || bad "the comment POST comes before niwa destroy" "$(cat "$ST/log")"
 eq_() { [ "$2" = "$3" ] && ok "$1" || bad "$1" "want [$2], got [$3]"; }
+eq_ "niwa destroy gets the name alone and stdin /dev/null, though the pass's stdin holds a typed confirmation" \
+    "destroy tsuku+w5|stdin=devnull" "$(tr '\n' '|' <"$ST/destroy.calls" 2>&1 | sed 's/|$//')"
+[ ! -e "$IP" ] && ok "  ... and the instance directory is gone" || bad "  ... and the instance directory is gone" "$IP"
 eq_ "the archive keeps unit-cost.json, keyed by its name" "unit-cost/1 ${ARCHD##*/} issue" \
     "$(jq -r '"\(.schema) \(.key) \(.plan_shape.value)"' "$ARCHD/unit-cost.json" 2>&1)"
 grep -qxF '`unit-cost.json`, when present, is the cost capture'"'"'s derived summary and is not in the MANIFEST.' "$ARCHD/README.md" \
@@ -403,6 +500,7 @@ coord_request() {
 # removed_verdict [job-line]: the verdict of a unit torn down outside the
 # pass, its instance and job gone from both listings.
 removed_verdict() {
+    rm -rf "$IP"
     echo '[]' >"$ST/niwa.json"
     echo '[]' >"$ST/agents.json"
     printf 'topic w5\ninstance - %s\n%s\n%s\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nremoved yes\nkeyseal %s\n' \
@@ -419,7 +517,7 @@ eq_ "retired: one event, every field the pass has, the koto dir the workspace ro
         unit.pr=github.com/acme/widgets#600 --)" \
     "$(emits)"
 SENT=$(line_of 'emit-event event --scope unit-cost --kind retired')
-DESTROY=$(line_of 'niwa destroy --force tsuku+w5')
+DESTROY=$(line_of 'niwa destroy tsuku+w5')
 [ -n "$SENT" ] && [ -n "$DESTROY" ] && [ "$SENT" -lt "$DESTROY" ] && ok "  ... sent before niwa destroy" \
     || bad "  ... sent before niwa destroy" "$(cat "$ST/log")"
 setup_run
@@ -469,6 +567,73 @@ run_pass
 mv "$T/emit-event.aside" "$T/plugin2/scripts/emit-event.sh"
 eq_ "a missing helper: the same exit, output, stderr and RESULT" "$WANT" "$RC|$OUT|$ERR|$RES"
 
+echo "== a job that runs from a directory inside the instance (shirabe#1243) =="
+setup_run
+jq -c --arg c "$IP/wt" '[.[] | .cwd = $c]' "$ST/agents.json" >"$ST/a.tmp" && mv "$ST/a.tmp" "$ST/agents.json"
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && ok "a sealed job whose cwd is a worktree under the instance: the pass is done" \
+    || bad "a sealed job whose cwd is a worktree under the instance: the pass is done" "exit $RC: $OUT $ERR"
+setup_run
+jq -c --arg c "$IP-2" '[.[] | .cwd = $c]' "$ST/agents.json" >"$ST/a.tmp" && mv "$ST/a.tmp" "$ST/agents.json"
+run_pass
+[ "$RC" = 1 ] && [ "$LAST" = "teardown-pass: refused: job 4b3597d2 is no longer the job of $IP with session $SID" ] \
+    && ok "a job whose cwd moved to a sibling sharing the path as a prefix: refused" \
+    || bad "a job whose cwd moved to a sibling sharing the path as a prefix: refused" "exit $RC: $LAST"
+setup_run
+removed_verdict
+jq -nc --arg c "$IP/wt" '[{id: "77aa77aa", cwd: $c}]' >"$ST/agents.json"
+run_pass
+[ "$RC" = 1 ] && [ "$LAST" = "teardown-pass: refused: claude agents lists a job for $IP" ] \
+    && ok "removed mode, a job still listed under the instance path: refused" \
+    || bad "removed mode, a job still listed under the instance path: refused" "exit $RC: $LAST"
+
+echo "== removed mode reads the worker as worker-join.sh does =="
+# rrefused <label> <reason>: the removed pass refuses, exit 1, nothing destroyed.
+rrefused() {
+    run_pass
+    [ "$RC" = 1 ] && [ "$LAST" = "teardown-pass: refused: $2" ] && [ -z "$(line_of 'niwa destroy')" ] \
+        && ok "removed mode, $1: refused" || bad "removed mode, $1: refused" "exit $RC: $LAST"
+}
+PJOB="$TEARDOWN_CLAUDE_HOME/jobs/""77aa77aa"
+# pjob <state>: a Claude Code job named for the worker's session, in <state>.
+pjob() {
+    mkdir -p "$PJOB"
+    printf '{"state":"%s","name":"w5-1a2b3c4d","sessionId":"77aa77aa-''0000-4000-8000-000000000000"}\n' "$1" >"$PJOB/state.json"
+}
+setup_run
+removed_verdict
+echo '[{"name":"ws+w5-''1a2b3c4d","path":"/elsewhere","session_name":"w5-1a2b3c4d"}]' >"$ST/niwa.json"
+rrefused "the worker reads live" "niwa lists an instance for w5 (session w5-1a2b3c4d, instance ws+w5-""1a2b3c4d)"
+setup_run
+removed_verdict
+: >"$ST/list-fails"
+rrefused "the worker reads unknown (the listing fails)" "whether the worker of w5 is gone can't be told from niwa's listing (listing-failed)"
+setup_run
+removed_verdict
+mkdir -p "$IP"
+rrefused "gone, but the instance path is still a directory" "niwa lists no instance for w5, but $IP is still on disk"
+setup_run
+removed_verdict
+mkdir -p "$T/ws/ws+w5-""1a2b3c4d"
+rrefused "gone, but an instance directory for the topic is still on disk" "niwa lists no instance for w5, but its instance directory $T/ws/ws+w5-""1a2b3c4d is still on disk"
+rm -rf "$T/ws/ws+w5-""1a2b3c4d"
+setup_run
+removed_verdict
+pjob working
+rrefused "gone, but a paired job is unfinished" "a Claude Code job of w5's worker is still running on this host"
+setup_run
+removed_verdict
+pjob done
+: >"$ST/agents-fails"
+rrefused "gone, but the agents read fails with a paired job" "the Claude Code jobs of w5's worker could not be read"
+setup_run
+removed_verdict
+pjob done
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && [ -z "$(line_of 'niwa destroy')" ] \
+    && ok "removed mode, gone, off the disk, every paired job finished: the pass is done" \
+    || bad "removed mode, gone, off the disk, every paired job finished: the pass is done" "exit $RC: $OUT $ERR"
+
 echo "== a job niwa destroy already removed =="
 setup_run
 : >"$ST/destroy-takes-job"
@@ -481,8 +646,22 @@ case "$(cat "$ARCHD/RESULT" 2>&1)" in
     "done "*" (remove: job $JID was already removed by niwa destroy)") ok "  ... RESULT says the remove step was already done by destroy" ;;
     *) bad "  ... RESULT says the remove step was already done by destroy" "$(cat "$ARCHD/RESULT" 2>&1)" ;;
 esac
-# rm_fails <label> <reason>: rm printed No job matching, but the job isn't
-# gone everywhere (or rm said something else): the pass stays incomplete.
+# shirabe#2451: the harness now words it No session matching. The pass reads
+# the listings, never rm's wording, so this ends done too.
+setup_run
+: >"$ST/destroy-takes-job"
+printf "No session matching '%s'\n" "$JID" >"$ST/rm-says"
+run_pass
+[ "$RC" = 0 ] && [ "$LAST" = "teardown-pass: done $ARCHD" ] && [ "$RES" = "done" ] \
+    && ok "rm says No session matching after destroy took the job: the pass is done" \
+    || bad "rm says No session matching after destroy took the job: the pass is done" "exit $RC: $LAST"
+case "$(cat "$ARCHD/RESULT" 2>&1)" in
+    "done "*" (remove: job $JID was already removed by niwa destroy)") ok "  ... RESULT says the remove step was already done by destroy" ;;
+    *) bad "  ... RESULT says the remove step was already done by destroy" "$(cat "$ARCHD/RESULT" 2>&1)" ;;
+esac
+# rm_fails <label> <reason>: rm failed and the job isn't gone everywhere it
+# is read, or a listing can't be read: the pass stays incomplete, rm's
+# message first in the reason, whatever rm said.
 rm_fails() {
     run_pass
     [ "$RC" = 2 ] && ok "$1: incomplete, exit 2" || bad "$1: incomplete, exit 2" "exit $RC: $OUT $ERR"
@@ -507,10 +686,73 @@ printf "No job matching '%s'\n" "$JID" >"$ST/rm-says"
 : >"$ST/destroy-takes-job"
 cp "$ST/niwa.json" "$ST/instance-stays"
 rm_fails "rm finds no job while niwa still lists the instance" "niwa still lists tsuku+w5"
+# rm's wording is never read: any failure, the job gone everywhere, is done.
 setup_run
 : >"$ST/destroy-takes-job"
 printf 'permission denied\n' >"$ST/rm-says"
-rm_fails "any other rm failure, the job gone" "permission denied"
+run_pass
+[ "$RC" = 0 ] && [ "$LAST" = "teardown-pass: done $ARCHD" ] && [ "$RES" = "done" ] \
+    && ok "any other rm failure, the job gone everywhere: the pass is done" \
+    || bad "any other rm failure, the job gone everywhere: the pass is done" "exit $RC: $LAST"
+case "$(cat "$ARCHD/RESULT" 2>&1)" in
+    "done "*" (remove: job $JID was already removed by niwa destroy)") ok "  ... RESULT says the remove step was already done by destroy" ;;
+    *) bad "  ... RESULT says the remove step was already done by destroy" "$(cat "$ARCHD/RESULT" 2>&1)" ;;
+esac
+# The same checks under the harness's present wording, one failing at a time.
+NSM="No session matching '$JID'"
+rm_case() { setup_run; printf '%s\n' "$NSM" >"$ST/rm-says"; : >"$ST/destroy-takes-job"; }
+rm_case; : >"$ST/row-stays"
+rm_fails "No session matching while the agents listing still has the job" "$NSM; claude agents still lists job $JID"
+rm_case; jq -nc '[{name: "tsuku+w5", path: "/elsewhere/w5"}]' >"$ST/instance-stays"
+rm_fails "No session matching while niwa still lists the instance by name" "$NSM; niwa still lists tsuku+w5"
+rm_case; jq -nc --arg p "$IP" '[{name: "tsuku+other", path: $p}]' >"$ST/instance-stays"
+rm_fails "No session matching while niwa still lists the instance by path" "$NSM; niwa still lists tsuku+w5"
+rm_case; : >"$ST/dir-stays"
+rm_fails "No session matching while the job directory is still there" "$NSM; $HOME/.claude/jobs/$JID is still there"
+rm_case; : >"$ST/dir-dangles"
+rm_fails "No session matching while a dangling link stands for the job directory" "$NSM; $HOME/.claude/jobs/$JID is still there"
+rm_case; : >"$ST/agents-fails-after"
+rm_fails "No session matching while the agents listing can't be read" "$NSM; claude agents could not be read"
+rm_case; : >"$ST/list-fails-after"
+rm_fails "No session matching while the niwa listing can't be read" "$NSM; niwa list could not be read"
+
+# The destroy is never forced and niwa decides: its argv is the name alone,
+# its stdin /dev/null though the pass's stdin holds a typed confirmation, and
+# any refusal leaves the instance and the job where they were, with niwa's
+# words carried as data on RESULT's one line.
+echo "== niwa destroy refuses =="
+# refuses_destroy <label> <reason>: incomplete at destroy, exit 2, niwa called
+# once, no claude rm, the instance still listed and on disk, the job kept.
+refuses_destroy() {
+    run_pass
+    [ "$RC" = 2 ] && ok "$1: incomplete, exit 2" || bad "$1: incomplete, exit 2" "exit $RC: $OUT $ERR"
+    eq_ "  ... the last line carries the reason" "teardown-pass: incomplete at destroy: $2" "$LAST"
+    eq_ "  ... RESULT carries it on one line" "incomplete at destroy: $2" "$(cat "$ARCHD/RESULT" 2>&1)"
+    eq_ "  ... niwa destroy is called once, unforced, stdin /dev/null" "destroy tsuku+w5|stdin=devnull" "$(tr '\n' '|' <"$ST/destroy.calls" 2>&1 | sed 's/|$//')"
+    [ -z "$(line_of 'claude rm')" ] && ok "  ... no claude rm" || bad "  ... no claude rm" "$(cat "$ST/log")"
+    if [ -d "$IP" ] && [ -d "$HOME/.claude/jobs/$JID" ] && jq -e --arg p "$IP" 'any(.[]; .path == $p)' "$ST/niwa.json" >/dev/null; then
+        ok "  ... the instance is still listed and on disk, the job kept"
+    else
+        bad "  ... the instance is still listed and on disk, the job kept" "$(cat "$ST/niwa.json")"
+    fi
+}
+LBL="niwa destroy refused (niwa's words, data only): "
+setup_run; echo scan >"$ST/destroy-mode"
+refuses_destroy "a loss-scan refusal" \
+    "${LBL}acme-widgets: 1 stash (stash@{0}: WIP on feat/w5); Error: tsuku+w5 holds work that would be lost; nothing was destroyed"
+setup_run; echo session >"$ST/destroy-mode"
+refuses_destroy "a running-session refusal" \
+    "${LBL}niwa: tsuku+w5 is still needed:; - session demo-running-session is running; 1 instance kept; nothing was destroyed"
+setup_run; echo short >"$ST/destroy-mode"
+refuses_destroy "a one-line refusal" "${LBL}Error: tsuku+w5 is locked by another niwa command"
+setup_run; echo long >"$ST/destroy-mode"
+refuses_destroy "a 600-character refusal" "${LBL}$(printf '%0397d' 0 | tr 0 x)..."
+R=${LAST#"teardown-pass: incomplete at destroy: $LBL"}
+eq_ "  ... capped at exactly 400 characters" 400 "${#R}"
+setup_run; echo silent >"$ST/destroy-mode"
+refuses_destroy "a refusal with no output" "${LBL}exit 3, no output"
+setup_run; echo stays >"$ST/destroy-mode"
+refuses_destroy "an exit 0 that leaves the instance directory" "niwa destroy exited 0 but $IP is still there"
 
 echo "== a crashing capture =="
 setup_run
@@ -550,26 +792,114 @@ else
     [ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... and no niwa destroy or claude rm runs" || bad "  ... and no niwa destroy or claude rm runs" "$(cat "$ST/log")"
 fi
 
+echo "== the worker's open questions =="
+# open_q <session> <identity>...: the session's open read lists each
+# identity as raised by issue_7, the first waiting on the coordinator's
+# session s, the second on person:owner and any other on session:issue_7b.
+open_q() {
+    local s=$1
+    shift
+    printf '%s\n' "$@" | jq -R . | jq -sc --arg s "$s" '{at: $s, v: 1, questions: [to_entries[] | {identity: .value, id: (.value | split("/")[1]),
+        session: "issue_7", relation: "raised",
+        addressee: (if .key == 0 then {kind: "session", name: "s"} elif .key == 1 then {kind: "person", handle: "owner"}
+            else {kind: "session", name: "issue_7b"} end)}]}' >"$ST/open.$s.json"
+}
+RSN='the unit w5 was retired at teardown, so the question moves to s, which dispatched it'
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && ok "a worker with three open questions: the pass is done" || bad "a worker with three open questions: the pass is done" "exit $RC: $OUT $ERR"
+C1=$(line_of "koto decisions carry --in s --to session:s --reason $RSN --by=session -- issue_7 000000000004")
+C2=$(line_of "koto decisions carry --in s --to session:s --reason $RSN --by=session -- issue_7 000000000006")
+DESTROY=$(line_of 'niwa destroy tsuku+w5')
+[ -n "$C1" ] && [ -n "$C2" ] && [ -n "$DESTROY" ] && [ "$C2" -lt "$DESTROY" ] \
+    && ok "  ... the two not waiting on the coordinator are each carried to it, recorded in its session, the reason naming the retirement, before niwa destroy" \
+    || bad "  ... the two not waiting on the coordinator are each carried to it, recorded in its session, the reason naming the retirement, before niwa destroy" "$(cat "$ST/log")"
+[ -z "$(line_of 'koto decisions carry .* 000000000002$')" ] && ok "  ... and the one already waiting on it isn't carried" || bad "  ... and the one already waiting on it isn't carried" "$(cat "$ST/log")"
+case "$OUT" in *"teardown-pass: left aaaa/000000000002 waiting on session:s: it already waits on the dispatcher, so it needs no carry"*"teardown-pass: carried aaaa/000000000004 to session:s"*"teardown-pass: carried aaaa/000000000006 to session:s"*) ok "  ... and the pass says so" ;;
+    *) bad "  ... and the pass says so" "$OUT" ;; esac
+
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+printf '000000000004\n' >"$ST/carry-refused"
+run_pass
+[ "$RC" = 1 ] && ok "a question koto won't carry refuses the pass, exit 1" || bad "a question koto won't carry refuses the pass, exit 1" "exit $RC: $OUT"
+case "$LAST" in "teardown-pass: refused: a question of the unit wasn't carried: could not carry aaaa/000000000004 to session:s; carried before it: none") ok "  ... naming it" ;;
+    *) bad "  ... naming it" "$LAST" ;; esac
+case "$OUT" in *"left aaaa/000000000004 waiting on person:owner: koto refused the carry to session:s: recipient_outside_tree"*) ok "  ... and koto's reason" ;;
+    *) bad "  ... and koto's reason" "$OUT" ;; esac
+case "$OUT" in *"left aaaa/000000000006 waiting on session:issue_7b: not tried, since the carry of aaaa/000000000004 failed"*) ok "  ... and the question after it, not tried" ;;
+    *) bad "  ... and the question after it, not tried" "$OUT" ;; esac
+case "$(cat "$ARCHD/RESULT" 2>&1)" in "refused at questions: "*) ok "  ... RESULT says refused at questions" ;; *) bad "  ... RESULT says refused at questions" "$(cat "$ARCHD/RESULT" 2>&1)" ;; esac
+[ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... and no niwa destroy or claude rm runs" || bad "  ... and no niwa destroy or claude rm runs" "$(cat "$ST/log")"
+
+setup_run
+: >"$ST/open-fails"
+run_pass
+[ "$RC" = 1 ] && case "$LAST" in "teardown-pass: refused: a question of the unit wasn't carried: koto decisions open --at issue_7 failed: read_deadline"*) true ;; *) false ;; esac \
+    && ok "an open read that fails refuses the pass, naming the session" || bad "an open read that fails refuses the pass, naming the session" "exit $RC: $LAST"
+[ -z "$(line_of 'koto decisions carry')" ] && [ -z "$(line_of 'niwa destroy')" ] && ok "  ... with nothing carried or destroyed" || bad "  ... with nothing carried or destroyed" "$(cat "$ST/log")"
+
+# twenty_hung_links: link pull requests 610 to 629 after 601 and make their
+# reads hang, for the two cases below.
+twenty_hung_links() {
+    for n in 610 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629; do
+        printf '{"type":"pr-link","prNumber":%s,"prRepository":"acme/widgets","timestamp":"2026-10-01T10:00:20.000Z"}\n' "$n" >>"$TR"
+    done
+    : >"$ST/slow"
+}
+# timed_capture: run unit-cost.sh through a wrapper that writes the capture's
+# own seconds to $ST/capture-secs, so the pass's other steps aren't counted.
+timed_capture() {
+    cp "$T/unit-cost.real" "$P2/unit-cost-timed.sh"
+    printf '#!/usr/bin/env bash\ns=$(date +%%s)\nbash "%s/unit-cost-timed.sh" "$@"\nrc=$?\necho $(($(date +%%s) - s)) >"%s/capture-secs"\nexit $rc\n' \
+        "$P2" "$ST" >"$P2/unit-cost.sh"
+}
+
 echo "== credit reads that hang =="
 setup_run
-for n in 610 611 612 613 614 615 616 617 618 619 620 621 622 623 624 625 626 627 628 629; do
-    printf '{"type":"pr-link","prNumber":%s,"prRepository":"acme/widgets","timestamp":"2026-10-01T10:00:20.000Z"}\n' "$n" >>"$TR"
-done
-: >"$ST/slow"
-START=$(date +%s)
+twenty_hung_links
+timed_capture
 TEARDOWN_CAPTURE_SECS=12 UNIT_COST_BUDGET_SECS=5 run_pass
-ELAPSED=$(($(date +%s) - START))
+CAPTURE=$(cat "$ST/capture-secs" 2>/dev/null)
 [ "$RC" = 0 ] && [ "$RES" = done ] && ok "twenty hung credit reads: the pass is done" || bad "twenty hung credit reads: the pass is done" "exit $RC: $OUT $ERR"
 [ -z "$ERR" ] && ok "  ... the capture ended inside TEARDOWN_CAPTURE_SECS: no warning" || bad "  ... the capture ended inside TEARDOWN_CAPTURE_SECS: no warning" "$ERR"
-[ "$ELAPSED" -lt 12 ] && ok "  ... in ${ELAPSED}s" || bad "  ... the capture ended inside TEARDOWN_CAPTURE_SECS" "${ELAPSED}s"
-# The first linked pull request (601) is unreadable, so its reason comes
-# first; each hung read is cut at its own bound, and the budget stops the rest.
-eq_ "  ... the entry keeps one pulls reason, the first: read failed" "read failed" \
-    "$(jq -r '[.missing[] | select(.figure == "pulls") | .reason] | join(",")' "$ARCHD/unit-cost.json" 2>&1)"
+# The capture alone, not the whole pass: the pass's setup and its other steps
+# run on the same loaded runner and aren't what this bound is about.
+[ -n "$CAPTURE" ] && [ "$CAPTURE" -lt 12 ] && ok "  ... the capture took ${CAPTURE}s" \
+    || bad "  ... the capture ended inside TEARDOWN_CAPTURE_SECS" "capture ${CAPTURE:-not recorded}s"
+# One pulls reason, whichever came first. Which one that is depends on how much
+# of the 5-second budget the capture spent before its first read, so the case
+# below checks the order with a budget no runner spends first.
+eq_ "  ... the entry keeps one pulls reason" "1" \
+    "$(jq -r '[.missing[] | select(.figure == "pulls")] | length' "$ARCHD/unit-cost.json" 2>&1)"
 STARTED=$(grep -c . "$ST/pids")
 [ "$STARTED" -lt 21 ] && ok "  ... the budget stopped the credit reads ($STARTED of 21 hung reads began)" \
     || bad "  ... the budget stopped the credit reads" "$STARTED of 21 began"
 [ -s "$ST/posted.txt" ] && ok "  ... and posted" || bad "  ... and posted" ""
+tries=0
+while :; do
+    left=""
+    for p in $(cat "$ST/pids"); do kill -0 "$p" 2>/dev/null && left="$left $p"; done
+    [ -z "$left" ] || [ "$tries" -ge 20 ] && break
+    tries=$((tries + 1))
+    sleep 0.1
+done
+[ -z "$left" ] && ok "  ... no read left running" || { bad "  ... no read left running" "$left"; for p in $left; do kill "$p" 2>/dev/null; done; }
+
+echo "== an unreadable pull request before hung reads =="
+# 601 is read first and fails. Each hung read after it is cut at its own
+# 2-second bound, and the 20-second budget runs out partway through them, so a
+# time limit follows the read failure. The entry keeps the first reason. The
+# budget is several times what a loaded runner spends before the first read,
+# which is what makes the order this case checks hold on any runner.
+setup_run
+twenty_hung_links
+UNIT_COST_BUDGET_SECS=20 UNIT_COST_FETCH_SECS=2 run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && ok "an unreadable pull request before hung reads: the pass is done" \
+    || bad "an unreadable pull request before hung reads: the pass is done" "exit $RC: $OUT $ERR"
+eq_ "  ... the entry keeps one pulls reason, the first: read failed" "read failed" \
+    "$(jq -r '[.missing[] | select(.figure == "pulls") | .reason] | join(",")' "$ARCHD/unit-cost.json" 2>&1)"
 tries=0
 while :; do
     left=""
@@ -592,7 +922,8 @@ case "$ERR" in *"(status 124)"*) ok "  ... the warning names the deadline" ;; *)
 # ---------------------------------------------------------------------------
 # confirm over an archive of a few thousand files (shirabe#999: a per-file
 # check outran koto's 30-second action bound). The real pass and library;
-# stand-ins for the verdict reader, coord-log's seal (it prints the token),
+# stand-ins for the verdict reader, coord-log (it records each call and
+# prints the token),
 # koto's context add (it keeps the detail), the two listings, and a wc
 # that logs each run and can be made slow, so a case can count the processes
 # the size check starts and hold it past its deadline.
@@ -601,9 +932,10 @@ P3="$T/plugin3/skills/coordinate/scripts"
 B3="$T/bin3"
 C3="$T/c3"
 mkdir -p "$P3" "$B3" "$C3"
-cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$S/teardown-handoff.sh" "$P3/"
+cp "$HERE/teardown-pass.sh" "$HERE/dispatch-common.sh" "$HERE/archive-common.sh" "$HERE/worker-join.sh" "$HERE/state-schema.jq" "$S/teardown-handoff.sh" "$P3/"
 cat >"$P3/coord-log.sh" <<'EOF'
 #!/usr/bin/env bash
+echo "$*" >>"$C3/coord-log.calls"
 while [ $# -gt 0 ]; do [ "$1" = --token ] && echo "$2"; shift; done
 EOF
 cat >"$B3/koto" <<'EOF'
@@ -634,6 +966,7 @@ setup_confirm() {
     rm -rf "$T/carchive" "$C3/slow" "$C3/fails" "$C3/detail.json"
     mkdir -p "$CA/job/tmp"
     : >"$C3/wc.log"
+    : >"$C3/coord-log.calls"
     echo '[]' >"$C3/niwa.json"
     echo '[]' >"$C3/agents.json"
     printf 'topic w5\ninstance tsuku+w5 /i/w5\njob 4b3597d2 4b3597d2-6184-4a48\ntranscript /t/x.jsonl\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nkeyseal %s\n' \
@@ -747,10 +1080,13 @@ unconfirmed() {
     [ "$KRC" = 1 ] && ok "$1: not confirmed" || bad "$1: not confirmed" "exit $KRC: $KOUT"
     case "$KOUT" in *"$2"*) ok "  ... says why" ;; *) bad "  ... says why" "$KOUT" ;; esac
 }
-# wrote_nothing <label>: no context key stored and no verdict sealed.
+# wrote_nothing <label>: no context key stored and no verdict sealed. The seal
+# is read from the stand-in's call record, not from the output, so a seal
+# call whose word never reaches stdout still fails (third item of shirabe#1626).
 wrote_nothing() {
-    [ ! -e "$C3/detail.json" ] && ! grep -qx 'teardown-\(confirmed\|incomplete\)' <<<"$KOUT" \
-        && ok "$1" || bad "$1" "$KOUT $(cat "$C3/detail.json" 2>/dev/null)"
+    [ ! -e "$C3/detail.json" ] && [ -f "$C3/coord-log.calls" ] && ! grep -q '^seal' "$C3/coord-log.calls" \
+        && ! grep -qx 'teardown-\(confirmed\|incomplete\)' <<<"$KOUT" \
+        && ok "$1" || bad "$1" "$KOUT $(cat "$C3/detail.json" 2>/dev/null) calls: $(cat "$C3/coord-log.calls" 2>/dev/null)"
 }
 
 setup_check
@@ -758,12 +1094,21 @@ run_check --session s --topic w5
 [ "$KRC" = 0 ] && ok "a removed verdict, the unit gone, the archive whole: confirmed" \
     || bad "a removed verdict, the unit gone, the archive whole: confirmed" "exit $KRC: $KOUT"
 wrote_nothing "  ... storing nothing and sealing nothing"
+# A confirmed removed verdict's reason starts with the marker state-holding.sh
+# --retire reads (shirabe#1196).
+case "$KOUT" in *"teardown-confirmed: removed outside the run: "*) ok "  ... its reason carries the removed marker" ;;
+    *) bad "  ... its reason carries the removed marker" "$KOUT" ;; esac
 setup_check 'job -'
 rm -rf "$T/carchive"
 run_check --session s --topic w5
 [ "$KRC" = 0 ] && ok "a removed verdict with job -, no archive: confirmed" \
     || bad "a removed verdict with job -, no archive: confirmed" "exit $KRC: $KOUT"
 wrote_nothing "  ... storing nothing and sealing nothing"
+case "$KOUT" in *"teardown-confirmed: removed outside the run: "*) ok "  ... its reason carries the removed marker" ;;
+    *) bad "  ... its reason carries the removed marker" "$KOUT" ;; esac
+# Its pull request merged, so the reason never says nothing did (shirabe#1833).
+case "$KOUT" in *"no pull request of it merged"*) bad "  ... and doesn't say nothing merged" "$KOUT" ;;
+    *) ok "  ... and doesn't say nothing merged" ;; esac
 setup_check
 run_check --session s --topic w6
 [ "$KRC" = 1 ] && ok "another topic's check: not confirmed" || bad "another topic's check: not confirmed" "exit $KRC: $KOUT"
@@ -777,6 +1122,8 @@ run_check --session s --topic w5
 [ "$KRC" = 0 ] && ok "an ordinary verdict, the unit gone, the archive whole: confirmed" \
     || bad "an ordinary verdict, the unit gone, the archive whole: confirmed" "exit $KRC: $KOUT"
 wrote_nothing "  ... storing nothing and sealing nothing"
+case "$KOUT" in *"removed outside the run"*) bad "  ... its reason carries no removed marker" "$KOUT" ;;
+    *) ok "  ... its reason carries no removed marker" ;; esac
 setup_confirm
 echo '[{"name":"tsuku+w5","path":"/elsewhere"}]' >"$C3/niwa.json"
 unconfirmed "an ordinary verdict whose instance niwa still lists by name" "niwa still lists tsuku+w5"
@@ -788,6 +1135,14 @@ setup_check
 echo '[{"id":"77aa77aa","cwd":"/i/w5"}]' >"$C3/agents.json"
 unconfirmed "claude lists a job at the path" "claude agents lists a job in /i/w5"
 setup_check
+echo '[{"id":"77aa77aa","cwd":"/i/w5/public/repo"}]' >"$C3/agents.json"
+unconfirmed "claude lists a job under the path (shirabe#1243)" "claude agents lists a job in /i/w5"
+setup_check
+echo '[{"id":"77aa77aa","cwd":"/i/w5-other"}]' >"$C3/agents.json"
+run_check --session s --topic w5
+case "$KOUT" in *"lists a job in /i/w5"*) bad "a job in a sibling sharing the path as a prefix is not the unit's" "$KOUT" ;;
+    *) ok "a job in a sibling sharing the path as a prefix is not the unit's" ;; esac
+setup_check
 echo '[{"id":"4b3597d2","cwd":"/elsewhere"}]' >"$C3/agents.json"
 unconfirmed "claude still lists the job" "claude agents still lists job 4b3597d2"
 setup_check
@@ -797,6 +1152,8 @@ setup_check
 rm -rf "$T/carchive"
 unconfirmed "a surviving session with no archive" "no single archive for w5"
 wrote_nothing "  ... storing nothing and sealing nothing"
+case "$KOUT" in *"an archive left by a teardown outside the run is not"*) ok "  ... and says an archive left outside the run is not read" ;;
+    *) bad "  ... and says an archive left outside the run is not read" "$KOUT" ;; esac
 setup_check
 run_check --session s
 eq_ "check without --topic is a usage error" 64 "$KRC"
@@ -873,7 +1230,7 @@ for f in notes.md "sub/scratch file.txt" repo/src/main.rs web/src/app.js notes/t
     [ -f "$ARCHD/job/tmp/$f" ] && ok "kept: job/tmp/$f" || bad "kept: job/tmp/$f" "$(cd "$ARCHD" && find job | sort)"
 done
 grep -q ' SKIPPED$' "$ARCHD/MANIFEST" && ok "SKIPPED is in the MANIFEST" || bad "SKIPPED is in the MANIFEST" "$(cat "$ARCHD/MANIFEST")"
-eq_ "the MANIFEST lists the 8 kept tmp/ files and nothing under a tree" 8 "$(grep -c ' job/tmp/' "$ARCHD/MANIFEST")"
+eq_ "the MANIFEST lists the 8 kept tmp/ files and nothing under a tree" 8 "$(grep -v '^link ' "$ARCHD/MANIFEST" | grep -c ' job/tmp/')"
 eq_ "MANIFEST.sha256 records the MANIFEST's digest" "$(sha256 <"$ARCHD/MANIFEST")  MANIFEST" "$(cat "$ARCHD/MANIFEST.sha256" 2>&1)"
 eq_ "the README lists each tree left out" \
     "- Build tree skipped (.package-cache, 300 bytes): job/tmp/ch|- Build tree skipped (CACHEDIR.TAG, 154 bytes): job/tmp/ct|- Build tree skipped (.cargo-lock, 40 bytes): job/tmp/debug|- Build tree skipped (.rustc_info.json, 237 bytes): job/tmp/repo/target|- Build tree skipped (node_modules, 75 bytes): job/tmp/web/node_modules" \
@@ -993,6 +1350,157 @@ run_pass
 eq_ "no handoff comment, the pull request not merged at the verdict's commit: refused" \
     "1|teardown-pass: refused: acme/widgets#600 is not merged at $(printf '%040d' 9)" "$RC|$LAST"
 [ ! -e "$ST/posted.txt" ] && ok "  ... no entry" || bad "  ... no entry" "$(cat "$ST/posted.txt")"
+
+# ---------------------------------------------------------------------------
+# A removed teardown before anything merged (shirabe#1833): the verdict says
+# `pr none` beside `handoff none`. The pass re-reads no pull request, its entry
+# says none merged, and check confirms it with the removed marker.
+echo "== a removed teardown with nothing merged =="
+# prnone_verdict [job-line]: none_verdict's, its pr line `pr none`.
+prnone_verdict() {
+    none_verdict "$@"
+    sed -i.bak 's/^pr .*/pr none/' "$VERDICT_FILE" && rm -f "$VERDICT_FILE.bak"
+}
+setup_run
+prnone_verdict 'job -'
+run_pass
+eq_ "nothing merged, no session survived: done, nothing archived" \
+    "0|teardown-pass: done: the unit was removed outside the pass and no session of it survives; nothing archived" "$RC|$LAST"
+eq_ "  ... the entry says no pull request of it merged" \
+    "Teardown of w5 closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance w5, Claude Code lists no job there, no session of the worker survived, and no pull request of it merged. No handoff comment exists, so this entry stands in for the link." \
+    "$(cat "$ST/posted.txt" 2>&1)"
+eq_ "  ... no pull request is read" "" "$(line_of 'gh pr view')"
+[ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... nothing destroyed or removed" || bad "  ... nothing destroyed or removed" "$(cat "$ST/log")"
+eq_ "  ... the retired event names no pull request" \
+    "$(printf '%s\n' event --scope unit-cost --kind retired --koto-dir "$T/ws" unit.topic=w5 unit.koto_session=s --)" \
+    "$(emits)"
+confirm_archive
+eq_ "  ... confirm confirms it with no archive" "0 teardown-confirmed" "$CRC $COUT"
+run_check_here
+eq_ "  ... and check confirms it" 0 "$KRC"
+case "$KOUT" in *"teardown-confirmed: removed outside the run: "*) ok "  ... its reason carries the removed marker" ;;
+    *) bad "  ... its reason carries the removed marker" "$KOUT" ;; esac
+case "$KOUT" in *"; no pull request of it merged") ok "  ... and ends saying nothing merged" ;;
+    *) bad "  ... and ends saying nothing merged" "$KOUT" ;; esac
+
+setup_run
+coord_request
+prnone_verdict
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && [ -z "$(line_of 'niwa destroy')" ] && ok "nothing merged, the worker's session survived: done, archived, nothing destroyed" \
+    || bad "nothing merged, the worker's session survived: done, archived, nothing destroyed" "exit $RC: $OUT $ERR"
+eq_ "  ... the README's Merged pull request line says none" \
+    "- Merged pull request: none" "$(grep '^- Merged pull request:' "$ARCHD/README.md" 2>&1)"
+eq_ "  ... the entry names the worker's session and says nothing merged" \
+    "Teardown of w5 closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance w5, Claude Code lists no job there, the worker's session $SID is not live, and no pull request of it merged. No handoff comment exists, so this entry stands in for the link." \
+    "$(cat "$ST/posted.txt" 2>&1)"
+eq_ "  ... no pull request is read" "" "$(line_of 'gh pr view 600 --repo acme/widgets --json state,mergeCommit')"
+confirm_archive
+eq_ "  ... confirm passes the archive" "0 teardown-confirmed" "$CRC $COUT"
+run_check_here
+eq_ "  ... and check confirms it" 0 "$KRC"
+case "$KOUT" in *"teardown-confirmed: removed outside the run: "*) ok "  ... its reason carries the removed marker" ;;
+    *) bad "  ... its reason carries the removed marker" "$KOUT" ;; esac
+case "$KOUT" in *"; no pull request of it merged") ok "  ... and ends saying nothing merged" ;;
+    *) bad "  ... and ends saying nothing merged" "$KOUT" ;; esac
+
+# `pr none` stands only alone: beside `removed yes` and `handoff none`, or
+# beside a handoff link and a branch line (shirabe#1075).
+setup_run
+removed_verdict 'job -'
+sed -i.bak 's/^pr .*/pr none/' "$VERDICT_FILE" && rm -f "$VERDICT_FILE.bak"
+run_pass
+eq_ "pr none beside a handoff link with no branch line: refused" "1|teardown-pass: refused: a pr none line beside a handoff link needs the verdict's branch line" "$RC|$LAST"
+[ -z "$(line_of 'niwa destroy')" ] && [ ! -e "$ST/posted.txt" ] && ok "  ... nothing destroyed, no entry" || bad "  ... nothing destroyed, no entry" "$(cat "$ST/log")"
+setup_run
+sed -i.bak -e 's/^pr .*/pr none/' -e 's/^handoff .*/handoff none/' "$VERDICT_FILE" && rm -f "$VERDICT_FILE.bak"
+run_pass
+eq_ "pr none and handoff none without removed yes: refused" "1|teardown-pass: refused: a pr none line with handoff none stands only in a removed verdict" "$RC|$LAST"
+[ -z "$(line_of 'niwa destroy')" ] && [ ! -e "$ST/posted.txt" ] && ok "  ... nothing destroyed, no entry" || bad "  ... nothing destroyed, no entry" "$(cat "$ST/log")"
+setup_run
+prnone_verdict 'job -'
+printf 'pr acme/widgets#600 %s\n' "$MSHA" >>"$VERDICT_FILE"
+run_pass
+eq_ "pr none next to another pr line: refused" "1|teardown-pass: refused: a pr none line stands only as the verdict's one pr line" "$RC|$LAST"
+[ ! -e "$ST/posted.txt" ] && ok "  ... no entry" || bad "  ... no entry" "$(cat "$ST/posted.txt")"
+# A verdict with no pr line at all still refuses as before.
+setup_run
+none_verdict 'job -'
+sed -i.bak '/^pr /d' "$VERDICT_FILE" && rm -f "$VERDICT_FILE.bak"
+run_pass
+eq_ "a removed handoff none verdict with no pr line: refused" \
+    "1|teardown-pass: refused: the verdict names no merged pull request" "$RC|$LAST"
+
+
+# ---------------------------------------------------------------------------
+# A stopped unit that ended with no pull request (shirabe#1075): the verdict
+# says `pr none` beside a handoff link on the unit's issue and a branch line.
+# The pass re-reads the comment and the branch, archives and
+# destroys as for any stopped unit; check confirms it with a reason that ends
+# saying nothing merged and naming the handoff, which --retire reads.
+echo "== a stopped unit that ended with no pull request =="
+ILINK="https://github.com/acme/widgets/issues/591#issuecomment-1"
+# nopr_verdict <branch line>: the verdict's pr line becomes the branch line
+# and `pr none`, its handoff the link on the issue.
+nopr_verdict() {
+    awk -v b="$1" -v h="$ILINK" '/^pr /{ print "branch " b; print "pr none"; next } /^handoff /{ print "handoff " h; next } { print }' \
+        "$VERDICT_FILE" >"$VERDICT_FILE.new" && mv "$VERDICT_FILE.new" "$VERDICT_FILE"
+}
+setup_run
+nopr_verdict none
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && ok "no branch: the pass is done" || bad "no branch: the pass is done" "exit $RC: $OUT $ERR"
+[ -n "$(line_of 'niwa destroy tsuku+w5')" ] && [ -n "$(line_of 'claude rm 4b3597d2')" ] && ok "  ... the instance and the job are removed" \
+    || bad "  ... the instance and the job are removed" "$(cat "$ST/log")"
+eq_ "  ... no pull request or branch is read" "" "$(line_of 'gh pr view 600 --repo acme/widgets --json state,mergeCommit')$(line_of 'git/ref')"
+[ -n "$(line_of 'gh api repos/acme/widgets/issues/comments/1')" ] && ok "  ... the handoff comment is read again" || bad "  ... the handoff comment is read again" "$(cat "$ST/log")"
+eq_ "  ... the README's Merged pull request line says none" "- Merged pull request: none" "$(grep '^- Merged pull request:' "$ARCHD/README.md" 2>&1)"
+confirm_archive
+eq_ "  ... confirm passes it" "0 teardown-confirmed" "$CRC $COUT"
+eq_ "  ... its reason says nothing merged and names the handoff" \
+    "the instance and the job are gone and the archive is whole; no pull request of it merged; handoff $ILINK" "$CWHY"
+run_check_here
+eq_ "  ... and check confirms it" 0 "$KRC"
+case "$KOUT" in *"removed outside the run"*) bad "  ... without the removed marker" "$KOUT" ;; *) ok "  ... without the removed marker" ;; esac
+case "$KOUT" in *"; no pull request of it merged; handoff $ILINK") ok "  ... ending with the handoff" ;; *) bad "  ... ending with the handoff" "$KOUT" ;; esac
+
+# An empty branch: read again, still nothing beyond its base.
+setup_run
+nopr_verdict "acme/widgets feat/w5"
+printf '0\n' >"$ST/branch"
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && ok "an empty branch: the pass is done" || bad "an empty branch: the pass is done" "exit $RC: $OUT $ERR"
+[ -n "$(line_of 'gh api repos/acme/widgets/compare/main...feat/w5 --jq .ahead_by')" ] && ok "  ... the branch is read again" || bad "  ... the branch is read again" "$(cat "$ST/log")"
+setup_run
+nopr_verdict "acme/widgets feat/w5"
+printf 'absent\n' >"$ST/branch"
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && ok "a branch GitHub doesn't have: the pass is done" || bad "a branch GitHub doesn't have: the pass is done" "exit $RC: $OUT $ERR"
+# A branch that gained a commit since the seal refuses, nothing removed.
+setup_run
+nopr_verdict "acme/widgets feat/w5"
+printf '2\n' >"$ST/branch"
+run_pass
+eq_ "a branch with unique commits: refused" \
+    "1|teardown-pass: refused: the branch feat/w5 in acme/widgets now holds 2 commits beyond its default branch" "$RC|$LAST"
+[ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... nothing destroyed or removed" || bad "  ... nothing destroyed or removed" "$(cat "$ST/log")"
+# A branch line beside a merged pull request refuses.
+setup_run
+printf 'branch none\n' >>"$VERDICT_FILE"
+run_pass
+eq_ "a branch line beside a merged pull request: refused" "1|teardown-pass: refused: a branch line stands only beside pr none" "$RC|$LAST"
+# A removed unit with a link on its issue and no branch: done, its reason
+# keeps the removed marker and names the handoff.
+setup_run
+removed_verdict 'job -'
+nopr_verdict none
+run_pass
+eq_ "removed, no branch, a handoff on the issue: done, nothing archived" \
+    "0|teardown-pass: done: the unit was removed outside the pass and no session of it survives; nothing archived" "$RC|$LAST"
+[ ! -e "$ST/posted.txt" ] && ok "  ... no entry stands in for the link" || bad "  ... no entry stands in for the link" "$(cat "$ST/posted.txt")"
+run_check_here
+case "$KRC $KOUT" in "0 "*"teardown-confirmed: removed outside the run: "*"; no pull request of it merged; handoff $ILINK") ok "  ... check confirms it, removed, naming the handoff" ;;
+    *) bad "  ... check confirms it, removed, naming the handoff" "$KRC $KOUT" ;; esac
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -1,0 +1,19 @@
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/lint.sh --all
+  label:
+    runs-on: macos-latest
+    steps:
+      - name: Label the pull request
+        run: |
+          count=$(git diff --name-only | wc -l)
+          if [ "$count" -gt 10 ]; then
+            echo "large" > label.txt
+          fi
+      - run: cat label.txt | tr a-z A-Z

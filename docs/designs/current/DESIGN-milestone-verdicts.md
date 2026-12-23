@@ -531,6 +531,7 @@ before `Evidence:` and before `Strategy fit:`:
 ```
 Verdict: <tag> -- <changes needed|verified with follow-ups|verified>
 Checked by: <the coordinator's session name, or a person>
+Authority: <owner | dispatcher:<dispatch id>>
 Checked on: <YYYY-MM-DD>
 Source: <docs/roadmaps/ROADMAP-<name>.md> at <commit>
 Work checked: <owner/repo#n, owner/repo#n | none>
@@ -543,6 +544,13 @@ Strategy fit: <fits|does not fit> -- <why>
 Follow-ups: <none | new: <title>; amend <tag>: <what>>
 Changes needed: <none | what must change>
 ```
+
+The Authority line is optional and was added after the first release. It
+records the basis a verdict was given on, so a reader can tell the owner's
+verdict from a coordinator's acting as the dispatcher of the work:
+`owner`, or `dispatcher:<dispatch id>` naming the dispatch. niwa's decision
+command writes coordinator decisions as verdicts with it. An entry without
+the line states no authority.
 
 Failure entry (`--kind milestone-failure`):
 

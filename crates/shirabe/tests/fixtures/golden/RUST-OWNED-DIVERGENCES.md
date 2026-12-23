@@ -69,3 +69,23 @@ than only at a sentence start, so a mid-sentence `additionally` would also
 fire. No corpus file exercises that case today. Narrowing the match to
 sentence-initial position needs sentence segmentation the scoper does not
 have; it is a known imprecision rather than an oversight.
+
+## DESIGN-shirabe-review-level-by-risk
+
+The design jury's structural-format seat was removed, and two of its items
+became validator notices: FC24 now also checks that a design's `problem`,
+`decision`, `rationale` and `motivating_context` are written as literal
+block scalars (`key: |`), and the new FC26 checks each required section's
+length against the budgets in `skills/design/references/design-format.md`.
+
+**Eleven synthetic DESIGN fixtures gain three FC24 notices each**, one per
+summary key: `fc02-wrong-status`, `fc03-status-mismatch`,
+`fc04-missing-sections`, `sanitize-newline-injection`,
+`stress-anchor-cycle`, `stress-deep-nesting`, `typed-scalar-hex-status`,
+`typed-scalar-null-status`, `typed-scalar-roundtrip-bool`,
+`typed-scalar-roundtrip-underscore-int` and `typed-scalar-status`. Each
+writes `problem: A problem.` and its siblings as plain values on the key's
+line, which is the shape the rule reports. The notices follow any FC24 order
+notice the fixture already had, and change no exit status. The corpus files
+are unmodified; only the expectations move. No fixture gains FC26: every
+section in the corpus is far under its budget.

@@ -1,0 +1,194 @@
+{
+  "total_count": 21,
+  "jobs": [
+    {
+      "name": "macOS floor: release",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436972",
+      "started_at": "2026-11-04T19:28:36Z",
+      "completed_at": "2026-11-04T19:29:12Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: execute",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436953",
+      "started_at": "2026-11-04T19:14:05Z",
+      "completed_at": "2026-11-04T19:32:31Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: skill-session",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000437021",
+      "started_at": "2026-11-04T19:37:36Z",
+      "completed_at": "2026-11-04T19:38:07Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: review-packet",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "started_at": "2026-11-04T19:13:30Z",
+      "completed_at": "2026-11-04T19:44:14Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: coordinate-reconcile",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "started_at": "2026-11-04T19:13:30Z",
+      "completed_at": "2026-11-04T19:28:32Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: comp",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436950",
+      "started_at": "2026-11-04T19:13:36Z",
+      "completed_at": "2026-11-04T19:14:02Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: plan",
+      "status": "completed",
+      "conclusion": "cancelled",
+      "runner_name": "",
+      "started_at": "2026-11-04T19:13:30Z",
+      "completed_at": "2026-11-04T19:39:45Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "suites",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436678",
+      "started_at": "2026-11-04T17:08:07Z",
+      "completed_at": "2026-11-04T17:08:17Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: check-skill",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436969",
+      "started_at": "2026-11-04T19:23:34Z",
+      "completed_at": "2026-11-04T19:24:40Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: coordinate",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436684",
+      "started_at": "2026-11-04T17:13:21Z",
+      "completed_at": "2026-11-04T17:53:10Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: explore",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436742",
+      "started_at": "2026-11-04T17:38:25Z",
+      "completed_at": "2026-11-04T17:38:47Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: koto-open",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436770",
+      "started_at": "2026-11-04T17:49:05Z",
+      "completed_at": "2026-11-04T17:49:47Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: jev-withhold",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436767",
+      "started_at": "2026-11-04T17:43:51Z",
+      "completed_at": "2026-11-04T17:44:15Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: pr-workflow-content",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436773",
+      "started_at": "2026-11-04T17:53:13Z",
+      "completed_at": "2026-11-04T17:53:36Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: preflight",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436774",
+      "started_at": "2026-11-04T17:53:39Z",
+      "completed_at": "2026-11-04T18:09:40Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: rule-registry",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436822",
+      "started_at": "2026-11-04T18:14:44Z",
+      "completed_at": "2026-11-04T18:58:16Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: work-on",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436860",
+      "started_at": "2026-11-04T18:34:56Z",
+      "completed_at": "2026-11-04T18:52:11Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: scope",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436801",
+      "started_at": "2026-11-04T18:10:01Z",
+      "completed_at": "2026-11-04T18:18:56Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: offload-baseline",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436775",
+      "started_at": "2026-11-04T17:54:19Z",
+      "completed_at": "2026-11-04T17:54:54Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "macOS floor: deliver",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000436720",
+      "started_at": "2026-11-04T17:23:22Z",
+      "completed_at": "2026-11-04T17:24:00Z",
+      "run_attempt": 2
+    },
+    {
+      "name": "report",
+      "status": "completed",
+      "conclusion": "success",
+      "runner_name": "GitHub Actions 1000437024",
+      "started_at": "2026-11-04T19:44:18Z",
+      "completed_at": "2026-11-04T19:44:27Z",
+      "run_attempt": 2
+    }
+  ]
+}

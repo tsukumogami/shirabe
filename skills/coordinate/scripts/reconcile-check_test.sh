@@ -18,7 +18,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 PASS=0
 FAIL=0
@@ -27,14 +27,21 @@ bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n%s\n' "$1" "${2-}"; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/reconcile-check-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'
+# A job's listing row (dispatch-common.sh dc_job_row) comes from a stub
+# `claude agents --json --all` that lists nothing, never the host's real CLI.
+printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/claude-cli"
+chmod +x "$T/claude-cli"
+export DC_CLAUDE_CLI="$T/claude-cli"
 
 # The copied tree: reconcile's scripts, /execute's validators, and the two
 # stand-in record-feature checks beside reconcile's scripts.
 mkdir -p "$T/tree/skills/coordinate/scripts" "$T/tree/skills/execute/scripts" "$T/bin"
-cp "$HERE"/reconcile-check.sh "$HERE"/reconcile-deps.sh "$HERE"/inventory-common.sh "$HERE"/github-refs.sh "$T/tree/skills/coordinate/scripts/"
+cp "$HERE"/reconcile-check.sh "$HERE"/reconcile-deps.sh "$HERE"/inventory-common.sh "$HERE"/github-refs.sh "$HERE"/worker-join.sh "$HERE"/state-schema.jq "$T/tree/skills/coordinate/scripts/"
 # The record feature's merge check and what it sources, which the merge
 # subcommand calls rather than copies.
 cp "$HERE"/board-lib.sh "$HERE"/state-common.sh "$HERE"/dispatch-common.sh "$HERE"/state-read.sh "$T/tree/skills/coordinate/scripts/"
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$T/tree/scripts/lib" && cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/tree/scripts/lib/"
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree/skills/execute/scripts/"
 S="$T/tree/skills/coordinate/scripts/reconcile-check.sh"
 
@@ -44,6 +51,9 @@ cat > "$T/bin/stub" <<'STUB'
 #!/usr/bin/env bash
 name=$(basename "$0")
 printf '%s %s\n' "$name" "$*" >> "$STUB_LOG"
+# A case holding a "remove-inv-files" file has the inventory's working files,
+# kept in the case's own $STUB_DIR/tmp, removed at its next stub call (shirabe#1970).
+if [ -f "$STUB_DIR/remove-inv-files" ]; then rm -f "$STUB_DIR/remove-inv-files" "$STUB_DIR"/tmp/reconcile-inv.*; fi
 # git calls other than ls-remote go to the real git: the inventory reads a
 # real clone. rd_git puts its -c flags before the subcommand, so find it.
 if [ "$name" = git ]; then
@@ -119,6 +129,8 @@ case "$name:$1:$2" in
     git:*) key=ls-remote ;;
     niwa:list:*) key=niwa-list ;;
     koto:request:get) key=koto-request ;;
+    koto:decisions:history) key=koto-history ;;
+    koto:decisions:content) key=koto-content ;;
     board-verdict.sh:*) key=board ;;
     deferral-check.sh:*) key=deferral ;;
     *) echo "stub: unexpected call: $name $*" >&2; exit 99 ;;
@@ -159,9 +171,15 @@ new_case() {
 }
 serve() { printf '%s' "$3" > "$CASE/$1.out.$2"; }           # serve <key> <n> <stdout>
 fail_with() { echo "$3" > "$CASE/$1.rc.$2"; [ -n "${4-}" ] && printf '%s' "$4" > "$CASE/$1.err.$2"; return 0; }
+# host and teardown read niwa through worker-join.sh, which reads only the
+# manager's own workspace root: they run from $T/ws, a workspace root, with
+# DC_CLAUDE_HOME at an empty job store unless the case names one.
+mkdir -p "$T/ws/.niwa" "$T/claude-empty/jobs" && : > "$T/ws/.niwa/workspace.toml"
 run() {
-    STUB_LOG="$CASE/log" STUB_DIR="$CASE" PATH="$T/bin:$PATH" \
-      RECONCILE_READ_DEADLINE="${DL:-5}" RECONCILE_BOARD_DEADLINE="${BDL:-5}" "$BASH" "$S" "$@"
+    local dir=.
+    case "$1" in host|teardown) dir=$T/ws ;; esac
+    (cd "$dir" && STUB_LOG="$CASE/log" STUB_DIR="$CASE" PATH="$T/bin:$PATH" DC_CLAUDE_HOME="${DC_CLAUDE_HOME:-$T/claude-empty}" \
+      RECONCILE_READ_DEADLINE="${DL:-5}" RECONCILE_BOARD_DEADLINE="${BDL:-5}" "$BASH" "$S" "$@")
 }
 expect() {  # expect <label> <jq predicate> <output>
     if printf '%s' "$3" | jq -e "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1" "$3 | log: $(cat "$CASE/log")"; fi
@@ -301,6 +319,27 @@ LIST="[{\"name\":\"ws+codex_test\",\"path\":\"/w/ws+codex_test\"},{\"name\":\"ws
 new_case host-found
 serve niwa-list 1 "$LIST"
 expect "a worker is found by its topic's slug" ".state == \"found\" and .path == \"/w/ws+coordinate_reconcile-$A8\"" "$(run host --topic coordinate-reconcile)"
+# stopped: every Claude job of the worker on this host has finished
+# (shirabe#2080); a job still working, or none seen, is not stopped.
+CH="$T/claude-host"
+CJ="$CH/jobs"
+mkdir -p "$CJ/f1f1f1f1"
+jq -nc --arg n "coordinate_reconcile-$A8" '{name: $n, state: "done"}' > "$CJ/f1f1f1f1/state.json"
+new_case host-stopped
+serve niwa-list 1 "$LIST"
+expect "a worker whose Claude jobs here have all finished reads stopped" '.state == "found" and .stopped == true' \
+    "$(DC_CLAUDE_HOME="$CH" run host --topic coordinate-reconcile)"
+mkdir -p "$CJ/f2f2f2f2"
+jq -nc --arg n "coordinate_reconcile-$A8" '{name: $n, state: "working"}' > "$CJ/f2f2f2f2/state.json"
+new_case host-working
+serve niwa-list 1 "$LIST"
+expect "  ... one with a job still working does not" '.state == "found" and .stopped == false' \
+    "$(DC_CLAUDE_HOME="$CH" run host --topic coordinate-reconcile)"
+mkdir -p "$T/claude-nojobs/jobs"
+new_case host-nojob
+serve niwa-list 1 "$LIST"
+expect "  ... nor one with no job seen here" '.stopped == false' \
+    "$(DC_CLAUDE_HOME="$T/claude-nojobs" run host --topic coordinate-reconcile)"
 new_case host-missed
 serve niwa-list 1 "$LIST"
 expect "a topic with no instance reads missed after one read" '.state == "missed" and .reads == 1' "$(run host --topic coordinate-dispatch)"
@@ -337,6 +376,57 @@ expect "an instance directory still on disk is not confirmed" '.verdict == "not_
 new_case teardown-listed
 serve niwa-list 1 "$TLIST"
 expect "a topic still listed is not confirmed" '.verdict == "not_confirmed" and (.reason | test("listed"))' "$(run teardown --topic keep)"
+new_case teardown-job-running
+mkdir -p "$T/claude-td/jobs/""d1d1d1d1"
+jq -nc --arg n "run_topic-$C8" '{name: $n, state: "working"}' > "$T/claude-td/jobs/""d1d1d1d1/state.json"
+serve niwa-list 1 "$TLIST"
+expect "a gone worker whose paired Claude job still runs is not confirmed" '.verdict == "not_confirmed" and (.reason | test("still running"))' \
+    "$(DC_CLAUDE_HOME="$T/claude-td" run teardown --topic run-topic)"
+new_case teardown-kept-name
+mkdir -p "$W/ws+renamed-$C8"
+KH=$(jq -nc --arg n "ws+renamed-$C8" '{worker: "kept-topic", identity: {instance_name: $n}}')
+serve niwa-list 1 "$TLIST"
+expect "a kept instance name still on disk is not confirmed, though the topic's slug doesn't match it" '.verdict == "not_confirmed" and (.reason | test("directory"))' \
+    "$(run teardown --topic kept-topic --holding "$KH")"
+new_case teardown-fails
+fail_with niwa-list 1 1 "boom"
+expect "a failed listing read is not verified, never confirmed" '.status == "not_verified"' "$(run teardown --topic gone-topic)"
+
+echo "== host and teardown pair by the kept identity =="
+# Two holdings whose topics share their first 40 characters: niwa's slug is
+# the same for both, so only the kept session name tells their jobs and
+# rows apart (worker-join.sh).
+P40=abcdefghij-abcdefghij-abcdefghij-abcdefgh
+SL=abcdefghij_abcdefghij_abcdefghij_abcdefg
+SA="$SL-$A8" SB="$SL-$B8"
+DA=11111111-''1111-4111-8111-111111111111 DB=22222222-''2222-4222-8222-222222222222
+PLIST=$(jq -nc --arg sa "$SA" --arg sb "$SB" --arg da "$DA" --arg db "$DB" \
+    '[{name: ("ws+" + $sa), path: ("/w/ws+" + $sa), session_name: $sa, dispatch_id: $da},
+      {name: ("ws+" + $sb), path: ("/w/ws+" + $sb), session_name: $sb, dispatch_id: $db}]')
+HA=$(jq -nc --arg t "$P40-one" --arg sa "$SA" --arg da "$DA" '{worker: $t, identity: {session_name: $sa, dispatch_id: $da}}')
+HB=$(jq -nc --arg t "$P40-two" --arg sb "$SB" --arg db "$DB" '{worker: $t, identity: {session_name: $sb, dispatch_id: $db}}')
+CA=$(jq -nc --argjson h "$HB" '[$h.identity]') CB=$(jq -nc --argjson h "$HA" '[$h.identity]')
+PH="$T/claude-prefix"
+mkdir -p "$PH/jobs/""a0a0a0a0" "$PH/jobs/""b0b0b0b0"
+jq -nc --arg n "$SA" '{name: $n, state: "done"}' > "$PH/jobs/""a0a0a0a0/state.json"
+jq -nc --arg n "$SB" '{name: $n, state: "working"}' > "$PH/jobs/""b0b0b0b0/state.json"
+new_case host-prefix-one
+serve niwa-list 1 "$PLIST"
+expect "a holding whose kept session's job finished reads found and stopped" ".state == \"found\" and .stopped == true and .path == \"/w/ws+$SA\"" \
+    "$(DC_CLAUDE_HOME="$PH" run host --topic "$P40-one" --holding "$HA" --claimed "$CA")"
+new_case host-prefix-two
+serve niwa-list 1 "$PLIST"
+expect "  ... its sibling sharing 40 characters, with a working job, reads found and not stopped" ".state == \"found\" and .stopped == false and .path == \"/w/ws+$SB\"" \
+    "$(DC_CLAUDE_HOME="$PH" run host --topic "$P40-two" --holding "$HB" --claimed "$CB")"
+new_case host-prefix-noid
+mkdir -p "$PH/jobs/""b1b1b1b1" && jq -nc --arg n "$SB" '{name: $n, state: "done"}' > "$PH/jobs/""b1b1b1b1/state.json"
+rm -rf "$PH/jobs/""b0b0b0b0"
+serve niwa-list 1 "$PLIST"
+expect "a holding with no kept identity whose topic matches two workers' finished jobs is not stopped" '.stopped == false' \
+    "$(DC_CLAUDE_HOME="$PH" run host --topic "$P40-one")"
+new_case host-bad-holding
+expect "a holding that is not a JSON object is not verified" '.status == "not_verified"' "$(run host --topic x-y --holding '[1]')"
+expect "  ... nor claimed identities that are not an array" '.status == "not_verified"' "$(run host --topic x-y --claimed '{}')"
 
 echo "== leg =="
 REQ_JSON='{"request_id":"req1","request_state":"open","legs":{"deliver":{"name":"deliver","disposition":"resolved","bound_child":"deliver-x","result":{"status":"success","summary":"done","payload":{"outcome":"merged","step":null}},"result_source":"promoted"},"work-on":{"name":"work-on","disposition":"resolved","bound_child":"w","result":{"status":"success","summary":"completed at done"},"result_source":"promoted","result_final_state":"done"},"refused":{"name":"refused","disposition":"resolved","bound_child":null,"result":{"status":"failure","summary":"refused","payload":{"outcome":"error","reason":"var-mismatch:TOPIC"}},"result_source":"refused"},"waiting":{"name":"waiting","disposition":"open","bound_child":"w2","result":null,"result_source":null}}}'
@@ -377,6 +467,89 @@ serve koto-request 1 "$REQ_JSON"
 out=$(TMPDIR="$CASE/no-such-dir" run leg --return-path 'leg req1:deliver' 2>/dev/null)
 expect "with no private directory a read fails closed, not as not found" '.status == "not_verified" and (.reason | test("exit 125"))' "$out"
 [ -s "$CASE/log" ] && bad "with no private directory no read runs" "$(cat "$CASE/log")" || ok "with no private directory no read runs"
+
+echo "== question (shirabe#2306) =="
+QID=raiser-a/000000000002
+new_case question-open
+serve koto-history 1 '{"identity":"raiser-a/000000000002","open":true}'
+expect "an open question reads open" '.kind == "question" and .status == "ok" and .open == true and .outcome == ""' "$(run question --identity "$QID")"
+grep -q "^koto decisions history $QID\$" "$CASE/log" && ok "  ... with one koto decisions history read" || bad "  ... with one koto decisions history read" "$(cat "$CASE/log")"
+for o in answered settled withdrawn; do
+    new_case "question-$o"
+    serve koto-history 1 "{\"identity\":\"$QID\",\"open\":false,\"answer\":{\"session\":\"s\",\"id\":3,\"outcome\":\"$o\",\"text\":\"x\"}}"
+    expect "a question closed as $o reads closed, saying how" ".status == \"ok\" and .open == false and .outcome == \"$o\"" "$(run question --identity "$QID")"
+done
+new_case question-slow
+serve koto-history 1 '{"identity":"raiser-a/000000000002","open":true}'
+echo 4 > "$CASE/koto-history.sleep.1"
+expect "a read past its deadline is unknown, not open or closed" '.status == "not_verified" and .reason == "timed out after 1s" and (has("open") | not)' "$(DL=1 run question --identity "$QID")"
+new_case question-fails
+fail_with koto-history 1 2 '{"code":"decision_not_found"}'
+expect "a read koto refuses is unknown" '.status == "not_verified" and .reason == "koto could not read the question"' "$(run question --identity "$QID")"
+new_case question-bad
+expect "an identity that isn't one reaches no command" '.status == "not_verified"' "$(run question --identity '../x/1')"
+[ -s "$CASE/log" ] && bad "  ... making no call" "$(cat "$CASE/log")" || ok "  ... making no call"
+new_case question-no-wording
+serve koto-history 1 "{\"identity\":\"$QID\",\"open\":true}"
+expect "a question read carries no wording" '.status == "ok" and (has("wording") | not)' "$(run question --identity "$QID")"
+grep -q '^koto decisions content' "$CASE/log" && bad "  ... and reads no content" "$(cat "$CASE/log")" || ok "  ... and reads no content"
+
+echo "== escalated (shirabe#2333) =="
+OPEN_H="{\"identity\":\"$QID\",\"open\":true}"
+OPTS='{"context":"c","problem":"p","ask":"a","question":"q","options":[{"label":"keep","reason":"it is cheap"},{"label":"drop","reason":"x"}],"ground":"g","waiting":[],"label":"flag"}'
+new_case escalated-options
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 "$OPTS"
+expect "an open question with options reads koto's recommendation and its reason" \
+    '.kind == "question" and .status == "ok" and .open == true and .wording == {recommendation: "keep", reason: "it is cheap"}' "$(run escalated --identity "$QID")"
+[ "$(cat "$CASE/log")" = "$(printf 'koto decisions history %s\nkoto decisions content read %s' "$QID" "$QID")" ] \
+    && ok "  ... with one history read, then one content read" || bad "  ... with one history read, then one content read" "$(cat "$CASE/log")"
+new_case escalated-need
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 '{"question":"q","need":"credential","needed":"NPM_TOKEN for\nthe publish job","label":"npm"}'
+expect "a question that states a need reads the need, on one line" \
+    '.wording == {need: "credential", needed: "NPM_TOKEN for the publish job"}' "$(run escalated --identity "$QID")"
+for o in answered withdrawn; do
+    new_case "escalated-$o"
+    serve koto-history 1 "{\"identity\":\"$QID\",\"open\":false,\"answer\":{\"session\":\"s\",\"id\":3,\"outcome\":\"$o\",\"text\":\"x\"}}"
+    serve koto-content 1 "$OPTS"
+    expect "a question closed as $o reads closed, with no wording" ".status == \"ok\" and .open == false and .outcome == \"$o\" and .wording == null" "$(run escalated --identity "$QID")"
+    grep -q '^koto decisions content' "$CASE/log" && bad "  ... and no content read" "$(cat "$CASE/log")" || ok "  ... and no content read"
+done
+new_case escalated-hash
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 '{"options":[{"label":"rebase onto 0123abcd","reason":"the base moved"},{"label":"merge","reason":"x"}]}'
+expect "hash-shaped content gives no wording, and the question still reads open" '.status == "ok" and .open == true and .wording == null' "$(run escalated --identity "$QID")"
+new_case escalated-hash-reason
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 '{"options":[{"label":"keep","reason":"it is at 0123456789abcdef0123456789abcdef01234567"},{"label":"merge","reason":"x"}]}'
+expect "  ... in a reason too" '.wording == null' "$(run escalated --identity "$QID")"
+new_case escalated-content-fails
+serve koto-history 1 "$OPEN_H"
+fail_with koto-content 1 4 '{"code":"decision_not_found"}'
+expect "a content read koto refuses gives no wording, not a refusal" '.status == "ok" and .open == true and .wording == null' "$(run escalated --identity "$QID")"
+new_case escalated-content-slow
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 "$OPTS"
+echo 4 > "$CASE/koto-content.sleep.1"
+expect "a content read past its deadline gives no wording" '.status == "ok" and .open == true and .wording == null' "$(DL=1 run escalated --identity "$QID")"
+for junk in 'not json' '[1,2]' '{"options":[]}' '{"options":[{"label":"","reason":"r"},{"label":"b","reason":"s"}]}' '{"need":"credential"}' "$OPTS $OPTS"; do
+    new_case escalated-junk
+    serve koto-history 1 "$OPEN_H"
+    serve koto-content 1 "$junk"
+    expect "content that isn't a question's gives no wording: [${junk:0:40}]" '.status == "ok" and .wording == null' "$(run escalated --identity "$QID")"
+done
+new_case escalated-history-fails
+fail_with koto-history 1 2 '{"code":"decision_not_found"}'
+expect "a history read koto refuses is unknown, as for question" '.kind == "question" and .status == "not_verified" and .reason == "koto could not read the question"' "$(run escalated --identity "$QID")"
+grep -q '^koto decisions content' "$CASE/log" && bad "  ... and reads no content" "$(cat "$CASE/log")" || ok "  ... and reads no content"
+new_case escalated-history-slow
+serve koto-history 1 "$OPEN_H"
+echo 4 > "$CASE/koto-history.sleep.1"
+expect "a history read past its deadline is unknown" '.status == "not_verified" and .reason == "timed out after 1s"' "$(DL=1 run escalated --identity "$QID")"
+new_case escalated-bad
+expect "an identity that isn't one reaches no command" '.status == "not_verified"' "$(run escalated --identity '-x/000000000001')"
+[ -s "$CASE/log" ] && bad "  ... making no call" "$(cat "$CASE/log")" || ok "  ... making no call"
 
 echo "== inventory =="
 # A real clone in a temp instance. ls-remote is served; every other git call
@@ -530,11 +703,14 @@ pool_case() {
     for k in 1 2 3; do printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n' "$M3" "$M3" > "$CASE/ls-remote.out.$k"; done
     mktree "$R3" "$M3"
 }
+# 60s is the script's clamp maximum, so a loaded runner can't push these reads past it (shirabe#1871).
+DL=60
 pool_case inventory-serial
 SER=$(RECONCILE_INV_PARALLEL=1 run inventory --path "$I3" | jq -c 'del(.read_at)')
 pool_case inventory-pool
 POOL=$(run inventory --path "$I3" | jq -c 'del(.read_at)')
 if [ -n "$SER" ] && [ "$SER" = "$POOL" ]; then ok "the pool lists what a serial read does"; else bad "the pool lists what a serial read does" "serial: $SER | pool: $POOL"; fi
+unset DL
 
 # The default branch's tree is read only when something is compared with it
 # (shirabe#750): never for a clean clone, once for one with a changed file,
@@ -715,6 +891,8 @@ new_case inventory-parallel
 # moved-tag is on the remote at main; the clone has it on side's commit.
 printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n%s\trefs/tags/live-tag\n%s\trefs/tags/moved-tag\n' "$M12" "$M12" "$M12" "$M12" > "$CASE/ls-remote.out.all"
 mktree "$R12" "$M12"
+# 60s is the script's clamp maximum, so a loaded runner can't push these reads past it (shirabe#1871).
+DL=60
 ser=$(RECONCILE_INV_PARALLEL=1 run inventory --path "$I12" | jq -c .items)
 par=$(run inventory --path "$I12" | jq -c .items)
 par2=$(RECONCILE_INV_PARALLEL=2 run inventory --path "$I12" | jq -c .items)
@@ -726,6 +904,17 @@ expect "a moved tag is listed" '[.[] | .path] | index("tag moved-tag") != null' 
 expect "a tag at a live id is not listed" '[.[] | .path] | index("tag live-tag") == null' "$par"
 walk=$(RECONCILE_TIP_LOOKUP=0 run inventory --path "$I12" | jq -c .items)
 [ "$walk" = "$par" ] && ok "the tip lookup lists what walking every tip lists" || bad "the tip lookup lists what walking every tip lists" "walk $walk | lookup $par"
+# A read that runs past its deadline lists its clone unchecked, so the listing
+# comparisons above hold only while no read is late. A loaded runner can make
+# one late (shirabe#1871). Here the first refs read of the same fixture takes
+# 7s, as a slow runner might, and the default waves must still list what the
+# serial read did.
+new_case inventory-parallel-late
+printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n%s\trefs/tags/live-tag\n%s\trefs/tags/moved-tag\n' "$M12" "$M12" "$M12" "$M12" > "$CASE/ls-remote.out.all"
+mktree "$R12" "$M12"
+echo 7 > "$CASE/ls-remote.sleep.1"
+late=$(run inventory --path "$I12" | jq -c .items)
+[ "$ser" = "$late" ] && ok "the default waves list what a serial read lists, one clone's read taking 7s" || bad "the default waves list what a serial read lists, one clone's read taking 7s" "serial $ser | late $late"
 
 # The cap on GitHub compare reads binds: three clones of sixteen tips each,
 # against a remote main none of them has, so every tip asks one compare read
@@ -752,6 +941,7 @@ for par in 1 8; do
         [ "$n" = 40 ] && ok "compare cap, serially: the whole cap is spent" || bad "compare cap, serially: the whole cap is spent" "$n"
     fi
 done
+unset DL
 
 I10="$T/inst10"; R10="$I10/repo"; mkdir -p "$R10"
 git -C "$R10" init -q -b main; git -C "$R10" remote add origin https://github.com/acme/widgets.git
@@ -855,6 +1045,29 @@ expect "each working tree's own change is listed under it" '[.items[] | select(.
 [ "$(grep -c 'ls-remote' "$CASE/log")" = 1 ] && ok "the remote is read once per repository" || bad "the remote is read once per repository" "$(grep -c ls-remote "$CASE/log")"
 [ "$(grep -c 'git/trees' "$CASE/log")" = 1 ] && ok "the default tree is read once per repository" || bad "the default tree is read once per repository" "$(grep -c git/trees "$CASE/log")"
 
+echo "== inventory: its working files removed during the read =="
+# The read's own temporary files can disappear under it (shirabe#1970). An
+# inventory that can't read them says so: an empty list would read as
+# "nothing unique found". Each case keeps them in its own TMPDIR, so the
+# removal touches nothing outside the case.
+REAL_FIND=$(command -v find)
+# Removed while the clone search runs, before its answer is read.
+new_case inventory-files-removed
+mkdir -p "$CASE/tmp" "$CASE/bin"
+printf '#!/usr/bin/env bash\nrm -f "$TMPDIR"/reconcile-inv.*\nexec "%s" "$@"\n' "$REAL_FIND" > "$CASE/bin/find"
+chmod +x "$CASE/bin/find"
+printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n' "$M14" "$M14" > "$CASE/ls-remote.out.all"
+mktree "$R14" "$M14"
+out=$(PATH="$CASE/bin:$PATH" TMPDIR="$CASE/tmp" run inventory --path "$I14" 2>/dev/null)
+expect "working files removed during the clone search: the inventory is not taken" '.status == "not_verified" and (.reason | test("working files")) and (.taken != true)' "$out"
+# Removed at the read's first git call, after the search's answer was read.
+new_case inventory-files-removed-late
+mkdir -p "$CASE/tmp"; : > "$CASE/remove-inv-files"
+printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n' "$M14" "$M14" > "$CASE/ls-remote.out.all"
+mktree "$R14" "$M14"
+out=$(TMPDIR="$CASE/tmp" run inventory --path "$I14" 2>/dev/null)
+expect "working files removed while the clones are read: the inventory is not taken" '.status == "not_verified" and (.reason | test("working files")) and (.taken != true)' "$out"
+
 echo "== close =="
 new_case close-closed
 serve issue-view 1 '{"state":"CLOSED"}'
@@ -942,12 +1155,35 @@ for sub in "appeared --repo $R --branch x:pr-list" "branch --repo $R --branch x:
     out=$(DL=1 BDL=1 run $args)
     expect "a late $key read is not verified" '.status == "not_verified" and (.reason | test("timed out"))' "$out"
 done
+# A caller's EXIT trap runs in the caller alone. bash 5 ran it in
+# rd_deadline's watcher when the TERM that stops the watcher landed before
+# the watcher had run its first command, which a quick command makes likely:
+# the inventory's trap then removed its working files mid-read, and the
+# inventory reported them removed. The trap appends a line, so over 1000 quick
+# calls the file must end up with the caller's one EXIT line and nothing else.
+# bash 3.2 never showed it, so on the macOS floor the case passes either way.
+TRAPS="$T/caller-traps"
+: > "$TRAPS"
+mkdir -p "$T/rd-traps"
+(
+    # shellcheck source=/dev/null
+    . "$T/tree/skills/coordinate/scripts/reconcile-deps.sh"
+    trap 'echo exit >> "$TRAPS"' EXIT
+    rd_idle "$T/rd-traps" || exit 1
+    i=0
+    while [ "$i" -lt 1000 ]; do
+        rd_deadline 30 true > /dev/null
+        i=$((i + 1))
+    done
+)
+[ "$(cat "$TRAPS")" = exit ] && ok "a caller's EXIT trap never runs in a read's watcher" \
+    || bad "a caller's EXIT trap never runs in a read's watcher" "$(sort "$TRAPS" | uniq -c)"
 
 echo "== read-only =="
 ALL="$T/all.log"
 cat "$T"/case-*/log > "$ALL"
 [ "$(wc -l < "$ALL" | tr -d ' ')" -gt 40 ] && ok "the read-only check sees every case's calls" || bad "the read-only check sees every case's calls"
-ALLOW='^(gh pr view [0-9]+ --repo [^ ]+ --json [a-zA-Z,]+|gh pr list --repo [^ ]+ --head [^ ]+ --state all --json [a-z,]+|gh issue view [0-9]+ --repo [^ ]+ --json [a-z]+|gh api repos/[^ ]+ --jq .*|gh api repos/[^ ]+ --paginate --jq .*|gh api --method GET repos/[^ ]+|gh auth git-credential get|board-verdict\.sh --repo [^ ]+ --sha [0-9a-f]{40} --base [^ ]+|deferral-check\.sh --row-file [^ ]+ --run-start [^ ]+( --chain-start [^ ]+)?|niwa list --json|koto request get [a-z0-9_-]+|git --no-optional-locks -c core\.fsmonitor= -c core\.hooksPath=/dev/null -c protocol\.allow=never (-C / -c protocol\.https\.allow=always -c protocol\.file\.allow=always -c core\.askPass= -c credential\.interactive=false -c credential\.helper= -c credential\.https://github\.com\.helper= -c credential\.helper=!gh auth git-credential ls-remote --symref https://github\.com/[^ ]+\.git( refs/heads/[^ ]+)?|-C [^ ]+ (config --get remote\.origin\.url|rev-parse --path-format=absolute --git-common-dir --show-toplevel|cat-file --batch-check=.*|cat-file -e [0-9a-f]{40}\^\{commit\}|symbolic-ref -q HEAD|rev-parse --verify --quiet .*|rev-list --stdin --count|rev-list --walk-reflogs --count refs/stash|merge-base [0-9a-f]{40} [0-9a-f]{40}|diff --name-only -z [0-9a-f]{40} [0-9a-f]{40}|for-each-ref refs/heads refs/tags --format=.*|ls-files -z -s -v|hash-object --no-filters --stdin|ls-files -z --others --exclude-standard|ls-tree -r -z --full-tree HEAD|hash-object --no-filters --stdin-paths|worktree list --porcelain)))$'
+ALLOW='^(gh pr view [0-9]+ --repo [^ ]+ --json [a-zA-Z,]+|gh pr list --repo [^ ]+ --head [^ ]+ --state all --json [a-z,]+|gh issue view [0-9]+ --repo [^ ]+ --json [a-z]+|gh api repos/[^ ]+ --jq .*|gh api repos/[^ ]+ --paginate --jq .*|gh api --method GET repos/[^ ]+|gh auth git-credential get|board-verdict\.sh --repo [^ ]+ --sha [0-9a-f]{40} --base [^ ]+|deferral-check\.sh --row-file [^ ]+ --run-start [^ ]+( --chain-start [^ ]+)?|niwa list --json|koto request get [a-z0-9_-]+|koto decisions history [A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{12}|koto decisions content read [A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{12}|git --no-optional-locks -c core\.fsmonitor= -c core\.hooksPath=/dev/null -c protocol\.allow=never (-C / -c protocol\.https\.allow=always -c protocol\.file\.allow=always -c core\.askPass= -c credential\.interactive=false -c credential\.helper= -c credential\.https://github\.com\.helper= -c credential\.helper=!gh auth git-credential ls-remote --symref https://github\.com/[^ ]+\.git( refs/heads/[^ ]+)?|-C [^ ]+ (config --get remote\.origin\.url|rev-parse --path-format=absolute --git-common-dir --show-toplevel|cat-file --batch-check=.*|cat-file -e [0-9a-f]{40}\^\{commit\}|symbolic-ref -q HEAD|rev-parse --verify --quiet .*|rev-list --stdin --count|rev-list --walk-reflogs --count refs/stash|merge-base [0-9a-f]{40} [0-9a-f]{40}|diff --name-only -z [0-9a-f]{40} [0-9a-f]{40}|for-each-ref refs/heads refs/tags --format=.*|ls-files -z -s -v|hash-object --no-filters --stdin|ls-files -z --others --exclude-standard|ls-tree -r -z --full-tree HEAD|hash-object --no-filters --stdin-paths|worktree list --porcelain)))$'
 off=$(grep -vE "$ALLOW" "$ALL" || true)
 [ -z "$off" ] && ok "every call matches the read allowlist" || bad "every call matches the read allowlist" "$off"
 # --method is allowed only as `--method GET`, the merge check's reads.

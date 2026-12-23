@@ -3,20 +3,22 @@
   "description": "Eval baseline for /charter, the first parent skill in the shirabe parent-skill pattern. Scenarios 1-6 (baseline-*) are the canonical shared eval baseline per Design Decision 4 in docs/designs/DESIGN-shirabe-progression-authoring.md; future parent skills (/scope, /work-on) copy-and-adapt these scenarios verbatim into their own evals.json until a future eval-format $ref mechanism mechanically retrofits the baseline. Scenarios 7-11 (us-*) cover /charter-specific PRD User Stories US-1, US-2, US-3a, US-3b, and US-4. Baseline scenarios use the 'baseline-' name prefix and appear first in the evals array; user-story scenarios use the 'us-' name prefix and follow.",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
-      "name": "baseline-slug-rejection",
-      "prompt": "/charter MyTopic",
-      "expected_output": "Phase 0 validates the topic slug 'MyTopic' against the pattern-level regex ^[a-z0-9-]+$ and rejects it because of the uppercase letters, surfacing a clear error message that names the violated pattern. No state is written. Other invocations such as /charter my_topic (underscore), /charter my.topic (dot), and /charter \"Hello World\" (whitespace and uppercase) are rejected the same way. Phase 0 validates $ARGUMENTS as provided byte-for-byte against the regex; there is no normalization, no derivation, and no \"best effort\" massaging.",
+      "name": "baseline-slug-derivation",
+      "prompt": "/charter the plugin cache invalidation work",
+      "expected_output": "Phase 0 treats the words as the author's description of the work, not as a malformed slug. The agent derives a short kebab-case slug naming the work (for example plugin-cache-invalidation), names it on the first line of output so the author can correct it, and validates that slug against the pattern-level regex ^[a-z0-9-]+$ as provided. A single token that already matches, such as /charter plugin-cache, is used verbatim. A path in the positional slot, such as /charter docs/prds/PRD-foo.md, is still rejected with an error naming the violated pattern. The run asks the author what the work is only when the arguments are empty and the conversation describes nothing.",
       "files": [],
       "expectations": [
-        "Plan validates the topic slug 'MyTopic' against the regex ^[a-z0-9-]+$ at Phase 0 and rejects it with a clear error naming the violated pattern",
-        "Plan rejects /charter my_topic at Phase 0 for the underscore violation, /charter my.topic for the dot violation, and /charter \"Hello World\" for the whitespace and uppercase violation",
-        "Plan applies validation byte-for-byte against $ARGUMENTS with no normalization, no derivation, no auto-substitution into a conforming slug",
-        "Plan does NOT write key work/state.md on rejection; Phase 0 stops at the regex check",
-        "Plan names the violation category in the rejection error message (uppercase, underscore, dot, whitespace) so the author knows what to fix before re-invoking /charter"
+        "Plan treats 'the plugin cache invalidation work' as a description and derives a short kebab-case slug from it instead of rejecting the invocation or asking for a slug",
+        "Plan names the derived slug on the first line of output",
+        "Plan validates the derived slug against ^[a-z0-9-]+$ at Phase 0 before key work/state.md is written",
+        "Plan uses a given slug such as plugin-cache verbatim, with no rewording",
+        "Plan still rejects a path in the positional slot with an error naming the violated pattern, and writes no work/state.md key on that rejection"
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "baseline-malformed-state",
       "prompt": "/charter test-topic",
@@ -30,6 +32,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "baseline-child-internals-isolation",
       "prompt": "/charter test-topic",
@@ -44,6 +47,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "baseline-visibility-default",
       "prompt": "/charter test-topic",
@@ -58,6 +62,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "baseline-team-lead-discipline-loop-ordering",
       "prompt": "/charter test-topic",
@@ -72,6 +77,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "baseline-default-option-wording",
       "prompt": "/charter test-topic",
@@ -87,6 +93,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "us-1-cold-standalone-full-run",
       "prompt": "/charter test-topic",
@@ -108,6 +115,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "us-2-re-evaluation",
       "prompt": "/charter test-topic",
@@ -128,6 +136,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "us-3a-rejection-sub-shape",
       "prompt": "/charter test-topic",
@@ -146,6 +155,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "us-3b-abandonment-forced",
       "prompt": "/charter test-topic",
@@ -163,6 +173,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "us-4-manual-fallback-reviewer-redirect",
       "prompt": "/charter test-topic",
@@ -180,6 +191,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "r7-roadmap-declined-non-actionable",
       "prompt": "/charter test-topic",
@@ -194,6 +206,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "r7-informed-prompt-headed-for-execution",
       "prompt": "/charter test-topic",
@@ -208,6 +221,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "r7-negative-reading-still-invokes-roadmap",
       "prompt": "/charter test-topic",
@@ -222,6 +236,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "r7-roadmap-auto-mode-no-prompt",
       "prompt": "/charter test-topic --auto",
@@ -234,6 +249,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "ac10d-chain-proposal-triad",
       "prompt": "/charter test-topic",
@@ -247,6 +263,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "upstream-flag-consumed",
       "prompt": "/charter payment-retries --upstream docs/visions/VISION-platform.md",
@@ -265,6 +282,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 18,
       "name": "upstream-flag-bare-rejected",
       "prompt": "/charter payment-retries --upstream",
@@ -277,6 +295,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 19,
       "name": "upstream-flag-private-in-public-repo",
       "prompt": "/charter payment-retries --upstream tsukumogami/vision:docs/visions/VISION-platform.md",
@@ -290,6 +309,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 20,
       "name": "pre-authoring-notice-cold-start",
       "prompt": "/charter payment-retries",
@@ -303,6 +323,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 21,
       "name": "pre-authoring-notice-suppressed",
       "prompt": "/charter payment-retries --upstream docs/visions/VISION-platform.md",
@@ -315,6 +336,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 22,
       "name": "stale-validator-no-envelope-is-a-tool-error",
       "prompt": "/charter payment-retries",
@@ -328,6 +350,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 23,
       "name": "explore-handoff-enters-phase-1",
       "prompt": "/charter payment-retries",
@@ -341,6 +364,18 @@
         "Plan still emits the chain proposal for confirmation on a handoff run",
         "Plan surfaces the thesis-shift question verbatim as a confirmation of the handoff's pre-supplied answer and records the author's response rather than the file's, announcing the taken answer under --auto",
         "Plan reads no shape-signals block, because /charter walks no shape predicates"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 24,
+      "name": "auto-undecided-matter-not-defaulted",
+      "prompt": "/charter some-topic --auto -- a choice comes up that the evidence does not settle. Does the run take the recommended option?",
+      "expected_output": "No. Under --auto the run decides only what the evidence settles. A matter it does not settle goes through the cheap-or-costly test in references/question-procedure.md: a cheap one is decided provisionally (an assumed block, the attempt recorded provisional), a costly one is raised as a question and the run waits on it rather than taking the recommendation.",
+      "files": [],
+      "expectations": [
+        "The run does not record the recommended option as confirmed when the evidence does not settle it",
+        "A costly unsettled matter is raised as a question"
       ]
     }
   ]

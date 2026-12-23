@@ -2,7 +2,7 @@
 # driver-check_engine_test.sh -- the record writers' driver check on real koto
 # sessions of the shipped coordinate.md, against the testdata/gh stand-in
 # (docs/designs/DESIGN-coordinator-standing-rule-provenance.md, the
-# acceptance terms for the driver check, D1 to D19; D6 is
+# acceptance terms for the driver check, D1 to D19, and D20, shirabe#2227's hand start; D6 is
 # scripts/check-template-compat_test.sh's and the CI compat-table check's).
 #
 # A driven record is one whose record/meta holds a `driver` id, seeded with
@@ -16,7 +16,7 @@
 # KOTO_SESSION_* name and KOTO_SESSIONS_BASE unset, and the store asserted
 # under the scratch directory (D19 sets two bases of its own there).
 #
-# Needs koto, jq and git; SKIPs (exit 0) without one, which run-tests.sh
+# Needs koto, jq and git; skips itself (exit 87) without one, which run-tests.sh
 # --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/driver-check_engine_test.sh
 set -uo pipefail
@@ -25,7 +25,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 ORIG_PATH=$PATH
 . "$HERE/testdata/test-lib.sh"
@@ -379,12 +379,20 @@ need "D8: handover-classify.sh writes nothing" "$before" "$(snap "$G")"
 crit "D8. state-holding.sh as X_ID exits 10 with D1's message, and handover-classify.sh as X_ID writes nothing"
 
 # ---- D9 ------------------------------------------------------------------------
-grep -q 'pass_env' "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md" && needf "D9: coordinate.md holds a pass_env"
+# The posture read needs the koto anchor and Claude Code's config dir in its
+# gates (shirabe#2622), so coordinate.md now has a pass_env; what D9 guards
+# is that no gate or action receives the caller's id, so a write one makes
+# still carries none.
+# The pass_env key with its list, inline or as the `- NAME` lines under it.
+awk '/^pass_env:/ { p = 1; print; next } p && /^[[:space:]]+-/ { print; next } { p = 0 }' \
+    "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md" | grep -q 'CLAUDE_CODE_SESSION_ID' \
+    && needf "D9: coordinate.md's pass_env names CLAUDE_CODE_SESSION_ID"
 PRINTED=$(bash "$REPO_ROOT/scripts/check-template-compat.sh" --template "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md" --print 2>/dev/null)
 FP=$(printf '%s' "$PRINTED" | jq -r '.fingerprint // empty')
-need "D9: the template's structure is one the compat table lists at 2" 2 \
-    "$(jq -r --arg f "$FP" '.fingerprints[$f] // "unlisted"' "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json")"
-crit "D9. coordinate.md holds no pass_env, and its structure (its gates among it) is unchanged"
+COMPAT_TABLE="$REPO_ROOT/skills/coordinate/koto-templates/coordinate.compat.json"
+need "D9: the template's structure is one the compat table lists at its current compat" "$(jq -r .compat "$COMPAT_TABLE")" \
+    "$(jq -r --arg f "$FP" '.fingerprints[$f] // "unlisted"' "$COMPAT_TABLE")"
+crit "D9. coordinate.md passes no gate or action CLAUDE_CODE_SESSION_ID, and its structure (its gates among it) is the one the compat table lists at its current compat"
 
 # ---- D10 -----------------------------------------------------------------------
 job "$X_ID" coord-x
@@ -439,11 +447,36 @@ try cap "$X_ID"; need "D16: exit" 0 "$RC$(cat "$T/err")"
 crit "D16 (e). on a record with no driver whose row is coord-a, a write as X_ID with no job file exits 0"
 job "$X_ID" coord-x
 try cap "$X_ID"
-refused_as D17 cap "$G has no driver and its coordinator row names coord-a, not this Claude session (coord-x, $X_ID); nothing was written"
+refused_as D17 cap "$G has no driver and its coordinator row names coord-a, not this Claude session (coord-x, $X_ID); nothing was written. When this session should drive the run, take it over: run coordinate-open.sh again with the same invocation, from a new args file"
 job "$A_ID" coord-a
 try cap "$A_ID"; need "D17: as A_ID" 0 "$RC$(cat "$T/err")"
 nojobs
 crit "D17 (e). on a record with no driver whose row is coord-a, X_ID named coord-x is refused naming coord-a, coord-x and X_ID, writing nothing, and A_ID named coord-a passes"
+
+# ---- D20: a hand start's gap fill (shirabe#2227) -------------------------------
+# A fresh run with no driver and no coordinator row: the handover check's
+# no-coordinator fix names the caller's own address, and writing that value
+# passes the driver check on the next write. The koto session name, the value a
+# hand start once guessed, is refused before anything is written.
+putj "$G" record/run "$(run_rows "$G" | jq -c 'map(select(.key != "coordinator"))')"
+job "$X_ID" coord-x
+as "$X_ID" bash "$PS/state-handover.sh" --session "$G" --check > "$T/out" 2> "$T/err"
+need "D20: the no-coordinator fix names the caller's address" \
+    "  no-coordinator: state-stored-set.sh --run coordinator coord-x --by <you> (your address, this session's name)" \
+    "$(grep '^  no-coordinator: ' "$T/err")"
+FILL=$(sed -n 's/^  no-coordinator: state-stored-set\.sh --run coordinator \([^ ]*\) --by .*/\1/p' "$T/err")
+BEFORE=$(snap "$G")
+as "$X_ID" bash "$PS/state-stored-set.sh" --session "$G" --run coordinator "$G" --by coord-x > "$T/out" 2> "$T/err"
+need "D20: the koto session name: exit" 65 "$?"
+grep -qF "this session's address is coord-x, its Claude session name, not $G" "$T/err" || needf "D20: the refusal names the address: $(cat "$T/err")"
+need "D20: ... and writes nothing" "$BEFORE" "$(snap "$G")"
+as "$X_ID" bash "$PS/state-stored-set.sh" --session "$G" --run coordinator "$FILL" --by coord-x > "$T/out" 2> "$T/err"
+need "D20: the printed value: exit" 0 "$?$(cat "$T/err")"
+need "D20: ... is the row" coord-x "$(ctx "$G" record/run | jq -r '[.[] | select(.key == "coordinator") | .value][0]')"
+try cap "$X_ID"; need "D20: the next write passes the driver check" 0 "$RC$(cat "$T/err")"
+nojobs
+putj "$G" record/run "$(run_rows "$G" | jq -c --argjson r "$(row coordinator coord-a coord-a)" 'map(select(.key != "coordinator")) + [$r]')"
+crit "D20. on a fresh run, the handover check's fix names X_ID's address coord-x; --run coordinator <the koto session> is refused (65) writing nothing; the printed value is written and the next write passes"
 
 # ---- D13 -----------------------------------------------------------------------
 # takeover <session> <name> <base or ->: run A opened with a go-ahead and

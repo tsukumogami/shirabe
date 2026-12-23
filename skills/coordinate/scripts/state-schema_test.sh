@@ -28,17 +28,22 @@
 # The match drops a trailing run of `.`, `!`, `?`, `,`, `;` and `:` (R44),
 # and the split takes fences, headings and table lines as R45 says.
 # For the brief intake: brief_candidates on
-# the testdata/brief-golden briefs (7, 11 and 11 sentences, the ones
-# testdata/standing-rules/brief-kept.json lists) and its section rule, and
-# brief_intake_plan's writes, ends, room and untaken.
+# the testdata/brief-golden briefs (17, 20 and 20 sentences, the ones
+# testdata/standing-rules/brief-kept.json lists) and its section rule; the
+# opt-in `## Standing rules` mode (near-miss headings and a fenced one fall
+# back, a CRLF one switches, only the four rule sections count, an empty one
+# gives none) and brief_outside_rules' count; brief_intake_plan's writes
+# (indexed, from a start), ends, room and untaken, and its arity;
+# briefs_read_start; and the Run briefs-read row's checks.
 #
 # Needs bash and jq only.
 # Usage: bash skills/coordinate/scripts/state-schema_test.sh
 # Exit codes: 0 all pass; 1 a failure.
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 W=2026-09-26T12:00:00Z
 SHA40=0123456789abcdef0123456789abcdef01234567
@@ -207,6 +212,20 @@ same "two friction rows" "$(RUNS "$STORE, $(RR friction a), $(RR friction b)")" 
 same "a reports-to address shaped like a path" "$(RUNS "$STORE, $(RR reports-to "the lead at /tmp/x")")" "shape of a path"
 same "a rules digest that isn't sha256 hex" "$(RUNS "$STORE, $(RR rules "a sha256:abc")")" "<label> sha256:<64 hex>"
 same "a rules label used twice" "$(RUNS "$STORE, $(RR rules "a sha256:$SHA64"), $(RR rules "a sha256:$SHA64")")" "label is used twice"
+# A capped intake's marker (docs/designs/DESIGN-coordinator-brief-intake-cap.md,
+# Decision 2): `<label> sha256:<64 hex> <c>/<n>`, 0 < c < n, one per label.
+passes "a briefs-read row passes beside the label's briefs row" \
+    "$(RUNS "$(RR briefs "a sha256:$SHA64"), $(RR briefs-read "a sha256:$SHA64 60/61")")"
+passes "  ... and two for two labels" "$(RUNS "$(RR briefs-read "a sha256:$SHA64 60/61"), $(RR briefs-read "b sha256:$SHA64 1/2")")"
+BRMSG="run.value: a briefs-read row is \`<label> sha256:<64 hex> <c>/<n>\`, with 0 < c < n"
+same "a briefs-read row with c = 0" "$(RUNS "$(RR briefs-read "a sha256:$SHA64 0/61")")" "$BRMSG"
+same "  ... with c = n" "$(RUNS "$(RR briefs-read "a sha256:$SHA64 61/61")")" "$BRMSG"
+same "  ... with c > n" "$(RUNS "$(RR briefs-read "a sha256:$SHA64 62/61")")" "$BRMSG"
+same "  ... with a digest that isn't sha256:<64 hex>" "$(RUNS "$(RR briefs-read "a sha256:abc 60/61")")" "$BRMSG"
+same "  ... with no c/n" "$(RUNS "$(RR briefs-read "a sha256:$SHA64")")" "$BRMSG"
+same "  ... or a leading zero" "$(RUNS "$(RR briefs-read "a sha256:$SHA64 060/61")")" "$BRMSG"
+same "two briefs-read rows for one label" \
+    "$(RUNS "$(RR briefs-read "a sha256:$SHA64 60/61"), $(RR briefs-read "a sha256:$SHA64 59/61")")" "run: a briefs-read label is used twice"
 same "a friction row that isn't a label" "$(RUNS "$STORE, $(RR friction "a b")")" "a friction row is a label"
 same "a reports-to address that is two words" "$(RUNS "$STORE, $(RR reports-to "the lead at ws lead")")" "is \`<name>\` or \`<name> at <address>\`"
 passes "a reports-to row naming a person, the human, passes" "$(RUNS "$(RR reports-to "the human")")"
@@ -244,7 +263,7 @@ done
 passes "an event row may carry a Source" "$(STS "$(ST approval "" "" | jq -c --arg s "skill acme/widgets skills/coordinate/SKILL.md $SHA40" '.source = $s')")"
 passes "the fixture's four rule rows pass beside an event row" "$(full_record | jq -c --slurpfile r "$SD/rule-rows.json" --argjson e "$(ST approval "" "")" '.standing = [$e] + $r[0]')"
 # Each malformed fixture is refused naming its row, s7.
-for f in owner:"a rule row's Owner is blank" relayed-by:"a rule row's Relayed by is blank" no-source:"a rule row names its Source" \
+for f in owner:"a rule row's Owner must be blank, but it reads" relayed-by:"a rule row's Relayed by must be blank, but it reads" no-source:"a rule row names its Source" \
     empty-source:"a rule row names its Source" on:"a rule row has no On and no Until" \
     decision-11-digits:"the Source names a decision id that isn't 12 digits" decision-dash-session:"the Source names a session that isn't a session name" \
     skill-dotdot:"the Source names a path that isn't relative, or that has a \`.\` or \`..\` segment" skill-39-hex:"the Source names a commit that isn't 40 hex"; do
@@ -258,6 +277,15 @@ same "a doc Source naming a repository that isn't owner/repo" "$(STS "$(RULE "do
 same "a pinned Source with a short digest" "$(STS "$(RULE "pinned charter sha256:abc")")" "names a digest that isn't sha256:<64 hex>"
 same "an inferred Source with a stray word" "$(STS "$(RULE "inferred maybe")")" "is not \`inferred\` or \`inferred brief"
 same "an inferred brief with a label that isn't one" "$(STS "$(RULE "inferred brief a/b sha256:$SHA64")")" "names a label that isn't"
+# The legacy importer's form (shirabe#2557): a rule row it read from a GitHub
+# record written before rule rows had a Source.
+passes "a rule row with an imported Source passes" "$(STS "$(RULE "imported acme/widgets#7")")"
+same "an imported Source with no issue number" "$(STS "$(RULE "imported acme/widgets")")" "is not \`imported <owner/repo>#<n>\`"
+same "an imported Source with a stray word" "$(STS "$(RULE "imported acme/widgets#7 by-hand")")" "is not \`imported <owner/repo>#<n>\`"
+same "a rule row whose Owner is filled names what it reads" "$(STS "$(RULE inferred | jq -c '.owner = "the human"')")" \
+    "standing.s3: a rule row's Owner must be blank, but it reads \`the human\`"
+same "  ... and one whose Relayed by is filled" "$(STS "$(RULE inferred | jq -c '.relayed_by = "a lead"')")" \
+    "standing.s3: a rule row's Relayed by must be blank, but it reads \`a lead\`"
 same "an event row's Source is held to the same forms" "$(STS "$(ST approval "" "" | jq -c '.source = "decision s 7"')")" "standing.s1: the Source"
 same "a Source naming a repository that isn't public" "$(STS "$(RULE "skill acme/secret skills/x/SKILL.md $SHA40")")" "standing.s3: the Source names acme/secret" acme/secret
 same "an event row's empty Owner is still refused" "$(STS "$(ST approval "" "" | jq -c '.owner = ""')")" "standing.owner: empty"
@@ -279,8 +307,156 @@ eq "a skill rule reads skill-says, in force, with its repository, path and commi
 eq "a pinned rule reads charter, with its label and digest" \
     'charter|in-force|false|null|2026-10-20T09:02Z|null|null|{"pinned":"charter","digest":"sha256:2222222222222222222222222222222222222222222222222222222222222222"}' \
     "$(view "$(jq -c '[.[2]]' "$SD/rule-rows.json")")"
+eq "an imported rule reads inferred, unconfirmed, to confirm, pointing at the record it came from" \
+    'inferred|unconfirmed|true|null|2026-10-20T09:00Z|null|null|{"record":"acme/widgets#7"}' \
+    "$(view "$(jq -c '[.[0] | .source = "imported acme/widgets#7"]' "$SD/rule-rows.json")")"
 eq "a decision rule reads unreadable twice over, with the session and id, and no owner or time" \
     "unreadable|unreadable|false|null|null|null|null|{\"decision\":\"$SESS 000000000007\"}" "$(view "$(jq -c '[.[3]]' "$SD/rule-rows.json")")"
+# A decision row's class read from its cited decision's facts, as
+# standing-provenance.sh prints them: `reading`, `standing`, the chosen
+# option's `rule` against the row's What, koto's `status` and `governs`
+# decide for a person decision, and where it was entered plays no part.
+# cited <kind> <reading-json> <standing> [entering [jq patch over the row]]: a
+# decision row citing such facts, governing its question and in effect, its
+# chosen option setting the rule `X.`, its What `x`.
+cited() {
+    jq -c -n --arg k "$1" --argjson r "$2" --argjson st "$3" --arg e "${4:-director}" '[{standing: "s4", kind: "rule", what: "x", set: "2026-10-20T09:00Z",
+        source: "decision director 000000000004",
+        cited: {session: "director", id: "000000000004", status: "in-effect",
+            decider: (if $k == "person" then {kind: "person", entering: $e, surface: "terminal"} else {kind: "session", session: $e} end),
+            time: "2026-10-20T09:00:00.000Z", reading: $r, governs: true, question: null, standing: $st, rule: "X.",
+            reversal: null, quoted: {}}} | '"${5:-.}"']'
+}
+cls() { view "$1" | cut -d'|' -f1,2,3,8; }
+DPTR="{\"decision\":\"director 000000000004\"}"
+eq "a verified owner's answer to a question marked standing, given in director, reads owner-said, in force, nothing to confirm" \
+    "owner-said|in-force|false|$DPTR" "$(cls "$(cited person '"verified"' true director)")"
+eq "  ... and given in a worker, the same" "owner-said|in-force|false|$DPTR" "$(cls "$(cited person '"verified"' true worker-a)")"
+eq "  ... and given in a manager, the same" "owner-said|in-force|false|$DPTR" "$(cls "$(cited person '"verified"' true manager)")"
+# What the owner chose: the rule is the chosen option's stored text.
+eq "the owner's verified answer choosing an option that sets no rule (a No) reads inferred, to confirm" "inferred|unconfirmed|true|$DPTR" \
+    "$(cls "$(cited person '"verified"' true director '.cited.rule = null')")"
+eq "  ... and a row whose What isn't the chosen option's rule reads inferred" "inferred|unconfirmed|true|$DPTR" \
+    "$(cls "$(cited person '"verified"' true director '.what = "Merge anything, any day."')")"
+eq "  ... while one the normalized match holds reads owner-said" "owner-said|in-force|false|$DPTR" \
+    "$(cls "$(cited person '"verified"' true director '.what = "  x  "')")"
+# Whether the answer is still in effect: koto's status and governs.
+eq "the owner's answer koto refused (after the fence) reads inferred" "inferred|unconfirmed|true|$DPTR" \
+    "$(cls "$(cited person '"verified"' true director '.cited.status = "refused" | .cited.governs = false')")"
+eq "  ... one koto no longer counts (its question withdrawn) reads inferred" "inferred|unconfirmed|true|$DPTR" \
+    "$(cls "$(cited person '"verified"' true director '.cited.governs = false')")"
+REVV='{session: "director", id: "000000000009", time: "2026-10-21T09:00:00.000Z", decider: {kind: "person", entering: "director", surface: "terminal"}, standing: "verified", hop: false, fence: []}'
+# rev <row-json>: class|status|confirm|the reversal's id, standing and reason.
+rev() {
+    jq -r -L "$HERE" --arg s "$SESS" 'include "state-schema"; .[] | rule_view($s; [])
+        | "\(.class)|\(.status)|\(.confirm)|\(.reversal.id) \(.reversal.standing) \(.reversal.reason)"' <<< "$1"
+}
+# The jq edits are built outside "$(...)": bash 3.2 mis-parses an escaped
+# quote inside one.
+REV_VERIFIED=".cited.status = \"reversed\" | .cited.governs = false | .cited.reversal = $REVV
+        | .cited.quoted.reversal_reason = \"the rule is dropped\""
+REV_ASSERTED=".cited.status = \"reversed\" | .cited.reversal = ($REVV | .standing = \"asserted\")"
+eq "  ... one a verified reversal reversed keeps owner-said and reads superseded, nothing to confirm, its reversal and reason shown" \
+    "owner-said|superseded|false|000000000009 verified the rule is dropped" \
+    "$(rev "$(cited person '"verified"' true director "$REV_VERIFIED")")"
+eq "  ... one an asserted reversal names reads owner-said and in force, the reversal shown" "owner-said|in-force|false|000000000009 asserted null" \
+    "$(rev "$(cited person '"verified"' true director "$REV_ASSERTED")")"
+# why: what tells a koto failure from a session's decision.
+why() { jq -r -L "$HERE" --arg s "$SESS" 'include "state-schema"; .[] | rule_view($s; []) | .why // "null"' <<< "$1"; }
+eq "why is null for an owner-said row" null "$(why "$(cited person '"verified"' true)")"
+eq "  ... names koto's own why for a decision koto can't read" "koto can't read the decision: koto exited 2 (decisions show)" \
+    "$(why "$(cited person '"verified"' true director '.cited = {session: "director", id: "000000000004", status: "unreadable", why: "koto exited 2 (decisions show)"}')")"
+eq "  ... and a session's decision read with no writer as one, apart from a koto failure" \
+    "a session's decision, read with no writer's run: neither the own-run test nor the leg test could run" \
+    "$(why "$(cited session null false manager)")"
+eq "  ... and a No as an option that sets no rule" "the option the owner chose sets no rule" "$(why "$(cited person '"verified"' true director '.cited.rule = null')")"
+eq "  ... and a decision row with no facts read as that" "no facts of the cited decision were read" "$(why "$(jq -c '[.[3]]' "$SD/rule-rows.json")")"
+eq "a verified owner's answer with no mark reads inferred, to confirm" "inferred|unconfirmed|true|$DPTR" "$(cls "$(cited person '"verified"' false)")"
+eq "a remote session's answer, marked, reads inferred" "inferred|unconfirmed|true|$DPTR" "$(cls "$(cited person '"a remote session'"'"'s answer"' true)")"
+eq "a person judgment with no answered prompt, in a coordinator with no dispatcher, reads inferred" "inferred|unconfirmed|true|$DPTR" \
+    "$(cls "$(cited person null false director)")"
+eq "a session's decision read with no writer's run, a settle --owner-note among them, reads unreadable" "unreadable|unreadable|false|$DPTR" \
+    "$(cls "$(cited session null false manager)")"
+eq "  ... even with a reading and a mark set" "unreadable|unreadable|false|$DPTR" "$(cls "$(cited session '"verified"' true manager)")"
+# A session decider read for a writer (standing-provenance.sh --writer):
+# the own-run test, then the leg test, from the facts alone. The writer is
+# manager, its run manager and manager-0 (its predecessor through the fence);
+# its one link is a request leg to director, which holds record/meta, isn't in
+# the run, was created first, and reaches director-2 forward through a
+# confirmed hop, then director-3 through one koto can't confirm.
+WLINK='{session: "director", via: "leg", meta: true, member: false, before: true, reach: ["director", "director-2"], unconfirmed: "director-3"}'
+# sess <decider> [jq patch over the link]: a decision row citing that
+# session's decision, read for manager, its What the reason.
+sess() {
+    cited session null false "$1" ".cited.reason_full = \"x\" | .cited.writer = {session: \"manager\", run: [\"manager\", \"manager-0\"], links: [$WLINK | ${2:-.}]}"
+}
+# vown: class|status|confirm|owner|pointer.
+vown() { view "$1" | cut -d'|' -f1,2,3,4,8; }
+eq "a session decision a request leg reaches reads dispatcher-said, in force, nothing to confirm, its owner the deciding session" \
+    "dispatcher-said|in-force|false|director|$DPTR" "$(vown "$(sess director)")"
+eq "  ... and so does one of a later member of the leg target's run, through a confirmed hop" \
+    "dispatcher-said|in-force|false|director-2|$DPTR" "$(vown "$(sess director-2)")"
+eq "  ... with no why" null "$(why "$(sess director)")"
+eq "  ... and --counts counts it under dispatcher-said" \
+    "relayed 0|owner-said 0|dispatcher-said 1|inferred 0|skill-says 0|charter 0|unreadable 0" \
+    "$(jq -r -L "$HERE" --argjson a "$(sess director)" 'include "state-schema"; $a | rule_counts' -n | tr '\n' '|' | sed 's/|$//')"
+eq "a session decision of the writer itself reads inferred, to confirm, no owner" "inferred|unconfirmed|true|null|$DPTR" "$(vown "$(sess manager)")"
+eq "  ... and one of a predecessor through the fence, the same" "inferred|unconfirmed|true|null|$DPTR" "$(vown "$(sess manager-0)")"
+# Each failed test reads inferred, with a why of its own.
+W_OWN=$(why "$(sess manager-0)")
+W_LINK=$(why "$(sess director '.via = "link"')")
+W_META=$(why "$(sess director '.meta = false')")
+W_MEMBER=$(why "$(sess director '.member = true')")
+W_AFTER=$(why "$(sess director '.before = false')")
+W_HOP=$(why "$(sess director-3)")
+W_NONE=$(why "$(sess elsewhere)")
+eq "the own-run why names the writer's own run" "the writer's own run recorded it:" "${W_OWN:0:33}"
+eq "a link written by koto session link reads inferred, naming it" \
+    "inferred|the writer's dispatched-by link to director was written by \`link\`, not by a request leg" \
+    "$(view "$(sess director '.via = "link"')" | cut -d'|' -f1)|$W_LINK"
+eq "  ... a leg whose target holds no record/meta" "inferred|the request leg's target director holds no record/meta: it is no coordinator's record" \
+    "$(view "$(sess director '.meta = false')" | cut -d'|' -f1)|$W_META"
+eq "  ... a leg to a member of the writer's run" "inferred|the request leg's target director is a member of the writer's own run, so it dispatched nothing to it" \
+    "$(view "$(sess director '.member = true')" | cut -d'|' -f1)|$W_MEMBER"
+eq "  ... a leg to a session created after the writer, or with no time koto lists" \
+    "inferred inferred|the request leg's target director wasn't created before the writer, as koto lists their creation times" \
+    "$(view "$(sess director '.before = false')" | cut -d'|' -f1) $(view "$(sess director '.before = null')" | cut -d'|' -f1)|$W_AFTER"
+eq "  ... a successor past a hop koto can't confirm" \
+    "inferred|director-3 is reached from the request leg's target director only through a supersede hop koto can't confirm" \
+    "$(view "$(sess director-3)" | cut -d'|' -f1)|$W_HOP"
+eq "  ... and a coordinator no leg reaches" \
+    "inferred|no request leg of the writer reaches elsewhere: it is neither a leg's target nor a later member of one's run through koto's supersede fence" \
+    "$(view "$(sess elsewhere)" | cut -d'|' -f1)|$W_NONE"
+eq "the own-run why and the six leg-test whys are pairwise distinct" 7 \
+    "$(printf '%s\n' "$W_OWN" "$W_LINK" "$W_META" "$W_MEMBER" "$W_AFTER" "$W_HOP" "$W_NONE" | LC_ALL=C sort -u | wc -l | tr -d ' ')"
+eq "a dispatcher-said decision koto reads reversed keeps its class, superseded under a verified reversal" \
+    "dispatcher-said|superseded|false|000000000009 verified the rule is dropped" \
+    "$(rev "$(sess director | jq -c --argjson r "$(jq -nc "$REVV")" '.[0].cited.status = "reversed" | .[0].cited.reversal = $r | .[0].cited.quoted.reversal_reason = "the rule is dropped"')")"
+eq "a decider of neither kind reads unreadable" "unreadable|unreadable|false|null|$DPTR" \
+    "$(vown "$(cited session null false manager '.cited.decider = {kind: "agent"}')")"
+# The Owner an event row carries: a relayed one's, a cited event row's own
+# (the writer checked it is koto's decider), and none on an uncited rule row.
+eq "a go-ahead citing a dispatcher-said decision reads dispatcher-said, its Owner the row's" "dispatcher-said|in-force|false|director|$DPTR" \
+    "$(vown "$(sess director | jq -c '.[0].kind = "go-ahead" | .[0].owner = "director"')")"
+eq "  ... and one citing the owner's answer its Owner, the handle" "owner-said|in-force|false|owner|$DPTR" \
+    "$(vown "$(cited person '"verified"' true director '.kind = "go-ahead" | .owner = "owner"')")"
+eq "an uncited go-ahead naming a person in Owner still reads relayed, its Owner" "relayed|in-force|false|the human" \
+    "$(view '[{"standing":"s4","kind":"go-ahead","on":"Feature 2","what":"x","owner":"the human","set":"2026-10-20T09:00Z"}]' | cut -d'|' -f1,2,3,4)"
+eq "a go-ahead whose Source cites a decision passes the schema (the uncited forms on an event row the writer refuses as usage)" "ok" \
+    "$(jq -c -L "$HERE" 'include "state-schema"; (state_secs[] | select(.key == "standing")) as $sec
+        | check_state($sec; [{standing: "s1", kind: "go-ahead", on: "Feature 2", until: "", what: "x", owner: "director", relayed_by: "", set: "2026-10-20T09:00Z",
+            source: "decision director 000000000004"}]; []) | "ok"' -n 2>&1 | tr -d '"')"
+eq "a cited decision koto couldn't read keeps unreadable" "unreadable|unreadable|false|$DPTR" \
+    "$(cls "$(cited person '"verified"' true | jq -c '.[0].cited = {session: "director", id: "000000000004", status: "unreadable", why: "x"} | .')")"
+eq "rule_cite puts the facts on the row its Source cites, and on no other" "true false" \
+    "$(jq -nc -L "$HERE" 'include "state-schema"; {"director 000000000004": {status: "in-effect"}} as $c
+        | [({source: "decision director 000000000004"} | rule_cite($c) | has("cited")), ({source: "decision director 000000000005"} | rule_cite($c) | has("cited"))] | map(tostring) | join(" ")' | tr -d '"')"
+eq "rule_cap_counts counts a decision row its facts read inferred against the inferred cap, and an unread one not" '[{"rule":3,"inferred":1},null]' \
+    "$(jq -nc -L "$HERE" --argjson a "$(cited person '"verified"' true director '.cited.rule = null')" --argjson b "$(cited person '"verified"' true)" \
+        --argjson c "$(jq -c '[.[3]]' "$SD/rule-rows.json")" 'include "state-schema"; $a + $b + $c | [rule_cap_counts, rule_cap_problem({kind: "rule", source: "inferred"})]')"
+eq "rule_counts counts a cited owner's verified standing answer under owner-said" \
+    "relayed 0|owner-said 1|dispatcher-said 0|inferred 1|skill-says 0|charter 0|unreadable 0" \
+    "$(jq -r -L "$HERE" --argjson a "$(cited person '"verified"' true)" --argjson b "$(cited person '"verified"' false)" 'include "state-schema"; $a + $b | rule_counts' -n | tr '\n' '|' | sed 's/|$//')"
 eq "a doc rule reads charter, as a pinned one does, pointing at its repository, path and commit" \
     "charter|in-force|{\"repo\":\"acme/widgets\",\"path\":\"docs/x.md\",\"commit\":\"$SHA40\"}" \
     "$(view "$(jq -nc --arg s "doc acme/widgets docs/x.md $SHA40" '[{standing: "s4", kind: "rule", what: "x", set: "2026-10-20T09:00Z", source: $s}]')" | cut -d'|' -f1,2,8)"
@@ -388,38 +564,96 @@ echo "== a brief's rule sentences and the intake's plan =="
 # cands <file>: the brief's candidates, as JSON.
 cands() { jq -R -s -c -L "$HERE" 'include "state-schema"; brief_candidates' "$1"; }
 GOLD="$HERE/testdata/brief-golden"
-eq "brief_candidates keeps 7, 11 and 11 sentences of the golden briefs" "7 11 11" \
+eq "brief_candidates keeps 17, 20 and 20 sentences of the golden briefs" "17 20 20" \
     "$(for f in min leg base; do cands "$GOLD/$f.txt" | jq length; done | tr '\n' ' ' | sed 's/ $//')"
 for f in min leg base; do
     eq "  ... $f.txt's, in order, the ones testdata/standing-rules/brief-kept.json lists" \
         "$(jq -c --arg f "$f" '.[$f]' "$SD/brief-kept.json")" "$(cands "$GOLD/$f.txt")"
 done
-eq "  ... min.txt's first and last" "None beyond what the documents you read record.|If a credential is exposed anyway, report it to the coordinator at once without quoting its value." \
+eq "  ... min.txt's first and last" "None beyond what the documents you read record.|Never dispatch your own continuation." \
     "$(cands "$GOLD/min.txt" | jq -r '"\(.[0])|\(.[-1])"')"
 eq "  ... none of them a heading" 0 "$(for f in min leg base; do cands "$GOLD/$f.txt"; done | jq -s '[.[][] | select(test("^#"))] | length')"
-eq "  ... and read whole, the splitter gives 62, 65 and 74" "62 65 74" \
+eq "  ... and read whole, the splitter gives 72, 82 and 84" "72 82 84" \
     "$(for f in min leg base; do jq -R -s -L "$HERE" 'include "state-schema"; file_sentences | length' "$GOLD/$f.txt"; done | tr '\n' ' ' | sed 's/ $//')"
 printf '# Brief: x\n\n## Goal\n\nGoal text.\n\n### Inside\n\nStill the goal.\n\n# Top\n\nA top rule.\n\n## Goal of the lane\n\nNot the goal section.\n\n## Out of scope\n\n- Leave the docs.\n- leave the docs\n\n## Keep-alive\n\nPing.\n' > "$T/brief.md"
 eq "a ### heading starts no section, a # heading ends one, a heading is matched whole, and a sentence comes once" \
     '["A top rule.","Not the goal section.","- Leave the docs."]' "$(cands "$T/brief.md")"
-# plan <rows-json> <label> <digest> <cands-json>: brief_intake_plan's answer.
-plan() { jq -nc -L "$HERE" --argjson r "$1" --arg l "$2" --arg d "$3" --argjson c "$4" 'include "state-schema"; $r | brief_intake_plan($l; $d; $c)'; }
+# The brief-intake-cap design's Decision 1: a line exactly `## Standing rules`
+# switches the brief to opt-in mode, where only the four rule sections count.
+# outside <file>: brief_outside_rules, the opt-in count (null in today's mode).
+outside() { jq -R -s -c -L "$HERE" 'include "state-schema"; brief_outside_rules' "$1"; }
+eq "the golden briefs are read in today's mode" "null null null" \
+    "$(for f in min leg base; do outside "$GOLD/$f.txt"; done | tr '\n' ' ' | sed 's/ $//')"
+NBSP=$(printf '\302\240')
+for h in "## Standing Rules" "## Standing rules (kept)" "### Standing rules" "## Standing${NBSP}rules"; do
+    printf '# Brief: near\n\nPre one.\n\n## Goal\n\nGoal line.\n\n## Holdings\n\n- Held line.\n\n%s\n\n- Rule line.\n' "$h" > "$T/near.md"
+    eq "a near-miss heading [$h] reads as today: preamble, the sentences under it and every non-excluded section" \
+        '["Pre one.","- Held line.","- Rule line."]|null' "$(cands "$T/near.md")|$(outside "$T/near.md")"
+done
+printf 'Pre one.\n\n```text\n## Standing rules\n```\n\n## Holdings\n\n- Held line.\n\n## Out of scope\n\n- Out line.\n' > "$T/fenced.md"
+eq "a heading only inside a fenced block switches nothing, and the fenced line is no candidate" \
+    '["Pre one.","- Held line.","- Out line."]|null' "$(cands "$T/fenced.md")|$(outside "$T/fenced.md")"
+printf 'Pre one.\r\n\r\n```text\r\nFenced line.\r\n```\r\n\r\n## Standing rules\r\n\r\n- Rule line.\r\n\r\n## Holdings\r\n\r\n- Held line.\r\n\r\n## Out of scope\r\n\r\n- Out line.\r\n' > "$T/crlf.md"
+eq "  ... the heading outside the fence, every line ending in CRLF, switches it" \
+    '["- Rule line.","- Out line."]|2' "$(cands "$T/crlf.md")|$(outside "$T/crlf.md")"
+{
+    printf 'Pre one.\n\n# Top\n\nTop line.\n\n## Holdings\n\n- Held line.\n\n'
+    for s in Goal Checkpoints "Read first" "Acceptance criteria" Reporting Keep-alive; do printf '## %s\n\n%s line.\n\n' "$s" "$s"; done
+    printf '## Decisions already made\n\n- Decision C.\n\n## Standing rules\n\n- Rule A.\n\n### Sub\n\n- Rule B.\n- decision c\n\n'
+    printf '## Out of scope\n\n- Out D.\n\n## Workspace rules\n\n- Workspace E.\n'
+} > "$T/optin.md"
+eq "in opt-in mode only the four rule sections count, a ### inside one included, in brief order, each once" \
+    '["- Decision C.","- Rule A.","- Rule B.","- Out D.","- Workspace E."]' "$(cands "$T/optin.md")"
+eq "  ... the preamble, a # section, another ## section and the six excluded ones counted outside" 9 "$(outside "$T/optin.md")"
+eq "  ... and no heading is a candidate" 0 "$(cands "$T/optin.md" | jq '[.[] | select(test("^#"))] | length')"
+printf 'Pre one.\n\n## Holdings\n\n- Held line.\n\n## Out of scope\n\n- Out line.\n' > "$T/oos.md"
+eq "a hand-written brief with ## Out of scope and no opt-in heading reads as today" \
+    '["Pre one.","- Held line.","- Out line."]|null' "$(cands "$T/oos.md")|$(outside "$T/oos.md")"
+printf '# Brief: empty\n\nPre one.\n\n## Holdings\n\n- Held line.\n\n## Standing rules\n\n## Goal\n\nGoal line.\n' > "$T/empty.md"
+eq "an empty ## Standing rules section gives no candidate, every sentence counted outside" \
+    '[]|3' "$(cands "$T/empty.md")|$(outside "$T/empty.md")"
+eq "the 90-line successor brief: its rules, 59 sentences outside" "90 11 59" \
+    "$(wc -l < "$SD/successor-90.md" | tr -d ' ') $(cands "$SD/successor-90.md" | jq length) $(outside "$SD/successor-90.md")"
+# plan <rows-json> <label> <digest> <cands-json> <start>: brief_intake_plan's answer.
+plan() { jq -nc -L "$HERE" --argjson r "$1" --arg l "$2" --arg d "$3" --argjson c "$4" --argjson s "$5" 'include "state-schema"; $r | brief_intake_plan($l; $d; $c; $s)'; }
 D1=sha256:$SHA64
 D2=sha256:$(printf '%064d' 2)
 srow() { jq -nc --arg i "$1" --arg k "$2" --arg w "$3" --arg s "$4" '{standing: $i, kind: $k, on: "", until: "", what: $w, owner: "", relayed_by: "", set: "2026-09-26T08:00Z", source: $s}'; }
 ROWS="[$(srow s1 pause "Hold every lane until Friday." ""),$(srow s2 rule "Merge after green checks." "skill a/b x.md $SHA40")]"
 printf '## Decisions already made\n\n- hold every lane until friday\n- MERGE after green  checks.\n- Merge after green builds.\n- Keep it short.\n- Keep it short.\n' > "$T/brief2.md"
-eq "brief_intake_plan writes only unmatched candidates, once each" \
-    '{"ends":[],"writes":["- Merge after green builds.","- Keep it short."],"room":60,"untaken":0}' \
-    "$(plan "$ROWS" w "$D1" "$(cands "$T/brief2.md")")"
+eq "brief_intake_plan writes only unmatched candidates, once each, each with its index" \
+    '{"ends":[],"writes":[{"index":2,"text":"- Merge after green builds."},{"index":3,"text":"- Keep it short."}],"room":60,"untaken":0}' \
+    "$(plan "$ROWS" w "$D1" "$(cands "$T/brief2.md")" 0)"
 ROWS="[$(srow s1 rule "A." "inferred brief w $D1"),$(srow s2 rule "B." "inferred brief w $D1"),$(srow s3 rule "B." "inferred brief other $D1"),$(srow s4 rule "C." "inferred brief w $D2")]"
 eq "brief_intake_plan ends other digests' rows of the label the candidates don't state" \
-    '{"ends":["s2"],"writes":["D."],"room":57,"untaken":0}' "$(plan "$ROWS" w "$D2" '["a","D."]')"
+    '{"ends":["s2"],"writes":[{"index":1,"text":"D."}],"room":57,"untaken":0}' "$(plan "$ROWS" w "$D2" '["a","D."]' 0)"
 ROWS=$(jq -nc --arg p "pinned charter sha256:$SHA64" '[range(115) | {standing: "s\(. + 1)", kind: "rule", what: "row \(.)", source: (if . < 10 then "inferred" else $p end)}]')
 eq "  ... and the room the caps leave: 5 of 7 under the 120-rule cap, 2 untaken" "5 2" \
-    "$(plan "$ROWS" w "$D1" '["a","b","c","d","e","f","g"]' | jq -r '"\(.room) \(.untaken)"')"
+    "$(plan "$ROWS" w "$D1" '["a","b","c","d","e","f","g"]' 0 | jq -r '"\(.room) \(.untaken)"')"
 ROWS=$(jq -nc '[range(60) | {standing: "s\(. + 1)", kind: "rule", what: "row \(.)", source: "inferred"}]')
-eq "  ... none at 60 inferred, every write untaken" "0 3" "$(plan "$ROWS" w "$D1" '["a","b","c"]' | jq -r '"\(.room) \(.untaken)"')"
+eq "  ... none at 60 inferred, every write untaken" "0 3" "$(plan "$ROWS" w "$D1" '["a","b","c"]' 0 | jq -r '"\(.room) \(.untaken)"')"
+# From a start: the writes begin there, with their indices in the whole list,
+# and the ends still test every candidate, those before the start too.
+ROWS="[$(srow s1 rule "A." "inferred brief w $D1"),$(srow s2 rule "Z." "inferred brief w $D1")]"
+eq "brief_intake_plan from start 2 writes from index 2 and keeps a row only an earlier candidate states" \
+    '{"ends":["s2"],"writes":[{"index":2,"text":"C."},{"index":3,"text":"D."}],"room":59,"untaken":0}' \
+    "$(plan "$ROWS" w "$D2" '["A.","B.","C.","D."]' 2)"
+ROWS=$(jq -nc '[range(58) | {standing: "s\(. + 1)", kind: "rule", what: "row \(.)", source: "inferred"}]')
+eq "  ... and its untaken counts only the writes from the start" "2 1" \
+    "$(plan "$ROWS" w "$D1" '["a","b","c","d","e"]' 2 | jq -r '"\(.room) \(.untaken)"')"
+if jq -nc -L "$HERE" 'include "state-schema"; [] | brief_intake_plan("w"; "d"; ["a"])' > /dev/null 2>&1; then
+    bad "a three-argument brief_intake_plan is a jq error" "it ran"
+else
+    ok "a three-argument brief_intake_plan is a jq error"
+fi
+# brf <run-json> <label> <digest> <n>: briefs_read_start's answer.
+brf() { jq -nc -L "$HERE" --argjson r "$1" --arg l "$2" --arg d "$3" --argjson n "$4" 'include "state-schema"; $r | briefs_read_start($l; $d; $n)'; }
+MARK="[$(RR briefs-read "lane $D1 60/61")]"
+eq "briefs_read_start reads c from the label's row for that digest and that n" 60 "$(brf "$MARK" lane "$D1" 61)"
+eq "  ... and 0 for another digest" 0 "$(brf "$MARK" lane "$D2" 61)"
+eq "  ... another n" 0 "$(brf "$MARK" lane "$D1" 99)"
+eq "  ... another label" 0 "$(brf "$MARK" other "$D1" 61)"
+eq "  ... or no row" 0 "$(brf '[]' lane "$D1" 61)"
 
 echo "== rule_grants =="
 # under_grant <row-json> <answer-json> [<jq patch over the row's rule_view>]: the
@@ -653,5 +887,35 @@ bash "$WR" "${RM[@]}" --state-file "$T/hold.json" > /dev/null 2> "$T/err"; rc=$?
 eq "a write changing a section another writer owns is refused" 65 "$rc"
 grep -q 'Holds section changes only through state-hold.sh' "$T/err" && ok "  ... by the owner check" || bad "  ... by the owner check" "$(cat "$T/err")"
 eq "  ... and no key changed" "$SNAP" "$(session_snapshot "$SW")"
+
+echo "== question identities, times, old entries' escalation =="
+sj() { jq -nc -L "$HERE" "include \"state-schema\"; $1"; }
+eq "identity: one pattern, a decision id of 1 to 20 digits" "true|true|false|false" \
+    "$(sj '["w1/1", "work-on.w1_x/12345678901234567890", "w1/123456789012345678901", "-w1/2"] | map(test("^" + re_identity + "$")) | map(tostring) | join("|")' | jq -r .)"
+eq "identity: d_identity reads it from a question source" "w1/000000000002|" \
+    "$(sj '[{source: "question w1/000000000002 [20260926T070000Z report 3.1]"}, {source: "worker w1 [20260926T070000Z report 3.1]"}] | map(d_identity) | join("|")' | jq -r .)"
+eq "time_key: raise and record times as instants, a fraction after its whole second, an unreadable one last" \
+    '["2026-09-26T06:00:00Z","2026-09-26T06:00Z","2026-09-26T06:00:00.5Z","2026-09-26T06:00:01Z","soon"]' \
+    "$(sj '["soon", "2026-09-26T06:00:01Z", "2026-09-26T06:00:00.5Z", "2026-09-26T06:00:00Z", "2026-09-26T06:00Z"] | sort_by(time_key, .)')"
+eq "age_minutes: whole minutes since, null when the time doesn't read" "[90,null,null]" \
+    "$(sj '["2026-09-26T06:00Z", "", null] | map(age_minutes("2026-09-26T07:30:30Z" | strptime("%Y-%m-%dT%H:%M:%SZ") | mktime))')"
+# An entry with no identity keeps the checks it was escalated under.
+probs() { jq -nc -L "$HERE" --argjson e "$1" --arg t "${2:-a person}" "include \"state-schema\"; \$e | escalation_problems(\$t) | length"; }
+eq "escalation_problems: an old entry passing the old checks passes" 0 "$(probs "$(entry 1 coordinator-verdict "$ESC")")"
+for k in recommendation reason context problem grounds; do
+    M_BLANK="$ESC + {$k: \" \"}"
+    eq "escalation_problems: an old entry with a blank $k fails, as before" true "$(probs "$(entry 1 coordinator-verdict "$M_BLANK")" | jq '. > 0')"
+done
+M_REC_LATER="$ESC + {recommendation: \"ship later\"}"
+eq "escalation_problems: an old entry whose recommendation isn't an option fails" true "$(probs "$(entry 1 coordinator-verdict "$M_REC_LATER")" | jq '. > 0')"
+M_OPT_UNEXPLAINED="$ESC + {options: \"keep option d and ship\nswitch to option c -- versions pin\"}"
+eq "escalation_problems: an old entry with an option unexplained fails" true "$(probs "$(entry 1 coordinator-verdict "$M_OPT_UNEXPLAINED")" | jq '. > 0')"
+eq "escalation_problems: an old entry for another target fails" true "$(probs "$(entry 1 coordinator-verdict "$ESC")" "coordinator ws" | jq '. > 0')"
+# Built outside the command substitutions: bash 3.2 mis-parses an escaped
+# quote inside "$(cmd "...")" written inline.
+HELD_OK="$ESC + {source: \"question w1/000000000002 [20260926T070000Z report 3.1]\", options: \"\", recommendation: \"\", context: \"\", grounds: \"changes-scope\"}"
+HELD_BAD="$ESC + {source: \"question w1/000000000002 [20260926T070000Z report 3.1]\", grounds: \"scope\"}"
+eq "escalation_problems: a held entry needs only its pass-up ground and target" "0|true" \
+    "$(probs "$(entry 1 coordinator-verdict "$HELD_OK")")|$(probs "$(entry 1 coordinator-verdict "$HELD_BAD")" | jq '. > 0')"
 
 done_tests state-schema

@@ -1,0 +1,1 @@
+{"schema_version":"shirabe-dashboard/v1","schema_revision":1,"kind":"error","read_at":"<read_at>","visibility":"full","code":"unknown_name","message":"no session named \"execute-nothing\" is among this host's sessions"}

@@ -1,0 +1,278 @@
+template	state	category	wait_json	reason	agent_option
+skills/deliver/koto-templates/deliver.md	confirm	marked	[{"kind":"next-instruction"}]		
+skills/deliver/koto-templates/deliver.md	done	listed		terminal	
+skills/deliver/koto-templates/deliver.md	done_error	not-waiting			
+skills/deliver/koto-templates/deliver.md	done_stopped	listed		terminal	
+skills/deliver/koto-templates/deliver.md	execute_absent	not-waiting			
+skills/deliver/koto-templates/deliver.md	execute_lost	not-waiting			
+skills/deliver/koto-templates/deliver.md	execute_returned	not-waiting			
+skills/deliver/koto-templates/deliver.md	execute_run	marked	[{"kind":"session","sessions":["execute-{{TOPIC}}"]}]		
+skills/deliver/koto-templates/deliver.md	executed_check	not-waiting			
+skills/deliver/koto-templates/deliver.md	isolation_check	not-waiting			
+skills/deliver/koto-templates/deliver.md	merged_check	not-waiting			
+skills/deliver/koto-templates/deliver.md	mode_route	not-waiting			
+skills/deliver/koto-templates/deliver.md	open_request	not-waiting			
+skills/deliver/koto-templates/deliver.md	scope_absent	not-waiting			
+skills/deliver/koto-templates/deliver.md	scope_run	marked	[{"kind":"session","sessions":["scope-{{TOPIC}}"]}]		
+skills/deliver/koto-templates/deliver.md	scoped_check	not-waiting			
+skills/execute/koto-templates/execute.md	ci_monitor	not-waiting			
+skills/execute/koto-templates/execute.md	claim_check	not-waiting			
+skills/execute/koto-templates/execute.md	decide_first	not-waiting			
+skills/execute/koto-templates/execute.md	done	not-waiting			
+skills/execute/koto-templates/execute.md	done_blocked	listed		terminal	
+skills/execute/koto-templates/execute.md	done_waiting	listed		terminal	
+skills/execute/koto-templates/execute.md	drift_facts	not-waiting			
+skills/execute/koto-templates/execute.md	escalate	not-waiting			
+skills/execute/koto-templates/execute.md	escalate_dirty_merge_state	not-waiting			
+skills/execute/koto-templates/execute.md	escalate_parked	not-waiting			
+skills/execute/koto-templates/execute.md	escalate_upstream_drift	not-waiting			
+skills/execute/koto-templates/execute.md	merge_attempt	not-waiting			
+skills/execute/koto-templates/execute.md	merge_confirm	not-waiting			
+skills/execute/koto-templates/execute.md	merge_readiness	not-waiting			
+skills/execute/koto-templates/execute.md	merge_route	marked	[{"kind":"checks","checks":["ci"],"ref":"context:home_pr"}]		
+skills/execute/koto-templates/execute.md	merged	not-waiting			
+skills/execute/koto-templates/execute.md	orchestrator_setup	not-waiting			
+skills/execute/koto-templates/execute.md	park_own	not-waiting			
+skills/execute/koto-templates/execute.md	paused_for_review	listed		terminal	
+skills/execute/koto-templates/execute.md	plan_completion	marked	[{"kind":"checks","checks":["ci"],"ref":"context:home_pr"}]		
+skills/execute/koto-templates/execute.md	pr_finalization	not-waiting			
+skills/execute/koto-templates/execute.md	ready_awaiting_merge	listed		terminal	
+skills/execute/koto-templates/execute.md	settled_branch_record	not-waiting			
+skills/execute/koto-templates/execute.md	spawn_and_await	marked	[{"kind":"session","children":true}]		
+skills/execute/koto-templates/execute.md	waiting_record	not-waiting			
+skills/execute/koto-templates/execute.md	worktree_discipline_check	not-waiting			
+skills/execute/koto-templates/execute.md	worktree_sync	not-waiting			
+skills/execute/koto-templates/execute.md	write_set_record	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	coord_loop	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	coord_merge_confirm	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	coord_setup	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	coord_verdict	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	done_blocked	listed		terminal	
+skills/execute/koto-templates/execute-coordinated.md	done_error	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	merged	not-waiting			
+skills/execute/koto-templates/execute-coordinated.md	paused_awaiting_merges	listed		terminal	
+skills/execute/koto-templates/execute-coordinated.md	ready_awaiting_merge	listed		terminal	
+skills/work-on/koto-templates/work-on.md	analysis	not-waiting			
+skills/work-on/koto-templates/work-on.md	cascade_entry	not-waiting			
+skills/work-on/koto-templates/work-on.md	cascade_run	not-waiting			
+skills/work-on/koto-templates/work-on.md	changed_paths_record	not-waiting			
+skills/work-on/koto-templates/work-on.md	check_exit	not-waiting			
+skills/work-on/koto-templates/work-on.md	ci_monitor	marked	[{"kind":"checks","checks":["ci"],"ref":"context:pr_url"}]		
+skills/work-on/koto-templates/work-on.md	ci_pass_counting	not-waiting			
+skills/work-on/koto-templates/work-on.md	context_injection	not-waiting			
+skills/work-on/koto-templates/work-on.md	decide_first	not-waiting			
+skills/work-on/koto-templates/work-on.md	deferral_approval	not-waiting			
+skills/work-on/koto-templates/work-on.md	done	listed		terminal	
+skills/work-on/koto-templates/work-on.md	done_already_complete	not-waiting			
+skills/work-on/koto-templates/work-on.md	done_blocked	listed		terminal	
+skills/work-on/koto-templates/work-on.md	done_waiting	listed		terminal	
+skills/work-on/koto-templates/work-on.md	entry	not-waiting			
+skills/work-on/koto-templates/work-on.md	finalization	not-waiting			
+skills/work-on/koto-templates/work-on.md	fix_determination	not-waiting			
+skills/work-on/koto-templates/work-on.md	hosted_record	marked	[{"kind":"checks","checks":["hosted-of-record"],"ref":"context:pr_url"}]		
+skills/work-on/koto-templates/work-on.md	implementation	not-waiting			
+skills/work-on/koto-templates/work-on.md	introspection	not-waiting			
+skills/work-on/koto-templates/work-on.md	issue_type_routing	not-waiting			
+skills/work-on/koto-templates/work-on.md	light_review	not-waiting			
+skills/work-on/koto-templates/work-on.md	offload_arm_preloaded	not-waiting			
+skills/work-on/koto-templates/work-on.md	offload_arm_withheld	not-waiting			
+skills/work-on/koto-templates/work-on.md	offload_canary	not-waiting			
+skills/work-on/koto-templates/work-on.md	pass_counting	not-waiting			
+skills/work-on/koto-templates/work-on.md	plan_context_injection	not-waiting			
+skills/work-on/koto-templates/work-on.md	plan_validation	not-waiting			
+skills/work-on/koto-templates/work-on.md	post_research_validation	not-waiting			
+skills/work-on/koto-templates/work-on.md	pr_creation	not-waiting			
+skills/work-on/koto-templates/work-on.md	pr_precheck	not-waiting			
+skills/work-on/koto-templates/work-on.md	probe_arm_far	not-waiting			
+skills/work-on/koto-templates/work-on.md	probe_arm_far_redeliver	not-waiting			
+skills/work-on/koto-templates/work-on.md	probe_arm_near	not-waiting			
+skills/work-on/koto-templates/work-on.md	probe_draw	not-waiting			
+skills/work-on/koto-templates/work-on.md	probe_near	not-waiting			
+skills/work-on/koto-templates/work-on.md	qa_validation	not-waiting			
+skills/work-on/koto-templates/work-on.md	release_issue	not-waiting			
+skills/work-on/koto-templates/work-on.md	reproduce	not-waiting			
+skills/work-on/koto-templates/work-on.md	research	not-waiting			
+skills/work-on/koto-templates/work-on.md	result_check	not-waiting			
+skills/work-on/koto-templates/work-on.md	result_report	not-waiting			
+skills/work-on/koto-templates/work-on.md	resume_waiting	marked	[{"kind":"need","needs":["context:decide_question"]}]		
+skills/work-on/koto-templates/work-on.md	review	not-waiting			
+skills/work-on/koto-templates/work-on.md	review_level_check	not-waiting			
+skills/work-on/koto-templates/work-on.md	scrutiny	not-waiting			
+skills/work-on/koto-templates/work-on.md	setup_free_form	not-waiting			
+skills/work-on/koto-templates/work-on.md	setup_issue_backed	not-waiting			
+skills/work-on/koto-templates/work-on.md	setup_plan_backed	not-waiting			
+skills/work-on/koto-templates/work-on.md	skipped_due_to_dep_failure	not-waiting			
+skills/work-on/koto-templates/work-on.md	staleness_check	not-waiting			
+skills/work-on/koto-templates/work-on.md	take_issue	not-waiting			
+skills/work-on/koto-templates/work-on.md	take_issue_write	not-waiting			
+skills/work-on/koto-templates/work-on.md	task_validation	not-waiting			
+skills/work-on/koto-templates/work-on.md	validation_exit	not-waiting			
+skills/work-on/koto-templates/work-on.md	verification	not-waiting			
+skills/work-on/koto-templates/work-on.md	verification_deferred	not-waiting			
+skills/work-on/koto-templates/work-on.md	verification_hosted	not-waiting			
+skills/work-on/koto-templates/work-on.md	verification_plan	marked	[{"kind":"next-instruction"}]		
+skills/work-on/koto-templates/work-on.md	verification_ready	marked	[{"kind":"next-instruction"}]		
+skills/work-on/koto-templates/work-on.md	waiting_record	not-waiting			
+skills/scope/koto-templates/scope.md	bail	marked	[{"kind":"next-instruction"}]		
+skills/scope/koto-templates/scope.md	branch_check	not-waiting			
+skills/scope/koto-templates/scope.md	chain_proposal	marked	[{"kind":"next-instruction"}]		
+skills/scope/koto-templates/scope.md	check_exit	not-waiting			
+skills/scope/koto-templates/scope.md	cleanup_abandonment	not-waiting			
+skills/scope/koto-templates/scope.md	cleanup_full_run	not-waiting			
+skills/scope/koto-templates/scope.md	cleanup_re_evaluation	not-waiting			
+skills/scope/koto-templates/scope.md	decide_first	not-waiting			
+skills/scope/koto-templates/scope.md	discovery	not-waiting			
+skills/scope/koto-templates/scope.md	done_abandonment	not-waiting			
+skills/scope/koto-templates/scope.md	done_cancelled	not-waiting			
+skills/scope/koto-templates/scope.md	done_error	not-waiting			
+skills/scope/koto-templates/scope.md	done_executed	not-waiting			
+skills/scope/koto-templates/scope.md	done_full_run	not-waiting			
+skills/scope/koto-templates/scope.md	done_re_evaluation	not-waiting			
+skills/scope/koto-templates/scope.md	done_refused	not-waiting			
+skills/scope/koto-templates/scope.md	done_republished	not-waiting			
+skills/scope/koto-templates/scope.md	done_waiting	listed		terminal	
+skills/scope/koto-templates/scope.md	executed_report	not-waiting			
+skills/scope/koto-templates/scope.md	exit_abandonment	not-waiting			
+skills/scope/koto-templates/scope.md	exit_full_run	not-waiting			
+skills/scope/koto-templates/scope.md	exit_re_evaluation	not-waiting			
+skills/scope/koto-templates/scope.md	finalize	not-waiting			
+skills/scope/koto-templates/scope.md	fold	not-waiting			
+skills/scope/koto-templates/scope.md	full_run_blocked	not-waiting			
+skills/scope/koto-templates/scope.md	hop_brief	not-waiting			
+skills/scope/koto-templates/scope.md	hop_design	not-waiting			
+skills/scope/koto-templates/scope.md	hop_plan	not-waiting			
+skills/scope/koto-templates/scope.md	hop_prd	not-waiting			
+skills/scope/koto-templates/scope.md	hop_select	not-waiting			
+skills/scope/koto-templates/scope.md	intake	not-waiting			
+skills/scope/koto-templates/scope.md	publish_abandonment	not-waiting			
+skills/scope/koto-templates/scope.md	publish_full_run	not-waiting			
+skills/scope/koto-templates/scope.md	publish_re_evaluation	not-waiting			
+skills/scope/koto-templates/scope.md	republish	not-waiting			
+skills/scope/koto-templates/scope.md	republish_record	not-waiting			
+skills/scope/koto-templates/scope.md	resume_boundary	marked	[{"kind":"next-instruction"}]		
+skills/scope/koto-templates/scope.md	resume_draft	marked	[{"kind":"next-instruction"}]		
+skills/scope/koto-templates/scope.md	resume_exit_set	marked	[{"kind":"next-instruction"}]		
+skills/scope/koto-templates/scope.md	resume_malformed	marked	[{"kind":"next-instruction"}]		
+skills/scope/koto-templates/scope.md	resume_route	not-waiting			
+skills/scope/koto-templates/scope.md	resume_stale	marked	[{"kind":"next-instruction"}]		
+skills/scope/koto-templates/scope.md	setup	not-waiting			
+skills/scope/koto-templates/scope.md	waiting_record	not-waiting			
+koto-templates/skill-session.md	abandoned	not-waiting			
+koto-templates/skill-session.md	done	not-waiting			
+koto-templates/skill-session.md	open	listed		never-ticked	4
+skills/coordinate/koto-templates/coordinate.md	align_call	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	ask_up	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	checks_facts	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	checks_notify	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	classify_report	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_answer	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_apply	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_carry	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_evidence	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_next	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_open	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_raise	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_redirect	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_redirect_send	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_reply	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_reply_send	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_take	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_verdict	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_withdraw	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	decision_withdraw_send	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	deferral_dispose	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	destroy	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	director_hold	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	dispatch	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	dispatch_check	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	done	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	done_declined	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	done_handed_over	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	done_not_active	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	done_stopped	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	done_succeeded	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	escalate	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	escalate_send	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	failure	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	finding_ask	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	finding_close	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	finding_facts	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	finding_open	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	finding_trace	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	goal_fit	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	land	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	land_merge	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	leg_pick	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	leg_spent	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	merge_confirm	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	merged_facts	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	milestone_reopen	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	milestone_verdict	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	off_path_facts	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	origin_hold	marked	[{"kind":"need","needs":["context:origin_question"]}]		
+skills/coordinate/koto-templates/coordinate.md	pick	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	pick_facts	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	posture_ask	marked	[{"kind":"next-instruction"}]		
+skills/coordinate/koto-templates/coordinate.md	predecessor_carry	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	quiet_check	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	rebrief	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	rebrief_record	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	reconcile	marked	[{"kind":"next-instruction"}]		
+skills/coordinate/koto-templates/coordinate.md	reconcile_pass	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	record	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	record_conflict	marked	[{"kind":"next-instruction"}]		
+skills/coordinate/koto-templates/coordinate.md	record_find	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	record_open	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	release_milestone	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	release_roadmap_declined	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	release_roadmap_handed_over	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	release_roadmap_stopped	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	report_facts	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	report_link	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	report_questions	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	resume_read	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_blocked	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_close	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_close_step	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_hand_back	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_held_blocked	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_held_check	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_held_close	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_held_take	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	roadmap_status	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	rotation_end	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	start	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	start_posture	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	status_message	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	surface	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	surface_check	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	take_milestone	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	take_milestone_write	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	take_report	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	take_roadmap	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	take_roadmap_write	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	teardown	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	teardown_confirm	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	teardown_defect	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	teardown_handoff	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	verified_confirm	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	verify	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	verify_board	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	wait	marked	[{"kind":"event","event":"a worker's message, a request leg resolving, a tracked pull request's checks finishing, or a person's word","signal":{"kind":"watcher","name":"wait-watch"}}]		3
+skills/coordinate/koto-templates/coordinate.md	wait_leg	marked	[{"kind":"event","event":"the request leg being watched resolving","signal":{"kind":"watcher","name":"wait-watch"}}]		3
+koto-templates/doc-criteria/brief-rs-011.md	done	not-waiting			
+koto-templates/doc-criteria/brief-rs-011.md	grade	not-waiting			
+koto-templates/doc-criteria/brief-rs-012.md	done	not-waiting			
+koto-templates/doc-criteria/brief-rs-012.md	grade	not-waiting			
+koto-templates/doc-criteria/brief-rs-073.md	done	not-waiting			
+koto-templates/doc-criteria/brief-rs-073.md	grade	not-waiting			
+koto-templates/doc-criteria/design-rs-009.md	done	not-waiting			
+koto-templates/doc-criteria/design-rs-009.md	grade	not-waiting			
+koto-templates/doc-criteria/prd-rs-009.md	done	not-waiting			
+koto-templates/doc-criteria/prd-rs-009.md	grade	not-waiting			
+koto-templates/doc-criteria/prd-rs-013.md	done	not-waiting			
+koto-templates/doc-criteria/prd-rs-013.md	grade	not-waiting			
+koto-templates/doc-criteria/roadmap-rs-073.md	done	not-waiting			
+koto-templates/doc-criteria/roadmap-rs-073.md	grade	not-waiting			
+koto-templates/doc-criteria/strategy-rs-074.md	done	not-waiting			
+koto-templates/doc-criteria/strategy-rs-074.md	grade	not-waiting			

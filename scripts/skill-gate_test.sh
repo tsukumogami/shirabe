@@ -6,15 +6,20 @@
 # scripts/check-skill.sh and a stand-in scripts/lib/script-cases.py, and the
 # skills alpha, beta and gamma. Each stand-in appends `check-skill <args>` or
 # `script-cases <args>` to the file STUB_RECORD names and exits with the code
-# STUB_FAIL gives its first argument (`alpha=1 --all=1`), 0 otherwise. Each
-# case is one commit on top of a shared base, and the copied gate runs with
-# SKILL_GATE_BASE set to that base.
+# STUB_FAIL gives its first argument (`alpha=1 --all=1`), 0 otherwise; the
+# check-skill.sh stand-in adds ` part=<value>` when SKILL_GATE_PART reaches
+# it. The script-cases.py stand-in adds ` SHIRABE_BIN=tree` when SHIRABE_BIN
+# names an executable .../target/release/shirabe, and ` SHIRABE_BIN=<value>`
+# for any other value. Each case is one commit on top of a shared base, and
+# the copied gate runs with SKILL_GATE_BASE set to that base.
 #
 # Covers: the skills a change selects, each once and in full; each shared
 # path, alone and with a skill; the paths that select nothing; a deleted and
 # a renamed skill; the failure list; each refused base; the empty base; and
-# --list. Nothing here runs a real check, so it needs git and python3, and no
-# koto, yq or network.
+# --list; and SKILL_GATE_PART's two parts and its refusal; and the tree's
+# shirabe that script-cases --all gets (shirabe#2264), built by a fake cargo
+# that records its call. Nothing here runs a real check or a real build, so
+# it needs git and python3, and no koto, cargo, yq or network.
 #
 # Usage: bash scripts/skill-gate_test.sh
 #        /bin/bash scripts/skill-gate_test.sh   (macOS: the bash 3.2 floor)
@@ -56,7 +61,15 @@ cp "$GATE" "$REPO/scripts/skill-gate.sh" || exit 1
 
 cat >"$REPO/scripts/check-skill.sh" <<'STUB'
 #!/usr/bin/env bash
-printf 'check-skill %s\n' "$*" >>"$STUB_RECORD"
+printf 'check-skill %s%s\n' "$*" "${SKILL_GATE_PART:+ part=$SKILL_GATE_PART}" >>"$STUB_RECORD"
+if [ "${1-}" = --list ]; then
+    # The suites the real script would list: the file STUB_SUITES/<skill>.
+    [ -n "${STUB_SUITES:-}" ] && [ -f "$STUB_SUITES/$2" ] && cat "$STUB_SUITES/$2"
+    for want in ${STUB_FAIL:-}; do
+        [ "${want%%=*}" = "--list:$2" ] && exit "${want#*=}"
+    done
+    exit 0
+fi
 for want in ${STUB_FAIL:-}; do
     if [ "${want%%=*}" = "${1-}" ]; then
         exit "${want#*=}"
@@ -68,8 +81,15 @@ STUB
 cat >"$REPO/scripts/lib/script-cases.py" <<'STUB'
 import os, sys
 args = sys.argv[1:]
+line = "script-cases " + " ".join(args)
+shirabe_bin = os.environ.get("SHIRABE_BIN", "")
+if shirabe_bin:
+    if shirabe_bin.endswith("/target/release/shirabe") and os.access(shirabe_bin, os.X_OK):
+        line += " SHIRABE_BIN=tree"
+    else:
+        line += " SHIRABE_BIN=" + shirabe_bin
 with open(os.environ["STUB_RECORD"], "a") as fh:
-    fh.write("script-cases " + " ".join(args) + "\n")
+    fh.write(line + "\n")
 for want in os.environ.get("STUB_FAIL", "").split():
     key, _, code = want.partition("=")
     if args and key == args[0]:
@@ -164,6 +184,11 @@ not_in() {
 }
 
 export SKILL_GATE_BASE STUB_FAIL
+# A part from the caller's environment would change every record below, and
+# so would a SHIRABE_BIN, which check-skill.sh exports to the suites it runs.
+unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS SHIRABE_BIN
+# And a step summary: with one, the suites part lists the skipped suites.
+unset GITHUB_STEP_SUMMARY
 
 # -- skill selection ----------------------------------------------------------
 
@@ -301,6 +326,308 @@ for args in "--bogus" "--list --list" "alpha"; do
     run_gate $args
     expect "the argument list [$args] is a usage error" 2 "" "usage: scripts/skill-gate.sh [--list]"
 done
+
+# -- SKILL_GATE_PART ----------------------------------------------------------
+
+commit_case edit:skills/alpha/SKILL.md edit:skills/beta/x.md edit:scripts/check-handoff.sh
+SKILL_GATE_PART=suites
+export SKILL_GATE_PART
+run_gate
+expect "the suites part checks each skill with the part passed through, and no script cases" 0 \
+    "check-skill alpha part=suites|check-skill beta part=suites" "skill-gate: 2 of 2 checks passed"
+run_gate --list
+expect "  ... and --list leaves script-cases --all out, asking each skill for its suites and running none" 0 \
+    "check-skill --list alpha part=suites|check-skill --list beta part=suites" "check-skill beta"
+not_in "  ... in the listing too" "script-cases"
+
+SKILL_GATE_PART=checks
+run_gate
+expect "the checks part checks each skill with the part passed through, then every script case" 0 \
+    "check-skill alpha part=checks|check-skill beta part=checks|script-cases --all" "skill-gate: 3 of 3 checks passed"
+
+unset SKILL_GATE_BASE
+SKILL_GATE_PART=suites
+run_gate
+expect "with no base, the suites part has nothing to check" 0 "" "skill-gate: nothing to check"
+SKILL_GATE_PART=checks
+run_gate
+expect "with no base, the checks part runs every script case" 0 "script-cases --all"
+SKILL_GATE_BASE=$BASE
+export SKILL_GATE_BASE
+
+for bad in all SUITES " suites" "suites,checks"; do
+    SKILL_GATE_PART=$bad
+    run_gate
+    expect "SKILL_GATE_PART [$bad] is refused before anything runs" 2 "" \
+        "skill-gate: SKILL_GATE_PART must be suites or checks (or unset)"
+done
+unset SKILL_GATE_PART
+
+# -- the suites part's path table (scripts/ci/skill-paths.tsv) ----------------
+
+# The suites part is the one Linux runner of a skill's suites, so it also
+# selects a skill when a changed path matches the skill's row: the path
+# filter of the workflow that used to run those suites. These cases run on a
+# second base that holds a table, two suites and the summary table's writer.
+# alpha and beta have rows, gamma has none, and `gone` is a row for a skill
+# the tree doesn't have.
+OLD_BASE=$BASE
+g checkout -q --detach "$BASE" || exit 1
+mkdir -p "$REPO/scripts/ci" "$REPO/skills/gamma/scripts"
+printf '# skill\trunner\tjobs\tpaths\nalpha\t-\tw/a\tskills/alpha/**,scripts/lib/**,Cargo.lock\nbeta\tscripts/wrap.sh --suite\tw/b\tscripts/lib/**,docs/guide.md\ngone\t-\tw/g\tscripts/lib/**\n' \
+    >"$REPO/scripts/ci/skill-paths.tsv"
+printf 'true\n' >"$REPO/skills/alpha/scripts/a_test.sh"
+printf 'true\n' >"$REPO/skills/gamma/scripts/g_test.sh"
+cp "$HERE/lib/suite-run.sh" "$HERE/lib/suite-skip.sh" "$REPO/scripts/lib/" || exit 1
+g add -A || exit 1
+g commit -q -m "base with a path table" || exit 1
+BASE=$(g rev-parse HEAD) || exit 1
+SKILL_GATE_BASE=$BASE
+SUITES_DIR="$T/stub-suites"
+mkdir -p "$SUITES_DIR"
+printf 'check-skill: a line that is not a suite\nskills/alpha/scripts/a_test.sh\n' >"$SUITES_DIR/alpha"
+printf 'skills/gamma/scripts/g_test.sh\n' >"$SUITES_DIR/gamma"
+export STUB_SUITES="$SUITES_DIR"
+
+SKILL_GATE_PART=suites
+export SKILL_GATE_PART
+commit_case edit:scripts/lib/new.py
+run_gate
+expect "suites part: a change under scripts/lib/ selects every skill whose row has scripts/lib/** and that the tree has" 0 \
+    "check-skill alpha part=suites|check-skill beta part=suites" "skill-gate: 2 of 2 checks passed"
+run_gate --list
+want=$(printf 'check-skill alpha\nskills/alpha/scripts/a_test.sh\ncheck-skill beta')
+if [ "$RC" = 0 ] && [ "$OUT" = "$want" ]; then
+    pass "  ... and --list prints each selected skill's suites under its line, and only suites"
+else
+    fail "  ... and --list prints each selected skill's suites under its line, and only suites" "rc=$RC output: $OUT"
+fi
+SKILL_GATE_PART=checks
+run_gate
+expect "checks part: the same change selects no skill by the table, and runs every script case" 0 \
+    "script-cases --all" "skill-gate: 1 of 1 checks passed"
+run_gate --list
+if [ "$RC" = 0 ] && [ "$OUT" = "script-cases --all" ] && [ ! -s "$RECORD" ]; then
+    pass "  ... and its --list names no skill and asks none for its suites"
+else
+    fail "  ... and its --list names no skill and asks none for its suites" "rc=$RC record=$(record) output: $OUT"
+fi
+unset SKILL_GATE_PART
+run_gate
+expect "no part: the table is not read either" 0 "script-cases --all"
+SKILL_GATE_PART=suites
+export SKILL_GATE_PART
+
+commit_case edit:Cargo.lock
+run_gate
+expect "suites part: a path outside skills/ and scripts/ on one row selects that skill alone" 0 \
+    "check-skill alpha part=suites"
+commit_case edit:docs/guide.md edit:skills/gamma/x.md
+run_gate
+expect "suites part: a row's path and a skill with no row are both selected, each once" 0 \
+    "check-skill beta part=suites|check-skill gamma part=suites"
+commit_case edit:skills/alpha/SKILL.md
+run_gate
+expect "suites part: a path both rules select runs the skill once" 0 "check-skill alpha part=suites"
+commit_case edit:docs/other.md
+run_gate
+expect "suites part: a path on no row and under no skill selects nothing" 0 "" "skill-gate: nothing to check"
+
+# The table itself changed: every row's skill, whatever else changed.
+commit_case edit:docs/other.md
+printf '# a comment more\n' >>"$REPO/scripts/ci/skill-paths.tsv"
+g add -A && g commit -q --amend -m case || exit 1
+run_gate
+expect "suites part: a change to the table selects every row's skill" 0 \
+    "check-skill alpha part=suites|check-skill beta part=suites"
+
+# A last row with no newline after it is still read.
+commit_case edit:docs/other.md
+printf '# skill\trunner\tjobs\tpaths\nalpha\t-\tw/a\tskills/alpha/**\ngone\t-\tw/g\tscripts/lib/**\nbeta\t-\tw/b\tdocs/guide.md' \
+    >"$REPO/scripts/ci/skill-paths.tsv"
+g add -A && g commit -q --amend -m case || exit 1
+run_gate
+if [ "$(tail -c 1 "$REPO/scripts/ci/skill-paths.tsv")" = "d" ]; then
+    expect "suites part: a last row with no newline after it is read like any other" 0 \
+        "check-skill alpha part=suites|check-skill beta part=suites"
+else
+    fail "suites part: a last row with no newline after it" "the fixture's table ends with a newline"
+fi
+
+# A row that can't be read ends the run rather than dropping a skill.
+commit_case edit:scripts/ci/skill-paths.tsv
+run_gate
+expect "suites part: a malformed row is refused, naming its line" 2 "" \
+    "scripts/ci/skill-paths.tsv:5 is not a row of skill, runner, jobs and paths"
+
+# The step summary: this job's share of every unselected skill's suites, as
+# skipped. beta has no suite and alpha is selected, so gamma's is the one row.
+SUMMARY="$T/step-summary.md"
+commit_case edit:skills/alpha/SKILL.md
+: >"$SUMMARY"
+export GITHUB_STEP_SUMMARY="$SUMMARY"
+run_gate
+expect "suites part, with a step summary: the unselected skills are asked for their suites" 0 \
+    "check-skill alpha part=suites|check-skill --list gamma part=suites" \
+    "1 suites of skills the change does not reach are listed as skipped"
+if grep -qxF '| skills/gamma/scripts/g_test.sh | skipped | - | - |' "$SUMMARY" \
+    && grep -qxF '| suite | result | seconds | disabled |' "$SUMMARY" && ! grep -q 'a_test.sh' "$SUMMARY"; then
+    pass "  ... and the summary lists them as skipped, the selected skill's suites left to its own table"
+else
+    fail "  ... and the summary lists them as skipped, the selected skill's suites left to its own table" "$(cat "$SUMMARY")"
+fi
+commit_case edit:docs/other.md
+: >"$SUMMARY"
+run_gate
+expect "suites part, nothing selected: every skill's suites are listed as skipped" 0 \
+    "check-skill --list alpha part=suites|check-skill --list gamma part=suites" "skill-gate: nothing to check"
+if [ "$(grep -c '| skipped |' "$SUMMARY")" = 2 ]; then
+    pass "  ... both of them"
+else
+    fail "  ... both of them" "$(cat "$SUMMARY")"
+fi
+STUB_FAIL="--list:gamma=3"
+run_gate
+expect "suites part: a skill whose suites can't be listed ends the run" 2 \
+    "check-skill --list alpha part=suites|check-skill --list gamma part=suites" \
+    "check-skill.sh --list gamma exited 3"
+STUB_FAIL=""
+SKILL_GATE_PART=checks
+: >"$SUMMARY"
+commit_case edit:skills/alpha/SKILL.md
+run_gate
+expect "checks part, with a step summary: no suite is listed" 0 "check-skill alpha part=checks"
+[ ! -s "$SUMMARY" ] || fail "  ... but the summary was written" "$(cat "$SUMMARY")"
+unset GITHUB_STEP_SUMMARY SKILL_GATE_PART STUB_SUITES
+BASE=$OLD_BASE
+SKILL_GATE_BASE=$BASE
+
+# -- the tree's shirabe for script-cases --all (shirabe#2264) -----------------
+
+# The cases that run `shirabe question` look for SHIRABE_BIN, then
+# target/release/shirabe, then PATH. Before the fix only check-skill.sh built
+# the tree's binary, so a change that selected no skill ran every case
+# against whatever shirabe was on PATH. A tree is shirabe's source when it
+# has crates/shirabe/Cargo.toml; the fake cargo records its call and leaves
+# an executable target/release/shirabe in the directory it runs in, or, with
+# CARGO_FAIL=1, exits 1 and leaves nothing.
+CARGO_BIN="$T/cargo-bin"
+mkdir -p "$CARGO_BIN"
+cat >"$CARGO_BIN/cargo" <<'STUB'
+#!/bin/sh
+printf 'cargo %s\n' "$*" >>"$STUB_RECORD"
+if [ "${CARGO_FAIL:-}" = 1 ]; then
+    exit 1
+fi
+mkdir -p target/release
+printf '#!/bin/sh\nexit 0\n' >target/release/shirabe
+chmod +x target/release/shirabe
+STUB
+chmod +x "$CARGO_BIN/cargo"
+
+# run_gate_cargo [args...]: run_gate with the fake cargo first on PATH.
+run_gate_cargo() {
+    : >"$RECORD"
+    OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" PATH="$CARGO_BIN:$PATH" "$BASH_BIN" scripts/skill-gate.sh "$@" 2>&1)
+    RC=$?
+}
+
+BUILD="cargo build --release --locked -p shirabe"
+SKILL_GATE_BASE=$BASE STUB_FAIL=""
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+run_gate_cargo
+expect "a scripts-only change builds the tree's shirabe once and hands script cases SHIRABE_BIN" 0 \
+    "$BUILD|script-cases --all SHIRABE_BIN=tree" "skill-gate: 1 of 1 checks passed"
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+SKILL_GATE_BASE=""
+run_gate_cargo
+expect "an empty base builds the tree's shirabe and hands script cases SHIRABE_BIN" 0 \
+    "$BUILD|script-cases --all SHIRABE_BIN=tree"
+SKILL_GATE_BASE=$BASE
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh edit:skills/beta/x.md
+run_gate_cargo
+expect "a skill and a script change checks the skill, builds once, then hands script cases SHIRABE_BIN" 0 \
+    "check-skill beta|$BUILD|script-cases --all SHIRABE_BIN=tree" "skill-gate: 2 of 2 checks passed"
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+mkdir -p "$REPO/target/release"
+printf '#!/bin/sh\nexit 0\n' >"$REPO/target/release/shirabe"
+chmod +x "$REPO/target/release/shirabe"
+touch -t 200001010000 "$REPO/crates/shirabe/Cargo.toml"
+run_gate_cargo
+expect "a tree build newer than the crates is used as SHIRABE_BIN with no build" 0 \
+    "script-cases --all SHIRABE_BIN=tree"
+touch -t 200001010000 "$REPO/target/release/shirabe"
+touch "$REPO/crates/shirabe/Cargo.toml"
+run_gate_cargo
+expect "a tree build older than the crates is rebuilt before script cases get SHIRABE_BIN" 0 \
+    "$BUILD|script-cases --all SHIRABE_BIN=tree"
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+mkdir -p "$T/preset"
+printf '#!/bin/sh\nexit 0\n' >"$T/preset/shirabe"
+chmod +x "$T/preset/shirabe"
+: >"$RECORD"
+OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" SHIRABE_BIN="$T/preset/shirabe" PATH="$CARGO_BIN:$PATH" \
+    "$BASH_BIN" scripts/skill-gate.sh 2>&1)
+RC=$?
+expect "a preset executable SHIRABE_BIN reaches script cases as it is, with no build" 0 \
+    "script-cases --all SHIRABE_BIN=$T/preset/shirabe"
+
+: >"$RECORD"
+OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" CARGO_FAIL=1 PATH="$CARGO_BIN:$PATH" \
+    "$BASH_BIN" scripts/skill-gate.sh 2>&1)
+RC=$?
+expect "a failed build still runs script cases, without SHIRABE_BIN, and says the build failed" 0 \
+    "$BUILD|script-cases --all" "skill-gate: the build of shirabe failed" "skill-gate: 1 of 1 checks passed"
+
+commit_case edit:scripts/check-handoff.sh
+run_gate_cargo
+expect "a tree with no crates/shirabe/Cargo.toml builds nothing and sets no SHIRABE_BIN" 0 \
+    "script-cases --all"
+
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh edit:skills/beta/x.md
+SKILL_GATE_PART=suites
+export SKILL_GATE_PART
+run_gate_cargo
+expect "the suites part, with no script cases, builds nothing" 0 "check-skill beta part=suites"
+unset SKILL_GATE_PART
+run_gate_cargo --list
+expect "--list builds nothing" 0 "" "script-cases --all"
+
+# -- a temporary directory lost mid-run (shirabe#2229) ------------------------
+
+# Unchecked, the change list was written into a directory that was gone, the
+# loop over it read nothing, the plan came back empty, and the gate said it
+# had nothing to check and exited 0 on a change that touches a skill. The
+# seam: a mktemp that hands out a known directory, and a git that removes it
+# on the `diff --name-only` call -- the first write into it -- and then runs
+# the real git. Every other git call goes straight to the real one.
+REAL_GIT=$(command -v git)
+VANISH="$T/vanish-scratch"
+VANISH_BIN="$T/vanish-bin"
+mkdir -p "$VANISH_BIN"
+printf '#!/bin/sh\nmkdir -p "%s" || exit 1\necho "%s"\n' "$VANISH" "$VANISH" >"$VANISH_BIN/mktemp"
+printf '#!/bin/sh\ncase " $* " in\n    *" diff --name-only "*) rm -rf "%s" ;;\nesac\nexec "%s" "$@"\n' "$VANISH" "$REAL_GIT" >"$VANISH_BIN/git"
+chmod +x "$VANISH_BIN/mktemp" "$VANISH_BIN/git"
+commit_case edit:skills/alpha/SKILL.md
+SKILL_GATE_BASE=$BASE STUB_FAIL=""
+: >"$RECORD"
+OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" PATH="$VANISH_BIN:$PATH" "$BASH_BIN" scripts/skill-gate.sh 2>&1)
+RC=$?
+if [ "$RC" = 2 ]; then
+    pass "a temporary directory lost mid-run is an environment error (2)"
+else
+    fail "a temporary directory lost mid-run exited $RC, expected 2" "output: $OUT"
+fi
+case "$OUT" in
+    *"is gone or unreadable"*) pass "  ... that names the cause" ;;
+    *) fail "  ... that names the cause" "output: $OUT" ;;
+esac
+not_in "  ... and never prints skill-gate: nothing to check" "skill-gate: nothing to check"
 
 echo ""
 echo "Results: $PASSED passed, $FAILED failed"

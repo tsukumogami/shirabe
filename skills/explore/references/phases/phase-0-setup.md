@@ -44,8 +44,11 @@ when the branch exists.
 If already on a `docs/<topic>` branch, skip to Step 0.2.
 
 Otherwise:
-- Derive topic from `$ARGUMENTS` (issue title or provided topic string)
-- Convert to kebab-case: `docs/<topic>`
+- Derive topic from `$ARGUMENTS` (issue title, or the author's topic as
+  `${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md` says: a slug used as given,
+  or a short kebab-case slug the agent picks from the description) and name
+  it on the first line of output
+- The branch is `docs/<topic>`
 - Create from latest main and switch to it
 - Confirm you're on the correct branch
 
@@ -56,8 +59,11 @@ Open the session now, after the branch exists and before anything is written:
 on `main` before Step 0.1 would make every later attach refuse.
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open explore <topic>
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open explore <topic> [--koto-leg <request-id>:explore]
 ```
+
+Pass `--koto-leg` only when the invocation carried one (see "Answering a
+Caller's Leg" in SKILL.md), with its value unchanged.
 
 `open` attaches to a live `explore-<topic>` (an interrupted run, whose keys the
 resume rows read), replaces a finished one (a fresh run), or creates it. A

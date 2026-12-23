@@ -36,13 +36,24 @@
 #     chain lists only its
 #     root, so with each listing taking 0.75 s (a remote store) it finishes
 #     well inside koto's 30-second action limit.
+# And the bounded walk (shirabe#1548): with no flag the output is the
+#     unbounded walk's alone; --back-to stops at the first run that started
+#     at or before its minute, with no hop when S's own start is; --deadline
+#     0 makes one hop a call, and --from resumes each cursor to the unbounded
+#     walk's start, through a member whose name holds `_` and `.`; the seen
+#     list and the 1024-run cap hold across a resume; on a chain whose clock
+#     ran back, a bounded walk prints the earliest start it met, across a
+#     resume too, while the unbounded walk's output is unchanged; and a
+#     cursor for another session, or whose hops, start, earliest start,
+#     member or seen list is wrong, is refused with 64, each case named by
+#     its rule, as are a bad --back-to and --deadline.
 #
 # Every session lives in a scratch HOME and KOTO_HOME (koto-test-guard.sh
 # clears every KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME first).
 # Each fixture's created_at values are rewritten to fixed times once koto has
 # written everything, so the starts read as distinct minutes.
 #
-# Needs koto and jq; SKIPs (exit 0) without koto, which CI asserts first.
+# Needs koto and jq; skips itself (exit 87) without koto, which CI asserts first.
 # On a koto without init --supersede (the entry floor among them) no run can
 # take another over: there it runs only the cases with no takeover in them and
 # prints a left-out line naming the cases of each block it leaves out
@@ -53,7 +64,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the chain cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the chain cases did not run"
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/coord-log-chain.XXXXXX") || exit 1
@@ -206,6 +217,19 @@ stamp older-carry 2026-07-22T00:00:00.000Z
 stamp newer-carry 2026-07-23T00:00:00.000Z
 stamp both-links 2026-07-24T00:00:00.000Z
 check_chain "of several carried runs, the newest" 2026-07-23T00:00:00.000Z both-links
+
+echo "== a member joined to the run it carried (coord/predecessor) =="
+# coordinate-open.sh's join: chain/parent and coord/predecessor name the run
+# it carried, and its one dispatched-by link is its route, another scope's
+# run, which the walk doesn't follow.
+open join-head && open join-mid
+printf '%s' join-head | koto context add join-mid coord/predecessor
+printf '%s' join-head | koto context add join-mid chain/parent
+carry join-mid parent-coord
+cancel join-head
+stamp join-head 2026-07-25T00:00:00.000Z
+stamp join-mid 2026-07-26T00:00:00.000Z
+check_chain "a member joined by coord/predecessor reaches the run it carried, not its route" 2026-07-25T00:00:00.000Z join-mid
 
 echo "== runs written before the relation, linked only by dispatched-by =="
 L1=coordinate-legacy-20260801T000000Z L2=coordinate-legacy-20260802T000000Z L3=coordinate-legacy-20260803T000000Z
@@ -394,6 +418,133 @@ if needs_takeover "a link the manifest holds is followed with the listing hidden
     else
         fail "a 40-member chain on 0.75 s listings finishes inside koto's limit" "took ${TOOK} s and returned [$GOT]; a koto action running it would have timed out after 30 seconds"
     fi
+fi
+
+echo "== a bounded walk: --back-to, --deadline and --from (shirabe#1548) =="
+# A five-run chain of takeovers, a day apart: bw-0 on 2026-11-01 to bw-4 on
+# 2026-11-05. The fourth run's name, bw_3.c, holds a `_` and a `.`, as koto
+# lets a session name hold, so the resume loop below hands back a cursor whose
+# member and seen list hold one. koto refuses a name that starts with a digit,
+# so a cursor naming one is refused below.
+if needs_takeover "--back-to stops early and at zero hops; --deadline 0 and --from resume hop by hop to the unbounded walk's start, through a member named with an underscore and a dot; the earliest start met is held across resumes; the cycle and 1024-run rules across resumes; a bad cursor is refused; no flag changes nothing"; then
+    open bw-0 && takeover bw-1 bw-0 && takeover bw-2 bw-1 && takeover bw_3.c bw-2 && takeover bw-4 bw_3.c
+    i=0
+    for m in bw-0 bw-1 bw-2 bw_3.c bw-4; do stamp "$m" "2026-11-0$((i + 1))T00:00:00.000Z"; i=$((i + 1)); done
+    walk() { bash "$CL" chain-start --session "$@" 2>"$T/chain.err"; }
+
+    OUT=$(walk bw-4); RC=$?
+    eq "with no flag, the walk prints the first run's start alone, as before" "0|2026-11-01T00:00:00.000Z|1|" \
+        "$RC|$OUT|$(walk bw-4 | wc -l | tr -d ' ')|$(cat "$T/chain.err")"
+
+    OUT=$(walk bw-4 --back-to 2026-11-03T12:00Z); RC=$?
+    eq "--back-to stops at the first run that started at or before its minute" "0 2026-11-03T00:00:00.000Z" "$RC $OUT"
+    OUT=$(walk bw-4 --back-to 2026-11-03T00:00:59.999Z); RC=$?
+    eq "  ... a start in the same minute is at it" "0 2026-11-03T00:00:00.000Z" "$RC $OUT"
+    OUT=$(walk bw-4 --back-to 2026-11-05T00:00Z); RC=$?
+    eq "--back-to at S's own start's minute makes no hop" "0 2026-11-05T00:00:00.000Z" "$RC $OUT"
+    OUT=$(walk bw-4 --back-to 2026-10-01T00:00Z); RC=$?
+    eq "--back-to before the whole chain walks all of it" "0 2026-11-01T00:00:00.000Z" "$RC $OUT"
+
+    # One hop a call: each call prints a cursor the next resumes from, until
+    # the call that finds no run before the one it holds.
+    CURS=()
+    OUT=$(walk bw-4 --deadline 0); RC=$?
+    n=1
+    while [ "$RC" = 3 ] && [ "$n" -lt 10 ]; do
+        CURS+=("${OUT#partial }")
+        OUT=$(walk bw-4 --deadline 0 --from "${OUT#partial }"); RC=$?
+        n=$((n + 1))
+    done
+    eq "--deadline 0 and --from walk hop by hop to the unbounded walk's start" "0 2026-11-01T00:00:00.000Z" "$RC $OUT"
+    eq "  ... one hop a call, four calls stopped and a fifth that ends" "5 1 2 3 4" "$n $(for c in "${CURS[@]}"; do printf '%s ' "${c%% *}"; done | sed 's/ $//')"
+    eq "  ... the first cursor naming the member it reached, underscore and dot and all" \
+        "1 2026-11-04T00:00:00.000Z 2026-11-04T00:00:00.000Z bw_3.c bw-4 bw_3.c" "${CURS[0]}"
+    eq "  ... the cursor naming the hops, the start, the earliest start, the member and the runs seen" \
+        "2 2026-11-03T00:00:00.000Z 2026-11-03T00:00:00.000Z bw-2 bw-4 bw_3.c bw-2" "${CURS[1]}"
+    OUT=$(walk bw-4 --deadline 0 --back-to 2026-11-03T00:00Z --from "${CURS[0]}"); RC=$?
+    eq "--back-to holds on a resumed walk, ending it before the deadline is asked" "0 2026-11-03T00:00:00.000Z" "$RC $OUT"
+    OUT=$(walk bw-4 --back-to 2026-11-03T00:00Z --from "${CURS[1]}"); RC=$?
+    eq "  ... and a resume already at its bound makes no hop" "0 2026-11-03T00:00:00.000Z" "$RC $OUT"
+    # The seen list carries across a resume: bw-2's predecessor bw-1 is in it.
+    OUT=$(walk bw-4 --from "2 2026-11-03T00:00:00.000Z 2026-11-03T00:00:00.000Z bw-2 bw-4 bw-1 bw-2"); RC=$?
+    eq "a run the resumed walk has seen ends it, as in one call" "0 2026-11-03T00:00:00.000Z" "$RC $OUT"
+    LIST=bw-4 i=1
+    while [ "$i" -lt 1024 ]; do LIST="$LIST x$i"; i=$((i + 1)); done
+    OUT=$(walk bw-4 --from "1024 2026-11-02T00:00:00.000Z 2026-11-02T00:00:00.000Z bw-1 $LIST bw-1"); RC=$?
+    eq "a resumed walk at 1024 runs stops there, short of bw-0" "0 2026-11-02T00:00:00.000Z" "$RC $OUT"
+
+    # Each refusal names the rule the cursor breaks: "<rule>|<session>|<cursor>".
+    C=2026-11-03T00:00:00.000Z
+    for bad in "a seen list not starting at the session walked|bw_3.c|${CURS[1]}" \
+               "a hop count over 1024|bw-4|1025 $C $C bw-2 bw-4 bw_3.c bw-2" \
+               "a hop count that isn't the seen list's length|bw-4|3 $C $C bw-2 bw-4 bw_3.c bw-2" \
+               "a member that isn't the last run seen|bw-4|2 $C $C bw_3.c bw-4 bw_3.c bw-2" \
+               "a hop count with a leading zero|bw-4|02 $C $C bw-2 bw-4 bw_3.c bw-2" \
+               "a run seen twice|bw-4|2 $C $C bw-2 bw-4 bw-2 bw-2" \
+               "a start that isn't a time|bw-4|2 yesterday $C bw-2 bw-4 bw_3.c bw-2" \
+               "an earliest start that isn't a time|bw-4|2 $C yesterday bw-2 bw-4 bw_3.c bw-2" \
+               "a trailing space|bw-4|2 $C $C bw-2 bw-4 bw_3.c bw-2 " \
+               "a name koto can't hold|bw-4|2 $C $C bw-2 bw-4 b\$w bw-2" \
+               "a name starting with a dot|bw-4|2 $C $C bw-2 bw-4 .bw3 bw-2" \
+               "a name starting with a digit, which koto refuses|bw-4|2 $C $C bw-2 bw-4 3bw bw-2" \
+               "a start that isn't the member's own created_at|bw-4|2 2026-11-04T00:00:00.000Z 2026-11-04T00:00:00.000Z bw-2 bw-4 bw_3.c bw-2" \
+               "an earliest start after the start|bw-4|2 $C 2026-11-04T00:00:00.000Z bw-2 bw-4 bw_3.c bw-2" \
+               "no hop made and an earliest start other than the start|bw-4|0 2026-11-05T00:00:00.000Z 2026-11-04T00:00:00.000Z bw-4 bw-4"; do
+        rule=${bad%%|*} rest=${bad#*|}
+        walk "${rest%%|*}" --from "${rest#*|}" > /dev/null; RC=$?
+        eq "a cursor with $rule is refused" 64 "$RC"
+    done
+    walk bw-4 --back-to yesterday > /dev/null; eq "a --back-to that isn't a time is refused" 64 $?
+    walk bw-4 --deadline -1 > /dev/null; eq "a --deadline that isn't a whole number is refused" 64 $?
+
+    # A clock that ran back: sk-1 started before sk-0, the run it took over.
+    # The bounded walk holds the earliest start it met, 11-08, not the last,
+    # sk-0's 11-10, which the unbounded walk still prints, and it holds it
+    # across a resume.
+    open sk-0 && takeover sk-1 sk-0 && takeover sk-2 sk-1
+    stamp sk-0 2026-11-10T00:00:00.000Z
+    stamp sk-1 2026-11-08T00:00:00.000Z
+    stamp sk-2 2026-11-12T00:00:00.000Z
+    OUT=$(walk sk-2); RC=$?
+    eq "with no flag, a chain whose clock ran back prints its last run's start, as before" "0 2026-11-10T00:00:00.000Z" "$RC $OUT"
+    OUT=$(walk sk-2 --back-to 2026-11-07T00:00Z); RC=$?
+    eq "--back-to prints the earliest start the walk met" "0 2026-11-08T00:00:00.000Z" "$RC $OUT"
+    OUT=$(walk sk-2 --back-to 2026-11-09T00:00Z); RC=$?
+    eq "  ... and stops at it once that is at or before the bound" "0 2026-11-08T00:00:00.000Z" "$RC $OUT"
+    OUT=$(walk sk-2 --back-to 2026-11-07T00:00Z --deadline 0); RC=$?
+    OUT=$(walk sk-2 --back-to 2026-11-07T00:00Z --deadline 0 --from "${OUT#partial }"); RC=$?
+    eq "  ... the cursor keeping it past a later start" \
+        "3 2 2026-11-10T00:00:00.000Z 2026-11-08T00:00:00.000Z sk-0 sk-2 sk-1 sk-0" "$RC ${OUT#partial }"
+    OUT=$(walk sk-2 --back-to 2026-11-07T00:00Z --from "${OUT#partial }"); RC=$?
+    eq "  ... and the resume printing it" "0 2026-11-08T00:00:00.000Z" "$RC $OUT"
+fi
+
+echo "== chain-start --id: the first run's header session_id =="
+# --id prints the header session_id of the run the walk ends at in place of
+# its created_at; the walk is the same, and the other flags work with it.
+sid() { head -1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r '.session_id // empty'; }
+idwalk() { bash "$CL" chain-start --session "$@" --id 2>"$T/chain.err"; }
+HEAD_ID=$(sid head-run)
+[ -n "$HEAD_ID" ] && pass "koto writes a session_id in the run's header" || fail "koto writes a session_id in the run's header" "head-run's header has none"
+OUT=$(idwalk mid-run); RC=$?
+eq "--id from a carried restart prints the carried run's header session_id" "0 $HEAD_ID" "$RC $OUT"
+OUT=$(idwalk mid-run --back-to 2026-06-01T00:00Z); RC=$?
+eq "  ... and with --back-to before the chain, the same" "0 $HEAD_ID" "$RC $OUT"
+OUT=$(idwalk rot-new); RC=$?
+eq "--id from a run that is its own chain start prints its own header session_id" "0 $(sid rot-new)" "$RC $OUT"
+if needs_takeover "--id from a successor prints the first run's header session_id, and from the first run its own"; then
+    open id-a && takeover id-b id-a
+    stamp id-a 2026-12-01T00:00:00.000Z
+    stamp id-b 2026-12-02T00:00:00.000Z
+    A_SID=$(sid id-a)
+    [ -n "$A_SID" ] && [ "$A_SID" != "$(sid id-b)" ] && pass "the two runs carry distinct header session_ids" \
+        || fail "the two runs carry distinct header session_ids" "[$A_SID] [$(sid id-b)]"
+    OUT=$(idwalk id-b); RC=$?
+    eq "--id from the successor prints the first run's header session_id" "0 $A_SID" "$RC $OUT"
+    OUT=$(idwalk id-a); RC=$?
+    eq "--id from the first run prints its own" "0 $A_SID" "$RC $OUT"
+    OUT=$(bash "$CL" chain-start --session id-b 2>"$T/chain.err"); RC=$?
+    eq "without --id the walk still prints the first run's created_at" "0 2026-12-01T00:00:00.000Z" "$RC $OUT"
 fi
 
 echo "== reads that fail =="

@@ -7,7 +7,11 @@
 # existed reads and checks exactly as it did (no pending field anywhere, the
 # same gaps); a pending worker passes the gate while a live worker neither told
 # nor pending holds it with not-told; told passes; a cleared address holds on
-# every live worker again; a merged holding needs neither; a missing worker
+# every live worker again; a merged holding whose worker has finished (its
+# Claude jobs stopped, or its leg resolved) needs neither, while one with a
+# Verified head and no pull request whose worker is live, or not seen to have
+# finished, is a live holding held by not-told and no-next-step (shirabe#2080);
+# a missing worker
 # (niwa listed no instance for it) passes the gate too, the read naming it
 # missing, and a record with no missing row printing no missing field; and
 # state-schema.jq refusing a record that holds one worker as both told and
@@ -25,19 +29,73 @@
 # and for a stale digest; not listed for a matching row, nor when record/host
 # names no brief (the read's fields as before) or a file that can't be read;
 # one gap of two briefs when one is taken; the brief never edited.
+# And the report brief-unrecorded, which holds nothing: a run a dispatcher
+# started whose record/host names no brief passes the gate with no gap and
+# prints the report, its fix naming the --host write and the intake, how to
+# find the path when the opener line carried no --brief, and that it is a
+# report; a briefs: key clears it, and a run with no dispatched-by link, or
+# reporting to a person, gets none.
+# And unseen owner answers, from a shirabe stand-in printing a `question
+# pending` listing (testdata/handover-unseen/): none listed, the read's fields
+# are as before; one listed, the read prints it under unseen with the
+# question's identity and the answer to mark seen, and nothing else changes;
+# --check never runs the listing and exits as it does without the answer; a
+# listing that fails, or prints no unseen list, gives unseen_error and no
+# unseen, and holds nothing.
+# And the questions open at the run (koto decisions open --at, through
+# state-decision.sh --open-questions): none open, the read's fields are as
+# before and the gate passes; one addressed here with no entry is printed
+# under open_questions with its raiser and age (one the run raised to a person
+# is not), holds the gate as question-unhandled, and --check lists it with its
+# age; a listing koto can't read stops the gate (2).
+# And the misbehavior findings this run opened (misbehavior.sh read --owed, one
+# search of the host's issues): none found, no findings field and no gap; a
+# search that fails holds the gate as findings-unread, its fix naming the
+# error. The owed steps themselves are covered in findings-owed_test.sh.
 #
 # Usage: bash skills/coordinate/scripts/state-handover_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 RH="$HERE/state-handover.sh"
+# shirabe question pending is a stand-in printing UNSEEN_FIXTURE, logging each
+# call; UNSEEN_EXIT makes it fail. Every read in this suite goes through it, so
+# no case depends on the host's shirabe.
+UNSEEN_DIR="$HERE/testdata/handover-unseen"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/none.json" UNSEEN_EXIT=0 UNSEEN_CALLS="$T/shirabe.calls"
+cat > "$T/shirabe-stand-in" <<'STANDIN'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$UNSEEN_CALLS"
+case "$1 $2" in
+    "question pending") ;;
+    *) echo "shirabe stand-in: unexpected call: $*" >&2; exit 2 ;;
+esac
+if [ "$UNSEEN_EXIT" != 0 ]; then echo "koto refused: store locked" >&2; exit "$UNSEEN_EXIT"; fi
+cat "$UNSEEN_FIXTURE"
+STANDIN
+chmod +x "$T/shirabe-stand-in"
+export SHIRABE_BIN="$T/shirabe-stand-in"
 
 SR=coordinate-roadmap-plugin-system-20260926T070000Z
 export RS_SESSION=$SR
 RM=(--scope roadmap --name plugin-system --repo "$REPO")
+# Claude jobs are read under DC_CLAUDE_HOME (dispatch-common.sh), never the
+# host's real ones; a case that needs a worker's job seeds its own.
+EMPTY_CLAUDE_HOME="$T/claude-empty"
+mkdir -p "$EMPTY_CLAUDE_HOME/jobs"
+export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
+# A seeded job's listing row comes from a stub `claude agents --json --all`
+# that lists nothing, never the host's real CLI.
+printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/claude-cli"
+chmod +x "$T/claude-cli"
+export DC_CLAUDE_CLI="$T/claude-cli"
+job() { # job <id> <session name> <state>: a Claude job under DC_CLAUDE_HOME
+    mkdir -p "$DC_CLAUDE_HOME/jobs/$1"
+    jq -nc --arg n "$2" --arg s "$3" '{name: $n, state: $s}' > "$DC_CLAUDE_HOME/jobs/$1/state.json"
+}
 
 # row <key> <value>: a Run row.
 row() { jq -nc --arg k "$1" --arg v "$2" '{key: $k, value: $v, set_by: "lane-v1", set: "2026-09-26T08:00Z"}'; }
@@ -98,7 +156,103 @@ echo "== clear =="
 seed "$(record '[]')"
 gate; eq "a new address with no told or pending row holds on every live worker" "1 not-told worker-f2,not-told worker-f3" "$G"
 seed "$(record '[]' | jq -c --arg s "$SHA_HEAD" '.holdings[1].verified_head = $s | .holdings[1].pull_request = ""')"
-gate; eq "a merged holding needs neither told nor pending" "1 not-told worker-f2" "$G"
+J3=c3c3c3c3 H3=0000ccc3
+job "$J3" "worker_f3-$H3" done
+gate; eq "a merged holding whose worker has stopped needs neither told nor pending" "1 not-told worker-f2" "$G"
+rm -rf "$DC_CLAUDE_HOME/jobs/$J3"
+
+echo "== a verified head and no pull request, its worker live (shirabe#2080) =="
+# A worker that continues its unit past a merged pull request keeps the
+# Verified head of that merge and a blank Pull request cell until it links
+# the next one. Only a worker that has finished makes that pair merged and
+# waiting for its teardown.
+export DC_CLAUDE_HOME="$T/claude-live"
+H3=0000ddd3
+job d3d3d3d3 "worker_f3-$H3" working
+gate; eq "a live worker with a verified head and no pull request holds the gate with not-told" \
+    "1 not-told worker-f2,not-told worker-f3" "$G"
+H=$(bash "$RH" "${RM[@]}" 2>"$T/err")
+eq "  ... and the read lists it among the live workers" "worker-f2 worker-f3" \
+    "$(printf '%s' "$H" | jq -r '[.workers[].worker] | join(" ")')"
+seed "$(record '[]' | jq -c --arg s "$SHA_HEAD" '.holdings[1].verified_head = $s | .holdings[1].pull_request = ""
+    | .work = [.work[0]]')"
+gate; eq "  ... with no Work row it raises no-next-step too" \
+    "1 no-next-step Feature 3,not-told worker-f2,not-told worker-f3" "$G"
+export DC_CLAUDE_HOME="$T/claude-none"
+mkdir -p "$DC_CLAUDE_HOME/jobs"
+seed "$(record '[]' | jq -c --arg s "$SHA_HEAD" '.holdings[1].verified_head = $s | .holdings[1].pull_request = ""')"
+gate; eq "a worker with no job seen here is not known to have finished: not-told" \
+    "1 not-told worker-f2,not-told worker-f3" "$G"
+REQ=req-2080
+leg_rec() { record '[]' | jq -c --arg s "$SHA_HEAD" --arg r "$REQ" '.holdings[1].verified_head = $s | .holdings[1].pull_request = ""
+    | .holdings[1].return_path = "leg \($r):deliver"'; }
+mkdir -p "$KOTO_STORE/requests"
+jq -nc '{legs: {deliver: {disposition: "open", bound_child: "w"}}}' > "$KOTO_STORE/requests/$REQ.json"
+seed "$(leg_rec)"
+gate; eq "a leg-bound worker whose leg is still open holds the gate with not-told" \
+    "1 not-told worker-f2,not-told worker-f3" "$G"
+jq -nc '{legs: {deliver: {disposition: "resolved", result_source: "promoted", result: {status: "success"}}}}' > "$KOTO_STORE/requests/$REQ.json"
+seed "$(leg_rec)"
+gate; eq "  ... and once its leg is resolved it is merged and waiting for teardown" "1 not-told worker-f2" "$G"
+rm -f "$KOTO_STORE/requests/$REQ.json"
+export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
+
+
+echo "== a message-path worker gone from niwa, or paired by its kept identity =="
+# On the message path a merged holding's worker has finished when niwa's
+# listing no longer shows it (worker-join.sh wj_liveness reads it gone), or
+# when the Claude jobs paired with it by its kept session name are all
+# finished, whatever a job matching its topic reads. A listing that shows it,
+# or one that can't be read, leaves it live. Run from a niwa workspace made
+# here, the listing the testdata/niwa stand-in's.
+HWS="$T/ws-handover"
+mkdir -p "$HWS/.niwa" && : > "$HWS/.niwa/workspace.toml"
+HWS=$(cd -P "$HWS" && pwd -P)
+export DC_CLAUDE_HOME="$T/claude-gone"
+mkdir -p "$DC_CLAUDE_HOME/jobs"
+hrow() { jq -nc --arg s "$1" '{name: ("ws+" + $s), session_name: $s, path: "/p"}'; }
+printf '%s\n' "$(hrow worker_f2-''0000aaa2)" | jq -sc . > "$T/h-listing.json"
+printf '%s\n' "$(hrow worker_f2-''0000aaa2)" "$(hrow worker_f3-''0000aaa3)" | jq -sc . > "$T/h-listing-both.json"
+# keep_f3_id: worker-f3 keeps the session name renamed-0000eee3 beside its
+# holding, in the record's holdings key as a write with --identity leaves it.
+keep_f3_id() {
+    koto context get "$SR" record/holdings \
+        | jq -c 'map(if .worker == "worker-f3" then . + {identity: {session_name: "renamed-0000eee3"}} else . end)' \
+        | koto context add "$SR" record/holdings
+}
+merged_rec() { record '[]' | jq -c --arg s "$SHA_HEAD" '.holdings[1].verified_head = $s | .holdings[1].pull_request = ""'; }
+# hgate <listing file>: the gate from the workspace, as gate prints it.
+hgate() {
+    (cd "$HWS" && NIWA_LISTING=$1 bash "$RH" "${RM[@]}" --check >/dev/null 2>"$T/gate")
+    G="$? $(awk '/^  [^:]*: / { sub(/^  /, ""); sub(/: .*/, ""); printf "%s%s", s, $0; s = "," }' "$T/gate")"
+    echo "     gate: $G"
+}
+seed "$(merged_rec)"
+hgate "$T/h-listing.json"
+eq "a merged message-path worker niwa no longer lists has finished" "1 not-told worker-f2" "$G"
+hgate "$T/h-listing-both.json"
+eq "  ... one niwa still lists, with no job seen here, is live" "1 not-told worker-f2,not-told worker-f3" "$G"
+hgate ""
+eq "  ... and one whose listing can't be read is live" "1 not-told worker-f2,not-told worker-f3" "$G"
+job f3f3f3f3 renamed-0000eee3 done
+job f4f4f4f4 worker_f3-''0000eee4 working
+seed "$(merged_rec)"
+keep_f3_id
+hgate "$T/h-listing-both.json"
+eq "a merged worker whose job paired by its kept session name finished has finished, a topic match running notwithstanding" \
+    "1 not-told worker-f2" "$G"
+seed "$(merged_rec)"
+hgate "$T/h-listing-both.json"
+eq "  ... with no kept identity the topic's running job keeps it live" "1 not-told worker-f2,not-told worker-f3" "$G"
+rm -rf "$DC_CLAUDE_HOME/jobs/""f4f4f4f4"
+seed "$(merged_rec | jq -c '.holdings[1].return_path = "leg req-gone:deliver"')"
+keep_f3_id
+jq -nc '{legs: {deliver: {disposition: "open", bound_child: "w"}}}' > "$KOTO_STORE/requests/req-gone.json"
+hgate "$T/h-listing.json"
+eq "a leg-bound row still reads its leg: open, it is live whatever niwa and its job say" \
+    "1 not-told worker-f2,not-told worker-f3" "$G"
+rm -f "$KOTO_STORE/requests/req-gone.json"
+export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
 
 echo "== rule rows =="
 EVENTS='[{"standing":"s1","kind":"pause","on":"Feature 3","until":"lifted","what":"hold the third lane","owner":"the human","relayed_by":"","set":"2026-09-26T08:00Z"},
@@ -162,6 +316,29 @@ done
 seed "$(with_rt "director at coord-lead" | jq -c '.standing = [{standing: "s1", kind: "rule", on: "", until: "", what: "Report to coord-leader.", owner: "", relayed_by: "", set: "2026-09-26T08:00Z", source: "inferred"}]')"
 gate; eq "  ... a row naming a longer name holding it doesn't" "1 reports-to-unsourced" "$G"
 
+echo "== brief-unrecorded =="
+# A run dispatched by a coordinator (a dispatched-by link to its reports-to
+# address) whose record/host names no brief gets a report line, which holds
+# nothing: the gate's exit and its gaps are as they were.
+seed "$(with_rt "director at coord-lead")"
+printf '{}' | koto context add "$SR" koto/links/dispatched-by/coord-lead
+gate; eq "a dispatched run with no briefs: host key passes the gate, listing no gap" "0 " "$G"
+grep -qF 'state-handover: report, holds nothing: brief-unrecorded: record the brief this run was dispatched with: state-stored-set.sh --host briefs:<label>' "$T/gate" \
+    && ok "  ... and prints the brief-unrecorded report with its fix" || bad "  ... and prints the brief-unrecorded report with its fix" "$(cat "$T/gate")"
+grep -qF 'when it has none, ask whoever dispatched you for the file' "$T/gate" \
+    && ok "  ... its fix covering an opener line with no --brief" || bad "  ... its fix covering an opener line with no --brief" "$(cat "$T/gate")"
+grep -qF 'this is a report and holds nothing' "$T/gate" && ! grep -q 'gap.*brief-unrecorded' "$T/gate" \
+    && ok "  ... calling itself a report, never a gap" || bad "  ... calling itself a report, never a gap" "$(cat "$T/gate")"
+eq "  ... the read carries it as reports" "brief-unrecorded" "$(bash "$RH" "${RM[@]}" 2>/dev/null | jq -r '[(.reports // [])[].report] | join(",")')"
+printf '%s' '{"briefs:worker": "/srv/briefs/worker.md"}' | koto context add "$SR" record/host
+gate; grep -qF 'brief-unrecorded' "$T/gate" && bad "  ... a briefs: host key clears it" "$(cat "$T/gate")" || ok "  ... a briefs: host key clears it"
+koto context remove "$SR" koto/links/dispatched-by/coord-lead
+seed "$(with_rt "director at coord-lead")"
+bash "$RH" "${RM[@]}" --check >/dev/null 2>"$T/gate"
+grep -qF 'brief-unrecorded' "$T/gate" && bad "  ... a run with no dispatched-by link gets none" "$(cat "$T/gate")" || ok "  ... a run with no dispatched-by link gets none"
+seed "$(record "$told_both")"
+eq "  ... nor does one reporting to a person: the read has no reports field" "null" "$(bash "$RH" "${RM[@]}" 2>/dev/null | jq -c '.reports')"
+
 echo "== brief-unread =="
 # The design's Decision 10: a brief record/host names, whose digest no Run
 # briefs row carries, holds the gate until the intake takes it.
@@ -198,6 +375,79 @@ gate; eq "  ... and a brief whose file can't be read raises no gap" "0 " "$G"
 cmp -s <(printf '# Brief: lane\n\n## Decisions already made\n\n- Keep one lane per feature.\n') "$BRIEF" \
     && ok "  ... no read edited the brief" || bad "  ... no read edited the brief" "$(cat "$BRIEF")"
 
+echo "== unseen owner answers =="
+OLDKEYS="arguments briefs cap coordinator friction gaps holds host reports_to role rules standing told work workers"
+seed "$(record "$told_both")"
+: > "$UNSEEN_CALLS"
+H0=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "a listing with nothing unseen: the read prints" 0 $?
+eq "  ... with the fields as before, no unseen key" "$OLDKEYS" "$(printf '%s' "$H0" | jq -r 'keys | join(" ")')"
+eq "  ... the listing read in the run's session" "question pending --in $SR" "$(cat "$UNSEEN_CALLS")"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/one.json"
+H1=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "one owner answer unseen: the read prints" 0 $?
+eq "  ... it in a field of its own, with the question's identity and the answer to mark seen" \
+    "dfff1914-r/7 coordinate-roadmap-plugin-system-20260926T070000Z:12 loader-pin Pin v2.1.0." \
+    "$(printf '%s' "$H1" | jq -r '.unseen[] | "\(.identity) \(.answer) \(.label) \(.text)"')"
+eq "  ... each with the listing's fields" "answer id identity label question reading session text time" \
+    "$(printf '%s' "$H1" | jq -r '.unseen[0] | keys | join(" ")')"
+eq "  ... and everything else as the read without it" "$(printf '%s' "$H0" | jq -cS .)" "$(printf '%s' "$H1" | jq -cS 'del(.unseen)')"
+: > "$UNSEEN_CALLS"
+gate; eq "  ... the gate exits as it does without it: an unseen answer holds nothing" "0 " "$G"
+eq "  ... and --check never runs the listing" "" "$(cat "$UNSEEN_CALLS")"
+seed "$(record "[$(row told worker-f2)]")"
+gate; eq "  ... a gap still holds the gate beside it, as before" "1 not-told worker-f3" "$G"
+seed "$(record "$told_both")"
+export UNSEEN_EXIT=4
+H2=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "a listing that fails: the read still prints" 0 $?
+eq "  ... no unseen key, and unseen_error naming the failure" "null|shirabe question pending failed: koto refused: store locked" \
+    "$(printf '%s' "$H2" | jq -r '"\(.unseen)|\(.unseen_error)"')"
+eq "  ... and no gap from it" "[]" "$(printf '%s' "$H2" | jq -c .gaps)"
+gate; eq "  ... the gate passes as before" "0 " "$G"
+export UNSEEN_EXIT=0 UNSEEN_FIXTURE="$UNSEEN_DIR/no-list.json"
+H3=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "a listing with no unseen list (an older shirabe): the read prints" 0 $?
+eq "  ... unseen_error, never an empty list" "null|shirabe question pending printed no unseen list" \
+    "$(printf '%s' "$H3" | jq -r '"\(.unseen)|\(.unseen_error | sub(": .*$"; ""))"')"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/none.json"
+
+echo "== questions open at the run =="
+# open/<SR>.json: what koto decisions open --at <the run's session> lists.
+QO=0a1b2c3d-c/000000000004
+koto_open() { mkdir -p "$KOTO_STORE/decisions/open"; printf '%s' "$1" > "$KOTO_STORE/decisions/open/$SR.json"; }
+seed "$(record "$told_both")"
+H=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "no question open: the read prints" 0 $?
+eq "  ... with the fields as before, no open_questions key" "$OLDKEYS" "$(printf '%s' "$H" | jq -r 'keys | join(" ")')"
+gate; eq "  ... and the gate passes" "0 " "$G"
+seed "$(record "$told_both")"
+koto_open "{\"at\":\"$SR\",\"questions\":[
+  {\"identity\":\"$QO\",\"session\":\"deliver-feat-2\",\"time\":\"2026-09-26T06:30:00Z\",\"addressee\":{\"kind\":\"session\",\"name\":\"$SR\"}},
+  {\"identity\":\"w9-0000/000000000009\",\"session\":\"$SR\",\"time\":\"2026-09-26T05:00:00Z\",\"addressee\":{\"kind\":\"person\",\"name\":\"owner\"}}],\"v\":1}"
+H=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "a question addressed here with no entry: the read prints" 0 $?
+eq "  ... it under open_questions, with its raiser, no entry and an age" "$QO deliver-feat-2 null false yes" \
+    "$(printf '%s' "$H" | jq -r '.open_questions[] | "\(.identity) \(.raiser) \(.decision) \(.handled) \(if .age_minutes > 0 then "yes" else "no" end)"')"
+eq "  ... not one this run raised to a person" 1 "$(printf '%s' "$H" | jq '.open_questions | length')"
+eq "  ... and the gap question-unhandled" "question-unhandled $QO" "$(printf '%s' "$H" | jq -r '[.gaps[].gap] | join(",")')"
+gate; eq "the gate holds on it" "1 question-unhandled $QO" "$G"
+grep -q "^state-handover: open question $QO from deliver-feat-2, open [0-9]* min: no entry\$" "$T/gate" \
+    && ok "  ... and lists it with its age" || bad "  ... and lists it with its age" "$(cat "$T/gate")"
+grep -q "question-unhandled $QO: open its entry" "$T/gate" && ok "  ... its fix opening the entry" || bad "  ... its fix opening the entry" "$(cat "$T/gate")"
+: > "$KOTO_STORE/decisions/open-fail"
+bash "$RH" "${RM[@]}" --check >/dev/null 2>"$T/err"; eq "a listing koto can't read: the gate stops (2), never none open" 2 $?
+grep -q "cannot read the questions open at this run" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+rm -f "$KOTO_STORE/decisions/open-fail" "$KOTO_STORE/decisions/open/$SR.json"
+
+echo "== misbehavior findings this run opened =="
+# One bounded search of the host's findings (misbehavior.sh read --owed); the
+# stand-in's searches find none. A finding that owes a step is tested in
+# findings-owed_test.sh.
+seed "$(record "$told_both")"
+H=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "no finding owed: the read prints" 0 $?
+eq "  ... with the fields as before, no findings key" "$OLDKEYS" "$(printf '%s' "$H" | jq -r 'keys | join(" ")')"
+grep -q 'search/issues?q=.*misbehavior' "$GH_DB.calls" && ok "  ... after a search of the host's findings" || bad "  ... after a search of the host's findings" "$(calls)"
+gate; eq "  ... and the gate passes" "0 " "$G"
+seed "$(record "$told_both")"
+db '.fail = [{match: "search/issues", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+gate; eq "a findings read that fails holds the gate as findings-unread, never none owed" "1 findings-unread" "$G"
+grep -q 'findings-unread: .*HTTP 502' "$T/gate" && ok "  ... its fix naming the read's error" || bad "  ... its fix naming the read's error" "$(cat "$T/gate")"
+
 echo "== the schema =="
 state_json "$(record "[$(row told worker-f2),$(row pending worker-f2)]")" >/dev/null 2>"$T/err"
 [ $? -ne 0 ] && grep -q 'both told and pending' "$T/err" && ok "state-schema.jq refuses a worker both told and pending" \
@@ -215,6 +465,6 @@ seed "$(record "[$(row told worker-f2)]")"
 jq -c '. + [{key: "pending", value: "worker-f2", set_by: "lane-v1", set: "2026-09-26T08:00Z"}]' "$KOTO_STORE/context/$SR/record/run" > "$T/run.json" \
     && cp "$T/run.json" "$KOTO_STORE/context/$SR/record/run"
 gate; eq "a stored record holding a worker both told and pending doesn't read back: the gate stops (10)" "10 " "$G"
-eq "nothing in this suite reached GitHub" "" "$(calls)"
+eq "nothing but the findings search reached GitHub" "" "$(calls | grep -v 'search/issues?q=.*misbehavior' | grep -v '^api user$')"
 
 done_tests state-handover_test

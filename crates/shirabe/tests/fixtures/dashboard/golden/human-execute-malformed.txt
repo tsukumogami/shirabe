@@ -1,0 +1,14 @@
+session execute-malformed
+session visibility: unknown
+document visibility: full
+read at: 2026-11-05T12:00:00Z
+host: 5eed0001
+store: local
+complete: no (unreadable)
+template: unreadable: log malformed
+state: unreadable: log malformed
+last write: unreadable: log malformed
+dispatcher: unreadable: log malformed
+assistant session id: unreadable: log malformed
+documents: unreadable: log malformed
+pull requests: unreadable: log malformed

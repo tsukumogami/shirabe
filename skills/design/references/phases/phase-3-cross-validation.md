@@ -8,11 +8,16 @@ This phase always runs after Phase 2, even with one decision; it is never skippe
 If coordination manifest has `cross_validation: "passed"`, skip to Phase 4.
 If `cross_validation: "in_progress"`, resume where left off.
 
+If any decision in the manifest is `undecided`, stop: this phase reads only
+decided reports, and an undecided one has no choice to check against. Phase 2
+(2.6) writes the answer first.
+
 ## Steps
 
 ### 3.1 Read All Decision Reports
 
-For each completed decision in the coordination manifest, read the report
+For each completed decision in the coordination manifest (status `complete`,
+never `undecided`), read the report
 at the stored key (`koto context get design-<topic> work/decision_<N>_report.md`). Extract the `assumptions` list from each.
 
 ### 3.2 Check for Conflicts
@@ -57,7 +62,10 @@ volume.
 ### 3.4 Write Considered Options
 
 Map each decision report into the design doc's Considered Options section
-using the rendering rules from `${CLAUDE_PLUGIN_ROOT}/references/decision-report-format.md`:
+using the rendering rules from `${CLAUDE_PLUGIN_ROOT}/references/decision-report-format.md`.
+The section holds the stub marker line from Phase 0
+(`skills/design/references/design-format.md`, The stub marker): replace that
+line with what you write, don't add below it.
 
 - Context → opening paragraphs under `### Decision N: <Topic>`
 - Provenance → the entry's first line, `Resolved inline.` or
@@ -70,7 +78,8 @@ using the rendering rules from `${CLAUDE_PLUGIN_ROOT}/references/decision-report
 - Consequences → roll up into design doc's `## Consequences`
 
 Also write the Decision Outcome section synthesizing how the individual
-decisions work together.
+decisions work together, replacing its stub marker line the same way. The
+frontmatter stays as Phase 0 wrote it, at `status: Draft`.
 
 ### 3.5 Preserve Artifacts
 

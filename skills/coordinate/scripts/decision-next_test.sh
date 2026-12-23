@@ -19,7 +19,7 @@
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 CL="$HERE/coord-log.sh"
 RUN=20260926T080000Z
@@ -129,7 +129,8 @@ eq "every adjacent pair routes to the higher rule" 9 "$(pairs "$DN")"
 # (CI is set there), where its nine extra pairs don't slow a local gate
 # (shirabe#841).
 if [ -n "${CI:-}" ]; then
-    SW="$T/swapped"; mkdir -p "$SW"; cp "$HERE"/*.sh "$HERE"/*.jq "$SW/"; cp -R "$HERE/../references" "$T/"
+    SW="$T/swapped/skills/coordinate/scripts"; mkdir -p "$SW" "$T/swapped/scripts/lib"; cp "$HERE"/*.sh "$HERE"/*.jq "$SW/"; cp -R "$HERE/../references" "$T/swapped/skills/coordinate/"
+    cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/swapped/scripts/lib/"
     awk '/elif lowest\(.owed == "withdrawal"\)/ { w = $0; getline r1; print r1; print w; next } { print }' "$DN" > "$SW/decision-next.sh"
     if cmp -s "$DN" "$SW/decision-next.sh"; then bad "the swapped copy differs from the script"
     else [ "$(pairs "$SW/decision-next.sh")" -lt 9 ] && ok "a copy with two adjacent rules swapped fails the order" || bad "a copy with two adjacent rules swapped fails the order"; fi
@@ -140,7 +141,10 @@ echo "== the entry read fails closed =="
 # whose coord-log.sh answers `entries` wrongly (a read failure, a state left
 # out, a seq that isn't a number) must stop with the read error and route
 # nothing, never take the missing seq as "not entered".
-FC="$T/failclosed"; mkdir -p "$FC"; cp "$HERE"/*.sh "$HERE"/*.jq "$FC/"
+# The copy sits at the plugin-relative path, since state-common.sh sources
+# scripts/lib/claim-state.sh three levels up from itself.
+FC="$T/failclosed/skills/coordinate/scripts"; mkdir -p "$FC" "$T/failclosed/scripts/lib"; cp "$HERE"/*.sh "$HERE"/*.jq "$FC/"
+cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/failclosed/scripts/lib/"
 cat > "$FC/coord-log.sh" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = entries ]; then
@@ -292,6 +296,33 @@ to pick; log_evidence "$S" pick '{"choice":"hold","rationale":"nothing to start"
 to decision_raise; to decision_next
 eq "after a later pick with another choice, a raise is judged by its stamp again" "unrecorded-raise" "$(word)"
 
+echo "== a park from pick named by a dispatch topic is judged on the unit parked (shirabe#2629) =="
+# topic_parked_run <pick-unit> <work-json>: as parked_run, with pick's facts
+# (coord/pick.json) listing Feature 2 and Feature 3, and pick naming the unit
+# it parks as <pick-unit>. The record writers take a decision row only for a
+# unit pick lists, so a pick that named a dispatch topic (ed2-freshness) can
+# only ever be parked under the unit's tag.
+topic_parked_run() {
+    build
+    put_record "$(record_json discipline ci | jq -c --argjson e "[$(E 5 escalated "$ESC")]" --argjson w "$2" \
+        '.decisions = {next: 20, entries: $e} | .work = $w')"
+    jq -nc '{scope: "discipline", units: [{unit: "Feature 2", title: "Freshness"}, {unit: "Feature 3", title: "Search"}]}' \
+        | koto context add "$S" coord/pick.json
+    to pick; log_evidence "$S" pick "$(jq -nc --arg u "$1" '{choice: "await_decision", unit: $u, rationale: "waits on a person"}')"
+    to decision_raise; to decision_next
+}
+topic_parked_run ed2-freshness "$(wrow "Feature 2" "decision 5")"
+eq "pick named a topic, the unit is parked under its tag: the raise is done" "clear" "$(word)"
+eq "  ... and it blocks neither pick nor dispatch" "none none" "$(owed pick) $(owed dispatch)"
+topic_parked_run ed2-freshness '[]'
+eq "pick named a topic and nothing is parked: the raise is still owed" "unrecorded-raise" "$(word)"
+topic_parked_run ed2-freshness "$(wrow "Feature 2" "decision 5" "2026-09-26T09:59Z")"
+eq "pick named a topic and the only row predates the pick: still owed" "unrecorded-raise" "$(word)"
+topic_parked_run "Feature 2" "$(wrow "Feature 3" "decision 5")"
+eq "pick named a unit it lists: another unit's row still doesn't park it" "unrecorded-raise" "$(word)"
+topic_parked_run "Feature 2" "$(wrow "Feature 2" "decision 5")"
+eq "pick named a unit it lists, and that unit is parked: done" "clear" "$(word)"
+
 echo "== routing: the koto calls don't grow with the entries (shirabe#1315) =="
 # The routing gets the sections it reads, each directly, and never lists
 # record/, which names every entry: the same run on a record with a few
@@ -326,5 +357,77 @@ for setup in kc_take kc_parked; do
 done
 eq "kc_take routes to take" "take 6" "$VERDICT_kc_take"
 eq "kc_parked is judged parked: clear" "clear" "$VERDICT_kc_parked"
+
+# A rule read killed while it makes its temporary directory (shirabe#1695): a
+# mktemp in front of the real one that, for decision-next's own template,
+# makes the directory and then sends TERM to the script before handing back
+# its name. The pid comes from a file the test writes once the script has
+# started; every other template passes straight through.
+build take
+mkdir -p "$T/mk"
+cat > "$T/mk/mktemp" <<EOF
+#!/usr/bin/env bash
+out=\$("$(command -v mktemp)" "\$@") || exit \$?
+case "\$*" in *"\$MKTEMP_TERM_PREFIX"*)
+    i=0
+    while [ ! -s "\$MKTEMP_TERM_PIDFILE" ] && [ "\$i" -lt 50 ]; do sleep 0.1; i=\$((i + 1)); done
+    kill -TERM "\$(cat "\$MKTEMP_TERM_PIDFILE")" 2> /dev/null ;;
+esac
+printf '%s\n' "\$out"
+EOF
+chmod +x "$T/mk/mktemp"
+MT="$T/mk-tmp"
+mkdir -p "$MT"
+rm -f "$T/mk.pid"
+(MKTEMP_TERM_PREFIX=decision-next. MKTEMP_TERM_PIDFILE="$T/mk.pid" PATH="$T/mk:$PATH" TMPDIR="$MT" exec bash "$DN" --session "$S" > /dev/null 2>&1) &
+pid=$!
+echo "$pid" > "$T/mk.pid.new" && mv "$T/mk.pid.new" "$T/mk.pid"
+wait "$pid" 2> /dev/null
+if [ -z "$(ls -A "$MT")" ]; then ok "a rule read killed while it makes its temporary directory leaves none"; else bad "a rule read killed while it makes its temporary directory leaves none" "$(ls -A "$MT")"; fi
+
+echo "== a question koto shows closed routes to decision_answer =="
+# An unsettled entry held by a question identity whose question koto's
+# history shows closed is an answer to record: `unrecorded-answer <n> koto`,
+# the lowest such entry first. koto's history comes from the stand-in's
+# fixtures (testdata/koto-decisions).
+QA=0a1b2c3d-a/000000000002
+QB=0a1b2c3d-b/000000000003
+KH() { # KH <identity> <true|false>: koto's history of the question, open or closed
+    mkdir -p "$KOTO_STORE/decisions/history"
+    jq -nc --arg q "$1" --argjson o "$2" '{identity: $q, open: $o, answer: null, entries: []}' \
+        > "$KOTO_STORE/decisions/history/$(printf '%s' "$1" | tr '/' '_').json"
+}
+held() { # held <n> <state> <identity> [extra members]: an entry held by the question, escalated and sent
+    E "$1" "$2" "\"round\": \"1\", \"source\": \"question $3 [20260926T070000Z report 3.$1]\", \"grounds\": \"changes-scope\", \"target\": \"a person\", \"verdict\": \"escalate\", \"asked\": \"2026-09-26T07:30Z\"${4:+, $4}"
+}
+held_run() { # held_run <entries...>: a run owing nothing else, its record those entries
+    rm -rf "$KOTO_STORE/decisions"
+    build
+    put_record "$(record_json discipline ci | jq -c --argjson e "[$(IFS=,; echo "$*")]" '.decisions = {next: 20, entries: $e}')"
+}
+held_run "$(held 5 escalated "$QA")" "$(held 6 escalated "$QB")"
+KH "$QA" true; KH "$QB" true
+eq "questions koto shows open: nothing owed" "clear" "$(next)"
+KH "$QB" false
+eq "a closed question routes its entry to decision_answer" "unrecorded-answer 6 koto" "$(next)"
+KH "$QA" false
+eq "with two closed, the lowest entry first" "unrecorded-answer 5 koto" "$(next)"
+held_run "$(held 5 settled "$QA" '"outcome": "ship; reason: koto answer", "decided_by": "a person"')" "$(held 6 escalated "$QB")"
+KH "$QA" false; KH "$QB" false
+eq "a settled entry's closed question owes nothing" "unrecorded-answer 6 koto" "$(next)"
+# A worker's withdrawal of its question is koto's withdrawn outcome: the entry
+# held by it, escalated or still awaiting a verdict, is owed its settle the
+# same way, from koto, never from the report's text.
+held_run "$(held 5 coordinator-verdict "$QA")"
+KH "$QA" false
+f="$KOTO_STORE/decisions/history/$(printf '%s' "$QA" | tr '/' '_').json"
+jq -c '.answer = {session: "w1", id: "000000000004", outcome: "withdrawn", text: null}' "$f" > "$f.new" && mv "$f.new" "$f"
+eq "a question its raiser withdrew routes its entry to decision_answer, though no verdict was given" "unrecorded-answer 5 koto" "$(next)"
+held_run "$(held 5 escalated "$QA")"
+eq "a history koto can't give is an error, not an open question" "2|" "$(bash "$DN" --session "$S" > "$T/out" 2>"$T/err"; echo "$?|$(cat "$T/out")")"
+build take
+: > "$KOTO_STORE/calls"
+next > /dev/null
+eq "an entry with no identity reads no history from koto" 0 "$(grep -c '^decisions history' "$KOTO_STORE/calls")"
 
 done_tests decision-next

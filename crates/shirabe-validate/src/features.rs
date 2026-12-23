@@ -76,6 +76,10 @@ pub enum RoadmapVersion {
     V1,
     V2,
     V3,
+    /// `roadmap/v4`: the v3 layout, with milestones that read Completed and
+    /// Verified (see [`crate::statuses`]). Every layout question answers as
+    /// v3 does; only the status words differ.
+    V4,
 }
 
 impl RoadmapVersion {
@@ -84,20 +88,30 @@ impl RoadmapVersion {
         match schema {
             ROADMAP_V2_SCHEMA => RoadmapVersion::V2,
             ROADMAP_V3_SCHEMA => RoadmapVersion::V3,
+            crate::statuses::ROADMAP_V4_SCHEMA => RoadmapVersion::V4,
             _ => RoadmapVersion::V1,
         }
     }
 
-    /// True for a milestone roadmap (v2 or v3): the one whose items carry
+    /// True for a milestone roadmap (v2, v3 or v4): the one whose items carry
     /// Outcome, Evidence and Left open and which FC21 checks.
     pub fn is_milestone(self) -> bool {
-        matches!(self, RoadmapVersion::V2 | RoadmapVersion::V3)
+        matches!(
+            self,
+            RoadmapVersion::V2 | RoadmapVersion::V3 | RoadmapVersion::V4
+        )
+    }
+
+    /// True for the versions that write `## Milestones` and `### Milestone N:`
+    /// (v3 and v4, which shares v3's layout).
+    pub fn uses_milestone_words(self) -> bool {
+        matches!(self, RoadmapVersion::V3 | RoadmapVersion::V4)
     }
 
     /// The name of the `##` section that lists the items.
     pub fn items_section(self) -> &'static str {
         match self {
-            RoadmapVersion::V3 => "Milestones",
+            RoadmapVersion::V3 | RoadmapVersion::V4 => "Milestones",
             RoadmapVersion::V1 | RoadmapVersion::V2 => "Features",
         }
     }
@@ -106,7 +120,7 @@ impl RoadmapVersion {
     /// of the populated table's key column.
     pub fn classic_word(self) -> &'static str {
         match self {
-            RoadmapVersion::V3 => "Milestone",
+            RoadmapVersion::V3 | RoadmapVersion::V4 => "Milestone",
             RoadmapVersion::V1 | RoadmapVersion::V2 => "Feature",
         }
     }
@@ -162,6 +176,13 @@ pub struct Feature {
     pub description: String,
     /// 1-indexed absolute line number of the item's heading.
     pub heading_line: usize,
+    /// The `**Issue:**` value, trimmed, as written, whatever it holds. A well
+    /// formed line holds the milestone's recorded issue (`owner/repo#n`);
+    /// FC21 reports any other value. `None` when the item has no Issue line.
+    pub issue: Option<String>,
+    /// 1-indexed absolute line number of the `**Issue:**` line; 0 when the
+    /// item has none.
+    pub issue_line: usize,
 }
 
 /// The field a line inside an item belongs to, while its extent runs.
@@ -174,6 +195,7 @@ enum Field {
     Evidence,
     LeftOpen,
     Delivered,
+    Issue,
     Other,
 }
 
@@ -241,6 +263,7 @@ pub fn parse_features(doc: &Doc) -> Vec<Feature> {
                 "Evidence" => Field::Evidence,
                 "Left open" => Field::LeftOpen,
                 "Delivered" => Field::Delivered,
+                "Issue" => Field::Issue,
                 _ => Field::Other,
             };
             match kind {
@@ -251,6 +274,10 @@ pub fn parse_features(doc: &Doc) -> Vec<Feature> {
                 Field::Evidence => f.evidence = Some(Vec::new()),
                 Field::LeftOpen => f.left_open = Some(rest.to_string()),
                 Field::Delivered => f.delivered = Some(rest.to_string()),
+                Field::Issue => {
+                    f.issue = Some(rest.trim_end().to_string());
+                    f.issue_line = absolute_line(doc, i, version);
+                }
                 Field::Other => {}
             }
             field = Some(kind);
@@ -448,7 +475,7 @@ pub fn dependency_positions(
     own: Option<usize>,
     version: RoadmapVersion,
 ) -> Vec<usize> {
-    let v3 = version == RoadmapVersion::V3;
+    let v3 = version.uses_milestone_words();
     let tagged = |tag: &str| features.iter().find(|f| f.tag == tag).map(|f| f.id);
     let positional = |n: usize| (1..=features.len()).contains(&n).then_some(n);
     let mut hits: Vec<(usize, usize)> = Vec::new();
@@ -515,6 +542,21 @@ pub fn dependency_positions(
     }
     out
 }
+
+/// Matches a milestone's prefix label: letters, then digits, then at most
+/// one lowercase letter (`M2`, `TS10`, `AB10a`). It is the same shape the
+/// roadmap issue script's reader (`skills/roadmap/scripts/roadmap-issues-lib.sh`)
+/// accepts, so a label that script files an issue under is one populate
+/// renders and FC06 resolves.
+static PREFIX_LABEL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z]+[0-9]+[a-z]?$").unwrap());
+
+/// True when `tag` (a [`Feature::tag`]) is a prefix label. A classic
+/// `Feature 3` or `Milestone 3` tag carries a space and never is one.
+pub fn is_prefix_label(tag: &str) -> bool {
+    PREFIX_LABEL_RE.is_match(tag)
+}
+
 /// Strip an inline GitHub issue link (and the preceding em-dash separator
 /// or `--` if present) from a feature heading label.
 ///

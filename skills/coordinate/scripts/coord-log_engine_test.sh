@@ -21,7 +21,7 @@
 # table's verdict as its exit status, and reads the table alone for a run with
 # no pair recorded or a pair for another structure.
 #
-# Needs koto and jq; SKIPs (exit 0) without koto, which CI asserts first.
+# Needs koto and jq; skips itself (exit 87) without koto, which CI asserts first.
 # Usage: bash skills/coordinate/scripts/coord-log_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -29,7 +29,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/coord-log-engine.XXXXXX") || exit 1
@@ -200,6 +200,169 @@ OUT=$(bash "$CL" directed-since --session "$S2" --from 0); rc=$?
 eq "a --to is reported" 1 $rc
 case "$OUT" in *"hold->done"*) pass "the report names the edge" ;; *) fail "the report names the edge" "$OUT" ;; esac
 
+echo "== a directed transition that cites the run's own decision =="
+# --cited passes over a --to the run's opener decided on its escalation
+# target's word: a settled judgment recorded in this run, in the state it moved
+# from, before the move, whose subject is `transition <the state it moved to>`,
+# written by the harness that opened the run (the harness koto recorded when
+# the anchor that holds the run opened), and whose basis is a question this run
+# raised, which koto shows answered by its addressee's own harness (or by a
+# verified person, when a person is the addressee) with `go on to <that
+# state>`. Anything else is still reported, and the check without --cited
+# reports every --to as before.
+H_OPEN=cited-opener-0001 H_BOSS=cited-boss-00001 H_OTHER=cited-other-0001
+anchor() { # anchor <harness> [dispatcher anchor]: an agent-session anchor's name
+    if [ -n "${2:-}" ]; then KOTO_DISPATCHER_ANCHOR=$2 koto session anchor open --harness-session="$1" --source=startup
+    else koto session anchor open --harness-session="$1" --source=startup; fi 2>/dev/null | sed -n 's/^anchor=//p'
+}
+A_BOSS=$(anchor "$H_BOSS")
+A_OPEN=$(anchor "$H_OPEN" "$A_BOSS")
+A_OTHER=$(anchor "$H_OTHER" "$A_BOSS")
+[ -n "$A_BOSS" ] && [ -n "$A_OPEN" ] && [ -n "$A_OTHER" ] && pass "the boss, opener and other anchors open" \
+    || fail "the boss, opener and other anchors open" "[$A_BOSS] [$A_OPEN] [$A_OTHER]"
+opened() { # opened <session>: a run the opener's harness opened under its anchor
+    CLAUDE_CODE_SESSION_ID=$H_OPEN KOTO_ANCHOR=$A_OPEN start "$1" "$TPL" "found 3" && tick "$1" >/dev/null
+}
+ask() { # ask <session> <harness> [recipient anchor]: the run raises its wedged question, to its dispatcher by default; prints its id
+    CLAUDE_CODE_SESSION_ID=$2 koto decisions record "$1" --kind escalate --outcome escalated --subject question=wedged \
+        --subject "text=Run $1 is wedged at hold. Go on to done, or stop the run?" --subject "recipient=anchor:${3:-$A_BOSS}" \
+        --reason "the run refuses every step hold offers" 2>/dev/null | jq -r '.id // empty'
+}
+answer() { # answer <session> <question id> <text> <harness> [anchor]: an answer recorded in the boss's anchor, or <anchor>
+    CLAUDE_CODE_SESSION_ID=$4 koto decisions answer "$1" "$2" --in "${5:-$A_BOSS}" --by session --text "$3" >/dev/null 2>&1
+}
+judge() { # judge <session> <target> <harness> [question id]: the transition decision, citing the question
+    set -- "$@" ""
+    CLAUDE_CODE_SESSION_ID=$3 koto decisions record "$1" --kind judgment --outcome settled --subject "what=transition $2" \
+        --by session --reason "the escalation target answered: go on to $2" ${4:+--basis "$1:$4"} >/dev/null 2>&1
+}
+cited() { bash "$CL" directed-since --session "$1" --from 0 --cited >/dev/null 2>&1; }
+# wedged <session> <answer text> <answering harness> <judging harness>: the whole
+# way forward, then the --to.
+wedged() {
+    local q
+    opened "$1" || return 1
+    q=$(ask "$1" "$H_OPEN") && [ -n "$q" ] || return 1
+    [ -z "$2" ] || answer "$1" "$q" "$2" "$3" || return 1
+    judge "$1" done "$4" "$q"
+    koto next "$1" --to done --no-cleanup >/dev/null 2>&1
+}
+SC=coordinate-cited-20260101T000010Z
+wedged "$SC" "go on to done" "$H_BOSS" "$H_OPEN" || fail "the cited run is set up"
+cited "$SC"; eq "a --to the opener decided on its target's answer is accepted" 0 $?
+bash "$CL" directed-since --session "$SC" --from 0 >/dev/null 2>&1; eq "  ... and still reported without --cited" 1 $?
+SH=coordinate-otherharness-20260101T000016Z
+wedged "$SH" "go on to done" "$H_BOSS" "$H_OTHER" || fail "the other-harness run is set up"
+cited "$SH"; eq "a decision another harness recorded in the run doesn't cite its --to" 1 $?
+SN=coordinate-noopener-20260101T000017Z
+CLAUDE_CODE_SESSION_ID=$H_OPEN start "$SN" "$TPL" "found 3" && tick "$SN" >/dev/null
+QN=$(ask "$SN" "$H_OPEN"); answer "$SN" "$QN" "go on to done" "$H_BOSS"; judge "$SN" done "$H_OPEN" "$QN"
+koto next "$SN" --to done --no-cleanup >/dev/null 2>&1
+cited "$SN"; eq "a run with no opener's harness recorded refuses the --to" 1 $?
+SM=coordinate-noharness-20260101T000018Z
+wedged "$SM" "go on to done" "$H_BOSS" "" || fail "the no-harness run is set up"
+cited "$SM"; eq "a decision with no harness behind it doesn't cite the --to" 1 $?
+SQ=coordinate-unanswered-20260101T000019Z
+wedged "$SQ" "" "" "$H_OPEN" || fail "the unanswered run is set up"
+cited "$SQ"; eq "a decision citing a question nobody answered doesn't cite the --to" 1 $?
+SB=coordinate-nobasis-20260101T000020Z
+opened "$SB"; judge "$SB" done "$H_OPEN"
+koto next "$SB" --to done --no-cleanup >/dev/null 2>&1
+cited "$SB"; eq "a decision citing no question doesn't cite the --to" 1 $?
+SA=coordinate-wronganswer-20260101T000021Z
+wedged "$SA" "go on to record_find" "$H_BOSS" "$H_OPEN" || fail "the wrong-answer run is set up"
+cited "$SA"; eq "an answer naming another state doesn't cite the --to" 1 $?
+SS=coordinate-stopanswer-20260101T000022Z
+wedged "$SS" "stop the run" "$H_BOSS" "$H_OPEN" || fail "the stop-answer run is set up"
+cited "$SS"; eq "an answer to stop the run doesn't cite the --to" 1 $?
+SF=coordinate-forgedanswer-20260101T000023Z
+wedged "$SF" "go on to done" "$H_OTHER" "$H_OPEN" || fail "the forged-answer run is set up"
+cited "$SF"; eq "an answer another harness wrote in the target's anchor doesn't cite the --to" 1 $?
+# The addressee is the run's escalation target as koto links it: the opener
+# addressing its own anchor and answering itself, or a sibling anchor under
+# the same boss answering, approves nothing.
+selfask() { # selfask <session> <addressee anchor> <answering harness>
+    local q
+    opened "$1" || return 1
+    q=$(ask "$1" "$H_OPEN" "$2") && [ -n "$q" ] || return 1
+    answer "$1" "$q" "go on to done" "$3" "$2" || return 1
+    judge "$1" done "$H_OPEN" "$q"
+    koto next "$1" --to done --no-cleanup >/dev/null 2>&1
+}
+SE=coordinate-selfanswer-20260101T000025Z
+selfask "$SE" "$A_OPEN" "$H_OPEN" || fail "the self-answer run is set up"
+cited "$SE"; eq "the opener's answer to its own question doesn't cite the --to" 1 $?
+SG=coordinate-siblinganswer-20260101T000026Z
+selfask "$SG" "$A_OTHER" "$H_OTHER" || fail "the sibling-answer run is set up"
+cited "$SG"; eq "a sibling anchor's answer doesn't cite the --to" 1 $?
+SY=coordinate-hyphenanswer-20260101T000027Z
+wedged "$SY" "go on to done-now" "$H_BOSS" "$H_OPEN" || fail "the hyphen-answer run is set up"
+cited "$SY"; eq "an answer naming a longer, hyphenated state doesn't cite the --to" 1 $?
+# A person as the escalation target: the run raises its question to the owner
+# with shirabe question raise, and the owner's answer, picked from the rendered
+# prompt of a recorded harness session, is a verified person's answer.
+. "$HERE/testdata/engine-questions.sh"
+SP=coordinate-person-20260101T000024Z
+if ! q_have; then
+    echo "left out: the person's answer (no shirabe with the question commands: SHIRABE_BIN or target/release/shirabe)"
+elif ! q_records; then
+    fail "the harness records folder is made" "$(cat "$T/q.err")"
+else
+    ktg_on_exit 'case "$T" in */coord-log-engine.*) rm -rf "$T" ;; esac; [ -z "$Q_RECORDS" ] || rm -rf "$Q_RECORDS"'
+    if opened "$SP" && q_session "$T/work" owner-desk \
+        && CLAUDE_CODE_SESSION_ID=$H_OPEN q_raise "$T/work" "$SP" person:owner "Run $SP is wedged at hold. Go on to done, or stop the run?" \
+            wedged "go on to done -- skips hold" "stop the run -- leaves it at hold" \
+        && q_answer "$T/work" "$QI" "go on to done" owner-desk; then
+        judge "$SP" done "$H_OPEN" "${QI##*/}"
+        koto next "$SP" --to done --no-cleanup >/dev/null 2>&1
+        cited "$SP"; eq "a --to the opener decided on a person's verified answer is accepted" 0 $?
+    else
+        fail "the person's answer is set up" "$(cat "$T/q.err")"
+    fi
+fi
+SU=coordinate-uncited-20260101T000011Z
+opened "$SU"
+koto next "$SU" --to done --no-cleanup >/dev/null 2>&1
+OUT=$(bash "$CL" directed-since --session "$SU" --from 0 --cited 2>/dev/null); rc=$?
+eq "an uncited --to is refused" 1 $rc
+case "$OUT" in *"hold->done"*) pass "  ... naming its edge" ;; *) fail "  ... naming its edge" "$OUT" ;; esac
+SW=coordinate-wrongstate-20260101T000012Z
+opened "$SW"
+QW=$(ask "$SW" "$H_OPEN"); answer "$SW" "$QW" "go on to done" "$H_BOSS"; judge "$SW" record_find "$H_OPEN" "$QW"
+koto next "$SW" --to done --no-cleanup >/dev/null 2>&1
+cited "$SW"; eq "a decision naming another state doesn't cite the --to" 1 $?
+SL=coordinate-late-20260101T000013Z
+opened "$SL"
+QL=$(ask "$SL" "$H_OPEN"); answer "$SL" "$QL" "go on to done" "$H_BOSS"
+koto next "$SL" --to done --no-cleanup >/dev/null 2>&1
+judge "$SL" done "$H_OPEN" "$QL"
+cited "$SL"; eq "a decision recorded after the --to doesn't cite it" 1 $?
+# The answer itself must be in before the move: a --to taken on a judgment whose
+# question is still open is refused, and stays refused once the answer arrives.
+SR=coordinate-lateanswer-20260101T000028Z
+opened "$SR"
+QR=$(ask "$SR" "$H_OPEN"); judge "$SR" done "$H_OPEN" "$QR"
+koto next "$SR" --to done --no-cleanup >/dev/null 2>&1
+cited "$SR"; eq "a --to taken before its question is answered is refused" 1 $?
+answer "$SR" "$QR" "go on to done" "$H_BOSS" || fail "the late answer is recorded"
+cited "$SR"; eq "  ... and stays refused once the answer arrives after the move" 1 $?
+# The question belongs to the visit the move leaves: an answer from an earlier
+# wedge at the same state approves nothing once the run has left and come back.
+SV=coordinate-stalevisit-20260101T000029Z
+opened "$SV"
+QV=$(ask "$SV" "$H_OPEN"); answer "$SV" "$QV" "go on to done" "$H_BOSS"
+tick "$SV" --with-data '{"go":"again"}' >/dev/null
+eq "the stale-visit run is back at hold" hold "$(koto status "$SV" | jq -r '.current_state // .state // empty')"
+judge "$SV" done "$H_OPEN" "$QV"
+koto next "$SV" --to done --no-cleanup >/dev/null 2>&1
+cited "$SV"; eq "an answer to a question raised on an earlier visit doesn't cite the --to" 1 $?
+SO=coordinate-otherrun-20260101T000014Z
+SX=coordinate-decider-20260101T000015Z
+opened "$SO"; opened "$SX"
+QX=$(ask "$SX" "$H_OPEN"); answer "$SX" "$QX" "go on to done" "$H_BOSS"; judge "$SX" done "$H_OPEN" "$QX"
+koto next "$SO" --to done --no-cleanup >/dev/null 2>&1
+cited "$SO"; eq "a decision recorded in another run doesn't cite this run's --to" 1 $?
+
 echo "== provenance and live session =="
 S3=coordinate-demo-20260101T000002Z
 start "$S3" "$TPL" "found 1" && tick "$S3" >/dev/null
@@ -267,6 +430,21 @@ meta "$(jq -nc --arg f "$OTHER" '{scope: {kind: "roadmap", name: "compat"}, stor
 compat; eq "a record/meta pair for another structure is ignored for the table's" "1 - 4 $FP" "$RC $OUT"
 meta "$(jq -nc --arg f "$FP" '{scope: {kind: "roadmap", name: "compat"}, store: "session", written: "", pending: false, template_compat: "3", template_fingerprint: $f}')"
 compat; eq "a recorded compat that isn't a whole number is ignored" "1 - 4 $FP" "$RC $OUT"
+
+echo "== compat --fingerprint: the table's verdict with no session =="
+# An import judges a source's template by its fingerprint before koto copies
+# the run (shirabe#1941): the table's compat alone, as no session here holds
+# a record/meta for it.
+fpc() { OUT=$(bash "$CL" compat --fingerprint "$1" --template "$T/ct/coordinate.md" 2>/dev/null); RC=$?; }
+table 4 "$(jq -nc --arg f "$OTHER" '{($f): 4}')"
+fpc "$OTHER"; eq "a fingerprint listed at the shipped compat: exit 0" "0 4 4 $OTHER" "$RC $OUT"
+fpc "$FP"; eq "a fingerprint the table doesn't list reads compat -, exit 1" "1 - 4 $FP" "$RC $OUT"
+table 4 "$(jq -nc --arg f "$OTHER" '{($f): 3}')"
+fpc "$OTHER"; eq "a fingerprint listed at another compat: that compat, exit 1" "1 3 4 $OTHER" "$RC $OUT"
+printf 'not json' > "$T/ct/coordinate.compat.json"
+fpc "$OTHER"; eq "an unreadable table exits 2 with nothing on stdout" "2 " "$RC $OUT"
+fpc nothex; eq "a fingerprint that isn't one is a usage error" 64 "$RC"
+OUT=$(bash "$CL" compat --fingerprint "$OTHER" --session "$S6" 2>/dev/null); eq "  ... and so is --fingerprint with --session" 64 $?
 
 echo
 echo "coord-log engine: $PASS passed, $FAIL failed"

@@ -30,9 +30,11 @@ case "${1-} ${2-}" in
         cat "$D/sessions/$3/ctx/$(printf '%s' "$4" | sed 's#/#__#g')" 2>/dev/null || exit 1 ;;
     "context exists") [ -f "$D/sessions/$3/ctx/$(printf '%s' "$4" | sed 's#/#__#g')" ] || exit 1 ;;
     "context list")
-        # `context list S --prefix P`: the keys under P as a sorted JSON array.
+        # `context list S --prefix P` (or `context list --prefix P S`, as
+        # state-entry.sh writes it): the keys under P as a sorted JSON array.
         s=$3 p=
         [ "${4-}" = --prefix ] && p=${5-}
+        [ "$3" = --prefix ] && { p=${4-}; s=${5-}; }
         [ -d "$D/sessions/$s/ctx" ] || { echo '[]'; exit 0; }
         (cd "$D/sessions/$s/ctx" && ls) | sed 's#__#/#g' | LC_ALL=C sort \
             | jq -R -s -c --arg p "$p" 'split("\n") | map(select(. != "" and startswith($p)))' ;;

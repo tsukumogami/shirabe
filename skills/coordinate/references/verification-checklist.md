@@ -1,6 +1,7 @@
 # Verification Checklist
 
-The rule is in `skills/coordinate/SKILL.md`: verify before you relay or act.
+The rule is in the template's `verify` through `land` states: verify before
+you relay or act.
 This file is the exact reads behind it, the wording of a report, and the
 land step's merge-order table and merge confirmation. Load it at the
 verify step and the land step. Run the reads at the moment you are about
@@ -126,8 +127,9 @@ pull request's head moves after you hand the table over, it drops back to
 unverified until you read it again.
 
 Every row has passed the land check: the worker's review round at a fresh
-reviewed head, the body's mechanical checks, and your goal-fit call. Under the
-table, for each pull request, give the squash message the merge should carry
+reviewed head, the body's mechanical checks, and goal fit, which a manager
+judges and a director, on a lane's pull request, confirms the manager judged.
+Under the table, for each pull request, give the squash message the merge should carry
 (`message` in `coord/land.json`, the title and Part 1 as plain text) and say
 where the seats' verdicts are (the hand-over block `merge-order-entry.sh`
 prints names it), so whoever merges reads neither a second panel nor a
@@ -156,9 +158,36 @@ verdict was posted as), every Verdict `pass`, and one reviewed head for all of
 them: the head itself, or one that only merge-ins of the base branch have moved
 past since. The script stores it as the session's `review_round.json`.
 
+A document jury's round says so with a top-level `level`, and needs its
+jury's size instead of three:
+
+```json
+{"reviewed_head": "<40-hex sha>", "level": "jury:design",
+ "seats": [{"seat": "architecture", "model": "opus", "run": "<run id>", "verdict": "pass"},
+           {"seat": "security", "model": "opus", "run": "<run id>", "verdict": "pass"}]}
+```
+
+`jury:design` needs two seats, `jury:brief` one and `jury:prd` three
+(`panel-evidence.sh --jury <level>` prints the size and the documents). Such
+a round lands only on a pull request whose every file is a document of that
+skill's kind: a file GitHub lists as added or modified, directly under
+`docs/designs/`, `docs/briefs/` or `docs/prds/` and named `DESIGN-*.md`,
+`BRIEF-*.md` or `PRD-*.md` (case folded), and a regular file at the head.
+Anything else, a code path, a document of another kind, a symlink, a rename,
+a copy, a removal or a mode change, is `unready` with `level-mismatch`, the
+file named in `coord/land.json`'s `level_mismatch`. A jury the table doesn't
+name is `malformed:level`. Every other round, with a code level (`light`,
+`standard`, `full`) or with no level, still needs at least three seats.
+
 The land step reads the round from one of two places. For a holding that
 returns on a leg, it reads the session the leg is bound to, when this host's
-store holds it. Otherwise it reads the round the worker's report carried: a
+store holds it. A re-brief for a fix gives a leg-bound /work-on worker a new
+leg, which its fix round binds, so its holding still returns on a leg and the
+land step reads the session bound to that leg. A holding a re-brief moved off
+its leg onto the message path (any other entry point) still has that session:
+`dispatch-worker.sh --rebrief` stamps the leg's key in your session with
+`rebriefed` and the bound `child`, and the land step reads the round there
+before any report. Otherwise it reads the round the worker's report carried: a
 message-path worker's report step, `scripts/render-result.sh`, prints the
 recorded round in its result block as one `review_round=<compact JSON>` line,
 and the report you submit at `wait` keeps that block in your own session's

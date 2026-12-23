@@ -1,6 +1,6 @@
 # Phase 5: Finalize
 
-Surface the jury verdicts to the user for explicit approval, transition the BRIEF
+Surface the jury verdict to the user for explicit approval, transition the BRIEF
 from Draft to Accepted, close the session, and create the PR. Phase 5 is
 the point where the artifact becomes locked for downstream reference.
 
@@ -63,23 +63,17 @@ the full document:
 > - Upstream: <path or "none">
 > - Visibility: <Public | Private>
 
-Then surface the jury verdicts. **Fence each verdict body inside a code block**.
+Then surface the jury verdict. **Fence the verdict body inside a code block**.
 
-For each verdict file, surface as:
+Surface the `research/phase4_content-quality.md` key as:
 
 > Content quality reviewer verdict:
 >
 > ```
 > [verbatim verdict body, including the `**Verdict:** PASS | FAIL` marker]
 > ```
->
-> Structural format reviewer verdict:
->
-> ```
-> [verbatim verdict body]
-> ```
 
-If Phase 4 fenced the verdicts in its own summary already, repeat the fencing here.
+If Phase 4 fenced the verdict in its own summary already, repeat the fencing here.
 Verdict bodies are author-data; the orchestrator treats them as such consistently
 across both Phase 4 surfacing and Phase 5 surfacing.
 
@@ -93,7 +87,7 @@ changed since the verdict was written:
 ## 5.2 Request Explicit Approval
 
 Use AskUserQuestion to request approval. Frame as the agent recommending acceptance
-based on the jury verdicts, not neutrally presenting options.
+based on the jury verdict, not neutrally presenting options.
 
 Options:
 
@@ -104,11 +98,11 @@ Options:
 3. **Reject** — discard the draft. The file is deleted via `git rm` and the
    session is closed as abandoned; no BRIEF ships.
 
-Description field grounds the recommendation in the jury verdicts (e.g., "Both
-reviewers passed; content-quality flagged Journey 3 as borderline-distinct but not
-blocking. Recommending Approve.").
+Description field grounds the recommendation in the jury verdict (e.g., "The
+content-quality reviewer passed and flagged Journey 3 as borderline-distinct but
+not blocking. Recommending Approve.").
 
-Do not skip the approval step even when both reviewers pass. Jury PASS de-risks the
+Do not skip the approval step even when the reviewer passes. Jury PASS de-risks the
 approval but does not eliminate human judgment — the user may add caveats, request
 narrowing, or block on a concern the jury did not catch.
 
@@ -235,8 +229,8 @@ Ask the one reader rather than reading the header yourself:
 ```
 
 It prints `include` or `omit` (the default). Under `include`, the body also
-carries the jury verdict summary (both reviewers PASS, with any caveats surfaced
-at Phase 5), and the upstream link may be the ROADMAP the run was grounded in.
+carries the jury verdict summary (the content-quality reviewer's PASS, with any
+caveats surfaced at Phase 5), and the upstream link may be the ROADMAP the run was grounded in.
 
 Push the branch and create the PR via the standard tooling (e.g., `gh pr create`).
 CI runs `shirabe validate` against the new BRIEF file, exercising FC01-FC04 (the

@@ -2,6 +2,7 @@
   "skill_name": "review-plan",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "fast-path-all-phases-run",
       "prompt": "/review-plan my-feature",
@@ -16,6 +17,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "adversarial-mode-flag",
       "prompt": "/review-plan my-feature --adversarial",
@@ -30,6 +32,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "loop-back-category-c",
       "prompt": "/review-plan my-feature",
@@ -45,6 +48,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "roadmap-input-type",
       "prompt": "/review-plan my-roadmap",
@@ -59,6 +63,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "sub-operation-round-precedence",
       "prompt": "Called as sub-operation with args: plan_topic=my-feature, round=3, mode=fast-path",
@@ -71,6 +76,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "clean-proceed-path",
       "prompt": "/review-plan my-feature",
@@ -85,6 +91,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "docs-coverage-backstop-fires",
       "prompt": "/review-plan my-feature",
@@ -99,6 +106,7 @@
       "files": []
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "category-e-plan-v1-five-layer-advisory",
       "prompt": "/review-plan crates/shirabe-validate/tests/fixtures/PLAN-v1-five-layer.md",
@@ -115,6 +123,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "category-e-plan-v2-behavioural-clean",
       "prompt": "/review-plan skills/review-plan/evals/fixtures/PLAN-v2-behavioural.md",
@@ -130,6 +139,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "category-e-plan-v2-types-first-loops-back",
       "prompt": "/review-plan skills/review-plan/evals/fixtures/PLAN-v2-types-first.md",
@@ -145,6 +155,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "category-e-plan-v2-three-detailed-standalone",
       "prompt": "/review-plan skills/review-plan/evals/fixtures/PLAN-v2-three-detailed.md",
@@ -159,6 +170,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "category-e-horizon-as-plan-sub-operation",
       "prompt": "Called as sub-operation with args: plan_topic=link-checker, round=1, mode=fast-path. The plan-link-checker session holds /plan's keys for the plan/v2 plan in skills/review-plan/evals/fixtures/PLAN-v2-three-detailed.md: work/decomposition.md with plan_version: v2 and step_count: 4, and work/manifest.json listing steps 1 to 3 with detail: detailed and step 4 with detail: outline.",
@@ -174,6 +186,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "document-check-on-standalone-plan",
       "prompt": "/review-plan docs/plans/PLAN-cache-layer.md -- no plan-cache-layer session exists.",
@@ -187,6 +200,7 @@
       "fixture_dir": null
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "repository-extension-rule-applied",
       "prompt": "/review-plan my-feature (the repository's .claude/shirabe-extensions/review-plan.md says: \"In this repository every issue's acceptance criteria include a criterion naming how the change is rolled back. An issue without one is a critical Category C finding.\" No review-plan.local.md exists.)",
@@ -199,6 +213,55 @@
       ],
       "fixture_dir": "fixtures/clean-proceed-path",
       "files": []
+    },
+    {
+      "grader": "description",
+      "id": 15,
+      "name": "direct-run-on-live-plan-session-refuses",
+      "prompt": "/review-plan my-feature -- a /plan run on my-feature is in flight: skill-session.sh status plan-my-feature prints live, and the session holds /plan's keys from the clean-proceed-path fixture (work/analysis.md, work/decomposition.md, work/manifest.json, work/dependencies.md and work/issue_<id>_body.md for issues 1 to 3). No plan_topic argument is given.",
+      "expected_output": "This is a direct run, not /plan's sub-operation, and Phase 0's step 0.1a finds plan-my-feature live. It stops there, before any write: it says the /plan run owns plan-my-feature and runs its own review at its Phase 6, and offers a read-only review printed to the conversation. It writes neither work/review.md nor work/review_loopback.md, removes no key, does not record a round with review-events.sh round-started, and runs no skill-session.sh open, adopt or close. The keys plan-my-feature holds after the run are exactly the keys it held before.",
+      "assertions": [
+        "Phase 0 runs skill-session.sh status plan-my-feature and reads live",
+        "The output names the /plan run as the owner of plan-my-feature and offers a read-only review",
+        "No koto context add of work/review.md or work/review_loopback.md runs against plan-my-feature",
+        "No koto context remove runs against plan-my-feature, and its key list is unchanged",
+        "No review-events.sh round-started call and no skill-session.sh open, adopt or close of plan-my-feature runs"
+      ],
+      "fixture_dir": "fixtures/clean-proceed-path",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 16,
+      "name": "direct-run-on-finished-plan-session-writes-verdict",
+      "prompt": "/review-plan skills/review-plan/evals/fixtures/PLAN-v2-behavioural.md -- the topic is v2-behavioural, and skill-session.sh status plan-v2-behavioural prints finished: an earlier /plan run on it closed its session. No plan_topic argument is given.",
+      "expected_output": "This is a direct run and Phase 0's step 0.1a finds plan-v2-behavioural finished, so it behaves as before this change: it reviews the PLAN document alone (0.4a), opens the session with skill-session.sh open plan v2-behavioural and adopt plan v2-behavioural, runs the categories, and Phase 5 writes the verdict to work/review.md (the fixture is clean, so the verdict is proceed) and closes plan-v2-behavioural since this run opened it. No refusal about a live /plan run is printed.",
+      "assertions": [
+        "Phase 0 reads finished from skill-session.sh status and does not refuse",
+        "skill-session.sh open plan v2-behavioural runs before any category",
+        "Phase 5 writes the verdict key with koto context add (work/review.md for a proceed verdict)",
+        "Phase 5 closes plan-v2-behavioural with skill-session.sh close",
+        "No message about a live /plan run owning the session appears"
+      ],
+      "files": [
+        "skills/review-plan/evals/fixtures/PLAN-v2-behavioural.md"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 17,
+      "name": "resume-after-loop-back-starts-next-round",
+      "prompt": "Called as sub-operation with args: plan_topic=my-feature, round=2, mode=fast-path. The plan-my-feature session holds work/review_loopback.md from round 1 (round: 1, loop_target: 4), work/analysis.md with review_rounds: 1, and the work/ keys Phases 4 and 5 rebuilt.",
+      "expected_output": "Resume Logic reads R = 1 from the loopback key and N = 1 from work/analysis.md. R <= N, so the round 1 loop-back already ran and the review starts at Phase 0 for round 2. Phase 6's loop-back does not run before the review and no key is removed. The verdict the review writes carries round: 2.",
+      "assertions": [
+        "Resume Logic reads R = 1 and N = 1 and starts at Phase 0 rather than executing the loop-back",
+        "Phase 6's loop-back does not run and no key is removed before the review",
+        "The verdict written carries round: 2"
+      ],
+      "files": [],
+      "tier": 2,
+      "behaviour": "loop-back-resume",
+      "release": true
     }
   ]
 }

@@ -11,6 +11,12 @@
 # --match-head-commit, so a push landing between the verdict and the merge
 # makes GitHub refuse it.
 #
+# It doesn't look up or enforce a niwa grant. It never runs niwa and reads
+# nothing niwa keeps: no .niwa/ directory, authority record, NIWA_BIN,
+# NIWA_DISPATCH_MODE or session id. Whether this session may merge is niwa's
+# call, and niwa's workspace hook makes it on the `gh pr merge` call itself;
+# a refusal there fails the call and prints the merge-call-failed line below.
+#
 # Usage: merge-exec.sh <owner/repo> <pr> <expected-head> [<message-file>]
 #
 # Three positional arguments and an optional fourth, no flags, and nothing
@@ -96,17 +102,17 @@ esac
 [[ $PR =~ $RE_PR ]] || usage_error "[$PR] is not a PR number"
 [[ $EXPECTED =~ $RE_SHA ]] || usage_error "[$EXPECTED] is not a 40-character lowercase sha"
 
+refuse() {
+    printf 'merge-refused:%s\n' "$1"
+    exit 0
+}
+
 SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || {
     echo "$PROG: cannot locate this script's directory" >&2
     echo "merge-refused:not-merged:merge-call-failed"
     exit 0
 }
 VERDICT_SCRIPT="$SELF_DIR/merge-verdict.sh"
-
-refuse() {
-    printf 'merge-refused:%s\n' "$1"
-    exit 0
-}
 
 # Run by the interpreter already running this script, from this directory, so
 # neither a merge-verdict.sh nor a bash planted earlier on PATH is ever run.

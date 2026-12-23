@@ -16,6 +16,16 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release dispatches this on its ref when the release commit lacks one
+  # of its required checks (prepare-release.yml).
+  workflow_dispatch:
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check-skill-requires:

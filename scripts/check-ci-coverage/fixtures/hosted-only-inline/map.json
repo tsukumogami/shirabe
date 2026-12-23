@@ -1,0 +1,15 @@
+{
+  "schema": "shirabe-verification-map/v1",
+  "commands": {},
+  "entries": [],
+  "coverage": [
+    {"id": "lint",
+     "run": ["scripts/lint.sh", "--all"],
+     "class": "neutral",
+     "reason": "Reads source text only."}
+  ],
+  "hosted_only": [
+    {"match": {"workflow": ".github/workflows/ci.yml", "job": "label"},
+     "reason": "write-token"}
+  ]
+}

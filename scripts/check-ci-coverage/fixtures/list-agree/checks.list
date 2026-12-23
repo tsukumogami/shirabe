@@ -1,0 +1,7 @@
+# The suite list of the list-agree case: three entries units name, one on
+# pull requests that no unit names, and one that runs on a schedule only.
+lint | pr,push | * | - | bash scripts/lint.sh
+docs | pr | docs/*.md, scripts/test.sh | - | bash scripts/test.sh
+late | pr | * | alone | bash scripts/extra.sh
+spare | pr | * | - | true
+nightly | schedule | * | - | true

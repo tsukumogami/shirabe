@@ -15,7 +15,7 @@ description: >-
   PLAN that already exists (`/execute`), to fix one known issue
   (`/work-on`), or to justify a project or sequence a multi-feature
   initiative (`/charter`).
-argument-hint: '<topic-slug or freeform topic> [--upstream <path>] [--intent=continue|stop] [--coordinated|--no-coordinated] [--auto|--interactive] [--max-rounds=N] [--koto-leg=<request-id>:<leg>]'
+argument-hint: '<topic-slug or freeform topic> [--upstream <path>] [--intent=continue|stop] [--coordinated|--no-coordinated] [--auto|--interactive] [--max-rounds=N] [--koto-leg=<request-id>:<leg>] [--fleet=<id>] [--issue=<owner/repo#N>]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -59,20 +59,33 @@ the tokens reach `koto init` through `scripts/scope-open.sh`, and a
 value the template's variables do not admit is refused there, with
 exit 2 and no session or state key.
 
-1. **Empty** — surface a cold-start prompt asking the author what
-   feature scope they want to settle. The cold-start prompt says
-   what reaches this entry point, in the terms CLAUDE.md uses — a
-   feature to be built, added, or redesigned whose requirements are
-   not already written down — and asks the author
-   to re-invoke `/scope <topic-slug>` with a slug that matches the
-   topic-slug regex. Phase 0 then stops, before `koto init`; there
-   is no auto-retry loop.
-2. **Non-empty `$ARGUMENTS`** — a freeform topic string that must
-   already conform to the topic-slug regex (see Topic-Slug
-   Validation in `skills/scope/references/phases/phase-0-setup.md`
-   for the regex source-of-truth and validation discipline). On match, the value becomes the topic slug verbatim;
-   on mismatch, koto refuses it at `koto init` and `scope-open.sh`
-   prints the slug-refusal text; the run stops.
+The topic slug comes from
+`${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md`: the agent
+derives it, and the author never has to type one.
+
+1. **Empty, and nothing in the conversation describes the work** —
+   surface a cold-start prompt asking the author what feature scope
+   they want to settle. The cold-start prompt says what reaches this
+   entry point, in the terms CLAUDE.md uses — a feature to be built,
+   added, or redesigned whose requirements are not already written
+   down — and asks what the work is. Phase 0 then stops, before
+   `koto init`; there is no auto-retry loop. When the conversation
+   does describe the work, derive the slug from it instead.
+2. **A slug given as the first token** — the value becomes the topic
+   slug verbatim. Words after it are the author's description of the
+   work.
+3. **A description of the work** — derive a short kebab-case slug
+   from it (and from the conversation, when it points back there)
+   and use that as the topic slug. The description informs Phase 1;
+   it is not passed to `scope-open.sh` as tokens.
+
+In every mode the first line of output names the slug. The slug
+handed to `scope-open.sh` is then checked against the topic-slug
+regex (see Topic-Slug Validation in
+`skills/scope/references/phases/phase-0-setup.md` for the regex
+source-of-truth and validation discipline): on mismatch, koto
+refuses it at `koto init` and `scope-open.sh` prints the
+slug-refusal text; the run stops.
 
 Paths to durable artifacts (e.g., `/scope docs/prds/PRD-foo.md`)
 fail the regex on slashes / dots / uppercase and are rejected at
@@ -86,8 +99,11 @@ Neither route parses a path out of the positional slot.
 
 `/scope` parses three execution-mode flags from `$ARGUMENTS`:
 
-- `--auto` — non-interactive mode. Decisions follow the recommended
-  default based on context; the run does not block on user input.
+- `--auto` — non-interactive mode. The run does not block on user
+  input: a decision the evidence settles is made and recorded, and one it
+  doesn't settle is handled as `${CLAUDE_PLUGIN_ROOT}/references/decision-protocol.md` says (a
+  cheap one decided provisionally, a costly one raised as a question that
+  the run then waits on, per `${CLAUDE_PLUGIN_ROOT}/references/question-procedure.md`).
 - `--interactive` (default) — the run blocks on user-input prompts
   at decision points.
 - `--max-rounds=N` (default 5) — caps the number of re-evaluation
@@ -159,32 +175,27 @@ or open. Without intent, an Active PLAN is refused with a redirect to
 `/work-on` (`multi-pr`).
 
 **Owned-PR lookup.** Every PR lookup `/scope` makes goes through
-`${CLAUDE_PLUGIN_ROOT}/skills/execute/scripts/owned-pr.sh`, the one
+`${CLAUDE_PLUGIN_ROOT}/skills/execute/scripts/held/held-own.sh`, the one
 shared ownership filter, called unchanged; `/scope` has no lookup of
 its own. Its results map to `/scope`'s steps in one place:
 
-| `owned-pr.sh` | Publish (`publish-scoping-pr.sh`) | `executed_report` |
+| `held-own.sh` | Publish (`publish-scoping-pr.sh`) | `executed_report` |
 |---------------|-----------------------------------|-------------------|
 | one URL (exit 0) | reuse it | report it |
 | none (empty, exit 0), a foreign-only branch included | create the PR | `scope:pr-create` |
 | several (exit 3), or ambiguous (exit 4) | `scope:pr-create` | `scope:pr-create` |
-| another run's PR (exit 5) | `scope:pr-create` | `scope:pr-create` |
+| a PR the fleet can't tell is its own (exit 5) | `scope:pr-create`, with its `next=` | `scope:pr-create` |
 | read failure (exit 2) | `scope:pr-create` | `scope:pr-create` |
 
-Every lookup carries the session's run identity (`owned-pr.sh --run-id`, the
-`run_id` that `scope-open.sh` mints through `skills/execute/scripts/run-id.sh`), so a PR
-another run marked as its own is never reused, edited, or reported here.
-`/scope` stamps no marker on the PR it opens: its PR is matched on the
-login-and-branch fallback, which is what lets `/execute` adopt it. A rewrite
-of the body keeps whatever marker the live PR carries. That is a known
-limitation, not a guarantee: two runs sharing a login and a topic name can
-still reach the same scoping PR, so unique topic names remain the only
-separation on this path until the `/scope` and `/execute` legs of one workflow
-share one identity (see `/execute`'s **Owned-PR lookup**). A rewrite of a
-coordination PR that `/execute` has rendered also keeps its `store=` and `run=`
-lines, its PR Index and its Merge Order; on the re-evaluation and
-abandonment-forced exits the publish leaves that PR as it is and stops at
-`scope:pr-create`.
+Every lookup names the session (`held-own.sh --session`), whose fleet id
+points at the fleet's record, so a PR the fleet didn't open or adopt is never
+reused, edited, or reported here. The PR `/scope` opens is written to the
+record right after `gh pr create`, which is what lets `/execute` adopt it in
+the same fleet. With the held pull request setting off and no record entry for
+the branch, the login-and-branch match decides, as before. The body carries no
+marker and no record lines; a rewrite of a body an older run wrote (a run
+marker, `store=` and `run=` lines, a PR Index or a Merge Order) drops them and
+writes it plain.
 
 ## Request Leg Flag
 
@@ -196,6 +207,40 @@ request-id grammar and the closed leg-name set (`scope`) before
 the run, its prompts and its printed output are those of a direct
 run. A refusal at `koto init` is recorded on the leg by koto, so a
 coordinator reads the refusal instead of waiting on the leg.
+
+## Fleet Flag
+
+`--fleet=<id>` names the fleet this run belongs to: the 32-character
+lowercase hexadecimal id a dispatching coordinator puts on the invocation
+(`dispatch-worker.sh`). `scope-open.sh` takes the token out before it maps
+the others and records the id as the session's `fleet_id`. Without it the
+session keeps a replaced run's `fleet_id`, or mints one, as its fleet's root.
+A malformed or repeated value exits 2 with a `next=` line and opens nothing.
+The id stays local: no pull request, issue or branch name carries it.
+
+With held pull requests on, the `next=/execute ...` line a finished run prints
+ends with `--fleet=<id>`. Run `/execute` with it: the pull request this run
+published is in that fleet's record, and an `/execute` started without it is
+another fleet, which stops at `execute:pr-adopt` instead of going on in it.
+
+`--issue=<owner/repo#N>` names the issue the unit is held by, when a
+coordinator or `/deliver` hands this run one. `scope-open.sh` takes it out the
+same way, checks it against GitHub's owner, repository and number grammar, and
+records it as the session's `held_issue`; a malformed or repeated value exits
+2 with a `next=` line naming the expected form and opens nothing. A replaced
+run's `held_issue` is carried into the new session. With held pull requests
+on, the `setup` state takes the unit by it
+(`skills/execute/scripts/held/held-take.sh`): a free unit's draft pull request
+is opened on the branch this run publishes, one the fleet already holds is
+reused, and a unit someone else holds stops the run at `bail` with the
+holder's lines. The publish then pushes to that pull request and rewrites its
+body, keeping `Closes #N.` in Part 1, and never creates a second one.
+
+At entry `scope-open.sh` also reads the held-pull-request setting once
+(`scripts/held-setting.sh`). When the setting reads off because the session
+started without it, one line on stderr says held pull requests are off, and
+the run goes on; any value other than `on` or `off` exits 2 with a `next=`
+line. `docs/guides/held-pull-request.md` says how to turn it on.
 
 ## Coordination Intent
 
@@ -258,10 +303,15 @@ the Merge / Impact-analysis / Escalation flow in
 Informational classifications proceed silently. An Intent-changing one is
 judged by the agent running the chain: it settles in place what it can,
 records each such call as a decision with its classification and reason,
-and escalates the rest: to the author when running solo and interactive;
-under `--koto-leg` and under `--auto` with no coordinator the escalation
-stops the run at the abandonment exit, which a coordinator reads on the
-leg. The hop's own directive says so when it applies.
+and puts the rest to the author when running solo and interactive. Under
+`--koto-leg`, and under `--auto` with no coordinator, the run raises the
+question and ends waiting on it: a hop's bail, and `full_run_blocked`'s
+abandon, pass through `decide_first`, which records the attempt and the
+question and ends the run at `done_waiting` (`outcome: waiting`, the
+question in its result) with its documents as they were. A coordinator
+reads that on the leg. `/scope <topic>` run again continues the same
+session once the question is answered or withdrawn, and leaves it waiting
+while it is open. The hop's own directive says so when it applies.
 
 ## Running the Workflow
 
@@ -539,12 +589,11 @@ The run makes two others, and no more:
   with `gh pr close` (see Coordination Intent).
 
 Every PR lookup
-goes through the ownership filter in `skills/execute/scripts/owned-pr.sh`
-(same repository, the authenticated author, the default base, the topic
-branch), so a fork's or another author's PR on the same branch name is never
-edited or reported. The body is a fixed template over the slug, exit, outcome,
-`intent=`, mode, `docs/` artifact paths and work-item IDs, with no free-text
-field. A failed publish writes `publish_error:` into key
+goes through the ownership filter in `skills/execute/scripts/held/held-own.sh`
+(same repository, the default base, the topic branch, and the fleet's record),
+so a fork's PR, or one the fleet didn't open, on the same branch name is never
+edited or reported. The body is a fixed template over the `docs/` artifact
+paths and work-item IDs, with no free-text field and no record lines. A failed publish writes `publish_error:` into key
 `work/state.md`, which is already in this set.
 
 **Out-of-repo ephemera**, by the workflow session: the koto session store
@@ -570,6 +619,7 @@ front. The second column says where each one is cited.
 | File | Cited from |
 |------|-------------|
 | `${CLAUDE_PLUGIN_ROOT}/references/parent-skill-pattern.md` | When a phase file cites it — contract surface, invariants, exit paths, Gate Vocabulary (Mandatory-with-auto-skip), L13 `chain/dispatch` convention, substitution surfaces |
+| `${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md` | Phase 0 (how the topic slug is obtained: given as-is or derived from the prompt) |
 | `${CLAUDE_PLUGIN_ROOT}/references/parent-skill-state-schema.md` | Phase 0 (slug regex), Phase 2 (state writes including `boundary:` and `plan_execution_mode:`), Phase 3 (R9 check, multi-discriminator Part 2, chain-membership-gated Part 3) |
 | `${CLAUDE_PLUGIN_ROOT}/references/parent-skill-resume-ladder-template.md` | Resume (`resume_route`) — meta-ladder rows 1-4 and 8-9, refuse-and-redirect Slot 5 paragraph |
 | `${CLAUDE_PLUGIN_ROOT}/references/parent-skill-child-inspection.md` | Phase 2 — child-doc inspection (R14 widened rule, dual-check drift detection) |

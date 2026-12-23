@@ -52,6 +52,11 @@
 #                       variable; work-on.md renamed; dispatch-worker.sh
 #                       dropping --koto-leg from a /deliver worker (full copy)
 #
+# and: each part of coordinate -> deliver run alone, on stand-in suites: the
+# contract part, a whole suite and the four slices, which run every section of
+# the route once between them and fail on one that failed, didn't run, can't be
+# read or isn't there; and parts the hand-off doesn't have;
+#
 # and: koto absent and a koto without --koto-leg, for each hand-off; a route
 # suite that SKIPs or passes nothing; the caller's own koto sessions the same
 # before and after a passing and a failing run, and what `koto workflows`
@@ -105,7 +110,7 @@ ROUTES="scripts/check-handoff.routes.tsv"
 TAB=$(printf '\t')
 EDGES="deliver:execute deliver:scope execute:work-on coordinate:deliver coordinate:execute coordinate:scope coordinate:work-on"
 # Every suite the route table names, once each.
-ROUTE_SUITES=$(awk -F "$TAB" '$0 !~ /^#/ && NF == 3 { print $3 }' "$REPO_ROOT/$ROUTES" | sort -u)
+ROUTE_SUITES=$(awk -F "$TAB" '$0 !~ /^#/ && NF >= 3 { print $3 }' "$REPO_ROOT/$ROUTES" | sort -u)
 
 # stub_suite <path> [<line>...]: a stand-in route suite printing its lines,
 # by default one passing case.
@@ -128,7 +133,7 @@ fresh_copy() {
     cp "$REPO_ROOT/scripts/check-handoff.sh" "$REPO_ROOT/$RESULTS" "$REPO_ROOT/$ROUTES" \
         "$COPY/scripts/" || return 1
     cp "$REPO_ROOT/scripts/lib/check-handoff.py" "$REPO_ROOT/scripts/lib/koto-test-guard.sh" \
-        "$COPY/scripts/lib/" || return 1
+        "$REPO_ROOT/scripts/lib/suite-skip.sh" "$COPY/scripts/lib/" || return 1
     for s in deliver execute scope work-on coordinate; do
         mkdir -p "$COPY/skills/$s" || return 1
         cp "$REPO_ROOT/skills/$s/SKILL.md" "$COPY/skills/$s/" || return 1
@@ -149,10 +154,12 @@ full_copy() {
 
 RC=0
 OUT=""
-# run_check <tree> <from> <to>: that tree's check; sets RC and OUT.
+# run_check <tree> <from> <to> [<part>]: that tree's check; sets RC and OUT.
 run_check() {
+    local tree="$1"
+    shift
     RC=0
-    OUT=$(bash "$1/scripts/check-handoff.sh" "$2" "$3" 2>&1) || RC=$?
+    OUT=$(bash "$tree/scripts/check-handoff.sh" "$@" 2>&1) || RC=$?
 }
 
 # apply <file> <awk program> [awk -v assignments...]: rewrite a file in the
@@ -490,16 +497,16 @@ drop_work_on_pr() {
 }
 small "pr dropped from work-on.md's done and done_already_complete" coordinate work-on \
     "receiving-side contract" "key 'pr'" "every terminal state" -- drop_work_on_pr
-WORKON_RECORD="coordinate${TAB}work-on${TAB}-${TAB}pr"
+WORKON_RECORD="coordinate${TAB}work-on${TAB}-${TAB}artifact,pr,reason,record,step"
 RECORD_LINE=$(grep -n -F -x "$WORKON_RECORD" "$REPO_ROOT/$RESULTS" | cut -d: -f1)
 small "the '-' record listing a key wait_leg doesn't copy" coordinate work-on \
     "check-handoff.results.tsv line $RECORD_LINE" "key 'repos'" \
-    -- mut "$COPY/$RESULTS" line-replace "$WORKON_RECORD" "coordinate${TAB}work-on${TAB}-${TAB}pr,repos"
+    -- mut "$COPY/$RESULTS" line-replace "$WORKON_RECORD" "coordinate${TAB}work-on${TAB}-${TAB}artifact,pr,reason,record,repos,step"
 small "the '-' record leaving out pr, which a work-on terminal carries" coordinate work-on \
     "check-handoff.results.tsv line $RECORD_LINE" "leaves out key 'pr'" \
-    -- mut "$COPY/$RESULTS" line-replace "$WORKON_RECORD" "coordinate${TAB}work-on${TAB}-${TAB}-"
+    -- mut "$COPY/$RESULTS" line-replace "$WORKON_RECORD" "coordinate${TAB}work-on${TAB}-${TAB}artifact,reason,record,step"
 small "the coordinate work-on record deleted" coordinate work-on \
-    "key 'step'" "key 'reason'" "work-on.md" \
+    "key 'host'" "key 'version'" "work-on.md" \
     -- apply "$RESULTS" '$0 != r { print }' -v r="$WORKON_RECORD"
 # koto refuses to compile a gate reading a variable nothing declares or
 # captures, naming it; the directive check fails with it.
@@ -519,6 +526,12 @@ small "work-on.md renamed, against the templated leg" coordinate work-on \
 
 small "a route suite that SKIPs and exits 0" deliver execute "routes" "SKIP: jq not on PATH" \
     -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "SKIP: jq not on PATH"
+# The case above reports no count, so the no-passing-case branch fails it too.
+# This one SKIPs beside a passing count: only the skip branch catches it
+# (shirabe#1822).
+small "a route suite that SKIPs beside a passing case" deliver execute "routes" "skipped: SKIP: jq not on PATH" \
+    -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "SKIP: jq not on PATH" \
+    "ok   stand-in route suite" "Results: 1 passed, 0 failed"
 small "a route suite that passes no case" deliver execute "routes" "reported no passing case" \
     -- stub_suite "$COPY/skills/deliver/scripts/deliver-engine_test.sh" "Results: 0 passed, 0 failed"
 
@@ -619,6 +632,130 @@ for kind in passing failing; do
 done
 rm -rf "$COPY"
 
+# -- one part of a hand-off ----------------------------------------------------
+
+# sliced_stub <path>: a stand-in for a suite whose row declares slices. Its six
+# sections, five of them on the route to /deliver, take HANDOFF_ROUTE and
+# DW_SECTION as dispatch-worker_test.sh does, and each adds its title to
+# sections.log beside the suite.
+sliced_stub() {
+    cat >"$1" <<'SUITE'
+#!/usr/bin/env bash
+PASS=0
+# section <routes> <title>
+section() {
+    if [ -n "${DW_SECTION:-}" ] && [ "$2" != "$DW_SECTION" ]; then return 1; fi
+    case " $1 " in *" ${HANDOFF_ROUTE:-} "*) ;; *) return 1 ;; esac
+    echo "== $2 =="
+}
+ran() { PASS=$((PASS + 1)); echo "ok   $1"; echo "$1" >>"$(dirname "$0")/sections.log"; }
+if section "deliver" "one"; then ran "one"; fi
+if section "deliver scope" "two: a (b), c's"; then ran "two: a (b), c's"; fi
+if section "scope" "off the route"; then ran "off the route"; fi
+if section "deliver" "three"; then ran "three"; fi
+if section "execute deliver" "four"; then ran "four"; fi
+if section "deliver" "five"; then ran "five"; fi
+echo "$PASS passed, 0 failed"
+SUITE
+}
+
+DW_SUITE="skills/coordinate/scripts/dispatch-worker_test.sh"
+WT_SUITE="skills/coordinate/scripts/wait-target_test.sh"
+DP_SUITE="skills/coordinate/scripts/dispatch-path_engine_test.sh"
+SLICE="dispatch-worker_test.sh"
+ON_DELIVER="PASS: handoff coordinate -> deliver"
+expect_out() { # expect_out <label> <output>: exit 0 printing exactly that
+    if [ "$RC" -eq 0 ] && [ "$OUT" = "$2" ]; then
+        pass "$1"
+    else
+        fail "$1 (rc=$RC): $OUT"
+    fi
+}
+
+if ! fresh_copy; then
+    fail "one part: could not copy the tree"
+else
+    for s in "$DW_SUITE" "$WT_SUITE" "$DP_SUITE"; do
+        stub_suite "$COPY/$s" "FAIL made to fail" "0 passed, 1 failed"
+    done
+    run_check "$COPY" coordinate deliver contract
+    expect_out "the contract part makes the first three checks and runs no suite" \
+        "$ON_DELIVER: receiving-side contract
+$ON_DELIVER: rendered directive
+$ON_DELIVER: attach"
+    run_check "$COPY" coordinate deliver wait-target_test.sh
+    expect_fail "a suite's part, the suite failing" "routes: $WT_SUITE (HANDOFF_ROUTE=deliver)" "made to fail"
+    stub_suite "$COPY/$WT_SUITE"
+    run_check "$COPY" coordinate deliver wait-target_test.sh
+    expect_out "a suite's part runs that suite and neither of the failing others" \
+        "$ON_DELIVER: routes: wait-target_test.sh"
+
+    # Four slices here, whatever the real row declares.
+    apply "$ROUTES" '{ sub(/DW_SECTION\/[0-9]+/, "DW_SECTION/4"); print }' \
+        || fail "one part: no row of the route table declares DW_SECTION slices"
+    sliced_stub "$COPY/$DW_SUITE"
+    LOG="$COPY/$(dirname "$DW_SUITE")/sections.log"
+    bad=""
+    for k in 1 2 3 4; do
+        run_check "$COPY" coordinate deliver "$SLICE.$k-of-4"
+        if [ "$RC" -ne 0 ] || [ "$OUT" != "$ON_DELIVER: routes: $SLICE.$k-of-4" ]; then
+            bad="$bad slice $k (rc=$RC): $OUT;"
+        fi
+        echo "-- $k" >>"$LOG"
+    done
+    if [ -z "$bad" ] && [ "$(cat "$LOG")" = "one
+five
+-- 1
+two: a (b), c's
+-- 2
+three
+-- 3
+four
+-- 4" ]; then
+        pass "the four slices run every section on the route once between them, and none off it"
+    else
+        fail "the four slices:$bad ran [$(cat "$LOG")]"
+    fi
+
+    mutated_slice() { # mutated_slice <label> <slice> <awk program> <needle>...
+        local label="$1" slice="$2" prog="$3"
+        shift 3
+        sliced_stub "$COPY/$DW_SUITE"
+        if ! apply "$DW_SUITE" "$prog"; then
+            fail "$label: the mutation matched nothing"
+            return
+        fi
+        run_check "$COPY" coordinate deliver "$SLICE.$slice-of-4"
+        expect_fail "$label" "$@"
+    }
+    FIVE='/"five"/'
+    mutated_slice "a failing section in a slice whose other section passes" 1 \
+        '/"one"/ { print "if section \"deliver\" \"one\"; then echo \"FAIL made to fail\"; echo \"0 passed, 1 failed\"; exit 1; fi"; next } { print }' \
+        "routes: $DW_SUITE (HANDOFF_ROUTE=deliver DW_SECTION=one) exited 1" "made to fail"
+    mutated_slice "a section the suite's selector doesn't run" 1 \
+        '/return 1; fi$/ { print "    if [ \"${DW_SECTION:-}\" = five ]; then PASS=1; return 1; fi" } { print }' \
+        "DW_SECTION=five) didn't run the section"
+    mutated_slice "a section call the slices can't read" 2 \
+        "$FIVE { sub(/\"five\"; then/, \"\\\"\$X\\\"; then\") } { print }" \
+        "has a section call that can't be put in a slice" 'section "deliver" "$X"'
+    mutated_slice "a section call in the middle of a line" 2 \
+        "$FIVE { print \"[ -z x ] || \" substr(\$0, 4); next } { print }" \
+        "has a section call that can't be put in a slice" '[ -z x ] || section "deliver" "five"'
+    mutated_slice "fewer sections than slices" 4 \
+        "$FIVE || /\"four\"/ { next } { print }" \
+        "has no section on this route for slice 4 of 4"
+
+    for part in nosuchpart "$SLICE" "$SLICE.5-of-4" "$SLICE.1-of-3"; do
+        run_check "$COPY" coordinate deliver "$part"
+        if [ "$RC" -eq 2 ] && case "$OUT" in *"[$part] is not a part of coordinate -> deliver"*) true ;; *) false ;; esac; then
+            pass "[$part], not a part of coordinate -> deliver, is a usage error"
+        else
+            fail "[$part], not a part of coordinate -> deliver (rc=$RC): $OUT"
+        fi
+    done
+fi
+rm -rf "$COPY"
+
 # -- the full copy: unchanged, the route breaks, the selectors ------------------------------
 
 if ! full_copy; then
@@ -680,7 +817,7 @@ else
         fail "the leg script mutation matched nothing"
     fi
     cp "$T/leg.orig" "$FULL/$LEG"
-    if mut "$FULL/$LEG" line-replace "        printf -- '--coordination-pr %s --store %s\\n' \"\$PR\" \"\$STORE\"" \
+    if mut "$FULL/$LEG" line-replace "        printf -- '--coordination-pr %s --store %s%s\\n' \"\$PR\" \"\$STORE\" \"\$FLEET_ARG\"" \
         "        printf -- '--coordination-pr %s\\n' \"\$PR\""; then
         run_check "$FULL" deliver execute
         expect_fail "deliver-execute-leg.sh dropping --store from the handover" \

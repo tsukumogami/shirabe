@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# A gh stand-in for the held/ read-and-take suites. Not shipped behaviour: a
+# test puts this directory first on PATH. Modelled on
+# skills/coordinate/scripts/testdata/gh, narrowed to the calls held-read.sh,
+# held-open.sh, held-check.sh, held-withdraw.sh and held-release.sh make.
+#
+# It serves the JSON file $GH_DB, appends every call's arguments to
+# "$GH_DB.calls", and applies writes to the DB so a later read sees them:
+#
+#   {"login": "octo", "now": "2026-01-01T00:00:00Z", "here": "o/r" | null,
+#    "next_pr": 20,
+#    "repos": {"o/r": {"default_branch": "main"}},
+#    "issues": {"o/r#5": {"title": "...", "assignees": ["octo"],
+#                         "parent": "o/r#1" | null}},
+#    "prs": [{"repo", "number", "state": "OPEN|MERGED|CLOSED", "author",
+#             "baseRefName", "headRefName", "head_repo" (default: repo),
+#             "closes": ["o/r#5"], "updatedAt", "createdAt", "title", "body",
+#             "isDraft"}],
+#    "branches": {"o/r": {"main": "<sha>"}},
+#    "commits": {"<sha>": {"tree": "<sha>"}},
+#    "origins": {"o/r": "<path of a bare repository>"}
+#               that repository's branches and commits are read from and
+#               written to the bare one, so a suite can take units over a real
+#               origin through the git data API too; "branches" and "commits"
+#               are then not used for it,
+#    "race": [<pr>, ...]   added to prs when the next pr create runs
+#    "fail": [{"match": "<substring of the call>", "rc": 1, "stderr": "...",
+#              "stdout": "...", "once": true},
+#             {"match": "...", "run": "<script path>"}]}
+#               a "run" entry runs the script once, then serves the call: what
+#               another session did just before it
+#
+# Served: api graphql (held-read.sh's one query), api user, api repos/R,
+# api repos/R/git/ref/heads/B, api repos/R/git/commits/SHA, api -X POST
+# repos/R/git/commits and repos/R/git/refs (422 `Reference already exists`
+# when the branch exists), api -X PATCH repos/R/git/refs/heads/B (422 when it
+# isn't a fast-forward; a call that sends a true force exits 9), api
+# repos/R/compare/A...B, repo view, issue view, pr list|view|create|close, and
+# pr edit|ready and pr view by URL (/scope's publish). A pull request's
+# headRefOid is its branch's tip when it was created or closed. A
+# trailing --jq is applied the way gh does. Every pr create
+# also appends its title and body, and every POST its fields, to
+# "$GH_DB.writes". Anything else exits 9.
+set -uo pipefail
+DB=${GH_DB:?}
+printf '%s\n' "$*" >>"$DB.calls"
+
+for i in $(jq -r '.fail // [] | keys[]' "$DB"); do
+    m=$(jq -r ".fail[$i].match" "$DB")
+    case "$*" in
+        *"$m"*)
+            hook=$(jq -r ".fail[$i].run // empty" "$DB")
+            if [ -n "$hook" ]; then
+                jq "del(.fail[$i])" "$DB" >"$DB.tmp" && mv "$DB.tmp" "$DB"
+                bash "$hook" </dev/null >/dev/null 2>&1
+                break
+            fi
+            out=$(jq -r ".fail[$i].stdout // empty" "$DB")
+            err=$(jq -r ".fail[$i].stderr // empty" "$DB")
+            rc=$(jq -r ".fail[$i].rc // 1" "$DB")
+            if [ "$(jq -r ".fail[$i].once // false" "$DB")" = true ]; then
+                jq ".fail |= (del(.[$i]))" "$DB" >"$DB.tmp" && mv "$DB.tmp" "$DB"
+            fi
+            [ -z "$out" ] || printf '%s\n' "$out"
+            [ -z "$err" ] || printf '%s\n' "$err" >&2
+            exit "$rc"
+            ;;
+    esac
+done
+
+JQ="" METHOD=GET POS=() F=()
+REPO="" HEAD="" BASE="" TITLE="" BODYFILE="" STATE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --jq|-q) JQ=$2; shift 2 ;;
+        -X|--method) METHOD=$2; shift 2 ;;
+        -f|-F|--raw-field|--field) F+=("$2"); shift 2 ;;
+        --repo|-R) REPO=$2; shift 2 ;;
+        --head) HEAD=$2; shift 2 ;;
+        --base) BASE=$2; shift 2 ;;
+        --title) TITLE=$2; shift 2 ;;
+        --body-file) BODYFILE=$2; shift 2 ;;
+        --state) STATE=$2; shift 2 ;;
+        --json|--limit) shift 2 ;;
+        --draft) shift ;;
+        *) POS+=("$1"); shift ;;
+    esac
+done
+
+field() { # field <name>: the value of a -f/-F name=value
+    local kv
+    for kv in ${F[@]+"${F[@]}"}; do
+        case "$kv" in "$1="*) printf '%s' "${kv#*=}"; return 0 ;; esac
+    done
+    return 1
+}
+emit() { if [ -n "$JQ" ]; then jq -r "$JQ"; else cat; fi; }
+put() { jq "$@" "$DB" >"$DB.tmp" && mv "$DB.tmp" "$DB"; }
+origin_of() { jq -r --arg r "$1" '.origins[$r] // empty' "$DB"; }
+not_found() { echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+tip_of() { # tip_of <repo> <branch>: the branch's tip, empty when it has none
+    local o; o=$(origin_of "$1")
+    if [ -n "$o" ]; then git -C "$o" rev-parse -q --verify "refs/heads/$2" || true
+    else jq -r --arg r "$1" --arg b "$2" '.branches[$r][$b] // empty' "$DB"; fi
+}
+
+case "${POS[0]-} ${POS[1]-}" in
+    "api graphql")
+        key="$(field owner)/$(field name)#$(field number)"
+        jq -c --arg k "$key" '
+            . as $db
+            | def node: {number, state, updatedAt: (.updatedAt // $db.now), baseRefName,
+                         author: {login: .author},
+                         repository: {nameWithOwner: .repo, owner: {login: (.repo | split("/")[0])},
+                                      defaultBranchRef: {name: ($db.repos[.repo].default_branch // "main")}},
+                         headRepository: (if .head_repo == null then {nameWithOwner: .repo}
+                                          elif .head_repo == "" then null else {nameWithOwner: .head_repo} end)};
+              def closing($i): [$db.prs[] | select((.closes // []) | index($i))] | map(node)
+                               | {totalCount: length, nodes: .};
+            ($db.issues[$k]) as $i
+            | {data: {viewer: {login: $db.login},
+                      repository: {issue: (if $i == null then null else
+                        {assignees: {totalCount: ($i.assignees // [] | length), nodes: [($i.assignees // [])[] | {login: .}]},
+                         closedByPullRequestsReferences: closing($k),
+                         parent: (if ($i.parent // null) == null then null else
+                            {repository: {nameWithOwner: ($i.parent | split("#")[0])},
+                             closedByPullRequestsReferences: closing($i.parent)} end)} end)}}}' "$DB" | emit
+        ;;
+    "api user") jq -c '{login}' "$DB" | emit ;;
+    "api repos/"*)
+        path=${POS[1]#repos/}
+        case "$METHOD:$path" in
+            GET:*/*/git/ref/heads/*)
+                r=$(cut -d/ -f1-2 <<<"$path"); b=${path#*/git/ref/heads/}
+                t=$(tip_of "$r" "$b"); [ -n "$t" ] || not_found
+                jq -nc --arg s "$t" '{object: {sha: $s}}' | emit
+                ;;
+            GET:*/*/git/commits/*)
+                sha=${path##*/}; o=$(origin_of "$(cut -d/ -f1-2 <<<"$path")")
+                if [ -n "$o" ]; then
+                    t=$(git -C "$o" rev-parse -q --verify "$sha^{tree}") || not_found
+                    jq -nc --arg s "$sha" --arg t "$t" '{sha: $s, tree: {sha: $t}}' | emit
+                    exit 0
+                fi
+                jq -ce --arg s "$sha" '.commits[$s] // empty | {sha: $s, tree: {sha: .tree}}' "$DB" | emit
+                ;;
+            POST:*/*/git/commits)
+                o=$(origin_of "$(cut -d/ -f1-2 <<<"$path")") parents=()
+                if [ -n "$o" ]; then
+                    for kv in "${F[@]}"; do case "$kv" in 'parents[]='*) parents+=(-p "${kv#*=}") ;; esac; done
+                    sha=$(git -C "$o" commit-tree "$(field tree)" "${parents[@]}" -m "$(field message)" </dev/null) || exit 1
+                else
+                    n=$(jq '.commits | length' "$DB")
+                    sha=$(printf 'c%039d' "$n" | tr c f)
+                fi
+                put --arg s "$sha" --arg t "$(field tree)" '.commits[$s] = {tree: $t}'
+                printf 'commit message=%s tree=%s parents=%s fields=%s\n' "$(field message)" "$(field tree)" "$(field 'parents[]')" "${F[*]}" >>"$DB.writes"
+                jq -nc --arg s "$sha" '{sha: $s}' | emit
+                ;;
+            POST:*/*/git/refs)
+                r=$(cut -d/ -f1-2 <<<"$path"); ref=$(field ref); b=${ref#refs/heads/}
+                printf 'ref %s\n' "$ref" >>"$DB.writes"
+                if [ -n "$(tip_of "$r" "$b")" ]; then
+                    echo '{"message":"Reference already exists","status":"422"}'
+                    echo 'gh: Reference already exists (HTTP 422)' >&2
+                    exit 1
+                fi
+                o=$(origin_of "$r")
+                if [ -n "$o" ]; then git -C "$o" update-ref "refs/heads/$b" "$(field sha)" "" || exit 1
+                else put --arg r "$r" --arg b "$b" --arg s "$(field sha)" '.branches[$r][$b] = $s'; fi
+                jq -nc --arg ref "$ref" --arg s "$(field sha)" '{ref: $ref, object: {sha: $s}}' | emit
+                ;;
+            PATCH:*/*/git/refs/heads/*)
+                r=$(cut -d/ -f1-2 <<<"$path"); b=${path#*/git/refs/heads/}; o=$(origin_of "$r")
+                [ "$(field force || echo false)" = false ] || { echo "gh stub: a forced ref update" >&2; exit 9; }
+                [ -n "$o" ] || { echo "gh stub: PATCH needs an origin for $r" >&2; exit 9; }
+                printf 'update-ref refs/heads/%s\n' "$b" >>"$DB.writes"
+                t=$(tip_of "$r" "$b"); [ -n "$t" ] || not_found
+                if ! git -C "$o" merge-base --is-ancestor "$t" "$(field sha)"; then
+                    echo '{"message":"Update is not a fast forward","status":"422"}'
+                    echo 'gh: Update is not a fast forward (HTTP 422)' >&2
+                    exit 1
+                fi
+                git -C "$o" update-ref "refs/heads/$b" "$(field sha)" "$t" || exit 1
+                jq -nc --arg s "$(field sha)" '{object: {sha: $s}}' | emit
+                ;;
+            GET:*/*/compare/*...*)
+                r=$(cut -d/ -f1-2 <<<"$path"); o=$(origin_of "$r"); span=${path#*/compare/}
+                [ -n "$o" ] || { echo "gh stub: compare needs an origin for $r" >&2; exit 9; }
+                m=$(git -C "$o" merge-base "${span%%...*}" "${span#*...}") || not_found
+                git -C "$o" diff --name-only "$m" "${span#*...}" | jq -Rnc --arg m "$m" \
+                    '{merge_base_commit: {sha: $m}, files: [inputs | {filename: .}]}' | emit
+                ;;
+            GET:*/*)
+                jq -ce --arg r "$path" '.repos[$r] // empty | {default_branch}' "$DB" | emit || exit 1
+                ;;
+            *) echo "gh stub: unserved api $METHOD $path" >&2; exit 9 ;;
+        esac
+        ;;
+    "repo view")
+        jq -ce '.here // empty | {nameWithOwner: .}' "$DB" | emit || { echo "none of the git remotes point to a known host" >&2; exit 1; }
+        ;;
+    "issue view")
+        jq -ce --arg k "$REPO#${POS[2]}" '.issues[$k] // empty | {title}' "$DB" | emit || exit 1
+        ;;
+    "pr list")
+        st=$(tr 'a-z' 'A-Z' <<<"${STATE:-open}")
+        jq -c --arg r "$REPO" --arg h "$HEAD" --arg st "$st" '[.prs[] | select(.repo == $r and .headRefName == $h and ($st == "ALL" or .state == $st))
+            | {number, url: ("https://github.com/" + .repo + "/pull/" + (.number | tostring)), state, author: {login: .author},
+               createdAt: (.createdAt // "2026-01-01T00:00:00Z"), isCrossRepository: ((.head_repo // .repo) != .repo), headRefName, baseRefName, headRefOid: (.headRefOid // null)}]' "$DB" | emit
+        ;;
+    "pr view")
+        # By number with --repo, or by URL.
+        n=${POS[2]-} r=$REPO
+        case "$n" in https://github.com/*/pull/*) r=$(sed -E 's#^https://github.com/([^/]+/[^/]+)/pull/[0-9]+$#\1#' <<<"$n"); n=${n##*/} ;; esac
+        jq -ce --arg r "$r" --argjson n "$n" '.prs[] | select(.repo == $r and .number == $n)
+            | {url: ("https://github.com/" + .repo + "/pull/" + (.number | tostring)), state, title: (.title // ""), body: (.body // ""), isDraft: (.isDraft // false), headRefName: (.headRefName // "")}' "$DB" | emit || exit 1
+        ;;
+    "pr create")
+        body=$(cat "$BODYFILE")
+        { printf 'pr-title %s\n' "$TITLE"; printf 'pr-body %s\n' "$body"; } >>"$DB.writes"
+        put '.prs += (.race // []) | .race = []'
+        # GitHub refuses a second open pull request on one head and base.
+        if jq -e --arg r "$REPO" --arg h "$HEAD" --arg b "$BASE" 'any(.prs[]; .repo == $r and .headRefName == $h
+                and .baseRefName == $b and .state == "OPEN" and (.head_repo // .repo) == $r)' "$DB" >/dev/null; then
+            echo "a pull request for branch \"$HEAD\" into branch \"$BASE\" already exists" >&2
+            exit 1
+        fi
+        n=$(jq '.next_pr' "$DB")
+        closes=$(sed -n 's/^Closes #\([0-9][0-9]*\)\.$/\1/p' <<<"$body")
+        put --arg r "$REPO" --argjson n "$n" --arg h "$HEAD" --arg b "$BASE" --arg t "$TITLE" --arg body "$body" --arg c "$closes" --arg o "$(tip_of "$REPO" "$HEAD")" '
+            .prs += [{repo: $r, number: $n, headRefOid: $o, state: "OPEN", author: .login, baseRefName: $b, headRefName: $h,
+                      closes: (if $c == "" then [] else [$r + "#" + $c] end), updatedAt: .now,
+                      createdAt: .now, title: $t, body: $body, isDraft: true}] | .next_pr = $n + 1'
+        printf 'https://github.com/%s/pull/%s\n' "$REPO" "$n"
+        ;;
+    "pr close")
+        h=$(jq -r --arg r "$REPO" --argjson n "${POS[2]}" '.prs[] | select(.repo == $r and .number == $n) | .headRefName' "$DB")
+        put --arg r "$REPO" --argjson n "${POS[2]}" --arg o "$(tip_of "$REPO" "$h")" '.prs |= map(if .repo == $r and .number == $n
+            then .state = "CLOSED" | (if $o == "" then . else .headRefOid = $o end) else . end)'
+        ;;
+    "pr edit"|"pr ready")
+        # By URL, as /scope's publish names the pull request, or by number
+        # with --repo. An edit changes what it was given, title or body.
+        u=${POS[2]-} r=$REPO
+        case "$u" in https://*) r=$(sed -E 's#^https://github.com/([^/]+/[^/]+)/pull/[0-9]+$#\1#' <<<"$u") ;; esac
+        n=${u##*/}
+        [[ $n =~ ^[0-9]+$ ]] || { echo "gh stub: pr ${POS[1]} needs a pull request URL or number" >&2; exit 9; }
+        if [ "${POS[1]}" = edit ] && [ -n "$TITLE" ]; then
+            printf 'pr-title %s\n' "$TITLE" >>"$DB.writes"
+            put --arg r "$r" --argjson n "$n" --arg t "$TITLE" '.prs |= map(if .repo == $r and .number == $n then .title = $t else . end)'
+        fi
+        if [ "${POS[1]}" = edit ] && [ -z "$BODYFILE" ]; then
+            :
+        elif [ "${POS[1]}" = edit ]; then
+            body=$(cat "$BODYFILE")
+            printf 'pr-body %s\n' "$body" >>"$DB.writes"
+            # The closing links follow the body, as GitHub's do.
+            closes=$(sed -En 's/^(Closes|Fixes|Resolves) #([0-9]+)\.?$/\2/p' <<<"$body" | sed -n 1p)
+            put --arg r "$r" --argjson n "$n" --arg body "$body" --arg c "$closes" '.prs |= map(if .repo == $r and .number == $n
+                then .body = $body | .closes = (if $c == "" then [] else [$r + "#" + $c] end) else . end)'
+        else
+            put --arg r "$r" --argjson n "$n" '.prs |= map(if .repo == $r and .number == $n then .isDraft = false else . end)'
+        fi
+        ;;
+    *) echo "gh stub: unserved call: ${POS[*]-}" >&2; exit 9 ;;
+esac
+exit 0

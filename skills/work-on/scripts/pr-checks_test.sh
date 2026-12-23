@@ -8,6 +8,9 @@
 #
 #   allowed   the check read answers: gh's stdout, stderr and exit status pass
 #             through unchanged, and nothing else is read
+#   sign-offs every local-ci/* row (a local run's sign-off) is left out, in
+#             gh's text and JSON forms, the fallback's and the relevant
+#             filter's
 #   refused   the check read answers 403: the list built from the runs, jobs
 #             and statuses, its buckets, the required checks nothing answers,
 #             the adversarial shapes (a run for another head, a later run of
@@ -87,7 +90,10 @@ mkdir -p "$T/bin" || exit 1
 #     .../branches/<b>             branch.json, else {"protected": false}
 #     .../rules/branches/<b>       rules.list (one rule per line)
 #                                  each answers <key>.fail instead (its text on
-#                                  stderr, exit 1) when the case has one
+#                                  stderr, exit 1) when the case has one; with
+#                                  <key>.fails holding N as well, only the
+#                                  first N calls of that key fail, and the
+#                                  calls after answer
 # Every call is logged to $FIX/gh.log, one line each.
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -106,7 +112,15 @@ out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 serve() { # serve <key> <jq builder> <list file>...
     local key="$1" f="$2"
     shift 2
-    if [ -f "$FIX/$key.fail" ]; then cat "$FIX/$key.fail" >&2; exit 1; fi
+    if [ -f "$FIX/$key.fail" ]; then
+        if [ -f "$FIX/$key.fails" ]; then
+            n=$(( $(cat "$FIX/$key.calls" 2>/dev/null || echo 0) + 1 ))
+            echo "$n" > "$FIX/$key.calls"
+            if [ "$n" -le "$(cat "$FIX/$key.fails")" ]; then cat "$FIX/$key.fail" >&2; exit 1; fi
+        else
+            cat "$FIX/$key.fail" >&2; exit 1
+        fi
+    fi
     cat "$@" 2>/dev/null | jq -s "$f"
 }
 case "$1 ${2:-}" in
@@ -114,6 +128,7 @@ case "$1 ${2:-}" in
         if [ -f "$FIX/refuse" ]; then echo "$(cat "$FIX/refuse")" >&2; exit 1; fi
         if [ -f "$FIX/checks.err" ]; then cat "$FIX/checks.err" >&2; exit "$(cat "$FIX/checks.rc" 2>/dev/null || echo 1)"; fi
         out < "$FIX/checks.json"
+        if [ -f "$FIX/checks.rc" ]; then exit "$(cat "$FIX/checks.rc")"; fi
         ;;
     "pr view") out < "$FIX/view.json" ;;
     "pr list")
@@ -238,9 +253,9 @@ green() {
 # ---------------------------------------------------------------------------
 
 # pc [args...]: the script in the repository, with the stubs on PATH. Sets GOT,
-# OUT and ERR.
+# OUT and ERR. A retried read waits for nothing (GH_RETRY_DELAYS="0 0 0").
 pc() {
-    (cd "$REPO" && env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" "$SCRIPT" "$@") >"$T/out" 2>"$T/err"
+    (cd "$REPO" && env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" GH_RETRY_DELAYS="0 0 0" "$SCRIPT" "$@") >"$T/out" 2>"$T/err"
     GOT=$?
     OUT=$(cat "$T/out")
     ERR=$(cat "$T/err")
@@ -280,7 +295,7 @@ expect_exit "allowed: gh's answer passes through" 0
 expect_out "allowed: stdout is gh's, --jq applied by gh" "$(printf 'test\nlint')"
 if [ "$(calls 'api ')" = 0 ] && [ "$(calls 'pr view')" = 0 ]; then pass "allowed: nothing but the check read"
 else fail "allowed: other reads were made: $(cat "$FIX/gh.log")"; fi
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name --jq .[] | .name" ]; then pass "allowed: gh pr checks gets the arguments as given"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name" ]; then pass "allowed: gh pr checks gets the arguments as given, the --jq kept back for after the sign-off filter"
 else fail "allowed: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 
 fixture
@@ -301,7 +316,7 @@ fixture
 echo '[{"bucket":"pass","name":"test"}]' > "$FIX/checks.json"
 pc 7 --required --json bucket
 expect_exit "allowed: a flag the fallback can't serve still reaches gh" 0
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --required --json bucket" ]; then pass "allowed: gh gets the flag as given"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --required --json bucket,name" ]; then pass "allowed: gh gets the flag as given, with the names asked for"
 else fail "allowed: gh was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 
 fixture
@@ -326,6 +341,48 @@ if [ "$(calls 'api ')" = 0 ]; then pass "allowed: a 404 reads nothing more"
 else fail "allowed: a 404 fell back: $(cat "$FIX/gh.log")"; fi
 
 # ---------------------------------------------------------------------------
+# Local sign-offs: every local-ci/* row is left out, in every form
+# ---------------------------------------------------------------------------
+
+SIGNOFF="local-ci/lint@linux"
+fixture
+printf 'test\tpass\t1m\thttps://ci.example.com/test\t\n%s\tpass\t0\t\tdef=1 base=2\nlint\tpass\t1m\thttps://ci.example.com/lint\t\n' "$SIGNOFF" > "$FIX/checks.json"
+pc 7
+expect_exit "sign-offs: the text form still passes gh's exit" 0
+expect_out "sign-offs: the text form leaves out local-ci rows" \
+    "$(printf 'test\tpass\t1m\thttps://ci.example.com/test\t\nlint\tpass\t1m\thttps://ci.example.com/lint\t')"
+
+fixture
+jq -n --arg s "$SIGNOFF" '[{bucket: "pass", name: "test"}, {bucket: "pass", name: $s}, {bucket: "fail", name: "lint"}]' > "$FIX/checks.json"
+pc 7 --json bucket --jq 'length'
+expect_exit "sign-offs: --json with --jq passes gh's exit" 0
+expect_out "sign-offs: --jq sees the list without local-ci rows" 2
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name" ]; then pass "sign-offs: gh is asked for the names, and the --jq is applied here"
+else fail "sign-offs: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
+pc 7 --json bucket
+expect_list "sign-offs: fields not asked for are not added" 'length == 2 and all(.[]; keys == ["bucket"])'
+pc 7 --json name,bucket
+expect_list "sign-offs: --json alone leaves out local-ci rows" \
+    '([.[].name] | sort) == ["lint", "test"]'
+echo 8 > "$FIX/checks.rc"
+pc 7 --json name,bucket
+expect_exit "sign-offs: gh's pending exit still passes through" 8
+
+fixture; refuse; green
+status_ "$SIGNOFF" success
+pc 7 --json name,bucket
+expect_list "sign-offs: the fallback's list leaves out local-ci statuses" \
+    'all(.[]; .name | startswith("local-ci/") | not) and length == 4'
+pc 7
+case "$OUT" in *local-ci/*) fail "sign-offs: the fallback's text form shows [$OUT]" ;; *) pass "sign-offs: the fallback's text form leaves them out" ;; esac
+
+fixture
+jq -n --arg s "$SIGNOFF" '[{name: "test", workflow: "CI", bucket: "pass"}, {name: $s, workflow: "", bucket: "pass"}, {name: "ci/legacy", workflow: "", bucket: "pass"}]' > "$FIX/checks.json"
+printf 'ci.yml\ttest\tCI\n' > "$T/rel.txt"
+pc 7 --outside "$T/rel.txt" --json name
+expect_list "sign-offs: --outside leaves them out too" '[.[].name] == ["ci/legacy"]'
+
+# ---------------------------------------------------------------------------
 # Refused: the fallback
 # ---------------------------------------------------------------------------
 
@@ -342,7 +399,8 @@ eq_green=$(green_by_gate)
 if grep -q -- '--hostname github.com' "$FIX/gh.log" && ! grep 'api ' "$FIX/gh.log" | grep -qv -- '--method GET'; then
     pass "refused: every fallback read is a GET on the pull request's host"
 else fail "refused: reads were $(cat "$FIX/gh.log")"; fi
-if grep -q 'filter=all' "$FIX/gh.log"; then fail "refused: jobs read every attempt"; else pass "refused: jobs are the latest attempt's (no filter=all)"; fi
+if grep 'actions/runs/100/jobs' "$FIX/gh.log" | grep -q 'filter=all'; then pass "shirabe#2524: refused: jobs are listed with filter=all, every attempt"
+else fail "shirabe#2524: refused: jobs are listed with filter=all, every attempt: $(cat "$FIX/gh.log")"; fi
 if grep -q "actions/runs?head_sha=$H" "$FIX/gh.log"; then pass "refused: runs are read by the head sha"
 else fail "refused: runs not read by head sha: $(cat "$FIX/gh.log")"; fi
 
@@ -629,6 +687,59 @@ for key in runs jobs-100 status branch rules; do
     expect_out "refused: a failed $key read prints no list" ""
 done
 
+# The jobs listing is retried on a 5xx, never on a 4xx (shirabe#2524).
+fixture; refuse; green
+echo "gh: Server Error (HTTP 502)" > "$FIX/jobs-100.fail"
+echo 2 > "$FIX/jobs-100.fails"
+pc 7 --json name,bucket
+expect_exit "shirabe#2524: refused: a jobs listing that fails twice with HTTP 502, then answers, reads" 0
+if [ "$(calls 'actions/runs/100/jobs')" = 3 ]; then pass "shirabe#2524: refused: the jobs listing is read a third time after two HTTP 502s"
+else fail "shirabe#2524: refused: the jobs listing was read $(calls 'actions/runs/100/jobs') times, not 3: $(cat "$FIX/gh.log")"; fi
+expect_list "shirabe#2524: refused: and the third answer's jobs are listed green" \
+    'length == 4 and all(.[]; .bucket == "pass") and any(.[]; .name == "test")'
+
+fixture; refuse; green
+echo "gh: Server Error (HTTP 502)" > "$FIX/jobs-100.fail"
+pc 7 --json name,bucket
+expect_exit "shirabe#2524: refused: a jobs listing that fails with HTTP 502 on every try fails the read" 1
+if [ "$(calls 'actions/runs/100/jobs')" = 4 ]; then pass "shirabe#2524: refused: the jobs listing is tried four times before it fails"
+else fail "shirabe#2524: refused: the jobs listing was read $(calls 'actions/runs/100/jobs') times, not 4: $(cat "$FIX/gh.log")"; fi
+expect_stderr "shirabe#2524: refused: and says it could not read the jobs" "could not read repos/$R/actions/runs/100/jobs"
+expect_stderr "shirabe#2524: refused: with gh's reason" "HTTP 502"
+expect_out "shirabe#2524: refused: a listing that fails on every try prints no list" ""
+
+fixture; refuse; green
+echo "gh: Not Found (HTTP 404)" > "$FIX/jobs-100.fail"
+pc 7 --json name,bucket
+expect_exit "shirabe#2524: refused: a jobs listing that answers HTTP 404 fails the read" 1
+if [ "$(calls 'actions/runs/100/jobs')" = 1 ]; then pass "shirabe#2524: refused: a jobs listing that answers HTTP 404 is never retried"
+else fail "shirabe#2524: refused: a 404 jobs listing was read $(calls 'actions/runs/100/jobs') times, not 1: $(cat "$FIX/gh.log")"; fi
+expect_stderr "shirabe#2524: refused: and says it could not read the jobs (404)" "could not read repos/$R/actions/runs/100/jobs"
+
+# A re-run listed with filter=all: attempt 1's job failed, attempt 2's job of
+# the same name passed. Each name is judged by its latest attempt.
+fixture; refuse
+run_ 100 CI completed success
+jq -c '.run_attempt = 2' "$FIX/runs.list" > "$FIX/runs.new" && mv "$FIX/runs.new" "$FIX/runs.list"
+job_ 100 1001 test completed failure
+job_ 100 1011 test completed success
+jq -c 'if .id == 1011 then .run_attempt = 2 else . end' "$FIX/jobs-100.list" > "$FIX/jobs.new" && mv "$FIX/jobs.new" "$FIX/jobs-100.list"
+pc 7 --json name,bucket
+expect_exit "shirabe#2524: refused: a re-run listed with its earlier attempt reads" 0
+expect_list "shirabe#2524: refused: a job is judged by its latest attempt, not the earlier failure" \
+    '([.[] | select(.name == "test")] | length) == 1 and all(.[]; .bucket == "pass")'
+[ "$(green_by_gate)" = true ] && pass "shirabe#2524: refused: a re-run that passed reads green at the gate" \
+    || fail "shirabe#2524: refused: a re-run that passed read [$(green_by_gate)]: $OUT"
+
+# Two jobs of one name in the same attempt (a matrix without names) are both kept.
+fixture; refuse
+run_ 100 CI completed failure
+job_ 100 1001 test completed success
+job_ 100 1002 test completed failure
+pc 7 --json name,bucket
+expect_list "shirabe#2524: refused: two same-named jobs of one attempt are both kept" \
+    '([.[] | select(.name == "test")] | length) == 2 and any(.[]; .name == "test" and .bucket == "fail")'
+
 fixture; refuse; green
 echo "gh: Resource not accessible by personal access token (HTTP 403)" > "$FIX/status.fail"
 pc 7 --json bucket
@@ -651,6 +762,159 @@ expect_exit "refused: an enterprise pull request reads" 0
 if grep 'api --method' "$FIX/gh.log" | grep -qv -- '--hostname ghe.example.com'; then
     fail "refused: a read went to another host: $(cat "$FIX/gh.log")"
 else pass "refused: every read goes to the pull request's host"; fi
+
+# ---------------------------------------------------------------------------
+# The relevant filter: --relevant and --outside
+# ---------------------------------------------------------------------------
+
+REL="$T/relevant.txt"
+printf '%s\t%s\t%s\n' \
+    .github/workflows/check-skill-gate.yml "skill-gate (ubuntu-latest)" "Check skill gate" \
+    .github/workflows/check-public-content.yml shipped-paths "Check public content" > "$REL"
+# Every shape the filter must tell apart: the twin, the slice the twin
+# needs, the always-required check, a same-named job in another workflow, and
+# a check of a workflow nothing selected.
+rel_checks() {
+    jq -n '[{name: "skill-gate (ubuntu-latest)", workflow: "Check skill gate", bucket: "pass", link: "https://x/1"},
+            {name: "skill-gate-suites (ubuntu-latest, 2)", workflow: "Check skill gate", bucket: "fail", link: "https://x/2"},
+            {name: "shipped-paths", workflow: "Check public content", bucket: "pass", link: "https://x/3"},
+            {name: "shipped-paths", workflow: "Another workflow", bucket: "fail", link: "https://x/4"},
+            {name: "test-coordinate-scripts", workflow: "Check coordinate scripts", bucket: "pending", link: "https://x/5"}]' \
+        > "$FIX/checks.json"
+}
+
+fixture; rel_checks
+pc 7 --relevant "$REL" --json name,workflow,bucket
+expect_exit "relevant: the filtered list is printed" 0
+expect_list "relevant: only the twin and the always-required check are kept, by workflow and job" \
+    '(map([.workflow, .name]) | sort) == [["Check public content", "shipped-paths"], ["Check skill gate", "skill-gate (ubuntu-latest)"]]'
+expect_list "relevant: a same-named job in another workflow is dropped" \
+    'all(.[]; .workflow != "Another workflow")'
+expect_list "relevant: a slice the twin needs is not the twin" \
+    'all(.[]; .name != "skill-gate-suites (ubuntu-latest, 2)")'
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name,workflow" ]; then pass "relevant: gh reads the full list, name and workflow added, no --jq"
+else fail "relevant: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
+if grep -q -- '--relevant\|--outside' "$FIX/gh.log"; then fail "relevant: the flag reached gh: $(cat "$FIX/gh.log")"
+else pass "relevant: the flag never reaches gh"; fi
+
+fixture; rel_checks
+pc 7 --outside "$REL" --json name,workflow,bucket
+expect_exit "outside: the rest of the list is printed" 0
+expect_list "outside: exactly the three checks the file doesn't name" \
+    '(map(.name) | sort) == ["shipped-paths", "skill-gate-suites (ubuntu-latest, 2)", "test-coordinate-scripts"]
+     and any(.[]; .name == "shipped-paths" and .workflow == "Another workflow")'
+
+fixture; rel_checks
+pc 7 --relevant "$REL" --json name --jq '.[] | .name'
+expect_exit "relevant: --jq runs after the filter" 0
+expect_out "relevant: --jq sees only the fields asked for, filtered" "$(printf 'skill-gate (ubuntu-latest)\nshipped-paths')"
+
+fixture; rel_checks
+pc 7 --relevant "$REL"
+expect_exit "relevant: without --json the list is printed as lines" 0
+expect_out "relevant: one tab-separated line per check" \
+    "$(printf 'skill-gate (ubuntu-latest)\tpass\tCheck skill gate\thttps://x/1\nshipped-paths\tpass\tCheck public content\thttps://x/3')"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json name,bucket,workflow,link" ]; then pass "relevant: without --json gh is asked for the line's fields"
+else fail "relevant: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
+
+# A relevant check not reported at all is pending, never absent.
+fixture
+jq -n '[{name: "skill-gate (ubuntu-latest)", workflow: "Check skill gate", bucket: "pass"}]' > "$FIX/checks.json"
+pc 7 --relevant "$REL" --json name,workflow,bucket,state
+expect_exit "relevant: a check not reported yet" 0
+expect_list "relevant: a check not reported yet is listed pending (EXPECTED)" \
+    'length == 2 and any(.[]; .name == "shipped-paths" and .workflow == "Check public content" and .bucket == "pending" and .state == "EXPECTED")'
+
+# A workflow renamed between the commits read has a line per display name:
+# the check reported under either answers the line, once.
+fixture
+jq -n '[{name: "skill-gate (ubuntu-latest)", workflow: "Skill gate (new name)", bucket: "pass"},
+        {name: "shipped-paths", workflow: "Check public content", bucket: "pass"}]' > "$FIX/checks.json"
+{ cat "$REL"; printf '%s\t%s\t%s\n' .github/workflows/check-skill-gate.yml "skill-gate (ubuntu-latest)" "Skill gate (new name)"; } > "$T/rel-renamed.txt"
+pc 7 --relevant "$T/rel-renamed.txt" --json name,workflow,bucket
+expect_list "relevant: a check reported under another of its display names answers its line" \
+    'length == 2 and all(.[]; .bucket == "pass")'
+
+# A `*` line (a workflow the change edits) stands for every check of its
+# workflow, and only of its workflow.
+{ cat "$REL"; printf '%s\t%s\t%s\n' .github/workflows/check-coordinate.yml '*' "Check coordinate scripts"; } > "$T/rel-every.txt"
+fixture
+jq -n '[{name: "skill-gate (ubuntu-latest)", workflow: "Check skill gate", bucket: "pass"},
+        {name: "shipped-paths", workflow: "Check public content", bucket: "pass"},
+        {name: "test-coordinate-scripts", workflow: "Check coordinate scripts", bucket: "pending"},
+        {name: "lint-coordinate", workflow: "Check coordinate scripts", bucket: "skipping"},
+        {name: "test-coordinate-scripts", workflow: "Another workflow", bucket: "fail"}]' > "$FIX/checks.json"
+pc 7 --relevant "$T/rel-every.txt" --json name,workflow,bucket
+expect_list "relevant: a * line keeps every check of its workflow" \
+    'length == 4 and ([.[] | select(.workflow == "Check coordinate scripts") | .name] | sort) == ["lint-coordinate", "test-coordinate-scripts"]'
+expect_list "relevant: a * line keeps no check of another workflow" \
+    'all(.[]; .workflow != "Another workflow")'
+pc 7 --outside "$T/rel-every.txt" --json name,workflow,bucket
+expect_list "outside: a * line's workflow is not outside" \
+    'length == 1 and .[0].workflow == "Another workflow"'
+fixture
+jq -n '[{name: "skill-gate (ubuntu-latest)", workflow: "Check skill gate", bucket: "pass"},
+        {name: "shipped-paths", workflow: "Check public content", bucket: "pass"}]' > "$FIX/checks.json"
+pc 7 --relevant "$T/rel-every.txt" --json name,workflow,bucket,state
+expect_list "relevant: a * line with no check reported is one pending entry named *" \
+    'length == 3 and any(.[]; .name == "*" and .workflow == "Check coordinate scripts" and .bucket == "pending" and .state == "EXPECTED")'
+
+fixture; rel_checks
+: > "$T/rel-empty.txt"
+pc 7 --relevant "$T/rel-empty.txt" --json bucket
+expect_exit "relevant: an empty file" 0
+expect_out "relevant: an empty file keeps nothing" "[]"
+
+# gh's pending exit with a JSON list on stdout is a list like any other.
+fixture; rel_checks
+echo 8 > "$FIX/checks.rc"
+pc 7 --relevant "$REL" --json bucket
+expect_exit "relevant: gh's pending exit 8 with a list" 0
+expect_list "relevant: the list behind exit 8 is read and filtered" 'length == 2'
+
+fixture
+echo "no checks reported on the '$BRANCH' branch" > "$FIX/checks.err"
+pc 7 --relevant "$REL" --json bucket
+expect_exit "relevant: gh's no-checks failure passes through" 1
+expect_stderr "relevant: with gh's own message" "no checks reported"
+
+fixture; rel_checks
+printf 'only-two\tfields\n' > "$T/rel-bad.txt"
+pc 7 --relevant "$T/rel-bad.txt" --json bucket
+expect_exit "relevant: a line without three fields is a usage error" 2
+pc 7 --relevant "$REL" --outside "$REL" --json bucket
+expect_exit "relevant: --relevant with --outside is a usage error" 2
+fixture; rel_checks
+pc 7 --relevant "$REL" --required --json bucket
+expect_exit "relevant: a flag the fallback can't serve is a usage error" 2
+if [ -s "$FIX/gh.log" ]; then fail "relevant: a usage error still called gh: $(cat "$FIX/gh.log")"
+else pass "relevant: a usage error calls nothing"; fi
+pc 7 --relevant "$T/no-such-file" --json bucket
+expect_exit "relevant: a file that isn't there is a usage error" 2
+
+# The fallback, filtered the same way: the run's display name is the
+# workflow, and each job is a check.
+rel_refused() {
+    fixture; refuse
+    run_ 100 "Check skill gate" completed failure
+    job_ 100 1001 "skill-gate (ubuntu-latest)" completed success
+    job_ 100 1002 "skill-gate-suites (ubuntu-latest, 2)" completed failure
+    run_ 200 "Check coordinate scripts" in_progress null
+    job_ 200 2001 test-coordinate-scripts in_progress null
+}
+rel_refused
+pc 7 --relevant "$REL" --json name,workflow,bucket
+expect_exit "relevant, refused: the fallback's list is filtered" 0
+expect_list "relevant, refused: the twin passes, the always-required check not reported is pending" \
+    'length == 2 and any(.[]; .name == "skill-gate (ubuntu-latest)" and .bucket == "pass")
+     and any(.[]; .name == "shipped-paths" and .bucket == "pending")'
+expect_stderr "relevant, refused: the fallback is named" "reading the Actions runs"
+rel_refused
+pc 7 --outside "$REL" --json name,workflow,bucket
+expect_list "outside, refused: the failed slice, both runs and the running job are outside" \
+    '(map(.name) | sort) == ["Check coordinate scripts", "Check skill gate", "skill-gate-suites (ubuntu-latest, 2)", "test-coordinate-scripts"]'
+if grep -q -- '--relevant\|--outside' "$FIX/gh.log"; then fail "relevant, refused: the flag reached gh: $(cat "$FIX/gh.log")"
+else pass "relevant, refused: the flag never reaches gh"; fi
 
 # ---------------------------------------------------------------------------
 # Wiring: the gates as the templates ship them, under a refused check read

@@ -3,7 +3,7 @@ name: Check preflight scripts
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/skill-preflight.sh'
@@ -26,6 +26,9 @@ on:
       # The macOS leg runs the `preflight` suite through the floor runner, and
       # that suite also carries the injection and discard checks' harnesses.
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/preflight.list'
       - 'scripts/check-skill-injection.sh'
       - 'scripts/check-skill-injection_test.sh'
@@ -50,23 +53,44 @@ on:
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/preflight.list'
       - 'scripts/check-skill-injection.sh'
       - 'scripts/check-skill-injection_test.sh'
       - 'scripts/check-tool-diagnostic-discards.sh'
       - 'scripts/check-tool-diagnostic-discards_test.sh'
+  # build-and-test.yml's proof run calls this with inject-download-failure
+  # set, so every tool download here fails its first attempt on purpose.
+  workflow_call:
+    inputs:
+      inject-download-failure:
+        description: 'Fail the first attempt of every covered tool download, to prove the retries'
+        type: boolean
+        required: false
+        default: false
+
+# The job reads the checkout and nothing else of the repository's. Declared
+# so build-and-test.yml's proof job can hold exactly the same.
+permissions:
+  contents: read
 
 env:
   # `tsuku install` calls the GitHub API; the token
   # keeps shared runners from hitting the unauthenticated rate limit.
   GITHUB_TOKEN: ${{ github.token }}
+  # What the retried downloads in .github/actions/setup-suites read: `true`
+  # only on the proof run that asks for it.
+  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
-# workflow plus the pull request; any other event groups on its own commit
-# and is never cancelled.
+# workflow's name plus the pull request; any other event groups on its own
+# run and is never cancelled. The name is written out, not
+# github.workflow, which a called workflow reads as its caller's.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: Check preflight scripts-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -79,9 +103,13 @@ jobs:
       # no check having run.
       fail-fast: false
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # No macOS leg on any pull request run, draft or ready: it takes about
+        # 18 minutes against the Linux leg's 2, longer than a pull request
+        # that runs this workflow otherwise waits, so it would hold the pull
+        # request up. macOS runs on the push to main and in macos-floor.yml
+        # before a release; slicing it to fit is shirabe#2554.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -98,8 +126,8 @@ jobs:
       #
       # gh, jq, git, and python3 come with both runner images. shirabe is built
       # from this checkout, following .github/workflows/validate-docs.yml, and
-      # koto arrives through tsuku from .tsuku.toml, following
-      # .github/workflows/validate-templates.yml, and niwa through tsuku too. Nothing here installs jq: the
+      # koto arrives through tsuku from .tsuku.toml, as in
+      # .github/workflows/build-and-test.yml, and niwa through tsuku too. Nothing here installs jq: the
       # suites parse no JSON. The declarations are tab-separated, the probe
       # reads --help text, and the reports are prose.
       # ---------------------------------------------------------------------
@@ -120,27 +148,22 @@ jobs:
 
       - name: Build and install shirabe
         run: |
-          cargo build --release --bin shirabe
+          cargo build --release --locked --bin shirabe
           mkdir -p "$HOME/.preflight-bin"
           install -m 0755 target/release/shirabe "$HOME/.preflight-bin/shirabe"
           echo "$HOME/.preflight-bin" >> "$GITHUB_PATH"
 
-      - name: Install tsuku
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@d45bd520886554384942a6e017908bdf6b8cf0b9  # installs tsuku 0.15.2
-
-      - name: Install koto
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
-
-      # /coordinate declares the workspace manager, niwa, for presence; it
-      # comes from tsuku like koto, on the route scripts/lib/tool-routes.tsv
-      # names. The bare name is ambiguous in tsuku's registry (other
-      # ecosystems publish a niwa too), so it's named by its recipe source.
-      - name: Install niwa
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y tsukumogami/niwa
+      # tsuku, the newest koto and niwa, each download retried
+      # (.github/actions/setup-suites). /coordinate declares the workspace
+      # manager, niwa, for presence; it comes from tsuku like koto, on the
+      # route scripts/lib/tool-routes.tsv names. The bare name is ambiguous
+      # in tsuku's registry (other ecosystems publish a niwa too), so it's
+      # named by its recipe source.
+      - name: Install tsuku, koto and niwa
+        uses: ./.github/actions/setup-suites
+        with:
+          koto: 'true'
+          tools: tsukumogami/niwa
 
       # /scope's and /execute's declarations name the koto init entry flags
       # only koto 0.13.0 and later have, so the zero-bytes assertions hold only
@@ -179,7 +202,8 @@ jobs:
       # through its `#!/usr/bin/env bash` shebang, so both legs test the
       # interpreter that runs at skill load. The suites call that interpreter
       # explicitly; the by-path half (the committed exec bit and the #! line)
-      # is held by check-directive-invocations.yml.
+      # is held by the check-directive-invocations entry of ci-static.yml's
+      # suite list.
       #
       # The two legs together are the cross-version output check: the same
       # tests, with the same recorded expectations, have to pass under bash 3.2

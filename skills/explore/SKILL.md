@@ -141,12 +141,17 @@ until ready, then decide what artifact type to produce.
 
 ### Input Detection
 
-From `$ARGUMENTS`:
+From `$ARGUMENTS`, with any `--koto-leg` token (and its value, when given
+separately) set aside first, since it names a caller's leg and is never part
+of the topic (see "Answering a Caller's Leg"):
 
-1. **Empty** -- ask the user what they want to explore
+1. **Empty** -- when the conversation already describes what to explore,
+   derive the topic from it; otherwise ask the user what they want to explore
 2. **Issue number** (matches `#?\d+` or `org/repo#\d+`) -- read the issue, check
    for `needs-triage` label, and derive topic from the issue title
-3. **Anything else** -- use as the topic string, proceed to scope
+3. **Anything else** -- the author's topic: a slug used as given, or a
+   description of the work the agent derives a slug from, as
+   `${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md` says. Proceed to scope.
 
 For cross-repo issues (e.g., `owner/repo#42`), use `gh` commands:
 ```bash
@@ -164,8 +169,12 @@ Check `$ARGUMENTS` for `--auto` or `--interactive` flags. Also check for
 
 In `--auto` mode, the agent never blocks on user input. At decision points,
 follow the research-first protocol in `references/decision-protocol.md`:
-gather evidence, form recommendation, follow it, document as a decision
-block. Track all decisions in key `work/decisions.md`.
+gather evidence, form a recommendation, take it when the evidence settles it,
+document as a decision block. When it doesn't and nobody can be asked, the
+protocol's cheap-or-costly test decides whether the choice is made
+provisionally or raised as a question from `explore-<topic>`
+(`references/question-procedure.md`). Track all decisions in key
+`work/decisions.md`.
 
 Default max rounds in --auto: 3. Override with `--max-rounds=N`.
 
@@ -336,13 +345,14 @@ file to the `wip/` staging folder. Phase 0 opens the session once the branch exi
 (Step 0.1a) and before the first key is written:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open explore <topic>
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open explore <topic> [--koto-leg <request-id>:explore]
 ```
 
 `open` attaches to a live `explore-<topic>` (an interrupted run, whose keys the
 resume rows read), replaces a finished one (a fresh run), or creates it. Any
 non-zero exit stops the run with the script's message: 127 or 69 means koto is
-missing or too old, and the skill never falls back to files.
+missing or too old, 64 a `--koto-leg` that isn't `<request-id>:explore`, and
+the skill never falls back to files.
 
 | Key | Written at | Holds |
 |-----|-----------|-------|
@@ -389,9 +399,29 @@ run the `finish-handoff` subcommand of `explore-state.sh`, which clears the
 `work/` and `research/` keys and leaves the handoff for the parent to consume
 and close. Every other arm
 runs `"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close explore-<topic>
-done` (after the inline child returns, for `/decision` and `/comp`), which keeps
-the keys readable. A run that stops before Phase 5 closes nothing, so its keys
-stay for the resume.
+done --outcome <arm> [--artifact <path>] --reason "<one sentence>"` (after the
+inline child returns, for `/decision` and `/comp`), which keeps the keys
+readable; `phase-5-produce.md`'s Closing Rule says which arms name an
+artifact. A run that stops before Phase 5 closes nothing, so its keys stay for
+the resume.
+
+### Answering a Caller's Leg
+
+A coordinator that dispatches `/explore` as a worker passes
+`--koto-leg=<request-id>:explore` (or `--koto-leg <request-id>:explore`), so
+it reads the run's result from koto's request store rather than from a
+message. Set the token aside when reading the topic, and pass it unchanged to
+`skill-session.sh open` in Phase 0, which binds the session to the leg and
+refuses (exit 64, nothing opened) a value that isn't `<request-id>:explore`.
+The close is then the answer: koto promotes `outcome`, `artifact`, `version`
+(always empty here) and `reason` onto the leg, and the template refuses a
+close whose outcome needs an artifact it doesn't name, so the leg is never
+answered without the document it reports. Without the flag nothing is bound
+and the run is as it always was.
+
+The parent arms (`/scope`, `/charter`) don't close: the parent consumes the
+handoff and closes the session, so a leg-bound run that hands off leaves its
+leg for that close.
 
 #### Decisions Key Format
 

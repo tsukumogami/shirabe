@@ -15,7 +15,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 S="$HERE/deliver-report.sh"
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 PASS=0
 FAIL=0
@@ -63,6 +63,19 @@ repos=acme/widgets,acme/gadgets
 pr=$URL waiting=human
 pr=$URL2 waiting=predecessor
 resume=/execute docs/plans/PLAN-t.md --merge"
+
+case_ "waiting prints one question= per well-formed identity and next=, dropping the rest" \
+    "{outcome: \"waiting\", question: \"q1-aaaa/000000000001 not-an-id q2-bbbb/000000000002\", next: \"/deliver t\"}" \
+    "outcome=waiting
+question=q1-aaaa/000000000001
+question=q2-bbbb/000000000002
+next=/deliver t"
+
+case_ "waiting prints no pr= line, as /execute's print-exit.sh doesn't, even when the result names one" \
+    "{outcome: \"waiting\", pr: \"$URL\", question: \"q1-aaaa/000000000001\", next: \"/deliver t\"}" \
+    "outcome=waiting
+question=q1-aaaa/000000000001
+next=/deliver t"
 
 case_ "paused-for-review prints the PR and the resume command" \
     "{outcome: \"paused-for-review\", pr: \"$URL\", resume: \"/execute docs/plans/PLAN-t.md\"}" \
@@ -268,6 +281,31 @@ case_ "a startable line with a control character is dropped, the others kept" \
 case_ "a non-string value is dropped" \
     '{outcome: "merged", pr: 42}' \
     "outcome=merged"
+
+echo "== /execute couldn't go on in the pull request /scope published =="
+ADOPT="message=/execute stopped because it couldn't find exactly one open pull request of this fleet's on the branch. Either the branch has a pull request this fleet can't tell is its own, or it has none or several. Close any pull request there that isn't this work's, then run /deliver again with the same topic: it goes on from the published PLAN."
+export SHIRABE_HELD_PR=on
+case_ "held pull requests on: the pull request /scope published and what to do" \
+    "{outcome: \"error\", step: \"execute:pr-adopt\", pr: \"\", checked_pr: \"$URL\"}" \
+    "outcome=error
+step=execute:pr-adopt
+$ADOPT
+pr=$URL"
+case_ "held pull requests on: /execute's own pull request is named when it has one" \
+    "{outcome: \"error\", step: \"execute:pr-adopt\", pr: \"$URL2\", checked_pr: \"$URL\"}" \
+    "outcome=error
+step=execute:pr-adopt
+$ADOPT
+pr=$URL2"
+case_ "held pull requests on: another step's error is as before" \
+    "{outcome: \"error\", step: \"execute:ci\", checked_pr: \"$URL\"}" \
+    "outcome=error
+step=execute:ci"
+unset SHIRABE_HELD_PR
+case_ "held pull requests off: pr-adopt prints as before" \
+    "{outcome: \"error\", step: \"execute:pr-adopt\", checked_pr: \"$URL\"}" \
+    "outcome=error
+step=execute:pr-adopt"
 
 echo "== input handling =="
 got=$(printf '%s' "{\"result\":{\"payload\":{\"outcome\":\"merged\",\"pr\":\"$URL\"}}}" | bash "$S")

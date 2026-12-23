@@ -1,0 +1,310 @@
+{
+  "hosted-once": {
+    "about": "one pull-request run, a Linux and a macOS leg, a skipped job not counted",
+    "expect": {"verdict": "once: hosted", "exit": 0},
+    "body": "## Verification\n\nHosted CI built and tested the change.\n",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 3, "jobs": [
+        {"id": 101, "name": "test (ubuntu-latest)", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:01:00Z", "completed_at": "2026-11-30T10:11:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 102, "name": "test (macos-latest)", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:01:00Z", "completed_at": "2026-11-30T10:21:00Z", "labels": ["macos-latest"]},
+        {"id": 103, "name": "lint", "status": "completed", "conclusion": "skipped", "started_at": "2026-11-30T10:00:30Z", "completed_at": "2026-11-30T10:00:30Z", "labels": []}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    }
+  },
+  "hosted-retry": {
+    "about": "a failed job re-run in a second attempt, a passed job carried into it with its id",
+    "expect": {"verdict": "once: hosted", "exit": 0},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 2, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:30:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 2, "jobs": [
+        {"id": 101, "name": "test", "status": "completed", "conclusion": "failure", "started_at": "2026-11-30T10:01:00Z", "completed_at": "2026-11-30T10:11:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 102, "name": "lint", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:01:00Z", "completed_at": "2026-11-30T10:03:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/actions/runs/11/attempts/2/jobs": {"total_count": 2, "jobs": [
+        {"id": 104, "name": "test", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:31:00Z", "completed_at": "2026-11-30T10:41:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 102, "name": "lint", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:01:00Z", "completed_at": "2026-11-30T10:03:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    }
+  },
+  "hosted-rerun": {
+    "about": "a passed job run again in a second attempt",
+    "expect": {"verdict": "double: hosted-rerun", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 2, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:30:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 1, "jobs": [
+        {"id": 101, "name": "test", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:01:00Z", "completed_at": "2026-11-30T10:11:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/actions/runs/11/attempts/2/jobs": {"total_count": 1, "jobs": [
+        {"id": 105, "name": "test", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:31:00Z", "completed_at": "2026-11-30T10:41:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    }
+  },
+  "still-running": {
+    "about": "a run at the head has not finished",
+    "expect": {"verdict": "unclassifiable: 1 pull-request run(s) at the head are still running", "exit": 2},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "in_progress", "conclusion": null, "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 1, "jobs": [
+        {"id": 101, "name": "test", "status": "in_progress", "conclusion": null, "started_at": "2026-11-30T10:01:00Z", "completed_at": null, "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    }
+  },
+  "read-failure": {
+    "about": "the run listing can't be read",
+    "expect": {"verdict": "unclassifiable: a GitHub read failed: repos/acme/app/actions/runs?head_sha=1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c&event=pull_request", "exit": 2},
+    "body": "",
+    "gh": {}
+  },
+  "plan-none": {
+    "about": "no hosted run, and the plan log records that nothing verifies the change",
+    "expect": {"verdict": "none", "exit": 0},
+    "body": "## Verification\n\nNo verification: nothing in the repository tests it\n",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 0, "workflow_runs": []},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    },
+    "plan_log": [
+      {"kind": "plan", "logged_at": "2026-11-30T09:40:00Z", "repository": "acme/app", "session": "s", "record": {"schema": "shirabe-verification-plan/v1", "head": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "resolution": "none", "reason": "nothing verifies the change"}}
+    ]
+  },
+  "plan-local": {
+    "about": "no hosted run, and the plan log has a local plan and a finished result at the head",
+    "expect": {"verdict": "once: local-only", "exit": 0},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 0, "workflow_runs": []},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    },
+    "plan_log": [
+      {"kind": "plan", "logged_at": "2026-11-30T09:40:00Z", "repository": "acme/app", "session": "s", "record": {"schema": "shirabe-verification-plan/v1", "head": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "resolution": "local", "reason": "no hosted twin"}},
+      {"kind": "result", "logged_at": "2026-11-30T09:50:00Z", "repository": "acme/app", "session": "s", "head": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "status": "done", "commands": [{"id": "plain", "exit_status": 0}]}
+    ]
+  },
+  "self-attested-none": {
+    "about": "no hosted run, nothing on this machine, and the body says nothing verifies the change",
+    "expect": {"verdict": "none (self-attested)", "exit": 0},
+    "body": "## Verification\n\nNo verification: the repository has no tests\n",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 0, "workflow_runs": []},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    }
+  },
+  "self-attested-local": {
+    "about": "no hosted run, nothing on this machine, and the body says the suites passed",
+    "expect": {"verdict": "once: local-only (self-attested)", "exit": 0},
+    "body": "## Verification\n\nThe skill suites pass.\n",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 0, "workflow_runs": []},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    }
+  },
+  "missed-nothing": {
+    "about": "no hosted run, no record, no claim",
+    "expect": {"verdict": "missed: no hosted job ran, nothing here records a local run, and the body claims none", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 0, "workflow_runs": []},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    }
+  },
+  "missed-hosted-claim": {
+    "about": "the body defers to hosted CI and no hosted job ran",
+    "expect": {"verdict": "missed: the body defers to hosted CI and no hosted job ran at the head", "exit": 1},
+    "body": "## Verification\n\nLocal verification did not run: it was deferred to hosted CI.\nReason: hosted twins cover every selected command\nHosted CI is the build of record for this change.\n",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 0, "workflow_runs": []},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    }
+  },
+  "gated-local": {
+    "about": "fixture-only: a timely signoff/macos, the ledger justifies skipping the macOS job, the rest ran hosted",
+    "expect": {"verdict": "once: local (signoff/macos)", "exit": 0},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 4, "jobs": [
+        {"id": 110, "name": "decide", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:00:30Z", "completed_at": "2026-11-30T10:02:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 111, "name": "build", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:02:30Z", "completed_at": "2026-11-30T10:12:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 112, "name": "macos-floor", "status": "completed", "conclusion": "skipped", "started_at": "2026-11-30T10:02:00Z", "completed_at": "2026-11-30T10:02:00Z", "labels": []},
+        {"id": 120, "name": "aggregate", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:12:30Z", "completed_at": "2026-11-30T10:13:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": [
+        {"context": "signoff/macos", "state": "success", "created_at": "2026-11-30T10:01:30Z", "description": "units passed"}],
+      "repos/acme/app/check-runs/120/annotations": [
+        {"title": "run-once ledger", "annotation_level": "notice", "message": "{\"jobs\": [{\"job\": \"macos-floor\", \"skipped\": true, \"justified\": true, \"signoff\": \"signoff/macos\", \"units\": [\"u1\"]}, {\"job\": \"build\", \"skipped\": false, \"justified\": true, \"signoff\": null}]}"}]
+    }
+  },
+  "gated-split": {
+    "about": "fixture-only: a job's macOS leg skipped under a timely signoff, its Linux leg run hosted",
+    "expect": {"verdict": "once: split", "exit": 0},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 4, "jobs": [
+        {"id": 110, "name": "decide", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:00:30Z", "completed_at": "2026-11-30T10:02:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 111, "name": "test (ubuntu-latest)", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:02:30Z", "completed_at": "2026-11-30T10:12:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 112, "name": "test (macos-latest)", "status": "completed", "conclusion": "skipped", "started_at": "2026-11-30T10:02:00Z", "completed_at": "2026-11-30T10:02:00Z", "labels": []},
+        {"id": 120, "name": "aggregate", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:12:30Z", "completed_at": "2026-11-30T10:13:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": [
+        {"context": "signoff/macos", "state": "success", "created_at": "2026-11-30T10:01:30Z"}],
+      "repos/acme/app/check-runs/120/annotations": [
+        {"title": "run-once ledger", "annotation_level": "notice", "message": "{\"jobs\": [{\"job\": \"test (macos-latest)\", \"skipped\": true, \"justified\": true, \"signoff\": \"signoff/macos\", \"units\": [\"u1\"]}]}"}]
+    }
+  },
+  "missed-unjustified-skip": {
+    "about": "fixture-only: the ledger shows a skip it does not justify",
+    "expect": {"verdict": "missed: .github/workflows/ci.yml/test (macos-latest) was skipped and the ledger does not justify the skip", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 3, "jobs": [
+        {"id": 110, "name": "decide", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:00:30Z", "completed_at": "2026-11-30T10:02:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 112, "name": "test (macos-latest)", "status": "completed", "conclusion": "skipped", "started_at": "2026-11-30T10:02:00Z", "completed_at": "2026-11-30T10:02:00Z", "labels": []},
+        {"id": 120, "name": "aggregate", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:12:30Z", "completed_at": "2026-11-30T10:13:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": [
+        {"context": "signoff/macos", "state": "success", "created_at": "2026-11-30T10:01:30Z"}],
+      "repos/acme/app/check-runs/120/annotations": [
+        {"title": "run-once ledger", "annotation_level": "notice", "message": "{\"jobs\": [{\"job\": \"test (macos-latest)\", \"skipped\": true, \"justified\": false, \"signoff\": \"signoff/macos\"}]}"}]
+    }
+  },
+  "ledger-missing": {
+    "about": "fixture-only: a signoff is posted and the aggregator carries no ledger",
+    "expect": {"verdict": "unclassifiable: signoff/macos is posted and no run-once ledger was found", "exit": 2},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 1, "jobs": [
+        {"id": 120, "name": "aggregate", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:12:30Z", "completed_at": "2026-11-30T10:13:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": [
+        {"context": "signoff/macos", "state": "success", "created_at": "2026-11-30T10:01:30Z"}],
+      "repos/acme/app/check-runs/120/annotations": []
+    }
+  },
+  "both-sides-route": {
+    "about": "fixture-only: a timely, valid signoff, and the job it covers ran hosted anyway",
+    "expect": {"verdict": "double: both-sides-route", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 3, "jobs": [
+        {"id": 110, "name": "decide", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:00:30Z", "completed_at": "2026-11-30T10:02:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 112, "name": "test (macos-latest)", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:02:30Z", "completed_at": "2026-11-30T10:22:00Z", "labels": ["macos-latest"]},
+        {"id": 120, "name": "aggregate", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:22:30Z", "completed_at": "2026-11-30T10:23:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": [
+        {"context": "signoff/macos", "state": "success", "created_at": "2026-11-30T10:01:30Z"}],
+      "repos/acme/app/check-runs/120/annotations": [
+        {"title": "run-once ledger", "annotation_level": "notice", "message": "{\"jobs\": [{\"job\": \"test (macos-latest)\", \"skipped\": false, \"justified\": true, \"signoff\": \"signoff/macos\"}]}"}]
+    }
+  },
+  "late-signoff": {
+    "about": "fixture-only: the signoff was created after decide finished, and the job ran hosted",
+    "expect": {"verdict": "double: late-signoff", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 3, "jobs": [
+        {"id": 110, "name": "decide", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:00:30Z", "completed_at": "2026-11-30T10:02:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 112, "name": "test (macos-latest)", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:02:30Z", "completed_at": "2026-11-30T10:22:00Z", "labels": ["macos-latest"]},
+        {"id": 120, "name": "aggregate", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:22:30Z", "completed_at": "2026-11-30T10:23:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": [
+        {"context": "signoff/macos", "state": "success", "created_at": "2026-11-30T10:05:00Z"}],
+      "repos/acme/app/check-runs/120/annotations": [
+        {"title": "run-once ledger", "annotation_level": "notice", "message": "{\"jobs\": [{\"job\": \"test (macos-latest)\", \"skipped\": false, \"justified\": true, \"signoff\": \"signoff/macos\"}]}"}]
+    }
+  },
+  "signoff-invalid": {
+    "about": "fixture-only: the signoff is not a success, and the job ran hosted",
+    "expect": {"verdict": "double: signoff-invalid", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 3, "jobs": [
+        {"id": 110, "name": "decide", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:00:30Z", "completed_at": "2026-11-30T10:02:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 112, "name": "test (macos-latest)", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:02:30Z", "completed_at": "2026-11-30T10:22:00Z", "labels": ["macos-latest"]},
+        {"id": 120, "name": "aggregate", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:22:30Z", "completed_at": "2026-11-30T10:23:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": [
+        {"context": "signoff/macos", "state": "failure", "created_at": "2026-11-30T10:01:30Z"}],
+      "repos/acme/app/check-runs/120/annotations": [
+        {"title": "run-once ledger", "annotation_level": "notice", "message": "{\"jobs\": [{\"job\": \"test (macos-latest)\", \"skipped\": false, \"justified\": true, \"signoff\": \"signoff/macos\"}]}"}]
+    }
+  },
+  "missed-signoff-unbacked": {
+    "about": "fixture-only: this machine holds the repository's records, and none at the head backs the posted signoff",
+    "expect": {"verdict": "missed: signoff/macos is posted and no local record at the head backs it", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 3, "jobs": [
+        {"id": 110, "name": "decide", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:00:30Z", "completed_at": "2026-11-30T10:02:00Z", "labels": ["ubuntu-latest"]},
+        {"id": 112, "name": "macos-floor", "status": "completed", "conclusion": "skipped", "started_at": "2026-11-30T10:02:00Z", "completed_at": "2026-11-30T10:02:00Z", "labels": []},
+        {"id": 120, "name": "aggregate", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:12:30Z", "completed_at": "2026-11-30T10:13:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": [
+        {"context": "signoff/macos", "state": "success", "created_at": "2026-11-30T10:01:30Z"}],
+      "repos/acme/app/check-runs/120/annotations": [
+        {"title": "run-once ledger", "annotation_level": "notice", "message": "{\"jobs\": [{\"job\": \"macos-floor\", \"skipped\": true, \"justified\": true, \"signoff\": \"signoff/macos\", \"units\": [\"u1\"]}]}"}]
+    },
+    "records": [
+      {"schema": "shirabe-local-ci-record/v1", "started_at": "2026-11-29T09:00:00Z", "outcome": "passed", "commit": "9999999999999999999999999999999999999999", "repository": "acme/app", "platform": "macos-arm64", "units": [{"id": "u1", "platform": "macos-arm64", "class": "linux-bound", "outcome": "passed", "duration_secs": 30, "reason": null}]}
+    ]
+  },
+  "local-unsigned": {
+    "about": "a unit ran on this machine with no signoff, and the hosted job the plan placed it on ran it too",
+    "expect": {"verdict": "double: local-unsigned", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 1, "workflow_runs": [
+        {"id": 11, "path": ".github/workflows/ci.yml", "run_attempt": 1, "status": "completed", "conclusion": "success", "event": "pull_request", "head_sha": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "created_at": "2026-11-30T10:00:00Z", "run_started_at": "2026-11-30T10:00:00Z", "pull_requests": [{"number": 7}]}]},
+      "repos/acme/app/actions/runs/11/attempts/1/jobs": {"total_count": 1, "jobs": [
+        {"id": 101, "name": "test (ubuntu-latest)", "status": "completed", "conclusion": "success", "started_at": "2026-11-30T10:01:00Z", "completed_at": "2026-11-30T10:11:00Z", "labels": ["ubuntu-latest"]}]},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    },
+    "records": [
+      {"schema": "shirabe-local-ci-record/v1", "started_at": "2026-11-30T09:50:00Z", "outcome": "passed", "commit": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "repository": "acme/app", "platform": "macos-arm64", "units": [{"id": "u1", "platform": "macos-arm64", "class": "neutral", "outcome": "passed", "duration_secs": 30, "reason": null}]}
+    ],
+    "plan_log": [
+      {"kind": "plan", "logged_at": "2026-11-30T09:40:00Z", "repository": "acme/app", "session": "s", "record": {"schema": "shirabe-verification-plan/v1", "head": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "resolution": "local", "placements": [{"check": "u1", "place": "unit", "units": ["u1"], "job": ".github/workflows/ci.yml/test (ubuntu-latest)", "twin": "declared"}]}}
+    ]
+  },
+  "local-rerun": {
+    "about": "a unit ran on this machine twice at the head, passing both times",
+    "expect": {"verdict": "double: local-rerun", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 0, "workflow_runs": []},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    },
+    "records": [
+      {"schema": "shirabe-local-ci-record/v1", "started_at": "2026-11-30T09:50:00Z", "outcome": "passed", "commit": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "repository": "acme/app", "platform": "macos-arm64", "units": [{"id": "u2", "platform": "macos-arm64", "class": "linux-bound", "outcome": "passed", "duration_secs": 30, "reason": "pinned tool found at /Users/someone/.cache/tools/bin"}]},
+      {"schema": "shirabe-local-ci-record/v1", "started_at": "2026-11-30T10:30:00Z", "outcome": "passed", "commit": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "repository": "acme/app", "platform": "macos-arm64", "units": [{"id": "u2", "platform": "macos-arm64", "class": "linux-bound", "outcome": "passed", "duration_secs": 31, "reason": null}]}
+    ]
+  },
+  "hand-started": {
+    "about": "fixture-only: a suite-run line from no known caller beside the local-ci run of the same unit",
+    "expect": {"verdict": "double: hand-started", "exit": 1},
+    "body": "",
+    "gh": {
+      "repos/acme/app/actions/runs@1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c": {"total_count": 0, "workflow_runs": []},
+      "repos/acme/app/commits/1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c/statuses": []
+    },
+    "records": [
+      {"schema": "shirabe-local-ci-record/v1", "started_at": "2026-11-30T09:50:00Z", "outcome": "passed", "commit": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "repository": "acme/app", "platform": "macos-arm64", "units": [{"id": "u3", "platform": "macos-arm64", "class": "linux-bound", "outcome": "passed", "duration_secs": 30, "reason": null}]}
+    ],
+    "suite_runs": [
+      {"commit": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "repository": "acme/app", "suite": "u3", "caller": "shell", "platform": "macos-arm64", "started_at": "2026-11-30T10:10:00Z"},
+      {"commit": "1f0e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", "repository": "acme/app", "suite": "u3", "caller": "local-ci", "platform": "macos-arm64", "started_at": "2026-11-30T09:50:00Z"}
+    ]
+  }
+}

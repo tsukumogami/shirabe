@@ -66,6 +66,21 @@
 #          states: {"<owner/repo>#<n>": "open|merged|closed|unknown"},
 #          home: {repo, pr, visibility}, visibility: {<owner/repo>: <vis>}}
 #
+#   cb_render_plain <doc.json>
+#       The body coord-render.sh posts now: cb_render's checks and return
+#       codes over the same document, and a plain body with no tool content
+#       (a body a person would write):
+#
+#         <Part 1, as cb_render's>---
+#
+#         ## Node pull requests
+#
+#         - <owner/repo>#<n> (<state>)
+#
+#       one line per index entry in cb_render's order, or the one line
+#       `No node pull request is open yet.` when there is none. The document's
+#       store and run are checked and never rendered.
+#
 #   cb_part1 <body-file>
 #       Print Part 1 byte for byte: every line before the first line matching
 #       ^[ \t]*---[ \t\r]*$ outside a ``` fence, each with its own line ending
@@ -189,22 +204,49 @@ def body:
       + "# One node per line, after its predecessors: <node-id> | pr|gate | after: <node-ids>\n"
       + ($d.nodes | map("\(.name) | \(.kind) | after: \(if (.waits_on | length) == 0 then "-" else (.waits_on | join(", ")) end)\n") | join(""))
       + "```\n";
-def check:
+# The plain body coord-render.sh posts: Part 1, the separator, and the node
+# pull requests as a list a person would write. No declaration, no record
+# lines, no `## PR Index` or `## Merge Order`, no head.
+def plain:
+    . as $d
+    | entries as $es
+    | (if $d.part1 == null then
+          "Coordination pull request for \($d.topic). It carries the planning documents for \([$d.nodes[] | select(.kind == "pr")] | length) node pull requests and merges after all of them.\n\n"
+       else $d.part1 end)
+      + "---\n\n"
+      + (if ($es | length) == 0 then "No node pull request is open yet.\n"
+         else "## Node pull requests\n\n"
+           + ($es | map("- \(.repo)#\(.pr) (\($d.states["\(.repo)#\(.pr)"] // "unknown"))\n") | join(""))
+         end);
+def check_of(f):
     if valid | not then {code: 2}
     else . as $d
       | [entries[] | . as $e | {id: $e.id, vis: ($d | vis($e.repo))}] as $vs
       | if $d.home.visibility == "public" and any($vs[]; .vis == null) then {code: 2}
         elif $d.home.visibility == "public" and any($vs[]; .vis == "private") then
           {code: 3, node: ([$vs[] | select(.vis == "private")][0].id)}
-        else (body | utf8bytelength) as $n
+        else (f | utf8bytelength) as $n
           | if $n > $max then {code: 4, bytes: $n} else {code: 0} end
         end
     end;
+def check: check_of(body);
+def check_plain: check_of(plain);
 JQ
 
 cb_render() {
-    local verdict code
-    verdict=$(jq -c --argjson max "$CB_MAX_BYTES" "$CB_JQ check" "$1") || {
+    cb_render_as body check "$1"
+}
+
+cb_render_plain() {
+    cb_render_as plain check_plain "$1"
+}
+
+# cb_render_as <body-def> <check-def> <doc.json> -- cb_render's work for one
+# of the two renders.
+cb_render_as() {
+    local verdict code what="$1" chk="$2"
+    shift 2
+    verdict=$(jq -c --argjson max "$CB_MAX_BYTES" "$CB_JQ $chk" "$1") || {
         echo "${PROG:-coordination-body}: the render document [$1] is not JSON jq could read" >&2
         return 2
     }
@@ -219,7 +261,7 @@ cb_render() {
            return 4 ;;
         *) return 2 ;;
     esac
-    jq -j --argjson max "$CB_MAX_BYTES" "$CB_JQ body" "$1"
+    jq -j --argjson max "$CB_MAX_BYTES" "$CB_JQ $what" "$1"
 }
 
 cb_part1() {

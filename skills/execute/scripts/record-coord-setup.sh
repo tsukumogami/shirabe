@@ -32,102 +32,70 @@
 #                 HEAD and the remote's default branch are refused.
 #   plan_abs      the PLAN's absolute path in this checkout, which outline
 #                 children receive as PLAN_DOC (node branches don't carry it).
+#                 work-on's fix-round.sh reads it too, as a round's PLAN_DOC.
 #
 # All four are fixed for the run: a re-run that computes the same values is a
 # no-op, and one that computes a different value refuses rather than moving
 # the write set mid-run. The one exception is plan_abs on a moved attach:
-# when the run's checkout moved (re-cloned elsewhere, the old directory
-# removed, the session rebound to the new one), execute-open.sh runs
-# --reroot-plan on attaching the coordinated session, and plan_abs is
-# re-rooted to the PLAN in this checkout. That happens only when the recorded
-# file doesn't exist, this checkout is on the recorded coord_branch, its
-# origin (read as record-write-set.sh reads it) is the recorded home_repo, and
-# --plan names an existing file. It then writes plan_abs and nothing else,
-# prints `plan_abs=rerooted`, and names both paths in one stderr line; in any
-# other case it writes nothing and prints `plan_abs=kept`. It makes no GitHub
-# read and no isolation check, and takes no other flag.
+# when the run's checkout moved (re-cloned elsewhere, the session rebound to
+# the new one), execute-open.sh runs --reroot-plan on attaching the
+# coordinated session, and plan_abs is re-rooted to the PLAN in this
+# checkout. That happens only when this checkout is on the recorded
+# coord_branch, its origin (read as record-write-set.sh reads it) is the
+# recorded home_repo, --plan names an existing file at another path than the
+# recorded one, and either the recorded file doesn't exist (the old directory
+# removed) or the old checkout was kept and the run really moved: the
+# session's execution_dir in `koto session list` is in this checkout, and the
+# recorded PLAN is in another checkout, at the same path in it, at the same
+# HEAD commit as this one, with the same bytes. It then writes plan_abs and
+# nothing else, prints `plan_abs=rerooted`, and names both paths in one stderr
+# line; in any other case it writes nothing and prints `plan_abs=kept`, with
+# one stderr line saying why when the session is bound here but the kept
+# checkout's PLAN doesn't match. It makes no GitHub read and no isolation
+# check, and takes no other flag.
 #
-# Besides them: the run's identity, `run_id` (run-id.sh mint on a new run,
-# and seed, adopt or mint on a recovery); the run record's `run/` keys, only
-# through run-record.sh (`setup` on a new run, `adopt` and `recover` on a
-# recovery, `follow-up` for --follow-up); and, after a recovery, the
-# `recovered` context key. On GitHub it makes two writes at most: adopt's
-# marker stamps on a recovering start given --adopt-run, and the coordination
-# PR's body, rendered by coord-render.sh after a follow-up is recorded or
-# removed.
+# Besides them: the run record's `run/` keys, only through run-record.sh
+# (`setup` on a new run, `follow-up` for --follow-up). It mints, reads and
+# stamps no run identity, and reads no body. On GitHub it makes one write at
+# most: the coordination PR's plain body, rendered by coord-render.sh after a
+# follow-up is recorded or removed.
 #
 # A session that holds its record (run/setup present) makes no lookup: it
 # compares --store with the sealed store, a --coordination-pr with the
 # recorded number, and reads the recorded PR's state, refusing one closed
 # unmerged. With the PLAN gone (the cascade deleted it) `repos` comes from
 # run/setup and plan_abs is still computed from --plan; with the PLAN there,
-# a PLAN whose nodes now name other repositories exits 68. It mints the run's
-# identity if a crash left the record without one. --adopt-run is refused
-# here (`adopt-run-refused`), before any GitHub read.
+# a PLAN whose nodes now name other repositories exits 68. --adopt-run is
+# refused here (`adopt-run-refused`), before any GitHub read.
 #
 # A session with no record finds the coordination PR through the ownership
-# lookup (owned-pr.sh on home_repo and the coordination branch, in any state,
-# carrying the declaration marker), checks a --coordination-pr against it,
-# refuses a PR closed unmerged (an already-merged one is accepted: the loop
-# ends it done:merged), and reads its body with cb_parse
-# (scripts/lib/coordination-body.sh, the codec; no other body read exists).
-# With the PLAN on the branch, each PR node's branch impl/<slug>-<node> gets
-# one owned-PR lookup (no --run-id, so another run's marker is seen below
-# rather than hidden). Then it decides whether a run had started: a carried
-# run_id (the opener seeds one only from a replaced session or a snapshot), a
-# rendered `run=` line, a PR Index line (a node's or a follow-up's), or an
-# owned PR on a PLAN node's branch. The store of that run is --store, else
-# the body's `store=` line, else github; a --store that differs from the
-# body's line stops store-mismatch.
+# lookup (held/held-own.sh --session on home_repo and the coordination
+# branch, in any state), checks a --coordination-pr against it, and refuses a
+# PR closed unmerged (an already-merged one is accepted: the loop ends it
+# done:merged). The fleet's record decides the PR is the run's, never its
+# body: a PR there the fleet can't tell is its own stops
+# coordination-pr-missing, with held-own's next= line on stderr. With the
+# PLAN on the branch, each PR node's branch impl/<slug>-<node> gets one
+# lookup too. A PR on any of them means a run had started.
 #
 #   Nothing started: a new run. It seals run/setup through `run-record.sh
-#   setup` (the store, the coordination PR's number, repos, mode
-#   `coordinated`, the node list from the PLAN ({name, kind, repo, waits_on},
-#   in plan-to-tasks.sh's order), and the body's run lines as cb_parse reads
-#   them), then mints the run's identity (`run-id.sh mint`), in that order,
-#   so a seal that fails leaves no run_id to read as started next time. With
-#   no PLAN this is the usage error it always was. --adopt-run stops
-#   adopt-run-refused.
+#   setup` (the store, --store or github; the coordination PR's number;
+#   repos; mode `coordinated`; the node list from the PLAN ({name, kind,
+#   repo, waits_on}, in plan-to-tasks.sh's order); and empty run lines, which
+#   /scope keeps in its own session). With no PLAN this is the usage error it
+#   always was. --adopt-run stops adopt-run-refused.
 #
 #   Started, store session: the record lived in the run's execute session,
 #   which is not here. It stops session-absent, naming the import.
 #
-#   Started, store github: recovery. The PLAN must be on the branch (else
-#   coordination-index-missing with no index line, or recovery-plan-gone).
-#   An index with no node line, beside an owned PR on a PLAN node's branch,
-#   stops coordination-index-missing. Each node line must name a PR node of
-#   the PLAN in that node's repository, the one owned PR on its branch (no PR,
-#   several, a PR closed unmerged, another author, branch, base or a fork all
-#   fail), and then carry the run's marker. The run's identity is, in order:
-#   --adopt-run, the carried run_id, the body's run= line, the one id every
-#   node PR's marker names, and, only when the index holds no node line, a
-#   minted one. A node PR whose marker names another run, a malformed one, or
-#   none, and every node PR when there is no identity, stops
-#   recovery-unproven naming each, with its reason and URL. With --adopt-run
-#   those PRs (and only those) are stamped instead: run-id.sh restamp or
-#   stamp, `gh pr edit --body-file`, and a re-read that must show the id. A
-#   stamp that fails stops recovery-unproven naming the PR as not stampable;
-#   stamps already made stay, and a re-run with the same id finds them
-#   already marked and makes no edit. The stamps run only after every check
-#   passed. Each follow-up line is kept or dropped: kept when its node is a
-#   recovered node, its repository the node's, its id's number its ref's, and
-#   a live read passes coord_follow_up_check (no marker is asked of it: a
-#   follow-up is a person's PR); dropped otherwise, printing
-#   `follow-up-dropped:<url>` with the reason on stderr. A failed read of one
-#   exits 72 rather than dropping it. Then it writes, in order: the identity
-#   (run-id.sh adopt, seed or mint; a carried one stays), run/adopted {id,
-#   login, at} with --adopt-run (`run-record.sh adopt`), and one `run-record.sh
-#   recover` document: run/setup (store github, the coordination PR's number,
-#   repos, the PLAN's nodes, the body's run lines), run/node/<node> {repo, pr,
-#   head: the live headRefOid, merged_head: the live merge commit when
-#   MERGED}, each kept follow-up's run/follow-up/<node>/<n> {repo, pr, head,
-#   removed false, merged_head when MERGED}, run/cascade {verdict: not-run}
-#   and run/recovered {pr: the coordination PR's URL, source}. Then the
-#   `recovered` context key (the URL; the opener removes it at every
-#   invocation's start). No head the body names is ever recorded.
+#   Started, store github: the record is gone, and a run is not rebuilt from
+#   GitHub, since nothing there carries it. With the PLAN gone it stops
+#   recovery-plan-gone; otherwise it prints a `next=` line (import the run's
+#   session, or close or adopt the node PRs by hand) and stops
+#   recovery-unproven, naming the nodes whose branches hold a PR.
 #
 # --follow-up "<node> <url>" records a follow-up PR against a node, after the
-# record is loaded or recovered and before any write. The space form is the
+# record is loaded and before any write. The space form is the
 # only form: the template sends it from execute-open.sh's FOLLOW_UP, which
 # turns the <node>=<url> the user types into it because koto's value
 # allowlist has no `=`, so a `<node>=<url>` here is a usage error. The node
@@ -149,8 +117,8 @@
 # `body=refused:execute:visibility`, any other failure `body=stale`, and the
 # next transition renders again).
 #
-# Every check runs before any write, so a stop changes no key and, adopt's
-# stamps aside, nothing on GitHub. The first comes right after the argument
+# Every check runs before any write, so a stop changes no key and nothing
+# on GitHub. The first comes right after the argument
 # checks, before any GitHub read or koto call, and only while the PLAN is
 # present: worktree-isolation.sh stops worktree-isolated when this
 # session is isolated in one repository's worktree and the PLAN has PR nodes
@@ -168,12 +136,11 @@
 # true with no --follow-up is a usage error.
 #
 # Output: `repos=`, `home_repo=`, `coord_branch=`, `plan_abs=`, `store=`,
-# `coordination_pr=<url>`, `record=new|existing|recovered` lines on stdout,
-# `recovered=<url>` after a recovery, one `follow-up-dropped:<url>` per
-# follow-up line a recovery dropped, and with --follow-up the
+# `coordination_pr=<url>`, `record=new|existing` lines on stdout, and with
+# --follow-up the
 # `follow-up=recorded:<url>` or `follow-up=removed:<url>` line and the
 # render's `observed=` and `body=` lines. A typed stop prints only
-# `stop=<code>`: store-mismatch, coordination-pr-missing,
+# `stop=<code>`, after a `next=` line on recovery-unproven: store-mismatch, coordination-pr-missing,
 # coordination-pr-ambiguous, coordination-pr-mismatch,
 # coordination-pr-closed, session-absent, recovery-unproven,
 # recovery-plan-gone, coordination-index-missing, coordination-body-full,
@@ -206,6 +173,9 @@ COORD_SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 6
 . "$COORD_SELF_DIR/coord-common.sh"
 # shellcheck source=../../../scripts/lib/coordination-body.sh
 . "$COORD_SELF_DIR/../../../scripts/lib/coordination-body.sh" || exit 64
+# shellcheck source=held/held-lib.sh
+. "$COORD_SELF_DIR/held/held-lib.sh" || exit 64
+HELD_PLAN="$COORD_SELF_DIR/held/held-plan.sh"
 
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 RE_STORE='^(github|session)?$'
@@ -268,6 +238,53 @@ case "$PLAN" in *"
 # rely on it.
 [ -n "$REMOVE" ] && [ -z "$FOLLOW_UP" ] && usage_error "--follow-up-remove true needs --follow-up \"<node> <url>\""
 
+# reroot_kept_checkout -- whether a recorded PLAN that still exists, OLD_ABS,
+# may be re-rooted to PLAN_ABS: the session's execution_dir (koto session list)
+# is in this checkout, so the run was rebound here, and OLD_ABS is in another
+# checkout, at the same path in it, at the same HEAD commit, and holds the same
+# bytes. Returns 1 to keep. Once the run is known to be bound here, each keep
+# prints one stderr line saying why; before that it keeps quietly, except for a
+# session listing that fails.
+reroot_kept_checkout() {
+    local here exec_dir listing old_top here_oid old_oid keep
+    here=$(git rev-parse --show-toplevel) || return 1
+    here=$(CDPATH='' cd "$here" && pwd -P) || return 1
+    listing=$(koto session list </dev/null) || {
+        echo "$PROG: koto session list failed, so whether $SESSION was rebound here can't be read; plan_abs [$OLD_ABS] kept" >&2
+        return 1
+    }
+    exec_dir=$(printf '%s' "$listing" | jq -r --arg s "$SESSION" \
+        'if type == "array" then [.[] | select(type == "object" and .id == $s) | .execution_dir | strings][0] // "" else "" end' \
+        2>/dev/null) || return 1
+    [ -n "$exec_dir" ] && [ -d "$exec_dir" ] || return 1
+    exec_dir=$(git -C "$exec_dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+    exec_dir=$(CDPATH='' cd "$exec_dir" && pwd -P) || return 1
+    [ "$exec_dir" = "$here" ] || return 1
+    keep="$PROG: plan_abs [$OLD_ABS] still exists"
+    case "$PLAN_ABS" in
+        "$here"/*) ;;
+        *) echo "$keep and --plan [$PLAN_ABS] is outside this checkout; kept" >&2; return 1 ;;
+    esac
+    old_top=$(git -C "$(dirname -- "$OLD_ABS")" rev-parse --show-toplevel) \
+        && old_top=$(CDPATH='' cd "$old_top" && pwd -P) || {
+        echo "$keep outside a git checkout; kept" >&2
+        return 1
+    }
+    [ "$old_top" != "$here" ] || { echo "$keep in this checkout; kept" >&2; return 1; }
+    [ "${OLD_ABS#"$old_top"/}" = "${PLAN_ABS#"$here"/}" ] || {
+        echo "$keep at another path in its checkout than [$PLAN_ABS] here; kept" >&2
+        return 1
+    }
+    here_oid=$(git rev-parse --verify --quiet HEAD) || here_oid=""
+    old_oid=$(git -C "$old_top" rev-parse --verify --quiet HEAD) || old_oid=""
+    [ -n "$here_oid" ] && [ "$here_oid" = "$old_oid" ] || {
+        echo "$keep in a checkout at commit [${old_oid:-none}], not this checkout's [${here_oid:-none}]; kept" >&2
+        return 1
+    }
+    cmp -s -- "$OLD_ABS" "$PLAN_ABS" || { echo "$keep and differs from [$PLAN_ABS]; kept" >&2; return 1; }
+    return 0
+}
+
 # --reroot-plan: the one change plan_abs takes once recorded (see the header).
 # Each condition that fails keeps the recorded path; only a failed write is an
 # error.
@@ -278,7 +295,7 @@ if [ "$REROOT" -eq 1 ]; then
     # quietly, so only a read that really fails reaches stderr.
     koto context exists "$SESSION" plan_abs >/dev/null || kept
     OLD_ABS=$(koto context get "$SESSION" plan_abs) || kept
-    [ -n "$OLD_ABS" ] && [ ! -e "$OLD_ABS" ] && [ -f "$PLAN" ] || kept
+    [ -n "$OLD_ABS" ] && [ -f "$PLAN" ] || kept
     # --quiet: a detached HEAD fails with no message.
     CB=$(git symbolic-ref --quiet --short HEAD) || kept
     koto context exists "$SESSION" coord_branch >/dev/null || kept
@@ -291,11 +308,20 @@ if [ "$REROOT" -eq 1 ]; then
     PLAN_DIR=$(CDPATH='' cd "$(dirname -- "$PLAN")" && pwd -P) || kept
     PLAN_ABS="$PLAN_DIR/$(basename -- "$PLAN")"
     [ "$PLAN_ABS" != "$OLD_ABS" ] || kept
+    # The old checkout kept: the recorded PLAN still exists. It moves only
+    # when the session was rebound here and the old PLAN is the same file at
+    # the same commit (reroot_kept_checkout below); otherwise it's kept.
+    if [ -e "$OLD_ABS" ]; then
+        reroot_kept_checkout || kept
+        WHY="is in a kept checkout at the same commit and holds the same PLAN"
+    else
+        WHY="is gone"
+    fi
     printf '%s' "$PLAN_ABS" | koto context add "$SESSION" plan_abs >/dev/null || {
         echo "$PROG: could not write context key plan_abs in session $SESSION" >&2
         exit 70
     }
-    echo "$PROG: plan_abs [$OLD_ABS] is gone; re-rooted to [$PLAN_ABS], the PLAN in this checkout of $HOME_REPO on $CB" >&2
+    echo "$PROG: plan_abs [$OLD_ABS] $WHY; re-rooted to [$PLAN_ABS], the PLAN in this checkout of $HOME_REPO on $CB" >&2
     printf 'plan_abs=rerooted\n'
     exit 0
 fi
@@ -413,18 +439,6 @@ case "$PLAN_ABS" in /*) ;; *) echo "$PROG: [$PLAN_ABS] is not absolute" >&2; exi
 case "$PLAN_ABS" in *"
 "*) echo "$PROG: the PLAN path holds a newline" >&2; exit 66 ;; esac
 
-# The run's identity, when the session has one. With no record it can only
-# have been carried in (the opener seeds one from a replaced session or a
-# snapshot and never mints for a coordinated PLAN; setup mints only after it
-# seals), so it is one of the signals that a run had started. The ownership
-# lookup carries it.
-COORD_RUN_ID=$("$BASH" "$COORD_SELF_DIR/run-id.sh" get "$SESSION" 2>/dev/null </dev/null)
-case $? in
-    0) ;;
-    67) COORD_RUN_ID="" ;;
-    *) echo "$PROG: could not read run_id in session $SESSION" >&2; exit 70 ;;
-esac
-CARRIED="$COORD_RUN_ID"
 
 # The handed coordination PR, split into its repository and number.
 CPR_REPO=""; CPR_NUM=""
@@ -437,8 +451,7 @@ cpr_matches() { # cpr_matches <number> -- the handed PR is #<number> in home_rep
 }
 
 # The run record. START_KIND is which start this is: existing (the session
-# holds run/setup), and, once the record's absence is read below, new or
-# recovered.
+# holds run/setup), or, once the record's absence is read below, new.
 SETUP=$(rr_setup "$SESSION")
 case $? in
     0) START_KIND=existing ;;
@@ -446,15 +459,134 @@ case $? in
     *) echo "$PROG: could not read the run record in session $SESSION" >&2; exit 70 ;;
 esac
 
-RUN_LINES='{}'; NODES='[]'; RECOVER_ROWS=""; FU_ROWS=""; DROPPED=""; SOURCE=""; RUN_ID=""; STAMPS=""; LOGIN=""
+# Held pull requests (scripts/held-setting.sh prints held=on). The
+# coordination PR is the plan's held pull request: the fleet's record must
+# hold it, and its plan entry lists the node PRs (held/held-plan.sh). Off,
+# nothing below runs.
+HELD=off; FLEET_ID=""
+HELD_LINE=$(bash "$COORD_SELF_DIR/../../../scripts/held-setting.sh" </dev/null 2>/dev/null) || {
+    echo "$PROG: the held pull request setting can't be read; set SHIRABE_HELD_PR to on or off" >&2
+    exit 70
+}
+case "$HELD_LINE" in held=on) HELD=on ;; esac
+if [ "$HELD" = on ]; then
+    rc=0
+    FLEET_ID=$(hl_resolve_fleet "" "$SESSION") || rc=$?
+    [ "$rc" -eq 0 ] || { echo "$PROG: the fleet id of session $SESSION can't be read" >&2; exit 70; }
+fi
+
+# held_recorded -- REC_HELD, the owner/repo#n of the PR the fleet's record
+# holds on home_repo's coordination branch (state held, or merged once its
+# merge landed), or empty.
+held_recorded() {
+    local list
+    REC_HELD=""
+    [ -n "$FLEET_ID" ] || return 0
+    list=$(hl_list_held "$FLEET_ID" "${HOME_REPO%%/*}" "${HOME_REPO#*/}") || {
+        echo "$PROG: the fleet's record can't be listed" >&2
+        exit 70
+    }
+    REC_HELD=$(printf '%s' "$list" | jq -r --arg b "$CB" \
+        'select(.branch == $b and (.state == "held" or .state == "merged")) | "\(.repo)#\(.number)"' | tail -1)
+}
+# held_mismatch_next -- the next= line of a held coordination-pr-mismatch:
+# the PR the record holds for this plan, or that it holds none.
+held_mismatch_next() {
+    held_recorded
+    if [ -n "$REC_HELD" ]; then
+        printf 'next=run again with --coordination-pr naming %s, the pull request the record holds for this plan on %s\n' "$REC_HELD" "$CB"
+    else
+        printf 'next=the record holds no pull request for this plan on %s; /scope opens it, or a person adopts it by hand\n' "$CB"
+    fi
+}
+# held_check <number> -- with the setting on, #<number> in home_repo must be
+# a held/ entry in state held (merged, once its merge landed) whose plan, when
+# its entry names one, is itself. Otherwise it stops
+# coordination-pr-mismatch after one next= line naming the PR the record
+# holds. PLAN_ENTRY is set when the record has no plan entry for it yet,
+# which the write phase creates.
+held_check() {
+    [ "$HELD" = on ] || return 0
+    local ref="$HOME_REPO#$1" key entry rc=0 state="" plan=""
+    if [ -z "$FLEET_ID" ]; then
+        printf 'next=run /execute from a session that has a fleet id; with held pull requests on, the coordination pull request is checked against the fleet'"'"'s record\n'
+        stop coordination-pr-mismatch "session $SESSION has no fleet id, so $ref can't be checked against a record"
+    fi
+    key=$(hl_key_held "${HOME_REPO%%/*}" "${HOME_REPO#*/}" "$1") || {
+        echo "$PROG: $ref can't be keyed in the fleet's record" >&2
+        exit 66
+    }
+    entry=$(hl_read "$FLEET_ID" "$key") || rc=$?
+    case "$rc" in
+        0) state=$(printf '%s' "$entry" | jq -r '.state'); plan=$(printf '%s' "$entry" | jq -r '.plan // ""') ;;
+        1) ;;
+        *) echo "$PROG: could not read $ref in the fleet's record" >&2; exit 70 ;;
+    esac
+    case "$state" in
+        held|merged) ;;
+        *)
+            held_mismatch_next
+            stop coordination-pr-mismatch "$ref is not a pull request the fleet's record holds for this plan${state:+ (its entry reads $state)}"
+            ;;
+    esac
+    if [ -n "$plan" ] && [ "$plan" != "$ref" ]; then
+        printf 'next=run again with --coordination-pr naming %s, the pull request the record names as this plan'"'"'s\n' "$plan"
+        stop coordination-pr-mismatch "the record's entry for $ref names $plan as the plan's held pull request"
+    fi
+}
+
+# held_recover -- with the setting on, rebuild a started run whose record is
+# gone from the fleet's plan entry for the coordination PR (held-plan.sh
+# list): every PR node with an owned PR on impl/<slug>-<node> must be listed
+# there with that head, and its PR read live, OPEN or MERGED, for the head
+# the run record holds. Sets RECOVER_DOC (run/setup, each node's run/node,
+# and run/recovered with source `record`) and returns 0; returns 1, with one
+# stderr line, when the entry doesn't account for every owned node, which
+# then stops recovery-unproven as before. Reads only.
+held_recover() {
+    local list n r line m view st sha nodes='{}' merged
+    list=$(bash "$HELD_PLAN" list --pr "$HOME_REPO#$C_NUM" --fleet "$FLEET_ID" </dev/null 2>/dev/null) || {
+        echo "$PROG: the fleet's plan entry for $HOME_REPO#$C_NUM can't be read" >&2
+        exit 70
+    }
+    while IFS=$'\t' read -r n r; do
+        [ -n "$n" ] || continue
+        case ", $OWNED_NODES, " in *", $n, "*) ;; *) continue ;; esac
+        line=$(printf '%s\n' "$list" | awk -v r="$r" -v h="impl/$SLUG-$n" \
+            '{ split($1, a, "="); split($2, b, "="); ref = a[2]; i = index(ref, "#")
+               if (tolower(substr(ref, 1, i - 1)) == tolower(r) && b[2] == h) print substr(ref, i + 1) }' | tail -1)
+        m="$line"
+        [[ $m =~ ^[1-9][0-9]*$ ]] || {
+            echo "$PROG: the fleet's plan entry lists no PR for $n on $r impl/$SLUG-$n; the run is not rebuilt from it" >&2
+            return 1
+        }
+        view=""
+        coord_gh_read view pr view "$m" --repo "$r" --json state,headRefOid || exit 72
+        st=$(printf '%s' "$view" | jq -r '.state // ""')
+        sha=$(printf '%s' "$view" | jq -r '.headRefOid // ""')
+        case "$st" in OPEN|MERGED) ;; *) echo "$PROG: $r#$m reads $st; the run is not rebuilt from the plan entry" >&2; return 1 ;; esac
+        [[ $sha =~ $RE_COORD_SHA ]] || { echo "$PROG: $r#$m's head read as no sha" >&2; exit 72; }
+        merged=false
+        [ "$st" = MERGED ] && merged=true
+        nodes=$(printf '%s' "$nodes" | jq -c --arg k "run/node/$n" --arg r "$r" --argjson p "$m" --arg h "$sha" --argjson mg "$merged" \
+            '.[$k] = ({repo: $r, pr: $p, head: $h, deferrals: [], reruns: []} + (if $mg then {merged_head: $h} else {} end))') || exit 70
+    done <<<"$PR_NODES"
+    RECOVER_DOC=$(jq -cn --arg store "$STORE" --argjson c "$C_NUM" --arg repos "$REPOS" --argjson nodes "$NODES" \
+        --argjson lines "$RUN_LINES" --argjson nd "$nodes" --arg url "$C_URL" \
+        '{"run/setup": {store: $store, coordination_pr: $c, repos: ($repos | split(",")), mode: "coordinated",
+          nodes: $nodes, run_lines: $lines}, "run/recovered": {pr: $url, source: "record"}} + $nd') || exit 70
+    return 0
+}
+
+RUN_LINES='{}'; NODES='[]'; LOGIN=""
 # VIEW: the run record as it will stand once this invocation's own writes
-# land (the held one, the recovered one, or a new run's), which a
+# land (the held one, or a new run's), which a
 # --follow-up is checked against before anything is written.
 VIEW='{}'
 
 if [ "$START_KIND" = existing ]; then
     if [ -n "$ADOPT" ]; then
-        stop adopt-run-refused "this session holds the run's record; --adopt-run applies only to a start that recovers"
+        stop adopt-run-refused "this session holds the run's record; --adopt-run no longer applies to any start"
     fi
     SEALED_STORE=$(printf '%s' "$SETUP" | jq -r '.store // ""')
     SEALED_REPOS=$(printf '%s' "$SETUP" | jq -r '(.repos // []) | join(",")')
@@ -476,8 +608,10 @@ if [ "$START_KIND" = existing ]; then
         coord_valid_repo_list "$REPOS" || { echo "$PROG: run/setup's repos [$REPOS] are not a list of owner/repo" >&2; exit 70; }
     fi
     if [ -n "$CPR" ] && ! cpr_matches "$C_NUM"; then
+        [ "$HELD" = off ] || held_mismatch_next
         stop coordination-pr-mismatch "the run recorded #$C_NUM in $HOME_REPO as its coordination PR, not $CPR"
     fi
+    held_check "$C_NUM"
     # No lookup: the recorded number, read once for its state.
     C_VIEW=""
     coord_gh_read C_VIEW pr view "$C_NUM" --repo "$HOME_REPO" --json state,url || {
@@ -509,17 +643,18 @@ else
                 *)
                     if [ -n "$CPR" ]; then
                         # The lookup never sees a PR closed unmerged
-                        # (owned-pr.sh --state all drops it). A handed one,
-                        # in home_repo on this branch with the marker, that
-                        # reads CLOSED is that stop, not a mismatch.
+                        # (held-own.sh --state all drops it). A handed one,
+                        # in home_repo on this branch, that reads CLOSED is
+                        # that stop, not a mismatch.
                         if [ "$C_WHY" = none ] && [ "$(coord_lower "$CPR_REPO")" = "$(coord_lower "$HOME_REPO")" ]; then
                             C_VIEW=""
-                            coord_gh_read C_VIEW pr view "$CPR_NUM" --repo "$HOME_REPO" --json state,headRefName,body || exit 72
-                            if printf '%s' "$C_VIEW" | jq -e --arg cb "$CB" --arg m "$COORD_MARKER" \
-                                'type == "object" and .state == "CLOSED" and .headRefName == $cb and ((.body // "") | contains($m))' >/dev/null; then
+                            coord_gh_read C_VIEW pr view "$CPR_NUM" --repo "$HOME_REPO" --json state,headRefName || exit 72
+                            if printf '%s' "$C_VIEW" | jq -e --arg cb "$CB" \
+                                'type == "object" and .state == "CLOSED" and .headRefName == $cb' >/dev/null; then
                                 stop coordination-pr-closed "the handed coordination PR $CPR is closed unmerged"
                             fi
                         fi
+                        [ "$HELD" = off ] || held_mismatch_next
                         stop coordination-pr-mismatch "$CPR is not the one coordination PR this run owns on $HOME_REPO $CB ($C_WHY)"
                     fi
                     stop coordination-pr-missing "no coordination PR this run owns on $HOME_REPO $CB ($C_WHY); /scope opens it"
@@ -528,263 +663,72 @@ else
             ;;
     esac
     if [ -n "$CPR" ] && ! cpr_matches "$C_NUM"; then
+        [ "$HELD" = off ] || held_mismatch_next
         stop coordination-pr-mismatch "$CPR differs from the coordination PR the lookup found, $C_URL"
     fi
+    held_check "$C_NUM"
     case "$(printf '%s' "$C_JSON" | jq -r '.state // ""')" in
         OPEN|MERGED) ;;
         CLOSED) stop coordination-pr-closed "the coordination PR $C_URL is closed unmerged" ;;
         *) echo "$PROG: the coordination PR's state read as [$(printf '%s' "$C_JSON" | jq -r '.state // ""')]" >&2; exit 72 ;;
     esac
 
-    # The body, read once, through the codec.
-    WORK=$(mktemp -d "${TMPDIR:-/tmp}/record-coord-setup.XXXXXX") || { WORK=""; echo "$PROG: no temporary directory" >&2; exit 70; }
-    printf '%s' "$C_JSON" | jq -j '.body // ""' > "$WORK/coordination.md" || exit 70
-    PARSED=$(cb_parse "$WORK/coordination.md" "$HOME_REPO" "$C_NUM" 2>"$WORK/parse.err")
-    case $? in
-        0) ;;
-        3) stop coordination-body-full "the coordination PR $C_URL's body is over the $CB_MAX_BYTES-byte cap, so it was not read" ;;
-        4) stop recovery-unproven "a PR Index line of $C_URL is outside the entry grammar ($(tail -1 "$WORK/parse.err"))" ;;
-        *) cat "$WORK/parse.err" >&2; echo "$PROG: could not read the coordination PR's body" >&2; exit 72 ;;
-    esac
-    RUN_LINES=$(printf '%s' "$PARSED" | jq -c '.run_lines') || exit 72
-    BODY_RUN=$(printf '%s' "$PARSED" | jq -r '.run // ""')
-    BODY_STORE=$(printf '%s' "$PARSED" | jq -r '.store // ""')
-    N_INDEX_NODES=$(printf '%s' "$PARSED" | jq '.nodes | length')
-    N_INDEX_FUS=$(printf '%s' "$PARSED" | jq '[.follow_ups[] | length] | add // 0')
-
     # The PLAN's nodes, and each PR node's branch read through the ownership
-    # lookup, without --run-id: a PR another run marked is kept here and its
-    # marker read below, never hidden.
-    OWNED_ROWS=""
+    # lookup, as this session: a PR there is the sign a run had started.
+    OWNED_NODES=""; CANT_TELL=""
     if [ "$PLAN_PRESENT" -eq 1 ]; then
         read_plan
         [[ $SLUG =~ $RE_COORD_SLUG ]] || { echo "$PROG: the PLAN's slug [$SLUG] is outside ^[a-z0-9-]+\$" >&2; exit 66; }
         PR_NODES=$(printf '%s' "$NODES" | jq -r '.[] | select(.kind == "pr") | [.name, .repo] | @tsv') || exit 69
         while IFS=$'\t' read -r n r; do
             [ -n "$n" ] || continue
-            # coord_owned with no identity (its hand-run branch), in the
-            # subshell only: with --run-id a PR another run marked would be
-            # exit 5 here, and recovery has to read that marker to name it.
-            out=$(COORD_RUN_ID=""; coord_owned "$r" "impl/$SLUG-$n" all)
+            out=$(coord_owned "$r" "impl/$SLUG-$n" all)
             rc=$?
             case "$rc" in
-                0) if [ -n "$out" ]; then st=owned; else st=none; fi ;;
-                3) st=several; out="" ;;
-                *) echo "$PROG: the owned-PR lookup on $r impl/$SLUG-$n failed (owned-pr.sh exit $rc)" >&2; exit 72 ;;
+                0) [ -z "$out" ] || OWNED_NODES="$OWNED_NODES${OWNED_NODES:+, }$n" ;;
+                3) OWNED_NODES="$OWNED_NODES${OWNED_NODES:+, }$n" ;;
+                5) CANT_TELL="$CANT_TELL${CANT_TELL:+, }$n" ;;
+                *) echo "$PROG: the owned-PR lookup on $r impl/$SLUG-$n failed (held-own.sh exit $rc)" >&2; exit 72 ;;
             esac
-            OWNED_ROWS="$OWNED_ROWS$n	$r	$st	$out
-"
         done <<<"$PR_NODES"
     fi
-    OWNED_NODES=$(printf '%s' "$OWNED_ROWS" | awk -F'\t' '$3 == "owned" { printf "%s%s", sep, $1; sep = ", " }')
 
-    # Had a run started here? Each signal is something only a started run
-    # leaves behind:
+    # Had a run started here? A PR on a PLAN node's branch is something only
+    # a started run leaves behind (node-push.sh opens those). The body is
+    # not read: it carries no record.
     STARTED=0
-    # a carried run_id: the opener seeds one only from a replaced session or
-    # a snapshot of one, never for a new coordinated run;
-    [ -n "$CARRIED" ] && STARTED=1
-    # a `run=` line: only a render writes one, and a render needs a record;
-    [ -n "$BODY_RUN" ] && STARTED=1
-    # an index line, a node's or a follow-up's: only a run writes one;
-    [ "$N_INDEX_NODES" -gt 0 ] && STARTED=1
-    [ "$N_INDEX_FUS" -gt 0 ] && STARTED=1
-    # an owned PR on a PLAN node's branch: only node-push.sh opens those.
-    [ -n "$OWNED_NODES" ] && STARTED=1
+    [ -n "$OWNED_NODES$CANT_TELL" ] && STARTED=1
     if [ "$PLAN_PRESENT" -eq 0 ] && [ "$STARTED" -eq 0 ]; then
         usage_error "no PLAN at [$PLAN]"
     fi
 
-    # The store of the run that started, or of the new one.
-    if [ -n "$STORE" ] && [ -n "$BODY_STORE" ] && [ "$STORE" != "$BODY_STORE" ]; then
-        stop store-mismatch "the coordination PR's body says this run's store is $BODY_STORE, and this invocation asked for $STORE"
-    fi
-    [ -n "$STORE" ] || STORE="$BODY_STORE"
+    # The store comes from this invocation or the session, never the body.
     [ -n "$STORE" ] || STORE=github
 
     if [ "$STARTED" -eq 0 ]; then
         if [ -n "$ADOPT" ]; then
-            stop adopt-run-refused "no run had started here (no run line, no index line, no owned node PR, no carried run_id); --adopt-run applies only to a start that recovers"
+            stop adopt-run-refused "no run had started here (no PR on a PLAN node's branch); --adopt-run no longer applies to any start"
         fi
         START_KIND=new
     elif [ "$STORE" = session ]; then
         stop session-absent "this run keeps its record in its execute session, which isn't in this workspace. Bring it here with skill-session.sh import execute $SLUG --from <workspace>, or run /execute where that session lives"
     else
-        START_KIND=recovered
+        # A started run whose record is gone is not rebuilt from GitHub: the
+        # body carries no record, and a PR the fleet's record doesn't list is
+        # one it can't tell is its own. The fleet's plan entry can rebuild it.
         if [ "$PLAN_PRESENT" -eq 0 ]; then
-            if [ "$N_INDEX_NODES" -eq 0 ] && [ "$N_INDEX_FUS" -eq 0 ]; then
-                stop coordination-index-missing "the PLAN [$PLAN] is gone and $C_URL holds no PR Index line to rebuild the run from"
-            fi
             stop recovery-plan-gone "the PLAN [$PLAN] was deleted by the cascade; only the coordination merge is left: merge $C_URL by hand, or import the run's session"
         fi
-        if [ "$N_INDEX_NODES" -eq 0 ] && [ -n "$OWNED_NODES" ]; then
-            stop coordination-index-missing "$C_URL holds no node in its PR Index, but $OWNED_NODES have an owned PR on their branches"
+        # With held pull requests on, the plan entry is the record of the
+        # node PRs: a run whose every owned node PR it lists is rebuilt from
+        # it, never from a body.
+        if [ "$HELD" = on ] && [ -z "$CANT_TELL" ] && held_recover; then
+            START_KIND=recovered
         fi
-
-        # Pass 1, no GitHub read: each index node is a PR node of the PLAN, in
-        # that node's repository.
-        UNPROVEN=""; ONLY_MARKER_REASONS=1
-        # unproven <node> <where> <reason> <marker|other> -- name a node PR
-        # recovery can't prove is this run's. A reason other than its marker
-        # means --adopt-run can't help, so the hint to use it is dropped.
-        unproven() {
-            UNPROVEN="$UNPROVEN
-  $1 ($2): $3"
-            [ "$4" = marker ] || ONLY_MARKER_REASONS=0
-        }
-        ENTRIES=$(printf '%s' "$PARSED" | jq -r '.nodes | to_entries[] | [.key, .value.repo, (.value.pr | tostring)] | @tsv')
-        PASS1=""
-        while IFS=$'\t' read -r n r p; do
-            [ -n "$n" ] || continue
-            plan_repo=$(printf '%s' "$NODES" | jq -r --arg n "$n" '[.[] | select(.name == $n and .kind == "pr") | .repo][0] // ""')
-            if [ -z "$plan_repo" ] || [ "$(coord_lower "$plan_repo")" != "$(coord_lower "$r")" ] \
-                || ! coord_in_list "$plan_repo" "$REPOS"; then
-                unproven "$n" "$r#$p" "outside the PLAN: not a PR node of it in that repository" other
-                continue
-            fi
-            PASS1="$PASS1$n	$plan_repo	$p
-"
-        done <<<"$ENTRIES"
-        # Pass 2: the one owned PR on the node's branch is the entry's.
-        PASS2=""
-        while IFS=$'\t' read -r n r p; do
-            [ -n "$n" ] || continue
-            row=$(printf '%s' "$OWNED_ROWS" | awk -F'\t' -v n="$n" '$1 == n { print $3 "\t" $4; exit }')
-            st="${row%%	*}"; url="${row#*	}"
-            u_repo=$(printf '%s' "$url" | sed -E 's#^https://[^/]+/([^/]+/[^/]+)/pull/[0-9]+$#\1#')
-            if [ "$st" != owned ] || ! [[ $url =~ $RE_COORD_URL ]] \
-                || [ "$(coord_lower "$u_repo")" != "$(coord_lower "$r")" ] || [ "${url##*/}" != "$p" ]; then
-                unproven "$n" "$r#$p" "not owned on impl/$SLUG-$n (no owned PR, several, one closed unmerged, or a PR by another author, on another branch or base, or from a fork)" other
-                continue
-            fi
-            PASS2="$PASS2$n	$r	$p	$url
-"
-        done <<<"$PASS1"
-        # Pass 3: one live read of each owned node PR: its head, its merge
-        # commit, and its marker. The head's name is oid, and the merge
-        # commit's moid: the structure test bans `head=` text on any line
-        # that isn't a printf output line.
-        PASS3=""; i=0
-        while IFS=$'\t' read -r n r p url; do
-            [ -n "$n" ] || continue
-            i=$((i + 1))
-            N_VIEW=""
-            coord_gh_read N_VIEW pr view "$p" --repo "$r" --json url,state,headRefOid,mergeCommit,body || {
-                echo "$PROG: could not read $url" >&2
-                exit 72
-            }
-            oid=$(printf '%s' "$N_VIEW" | jq -r 'if type == "object" then (.headRefOid // "") else "" end')
-            [[ $oid =~ $RE_COORD_SHA ]] || { echo "$PROG: $url's head read as [$oid]" >&2; exit 72; }
-            moid=$(printf '%s' "$N_VIEW" | jq -r 'if .state == "MERGED" then (.mergeCommit.oid // "") else "" end')
-            # "-" for none: a tab-separated field read back must never be
-            # empty, or read folds it into its neighbour.
-            [[ $moid =~ $RE_COORD_SHA ]] || moid=-
-            f="$WORK/node-$i.md"
-            printf '%s' "$N_VIEW" | jq -j '.body // ""' > "$f" || exit 70
-            # Its diagnostic for no marker or a malformed one is the case
-            # below, so it goes to a file, read only when the read failed.
-            mk=$("$BASH" "$COORD_SELF_DIR/run-id.sh" marker "$f" 2>"$WORK/marker.err" </dev/null)
-            case $? in
-                0) ;;
-                67) mk=none ;;
-                65) mk=malformed ;;
-                *) cat "$WORK/marker.err" >&2; echo "$PROG: could not read the run marker of $url" >&2; exit 70 ;;
-            esac
-            PASS3="$PASS3$n	$r	$p	$url	$oid	$moid	$mk	$f
-"
-        done <<<"$PASS2"
-
-        # The run's identity, in order. --adopt-run is a person's recorded
-        # act, so it outranks everything. A carried run_id is the session's
-        # own. The run= line is the last render's. Unanimous markers prove
-        # the node PRs agree on one run. A minted id is allowed only when the
-        # index names no node PR, since a fresh id would disown them.
-        MARKS=$(printf '%s' "$PASS3" | awk -F'\t' 'NF >= 7 { print $7 }' | LC_ALL=C sort -u)
-        if [ -n "$ADOPT" ]; then
-            SOURCE=adopted; RUN_ID="$ADOPT"
-        elif [ -n "$CARRIED" ]; then
-            SOURCE=carried; RUN_ID="$CARRIED"
-        elif [ -n "$BODY_RUN" ]; then
-            SOURCE=run-line; RUN_ID="$BODY_RUN"
-        elif [ -z "$UNPROVEN" ] && [ -n "$PASS3" ] && [[ $MARKS =~ $RE_COORD_RUN_ID ]]; then
-            SOURCE=markers; RUN_ID="$MARKS"
-        elif [ "$N_INDEX_NODES" -eq 0 ]; then
-            SOURCE=minted
-        fi
-        while IFS=$'\t' read -r n r p url oid moid mk f; do
-            [ -n "$n" ] || continue
-            if [ -z "$SOURCE" ]; then
-                unproven "$n" "$url" "no identity to prove it by (no carried run_id, no run= line, and the node PRs' markers don't name one run); its marker: $mk" marker
-                continue
-            fi
-            [ "$mk" = "$RUN_ID" ] && continue
-            if [ -n "$ADOPT" ]; then
-                STAMPS="$STAMPS$n	$r	$p	$url	$mk	$f
-"
-                continue
-            fi
-            case "$mk" in
-                none) unproven "$n" "$url" "no marker" marker ;;
-                malformed) unproven "$n" "$url" "a malformed marker" marker ;;
-                *) unproven "$n" "$url" "another run's marker" marker ;;
-            esac
-        done <<<"$PASS3"
-        if [ -n "$UNPROVEN" ]; then
-            hint=""
-            [ "$ONLY_MARKER_REASONS" -eq 1 ] && hint=". Every reason is the marker: if these PRs are this run's, invoke again with --adopt-run <id> to stamp them"
-            stop recovery-unproven "the coordination PR's index names node PRs this run can't prove are its own:$UNPROVEN
-$hint"
-        fi
-        [ -n "$ADOPT" ] && read_login
-        RECOVER_ROWS="$PASS3"
-
-        # The follow-up lines: each kept or dropped, in order of its checks.
-        # No marker is asked of one: a follow-up is a person's PR, and the
-        # live read decides. A dropped one is reported on stdout with the
-        # other output lines (DROPPED), never before a stop.
-        C_HOST="${C_URL%/*/*/pull/*}"
-        FU_IN=$(printf '%s' "$PARSED" | jq -r '.follow_ups | to_entries[] | .key as $n | .value[]
-            | [$n, .repo, (.pr | tostring), ((.fu // 0) | tostring)] | @tsv')
-        while IFS=$'\t' read -r n r p fu; do
-            [ -n "$n" ] || continue
-            durl="$C_HOST/$r/pull/$p"
-            # Here-strings, not pipes: an awk that exits early would SIGPIPE
-            # its producer under pipefail.
-            node_row=$(awk -F'\t' -v n="$n" '$1 == n { print $2 "\t" $3; exit }' <<<"$PASS3")
-            why=""
-            if [ -z "$node_row" ]; then
-                why="its node $n is no node PR this recovery rebuilt"
-            elif [ "$(coord_lower "${node_row%%	*}")" != "$(coord_lower "$r")" ]; then
-                why="it is not in its node's repository ${node_row%%	*}"
-            elif [ "$fu" != "$p" ]; then
-                why="its id names follow-up-$fu and its ref #$p"
-            elif awk -F'\t' -v r="$(coord_lower "$r")" -v p="$p" \
-                    'tolower($2) == r && $3 == p { found = 1 } END { exit !found }' <<<"$PASS3"; then
-                why="it is one of the run's node PRs"
-            fi
-            if [ -z "$why" ]; then
-                read_login
-                coord_follow_up_check "${node_row%%	*}" "$p" "$LOGIN" || {
-                    echo "$PROG: could not read the follow-up $durl; nothing was written" >&2
-                    exit 72
-                }
-                durl="$FU_URL"
-                case "$FU_FAULT" in
-                    base) why="its base is not the repository's default branch" ;;
-                    author) why="it is from a fork or another author than $LOGIN" ;;
-                    closed) why="it is closed unmerged" ;;
-                esac
-            fi
-            if [ -n "$why" ]; then
-                DROPPED="${DROPPED}follow-up-dropped:$durl
-"
-                echo "$PROG: dropped the follow-up $durl of $n: $why" >&2
-                continue
-            fi
-            [[ $FU_MOID =~ $RE_COORD_SHA ]] || FU_MOID=-
-            FU_ROWS="$FU_ROWS$n	${node_row%%	*}	$p	$FU_OID	$FU_MOID
-"
-        done <<<"$FU_IN"
+    fi
+    if [ "$START_KIND" != recovered ] && [ "$STARTED" -eq 1 ] && [ "$STORE" != session ]; then
+        printf 'next=import the run'"'"'s session (skill-session.sh import execute %s --from <workspace>), or close or adopt the PRs on the node branches by hand, then run /execute again\n' "$SLUG"
+        stop recovery-unproven "this session holds no run record, and PRs on the node branches of ${OWNED_NODES}${OWNED_NODES:+${CANT_TELL:+, }}${CANT_TELL} say a run had started; a run is not rebuilt from GitHub"
     fi
 fi
 
@@ -798,25 +742,7 @@ case "$START_KIND" in
                 repos: ($repos | split(",")), mode: "coordinated", nodes: $nodes, run_lines: $lines}}') || exit 70
         VIEW="$DOC"
         ;;
-    recovered)
-        # The record, in one document: the PLAN's nodes, the live heads, the
-        # kept follow-ups, the cascade not run, and the recovery marker.
-        DOC=$(jq -cn --argjson c "$C_NUM" --arg repos "$REPOS" --argjson nodes "$NODES" \
-            --argjson lines "$RUN_LINES" --arg url "$C_URL" --arg source "$SOURCE" --arg rows "$RECOVER_ROWS" \
-            --arg furows "$FU_ROWS" '
-            def rows($s): [$s | split("\n")[] | select(length > 0) | split("\t")];
-            {"run/setup": {store: "github", coordination_pr: $c, repos: ($repos | split(",")),
-                           mode: "coordinated", nodes: $nodes, run_lines: $lines},
-             "run/cascade": {verdict: "not-run"},
-             "run/recovered": {pr: $url, source: $source}}
-            + ([rows($rows)[]
-                | {("run/node/" + .[0]): ({repo: .[1], pr: (.[2] | tonumber), head: .[4]}
-                    + (if .[5] == "-" then {} else {merged_head: .[5]} end))}] | add // {})
-            + ([rows($furows)[]
-                | {("run/follow-up/" + .[0] + "/" + .[2]): ({repo: .[1], pr: (.[2] | tonumber), head: .[3], removed: false}
-                    + (if .[4] == "-" then {} else {merged_head: .[4]} end))}] | add // {})') || exit 70
-        VIEW="$DOC"
-        ;;
+    recovered) VIEW="$RECOVER_DOC" ;;
     *) echo "$PROG: no start was decided" >&2; exit 70 ;;
 esac
 
@@ -903,91 +829,20 @@ rr_write() {
         exit 70
     fi
 }
-mint_run_id() {
-    "$BASH" "$COORD_SELF_DIR/run-id.sh" mint "$SESSION" </dev/null >/dev/null || {
-        echo "$PROG: could not mint this run's identity in session $SESSION" >&2
+case "$START_KIND" in
+    existing) ;;
+    new) rr_write setup "$DOC" ;;
+    recovered) rr_write recover "$RECOVER_DOC" ;;
+esac
+# With held pull requests on, the coordination PR's plan entry in the
+# fleet's record, which node-push.sh adds each node PR to: created empty when
+# the record holds none, kept as it is otherwise.
+if [ "$HELD" = on ]; then
+    "$BASH" "$HELD_PLAN" ensure --pr "$HOME_REPO#$C_NUM" --fleet "$FLEET_ID" </dev/null >/dev/null || {
+        echo "$PROG: the fleet's plan entry for $HOME_REPO#$C_NUM could not be written" >&2
         exit 70
     }
-}
-
-case "$START_KIND" in
-    existing)
-        # A crash between an earlier seal and its mint is repaired here; an
-        # id the session holds is kept.
-        mint_run_id
-        ;;
-    new)
-        rr_write setup "$DOC"
-        # After the seal: a seal that fails leaves no run_id behind to read
-        # as a started run on the next start.
-        mint_run_id
-        ;;
-    recovered)
-        # Adopt's stamps, the one GitHub write before the record, after every
-        # check passed and only on PRs that passed the ownership lookup.
-        while IFS=$'\t' read -r n r p url mk f; do
-            [ -n "$n" ] || continue
-            if [ "$mk" = none ]; then
-                "$BASH" "$COORD_SELF_DIR/run-id.sh" stamp "$RUN_ID" "$f" </dev/null >&2
-            else
-                "$BASH" "$COORD_SELF_DIR/run-id.sh" restamp "$RUN_ID" "$f" </dev/null >&2
-            fi
-            ok=$?
-            if [ "$ok" -eq 0 ]; then
-                gh pr edit "$p" --repo "$r" --body-file "$f" </dev/null >&2
-                ok=$?
-            fi
-            if [ "$ok" -eq 0 ]; then
-                S_VIEW=""
-                if coord_gh_read S_VIEW pr view "$p" --repo "$r" --json body; then
-                    printf '%s' "$S_VIEW" | jq -j '.body // ""' > "$f.after" \
-                        && [ "$("$BASH" "$COORD_SELF_DIR/run-id.sh" marker "$f.after" </dev/null)" = "$RUN_ID" ] || ok=1
-                else
-                    ok=1
-                fi
-            fi
-            if [ "$ok" -ne 0 ]; then
-                printf 'stop=recovery-unproven\n'
-                echo "$PROG: stopped (recovery-unproven): $n ($url) is not stampable: its marker could not be set to $RUN_ID. No run record was written; stamps already made on other PRs stay, and a re-run with the same --adopt-run finds them marked and edits them no more." >&2
-                exit 71
-            fi
-        done <<<"$STAMPS"
-        # The writes run in this order for two reasons. `run-record.sh
-        # adopt` refuses once run/setup exists, so run/adopted has to come
-        # before the recover document that seals it. And the identity comes
-        # first of all: a crash after it leaves a carried run_id, so the next
-        # start recovers again under the same id. Written after the record,
-        # a crash between the two would leave a record with no id, which the
-        # next start (record=existing) would mint afresh, losing the run's
-        # identity.
-        # 1. The identity.
-        case "$SOURCE" in
-            adopted)
-                "$BASH" "$COORD_SELF_DIR/run-id.sh" adopt "$SESSION" "$RUN_ID" </dev/null \
-                    || { echo "$PROG: could not adopt run id $RUN_ID in session $SESSION" >&2; exit 70; }
-                ;;
-            run-line|markers)
-                "$BASH" "$COORD_SELF_DIR/run-id.sh" seed "$SESSION" "$RUN_ID" </dev/null \
-                    || { echo "$PROG: could not record run id $RUN_ID in session $SESSION" >&2; exit 70; }
-                ;;
-            minted) mint_run_id ;;
-            carried) ;;
-            *) echo "$PROG: no identity source was chosen" >&2; exit 70 ;;
-        esac
-        # 2. Who adopted the run, and when.
-        if [ "$SOURCE" = adopted ]; then
-            rr_write adopt "$(jq -cn --arg id "$RUN_ID" --arg login "$LOGIN" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-                '{"run/adopted": {id: $id, login: $login, at: $at}}')" || exit 70
-        fi
-        # 3. The record, in one document.
-        rr_write recover "$DOC"
-        # 4. This invocation recovered: the terminal result reports it.
-        printf '%s' "$C_URL" | koto context add "$SESSION" recovered >/dev/null || {
-            echo "$PROG: could not write context key recovered in session $SESSION" >&2
-            exit 70
-        }
-        ;;
-esac
+fi
 # The follow-up, once the record it joins exists.
 [ -n "$FU_DOC" ] && rr_write follow-up "$FU_DOC"
 
@@ -1012,8 +867,6 @@ record_fixed_key repos "$REPOS"
 
 printf 'repos=%s\nhome_repo=%s\ncoord_branch=%s\nplan_abs=%s\n' "$REPOS" "$HOME_REPO" "$CB" "$PLAN_ABS"
 printf 'store=%s\ncoordination_pr=%s\nrecord=%s\n' "$STORE" "$C_URL" "$START_KIND"
-[ "$START_KIND" = recovered ] && printf 'recovered=%s\n' "$C_URL"
-[ -n "$DROPPED" ] && printf '%s' "$DROPPED"
 if [ -n "$FU_REPORT" ]; then
     printf 'follow-up=%s\n' "$FU_REPORT"
     # The body shows the follow-up's line, or no longer shows it. The

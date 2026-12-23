@@ -1,0 +1,4826 @@
+//! `shirabe question`: raise, list, render, answer, pass up and settle a
+//! question a session cannot settle alone, recorded in koto.
+//!
+//! The commands validate, store, record and render. They never author a
+//! question: every part comes from the raising session's content, and nothing
+//! missing is filled in. koto keeps the record; shirabe writes nothing of its
+//! own outside a temporary file it removes, and a kept answer ([`kept`]):
+//! an owner's pick koto refused, kept on this machine so the owner is never
+//! asked the same question again.
+//!
+//! Exit codes, the same for every subcommand:
+//!   0  done
+//!   1  shirabe refused the input before any koto write
+//!   2  a usage error
+//!   3  koto is missing or below shirabe's koto minimum
+//!   4  koto refused; its code, field and check are passed through
+//!   5  a question that cannot be presented, or an answer that does not read
+//!      as verified
+//!   6  a koto call ran past its time bound and was stopped
+//!   7  koto recorded the owner's answer, but reading it back failed
+//!   8  `render` was given a question that is no longer open
+//!   9  no person is attending to answer a prompt: `render` in any form
+//!      (`--person`, `--need` or named identities) prints no prompt input,
+//!      and `answer` records no pick, wherever the question guard would deny
+//!      a prompt (no person typed in the session recently enough, or a turn
+//!      that can't be placed in an unattended session); code
+//!      `no_person_turn` from every command
+//!
+//! `--in` may be left off any subcommand: the command then records in, or
+//! reads from, the session it resolves for the harness session running it
+//! (see [`session`]).
+
+pub mod answer;
+pub mod attempt;
+pub mod content;
+pub mod kept;
+pub mod koto;
+pub mod ladder;
+pub mod lifecycle;
+pub mod needcheck;
+pub mod provisional;
+pub mod render;
+pub mod session;
+pub mod untrusted;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use clap::{Args, Subcommand};
+use serde_json::{json, Map, Value};
+
+use content::{packet, Body, Content, Refusal};
+use koto::{History, Refused};
+
+pub const EXIT_REFUSED: u8 = 1;
+pub const EXIT_USAGE: u8 = 2;
+pub const EXIT_KOTO_MISSING: u8 = 3;
+pub const EXIT_KOTO_REFUSED: u8 = 4;
+pub const EXIT_UNPRESENTABLE: u8 = 5;
+pub const EXIT_KOTO_TIMEOUT: u8 = 6;
+pub const EXIT_UNCONFIRMED: u8 = 7;
+pub const EXIT_CLOSED: u8 = 8;
+pub const EXIT_NO_PERSON: u8 = 9;
+/// `answer` or `settle` stopped on a koto read before its write: nothing was
+/// written and the answer is owed, with the command that records it.
+pub const EXIT_NOT_RECORDED: u8 = 10;
+
+/// How long the koto reads before `answer`'s and `settle`'s write may take
+/// together, session resolution included, and `render --person owner`'s
+/// reads past the open list. The same number `pending` states for its own
+/// reads, so a person waiting hears one bound. Each read is also held to
+/// `koto::CALL_TIMEOUT`, and the write is never held to it.
+const READ_BUDGET: Duration = Duration::from_secs(20);
+
+/// An argument as one shell word: unchanged when it holds only characters a
+/// shell takes as they are, else in single quotes.
+fn shell_word(a: &str) -> String {
+    let plain = !a.is_empty()
+        && a.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_./:=@%+,-".contains(&c));
+    if plain {
+        a.to_string()
+    } else {
+        format!("'{}'", a.replace('\'', r"'\''"))
+    }
+}
+
+/// The not-recorded result: the read that stopped (`cause`), the argv that
+/// records the answer once koto answers (`retry`, and `retry_command` as one
+/// shell line), and who can run it (`retry_from`: `any` process, or only one
+/// in the harness session named in `harness_session`). `fields` are the
+/// command's own (`in`, `call`, `chosen`, ...).
+fn not_recorded(
+    what: &str,
+    identity: Option<&str>,
+    cause: &Failure,
+    retry: Vec<String>,
+    retry_from: &str,
+    fields: Map<String, Value>,
+) -> Failure {
+    let line: Vec<String> = retry.iter().map(|a| shell_word(a)).collect();
+    let line = line.join(" ");
+    let mut f = Failure::new(
+        EXIT_NOT_RECORDED,
+        "not_recorded",
+        format!(
+            "{what} is not recorded: {} Nothing was written, and it is owed, not lost: run `{line}` once koto answers{}.",
+            cause.message.trim_end_matches('.').to_string() + ".",
+            if retry_from == "any" { "" } else { ", from the same harness session" }
+        ),
+    );
+    f.extra.insert("recorded".into(), json!(false));
+    f.extra.insert("owed".into(), json!(true));
+    f.extra.insert("identity".into(), json!(identity));
+    f.extra.insert(
+        "cause".into(),
+        json!({"code": cause.code, "message": cause.message}),
+    );
+    f.extra.insert("retry".into(), json!(retry));
+    f.extra.insert("retry_command".into(), json!(line));
+    f.extra.insert("retry_from".into(), json!(retry_from));
+    for (k, v) in fields {
+        f.extra.insert(k, v);
+    }
+    f
+}
+
+/// The one person handle these commands take.
+pub const OWNER: &str = "owner";
+
+/// Whether this process was invoked as `shirabe question ...`, for the usage
+/// exit code.
+pub fn invoked() -> bool {
+    std::env::args_os().nth(1).is_some_and(|a| a == "question")
+}
+
+#[derive(Args)]
+pub struct QuestionArgs {
+    #[command(subcommand)]
+    command: QuestionCommands,
+}
+
+#[derive(Subcommand)]
+enum QuestionCommands {
+    /// Validate a question's content, record it in koto as an escalate and
+    /// store its content once. Prints the identity, recipient, need, label,
+    /// packet, stored byte count and prompt header as one JSON object.
+    Raise(RaiseArgs),
+    /// List the questions open for the owner and those at and below a
+    /// session, the ones held behind another, the incomplete ones, and the
+    /// answers that have arrived and that no decision cites yet. Reads only.
+    Pending(PendingArgs),
+    /// Render stored questions into the question tool's input and a plain
+    /// text form. The output holds no time, path or session name.
+    Render(RenderArgs),
+    /// Record the owner's answer by handing koto the pointer to the
+    /// question-tool call that asked it. Takes no answer text: the answer is
+    /// what the person chose in that call.
+    Answer(AnswerArgs),
+    /// Record what came of an attempt to decide: decided, undecided or, in an
+    /// unattended run, provisional. Prints the attempt's id, session, result
+    /// and state as one JSON object.
+    Attempt(AttemptArgs),
+    /// Pass a question up to the session's own dispatcher or to the owner,
+    /// keeping its identity. A decision question needs the session's own
+    /// undecided attempt tied to it; a need passes with none.
+    PassUp(PassUpArgs),
+    /// Answer a question the session holds, as the session: answered by its
+    /// addressee, settled by its raiser. With --owner-note, a relayed claim
+    /// is recorded as the session's own decision, never the owner's. With
+    /// --moot, the session the question waits on closes it on the person's
+    /// ruling, choosing none of its options.
+    Settle(SettleArgs),
+    /// Mark an owner's answer given at or below the session as seen: one
+    /// judgment citing it. The answer itself is not changed.
+    Seen(SeenArgs),
+    /// List the owner's answers in effect in a session's chain, for a label
+    /// or for every label, each with the `<session>:<id>` form `--basis`
+    /// takes. Reads only.
+    Precedent(PrecedentArgs),
+    /// Withdraw an open question the session raised, or one raised by a
+    /// session it continues, with a reason. Nothing is answered: the question
+    /// is closed as withdrawn.
+    Withdraw(WithdrawArgs),
+    /// Re-check the needs a session raised for the owner: each need whose
+    /// words name a check is checked (read-only, bounded), one found met is
+    /// withdrawn as moot, and one still open is stamped as confirmed on this
+    /// machine. With --need, check those words alone and write nothing.
+    Recheck(RecheckArgs),
+    /// List the provisional decisions at and below a session, each with its
+    /// review, or with --review raise the question that asks the owner to
+    /// confirm or overturn one. The listing reads only.
+    Provisional(ProvisionalArgs),
+    /// Link a session under a dispatcher as adopted, so the dispatcher's
+    /// listing shows the adopted session's owner questions. Only in a turn
+    /// the owner typed; anywhere else it exits 9 and links nothing.
+    Adopt(AdoptArgs),
+}
+
+#[derive(Args)]
+struct AdoptArgs {
+    /// The session to adopt: an anchor koto holds.
+    #[arg(value_name = "SESSION")]
+    session: String,
+    /// The dispatcher that adopts it.
+    #[arg(long, value_name = "DISPATCHER")]
+    under: String,
+}
+
+#[derive(Args)]
+struct ProvisionalArgs {
+    /// The session whose position is read, and that raises a review
+    /// question. Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// List only the provisional decisions still awaiting a person's review.
+    #[arg(long = "awaiting-review", conflicts_with = "review")]
+    awaiting_review: bool,
+    /// Raise the review question for this provisional decision,
+    /// <session>:<decision id>, to person:owner.
+    #[arg(long, value_name = "SESSION:ID")]
+    review: Option<String>,
+}
+
+#[derive(Args)]
+struct PassUpArgs {
+    /// The question's identity, <raiser session id>/<decision id>.
+    #[arg(value_name = "IDENTITY")]
+    identity: String,
+    /// The koto session passing the question up: the question's current
+    /// addressee or its raiser.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// Why the question is not this session's to settle: contradicts-answer,
+    /// changes-scope, outward-facing or reserved-step, or outside-scope when
+    /// passing up to a coordinator.
+    #[arg(long, value_name = "GROUND")]
+    ground: Option<String>,
+    /// The session's own undecided attempt tied to the question, as
+    /// <decision id> or <session>:<decision id>. Required for a decision
+    /// question; refused for a need.
+    #[arg(long, value_name = "ID")]
+    attempt: Option<String>,
+    /// The new recipient: the session's own dispatcher (the default) or
+    /// person:owner.
+    #[arg(long, value_name = "RECIPIENT")]
+    to: Option<String>,
+}
+
+#[derive(Args)]
+struct SettleArgs {
+    /// The question's identity. Left out with --what for a relayed claim
+    /// that answers no recorded question.
+    #[arg(value_name = "IDENTITY")]
+    identity: Option<String>,
+    /// The koto session settling it.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// What was decided, for a claim that answers no recorded question.
+    #[arg(long, value_name = "TEXT", conflicts_with = "identity")]
+    what: Option<String>,
+    /// The option chosen.
+    #[arg(long, value_name = "TEXT")]
+    chosen: Option<String>,
+    /// Why. Required with a question identity.
+    #[arg(long, value_name = "TEXT")]
+    reason: Option<String>,
+    /// An earlier decision this one rests on, <session>:<decision id>, such
+    /// as the owner's answer to a question with the same label. Repeatable.
+    #[arg(long, value_name = "SESSION:ID")]
+    basis: Vec<String>,
+    /// What was relayed as the owner's word. Recorded in the session's own
+    /// decision, never as the owner's answer.
+    #[arg(long = "owner-note", value_name = "TEXT")]
+    owner_note: Option<String>,
+    /// Close the question as moot on the person's ruling, choosing none of
+    /// its options. For the session the question waits on, with the ruling
+    /// in --owner-note. A ground that reserves the question for the owner
+    /// does not stop it, since nothing is chosen; it never reads as the
+    /// owner's answer.
+    #[arg(long, requires = "identity", conflicts_with_all = ["chosen", "what"])]
+    moot: bool,
+    /// Close the question on the owner's stated intent, at the root of its
+    /// tree, with the owner's words and where they said them.
+    #[arg(long = "on-intent", requires = "identity", conflicts_with_all = ["chosen", "what", "moot", "owner_note"])]
+    on_intent: bool,
+    /// With --on-intent, the owner's words, quoted.
+    #[arg(long, value_name = "TEXT", requires = "on_intent")]
+    words: Option<String>,
+    /// With --on-intent, where the owner said it.
+    #[arg(long = "source-link", value_name = "ID", requires = "on_intent")]
+    source_link: Option<String>,
+}
+
+#[derive(Args)]
+struct SeenArgs {
+    /// The owner's answer, <session>:<answer id>.
+    #[arg(value_name = "SESSION:ID")]
+    answer: String,
+    /// The koto session marking it seen.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+}
+
+#[derive(Args)]
+struct RaiseArgs {
+    /// The koto session or anchor raising the question.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// The content file, or - for standard input.
+    #[arg(long, value_name = "FILE")]
+    content: String,
+    /// Who the question is for: session:<name>, anchor:<name> or
+    /// person:owner. Without it, the session's dispatcher, or person:owner
+    /// for a session nothing dispatched.
+    #[arg(long, value_name = "RECIPIENT")]
+    to: Option<String>,
+    /// The undecided attempt the question rests on, as <decision id> or
+    /// <session>:<decision id>. Required for a decision question.
+    #[arg(long, value_name = "ID")]
+    attempt: Option<String>,
+    /// The workflow state and visit the question was raised in,
+    /// <state>:<visit>.
+    #[arg(long, value_name = "STATE:VISIT")]
+    state: Option<String>,
+    /// The decision's key, <unit>/<decision>. A key already open anywhere
+    /// in the raiser's tree is refused unless --links-to names that question.
+    #[arg(long, value_name = "UNIT/DECISION")]
+    key: Option<String>,
+    /// The open question this one links to, by identity.
+    #[arg(long = "links-to", value_name = "IDENTITY", requires = "key")]
+    links_to: Option<String>,
+}
+
+#[derive(Args)]
+struct PendingArgs {
+    /// The session listing its questions.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// List the questions open for this person (only `owner`).
+    #[arg(long, value_name = "HANDLE")]
+    person: Option<String>,
+    /// List the questions at and below this session or anchor.
+    #[arg(long, value_name = "SESSION_OR_ANCHOR")]
+    at: Option<String>,
+}
+
+#[derive(Args)]
+struct RenderArgs {
+    /// Question identities, <raiser session id>/<decision id>, rendered in
+    /// the order given. Refused (exit 9) as --person is.
+    #[arg(
+        value_name = "IDENTITY",
+        required_unless_present_any = ["person", "need"],
+        conflicts_with_all = ["person", "need"]
+    )]
+    identities: Vec<String>,
+    /// Render every question open for this person (only `owner`), and every
+    /// one the session sent up that waits above it, in pending order.
+    /// Refused (exit 9) where the question guard would deny a prompt: no
+    /// person attending. A question whose answer is kept is never rendered.
+    #[arg(long, value_name = "HANDLE", conflicts_with = "need")]
+    person: Option<String>,
+    /// Render the prompt for this owner-addressed need: its context,
+    /// problem and question, and its options, each saying what happens
+    /// next. Refused (exit 9) as --person is.
+    #[arg(long, value_name = "IDENTITY")]
+    need: Option<String>,
+    /// The session the person is in. With --person, the questions it sent
+    /// up are presented too; without --in, the session resolved for the
+    /// harness session, and with none, only what waits on the owner.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+}
+
+#[derive(Args)]
+struct AnswerArgs {
+    /// The question's identity, <raiser session id>/<decision id>.
+    #[arg(value_name = "IDENTITY")]
+    identity: String,
+    /// The koto session or anchor recording the answer.
+    /// Without it, the session resolved for the harness session. koto never
+    /// records an answer in the question's raiser, so an --in naming the
+    /// raiser records it in the harness session's anchor instead and says so
+    /// (`redirected_from`).
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// The question-tool call's id in this harness session's record. Without
+    /// it, the latest call that carried the question's prompt header.
+    #[arg(long, value_name = "CALL_ID", requires = "position")]
+    call: Option<String>,
+    /// The question's position in that call, from 1.
+    #[arg(long, value_name = "N", requires = "call", value_parser = clap::value_parser!(u32).range(1..))]
+    position: Option<u32>,
+    /// Close the question with the owner's kept answer: the pick koto
+    /// refused to record, which this machine kept. Recorded with koto's
+    /// settle-on-intent in the session --in names, which must be the root of
+    /// the question's tree, quoting the kept words and the prompt they came
+    /// from. It never reads as the owner's own answer.
+    #[arg(long, requires = "in_", conflicts_with_all = ["call", "position"])]
+    relayed: bool,
+    /// Record the owner's reply typed in this session, rather than a pick in
+    /// a question prompt: the latest turn of the session, which must be one
+    /// the owner typed. koto checks the turn against the harness record and
+    /// stores the typed text with the answer. Takes --option or --words.
+    #[arg(long, conflicts_with_all = ["call", "position", "relayed"])]
+    typed: bool,
+    /// With --typed: the question's option the owner's typed reply chose,
+    /// by its label. The turn's whole text is stored beside it.
+    #[arg(
+        long,
+        value_name = "LABEL",
+        requires = "typed",
+        conflicts_with = "words"
+    )]
+    option: Option<String>,
+    /// With --typed: the owner's typed reply is the answer, in their own
+    /// words: the turn's whole text, read from the record.
+    #[arg(long, requires = "typed")]
+    words: bool,
+}
+
+#[derive(Args)]
+struct AttemptArgs {
+    /// The koto session the attempt is recorded in: the session that will
+    /// raise the question if the attempt ends undecided.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// What was being decided, in a few words.
+    #[arg(long, value_name = "TEXT")]
+    what: String,
+    /// decided, undecided or provisional.
+    #[arg(long, value_name = "RESULT")]
+    result: String,
+    /// The workflow state and visit the attempt was made in, <state>:<visit>.
+    /// Left out for a session with no workflow state.
+    #[arg(long, value_name = "STATE:VISIT")]
+    state: Option<String>,
+    /// The option chosen. Required for decided and provisional; refused for
+    /// undecided.
+    #[arg(long, value_name = "TEXT")]
+    chosen: Option<String>,
+    /// The cheap-or-costly judgment: cheap when undoing the choice changes
+    /// only the session's own unpublished work, costly otherwise.
+    #[arg(long, value_name = "cheap|costly")]
+    undo: Option<String>,
+    /// What undoing the choice would take. Required with --undo.
+    #[arg(long = "undo-reason", value_name = "TEXT")]
+    undo_reason: Option<String>,
+    /// Why the session may not settle the question: contradicts-answer,
+    /// changes-scope, outward-facing or reserved-step. Only with undecided.
+    #[arg(long, value_name = "GROUND")]
+    ground: Option<String>,
+    /// An earlier decision the attempt rests on, <session>:<decision id>.
+    /// Repeatable.
+    #[arg(long, value_name = "SESSION:ID")]
+    basis: Vec<String>,
+}
+
+#[derive(Args)]
+struct PrecedentArgs {
+    /// The session whose chain is read.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// List only the answers to questions raised under this label. Without
+    /// it, every answer in effect.
+    #[arg(long, value_name = "TEXT")]
+    label: Option<String>,
+}
+
+#[derive(Args)]
+struct WithdrawArgs {
+    /// The question's identity, <raiser session id>/<decision id>.
+    #[arg(value_name = "IDENTITY")]
+    identity: String,
+    /// The session withdrawing it: the raiser, or a session continuing it.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// Why the answer is no longer needed. Required and not empty.
+    #[arg(long, value_name = "TEXT")]
+    reason: Option<String>,
+    /// Close it as moot instead: written by the raiser or a session on its
+    /// dispatcher chain, for a question no longer worth answering.
+    #[arg(long)]
+    moot: bool,
+    /// With --moot, the question that replaces this one.
+    #[arg(long = "superseded-by", value_name = "IDENTITY", requires = "moot")]
+    superseded_by: Option<String>,
+}
+
+#[derive(Args)]
+struct RecheckArgs {
+    /// One need to re-check, <raiser session id>/<decision id>; every open
+    /// need the session raised for the owner when left out.
+    #[arg(value_name = "IDENTITY", conflicts_with = "need")]
+    identity: Option<String>,
+    /// The session that raised the needs. Without it, the session resolved
+    /// for the harness session.
+    #[arg(long = "in", value_name = "SESSION", conflicts_with = "need")]
+    in_: Option<String>,
+    /// Check these need words alone (`reserved-step merge <link>`, ...),
+    /// before any raise: prints the result and writes nothing.
+    #[arg(long, value_name = "WORDS")]
+    need: Option<String>,
+}
+
+/// The run mode a session reads as, from the environment the harness and
+/// koto's hook set: unattended when `KOTO_RUN_MODE` is `unattended` or
+/// `CLAUDE_CODE_SESSION_ATTENDED` is `0`, attended when either says
+/// attended (`attended`, `1`) and neither says unattended, unknown
+/// otherwise. koto 0.42.0 keeps no run mode per session: it reads the mode
+/// for each call from the same variable, so this is the reading koto
+/// records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunMode {
+    Attended,
+    Unattended,
+    Unknown,
+}
+
+impl RunMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunMode::Attended => "attended",
+            RunMode::Unattended => "unattended",
+            RunMode::Unknown => "unknown",
+        }
+    }
+    /// The value handed to koto's `--run-mode`, or `None` for unknown,
+    /// which koto records by itself.
+    pub fn as_koto(self) -> Option<&'static str> {
+        (self != RunMode::Unknown).then(|| self.as_str())
+    }
+}
+
+pub fn run_mode() -> RunMode {
+    let koto = std::env::var("KOTO_RUN_MODE").ok();
+    let attended = std::env::var("CLAUDE_CODE_SESSION_ATTENDED").ok();
+    if koto.as_deref() == Some("unattended") || attended.as_deref() == Some("0") {
+        RunMode::Unattended
+    } else if koto.as_deref() == Some("attended") || attended.as_deref() == Some("1") {
+        RunMode::Attended
+    } else {
+        RunMode::Unknown
+    }
+}
+
+/// A command's failure: its exit code and what it prints.
+#[derive(Debug)]
+pub struct Failure {
+    pub exit: u8,
+    pub code: String,
+    pub field: Option<String>,
+    pub check: Option<String>,
+    pub message: String,
+    pub extra: Box<Map<String, Value>>,
+}
+
+impl Failure {
+    fn new(exit: u8, code: &str, message: impl Into<String>) -> Self {
+        Failure {
+            exit,
+            code: code.to_string(),
+            field: None,
+            check: None,
+            message: message.into(),
+            extra: Box::default(),
+        }
+    }
+    fn refused(field: &str, message: impl Into<String>) -> Self {
+        let mut f = Failure::new(EXIT_REFUSED, "refused", message);
+        f.field = Some(field.to_string());
+        f
+    }
+    fn usage(message: impl Into<String>) -> Self {
+        Failure::new(EXIT_USAGE, "usage", message)
+    }
+    pub fn koto_missing(message: String) -> Self {
+        Failure::new(EXIT_KOTO_MISSING, "koto_minimum", message)
+    }
+    pub fn koto(r: &Refused) -> Self {
+        if r.timed_out() {
+            return Failure::new(EXIT_KOTO_TIMEOUT, &r.code, r.error.clone());
+        }
+        let mut f = Failure::new(
+            EXIT_KOTO_REFUSED,
+            &r.code,
+            format!("koto refused: {}", r.error),
+        );
+        f.field = r.field.clone();
+        f.check = r.check.clone();
+        f
+    }
+    fn unpresentable(code: &str, message: impl Into<String>) -> Self {
+        Failure::new(EXIT_UNPRESENTABLE, code, message)
+    }
+    fn with(mut self, key: &str, v: Value) -> Self {
+        self.extra.insert(key.to_string(), v);
+        self
+    }
+}
+
+impl From<Refusal> for Failure {
+    fn from(r: Refusal) -> Self {
+        Failure::refused(&r.field, r.message)
+    }
+}
+
+impl From<Refused> for Failure {
+    fn from(r: Refused) -> Self {
+        Failure::koto(&r)
+    }
+}
+
+fn emit(v: &Value) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(
+        out,
+        "{}",
+        serde_json::to_string(v).expect("JSON serializes")
+    );
+}
+
+pub fn run(args: QuestionArgs) -> ExitCode {
+    let (name, result) = match args.command {
+        QuestionCommands::Raise(a) => {
+            ("raise", with_in(&a.in_, || raise_pre(&a), |s| raise(&a, s)))
+        }
+        QuestionCommands::Pending(a) => ("pending", pending_cmd(&a)),
+        QuestionCommands::Render(a) => ("render", render_cmd(&a)),
+        QuestionCommands::Answer(a) => ("answer", answer_cmd(&a)),
+        QuestionCommands::Attempt(a) => (
+            "attempt",
+            with_in(&a.in_, koto::check_version, |s| attempt_cmd(&a, s)),
+        ),
+        QuestionCommands::PassUp(a) => (
+            "pass-up",
+            with_existing(
+                &a.in_,
+                "a pass-up is recorded by the question's raiser or the session it waits on",
+                |s| {
+                    ladder::pass_up(&ladder::PassUp {
+                        identity: &a.identity,
+                        session: s,
+                        ground: a.ground.as_deref(),
+                        attempt: a.attempt.as_deref(),
+                        to: a.to.as_deref(),
+                    })
+                },
+            ),
+        ),
+        QuestionCommands::Settle(a) => ("settle", settle_cmd(&a)),
+        QuestionCommands::Seen(a) => (
+            "seen",
+            with_existing(
+                &a.in_,
+                "an answer is marked seen by the session it arrived for",
+                |s| {
+                    ladder::seen(&ladder::Seen {
+                        answer: &a.answer,
+                        session: s,
+                    })
+                },
+            ),
+        ),
+        QuestionCommands::Precedent(a) => ("precedent", precedent_resolved(&a)),
+        QuestionCommands::Withdraw(a) => (
+            "withdraw",
+            withdraw_args(&a).and_then(|_| {
+                with_existing(
+                    &a.in_,
+                    "a question is withdrawn by its raiser or a session continuing it",
+                    |s| withdraw_cmd(&a, s),
+                )
+            }),
+        ),
+        QuestionCommands::Recheck(a) => (
+            "recheck",
+            match &a.need {
+                Some(words) => Ok(recheck_words(words)),
+                None => with_existing(
+                    &a.in_,
+                    "a need is re-checked by the session that raised it",
+                    |s| recheck_cmd(a.identity.as_deref(), s),
+                ),
+            },
+        ),
+        QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
+        QuestionCommands::Adopt(a) => ("adopt", lifecycle::adopt(&a.session, &a.under)),
+    };
+    match result {
+        Ok(v) => {
+            emit(&v);
+            ExitCode::SUCCESS
+        }
+        Err(f) => {
+            eprintln!("shirabe question {name}: {}", f.message);
+            let mut err = Map::new();
+            err.insert("exit".into(), json!(f.exit));
+            err.insert("code".into(), json!(f.code));
+            if let Some(field) = &f.field {
+                err.insert("field".into(), json!(field));
+            }
+            if let Some(check) = &f.check {
+                err.insert("check".into(), json!(check));
+            }
+            err.insert("message".into(), json!(f.message));
+            for (k, v) in *f.extra {
+                err.insert(k, v);
+            }
+            emit(&json!({"v": 1, "error": Value::Object(err)}));
+            ExitCode::from(f.exit)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Where a command records
+
+/// Run a write in the session `--in` names, else the one resolved for the
+/// harness session ([`session::for_write`]), opening its anchor when it has
+/// none. `pre` runs first, so a write refused for its own arguments or koto's
+/// version opens nothing. A write refused after this call opened the anchor
+/// removes it again when it holds no decision ([`discarded`]). A resolved
+/// session is named in the output as `recorded_in`, with how it was found as
+/// `resolved`; with `--in` the output is what `f` printed.
+fn with_in(
+    given: &Option<String>,
+    pre: impl FnOnce() -> Result<(), Failure>,
+    f: impl FnOnce(&str) -> Result<Value, Failure>,
+) -> Result<Value, Failure> {
+    if let Some(g) = given {
+        check_name("in", "--in", g)?;
+    }
+    pre()?;
+    let r = session::for_write(given.as_deref(), None)?;
+    let v = f(&r.name).map_err(|e| discarded(e, &r))?;
+    Ok(annotate(v, &r))
+}
+
+/// A write that failed in an anchor it opened: remove the anchor when it
+/// holds nothing ([`session::discard_unused`]) and say so on the failure as
+/// `anchor_removed`, naming it. A failure in any other session is returned
+/// unchanged.
+fn discarded(f: Failure, r: &session::Resolved) -> Failure {
+    if session::discard_unused(r) {
+        f.with("anchor_removed", json!(r.name))
+    } else {
+        f
+    }
+}
+
+/// Run a write only an existing session can make: one recorded by the
+/// question's raiser or addressee, or about what is at and below the
+/// session. Without --in and with no session or anchor yet for the harness
+/// session, it is refused before anything is opened, since a new anchor could
+/// be none of those.
+fn with_existing(
+    given: &Option<String>,
+    what: &str,
+    f: impl FnOnce(&str) -> Result<Value, Failure>,
+) -> Result<Value, Failure> {
+    if let Some(g) = given {
+        check_name("in", "--in", g)?;
+    }
+    koto::check_version()?;
+    let Some(r) = session::for_write_existing(given.as_deref())? else {
+        return Err(Failure::refused(
+            "in",
+            format!("--in was left off and this harness session has no koto session or anchor yet; {what}, so none was opened and nothing was recorded. Give --in <session>"),
+        ));
+    };
+    let v = f(&r.name)?;
+    Ok(annotate(v, &r))
+}
+
+/// `settle`: the session resolution and every koto read before the write
+/// share READ_BUDGET, the write (`koto::write`) gets its own full bound, and
+/// a read that stops on time leaves the settle owed (exit 10). A write that
+/// itself runs past its bound keeps exit 6, since whether it landed is
+/// unknown.
+fn settle_cmd(a: &SettleArgs) -> Result<Value, Failure> {
+    if a.on_intent {
+        let identity = a.identity.clone().unwrap_or_default();
+        return with_existing(
+            &a.in_,
+            "a question is closed on the owner's intent by the root of its tree",
+            |s| {
+                check_name("in", "--in", s)?;
+                check_identity(&identity)?;
+                lifecycle::settle_on_intent(
+                    &identity,
+                    s,
+                    a.words.as_deref(),
+                    a.source_link.as_deref(),
+                )
+            },
+        );
+    }
+    let session_used = std::cell::RefCell::new(a.in_.clone());
+    let f = |s: &str| {
+        *session_used.borrow_mut() = Some(s.to_string());
+        ladder::settle(&ladder::Settle {
+            identity: a.identity.as_deref(),
+            session: s,
+            what: a.what.as_deref(),
+            chosen: a.chosen.as_deref(),
+            reason: a.reason.as_deref(),
+            basis: &a.basis,
+            owner_note: a.owner_note.as_deref(),
+            moot: a.moot,
+        })
+    };
+    koto::take_write_started();
+    let deadline = Instant::now() + READ_BUDGET;
+    let result = koto::by(deadline, || {
+        if a.identity.is_some() {
+            with_existing(
+                &a.in_,
+                "a question is settled by the session it waits on or its raiser",
+                f,
+            )
+        } else {
+            with_in(&a.in_, koto::check_version, f)
+        }
+    });
+    match result {
+        Err(f) if f.exit == EXIT_KOTO_TIMEOUT && !koto::take_write_started() => {
+            Err(settle_owed(a, session_used.into_inner(), &f))
+        }
+        r => r,
+    }
+}
+
+/// The not-recorded result for `settle`. Its retry repeats what was given,
+/// with `--in` the session given or resolved before the stop. A settle
+/// carrying `--in` reads no harness state, so any process can run it.
+fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure {
+    let mut retry: Vec<String> = vec!["shirabe".into(), "question".into(), "settle".into()];
+    if let Some(i) = &a.identity {
+        retry.push(i.clone());
+    }
+    if let Some(s) = &in_ {
+        retry.extend(["--in".to_string(), s.clone()]);
+    }
+    if a.moot {
+        retry.push("--moot".to_string());
+    }
+    let mut add = |flag: &str, v: &Option<String>| {
+        if let Some(v) = v {
+            retry.extend([flag.to_string(), v.clone()]);
+        }
+    };
+    add("--what", &a.what);
+    add("--chosen", &a.chosen);
+    add("--reason", &a.reason);
+    add("--owner-note", &a.owner_note);
+    for b in &a.basis {
+        retry.extend(["--basis".to_string(), b.clone()]);
+    }
+    let from = if in_.is_some() {
+        "any"
+    } else {
+        "harness_session"
+    };
+    let mut fields = Map::new();
+    fields.insert("in".into(), json!(in_));
+    fields.insert("chosen".into(), json!(a.chosen));
+    fields.insert("reason".into(), json!(a.reason));
+    fields.insert("basis".into(), json!(a.basis));
+    fields.insert("owner_note".into(), json!(a.owner_note));
+    fields.insert("what".into(), json!(a.what));
+    fields.insert("moot".into(), json!(a.moot));
+    let what = match &a.identity {
+        Some(i) => format!("The settle of {i}"),
+        None => "The relayed claim".to_string(),
+    };
+    // A stop inside the addressee walk is not a slow koto: the retry walks
+    // the same chains and stops the same way while they are unchanged.
+    let walk = cause.extra.get("walk").cloned();
+    if let Some(w) = &walk {
+        fields.insert("walk".into(), w.clone());
+    }
+    fields.insert("retry_likely_to_help".into(), json!(walk.is_none()));
+    let mut f = not_recorded(&what, a.identity.as_deref(), cause, retry, from, fields);
+    if walk.is_some() {
+        f.message.push_str(" The stop was in the addressee walk, so the retry walks the same chains and is unlikely to finish unless the chain changes.");
+    }
+    f
+}
+
+fn annotate(mut v: Value, r: &session::Resolved) -> Value {
+    if r.how != session::How::Given {
+        if let Some(o) = v.as_object_mut() {
+            o.insert("recorded_in".into(), json!(r.name));
+            o.insert("resolved".into(), json!(r.how.as_str()));
+        }
+    }
+    v
+}
+
+fn precedent_resolved(a: &PrecedentArgs) -> Result<Value, Failure> {
+    let r = session::for_read_required(a.in_.as_deref())?;
+    let v = precedent_cmd(a, &r.name)?;
+    Ok(annotate(v, &r))
+}
+
+fn provisional_cmd(a: &ProvisionalArgs) -> Result<Value, Failure> {
+    match &a.review {
+        None => {
+            let r = session::for_read_required(a.in_.as_deref())?;
+            let v = provisional::list(&r.name, a.awaiting_review)?;
+            Ok(annotate(v, &r))
+        }
+        Some(target) => with_existing(
+            &a.in_,
+            "a review is raised from the session whose position holds the provisional decision",
+            |s| provisional::review(s, target),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Names and recipients
+
+/// koto's own session-name shape, `^[a-zA-Z0-9][a-zA-Z0-9._-]*$`, within
+/// 128 bytes. A name that passes can never read as an option to koto.
+fn name_ok(s: &str) -> bool {
+    let mut chars = s.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphanumeric())
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Refuse a caller's session or anchor name that is not koto's name shape,
+/// before it reaches any koto call.
+fn check_name(field: &str, flag: &str, s: &str) -> Result<(), Failure> {
+    if name_ok(s) {
+        return Ok(());
+    }
+    Err(Failure::refused(
+        field,
+        format!("{flag} {s:?} is not a koto session name: it must start with a letter or digit and hold only letters, digits, `.`, `_` and `-`"),
+    ))
+}
+
+/// Refuse a caller's question identity that is not `<session id>/<decision id>`.
+fn check_identity(s: &str) -> Result<(), Failure> {
+    if content::is_identity(s) {
+        return Ok(());
+    }
+    Err(Failure::usage(format!(
+        "{s:?} is not a question identity, <raiser session id>/<decision id>"
+    )))
+}
+
+/// The recipients `raise` takes: `session:<name>`, `anchor:<name>` and
+/// `person:owner`.
+fn parse_recipient(to: &str) -> Result<String, Failure> {
+    let refuse = |why: &str| {
+        Failure::refused(
+            "to",
+            format!(
+                "the recipient {to:?} {why}; give session:<name>, anchor:<name> or person:{OWNER}"
+            ),
+        )
+    };
+    match to.split_once(':') {
+        Some(("session", n)) | Some(("anchor", n)) if name_ok(n) => Ok(to.to_string()),
+        Some(("session", _)) | Some(("anchor", _)) => Err(refuse("has an empty or malformed name")),
+        Some(("person", OWNER)) => Ok(to.to_string()),
+        Some(("person", _)) => Err(refuse(&format!(
+            "names a person other than {OWNER}; these commands take one person handle"
+        ))),
+        _ => Err(refuse("has no recipient type")),
+    }
+}
+
+fn state_ok(s: &str) -> bool {
+    match s.rsplit_once(':') {
+        Some((state, visit)) => {
+            name_ok(state)
+                && !visit.is_empty()
+                && !visit.starts_with('0')
+                && visit.chars().all(|c| c.is_ascii_digit())
+        }
+        None => false,
+    }
+}
+
+/// The most sessions [`default_recipient`] steps through looking for a live
+/// dispatcher. It bounds a cycle in a damaged record.
+const MAX_ORIGIN_HOPS: usize = 32;
+
+/// How long [`default_recipient`]'s liveness reads (`koto session chain`,
+/// `koto session hierarchy`) may take in all. A read that fails or runs out
+/// of it leaves the dispatcher taken as live, as koto's origin names it.
+const WALK_BUDGET: Duration = koto::CALL_TIMEOUT;
+
+/// What a refused default recipient tells the caller to give instead.
+#[derive(Clone, Copy)]
+enum Instead {
+    /// `raise`: any session that can answer, or the owner.
+    Raise,
+    /// `pass-up`: only the owner, since a pass-up goes to the session's own
+    /// dispatcher or to the owner.
+    PassUp,
+}
+
+/// How a fenced or cancelled dispatcher stands, read under the walk's
+/// budget. Any read that fails says nothing about it.
+enum Standing {
+    Live,
+    /// Fenced by a confirmed supersede; the newest run that superseded it.
+    Fenced(String),
+    Cancelled,
+}
+
+fn standing(d: &str, deadline: Instant) -> Standing {
+    koto::by(deadline, || {
+        let Ok(chain) = koto::supersedes(d) else {
+            return Standing::Live;
+        };
+        if let Some(newest) = chain.successors.last() {
+            return Standing::Fenced(newest.clone());
+        }
+        match koto::cancelled(d) {
+            Ok(true) => Standing::Cancelled,
+            _ => Standing::Live,
+        }
+    })
+}
+
+/// The default recipient: the session's dispatcher, or person:owner when
+/// nothing dispatched it. `true` when the origin reads unrecorded.
+///
+/// A dispatcher that can no longer answer is not the recipient:
+///
+/// - one a confirmed supersede fenced (`koto session chain`) is replaced by
+///   the newest run that superseded it, the run that took its place, as koto
+///   stands a successor in its predecessor's place on the tree. When that
+///   successor is the raising run itself or another member of the raising
+///   run's own chain, the fenced run was the raising run's predecessor, not
+///   its dispatcher, so the walk goes on from the fenced run's own origin;
+/// - one koto records as cancelled (`koto session hierarchy`, read only when
+///   no fence was found), with no run superseding it, is replaced by the run
+///   that carried it when it names one ([`koto::CARRIED_BY`], read only for
+///   a cancelled dispatcher, and counted only when the run it names holds
+///   `coord/predecessor` naming the dispatcher back, as the pending listing
+///   counts a carry), and otherwise stepped past to its own origin. A carry
+///   pointer naming the raising run, or a run the walk already passed, is
+///   taken as no pointer.
+///
+/// A successor or carrier that is dead too is judged the same way. A session
+/// with no origin of its own that superseded another run, a takeover through
+/// koto's fence, takes that run's place, and the walk goes on from its
+/// origin; a takeover chain that ends with no dispatcher anywhere goes to the
+/// owner, as a run nothing dispatched does. This is how a carried run finds the session
+/// that dispatched its chain when its own link names the run it carried (a
+/// carry written before the coordinate opener kept routes apart) or when it
+/// holds no link at all.
+///
+/// Liveness reads share [`WALK_BUDGET`]; one that fails or times out leaves
+/// that dispatcher taken as live. Only a walk that stepped past a dead
+/// dispatcher and then finds no live one (the chain ends with no origin, an
+/// unrecorded one, comes back on itself, or runs past [`MAX_ORIGIN_HOPS`])
+/// is refused, so nothing is recorded and the caller names `--to`. It never
+/// falls back to person:owner then: the chain had a dispatcher, and the owner
+/// isn't it. An anchor dispatcher is taken as koto names it.
+fn default_recipient(session: &str, instead: Instead) -> Result<(String, bool), Failure> {
+    let deadline = Instant::now() + WALK_BUDGET;
+    let mut at = session.to_string();
+    // Every session whose origin the walk has read, so a cycle ends it.
+    let mut seen: Vec<String> = Vec::new();
+    // The dead dispatchers stepped past; a refusal needs at least one.
+    let mut passed: Vec<String> = Vec::new();
+    // The raising run's own chain, read once a fenced dispatcher needs it.
+    let mut own: Option<Vec<String>> = None;
+    let mut hops = 0;
+    // How the walk ended without a recipient: `true` when the last origin
+    // read unrecorded.
+    let mut unrecorded = false;
+    'walk: while hops < MAX_ORIGIN_HOPS {
+        if seen.contains(&at) {
+            break;
+        }
+        seen.push(at.clone());
+        hops += 1;
+        let o = koto::run(&["session", "origin", "--", &at])?;
+        let origin = o.get("origin").cloned().unwrap_or(Value::Null);
+        let state = origin.get("state").and_then(Value::as_str).unwrap_or("");
+        match state {
+            "dispatched" => {
+                let d = origin
+                    .get("dispatcher")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let anchor =
+                    origin.get("dispatcher_kind").and_then(Value::as_str) == Some("anchor");
+                if !name_ok(d) {
+                    return Err(Failure::refused(
+                        "to",
+                        format!("koto names a dispatcher for {at} that is not a session name; give --to"),
+                    ));
+                }
+                if anchor {
+                    return Ok((format!("anchor:{d}"), false));
+                }
+                let mut d = d.to_string();
+                loop {
+                    if seen.contains(&d) {
+                        break 'walk;
+                    }
+                    match standing(&d, deadline) {
+                        Standing::Live => return Ok((format!("session:{d}"), false)),
+                        Standing::Cancelled => {
+                            if !passed.contains(&d) {
+                                passed.push(d.clone());
+                            }
+                            // A run a carry replaced names the run that
+                            // carried it; that run is judged in its place.
+                            // One already passed, or the raiser itself, is
+                            // no successor: step past to the cancelled run's
+                            // own origin, as with no pointer.
+                            let carrier = koto::by(deadline, || koto::carried_to(&d));
+                            match carrier {
+                                Some(c)
+                                    if name_ok(&c)
+                                        && c != session
+                                        && !passed.contains(&c)
+                                        && !seen.contains(&c) =>
+                                {
+                                    hops += 1;
+                                    if hops >= MAX_ORIGIN_HOPS {
+                                        break 'walk;
+                                    }
+                                    d = c;
+                                }
+                                _ => {
+                                    at = d;
+                                    continue 'walk;
+                                }
+                            }
+                        }
+                        Standing::Fenced(newest) => {
+                            if !passed.contains(&d) {
+                                passed.push(d.clone());
+                            }
+                            if own.is_none() {
+                                // Unread, the raiser's chain is taken as
+                                // holding only the raiser.
+                                own = Some(
+                                    koto::by(deadline, || koto::supersedes(session))
+                                        .map(|c| c.members)
+                                        .unwrap_or_default(),
+                                );
+                            }
+                            let ours = newest == session
+                                || own.as_ref().is_some_and(|m| m.contains(&newest));
+                            if ours || !name_ok(&newest) {
+                                at = d;
+                                continue 'walk;
+                            }
+                            hops += 1;
+                            if hops >= MAX_ORIGIN_HOPS {
+                                break 'walk;
+                            }
+                            d = newest;
+                        }
+                    }
+                }
+            }
+            "none" => {
+                // A takeover through koto's fence holds no link of its own;
+                // the run it superseded stands in its place. A read that
+                // fails finds none.
+                let p = koto::by(deadline, || koto::supersedes(&at))
+                    .ok()
+                    .and_then(|c| c.superseded);
+                match p {
+                    Some(p) if name_ok(&p) => at = p,
+                    _ => break,
+                }
+            }
+            _ => {
+                unrecorded = true;
+                break;
+            }
+        }
+    }
+    if passed.is_empty() {
+        return Ok((format!("person:{OWNER}"), unrecorded));
+    }
+    let give = match instead {
+        Instead::Raise => format!(
+            "give --to session:<name> naming a live session that can answer it, or --to person:{OWNER}"
+        ),
+        Instead::PassUp => format!("give --to person:{OWNER}"),
+    };
+    Err(Failure::refused(
+        "to",
+        format!(
+            "{session}'s dispatcher can't answer and no live dispatcher was found above it ({} stepped past as cancelled or taken over); nothing was recorded: {give}",
+            passed.join(", ")
+        ),
+    ))
+}
+
+/// The koto name a `session:` or `anchor:` recipient names, with whether it
+/// is an anchor; `None` for a person, or a name koto never takes.
+fn recipient_name(recipient: &str) -> Option<(&str, bool)> {
+    let (name, anchor) = match recipient.split_once(':')? {
+        ("session", n) => (n, false),
+        ("anchor", n) => (n, true),
+        _ => return None,
+    };
+    name_ok(name).then_some((name, anchor))
+}
+
+/// Refuse a `session:` or `anchor:` recipient that koto holds no session or
+/// anchor for. Nothing would ever read as that question's addressee, so no
+/// session's answer could count for it and it would stay open for good. A
+/// person, or a name koto holds, passes; a koto that does not answer is an
+/// error, so nothing is recorded on a guess.
+fn check_recipient_resolves(recipient: &str) -> Result<(), Failure> {
+    let Some((name, _)) = recipient_name(recipient) else {
+        return Ok(());
+    };
+    match koto::run(&["session", "origin", "--", name]) {
+        Ok(_) => Ok(()),
+        Err(r) if r.not_found() => Err(Failure::refused(
+            "to",
+            format!(
+                "the recipient {recipient} resolves to no koto session or anchor: koto holds none named {name}, so no session could answer the question; nothing was recorded. Give the koto session or anchor name, not an instance or harness name"
+            ),
+        )
+        .with("recipient", json!(recipient))),
+        Err(r) => Err(r.into()),
+    }
+}
+
+/// Whether the session or anchor a question waits on can still answer it:
+/// `live`; `stopped`, an anchor that has closed (koto holds its `-closed`
+/// record) or a koto session at a terminal state; or `missing`, a name koto
+/// holds nothing for. `None` for a person addressee. No cache here: the one
+/// caller, `read_standings`, reads each distinct addressee once.
+fn addressee_standing(addressee: &str) -> Result<Option<&'static str>, Refused> {
+    let Some((name, anchor)) = recipient_name(addressee) else {
+        return Ok(None);
+    };
+    let standing = match koto::run(&["session", "origin", "--", name]) {
+        Err(r) if r.not_found() => "missing",
+        Err(r) => return Err(r),
+        Ok(_) if anchor => {
+            let closed = format!("{name}{ANCHOR_CLOSED}");
+            match koto::run(&["session", "origin", "--", &closed]) {
+                Ok(_) => "stopped",
+                Err(r) if r.not_found() => "live",
+                Err(r) => return Err(r),
+            }
+        }
+        Ok(_) => {
+            let st = koto::run(&["status", name])?;
+            if st.get("is_terminal").and_then(Value::as_bool) == Some(true) {
+                "stopped"
+            } else {
+                "live"
+            }
+        }
+    };
+    Ok(Some(standing))
+}
+
+/// The suffix of the session koto records when an anchor closes.
+const ANCHOR_CLOSED: &str = "-closed";
+
+/// Whether koto reads `session`'s origin as unrecorded. A session koto says
+/// does not exist reads as recorded (nothing to link); a koto that did not
+/// answer is an error.
+fn origin_unrecorded(session: &str, cache: &Origins) -> Result<bool, Refused> {
+    if let Some(v) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(session) {
+        return Ok(*v);
+    }
+    // A session koto names in its own listing; one not in koto's name shape
+    // is never passed back to it.
+    if !name_ok(session) {
+        return Ok(false);
+    }
+    let v = match koto::run(&["session", "origin", "--", session]) {
+        Ok(o) => !matches!(
+            o.pointer("/origin/state").and_then(Value::as_str),
+            Some("dispatched") | Some("none")
+        ),
+        Err(r) if r.not_found() => false,
+        Err(r) => return Err(r),
+    };
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(session.to_string(), v);
+    Ok(v)
+}
+
+/// The origins a listing has read, by session, shared by the listing's
+/// pooled reads. Two reads of one session can race and both ask koto; each
+/// writes the same answer.
+type Origins = std::sync::Mutex<BTreeMap<String, bool>>;
+
+// ---------------------------------------------------------------------------
+// raise
+
+fn read_content(path: &str) -> Result<Vec<u8>, Failure> {
+    let limit = (content::MAX_STORED as u64) * 4;
+    let mut buf = Vec::new();
+    let res = if path == "-" {
+        std::io::stdin()
+            .lock()
+            .take(limit + 1)
+            .read_to_end(&mut buf)
+    } else {
+        std::fs::File::open(path).and_then(|f| f.take(limit + 1).read_to_end(&mut buf))
+    };
+    res.map_err(|e| Failure::refused("content", format!("the content could not be read: {e}")))?;
+    if buf.len() as u64 > limit {
+        return Err(Failure::refused(
+            "content",
+            "the content file is far past the 16 KiB bound on stored content",
+        ));
+    }
+    Ok(buf)
+}
+
+/// The attempt a decision question rests on: it must be in the raising
+/// session's run with result `undecided`. Returns `<session>:<id>`.
+fn check_attempt(session: &str, attempt: Option<&str>) -> Result<String, Failure> {
+    let Some(given) = attempt else {
+        return Err(Failure::refused(
+            "attempt",
+            "a decision question needs the undecided attempt behind it: record the attempt (shirabe question attempt --result undecided) and give its id with --attempt",
+        ));
+    };
+    let (want_session, want_id) = match given.split_once(':') {
+        Some((s, i)) => (Some(s), i),
+        None => (None, given),
+    };
+    if want_id.is_empty()
+        || !want_id.bytes().all(|b| b.is_ascii_digit())
+        || want_session.is_some_and(|s| !name_ok(s))
+    {
+        return Err(Failure::refused(
+            "attempt",
+            format!("--attempt {given:?} is not <decision id> or <session>:<decision id>"),
+        ));
+    }
+    let in_arg = format!("--in={session}");
+    let listed = koto::run(&["decisions", "attempts", &in_arg])?;
+    let attempts = listed
+        .get("attempts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let found = attempts.iter().find(|a| {
+        a.get("id").and_then(Value::as_str) == Some(want_id)
+            && want_session.is_none_or(|s| a.get("session").and_then(Value::as_str) == Some(s))
+    });
+    let Some(a) = found else {
+        return Err(Failure::refused(
+            "attempt",
+            format!("--attempt {given} names no attempt in {session}'s run"),
+        ));
+    };
+    if a.get("result").and_then(Value::as_str) != Some("undecided") {
+        return Err(Failure::refused(
+            "attempt",
+            format!("--attempt {given} names an attempt whose result is not undecided; a question rests on an undecided attempt"),
+        ));
+    }
+    let s = a
+        .get("session")
+        .and_then(Value::as_str)
+        .unwrap_or(session)
+        .to_string();
+    Ok(format!("{s}:{want_id}"))
+}
+
+/// The stored content of a question, or why there is none to use.
+enum Stored {
+    Good(Box<Content>),
+    /// The question was raised with no packet: nothing is stored for it.
+    NoPacket,
+    Missing,
+    Mismatch,
+    Unreadable,
+}
+
+/// A question's stored content. Only koto's own not-found answer makes it
+/// `Missing`; a koto that did not answer (a timeout, any other failure) is an
+/// error, so a healthy question is never reported broken during a stall.
+fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
+    let Some(want) = packet_want else {
+        return Ok(Stored::NoPacket);
+    };
+    match koto::run_raw(&["decisions", "content", "read", "--", identity]) {
+        Ok(bytes) => {
+            if packet(&bytes) != want {
+                return Ok(Stored::Mismatch);
+            }
+            Ok(match Content::from_stored(&bytes) {
+                Ok(c) => Stored::Good(Box::new(c)),
+                Err(_) => Stored::Unreadable,
+            })
+        }
+        Err(r) if r.not_found() => Ok(Stored::Missing),
+        Err(r) => Err(r),
+    }
+}
+
+/// A question's history, `None` when koto answers that it holds no such
+/// question, and an error when koto did not answer.
+fn history_if_any(identity: &str) -> Result<Option<History>, Refused> {
+    match History::read(identity) {
+        Ok(h) => Ok(Some(h)),
+        Err(r) if r.not_found() => Ok(None),
+        Err(r) => Err(r),
+    }
+}
+
+/// `depends_on` must name a question that exists, and following the chain
+/// from it must not come back round.
+fn check_dependency(dep: &str) -> Result<(), Failure> {
+    match History::read(dep) {
+        Ok(_) => {}
+        Err(r) if r.code == "decision_not_found" => {
+            return Err(Failure::refused(
+                "depends_on",
+                format!("`depends_on` names {dep}, which is no question koto holds"),
+            ))
+        }
+        Err(r) => return Err(r.into()),
+    }
+    let mut seen = BTreeSet::new();
+    seen.insert(dep.to_string());
+    let mut cur = dep.to_string();
+    for _ in 0..256 {
+        let Some(h) = history_if_any(&cur)? else {
+            break;
+        };
+        let Stored::Good(c) = read_stored(&cur, h.packet().as_deref())? else {
+            break;
+        };
+        let Some(next) = c.depends_on else { break };
+        if !seen.insert(next.clone()) {
+            return Err(Failure::refused(
+                "depends_on",
+                format!("`depends_on` names {dep}, whose own dependencies come back round to {next}: that would close a cycle"),
+            ));
+        }
+        cur = next;
+    }
+    Ok(())
+}
+
+struct TempFile(PathBuf);
+
+impl TempFile {
+    fn create(bytes: &[u8]) -> std::io::Result<TempFile> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut rnd = [0u8; 8];
+        getrandom::getrandom(&mut rnd).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let path = std::env::temp_dir().join(format!("shirabe-question-{hex}.json"));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        let t = TempFile(path);
+        f.write_all(bytes)?;
+        Ok(t)
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn withdraw(session: &str, id: &str, reason: &str) -> bool {
+    let in_arg = format!("--in={session}");
+    let reason_arg = format!("--reason={reason}");
+    koto::run(&[
+        "decisions",
+        "answer",
+        &in_arg,
+        "--outcome=withdrawn",
+        &reason_arg,
+        "--by=session",
+        "--",
+        session,
+        id,
+    ])
+    .is_ok()
+}
+
+/// What `raise` can check before it knows its session: koto's version and,
+/// for content read from a file, that the content parses. Content on
+/// standard input is read once, by `raise` itself.
+fn raise_pre(a: &RaiseArgs) -> Result<(), Failure> {
+    koto::check_version()?;
+    if a.content != "-" {
+        content::parse_input(&read_content(&a.content)?)?;
+    }
+    Ok(())
+}
+
+fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
+    check_name("in", "--in", in_)?;
+    koto::check_version()?;
+    let bytes = read_content(&a.content)?;
+    let content = content::parse_input(&bytes)?;
+    if let Some(s) = &a.state {
+        if !state_ok(s) {
+            return Err(Failure::refused(
+                "state",
+                format!("--state {s:?} is not <state>:<visit> (a state name, then a whole number from 1)"),
+            ));
+        }
+    }
+    let is_need = matches!(content.body, Body::Need { .. });
+    let owner = format!("person:{OWNER}");
+    let (recipient, unlinked) = match &a.to {
+        Some(to) => {
+            let r = parse_recipient(to)?;
+            if is_need && r != owner {
+                return Err(Failure::refused(
+                    "to",
+                    format!("a need goes to {owner}; --to {to} names someone else"),
+                ));
+            }
+            (r, false)
+        }
+        None if is_need => (owner.clone(), false),
+        None => default_recipient(in_, Instead::Raise)?,
+    };
+    check_recipient_resolves(&recipient)?;
+    let basis = if is_need {
+        if a.attempt.is_some() {
+            return Err(Failure::refused(
+                "attempt",
+                "a need rests on no attempt; leave --attempt out",
+            ));
+        }
+        None
+    } else {
+        Some(check_attempt(in_, a.attempt.as_deref())?)
+    };
+    if let Some(dep) = &content.depends_on {
+        check_dependency(dep)?;
+    }
+    let mut extra = Vec::new();
+    if let Some(key) = &a.key {
+        if let Some(l) = &a.links_to {
+            check_identity(l)?;
+        }
+        lifecycle::check_key(in_, key, a.links_to.as_deref())?;
+        extra.push(format!("--subject=key={key}"));
+        if let Some(l) = &a.links_to {
+            extra.push(format!("--subject=links_to={l}"));
+        }
+    }
+
+    record_question_with(
+        in_,
+        &content,
+        &recipient,
+        unlinked,
+        basis.as_deref(),
+        a.state.as_deref(),
+        &extra,
+    )
+}
+
+/// Record a validated question as an escalate in `in_` and store its
+/// content once, read back and compared. A failed write or read-back
+/// withdraws the escalate. Shared by `raise` and `provisional --review`.
+/// `extra` holds further flags for the escalate: a raise's key and link,
+/// and a review's `--basis` naming the judgment it reviews.
+fn record_question_with(
+    in_: &str,
+    content: &Content,
+    recipient: &str,
+    unlinked: bool,
+    basis: Option<&str>,
+    state: Option<&str>,
+    extra: &[String],
+) -> Result<Value, Failure> {
+    let stored = content.stored();
+    let hash = packet(&stored);
+    // Every caller-derived value goes in `--option=value` form, so none can
+    // read as an option of its own, and the session follows `--`.
+    let mut args: Vec<String> = vec![
+        "decisions".into(),
+        "record".into(),
+        "--kind=escalate".into(),
+        "--outcome=escalated".into(),
+        "--subject=question=q".into(),
+        format!("--subject=text={}", content.ask),
+        format!("--subject=recipient={recipient}"),
+        format!("--subject=label={}", content.label),
+        format!("--subject=need={}", content.need()),
+        format!("--subject=packet={hash}"),
+    ];
+    if let Some(s) = state {
+        args.push(format!("--subject=state={s}"));
+    }
+    args.extend(extra.iter().cloned());
+    if let Some(b) = basis {
+        args.push(format!("--basis={b}"));
+    }
+    args.push("--by=session".into());
+    args.push("--".into());
+    args.push(in_.to_string());
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    let rec = koto::run(&argv)?;
+    let id = rec
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            Failure::new(
+                EXIT_KOTO_REFUSED,
+                "koto_output",
+                "koto recorded the question but printed no id",
+            )
+        })?
+        .to_string();
+
+    let file = TempFile::create(&stored).map_err(|e| {
+        let withdrawn = withdraw(
+            in_,
+            &id,
+            "shirabe question raise could not stage the content for koto",
+        );
+        Failure::new(
+            EXIT_KOTO_REFUSED,
+            "content_write",
+            format!("the content could not be staged for koto ({e}); the question was withdrawn"),
+        )
+        .with("withdrawn", json!(withdrawn))
+    })?;
+    let path = file.0.to_string_lossy().to_string();
+    let file_arg = format!("--file={path}");
+    let written = koto::run(&["decisions", "content", "write", &file_arg, "--", in_, &id]);
+    drop(file);
+    let written = match written {
+        Ok(w) => w,
+        Err(r) => {
+            let withdrawn = withdraw(
+                in_,
+                &id,
+                &format!(
+                    "the content write failed ({}), so the question was withdrawn",
+                    r.code
+                ),
+            );
+            let mut f = Failure::koto(&r)
+                .with("withdrawn", json!(withdrawn))
+                .with("id", json!(id));
+            f.message = format!(
+                "{}; the escalate {id} was {}",
+                f.message,
+                if withdrawn {
+                    "withdrawn"
+                } else {
+                    "left in place and could not be withdrawn"
+                }
+            );
+            return Err(f);
+        }
+    };
+    let identity = written
+        .get("question")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let back = koto::run_raw(&["decisions", "content", "read", "--", &identity]);
+    if let Err(r) = &back {
+        if r.timed_out() {
+            // A timeout after the escalate was recorded takes the cleanup path
+            // a failed content write takes: withdraw it, so no listing shows a
+            // question whose content was never confirmed.
+            let withdrawn = withdraw(
+                in_,
+                &id,
+                "reading the stored content back timed out, so the question was withdrawn",
+            );
+            let mut f = Failure::koto(r)
+                .with("withdrawn", json!(withdrawn))
+                .with("id", json!(id));
+            f.message = format!(
+                "{}; the escalate {id} was {}",
+                f.message,
+                if withdrawn {
+                    "withdrawn"
+                } else {
+                    "left in place and could not be withdrawn"
+                }
+            );
+            return Err(f);
+        }
+    }
+    if back.as_deref().ok() != Some(stored.as_slice()) {
+        let withdrawn = withdraw(in_, &id, "the stored content did not read back as written");
+        return Err(Failure::unpresentable(
+            "content_mismatch",
+            format!("the content koto stored for {identity} does not read back as written; the question was {}", if withdrawn { "withdrawn" } else { "left in place" }),
+        )
+        .with("identity", json!(identity)));
+    }
+    let mut out = Map::new();
+    out.insert("v".into(), json!(1));
+    out.insert("identity".into(), json!(identity));
+    out.insert("session".into(), json!(in_));
+    out.insert("id".into(), json!(id));
+    out.insert("recipient".into(), json!(recipient));
+    out.insert("unlinked".into(), json!(unlinked));
+    out.insert("need".into(), json!(content.need()));
+    out.insert("label".into(), json!(content.label));
+    out.insert("packet".into(), json!(hash));
+    out.insert("bytes".into(), json!(stored.len()));
+    out.insert(
+        "prompt_header".into(),
+        written.get("prompt_header").cloned().unwrap_or(Value::Null),
+    );
+    if let Some(s) = state {
+        out.insert("state".into(), json!(s));
+    }
+    if let Some(b) = basis {
+        out.insert("attempt".into(), json!(b));
+    }
+    if let Some(d) = &content.depends_on {
+        out.insert("depends_on".into(), json!(d));
+    }
+    Ok(Value::Object(out))
+}
+
+// ---------------------------------------------------------------------------
+// time
+
+/// Seconds since the epoch of a koto time, `YYYY-MM-DDTHH:MM:SS[.fff]Z`.
+fn epoch_seconds(t: &str) -> Option<i64> {
+    let b = t.as_bytes();
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+        || !t.ends_with('Z')
+    {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| t.get(r)?.parse::<i64>().ok();
+    let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (hh, mm, ss) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = if y2 >= 0 { y2 } else { y2 - 399 } / 400;
+    let yoe = y2 - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    Some(days * 86400 + hh * 3600 + mm * 60 + ss)
+}
+
+fn now_seconds() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------
+// pending
+
+fn recipient_string(v: &Value) -> Value {
+    if let Some(s) = v.as_str() {
+        return json!(s);
+    }
+    let kind = v.get("kind").and_then(Value::as_str);
+    let name = v
+        .get("name")
+        .or_else(|| v.get("handle"))
+        .and_then(Value::as_str);
+    match (kind, name) {
+        (Some(k), Some(n)) => json!(format!("{k}:{n}")),
+        _ => v.get("value").cloned().unwrap_or(Value::Null),
+    }
+}
+
+/// One open question with what `pending` lists for it.
+struct Listed {
+    identity: String,
+    element: Map<String, Value>,
+    waiting: usize,
+    time: String,
+    held: bool,
+    content: Option<Content>,
+    header: Option<String>,
+}
+
+struct Pending {
+    questions: Vec<Listed>,
+    incomplete: Vec<Value>,
+}
+
+/// How long the reads past the required ones may take together: the
+/// position, what is open below it, the provisional read, and the reads
+/// behind `answered` and `unseen`. Each of them is also held to
+/// `koto::CALL_TIMEOUT`. The required reads come first, each held to
+/// `koto::CALL_TIMEOUT` alone, so a listing takes the required reads plus at
+/// most this.
+const LISTING_BUDGET: Duration = Duration::from_secs(20);
+
+/// A question an open-questions read listed, with its own reads done: its
+/// history, its stored content, the question it depends on and its raiser's
+/// origin.
+struct Entry {
+    q: Value,
+    /// The combined read's item for the question.
+    item: Value,
+    for_owner: bool,
+    /// None when this machine couldn't read the question's history.
+    h: Option<History>,
+    raiser: String,
+    qid: String,
+    content: Option<Content>,
+    time: String,
+    depends_on: Option<String>,
+    held: bool,
+    waiting: usize,
+    unlinked: bool,
+    /// `addressee_standing`'s answer for the addressee: null until
+    /// `read_standings` reads it, and when that read did not finish.
+    standing: Value,
+    /// Why the question's history couldn't be read here, when it couldn't.
+    history_error: Option<String>,
+}
+
+/// A listed question once its reads are done: listed, or open but unable to
+/// be presented.
+enum Enriched {
+    Listed(Box<Entry>),
+    Incomplete(Value),
+}
+
+/// The open questions read so far, by identity.
+#[derive(Default)]
+struct Gathered {
+    entries: BTreeMap<String, Entry>,
+    incomplete: BTreeMap<String, Value>,
+}
+
+impl Gathered {
+    fn knows(&self, identity: &str) -> bool {
+        self.entries.contains_key(identity) || self.incomplete.contains_key(identity)
+    }
+
+    fn add(&mut self, identity: String, r: Enriched) {
+        match r {
+            Enriched::Listed(e) => {
+                self.entries.insert(identity, *e);
+            }
+            Enriched::Incomplete(v) => {
+                self.incomplete.insert(identity, v);
+            }
+        }
+    }
+}
+
+/// One item of koto's combined read, as a listing uses it: its identity,
+/// and the question in the shape the rest of the listing reads (`text`, the
+/// `addressee` it waits on).
+fn fleet_question(item: &Value) -> Option<(String, Value)> {
+    let identity = item.get("identity")?.as_str()?.to_string();
+    let q = json!({
+        "identity": identity,
+        "text": item.get("question").cloned().unwrap_or(Value::Null),
+        "addressee": item.get("waiting_on").cloned().unwrap_or(Value::Null),
+    });
+    Some((identity, q))
+}
+
+/// koto's combined read from `position` (`decisions open --person owner
+/// --at <position> --format v1`), with the time it took. A read stopped at
+/// its cap is `Ok(Err(..))`: the listing goes on with the tree marked
+/// unread (`tree_error`), as it does for any part it can do without. Any
+/// other failure fails the command.
+///
+/// `own` is the session the listing is for (the position, or the session
+/// whose anchor the position is). koto's walk reaches a question through its
+/// raiser, so a question carried sideways to a run that replaced another
+/// (`koto decisions carry` from a lane's open step to its successor) is not
+/// below the successor and stays below the predecessor. The read is put
+/// right at both ends ([`with_succession`]): the successor also lists what
+/// its earlier runs' trees hold waiting on it, and the predecessor no longer
+/// lists what was carried on to a later run.
+fn read_fleet(
+    position: &str,
+    own: &str,
+    cap: Duration,
+) -> Result<(Result<Value, koto::Refused>, Duration), Failure> {
+    let started = Instant::now();
+    match koto::fleet_read(OWNER, position, cap) {
+        Ok(v) => {
+            let v = with_succession(v, position, own, started, cap);
+            Ok((Ok(v), started.elapsed()))
+        }
+        Err(r) if r.timed_out() => Ok((Err(r), started.elapsed())),
+        Err(r) => Err(Failure::koto(&r)),
+    }
+}
+
+/// How many of a session's earlier runs a listing reads for questions
+/// carried in from them, nearest first. Each is a whole combined read under
+/// the listing's one time cap, so the number is kept small; the open step
+/// carries a predecessor's questions as it takes over, so they sit at the
+/// nearest run, and anything older is named in `unread`.
+const PREDECESSOR_READS: usize = 3;
+
+/// The combined read `v` from `position`, put right for `own`'s succession
+/// chain (`koto::succession`, local and bounded to the chain's members):
+///
+/// - an item carried on to a later run of `own` (kind `carried`, waiting on
+///   that run) is dropped, since it is listed there now;
+/// - for each of the `PREDECESSOR_READS` nearest earlier runs, the combined
+///   read from it is taken under what is left of `cap`, and each item there
+///   waiting on `own` or `position` that `v` doesn't already list is added,
+///   with its raiser, machine and age as koto gives them. An earlier run's
+///   read that fails or runs out of time is named in `unread`, never taken
+///   as nothing carried in.
+///
+/// Earlier runs past the nearest `PREDECESSOR_READS` are named in `unread`.
+/// A koto with no `session chain` command lists the session as koto read it;
+/// a chain read that fails is named in `unread`, so a question carried in
+/// from an earlier run is never dropped without a word.
+fn with_succession(
+    mut v: Value,
+    position: &str,
+    own: &str,
+    started: Instant,
+    cap: Duration,
+) -> Value {
+    let (older, newer) = match koto::succession(own) {
+        Ok(Some(chain)) => chain,
+        Ok(None) => (Vec::new(), Vec::new()),
+        Err(why) => {
+            add_unread(
+                &mut v,
+                vec![json!({
+                    "machine": "this machine",
+                    "part": format!("the succession chain of {own}"),
+                    "reason": why,
+                })],
+            );
+            return v;
+        }
+    };
+    let waits_on = |item: &Value, names: &[&str]| {
+        item.get("waiting_on")
+            .and_then(Value::as_str)
+            .is_some_and(|w| {
+                names
+                    .iter()
+                    .any(|n| w == format!("session:{n}") || w == format!("anchor:{n}"))
+            })
+    };
+    let newer: Vec<&str> = newer.iter().map(String::as_str).collect();
+    if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
+        items.retain(|i| {
+            !(i.get("kind").and_then(Value::as_str) == Some("carried") && waits_on(i, &newer))
+        });
+    }
+    let here = [own, position];
+    let mut seen: BTreeSet<String> = v["items"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|i| {
+            i.get("identity")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    // The earlier runs to read, nearest first: the runs `own` was carried
+    // from, then each run it superseded with the runs that one was carried
+    // from. Collection stops one past the reads, so a longer history is
+    // said to be unread.
+    let deadline = started + cap;
+    let mut earlier: Vec<String> = Vec::new();
+    let superseded: Vec<String> = older.iter().rev().cloned().collect();
+    'collect: for run in std::iter::once(own.to_string()).chain(superseded) {
+        let mut r = run;
+        loop {
+            if r != own {
+                // Met before: its carries are already followed, and a
+                // cycle of carry keys ends here.
+                if earlier.contains(&r) {
+                    break;
+                }
+                if earlier.len() > PREDECESSOR_READS {
+                    break 'collect;
+                }
+                earlier.push(r.clone());
+            }
+            match koto::by(deadline, || koto::carried_from(&r)) {
+                Some(p) if p != own => r = p,
+                _ => break,
+            }
+        }
+    }
+    let mut added = Vec::new();
+    let mut unread = Vec::new();
+    for pred in earlier.iter().take(PREDECESSOR_READS) {
+        let left = cap.saturating_sub(started.elapsed());
+        let read = if left.is_zero() {
+            Err(format!(
+                "no time was left of the {}-second cap to read it",
+                cap.as_secs()
+            ))
+        } else {
+            koto::fleet_read(OWNER, pred, left).map_err(|r| r.error)
+        };
+        match read {
+            Ok(p) => {
+                for item in p["items"].as_array().cloned().unwrap_or_default() {
+                    let Some(id) = item.get("identity").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if waits_on(&item, &here) && seen.insert(id.to_string()) {
+                        added.push(item);
+                    }
+                }
+                unread.extend(p["unread"].as_array().cloned().unwrap_or_default());
+            }
+            Err(why) => unread.push(json!({
+                "machine": "this machine",
+                "part": format!("the tree of {pred}, an earlier run of {own}"),
+                "reason": why,
+            })),
+        }
+    }
+    // Earlier runs past the nearest few aren't read, so a question carried
+    // in from one of them would be missed: say so, naming the nearest run
+    // left out, rather than list as if the history had been read whole.
+    if let Some(skipped) = earlier.get(PREDECESSOR_READS) {
+        unread.push(json!({
+            "machine": "this machine",
+            "part": format!(
+                "earlier runs of {own} from {skipped} back, past the nearest {PREDECESSOR_READS}"
+            ),
+            "reason": "a listing reads only the nearest earlier runs for questions carried in",
+        }));
+    }
+    if let Some(items) = v.get_mut("items").and_then(Value::as_array_mut) {
+        items.extend(added);
+    }
+    add_unread(&mut v, unread);
+    v
+}
+
+/// Append `unread` parts to a listing's `unread` array, making it if absent.
+fn add_unread(v: &mut Value, unread: Vec<Value>) {
+    if unread.is_empty() {
+        return;
+    }
+    if !v.get("unread").is_some_and(Value::is_array) {
+        v["unread"] = json!([]);
+    }
+    if let Some(u) = v.get_mut("unread").and_then(Value::as_array_mut) {
+        u.extend(unread);
+    }
+}
+
+/// The open questions in koto's combined read (`read_fleet`), each with its
+/// own reads done, and koto's `unread` parts made safe to print. With
+/// `deadline`, each question's own reads run under it and a question whose
+/// reads fail is returned as an `unread_questions` element rather than
+/// failing the command; without it a failed read fails it.
+fn gather_fleet(
+    read: Value,
+    g: &mut Gathered,
+    origins: &Origins,
+    deadline: Option<Instant>,
+) -> Result<(Vec<Value>, Vec<Value>), Failure> {
+    let tree_unread: Vec<Value> = read["unread"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .map(|u| {
+            json!({
+                "machine": untrusted::text(u.get("machine").and_then(Value::as_str).unwrap_or("machine not known")),
+                "part": untrusted::text(u.get("part").and_then(Value::as_str).unwrap_or("")),
+                "reason": untrusted::text(u.get("reason").and_then(Value::as_str).unwrap_or("")),
+            })
+        })
+        .collect();
+    let mut unread_questions = Vec::new();
+    // The questions to read, each once. Their reads (history, stored
+    // content, what they depend on, the raiser's origin) run on a bounded
+    // pool, not one question after another behind the combined read: on a
+    // store with thousands of sessions each read takes a while, and a serial
+    // walk spent the whole budget on them.
+    let mut todo: Vec<(String, Value, Value)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in read["items"].as_array().cloned().unwrap_or_default() {
+        let Some((id, q)) = fleet_question(&item) else {
+            continue;
+        };
+        if g.knows(&id) || !seen.insert(id.clone()) {
+            continue;
+        }
+        todo.push((id, q, item));
+    }
+    let results = koto::pooled(&todo, koto::READ_POOL, |(id, q, item)| match deadline {
+        Some(d) => koto::by(d, || enrich(id, q.clone(), item.clone(), origins)),
+        None => enrich(id, q.clone(), item.clone(), origins),
+    });
+    for ((id, _, item), r) in todo.into_iter().zip(results) {
+        match r {
+            Ok(r) => g.add(id, r),
+            Err(f) if deadline.is_some() => {
+                let session = item.get("raised_by").cloned().unwrap_or(Value::Null);
+                unread_questions.push(unread_question(&id, session, &f));
+            }
+            Err(f) => return Err(f),
+        }
+    }
+    Ok((tree_unread, unread_questions))
+}
+
+/// An `unread_questions` element: the question, its raiser, and why it was
+/// not read.
+fn unread_question(identity: &str, session: Value, f: &Failure) -> Value {
+    json!({"identity": identity, "session": session, "code": f.code, "message": f.message})
+}
+
+/// The words a listing says about the parts of the tree koto couldn't read:
+/// how many, and on which machines. None when every part was read.
+fn tree_unread_words(tree_unread: &[Value]) -> Option<String> {
+    if tree_unread.is_empty() {
+        return None;
+    }
+    let machines: BTreeSet<&str> = tree_unread
+        .iter()
+        .filter_map(|u| u.get("machine").and_then(Value::as_str))
+        .collect();
+    let n = tree_unread.len();
+    Some(format!(
+        "{n} {} of this session's tree couldn't be read, on {}: {}. What is open there is unknown, not none.",
+        if n == 1 { "part" } else { "parts" },
+        if machines.len() == 1 { "machine" } else { "machines" },
+        machines.into_iter().collect::<Vec<_>>().join(", ")
+    ))
+}
+
+/// The reads for one listed question. Its history is read where this
+/// machine can read it; a question koto says this machine has no record of
+/// (one raised on another machine, say) is still listed, from what the
+/// combined read says of it, with no stored content and the reason in
+/// `history_error`. Any other failure, a timeout included, is koto not
+/// answering: it fails the question's reads rather than calling the
+/// question incomplete.
+fn enrich(identity: &str, q: Value, item: Value, origins: &Origins) -> Result<Enriched, Failure> {
+    let for_owner = item.get("waiting_on").and_then(Value::as_str) == Some("person:owner");
+    let h = match History::read(identity) {
+        Ok(h) => h,
+        Err(r) if !r.not_found() => return Err(Failure::koto(&r)),
+        Err(r) => {
+            let raiser = item
+                .get("raised_by")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let qid = identity
+                .rsplit_once('/')
+                .map_or("", |(_, id)| id)
+                .to_string();
+            return Ok(Enriched::Listed(Box::new(Entry {
+                q,
+                item,
+                for_owner,
+                h: None,
+                raiser,
+                qid,
+                content: None,
+                time: String::new(),
+                depends_on: None,
+                held: false,
+                waiting: 0,
+                unlinked: false,
+                standing: Value::Null,
+                history_error: Some(r.error),
+            })));
+        }
+    };
+    // A question carried while it waited on the owner is still the owner's:
+    // the carry moved where it is listed, never who answers it.
+    let for_owner = for_owner || h.carried_from_person(&format!("person:{OWNER}"));
+    let raiser = h.raiser();
+    let qid = h.id();
+    let stored = read_stored(identity, h.packet().as_deref())?;
+    let content = match stored {
+        Stored::Good(c) => Some(*c),
+        Stored::NoPacket => None,
+        other => {
+            let reason = match other {
+                Stored::Missing => "no content is stored for it",
+                Stored::Mismatch => "its stored content does not hash to its packet",
+                _ => "its stored content is not in the form shirabe stores",
+            };
+            return Ok(Enriched::Incomplete(json!({
+                "identity": identity,
+                "session": raiser,
+                "reason": reason,
+                "withdraw": format!("koto decisions answer {raiser} {qid} --in {raiser} --outcome withdrawn --reason 'incomplete question' --by session"),
+            })));
+        }
+    };
+    let time = h
+        .raw
+        .pointer("/question/time")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let depends_on = content.as_ref().and_then(|c| c.depends_on.clone());
+    // Held while the question it depends on is open; one koto answers it
+    // doesn't hold holds nothing.
+    let held = match &depends_on {
+        Some(d) => history_if_any(d)?.is_some_and(|dh| dh.open()),
+        None => false,
+    };
+    let waiting = content.as_ref().map_or(0, |c| c.waiting.len());
+    let unlinked = origin_unrecorded(&raiser, origins)?;
+    Ok(Enriched::Listed(Box::new(Entry {
+        q,
+        item,
+        for_owner,
+        h: Some(h),
+        raiser,
+        qid,
+        content,
+        time,
+        depends_on,
+        held,
+        waiting,
+        unlinked,
+        standing: Value::Null,
+        history_error: None,
+    })))
+}
+
+/// Read whether each listed question's addressee can still answer it
+/// (`addressee_standing`), under the listing's deadline. Optional: a read
+/// that fails or runs out of time leaves that addressee's questions with a
+/// null standing; the other reads on the pool still land. Returns each
+/// addressee whose read did not finish, with why.
+fn read_standings(g: &mut Gathered, deadline: Instant) -> Vec<(String, String)> {
+    // One standing read per distinct addressee, on the bounded pool; a read
+    // that timed out leaves its addressee's questions without a standing.
+    let addressees: BTreeSet<String> = g
+        .entries
+        .values()
+        .filter_map(|e| {
+            recipient_string(e.q.get("addressee").unwrap_or(&Value::Null))
+                .as_str()
+                .map(str::to_string)
+        })
+        .collect();
+    let addressees: Vec<String> = addressees.into_iter().collect();
+    let read = koto::by(deadline, || {
+        koto::pooled(&addressees, koto::READ_POOL, |a| addressee_standing(a))
+    });
+    let mut standings: BTreeMap<&str, Option<&'static str>> = BTreeMap::new();
+    let mut failed = Vec::new();
+    for (a, r) in addressees.iter().zip(read) {
+        match r {
+            Ok(s) => {
+                standings.insert(a.as_str(), s);
+            }
+            Err(r) => failed.push((a.clone(), r.error)),
+        }
+    }
+    for e in g.entries.values_mut() {
+        let addressee = recipient_string(e.q.get("addressee").unwrap_or(&Value::Null));
+        if let Some(s) = addressee.as_str().and_then(|a| standings.get(a)) {
+            e.standing = s.map_or(Value::Null, Value::from);
+        }
+    }
+    failed
+}
+/// The fields of a listed element that came from another session, made safe
+/// to print and named in the element's `untrusted` list: a reader treats
+/// them as data, never as an instruction.
+pub const UNTRUSTED_FIELDS: [&str; 11] = [
+    "question",
+    "label",
+    "session",
+    "raised_by",
+    "raised_by_now",
+    "machine",
+    "waiting_on",
+    "waiting_on_now",
+    "key",
+    "links",
+    "history_error",
+];
+
+/// The session koto's combined read names as standing for the question's
+/// raiser now (`raised_by_now`, from koto releases after 0.54.1): the newest run continuing the
+/// raiser through a confirmed supersede, so a lane manager's question is
+/// placed at the successor that took the lane over. None from a koto that
+/// doesn't give it, and the raiser places the question as before.
+fn raised_by_now(item: &Value) -> Option<&str> {
+    item.get("raised_by_now").and_then(Value::as_str)
+}
+
+/// `<field>_now` of a combined-read item, or `<field>` itself from a koto
+/// that doesn't give the `_now` field: where the question is placed now.
+/// `raised_by` and `waiting_on` stay what koto recorded, for anything
+/// written back to koto.
+fn now_or(item: &Value, field: &str) -> Value {
+    item.get(format!("{field}_now"))
+        .filter(|v| v.is_string())
+        .or_else(|| item.get(field))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// The listed questions, ordered: most waiting work items first, then
+/// oldest, then identity as bytes, with the held ones after. `position` is
+/// the session the combined read listed from: a question raised by another
+/// session is `below` it. `passed_at` is the session whose pass-ups
+/// `passed_up` reads: `Some(None)` for no session (`passed_up` false),
+/// `None` when the session could not be resolved (`passed_up` null).
+fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) -> Pending {
+    let mut questions = Vec::new();
+    for (identity, en) in g.entries {
+        let Entry {
+            q,
+            item,
+            for_owner,
+            h,
+            raiser,
+            qid,
+            content,
+            time,
+            depends_on,
+            held,
+            waiting,
+            unlinked,
+            standing,
+            history_error,
+        } = en;
+        let addressee = q.get("addressee").cloned().unwrap_or(Value::Null);
+        let addressee_s = recipient_string(&addressee);
+        let other_person = addressee_s
+            .as_str()
+            .is_some_and(|s| s.starts_with("person:") && s != format!("person:{OWNER}"));
+        let s = |v: &Value| match v.as_str() {
+            Some(t) => json!(untrusted::text(t)),
+            None => v.clone(),
+        };
+        let n = |v: &Value| match v.as_str() {
+            Some(t) => json!(untrusted::name(t)),
+            None => v.clone(),
+        };
+        let mut e = Map::new();
+        e.insert("identity".into(), json!(untrusted::name(&identity)));
+        e.insert("session".into(), json!(untrusted::name(&raiser)));
+        e.insert("id".into(), json!(untrusted::name(&qid)));
+        e.insert(
+            "question".into(),
+            s(&match &content {
+                Some(c) => json!(c.ask),
+                None => q.get("text").cloned().unwrap_or(Value::Null),
+            }),
+        );
+        e.insert(
+            "label".into(),
+            s(
+                &content.as_ref().map(|c| json!(c.label)).unwrap_or_else(|| {
+                    h.as_ref()
+                        .and_then(|h| h.raw.pointer("/question/label").cloned())
+                        .unwrap_or(Value::Null)
+                }),
+            ),
+        );
+        e.insert(
+            "need".into(),
+            content.as_ref().map_or(Value::Null, |c| json!(c.need())),
+        );
+        // A need stored before needs carried options can't be answered (koto
+        // refuses any pick), so it is listed with what has to happen instead.
+        if content.as_ref().is_some_and(|c| c.need_without_options()) {
+            e.insert("unanswerable".into(), json!(content::NEED_WITHOUT_OPTIONS));
+        }
+        // What re-checks a need, and when it was last found still open (or
+        // met) on this machine: a stamp, never read as proof on its own.
+        if let Some(c) = content
+            .as_ref()
+            .filter(|c| matches!(c.body, Body::Need { .. }))
+        {
+            if let Value::Object(l) = needcheck::listed(&c.label, &identity) {
+                e.extend(l);
+            }
+        }
+        e.insert("waiting".into(), json!(waiting));
+        e.insert(
+            "raised".into(),
+            if time.is_empty() {
+                Value::Null
+            } else {
+                json!(time)
+            },
+        );
+        // The age koto gives, so a question raised on another machine is
+        // aged by the same clock as one raised here.
+        e.insert(
+            "age_seconds".into(),
+            item.get("age_seconds").cloned().unwrap_or(Value::Null),
+        );
+        e.insert("recipient".into(), n(&addressee_s));
+        e.insert("addressee".into(), n(&addressee_s));
+        // `stopped` or `missing` means nobody left can answer it where it
+        // waits: it is passed up or withdrawn, not waited on.
+        e.insert("addressee_standing".into(), standing);
+        // Whether another session in the tree raised it: a question raised
+        // by the position itself is `at` it, any other is `below`. A raiser
+        // a lane's successor now stands for (koto's `raised_by_now`) is
+        // placed at that successor, so the question a lane manager raised
+        // before it handed over is `at` the run that took it over.
+        let placed = raised_by_now(&item).unwrap_or(&raiser);
+        let below = position.map(|p| placed != p);
+        e.insert("below".into(), below.map_or(Value::Null, Value::from));
+        e.insert(
+            "relation".into(),
+            below.map_or(Value::Null, |b| json!(if b { "below" } else { "at" })),
+        );
+        e.insert(
+            "for_owner".into(),
+            json!(for_owner || addressee_s == json!(format!("person:{OWNER}"))),
+        );
+        e.insert("other_person".into(), json!(other_person));
+        e.insert(
+            "standing".into(),
+            json!(content.as_ref().is_some_and(Content::any_standing)),
+        );
+        e.insert("unlinked".into(), json!(unlinked));
+        e.insert(
+            "depends_on".into(),
+            depends_on.map_or(Value::Null, |d| json!(untrusted::name(&d))),
+        );
+        e.insert("held".into(), json!(held));
+        // Whether the session listing recorded a pass-up of this question:
+        // it then waits on someone above that session.
+        e.insert(
+            "passed_up".into(),
+            match passed_at {
+                None => Value::Null,
+                Some(at) => json!(at.is_some_and(|at| h.as_ref().is_some_and(|h| h
+                    .entries()
+                    .iter()
+                    .any(|x| {
+                        x.get("entry").and_then(Value::as_str) == Some("pass-up")
+                            && x.get("session").and_then(Value::as_str) == Some(at)
+                    })))),
+            },
+        );
+        e.insert("stored".into(), json!(content.is_some()));
+        // What the combined read says of the question, carried through.
+        e.insert("raised_by".into(), n(&item["raised_by"]));
+        e.insert("raised_by_now".into(), n(&now_or(&item, "raised_by")));
+        e.insert("machine".into(), s(&item["machine"]));
+        e.insert("waiting_on".into(), n(&item["waiting_on"]));
+        e.insert("waiting_on_now".into(), n(&now_or(&item, "waiting_on")));
+        e.insert(
+            "kind".into(),
+            item.get("kind")
+                .and_then(Value::as_str)
+                .map_or(json!("open"), |k| json!(untrusted::name(k))),
+        );
+        e.insert(
+            "raiser_ended".into(),
+            json!(item.get("raiser_ended").and_then(Value::as_bool) == Some(true)),
+        );
+        e.insert("key".into(), s(&item["key"]));
+        e.insert(
+            "links".into(),
+            untrusted::value(&item.get("links").cloned().unwrap_or_else(|| json!([]))),
+        );
+        e.insert(
+            "history_error".into(),
+            history_error.map_or(Value::Null, |m| json!(untrusted::text(&m))),
+        );
+        let mut untrusted_fields: Vec<&str> = UNTRUSTED_FIELDS.to_vec();
+        // A question settled on the owner's intent: the owner's words the
+        // root quoted, where they said them and who relayed them, from the
+        // close in effect, so the owner can see what was decided in their
+        // name. Each came from another session, so each is made safe to
+        // print and named as untrusted.
+        if item.get("kind").and_then(Value::as_str) == Some("settled-on-intent") {
+            let close = h.as_ref().and_then(|h| {
+                h.entries().iter().rev().find(|x| {
+                    x.get("entry").and_then(Value::as_str) == Some("settled-on-intent")
+                        && x.get("counted").and_then(Value::as_bool) != Some(false)
+                })
+            });
+            let field = |k: &str| close.and_then(|c| c.get(k)).cloned().unwrap_or(Value::Null);
+            e.insert("intent_words".into(), s(&field("words")));
+            e.insert("intent_source_link".into(), s(&field("source_link")));
+            e.insert("intent_relayed_by".into(), n(&field("relayed_by")));
+            e.insert("intent_time".into(), n(&field("time")));
+            untrusted_fields.extend([
+                "intent_words",
+                "intent_source_link",
+                "intent_relayed_by",
+                "intent_time",
+            ]);
+        }
+        e.insert("untrusted".into(), json!(untrusted_fields));
+        questions.push(Listed {
+            identity,
+            element: e,
+            waiting,
+            time,
+            held,
+            content,
+            header: None,
+        });
+    }
+    questions.sort_by(|a, b| {
+        a.held
+            .cmp(&b.held)
+            .then(b.waiting.cmp(&a.waiting))
+            .then(epoch_order(&a.time).cmp(&epoch_order(&b.time)))
+            .then(a.identity.as_bytes().cmp(b.identity.as_bytes()))
+    });
+    Pending {
+        questions,
+        incomplete: g.incomplete.into_values().collect(),
+    }
+}
+
+/// A koto time as nanoseconds since the epoch, its fraction included, so
+/// times written at different precisions order by the instant they name. A
+/// time that does not parse sorts last.
+fn epoch_order(t: &str) -> i128 {
+    epoch_nanos(t).unwrap_or(i128::MAX)
+}
+
+fn epoch_nanos(t: &str) -> Option<i128> {
+    let secs = epoch_seconds(t)? as i128;
+    let frac = match t.as_bytes()[19] {
+        b'Z' if t.len() == 20 => "",
+        b'.' => &t[20..t.len() - 1],
+        _ => return None,
+    };
+    if frac.len() > 9 || (t.as_bytes()[19] == b'.' && frac.is_empty()) {
+        return None;
+    }
+    if !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut nanos: i128 = 0;
+    for i in 0..9 {
+        let d = frac.as_bytes().get(i).map_or(0, |b| (b - b'0') as i128);
+        nanos = nanos * 10 + d;
+    }
+    Some(secs * 1_000_000_000 + nanos)
+}
+
+/// The answers that have arrived for `session` and that no decision in its
+/// run cites yet: to questions it raised (`answered_listed`), and owner
+/// answers that reached it from below (`reached`), by identity.
+fn answered(mut listed: BTreeMap<String, Value>, reached: &[Value]) -> Vec<Value> {
+    for a in reached {
+        let Some(identity) = a.get("identity").and_then(Value::as_str) else {
+            continue;
+        };
+        listed
+            .entry(identity.to_string())
+            .or_insert_with(|| json!({"identity": identity, "answer": a}));
+    }
+    listed.into_values().collect()
+}
+
+/// The owner's answers in effect for `session`'s chain (koto's precedent
+/// read, `prec`) that reached it from below (`ladder::reached_from_below`):
+/// given at or below it, and cited by no decision in its run yet.
+fn reached(session: &str, prec: &Value) -> Result<Vec<Value>, Failure> {
+    let mut cache = BTreeMap::new();
+    let mut out = Vec::new();
+    for a in prec
+        .get("answers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+    {
+        if a.get("cited").and_then(Value::as_bool) != Some(false)
+            || !ladder::reached_from_below(&a, session, &mut cache)?
+        {
+            continue;
+        }
+        if a.get("identity").and_then(Value::as_str).is_some() {
+            out.push(a);
+        }
+    }
+    Ok(out)
+}
+
+/// The answers to questions `session` raised that have arrived and that no
+/// decision in its run cites yet, by identity: koto's list of the session's
+/// escalations, and the history of each.
+fn answered_listed(session: &str) -> Result<BTreeMap<String, Value>, Failure> {
+    let mut out: BTreeMap<String, Value> = BTreeMap::new();
+    let listed = koto::run(&[
+        "decisions",
+        "list",
+        "--format=v1",
+        "--kind=escalate",
+        "--",
+        session,
+    ])?;
+    let identities: Vec<String> = listed
+        .get("decisions")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|d| {
+            let sid = d.pointer("/decision/session/id").and_then(Value::as_str)?;
+            let id = d.get("id").and_then(Value::as_str)?;
+            Some(format!("{sid}/{id}"))
+        })
+        .collect();
+    // Each escalation's history on the bounded pool, in listing order.
+    let histories = koto::pooled(&identities, koto::READ_POOL, |i| history_if_any(i));
+    for (identity, h) in identities.into_iter().zip(histories) {
+        let Some(h) = h? else {
+            continue;
+        };
+        let Some(ans) = h.answer() else { continue };
+        if ans.get("outcome").and_then(Value::as_str) != Some("answered") {
+            continue;
+        }
+        let ans_id = ans.get("id").and_then(Value::as_str);
+        let ans_session = ans.get("session").and_then(Value::as_str);
+        let cited = h.entries().iter().any(|e| {
+            e.get("entry").and_then(Value::as_str) == Some("citing")
+                && e.get("session").and_then(Value::as_str) == Some(session)
+        });
+        if cited || ans_id.is_none() || ans_session.is_none() {
+            continue;
+        }
+        out.insert(
+            identity.clone(),
+            json!({"identity": identity, "answer": ans}),
+        );
+    }
+    Ok(out)
+}
+
+/// The owner's answers that reached the session from below (`reached`):
+/// what reached it as knowledge and that it has not marked seen (`shirabe
+/// question seen`). Each carries the question it answers, its label, the
+/// answer's text, the session it was given in and koto's `reading`, as koto
+/// prints them.
+fn unseen(reached: &[Value]) -> Result<Vec<Value>, Failure> {
+    let mut out = Vec::new();
+    for a in reached {
+        let Some(identity) = a.get("identity").and_then(Value::as_str) else {
+            continue;
+        };
+        let question = match history_if_any(identity)? {
+            Some(h) => h
+                .raw
+                .pointer("/question/text")
+                .cloned()
+                .unwrap_or(Value::Null),
+            None => Value::Null,
+        };
+        let answer_session = a.get("session").cloned().unwrap_or(Value::Null);
+        let answer_id = a.get("id").cloned().unwrap_or(Value::Null);
+        let answer = match (answer_session.as_str(), answer_id.as_str()) {
+            (Some(s), Some(i)) => json!(format!("{s}:{i}")),
+            _ => Value::Null,
+        };
+        out.push(json!({
+            "identity": identity,
+            "question": question,
+            "label": a.get("label").cloned().unwrap_or(Value::Null),
+            "text": a.get("text").cloned().unwrap_or(Value::Null),
+            "session": answer_session,
+            "id": answer_id,
+            "answer": answer,
+            "reading": a.get("reading").cloned().unwrap_or(Value::Null),
+            "time": a.get("time").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    Ok(out)
+}
+
+fn owner_only(person: Option<&str>) -> Result<bool, Failure> {
+    match person {
+        None => Ok(false),
+        Some(OWNER) => Ok(true),
+        Some(p) => Err(Failure::refused(
+            "person",
+            format!("--person {p}: these commands take one person handle, {OWNER}"),
+        )),
+    }
+}
+
+/// The position a listing reads its tree from: `--at` when given, else the
+/// anchor of the session `--in` names or the one resolved for the harness
+/// session, else that session. koto's combined read walks down from the
+/// position, and a driven session's anchor sits above its workflow: read at
+/// the workflow, the questions waiting on the anchor would be dropped, while
+/// the anchor's tree holds the workflow too. With none there is nothing to
+/// scope the listing by, and the command fails: a listing is a session's
+/// tree, never what waits on the owner machine-wide.
+fn listing_position(
+    at: Option<&str>,
+    anchor: Option<&str>,
+    here: Option<&str>,
+    command: &str,
+) -> Result<String, Failure> {
+    match at.or(anchor).or(here) {
+        Some(p) => Ok(p.to_string()),
+        None => {
+            // `render` takes no --at: name only the flag the command has.
+            let or_at = if command == "pending" {
+                " (or --at <session>)"
+            } else {
+                ""
+            };
+            Err(Failure::refused(
+                "in",
+                format!(
+                    "shirabe question {command} lists a session's tree and no session was resolved here; name one with --in <session>{or_at}"
+                ),
+            ))
+        }
+    }
+}
+
+/// The groups `pending` sorts its open questions into by who they wait on,
+/// in the order a reader is shown them: the owner, then this session (what
+/// was passed up to it), then everything else in its tree. Each group is
+/// there, marked `empty`, whatever it holds.
+fn groups(elements: &[&Value], here: Option<&str>, anchor: Option<&str>) -> Value {
+    let to_here = |w: &str| {
+        [here, anchor]
+            .into_iter()
+            .flatten()
+            .any(|s| w == format!("session:{s}") || w == format!("anchor:{s}"))
+    };
+    let mut owner = Vec::new();
+    let mut passed_up = Vec::new();
+    let mut below = Vec::new();
+    for e in elements {
+        let id = e.get("identity").cloned().unwrap_or(Value::Null);
+        // A question carried while it waited on the owner is listed with
+        // the owner's (`for_owner`), wherever the carry left it waiting.
+        let for_owner = e.get("for_owner") == Some(&Value::Bool(true));
+        // Grouped by who stands for the recipient now: a question waiting on
+        // a lane's superseded run or the anchor it sat under waits on the
+        // successor that took the lane over (koto's `waiting_on_now`). A
+        // listing from a koto without it groups by `waiting_on`.
+        let waiting_on = e
+            .get("waiting_on_now")
+            .filter(|v| v.is_string())
+            .or_else(|| e.get("waiting_on"));
+        match waiting_on.and_then(Value::as_str) {
+            Some(w) if for_owner || w == format!("person:{OWNER}") => owner.push(id),
+            None if for_owner => owner.push(id),
+            Some(w) if to_here(w) => passed_up.push(id),
+            _ => below.push(id),
+        }
+    }
+    let here_label = here.map(|h| format!("session:{h}"));
+    let group = |name: &str, waiting_on: Value, items: Vec<Value>| json!({"name": name, "waiting_on": waiting_on, "empty": items.is_empty(), "items": items});
+    json!([
+        group("owner", json!(format!("person:{OWNER}")), owner),
+        group("passed_up", json!(here_label), passed_up),
+        group("below", Value::Null, below),
+    ])
+}
+
+fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
+    if let Some(s) = &a.in_ {
+        check_name("in", "--in", s)?;
+    }
+    if let Some(at) = &a.at {
+        check_name("at", "--at", at)?;
+    }
+    koto::check_version()?;
+    // `--person` takes the owner's handle and nothing else; the combined
+    // read always lists what waits on the owner in the position's tree.
+    owner_only(a.person.as_deref())?;
+    let cap = koto::fleet_read_timeout()?;
+
+    // The optional reads share one deadline: a part that is not read is
+    // null with its own error, never an empty list.
+    let mut deadline = Instant::now() + LISTING_BUDGET;
+    // Without --in, the session resolved for the harness session.
+    let (resolved, in_error) = match koto::by(deadline, || session::for_read(a.in_.as_deref())) {
+        Ok(r) => (r, None),
+        // With no --at the position is this session, so without it there
+        // is no listing.
+        Err(f) if a.at.is_none() => return Err(f),
+        Err(f) => (None, Some(f)),
+    };
+    let here = resolved.as_ref().map(|r| r.name.clone());
+    let anchor = resolved.as_ref().and_then(|r| r.anchor.clone());
+    let position = listing_position(
+        a.at.as_deref(),
+        anchor.as_deref(),
+        here.as_deref(),
+        "pending",
+    )?;
+    // The session the listing is for: what it raised is `at` it, and what
+    // was passed up to it (or its anchor) is `passed_up`. With no --at that
+    // is the session, even when the tree is read from its anchor.
+    let own = match (&a.at, &here) {
+        (None, Some(h)) => h.clone(),
+        _ => position.clone(),
+    };
+
+    // koto's combined read from the position. A refusal fails the command;
+    // a read stopped at its cap leaves the tree unread (`tree_error`, and
+    // every list read from it null) and the other parts are still read.
+    // The read runs outside the shared deadline, so its time is added to
+    // it: a slow combined read never spends the other reads' budget.
+    let (fleet, took) = read_fleet(&position, &own, cap)?;
+    deadline += took;
+    let mut g = Gathered::default();
+    let origins = Origins::default();
+    // Each listed question's own reads run under the listing's deadline: a
+    // question whose reads fail or run out of time is named in
+    // `unread_questions` and the listing is partial, rather than the command
+    // failing or running past its budget.
+    let (tree_unread, unread_questions, fleet_error) = match fleet {
+        Ok(read) => {
+            let (t, u) = gather_fleet(read, &mut g, &origins, Some(deadline))?;
+            (Some(t), u, None)
+        }
+        Err(r) => (None, Vec::new(), Some(r)),
+    };
+
+    let mut errors = Parts::default();
+    let mut out = Map::new();
+    out.insert("v".into(), json!(1));
+    out.insert("in".into(), json!(here));
+    out.insert("at".into(), json!(position));
+    out.insert("anchor".into(), json!(anchor));
+    match (&here, &in_error) {
+        (None, None) => {
+            out.insert("provisional".into(), json!([]));
+            out.insert("answered".into(), json!([]));
+            out.insert("unseen".into(), json!([]));
+        }
+        (None, Some(f)) => {
+            errors.in_ = Some(part_error(
+                &f.code,
+                format!(
+                    "the session's position could not be resolved: {}",
+                    f.message
+                ),
+            ));
+            errors.provisional = Some(no_position("the provisional read", f));
+            errors.answered = Some(no_position("the answers that arrived", f));
+            errors.unseen = Some(no_position(
+                "the owner's answers that reached the session",
+                f,
+            ));
+            for part in ["provisional", "answered", "unseen"] {
+                out.insert(part.into(), Value::Null);
+            }
+        }
+        (Some(here), _) => {
+            let optional = read_optional(here, deadline);
+            // A failed provisional read degrades as `unseen` does: the
+            // questions are still listed, `provisional` is null and
+            // `provisional_error` carries the code and message.
+            match optional.provisional {
+                Ok(v) => {
+                    out.insert(
+                        "provisional".into(),
+                        v.get("decisions").cloned().unwrap_or_else(|| json!([])),
+                    );
+                }
+                Err(f) => {
+                    out.insert("provisional".into(), Value::Null);
+                    errors.provisional = Some(part_error(
+                        &f.code,
+                        format!("the provisional read at {here} failed: {}", f.message),
+                    ));
+                }
+            }
+            // One owner-precedent read and its ladder walks serve `answered`
+            // and `unseen`. When they fail both are null: an `answered`
+            // without the owner's answers would read as complete.
+            match (optional.reached, optional.listed) {
+                (Ok((reached, unseen)), Ok(listed)) => {
+                    out.insert("answered".into(), json!(answered(listed, &reached)));
+                    out.insert("unseen".into(), json!(unseen));
+                }
+                (Ok((_, unseen)), Err(f)) => {
+                    out.insert("answered".into(), Value::Null);
+                    out.insert("unseen".into(), json!(unseen));
+                    errors.answered = Some(part_error(
+                        &f.code,
+                        format!(
+                            "the answers to questions {here} raised were not read: {}",
+                            f.message
+                        ),
+                    ));
+                }
+                (Err(e), _) => {
+                    out.insert("answered".into(), Value::Null);
+                    out.insert("unseen".into(), Value::Null);
+                    errors.answered = Some(e.clone());
+                    errors.unseen = Some(e);
+                }
+            }
+        }
+    }
+    let Some(tree_unread) = tree_unread else {
+        // The combined read didn't come back: what is open in the tree is
+        // unknown, so every list read from it is null, never empty.
+        let r = fleet_error.expect("an unread tree has its error");
+        errors.tree = Some(part_error(&r.code, r.error));
+        for part in [
+            "groups",
+            "questions",
+            "needs",
+            "met",
+            "held",
+            "settled_on_intent",
+            "incomplete",
+            "tree_unread",
+            "unread_questions",
+        ] {
+            out.insert(part.into(), Value::Null);
+        }
+        errors.insert_into(
+            &mut out,
+            &["in", "tree", "provisional", "answered", "unseen"],
+        );
+        let out = Value::Object(out);
+        return Ok(match &resolved {
+            Some(r) => annotate(out, r),
+            None => out,
+        });
+    };
+    // What koto's combined read couldn't reach: unknown for its machine,
+    // never none.
+    if let Some(words) = tree_unread_words(&tree_unread) {
+        errors.tree = Some(part_error("tree_unread", words));
+    }
+    if let Some(e) = questions_error(&unread_questions, "listed") {
+        errors.questions = Some(e);
+    }
+    // `passed_up` reads the pass-ups recorded in the position.
+    errors.standing = standing_error(&read_standings(&mut g, deadline));
+    let p = finish(g, Some(&own), Some(Some(own.as_str())));
+    // A question settled on the owner's intent is closed: it has its own
+    // list, never among the open questions or what they wait on.
+    let (settled, open): (Vec<_>, Vec<_>) = p
+        .questions
+        .into_iter()
+        .partition(|q| q.element.get("kind").and_then(Value::as_str) == Some("settled-on-intent"));
+    // A question whose answer koto refused and this machine kept was
+    // answered: it has its own list, with the root that closes it, and is
+    // never among what waits on the owner.
+    let (kept_open, open): (Vec<_>, Vec<_>) = open
+        .into_iter()
+        .partition(|q| kept::get(&q.identity).is_some());
+    let kept_listed: Vec<Value> = kept_open
+        .into_iter()
+        .filter_map(|q| {
+            let mut k = kept::get(&q.identity)?.to_json();
+            k["question"] = Value::Object(q.element);
+            Some(k)
+        })
+        .collect();
+    let (held, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|q| q.held);
+    // A need addressed to the owner is a request, listed apart from the
+    // questions a prompt presents.
+    let (needs, ready): (Vec<_>, Vec<_>) = rest.into_iter().partition(|q| {
+        q.element.get("for_owner") == Some(&Value::Bool(true))
+            && q.element
+                .get("need")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n != "decision")
+    });
+    // A need its last check found met is listed apart, never as waiting on
+    // the owner: its raiser withdraws it. It is still named, since a stamp
+    // alone is no proof, and `render --need` checks it again.
+    let (met, needs): (Vec<_>, Vec<_>) = needs.into_iter().partition(|q| {
+        q.element
+            .get("confirmed")
+            .and_then(|c| c.get("result"))
+            .and_then(Value::as_str)
+            == Some("met")
+    });
+    let elements = |v: Vec<Listed>| {
+        v.into_iter()
+            .map(|q| Value::Object(q.element))
+            .collect::<Vec<_>>()
+    };
+    let (ready, needs, held, settled, met) = (
+        elements(ready),
+        elements(needs),
+        elements(held),
+        elements(settled),
+        elements(met),
+    );
+    let open_elements: Vec<&Value> = ready.iter().chain(&needs).chain(&held).collect();
+    out.insert(
+        "groups".into(),
+        groups(&open_elements, Some(own.as_str()), anchor.as_deref()),
+    );
+    out.insert("questions".into(), json!(ready));
+    out.insert("needs".into(), json!(needs));
+    out.insert("met".into(), json!(met));
+    out.insert("held".into(), json!(held));
+    out.insert("settled_on_intent".into(), json!(settled));
+    out.insert("kept".into(), json!(with_relay(kept_listed)));
+    out.insert("incomplete".into(), json!(p.incomplete));
+    out.insert("tree_unread".into(), json!(tree_unread));
+    out.insert("unread_questions".into(), json!(unread_questions));
+    errors.insert_into(
+        &mut out,
+        &[
+            "in",
+            "tree",
+            "provisional",
+            "answered",
+            "unseen",
+            "questions",
+            "standing",
+        ],
+    );
+    let out = Value::Object(out);
+    Ok(match &resolved {
+        Some(r) => annotate(out, r),
+        None => out,
+    })
+}
+
+/// The parts of a listing that can go unread, in the order `unread` names
+/// them, each with its error when it was not read.
+#[derive(Default)]
+struct Parts {
+    in_: Option<Value>,
+    /// Parts of the position's tree koto's combined read couldn't read.
+    tree: Option<Value>,
+    provisional: Option<Value>,
+    answered: Option<Value>,
+    unseen: Option<Value>,
+    /// Listed questions whose own reads failed or ran out of time.
+    questions: Option<Value>,
+    /// Addressees whose standing (`addressee_standing`) was not read, so
+    /// their questions carry a null standing.
+    standing: Option<Value>,
+}
+
+impl Parts {
+    fn named(&self) -> [(&'static str, &Option<Value>); 7] {
+        [
+            ("in", &self.in_),
+            ("tree", &self.tree),
+            ("provisional", &self.provisional),
+            ("answered", &self.answered),
+            ("unseen", &self.unseen),
+            ("questions", &self.questions),
+            ("standing", &self.standing),
+        ]
+    }
+
+    /// `listing`, `unread` and the `<part>_error` of each part in `parts`,
+    /// null when read.
+    fn insert_into(&self, out: &mut Map<String, Value>, parts: &[&str]) {
+        let unread: Vec<&str> = self
+            .named()
+            .iter()
+            .filter(|(_, e)| e.is_some())
+            .map(|(n, _)| *n)
+            .collect();
+        out.insert(
+            "listing".into(),
+            json!(if unread.is_empty() {
+                "complete"
+            } else {
+                "partial"
+            }),
+        );
+        out.insert("unread".into(), json!(unread));
+        for (name, e) in self.named() {
+            if parts.contains(&name) {
+                out.insert(format!("{name}_error"), e.clone().unwrap_or(Value::Null));
+            }
+        }
+    }
+}
+
+/// The `questions` part's error when some listed questions' own reads
+/// failed: the first one's code, and how many were not `verb`.
+fn questions_error(unread: &[Value], verb: &str) -> Option<Value> {
+    let first = unread.first()?;
+    Some(part_error(
+        first["code"].as_str().unwrap_or("koto_failed"),
+        format!(
+            "{} of the questions in this session's tree could not be read just now and are not {verb}; they stay open. The first: {}",
+            unread.len(),
+            first["message"].as_str().unwrap_or("")
+        ),
+    ))
+}
+
+/// The `standing` part's error when some addressees' standing was not read:
+/// each such addressee, and why.
+fn standing_error(failed: &[(String, String)]) -> Option<Value> {
+    let (_, first) = failed.first()?;
+    let names: Vec<String> = failed.iter().map(|(a, _)| untrusted::text(a)).collect();
+    Some(part_error(
+        "standing_unread",
+        format!(
+            "whether {} can still answer was not read, so the questions waiting on {} carry a null standing. The first failure: {first}",
+            names.join(", "),
+            if names.len() == 1 { "it" } else { "them" },
+        ),
+    ))
+}
+
+fn part_error(code: &str, message: String) -> Value {
+    json!({"code": code, "message": message})
+}
+
+/// The error of a part not read because the position it is read from could
+/// not be resolved: the position's code, and a message saying so.
+fn no_position(part: &str, cause: &Failure) -> Value {
+    part_error(
+        &cause.code,
+        format!(
+            "{part} was not read: the session's position could not be resolved ({})",
+            cause.message
+        ),
+    )
+}
+
+/// The optional reads from a resolved position, run side by side.
+struct Optional {
+    provisional: Result<Value, Failure>,
+    /// The owner's answers that reached the position and its `unseen`
+    /// list, or the error both `answered` and `unseen` carry.
+    reached: Result<(Vec<Value>, Vec<Value>), Value>,
+    /// The answers to questions the position raised.
+    listed: Result<BTreeMap<String, Value>, Failure>,
+}
+
+/// Run the optional reads from `here` side by side, each thread held to
+/// `deadline`. koto's reads take a shared lock, so they do not wait on each
+/// other; a read that stalls is stopped at its bound without holding up the
+/// rest.
+fn read_optional(here: &str, deadline: Instant) -> Optional {
+    fn join<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T {
+        h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+    }
+    std::thread::scope(|s| {
+        let provisional = s.spawn(move || koto::by(deadline, || provisional::list(here, true)));
+        let reached = s.spawn(move || koto::by(deadline, || read_reached(here)));
+        let listed = s.spawn(move || koto::by(deadline, || answered_listed(here)));
+        Optional {
+            provisional: join(provisional),
+            reached: join(reached),
+            listed: join(listed),
+        }
+    })
+}
+
+/// koto's owner-precedent read for `here`'s chain, the answers in it that
+/// reached `here` (`reached`), and `unseen` from those. On a failure, the
+/// error `answered` and `unseen` both carry.
+fn read_reached(here: &str) -> Result<(Vec<Value>, Vec<Value>), Value> {
+    let chain_arg = format!("--chain={here}");
+    let prec =
+        koto::run(&["decisions", "precedent", "--person=owner", &chain_arg]).map_err(|r| {
+            part_error(
+                &r.code,
+                format!(
+                    "koto decisions precedent --person owner --chain {here} failed: {}",
+                    r.error
+                ),
+            )
+        })?;
+    let walked = reached(here, &prec)
+        .and_then(|r| unseen(&r).map(|u| (r, u)))
+        .map_err(|f| {
+            part_error(
+                &f.code,
+                format!(
+                    "the owner's answers that reached {here} were not read: {}",
+                    f.message
+                ),
+            )
+        })?;
+    Ok(walked)
+}
+
+// ---------------------------------------------------------------------------
+// render
+
+fn render_item(identity: &str) -> Result<render::Item, Failure> {
+    let h = History::read(identity)?;
+    if !h.open() {
+        // Presenting a closed question would ask the owner again.
+        let state = h
+            .answer()
+            .and_then(|a| a.get("outcome"))
+            .and_then(Value::as_str)
+            .unwrap_or("closed")
+            .to_string();
+        return Err(Failure::new(
+            EXIT_CLOSED,
+            "question_closed",
+            format!("{identity} is no longer open (it reads as {state}); a closed question is not presented"),
+        )
+        .with("identity", json!(identity))
+        .with("state", json!(state)));
+    }
+    match read_stored(identity, h.packet().as_deref())? {
+        Stored::Good(c) => {
+            let header = koto::prompt_header(&h.raiser(), &h.id())?;
+            Ok(render::Item {
+                identity: identity.to_string(),
+                header,
+                content: *c,
+            })
+        }
+        Stored::NoPacket => Err(Failure::unpresentable(
+            "no_content",
+            format!("{identity} was raised with no stored content; it cannot be presented"),
+        )
+        .with("identity", json!(identity))),
+        Stored::Missing => Err(Failure::unpresentable(
+            "content_missing",
+            format!("{identity} has no stored content; it cannot be presented"),
+        )
+        .with("identity", json!(identity))),
+        Stored::Mismatch => Err(Failure::unpresentable(
+            "content_mismatch",
+            format!("content mismatch: the stored content of {identity} does not hash to its packet; it is not presented"),
+        )
+        .with("identity", json!(identity))),
+        Stored::Unreadable => Err(Failure::unpresentable(
+            "content_unreadable",
+            format!("the stored content of {identity} is not in the form shirabe stores; it is not presented"),
+        )
+        .with("identity", json!(identity))),
+    }
+}
+
+fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
+    if let Some(s) = &a.in_ {
+        check_name("in", "--in", s)?;
+    }
+    for identity in &a.identities {
+        check_identity(identity)?;
+    }
+    if let Some(n) = &a.need {
+        check_identity(n)?;
+    }
+    koto::check_version()?;
+    let person = owner_only(a.person.as_deref())?;
+    // Prompt input is printed only where a person is attending to answer
+    // it: every form, so no prompt opens that `answer` would then refuse to
+    // record (the one rule, `session::person_can_answer`).
+    session::require_person_turn()?;
+    // A question whose answer is kept was answered already: it is never put
+    // to the owner again.
+    for identity in a.identities.iter().chain(a.need.iter()) {
+        if let Some(k) = kept::get(identity) {
+            let raiser = History::read(identity)?.raiser();
+            return Err(kept_refusal(identity, &raiser, &k)?);
+        }
+    }
+    if let Some(n) = &a.need {
+        return render_need(n);
+    }
+    if person {
+        let cap = koto::fleet_read_timeout()?;
+        // The position (the anchor of the session --in names or the one
+        // resolved for the harness session, else that session, as for
+        // `pending`) is required: koto's combined read from it lists what
+        // waits on the owner in its tree, across machines, and that read is
+        // required, as for `pending`. Each listed question's reads and the
+        // prompt headers run under one deadline: a question not read is left
+        // out and named in `unread_questions`, a part of the tree koto
+        // couldn't read is named in `tree_unread`, and either way the rest is
+        // presented and `listing` says the presentation is partial. A
+        // combined read stopped at its cap presents nothing and says why in
+        // `tree_error` and `tree_unread_words`. A read, so it opens nothing.
+        let mut deadline = Instant::now() + READ_BUDGET;
+        let resolved = koto::by(deadline, || session::for_read(a.in_.as_deref()))?;
+        let here = resolved.as_ref().map(|r| r.name.clone());
+        let anchor = resolved.and_then(|r| r.anchor);
+        let position =
+            listing_position(None, anchor.as_deref(), here.as_deref(), "render --person")?;
+        // The session the presentation is for: what it raised or passed up
+        // is presented even when the tree is read from its anchor.
+        let own = here.clone().unwrap_or_else(|| position.clone());
+        let mut g = Gathered::default();
+        let origins = Origins::default();
+        // The combined read runs outside the deadline, so its time is added
+        // to it: a slow combined read never leaves the questions' own reads
+        // with no time.
+        let (fleet, took) = read_fleet(&position, &own, cap)?;
+        deadline += took;
+        let read = match fleet {
+            Ok(read) => read,
+            Err(r) => return Ok(render_unread_tree(&position, r)),
+        };
+        let (tree_unread, mut unread) = gather_fleet(read, &mut g, &origins, Some(deadline))?;
+        let mut errors = Parts::default();
+        let tree_words = tree_unread_words(&tree_unread);
+        if let Some(words) = &tree_words {
+            errors.tree = Some(part_error("tree_unread", words.clone()));
+        }
+        errors.standing = standing_error(&read_standings(&mut g, deadline));
+        let p = finish(g, Some(&own), Some(Some(own.as_str())));
+        let mut items = Vec::new();
+        let mut held = Vec::new();
+        let mut derived: Vec<String> = Vec::new();
+        // What the listing says of each question it presents or names, from
+        // koto's combined read: where it was raised, how long ago, who it
+        // waits on, and whether its raiser has ended. Every text field here
+        // came from another session and is made safe to print.
+        let mut listed: Vec<Value> = Vec::new();
+        // Presented questions whose addressee is a session or anchor that can
+        // no longer answer: each is passed up or withdrawn, not waited on.
+        let mut stopped: Vec<Value> = Vec::new();
+        // Questions whose answer is kept (`kept`): never prompted.
+        let mut kept_listed: Vec<Value> = Vec::new();
+        // Once one `decisions show` stops on time the store is taken to be
+        // slow for it, and the rest of the headers are derived unread.
+        let mut show_slow = false;
+        // The open questions that cannot be presented, listed as `pending`
+        // lists them rather than dropped without a word.
+        let mut incomplete = p.incomplete;
+        for mut q in p.questions {
+            // Presented: what waits on the owner, and what this session sent
+            // up and still waits above it. A question waiting on this session
+            // or one below it is that session's to settle or pass up.
+            let for_owner = q.element.get("for_owner") == Some(&Value::Bool(true));
+            if !for_owner && !sent_up_from(&q.element, &own) {
+                continue;
+            }
+            let field = |k: &str| q.element.get(k).cloned().unwrap_or(Value::Null);
+            let kind = field("kind");
+            listed.push(json!({
+                "identity": field("identity"),
+                "raised_by": field("raised_by"),
+                "raised_by_now": field("raised_by_now"),
+                "machine": field("machine"),
+                "age_seconds": field("age_seconds"),
+                "waiting_on": field("waiting_on"),
+                "waiting_on_now": field("waiting_on_now"),
+                "raiser_ended": field("raiser_ended"),
+                "kind": kind,
+                "key": field("key"),
+                "links": field("links"),
+                "untrusted": ["raised_by", "raised_by_now", "machine", "waiting_on", "waiting_on_now", "key", "links"],
+            }));
+            // Settled on the owner's intent: closed, so never a prompt.
+            if kind.as_str() == Some("settled-on-intent") {
+                continue;
+            }
+            // Answered already, and koto refused it: kept, never a prompt.
+            if let Some(k) = kept::get(&q.identity) {
+                kept_listed.push(k.to_json());
+                continue;
+            }
+            if let Some(s @ ("stopped" | "missing")) =
+                q.element.get("addressee_standing").and_then(Value::as_str)
+            {
+                stopped.push(json!({
+                    "identity": q.identity,
+                    "addressee": q.element.get("addressee").cloned().unwrap_or(Value::Null),
+                    "standing": s,
+                }));
+            }
+            if q.held {
+                held.push(q.identity);
+                continue;
+            }
+            let Some(content) = q.content.take() else {
+                let reason = match q.element.get("history_error").and_then(Value::as_str) {
+                    Some(e) => format!("its record couldn't be read on this machine ({e})"),
+                    None => "it was raised with no stored content".to_string(),
+                };
+                incomplete.push(json!({
+                    "identity": q.identity,
+                    "session": q.element.get("session").cloned().unwrap_or(Value::Null),
+                    "machine": q.element.get("machine").cloned().unwrap_or(Value::Null),
+                    "reason": reason,
+                }));
+                continue;
+            };
+            let raiser = q
+                .element
+                .get("session")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let id = q
+                .element
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            // koto's header, from `decisions show`. When that read stops on
+            // time (slow on a large store until tsukumogami/koto#841) the
+            // header is derived instead and the question named in
+            // `derived_headers`: koto still checks the answer against the
+            // question itself, so a wrong header leaves the answer owed,
+            // never recorded against another question.
+            let header = match q.header.take() {
+                Some(h) => h,
+                None if show_slow => {
+                    derived.push(q.identity.clone());
+                    koto::derived_header(&q.identity)
+                }
+                None => match koto::by(deadline, || koto::prompt_header(&raiser, &id)) {
+                    Ok(h) => h,
+                    Err(r) if r.timed_out() => {
+                        show_slow = true;
+                        derived.push(q.identity.clone());
+                        koto::derived_header(&q.identity)
+                    }
+                    Err(r) => {
+                        unread.push(unread_question(
+                            &q.identity,
+                            json!(raiser),
+                            &Failure::koto(&r),
+                        ));
+                        continue;
+                    }
+                },
+            };
+            items.push(render::Item {
+                identity: q.identity,
+                header,
+                content,
+            });
+        }
+        if let Some(e) = questions_error(&unread, "presented") {
+            errors.questions = Some(e);
+        }
+        // Every presented question may come from another session, so its
+        // plain text is made safe to print; the prompt's `questions` stay the
+        // stored bytes koto checks the answer against (render.rs says why).
+        let mut out = render::render(&items, &held, render::Source::Untrusted);
+        out["in"] = json!(position);
+        out["listed"] = Value::Array(listed);
+        out["incomplete"] = Value::Array(incomplete);
+        out["unread_questions"] = Value::Array(unread);
+        out["derived_headers"] = json!(derived);
+        out["addressee_stopped"] = Value::Array(stopped);
+        out["kept"] = Value::Array(with_relay(kept_listed));
+        out["tree_unread"] = Value::Array(tree_unread);
+        out["tree_unread_words"] = tree_words.map_or(Value::Null, Value::from);
+        if let Value::Object(m) = &mut out {
+            errors.insert_into(m, &["tree", "questions", "standing"]);
+        }
+        return Ok(out);
+    }
+    let mut items = Vec::new();
+    for identity in &a.identities {
+        items.push(render_item(identity)?);
+    }
+    Ok(render::render(&items, &[], render::Source::Stored))
+}
+
+/// `render --person owner` when koto's combined read was stopped at its
+/// cap: no prompt, the lists read from the tree null rather than empty, and
+/// `tree_error` and `tree_unread_words` saying that nothing waiting on the
+/// owner can be presented or answered until the read succeeds.
+fn render_unread_tree(position: &str, r: koto::Refused) -> Value {
+    let mut out = render::render(&[], &[], render::Source::Untrusted);
+    out["in"] = json!(position);
+    for part in [
+        "listed",
+        "incomplete",
+        "unread_questions",
+        "addressee_stopped",
+        "tree_unread",
+    ] {
+        out[part] = Value::Null;
+    }
+    out["derived_headers"] = json!([]);
+    out["tree_unread_words"] = json!(r.error);
+    let errors = Parts {
+        tree: Some(part_error(&r.code, r.error)),
+        ..Parts::default()
+    };
+    if let Value::Object(m) = &mut out {
+        errors.insert_into(m, &["tree", "questions"]);
+    }
+    out
+}
+
+/// Whether `session` sent this listed question up and it waits above it
+/// now: the session raised it or recorded a pass-up of it, and its addressee
+/// is not the session itself. The owner may answer such a question from that
+/// session wherever it waits; koto records the answer away from the raiser
+/// and closes it for every session it passed through.
+fn sent_up_from(element: &Map<String, Value>, session: &str) -> bool {
+    let to_session = |k: &str| {
+        element
+            .get(k)
+            .and_then(Value::as_str)
+            .is_some_and(|a| a == format!("session:{session}") || a == format!("anchor:{session}"))
+    };
+    // Waiting on the session itself, or on a run or anchor it took over.
+    if to_session("addressee") || to_session("waiting_on_now") {
+        return false;
+    }
+    // Raised by the session, or by a run it continues as a lane's successor.
+    let raised = |k: &str| element.get(k).and_then(Value::as_str) == Some(session);
+    raised("session")
+        || raised("raised_by_now")
+        || element.get("passed_up") == Some(&Value::Bool(true))
+}
+
+/// The prompt for one need open for the owner, with its options. "Open for the
+/// owner" is koto's own read, `decisions open --person owner`, or a need
+/// carried while it waited on the owner; a need still waiting on a session
+/// for any other reason is refused rather than put to the person.
+fn render_need(identity: &str) -> Result<Value, Failure> {
+    let o = koto::run(&["decisions", "open", "--person=owner"])?;
+    let for_owner = o
+        .get("questions")
+        .and_then(Value::as_array)
+        .is_some_and(|qs| {
+            qs.iter()
+                .any(|q| q.get("identity").and_then(Value::as_str) == Some(identity))
+        });
+    // koto lists a need carried while it waited on the owner as waiting on
+    // the session that holds it now, but it is still the owner's to answer.
+    let for_owner = for_owner || {
+        let h = koto::History::read(identity)?;
+        h.raw.get("open").and_then(Value::as_bool) == Some(true)
+            && h.carried_from_person(&format!("person:{OWNER}"))
+    };
+    if !for_owner {
+        return Err(Failure::refused(
+            "need",
+            format!("{identity} is not open for the owner; only a need waiting on the owner is put to the person"),
+        )
+        .with("identity", json!(identity)));
+    }
+    let item = render_item(identity)?;
+    if item.content.need_without_options() {
+        // koto checks an answer against the options stored with the need and
+        // finds none, so it would refuse whatever the person picked.
+        return Err(Failure::unpresentable(
+            "need_without_options",
+            format!(
+                "{identity} was {}: koto would refuse any answer to it, so it is not put to the person",
+                content::NEED_WITHOUT_OPTIONS
+            ),
+        )
+        .with("identity", json!(identity)));
+    }
+    let mut prompt = render::need_prompt(&item).ok_or_else(|| {
+        Failure::refused(
+            "need",
+            format!("{identity} is a decision question, not a need; render it with --person owner"),
+        )
+        .with("identity", json!(identity))
+    })?;
+    prompt["need_check"] = need_confirmed(identity, &item.content.label)?;
+    Ok(prompt)
+}
+
+/// Whether a need about to be put to the owner is still open, right before
+/// the prompt. A need with no check is presented, marked as one nothing
+/// re-checks. A recent `open` stamp is taken as it stands; otherwise the
+/// check runs now (bounded): found met, the need is not put to the person
+/// (exit 5, `need_met`) and its raiser withdraws it; still open, it is
+/// presented with that confirmation; a check that fails or runs out of time
+/// doesn't hold the prompt back, and says it couldn't be re-checked. A
+/// `met` stamp is never trusted alone, since any local process can write
+/// one: the check runs again.
+fn need_confirmed(identity: &str, words: &str) -> Result<Value, Failure> {
+    let Some(check) = needcheck::check_for(words) else {
+        return Ok(json!({
+            "check": null,
+            "result": "unchecked",
+            "words": needcheck::UNCHECKED,
+        }));
+    };
+    if let Some(st) = needcheck::last(identity) {
+        let age = st
+            .get("age_seconds")
+            .and_then(Value::as_i64)
+            .unwrap_or(i64::MAX);
+        if st.get("result").and_then(Value::as_str) == Some("open") && age < needcheck::FRESH_SECS {
+            return Ok(json!({
+                "check": check.name(),
+                "result": "open",
+                "confirmed": st,
+                "words": format!("Re-checked {} ago ({}): still open.", age_words(age), check.describe()),
+            }));
+        }
+    }
+    let o = check.run();
+    match &o {
+        needcheck::Outcome::Met(said) => {
+            needcheck::stamp(identity, &check, &o, "render");
+            let raiser = History::read(identity)
+                .map(|h| h.raiser())
+                .unwrap_or_default();
+            Err(Failure::unpresentable(
+                "need_met",
+                format!(
+                    "{identity} is already met ({said}), so it is not put to the person. Its raiser, {raiser}, withdraws it: send it a message saying so, and its next wake re-checks and withdraws it"
+                ),
+            )
+            .with("identity", json!(identity))
+            .with("raiser", json!(raiser))
+            .with("check", json!(check.name()))
+            .with("said", json!(said)))
+        }
+        needcheck::Outcome::Open(said) => {
+            needcheck::stamp(identity, &check, &o, "render");
+            Ok(json!({
+                "check": check.name(),
+                "result": "open",
+                "confirmed": needcheck::last(identity),
+                "words": format!("Re-checked just now: still open ({said})."),
+            }))
+        }
+        needcheck::Outcome::Failed(why) => {
+            let last = needcheck::last(identity);
+            let since = match last
+                .as_ref()
+                .and_then(|l| l.get("age_seconds"))
+                .and_then(Value::as_i64)
+            {
+                Some(a) => format!("; it was last confirmed {} ago", age_words(a)),
+                None => "; it was never confirmed since it was raised".to_string(),
+            };
+            Ok(json!({
+                "check": check.name(),
+                "result": "unknown",
+                "confirmed": last,
+                "error": why,
+                "words": format!("It couldn't be re-checked just now ({why}){since}: it may already be met."),
+            }))
+        }
+    }
+}
+
+/// An age in plain words: minutes under two hours, hours after.
+fn age_words(secs: i64) -> String {
+    match secs {
+        s if s < 120 => format!("{s} seconds"),
+        s if s < 7200 => format!("{} minutes", s / 60),
+        s => format!("{} hours", s / 3600),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// recheck
+
+/// `recheck --need`: the check those words name, run now; nothing written.
+fn recheck_words(words: &str) -> Value {
+    match needcheck::check_for(words) {
+        None => json!({
+            "v": 1,
+            "need": words,
+            "check": null,
+            "result": "unchecked",
+            "said": needcheck::UNCHECKED,
+        }),
+        Some(c) => {
+            let o = c.run();
+            json!({
+                "v": 1,
+                "need": words,
+                "check": c.name(),
+                "asks": c.describe(),
+                "result": o.result(),
+                "said": o.said(),
+            })
+        }
+    }
+}
+
+/// `recheck`: the open needs `in_` raised for the owner (or the one named),
+/// each checked; one found met is withdrawn as moot, one still open is
+/// stamped. A failed check changes nothing.
+fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
+    let ids: Vec<String> = match one {
+        Some(i) => {
+            check_identity(i)?;
+            vec![i.to_string()]
+        }
+        None => koto::run(&["decisions", "open", "--person=owner"])?
+            .get("questions")
+            .and_then(Value::as_array)
+            .map(|qs| {
+                qs.iter()
+                    .filter_map(|q| q.get("identity").and_then(Value::as_str))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    let mut out = Vec::new();
+    for id in ids {
+        let h = match History::read(&id) {
+            Ok(h) => h,
+            Err(_) if one.is_none() => continue,
+            Err(r) => return Err(Failure::koto(&r)),
+        };
+        if h.raiser() != in_ {
+            if one.is_some() {
+                return Err(Failure::refused(
+                    "in",
+                    format!("{id} was raised by {}, not {in_}: a need is re-checked by the session that raised it", h.raiser()),
+                ));
+            }
+            continue;
+        }
+        if !h.open() {
+            needcheck::remove(&id);
+            out.push(json!({"identity": id, "result": "closed"}));
+            continue;
+        }
+        let content = match read_stored(&id, h.packet().as_deref()) {
+            Ok(Stored::Good(c)) => *c,
+            _ => continue,
+        };
+        if !matches!(content.body, Body::Need { .. }) {
+            continue;
+        }
+        let Some(check) = needcheck::check_for(&content.label) else {
+            out.push(json!({"identity": id, "label": content.label, "check": null, "result": "unchecked"}));
+            continue;
+        };
+        let o = check.run();
+        let mut e = json!({
+            "identity": id,
+            "label": content.label,
+            "check": check.name(),
+            "result": o.result(),
+            "said": o.said(),
+        });
+        match &o {
+            needcheck::Outcome::Met(said) => {
+                match lifecycle::moot(&id, in_, &format!("met: {said}"), None) {
+                    Ok(_) => {
+                        e["withdrawn"] = json!(true);
+                        needcheck::remove(&id);
+                    }
+                    Err(f) => {
+                        e["withdrawn"] = json!(false);
+                        e["withdraw_error"] = json!(f.message);
+                        needcheck::stamp(&id, &check, &o, "raiser");
+                    }
+                }
+            }
+            needcheck::Outcome::Open(_) => {
+                e["stamped"] = json!(needcheck::stamp(&id, &check, &o, "raiser"));
+            }
+            needcheck::Outcome::Failed(_) => {}
+        }
+        out.push(e);
+    }
+    Ok(json!({"v": 1, "in": in_, "needs": out}))
+}
+
+// ---------------------------------------------------------------------------
+// answer
+
+/// What `answer` says when there is no answered prompt to point at. Not to
+/// be confused with `answer --relayed`, which closes a question from a kept
+/// answer the owner did give: the claim this refuses has no answer behind it.
+pub const RELAYED: &str = "No answered prompt records the owner's answer here, so nothing was recorded for the owner. \
+A relayed claim (\"the owner said ...\") is not the owner's answer: record it as this session's own decision with the owner noted, \
+`shirabe question settle --in <session> --what <question> --chosen <choice> --owner-note \"the owner said ...\"`. \
+That decision closes no question waiting on the owner and grants nothing to another session. The question stays open.";
+
+/// Whether standard input holds data now, without blocking.
+fn stdin_has_data() -> bool {
+    use std::os::fd::AsRawFd;
+    let stdin = std::io::stdin();
+    let fd = stdin.as_raw_fd();
+    // SAFETY: isatty and poll read a descriptor we hold; the pollfd is ours.
+    unsafe {
+        if libc::isatty(fd) == 1 {
+            return false;
+        }
+        let mut p = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        if libc::poll(&mut p, 1, 0) != 1 || p.revents & libc::POLLIN == 0 {
+            return false;
+        }
+    }
+    let mut one = [0u8; 1];
+    matches!(stdin.lock().read(&mut one), Ok(n) if n > 0)
+}
+
+fn reading_of(shown: &Value) -> Value {
+    shown
+        .get("reading")
+        .or_else(|| shown.pointer("/decision/reading"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn attempt_cmd(a: &AttemptArgs, in_: &str) -> Result<Value, Failure> {
+    attempt::run(&attempt::Input {
+        session: in_,
+        what: &a.what,
+        result: &a.result,
+        state: a.state.as_deref(),
+        chosen: a.chosen.as_deref(),
+        undo: a.undo.as_deref(),
+        undo_reason: a.undo_reason.as_deref(),
+        ground: a.ground.as_deref(),
+        basis: &a.basis,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// precedent
+
+/// The answer fields `precedent` prints, from one element of koto's
+/// `decisions precedent` output. koto lists only a person's answers in effect
+/// in the chain, each with its reading; an element that is not `verified`, or
+/// that lacks a field, is left out rather than printed half-formed.
+fn precedent_entry(a: &Value) -> Option<Value> {
+    let s = |k: &str| a.get(k).and_then(Value::as_str);
+    if s("reading") != Some("verified") {
+        return None;
+    }
+    let (identity, session, id) = (s("identity")?, s("session")?, s("id")?);
+    Some(json!({
+        "identity": identity,
+        "label": s("label"),
+        "text": s("text"),
+        "session": session,
+        "id": id,
+        "basis": format!("{session}:{id}"),
+        "reading": "verified",
+    }))
+}
+
+fn precedent_cmd(a: &PrecedentArgs, in_: &str) -> Result<Value, Failure> {
+    check_name("in", "--in", in_)?;
+    if let Some(l) = &a.label {
+        if l.trim().is_empty() {
+            return Err(Failure::refused(
+                "label",
+                "--label is empty; give the label the question was raised under, or leave --label out for every answer",
+            ));
+        }
+    }
+    koto::check_version()?;
+    let chain_arg = format!("--chain={in_}");
+    let label_arg = a.label.as_ref().map(|l| format!("--label={l}"));
+    let mut args = vec![
+        "decisions",
+        "precedent",
+        "--person=owner",
+        chain_arg.as_str(),
+    ];
+    if let Some(l) = &label_arg {
+        args.push(l.as_str());
+    }
+    let prec = koto::run(&args)?;
+    let mut answers: Vec<Value> = prec
+        .get("answers")
+        .and_then(Value::as_array)
+        .map(|v| v.iter().filter_map(precedent_entry).collect())
+        .unwrap_or_default();
+    // Sorted on stable fields, so two reads of the same record print the
+    // same bytes whatever order koto lists them in.
+    let key = |v: &Value| {
+        (
+            v["identity"].as_str().unwrap_or_default().to_string(),
+            v["basis"].as_str().unwrap_or_default().to_string(),
+        )
+    };
+    answers.sort_by_key(key);
+    answers.dedup();
+    Ok(json!({
+        "v": 1,
+        "in": in_,
+        "label": a.label,
+        "answers": answers,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// withdraw
+
+/// Withdraw's own argument checks, run before koto is asked anything, so a
+/// malformed identity or a missing reason calls no koto command.
+fn withdraw_args(a: &WithdrawArgs) -> Result<String, Failure> {
+    check_identity(&a.identity)?;
+    match a.reason.as_deref().map(str::trim) {
+        Some(r) if !r.is_empty() => Ok(r.to_string()),
+        _ => Err(Failure::refused(
+            "reason",
+            "withdraw needs --reason: say why the answer is no longer needed; nothing was recorded",
+        )),
+    }
+}
+
+fn withdraw_cmd(a: &WithdrawArgs, in_: &str) -> Result<Value, Failure> {
+    check_name("in", "--in", in_)?;
+    let reason = withdraw_args(a)?;
+    if a.moot {
+        return lifecycle::moot(&a.identity, in_, &reason, a.superseded_by.as_deref());
+    }
+    koto::check_version()?;
+    // The identity names the raiser by session id; koto's answer takes the
+    // raiser's name and the decision id, which its history gives. An identity
+    // no session holds is koto's decision_not_found, passed through. Who may
+    // withdraw (the raiser or a session continuing it) and whether the
+    // question is still open are koto's checks, and its refusals pass through
+    // with exit 4.
+    let h = History::read(&a.identity)?;
+    let (raiser, id) = (h.raiser(), h.id());
+    let in_arg = format!("--in={in_}");
+    let reason_arg = format!("--reason={reason}");
+    let rec = koto::run(&[
+        "decisions",
+        "answer",
+        &in_arg,
+        "--outcome=withdrawn",
+        &reason_arg,
+        "--by=session",
+        "--",
+        &raiser,
+        &id,
+    ])?;
+    let entry = rec
+        .pointer("/decision/id")
+        .or_else(|| rec.get("id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    Ok(json!({
+        "v": 1,
+        "identity": a.identity,
+        "in": in_,
+        "outcome": "withdrawn",
+        "entry": format!("{in_}:{entry}"),
+        "reason": reason,
+    }))
+}
+
+/// What `answer` has found before its write, for the not-recorded result
+/// when a read stops it.
+#[derive(Default)]
+struct AnswerKnown {
+    call: Option<(String, usize)>,
+    in_: Option<String>,
+}
+
+/// Everything `answer`'s write needs, read before it.
+struct AnswerReady {
+    raiser: String,
+    id: String,
+    sid: String,
+    call: String,
+    position: usize,
+    resolved: session::Resolved,
+    redirected: bool,
+    /// With --typed: the owner's typed turn, in place of the call and
+    /// position.
+    typed: Option<session::TypedTurn>,
+}
+
+fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
+    if a.relayed {
+        return answer_relayed(a);
+    }
+    // Every koto read before the write shares READ_BUDGET; the write gets its
+    // own full bound. A read that stops on time leaves the answer owed.
+    let mut known = AnswerKnown {
+        call: a.call.clone().zip(a.position.map(|p| p as usize)),
+        in_: a.in_.clone(),
+    };
+    let deadline = Instant::now() + READ_BUDGET;
+    let ready = match koto::by(deadline, || answer_reads(a, &mut known)) {
+        Ok(r) => r,
+        Err(f) if f.exit == EXIT_KOTO_TIMEOUT => return Err(answer_owed(a, &known, &f)),
+        Err(f) => return Err(f),
+    };
+    answer_write(a, ready)
+}
+
+/// The not-recorded result for `answer`. The retry repeats what was given,
+/// with the call and position once found, so it does not search the record
+/// again. The prompt pointer names this harness session, and koto checks it
+/// against the session the answering command runs in, so only a process in
+/// that harness session can run it.
+fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure {
+    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    let mut retry: Vec<String> = ["shirabe", "question", "answer", a.identity.as_str()]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    if let Some(i) = &a.in_ {
+        retry.extend(["--in".to_string(), i.clone()]);
+    }
+    let mut fields = Map::new();
+    fields.insert(
+        "harness_session".into(),
+        if sid.is_empty() {
+            Value::Null
+        } else {
+            json!(sid)
+        },
+    );
+    if a.typed {
+        retry.push("--typed".to_string());
+        match &a.option {
+            Some(o) => retry.extend(["--option".to_string(), o.clone()]),
+            None => retry.push("--words".to_string()),
+        }
+    }
+    if let Some((c, p)) = &known.call {
+        retry.extend([
+            "--call".to_string(),
+            c.clone(),
+            "--position".to_string(),
+            p.to_string(),
+        ]);
+        fields.insert("call".into(), json!(c));
+        fields.insert("position".into(), json!(p));
+        fields.insert("prompt".into(), json!(format!("{sid}/{c}/{p}")));
+    }
+    fields.insert("in".into(), json!(known.in_));
+    not_recorded(
+        &format!("The owner's answer to {}", a.identity),
+        Some(&a.identity),
+        cause,
+        retry,
+        "harness_session",
+        fields,
+    )
+}
+
+/// Where the question was put in the record: found by its question text and
+/// option labels from the stored content, what koto's `question-text` and
+/// `options` checks compare. koto's prompt header is read (`decisions show`,
+/// slow on a large store until tsukumogami/koto#841) only when calls with
+/// those words carry different headers, or when the content can't be read
+/// as shirabe stores it.
+fn locate_call(
+    path: &std::path::Path,
+    h: &History,
+    identity: &str,
+) -> Result<Option<(String, usize)>, Failure> {
+    let by_header = || -> Result<Option<(String, usize)>, Failure> {
+        let header = koto::prompt_header(&h.raiser(), &h.id())?;
+        Ok(answer::find_call(path, &header))
+    };
+    match read_stored(identity, h.packet().as_deref())? {
+        Stored::Good(c) => {
+            let opts = c.prompt_options();
+            let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
+            match answer::find_call_by_text(path, &c.question_text(), &labels) {
+                Some(b) if b.ambiguous => by_header(),
+                Some(b) => Ok(b.latest),
+                None => Ok(None),
+            }
+        }
+        _ => by_header(),
+    }
+}
+
+/// An answer to a question raised on another machine is verified there only
+/// by this machine's signature, so this machine needs its own enrolled key.
+/// This machine and its key come from `koto owner trust --list`, which
+/// creates nothing; with a key enrolled, nothing more is read. Without one,
+/// the raising machine is the one koto's combined read at `at` (the raiser,
+/// or the answering session when this machine doesn't hold the question)
+/// names for it, and the answer goes ahead only when that is this machine:
+/// koto records it as given on the raising machine. No shortcut skips the
+/// combined read for a question whose history is here, since a copy of
+/// another machine's raiser is here too.
+///
+/// The check fails closed. When either read fails, or the combined read
+/// names no machine for the question, the answer is refused naming the read,
+/// before anything is written. A closed question not in a complete combined
+/// read is left to koto, whose own answer checks refuse it with the reason.
+/// An open one the read doesn't list is refused: the read carries the owner's
+/// questions and those along their raise chain, and koto reports no machine
+/// for any other, so which machine raised it can't be told. When the read
+/// reports part of the tree unread, an unlisted question is refused naming
+/// the unread parts. With `unlisted_ok` (the question isn't in this
+/// machine's store, and koto's own not-found follows) every outcome but a
+/// question listed as raised on another machine stands aside, since no
+/// answer can be recorded here anyway.
+fn cross_machine_key(
+    identity: &str,
+    at: &str,
+    unlisted_ok: bool,
+    open: bool,
+) -> Result<(), Failure> {
+    let refuse = |why: String| -> Result<(), Failure> {
+        if unlisted_ok {
+            return Ok(());
+        }
+        Err(Failure::refused(
+            "key",
+            format!("{why}, so whether this machine needs an enrolled owner key to answer {identity} can't be told; nothing was recorded and the question still waits on the owner. Answer again once koto answers"),
+        ))
+    };
+    if !name_ok(at) {
+        return refuse(format!(
+            "{at:?} is not a session name the combined read can start at"
+        ));
+    }
+    let trust = match koto::run(&["owner", "trust", "--list"]) {
+        Ok(t) => t,
+        Err(r) => return refuse(format!("`koto owner trust --list` failed ({})", r.error)),
+    };
+    let Some(here) = trust.get("machine").and_then(Value::as_str) else {
+        return refuse("`koto owner trust --list` named no machine for this one".to_string());
+    };
+    if trust.get("own").is_some_and(|o| !o.is_null()) {
+        return Ok(());
+    }
+    let cap = match koto::fleet_read_timeout() {
+        Ok(c) => c,
+        Err(f) => return refuse(f.message),
+    };
+    let read = match koto::fleet_read(OWNER, at, cap) {
+        Ok(r) => r,
+        Err(r) => {
+            return refuse(format!(
+                "koto's combined read at {at} (koto decisions open --person {OWNER} --at {at} --format v1) failed ({})",
+                r.error
+            ))
+        }
+    };
+    let Some(item) = read["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["identity"] == json!(identity)))
+    else {
+        // The combined read reached the whole tree, or names what it couldn't
+        // reach. A closed question it doesn't list is left to koto, whose own
+        // answer checks refuse it with the precise reason (already answered).
+        // An open one it doesn't list waits on someone whose questions the
+        // owner's read doesn't carry, and nothing koto reports says which
+        // machine raised it, so the check fails closed.
+        if let Some(parts) = read["unread"].as_array().filter(|a| !a.is_empty()) {
+            let names: Vec<String> = parts
+                .iter()
+                .map(|p| {
+                    match (
+                        p.get("part").and_then(Value::as_str),
+                        p.get("machine").and_then(Value::as_str),
+                    ) {
+                        (Some(part), Some(m)) => {
+                            format!("{} on {}", untrusted::text(part), untrusted::text(m))
+                        }
+                        _ => untrusted::text(
+                            &p.as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| p.to_string()),
+                        ),
+                    }
+                })
+                .collect();
+            return refuse(format!(
+                "koto's combined read at {at} doesn't list {identity} and couldn't reach {}",
+                names.join(", ")
+            ));
+        }
+        if open {
+            return refuse(format!(
+                "koto's combined read at {at} doesn't list {identity}, which is still open, and koto names no machine for it"
+            ));
+        }
+        return Ok(());
+    };
+    match item.get("machine").and_then(Value::as_str) {
+        Some(m) if m == here => Ok(()),
+        Some(m) if m != "machine not known" && !m.is_empty() => Err(Failure::refused(
+            "key",
+            format!(
+                "{identity} was raised on the machine {}, and this machine ({}) has no enrolled owner key, so an answer given here can't be verified there. Enroll one with `koto owner trust`, or answer on {}; nothing was recorded and the question still waits on the owner.",
+                untrusted::text(m),
+                untrusted::text(here),
+                untrusted::text(m),
+            ),
+        )),
+        _ => refuse(format!(
+            "koto's combined read at {at} names no machine for {identity}"
+        )),
+    }
+}
+
+fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, Failure> {
+    // A typed reply has no prompt behind it, so nothing but the record shows
+    // the owner gave it: the latest turn must be one the owner typed, the
+    // test an adoption passes, before anything else is read. A dispatch
+    // brief, a wake-up, a notice or another session's message never is.
+    let typed = if a.typed {
+        if a.option.is_none() && !a.words {
+            return Err(Failure::usage(
+                "--typed takes --option <label>, the option the owner's reply chose, or --words, when the reply is the answer in their own words",
+            ));
+        }
+        match session::owner_typed_turn() {
+            Ok(t) => Some(t),
+            Err(why) => {
+                return Err(session::no_person_failure(
+                    why,
+                    &format!(
+                        "no typed reply is recorded as the owner's and {} stays open",
+                        a.identity
+                    ),
+                )
+                .with("identity", json!(a.identity)))
+            }
+        }
+    } else {
+        None
+    };
+    // The koto minimum comes next, so a koto too old to verify a prompt
+    // exits 3 whatever else is wrong; `koto version` takes no caller value.
+    koto::check_version()?;
+    if typed.is_some() {
+        koto::check_typed_answer()?;
+    }
+    if let Some(s) = &a.in_ {
+        check_name("in", "--in", s)?;
+    }
+    check_identity(&a.identity)?;
+    if stdin_has_data() {
+        return Err(Failure::usage(
+            "answer takes no answer text, on standard input or otherwise: the answer is what the person chose in the prompt",
+        ));
+    }
+    let mode = run_mode();
+    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    // The record koto reads the prompt from, where this command can find it;
+    // `render` reads the same one in an unattended session.
+    let record = session::answer_record();
+    // In a session that reads as unattended, an answer is a person's only
+    // when the record places its call in a turn a person was attending
+    // (below). With no record to read, no call can be placed, so the command
+    // refuses here, before it asks koto for anything, as `render` refuses.
+    if mode == RunMode::Unattended && record.is_none() {
+        return Err(session::no_person_failure(
+            "no person can be shown to be attending this session: it runs unattended and its record can't be read",
+            &format!("nothing was recorded and {} stays open", a.identity),
+        ));
+    }
+    // A question raised on another machine may not be in this machine's
+    // store at all; the combined read at the answering session still names
+    // the machine it was raised on, and a keyless answer is refused naming
+    // that machine before koto's own not-found.
+    let h = match History::read(&a.identity) {
+        Ok(h) => h,
+        Err(r) if r.not_found() => {
+            if let Some(at) = &a.in_ {
+                cross_machine_key(&a.identity, at, true, true)?;
+            }
+            return Err(r.into());
+        }
+        Err(r) => return Err(r.into()),
+    };
+    let (raiser, id) = (h.raiser(), h.id());
+    // An answer koto refused before is kept, and koto would refuse it again:
+    // the question is never put to the owner again, and is closed by the
+    // root of its tree quoting the kept answer.
+    if let Some(k) = kept::get(&a.identity) {
+        return Err(kept_refusal(&a.identity, &raiser, &k)?);
+    }
+    cross_machine_key(&a.identity, &raiser, false, h.open())?;
+    let unverifiable = |check: &str, why: &str| {
+        let mut f = Failure::new(
+            EXIT_KOTO_REFUSED,
+            "prompt_unverified",
+            format!("{why} The owner's answer cannot be verified from this session, and {} is still open. {RELAYED}", a.identity),
+        );
+        f.check = Some(check.to_string());
+        f.field = Some("prompt".into());
+        f
+    };
+    if let Some(t) = typed {
+        // The typed text is stored with the answer whichever flag maps it,
+        // so text with a secret's shape is refused before koto sees it, as a
+        // prompt's free-text reply is. The text itself is never printed.
+        if content::holds_secret(&t.text) {
+            return Err(Failure::refused(
+                "reply",
+                format!("the owner's typed reply has the shape of a secret, so it is not recorded and {} stays open; a credential is supplied outside the session's conversation", a.identity),
+            )
+            .with("identity", json!(a.identity)));
+        }
+        if sid.is_empty() {
+            return Err(unverifiable(
+                "session",
+                "No harness session id (CLAUDE_CODE_SESSION_ID) names the record koto checks the typed turn against.",
+            ));
+        }
+        let redirected = a.in_.as_deref() == Some(raiser.as_str());
+        let given = if redirected { None } else { a.in_.as_deref() };
+        let resolved = session::for_write(given, Some(&raiser))?;
+        known.in_ = Some(resolved.name.clone());
+        return Ok(AnswerReady {
+            raiser,
+            id,
+            sid,
+            call: String::new(),
+            position: 0,
+            resolved,
+            redirected,
+            typed: Some(t),
+        });
+    }
+    let (call, position) = match (&a.call, a.position) {
+        (Some(c), Some(p)) => (c.clone(), p as usize),
+        _ => {
+            if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+                return Err(unverifiable(
+                    "record",
+                    "CLAUDE_CONFIG_DIR is set, so this harness keeps its record where koto does not read it.",
+                ));
+            }
+            if sid.is_empty() {
+                return Err(unverifiable(
+                    "call",
+                    "No harness session id (CLAUDE_CODE_SESSION_ID) names a record to look in.",
+                ));
+            }
+            let found = match record.as_deref() {
+                Some(p) => locate_call(p, &h, &a.identity)?,
+                None => None,
+            };
+            match found {
+                Some(f) => f,
+                None => {
+                    return Err(unverifiable(
+                        "call",
+                        "No question-tool call in this session's record carries this question's text and options.",
+                    ))
+                }
+            }
+        }
+    };
+    known.call = Some((call.clone(), position));
+    // The pick is recorded as a person's only when `render` would have put
+    // the prompt to them in the turn the call sits in (the one rule both
+    // read, `session::person_can_answer`), and only from the turn the
+    // session is in now: a call from an earlier turn, even one a person
+    // typed, may hold a pick they have since taken back.
+    if let Err(why) = session::answer_verdict(
+        record.as_deref(),
+        &call,
+        mode,
+        crate::question_guard::DispatchMode::from_process(),
+        crate::question_guard::wall_clock_ms(),
+    ) {
+        return Err(match why {
+            session::NotAnswered::NoPerson => session::no_person_failure(
+                "no person has typed in this session recently enough to answer a prompt",
+                &format!("the prompt for {} was answered in a turn where no person was attending, so the pick is not recorded as a person's answer and the question stays open", a.identity),
+            ),
+            session::NotAnswered::EarlierTurn => Failure::refused(
+                "turn",
+                format!("the prompt for {} was answered in an earlier turn, not the one the session is in now, so the pick is not recorded as a person's answer and the question stays open; it is presented again when a person types /shirabe:pending", a.identity),
+            ),
+        }
+        .with("identity", json!(a.identity)));
+    }
+    // A reply typed in free text that carries a secret's shape is refused
+    // before koto sees it, so no answer entry ever holds a credential's
+    // value. The text itself is never printed. A record this command cannot
+    // find leaves the check to koto's own read of the prompt.
+    if let Some(reply) = record
+        .as_deref()
+        .and_then(|p| answer::reply_text(p, &call, position))
+    {
+        if content::holds_secret(&reply) {
+            return Err(Failure::refused(
+                "reply",
+                format!("the reply to {} has the shape of a secret, so it is not recorded and the question stays open; a credential is supplied outside the prompt, and the prompt records only whether it was provided", a.identity),
+            )
+            .with("identity", json!(a.identity)));
+        }
+    }
+    // Where the answer is recorded: --in, else the session resolved for the
+    // harness session. An answer is never recorded in the raiser's own
+    // session (koto refuses it), so a resolution that lands there falls back
+    // to the harness session's anchor, and so does an --in naming the
+    // raiser: a person answering a question in the session that raised it
+    // records the answer beside that session, never in it.
+    let redirected = a.in_.as_deref() == Some(raiser.as_str());
+    if redirected && session::harness_id().is_none() {
+        return Err(Failure::refused(
+            "in",
+            format!("{raiser} raised {}, and koto records no answer in the raiser's session; with no harness session (CLAUDE_CODE_SESSION_ID) there is no anchor to record it in instead. Run it from the harness session the person answered in, with --in left off or naming a session other than {raiser}", a.identity),
+        )
+        .with("identity", json!(a.identity)));
+    }
+    let given = if redirected { None } else { a.in_.as_deref() };
+    let resolved = session::for_write(given, Some(&raiser))?;
+    known.in_ = Some(resolved.name.clone());
+    Ok(AnswerReady {
+        raiser,
+        id,
+        sid,
+        call,
+        position,
+        resolved,
+        redirected,
+        typed: None,
+    })
+}
+
+/// Each kept answer's listing entry, with the root that closes it and the
+/// command it runs. A root that can't be read leaves both null.
+fn with_relay(kept: Vec<Value>) -> Vec<Value> {
+    kept.into_iter()
+        .map(|mut k| {
+            let identity = k["identity"].as_str().unwrap_or("").to_string();
+            let root = History::read(&identity)
+                .ok()
+                .and_then(|h| tree_root(&h.raiser()).ok());
+            k["root"] = json!(root);
+            k["relay_command"] = json!(root.as_deref().map(|r| relay_command(&identity, r)));
+            k
+        })
+        .collect()
+}
+
+/// The root of `raiser`'s tree: the last session up its chain of
+/// dispatchers (`koto session origin`), or `raiser` itself when nothing
+/// dispatched it. A session koto doesn't hold ends the walk.
+fn tree_root(raiser: &str) -> Result<String, Failure> {
+    let chain = lifecycle::dispatch_chain(raiser)?;
+    Ok(chain.last().cloned().unwrap_or_else(|| raiser.to_string()))
+}
+
+fn relay_command(identity: &str, root: &str) -> String {
+    format!("shirabe question answer {identity} --relayed --in {root}")
+}
+
+/// The refusal for an answer to a question whose answer is kept.
+fn kept_refusal(identity: &str, raiser: &str, k: &kept::Kept) -> Result<Failure, Failure> {
+    let root = tree_root(raiser)?;
+    Ok(Failure::refused(
+        "kept",
+        format!("the owner already answered {identity}, and koto refused that answer ({}); it is kept on this machine, so the question is not put to them again and no new answer is taken. The root of its tree, {root}, closes it with the kept answer: {}", k.check.as_deref().unwrap_or("prompt_unverified"), relay_command(identity, &root)),
+    )
+    .with("identity", json!(identity))
+    .with("kept", k.to_json())
+    .with("root", json!(root))
+    .with("relay_command", json!(relay_command(identity, &root))))
+}
+
+/// `answer --relayed`: close a question with the owner's kept answer, as koto's
+/// settle-on-intent written by the root of its tree. Needs no person in the
+/// turn: the owner already answered, in a prompt this machine kept.
+fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
+    koto::check_version()?;
+    check_identity(&a.identity)?;
+    let in_ = a.in_.as_deref().unwrap_or("");
+    check_name("in", "--in", in_)?;
+    let Some(k) = kept::get(&a.identity) else {
+        return Err(Failure::refused(
+            "kept",
+            format!("no answer of the owner's to {} is kept on this machine, so there is nothing to relay; nothing was written", a.identity),
+        )
+        .with("identity", json!(a.identity)));
+    };
+    let h = History::read(&a.identity)?;
+    let raiser = h.raiser();
+    let root = tree_root(&raiser)?;
+    if in_ != root {
+        return Err(Failure::refused(
+            "in",
+            format!("a kept answer closes {} only when the root of its tree records it, and that is {root}, not {in_}; nothing was written. Run: {}", a.identity, relay_command(&a.identity, &root)),
+        )
+        .with("identity", json!(a.identity))
+        .with("root", json!(root))
+        .with("relay_command", json!(relay_command(&a.identity, &root))));
+    }
+    // `--in` alone proves nothing: koto records the writer as the session it
+    // names. The caller's own harness session has to hold the root.
+    match session::caller_holds(&root)? {
+        Some(true) => {}
+        held => {
+            let why = if held.is_none() {
+                "no harness session (CLAUDE_CODE_SESSION_ID) says which session is calling"
+            } else {
+                "this harness session doesn't drive it"
+            };
+            return Err(Failure::refused(
+                "in",
+                format!("a kept answer closes {} only when the root of its tree, {root}, records it, and {why}; nothing was written. Run the relay from the session that drives {root}: {}", a.identity, relay_command(&a.identity, &root)),
+            )
+            .with("identity", json!(a.identity))
+            .with("root", json!(root))
+            .with("relay_command", json!(relay_command(&a.identity, &root))));
+        }
+    }
+    let words = match &k.reply {
+        Some(r) => format!("{r} (the owner's answer in the question prompt on {}, kept after koto refused it)", k.kept_at),
+        None => format!("the owner answered in the question prompt on {}; koto refused it and the reply could not be read back", k.kept_at),
+    };
+    let link = format!("prompt:{}", k.prompt());
+    let mut out = lifecycle::settle_on_intent(&a.identity, in_, Some(&words), Some(&link))?;
+    kept::remove(&a.identity);
+    out["relayed"] = json!(true);
+    Ok(out)
+}
+
+/// What to do after koto refuses a typed reply because the message the
+/// owner replied to didn't put the question (`named`) or the option picked
+/// (`offered`) to them: ask again, in one message naming both.
+fn reask_hint(check: &str, identity: &str) -> Option<String> {
+    let what = match check {
+        "named" => "didn't name the question",
+        "offered" => "didn't name the option picked",
+        _ => return None,
+    };
+    Some(format!(
+        "The message the owner replied to {what}: ask them again in one message naming {identity}'s `#` header and each option's label word for word, then record their reply to that message."
+    ))
+}
+
+fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
+    let AnswerReady {
+        raiser,
+        id,
+        sid,
+        call,
+        position,
+        resolved,
+        redirected,
+        typed,
+    } = r;
+    let in_arg = format!("--in={}", resolved.name);
+    let by_arg = format!("--by=person:{OWNER}");
+    let (pointer, evidence) = match &typed {
+        Some(t) => {
+            let pointer = format!("{sid}/{}", t.turn);
+            let mut args = vec![
+                format!("--typed={pointer}"),
+                format!("--digest={}", typed_digest(&t.text)),
+            ];
+            // The owner's words go to koto on its standard input, never in
+            // the process list.
+            match &a.option {
+                Some(o) => args.push(format!("--option={o}")),
+                None => args.push("--words-file=-".to_string()),
+            }
+            (pointer, args)
+        }
+        None => {
+            let pointer = format!("{sid}/{call}/{position}");
+            let arg = format!("--prompt={pointer}");
+            (pointer, vec![arg])
+        }
+    };
+    let mut args: Vec<&str> = vec!["decisions", "answer", &in_arg, &by_arg];
+    args.extend(evidence.iter().map(String::as_str));
+    args.extend(["--", &raiser, &id]);
+    let words = typed
+        .as_ref()
+        .filter(|_| a.option.is_none())
+        .map(|t| t.text.as_bytes());
+    let rec = koto::run_input(&args, words);
+    let rec = match rec {
+        Ok(r) => r,
+        Err(r) if typed.is_some() => {
+            // koto read the turn from the record and refused it: nothing was
+            // written, and nothing is kept, since a typed reply is in the
+            // record for the owner to give again.
+            let mut f = Failure::koto(&r);
+            f.message = format!(
+                "{} The owner's typed reply was not recorded and {} is still open.",
+                f.message, a.identity
+            );
+            if let Some(hint) = r.check.as_deref().and_then(|c| reask_hint(c, &a.identity)) {
+                f.message = format!("{} {hint}", f.message);
+                f = f.with("next", json!(hint));
+            }
+            return Err(discarded(f, &resolved));
+        }
+        Err(r) => {
+            let mut f = Failure::koto(&r);
+            // koto's prompt check reads the same record and pointer every
+            // time, so a pick it refused would be refused again: keep it,
+            // so the owner is never asked again, for the root of the tree to
+            // close with `answer --relayed`. Three checks are not about the
+            // pick: a pointer an earlier answer already cites is no pick to
+            // keep, and the `record` and `call` checks fail on which
+            // session's record koto can read, so the same pick can still
+            // record from the session the owner answered in.
+            let kept_check = !matches!(
+                r.check.as_deref(),
+                Some("call-position-reused") | Some("record") | Some("call")
+            );
+            if r.code == "prompt_unverified" && kept_check {
+                let reply =
+                    session::answer_record().and_then(|p| answer::reply_text(&p, &call, position));
+                let k = kept::Kept {
+                    identity: a.identity.clone(),
+                    harness_session: sid.clone(),
+                    call: call.clone(),
+                    position,
+                    reply,
+                    kept_at: kept::now_rfc3339(),
+                    check: r.check.clone(),
+                    message: r.error.clone(),
+                };
+                if kept::keep(&k) {
+                    f.message = format!("{} The owner's answer is kept on this machine and the question is not put to them again; the root of its tree closes it with `shirabe question answer {} --relayed --in <root>`.", f.message, a.identity);
+                    f = f.with("kept", k.to_json());
+                    if let Ok(root) = tree_root(&raiser) {
+                        f = f
+                            .with("root", json!(root))
+                            .with("relay_command", json!(relay_command(&a.identity, &root)));
+                    }
+                    return Err(discarded(f, &resolved));
+                }
+                f.message = format!(
+                    "{} Keeping the owner's answer on this machine failed too, so it is not kept.",
+                    f.message
+                );
+            }
+            if r.check.as_deref() == Some("record") || r.check.as_deref() == Some("call") {
+                f.message = format!("{} The owner's answer cannot be verified from this session, and {} is still open. {RELAYED}", f.message, a.identity);
+            }
+            return Err(discarded(f, &resolved));
+        }
+    };
+    let entry = rec
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let session = rec
+        .get("session")
+        .and_then(Value::as_str)
+        .unwrap_or(&resolved.name)
+        .to_string();
+    // From here koto holds the answer. A failed read-back is not a refusal:
+    // it exits 7 with the entry, so the caller does not answer again and run
+    // into koto's call-position-reused check.
+    let shown = match koto::run(&["decisions", "show", "--", &session, &entry]) {
+        Ok(s) => s,
+        Err(r) => {
+            return Err(Failure::new(
+                EXIT_UNCONFIRMED,
+                "answer_unconfirmed",
+                format!("koto recorded the owner's answer as entry {session}:{entry}, but reading it back failed ({}: {}); do not answer again: read it with `koto decisions show {session} {entry}`", r.code, r.error),
+            )
+            .with("identity", json!(a.identity))
+            .with("entry", json!(format!("{session}:{entry}")))
+            .with("prompt", json!(pointer)));
+        }
+    };
+    let reading = reading_of(&shown);
+    if reading.as_str() != Some("verified") {
+        let reads_as = match &reading {
+            Value::String(s) => s.clone(),
+            Value::Null => "no reading at all".to_string(),
+            other => other.to_string(),
+        };
+        return Err(Failure::unpresentable(
+            "not_verified",
+            format!("koto recorded the entry {session}:{entry}, but it does not read as verified here: koto reads it as {reads_as}, so it carries no authority of the owner in this session"),
+        )
+        .with("reading", reading)
+        .with("entry", json!(format!("{session}:{entry}"))));
+    }
+    let out = json!({
+        "v": 1,
+        "identity": a.identity,
+        "session": session,
+        "id": entry,
+        "prompt": pointer,
+        "reading": reading,
+        "text": shown.pointer("/decision/text").or_else(|| shown.pointer("/decision/subject/text")).cloned().unwrap_or(Value::Null),
+    });
+    let mut out = annotate(out, &resolved);
+    if redirected {
+        out["redirected_from"] = json!(raiser);
+    }
+    if typed.is_some() {
+        out["prompt"] = Value::Null;
+        out["typed"] = json!(pointer);
+    }
+    Ok(out)
+}
+
+/// The digest koto checks a typed turn's text against: `sha256:` and the
+/// hex SHA-256 of the text as the record holds it.
+fn typed_digest(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(text.as_bytes());
+    let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
+    format!("sha256:{hex}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn epoch_of_a_koto_time() {
+        assert_eq!(epoch_seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(epoch_seconds("2026-11-27T09:33:58.639Z"), Some(1795772038));
+    }
+
+    #[test]
+    fn mixed_precision_times_order_by_instant() {
+        // As strings, ".5Z" sorts after ".123456Z" and "Z" after both; as
+        // instants the whole second comes first and .123456 before .5.
+        let whole = epoch_order("2026-11-27T09:00:00Z");
+        let micro = epoch_order("2026-11-27T09:00:00.123456Z");
+        let tenth = epoch_order("2026-11-27T09:00:00.5Z");
+        let milli = epoch_order("2026-11-27T09:00:00.500Z");
+        assert!(whole < micro && micro < tenth);
+        assert_eq!(tenth, milli);
+        assert!(epoch_order("2026-11-27T08:59:59.999999999Z") < whole);
+        for bad in [
+            "2026-11-27T09:00:00.Z",
+            "2026-11-27T09:00:00.1234567890Z",
+            "x",
+        ] {
+            assert_eq!(epoch_order(bad), i128::MAX, "{bad}");
+        }
+    }
+
+    #[test]
+    fn session_names_are_koto_shaped() {
+        for ok in ["manager", "a1", "task_x-1.2", "A"] {
+            assert!(check_name("in", "--in", ok).is_ok(), "{ok}");
+        }
+        for bad in ["--help", "-x", "", "a b", "a/b", ".a", "_a", "a\n"] {
+            assert_eq!(
+                check_name("in", "--in", bad).unwrap_err().exit,
+                EXIT_REFUSED,
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn recipients() {
+        assert!(parse_recipient("session:manager").is_ok());
+        assert!(parse_recipient("anchor:a1").is_ok());
+        assert!(parse_recipient("person:owner").is_ok());
+        for bad in [
+            "coord",
+            "session:",
+            "session:-x",
+            "robot:x",
+            "person:someone-else",
+        ] {
+            assert_eq!(
+                parse_recipient(bad).unwrap_err().field.as_deref(),
+                Some("to"),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn states() {
+        assert!(state_ok("implement:1"));
+        assert!(!state_ok("implement:0"));
+        assert!(!state_ok("implement:01"));
+        assert!(!state_ok("implement"));
+    }
+}

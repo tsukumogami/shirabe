@@ -1,0 +1,1193 @@
+//! The koto calls behind `shirabe question`.
+//!
+//! koto is found on `PATH` and held to shirabe's koto minimum before any other
+//! call. A koto refusal is passed through with its code, field and the check
+//! it names, never reworded into success. Every call is bounded by
+//! `CALL_TIMEOUT`: one that runs past it is stopped and reported with
+//! `TIMEOUT_CODE`.
+
+use std::cell::Cell;
+use std::io::{ErrorKind, Read};
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::Failure;
+
+/// shirabe's koto minimum, as the binary holds it. Its one definition is
+/// `FLOOR` in scripts/assert-koto-floor.sh; scripts/koto-minimum-consistency_test.sh
+/// fails when this copy disagrees.
+pub const KOTO_MINIMUM: &str = "0.56.0";
+
+/// A version's MAJOR.MINOR.PATCH, and whether a pre-release suffix
+/// (`-rc1`) follows it.
+fn parse_version(s: &str) -> Option<([u64; 3], bool)> {
+    let s = s.trim_start_matches('v');
+    let (core, pre) = match s.find(['-', '+']) {
+        Some(i) => (&s[..i], s.as_bytes()[i] == b'-'),
+        None => (s, false),
+    };
+    let mut out = [0u64; 3];
+    let mut parts = core.split('.');
+    for slot in out.iter_mut() {
+        let p = parts.next()?;
+        if p.is_empty() || !p.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        *slot = p.parse().ok()?;
+    }
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((out, pre))
+}
+
+/// Whether `have` meets `need`. A pre-release of a version comes before the
+/// version itself, so `0.42.0-rc1` does not meet a minimum of `0.42.0`.
+fn meets(have: ([u64; 3], bool), need: [u64; 3]) -> bool {
+    have.0 > need || (have.0 == need && !have.1)
+}
+
+/// Run `koto version` and refuse a missing koto or one below the minimum.
+pub fn check_version() -> Result<(), Failure> {
+    let out = match exec(&["version"], None) {
+        Ok(o) => o,
+        Err(ExecError::NotFound) => {
+            return Err(Failure::koto_missing(format!(
+                "koto is missing: no `koto` on PATH; shirabe needs koto {KOTO_MINIMUM} or later"
+            )))
+        }
+        Err(ExecError::TimedOut(bound)) => {
+            return Err(Failure::koto(&timed_out(&["version"], bound)))
+        }
+        Err(ExecError::NoTime) => return Err(Failure::koto(&no_time(&["version"]))),
+        Err(ExecError::Spawn(e)) => {
+            return Err(Failure::koto_missing(format!(
+                "koto could not be run ({e}); shirabe needs koto {KOTO_MINIMUM} or later"
+            )))
+        }
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let installed = text.split_whitespace().nth(1).unwrap_or("").to_string();
+    let need = parse_version(KOTO_MINIMUM)
+        .expect("KOTO_MINIMUM is MAJOR.MINOR.PATCH")
+        .0;
+    match parse_version(&installed) {
+        Some(have) if out.ok && meets(have, need) => {
+            let _ = INSTALLED.set(have);
+            Ok(())
+        }
+        Some(_) => Err(Failure::koto_missing(format!(
+            "koto {installed} is installed; shirabe question needs koto {KOTO_MINIMUM} or later"
+        ))),
+        None => Err(Failure::koto_missing(format!(
+            "koto's version is unreadable ({:?}); shirabe question needs koto {KOTO_MINIMUM} or later",
+            text.trim()
+        ))),
+    }
+}
+
+/// The koto version `check_version` read, once it met the minimum.
+static INSTALLED: OnceLock<([u64; 3], bool)> = OnceLock::new();
+
+/// Refuse a koto that can't record a person's typed reply
+/// (`decisions answer --typed`): one whose `decisions answer --help` doesn't
+/// list the flag. Every release at [`KOTO_MINIMUM`] or later offers it, so no
+/// version is refused here by number; the help is still read, since a build
+/// from koto's main branch can report a release's number without the flag.
+/// Runs after [`check_version`], whose reading it uses.
+pub fn check_typed_answer() -> Result<(), Failure> {
+    let need = || {
+        "shirabe question answer --typed needs a koto whose `decisions answer` supports --typed (koto#980); nothing was recorded".to_string()
+    };
+    let Some(&(have, pre)) = INSTALLED.get() else {
+        return Err(Failure::koto_missing(format!(
+            "koto's version was not read; {}",
+            need()
+        )));
+    };
+    let shown = format!(
+        "{}.{}.{}{}",
+        have[0],
+        have[1],
+        have[2],
+        if pre { " (a pre-release)" } else { "" }
+    );
+    let offered = match exec(&["decisions", "answer", "--help"], None) {
+        Ok(o) => {
+            let flag = |b: &[u8]| String::from_utf8_lossy(b).contains("--typed");
+            flag(&o.stdout) || flag(&o.stderr)
+        }
+        Err(_) => false,
+    };
+    if !offered {
+        return Err(Failure::koto_missing(format!(
+            "koto {shown} is installed and its `decisions answer` doesn't list --typed; {}",
+            need()
+        )));
+    }
+    Ok(())
+}
+
+/// How long the combined read may run by default. koto bounds the read
+/// itself at 20 seconds and names whatever it didn't reach in `unread`,
+/// exiting 0, so shirabe waits past koto's own bound rather than cutting it
+/// short at [`CALL_TIMEOUT`]. On a large store koto can still wait well past
+/// it, so [`FLEET_READ_TIMEOUT_VAR`] widens it. A read still running after
+/// the cap is stopped, and the listing marks the tree unread.
+pub const FLEET_READ_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// koto's combined read, `decisions open --person <person> --at <position>
+/// --format v1`: the open questions in the position's tree across machines,
+/// with every part it couldn't read. Held to `cap` (from
+/// [`fleet_read_timeout`]) rather than [`CALL_TIMEOUT`], and never given the read-deadline flag, since koto
+/// keeps its own deadlines for this read.
+pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, Refused> {
+    let person_arg = format!("--person={person}");
+    let at_arg = format!("--at={position}");
+    let args = [
+        "decisions",
+        "open",
+        person_arg.as_str(),
+        at_arg.as_str(),
+        "--format=v1",
+    ];
+    let started = Instant::now();
+    let out = exec_for(&args, cap, None).map_err(|e| match e {
+        ExecError::TimedOut(_) => fleet_timed_out(&args, started.elapsed(), cap),
+        e => not_run(&args, e),
+    })?;
+    if !out.ok {
+        return Err(refusal(&args, &out));
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        error: format!("{} printed something that is not JSON", command_line(&args)),
+    })?;
+    if !v.get("items").is_some_and(Value::is_array) || !v.get("unread").is_some_and(Value::is_array)
+    {
+        return Err(Refused {
+            code: "koto_output".into(),
+            field: None,
+            check: None,
+            error: format!(
+                "{} printed no `items` and `unread` lists; this koto doesn't give the combined read",
+                command_line(&args)
+            ),
+        });
+    }
+    Ok(v)
+}
+
+/// The variable that sets the combined read's cap, in whole seconds.
+pub const FLEET_READ_TIMEOUT_VAR: &str = "SHIRABE_KOTO_READ_TIMEOUT";
+
+/// The widest cap [`FLEET_READ_TIMEOUT_VAR`] may set, in seconds: an hour.
+/// It keeps a deadline computed from the cap well inside what `Instant` can
+/// hold, so no value can make the read's own bound overflow.
+pub const FLEET_READ_TIMEOUT_MAX_SECS: u64 = 3600;
+
+/// The combined read's cap: [`FLEET_READ_TIMEOUT_VAR`] when it is set, else
+/// [`FLEET_READ_TIMEOUT`]. A value that isn't a whole number of seconds from
+/// 1 to [`FLEET_READ_TIMEOUT_MAX_SECS`], or isn't valid UTF-8, is refused
+/// rather than replaced by the default, so a typo never leaves a host on a
+/// cap it didn't ask for.
+pub fn fleet_read_timeout() -> Result<Duration, Failure> {
+    match std::env::var(FLEET_READ_TIMEOUT_VAR) {
+        Ok(v) => cap_from(Some(&v)),
+        Err(std::env::VarError::NotPresent) => cap_from(None),
+        Err(std::env::VarError::NotUnicode(v)) => Err(bad_cap(&format!("{v:?}"))),
+    }
+}
+
+fn bad_cap(shown: &str) -> Failure {
+    Failure::usage(format!(
+        "{FLEET_READ_TIMEOUT_VAR} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS} (the default is {})",
+        FLEET_READ_TIMEOUT.as_secs()
+    ))
+}
+
+fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
+    let Some(v) = value else {
+        return Ok(FLEET_READ_TIMEOUT);
+    };
+    match v.trim().parse::<u64>() {
+        Ok(secs) if (1..=FLEET_READ_TIMEOUT_MAX_SECS).contains(&secs) => {
+            Ok(Duration::from_secs(secs))
+        }
+        _ => Err(bad_cap(&format!("{v:?}"))),
+    }
+}
+
+/// The combined read stopped at its cap: the wall time it ran against the
+/// cap, what that means for the owner, and how to widen the cap.
+/// The command is printed whole, since the message asks the reader to run
+/// it by hand.
+fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
+    Refused {
+        code: TIMEOUT_CODE.into(),
+        field: None,
+        check: None,
+        error: format!(
+            "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
+            args.join(" "),
+            wall.as_secs_f64(),
+            cap.as_secs(),
+            cap.as_secs()
+        ),
+    }
+}
+
+/// The longest any one koto call may take. koto's calls here are local reads
+/// and small writes, so a call still running after this has taken longer
+/// than shirabe waits, and is stopped rather than waited on.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+// koto's own per-call read deadline (tsukumogami/koto#855). koto takes it as
+// a flag on `decisions list`, `show`, `open` and `content read`. A read it
+// stops at the deadline exits 4 and prints one JSON line on stdout with the
+// code `read_deadline`, and nothing on stderr. Exit 4 is also koto's refusal
+// exit, so only the code tells the stop from a refusal. These constants and
+// `deadline_offered` are the whole switch.
+
+/// The flag, given the bound in whole seconds.
+pub const DEADLINE_FLAG: &str = "--deadline-secs";
+/// The `code` koto prints for a read it stopped at its deadline.
+pub const DEADLINE_CODE: &str = "read_deadline";
+/// The newest koto known not to offer the flag: the latest koto release
+/// while koto#846 was still open, so no release up to it has the flag. A
+/// koto at or below it is never asked, so a koto without the flag costs no
+/// extra call.
+const DEADLINE_UNOFFERED_THROUGH: [u64; 3] = [0, 44, 1];
+/// How long past koto's own deadline the process is still let run, so
+/// koto's exit arrives before shirabe's stop.
+const DEADLINE_BACKSTOP: Duration = Duration::from_secs(2);
+
+static OFFERED: OnceLock<bool> = OnceLock::new();
+
+/// Whether the installed koto takes [`DEADLINE_FLAG`] on the decisions
+/// reads: asked once per process, from `koto decisions show --help`, and
+/// only of a koto newer than [`DEADLINE_UNOFFERED_THROUGH`]. The ask is
+/// held to the same bound as any other call (`bound_now`), so under [`by`]
+/// it spends the shared budget rather than adding to it. A koto whose
+/// version was not read, or whose help can't be read in time, is taken not
+/// to.
+fn deadline_offered() -> bool {
+    *OFFERED.get_or_init(|| {
+        let Some(&(have, _)) = INSTALLED.get() else {
+            return false;
+        };
+        if have <= DEADLINE_UNOFFERED_THROUGH {
+            return false;
+        }
+        let Some(bound) = bound_now() else {
+            return false;
+        };
+        match exec_for(&["decisions", "show", "--help"], bound, None) {
+            Ok(o) => {
+                let flag = |b: &[u8]| String::from_utf8_lossy(b).contains(DEADLINE_FLAG);
+                flag(&o.stdout) || flag(&o.stderr)
+            }
+            Err(_) => false,
+        }
+    })
+}
+
+/// How many command words open `args` when it is one of the reads koto's
+/// deadline flag applies to: the flag goes right after them.
+fn takes_deadline(args: &[&str]) -> Option<usize> {
+    if args.contains(&"--help") {
+        return None;
+    }
+    match args {
+        ["decisions", "list" | "show" | "open", ..] => Some(2),
+        ["decisions", "content", "read", ..] => Some(3),
+        _ => None,
+    }
+}
+
+/// koto's stdout and stderr past this are not read; no koto output these
+/// commands use comes near it.
+const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
+
+thread_local! {
+    /// The deadline every koto call on this thread is held to, as well as
+    /// `CALL_TIMEOUT`, while [`by`] runs.
+    static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Restores the thread's earlier deadline when [`by`] returns or unwinds.
+struct Restore(Option<Instant>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        DEADLINE.with(|d| d.set(self.0));
+    }
+}
+
+/// Run `f` with every koto call it makes on this thread held to `deadline`:
+/// each call is bounded by the lesser of `CALL_TIMEOUT` and the time left,
+/// and one that would start with no time left is not started. A call stopped
+/// or not started for time carries `TIMEOUT_CODE`. Threads `f` spawns are
+/// not held to it; each sets its own.
+pub fn by<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
+    let _restore = Restore(DEADLINE.with(|d| d.replace(Some(deadline))));
+    f()
+}
+
+/// How many koto reads [`pooled`] runs at once. koto's reads take a shared
+/// lock, so they don't wait on each other; the bound keeps a listing on a
+/// large store from starting hundreds of processes at once.
+pub const READ_POOL: usize = 8;
+
+/// Run `f` over `items`, at most `limit` at a time, and return the results
+/// in the items' order. Each worker thread is held to the deadline [`by`]
+/// set on the calling thread, when there is one, so the pool spends the same
+/// shared budget a serial loop would, just not one call after another. One
+/// item or fewer runs on the calling thread.
+pub fn pooled<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let n = items.len();
+    if n <= 1 || limit <= 1 {
+        return items.iter().map(&f).collect();
+    }
+    let deadline = DEADLINE.with(Cell::get);
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<R>>> = (0..n).map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..limit.min(n) {
+            s.spawn(|| {
+                DEADLINE.with(|d| d.set(deadline));
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let r = f(&items[i]);
+                    *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|m| {
+            m.into_inner()
+                .unwrap_or_else(|e| e.into_inner())
+                .expect("every item ran")
+        })
+        .collect()
+}
+
+thread_local! {
+    /// Set when [`write`] starts a write on this thread; read and cleared by
+    /// [`take_write_started`].
+    static WRITE_STARTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run the write `f` free of any deadline [`by`] set, so a budget for the
+/// reads before a write never cuts the write short: each call in it keeps
+/// `CALL_TIMEOUT`. Marks the write as started, so a caller can tell a
+/// timeout before the write (nothing written) from one in it (unknown).
+pub fn write<T>(f: impl FnOnce() -> T) -> T {
+    WRITE_STARTED.with(|w| w.set(true));
+    let _restore = Restore(DEADLINE.with(|d| d.replace(None)));
+    f()
+}
+
+/// Whether [`write`] ran on this thread since the last call, clearing it.
+pub fn take_write_started() -> bool {
+    WRITE_STARTED.with(|w| w.replace(false))
+}
+
+/// Why a koto call produced no output.
+enum ExecError {
+    NotFound,
+    Spawn(std::io::Error),
+    /// Stopped after running for the bound it was given.
+    TimedOut(Duration),
+    /// Not started: the deadline set by [`by`] had passed.
+    NoTime,
+}
+
+/// The bound for a call starting now: `CALL_TIMEOUT`, or less when a
+/// deadline set by [`by`] is nearer; `None` when that deadline has passed.
+fn bound_now() -> Option<Duration> {
+    match DEADLINE.with(Cell::get) {
+        None => Some(CALL_TIMEOUT),
+        Some(d) => {
+            let left = d.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                None
+            } else {
+                Some(left.min(CALL_TIMEOUT))
+            }
+        }
+    }
+}
+
+struct Output {
+    ok: bool,
+    code: Option<i32>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+fn drain<R: Read + Send + 'static>(r: R) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = r.take(MAX_OUTPUT).read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+/// Run koto with `args`, stopping it at its bound (`bound_now`). A read
+/// koto's deadline flag applies to carries the flag when the installed koto
+/// offers it: koto then stops itself at the bound, shirabe's own stop waits
+/// [`DEADLINE_BACKSTOP`] longer, and koto's stop at its deadline (a failed
+/// call whose stdout carries [`DEADLINE_CODE`], whatever the exit) reads as
+/// a timeout. shirabe's own stop is a kill at the bound, never an exit.
+fn exec(args: &[&str], input: Option<&[u8]>) -> Result<Output, ExecError> {
+    bound_now().ok_or(ExecError::NoTime)?;
+    let words = takes_deadline(args).filter(|_| deadline_offered());
+    // Taken after the ask, which may have spent some of the budget.
+    let bound = bound_now().ok_or(ExecError::NoTime)?;
+    let Some(words) = words else {
+        return exec_for(args, bound, input);
+    };
+    let secs = bound.as_secs().max(1).to_string();
+    let mut with: Vec<&str> = args[..words].to_vec();
+    with.extend([DEADLINE_FLAG, secs.as_str()]);
+    with.extend_from_slice(&args[words..]);
+    let out = exec_for(&with, bound + DEADLINE_BACKSTOP, input).map_err(|e| match e {
+        ExecError::TimedOut(_) => ExecError::TimedOut(bound),
+        e => e,
+    })?;
+    if !out.ok && refusal(args, &out).code == DEADLINE_CODE {
+        return Err(ExecError::TimedOut(bound));
+    }
+    Ok(out)
+}
+
+/// Run koto with `args`, stopping it after `bound`. The output is read
+/// on threads, so a koto that fills a pipe never stalls the wait, and the
+/// threads are never joined: a child koto left holding a pipe cannot keep the
+/// call past its deadline.
+fn exec_for(args: &[&str], bound: Duration, input: Option<&[u8]>) -> Result<Output, ExecError> {
+    let mut child = Command::new("koto")
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| match e.kind() {
+            ErrorKind::NotFound => ExecError::NotFound,
+            _ => ExecError::Spawn(e),
+        })?;
+    if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
+        // Written on a thread and closed, so a koto that reads late never
+        // stalls the wait.
+        let bytes = bytes.to_vec();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = pipe.write_all(&bytes);
+        });
+    }
+    let out = drain(child.stdout.take().expect("stdout is piped"));
+    let err = drain(child.stderr.take().expect("stderr is piped"));
+    let deadline = Instant::now() + bound;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ExecError::TimedOut(bound));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(ExecError::Spawn(e));
+            }
+        }
+    };
+    let left = deadline.saturating_duration_since(Instant::now());
+    let stdout = out
+        .recv_timeout(left)
+        .map_err(|_| ExecError::TimedOut(bound))?;
+    let left = deadline.saturating_duration_since(Instant::now());
+    let stderr = err
+        .recv_timeout(left)
+        .map_err(|_| ExecError::TimedOut(bound))?;
+    Ok(Output {
+        ok: status.success(),
+        code: status.code(),
+        stdout,
+        stderr,
+    })
+}
+
+/// The command line a message names: `koto` and its arguments, with any
+/// argument past the first few left out, since a subject can be long.
+fn command_line(args: &[&str]) -> String {
+    let shown: Vec<&str> = args.iter().take(4).copied().collect();
+    let more = if args.len() > 4 { " ..." } else { "" };
+    format!("koto {}{more}", shown.join(" "))
+}
+
+fn timed_out(args: &[&str], bound: Duration) -> Refused {
+    let error = if bound >= CALL_TIMEOUT {
+        format!(
+            "`{}` did not finish within {} seconds and was stopped (koto took longer than shirabe waits); nothing further was written",
+            command_line(args),
+            bound.as_secs()
+        )
+    } else {
+        format!(
+            "`{}` did not finish within {:.1} seconds, the time left before the deadline these reads share, and was stopped (koto's read of the store was slow)",
+            command_line(args),
+            bound.as_secs_f64()
+        )
+    };
+    Refused {
+        code: TIMEOUT_CODE.into(),
+        field: None,
+        check: None,
+        error,
+    }
+}
+
+fn no_time(args: &[&str]) -> Refused {
+    Refused {
+        code: TIMEOUT_CODE.into(),
+        field: None,
+        check: None,
+        error: format!(
+            "`{}` was not started: the deadline these reads share had passed",
+            command_line(args)
+        ),
+    }
+}
+
+/// The code a refusal carries when koto exited non-zero without printing a
+/// `code` of its own (or couldn't be run at all).
+pub const NO_CODE: &str = "koto_failed";
+
+/// The code a koto call that ran past `CALL_TIMEOUT` carries.
+pub const TIMEOUT_CODE: &str = "koto_timeout";
+
+fn not_run(args: &[&str], e: ExecError) -> Refused {
+    match e {
+        ExecError::TimedOut(bound) => timed_out(args, bound),
+        ExecError::NoTime => no_time(args),
+        ExecError::NotFound => Refused {
+            code: "koto_failed".into(),
+            field: None,
+            check: None,
+            error: "koto could not be run: no `koto` on PATH".into(),
+        },
+        ExecError::Spawn(e) => Refused {
+            code: "koto_failed".into(),
+            field: None,
+            check: None,
+            error: format!("koto could not be run: {e}"),
+        },
+    }
+}
+
+/// A koto refusal, as koto printed it.
+#[derive(Debug, Clone)]
+pub struct Refused {
+    pub code: String,
+    pub field: Option<String>,
+    pub check: Option<String>,
+    pub error: String,
+}
+
+impl Refused {
+    pub fn timed_out(&self) -> bool {
+        self.code == TIMEOUT_CODE
+    }
+
+    /// koto's own answer that the thing asked for is not there, read from
+    /// the `code` koto printed: `decision_not_found` for a question or its
+    /// content, `session_not_found` for a session. Any other code, a timeout
+    /// or `session_lookup_failed` included, is koto not answering, and the
+    /// command stops on it, whatever its message says. The message is read
+    /// only when koto printed no code ([`NO_CODE`]): koto 0.51.0 and older
+    /// answer a missing session with `session '<name>' does not exist` alone.
+    pub fn not_found(&self) -> bool {
+        match self.code.as_str() {
+            "decision_not_found" | "session_not_found" => true,
+            NO_CODE => {
+                self.error.starts_with("session '") && self.error.ends_with("' does not exist")
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The check name in a `prompt_unverified` message: `fails the '<check>' check`.
+fn check_of(error: &str) -> Option<String> {
+    let start = error.find("fails the '")? + "fails the '".len();
+    let rest = &error[start..];
+    let end = rest.find('\'')?;
+    Some(rest[..end].to_string())
+}
+
+/// koto's refusal from a call that exited non-zero.
+fn refusal(args: &[&str], out: &Output) -> Refused {
+    let parsed: Option<Value> = serde_json::from_slice(&out.stdout).ok();
+    let get = |k: &str| {
+        parsed
+            .as_ref()
+            .and_then(|v| v.get(k))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let error = get("error").unwrap_or_else(|| {
+        let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if e.is_empty() {
+            format!("{} exited {}", command_line(args), out.code.unwrap_or(-1))
+        } else {
+            e
+        }
+    });
+    Refused {
+        code: get("code").unwrap_or_else(|| NO_CODE.into()),
+        field: get("field"),
+        check: check_of(&error),
+        error,
+    }
+}
+
+/// Run koto with `args` and parse its stdout as JSON.
+pub fn run(args: &[&str]) -> Result<Value, Refused> {
+    run_input(args, None)
+}
+
+/// [`run`], with `input` written to koto's standard input, for a value that
+/// must stay out of the process list.
+pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> {
+    let out = exec(args, input).map_err(|e| not_run(args, e))?;
+    if !out.ok {
+        return Err(refusal(args, &out));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|_| Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        error: format!("{} printed something that is not JSON", command_line(args)),
+    })
+}
+
+/// Run koto and return its stdout unchanged (for `content read`).
+pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
+    let out = exec(args, None).map_err(|e| not_run(args, e))?;
+    if out.ok {
+        Ok(out.stdout)
+    } else {
+        Err(refusal(args, &out))
+    }
+}
+
+/// The runs before and after `session` in its succession chain (`koto
+/// session chain --json`), nearest last in the first list and nearest first
+/// in the second. `Ok(None)` only when this koto has no `session chain`
+/// command: the caller lists as if the session had no predecessor or
+/// successor. Every other failure (a timeout, a koto error, a chain that
+/// doesn't name the session) is `Err` with the reason, so the caller can say
+/// the chain went unread rather than drop what was carried in. The read is
+/// local and touches only the chain's members.
+pub fn succession(session: &str) -> Result<Option<(Vec<String>, Vec<String>)>, String> {
+    let v = match run(&["session", "chain", "--json", "--", session]) {
+        Ok(v) => v,
+        Err(r) if r.error.contains("unrecognized subcommand") => return Ok(None),
+        Err(r) => return Err(r.error),
+    };
+    let names: Vec<String> = v
+        .get("stretches")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|s| s.get("members").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    let at = names
+        .iter()
+        .position(|n| n == session)
+        .ok_or_else(|| format!("koto session chain printed no chain naming {session}"))?;
+    Ok(Some((names[..at].to_vec(), names[at + 1..].to_vec())))
+}
+
+/// Where `session` stands in its succession chain (`koto session chain
+/// --json`): the run it superseded, the runs that superseded it in turn
+/// (nearest first, so the last is the newest), and every member of its
+/// stretch. koto lists a member only once it has verified the hop to it (a
+/// hop it can't verify ends the stretch), so a `supersede` join between two
+/// listed members is a confirmed supersede. A `continues` join without the
+/// fence is no supersede. A koto with no `session chain` command, or a chain
+/// that doesn't name the session, gives an empty value.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Succession {
+    pub superseded: Option<String>,
+    pub successors: Vec<String>,
+    pub members: Vec<String>,
+}
+
+pub fn supersedes(session: &str) -> Result<Succession, Refused> {
+    let v = match run(&["session", "chain", "--json", "--", session]) {
+        Ok(v) => v,
+        Err(r) if r.error.contains("unrecognized subcommand") => return Ok(Succession::default()),
+        Err(r) => return Err(r),
+    };
+    Ok(succession_of(&v, session))
+}
+
+fn succession_of(v: &Value, session: &str) -> Succession {
+    let stretches = v
+        .get("stretches")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    for s in stretches {
+        let members = s
+            .get("members")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let name = |m: &Value| m.get("name").and_then(Value::as_str).map(str::to_string);
+        let by_supersede =
+            |m: &Value| m.get("joined_by").and_then(Value::as_str) == Some("supersede");
+        let Some(at) = members
+            .iter()
+            .position(|m| name(m).as_deref() == Some(session))
+        else {
+            continue;
+        };
+        let superseded = if at > 0 && by_supersede(&members[at]) {
+            name(&members[at - 1])
+        } else {
+            None
+        };
+        let successors = members[at + 1..]
+            .iter()
+            .take_while(|m| by_supersede(m))
+            .filter_map(name)
+            .collect();
+        return Succession {
+            superseded,
+            successors,
+            members: members.iter().filter_map(name).collect(),
+        };
+    }
+    Succession::default()
+}
+
+/// Whether koto records `session` as cancelled: its own member in `koto
+/// session hierarchy --json` carries `close_kind` `cancelled`. `koto status`
+/// doesn't say; a cancelled run reads as not terminal there.
+pub fn cancelled(session: &str) -> Result<bool, Refused> {
+    let h = run(&["session", "hierarchy", "--json", "--", session])?;
+    Ok(h.get("members")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .any(|m| {
+            m.get("name").and_then(Value::as_str) == Some(session)
+                && m.get("close_kind").and_then(Value::as_str) == Some("cancelled")
+        }))
+}
+
+/// The context key a `/coordinate` carry writes in the run it carried, naming
+/// the new run that now holds its record. The carry joins the new run to the
+/// old one only from the new run's side (`chain/parent`), and isn't a koto
+/// supersede, so `koto session chain` never reports it; this key is the one
+/// forward pointer.
+pub const CARRIED_BY: &str = "coord/carried-by";
+
+/// The run that carried `session`, from its [`CARRIED_BY`] key. `None` when
+/// the key is absent, empty, or the read fails: the caller then takes
+/// `session` as carried by nothing.
+pub fn carried_by(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, CARRIED_BY]).ok()?;
+    let name = String::from_utf8(raw).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The run `session`'s `coord/predecessor` key names. `None` when the key
+/// is absent, empty, names `session` itself, or the read fails.
+fn predecessor(session: &str) -> Option<String> {
+    let raw = run_raw(&["context", "get", "--", session, "coord/predecessor"]).ok()?;
+    let pred = String::from_utf8(raw).ok()?;
+    let pred = pred.trim();
+    (!pred.is_empty() && pred != session).then(|| pred.to_string())
+}
+
+/// The run `session` was carried into: the run its [`CARRIED_BY`] key
+/// names, counted only when that run's `coord/predecessor` names `session`
+/// back. A key left behind by a carry that didn't hold (or written by hand)
+/// then names no successor, and the raise and the pending listing, which
+/// reads the same pair from the other end ([`carried_from`]), agree on
+/// every carry. `None` when either key is absent or a read fails.
+pub fn carried_to(session: &str) -> Option<String> {
+    let to = carried_by(session)?;
+    (predecessor(&to).as_deref() == Some(session)).then_some(to)
+}
+
+/// The run `session` was carried from: the run its `coord/predecessor` key
+/// names, counted only when that run's [`CARRIED_BY`] names `session` back.
+/// `coord/predecessor` also names a run a takeover fenced or a brief started
+/// from, which never point forward, so the pair is what marks a carry. `None`
+/// when either key is absent or a read fails.
+pub fn carried_from(session: &str) -> Option<String> {
+    let pred = predecessor(session)?;
+    (carried_by(&pred).as_deref() == Some(session)).then_some(pred)
+}
+
+pub struct History {
+    pub raw: Value,
+}
+
+impl History {
+    pub fn read(identity: &str) -> Result<History, Refused> {
+        run(&["decisions", "history", "--", identity]).map(|raw| History { raw })
+    }
+    fn q(&self, key: &str) -> Option<&Value> {
+        self.raw.get("question").and_then(|q| q.get(key))
+    }
+    pub fn raiser(&self) -> String {
+        self.raw
+            .pointer("/raiser/name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+    pub fn id(&self) -> String {
+        self.q("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+    pub fn packet(&self) -> Option<String> {
+        self.q("packet").and_then(Value::as_str).map(str::to_string)
+    }
+    pub fn open(&self) -> bool {
+        self.raw
+            .get("open")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+    pub fn answer(&self) -> Option<&Value> {
+        self.raw.get("answer").filter(|a| !a.is_null())
+    }
+    pub fn entries(&self) -> &[Value] {
+        self.raw
+            .get("entries")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Whether any counted carry moved the question while it waited on
+    /// `person`: the addressee in effect just before that carry, the raise's
+    /// recipient as every counted pass-up and carry before it readdressed
+    /// it, was that person. koto's carry readdresses the question to the
+    /// session that holds it now, but a carry only moves where the question
+    /// is listed: a question the owner was to answer stays the owner's.
+    pub fn carried_from_person(&self, person: &str) -> bool {
+        let counts = |e: &Value| e.get("counted").and_then(Value::as_bool) != Some(false);
+        // Every counted carry is read, not only the first: a question passed
+        // up to the person after one carry and carried again stays theirs.
+        // koto names the addressee a carry moved the question away from as
+        // `from`; where it doesn't, the addressee is followed through each
+        // pass-up (`recipient`) and carry (`to`).
+        let mut to = super::recipient_string(self.q("recipient").unwrap_or(&Value::Null));
+        for e in self.entries() {
+            if !counts(e) {
+                continue;
+            }
+            match e.get("entry").and_then(Value::as_str) {
+                Some("pass-up") => {
+                    if let Some(t) = e.get("recipient").or_else(|| e.get("to")) {
+                        to = super::recipient_string(t);
+                    }
+                }
+                Some("carried") => {
+                    let from = e
+                        .get("from")
+                        .map(super::recipient_string)
+                        .unwrap_or_else(|| to.clone());
+                    if from.as_str() == Some(person) {
+                        return true;
+                    }
+                    if let Some(t) = e.get("to") {
+                        to = super::recipient_string(t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
+/// koto's `prompt_header` for a question, from `koto decisions show`.
+pub fn prompt_header(raiser: &str, id: &str) -> Result<String, Refused> {
+    let shown = run(&["decisions", "show", "--", raiser, id])?;
+    shown
+        .get("prompt_header")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| Refused {
+            code: "no_packet".into(),
+            field: None,
+            check: None,
+            error: format!(
+                "koto shows no prompt_header for {raiser}:{id}: the question carries no packet"
+            ),
+        })
+}
+
+/// The prompt header koto would print for the question `identity`, derived
+/// here rather than read. It mirrors koto's `decisions::prompt::tag`: `#`
+/// and the first 11 hex characters of the SHA-256 of the identity
+/// (`<session id>/<decision id>`).
+///
+/// It exists only because `koto decisions show` can run for minutes on a
+/// large store (tsukumogami/koto#841), and `render` uses it only when that
+/// read timed out or was not started. koto checks an answer's prompt against
+/// the question itself, so a header that drifted from koto's makes koto
+/// refuse the answer, which stays owed; it never records a wrong one. Remove
+/// it once koto#841's fast single-question read is released and backfilled.
+pub fn derived_header(identity: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(identity.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("#{}", &hex[..11])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_derived_header_is_hash_and_eleven_hex_characters() {
+        // `printf %s sid-a/1 | shasum -a 256` begins eb7685852ec. The
+        // stand-in's `show` is pinned against it in tests/question_slow_reads.rs.
+        assert_eq!(derived_header("sid-a/1"), "#eb7685852ec");
+    }
+
+    #[test]
+    fn the_deadline_flag_goes_only_on_list_show_open_and_content_read() {
+        let takes: [(&[&str], Option<usize>); 12] = [
+            (&["decisions", "show", "--", "s", "1"], Some(2)),
+            (&["decisions", "open", "--person=owner"], Some(2)),
+            (&["decisions", "list", "--format", "v1"], Some(2)),
+            (&["decisions", "content", "read", "--", "sid-a/1"], Some(3)),
+            (&["decisions", "show", "--help"], None),
+            (&["decisions", "content", "write", "--", "s"], None),
+            (&["decisions", "history", "--", "x"], None),
+            (&["decisions", "precedent", "--chain=s"], None),
+            (&["decisions", "attempts", "--in=s"], None),
+            (&["decisions", "chain", "--", "s"], None),
+            (&["decisions", "answer", "--in", "s"], None),
+            (&["session", "list"], None),
+        ];
+        for (args, words) in takes {
+            assert_eq!(takes_deadline(args), words, "{args:?}");
+        }
+    }
+
+    /// koto's refusal as `refusal` reads it from one JSON object on stdout.
+    fn refused_from(obj: &str) -> Refused {
+        let out = Output {
+            ok: false,
+            code: Some(2),
+            stdout: obj.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        refusal(&["session", "origin", "--", "s"], &out)
+    }
+
+    #[test]
+    fn not_found_follows_the_code_not_the_message() {
+        // The code says not found: the message doesn't matter.
+        for obj in [
+            r#"{"error":"session 's' does not exist","code":"decision_not_found"}"#,
+            r#"{"error":"the bucket could not be reached","code":"decision_not_found"}"#,
+            r#"{"error":"anything at all","code":"session_not_found"}"#,
+        ] {
+            assert!(refused_from(obj).not_found(), "{obj}");
+        }
+        // The same messages with another code are koto not answering.
+        for obj in [
+            r#"{"error":"session 's' does not exist","code":"session_lookup_failed","reason":"unreachable"}"#,
+            r#"{"error":"session 's' does not exist","code":"push_owed","owed":[{"object":"state_log"}]}"#,
+            r#"{"error":"decision not found","code":"store_mismatch"}"#,
+        ] {
+            assert!(!refused_from(obj).not_found(), "{obj}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_without_a_code_is_read_by_its_message() {
+        // koto 0.51.0 and older print no code for a missing session.
+        let r =
+            refused_from(r#"{"command":"session origin","error":"session 's' does not exist"}"#);
+        assert_eq!(r.code, NO_CODE);
+        assert!(r.not_found());
+        let r = refused_from(
+            r#"{"command":"session origin","error":"the bucket could not be reached"}"#,
+        );
+        assert!(!r.not_found());
+    }
+
+    #[test]
+    fn a_call_past_the_deadline_is_not_started() {
+        // No process is spawned, so this holds with or without koto on PATH.
+        let past = Instant::now() - Duration::from_secs(1);
+        let r = by(past, || run(&["session", "list"])).unwrap_err();
+        assert!(r.timed_out(), "{r:?}");
+        assert!(r.error.contains("was not started"), "{}", r.error);
+        assert!(r.error.contains("koto session list"), "{}", r.error);
+    }
+
+    #[test]
+    fn the_bound_is_the_lesser_of_the_call_timeout_and_the_time_left() {
+        assert_eq!(bound_now(), Some(CALL_TIMEOUT));
+        let near = Instant::now() + Duration::from_secs(2);
+        let b = by(near, bound_now).unwrap();
+        assert!(b <= Duration::from_secs(2), "{b:?}");
+        let far = Instant::now() + Duration::from_secs(60);
+        assert_eq!(by(far, bound_now), Some(CALL_TIMEOUT));
+        // The deadline ends with `by`, nested ones included.
+        by(far, || {
+            by(near, || ());
+            assert_eq!(bound_now(), Some(CALL_TIMEOUT));
+        });
+        assert_eq!(bound_now(), Some(CALL_TIMEOUT));
+    }
+
+    #[test]
+    fn pooled_keeps_order_bounds_concurrency_and_carries_the_deadline() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let live = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let items: Vec<usize> = (0..20).collect();
+        let near = Instant::now() + Duration::from_secs(30);
+        let out = by(near, || {
+            pooled(&items, 4, |i| {
+                let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(20));
+                live.fetch_sub(1, Ordering::SeqCst);
+                // Each worker is held to the caller's deadline.
+                assert!(bound_now().unwrap() <= Duration::from_secs(30));
+                assert!(DEADLINE.with(Cell::get).is_some());
+                i * 2
+            })
+        });
+        assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
+        let p = peak.load(Ordering::SeqCst);
+        assert!((2..=4).contains(&p), "peak {p}");
+    }
+
+    #[test]
+    fn a_shortened_bound_is_named_in_the_timeout_message() {
+        let r = timed_out(&["decisions", "list"], Duration::from_millis(2500));
+        assert!(r.error.contains("within 2.5 seconds"), "{}", r.error);
+        assert!(r.error.contains("deadline"), "{}", r.error);
+        assert!(
+            r.error.contains("read of the store was slow"),
+            "{}",
+            r.error
+        );
+        // The full bound covers writes too, so its message names no read.
+        let r = timed_out(&["decisions", "list"], CALL_TIMEOUT);
+        assert!(r.error.contains("within 10 seconds"), "{}", r.error);
+        assert!(
+            r.error.contains("koto took longer than shirabe waits"),
+            "{}",
+            r.error
+        );
+        assert!(!r.error.contains("read"), "{}", r.error);
+    }
+
+    #[test]
+    fn the_combined_read_cap_defaults_to_25_seconds() {
+        assert_eq!(FLEET_READ_TIMEOUT, Duration::from_secs(25));
+        assert_eq!(cap_from(None).unwrap(), FLEET_READ_TIMEOUT);
+    }
+
+    #[test]
+    fn the_combined_read_cap_takes_whole_seconds_above_zero() {
+        assert_eq!(cap_from(Some("90")).unwrap(), Duration::from_secs(90));
+        assert_eq!(cap_from(Some(" 3 ")).unwrap(), Duration::from_secs(3));
+        assert_eq!(cap_from(Some("3600")).unwrap(), Duration::from_secs(3600));
+        for bad in [
+            "0",
+            "-5",
+            "",
+            "abc",
+            "1.5",
+            "30s",
+            "3601",
+            "18446744073709551615",
+            "99999999999999999999999",
+        ] {
+            let f = cap_from(Some(bad)).unwrap_err();
+            assert_eq!(f.code, "usage", "{bad}");
+            assert!(f.message.contains(FLEET_READ_TIMEOUT_VAR), "{}", f.message);
+            assert!(f.message.contains("above zero"), "{}", f.message);
+            assert!(f.message.contains("at most 3600"), "{}", f.message);
+        }
+    }
+
+    #[test]
+    fn a_stopped_combined_read_names_wall_time_cap_and_the_variable() {
+        let r = fleet_timed_out(
+            &[
+                "decisions",
+                "open",
+                "--person=owner",
+                "--at=m",
+                "--format=v1",
+            ],
+            Duration::from_millis(25_040),
+            Duration::from_secs(25),
+        );
+        assert_eq!(r.code, TIMEOUT_CODE);
+        assert!(
+            r.error.contains("after 25.0 seconds of wall time"),
+            "{}",
+            r.error
+        );
+        assert!(r.error.contains("25-second cap"), "{}", r.error);
+        assert!(
+            r.error
+                .contains("the owner's answers can't be taken, until this read succeeds"),
+            "{}",
+            r.error
+        );
+        assert!(r.error.contains(FLEET_READ_TIMEOUT_VAR), "{}", r.error);
+    }
+}

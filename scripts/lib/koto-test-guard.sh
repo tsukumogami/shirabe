@@ -1,5 +1,6 @@
 # koto-test-guard.sh -- sourced by every test suite that runs koto, so no
-# suite can write to the caller's koto store or cloud bucket.
+# suite can write to the caller's koto store or cloud bucket, or push to a
+# real repository.
 #
 # A scratch HOME alone doesn't keep koto off the caller's sessions:
 # KOTO_SESSIONS_BASE names a store outright, a run under a koto session
@@ -36,6 +37,14 @@
 #     KOTO_TEST_GUARD_DIR. With no koto on PATH there is nothing to ask, and
 #     the cleared environment and HOME are what a koto found later sees.
 #
+#   - GIT_ALLOW_PROTOCOL is `file`, so git refuses every fetch and push whose
+#     remote isn't a local path, in the suite and in every script it runs. A
+#     suite that runs a pushing script from the checkout, by mistake, fails
+#     there instead of writing to the checkout's origin;
+#   - suite_skip and suite_skip_verdict are defined: this file sources
+#     scripts/lib/suite-skip.sh from its own directory, so a suite skips
+#     itself with `suite_skip "<reason>"` and no further source line.
+#
 # Anything else exits the suite 1 with a FAIL line, before the suite's own
 # code runs: a variable that can't be unset (readonly), a directory that
 # can't be made, a `koto session dir` that fails or points anywhere else.
@@ -54,6 +63,28 @@
 # must not call exit, and under `set -e` one that fails ends the trap there
 # as it would have ended the suite's own; either way the directory stays.
 #
+# A suite can also ask that `koto next` settle a background action, by calling
+# ktg_settle_background once, after sourcing this file. From koto 0.40.0 a
+# default_action with `background: true` (work-on's verification launcher is
+# one) is started by one tick and read by a later one: the tick that starts it
+# answers an `__action__` condition with status `running` and stops before the
+# state's gates. A suite that asks where a submission leads, not how many
+# ticks koto takes to say so, calls ktg_settle_background, which defines a
+# `koto` function in the suite's shell: for `koto next` it ticks the same
+# session again, with no evidence, until the answer is no longer that
+# condition, and prints the last answer with its exit status. It gives up
+# after KTG_SETTLE_TRIES re-ticks (300, about 30 seconds) and prints the
+# running answer as it is. Every other koto command, and a koto older than
+# background actions, passes through untouched. A case that has to see the
+# tick that starts the run calls `command koto next`. The function reaches
+# the suite's own shell and its subshells, not a script the suite runs, which
+# calls the koto on PATH as it always did.
+#
+# It is opt-in because a function named koto changes what `command -v koto`
+# prints, from the binary's path to the word koto, and many suites read the
+# path that way. A suite that does must not call it. With no koto on PATH the
+# call defines nothing, so `command -v koto` still says there is none.
+#
 # scripts/check-koto-test-guard.sh fails when a suite that names koto doesn't
 # source this file before it does, and when a suite that sources it sets its
 # own EXIT trap; scripts/check-koto-test-guard_test.sh covers both.
@@ -64,6 +95,11 @@ _ktg_fail() {
     echo "FAIL: koto-test-guard: $*; no case ran" >&2
     exit 1
 }
+
+# suite_skip, for a suite that skips itself (scripts/lib/suite-skip.sh): every
+# suite that sources this file has it with no line of its own.
+# shellcheck source=scripts/lib/suite-skip.sh
+. "$(dirname "${BASH_SOURCE[0]}")/suite-skip.sh" || _ktg_fail "could not source $(dirname "${BASH_SOURCE[0]}")/suite-skip.sh"
 
 _ktg_cleanup() {
     case "${KOTO_TEST_GUARD_DIR:-}" in */suite-scratch.*) rm -rf "$KOTO_TEST_GUARD_DIR" ;; esac
@@ -78,6 +114,37 @@ ktg_on_exit() {
     fi
     trap "$1
 _ktg_cleanup" EXIT
+}
+
+# ktg_settle_background: see the header.
+ktg_settle_background() {
+type -P koto >/dev/null || return 0
+koto() {
+    if [ "${1:-}" != next ]; then
+        command koto "$@"
+        return
+    fi
+    local _ktg_o _ktg_rc _ktg_s="${2:-}" _ktg_keep="" _ktg_a _ktg_n=0
+    _ktg_o=$(command koto "$@")
+    _ktg_rc=$?
+    for _ktg_a in "$@"; do
+        [ "$_ktg_a" = --no-cleanup ] && _ktg_keep=--no-cleanup
+    done
+    case "$_ktg_s" in ''|-*) _ktg_n=${KTG_SETTLE_TRIES:-300} ;; esac
+    while [ "$_ktg_n" -lt "${KTG_SETTLE_TRIES:-300}" ]; do
+        case "$_ktg_o" in
+            *'"name":"__action__"'*'"status":"running"'*) ;;
+            *) break ;;
+        esac
+        sleep 0.1
+        # $_ktg_keep is empty or one flag, so it is left unquoted.
+        _ktg_o=$(command koto next "$_ktg_s" $_ktg_keep)
+        _ktg_rc=$?
+        _ktg_n=$((_ktg_n + 1))
+    done
+    [ -z "$_ktg_o" ] || printf '%s\n' "$_ktg_o"
+    return "$_ktg_rc"
+}
 }
 
 for _ktg_v in KOTO_SESSIONS_BASE KOTO_TICK_SESSION KOTO_HOME KOTO_WORKFLOWS_DIR \
@@ -103,6 +170,7 @@ case "$KOTO_TEST_GUARD_DIR" in
     *) _ktg_fail "could not resolve $_ktg_dir" ;;
 esac
 trap _ktg_cleanup EXIT
+export GIT_ALLOW_PROTOCOL=file
 export HOME="$KOTO_TEST_GUARD_DIR/home"
 mkdir "$HOME" || _ktg_fail "could not make $HOME"
 

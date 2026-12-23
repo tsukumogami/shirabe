@@ -53,7 +53,8 @@
 #       {
 #         "action": "lifecycle_pre_probe | delete_plan | transition_design |
 #                    transition_prd | transition_brief |
-#                    update_roadmap_feature | delete_roadmap | commit | push |
+#                    update_roadmap_feature | delete_roadmap |
+#                    close_roadmap_issue | commit | push |
 #                    lifecycle_post_verify",
 #         "target": "<path being acted on, or null for a run-level step>",
 #         "found_in": "<path where the reference was discovered, or null --
@@ -66,6 +67,9 @@
 #
 # Exit codes:
 #   0 — cascade ran (completed, partial, or skipped)
+#       A second --push run after this script's own commit finds the PLAN gone:
+#       it pushes that commit, verifies the chain and reports, with the first
+#       run's steps and any failure among them.
 #   1 — a usage error, or: an earlier cascade_result.json that --session could
 #       not clear, PLAN doc not found, path validation failed, not a git
 #       repo, or the shirabe binary could not be resolved. Setup and
@@ -107,6 +111,7 @@ STAGED_FILES=()    # what the cascade staged -- the record the commit gate and
                    # resolve_anchor both read. Holds deleted paths too (the
                    # ROADMAP the deletion branch removes, the PLAN), so it is
                    # not a list of files that will exist after the commit.
+CASCADE_SKIPPED=false   # the chain was the PLAN alone
 COMMIT_LANDED=false     # the finalization commit landed in local history
 POST_VERIFY_ANCHOR=""   # the surviving document the post-cascade check seeds on
 CASCADE_DESIGN_PATH=""     # post-transition path to the DESIGN doc (from the report's new_path), used by handle_roadmap for the Downstream rewrite
@@ -165,12 +170,22 @@ validate_upstream_path() {
 # issue state. The owner/repo is NOT required to match the origin remote: a
 # coordinated multi-repo effort references sibling-repo issues, and the read-only
 # `gh issue view --repo <owner>/<repo>` below queries the named repo directly.
-# Returns 0 if closed, 1 if open, if the URL cannot be parsed, or if the
-# owner/repo fails the charset validation.
+#
+# Three answers, kept apart because a caller that records the result must not
+# report "we could not ask" as "we asked and it is open":
+#   0  the issue is CLOSED
+#   1  the issue is OPEN
+#   2  its state could not be determined: the URL does not parse, the
+#      owner/repo fails the charset validation, `gh issue view` fails
+#      (unauthenticated, rate-limited, offline, an API error), or gh answers
+#      with a state that is neither OPEN nor CLOSED
+# On 2, CHECK_ISSUE_ERROR holds a one-line reason (gh's own first stderr line
+# when the query failed); on 0 and 1 it is empty.
 # Usage: check_issue_closed <github-issue-url>
 
 check_issue_closed() {
     local url="$1"
+    CHECK_ISSUE_ERROR=""
 
     # Extract owner, repo, and issue number from URL
     # Expected format: https://github.com/<owner>/<repo>/issues/<number>
@@ -181,7 +196,8 @@ check_issue_closed() {
 
     if [[ -z "$owner" || -z "$repo" || -z "$number" ]]; then
         log_warn "check_issue_closed: could not parse URL: $url"
-        return 1
+        CHECK_ISSUE_ERROR="could not parse the issue URL"
+        return 2
     fi
 
     # Validate the owner/repo charset before interpolating it into the gh argv.
@@ -193,21 +209,38 @@ check_issue_closed() {
     local ghname_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,38}$'
     if [[ ! "$owner" =~ $ghname_re ]]; then
         log_warn "check_issue_closed: invalid owner component: $owner"
-        return 1
+        CHECK_ISSUE_ERROR="invalid owner in the issue URL"
+        return 2
     fi
     if [[ ! "$repo" =~ $ghname_re ]]; then
         log_warn "check_issue_closed: invalid repo component: $repo"
-        return 1
+        CHECK_ISSUE_ERROR="invalid repository in the issue URL"
+        return 2
     fi
 
-    # Query issue state
-    local state
-    state=$(gh issue view "$number" --repo "$owner/$repo" --json state --jq '.state' 2>/dev/null) || {
-        log_warn "check_issue_closed: gh issue view failed for $owner/$repo#$number"
-        return 1
-    }
+    # Query issue state. gh's stderr goes to a file rather than /dev/null so a
+    # failure's reason reaches the caller's record, not only this run's stderr.
+    local state errfile gh_rc=0
+    errfile=$(mktemp)
+    state=$(gh issue view "$number" --repo "$owner/$repo" --json state --jq '.state' 2>"$errfile") || gh_rc=$?
+    if [[ "$gh_rc" -ne 0 ]]; then
+        CHECK_ISSUE_ERROR=$(grep -m1 -v '^[[:space:]]*$' "$errfile" | tr -d '\r' | cut -c1-200) || true
+        rm -f "$errfile"
+        [[ -n "$CHECK_ISSUE_ERROR" ]] || CHECK_ISSUE_ERROR="gh issue view exited $gh_rc with no message"
+        log_warn "check_issue_closed: gh issue view failed for $owner/$repo#$number: $CHECK_ISSUE_ERROR"
+        return 2
+    fi
+    rm -f "$errfile"
 
-    [[ "$state" == "CLOSED" ]]
+    case "$state" in
+        CLOSED) return 0 ;;
+        OPEN) return 1 ;;
+    esac
+    local first_line
+    first_line=$(head -n 1 <<<"$state")
+    CHECK_ISSUE_ERROR="gh issue view returned an unexpected state: '${first_line:0:40}'"
+    log_warn "check_issue_closed: $CHECK_ISSUE_ERROR for $owner/$repo#$number"
+    return 2
 }
 
 # ── Inline utility: log_lifecycle_findings ───────────────────────────────────
@@ -497,9 +530,12 @@ add_step() {
     fi
 }
 
-# Surface a note finalize-chain attached to a node it acted on.
+# Surface a note finalize-chain attached to a node in its report.
 #
-# A transitioned node carries a note when the retirement guard could not see the
+# Two kinds of node carry one. A blocked node carries the guard's reason for
+# refusing it (or, with an empty blocked_by, why its path could not be
+# canonicalized); its step's detail comes from blocked_node_detail, and this
+# logs the note as well. A transitioned node carries a note when the retirement guard could not see the
 # whole corpus — one document that failed to index leaves the referrer map short,
 # and the walk fails open rather than letting a single malformed file block every
 # finalization. That is the only place the incompleteness is recorded, so it has
@@ -511,6 +547,29 @@ surface_node_note() {
     local note="$2"
     [[ -n "$note" ]] || return 0
     log_warn "finalize-chain note on $target: $note"
+}
+
+# Print the detail for a transition node the retirement guard blocked.
+#
+# finalize-chain marks such a node `blocked: true` and applies nothing to it.
+# The detail names the blockers from `blocked_by` (path and status, as the
+# engine read them). A block from a path that could not be canonicalized has
+# no referrer to name, so the engine's own note stands in, and a fixed sentence
+# covers a report that carried neither.
+blocked_node_detail() {
+    local index="$1"
+    local note="$2"
+    local blockers
+    blockers=$(jq -r --argjson i "$index" \
+        '[(.nodes[$i].blocked_by // [])[] | "\(.path) (status: \(.status))"] | join(", ")' \
+        <<< "$FINALIZE_OUT")
+    if [[ -n "$blockers" ]]; then
+        printf 'not transitioned: the retirement guard blocked it; blocked by %s' "$blockers"
+    elif [[ -n "$note" ]]; then
+        printf 'not transitioned: the retirement guard blocked it; %s' "$note"
+    else
+        printf 'not transitioned: finalize-chain reported the node blocked and named no blocker'
+    fi
 }
 
 emit_result() {
@@ -614,8 +673,14 @@ multi_pr_cascade_owed() {
             log_info "Pre-cascade probe: issue row without a GitHub issue link for its number; not finalizing: $cell"
             return 1
         fi
-        if ! check_issue_closed "$url"; then
-            log_info "Pre-cascade probe: $url is not confirmed closed; the PLAN's work is still in flight"
+        local closed_rc=0
+        check_issue_closed "$url" && closed_rc=0 || closed_rc=$?
+        if [[ "$closed_rc" -eq 1 ]]; then
+            log_info "Pre-cascade probe: $url is open; the PLAN's work is still in flight"
+            return 1
+        fi
+        if [[ "$closed_rc" -ne 0 ]]; then
+            log_info "Pre-cascade probe: $url could not be confirmed closed ($CHECK_ISSUE_ERROR); not finalizing"
             return 1
         fi
     done <<< "$cells"
@@ -805,6 +870,112 @@ handle_roadmap() {
     fi
 }
 
+# ── Helpers: the roadmap's recorded issues ───────────────────────────────────
+# A roadmap records each milestone's issue on its `**Issue:**` line
+# (`owner/repo#n`) and its own issue as the frontmatter `issue:`. Both are read
+# through skills/roadmap/scripts/roadmap-issues-lib.sh, the reader
+# roadmap-issues.sh uses, so the cascade has no parser of its own. The library
+# is sourced in a subshell: it brings the coordinator's state-common.sh with
+# it, and none of that should reach this script's globals.
+
+RI_LIB_DIR="$SCRIPT_DIR/../../roadmap/scripts"
+
+# roadmap_pointer_urls <roadmap>: one line per milestone `**Issue:**` value
+# that names an issue. A recorded pointer prints as its issue URL. A bare
+# `owner/repo` names no issue (the milestone is unpaired, and the next
+# roadmap-issues.sh ensure replaces the value), so it prints nothing; any
+# other value prints as `bad <value>`. Returns 2 when the milestones can't
+# be read.
+roadmap_pointer_urls() {
+    (
+        RI_DIR="$RI_LIB_DIR"
+        PROG=run-cascade.sh
+        # shellcheck source=skills/roadmap/scripts/roadmap-issues-lib.sh
+        . "$RI_DIR/roadmap-issues-lib.sh" || exit 2
+        ms=$(ri_milestones "$1") || exit 2
+        jq -r '.[].issue | select(. != "")' <<<"$ms" | while IFS= read -r v; do
+            if ri_pointer_ok "$v"; then
+                printf 'https://github.com/%s/issues/%s\n' "${v%%#*}" "${v##*#}"
+            elif ! ri_repo_ok "$v"; then
+                printf 'bad %s\n' "$v"
+            fi
+        done
+    )
+}
+
+# roadmap_own_issue <roadmap>: the frontmatter `issue:` when it is a recorded
+# pointer, nothing otherwise. Returns 1 when the value is there but malformed.
+roadmap_own_issue() {
+    (
+        RI_DIR="$RI_LIB_DIR"
+        PROG=run-cascade.sh
+        # shellcheck source=skills/roadmap/scripts/roadmap-issues-lib.sh
+        . "$RI_DIR/roadmap-issues-lib.sh" || exit 1
+        v=$(ri_fm_scalar "$1" issue)
+        [[ -n "$v" ]] || exit 0
+        ri_pointer_ok "$v" || { printf '%s\n' "$v"; exit 1; }
+        printf '%s\n' "$v"
+    )
+}
+
+# close_roadmap_issue <owner/repo#n> <roadmap-path> <found-in>: run after the
+# roadmap is deleted. Closes the roadmap's own issue unless an open pull
+# request in the issue's repository closes it, in which case that pull
+# request's merge closes it and the step names it. Every outcome is a
+# `close_roadmap_issue` step; none sets ANY_FAILED, because the roadmap is
+# already gone and a close that didn't happen is a manual follow-up, not a
+# cascade that failed.
+close_roadmap_issue() {
+    local pointer="$1" path="$2" found_in="$3"
+    local repo="${pointer%%#*}" number="${pointer##*#}"
+    local errfile prs gh_rc=0 reason closer
+
+    errfile=$(mktemp)
+    prs=$(gh pr list --repo "$repo" --state open --limit 200 --json number,url,body 2>"$errfile") || gh_rc=$?
+    if [[ "$gh_rc" -ne 0 ]]; then
+        reason=$(grep -m1 -v '^[[:space:]]*$' "$errfile" | tr -d '\r' | cut -c1-200) || true
+        rm -f "$errfile"
+        add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+            "could not list the open pull requests of $repo (${reason:-gh pr list exited $gh_rc}), so the roadmap's issue $pointer was left open; close it by hand unless a pull request closes it: gh issue close $number --repo $repo"
+        return 0
+    fi
+
+    # A closing keyword naming the issue: `#n` (the pull request is in the
+    # issue's repository), `owner/repo#n`, or the issue's URL. The number may
+    # not run on into more digits.
+    closer=$(jq -r --arg repo "$repo" --arg n "$number" '
+        def esc: gsub("(?<c>[.\\\\+*?()|\\[\\]{}^$])"; "\\\(.c)");
+        ("(?i)\\b(close[sd]?|fix(e[sd])?|resolve[sd]?):?\\s+(#|" + ($repo | esc) + "#|https://github\\.com/" + ($repo | esc) + "/issues/)" + $n + "(?![0-9])") as $re
+        | [.[] | select((.body // "") | test($re))] | .[0].url // empty' <<<"$prs" 2>"$errfile") || gh_rc=$?
+    if [[ "$gh_rc" -ne 0 ]]; then
+        reason=$(grep -m1 -v '^[[:space:]]*$' "$errfile" | tr -d '\r' | cut -c1-200) || true
+        rm -f "$errfile"
+        add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+            "could not read the open pull requests of $repo (${reason:-jq exited $gh_rc}), so the roadmap's issue $pointer was left open; close it by hand unless a pull request closes it: gh issue close $number --repo $repo"
+        return 0
+    fi
+    rm -f "$errfile"
+    if [[ -n "$closer" ]]; then
+        add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+            "the roadmap's issue $pointer is left open: the open pull request $closer closes it, and its merge will"
+        return 0
+    fi
+
+    errfile=$(mktemp)
+    gh_rc=0
+    gh issue close "$number" --repo "$repo" > /dev/null 2>"$errfile" || gh_rc=$?
+    if [[ "$gh_rc" -ne 0 ]]; then
+        reason=$(grep -m1 -v '^[[:space:]]*$' "$errfile" | tr -d '\r' | cut -c1-200) || true
+        rm -f "$errfile"
+        log_warn "gh issue close failed for $pointer: ${reason:-exit $gh_rc}"
+        add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+            "could not close the roadmap's issue $pointer (${reason:-gh issue close exited $gh_rc}); close it by hand: gh issue close $number --repo $repo"
+        return 0
+    fi
+    rm -f "$errfile"
+    add_step "close_roadmap_issue" "$path" "$found_in" "ok" "closed $pointer"
+}
+
 # ── Handler: handle_roadmap_deletion ──────────────────────────────────────────
 # Idempotent check + delete for working-lifecycle ROADMAPs. When the existing
 # handle_roadmap() has verified all features are at status Done, this function
@@ -816,8 +987,12 @@ handle_roadmap() {
 #   - Missing file returns 0 with no side effects (already deleted).
 #   - Any non-Done feature returns 0 with no side effects.
 #   - Any open issue records a "delete_roadmap" "skipped" step naming the URL.
+#     An issue whose state could not be read records a "skipped" step too,
+#     with a detail that says so and carries the reason, never "still open".
 #
-# On success: records "delete_roadmap" "ok", appends path to STAGED_FILES.
+# On success: records "delete_roadmap" "ok", appends path to STAGED_FILES,
+# and, when the frontmatter records the roadmap's own issue, closes it through
+# close_roadmap_issue (a `close_roadmap_issue` step either way).
 # On git rm failure: sets ANY_FAILED=true and records the step as "failed".
 #
 # Usage: handle_roadmap_deletion <roadmap-path> <found-in>
@@ -853,25 +1028,92 @@ handle_roadmap_deletion() {
     # Confirm all referenced GitHub issues are CLOSED. Reuses check_issue_closed,
     # which validates the owner/repo charset but does NOT enforce origin-equality
     # (sibling-repo issue URLs in a coordinated effort are valid read-only targets).
-    local all_closed=true
-    local open_issue_url=""
-    local issue_urls
+    #
+    # An issue that is open and an issue whose state could not be read are
+    # recorded apart (check_issue_closed's 1 and 2). Both are skips, not
+    # failures: the rest of the cascade is done, and a `partial` verdict would
+    # hold the caller at a recovery that cannot start. That is also why neither
+    # detail asks for a re-run: this same run goes on to remove the PLAN, and
+    # a second run only publishes the commit this one made. The remedy each one names is
+    # the manual delete, which works from the state the run leaves behind.
+    #
+    # The scan reads every issue rather than stopping at the first one it
+    # can't confirm closed. An unreadable issue ahead of an open one would
+    # otherwise become the whole record, and its remedy ("if it is closed,
+    # delete by hand") would delete a ROADMAP whose later issue is still open.
+    # So an open issue, when there is one, is the issue the record names, and
+    # every unreadable issue is named beside it.
+    local issue_rc=0
+    local blocking_issue_url=""
+    local unreadable_urls=""
+    local first_unreadable_url=""
+    local first_unreadable_error=""
+    #
+    # Two scans feed it: the milestones' `**Issue:**` pointers, read through
+    # roadmap_pointer_urls and turned into issue URLs, then every issue URL
+    # written in the file. Each issue is checked once, so an issue named by a
+    # pointer and by a URL (or adopted from a legacy `## Implementation
+    # Issues` table) gets one `gh issue view`. Neither scan reads the
+    # frontmatter `issue:`, the roadmap's own issue: it stays open while the
+    # roadmap lives, so it never blocks the deletion, and it is closed below
+    # once the roadmap is gone. A pointer that can't be read, or milestones
+    # the reader can't parse, are unreadable issues like any other.
+    local issue_urls pointer_lines pointer_rc=0
+    pointer_lines=$(roadmap_pointer_urls "$path") || pointer_rc=$?
     issue_urls=$(grep -oE \
         'https://github\.com/[^/]+/[^/]+/issues/[0-9]+' "$path" || true)
+    if [[ "$pointer_rc" -ne 0 ]]; then
+        first_unreadable_url="the **Issue:** lines of $path"
+        first_unreadable_error="the milestone reader roadmap-issues-lib.sh could not parse them"
+        unreadable_urls="$first_unreadable_url"
+    fi
+    local seen_keys=" " issue_key nl=$'\n'
     while IFS= read -r issue_url; do
         [[ -z "$issue_url" ]] && continue
-        if ! check_issue_closed "$issue_url"; then
-            all_closed=false
-            open_issue_url="$issue_url"
-            break
+        issue_key=$(printf '%s' "$issue_url" | tr '[:upper:]' '[:lower:]')
+        case "$seen_keys" in *" $issue_key "*) continue ;; esac
+        seen_keys+="$issue_key "
+        if [[ "$issue_url" == "bad "* ]]; then
+            issue_rc=2
+            CHECK_ISSUE_ERROR="the **Issue:** value '${issue_url#bad }' is not owner/repo#n"
+            issue_url="${issue_url#bad }"
+        else
+            check_issue_closed "$issue_url" && issue_rc=0 || issue_rc=$?
         fi
-    done <<< "$issue_urls"
+        if [[ "$issue_rc" -eq 1 ]]; then
+            [[ -n "$blocking_issue_url" ]] || blocking_issue_url="$issue_url"
+        elif [[ "$issue_rc" -ne 0 ]]; then
+            if [[ -z "$first_unreadable_url" ]]; then
+                first_unreadable_url="$issue_url"
+                first_unreadable_error="$CHECK_ISSUE_ERROR"
+            fi
+            unreadable_urls+="${unreadable_urls:+, }$issue_url"
+        fi
+    done <<< "${pointer_lines}${pointer_lines:+$nl}${issue_urls}"
 
-    if [[ "$all_closed" != "true" ]]; then
+    local no_rerun="Re-running the cascade is not the recovery: this run goes on to delete the PLAN, and a second run only finishes publishing that commit."
+    # -f because a run without --push stages its edits (the ROADMAP's among
+    # them) and commits nothing, and a plain `git rm` refuses a file with a
+    # staged change. The flag does no harm when the run committed and pushed.
+    local manual_delete="delete the ROADMAP by hand: git rm -f $path, commit, and push if the run pushed."
+    if [[ -n "$blocking_issue_url" ]]; then
+        local also_unreadable=""
+        [[ -z "$unreadable_urls" ]] || also_unreadable=" The state of $unreadable_urls could not be read ($first_unreadable_error); check those too before deleting."
         add_step "delete_roadmap" "$path" "$found_in" "skipped" \
-            "$path references issue $open_issue_url which is still open — not deleting $path; close the issue first or run the cascade again after it closes"
+            "$path references issue $blocking_issue_url which is still open, so $path is not deleted.$also_unreadable $no_rerun Once the issue closes, $manual_delete"
         return 0
     fi
+    if [[ -n "$first_unreadable_url" ]]; then
+        local others=""
+        [[ "$unreadable_urls" == "$first_unreadable_url" ]] || others=" (every unreadable issue: $unreadable_urls)"
+        add_step "delete_roadmap" "$path" "$found_in" "skipped" \
+            "could not read the state of issue $first_unreadable_url ($first_unreadable_error)$others, so $path is not deleted; this is not a finding that the issue is open. $no_rerun Check the issue; if it is closed, $manual_delete"
+        return 0
+    fi
+
+    # The roadmap's own issue, read while the file is still there.
+    local own_issue="" own_rc=0
+    own_issue=$(roadmap_own_issue "$path") || own_rc=$?
 
     # Active -> Done flip (ephemeral, in-process audit-trail marker).
     if ! "$SHIRABE_BIN" transition "$path" Done > /dev/null 2>&1; then
@@ -882,6 +1124,12 @@ handle_roadmap_deletion() {
     if git rm -f "$path" > /dev/null 2>&1; then
         add_step "delete_roadmap" "$path" "$found_in" "ok" ""
         STAGED_FILES+=("$path")
+        if [[ "$own_rc" -ne 0 ]]; then
+            add_step "close_roadmap_issue" "$path" "$found_in" "skipped" \
+                "the frontmatter issue: value '$own_issue' is not owner/repo#n, so no issue was closed; close the roadmap's issue by hand"
+        elif [[ -n "$own_issue" ]]; then
+            close_roadmap_issue "$own_issue" "$path" "$found_in"
+        fi
     else
         ANY_FAILED=true
         add_step "delete_roadmap" "$path" "$found_in" "failed" \
@@ -916,6 +1164,205 @@ Exit codes:
       repo, or shirabe binary unresolvable)
 EOF
     exit 1
+}
+
+# ── The finalization commit: publish it, and finish a run that stopped there ──
+
+# finalization_dir: where this clone keeps, per finalization commit, what the
+# run that made it found. Under the git directory, so it's never committed, and
+# the common one, so every worktree of the clone reads it.
+finalization_dir() {
+    local d
+    d=$(git rev-parse --git-common-dir) || return 1
+    printf '%s/shirabe-cascade\n' "$(cd "$d" && pwd)"
+}
+
+# record_finalization: save what a second run needs to finish this one: the
+# steps so far, whether one failed, whether the chain was the PLAN alone, and
+# the paths the commit carries. A record that can't be written is a warning; a
+# second run then refuses to guess.
+record_finalization() {
+    local dir sha files="[]"
+    sha=$(git rev-parse HEAD) || return 0
+    [[ ${#STAGED_FILES[@]} -eq 0 ]] || files=$(printf '%s\n' "${STAGED_FILES[@]}" | jq -Rn '[inputs]')
+    if ! { dir=$(finalization_dir) && mkdir -p "$dir" \
+        && jq -n --argjson steps "[$STEPS_JSON]" --argjson files "$files" \
+            --argjson failed "$ANY_FAILED" --argjson skipped "$CASCADE_SKIPPED" \
+            '{steps: $steps, files: $files, failed: $failed, skipped: $skipped}' > "$dir/$sha.json"; }; then
+        log_warn "could not record the finalization commit $sha; if its push fails, running the cascade again can't finish it"
+    fi
+}
+
+# push_finalization: push HEAD to the branch of the same name, without force,
+# and add the push step. By name on both sides: the branch may track another
+# one (main, when it was cut from there) or nothing at all, and a bare push
+# fails on both. The branch that holds /execute's unit is pushed through
+# push-and-record.sh, which checks first that its pull request is still this
+# fleet's and records expected_head itself.
+push_finalization() {
+    local git_out="" branch remote held="" pushed_sha rc=0
+    if ! branch=$(git symbolic-ref --quiet --short HEAD); then
+        git_out="HEAD is detached, so there is no branch to push"
+        rc=1
+    elif [[ -n "$SESSION" ]]; then
+        koto context exists "$SESSION" held_branch >/dev/null || rc=$?
+        case "$rc" in
+            0) held=$(koto context get "$SESSION" held_branch) || { rc=1; git_out="could not read held_branch in session $SESSION"; } ;;
+            1) rc=0 ;;
+            *) git_out="could not read session $SESSION" ;;
+        esac
+    fi
+    if [[ "$rc" -ne 0 ]]; then
+        :
+    elif [[ -n "$held" && "$held" == "$branch" ]]; then
+        git_out=$(bash "$SCRIPT_DIR/../../execute/scripts/push-and-record.sh" "$SESSION" 2>&1) || rc=$?
+    else
+        remote=$(git config "branch.$branch.remote") || remote=""
+        [[ -n "$remote" && "$remote" != "." ]] || remote=origin
+        git_out=$(git push "$remote" "HEAD:refs/heads/$branch" 2>&1) || rc=$?
+    fi
+    if [[ "$rc" -ne 0 ]]; then
+        ANY_FAILED=true
+        log_warn "git push failed: $git_out"
+        add_step "push" "null" "null" "failed" \
+            "the finalization commit landed locally but was not pushed: $(printf '%s' "${git_out:-git printed no diagnostic}" | tr '\n' ' '). Fix what stopped it, then run the same cascade command again: it pushes the commit and finishes."
+        return 0
+    fi
+    if [[ -n "$git_out" ]]; then log_info "git push: $git_out"; fi
+    add_step "push" "null" "null" "ok" ""
+    [[ -n "$SESSION" ]] || return 0
+    [[ "$held" != "$branch" ]] || return 0
+    # /execute's expected-head record, written by the push itself and only
+    # after it succeeded. Not a step: a missing record already makes the merge
+    # decision refuse (head-moved), so a failed write is logged rather than
+    # turned into a partial verdict.
+    pushed_sha=$(git rev-parse HEAD || true)
+    if [[ "$pushed_sha" =~ ^[0-9a-f]{40}$ ]] \
+        && printf '%s' "$pushed_sha" | koto context add "$SESSION" expected_head >/dev/null; then
+        log_info "recorded expected_head $pushed_sha in session $SESSION"
+    else
+        log_warn "pushed, but could not record expected_head in session $SESSION"
+    fi
+}
+
+# ── Post-cascade lifecycle verification (verify_finalization) ─────────────────
+#
+# Run the chain-targeted check in ready posture AFTER the commit. We expect
+# a clean pass — the cascade should have pulled the chain to its
+# at-merge passing state (PLAN deleted, BRIEF/PRD Done, DESIGN Current).
+# Failure here is a cascade bug; the validator's structured findings are
+# logged (lifecycle_probe) and summarized into the step's detail field.
+#
+# In dry-run mode (PUSH=false), the transitions are staged but not
+# committed, so the chain has not actually finalized — skip the
+# verification. A --push run whose commit failed leaves the tree in exactly
+# that state, so it takes the same answer, recorded as a skipped step rather
+# than silently omitted. That is why the gate reads COMMIT_LANDED rather than
+# the commit block's own condition: a `lifecycle_post_verify` at ok is an
+# attestation that the chain reached its ready posture, and with no commit in
+# history the state it approved is gone at the next checkout.
+#
+# A failed PUSH is a different fact and does not suppress the verification: the
+# commit landed, so the chain IS finalized in local history and the check is
+# meaningful. Only publication failed, and the push step already records that.
+#
+# COMMIT_LANDED is true only inside the --push branch above, which itself
+# required a non-empty STAGED_FILES, so this gate implies both of the conditions
+# it replaced.
+
+verify_finalization() {
+    if [[ "$COMMIT_LANDED" == "true" ]]; then
+        if POST_VERIFY_ANCHOR=$(resolve_anchor); then
+            if ! lifecycle_probe "post" "$POST_VERIFY_ANCHOR"; then
+                ANY_FAILED=true
+                add_step "lifecycle_post_verify" "$POST_VERIFY_ANCHOR" "null" "failed" \
+                    "post-cascade lifecycle check failed in ready posture against $POST_VERIFY_ANCHOR: $(lifecycle_findings_summary "$LIFECYCLE_PROBE_OUTPUT")${L06_SUPPRESSED_DETAIL:+ ($L06_SUPPRESSED_DETAIL)}"
+            else
+                add_step "lifecycle_post_verify" "$POST_VERIFY_ANCHOR" "null" "ok" "$L06_SUPPRESSED_DETAIL"
+            fi
+        else
+            # Nothing the cascade recorded survived its own commit. Two shapes do
+            # that, and neither is itself a failure: a chain whose only upstream was
+            # a ROADMAP the deletion branch removed (Scenario 17), and a PLAN with no
+            # resolvable upstream whose only staged path is its own deletion
+            # (Scenario 24). Both put a path in the record and then delete it, so the
+            # commit happens and nothing is left to anchor on.
+            #
+            # ANY_FAILED is deliberately untouched: a run that failed for some other
+            # reason still reports partial, and a clean one-node run still reports
+            # skipped.
+            add_step "lifecycle_post_verify" "null" "null" "skipped" \
+                "no recorded chain document survived to verify against${L06_SUPPRESSED_DETAIL:+ ($L06_SUPPRESSED_DETAIL)}"
+        fi
+    elif [[ "$PUSH" == "true" ]] && [[ ${#STAGED_FILES[@]} -gt 0 ]]; then
+        # Deliberately the commit block's own gate, repeated: reaching this arm means
+        # that block RAN and its commit did not land, which is a different fact from
+        # never having tried. A run that never reached the commit block records no
+        # verification step at all, because there was no finalization to verify.
+        # ANY_FAILED is already true from the failed commit step, so this arm only
+        # records that nothing was verified and why.
+        add_step "lifecycle_post_verify" "null" "null" "skipped" \
+            "the finalization commit did not land, so the chain was not verified${L06_SUPPRESSED_DETAIL:+ ($L06_SUPPRESSED_DETAIL)}"
+    fi
+}
+
+# ── Emit result ────────────────────────────────────────────────────────────────
+#
+# cascade_status (the rule is stated in DESIGN-completion-cascade.md):
+#   partial   -- at least one step is `failed`. Every `failed` arm sets
+#               ANY_FAILED and no `skipped` arm does: finalize-chain refused or
+#               reported an error node or an unknown action, the ROADMAP
+#               feature was not found, a
+#               git rm (PLAN or ROADMAP) failed, the finalization commit or push
+#               failed, or the post-cascade verification failed. The pre-probe's
+#               L10 stop (outline steps left in a step plan) is the one failed
+#               arm that emits its verdict early and exits before this point.
+#               The cascade still RAN, so the script exits 0 -- a publish failure is neither
+#               a setup nor a precondition failure and does not belong in the
+#               exit code.
+#   skipped   -- nothing failed and finalize-chain reported only the PLAN's
+#               delete node (no upstream chain). The pre-probe no-op exits
+#               earlier with the same verdict.
+#   completed -- nothing failed and the chain held more than the PLAN. A
+#               completed run can still carry `skipped` steps: a ROADMAP
+#               whose schema isn't roadmap/v1 left as it was, a ROADMAP deletion
+#               deferred on an open or unreadable issue, or a verification with no
+#               surviving document to anchor on.
+# The script exits 0 whenever the cascade ran; exit 1 is reserved for the
+# setup/precondition failures handled above (before this point).
+
+emit_verdict() {
+    if [[ "$ANY_FAILED" == "true" ]]; then
+        emit_result "partial"
+    elif [[ "$CASCADE_SKIPPED" == "true" ]]; then
+        emit_result "skipped"
+    else
+        emit_result "completed"
+    fi
+}
+
+# resume_finalization <plan>: the PLAN is gone. When the commit that deleted it
+# is one this script made in this clone, push it, verify the chain and report,
+# as the run that made it would have; its steps come first, so a failure that
+# run found is still reported. Returns 1 when there is no such commit, and the
+# caller says the PLAN is missing. A PLAN still in HEAD was removed by hand or
+# by a run whose commit failed, so it isn't this case.
+resume_finalization() {
+    local plan="$1" sha dir f
+    ! git cat-file -e "HEAD:./$plan" 2>/dev/null || return 1
+    sha=$(git log -1 --format=%H -- "$plan" 2>/dev/null) || return 1
+    [[ -n "$sha" ]] && dir=$(finalization_dir) && [[ -f "$dir/$sha.json" ]] || return 1
+    jq -e '(.steps | type) == "array" and (.files | type) == "array"
+        and (.failed | type) == "boolean" and (.skipped | type) == "boolean"' "$dir/$sha.json" >/dev/null || return 1
+    log_info "$plan was already deleted by this cascade's commit $sha; pushing it and finishing"
+    STEPS_JSON=$(jq -r '[.steps[] | tojson] | join(",")' "$dir/$sha.json")
+    ANY_FAILED=$(jq -r .failed "$dir/$sha.json")
+    CASCADE_SKIPPED=$(jq -r .skipped "$dir/$sha.json")
+    while IFS= read -r f; do STAGED_FILES+=("$f"); done < <(jq -r '.files[]' "$dir/$sha.json")
+    COMMIT_LANDED=true
+    push_finalization
+    verify_finalization
+    emit_verdict
 }
 
 # ── Argument parsing ──────────────────────────────────────────────────────────
@@ -1001,6 +1448,7 @@ fi
 
 # Validate PLAN doc
 if [[ ! -f "$PLAN_DOC" ]]; then
+    if [[ "$PUSH" == "true" ]] && resume_finalization "$PLAN_DOC"; then exit 0; fi
     echo "{\"cascade_status\":\"skipped\",\"steps\":[],\"error\":\"PLAN doc not found: $PLAN_DOC\"}" >&2
     exit 1
 fi
@@ -1151,11 +1599,31 @@ if [[ "$FINALIZE_RC" -eq 0 ]]; then
         target=$(jq -r ".nodes[$i].path" <<< "$FINALIZE_OUT")
         new_path=$(jq -r ".nodes[$i].new_path // empty" <<< "$FINALIZE_OUT")
         note=$(jq -r ".nodes[$i].note // empty" <<< "$FINALIZE_OUT")
+        blocked=$(jq -r ".nodes[$i].blocked // false" <<< "$FINALIZE_OUT")
 
         # The effective on-disk path after this node (post-move for a DESIGN).
         effective_path="$target"
         if [[ -n "$new_path" ]]; then
             effective_path="$new_path"
+        fi
+
+        # A transition node the retirement guard blocked was left in place:
+        # nothing was applied to it, so the chain did not finalize. Its step is
+        # `failed`, for the reason the roadmap feature-not-found case above is
+        # (handle_roadmap's header): `failed` means the cascade was asked to do
+        # a step and could not, and recording a block as `skipped` would leave
+        # ANY_FAILED false, report `completed` for an unfinalized chain and let
+        # the PLAN deletion enter STAGED_FILES. Setting ANY_FAILED here, before
+        # Step 3, keeps that deletion out through the existing gate, and
+        # /execute's partial halt, which prints only `failed` steps, gets the
+        # blockers to show. scenario_push_blocked_design pins the same shape
+        # under --push.
+        step_status="ok"
+        step_detail="$note"
+        if [[ "$blocked" == "true" ]]; then
+            step_status="failed"
+            step_detail=$(blocked_node_detail "$i" "$note")
+            ANY_FAILED=true
         fi
 
         case "$action" in
@@ -1167,19 +1635,19 @@ if [[ "$FINALIZE_RC" -eq 0 ]]; then
                 STAGED_FILES+=("$effective_path")
                 CASCADE_DESIGN_PATH="$effective_path"
                 surface_node_note "$target" "$note"
-                add_step "transition_design" "$target" "$prev_path" "ok" "$note"
+                add_step "transition_design" "$target" "$prev_path" "$step_status" "$step_detail"
                 ;;
             transition_prd)
                 git add "$target" 2>/dev/null || true
                 STAGED_FILES+=("$target")
                 surface_node_note "$target" "$note"
-                add_step "transition_prd" "$target" "$prev_path" "ok" "$note"
+                add_step "transition_prd" "$target" "$prev_path" "$step_status" "$step_detail"
                 ;;
             transition_brief)
                 git add "$target" 2>/dev/null || true
                 STAGED_FILES+=("$target")
                 surface_node_note "$target" "$note"
-                add_step "transition_brief" "$target" "$prev_path" "ok" "$note"
+                add_step "transition_brief" "$target" "$prev_path" "$step_status" "$step_detail"
                 ;;
             roadmap_handoff)
                 # Record the node and run the handler AFTER the loop, not here.
@@ -1268,6 +1736,16 @@ else
         "attempted to git rm $PLAN_DOC but the operation failed"
 fi
 
+# A "skipped" cascade is one where finalize-chain reported only the PLAN delete
+# node (no upstream chain). Detect it from the successful report.
+CASCADE_SKIPPED=false
+if [[ "$FINALIZE_RC" -eq 0 ]]; then
+    fc_node_count=$(jq -r '.nodes | length' <<< "$FINALIZE_OUT")
+    if [[ "$fc_node_count" -eq 1 ]]; then
+        CASCADE_SKIPPED=true
+    fi
+fi
+
 # ── Step 4: Commit and push (if --push) ───────────────────────────────────────
 
 if [[ "$PUSH" == "true" ]] && [[ ${#STAGED_FILES[@]} -gt 0 ]]; then
@@ -1279,12 +1757,12 @@ if [[ "$PUSH" == "true" ]] && [[ ${#STAGED_FILES[@]} -gt 0 ]]; then
     # but not the "nothing to commit, working tree clean" message, which goes to
     # STDOUT and exits 1. Uncaptured, that would land ahead of emit_result and
     # the run's output would not parse as JSON at all -- so the capture, not
-    # `-q`, is what actually holds the contract for this call. `git push` writes
-    # to stderr in every case measured, success and failure alike, so for it the
-    # capture is about getting the failure text into the step's detail rather
-    # than about protecting stdout. Both commands' output is logged below on the
-    # success arm too, so capturing it hides nothing an operator could see
-    # before.
+    # `-q`, is what actually holds the contract for this call. `git push`
+    # (push_finalization) writes to stderr in every case measured, success and
+    # failure alike, so for it the capture is about getting the failure text
+    # into the step's detail rather than about protecting stdout. Both commands'
+    # output is logged on the success arm too, so capturing it hides nothing an
+    # operator could see before.
     #
     # The guard is the other half — under `set -euo pipefail` with no trap an
     # unguarded failure kills the script before emit_result and the caller gets
@@ -1317,30 +1795,12 @@ if [[ "$PUSH" == "true" ]] && [[ ${#STAGED_FILES[@]} -gt 0 ]]; then
         COMMIT_LANDED=true
         if [[ -n "$git_out" ]]; then log_info "git commit: $git_out"; fi
         add_step "commit" "null" "null" "ok" ""
+        # Before the push, so a run whose push fails can be finished by a
+        # second one (resume_finalization).
+        record_finalization
         # Only attempted once the commit landed; there is nothing to publish
         # otherwise, and a push here would report on whatever HEAD already was.
-        if ! git_out=$(git push 2>&1); then
-            ANY_FAILED=true
-            log_warn "git push failed: $git_out"
-            add_step "push" "null" "null" "failed" \
-                "the finalization commit landed locally but was not pushed: $(printf '%s' "${git_out:-git printed no diagnostic}" | tr '\n' ' ')"
-        else
-            if [[ -n "$git_out" ]]; then log_info "git push: $git_out"; fi
-            add_step "push" "null" "null" "ok" ""
-            # /execute's expected-head record, written by the push itself and
-            # only after it succeeded. Not a step: a missing record already
-            # makes the merge decision refuse (head-moved), so a failed write
-            # is logged rather than turned into a partial verdict.
-            if [[ -n "$SESSION" ]]; then
-                pushed_sha=$(git rev-parse HEAD || true)
-                if [[ "$pushed_sha" =~ ^[0-9a-f]{40}$ ]] \
-                    && printf '%s' "$pushed_sha" | koto context add "$SESSION" expected_head >/dev/null; then
-                    log_info "recorded expected_head $pushed_sha in session $SESSION"
-                else
-                    log_warn "pushed, but could not record expected_head in session $SESSION"
-                fi
-            fi
-        fi
+        push_finalization
     fi
 elif [[ "$PUSH" == "false" ]] && [[ ${#STAGED_FILES[@]} -gt 0 ]]; then
     log_info "Staged (dry run — pass --push to commit):"
@@ -1349,104 +1809,8 @@ elif [[ "$PUSH" == "false" ]] && [[ ${#STAGED_FILES[@]} -gt 0 ]]; then
     done
 fi
 
-# ── Post-cascade lifecycle verification ───────────────────────────────────────
-#
-# Run the chain-targeted check in ready posture AFTER the commit. We expect
-# a clean pass — the cascade should have pulled the chain to its
-# at-merge passing state (PLAN deleted, BRIEF/PRD Done, DESIGN Current).
-# Failure here is a cascade bug; the validator's structured findings are
-# logged (lifecycle_probe) and summarized into the step's detail field.
-#
-# In dry-run mode (PUSH=false), the transitions are staged but not
-# committed, so the chain has not actually finalized — skip the
-# verification. A --push run whose commit failed leaves the tree in exactly
-# that state, so it takes the same answer, recorded as a skipped step rather
-# than silently omitted. That is why the gate reads COMMIT_LANDED rather than
-# the commit block's own condition: a `lifecycle_post_verify` at ok is an
-# attestation that the chain reached its ready posture, and with no commit in
-# history the state it approved is gone at the next checkout.
-#
-# A failed PUSH is a different fact and does not suppress the verification: the
-# commit landed, so the chain IS finalized in local history and the check is
-# meaningful. Only publication failed, and the push step already records that.
-#
-# COMMIT_LANDED is true only inside the --push branch above, which itself
-# required a non-empty STAGED_FILES, so this gate implies both of the conditions
-# it replaced.
+# ── Steps 5 and 6: verify and report ──────────────────────────────────────────
 
-if [[ "$COMMIT_LANDED" == "true" ]]; then
-    if POST_VERIFY_ANCHOR=$(resolve_anchor); then
-        if ! lifecycle_probe "post" "$POST_VERIFY_ANCHOR"; then
-            ANY_FAILED=true
-            add_step "lifecycle_post_verify" "$POST_VERIFY_ANCHOR" "null" "failed" \
-                "post-cascade lifecycle check failed in ready posture against $POST_VERIFY_ANCHOR: $(lifecycle_findings_summary "$LIFECYCLE_PROBE_OUTPUT")${L06_SUPPRESSED_DETAIL:+ ($L06_SUPPRESSED_DETAIL)}"
-        else
-            add_step "lifecycle_post_verify" "$POST_VERIFY_ANCHOR" "null" "ok" "$L06_SUPPRESSED_DETAIL"
-        fi
-    else
-        # Nothing the cascade recorded survived its own commit. Two shapes do
-        # that, and neither is itself a failure: a chain whose only upstream was
-        # a ROADMAP the deletion branch removed (Scenario 17), and a PLAN with no
-        # resolvable upstream whose only staged path is its own deletion
-        # (Scenario 24). Both put a path in the record and then delete it, so the
-        # commit happens and nothing is left to anchor on.
-        #
-        # ANY_FAILED is deliberately untouched: a run that failed for some other
-        # reason still reports partial, and a clean one-node run still reports
-        # skipped.
-        add_step "lifecycle_post_verify" "null" "null" "skipped" \
-            "no recorded chain document survived to verify against${L06_SUPPRESSED_DETAIL:+ ($L06_SUPPRESSED_DETAIL)}"
-    fi
-elif [[ "$PUSH" == "true" ]] && [[ ${#STAGED_FILES[@]} -gt 0 ]]; then
-    # Deliberately the commit block's own gate, repeated: reaching this arm means
-    # that block RAN and its commit did not land, which is a different fact from
-    # never having tried. A run that never reached the commit block records no
-    # verification step at all, because there was no finalization to verify.
-    # ANY_FAILED is already true from the failed commit step, so this arm only
-    # records that nothing was verified and why.
-    add_step "lifecycle_post_verify" "null" "null" "skipped" \
-        "the finalization commit did not land, so the chain was not verified${L06_SUPPRESSED_DETAIL:+ ($L06_SUPPRESSED_DETAIL)}"
-fi
+verify_finalization
 
-# ── Emit result ────────────────────────────────────────────────────────────────
-#
-# cascade_status (the rule is stated in DESIGN-completion-cascade.md):
-#   partial   -- at least one step is `failed`. Every `failed` arm sets
-#               ANY_FAILED and no `skipped` arm does: finalize-chain refused or
-#               reported an error node or an unknown action, the ROADMAP
-#               feature was not found, a
-#               git rm (PLAN or ROADMAP) failed, the finalization commit or push
-#               failed, or the post-cascade verification failed. The pre-probe's
-#               L10 stop (outline steps left in a step plan) is the one failed
-#               arm that emits its verdict early and exits before this point.
-#               The cascade still RAN, so the script exits 0 -- a publish failure is neither
-#               a setup nor a precondition failure and does not belong in the
-#               exit code.
-#   skipped   -- nothing failed and finalize-chain reported only the PLAN's
-#               delete node (no upstream chain). The pre-probe no-op exits
-#               earlier with the same verdict.
-#   completed -- nothing failed and the chain held more than the PLAN. A
-#               completed run can still carry `skipped` steps: a ROADMAP
-#               whose schema isn't roadmap/v1 left as it was, a ROADMAP deletion
-#               deferred on an open issue, or a verification with no
-#               surviving document to anchor on.
-# The script exits 0 whenever the cascade ran; exit 1 is reserved for the
-# setup/precondition failures handled above (before this point).
-
-# A "skipped" cascade is one where finalize-chain reported only the PLAN delete
-# node (no upstream chain). Detect it from the successful report.
-CASCADE_SKIPPED=false
-if [[ "$FINALIZE_RC" -eq 0 ]]; then
-    fc_node_count=$(jq -r '.nodes | length' <<< "$FINALIZE_OUT")
-    if [[ "$fc_node_count" -eq 1 ]]; then
-        CASCADE_SKIPPED=true
-    fi
-fi
-
-if [[ "$ANY_FAILED" == "true" ]]; then
-    emit_result "partial"
-elif [[ "$CASCADE_SKIPPED" == "true" ]]; then
-    emit_result "skipped"
-else
-    emit_result "completed"
-fi
+emit_verdict

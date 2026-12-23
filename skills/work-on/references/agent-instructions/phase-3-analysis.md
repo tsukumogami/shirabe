@@ -3,12 +3,12 @@
 Phase 3 of the `/work-on` workflow produces an implementation plan
 from the issue and baseline. These instructions are followed by:
 
-- A general-purpose subagent dispatched by the main agent for the
+- A general-purpose subagent spawned by the main agent for the
   full-plan flow (issues labeled `bug`, `enhancement`, or `refactor`).
 - The main agent itself, inline, for the simplified-plan flow (issues
   labeled `docs`, `config`, `chore`, or `validation:simple`).
 
-The work and outputs are the same in both flows; only the dispatch
+The work and outputs are the same in both flows; only the spawn
 mechanism differs. Any reference to "the agent" below applies to
 whichever entity is running these instructions.
 
@@ -25,7 +25,7 @@ The plan needs:
   extension file)
 
 For full-plan delegation, the main agent passes this context to the
-subagent in the dispatch prompt. For simplified-plan inline, the main
+subagent in the spawn prompt. For simplified-plan inline, the main
 agent already has it from earlier phases.
 
 ## Output

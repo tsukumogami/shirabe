@@ -5,7 +5,7 @@
 # Proves: every check-state arm's code is in the table, and the word in the
 # arm's comment is the table's word for that code; no word is in the table
 # twice; every code in the table has
-# an arm, except the one the table documents as having none here; and, for each
+# an arm, except the two the table documents as having none; and, for each
 # group of states the table lists together, every state has an arm for every
 # word of its group, except the pairs listed below. That last check is what
 # catches a state whose script emits a verdict the template never routes, which
@@ -72,7 +72,7 @@ while IFS='	' read -r st c w; do
     elif [ "$w" != "$tw" ]; then echo "arm $st exit $c says [$w] but the table's word is $tw" >> "$T/bad"; fi
 done < "$T/arms"
 while IFS='	' read -r w c g; do
-    case "$w" in reconciled) continue ;; esac
+    case "$w" in reconciled|release-pending) continue ;; esac
     cut -f2 "$T/arms" | grep -qx "$c" || echo "code $c ($w) has no arm in any state" >> "$T/bad"
     [ -n "$g" ] || continue
     for st in $(printf '%s' "$g" | tr ',' ' '); do
@@ -94,6 +94,13 @@ sed 's/^    reconciled) exit 140 ;;$/    reconciled) exit 140 ;; pick) exit 141 
 table "$T/dup.sh" > "$T/dup.table"
 [ "$(dups "$T/dup.table")" = pick ] && ok "the duplicate check catches a word listed twice" \
     || bad "the duplicate check catches a word listed twice" "$(dups "$T/dup.table")"
+# A director's land check that finds no standing call: uncalled is 86, and
+# land's arm for it goes to align_call, never to rebrief.
+eq_arm=$(awk -F'\t' '$1 == "uncalled" { print $2 }' "$T/table")
+[ "$eq_arm" = 86 ] && grep -qx 'land	86	uncalled' "$T/arms" \
+    && awk '/^  land:$/ { s = 1 } s && /^  [a-z_]+:$/ && !/^  land:$/ { exit } s && /target: align_call/ { t = 1 } s && t && /exit_code: 86/ { f = 1; exit } END { exit !f }' "$TPL" \
+    && ok "uncalled is exit 86, and land's arm for it goes to align_call" \
+    || bad "uncalled is exit 86, and land's arm for it goes to align_call" "table code [$eq_arm]; $(grep '86' "$T/arms")"
 grep -q 'waiting|land-blocked)' "$V" && grep -q 'exit 4 ;;' "$V" && ok "a verdict that holds the state by design exits 4" || bad "a verdict that holds the state by design exits 4"
 grep -q 'unknown verdict word' "$V" && ok "an unknown word exits 3 and names itself" || bad "an unknown word exits 3 and names itself"
 

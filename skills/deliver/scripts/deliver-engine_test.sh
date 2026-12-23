@@ -8,7 +8,7 @@
 # single state whose evidence becomes its terminal result, so a case can make
 # a child promote any payload it needs. They attach to this run's legs with
 # `koto init --koto-leg`, exactly as /scope and /execute do. The re-checks run for real
-# (deliver-probe.sh, owned-pr.sh, publish-scoping-pr.sh --verify,
+# (deliver-probe.sh, held-own.sh, publish-scoping-pr.sh --verify,
 # merge-verdict.sh --confirm) against real git with a local bare origin and
 # the gh stand-in in testdata/gh.
 #
@@ -47,6 +47,8 @@
 #     deliver:worktree-isolated naming both repositories, with /execute never
 #     started; a single-repo PLAN there goes on to execute_run
 #   - /scope stopping early (scope-ended-early naming which), its errors, an
+#     /execute's waiting outcome forwarded through done_stopped with its question
+#     and next=/deliver <topic>, never deliver:child-outcome,
 #     unrecognised outcome (deliver:child-outcome), the multi-pr hand-off with
 #     no /execute leg bound, the interactive confirmation (stop and proceed),
 #     /execute's pauses and errors, an abandoned request
@@ -94,11 +96,10 @@ REPO_ROOT=$(cd "$HERE/../../.." && pwd)
 TEMPLATE="$REPO_ROOT/skills/deliver/koto-templates/deliver.md"
 
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine-backed cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine-backed cases did not run"
 done
 if ! koto init --help 2>/dev/null | grep -q -- '--koto-leg'; then
-    echo "SKIP: this koto predates --koto-leg -- no case ran"
-    exit 0
+    suite_skip "this koto predates --koto-leg -- no case ran"
 fi
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -236,6 +237,27 @@ if section "execute" "the handover to /execute"; then
     start auto && to_execute_run
     START_EXTRA=()
     eq "a single-pr PLAN ignores --store: none" none "$(handover_line)"
+    # With held pull requests on, the setting reaches koto's cleared command
+    # environment (pass_env) and the run's fleet id goes to /execute.
+    HANDED_FLEET=0123456789abcdef0123456789abcdef
+    export SHIRABE_HELD_PR=on
+    for pair in "hand-held-single single-pr" "hand-held-coord coordinated"; do
+        fixture "${pair% *}" "${pair#* }"
+        start auto
+        printf '%s' "$HANDED_FLEET" | k context add "deliver-$TOPIC" fleet_id >/dev/null 2>&1
+        (cd "$R" && bash "$REPO_ROOT/skills/execute/scripts/held/held-record.sh" --repo acme/widgets --pr "$URL" \
+            --branch "docs/$TOPIC" --session "deliver-$TOPIC") >/dev/null 2>"$T/record.err" \
+            || fail "$TOPIC: the fleet records its pull request" "$(cat "$T/record.err")"
+        to_execute_run
+        [ "$(state)" = execute_run ] && pass "$TOPIC: at execute_run with held pull requests on" \
+            || fail "$TOPIC: at execute_run with held pull requests on" "at $(state): $(head -c 1500 "$T/next.json")"
+        if [ "$TOPIC" = hand-held-single ]; then
+            eq "held on, a single-pr PLAN: the handover is the run's fleet" "--fleet $HANDED_FLEET" "$(handover_line)"
+        else
+            eq "held on, a coordinated PLAN: the fleet follows --coordination-pr" "--coordination-pr https://github.com/acme/widgets/pull/42 --fleet $HANDED_FLEET" "$(handover_line)"
+        fi
+    done
+    unset SHIRABE_HELD_PR
 fi
 
 if section "execute" "a session isolated in one repository's worktree"; then
@@ -476,6 +498,15 @@ if section "scope" "/scope's other outcomes"; then
         expect "/scope ended at $which" done_stopped outcome=scope-ended-early "reason=$which"
     done
 
+    fixture scope-waiting single-pr
+    start auto
+    child scope '{"outcome":"waiting","intent":"continue","question":"q1-aaaa/000000000001"}'
+    tick
+    expect "/scope waiting on its question" done_stopped outcome=waiting reason=waiting "question=q1-aaaa/000000000001" "next=/deliver scope-waiting"
+    eq "scope-waiting: no pr is relayed" "" "$(result pr)"
+    eq "scope-waiting: never read as a child-outcome error" "" "$(result step | grep -x 'deliver:child-outcome')"
+    if k request get "$REQ" | jq -e '.legs.execute.bound_child == null' >/dev/null; then pass "scope-waiting: /execute never started"; else fail "scope-waiting: /execute never started"; fi
+
     fixture scope-error single-pr
     start auto
     child scope '{"outcome":"error","step":"scope:push"}'
@@ -523,6 +554,13 @@ if section "execute" "/execute's other outcomes"; then
         tick
         expect "/execute paused ($which)" done_stopped "outcome=$which" "pr=$URL" "resume=/execute docs/plans/PLAN-$TOPIC.md --merge"
     done
+
+    fixture exec-waiting single-pr
+    start auto && to_execute_run
+    child execute '{"outcome":"waiting","step":"execute:waiting","reason":"open-questions","question":"q1-aaaa/000000000001 q2-bbbb/000000000002"}'
+    tick
+    expect "/execute waiting on its questions" done_stopped outcome=waiting "question=q1-aaaa/000000000001 q2-bbbb/000000000002" "next=/deliver exec-waiting"
+    eq "exec-waiting: never read as a child-outcome error" "" "$(result step | grep -x 'deliver:child-outcome')"
 
     fixture exec-error single-pr
     start auto && to_execute_run

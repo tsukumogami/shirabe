@@ -60,6 +60,42 @@
 # resolves, and when <head> is itself on the default branch (the merge-base
 # is <head>, so nothing would be left to classify). Always returns 0.
 #
+# When the base stays <base> because it isn't an ancestor of that merge-base,
+# a merge of main still brings main's tests into the diff, so
+# test_classify_unit drops each row whose file <head> holds exactly as the
+# merge-base does and that main changed after the branch left it (its blob at
+# the merge-base differs from the one at the merge-base of <base> and the
+# merge-base). A test the branch also changed keeps its row, and so does a
+# unit's revert of an earlier edit to main's content, since main didn't
+# change that file. A unit edit identical to main's own is dropped with it.
+#
+# And two for the readers that show an edited test's hunks to a reviewer:
+#
+#   test_hunks <base> <head> <path>
+#
+# prints the path's diff from <base> to <head> (`git diff -M`), with a
+# rename's old path in the pathspec too, so it shows as the rename it is.
+#
+#   test_hunks_cut <base> <head> <paths-file>
+#
+# prints, one per line, each path of <paths-file> (one per line, in order)
+# whose hunks don't fit: each path's test_hunks is counted in turn against
+# TEST_HUNKS_CAP bytes (40960 unless set), and a path whose hunks would cross
+# it is cut, its bytes not counted, and the next path tried. A packet shows
+# the hunks of every path not printed and names every printed one as cut;
+# panel-scope.sh --record asks the same question, so a judgment of a cut item
+# counts only when its seat cited reading the file. Always returns 0.
+#
+# The comparison with the red's record is a function of its own:
+#
+#   test_classify_red_changed <head> <red-record-file>
+#
+# prints `<path>\t<blob at head, or deleted>` for each reproducing test and
+# harness file whose blob at <head> differs from the one the red recorded.
+# Nothing for an empty or absent record. Returns 0, or 2 when the record
+# doesn't parse. review-level.sh reads it as the `red_test_edited` fact: a
+# fix's own reproducing test rewritten after its red.
+#
 # Callers: skills/work-on/scripts/red-first.sh, for the tests a red copies onto
 # the base; skills/work-on/scripts/test-change.sh (the hold),
 # skills/work-on/scripts/review-level.sh (the `tests_edited` floor),
@@ -195,8 +231,10 @@ test_classify() {
     return 0
 }
 
-test_classify_base() {
-    local base="$1" head="$2" ref="" mb
+# _tc_default_ref prints the default branch's ref: origin's HEAD, else
+# origin/main, else a local main; nothing when none resolves.
+_tc_default_ref() {
+    local ref
     ref=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || ref=""
     if [ -z "$ref" ]; then
         if git rev-parse -q --verify refs/remotes/origin/main >/dev/null 2>&1; then
@@ -205,6 +243,50 @@ test_classify_base() {
             ref=refs/heads/main
         fi
     fi
+    [ -z "$ref" ] || printf '%s\n' "$ref"
+}
+
+# _tc_blob <commit> <path> prints the path's blob id at the commit, or
+# `absent` when the commit doesn't have it.
+_tc_blob() {
+    git rev-parse -q --verify "$1:$2" 2>/dev/null || printf 'absent\n'
+}
+
+# _tc_main_only <base> <head> <rows> drops, from the rows file, every row
+# whose test the default branch brought in through a merge after a base that
+# isn't on the default branch: the path's blob at <head> equals its blob at
+# the merge-base of <head> and the default branch, and that differs from its
+# blob at the merge-base of <base> and that merge-base. Changes nothing when
+# the default branch doesn't resolve, <head> is on it, <base> is an ancestor
+# of the merge-base (test_classify_base moved the base already), or <base>
+# and the merge-base share no history.
+_tc_main_only() {
+    local base="$1" head="$2" rows="$3" ref mb fork tab line p
+    tab=$(printf '\t')
+    ref=$(_tc_default_ref)
+    [ -n "$ref" ] || return 0
+    head=$(git rev-parse -q --verify "$head^{commit}" 2>/dev/null) || return 0
+    mb=$(git merge-base "$head" "$ref" 2>/dev/null) || return 0
+    [ -n "$mb" ] && [ "$mb" != "$head" ] || return 0
+    ! git merge-base --is-ancestor "$base" "$mb" 2>/dev/null || return 0
+    fork=$(git merge-base "$base" "$mb" 2>/dev/null) || return 0
+    [ -n "$fork" ] || return 0
+    : > "$rows.kept"
+    while IFS= read -r line; do
+        p=${line#*"$tab"}
+        p=${p%%"$tab"*}
+        if [ "$(_tc_blob "$head" "$p")" = "$(_tc_blob "$mb" "$p")" ] \
+            && [ "$(_tc_blob "$mb" "$p")" != "$(_tc_blob "$fork" "$p")" ]; then
+            continue
+        fi
+        printf '%s\n' "$line" >> "$rows.kept"
+    done < "$rows"
+    mv "$rows.kept" "$rows"
+}
+
+test_classify_base() {
+    local base="$1" head="$2" ref mb
+    ref=$(_tc_default_ref)
     head=$(git rev-parse -q --verify "$head^{commit}" 2>/dev/null) || head=""
     if [ -n "$ref" ] && [ -n "$head" ] && mb=$(git merge-base "$head" "$ref" 2>/dev/null) && [ -n "$mb" ] \
         && [ "$mb" != "$head" ] && git merge-base --is-ancestor "$base" "$mb" 2>/dev/null; then
@@ -215,8 +297,30 @@ test_classify_base() {
     return 0
 }
 
+test_classify_red_changed() {
+    local head="$1" record="$2" tab p b cur list
+    tab=$(printf '\t')
+    [ -s "$record" ] || return 0
+    list=$(mktemp "${TMPDIR:-/tmp}/test-classify.XXXXXX") || { echo "test-classify: could not create a temporary file" >&2; return 2; }
+    if ! jq -r 'if type != "object" then error("not an object") else . end
+                | (.red // {}) | ((.tests // []) + (.harness // []))[] | "\(.path)\t\(.blob)"' \
+            "$record" > "$list" 2>/dev/null; then
+        rm -f "$list"
+        echo "test-classify: the red record does not parse" >&2
+        return 2
+    fi
+    while IFS="$tab" read -r p b; do
+        [ -n "$p" ] || continue
+        cur=$(git rev-parse -q --verify "$head:$p" 2>/dev/null) || cur=deleted
+        [ "$cur" != "$b" ] || continue
+        printf '%s\t%s\n' "$p" "$cur"
+    done < "$list"
+    rm -f "$list"
+    return 0
+}
+
 test_classify_unit() {
-    local base="$1" head="$2" rules="$3" record="${4:-}" w tab p b cur rc
+    local base="$1" head="$2" rules="$3" record="${4:-}" w tab p cur rc
     tab=$(printf '\t')
     git cat-file -e "$base^{commit}" 2>/dev/null && base=$(test_classify_base "$base" "$head")
     w=$(mktemp -d "${TMPDIR:-/tmp}/test-classify.XXXXXX") || { echo "test-classify: could not create a temporary directory" >&2; return 2; }
@@ -226,18 +330,14 @@ test_classify_unit() {
         rm -rf "$w"
         return "$rc"
     fi
+    _tc_main_only "$base" "$head" "$w/rows"
     if [ -n "$record" ] && [ -s "$record" ]; then
-        if ! jq -r 'if type != "object" then error("not an object") else . end
-                    | (.red // {}) | ((.tests // []) + (.harness // []))[] | "\(.path)\t\(.blob)"' \
-                "$record" > "$w/red" 2>/dev/null; then
+        if ! test_classify_red_changed "$head" "$record" > "$w/red"; then
             rm -rf "$w"
-            echo "test-classify: the red record does not parse" >&2
             return 2
         fi
-        while IFS="$tab" read -r p b; do
+        while IFS="$tab" read -r p cur; do
             [ -n "$p" ] || continue
-            cur=$(git rev-parse -q --verify "$head:$p" 2>/dev/null) || cur=deleted
-            [ "$cur" != "$b" ] || continue
             if awk -F '\t' -v p="$p" '$2 == p { f = 1 } END { exit !f }' "$w/rows"; then
                 awk -F '\t' -v OFS='\t' -v p="$p" '$2 == p { $1 = "edited" } { print }' "$w/rows" > "$w/rows.next"
                 mv "$w/rows.next" "$w/rows"
@@ -248,5 +348,33 @@ test_classify_unit() {
     fi
     cat "$w/rows"
     rm -rf "$w"
+    return 0
+}
+
+TEST_HUNKS_CAP=${TEST_HUNKS_CAP:-40960}
+
+test_hunks() {
+    local base="$1" head="$2" path="$3" old
+    old=$(git diff --name-status -M "$base" "$head" 2>/dev/null \
+        | awk -F '\t' -v p="$path" '$1 ~ /^R/ && $3 == p { print $2; exit }')
+    if [ -n "$old" ]; then
+        git diff -M "$base" "$head" -- "$old" "$path"
+    else
+        git diff -M "$base" "$head" -- "$path"
+    fi
+}
+
+test_hunks_cut() {
+    local base="$1" head="$2" list="$3" path n used=0
+    [ -f "$list" ] || return 0
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        n=$(test_hunks "$base" "$head" "$path" 2>/dev/null | LC_ALL=C wc -c | tr -d '[:space:]')
+        if [ $((used + ${n:-0})) -gt "$TEST_HUNKS_CAP" ]; then
+            printf '%s\n' "$path"
+        else
+            used=$((used + ${n:-0}))
+        fi
+    done < "$list"
     return 0
 }

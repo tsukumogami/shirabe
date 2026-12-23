@@ -13,7 +13,7 @@
 #       (niwa cuts the session slug at 40 anyway).
 #
 #   dc_invocation <brief-input-file> [<return-path>]
-#       Prints the worker's invocation: `/shirabe:<entry> <positional>
+#       Prints the worker's invocation: `/shirabe:<entry> <scope>
 #       [--role <role>] [--role-change-by <role_change_by>
 #       --role-change-source dispatcher] <run_mode flags> <entry_args
 #       flags>`, then `--review-floor=<x>` and
@@ -27,7 +27,10 @@
 #       on a coordinate brief (docs/designs/DESIGN-coordinator-named-roles.md,
 #       Decision 2), so the invocation line is a coordinator brief's one role
 #       line and the dispatch prompt carries the same setting. Neither is in
-#       the holding's mode.
+#       the holding's mode. <scope> is the positional, or on a discipline
+#       run's successor brief its four scope tokens, `--discipline <name>
+#       --host <owner/repo>` (DC_JQ_SCOPE_N), so `--role` follows the whole
+#       scope group.
 #
 #   dc_opener <brief-input-file>
 #       Prints, tab-separated, how a message-path worker records the
@@ -39,13 +42,20 @@
 #                it), `skill-session.sh open <entry> <topic>` for /explore,
 #                /decision and /release (`<topic>` the one the entry point
 #                derives)
-#         link   link-dispatcher.sh `<session>`, run once the entry point has
-#                opened its session (`<session>` that session), for /scope,
-#                /deliver, /execute and /work-on, whose openers take a
-#                dispatcher only through a request leg
+#       Every other entry point (/scope, /deliver, /execute, /work-on and
+#       the planning skills) prints nothing and returns 0: koto records the
+#       dispatcher on the session's anchor when it opens, from the name the
+#       koto-skills start hook exports, so the worker records nothing. Their
+#       briefs once carried a link-dispatcher.sh step; the script stays for
+#       briefs already in flight.
 #       The commands start from "${CLAUDE_PLUGIN_ROOT}", as the skills' own
-#       commands do. Returns 1 when dispatcher_session isn't a koto session
-#       name, which render-brief.sh refuses first.
+#       commands do. Returns 1 when an open entry point's dispatcher_session
+#       isn't a koto session name, which render-brief.sh refuses first.
+#
+#   dc_opener_takes_dispatcher <entry_point>
+#       0 for an entry point whose own opener takes --dispatched-by
+#       (/coordinate, /explore, /decision, /release), the ones dc_opener
+#       prints an open row for; 1 otherwise.
 #
 #   dc_mode <brief-input-file>
 #       Prints the flags part of the invocation (run_mode, then entry_args
@@ -81,6 +91,84 @@
 #       writes its listing row there as one JSON object (its dispatch_id is
 #       the worker's niwa dispatch id), from the same read; a row that can't
 #       be written leaves no file and changes nothing else.
+#
+#   dc_successor_settle <session> <workspace-root>
+#       Settles the run's Run `successor` row against niwa's listing, before
+#       dispatch-worker.sh --successor decides anything from it. A
+#       `dispatching` row whose session the listing shows is written
+#       `dispatched` (the launch ran and its confirm never did), and a
+#       `dispatched` row whose session a listing that was read doesn't show
+#       is written `stranded`. Every other row is left as it stands: no row,
+#       `dispatch-failed`, `stranded`, a `dispatching` row nothing lists
+#       (its launch may never have run) and a listed `dispatched` row. The
+#       listing is read only for a `dispatching` or `dispatched` row, through
+#       dc_find_session, and a listing that can't be read writes nothing:
+#       `stranded` is never written from a failed read. Each write is
+#       state-stored-set.sh --successor (DC_RECORD_STATE), set by
+#       <session>. Prints one line, tab-separated: the row's value as it
+#       stands afterwards (as read when nothing was written, empty for no
+#       row), then the listed session's name (empty when none is listed or
+#       the listing wasn't read). Returns 0 settled or nothing to settle,
+#       the writer's 14 (the row written, its entry not posted) counted as
+#       settled with its line on stderr; 3 the listing can't be read,
+#       nothing written; 2 the row can't be read, printing nothing; and the
+#       writer's own code when it refuses a write, the row printed as read.
+#
+#       A row it strands, or finds stranded, also goes through
+#       dc_successor_unkeep.
+#
+#   dc_successor_unkeep <session>
+#       Drops what the run's context keeps about its successor
+#       (coord/successor_id, coord/successor, the hand-over's deadline,
+#       DC_HANDOVER_KEY, and coord/successor_late), so a later close doesn't
+#       name a successor that is gone. Returns 1 when a key couldn't be
+#       dropped.
+#
+#   dc_successor_late <session>
+#       The successor didn't come in time, but may still: moves its id from
+#       coord/successor_id to coord/successor_late and drops coord/successor.
+#       The run's own close then answers closed or stopped, not handed_over,
+#       while a successor that does come can still take the run over as long
+#       as the run hasn't ended (coordinate-open.sh, handed_here). The new key
+#       is written before the old ones are dropped, so one cut short names the
+#       successor in both and the next call finishes it. Nothing to move is
+#       not a failure. Returns 2 when koto refuses a read or a write.
+#
+#   dc_handover_arm <session>
+#   dc_handover_by <session>
+#       The hand-over's deadline, in the run's own context so that it
+#       outlives the session's processes: arm writes it, DC_HANDOVER_SECS
+#       (SHIRABE_HANDOVER_BOUND_SECS, default 1800) from now in epoch seconds,
+#       and returns 2 when koto refuses the write; by prints it, or nothing
+#       when none is set, and returns 2 when it can't be read. wait-watch.sh
+#       ends its wait at the deadline and handover-settle.sh acts on it.
+#
+#   dc_lock_take <file>
+#       Takes the lock file, writing this process's pid in it. One whose
+#       owner's pid no longer runs is taken over, and so is one with no pid
+#       once it is over a minute old (its owner died between creating it and
+#       writing), and one whose pid is now a process that started after the
+#       lock was written (a reused pid). Returns 1 when a live process holds
+#       it, with the pid, when one could be read, in DC_LOCK_OWNER. The caller
+#       removes the file.
+#
+#   dc_successor_pending_msg <run> <row> <listed|unlisted|unread> [<session>]
+#       Prints the one sentence that says what a pending Run `successor` row
+#       means and what to run: dispatch-worker.sh --successor's exit 12
+#       prints it after `a successor is pending: `, and the reconcile
+#       report's `Successor pending: ` line ends in it, so the two can't
+#       disagree. <row> is the row's value (`<status> <topic> <date>`), and
+#       the listing state says what niwa's listing showed: its session
+#       listed (named by <session>), not listed, or not read. An unread
+#       listing never reads as a live successor: for either status the
+#       sentence says whether its session is live isn't known. A listed row
+#       names its session; an unlisted `dispatching` row names the
+#       `--successor` command and topic to run again; an unlisted
+#       `dispatched` row (its stranding write refused) says it settles to
+#       stranded once the record takes the write. Reads
+#       nothing. Returns 1, printing nothing, for a row that isn't
+#       `dispatching` or `dispatched` (no successor is pending), an unknown
+#       listing state, or `listed` with no session.
 #
 #   dc_scope_slug <session>
 #       Prints the scope slug a coordinator run's session name carries
@@ -162,18 +250,43 @@
 #   A leg key is {request, leg, topic, state, templates, inputs}, and as they
 #   become known child (the bound session's name as koto reported it), result
 #   (koto's result for the leg, once read), new_request (a re-leg's new
-#   request) and from (the request a re-legged key replaced). templates and
+#   request), from (the request a re-legged key replaced) and rebriefed (the
+#   UTC time a --rebrief moved its holding to the message path; the land
+#   step then reads the round in child, board-lib.sh bl_rebriefed_round),
+#   opened (the UTC time dispatch-worker.sh opened the leg), and the
+#   launched worker's identity: harness_id (the id niwa's `Dispatched
+#   session` line named) and dispatch_id (niwa's dispatch id, kept for audit
+#   only; nothing compares it). dispatch-worker.sh writes both at its
+#   confirm, each only when it matches DC_RE_HARNESS_ID or
+#   DC_RE_DISPATCH_ID, and rebind copies them to the new key when the same
+#   worker moves to a new leg. No niwa caller key, nor a hash of one, is
+#   ever written to a leg key. origin_answer (accept or refuse) is the
+#   owner's answer to a leg result origin-hold.sh held because its origin
+#   wasn't confirmed (shirabe#2682); dispatch-worker.sh --releg replaces a
+#   leg holding a promoted result only when it reads refuse.
+#   templates and
 #   inputs are the leg's declaration at dispatch. state is one of:
 #     open           dispatched on this leg; no result read yet
 #     taken          wait-target.sh read its result, kept beside it
 #     spent          it ended with no result its worker promoted, or no
 #                    holding was ever written naming it
 #     replaced       a new leg replaced it on this host (--releg, an
-#                    execution sent)
+#                    execution sent, a re-dispatch of its topic once its
+#                    request is no longer open)
 #     releg-pending  an import's re-leg opened new_request and hasn't finished
 #     relegged       the re-leg finished: the holding names new_request
 #     unwatchable    after an import its worker can't be watched from this
 #                    host, and the holding reports by message
+#
+#   dc_leg_field <key-json> child|rebriefed|opened|harness_id|dispatch_id|origin_answer [<value>]
+#       The one accessor for those six fields of a leg key: every script
+#       that reads or writes them goes through it, so a field renamed here
+#       is renamed for its writers and readers at once, and a caller that
+#       names a field this doesn't know is refused on stderr (return 2)
+#       rather than reading an empty value. With no value it prints the
+#       field, or nothing when it isn't set; with one it prints the key with
+#       the field set. Returns 0, or 2 for an unknown field, a key that
+#       isn't a JSON object, or a field that isn't a string.
 #
 #   dc_record_list <session>
 #       Prints every holding row as one JSON array, in record order. Returns
@@ -249,6 +362,17 @@
 #       JSON, reads `working` or reads anything else. A caller about to
 #       remove a job refuses on 1; a wrong answer here only refuses.
 #
+#   DC_JQ_IN_DIR
+#       A jq definition, `in_dir($p)`: true when the input, a job's `cwd`
+#       from `claude agents --json --all`, is the directory $p or lies below
+#       it ($p followed by `/`), so a sibling that only shares $p as a string
+#       prefix (`<p>-other`) is not in it. A cwd that is missing or not a
+#       string is in no directory. Prepend it to a filter:
+#       `jq --arg p "$IPATH" "$DC_JQ_IN_DIR"'[.[] | select(.cwd | in_dir($p))]'`.
+#       The teardown seal and pass both find a worker's job with it, so a job
+#       resumed from one of its instance's worktrees is the instance's job
+#       (shirabe#1243), and the two can't disagree about which job that is.
+#
 #   dc_claude_job <claude-home> <claude-session-id> [<session-name>]
 #       Prints the id of the Claude Code job on this host whose
 #       <claude-home>/jobs/<id>/state.json names the Claude session by its
@@ -261,13 +385,26 @@
 #       messaging address. Returns 0; 1 when no job names the session or its
 #       name isn't a session name.
 #
+#   dc_job_row <job-id>
+#       Prints the job's row from `claude agents --json --all` as compact
+#       JSON, for dc_job_finished, or `{}` when the listing has no row for
+#       the job, and returns 0. Returns 2, printing nothing, when the
+#       listing can't be read: the call exits non-zero, runs past its
+#       10-second deadline, or prints something other than a JSON array.
+#       That is a failed read, never an empty row (shirabe#2134).
+#       DC_CLAUDE_CLI (else CLAUDE_CLI, else `claude`) names the CLI.
+#
 #   dc_session_live <koto-session> <claude-session-id> <session-name>
 #       The liveness probe: 0 when the koto session is live by the
 #       coordinator's definition, 1 when it isn't, printing why either way; 2
-#       when its log can't be read. Live is: not finished or cancelled in
+#       when its log can't be read, or when its job's state file reads
+#       finished but dc_job_row can't read the listing that would show its
+#       pid (shirabe#2134). Live is: not finished or cancelled in
 #       koto, and either a running Claude job on this host for the Claude
 #       session that drives it (its job found by dc_claude_job, by id or by
-#       name, and dc_job_finished saying it isn't finished), or, when no job
+#       name, and dc_job_finished, given the job's dc_job_row, saying it isn't
+#       finished: a worker that ended its turn has a state file reading done
+#       while its listing row shows its live pid, shirabe#1594), or, when no job
 #       for it can be seen from here, a koto event in its log within the last
 #       10 minutes (600 seconds), koto's own session_imported aside (an
 #       import's copy gets one that no driver wrote). Either argument after the koto session may
@@ -296,9 +433,7 @@
 #     transition in the run log): 8 from dispatch-worker.sh, 10 from
 #     wait-target.sh, 2 from the gates that read the record
 #     (holding-recorded.sh, report-source.sh), which fold every read failure
-#     into 2. teardown-verdict.sh reads no record: its gate mode's 2 is an
-#     error verdict or a read that failed, 3 a seal that doesn't hold, and
-#     its read mode's 4 a directed transition since the seal
+#     into 2
 #     usage: 2, except wait-target.sh (64), whose 0/1/2 are taken
 
 DC_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -313,6 +448,16 @@ DC_RE_REQ='^[a-z0-9_][a-z0-9_-]{0,63}$'
 DC_RE_LEG='^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$'
 # A koto session name, as a leg's bound child is recorded.
 DC_RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+# A launched worker's identity, as its leg key keeps it (shirabe#2678): the
+# harness id niwa's `Dispatched session` line names, a Claude Code session
+# id (8 to 64 lowercase hex digits and dashes, which a UUID fits; the shape
+# is this script's own, since the cost capture applies none), and niwa's dispatch id from its listing row. A value
+# that doesn't match is kept as absent.
+DC_RE_HARNESS_ID='^[0-9a-f][0-9a-f-]{7,63}$'
+DC_HANDOVER_KEY=coord/handover_by
+DC_HANDOVER_SECS=${SHIRABE_HANDOVER_BOUND_SECS:-1800}
+[[ $DC_HANDOVER_SECS =~ ^[1-9][0-9]{0,8}$ ]] || DC_HANDOVER_SECS=1800
+DC_RE_DISPATCH_ID='^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
 # A coordinator run's session name, its scope slug captured.
 DC_RE_COORD_SLUG='^coordinate-([a-z0-9-]+)-[0-9]{8}T[0-9]{6}Z$'
 DC_ENTRY_POINTS="${DC_ENTRY_POINTS:-$DC_HERE/../references/entry-points.tsv}"
@@ -366,8 +511,24 @@ dc_unit_matches() {
     grep -Fxq -- "$1" <<<"$forms"
 }
 
+# dc_niwa_slug <topic>: the slug niwa makes of a dispatch name: lowercase,
+# every run of other characters one `_`, no `_` at either end, cut to 40
+# characters with a trailing `_` the cut leaves trimmed. A topic in its own
+# grammar (lowercase letters, digits and `-`) is slugged with builtins, since
+# every dispatch-worker.sh call slugs its topic; anything else goes through
+# the same rules in tr and sed.
 dc_niwa_slug() {
     local s
+    if [[ $1 =~ ^[a-z0-9-]*$ ]]; then
+        s=${1//-/_}
+        while [[ $s == *__* ]]; do s=${s//__/_}; done
+        s=${s#_}
+        s=${s%_}
+        s=${s:0:40}
+        s=${s%_}
+        printf '%s\n' "$s"
+        return 0
+    fi
     s=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9][^a-z0-9]*/_/g' -e 's/^_*//' -e 's/_*$//')
     s=$(printf '%s' "$s" | cut -c1-40 | sed -e 's/_*$//')
     printf '%s\n' "$s"
@@ -387,14 +548,24 @@ dc_session_matches() {
 DC_JQ_TOKENS='
     ([.entry_args[0]] + ((.run_mode // "") | split(" ") | map(select(. != ""))) + (.entry_args[1:]))'
 
+# DC_JQ_SCOPE_N binds $n, how many leading entry_args tokens are the scope:
+# four for a discipline run's successor (`successor` set, entry point
+# coordinate, first token --discipline: --discipline <name> --host
+# <owner/repo>, the shape render-brief.sh admits), one, the positional,
+# otherwise. A holding's mode (dc_mode) never sees four: no holding is
+# written for a successor.
+DC_JQ_SCOPE_N='
+    (if .successor == true and .entry_point == "coordinate" and ((.entry_args | type) == "array")
+        and ((.entry_args[0] // "") == "--discipline") then 4 else 1 end) as $n'
+
 dc_mode() {
     jq -r "$DC_JQ_TOKENS"' | .[1:] | join(" ")' "$1"
 }
 
 dc_invocation() {
     local inv
-    inv=$(jq -r "$DC_JQ_TOKENS"' as $t
-        | ($t[0] | if test("\\s") then "\"" + . + "\"" else . end) as $pos
+    inv=$(jq -r "$DC_JQ_SCOPE_N"' | (.entry_args[0:$n] | map(if test("\\s") then "\"" + . + "\"" else . end)) as $scope
+        | (((.run_mode // "") | split(" ") | map(select(. != ""))) + .entry_args[$n:]) as $flags
         | (if (.review_level | type) == "object" then
              ([ (.review_level.floor // empty | strings | "--review-floor=" + .),
                 (.review_level.ceiling // empty | strings | "--review-ceiling=" + .) ])
@@ -402,7 +573,7 @@ dc_invocation() {
         | (if (.role | type) == "string" and .role != "" then ["--role", .role] else [] end) as $role
         | (if (.role_change_by | type) == "string" and .role_change_by != ""
              then ["--role-change-by", .role_change_by, "--role-change-source", "dispatcher"] else [] end) as $change
-        | "/shirabe:" + .entry_point + " " + ([$pos] + $role + $change + $t[1:] + $bound | join(" "))' "$1") || return 2
+        | "/shirabe:" + .entry_point + " " + ($scope + $role + $change + $flags + $bound | join(" "))' "$1") || return 2
     case "${2:-message}" in
         message) ;;
         *) inv="$inv --koto-leg=$2" ;;
@@ -413,21 +584,28 @@ dc_invocation() {
 dc_opener() {
     local entry d root='${CLAUDE_PLUGIN_ROOT}'
     entry=$(jq -r '.entry_point // "" | strings' "$1") || return 2
+    dc_opener_takes_dispatcher "$entry" || return 0
     d=$(jq -r '.dispatcher_session // "" | strings' "$1") || return 2
     { [ "${#d}" -le 200 ] && [[ $d =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; } || return 1
     case "$entry" in
         coordinate)
             printf 'open\t"%s/skills/coordinate/scripts/coordinate-open.sh" --plugin-root "%s" --dispatched-by %s "$ARGS_DIR/args.json"\n' "$root" "$root" "$d" ;;
-        explore | decision | release)
-            printf 'open\t"%s/scripts/skill-session.sh" open %s <topic> --dispatched-by %s\n' "$root" "$entry" "$d" ;;
         *)
-            printf 'link\t"%s/skills/coordinate/scripts/link-dispatcher.sh" <session> --dispatched-by %s\n' "$root" "$d" ;;
+            printf 'open\t"%s/scripts/skill-session.sh" open %s <topic> --dispatched-by %s\n' "$root" "$entry" "$d" ;;
+    esac
+}
+
+# render-brief.sh requires dispatcher_session for these entry points alone.
+dc_opener_takes_dispatcher() {
+    case "$1" in
+        coordinate | explore | decision | release) return 0 ;;
+        *) return 1 ;;
     esac
 }
 
 dc_find_session() {
     local list name path
-    list=$(cd "$1" && "${NIWA:-niwa}" list --json) || return 2
+    list=$(cd "$1" && dc_with_deadline "${DC_LIST_SECS:-60}" "${NIWA:-niwa}" list --json) || return 2
     printf '%s' "$list" | jq -e 'type == "array"' >/dev/null || return 2
     while IFS='	' read -r name path; do
         [ -n "$name" ] || continue
@@ -443,6 +621,150 @@ dc_find_session() {
 $(printf '%s' "$list" | jq -r '.[] | select((.session_name | type) == "string") | [.session_name, (.path // "")] | @tsv')
 EOF
     return 1
+}
+
+# The lock is a file holding its owner's pid, created with bash's noclobber,
+# which is one open(O_CREAT|O_EXCL) bash makes itself. Not mkdir: the uutils
+# mkdir Ubuntu 26.04 ships reports success when it loses a race to create the
+# directory, so two runs could both take a mkdir lock. flock isn't on macOS. A
+# lock directory an earlier version left, its pid in `pid` inside, is read the
+# same.
+#
+# A live pid owns the lock only if its process is older than the lock file: a
+# process that started more than two minutes after the file was last written
+# is a reuse of a dead owner's pid, and the lock is taken over. The age is
+# compared in minutes (ps etime against find -mmin), so a slow dispatch that
+# is still running, which wrote the lock after it started, is never taken
+# from. Two takers that find the same dead owner at the same moment can both
+# take the lock: the second's rm removes the first's new lock
+# (dispatch-worker.sh, the per-topic lock, says why that is left as is).
+#
+# Two limits stay. A pid reused within about two to three minutes of the lock
+# being written can't be told from its owner, and holds the lock for as long
+# as that process lives. And etime and the file's mtime come from different
+# clocks on Linux: a forward jump of the wall clock by more than two minutes
+# while a dispatch holds the lock makes its process look newer than the file,
+# so a settle can take a lock that is still held.
+DC_LOCK_OWNER=""
+dc_lock_take() {
+    local et m
+    (set -C && printf '%s\n' "$$" >"$1") 2>/dev/null && return 0
+    DC_LOCK_OWNER=$(cat "$1" 2>/dev/null) || DC_LOCK_OWNER=$(cat "$1/pid" 2>/dev/null) || DC_LOCK_OWNER=""
+    case "$DC_LOCK_OWNER" in
+        '') [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1 ;;
+        *[!0-9]*) return 1 ;;
+        *)
+            if kill -0 "$DC_LOCK_OWNER" >/dev/null 2>&1; then
+                et=$(ps -p "$DC_LOCK_OWNER" -o etime= | tr -d ' ')
+                m=$(awk -v e="$et" 'BEGIN {
+                        if (e !~ /^([0-9]+-)?[0-9:]+$/) exit 1
+                        d = 0; if (index(e, "-")) { d = substr(e, 1, index(e, "-") - 1); e = substr(e, index(e, "-") + 1) }
+                        n = split(e, p, ":"); s = 0
+                        for (k = 1; k <= n; k++) s = s * 60 + p[k]
+                        print int((d * 86400 + s) / 60) + 2 }') || return 1
+                [ -n "$(find "$1" -maxdepth 0 -mmin +"$m" 2>/dev/null)" ] || return 1
+            fi ;;
+    esac
+    rm -rf "$1"
+    (set -C && printf '%s\n' "$$" >"$1") 2>/dev/null
+}
+
+dc_handover_arm() {
+    printf '%s' "$(($(date +%s) + DC_HANDOVER_SECS))" | "${KOTO:-koto}" context add "$1" "$DC_HANDOVER_KEY" >/dev/null 2>&1 || return 2
+}
+
+dc_handover_by() {
+    local v
+    "${KOTO:-koto}" context exists "$1" "$DC_HANDOVER_KEY" </dev/null >/dev/null 2>&1
+    case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac
+    v=$("${KOTO:-koto}" context get "$1" "$DC_HANDOVER_KEY" </dev/null 2>/dev/null) || return 2
+    [[ $v =~ ^[1-9][0-9]{0,11}$ ]] || return 2
+    printf '%s\n' "$v"
+}
+
+dc_successor_unkeep() {
+    local k n=${KOTO:-koto} rc=0
+    for k in coord/successor_id coord/successor coord/successor_late "$DC_HANDOVER_KEY"; do
+        "$n" context exists "$1" "$k" </dev/null >/dev/null 2>&1 || continue
+        "$n" context remove "$1" "$k" </dev/null >/dev/null 2>&1 || rc=1
+    done
+    return $rc
+}
+
+dc_successor_late() {
+    local k id n=${KOTO:-koto}
+    for k in coord/successor_id coord/successor; do
+        "$n" context exists "$1" "$k" </dev/null >/dev/null 2>&1
+        case $? in 0) ;; 1) continue ;; *) return 2 ;; esac
+        if [ "$k" = coord/successor_id ]; then
+            id=$("$n" context get "$1" "$k" </dev/null 2>/dev/null) && [ -n "$id" ] || return 2
+            printf '%s' "$id" | "$n" context add "$1" coord/successor_late >/dev/null 2>&1 || return 2
+        fi
+        "$n" context remove "$1" "$k" </dev/null >/dev/null 2>&1 || return 2
+    done
+}
+
+dc_successor_settle() {
+    local state row status topic found name="" to="" rc err
+    state=$(bash "$DC_RECORD_STATE" --list --session "$1" 2>/dev/null) || return 2
+    row=$(printf '%s' "$state" | jq -r '[(.run // [])[] | select(.key == "successor") | .value][0] // "" | strings') || return 2
+    status=${row%% *}
+    topic=${row#* }
+    topic=${topic%% *}
+    case "$status" in
+        dispatching | dispatched) ;;
+        # Again for a row an earlier settle stranded and then couldn't finish.
+        stranded) dc_successor_unkeep "$1"; printf '%s\t\n' "$row"; return 0 ;;
+        *) printf '%s\t\n' "$row"; return 0 ;;
+    esac
+    found=$(dc_find_session "$2" "$topic")
+    case "$?" in
+        0) name=${found%%	*} ;;
+        1) ;;
+        *) printf '%s\t\n' "$row"; return 3 ;;
+    esac
+    case "$status:${name:+listed}" in
+        dispatching:listed) to=dispatched ;;
+        dispatched:) to=stranded ;;
+    esac
+    if [ -n "$to" ]; then
+        err=$(bash "$DC_RECORD_STATE" --session "$1" --successor "$to" "$topic" --by "$1" 2>&1 >/dev/null)
+        rc=$?
+        [ "$rc" = 0 ] || [ -z "$err" ] || printf '%s\n' "${err%%$'\n'*}" >&2
+        case "$rc" in
+            0 | 14) ;;
+            *) printf '%s\t%s\n' "$row" "$name"; return "$rc" ;;
+        esac
+        # The row as written, its day the writer's.
+        state=$(bash "$DC_RECORD_STATE" --list --session "$1" 2>/dev/null) &&
+            state=$(printf '%s' "$state" | jq -r '[(.run // [])[] | select(.key == "successor") | .value][0] // "" | strings') &&
+            [ -n "$state" ] && row=$state || row="$to $topic $(date -u +%Y-%m-%d)"
+        [ "$to" != stranded ] || dc_successor_unkeep "$1" ||
+            printf 'the stranded successor is still named in the run'"'"'s context; the next settle drops it\n' >&2
+    fi
+    printf '%s\t%s\n' "$row" "$name"
+}
+
+dc_successor_pending_msg() {
+    local run=$1 row=$2 listing=$3 session=${4-} status topic
+    status=${row%% *}
+    topic=${row#* }
+    topic=${topic%% *}
+    case "$status" in dispatching | dispatched) ;; *) return 1 ;; esac
+    case "$listing:$status" in
+        unread:*)
+            printf 'the Run successor row reads `%s`, but the listing couldn'"'"'t be read, so whether its session is live isn'"'"'t known; dispatch again once the listing reads, and the row settles first\n' "$row" ;;
+        listed:*)
+            [ -n "$session" ] || return 1
+            printf 'the Run successor row reads `%s`, session `%s` listed; a new successor can be dispatched once the row reads dispatch-failed or stranded\n' "$row" "$session" ;;
+        unlisted:dispatching)
+            printf 'the Run successor row reads `%s`, its launch unconfirmed; to finish it, run `dispatch-worker.sh --session %s --successor` again with successor_input.json naming `%s`\n' "$row" "$run" "$topic" ;;
+        unlisted:dispatched)
+            # Settling it stranded was refused or never ran: the listing
+            # read shows no session behind the row.
+            printf 'the Run successor row reads `%s`, but its session isn'"'"'t listed; it settles to stranded once the record takes the write\n' "$row" ;;
+        *) return 1 ;;
+    esac
 }
 
 dc_scope_slug() {
@@ -576,6 +898,24 @@ dc_leg_put() {
     jq -e --arg r "$2" --arg l "$3" --arg re "$DC_RE_LEG_STATE" \
         'type == "object" and .request == $r and .leg == $l and ((.state // "") | test($re))' <<<"$4" >/dev/null || return 2
     jq -c . <<<"$4" | "${KOTO:-koto}" context add "$1" "$key" >/dev/null || return 2
+}
+
+# The leg key fields dc_leg_field reads and writes, each a string.
+DC_LEG_FIELDS="child rebriefed opened harness_id dispatch_id origin_answer"
+dc_leg_field() {
+    case "$2" in
+        child | rebriefed | opened | harness_id | dispatch_id | origin_answer) ;;
+        *)
+            printf 'dispatch-common: dc_leg_field: %s is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id, origin_answer)\n' "$2" >&2
+            return 2
+            ;;
+    esac
+    if [ $# -ge 3 ]; then
+        jq -c --arg f "$2" --arg v "$3" 'if type == "object" then .[$f] = $v else error("the leg key is not a JSON object") end' <<<"$1" || return 2
+    else
+        jq -r --arg f "$2" 'if type != "object" then error("the leg key is not a JSON object")
+            else .[$f] // "" | if type == "string" then . else error("the leg key'"'"'s \($f) is not a string") end end' <<<"$1" || return 2
+    fi
 }
 
 dc_record_present() {
@@ -794,6 +1134,74 @@ dc_tree() {
     wait "$p"
 }
 
+# dc_valid_branch <name>: 0 when a branch name is one dc_branch_ahead puts in
+# an API path as it is: [A-Za-z0-9._/-] only, with no empty, `.` or `..`
+# component.
+dc_valid_branch() {
+    grep -Eq '^[A-Za-z0-9._/-]{1,255}$' <<<"$1" || return 1
+    case "/$1/" in *//* | */./* | */../*) return 1 ;; esac
+    return 0
+}
+
+# dc_valid_repo_rel <path>: a clone's path relative to the instance, one name
+# (`app`) or one group and a name (`tools/app`): each part a plain name that
+# starts with a letter or digit, so no `..`, no leading `/`, no empty part.
+dc_valid_repo_rel() {
+    grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$' <<<"$1"
+}
+
+# dc_bundle_name <repo path>: the archive's bundle name for a clone, from its
+# whole relative path with `/` written as `~`. A name never holds `~`, so two
+# clones never share a bundle (`a/app` and `b/app` are `a~app` and `b~app`).
+dc_bundle_name() { printf '%s' "$1" | LC_ALL=C tr '/' '~'; }
+
+# DC_LOSS_CLASSES: the one closed set of kind words a held item carries, each
+# with the class the acts and the accounting read it as, matched by equality
+# and never by pattern. The words are niwa's scan kinds (what niwa's verdicts
+# and cleanup refusals both carry) and `session`, shirabe's word for an item
+# built from a session check's ids. A kind not listed (scan-error, detached,
+# external-wt, truncated, a check's own name, anything new) is `other`: no act,
+# and no reason in the accounting, so an unknown kind keeps the unit. The act
+# folds `untracked` into `dirty` (it commits what the unit's record lists, then
+# pushes); the accounting reads `untracked` apart, as scratch or not.
+DC_LOSS_CLASSES='unpushed|commits
+local-only|commits
+unlanded|commits
+unverified|commits
+dirty|dirty
+untracked|untracked
+stash|stash
+session|session'
+
+# dc_branch_ahead <secs> <owner/repo> <branch>: how far a branch on GitHub
+# runs ahead of its repository's default branch, for a unit that ends with no
+# pull request merged (shirabe#1075). Prints `absent` when GitHub has no such
+# branch (it was never pushed, or was deleted), else the number of commits it
+# holds that the default branch doesn't (`ahead_by` of the compare). Each read
+# runs under <secs> through dc_with_deadline, with GH naming gh. Returns 2,
+# with gh's last line on stderr, when a read fails or answers something else;
+# the branch is checked with dc_valid_branch first.
+dc_branch_ahead() {
+    local secs=$1 repo=$2 br=$3 gh=${GH:-gh} err def out
+    dc_valid_branch "$br" || { echo "the branch name is not one this check reads" >&2; return 2; }
+    err=$(mktemp "${TMPDIR:-/tmp}/dc-branch.XXXXXX") || return 2
+    # The exact ref, not refs/heads/<prefix>: `git/ref/` answers one ref or 404.
+    if ! dc_with_deadline "$secs" "$gh" api "repos/$repo/git/ref/heads/$br" --jq .ref >/dev/null 2>"$err"; then
+        if grep -q 'HTTP 404' "$err"; then rm -f "$err"; echo absent; return 0; fi
+        tail -1 "$err" >&2; rm -f "$err"; return 2
+    fi
+    def=$(dc_with_deadline "$secs" "$gh" api "repos/$repo" --jq .default_branch 2>"$err") \
+        && dc_valid_branch "$def" \
+        && out=$(dc_with_deadline "$secs" "$gh" api "repos/$repo/compare/$def...$br" --jq .ahead_by 2>"$err") \
+        && grep -Eq '^[0-9]+$' <<<"$out" \
+        || { tail -1 "$err" >&2; rm -f "$err"; return 2; }
+    rm -f "$err"
+    printf '%s\n' "$out"
+}
+
+# shellcheck disable=SC2034,SC2016  # read by the scripts that source this file; $p is jq's
+DC_JQ_IN_DIR='def in_dir($p): type == "string" and (. == $p or startswith($p + "/")); '
+
 dc_job_finished() {
     local home="$1" job="$2" row="$3" pid f st
     if ! grep -Eq '^[0-9a-f]{6,64}$' <<<"$job"; then
@@ -861,15 +1269,42 @@ dc_claude_name() {
     printf '%s\n' "$name"
 }
 
+dc_job_row() {
+    local job="$1" ag row
+    ag=$(dc_with_deadline 10 "${DC_CLAUDE_CLI:-${CLAUDE_CLI:-claude}}" agents --json --all </dev/null 2>/dev/null) \
+        || return 2
+    row=$(printf '%s' "$ag" | jq -ec --arg j "$job" \
+        'if type == "array" then (first(.[] | select(type == "object" and .id == $j)) // {}) else error("not an array") end' 2>/dev/null) \
+        || return 2
+    printf '%s\n' "$row"
+}
+
+# dc_session_live's verdict on a Claude job seen from here, <who> naming it
+# and <running> the words before why it runs: 0 running, 1 finished, 2 when
+# its state file alone reads finished but the listing that would show its
+# pid can't be read, so a slow or failed listing call never ends a live
+# worker (shirabe#2134).
+dc_job_live() {
+    local who="$1" home="$2" job="$3" running="$4" row why
+    if ! row=$(dc_job_row "$job"); then
+        if dc_job_finished "$home" "$job" '{}' > /dev/null; then
+            printf "%s's Claude job %s reads finished by its state file, but the claude agents listing can't be read to check its pid\n" "$who" "$job"
+            return 2
+        fi
+        row='{}'
+    fi
+    if why=$(dc_job_finished "$home" "$job" "$row"); then
+        printf "%s's Claude job %s has finished\n" "$who" "$job"; return 1
+    fi
+    printf '%s %s: %s\n' "$who" "$running" "$why"; return 0
+}
+
 dc_session_live() {
-    local s="$1" sid="$2" name="$3" home="${DC_CLAUDE_HOME:-$HOME/.claude}" now="${DC_NOW:-$(date +%s)}" st log job why last at
+    local s="$1" sid="$2" name="$3" home="${DC_CLAUDE_HOME:-$HOME/.claude}" now="${DC_NOW:-$(date +%s)}" st log job last at
     if [ -z "$s" ]; then
         job=$(dc_claude_job "$home" "$sid" "$name") \
             || { printf 'no koto session and no Claude job for %s is seen here\n' "${name:-$sid}"; return 1; }
-        if why=$(dc_job_finished "$home" "$job" '{}'); then
-            printf "%s's Claude job %s has finished\n" "${name:-$sid}" "$job"; return 1
-        fi
-        printf '%s is a running Claude job: %s\n' "${name:-$sid}" "$why"; return 0
+        dc_job_live "${name:-$sid}" "$home" "$job" 'is a running Claude job'; return
     fi
     st=$("${KOTO_BIN:-koto}" status "$s" </dev/null 2>/dev/null) || { printf '%s has no readable status\n' "$s"; return 2; }
     if [ "$(printf '%s' "$st" | jq -r '.is_terminal')" != false ]; then
@@ -881,12 +1316,9 @@ dc_session_live() {
         printf '%s is cancelled\n' "$s"; return 1
     fi
     if job=$(dc_claude_job "$home" "$sid" "$name"); then
-        # A job seen from here decides: only its own state file and pid say
-        # whether it is still running.
-        if why=$(dc_job_finished "$home" "$job" '{}'); then
-            printf "%s's Claude job %s has finished\n" "$s" "$job"; return 1
-        fi
-        printf '%s is driven by a running Claude job: %s\n' "$s" "$why"; return 0
+        # A job seen from here decides: only its own state file and the pid
+        # its listing row shows say whether it is still running.
+        dc_job_live "$s" "$home" "$job" 'is driven by a running Claude job'; return
     fi
     # koto's import appends session_imported to the copy, which no driver
     # wrote, so the last event before it is the one that counts.

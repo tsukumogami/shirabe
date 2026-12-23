@@ -45,7 +45,7 @@ NC='\033[0m'
 pass() { echo -e "${GREEN}PASS${NC}: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo -e "${RED}FAIL${NC}: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 command -v jq  >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 [ -x "$SCRIPT" ] || { echo "FAIL: $SCRIPT is missing or not executable" >&2; exit 1; }
 
@@ -148,8 +148,11 @@ run() {
 
 jf() { printf '%s' "$FACTS" | jq -c "$1" 2>/dev/null; }
 
+# execution_mode is what plan-to-tasks.sh needs: the engine cases below walk
+# on through claim_check, which reads the PLAN's tasks before spawn_and_await.
 PLAN_CODE='---
 schema: plan/v1
+execution_mode: single-pr
 ---
 # PLAN: t
 
@@ -185,6 +188,13 @@ if [ "$(tr '\n' ' ' < "$SHIM_STORE/order")" = "plan_intent.md drift_facts.json "
     pass "plan_intent.md is written before drift_facts.json"
 else
     fail "write order was [$(tr '\n' ' ' < "$SHIM_STORE/order" 2>/dev/null)]"
+fi
+# The stand-in answers no context read, so the build-output pin drift-facts.sh
+# hands the checkout to can't be written: the run above is that case.
+if grep -q '^build-output-pin: .*nothing was pinned$' "$WORKDIR/stderr"; then
+    pass "a build-output pin that can't be written leaves drift_facts' stdout, keys and exit as they are"
+else
+    fail "the pin's failure was not reported on stderr: [$(cat "$WORKDIR/stderr")]"
 fi
 if [ "$(jf .schema)" = '"drift-facts/v1"' ] && [ "$(jf .plan_doc)" = '"docs/plans/PLAN-t.md"' ] \
     && [ "$(jf '[.base, .main_head] | map(length)')" = '[40,40]' ] && [ "$(jf .truncated)" = false ]; then
@@ -711,7 +721,7 @@ case "$PLUGIN_ROOT" in
         ;;
 esac
 
-STATE=""
+STATE="" RESP=""
 tick() {
     # $1 session, $2 data (optional)
     local resp
@@ -721,6 +731,20 @@ tick() {
         resp=$(cd "$FX/repo" && koto next "$1" --no-cleanup 2>/dev/null)
     fi
     STATE=$(printf '%s' "$resp" | jq -r '.state // empty' 2>/dev/null)
+    RESP=$resp
+}
+# why: what koto said about the state the last tick stopped at (its blocking
+# conditions, gate output included), so a case that stops short names the
+# cause on a host nobody can reproduce it on.
+# With a session name it also runs the claim check the claim_check gate runs,
+# from the same directory, and prints its exit code and stderr.
+why() {
+    printf '%s' "$RESP" | jq -c '{state, blocking_conditions, expects}' 2>/dev/null | cut -c1-1500
+    [ -n "${1:-}" ] || return 0
+    local out rc
+    out=$(cd "$FX/repo" && "$SCRIPT_DIR/claim-check.sh" read --session "$1" --plan docs/plans/PLAN-t.md 2>&1 >/dev/null)
+    rc=$?
+    printf ' claim-check rc=%s stderr=[%s]' "$rc" "$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-800)"
 }
 
 start() {
@@ -744,7 +768,7 @@ facts=$(cd "$FX/repo" && koto context get execute-e-nodrift drift_facts.json 2>/
 if [ "$STATE" = "spawn_and_await" ]; then
     pass "no drift: one override tick at orchestrator_setup reaches spawn_and_await"
 else
-    fail "no drift: stopped at [$STATE]"
+    fail "no drift: stopped at [$STATE] $(why execute-e-nodrift)"
 fi
 case "$facts" in
     '{"route":"none",'*) pass "no drift: drift_facts.json starts with {\"route\":\"none\"," ;;
@@ -791,10 +815,12 @@ tick execute-e-overlap '{"impact":"informational"}'
 if [ "$STATE" = "spawn_and_await" ]; then
     pass "overlap: impact informational reaches spawn_and_await"
 else
-    fail "overlap: informational reached [$STATE]"
+    fail "overlap: informational reached [$STATE] $(why execute-e-overlap)"
 fi
 
-# Deletion: the run stops at the question, and intent-changing ends the run.
+# Deletion: the run stops at the question, and intent-changing goes to
+# decide_first, where the run decides before it stops (decide-first-routes_test
+# checks the stop route out of it to escalate_upstream_drift).
 fixture e-deletion
 plan "$PLAN_CODE"
 upstream 'git rm -q src/a.go' 'drop a'
@@ -808,25 +834,19 @@ else
     fail "deletion: state [$STATE], facts [$facts]"
 fi
 tick execute-e-deletion '{"impact":"intent-changing","rationale":"src/a.go is gone"}'
-if [ "$STATE" = "done_blocked" ]; then
-    pass "deletion: impact intent-changing with a rationale ends at done_blocked"
+if [ "$STATE" = "decide_first" ]; then
+    pass "deletion: impact intent-changing with a rationale goes to decide_first"
 else
     fail "deletion: intent-changing reached [$STATE]"
 fi
-# The tick chains through escalate_upstream_drift, where the submitted
-# evidence doesn't carry, so the reason worktree_discipline_check assigned is
-# the only one that holds the rationale. Nothing later may overwrite it.
-reason=$(cd "$FX/repo" && koto context get execute-e-deletion failure_reason 2>/dev/null)
+# The intent-changing edge writes the reason, where the rationale is; the
+# stop route out of decide_first chains through escalate_upstream_drift,
+# which writes none, so this is the reason the run would stop with.
+reason=$(cd "$FX/repo" && koto context get execute-e-deletion failure_reason 2>"$FX/reason.err")
 if [ "$reason" = "worktree_discipline_check: upstream-drift detected (intent-changing): src/a.go is gone" ]; then
     pass "deletion: failure_reason names worktree_discipline_check and carries the rationale"
 else
-    fail "deletion: failure_reason [$reason]"
-fi
-step=$(cd "$FX/repo" && koto context get execute-e-deletion step 2>/dev/null)
-if [ "$step" = "execute:re-evaluation" ]; then
-    pass "deletion: step is execute:re-evaluation"
-else
-    fail "deletion: step [$step]"
+    fail "deletion: failure_reason [$reason] $(cat "$FX/reason.err")"
 fi
 
 # The question offers exactly two answers.

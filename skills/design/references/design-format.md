@@ -45,7 +45,25 @@ decision_provenance: inline-resolved        # optional
 ---
 ```
 
-Required fields: `schema`, `status`, `problem`, `decision`,
+That is the finished shape, from `Proposed` on. **While drafting**, a
+design reads `status: Draft` and holds only the fields it has settled:
+
+```yaml
+---
+schema: design/v1
+status: Draft
+problem: |
+  1 paragraph: what technical problem this solves.
+upstream: docs/prds/PRD-<name>.md           # optional
+---
+```
+
+`/design` writes this shape at Phase 0 and keeps it through step 6.4.
+Step 6.5 adds `decision` and `rationale` and moves the design to
+`Proposed`.
+
+Required fields: `schema`, `status` and `problem` at `Draft`; from
+`Proposed` on, `schema`, `status`, `problem`, `decision` and
 `rationale`. Optional: `upstream`, `spawned_from`,
 `motivating_context`, `user_visible_surface`, `decision_provenance`.
 
@@ -53,8 +71,8 @@ Required fields: `schema`, `status`, `problem`, `decision`,
   without `schema: design/v1` as its first key is skipped by every
   structural check (see "The declared schema" in
   `${CLAUDE_PLUGIN_ROOT}/references/pipeline-model.md`).
-- **status** -- lifecycle state (`Proposed`, `Accepted`, `Planned`,
-  `Current`, `Superseded`).
+- **status** -- lifecycle state (`Draft`, `Proposed`, `Accepted`,
+  `Planned`, `Current`, `Superseded`).
 - **problem** -- the technical problem the design addresses, as 1
   paragraph using a YAML literal block scalar (`|`). The Context
   and Problem Statement body section elaborates the same content.
@@ -73,7 +91,7 @@ Required fields: `schema`, `status`, `problem`, `decision`,
   needs-design issue: an object naming the source `issue` number,
   its `repo` (`owner/repo`), and the `parent_design` path. Triggers
   parent-doc update behavior at Phase 6.8.
-- **motivating_context** -- 1 paragraph naming the situation or
+- **motivating_context** -- 1 paragraph using `|`, naming the situation or
   signal that triggered the design. Optional; reach for it when the
   problem statement alone does not convey why the design exists
   *now*.
@@ -97,7 +115,11 @@ Required fields: `schema`, `status`, `problem`, `decision`,
 A design's frontmatter keys appear in this order: `schema`, `status`,
 `problem`, `decision`, `rationale`, `upstream`, `spawned_from`,
 `motivating_context`, `user_visible_surface`, `decision_provenance`; a key
-not in that list may sit anywhere and is ignored. `shirabe validate` reports
+not in that list may sit anywhere and is ignored. Whichever of `problem`,
+`decision`, `rationale` and `motivating_context` are present are each
+written as a YAML literal block scalar, `key: |` (`|-` and `|+` count
+too), never as a value on the key's own line or a folded `>` block; a key
+written otherwise is an FC24 notice at its line. `shirabe validate` reports
 the first key out of place as FC24, a notice that changes no exit status.
 
 With `decision_provenance` set, each `###` heading between `## Considered
@@ -154,12 +176,61 @@ Every DESIGN has these nine sections in order:
    and mitigations. Forces the design to be honest about its
    trade-offs.
 
+### Section length budgets
+
+Each required section has a word budget. The budgets were set against the
+141 designs under `docs/designs/`, each near the length nine in ten of them
+stay under, so a healthy design rarely goes past one:
+
+| Section | Budget (words) | Median in the corpus |
+|---------|----------------|----------------------|
+| Status | 100 | 1 |
+| Context and Problem Statement | 800 | 394 |
+| Decision Drivers | 400 | 194 |
+| Considered Options | 4500 | 1881 |
+| Decision Outcome | 800 | 233 |
+| Solution Architecture | 2500 | 811 |
+| Implementation Approach | 900 | 299 |
+| Security Considerations | 1200 | 577 |
+| Consequences | 600 | 314 |
+
+Status is a status word and at most a short paragraph, so its budget is
+small. A section's words are counted from the line after its `## ` heading
+to the next `## ` heading, or the end of the document, skipping code
+blocks (fenced or indented), table rows and HTML comments; a `## ` line
+inside a code block neither starts nor ends a section. Words are split on
+whitespace. A section whose prose runs more than 50% over its budget gets
+an FC26 notice from `shirabe validate` naming the section, at its heading;
+one exactly half again over passes. The notice never changes the exit status.
+
+### The stub marker
+
+A Draft design carries all nine sections from its first commit. A
+section the run hasn't reached yet holds this one line as its whole
+body, and nothing else:
+
+```text
+Not written yet: a later /design phase replaces this line.
+```
+
+This is the only definition of the marker. Every other copy (the
+Phase 0 skeletons, `/design`'s resume rows, the Phase 0 probe) is
+checked against it by `skills/design/scripts/draft-skeleton_test.sh`.
+
+- A section whose whole body is the marker counts as absent for every
+  resume row and section check that reads sections. The marker
+  anywhere else (pasted into a written section, say) means nothing.
+- The phase that writes a section replaces the marker line; it never
+  writes below it.
+- `shirabe validate` reads a stubbed section as present, so FC04 and
+  the document checks pass on it. Step 6.4 greps for the marker, and a
+  design reaches 6.5 only once no section holds it.
+
 ## Context-Aware Sections
 
 Some sections are conditionally required based on the design's
-context. The validator does not enforce these (they are advisory),
-but the Phase 6 structural-format reviewer flags missing
-context-aware sections.
+context. The validator does not enforce these; the Phase 6
+architecture reviewer judges them, as its sixth question.
 
 | Section | When required |
 |---------|---------------|
@@ -167,8 +238,9 @@ context-aware sections.
 | Required Tactical Designs | When this is a strategic-altitude DESIGN that decomposes into multiple tactical-altitude DESIGNs. Names the child DESIGNs and their scopes. |
 | Upstream Design Reference | When the design lands as a child of a parent DESIGN (`spawned_from:` set in frontmatter). Names the parent and the slice this child operationalizes. |
 
-The reviewer flags absence as an advisory; the author decides
-whether the section is genuinely required.
+The reviewer decides whether the design's context calls for a
+section, and records one that is called for and missing as a FAIL on
+the whole document. No validator check reports it.
 
 ## Implementation Issues Ownership
 
@@ -236,7 +308,8 @@ rule-statement prose.
 
 | State | Meaning |
 |-------|---------|
-| Proposed | Under development. Decision Outcome may be tentative. |
+| Draft | Drafting is under way and the design isn't reviewable yet. Sections the run hasn't reached hold the stub marker; `decision` and `rationale` aren't written. |
+| Proposed | Step 6.5 ran: the jury reviewed it and `decision` and `rationale` are written. Awaiting approval. |
 | Accepted | Approved by the author. Ready for PLAN authoring. |
 | Planned | A PLAN has been authored against this DESIGN. |
 | Current | The PLAN has shipped. The DESIGN documents the current architecture. |
@@ -251,6 +324,8 @@ Current` transition moves the file to `docs/designs/current/`, and
 
 | Transition | Preconditions | Directory Movement |
 |-----------|---------------|-------------------|
+| Draft -> Proposed | Step 6.5 of `/design`: the jury passed, `decision` and `rationale` are written, and no section holds the stub marker | None |
+| Proposed -> Draft | A loop-back at 6.2 or 6.7, or a resume that finds a `Proposed` written before the review ran. `shirabe transition` refuses `Draft` from any status other than `Proposed` | None |
 | Proposed -> Accepted | Phase 6 jury all-PASS + human approval | None |
 | Accepted -> Planned | A PLAN names this DESIGN as `upstream:` | None |
 | Planned -> Current | The PLAN has shipped (all issues done) | Move to `docs/designs/current/` |
@@ -267,9 +342,10 @@ designs that document the current architecture. A reader scanning
 match and runs FC01-FC04 plus the Phase 6 jury's discretionary
 checks. The `design/v1` FormatSpec declares:
 
-- **Required fields:** `status`, `problem`, `decision`, `rationale`.
-- **Valid statuses:** `Proposed`, `Accepted`, `Planned`, `Current`,
-  `Superseded`.
+- **Required fields:** `status` and `problem` at `Draft`; `status`,
+  `problem`, `decision` and `rationale` at any other status.
+- **Valid statuses:** `Draft`, `Proposed`, `Accepted`, `Planned`,
+  `Current`, `Superseded`.
 - **Required sections:** Status, Context and Problem Statement,
   Decision Drivers, Considered Options, Decision Outcome, Solution
   Architecture, Implementation Approach, Security Considerations,
@@ -279,27 +355,41 @@ checks. The `design/v1` FormatSpec declares:
 
 The validator-side contracts:
 
-- **FC01** -- required fields present.
+- **FC01** -- required fields present, for the document's status.
 - **FC02** -- status is in the valid enum.
 - **FC03** -- frontmatter status matches body `## Status` first
   line.
 - **FC04** -- all nine required sections present.
 - **FC15** -- the required sections appear in the canonical order above.
 - **FC24** (notice) -- the frontmatter keys appear in the order
-  [Frontmatter](#frontmatter) gives.
+  [Frontmatter](#frontmatter) gives, and `problem`, `decision`,
+  `rationale` and `motivating_context`, when present, are each a literal
+  block scalar (`key: |`). One notice at the first key out of place, and
+  one at each summary key written another way.
 - **FC25** (notice) -- with `decision_provenance` set, each Considered
   Options entry opens with its provenance, as
   [Frontmatter](#frontmatter) describes.
+- **FC26** (notice) -- no required section runs more than 50% over its
+  word budget in [Section length budgets](#section-length-budgets). One
+  notice per section, at its heading.
+- **L11** -- the design is still at `Draft`. Reported by the lifecycle
+  modes (`--lifecycle`, `--lifecycle-chain`), not by a plain
+  `shirabe validate`: a notice while the pull request is a draft, an
+  error once it is ready, by which point the design must be `Proposed`.
 
 Phase 6 jury reviewers add discretionary rubric coverage:
 
 - **Architecture reviewer** -- architecture clarity, missing
-  components, sequencing, simpler alternatives.
+  components, sequencing, simpler alternatives, contradictions
+  between passages, and section altitude: whether each section holds
+  the content this reference prescribes, with the context-aware
+  sections it calls for present.
 - **Security reviewer** -- attack vectors, mitigations, residual
   risk.
-- **Structural-format reviewer** -- artifact-shape conformance
-  against this format reference (section presence and order,
-  frontmatter field order, R19 budget-vs-spec sub-rubric).
+
+No reviewer checks the document's shape. Section presence and order
+belong to FC04 and FC15, frontmatter key order and the summary keys'
+block shape to FC24, and section length to FC26.
 
 ## Quality Guidance
 

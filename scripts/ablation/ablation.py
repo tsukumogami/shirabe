@@ -413,6 +413,9 @@ def copy_koto_only(dest, skill):
 
 GH_SHIM = """#!/bin/sh
 # gh stand-in for an ablation run: serves one issue, refuses everything else.
+# The one other answer is scripts/unit-claim.sh's claim read, which work-on's
+# take_issue makes before the run reaches analysis: the fixture issue reads as
+# assigned to the fixture login alone (own), so the take owes no write.
 case "$1 $2" in
   "issue view")
     case " $* " in
@@ -420,6 +423,12 @@ case "$1 $2" in
       *) python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("title:\\t"+d.get("title","")); print("state:\\t"+d.get("state","OPEN")); print("--"); print(d.get("body",""))' '{issue}' ;;
     esac
     exit 0 ;;
+  "api graphql")
+    case "$*" in
+      *closedByPullRequestsReferences*)
+        echo '{"data":{"viewer":{"login":"ablation-fixture"},"repository":{"nameWithOwner":"ablation-fixture/greet","issue":{"state":"OPEN","updatedAt":"2020-01-01T00:00:00Z","assignees":{"pageInfo":{"hasNextPage":false},"nodes":[{"login":"ablation-fixture"}]},"closedByPullRequestsReferences":{"pageInfo":{"hasNextPage":false},"nodes":[]},"timelineItems":{"nodes":[]}}}}}'
+        exit 0 ;;
+    esac ;;
 esac
 echo "gh: disabled in this ablation fixture" >&2
 exit 1
@@ -552,7 +561,18 @@ def run_one(case, arm, repetition, arm_order, span, real_koto, keep_dir=None, ba
         env = base_env(root, bin_dir)
         for args in (["init", "-q", "-b", "feature"], ["add", "-A"], ["commit", "-q", "-m", "fixture"]):
             subprocess.run(["git"] + args, cwd=repo, env=env, capture_output=True, check=True)
-        os.symlink(os.path.join(ABL_DIR, "koto-intercept"), os.path.join(bin_dir, "koto"))
+        # koto runs a gate or an action with an allowlisted environment that
+        # drops the ABLATION_ variables, so a tick's own `koto` call (work-on's
+        # take_issue stores its claim with `koto context add`, in setup and in
+        # the run) would find the wrapper unable to reach the real koto. The
+        # PATH entry restores the two a tick's call needs before handing over.
+        shim = os.path.join(bin_dir, "koto")
+        with open(shim, "w") as fh:
+            fh.write("#!/bin/sh\n: ${ABLATION_REAL_KOTO:=%s} ${ABLATION_KOTO_HOME:=%s}\n"
+                     "export ABLATION_REAL_KOTO ABLATION_KOTO_HOME\nexec %s \"$@\"\n"
+                     % (shlex.quote(real_koto), shlex.quote(home),
+                        shlex.quote(os.path.join(ABL_DIR, "koto-intercept"))))
+        os.chmod(shim, 0o755)
         gh = os.path.join(bin_dir, "gh")
         with open(gh, "w") as fh:
             fh.write(GH_SHIM.replace("{issue}", os.path.join(fixture, "issue.json")))

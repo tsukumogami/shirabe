@@ -10,7 +10,7 @@
 # declare, is the declared floor: the policy allows no version number here, and
 # preflight on an older koto names the missing flags.
 # The records catch a koto older than 0.13.0 only. shirabe's koto minimum is
-# 0.33.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
+# 0.56.0 (scripts/assert-koto-floor.sh). What 0.14.0 added (a failure terminal
 # keeps its session, a child's result is delivered under --no-cleanup, and
 # `koto next --to` is refused past a failing non-overridable gate) is behaviour
 # with no flag to declare, so no record here carries it. The preflight compares
@@ -46,6 +46,14 @@ koto	review record code-round	--round,--head,--file	always
 # roadmap pull request, land-merge.sh's merge through /execute's merge-exec.sh,
 # and the legacy importer's one note on a record it imports
 # (skills/coordinate/legacy-import/). git reads the origin remote for the host at roadmap scope.
+# The take and hand-back states (take_roadmap, take_milestone, their write
+# states and the four release states) run take-check.sh, which calls
+# scripts/unit-claim.sh read, verify-take and verify-release (one `gh api
+# graphql` call each, up to three for a verify) and keeps what they print with
+# `koto context add`. The one GitHub write, `gh issue edit <n> --repo
+# <owner/repo> --add-assignee <login>` or `--remove-assignee <login>`, is the
+# agent's, the command the write state names. All of these are records already
+# listed here; they add none.
 gh	-	-	always
 git	-	-	always
 # The land check runs the repository's PR-body rule over the pull request's
@@ -54,6 +62,52 @@ shirabe	validate	--pr-body,--pr-title,--format	always
 # roadmap-status.sh regenerates a roadmap's generated sections after it
 # writes a landed feature's Status and Delivered line.
 shirabe	roadmap populate	-	always
+# Questions travel by identity (references/question-procedure.md).
+# state-decision.sh passes an escalated entry's question up with `shirabe
+# question pass-up` and orders the queued ones by `shirabe question pending`;
+# decision-render.sh renders a person's prompt with `shirabe question render`;
+# state-handover.sh lists the owner answers not yet seen with `pending`. The
+# agent records its attempt, raises its own question, settles one (on the
+# owner's precedent with --basis, or a relayed claim as its own word with
+# --owner-note), records the owner's answer from the prompt, and marks an
+# answer seen, as coordinate.md's directives say.
+shirabe	question attempt	--in,--what,--result,--basis,--undo,--undo-reason	always
+shirabe	question raise	--in,--content,--attempt	always
+shirabe	question pass-up	--in,--ground,--attempt,--to	always
+shirabe	question pending	--in	always
+shirabe	question render	--in	always
+shirabe	question answer	--in	always
+shirabe	question settle	--in,--chosen,--reason,--basis,--owner-note,--moot	always
+shirabe	question seen	--in	always
+# The scripts read a question's state, content and attempts from koto
+# (state-decision.sh, decision-next.sh, decision-render.sh,
+# report-questions.sh, wait-target.sh, dispatch-worker.sh), an answer's
+# decider with `decisions show`, and the questions open at the session with
+# `decisions open --at`, report-questions.sh with koto's combined read
+# (`decisions open --person --at --format v1`); the agent reads an owner's precedent before it
+# settles on one.
+koto	decisions history	-	always
+koto	decisions attempts	--in,--question	always
+koto	decisions content read	-	always
+koto	decisions open	--at,--person,--format	always
+koto	decisions show	-	always
+koto	decisions precedent	--person,--chain,--label	always
+# teardown-questions.sh carries a retired unit's open questions to the
+# session that dispatched it, reading the unit sessions' `session origin` to
+# tell an anchor dispatcher from a session; coordinate-open.sh's takeover
+# carries the questions waiting on the predecessor to the new run the same way.
+koto	decisions carry	--in,--to,--reason,--by	always
+koto	session origin	-	always
+# A Standing row citing a session's decision is read against the writer's run
+# and its request legs (standing-provenance.sh --writer): `decisions chain`
+# gives each predecessor's supersede marker and the hops koto follows forward
+# from each of the writer's dispatched-by links, whose bodies `context get`
+# reads and whose targets' records `context exists` finds, with `session
+# list` for the creation times. Before any citation is read, the helper runs
+# scripts/assert-koto-floor.sh against the same koto, so a koto below the
+# minimum reads every citation unreadable; the minimum stays defined there
+# alone.
+koto	decisions chain	-	always
 # The reconcile pass. reconcile-pass.sh lists its reconcile/ keys once a pass
 # (`context list --prefix`, in koto's minimum), removes only those present and
 # writes the rest, and reconcile-check.sh stops a read's children at its
@@ -82,12 +136,25 @@ jq	-	-	always
 # niwa is declared for presence only, like gh: the load-time probe reads
 # subcommands and flags from a help layout niwa's CLI doesn't print, so a
 # subcommand record would report "could not be checked" on every load.
+#
+# The teardown path needs niwa 0.64.0 or later. niwa 0.63.0's `niwa reap
+# --verdict-only --json` already names a held check's `items` and `sessions`,
+# which skills/coordinate/scripts/teardown-ask.sh reads to say what is held.
+# But niwa before 0.64.0 can miss a session still using the instance when the
+# workspace is reached through a symlink or in another letter case
+# (tsukumogami/niwa#1365), so its answer can be `removed` for an instance in
+# use, and nothing in the answer shows it. This is the one place the version is
+# stated, and no load-time check enforces it: install niwa 0.64.0 or later
+# before running a coordinator that tears units down.
 niwa	-	-	always
 koto	request create	--with-data,--requested-by,--coordinator-of-record	always
 koto	request abandon-request	--rationale	always
 koto	request list	--coordinator-of-record,--state	always
 koto	request get	-	always
 koto	context exists	-	always
+# progress-view.sh --session dates the pick facts from the run's own
+# coord/pick.json and record/meta write histories.
+koto	context history	-	always
 # After an import, dispatch-worker.sh --releg-imported (run by
 # reconcile-legs.sh in the reconcile pass) attaches a worker's own session,
 # which came along bound to no leg, to a new request on this host with
@@ -95,15 +162,10 @@ koto	context exists	-	always
 # template and inputs. koto's minimum has the verb.
 koto	request attach	--session	always
 #
-# Citations, not calls: SKILL.md and coordinate.md tell the coordinator never
-# to use `koto next --to` (koto#251: koto 0.14.0 and later refuse it past a failing check).
-# SKILL.md's handover steps and coordinate-open.sh's bound-elsewhere refusal
-# also name `koto session rebind <run> --to <dir>` for the operator to run;
-# no script runs it.
-#not-a-call-site	skills/coordinate/SKILL.md	koto	--to	named to forbid koto next --to, and as the rebind the operator runs at a handover
-#not-a-call-site	skills/coordinate/scripts/coordinate-open.sh	koto	--to	named in the bound-elsewhere refusal as the rebind the operator runs; the script never runs it
-#not-a-call-site	skills/coordinate/koto-templates/coordinate.md	koto	--to	named only to forbid it and to explain the seal
-#not-a-call-site	skills/coordinate/references/state-keys.md	koto	--to	named only as a write the session store refuses after it
+# Citations, not calls: state-decision.sh's --settle refusal names the
+# shirabe question settle the operator runs. (`--to` and `--reason` no longer
+# need an exemption: `decisions carry` declares both above.)
+#not-a-call-site	skills/coordinate/scripts/state-decision.sh	koto	--chosen	the --settle refusal names the shirabe question settle the operator runs; the script never runs it
 # The session store (docs/designs/current/DESIGN-coordinator-record-teardown.md):
 # the coordinator's record is always its koto session. coordinate-open.sh
 # probes at every start, by feature from each subcommand's own `--help`,
@@ -135,9 +197,9 @@ koto	session hierarchy	-	mode:takeover
 # machine.id`, to tell a predecessor last written from another host, and
 # leg_wake= reads `koto version`.
 koto	config get	-	mode:takeover
-# The agent, not a script, arms the run's one leg watch, `koto request watch
-# --session <run> --timeout-secs 7200 [--since <cursor>]`: at the hub, and
-# after a takeover on the session= the opener printed, before the first tick.
+# The run's one watcher, scripts/wait-watch.sh, which the agent arms at the
+# hub and after a takeover, runs `koto request watch --session <run>
+# --timeout-secs <slice> [--since <cursor>]` one slice at a time.
 koto	request watch	--session,--timeout-secs,--since	always
 # The carry (core_carry in state-write-core.sh, which coordinate-open.sh runs
 # when a start carries a run's record into a new one) makes its adds into the
@@ -150,3 +212,6 @@ koto	session flush	-	mode:carry
 # The engine suites' floor-koto check reads `koto init --help` from a test
 # fixture under scripts/testdata/, which only *_test.sh suites source.
 #not-a-call-site	skills/coordinate/scripts/testdata/takeover-flags.sh	koto	--help	a test fixture the engine suites source; the skill never runs it
+# state-handover.sh's `head -n 1` reads shirabe's error text; it passes shirabe no -n.
+#not-a-call-site	skills/coordinate/scripts/state-handover.sh	shirabe	-n	head -n 1 on shirabe question pending's stderr, not a shirabe flag
+#not-a-call-site	skills/coordinate/scripts/teardown-questions.sh	koto	-r	read -r in the loop over koto decisions open output, not a koto flag

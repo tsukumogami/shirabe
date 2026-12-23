@@ -1,0 +1,17 @@
+# Fails: a job that runs no shell suite and takes its runner from a matrix
+# whose include adds a macOS entry, on a pull request.
+name: pr-macos-include
+on:
+  pull_request:
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+          - runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: echo build

@@ -252,8 +252,8 @@ list R7 asks the design to publish:
 
 | Group | Key families | Why |
 |---|---|---|
-| Carried at the fence | `record/*` (sections, `record/meta`, `record/host`, `record/rotation`, `record/reasoning`, `record/entries/*`, `record/posted/*`), `legs/*`, `taken_legs`, `leg_children` | read by reconcile, the wait hub, the handover gate, deferral and cost checks; written incrementally |
-| Rebuilt by the successor | `coord/*`, `reconcile/*`, `wait_target`, `report_topic`, `brief_input.json`, sealed checks in the log | written fresh on every visit to their state; seals hash the session name |
+| Carried at the fence | `record/*` (sections, `record/meta`, `record/host`, `record/rotation`, `record/reasoning`, `record/entries/*`, `record/posted/*`), `legs/*`, `taken_legs`, `leg_children`, `brief_input.json`, `wait_target`, `leg_consumed` | read by reconcile, the wait hub, the handover gate, deferral and cost checks, `rebrief` and `leg_spent` (the brief input `dispatch` wrote) and `leg_pick` (the last leg `wait_leg` consumed), before the successor writes them |
+| Rebuilt by the successor | `coord/*`, `reconcile/*`, `report_topic`, sealed checks in the log | written fresh on every visit to their state; seals hash the session name |
 | Neither | `session/link-warning`, `koto/links/*` | the successor's own; lineage is the relation |
 
 **Re-runs and the takeover's steps.** R6's criterion iterates these steps:
@@ -366,6 +366,29 @@ change continues without a bump.
 The successor also checks, before supersede, that the predecessor's current
 state name exists in its own template; a mismatch with equal compat is a
 defect in the fingerprint and refuses the same way.
+
+One run is taken over whatever its compat number or state: one its own
+coordinator handed to this session with `dispatch-worker.sh --successor`,
+which kept the session's id in `coord/successor_id`
+(tsukumogami/shirabe#2841, tsukumogami/shirabe#2844). That coordinator waits
+for this takeover, so a refusal would leave both stopped, and a carry would
+leave the lane and its waiting questions behind. It is safe because the
+successor starts at its own template's first state and reconciles the carried
+record, never entering the predecessor's state. The predecessor's variables
+are fitted to the shipped template before the fence, and a required one with
+no value refuses `variables-incompatible` with nothing written. The record
+and the legs, which the fence copies unchecked, are fitted right after it: a
+row or key the successor's version can't read is moved to
+`coord/set-aside.json`, named in the opener's output and counted in the
+takeover entry, and settled from GitHub and the host. Every reconcile report
+names an item until `set-aside.sh --settle` drops it, and the next hand-over
+carries what is left. Nothing is reinterpreted, and the questions move either
+way.
+
+A run that has ended is taken over only when it ended `handed_over` naming
+this session. A successor that missed its hand-over's deadline keeps its claim
+in `coord/successor_late`, good only while the run is live, so a scope its own
+coordinator finished isn't started again.
 
 #### Alternatives Considered
 
@@ -567,6 +590,8 @@ successor agent
         P's current state s; compat(P) == compat(own) and s exists in own template
     (b) koto init S --continues P --supersede --expect-state s
           --carry record/ --carry legs/ --carry taken_legs --carry leg_children
+          --carry brief_input.json --carry wait_target --carry leg_consumed
+          --carry telemetry/ --carry coord/set-aside.json
           1 check   P's log: fenced? by whom? state still s?
           2 fence   P log += session_superseded{by:S, id, actor}  (per-append flock /
                     conditional push: first wins; nothing written on failure)

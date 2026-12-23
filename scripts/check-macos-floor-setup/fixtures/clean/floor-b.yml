@@ -1,5 +1,6 @@
-# A floor workflow with no setup on its macOS leg, and a Linux-only job whose
-# docker floor call is not a macOS floor suite.
+# A floor workflow with no setup on its macOS legs, and a Linux-only job whose
+# docker floor call is not a macOS floor suite. Its short suite is the one
+# macos-floor.yml folds.
 name: floor-b
 on: pull_request
 jobs:
@@ -9,6 +10,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run the suite on the floor
         run: scripts/check-bash-floor.sh --backend system other
+  short:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the short suite on the floor
+        run: scripts/check-bash-floor.sh --backend system short
   docker:
     runs-on: ubuntu-latest
     steps:

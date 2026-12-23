@@ -1,0 +1,11 @@
+{
+  "schema": "shirabe-verification-map/v1",
+  "commands": {},
+  "entries": [],
+  "coverage": [
+    {"id": "lint", "run": ["scripts/lint.sh", "--all"]}
+  ],
+  "hosted_only": [
+    {"match": {"run": ["scripts/extra.sh"]}, "reason": "flaky"}
+  ]
+}

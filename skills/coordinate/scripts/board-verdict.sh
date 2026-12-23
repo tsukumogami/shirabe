@@ -9,7 +9,8 @@
 #   board-verdict.sh --repo <owner/repo> --sha <40-hex> --base <branch>
 #
 # The reads, in order, every one `gh api --method GET` or a GraphQL query,
-# each at most two attempts 1 s apart, all inside a 24-second deadline:
+# each at most two attempts 1 s apart (the jobs listings excepted, below), all
+# inside a 24-second deadline:
 #   1. snapshot: one paginated GraphQL query for the pull request's state,
 #      head, head branch and repository, base, merge state and every check
 #      context at the head commit with isRequired. The commit's oid and every
@@ -19,9 +20,34 @@
 #      count must equal total_count; runs for another sha are ignored.
 #      Each run needs its workflow_id, event and created_at, the key and the
 #      order supersession reads (below).
-#   3. jobs:  repos/R/actions/runs/<id>/jobs, the default latest-attempt
-#      filter, six reads at a time, for every completed run that isn't
-#      skipped or startup_failure. For each job that never ran (below), at
+#   3. jobs:  repos/R/actions/runs/<id>/jobs?filter=all, paginated, for every
+#      completed run that isn't skipped or startup_failure. The count must
+#      equal total_count over every entry, every attempt's; then each job
+#      name keeps only its entries from that name's highest run_attempt
+#      (default 1), in GitHub's order, which is what the latest-attempt
+#      filter lists (GitHub answers that filter with HTTP 502 often, and any
+#      listing now and then, shirabe#2524). A listing that fails with a 5xx
+#      is tried again after each wait of GH_RETRY_DELAYS (2, 5 and 10 s by
+#      default) that fits in what the run has left; a 4xx or any other
+#      failure isn't. At the default 10 s bound the 10 s wait never fits, so
+#      a listing gets at most three tries, with waits of 2 and 5 s. Six
+#      workers read the runs, run i going to worker i % 6, each its share in
+#      turn, so a slow listing holds back only its own worker; with that
+#      fixed split, a listing that runs to its bound delays the later runs
+#      on its worker, which the phase's reserve still bounds. Each run's
+#      listing has its own bound of 10 s (BOARD_RUN_SECS may lower it,
+#      1..10, for tests), and the jobs phase stops 8 s before the deadline,
+#      leaving that for the reads after it: each try runs for the smaller of
+#      what the run and the phase have left, and a retry wait that doesn't
+#      fit what is left ends the run's read. A listing that ran out of time,
+#      failed after its retries or failed at once leaves the run unread
+#      (shirabe#2526): the read goes on, the run's jobs are absent, and it
+#      is a jobs-unread reason. Nobody read its jobs, so no later run can
+#      answer for them. A run a later run replaced (below) is still named
+#      jobs-unread when its listing went unread, since without the listing
+#      its check runs can't be told apart from the head's. A listing that
+#      answered but doesn't parse is still read-failed. For each job that
+#      never ran (below), at
 #      most ten, its check run's annotations (repos/R/check-runs/<job>/
 #      annotations), for the reason GitHub gives; that read only words the
 #      reason, so one that fails leaves the job not run with no message.
@@ -48,6 +74,9 @@
 # status answers, once every run has finished, is required-unreadable (it may
 # exist only as a check run from another app), and so is a ruleset's
 # `workflows` or `code_scanning` rule, whose checks the rules don't name.
+# While a run is unread, a required check nothing answers may be one of that
+# run's jobs: it reads UNREAD, with no reason of its own (jobs-unread already
+# makes the board an error).
 # Either is an error, so the board reads error:board-read, never verified. A
 # required check with no app pin is matched by name, as GitHub matches it, so
 # an Actions job or a status of the same name answers for it. A private
@@ -68,7 +97,8 @@
 #    [{code, run?, job?, name?, detail?}], "skipped", "superseded",
 #    "required": [{name, source, result}], "counts": {runs, jobs, jobs_ran,
 #    required}, "notes": [{code: "workflows-changed", paths} | {code:
-#    "checks-refused" | "statuses-refused", detail}]}
+#    "checks-refused" | "statuses-refused", detail} | {code:
+#    "steps-unlisted", run, job, name, detail}]}
 # pr_state is the pull request's state (OPEN, MERGED, CLOSED) when the
 # snapshot was read, else null.
 # verdict: verified | pending | not-run | unverified | error:board-read |
@@ -87,8 +117,14 @@
 # whose only failures are such jobs isn't a run-conclusion, and a required
 # check that is only such a job is required-not-run. A job with steps that
 # failed is still job-conclusion, cancelled included.
+# A job that ran needs a step that succeeded (job-no-succeeded-step), with one
+# exception: a job that concluded success and for which GitHub lists no steps
+# at all (shirabe#2528). GitHub says it passed and shows nothing against it,
+# so it is a steps-unlisted note, never a failure; its log isn't read, since
+# the deadline can't afford it. A job whose listed steps were all skipped is
+# still job-no-succeeded-step.
 # A later run supersedes an earlier one (shirabe#784). GitHub's own re-run
-# is a later attempt of the same run, and only its latest attempt is read; but
+# is a later attempt of the same run, and only its latest attempt is judged; but
 # a pull request event after the first (a body edit, say) starts a new run of
 # the same workflow at the same head, and re-running the old run replays its
 # old event payload, so its failure would stay red for good. Runs are keyed by
@@ -101,8 +137,15 @@
 # job of the same name that ran (not skipped, not a job that never ran). An
 # earlier run still going is never superseded: it may run a job the later run
 # doesn't, so the board waits for it. A finished run whose every job is
-# superseded (a run with no job read, a startup failure say, has none left)
-# drops out whole.
+# superseded (a run never listed, a startup failure say, has none left) drops
+# out whole. A run that completed cancelled is replaced, not partly answered,
+# by a later run of its key that completed (not skipped): it drops out whole,
+# every job of it, whatever names the later run's jobs have, `by` the latest
+# such run (shirabe#2526). A run whose listing was left unread is not one
+# with no job read: its jobs are unknown, so it is superseded only by that
+# cancelled-run rule, and otherwise stays. Replaced or not, it keeps its
+# jobs-unread reason: without the listing, its check runs can't be told
+# apart from the head's.
 # A superseded job's check run (its id is the job's) drops from the required
 # set's contexts too, and a run whose only red jobs are superseded or never
 # ran isn't a run-conclusion. Different workflows, or the same workflow on
@@ -117,11 +160,13 @@
 # run-pending, job-pending, required-pending,
 # merge-state-unknown, head-moved (pending); required-missing (pending while
 # a run is pending, else unverified); required-conclusion (unverified,
-# skipped included); read-failed, required-set-unreadable, deadline (error);
-# required-unreadable (error, after unverified and pending).
+# skipped included); read-failed, required-set-unreadable, deadline,
+# jobs-unread (error); required-unreadable (error, after unverified and
+# pending). board-empty's "every job at the head was skipped" is said only
+# when no run is unread.
 # `notes` never changes the verdict: a change under .github/workflows/ or
 # .github/actions/ is named there, because holding such a pull request would
-# be a permission rule of the skill's own.
+# be a permission rule of the skill's own; so is a steps-unlisted job.
 #
 # Exit codes: 0 JSON printed; 2 usage (nothing read); 1 internal failure
 # (nothing printed).
@@ -162,6 +207,10 @@ NAME=${REPO#*/}
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/board-verdict.XXXXXX") || exit 1
 trap 'rm -rf "$TMPD"' EXIT
 : > "$TMPD/reasons.jsonl"
+# The runs whose jobs listing was left unread: {code: "jobs-unread", run,
+# name, detail}, one per line, each an error, replaced run or not, judged
+# below.
+: > "$TMPD/unread.jsonl"
 STOPPED=
 
 # reason <code> [detail]: a finding from the reads themselves.
@@ -218,7 +267,7 @@ def cls: {"board-empty":"u", "run-startup-failure":"u", "run-conclusion":"u",
   "job-not-run":"n", "required-not-run":"n",
   "run-pending":"p", "job-pending":"p", "required-pending":"p",
   "merge-state-unknown":"p", "head-moved":"p",
-  "read-failed":"e", "required-set-unreadable":"e", "deadline":"e",
+  "read-failed":"e", "required-set-unreadable":"e", "deadline":"e", "jobs-unread":"e",
   "required-unreadable":"r"};
 def red: ((.conclusion // "") | IN("success", "skipped")) | not;
 slurp1($snap) as $s | slurp1($runs) as $runs0 | slurp1($jobs) as $jobs0
@@ -231,6 +280,9 @@ slurp1($snap) as $s | slurp1($runs) as $runs0 | slurp1($jobs) as $jobs0
 | (if $runs0 == null then null else [ $runs0[] | select(.id as $i | $sruns | index($i) | not) ] end) as $runs
 | (if $jobs0 == null then null else ($jobs0 | with_entries(select((.key | tonumber) as $k | $sruns | index($k) | not)
      | .value |= map(select(.id as $i | $sjobs | index($i) | not)))) end) as $jobs
+# every run left unread is an error, a replaced cancelled run too: without its
+# listing its check runs can't be told from the head's
+| [ $unread[] ] as $UR
 # jobs that never ran, and the runs whose every red job is one of them or was
 # superseded: no run-conclusion for those
 | [ ($jobs // {}) | to_entries[] | .key as $rid | .value[] | . + {run: ($rid | tonumber)} | select(not_run) ] as $NR
@@ -260,12 +312,18 @@ slurp1($snap) as $s | slurp1($runs) as $runs0 | slurp1($jobs) as $jobs0
 | ([$NR[].name] - [$ran[].name]) as $nr_names
 | [ $ran[] | select(.conclusion != "success") | {code: "job-conclusion", run, job: .id, name, detail: (.conclusion // "null")} ] as $jc
 | [ $ran[] | select((.runner_name // "") == "") | {code: "job-no-runner", run, job: .id, name} ] as $jnr
-| [ $ran[] | ((.steps // []) | length) as $n | select(([(.steps // [])[] | select(.conclusion == "success")] | length) == 0)
+# A job that passed with no steps listed is a note, not a failure (the header).
+| [ $ran[] | select(.conclusion == "success" and ((.steps // []) | length) == 0)
+    | {code: "steps-unlisted", run, job: .id, name,
+       detail: "GitHub lists no steps for a job that concluded success; its log was not read"} ] as $su
+| [ $ran[] | ((.steps // []) | length) as $n
+    | select($n > 0 or .conclusion != "success")
+    | select(([(.steps // [])[] | select(.conclusion == "success")] | length) == 0)
     | {code: "job-no-succeeded-step", run, job: .id, name, detail: "0 of \($n) steps succeeded"} ] as $jns
 | (($rp + $jp) | length > 0) as $running
 | (if $runs == null then []
    elif ($R | length) == 0 then [{code: "board-empty", detail: "no workflow run at the head"}]
-   elif ($ran | length) == 0 and ($running | not) and ($NR | length) == 0 then [{code: "board-empty", detail: "every job at the head was skipped"}]
+   elif ($ran | length) == 0 and ($running | not) and ($NR | length) == 0 and ($UR | length) == 0 then [{code: "board-empty", detail: "every job at the head was skipped"}]
    else [] end) as $empty
 # the required set, without the check runs of superseded jobs
 | [ ($s.contexts // [])[] | select(.kind != "check" or ((.id // null) as $i | $i == null or ($sjobs | index($i)) == null)) ] as $ctx
@@ -283,7 +341,11 @@ slurp1($snap) as $s | slurp1($runs) as $runs0 | slurp1($jobs) as $jobs0
                         and (.result | IN("FAILURE", "CANCELLED", "TIMED_OUT"))
                         and (.name as $n | $nr_names | index($n)) != null) ] as $nrc
     | ($red - $nrc) as $bad
-    | if ($c | length) == 0 and ($running | not) and $source == "actions" and ($empty | length) == 0 then
+    | if ($c | length) == 0 and $source == "actions" and ($UR | length) > 0 then
+        # Read from the Actions jobs, a check nothing answers may be a job of
+        # a run left unread: jobs-unread already makes the board an error.
+        {name: $q.name, source: $q.source, result: "UNREAD", reason: null}
+      elif ($c | length) == 0 and ($running | not) and $source == "actions" and ($empty | length) == 0 then
         # Read from the Actions jobs and the statuses, a check nothing
         # answers may still be a check run this token can't see. A board
         # with nothing at the head is already unverified (board-empty).
@@ -314,7 +376,7 @@ slurp1($snap) as $s | slurp1($runs) as $runs0 | slurp1($jobs) as $jobs0
    elif $ms == "UNKNOWN" then [{code: "merge-state-unknown", detail: "UNKNOWN after a re-read"}]
    else [] end) as $msr
 | (if $ref != null and $H != null and $ref != $H then [{code: "head-moved", detail: "the remote ref is \($ref)"}] else [] end) as $hm
-| ($early + $rp + $rsf + $rc + $jp + $jc + $jnr + $jns + $jnot + $empty + $rr + $ru + $msr + $hm) as $all
+| ($early + $UR + $rp + $rsf + $rc + $jp + $jc + $jnr + $jns + $jnot + $empty + $rr + $ru + $msr + $hm) as $all
 | [ $all[] | . + {cls: (.cls // cls[.code] // "e")} ] as $allc
 | (if $stopped == "pr-state" then "error:pr-state"
    elif any($allc[]; .code == "deadline") then "error:deadline"
@@ -340,7 +402,7 @@ slurp1($snap) as $s | slurp1($runs) as $runs0 | slurp1($jobs) as $jobs0
                 + ($sup.list // [])),
    required: [ $reqj[] | {name, source, result} ],
    counts: {runs: ($R | length), jobs: ($J | length), jobs_ran: ($ran | length), required: ($reqj | length)},
-   notes: ((if ($wf | length) > 0 then [{code: "workflows-changed", paths: ($wf | unique)}] else [] end) + $cnotes)}
+   notes: ((if ($wf | length) > 0 then [{code: "workflows-changed", paths: ($wf | unique)}] else [] end) + $cnotes + $su)}
 JQ
 JUDGE="$NOT_RUN_DEF
 $JUDGE"
@@ -356,7 +418,7 @@ emit() {
         --slurpfile snap "$TMPD/snap.json" --slurpfile runs "$TMPD/runs.json" \
         --slurpfile jobs "$TMPD/jobs.json" --slurpfile req "$TMPD/req.json" \
         --slurpfile ref "$TMPD/ref.json" --slurpfile files "$TMPD/files.json" --slurpfile sup "$TMPD/sup.json" \
-        --slurpfile unseen "$TMPD/unseen.json" \
+        --slurpfile unseen "$TMPD/unseen.json" --slurpfile unread "$TMPD/unread.jsonl" \
         --slurpfile reads "$TMPD/reasons.jsonl" "$JUDGE" || { echo "$PROG: internal: the judgement failed" >&2; exit 1; }
     exit 0
 }
@@ -512,26 +574,101 @@ if ! jq -sc --arg h "$H" '
     reason read-failed "runs: $(sed 's/^jq: error.*): //' "$TMPD/runs.jqerr" | head -1)"; emit
 fi
 
-# ---- 3. jobs per run, latest attempt, six at a time --------------------------
+# ---- 3. jobs per run, every attempt, six workers -----------------------------
+# The header has the rules: filter=all reduced to each name's latest attempt,
+# a 5xx tried again after GH_RETRY_DELAYS, each run's own bound, the phase's
+# reserve, and a run left unread rather than the read ended.
+JOB_DELAYS=${GH_RETRY_DELAYS:-2 5 10}
+RE_DELAYS='^[0-9]+( [0-9]+)*$'
+[[ $JOB_DELAYS =~ $RE_DELAYS ]] || JOB_DELAYS="2 5 10"
+RUN_SECS=10
+case "${BOARD_RUN_SECS-}" in
+    [1-9]|10) RUN_SECS=$BOARD_RUN_SECS ;;
+esac
+# Seconds of the deadline kept for the reads after the jobs phase
+# (annotations, statuses, branch, rules, files, ref).
+JOBS_RESERVE=8
+# jobs_unread <id> <why>: the run's listing is given up; the read goes on.
+jobs_unread() {
+    local why=${2%%$'\n'*}
+    bl_scrub <<<"$why" | cut -c1-200 > "$TMPD/jobs-$1.unread"
+    echo "$PROG: the jobs of run $1 were left unread: $2" | bl_scrub >&2
+}
+# read_jobs <id>: one run's listing into $TMPD/jobs-<id>.raw, or
+# $TMPD/jobs-<id>.unread saying why not. Each try runs for the smaller of
+# what the run's bound and the phase have left.
+read_jobs() {
+    local id=$1 start=$SECONDS tries=0 out left phase rc d
+    out=$TMPD/jobs-$id.raw
+    # shellcheck disable=SC2086 # the waits are words
+    set -- $JOB_DELAYS
+    while :; do
+        left=$((RUN_SECS - (SECONDS - start)))
+        phase=$(( $(bl_left) - JOBS_RESERVE ))
+        [ "$phase" -lt "$left" ] && left=$phase
+        if [ "$left" -le 0 ]; then
+            if [ "$tries" -eq 0 ]; then jobs_unread "$id" "no time was left in the jobs phase to list them"
+            else jobs_unread "$id" "no time was left to try again after $tries tries: $(head -n 1 "$out.err" 2>/dev/null)"; fi
+            return 1
+        fi
+        tries=$((tries + 1))
+        dc_with_deadline "$left" gh api --method GET "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" --paginate \
+            </dev/null >"$out" 2>"$out.err"; rc=$?
+        [ "$rc" -eq 0 ] && return 0
+        if [ "$rc" -eq 124 ]; then
+            jobs_unread "$id" "the listing ran past its $left s (try $tries)"; return 1
+        fi
+        if ! grep -Eq 'HTTP 5[0-9][0-9]' "$out.err" 2>/dev/null; then
+            jobs_unread "$id" "the listing failed: $(head -n 1 "$out.err" 2>/dev/null)"; return 1
+        fi
+        if [ $# -eq 0 ]; then
+            jobs_unread "$id" "the listing failed $tries times: $(head -n 1 "$out.err" 2>/dev/null)"; return 1
+        fi
+        d=$1; shift
+        left=$((RUN_SECS - (SECONDS - start)))
+        phase=$(( $(bl_left) - JOBS_RESERVE ))
+        [ "$phase" -lt "$left" ] && left=$phase
+        if [ "$d" -ge "$left" ]; then
+            jobs_unread "$id" "no time was left to wait $d s and try again after $tries tries: $(head -n 1 "$out.err" 2>/dev/null)"
+            return 1
+        fi
+        [ "$d" -gt 0 ] && sleep "$d"
+    done
+}
 IDS=$(jq -r '.[] | select(.status == "completed" and ((.conclusion // "") | IN("startup_failure", "skipped") | not)) | .id' "$TMPD/runs.json")
-n=0
-for id in $IDS; do
-    ( bl_gh "$TMPD/jobs-$id.raw" api --method GET "repos/$REPO/actions/runs/$id/jobs?per_page=100" --paginate ) &
-    n=$((n + 1))
-    [ $((n % 6)) -eq 0 ] && wait
+# Six workers, run i to worker i % 6, each reading its share in turn.
+w=0
+while [ "$w" -lt 6 ]; do
+    mine='' i=0
+    for id in $IDS; do
+        [ $((i % 6)) -eq "$w" ] && mine="$mine $id"
+        i=$((i + 1))
+    done
+    if [ -n "$mine" ]; then
+        ( for id in $mine; do read_jobs "$id"; done ) &
+    fi
+    w=$((w + 1))
 done
 wait
 echo '{}' > "$TMPD/jobs.acc"
 for id in $IDS; do
-    if [ -f "$TMPD/jobs-$id.raw.fail" ]; then
-        read_failed "$TMPD/jobs-$id.raw" "jobs of run $id"; emit
+    if [ -f "$TMPD/jobs-$id.unread" ]; then
+        jq -nc --argjson id "$id" --arg d "$(cat "$TMPD/jobs-$id.unread")" --slurpfile r "$TMPD/runs.json" \
+            '{code: "jobs-unread", run: $id, name: ([$r[0][] | select(.id == $id) | .name][0] // ""), detail: $d}' \
+            >> "$TMPD/unread.jsonl" || { reason read-failed "jobs of run $id"; emit; }
+        continue
     fi
+    [ -f "$TMPD/jobs-$id.raw" ] || { reason read-failed "jobs of run $id: no listing"; emit; }
     if ! jq -sc '
         if length == 0 then error("empty") else . end
         | (.[0].total_count) as $t | [ .[].jobs[]? ] as $all
         | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) jobs of \($t)")
-          elif any($all[]; (.id | type) != "number" or (.status | type) != "string") then error("a job outside its pattern")
-          else [ $all[] | {id, name: (.name // "" | tostring), status, conclusion, runner_name, steps: [ (.steps // [])[] | {conclusion} ]} ] end' \
+          elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or ((.run_attempt // 1) | type) != "number") then error("a job outside its pattern")
+          else
+            # each name keeps its entries from its highest attempt, in order
+            (reduce $all[] as $j ({}; ($j.name // "" | tostring) as $n | .[$n] = ([(.[$n] // 0), ($j.run_attempt // 1)] | max))) as $top
+            | [ $all[] | select((.run_attempt // 1) == $top[.name // "" | tostring])
+                | {id, name: (.name // "" | tostring), status, conclusion, runner_name, steps: [ (.steps // [])[] | {conclusion} ]} ] end' \
         "$TMPD/jobs-$id.raw" > "$TMPD/jobs-$id.json" 2>"$TMPD/jobs.jqerr"; then
         reason read-failed "jobs of run $id: $(sed 's/^jq: error.*): //' "$TMPD/jobs.jqerr" | head -1)"; emit
     fi
@@ -541,28 +678,40 @@ mv "$TMPD/jobs.acc" "$TMPD/jobs.json"
 # Supersession, worked out once from the runs and the jobs read (the header
 # has the rule): {runs: [whole runs], jobs: [every superseded job, those of
 # whole runs included], list: [the superseded entries]}, read by the
-# judgement and by the Actions jobs as checks.
+# judgement and by the Actions jobs as checks. Its third input is the ids of
+# the runs left unread.
 read -r -d '' SUPERSEDE <<'JQ'
 def ran: .status == "completed" and .conclusion != "skipped" and (not_run | not);
-.[0] as $R | .[1] as $J
+.[0] as $R | .[1] as $J | .[2] as $U
 | [ $R[] | select((.status == "completed" and .conclusion == "skipped") | not) ] as $live
 | [ $live[] | select(.status == "completed") | . as $r
     | [ $live[] | select(.workflow_id == $r.workflow_id and .event == $r.event
                          and ([.created_at, .id] > [$r.created_at, $r.id])) ] as $later
     | select(($later | length) > 0)
     | ($J[$r.id | tostring] // []) as $mine
-    | [ $mine[] | . as $j
-        | [ $later[] | select(.status != "completed" or any(($J[.id | tostring] // [])[]; .name == $j.name and ran)) ]
-        | select(length > 0)
-        | {job: $j.id, name: $j.name, by: (max_by([.created_at, .id]) | .id)} ] as $sj
-    | {run: $r.id, name: $r.name, by: ($later | max_by([.created_at, .id]) | .id), jobs: $sj,
-       whole: (($sj | length) == ($mine | length))} ] as $s
+    | [ $later[] | select(.status == "completed") ] as $done
+    # A cancelled run with a later completed run of its key was replaced:
+    # every job of it goes, by the latest such run.
+    | if $r.conclusion == "cancelled" and ($done | length) > 0 then
+        ($done | max_by([.created_at, .id]) | .id) as $b
+        | {run: $r.id, name: $r.name, by: $b, jobs: [ $mine[] | {job: .id, name, by: $b} ], whole: true}
+      # An unread run has jobs nobody read: no later job answers for them.
+      elif ($U | index($r.id)) != null then empty
+      else
+        [ $mine[] | . as $j
+          | [ $later[] | select(.status != "completed" or any(($J[.id | tostring] // [])[]; .name == $j.name and ran)) ]
+          | select(length > 0)
+          | {job: $j.id, name: $j.name, by: (max_by([.created_at, .id]) | .id)} ] as $sj
+        | {run: $r.id, name: $r.name, by: ($later | max_by([.created_at, .id]) | .id), jobs: $sj,
+           whole: (($sj | length) == ($mine | length))}
+      end ] as $s
 | {runs: [ $s[] | select(.whole) | .run ],
    jobs: [ $s[] | .jobs[].job ],
    list: [ $s[] | if .whole then {run, name, by} else (.run as $r | .jobs[] | {run: $r, job, name, by}) end ]}
 JQ
+jq -sc '[ .[].run ]' "$TMPD/unread.jsonl" > "$TMPD/unread.ids" || { reason read-failed "the runs left unread"; emit; }
 if ! jq -sc "$NOT_RUN_DEF
-$SUPERSEDE" "$TMPD/runs.json" "$TMPD/jobs.json" > "$TMPD/sup.json" 2>"$TMPD/sup.jqerr"; then
+$SUPERSEDE" "$TMPD/runs.json" "$TMPD/jobs.json" "$TMPD/unread.ids" > "$TMPD/sup.json" 2>"$TMPD/sup.jqerr"; then
     rm -f "$TMPD/sup.json"
     reason read-failed "supersession: $(sed 's/^jq: error.*): //' "$TMPD/sup.jqerr" | head -1)"; emit
 fi

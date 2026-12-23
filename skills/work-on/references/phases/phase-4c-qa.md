@@ -35,13 +35,13 @@ The tester writes full results to a `mktemp`-produced file outside the repositor
   "scenarios_passed": 3,
   "scenarios_failed": 0,
   "cited": [{"path": "src/a.sh", "lines": "10-24"}],
-  "findings": [{"severity": "blocking", "summary": "<the failing scenario>", "path": "tests/a_test.sh"}],
+  "findings": [{"severity": "blocking", "category": "correctness", "summary": "<the failing scenario>", "path": "tests/a_test.sh"}],
   "test_edits": [{"path": "tests/a_test.sh", "judgment": "corrects", "reason": "<one line>"}],
   "detail_file": "<the tester's mktemp path>"
 }
 ```
 
-`cited` is the code the scenarios exercised, kept for the readers of seat entries. `findings` lists each failing scenario with `severity: blocking`, which a re-check round gets back; anything else worth noting that is not a failure goes in as `severity: advisory`. Every finding carries one of the two: the severity is the verdict, and a finding without one makes `--record` refuse the round.
+`cited` is the code the scenarios exercised, kept for the readers of seat entries. `findings` lists each failing scenario with `severity: blocking`, which a re-check round gets back; anything else worth noting that is not a failure goes in as `severity: advisory`. Every finding carries one of the two: the severity is the verdict, and a finding without one makes `--record` refuse the round. Every `blocking` finding also names its `category` (defined in `phase-4a-scrutiny.md`): a failed scenario is `correctness` unless the failure is a security defect (`security`) or something else that must be fixed (`other`). An `advisory` finding may leave it out, and any other value makes `--record` refuse the round.
 
 Delete the detail file once the round is aggregated; anything worth keeping goes into `qa_results.json`.
 
@@ -51,7 +51,7 @@ After the run returns, record it, as `phase-4a-scrutiny.md` describes, with `qa`
 
 ```bash
 ROUND=$(mktemp)
-# write [{"seat": "tester", "run": "qa-r1-tester", "cited": [...], "findings": [{"severity": "blocking", ...}]}]
+# write [{"seat": "tester", "run": "qa-r1-tester", "cited": [...], "findings": [{"severity": "blocking", "category": "correctness", ...}]}]
 # or [{"seat": "reverifier", "run": "qa-r2-reverifier", "answers": [{"id": "...", "record": "reverified", "reason": "..."}]}]
 # to "$ROUND"
 "${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/panel-scope.sh" --record qa <WF> "$ROUND" && rm -f "$ROUND"
@@ -61,7 +61,7 @@ If `--record` fails, fix it and run it again before submitting anything; if it c
 
 Then tick koto with nothing submitted. The `qa_verdict` gate reads the ledger (`panel-scope.sh --verdict qa`) and decides, as at scrutiny:
 
-- Exit 0, every run recorded and no failed scenario unclosed: koto advances to `verification`. Optionally write `qa_results.json` first, as the round's summary for a reader; no gate reads it.
+- Exit 0, every run recorded and no failed scenario unclosed: koto advances toward verification: a run that verifies here stops at `verification_ready` for its go. Optionally write `qa_results.json` first, as the round's summary for a reader; no gate reads it.
 - Exit 1, a failed scenario is unclosed: the gate prints one finding per unclosed failed scenario, under the active rule it cites or under `panel/open-finding`. Submit `qa_outcome: blocking_retry` via the Retry Loop below, once the retry budget in the state's directive grants it (otherwise escalate). That routes to `implementation`, where the coder agent fixes the failing scenarios; the run then walks forward through `scrutiny` and `review` before re-entering this phase. It does not self-loop, which is why the retry clears those two panels' summaries as well as this one's.
 - Exit 2, the round isn't recorded or the ledger can't be read: record the round and tick again.
 

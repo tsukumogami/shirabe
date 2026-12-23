@@ -15,15 +15,25 @@ name: Check rule registry
 # registry at run time.
 # Keep the filter to literal paths and a trailing /**: the check matches
 # globs as a path or a directory prefix, not with GitHub's full syntax.
+#
+# The Linux leg's work also runs in the static-checks job of ci-static.yml,
+# as the test-rule-registry entries of scripts/ci/static-checks.list, so for
+# now the same suites run twice on Linux. That is on purpose and temporary.
+# This job keeps its macOS steps, which macos-floor.yml copies, and
+# scripts/check-macos-floor-legs.sh and scripts/check-suite-slices.sh pin
+# the shape of its matrix, so its Linux leg can't be taken out alone. The
+# change that moves the macOS steps into a workflow of their own ends the
+# duplicate, and the list entries are then the one Linux copy. Until then a
+# suite added to scripts/bash-floor/rule-registry.list needs an entry in
+# that list too.
 
 on:
-  # No push trigger, unlike the other macOS floor workflows: its macOS leg is
-  # one of the two longest and nearly every merge touches its paths, so a run
-  # per merge would crowd pull requests' macOS legs in the runner queue. Its
-  # suite's floor read on main is macos-floor.yml's daily run, which files an
-  # issue when it fails (shirabe#1085).
+  # No push trigger, and no macOS leg on a pull request either: the macOS
+  # work is one of the longest and nearly every merge touches its paths. The
+  # suite's only macOS read is macos-floor.yml's, the daily run on main, which
+  # files an issue when it fails (shirabe#1085), and the run dispatched on
+  # the commit a release is cut from.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'references/**'
@@ -47,20 +57,35 @@ permissions:
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
-# workflow plus the pull request; any other event groups on its own commit
+# workflow plus the pull request; any other event groups on its own run
 # and is never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Each platform runs four slices: the Linux step and the macOS floor run
+  # keep slice SUITE_SLICE of scripts/bash-floor/rule-registry.list's suites,
+  # balanced by the list's cost lines (scripts/lib/suite-slice.sh), and the
+  # four together run every suite once; a slice can be empty. The check's own
+  # suite isn't on the list: it runs on Linux only, in static-checks.list.
+  # fail-fast stays off so one failing slice doesn't cancel the rest;
+  # scripts/check-suite-slices.sh holds that shape.
   test-rule-registry:
     strategy:
+      fail-fast: false
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
-        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        # No macOS leg on a pull request or a push: the suites' macOS run is
+        # macos-floor.yml's, daily and on the commit a release is cut from,
+        # which copies this job's macOS steps.
+        # scripts/check-macos-floor-legs.sh holds the one copy of this line,
+        # and scripts/check-macos-floor-setup.sh records the suite as
+        # floor-only.
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+        slice: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
+    env:
+      SUITE_SLICE: ${{ matrix.slice }}/4
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,23 +97,32 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get install -y jq
 
-      # The suites need bash, git, jq, awk and sed. These steps run them under
-      # Linux's own bash 5; the macOS leg runs them on the floor in the last
-      # step, through the `rule-registry` suite.
+      # The suites need bash, git, jq, awk and sed. This step runs this
+      # slice of them under Linux's own bash 5, through run-suites.sh, over
+      # the `rule-registry` list's suites and with its cost lines as the cost
+      # table; the macOS leg runs its slice on the floor in the last step.
       - name: Run the suites (Linux)
         if: runner.os == 'Linux'
         run: |
-          bash scripts/rule-registry_test.sh
-          bash scripts/check-rule-registry_test.sh
-          bash scripts/rule-lifecycle_test.sh
-          bash scripts/rule-dispute_test.sh
+          set -euo pipefail
+          awk '$1 == "cost:" { n = split($2, p, "/"); printf "cost\t%s\t%s\n", p[n], $3 }' \
+            scripts/bash-floor/rule-registry.list > "$RUNNER_TEMP/rule-registry-costs.tsv"
+          suites=$(scripts/check-bash-floor.sh --scripts rule-registry)
+          # One path per line, none with a space, so the word split is safe.
+          # shellcheck disable=SC2086
+          SUITE_SLICE_COSTS="$RUNNER_TEMP/rule-registry-costs.tsv" bash scripts/run-suites.sh $suites
 
+      # The two checks below run once, in slice 1. The slice is read from
+      # SUITE_SLICE rather than put in the `if`, which
+      # scripts/check-macos-floor-legs.sh reads as Linux-only only in its
+      # plain form.
       - name: Check the registry against the merge base (Linux)
         if: runner.os == 'Linux'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          case "$SUITE_SLICE" in 1/*) ;; *) echo "the merge-base check runs in slice 1; this is slice $SUITE_SLICE"; exit 0 ;; esac
           base=$(git merge-base "$BASE_SHA" HEAD)
           scripts/check-rule-registry.sh --base "$base"
 
@@ -100,11 +134,13 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          case "$SUITE_SLICE" in 1/*) ;; *) echo "the adoption check runs in slice 1; this is slice $SUITE_SLICE"; exit 0 ;; esac
           base=$(git merge-base "$BASE_SHA" HEAD)
           scripts/check-rule-registry-adoption.sh "$base"
 
       # A bare `bash` on a macOS runner is Homebrew's bash 5; only /bin/bash
-      # is 3.2 (shirabe#416), and the runner is the one way onto it.
+      # is 3.2 (shirabe#416), and the runner is the one way onto it. No pull
+      # request or push reaches this step; macos-floor.yml runs its copy.
       - name: Run the suites on the bash 3.2 floor (macOS, system bash)
         if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system rule-registry

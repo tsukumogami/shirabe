@@ -1,0 +1,14 @@
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint
+        shell: pwsh
+        run: scripts/lint.sh --all

@@ -34,13 +34,14 @@ For full plans, load the project's language skill from the extension file.
 ## Is It a Fix?
 
 Decide here whether the unit corrects behaviour someone reported as wrong
-(`../red-first.md`). The run settles it at `fix_determination`, right after the
-review level is chosen and before implementation: a fix label on the issue (the
+(`../red-first.md`). The run settles it at `fix_determination`, in the tick that
+submits your plan and before implementation: a fix label on the issue (the
 repository's `## Fix Labels:`, `bug` by default) or a plan step's `**Fixes**:`
 line makes the unit a fix on its own. When neither does but the report says
-existing behaviour is wrong, declare it at `fix_determination` with
-`fix-kind.sh declare <WF> --reason <why>`; on a return here from implementation
-(`scope_expanded_retry`), declare it now, before the plan is rewritten. Either way
+existing behaviour is wrong, declare it here, before you submit `plan_outcome`,
+with `fix-kind.sh declare <WF> --reason <why>`: `fix_determination` routes in the
+tick that enters it and doesn't stop to ask. On a return here from implementation
+(`scope_expanded_retry`), declare it before the plan is rewritten. Either way
 the unit owes a red before any code changes, so plan the reproducing test first:
 the check command that will show the failure, and the marker, a string of at least
 8 characters that the report states and the failing check prints. A fix can't be
@@ -76,6 +77,11 @@ enough that the main agent writes it directly:
 3. Store it in koto context under `plan.md`, by stdin pipe or a `mktemp` file
    deleted after ingestion (see `../koto-context-conventions.md`).
 4. Proceed to phase 4 with `plan_outcome: plan_ready`.
+
+`plan_outcome: scope_changed_escalate` and `blocked_missing_context` go to
+`decide_first` rather than ending the run: record an attempt to settle what is
+missing there, then resume analysis, stop at `done_blocked`, or raise a
+question and end at `done_waiting` (SKILL.md, **Deciding Before Stopping**).
 
 Delegate for simplified plans only when the main agent's context is genuinely
 too limited to write the plan accurately (e.g., resuming a session with no

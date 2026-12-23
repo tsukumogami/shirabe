@@ -258,6 +258,7 @@ fn parse_yaml_fields(
         let relative_line = key_node.span.start.line();
         let absolute_line = relative_line + offset;
         let source_lines = Some(value_source_lines(&source, relative_line, &key_lines));
+        let literal_block = Some(value_is_literal_block(&source, relative_line));
         let entries = field_entries(&val_node.data);
         // `value` is the scalar text for a scalar and the empty string for
         // every other shape - unchanged from before entries existed, because
@@ -273,6 +274,7 @@ fn parse_yaml_fields(
                 line: absolute_line,
                 entries,
                 source_lines,
+                literal_block,
             },
         );
     }
@@ -314,6 +316,22 @@ fn value_source_lines(source: &[&str], key_line: usize, key_lines: &[usize]) -> 
         .count();
 
     usize::from(inline_is_value) + continuation
+}
+
+/// Whether a top-level key's value is written as a literal block scalar; see
+/// [`FieldValue::literal_block`].
+///
+/// `source` and `key_line` are as for [`value_source_lines`]. The text after
+/// the key's colon, trimmed, must be a block-scalar header that opens with
+/// `|`, so `|`, `|-`, `|+`, `|2` and `| # note` qualify and a folded `>`
+/// header or a plain value does not.
+fn value_is_literal_block(source: &[&str], key_line: usize) -> bool {
+    let Some(own) = key_line.checked_sub(1).and_then(|i| source.get(i)) else {
+        return false;
+    };
+    let after_colon = own.split_once(':').map(|(_, rest)| rest).unwrap_or("");
+    let header = after_colon.trim();
+    header.starts_with('|') && is_block_scalar_header(header)
 }
 
 /// Whether `text` (trimmed) is a block-scalar header: `|` or `>`, then at
@@ -834,5 +852,39 @@ mod tests {
     #[test]
     fn a_field_built_in_code_has_no_source_lines() {
         assert_eq!(FieldValue::scalar("a problem", 3).source_lines, None);
+    }
+
+    fn literal_block(input: &str, key: &str) -> Option<bool> {
+        let doc = parse_doc_bytes("test.md", input.as_bytes()).expect("parse ok");
+        doc.fields.get(key).and_then(|fv| fv.literal_block)
+    }
+
+    #[test]
+    fn literal_block_is_true_only_for_a_pipe_header() {
+        for header in ["|", "|-", "|+", "|2", "|-2", "| # note"] {
+            let input = format!("---\nproblem: {header}\n  one\n  two\n---\n");
+            assert_eq!(
+                literal_block(&input, "problem"),
+                Some(true),
+                "header {header:?}"
+            );
+        }
+        for value in [">", ">-", "one line", "\"quoted\"", "# only a comment"] {
+            let input = format!("---\nproblem: {value}\nnext: x\n---\n");
+            assert_eq!(
+                literal_block(&input, "problem"),
+                Some(false),
+                "value {value:?}"
+            );
+        }
+        assert_eq!(
+            literal_block("---\nproblem:\n  - a\n---\n", "problem"),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_field_built_in_code_has_no_literal_block_reading() {
+        assert_eq!(FieldValue::scalar("a problem", 3).literal_block, None);
     }
 }

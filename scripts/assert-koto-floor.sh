@@ -2,10 +2,12 @@
 # assert-koto-floor.sh -- fail unless the koto on PATH is at least the release
 # shirabe requires.
 #
-# shirabe's CI gets koto through tsuku from the project manifest, which tracks
-# the newest koto 0.x rather than an exact release (an exact pin would make
-# `tsuku install` downgrade a newer koto a developer already has). Every suite
-# that drives a real koto session skips with exit 0 when koto is absent, so a
+# shirabe's CI gets koto through tsuku. The project manifest tracks the newest
+# koto 0.x rather than an exact release (an exact pin would make
+# `tsuku install` downgrade a newer koto a developer already has), and CI
+# installs that newest release except while .github/actions/setup-suites holds
+# it at an earlier one, for the reason that file gives. Every suite
+# that drives a real koto session skips itself (exit 87) when koto is absent, so a
 # workflow that installs koto runs this right after the install: it prints
 # `koto version`, and fails the job when koto is missing or older than the
 # floor. Without it, a skip, or a stale koto left on a runner, would pass as
@@ -56,6 +58,34 @@
 # which writes a pull request review panel to the run journal as a code review
 # round and one verdict per seat, apart from the document review kinds:
 # skills/coordinate/scripts/review-round.sh sends every round it records there.
+# 0.37.0 is the release whose `koto overrides record` takes a decider
+# (`--by person:<handle>`, with `--surface` and `--link`) and records the
+# decision with the override: /work-on's panel verdict directives have the run
+# record a person's override of a panel gate naming that person, and an older
+# koto refuses the flags.
+# 0.42.0 is the release that records a question as an `escalate` with a typed
+# recipient, a label, a need and a content hash, stores the content once
+# (`koto decisions content`), lists open questions for a person or a position
+# (`koto decisions open`), and records a person's answer only from the pointer
+# to the question prompt that asked it (`koto decisions answer --by person:...
+# --prompt`): `shirabe question` raises, lists, renders and answers through
+# them, and an older koto has none of them.
+# 0.48.0 is the release with the combined read of a position's tree (`koto
+# decisions open --person owner --at <position> --format v1`): one walk of the
+# sessions dispatched at and below the position, across machines, returning
+# each open question with its raiser and what it waits on, and the parts it
+# couldn't read as `unread`. `shirabe question pending`, `question render
+# --person owner` and /coordinate's report-questions.sh read through it, and
+# an older koto has no `--format v1`.
+# 0.49.0 is the release that stamps a request leg with who bound it and who
+# wrote its result (`bound_by`, `promoted_by`, and `different_driver` on a
+# self-attached leg, tsukumogami/koto#930 and #931): /coordinate's
+# leg-origin.sh compares them with the worker it launched before a leg result
+# lands, and an older koto writes neither stamp.
+# 0.56.0 is the release that accepts a state's `wait:` list and records it as
+# the session's declared wait on every tick that ends there: the templates
+# mark their waiting states with it (references/template-waits.tsv), and a
+# template that has one doesn't compile on an older koto.
 # Raise it in the pull request that adopts a feature from a
 # newer koto: change FLOOR, run scripts/koto-minimum-consistency_test.sh, and
 # update each restatement it names, adding to this paragraph what the new
@@ -94,7 +124,7 @@ if [ "${1-}" = "--print-floor" ]; then
     unset KOTO_FLOOR
 fi
 
-FLOOR="${KOTO_FLOOR:-0.33.0}"
+FLOOR="${KOTO_FLOOR:-0.56.0}"
 KOTO="${KOTO_BIN:-koto}"
 
 # semver_ge A B -- exit 0 when MAJOR.MINOR.PATCH A >= B, compared numerically

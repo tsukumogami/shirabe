@@ -7,17 +7,20 @@ Usage:
   scripts/lib/script-cases.py --for <skill> [--list]
 
 Reads skills/<skill>/evals/evals.json (or every skill's, with --all) and runs
-each case that carries `"grader": "script"`. Every other case, one with no
-`grader`, a grader this runner doesn't know, or a model-graded one, is listed
-as refused ("graded cases don't run") and its `run` is never executed. This
-runner has no code path to `claude` or any model.
+each case that carries `"grader": "script"`. A case that carries
+`"grader": "description"` describes a behaviour in prose and never runs: it is
+listed as described and counted nowhere, not as run, passed, failed or
+refused. Every other case, one with no `grader` or a grader this runner
+doesn't know, is listed as refused ("graded cases don't run") and its `run`
+is never executed. This runner has no code path to `claude` or any model.
 
 --for <skill> selects by hand-off instead: <skill>'s own script cases, then
 every other skill's script cases whose `handoff` is <skill>, skill by skill
 in name order, each skill's under a `== <skill>` header as --all prints them,
 with one closing total. scripts/check-skill.sh runs it, so a change to a
-skill fails the cases other skills keep on their hand-offs to it. Graded
-cases aren't listed: the eval harness reports those. A case whose own skill
+skill fails the cases other skills keep on their hand-offs to it. Description
+cases aren't listed: they run nowhere, and only a skill's own selection
+prints them, as DESCRIBED lines. A case whose own skill
 is its `handoff` runs once. <skill> must be a directory under skills/; its
 own evals.json may be absent (a skill that declares
 disable-model-invocation: true has none), and then it has no cases of its
@@ -42,8 +45,11 @@ Before anything runs, `run` is split into words on spaces and checked:
     symlink, inside the repository, tracked in git's index as a regular file,
     and be scripts/check-handoff.sh or under scripts/cases/;
   - every other word must match [A-Za-z0-9][A-Za-z0-9._-]*;
-  - for scripts/check-handoff.sh, there are exactly two arguments and each is a
-    skill position: it must name a directory under skills/.
+  - for scripts/check-handoff.sh, the first two arguments are skill positions:
+    each must name a directory under skills/. A third, optional, is a part of
+    that hand-off: `contract`, a route suite, or a slice of one, as
+    scripts/check-handoff.routes.tsv gives them (handoff_parts()). Each part
+    is a case of its own, so it has the whole time limit to itself.
 
 A case that breaks a rule is refused with the rule named and counts as a
 failed case. scripts/lib/check-evals-shape.py refuses the same cases with the
@@ -52,7 +58,17 @@ same rule text, calling containment() here rather than keeping a copy.
 The words are executed directly, never through a shell, from the
 repository root, with this closed environment and nothing else from the
 caller: PATH, LANG, TMPDIR (a fresh directory), HOME (a fresh directory) and
-KOTO_HOME (a fresh koto state directory). Each case runs in its own process
+KOTO_HOME (a fresh koto state directory), and SHIRABE_BIN, the shirabe the
+cases run, which resolve_shirabe() picks before any case runs (its docstring
+has the order). A SHIRABE_BIN that isn't an executable file, or shirabe's
+source tree with no build it can make, stops the runner with exit 2. A tree
+that isn't shirabe's source gets no SHIRABE_BIN. Three caller variables are
+kept when set, GITHUB_ACTIONS, RUNNER_ENVIRONMENT and RUNNER_TEMP: the suites
+the cases run read them to tell they are on a GitHub-hosted runner, where a
+check they would skip elsewhere has to run or fail. No other GITHUB_ or
+RUNNER_ variable, and no CI, reaches a case.
+
+Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
 seconds, or a shorter `timeout` (in seconds) the case sets. A TERM or INT to
 the runner kills the running case's group the same way before the runner
@@ -68,8 +84,30 @@ Output, one line per case, then the total over the script cases run:
   PASS 34 handoff-execute-contract
   FAIL 35 other-case: exited 1
       <reason lines>
-  REFUSED 1 some-graded-case: graded cases don't run
+  DESCRIBED 2 some-described-behaviour
+  REFUSED 1 some-unknown-grader-case: graded cases don't run
+  described: N description cases listed; graded cases don't run
   script cases: P of N passed
+
+The `described:` line follows a skill's cases when any of them is a
+description. A REFUSED line is printed only for a case with no or an unknown
+grader; a script case its containment rules refuse is a FAIL with the rule
+named.
+
+A <skill> selection, with or without --scenario, that runs no script case
+prints one line in place of the total, and exits 0:
+
+  no case ran: <skill>: <why>
+
+where <why> says the selection held only description cases, that it held
+no script case (counting its descriptions and refusals), or that no case
+matched it. A skill whose evals.json holds no script case at all is
+uncovered; --all prints `warning: uncovered: <skill>` for each such skill
+after its cases, and keeps its total line. --for prints, when nothing is
+selected,
+
+  no case ran: <skill>: no script case of its own and none hands off to it
+  script cases: no case touches <skill>
 
 Summary (--summary-out <file>), schema script-cases-summary/v1:
 
@@ -77,6 +115,7 @@ Summary (--summary-out <file>), schema script-cases-summary/v1:
    "skills": {"<name>": {"cases_run", "cases_passed", "pass_rate",
                          "assertions": {"passed", "graded"},
                          "scenario_set": "sha256:<hex>",
+                         "uncovered": true|false,
                          "cases": [{"id", "name", "verdict", "reason"?}],
                          "refused": [{"id", "name"}]}}}
 
@@ -84,13 +123,17 @@ One assertion is one script case: `graded` is the number of script cases run
 and `passed` the number that passed. pass_rate is null when no script case
 ran. scenario_set is the SHA-256 of the script cases' ids and run commands,
 one "<id><TAB><run>" line per case in file order, joined with newlines.
+uncovered is true when the skill's evals.json holds no script case, whatever
+the selection; descriptions appear in neither `cases` nor `refused`.
 
 Standard library only.
 
 Exit codes:
   0 - every script case passed (0 of 0 included)
   1 - a script case failed or was refused
-  2 - usage error, or a file that can't be read or written
+  2 - usage error, a file that can't be read or written, or no shirabe for
+      the cases: a SHIRABE_BIN that isn't executable, or a source tree whose
+      build can't be had
   3 - a missing prerequisite (git)
   130, 143 - stopped by INT or TERM; the running case's group is killed
 """
@@ -117,8 +160,11 @@ REASON_LINES = 200
 OUTPUT_KEEP = 1 << 20
 ARG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 HANDOFF = "scripts/check-handoff.sh"
+HANDOFF_ROUTES = "scripts/check-handoff.routes.tsv"
+SLICING = re.compile(r"[A-Z][A-Z0-9_]*/([1-9][0-9]*)")
 CASES_DIR = "scripts/cases/"
 GRADED_REFUSAL = "graded cases don't run"
+DESCRIPTION = "description"
 ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -179,6 +225,42 @@ def tracked_files(root=ROOT):
     return index
 
 
+def handoff_parts(frm, to, root=ROOT):
+    """Return (parts, None) for the hand-off from frm to to, or (None, problem).
+
+    The parts are the third arguments scripts/check-handoff.sh takes for it:
+    `contract`, then one per suite HANDOFF_ROUTES gives the hand-off, or one
+    per slice of a suite whose row declares slices. Together they run what the
+    command runs with no third argument. The script reads the same rows itself,
+    so a change to their format goes in both.
+    """
+    try:
+        with open(os.path.join(root, HANDOFF_ROUTES), encoding="utf-8") as fh:
+            rows = [line.rstrip("\n").split("\t") for line in fh if not line.startswith("#")]
+    except OSError as exc:
+        return None, "cannot read %s: %s" % (HANDOFF_ROUTES, exc.strerror)
+    parts = ["contract"]
+    for row in rows:
+        if row[:2] != [frm, to]:
+            continue
+        slicing = SLICING.fullmatch(row[3]) if len(row) == 4 else None
+        if len(row) != 3 and slicing is None:
+            return None, ("%s has a row for %s to %s that is not from, to, suite and an optional "
+                          "<VARIABLE>/<slices>" % (HANDOFF_ROUTES, frm, to))
+        suite = os.path.basename(row[2])
+        if slicing is None:
+            parts.append(suite)
+        else:
+            count = int(slicing.group(1))
+            parts.extend("%s.%d-of-%d" % (suite, k, count) for k in range(1, count + 1))
+    if len(parts) == 1:
+        return None, "%s gives the hand-off from %s to %s no suite" % (HANDOFF_ROUTES, frm, to)
+    if len(set(parts)) != len(parts):
+        return None, ("%s gives the hand-off from %s to %s two suites of one file name"
+                      % (HANDOFF_ROUTES, frm, to))
+    return parts, None
+
+
 def containment(run, index, root=ROOT):
     """Return (argv, None) for a run field the rules allow, or (None, rule broken).
 
@@ -221,13 +303,20 @@ def containment(run, index, root=ROOT):
             return None, ("the argument %r does not match [A-Za-z0-9][A-Za-z0-9._-]*"
                           % label(arg))
     if rel == HANDOFF:
-        if len(args) != 2:
-            return None, ("%s takes two skill arguments, <from> and <to>; got %d"
-                          % (HANDOFF, len(args)))
-        for arg in args:
+        if len(args) not in (2, 3):
+            return None, ("%s takes two skill arguments, <from> and <to>, and an optional part; "
+                          "got %d" % (HANDOFF, len(args)))
+        for arg in args[:2]:
             if not os.path.isdir(os.path.join(root, "skills", arg)):
                 return None, ("the skill argument %r names no directory under skills/"
                               % label(arg))
+        if len(args) == 3:
+            parts, problem = handoff_parts(args[0], args[1], root)
+            if problem is not None:
+                return None, problem
+            if args[2] not in parts:
+                return None, ("the part %r is not one of the hand-off's: %s"
+                              % (label(args[2]), ", ".join(parts)))
     if not os.access(candidate, os.X_OK):
         return None, "the script %r is not executable" % label(rel)
     return [candidate] + args, None
@@ -243,6 +332,112 @@ def case_timeout(case):
     return min(value, DEFAULT_TIMEOUT), None
 
 
+SHIRABE_BUILD = ["cargo", "build", "--release", "--locked", "-p", "shirabe"]
+BUILD_LINES = 40
+
+# The shirabe the cases run, memoised by resolve_shirabe(): empty until it
+# runs, then one item, the path, or None for a tree that isn't shirabe's
+# source, where a case finds shirabe on PATH. [None] is truthy, so a resolved
+# None is not resolved again.
+SHIRABE = []
+
+
+class ShirabeUnavailable(Exception):
+    """The tree is shirabe's source and its own build can't be had."""
+
+
+def _newer_than(path, roots):
+    """Whether any file under roots was modified after path."""
+    mark = os.stat(path).st_mtime
+    for root in roots:
+        if os.path.isfile(root):
+            if os.stat(root).st_mtime > mark:
+                return True
+            continue
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                try:
+                    if os.lstat(os.path.join(dirpath, name)).st_mtime > mark:
+                        return True
+                except OSError:
+                    continue
+    return False
+
+
+def resolve_shirabe():
+    """The shirabe the cases run. Called once, before the first case.
+
+    A case that runs shirabe takes SHIRABE_BIN, else the tree's
+    target/release/shirabe, else the shirabe on PATH. Without SHIRABE_BIN a
+    checkout with no build ran the installed release and judged code the
+    tree no longer ships (shirabe#2709), so the runner resolves it here, in
+    scripts/check-skill.sh's order:
+      1. SHIRABE_BIN, when set and non-empty, made absolute (the cases run
+         from the repository root); one that isn't an executable file is
+         refused rather than dropped, since dropping it would test another
+         shirabe. An empty SHIRABE_BIN counts as unset;
+      2. in a tree that is shirabe's source (crates/shirabe/Cargo.toml), its
+         target/release/shirabe when nothing under crates/ and no Cargo.toml
+         or Cargo.lock is newer than it;
+      3. else a build of it (cargo build --release --locked -p shirabe).
+    Unlike check-skill.sh, a source tree whose build can't be had (no cargo,
+    or a failed build) is refused, never run against the shirabe on PATH:
+    that fallback is the #2709 failure. A tree that isn't shirabe's source
+    (a copied fixture tree) gets no SHIRABE_BIN and its cases find shirabe on
+    PATH. Says on stderr which shirabe it used. Returns the path, or None;
+    raises ShirabeUnavailable for a refusal.
+    """
+    if SHIRABE:
+        return SHIRABE[0]
+    chosen, source = None, None
+    given = os.environ.get("SHIRABE_BIN", "")
+    binary = os.path.join(ROOT, "target", "release", "shirabe")
+    sources = [os.path.join(ROOT, p) for p in ("crates", "Cargo.toml", "Cargo.lock")]
+    if given:
+        given = os.path.abspath(given)
+        if not (os.path.isfile(given) and os.access(given, os.X_OK)):
+            raise ShirabeUnavailable("SHIRABE_BIN is set to %s, which is not an executable file"
+                                     % label(given))
+        chosen, source = given, "SHIRABE_BIN"
+    elif os.path.isfile(os.path.join(ROOT, "crates", "shirabe", "Cargo.toml")):
+        if os.access(binary, os.X_OK) and not _newer_than(binary, sources):
+            chosen, source = binary, "the tree's build"
+        elif shutil.which("cargo") is None:
+            raise ShirabeUnavailable(
+                "this tree is shirabe's source, its build is missing or older than its "
+                "sources, and cargo is not on PATH to build it; the cases would run "
+                "another shirabe. Build it, or set SHIRABE_BIN")
+        else:
+            sys.stderr.write("script-cases: building shirabe from the tree (%s)\n"
+                             % " ".join(SHIRABE_BUILD))
+            sys.stderr.flush()
+            try:
+                proc = subprocess.run(SHIRABE_BUILD, cwd=ROOT, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                built, text = proc.returncode == 0, proc.stdout.decode("utf-8", "replace")
+            except OSError as exc:
+                built, text = False, "could not run cargo: %s" % exc.strerror
+            if not (built and os.access(binary, os.X_OK)):
+                for line in tail_lines(strip_controls(text), BUILD_LINES):
+                    sys.stderr.write("    %s\n" % line)
+                raise ShirabeUnavailable(
+                    "the build of shirabe from this tree failed or left no "
+                    "target/release/shirabe; the cases would run another shirabe")
+            chosen, source = binary, "a build of the tree"
+    if chosen is not None:
+        sys.stderr.write("script-cases: shirabe for the cases: %s (%s)\n" % (chosen, source))
+    sys.stderr.flush()
+    SHIRABE.append(chosen)
+    return chosen
+
+
+# The caller variables a case keeps when they are set: the three a suite reads
+# to tell it is on a GitHub-hosted runner, where a check it would skip
+# elsewhere has to run or fail (scripts/lib/test-account-home.sh). None holds
+# a credential.
+RUNNER_KEEP = ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "RUNNER_TEMP")
+
+
 def closed_environment(scratch):
     env = {
         "PATH": os.environ.get("PATH") or os.defpath,
@@ -251,6 +446,12 @@ def closed_environment(scratch):
         "HOME": os.path.join(scratch, "home"),
         "KOTO_HOME": os.path.join(scratch, "koto"),
     }
+    for key in RUNNER_KEEP:
+        if os.environ.get(key):
+            env[key] = os.environ[key]
+    shirabe = resolve_shirabe()
+    if shirabe is not None:
+        env["SHIRABE_BIN"] = shirabe
     for key in ("TMPDIR", "HOME", "KOTO_HOME"):
         os.mkdir(env[key], 0o700)
     return env
@@ -391,6 +592,10 @@ def is_script_case(case):
     return isinstance(case, dict) and case.get("grader") == "script"
 
 
+def is_description(case):
+    return isinstance(case, dict) and case.get("grader") == DESCRIPTION
+
+
 def select_for(skill):
     """--for <skill>: [(skill name, [script case, ...]), ...], own cases first.
 
@@ -437,6 +642,12 @@ def run_for(skill, listing):
         except UsageError as exc:
             sys.stderr.write("script-cases: %s\n" % exc.args[0])
             return 2
+    if selected:
+        resolve_shirabe()
+    if not selected:
+        print("no case ran: %s: no script case of its own and none hands off to it" % skill)
+        print("script cases: no case touches %s" % skill)
+        return 0
     passed = run = 0
     for name, cases in selected:
         print("== %s" % name)
@@ -457,16 +668,24 @@ def run_skill(skill, evals, index, scenario):
         if scenario is not None and name not in scenario:
             continue
         selected.append((position, case))
-    script_cases = [c for _, c in selected if isinstance(c, dict) and c.get("grader") == "script"]
+    script_cases = [c for _, c in selected if is_script_case(c)]
     entry = {"cases_run": 0, "cases_passed": 0, "pass_rate": None,
              "assertions": {"passed": 0, "graded": 0},
-             "scenario_set": scenario_set(script_cases), "cases": [], "refused": []}
+             "scenario_set": scenario_set(script_cases),
+             "uncovered": not any(is_script_case(c) for c in evals),
+             "cases": [], "refused": []}
+    described = 0
     for position, case in selected:
         if not isinstance(case, dict):
             print("REFUSED #%d ?: not a JSON object; %s" % (position + 1, GRADED_REFUSAL))
             entry["refused"].append({"id": None, "name": None})
             continue
         cid, name = case.get("id"), case.get("name")
+        if is_description(case):
+            # Prose about a behaviour, never run and never counted.
+            print("DESCRIBED %s %s" % (label(cid), label(name)))
+            described += 1
+            continue
         if case.get("grader") != "script":
             print("REFUSED %s %s: %s" % (label(cid), label(name), GRADED_REFUSAL))
             entry["refused"].append({"id": cid, "name": name})
@@ -476,11 +695,28 @@ def run_skill(skill, evals, index, scenario):
         if result["verdict"] == "pass":
             entry["cases_passed"] += 1
         entry["cases"].append(result)
+    if described:
+        print("described: %d description case%s listed; %s"
+              % (described, "" if described == 1 else "s", GRADED_REFUSAL))
     run = entry["cases_run"]
     entry["assertions"] = {"passed": entry["cases_passed"], "graded": run}
     if run:
         entry["pass_rate"] = entry["cases_passed"] / run
+    else:
+        entry["no_case_why"] = no_case_why(selected, described, scenario is not None)
     return entry
+
+
+def no_case_why(selected, described, narrowed):
+    """Why a selection ran no script case, for the `no case ran:` line."""
+    if not selected:
+        return "no case matched the selection"
+    if described == len(selected):
+        return ("the selection holds only description cases" if narrowed
+                else "only description cases")
+    refused = len(selected) - described
+    return ("no script case in the selection (%d description, %d refused)"
+            % (described, refused))
 
 
 def parse(argv):
@@ -586,17 +822,29 @@ def main(argv):
                              % (", ".join(label(n) for n in unknown), target))
             return 2
 
+    if any(isinstance(c, dict) and c.get("grader") == "script"
+           and (scenario is None or c.get("name") in scenario)
+           for _skill, evals in loaded for c in evals):
+        resolve_shirabe()
     summary = {"schema": SCHEMA, "skills": {}}
     passed = run = 0
+    why = None
     for skill, evals in loaded:
         if target == "--all":
             print("== %s" % skill)
         entry = run_skill(skill, evals, index, scenario)
+        why = entry.pop("no_case_why", None)
+        if target == "--all" and entry["uncovered"]:
+            print("warning: uncovered: %s" % skill)
         summary["skills"][skill] = entry
         passed += entry["cases_passed"]
         run += entry["cases_run"]
         sys.stdout.flush()
-    print("script cases: %d of %d passed" % (passed, run))
+    if target != "--all" and run == 0:
+        # Advisory, not a failure: the selection had nothing to run.
+        print("no case ran: %s: %s" % (target, why))
+    else:
+        print("script cases: %d of %d passed" % (passed, run))
     rc = 0 if passed == run else 1
     if summary_path is not None:
         try:
@@ -610,4 +858,9 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    try:
+        sys.exit(main(sys.argv))
+    except ShirabeUnavailable as exc:
+        sys.stdout.flush()
+        sys.stderr.write("script-cases: refused: %s\n" % exc.args[0])
+        sys.exit(2)

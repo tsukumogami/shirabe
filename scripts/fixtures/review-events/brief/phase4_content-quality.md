@@ -22,6 +22,11 @@ brief can go to approval.
   {"rule_id": "rs-023", "section": "user-journeys", "verdict": "FAIL"},
   {"rule_id": "rs-024", "section": "scope-boundary", "verdict": "PASS"},
   {"rule_id": "rs-025", "section": "document", "verdict": "PASS"},
-  {"rule_id": "rs-073", "section": "scope-boundary", "verdict": "PASS"}
+  {"rule_id": "rs-073", "section": "scope-boundary", "verdict": "PASS"},
+  {"rule_id": "rs-029", "section": "document", "verdict": "PASS"},
+  {"rule_id": "rs-030", "section": "document", "verdict": "PASS"},
+  {"rule_id": "rs-012", "section": "problem-statement", "verdict": "PASS"},
+  {"rule_id": "rs-012", "section": "user-outcome", "verdict": "PASS"},
+  {"rule_id": "rs-031", "section": "document", "verdict": "PASS"}
 ]
 ```

@@ -1,0 +1,8 @@
+name: Queue
+on: [merge_group]
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Gate
+        run: scripts/extra.sh --queue

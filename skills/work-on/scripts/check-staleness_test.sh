@@ -364,10 +364,11 @@ else
                 /^        command:/ { print "        command: \"" cmd "\""; if (tl != "") print tl; next }
                 { print }'
             printf '%s\n' '  analysis:' '    terminal: true' '  introspection:' '    terminal: true' \
+                '  release_issue:' '    transitions:' '      - target: done_blocked' \
                 '  done_blocked:' '    terminal: true' '    failure: true' '    accepts:' \
                 '      failure_reason:' '        type: string' '---' '' \
                 '## start' 'Start.' '## staleness_check' 'Submit staleness_signal.' \
-                '## analysis' 'Analysis.' '## introspection' 'Introspection.' '## done_blocked' 'Blocked.'
+                '## analysis' 'Analysis.' '## introspection' 'Introspection.' '## release_issue' 'Hand-back.' '## done_blocked' 'Blocked.'
         } > "$dir/fixture.md"
         koto init "$session" --template "$dir/fixture.md" --var ISSUE_NUMBER=7 >/dev/null 2>&1 || { echo "init-failed"; return; }
         printf '%s\n' "$session" >> "$SESSIONS_FILE"

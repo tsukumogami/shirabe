@@ -102,7 +102,7 @@ MUST point to a durable path. Specifically:
 - Paths to artifacts that don't exist yet are acceptable if the artifact is planned
   (forthcoming work). Annotate them as "(planned)" in the description.
 
-Phase 4's structural-format reviewer checks durability per link.
+Phase 4's content-quality reviewer flags a link that leaks a private reference.
 
 ## 3.5 Re-read the Full Draft
 

@@ -39,7 +39,7 @@
 #   9. every value of wait's event enum reaches its spoke with no
 #      template_error.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/coordinate_1_engine_test.sh
 set -uo pipefail
@@ -310,13 +310,17 @@ echo "== 9. every wait event reaches its spoke =="
 #   resume      pause_engine_test.sh, milestone-verdict_engine_test.sh
 #   redispatch  pause_engine_test.sh ("taken up through the failure branch")
 #   moved       handover_engine_test.sh ("the moved tick takes it through a full reconcile")
+#   misbehavior coordinate-finding_engine_test.sh ("a new observation reaches finding_open")
+#   director-hold  alignment_engine_test.sh ("the hold message is a director-hold event, to director_hold")
+#   off-path    off-path_engine_test.sh ("off-path from wait reaches off_path_facts")
+#   checks      checks-route_engine_test.sh ("failed goes to checks_notify")
 # evidence and raise stay here: coordinate-template-structure_engine_test.sh
 # pins their wait edges and decisions-replay_engine_test.sh drives them inside
 # its replay loop, but no test ticks one from wait and asserts the state it
 # lands in. deferral and end have no other driver at all. An event wait gains
 # later is in neither list and fails until it is put in one.
 KEEP="deferral end evidence raise"
-COVERED="report progress leg quiet decision merged retire answer landed failure resume redispatch moved"
+COVERED="report progress leg quiet decision merged retire answer landed failure resume redispatch moved misbehavior director-hold off-path checks"
 J=$(koto template compile "$TPL" 2>/dev/null)
 if [ -n "$J" ] && [ -r "$J" ]; then
     ALL=$(jq -r '.states.wait.accepts.event.values[]' "$J")

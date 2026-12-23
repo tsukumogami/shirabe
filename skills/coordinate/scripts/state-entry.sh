@@ -73,10 +73,12 @@
 # than 40 bare names are refused unread. A scan that refuses leaves the
 # session entry where it is (exit 65, naming it). A retry with --on posts nothing when
 # record/posted/N names a comment on the item, or when the item holds a
-# comment of the same kind and text, by the login `gh api user` answers
+# comment of the same kind word and text, by the login `gh api user` answers
 # (compared without case), created at or after the entry's stamp and not kept
 # as another entry's post; when that login can't be read it exits 2 and posts
-# nothing.
+# nothing. No comment carries a marker: the session's record/posted/<n> keys
+# are how the coordinator knows its own comments, and the retry's match is
+# only for a post that landed before the crash that kept its key unwritten.
 #
 # Usage:
 #   state-entry.sh --session S --text-file F [--kind K] [--on <owner/repo#n>|none]
@@ -96,12 +98,18 @@
 # with --session, --kind run and no --on.
 #
 # The entry is stamped from the host clock in UTC to the second; an outward
-# entry is posted as one comment:
+# entry is posted as one plain comment, its kind as the word a person would
+# write (cost Cost, milestone-verdict Verdict, goal-fit Goal fit,
+# milestone-failure Failure):
 #
-#   <!-- coordinator-record-entry v1 kind=<kind> -->
-#   **<YYYY-MM-DDTHH:MM:SSZ>** (host clock) <kind>
+#   <YYYY-MM-DDTHH:MM:SSZ>
+#   <kind word>
 #
 #   <the text>
+#
+# Comments posted before this shape began with the marker line
+# `<!-- coordinator-record-entry v1 kind=<kind> -->` (state-common.sh's
+# ENTRY_MARKER_PREFIX); the retry still recognizes one, and nothing writes it.
 #
 # K is entry (the default), or one of the kinds the record's other writers
 # append for what they change (the design's Decisions 3 and 4): run, told, pending, missing,
@@ -119,7 +127,9 @@
 # GitHub record archived, which the legacy importer brings with the record and
 # state-decision.sh reads back to restore one; no script archives now),
 # cost, the teardown pass's unit-cost summary (unit-cost.sh), and alignment, a
-# director's call (alignment-call.sh; above). The text may not be empty, may hold no control character
+# director's call (alignment-call.sh; above), and off-path, the outcome of a
+# unit closed through the off-path exit, which only state-holding.sh
+# --off-path writes (exit 64 from anyone else). The text may not be empty, may hold no control character
 # but a line break or a tab, and the whole comment may not exceed 60,000 bytes
 # (exit 65). On a public host an entry kept in the session may not name a
 # private or unreadable repository (as owner/repo#n or a github.com link), a
@@ -181,7 +191,15 @@ while [ $# -gt 0 ]; do
         *) usage ;;
     esac
 done
-ENTRY_KINDS=" entry run told pending missing pause go-ahead approval answer assignment rule end work roadmap-status hold moved takeover cost milestone-verdict milestone-failure goal-fit decisions alignment "
+ENTRY_KINDS=" entry run told pending missing pause go-ahead approval answer assignment rule end work roadmap-status hold moved takeover cost milestone-verdict milestone-failure goal-fit decisions alignment off-path "
+# off-path is reserved: the record step's state-holding.sh --off-path writes
+# it, after it re-read GitHub and wrote the row, and marks the call with
+# STATE_ENTRY_OFF_PATH=state-holding. Any other writer is refused, so the
+# entry an off-path close leaves is never one a manager typed.
+if [ "$MODE" = append ] && [ "$KIND" = off-path ] && [ "${STATE_ENTRY_OFF_PATH:-}" != state-holding ]; then
+    echo "$PROG: an off-path entry is written only by state-holding.sh --off-path" >&2
+    exit 64
+fi
 # The kinds a reader outside the coordinator reads from GitHub.
 OUTWARD_KINDS=" cost milestone-verdict goal-fit milestone-failure "
 case "$MODE" in
@@ -254,23 +272,38 @@ if [ -z "$ON" ] && [ "$MODE" != list ]; then
     [ "$KIND" != alignment ] || { echo "$PROG: refused: an alignment entry names the pull request it calls: --on owner/repo#n" >&2; exit 65; }
 fi
 
-# gh_entries <marked-jsonl>: the entries the item's marked comments carry, in
-# the list's shape.
+# kind_word <kind>: the word an outward kind is posted under.
+kind_word() {
+    case "$1" in
+        cost) printf 'Cost' ;;
+        milestone-verdict) printf 'Verdict' ;;
+        goal-fit) printf 'Goal fit' ;;
+        milestone-failure) printf 'Failure' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+# gh_entries <comments-jsonl>: the entries the item's comments carry, in the
+# list's shape: kind is the comment's kind word, or the kind an old marker
+# line names (read only), and empty for any other comment.
 gh_entries() {
     jq -s -c --arg m "$ENTRY_MARKER_PREFIX" '
+        def stampof: capture("^(\\*\\*)?(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)(\\*\\*)?( |$)").s // "";
         map((.body | gsub("\r"; "")) as $b
             | ($b | split("\n")) as $l
+            | (($l[0] // "") | startswith($m)) as $old
             | {id, created: .created_at,
-               stamp: ($l[1] // "" | capture("^\\*\\*(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)\\*\\*").s // ""),
+               stamp: (if $old then ($l[1] // "" | stampof) else ($l[0] // "" | stampof) end),
                author: .user,
-               kind: ($l[0] | ltrimstr($m) | sub(" -->$"; "")),
+               kind: (if $old then ($l[0] | ltrimstr($m) | sub(" -->$"; "") | "old:" + .)
+                      elif ($l[0] // "" | stampof) != "" then ($l[1] // "")
+                      else "" end),
                text: ($l[3:] | join("\n") | rtrimstr("\n") | gsub("&#64;"; "@") | gsub("&amp;"; "&")),
                edited: (.updated_at != .created_at)})' "$1" || lib_die2 "jq failed"
 }
-# comment_md <stamp> <kind> <text-file>: the comment an entry is posted as.
+# comment_md <stamp> <kind> <text-file>: the plain comment an entry is posted
+# as: the stamp, the kind's word, a blank line, the text.
 comment_md() {
-    printf '%s%s -->\n' "$ENTRY_MARKER_PREFIX" "$2"
-    printf '**%s** (host clock) %s\n\n' "$1" "$2"
+    printf '%s\n%s\n\n' "$1" "$(kind_word "$2")"
     # `&` first, so the reader's decoding gives back exactly what was written.
     sed -e 's/&/\&amp;/g' -e 's/@/\&#64;/g' "$3"
 }
@@ -531,18 +564,18 @@ if [ "$MODE" = repost ]; then
         exit 0
     fi
     ESTAMP=$(jq -r '.stamp' "$WD/entry.json")
-    # A post that landed before a crash: the same kind and text, by this run's
-    # login, created at or after the entry's stamp, and not already kept as
-    # another entry's post (two identical entries, a verdict repeated after a
-    # reopen, each have their own comment). Anyone may comment on the item, so
-    # only the login this run posts as counts.
+    # A post that landed before a crash: the same kind word and text, by this
+    # run's login, created at or after the entry's stamp, and not already kept
+    # as another entry's post (two identical entries, a verdict repeated after
+    # a reopen, each have their own comment). Anyone may comment on the item,
+    # so only the login this run posts as counts. A comment from before plain
+    # comments, under the old marker line, matches on the kind it names.
     LOGIN=$(gh api user --jq .login 2> "$WD/u.err" < /dev/null) && [[ $LOGIN =~ $RE_LOGIN ]] \
         || { echo "$PROG: cannot read the login this run posts as, so whether entry $N already landed on $ON can't be told; nothing posted: $(lib_scrub < "$WD/u.err")" >&2; exit 2; }
     gh api --method GET "repos/$ON_REPO/issues/$ON_NUM/comments?per_page=100" --paginate \
         --jq '.[] | {id, html_url, created_at, updated_at, user: (.user.login // ""), body: (.body // "")}' \
         > "$WD/comments.jsonl" 2> "$WD/c.err" < /dev/null || lib_die2 "cannot read $ON's comments: $(lib_scrub < "$WD/c.err")"
-    jq -c --arg m "$ENTRY_MARKER_PREFIX" --arg l "$(lc "$LOGIN")" \
-        'select((.body | gsub("\r"; "") | startswith($m)) and ((.user | ascii_downcase) == $l))' \
+    jq -c --arg l "$(lc "$LOGIN")" 'select((.user | ascii_downcase) == $l)' \
         "$WD/comments.jsonl" > "$WD/writers.jsonl" || lib_die2 "the comments read is not JSON"
     gh_entries "$WD/writers.jsonl" > "$WD/gh-entries.json"
     "$KOTO" context list --prefix record/posted/ "$ES" < /dev/null > "$WD/posted-keys.json" 2> "$WD/k.err" \
@@ -551,10 +584,10 @@ if [ "$MODE" = repost ]; then
     for k in $(jq -r '.[]' "$WD/posted-keys.json"); do
         "$KOTO" context get "$ES" "$k" < /dev/null >> "$WD/claimed" 2> "$WD/k.err" || lib_die2 "cannot read $k: $(lib_scrub < "$WD/k.err")"
     done
-    HIT=$(jq -r --arg k "$EKIND" --rawfile t "$WD/text" --arg s "$ESTAMP" --rawfile c "$WD/claimed" \
+    HIT=$(jq -r --arg k "$EKIND" --arg w "$(kind_word "$EKIND")" --rawfile t "$WD/text" --arg s "$ESTAMP" --rawfile c "$WD/claimed" \
             --slurpfile m <(jq -s . "$WD/writers.jsonl") '
         ($c | split("\n") | map(select(. != ""))) as $claimed
-        | [.[] | select(.kind == $k and .text == ($t | rtrimstr("\n")) and .created >= $s) | .id] as $ids
+        | [.[] | select((.kind == $w or .kind == "old:" + $k) and .text == ($t | rtrimstr("\n")) and .created >= $s) | .id] as $ids
         | [$m[0][] | select(.id as $i | $ids | index($i)) | .html_url | select(. as $u | $claimed | index($u) | not)][0] // ""' \
         "$WD/gh-entries.json") || lib_die2 "jq failed"
     if [ -n "$HIT" ]; then

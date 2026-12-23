@@ -60,6 +60,17 @@ set -euo pipefail
 #   unresolved        A root-anchored path names no file in the tree. The other
 #                     two rules cannot be enforced on a file the check cannot
 #                     find, and passing it would overstate what was checked.
+#   chained-note      A fenced code block runs `handoff-brief.sh note` with
+#                     another command chained to it: a second command in the
+#                     same block (an `rm` of the note, a heredoc that writes
+#                     it), or `&&`, `||`, `;`, `|`, `<<` or `$(` in the
+#                     command itself, outside its quoted strings. A block reads
+#                     as one shell step, and an agent that submits it as one
+#                     command line can sit on a permission prompt that nobody
+#                     is there to answer (shirabe#2535). Fix: the block holds
+#                     the registration alone; the note is written with the
+#                     file-writing tool and removed in a step of its own, both
+#                     said in prose.
 #
 # A root-anchored path is one written from a root the harness or koto supplies:
 # `{{PLUGIN_ROOT}}/`, `${CLAUDE_PLUGIN_ROOT}/` or `$CLAUDE_PLUGIN_ROOT/` (the
@@ -134,6 +145,7 @@ RULE_BASH="bash-invocation"
 RULE_EXEC="exec-bit"
 RULE_SHEBANG="shebang"
 RULE_UNRESOLVED="unresolved"
+RULE_NOTE="chained-note"
 
 # -- allowlist ---------------------------------------------------------------
 
@@ -216,6 +228,86 @@ scan_file() {
             while (match(s, /(\{\{PLUGIN_ROOT\}\}|\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT|\$\{CLAUDE_SKILL_DIR\}|\$CLAUDE_SKILL_DIR)\/[A-Za-z0-9_.\/-]*\.sh/)) {
                 printf "%d\tREF\t%s\n", NR, substr(s, RSTART, RLENGTH)
                 s = substr(s, RSTART + RLENGTH)
+            }
+        }
+    ' "$1"
+}
+
+# scan_notes <file>
+#
+# One record per fenced code block that runs `handoff-brief.sh note` with
+# something chained to it: "<line>\tNOTE\t<how>", where line is the note
+# command's first line and how is `block` (the block holds another command)
+# or `line` (the command itself carries a chaining operator). A block opens on
+# a line starting with ``` or ~~~, indentation allowed, and closes on the next
+# line starting with the same three characters. Inside it, a line ending in
+# `\` is joined to the next, and blank lines and `#` comment lines are not
+# commands. Quoted strings are set aside before the operator test, so a `|` or
+# `;` inside an argument is not a chain; `<placeholder>` text is not one either,
+# since only `<<` is looked for.
+scan_notes() {
+    awk -v Q="'" '
+        function stripq(s) {
+            gsub(/"[^"]*"/, "", s)
+            gsub(Q "[^" Q "]*" Q, "", s)
+            return s
+        }
+        function reset() {
+            ncmd = 0; note_line = 0; note_cmd = ""; cur = ""; cur_line = 0
+        }
+        function end_cmd() {
+            if (cur == "") return
+            ncmd++
+            if (note_line == 0 && cur ~ NOTE_RE) {
+                note_line = cur_line
+                note_cmd = cur
+            }
+            cur = ""
+            cur_line = 0
+        }
+        function flush() {
+            if (note_line == 0) return
+            if (ncmd > 1) {
+                printf "%d\tNOTE\tblock\n", note_line
+            } else if (stripq(note_cmd) ~ /&&|[|][|]|;|[|]|<<|[$][(]/) {
+                printf "%d\tNOTE\tline\n", note_line
+            }
+        }
+        BEGIN {
+            NOTE_RE = "handoff-brief[.]sh[\"" Q "]?[ \t]+note([ \t]|$)"
+            fence = ""
+            reset()
+        }
+        {
+            t = $0
+            sub(/^[ \t]+/, "", t)
+            if (fence == "") {
+                if (t ~ /^(```|~~~)/) {
+                    fence = substr(t, 1, 3)
+                    reset()
+                }
+                next
+            }
+            if (index(t, fence) == 1) {
+                end_cmd()
+                flush()
+                fence = ""
+                reset()
+                next
+            }
+            if (cur == "") {
+                if (t == "" || t ~ /^#/) next
+                cur_line = NR
+            }
+            cont = (t ~ /\\$/)
+            if (cont) sub(/\\$/, "", t)
+            cur = cur " " t
+            if (!cont) end_cmd()
+        }
+        END {
+            if (fence != "") {
+                end_cmd()
+                flush()
             }
         }
     ' "$1"
@@ -320,16 +412,33 @@ check_file() {
                         ;;
                 esac
                 ;;
+            NOTE)
+                if [ "$token" = block ]; then
+                    report "$RULE_NOTE" "$file" "$lineno" "handoff-brief.sh note" \
+                        "The code block that runs handoff-brief.sh note holds another command too." \
+                        "A block reads as one shell step, and submitted as one command line it can" \
+                        "sit on a permission prompt with nobody there to answer it." \
+                        "Fix: keep the registration alone in its block; say in prose to write the" \
+                        "note with the file-writing tool first and to remove it as a separate step."
+                else
+                    report "$RULE_NOTE" "$file" "$lineno" "handoff-brief.sh note" \
+                        "The handoff-brief.sh note command chains another command onto it" \
+                        "(&&, ||, ;, |, << or \$( outside a quoted string)." \
+                        "Fix: run the registration as a command of its own, with nothing chained" \
+                        "before or after it, and put anything else in a step of its own."
+                fi
+                ;;
         esac
     done <<EOF
 $(scan_file "$ROOT/$file")
+$(scan_notes "$ROOT/$file")
 EOF
 }
 
 # -- main --------------------------------------------------------------------
 
 allowlist_load "$ALLOWLIST" file \
-    "$RULE_BASH" "$RULE_EXEC" "$RULE_SHEBANG" "$RULE_UNRESOLVED"
+    "$RULE_BASH" "$RULE_EXEC" "$RULE_SHEBANG" "$RULE_UNRESOLVED" "$RULE_NOTE"
 errors=$((errors + allowlist_rejected))
 
 FILES=$(git -C "$ROOT" ls-files -- skills references .claude/shirabe-extensions \

@@ -43,8 +43,9 @@ description: >
   and GitHub and write only this session's own context keys;
   isolation_check, which reads git and the PLAN and writes only this
   session's own context keys; mode_route's
-  handover read, which reads the PLAN's mode and this session's checked_pr
-  and prints /execute's coordination arguments; and execute_lost, which
+  handover read, which reads the PLAN's mode, the held pull request setting
+  and this session's checked_pr and fleet_id, and prints /execute's
+  coordination and fleet arguments; and execute_lost, which
   reads the execute session's status and writes execute_state here. Every
   repository write happens inside /scope and /execute.
 
@@ -54,6 +55,12 @@ description: >
   `koto init` with exit 2 and no session. Every gate and action command quotes
   each {{VAR}} it uses.
 initial_state: open_request
+
+# koto runs gates and actions in a cleared environment. SHIRABE_HELD_PR is the
+# held pull request setting (scripts/held-setting.sh): mode_route's handover
+# read and the owned-PR re-checks read it, and without the name here each
+# would read the setting as off.
+pass_env: [SHIRABE_HELD_PR]
 
 variables:
   TOPIC:
@@ -188,13 +195,20 @@ states:
     # into context (K2); /scope's `outcome` lands in `scope_outcome`, because
     # `outcome` is this run's own result key, and its `intent` in
     # `scope_intent`, which scoped_check reads beside `pr`.
+    #
+    # The run waits on the /scope session the leg's agent opens. On a fresh
+    # run's first tick that session doesn't exist yet, so koto records no
+    # wait until it does (references/template-waits.tsv).
+    wait:
+      - kind: session
+        sessions: ["scope-{{TOPIC}}"]
     gates:
       scope_leg:
         type: request-leg
         request: "{{REQ}}"
         leg: scope
         expect:
-          outcome: [scoped, handed-off-multi-pr, executed, re-evaluation, abandonment, cancelled, refused, error]
+          outcome: [scoped, handed-off-multi-pr, executed, re-evaluation, abandonment, cancelled, waiting, refused, error]
         overridable: false
       scope_intent:
         type: request-leg
@@ -310,6 +324,30 @@ states:
           pr_state: "${gates.scope_leg.payload.pr_state}"
           startable: "${gates.scope_leg.payload.startable}"
           next: "${gates.scope_leg.payload.next}"
+      # /scope ended waiting on the question it raised (its done_waiting): the
+      # stop is the wait, forwarded as /execute's is, with the question. Its
+      # result carries only outcome, question and intent, so the keys it
+      # doesn't carry are cleared rather than copied, and `next` is this
+      # run's own continue: /deliver re-enters through /scope, which
+      # continues the waiting session once the question is closed.
+      - target: done_stopped
+        when:
+          gates.scope_leg.disposition: resolved
+          gates.scope_leg.source: promoted
+          gates.scope_leg.valid: true
+          gates.scope_leg.payload.outcome: waiting
+        context_assignments:
+          outcome: waiting
+          reason: waiting
+          question: "${gates.scope_leg.payload.question}"
+          scope_outcome: "${gates.scope_leg.payload.outcome}"
+          scope_intent: "${gates.scope_leg.payload.intent}"
+          plan_path: ""
+          plan_execution_mode: ""
+          pr: ""
+          pr_state: ""
+          startable: ""
+          next: "/deliver {{TOPIC}}"
       # /scope's own error, carrying its step (deliver-report.sh checks it).
       - target: done_error
         when:
@@ -512,7 +550,7 @@ states:
     # /scope's own result (the scope_intent and pr scope_run copied from the
     # leg) recording intent continue and naming the owned PR, the PLAN
     # tracked and unchanged at HEAD, and the branch pushed at HEAD with one
-    # owned open PR, found through owned-pr.sh. No intent is read off the
+    # owned open PR, found through held/held-own.sh. No intent is read off the
     # PR's body. deliver-probe.sh reads those two keys, clears scoped_verdict,
     # checked_pr and pr, then writes the verdict and, on pass, the verified PR
     # as checked_pr and pr. An absent verdict matches no pass arm.
@@ -611,15 +649,18 @@ states:
     # deliver-execute-leg.sh reads checked_pr (the PR scoped_check verified)
     # and prints the arguments execute_run appends to /execute's, captured as
     # EXEC_HANDOVER: `--coordination-pr <url>` and, when STORE is set,
-    # `--store <value>` on a coordinated PLAN, and `none` on any other.
+    # `--store <value>` on a coordinated PLAN, and `none` on any other. With
+    # held pull requests on it adds `--fleet <id>`, this run's fleet id, on
+    # both, so /execute finds the pull request /scope published in the record.
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/deliver/scripts/deliver-execute-leg.sh" handover --topic "{{TOPIC}}" --session "deliver-{{TOPIC}}" --store "{{STORE}}"'
       capture_stdout_as: EXEC_HANDOVER
       fallback: >-
         koto could not read the arguments /execute is handed. Read the
         command's own output above: exit 66 means a `koto context` read
-        failed, or a coordinated PLAN's run holds no verified PR, and 64 a
-        usage error. There is no evidence to submit. Fix the cause and tick
+        failed, a coordinated PLAN's run holds no verified PR, or held pull
+        requests are on and this session has no fleet id (its next= line
+        says how to set it), and 64 a usage error. There is no evidence to submit. Fix the cause and tick
         again.
     gates:
       plan_mode:
@@ -649,7 +690,10 @@ states:
   confirm:
     # One confirmation, interactive only. With MODE auto the gate passes and
     # the run goes on to /execute with no question, ignoring any stray
-    # evidence; interactively the agent names the PLAN's mode and asks once.
+    # evidence; interactively the agent names the PLAN's mode and asks once,
+    # and the run waits on the author's reply.
+    wait:
+      - kind: next-instruction
     gates:
       mode_auto:
         type: command
@@ -686,13 +730,19 @@ states:
     # arm copies pr, repos, resume and waiting (and reason) from the payload.
     # `next` is cleared: /scope's next command no longer applies once
     # /execute ran.
+    #
+    # The run waits on the /execute session the leg's agent opens, recorded
+    # once that session exists (references/template-waits.tsv).
+    wait:
+      - kind: session
+        sessions: ["execute-{{TOPIC}}"]
     gates:
       exec_leg:
         type: request-leg
         request: "{{REQ}}"
         leg: execute
         expect:
-          outcome: [merged, ready-awaiting-merge, paused-for-review, paused-awaiting-merges, error]
+          outcome: [merged, ready-awaiting-merge, paused-for-review, paused-awaiting-merges, waiting, error]
         overridable: false
     accepts:
       child_returned:
@@ -759,6 +809,26 @@ states:
           waiting: "${gates.exec_leg.payload.waiting}"
           reason: "${gates.exec_leg.payload.reason}"
           next: ""
+      # /execute ended at done_waiting: its parked steps wait on open
+      # questions. /deliver gains no state for it: the wait is forwarded
+      # through done_stopped with outcome waiting and the questions copied,
+      # and /deliver invoked again continues the same /execute run once they
+      # are closed.
+      - target: done_stopped
+        when:
+          gates.exec_leg.disposition: resolved
+          gates.exec_leg.source: promoted
+          gates.exec_leg.valid: true
+          gates.exec_leg.payload.outcome: waiting
+        context_assignments:
+          outcome: waiting
+          pr: "${gates.exec_leg.payload.pr}"
+          repos: "${gates.exec_leg.payload.repos}"
+          resume: "${gates.exec_leg.payload.resume}"
+          waiting: "${gates.exec_leg.payload.waiting}"
+          reason: "${gates.exec_leg.payload.reason}"
+          question: "${gates.exec_leg.payload.question}"
+          next: "/deliver {{TOPIC}}"
       - target: done_error
         when:
           gates.exec_leg.disposition: resolved
@@ -853,7 +923,11 @@ states:
           waiting: ""
           reason: "execute-leg-lost:request_not_found"
           next: ""
-      - target: execute_absent
+      # /execute returned with the leg still open and unbound. A run still
+      # waiting on an open question opens nothing on re-invocation, and koto
+      # can't bind a leg to a session at a terminal, so execute_returned reads
+      # the execute session before child-absent is recorded.
+      - target: execute_returned
         when:
           child_returned: "yes"
           gates.exec_leg.disposition: open
@@ -865,6 +939,42 @@ states:
           waiting: "${gates.exec_leg.payload.waiting}"
           reason: "${gates.exec_leg.payload.reason}"
           next: ""
+
+  # Writes execute_waiting (yes or no) and, on yes, question: the execute
+  # session's still-open questions. yes ends the run waiting, as /execute's
+  # own waiting outcome does; no (anything else, a failed read included)
+  # records child-absent as before. A failed write leaves the key absent:
+  # no edge matches, and the run holds here rather than guessing.
+  execute_returned:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/deliver/scripts/deliver-execute-leg.sh" waiting --topic "{{TOPIC}}" --session "{{SESSION_NAME}}"'
+      fallback: >-
+        koto could not read whether /execute is still waiting on its
+        questions. Read the command's own output above, run it again by hand
+        with the same arguments, and tick again with nothing submitted.
+    gates:
+      waiting_read:
+        type: context-exists
+        key: execute_waiting
+      still_waiting:
+        type: context-matches
+        key: execute_waiting
+        pattern: '^yes$'
+    transitions:
+      - target: done_stopped
+        when:
+          gates.waiting_read.exists: true
+          gates.still_waiting.matches: true
+        context_assignments:
+          outcome: waiting
+          step: ""
+          reason: ""
+          pr: ""
+          next: "/deliver {{TOPIC}}"
+      - target: execute_absent
+        when:
+          gates.waiting_read.exists: true
+          gates.still_waiting.matches: false
 
   execute_absent:
     # As scope_absent, for the execute leg.
@@ -901,7 +1011,7 @@ states:
   executed_check:
     # The durable re-check behind /scope's `executed` shortcut: no PLAN, the
     # DESIGN under docs/designs/current/, and one owned PR on the topic branch
-    # found with owned-pr.sh --state all, its state read live.
+    # found with held/held-own.sh --state all, its state read live.
     # deliver-probe.sh clears executed_verdict, checked_pr, pr and pr_state,
     # then writes the verdict and, on merged or open, the PR as checked_pr and
     # pr and its state as pr_state. /execute does not run.
@@ -972,7 +1082,7 @@ states:
 
   merged_check:
     # /execute said merged; GitHub has to agree. deliver-probe.sh finds the
-    # PR itself with owned-pr.sh --state all on the topic branch (never the
+    # PR itself with held/held-own.sh --state all on the topic branch (never the
     # leg's pr), clears merged_verdict, checked_pr and pr, runs
     # merge-verdict.sh --confirm on it, and writes the verdict and that PR as
     # checked_pr and pr whichever the verdict. A failed or ambiguous lookup
@@ -1020,16 +1130,20 @@ states:
   # assigned on the edge in; leg-derived keys were copied from the leg's
   # payload; `pr` (and `pr_state`) was written by deliver-probe.sh wherever a
   # re-check ran, replacing the leg's copy; `worktree_repo` and `other_repos`
-  # were written by worktree-isolation.sh, on an isolation stop only.
+  # were written by worktree-isolation.sh, on an isolation stop only;
+  # `checked_pr` is the PR scoped_check verified, which deliver-report.sh names
+  # when /execute stopped before recording one of its own.
   # `outcome: refused` is a payload value only: deliver-report.sh prints it
   # as outcome=error.
   done:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     result:
       outcome: "${context.outcome}"
       step: "${context.step}"
       reason: "${context.reason}"
       pr: "${context.pr}"
+      checked_pr: "${context.checked_pr}"
       pr_state: "${context.pr_state}"
       repos: "${context.repos}"
       resume: "${context.resume}"
@@ -1039,14 +1153,17 @@ states:
       execute_state: "${context.execute_state}"
       worktree_repo: "${context.worktree_repo}"
       other_repos: "${context.other_repos}"
+      question: "${context.question}"
 
   done_stopped:
+    # no wait: terminal (references/template-waits.md)
     terminal: true
     result:
       outcome: "${context.outcome}"
       step: "${context.step}"
       reason: "${context.reason}"
       pr: "${context.pr}"
+      checked_pr: "${context.checked_pr}"
       pr_state: "${context.pr_state}"
       repos: "${context.repos}"
       resume: "${context.resume}"
@@ -1056,6 +1173,7 @@ states:
       execute_state: "${context.execute_state}"
       worktree_repo: "${context.worktree_repo}"
       other_repos: "${context.other_repos}"
+      question: "${context.question}"
 
   done_error:
     terminal: true
@@ -1065,6 +1183,7 @@ states:
       step: "${context.step}"
       reason: "${context.reason}"
       pr: "${context.pr}"
+      checked_pr: "${context.checked_pr}"
       pr_state: "${context.pr_state}"
       repos: "${context.repos}"
       resume: "${context.resume}"
@@ -1074,6 +1193,7 @@ states:
       execute_state: "${context.execute_state}"
       worktree_repo: "${context.worktree_repo}"
       other_repos: "${context.other_repos}"
+      question: "${context.question}"
 ---
 
 ## open_request
@@ -1102,7 +1222,13 @@ followed by, from this run's forwarded settings:
 - `--max-rounds={{MAX_ROUNDS}}`, only when that value after `=` is not empty;
 - `--coordinated` when the coordination setting `{{COORDINATION}}` reads
   `coordinated`, `--no-coordinated` when it reads `no-coordinated`, and neither
-  when it reads `none`.
+  when it reads `none`;
+- `--fleet=<id>`, with the id `koto context get {{SESSION_NAME}} fleet_id`
+  prints, so /scope records its pull request in this run's fleet;
+- `--issue=<owner/repo#N>`, with the value `koto context get {{SESSION_NAME}}
+  held_issue` prints, only when `koto context exists {{SESSION_NAME}}
+  held_issue` exits 0: the issue this run was handed, which /scope's setup
+  takes by its held pull request.
 
 Pass nothing else. Who makes the call depends on this run's mode, which reads
 `{{MODE}}`; follow the bullet that matches it:
@@ -1254,7 +1380,10 @@ Run /execute to its end exactly as its own directives say, then call
 a /deliver run it adopts the PR /scope published on this branch. On a
 coordinated PLAN the handover arguments are `--coordination-pr` with the PR
 scoped_check verified, and `--store` with this run's store when /deliver was
-given one, and /execute's setup verifies both. Never relay what /execute
+given one, and /execute's setup verifies both. With held pull requests on they
+also carry `--fleet <id>`, this run's fleet id, on every PLAN: without it
+/execute would open as a fleet of its own and refuse the pull request /scope
+published. Never relay what /execute
 printed, and never submit an outcome.
 
 If `koto next` answers that it is still waiting on the leg, /execute has not
@@ -1264,6 +1393,21 @@ Skill call has returned and the leg is still open. That reaches only an error,
 
 Evidence schema:
 - `child_returned`: `yes`, only in the case above
+
+## execute_returned
+
+Reading whether /execute is still waiting on open questions. koto does this
+itself; you only see this state if the action failed.
+
+<!-- details -->
+
+/execute invoked on a run that stopped at `done_waiting` opens nothing while
+a question it waits on is still open, so it returns without answering the
+execute leg. This state reads the execute session: at `done_waiting` with a
+question still open, the run ends waiting, with the questions, as it would
+had /execute answered the leg with its own waiting outcome. Otherwise it goes
+on to record that /execute returned without a result. Read the output above
+and tick again.
 
 ## execute_absent
 
@@ -1327,8 +1471,10 @@ koto status {{SESSION_NAME}} | "{{PLUGIN_ROOT}}/skills/deliver/scripts/deliver-r
 ## done_stopped
 
 The run stopped at a named point: a confirmation declined, a multi-pr PLAN
-handed off, /scope ending early, or /execute pausing. Print its report,
-verbatim:
+handed off, /scope ending early, /execute pausing, or /scope or /execute
+waiting on open questions (`outcome=waiting`, one `question=` line each, and a
+`next=` that continues this run once they are answered or withdrawn; do not
+start the work again fresh). Print its report, verbatim:
 
 ```bash
 koto status {{SESSION_NAME}} | "{{PLUGIN_ROOT}}/skills/deliver/scripts/deliver-report.sh"

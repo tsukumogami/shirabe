@@ -1,0 +1,5 @@
+{"schema_version":1,"workflow":"execute-no-machine","template_hash":"f835a92644c285fc52737b02eddd59fcdb1aea229fd1366bb27cf6d887bff7ef","created_at":"2026-11-01T09:00:00Z","session_id":"f91b9ee1-8540-4683-84b9-e85501884aeb","template_name":"execute"}
+{"seq":1,"timestamp":"2026-11-01T09:00:01Z","type":"workflow_initialized","payload":{"template_path":"execute.md","variables":{"PLAN_DOC":"docs/plans/PLAN-x.md"}}}
+{"seq":2,"timestamp":"2026-11-01T09:00:03Z","type":"context_added","payload":{"key":"koto/links/held-by/anchor-example-assistant-session","hash":"508ff1a708441dbf0c2586357301b8535abb029c6da0651e02868d39ce8e333d","size":177,"writer":"koto"}}
+{"seq":3,"timestamp":"2026-11-01T09:01:00Z","type":"transitioned","payload":{"from":null,"to":"analysis","condition_type":"auto"}}
+{"seq":4,"timestamp":"2026-11-01T09:05:00Z","type":"transitioned","payload":{"from":"analysis","to":"implementation","condition_type":"auto"}}

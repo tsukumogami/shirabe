@@ -7,6 +7,12 @@ The pull request gate (scripts/check-skill.sh) runs this on every changed
 skill. It checks the file the eval harness reads without running it:
 
   - the file parses as JSON and is an object with an `evals` list;
+  - no two entries share an `id`: an id names one scenario, so a repeat is
+    refused, naming both entries. Entries without an `id` aren't compared;
+  - every entry declares its `grader`: `"script"` for a case
+    scripts/lib/script-cases.py runs, or `"description"` for a case that
+    describes a behaviour in prose and never runs. A missing grader, or any
+    other value, is refused, naming the entry;
   - every entry under `evals` has a non-empty `name` and a non-empty `prompt`;
   - every entry has at least one of `expectations` or `assertions` as a
     non-empty list. Both shapes are in use across the suites;
@@ -18,16 +24,21 @@ skill. It checks the file the eval harness reads without running it:
     applies before it executes a case, checked by the same function
     (containment) against the repository two directories above the skill's
     directory, so both refuse a case with the same rule text;
-  - a script entry whose `run` is `scripts/check-handoff.sh <from> <to>`
-    has <from> the skill whose file holds it and <to> its `handoff`;
-  - `tier`, when present, is 1 or 2; every reader takes tier-2 as any tier
-    other than 1, so no other value is let through;
+  - a script entry whose `run` is `scripts/check-handoff.sh <from> <to>`,
+    with or without a <part>, has <from> the skill whose file holds it and
+    <to> its `handoff`;
+  - a hand-off whose cases name a <part> has a case for every part of it
+    (`contract` and each suite or slice scripts/check-handoff.routes.tsv gives
+    it), or one that names none and so runs them all: splitting a hand-off
+    over cases, or adding a suite to a split one, leaves nothing unrun;
+  - `tier`, when present, is 1 or 2, so the field holds one of two values;
   - every tier-2 entry (`tier` other than 1) names the behaviour it exercises
     in `behaviour`, a kebab-case slug, and each behaviour has exactly one entry
-    with `"release": true`: the scenario the release eval check runs for it
-    (scripts/run-evals.sh --release-subset). The scheduled runs rotate through
-    the rest (scripts/scheduled-evals.py). `release` is only ever `true`, and
-    a tier-1 entry carries neither key: every tier-1 scenario runs at release.
+    with `"release": true`. `release` is only ever `true`, and a tier-1 entry
+    carries neither key. These keys group the descriptions by behaviour and
+    select nothing: no runner reads `tier`, `behaviour` or `release`, and a
+    description runs nowhere, at release or on a schedule, whatever it
+    carries. Only `grader: script` cases run.
 
 Hand-off targets. The skill's koto templates, every
 skills/<name>/koto-templates/*.md but *.mermaid.md, are read as text (no koto
@@ -81,6 +92,7 @@ HANDOFF_SCRIPT = "scripts/check-handoff.sh"
 TEMPLATED = re.compile(r"\{\{[A-Za-z_][A-Za-z0-9_]*\}\}")
 LEG_FLAG = re.compile(r"--koto-leg=[^\s`'\":]+:([A-Za-z0-9][A-Za-z0-9._-]*|\{\{[A-Za-z_][A-Za-z0-9_]*\}\})")
 DECLARED_NOTE = "declared for the templated leg"
+GRADERS = ("script", "description")
 
 
 def load_script_cases():
@@ -242,6 +254,22 @@ class Repo:
         _, problem = self._cases.containment(run, self._index, self.root)
         return problem
 
+    def unrun_parts(self, frm, to, parts):
+        """The parts of a hand-off that none of `parts`, the ones its cases name, runs."""
+        if None in parts:
+            return []
+        known, problem = self._cases.handoff_parts(frm, to, self.root)
+        # A problem has been reported on each case already, by containment().
+        return [] if problem is not None else [p for p in known if p not in parts]
+
+
+def handoff_run(run):
+    """(from, to, part or None) for a `run` of the hand-off check, else None."""
+    words = [w for w in run.split(" ") if w] if non_empty_string(run) else []
+    if len(words) not in (3, 4) or os.path.normpath(words[0]) != HANDOFF_SCRIPT:
+        return None
+    return words[1], words[2], words[3] if len(words) == 4 else None
+
 
 def check_script_case(where, entry, skill, repo):
     problems = []
@@ -257,9 +285,9 @@ def check_script_case(where, entry, skill, repo):
         problem = repo.containment(run)
         if problem is not None:
             problems.append("%s: %s" % (where, problem))
-        words = [w for w in run.split(" ") if w]
-        if os.path.normpath(words[0]) == HANDOFF_SCRIPT and len(words) == 3:
-            frm, to = words[1], words[2]
+        checked = handoff_run(run)
+        if checked is not None:
+            frm, to, _ = checked
             if frm != skill:
                 problems.append("%s: its `run` checks the hand-off from `%s`, a skill other than "
                                 "`%s`, whose file holds the case" % (where, frm, skill))
@@ -291,12 +319,21 @@ def check(path, skill_md):
     root = os.path.dirname(os.path.dirname(skill_dir))
     repo = Repo(root)
     handoffs = {}
+    edges = {}
+    ids = {}
 
     for index, entry in enumerate(evals):
         where = "%s: %s" % (path, label(index, entry))
         if not isinstance(entry, dict):
             problems.append("%s: not a JSON object" % where)
             continue
+        if "id" in entry:
+            # Keyed by the JSON text, so 1 and true stay two ids.
+            key = json.dumps(entry["id"], sort_keys=True)
+            if key in ids:
+                problems.append("%s: repeated id %s, also on %s" % (where, key, ids[key]))
+            else:
+                ids[key] = label(index, entry)
         if not non_empty_string(entry.get("name")):
             problems.append("%s: missing or empty `name`" % where)
         elif "," in entry["name"]:
@@ -308,16 +345,25 @@ def check(path, skill_md):
             problems.extend(check_script_case(where, entry, skill, repo))
             if non_empty_string(entry.get("handoff")):
                 handoffs.setdefault(entry["handoff"], []).append(where)
+            checked = handoff_run(entry.get("run"))
+            if checked is not None:
+                edges.setdefault(checked[:2], set()).add(checked[2])
             if not tier_ok(entry):
                 problems.append("%s: `tier` is 1 or 2 (absent means 1), not %s"
                                 % (where, json.dumps(entry.get("tier"))))
             continue
+        if "grader" not in entry:
+            problems.append("%s: no `grader`; declare `\"grader\": \"description\"` for a case "
+                            "that describes a behaviour, or `\"grader\": \"script\"` for one "
+                            "that runs" % where)
+        elif entry["grader"] not in GRADERS:
+            problems.append("%s: `grader` is %s; it is \"script\" or \"description\""
+                            % (where, json.dumps(entry["grader"])))
         if not non_empty_string(entry.get("prompt")):
             problems.append("%s: missing or empty `prompt`" % where)
         if not tier_ok(entry):
-            # Every reader takes tier-2 as `tier` other than 1 (scripts/run-evals.sh,
-            # scripts/scheduled-evals.py, the release subset below), so a tier of
-            # 3 or "2" would be read as tier-2 by some and not others: refuse it.
+            # The tier-2 rule below takes tier-2 as `tier` other than 1, so a
+            # tier of 3 or "2" would pass as tier-2 unnoticed: refuse it.
             problems.append("%s: `tier` is 1 or 2 (absent means 1), not %s"
                             % (where, json.dumps(entry.get("tier"))))
         if not (non_empty_list(entry.get("expectations"))
@@ -327,6 +373,11 @@ def check(path, skill_md):
     problems.extend(check_release_subset(path, evals))
     target_problems, targets = check_targets(path, skill_dir, root, handoffs)
     problems.extend(target_problems)
+    for frm, to in sorted(edges):
+        for part in repo.unrun_parts(frm, to, edges[frm, to]):
+            problems.append("%s: the hand-off from `%s` to `%s` is split over cases, and none runs "
+                            "its part `%s`; add a case whose `run` is `%s %s %s %s`"
+                            % (path, frm, to, part, HANDOFF_SCRIPT, frm, to, part))
     return problems, targets
 
 
@@ -366,7 +417,7 @@ def tier_ok(entry):
 
 
 def check_release_subset(path, evals):
-    """Each tier-2 behaviour has exactly one release scenario."""
+    """Each tier-2 behaviour has exactly one entry marked `release` (a grouping; nothing runs it)."""
     problems = []
     releases = {}
     for index, entry in enumerate(evals):
@@ -382,7 +433,7 @@ def check_release_subset(path, evals):
         if not tier2:
             if "behaviour" in entry or "release" in entry:
                 problems.append("%s: `behaviour` and `release` belong on tier-2 entries; "
-                                "every tier-1 scenario runs at release" % where)
+                                "they group tier-2 descriptions and run nothing" % where)
             continue
         if not (isinstance(behaviour, str) and SLUG.match(behaviour)):
             problems.append("%s: a tier-2 entry needs a kebab-case `behaviour` naming what it "

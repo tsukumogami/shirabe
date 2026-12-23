@@ -41,8 +41,8 @@ assert_lacks() {
 }
 
 [ -f "$AR" ] || { echo "FAIL: after-release.sh not found at $AR" >&2; exit 1; }
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/after-release-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
@@ -383,10 +383,11 @@ gg commit -q -m "own ext"
 session 0.3.0 success
 answers "$PUBLISHED"
 ar plan "$TOPIC"
-assert_eq "shirabe declares an update, a version check and a workspace apply, in that order" \
+assert_eq "shirabe declares an update, a version check, a workspace apply and a plugin check, in that order" \
     "install tracked 1 tsuku update shirabe
 install tracked 2 test \"\$(shirabe --version)\" = \"shirabe v\$RELEASE_VERSION\"
-install tracked 3 cd \"\${RELEASE_WORKSPACE_ROOT:?not in a niwa workspace}\" && niwa apply" \
+install tracked 3 cd \"\${RELEASE_WORKSPACE_ROOT:?not in a niwa workspace}\" && niwa apply
+install tracked 4 scripts/release-plugin-pin-check.sh" \
     "$(printf '%s\n' "$OUT" | grep '^install ')"
 
 echo "== usage =="

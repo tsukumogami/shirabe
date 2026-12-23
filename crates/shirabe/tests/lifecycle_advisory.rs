@@ -321,3 +321,28 @@ fn crafted_payload_cannot_emit_control_or_escape_chars() {
 
     let _ = fs::remove_file(&event);
 }
+
+// ---- L12: the advisory says how to clear a Planned design no PLAN names ----
+
+#[test]
+fn l12_advisory_note_names_both_ways_to_clear_it() {
+    let prd_fm = "schema: prd/v1\nstatus: Accepted\nproblem: |\n  problem.\ngoals: |\n  goals.\n";
+    let prd_body = "# PRD: t\n\n## Status\n\nAccepted\n\n## Problem Statement\n\nP.\n\n## Goals\n\nG.\n\n## User Stories\n\nAs a user.\n\n## Requirements\n\nR1.\n\n## Acceptance Criteria\n\n- [ ] AC.\n\n## Out of Scope\n\nOOS.\n";
+    let design_fm = "schema: design/v1\nstatus: Planned\nproblem: |\n  problem.\ndecision: |\n  decision.\nrationale: |\n  rationale.\nupstream: docs/prds/PRD-foo.md\n";
+    let design_body = "# DESIGN: t\n\n## Status\n\nPlanned\n\n## Context and Problem Statement\n\nP.\n\n## Decision Drivers\n\nD.\n\n## Considered Options\n\nO.\n\n## Decision Outcome\n\nD.\n\n## Solution Architecture\n\nS.\n\n## Implementation Approach\n\nI.\n\n## Security Considerations\n\nS.\n\n## Consequences\n\nC.\n";
+    let root = build_tree(&[
+        ("docs/prds/PRD-foo.md", doc(prd_fm, prd_body)),
+        ("docs/designs/DESIGN-foo.md", doc(design_fm, design_body)),
+    ]);
+    for mode in ["ready", "draft"] {
+        let (code, json) = run(&root, mode, "json", None);
+        assert_eq!(code, 0, "L12 alone never fails a run; json: {}", json);
+        let envelope: serde_json::Value = serde_json::from_str(&json).expect("json");
+        let notes = envelope["advisory"]["notes"].as_array().expect("notes");
+        let l12: Vec<&serde_json::Value> = notes.iter().filter(|n| n["code"] == "L12").collect();
+        assert_eq!(l12.len(), 1, "one L12 note; json: {}", json);
+        let remedy = l12[0]["remedy"].as_str().expect("remedy");
+        assert!(remedy.contains("/plan"), "remedy: {}", remedy);
+        assert!(remedy.contains("Current"), "remedy: {}", remedy);
+    }
+}

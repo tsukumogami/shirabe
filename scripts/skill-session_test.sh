@@ -59,12 +59,10 @@ fail() { printf "${RED}FAIL${NC}: %s\n" "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 [ -f "$TEMPLATE" ] || { echo "FAIL: the store template not found at $TEMPLATE" >&2; exit 1; }
 
 command -v jq >/dev/null 2>&1 || {
-    echo "SKIP: jq not on PATH -- skill-session.sh needs it, no case ran"
-    exit 0
+    suite_skip "jq not on PATH -- skill-session.sh needs it, no case ran"
 }
 command -v git >/dev/null 2>&1 || {
-    echo "SKIP: git not on PATH -- the branch cases need it, no case ran"
-    exit 0
+    suite_skip "git not on PATH -- the branch cases need it, no case ran"
 }
 
 REAL_JQ=$(command -v jq)
@@ -265,6 +263,32 @@ check_refused "open with --dispatched-by ../x" open brief t1 --dispatched-by ../
 check_refused "open with --dispatched-by -x" open brief t1 --dispatched-by -x
 check_refused "open with --dispatched-by naming the session itself" open brief t1 --dispatched-by brief-t1
 check_refused "open with a --dispatched-by over 200 bytes" open brief t1 --dispatched-by "$(printf 'a%.0s' $(seq 1 201))"
+check_refused "open with --dispatched-by given twice" open brief t1 --dispatched-by scope-a --dispatched-by scope-b
+
+# open --koto-leg: the value is checked, and the leg must be the one
+# entry-points.tsv names for the skill, all before any koto call.
+check_refused "open with a --koto-leg missing its colon" open explore t1 --koto-leg=req-1
+check_refused "open with a --koto-leg whose request is empty" open explore t1 --koto-leg=:explore
+check_refused "open with a --koto-leg whose leg is empty" open explore t1 --koto-leg=req-1:
+check_refused "open with a --koto-leg request outside koto's grammar" open explore t1 --koto-leg=Req.1:explore
+check_refused "open with a --koto-leg leg outside koto's grammar" open explore t1 "--koto-leg=req-1:ex plore"
+check_refused "open with --koto-leg and no value" open explore t1 --koto-leg
+check_refused "open with --koto-leg given twice" open explore t1 --koto-leg=req-1:explore --koto-leg req-2:explore
+check_refused "open explore with the decision leg" open explore t1 --koto-leg=req-1:decision
+assert_contains "the refusal names the leg explore answers" "/shirabe:explore answers leg explore, not decision" "$STDERR"
+check_refused "open decision with the explore leg, the same template" open decision t1 --koto-leg req-1:explore
+assert_contains "the refusal names the leg decision answers" "/shirabe:decision answers leg decision, not explore" "$STDERR"
+check_refused "open release with the explore leg" open release t1 --koto-leg=req-1:explore
+assert_contains "the refusal names the leg release answers" "/shirabe:release answers leg release, not explore" "$STDERR"
+check_refused "open brief, which answers no leg, with a leg" open brief t1 --koto-leg=req-1:brief
+assert_contains "the refusal says brief answers no leg" "/shirabe:brief answers no request leg" "$STDERR"
+
+# The leg names and the template they admit, as entry-points.tsv declares them.
+EP_TSV="$SCRIPT_DIR/../skills/coordinate/references/entry-points.tsv"
+for ep in explore decision release; do
+    assert_eq "entry-points.tsv gives $ep leg $ep, admitting skill-session.md" "$ep	skill-session.md" \
+        "$(awk -F '\t' -v s="$ep" '$1 == s { print $2 "\t" $3 }' "$EP_TSV")"
+done
 check_refused "get from session Foo-x" get Foo-x work/a.md "$T"
 check_refused "an unknown subcommand" frobnicate
 
@@ -370,7 +394,7 @@ case "${1:-} ${2:-}" in
             if [ "$(cat "$S/status/$2")" = live ]; then printf '{"is_terminal":false}\n'; else printf '{"is_terminal":true}\n'; fi
             exit 0
         fi
-        printf '{"error":"workflow %s not found"}\n' "$2"
+        printf '{"command":"status","error":"workflow '"'"'%s'"'"' not found"}\n' "$2"
         exit 2 ;;
     "context add")
         if [ -n "${LINK_ADD_FAILS:-}" ] && [ "$4" = session/link-warning ]; then exit 1; fi
@@ -911,6 +935,18 @@ case "${1:-}" in
     context)
         case "${2:-}" in
             remove) exit 0 ;;
+            get) cat "$PARENT_ANSWERS/${3:-}@${4:-}.val" 2>/dev/null || exit 1; exit 0 ;;
+            exists|list)
+                # <name>@<key> scripts `context exists`, <name>@list scripts
+                # `context list`: exit code on line 1, stdout after it.
+                if [ "$2" = exists ]; then f="$PARENT_ANSWERS/${3:-}@${4:-}"; else f="$PARENT_ANSWERS/${3:-}@list"; fi
+                if [ -f "$f" ]; then
+                    rc=$(sed -n 1p "$f")
+                    sed -n '2,$p' "$f"
+                    exit "$rc"
+                fi
+                [ "$2" = exists ] && exit 1
+                printf '[]\n'; exit 0 ;;
         esac ;;
 esac
 printf '{"error":"stub"}\n'
@@ -951,6 +987,19 @@ parent_answer() {
         session_lookup_failed-bucket)
             msg="session '$1' has no copy on this host, and koto can't tell whether the bucket holds it: io: connection refused; nothing was read"
             printf '3\n{"code":"session_lookup_failed","command":"status","error":"%s","session":"%s"}\n' "$msg" "$1" >"$PARENT_ANSWERS/$1" ;;
+        # Replies only koto's exact not-found answer may read as absent from:
+        # "not found" inside a failure, the exact text with a code, exit 3
+        # with another code or none, and an exit 0 that isn't a status.
+        notfound-substring)
+            printf '2\n{"command":"status","error":"listing ws-a/%s/ failed: HTTP 404 not found"}\n' "$1" >"$PARENT_ANSWERS/$1" ;;
+        exact-with-code)
+            printf '2\n{"code":"session_unlocated","command":"status","error":"workflow '"'"'%s'"'"' not found"}\n' "$1" >"$PARENT_ANSWERS/$1" ;;
+        workspace_unreadable)
+            printf '3\n{"code":"workspace_unreadable","command":"status","error":"workspace ws-a could not be read: HTTP 503"}\n' >"$PARENT_ANSWERS/$1" ;;
+        exit3-nocode)
+            printf '3\n{"command":"status","error":"koto could not finish the lookup: HTTP 500"}\n' >"$PARENT_ANSWERS/$1" ;;
+        not-a-status)
+            printf '0\n{"command":"status"}\n' >"$PARENT_ANSWERS/$1" ;;
     esac
 }
 run_parent_stub() {
@@ -966,7 +1015,8 @@ parent_writes() { [ -f "$STUB_LOG" ] && grep -E '^context (add|remove) ' "$STUB_
 
 # No parent: both lookups answer that the parent has no copy here.
 for case in "pa1|others-unlisted|others-unlisted" "pa2|elsewhere|elsewhere" "pa3|others-unlisted|absent" \
-    "pa4|session_lookup_failed-others|session_lookup_failed-others" "pa5|session_lookup_failed-others|absent"; do
+    "pa4|session_lookup_failed-others|session_lookup_failed-others" "pa5|session_lookup_failed-others|absent" \
+    "pa6|session_lookup_failed-own|absent" "pa7|session_lookup_failed-bucket|absent"; do
     topic="${case%%|*}"
     rest="${case#*|}"
     scope_kind="${rest%%|*}"
@@ -992,8 +1042,8 @@ done
 # koto can't place, still stops adopt and dispatch read, and says why.
 for case in "pb1|own-unreadable|can't tell whether the bucket holds it under this directory's prefix" \
     "pb2|copy-mismatch|records its copy under prefix ws-a, but the bucket holds no copy of it there" \
-    "pb3|session_lookup_failed-own|can't tell whether the bucket holds it under this directory's prefix ws-a or another directory's" \
-    "pb4|session_lookup_failed-bucket|and koto can't tell whether the bucket holds it: io: connection refused"; do
+    "pb5|workspace_unreadable|workspace ws-a could not be read: HTTP 503" \
+    "pb6|exit3-nocode|koto could not finish the lookup: HTTP 500"; do
     topic="${case%%|*}"
     rest="${case#*|}"
     kind="${rest%%|*}"
@@ -1024,14 +1074,86 @@ run_parent_stub status scope-pc1
 assert_eq "status of a session koto can't place still exits 4" "4" "$RC"
 assert_eq "status of a session koto can't place prints nothing" "" "$STDOUT"
 
+# "Not a parent here" is never absent: status of each such reply can't tell.
+for kind in others-unlisted elsewhere session_lookup_failed-others session_lookup_failed-own session_lookup_failed-bucket; do
+    rm -rf "$PARENT_ANSWERS"
+    parent_answer scope-pd1 "$kind"
+    run_parent_stub status scope-pd1
+    assert_eq "status of a scope parent answering $kind exits 4" "4" "$RC"
+    assert_eq "status of a scope parent answering $kind prints nothing" "" "$STDOUT"
+done
+assert_eq "parent_state never sets SSTATE=absent" "0" \
+    "$(sed -n '/^parent_state()/,/^}/p' "$SS" | grep -c 'SSTATE=absent')"
+assert_contains "the header documents exit 7 as has-work's refusal" "has-work" \
+    "$(grep -nE '^#   7 ' "$SS")"
+
+# The reply table: only koto's exact not-found reply is absent. A refusal
+# (any other exit 2, or exit 3 session_lookup_failed) gives has-work exit 7
+# with koto's line on stdout; anything else stays cannot-tell (4).
+for kind in notfound-substring exact-with-code session_lookup_failed-others session_lookup_failed-own session_lookup_failed-bucket; do
+    rm -rf "$PARENT_ANSWERS"
+    parent_answer design-rt1 "$kind"
+    run_parent_stub status design-rt1
+    assert_eq "status against $kind: status exiting 4" "4" "$RC"
+    assert_eq "status against $kind prints nothing on stdout" "" "$STDOUT"
+    run_parent_stub has-work design rt1
+    assert_eq "has-work against $kind: has-work exiting 7" "7" "$RC"
+    if sed -n '2,$p' "$PARENT_ANSWERS/design-rt1" | cmp -s - "$T/stdout"; then
+        pass "has-work against $kind prints koto's reply line unchanged"
+    else
+        fail "has-work against $kind prints koto's reply line unchanged (got [$STDOUT])"
+    fi
+    assert_contains "has-work against $kind names design-rt1 on stderr" "design-rt1" "$STDERR"
+    assert_eq "has-work against $kind says so on one stderr line" "1" "$(printf '%s\n' "$STDERR" | grep -c .)"
+done
+for kind in workspace_unreadable exit3-nocode not-a-status; do
+    rm -rf "$PARENT_ANSWERS"
+    parent_answer design-rt2 "$kind"
+    run_parent_stub has-work design rt2
+    assert_eq "has-work against $kind stays cannot-tell: exit 4" "4" "$RC"
+    assert_eq "has-work against $kind prints nothing on stdout" "" "$STDOUT"
+done
+
+# has-work's read of session/branch: a refusal is exit 7 with koto's line,
+# anything else unexpected (there or from context list) stays 4.
+RT_BRANCH=$(git -C "$REPO" rev-parse --abbrev-ref HEAD)
+for case in "2|{\"command\":\"context exists\",\"error\":\"listing ws-a/design-rt3/ failed: HTTP 503\"}|7" \
+    "3|{\"code\":\"session_lookup_failed\",\"command\":\"context exists\",\"error\":\"koto can't tell whether the bucket holds it\"}|7" \
+    "3|{\"code\":\"workspace_unreadable\",\"command\":\"context exists\",\"error\":\"workspace ws-a could not be read\"}|4"; do
+    rc="${case%%|*}"
+    rest="${case#*|}"
+    line="${rest%|*}"
+    want="${rest##*|}"
+    rm -rf "$PARENT_ANSWERS"
+    parent_answer design-rt3 live
+    mkdir -p "$PARENT_ANSWERS/design-rt3@session"
+    printf '%s\n%s\n' "$rc" "$line" >"$PARENT_ANSWERS/design-rt3@session/branch"
+    run_parent_stub has-work design rt3
+    assert_eq "has-work with session/branch answering exit $rc ($want): has-work exiting $want" "$want" "$RC"
+    if [ "$want" = 7 ]; then
+        assert_eq "has-work with session/branch answering exit $rc prints koto's line" "$line" "$STDOUT"
+    else
+        assert_eq "has-work with session/branch answering exit $rc prints nothing" "" "$STDOUT"
+    fi
+done
+rm -rf "$PARENT_ANSWERS"
+parent_answer design-rt4 live
+mkdir -p "$PARENT_ANSWERS/design-rt4@session"
+printf '0\n' >"$PARENT_ANSWERS/design-rt4@session/branch"
+printf '%s' "$RT_BRANCH" >"$PARENT_ANSWERS/design-rt4@session/branch.val"
+printf '2\n{"command":"context list","error":"listing failed"}\n' >"$PARENT_ANSWERS/design-rt4@list"
+run_parent_stub has-work design rt4
+assert_eq "has-work with a failing context list stays cannot-tell: exit 4" "4" "$RC"
+assert_eq "has-work with a failing context list prints nothing" "" "$STDOUT"
+
 # --- engine-backed -------------------------------------------------------------------
 
 if [ -z "$REAL_KOTO" ]; then
     echo
     echo "SKIP: koto not on PATH -- the engine-backed cases did not run"
     echo "skill-session_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 fi
 ln -s "$REAL_KOTO" "$TOOLS/koto"
 echo
@@ -1270,6 +1392,133 @@ else
 fi
 run close prd-dx done
 run close prd-dy done
+
+# --- open --koto-leg ---
+
+# leg_req <leg>: a one-leg request admitting skill-session.md, as a
+# coordinator opens it; prints its id.
+leg_req() {
+    k request create --with-data "{\"legs\":[{\"name\":\"$1\",\"role\":\"$1\",\"template\":\"skill-session.md\",\"inputs\":{}}]}" \
+        --requested-by test --coordinator-of-record test 2>/dev/null | jq -r '.request_id // empty'
+}
+# leg_view <request> <leg>: the leg as koto records it.
+leg_view() { k request get "$1" 2>/dev/null | jq -c --arg l "$2" '(.request // .) | .legs[$l] // {}'; }
+
+REQ=$(leg_req explore)
+if [ -n "$REQ" ]; then
+    run open explore kl1 "--koto-leg=${REQ}:explore"
+    assert_eq "open --koto-leg with the skill's own leg exits 0" "0" "$RC"
+    assert_eq "it prints the session first" "session=explore-kl1" "$(line 1)"
+    assert_eq "it opens a new session" "opened=new" "$(line 2)"
+    assert_contains "it prints the leg koto bound" "\"request_id\":\"$REQ\"" "$(line 3)"
+    assert_eq "koto records the leg bound to explore-kl1" "explore-kl1" "$(leg_view "$REQ" explore | jq -r '.bound_child // ""')"
+    assert_eq "self-attached" "self" "$(leg_view "$REQ" explore | jq -r '.attach // ""')"
+    assert_eq "the bound session records its branch as any open does" "main" "$(kget explore-kl1 session/branch)"
+    run open explore kl1 --koto-leg "${REQ}:explore"
+    assert_eq "a second open with the same leg attaches" "opened=attached" "$(line 2)"
+    assert_eq "and the leg stays bound to the same session" "explore-kl1" "$(leg_view "$REQ" explore | jq -r '.bound_child // ""')"
+    assert_eq "a bound open records its leg in session/leg" "${REQ}:explore" "$(kget explore-kl1 session/leg)"
+    run close explore-kl1 done --outcome deferred --reason "kl1 is a fixture"
+else
+    fail "koto request create made no request for the explore leg"
+fi
+
+REQ=$(leg_req explore)
+if [ -n "$REQ" ]; then
+    run open decision kl2 "--koto-leg=${REQ}:explore"
+    assert_eq "open decision with the explore leg is refused" "64" "$RC"
+    assert_contains "naming the leg decision answers" "answers leg decision, not explore" "$STDERR"
+    assert_eq "the leg stays unbound" "null" "$(leg_view "$REQ" explore | jq -c '.bound_child')"
+    run status decision-kl2
+    assert_eq "and no session was opened" "absent" "$STDOUT"
+else
+    fail "koto request create made no request for the wrong-leg case"
+fi
+
+run open explore kl3
+assert_eq "open without --koto-leg prints the session and the open, and nothing else" "session=explore-kl3
+opened=new" "$STDOUT"
+if khas explore-kl3 session/leg; then fail "an open without --koto-leg wrote session/leg"; else pass "an open without --koto-leg writes no session/leg"; fi
+run close explore-kl3 abandoned
+assert_eq "a session with no leg closes with no result, as before" "0" "$RC"
+assert_eq "and prints closed=abandoned" "closed=abandoned" "$(line 1)"
+
+# --- the leg result at the close (shirabe#2680) ---
+#
+# The store template's leg_result_fields gate runs scripts/skill-result.sh on both
+# close edges: a leg-bound close whose result breaks the skill's rules stays
+# open, and a good one promotes outcome, artifact, version and reason onto the
+# leg. skill-result_test.sh covers every rule; these cases are the engine's.
+leg_result() { leg_view "$1" "$2" | jq -c '.result.payload // {} | del(.missing)'; }
+REQ=$(leg_req explore)
+if [ -n "$REQ" ]; then
+    run open explore kl4 --koto-leg "${REQ}:explore"
+    run close explore-kl4 done
+    assert_eq "a bound close with no result is refused" "3" "$RC"
+    assert_eq "it prints refused=leg_result_fields" "refused=leg_result_fields" "$(line 1)"
+    assert_contains "naming the missing outcome" "skill-result/outcome-missing" "$STDOUT"
+    run status explore-kl4
+    assert_eq "and the session stays live" "live" "$STDOUT"
+    run close explore-kl4 done --outcome spike-report --reason "the spike says it is feasible"
+    assert_eq "a spike report with no artifact is refused" "3" "$RC"
+    assert_contains "naming the missing artifact" "skill-result/artifact-missing" "$STDOUT"
+    assert_eq "the leg has no result yet" "null" "$(leg_view "$REQ" explore | jq -c '.result')"
+    run close explore-kl4 done --outcome spike-report --artifact docs/spikes/SPIKE-kl4.md --reason "the spike says it is feasible"
+    assert_eq "with its artifact the close goes through" "closed=done" "$(line 1)"
+    assert_eq "the leg is promoted" "promoted" "$(leg_view "$REQ" explore | jq -r '.result_source // ""')"
+    assert_eq "with the explore fields and nothing else" \
+        '{"artifact":"docs/spikes/SPIKE-kl4.md","outcome":"spike-report","reason":"the spike says it is feasible","version":""}' \
+        "$(leg_result "$REQ" explore)"
+else
+    fail "koto request create made no request for the explore result case"
+fi
+
+REQ=$(leg_req decision)
+if [ -n "$REQ" ]; then
+    run open decision kl5 --koto-leg "${REQ}:decision"
+    run close decision-kl5 done --outcome confirmed --reason "postgres fits"
+    assert_eq "a confirmed decision with no artifact is refused" "3" "$RC"
+    run close decision-kl5 done --outcome confirmed --artifact decision-kl5:work/report.md --reason "postgres fits"
+    assert_eq "with the report as its artifact it closes" "closed=done" "$(line 1)"
+    assert_eq "the decision fields reach the leg" \
+        '{"artifact":"decision-kl5:work/report.md","outcome":"confirmed","reason":"postgres fits","version":""}' \
+        "$(leg_result "$REQ" decision)"
+else
+    fail "koto request create made no request for the decision result case"
+fi
+
+REQ=$(leg_req release)
+if [ -n "$REQ" ]; then
+    run open release kl6 --koto-leg "${REQ}:release"
+    run close release-kl6 done --outcome published --artifact docs/notes.md --reason "v1.4.0 is out"
+    assert_eq "a published release with no version is refused" "3" "$RC"
+    assert_contains "naming the missing version" "skill-result/version-missing" "$STDOUT"
+    assert_contains "and the artifact a release never reports" "skill-result/artifact-outside-set" "$STDOUT"
+    run close release-kl6 done --outcome published --version v1.4.0 --reason "v1.4.0 is out"
+    assert_eq "with its version it closes" "closed=done" "$(line 1)"
+    assert_eq "the refused close's artifact didn't linger: the release fields only" \
+        '{"artifact":"","outcome":"published","reason":"v1.4.0 is out","version":"v1.4.0"}' \
+        "$(leg_result "$REQ" release)"
+else
+    fail "koto request create made no request for the release result case"
+fi
+
+REQ=$(leg_req release)
+if [ -n "$REQ" ]; then
+    run open release kl7 --koto-leg "${REQ}:release"
+    run close release-kl7 done --outcome abandoned --reason "the go was declined"
+    assert_eq "an abandoned release closing done is refused" "3" "$RC"
+    run close release-kl7 abandoned --outcome abandoned --reason "the go was declined"
+    assert_eq "closing abandoned, it goes through" "closed=abandoned" "$(line 1)"
+    assert_eq "the leg records the abandoned terminal" "abandoned" "$(leg_view "$REQ" release | jq -r '.result_final_state // ""')"
+else
+    fail "koto request create made no request for the abandoned release case"
+fi
+
+run close explore-kl4 done --outcome nonsense --reason "x" --reason "y"
+assert_eq "a flag given twice is usage" "64" "$RC"
+run close explore-kl4 done --pr https://example.com/p/1
+assert_eq "close takes no other option" "64" "$RC"
 
 # --- the parent-and-child case ---
 

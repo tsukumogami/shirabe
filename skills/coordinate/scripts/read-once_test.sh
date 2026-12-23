@@ -16,8 +16,9 @@
 # And a session record of about 60,000 bytes (the size the old record budget
 # stopped at; nothing limits it now), with every koto call
 # held to a real one's 0.1 s: reconcile-read.sh reads it in one assembly of a
-# bounded few calls, inside its own 8-second deadline and the pass's 12; the
-# pass's three reads of it make one assembly, where they made three; a read
+# bounded few calls, inside its own 8-second deadline and well inside the
+# pass's 20-second cutoff; the pass's three reads of it make one assembly,
+# where they made three; a read
 # past its deadline is still named as the record read that timed out; and
 # report-facts.sh on it with a moved head writes only the holding's pushed
 # head, the other keys and the written time untouched, well inside its limit.
@@ -30,7 +31,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 RF="$HERE/report-facts.sh"
 RR="$HERE/reconcile-read.sh"
@@ -124,16 +125,43 @@ unset RS_ONCE
 echo "== a read that outlives a write leaves no stale shared read =="
 # A deadline stops a read's process, never its children, so a read the step
 # gave up on can still finish after a later write: what it read is the record
-# from before that write, and the step's reads must not take it.
+# from before that write, and the step's reads must not take it. The read's
+# own koto holds its closing get of record/meta, after its sections are read,
+# until the write is done, so the read is out when the write lands on any
+# host; a fixed sleep raced the write's start on a loaded runner (#2170).
 RS_ONCE="$T/once3"; mkdir -p "$RS_ONCE"; export RS_ONCE
-KOTO_CALL_DELAY=0.5 bash "$RH" "${OV[@]}" --topic worker-3 --read > "$T/late.json" 2>/dev/null &
+mkdir -p "$T/hold"
+cat > "$T/hold/koto" <<'EOF'
+#!/usr/bin/env bash
+# The late read's koto: its second get of record/meta, the one that closes
+# its first assembly, waits for HOLD_GO.
+if [ "${1:-} ${2:-} ${4:-}" = "context get record/meta" ] && [ ! -e "$HOLD_GO" ]; then
+    if [ -e "$HOLD_AT.first" ]; then
+        : > "$HOLD_AT"
+        i=0
+        while [ ! -e "$HOLD_GO" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+    else
+        : > "$HOLD_AT.first"
+    fi
+fi
+exec "$HOLD_KOTO" "$@"
+EOF
+chmod +x "$T/hold/koto"
+# until_file <file>: 0 once <file> exists, 1 after 30 s without it.
+until_file() { local i=0; while [ ! -e "$1" ]; do [ $i -lt 300 ] || return 1; sleep 0.1; i=$((i + 1)); done; }
+HOLD_AT="$T/held" HOLD_GO="$T/go" HOLD_KOTO="$HERE/testdata/koto" KOTO="$T/hold/koto" PATH="$T/hold:$PATH" \
+    bash "$RH" "${OV[@]}" --topic worker-3 --read > "$T/late.json" 2>/dev/null &
 LATE=$!
-sleep 1
+until_file "$T/held" && ok "a read is out, its sections read and its closing get held" \
+    || bad "a read is out, its sections read and its closing get held" "it never reached the closing get in 30 s"
 jq -c '.phase = "scoping"' "$T/after.json" > "$T/new.json"
 bash "$RH" "${OV[@]}" --skip-session-checks --topic worker-3 --row-file "$T/new.json" > /dev/null 2> "$T/w.err"; WRC=$?
+: > "$T/go"
 wait "$LATE"
 eq "a row is written while an earlier read is still out" 0 "$WRC"
 eq "  ... and that read, landing after the write, reads again and sees it" scoping "$(jq -r .phase "$T/late.json")"
+[ -d "$RS_ONCE/read.0" ] && ok "  ... its own read landing under the count it started at, which no reader takes" \
+    || bad "  ... its own read landing under the count it started at, which no reader takes" "$(ls "$RS_ONCE")"
 bash "$RH" "${OV[@]}" --topic worker-3 --read > "$T/after.json" 2>/dev/null
 eq "  ... as does the step's next read" scoping "$(jq -r .phase "$T/after.json")"
 unset RS_ONCE RS_SESSION
@@ -164,7 +192,7 @@ T0=$(now)
 bash "$RR" --session "$SB" > "$T/rb.json" 2> "$T/rb.err"; RC=$?
 EL=$(( $(now) - T0 ))
 eq "reconcile-read.sh reads it, inside its own 8 s deadline on the read" "0 found" "$RC $(jq -r .status "$T/rb.json")"
-[ "$EL" -lt 12 ] && ok "  ... and the whole read inside the pass's 12 s (${EL}s)" || bad "  ... and the whole read inside the pass's 12 s" "${EL}s"
+[ "$EL" -lt 12 ] && ok "  ... and the whole read well inside the pass's 20-second cutoff (${EL}s)" || bad "  ... and the whole read well inside the pass's 20-second cutoff" "${EL}s"
 KC=$(grep -c '^context ' "$KOTO_STORE/calls")
 [ "$KC" -le 16 ] && ok "  ... in one assembly of a bounded few koto calls ($KC)" || bad "  ... in one assembly of a bounded few koto calls" "$KC calls"
 zero
@@ -173,7 +201,7 @@ pass_reads "$SB"
 EL=$(( $(now) - T0 ))
 eq "the pass's three reads of it, the record and two holdings, make one assembly (they made three)" "0 found 0 0 1" \
     "$RR_RC $(jq -r .status "$T/rr.json") $H3 $H9 $(assemblies "$SB")"
-[ "$EL" -lt 12 ] && ok "  ... all three inside the pass's 12 s (${EL}s)" || bad "  ... all three inside the pass's 12 s" "${EL}s"
+[ "$EL" -lt 12 ] && ok "  ... all three well inside the pass's 20-second cutoff (${EL}s)" || bad "  ... all three well inside the pass's 20-second cutoff" "${EL}s"
 # An assembly makes at least three koto calls; at 0.5 s a call it takes over
 # a second however fast the host, so a 1-second deadline always fires.
 KOTO_CALL_DELAY=0.5 RECONCILE_READ_DEADLINE=1 bash "$RR" --session "$SB" > "$T/rt.json" 2>/dev/null; RC=$?

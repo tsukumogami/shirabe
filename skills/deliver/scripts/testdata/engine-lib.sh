@@ -60,6 +60,8 @@ states:
         type: string
       waiting:
         type: string
+      question:
+        type: string
       intent:
         type: string
     transitions:
@@ -79,6 +81,7 @@ states:
           repos: "\${evidence.repos}"
           resume: "\${evidence.resume}"
           waiting: "\${evidence.waiting}"
+          question: "\${evidence.question}"
           intent: "\${evidence.intent}"
   done:
     terminal: true
@@ -95,6 +98,7 @@ states:
       repos: "\${context.repos}"
       resume: "\${context.resume}"
       waiting: "\${context.waiting}"
+      question: "\${context.question}"
       intent: "\${context.intent}"
 ---
 ## work
@@ -180,7 +184,10 @@ start() {
     tick
     REQ=$(k request list --coordinator-of-record "deliver-$TOPIC" --state open | jq -r '.requests[0].request_id // ""')
 }
-tick() { k next "deliver-$TOPIC" --no-cleanup "$@" >"$T/next.json" 2>&1; }
+# stderr goes apart from the response: a tick that ends in a state whose wait
+# target doesn't resolve yet (scope_run, execute_run before their session
+# exists) carries koto's warning there, and the response stays JSON.
+tick() { k next "deliver-$TOPIC" --no-cleanup "$@" >"$T/next.json" 2>"$T/next.err"; }
 state() { k status "deliver-$TOPIC" 2>"$T/status.err" | jq -r '.current_state // "gone"'; }
 result() { k status "deliver-$TOPIC" 2>"$T/status.err" | jq -r --arg k "$1" '.result.payload[$k] // ""'; }
 ctx() { local v; v=$(k context get "deliver-$TOPIC" "$1" 2>/dev/null) && printf '%s' "$v"; }
@@ -213,13 +220,14 @@ child_attach() {
 child_finish() {
     local sess="scope-$TOPIC"
     [ "$1" = scope ] || sess="execute-$TOPIC"
-    k next "$sess" --no-cleanup --with-data "$(jq -c '. + {finish: "go"}' <<<"$2")" >/dev/null 2>"$T/child-next.err"
+    k next "$sess" --no-cleanup --with-data "$(jq -c '. + {finish: "go"}' <<<"$2")" >"$T/child-next.out" 2>"$T/child-next.err" \
+        || { fail "$TOPIC: the $1 child finishes" "$(head -c 400 "$T/child-next.out") $(cat "$T/child-next.err")"; return 1; }
 }
 expect() { # expect <label> <state> <key=value>...
     local label="$1" want="$2" kv key val got ok=1
     shift 2
     if [ "$(state)" != "$want" ]; then
-        fail "$label: stops at $want" "at $(state): $(head -c 600 "$T/next.json")"
+        fail "$label: stops at $want" "at $(state): $(head -c 600 "$T/next.json") $(head -c 400 "$T/next.err")"
         return
     fi
     for kv in "$@"; do

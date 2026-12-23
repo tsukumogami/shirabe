@@ -44,8 +44,8 @@
 # its indented wrapped lines joined with one space, and the field ends at a
 # blank line, the next field line, a heading or a column-0 line that isn't a
 # clause, as the validator reads it. `tag` is TAG as given. It exits 2 when
-# TAG isn't a milestone with Evidence: the roadmap isn't roadmap/v2 or
-# roadmap/v3, no heading carries TAG, its block has no clause, or the block
+# TAG isn't a milestone with Evidence: the roadmap isn't roadmap/v2,
+# roadmap/v3 or roadmap/v4 (which reads as v3 does), no heading carries TAG, its block has no clause, or the block
 # holds something the reader can't classify (a tab or a code fence).
 #
 # check-verdict checks ENTRY, a verdict entry, against TAG's milestone in
@@ -55,6 +55,7 @@
 #
 #   Verdict: <tag> -- <changes needed|verified with follow-ups|verified>
 #   Checked by: <a login, a session name or a plain name, 60 characters at most>
+#   Authority: <owner | dispatcher:<dispatch id>>     (optional)
 #   Checked on: <YYYY-MM-DD, no later than today>
 #   Source: <docs/roadmaps/.../ROADMAP-<name>.md> at <40-character commit>
 #   Work checked: <owner/repo#n, owner/repo#n | none>
@@ -72,8 +73,19 @@
 # least one follow-up; changes needed a clause not held or `does not fit`,
 # and a change named. A Checked by containing --worker's topic, in any letter
 # case, is refused: the session that did the work never checks it. A refusal
-# names the line (`line 3: ...`) on stderr. On success it prints the entry as
-# JSON: {tag, verdict, checked_by, checked_on, source: {path, commit},
+# names the line (`line 3: ...`) on stderr.
+#
+# The Authority line, when the entry has one, names the basis the verdict was
+# given on: `owner`, the person the workspace runs for, or
+# `dispatcher:<dispatch id>`, a coordinator acting as the dispatcher of the
+# work, naming that dispatch (a lowercase UUID, niwa's dispatch id). It may be
+# left out, and an entry without it reads as stating none; any other value is
+# refused, and so is the line anywhere but right after Checked by. With it,
+# every later line is one further down.
+#
+# On success it prints the entry as
+# JSON: {tag, verdict, checked_by, authority (null when the entry states
+# none), checked_on, source: {path, commit},
 # work_checked, clauses: [{n, held, why}], strategy_fit, follow_ups,
 # changes_needed}.
 #
@@ -97,7 +109,9 @@
 #
 # check-failure checks ENTRY, a failure reported against TAG's milestone after
 # it read Done, against ROADMAP, the roadmap on the default branch: TAG must
-# read Done there, and the clause must be one of its Evidence clauses. The
+# read Done there (on a roadmap/v4 roadmap, Completed or Verified, the
+# statuses the status table reopens), and the clause must be one of its
+# Evidence clauses. The
 # entry is these five lines, in this order:
 #
 #   Failure: <tag>
@@ -142,10 +156,16 @@ schema_of() {
 # is_milestone_schema <schema>: 0 for roadmap/v2 and roadmap/v3.
 is_milestone_schema() { case "$1" in roadmap/v2|roadmap/v3) return 0 ;; *) return 1 ;; esac; }
 
+# reads_milestones <schema>: 0 for a roadmap whose milestones the entry checks
+# and the evidence subcommand read: roadmap/v2, roadmap/v3, and roadmap/v4,
+# laid out as v3 is. is-milestone stays v2 and v3: its callers route a v4
+# roadmap before they ask it.
+reads_milestones() { is_milestone_schema "$1" || [ "$1" = roadmap/v4 ]; }
+
 # words_of <schema>: SECTION and WORD, the version's items section and the
 # word of its classic headings.
 words_of() {
-    if [ "$1" = roadmap/v3 ]; then SECTION=Milestones WORD=Milestone; else SECTION=Features WORD=Feature; fi
+    case "$1" in roadmap/v3|roadmap/v4) SECTION=Milestones WORD=Milestone ;; *) SECTION=Features WORD=Feature ;; esac
 }
 
 # ms_tag_key <tag>: the tag's key, `ms:<N>` for exactly `Feature <N>` or
@@ -210,7 +230,7 @@ milestone_json() {
     [ -r "$1" ] || die2 "cannot read $1"
     sch=$(schema_of "$1")
     [ -n "$sch" ] || sch=roadmap/v1
-    is_milestone_schema "$sch" || die2 "$1 is a $sch roadmap; only a roadmap/v2 or roadmap/v3 roadmap has milestones"
+    reads_milestones "$sch" || die2 "$1 is a $sch roadmap; only a roadmap/v2, roadmap/v3 or roadmap/v4 roadmap has milestones"
     words_of "$sch"
     lines=$(block_of "$1" "$2"); rc=$?
     case $rc in
@@ -345,10 +365,17 @@ if [ "$CMD" = check-failure ]; then
     F_TAG=${BASH_REMATCH[1]}
     [ "$(ms_tag_key "$F_TAG")" = "$(ms_tag_key "$TAG")" ] || fail "line 1: the entry names ${F_TAG:0:80}, not $TAG"
     F_STATUS=$(printf '%s' "$MS" | jq -r .status)
-    case "$F_STATUS" in
-        Done*) ;;
-        *) fail "line 1: $TAG reads ${F_STATUS:-no status}, not Done; a failure reopens only a Done milestone" ;;
-    esac
+    if [ "$(printf '%s' "$MS" | jq -r .schema)" = roadmap/v4 ]; then
+        case "$F_STATUS" in
+            Completed*|Verified*) ;;
+            *) fail "line 1: $TAG reads ${F_STATUS:-no status}, not Completed or Verified; a failure reopens only a Completed or Verified milestone" ;;
+        esac
+    else
+        case "$F_STATUS" in
+            Done*) ;;
+            *) fail "line 1: $TAG reads ${F_STATUS:-no status}, not Done; a failure reopens only a Done milestone" ;;
+        esac
+    fi
     shape 2 "Reported by: <who>" '^Reported by: (.+)$'
     F_BY=${BASH_REMATCH[1]}
     RE_BY='^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$'
@@ -385,39 +412,50 @@ if [ -n "$WORKER" ]; then
     LBY=$(printf '%s' "$BY" | tr 'A-Z' 'a-z'); LW=$(printf '%s' "$WORKER" | tr 'A-Z' 'a-z')
     case "$LBY" in *"$LW"*) fail "line 2: Checked by names $WORKER, the worker that holds $TAG; the session that did the work never checks it" ;; esac
 fi
-shape 3 "Checked on: <YYYY-MM-DD>" '^Checked on: ([0-9]{4})-([0-9]{2})-([0-9]{2})$'
+# The optional Authority line: the basis the verdict was given on, `owner`
+# or `dispatcher:<dispatch id>`. It can only be line 3, so its own refusal
+# names line 3; when it is there every later line moves down one, and O, the
+# offset, is added to each later line number below.
+O=0 AUTH=
+L3=$(line 3)
+if [[ $L3 == Authority:* ]]; then
+    RE_AUTH='^Authority: (owner|dispatcher:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
+    [[ $L3 =~ $RE_AUTH ]] || fail "line 3: Authority is \`owner\` or \`dispatcher:<dispatch id>\`, the dispatch id a lowercase UUID; read [${L3:0:80}]"
+    AUTH=${BASH_REMATCH[1]} O=1
+fi
+shape $((3 + O)) "Checked on: <YYYY-MM-DD>" '^Checked on: ([0-9]{4})-([0-9]{2})-([0-9]{2})$'
 ON="${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"
 M=${BASH_REMATCH[2]#0} D=${BASH_REMATCH[3]#0}
-[ "$M" -ge 1 ] && [ "$M" -le 12 ] && [ "$D" -ge 1 ] && [ "$D" -le 31 ] || fail "line 3: $ON is not a date"
-[[ $ON > $TODAY ]] && fail "line 3: Checked on $ON is later than today, $TODAY"
-shape 4 "Source: <roadmap path> at <40-character commit>" '^Source: ([^ ]+) at ([0-9a-f]{40})$'
+[ "$M" -ge 1 ] && [ "$M" -le 12 ] && [ "$D" -ge 1 ] && [ "$D" -le 31 ] || fail "line $((3 + O)): $ON is not a date"
+[[ $ON > $TODAY ]] && fail "line $((3 + O)): Checked on $ON is later than today, $TODAY"
+shape $((4 + O)) "Source: <roadmap path> at <40-character commit>" '^Source: ([^ ]+) at ([0-9a-f]{40})$'
 SRC_PATH=${BASH_REMATCH[1]} SRC_COMMIT=${BASH_REMATCH[2]}
-[[ $SRC_PATH =~ $RE_ROADMAP_PATH ]] || fail "line 4: $SRC_PATH is not docs/roadmaps/.../ROADMAP-<name>.md"
-case "$SRC_PATH" in *..*) fail "line 4: the Source path holds .." ;; esac
-shape 5 "Work checked: <owner/repo#n, ... | none>" '^Work checked: (.+)$'
+[[ $SRC_PATH =~ $RE_ROADMAP_PATH ]] || fail "line $((4 + O)): $SRC_PATH is not docs/roadmaps/.../ROADMAP-<name>.md"
+case "$SRC_PATH" in *..*) fail "line $((4 + O)): the Source path holds .." ;; esac
+shape $((5 + O)) "Work checked: <owner/repo#n, ... | none>" '^Work checked: (.+)$'
 WORK=${BASH_REMATCH[1]}
 WORK_JSON='[]'
 if [ "$WORK" != none ]; then
     WORK_JSON=$(printf '%s' "$WORK" | jq -R -c 'split(", ")') || die2 "jq failed"
     printf '%s' "$WORK_JSON" | jq -e 'all(.[]; test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*$")) and (unique | length) == length' > /dev/null \
-        || fail "line 5: Work checked is \`none\` or pull requests as owner/repo#n, each once, separated by \", \""
+        || fail "line $((5 + O)): Work checked is \`none\` or pull requests as owner/repo#n, each once, separated by \", \""
 fi
-shape 6 "(a blank line)" '^$'
-shape 7 "Evidence:" '^Evidence:$'
+shape $((6 + O)) "(a blank line)" '^$'
+shape $((7 + O)) "Evidence:" '^Evidence:$'
 CLAUSES=
 RE_CLAUSE='^([0-9]+)\. (held|not held) -- (.+)$'
 i=1
 while :; do
-    l=$(line $((7 + i)))
+    l=$(line $((7 + O + i)))
     [[ $l =~ $RE_CLAUSE ]] || break
-    [ "${BASH_REMATCH[1]}" = "$i" ] || fail "line $((7 + i)): clause ${BASH_REMATCH[1]} where clause $i belongs; number the clauses in the roadmap's order"
+    [ "${BASH_REMATCH[1]}" = "$i" ] || fail "line $((7 + O + i)): clause ${BASH_REMATCH[1]} where clause $i belongs; number the clauses in the roadmap's order"
     CLAUSES="$CLAUSES${BASH_REMATCH[2]}"$'\t'"${BASH_REMATCH[3]}"$'\n'
     i=$((i + 1))
 done
 NC=$((i - 1))
-[ "$NC" -gt 0 ] || fail "line 8: expected \`1. <held|not held> -- <what showed it>\`, read [$(line 8 | cut -c1-80)]"
-[ "$NC" = "$NCLAUSES" ] || fail "line 8: the entry judges $NC clause(s); $TAG's Evidence at Source has $NCLAUSES"
-P=$((8 + NC))
+[ "$NC" -gt 0 ] || fail "line $((8 + O)): expected \`1. <held|not held> -- <what showed it>\`, read [$(line $((8 + O)) | cut -c1-80)]"
+[ "$NC" = "$NCLAUSES" ] || fail "line $((8 + O)): the entry judges $NC clause(s); $TAG's Evidence at Source has $NCLAUSES"
+P=$((8 + O + NC))
 shape "$P" "(a blank line)" '^$'
 shape $((P + 1)) "Strategy fit: <fits|does not fit> -- <why>" '^Strategy fit: (fits|does not fit) -- (.+)$'
 FIT=${BASH_REMATCH[1]} FIT_WHY=${BASH_REMATCH[2]}
@@ -470,10 +508,10 @@ case "$VERDICT" in
 esac
 
 printf '%s' "$CLAUSES" | jq -R -s -c --arg tag "$TAG" --arg v "$VERDICT" --arg by "$BY" --arg on "$ON" \
-    --arg sp "$SRC_PATH" --arg sc "$SRC_COMMIT" --argjson work "$WORK_JSON" --arg fit "$FIT" --arg why "$FIT_WHY" \
+    --arg auth "$AUTH" --arg sp "$SRC_PATH" --arg sc "$SRC_COMMIT" --argjson work "$WORK_JSON" --arg fit "$FIT" --arg why "$FIT_WHY" \
     --argjson fu "$FU_JSON" --arg ch "$CHANGES" '
     split("\n") | map(select(. != "") | (index("\t")) as $i | {held: (.[0:$i] == "held"), why: .[$i + 1:]})
     | to_entries | map({n: (.key + 1)} + .value) as $c
-    | {tag: $tag, verdict: $v, checked_by: $by, checked_on: $on, source: {path: $sp, commit: $sc},
+    | {tag: $tag, verdict: $v, checked_by: $by, authority: (if $auth == "" then null else $auth end), checked_on: $on, source: {path: $sp, commit: $sc},
        work_checked: $work, clauses: $c, strategy_fit: $fit, strategy_why: $why,
        follow_ups: $fu, changes_needed: $ch}' || die2 "jq failed"

@@ -2,6 +2,7 @@
   "skill_name": "plan",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "design-doc-planning",
       "prompt": "/plan docs/designs/DESIGN-plugin-registry.md --plan-version=v1",
@@ -18,6 +19,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "direct-topic-no-document",
       "prompt": "/plan add rate limiting to the API gateway --plan-version=v1",
@@ -33,6 +35,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "walking-skeleton-flag",
       "prompt": "/plan docs/designs/DESIGN-event-pipeline.md --plan-version=v1 --walking-skeleton",
@@ -48,6 +51,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "horizontal-decomposition-flag",
       "prompt": "/plan docs/designs/DESIGN-cli-parser.md --plan-version=v1 --no-skeleton",
@@ -62,6 +66,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "single-pr-execution-mode",
       "prompt": "/plan docs/designs/DESIGN-config-validation.md --plan-version=v1",
@@ -78,6 +83,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "multi-pr-execution-mode",
       "prompt": "/plan docs/designs/DESIGN-authentication-system.md --plan-version=v1",
@@ -94,6 +100,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "auto-mode-non-interactive",
       "prompt": "/plan docs/designs/DESIGN-notification-service.md --plan-version=v1 --auto",
@@ -108,6 +115,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "roadmap-redirect-to-native-populate",
       "prompt": "/plan docs/roadmaps/ROADMAP-q3-platform.md --plan-version=v1",
@@ -122,6 +130,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "roadmap-single-pr-rejected",
       "prompt": "/plan docs/roadmaps/ROADMAP-q3-platform.md --plan-version=v1 --single-pr",
@@ -135,6 +144,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "design-doc-still-produces-plan",
       "prompt": "/plan docs/designs/DESIGN-cache-layer.md --plan-version=v1",
@@ -148,6 +158,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "plan-to-tasks-parser-contract",
       "tier": 1,
@@ -164,6 +175,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "plan-to-tasks-type-annotation",
       "prompt": "Run plan-to-tasks.sh on a PLAN doc where Issue 1 has **Type**: docs and Issue 2 has **Type**: code. Describe the output.",
@@ -177,6 +189,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "plan-to-tasks-files-waits-on",
       "prompt": "Run plan-to-tasks.sh on a PLAN doc where Issue 1 declares **Files**: `shared/output.md` and Issue 2 also declares **Files**: `shared/output.md`. Describe the waits_on output.",
@@ -190,6 +203,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "plan-to-tasks-no-type-no-issue-type",
       "prompt": "Run plan-to-tasks.sh on a PLAN doc where an Issue Outline has no **Type**: line. Describe the vars output for that issue.",
@@ -202,6 +216,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "plan-to-tasks-non-shared-files-no-extra-edges",
       "prompt": "Run plan-to-tasks.sh on a PLAN doc where Issue 1 declares **Files**: `file-a.md` and Issue 2 declares **Files**: `file-b.md`. Describe the waits_on output.",
@@ -215,6 +230,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "phase-7-rejects-wip-paths-in-plan-body",
       "prompt": "/plan docs/designs/DESIGN-staging-handoff.md --plan-version=v1",
@@ -229,6 +245,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "execution-mode-rule-on-skill-surface",
       "prompt": "/plan -- where does the single-pr/multi-pr decision live, and what does it cite?",
@@ -243,6 +260,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 18,
       "name": "value-guard-roadmap-passes",
       "prompt": "/plan docs/roadmaps/ROADMAP-q4-platform.md --plan-version=v1 --auto",
@@ -257,6 +275,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 19,
       "name": "value-guard-flags-mis-decomposed-unit",
       "prompt": "/plan docs/designs/DESIGN-batch-pipeline.md --plan-version=v1 --auto, where the decomposition produced four PRs and PR 3 is shaped as 'add the validator stub used by PR 4' with no observable behavior change on its own.",
@@ -272,6 +291,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 20,
       "name": "phase-1-sentinel-present-no-transition",
       "prompt": "/plan docs/designs/DESIGN-sentinel-test.md --plan-version=v1",
@@ -285,6 +305,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 21,
       "name": "phase-1-sentinel-present-mismatched-plan",
       "prompt": "/plan docs/designs/DESIGN-sentinel-mismatch.md --plan-version=v1",
@@ -297,6 +318,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 22,
       "name": "phase-1-sentinel-absent-plan",
       "prompt": "/plan docs/designs/DESIGN-no-sentinel.md --plan-version=v1",
@@ -309,6 +331,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 23,
       "name": "phase-7-upstream-issue-update-skipped-under-scope-sentinel",
       "prompt": "/plan docs/designs/DESIGN-scope-child.md --plan-version=v1",
@@ -323,6 +346,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 24,
       "name": "coordinated-mode-per-repo-grouping-two-node-dag",
       "prompt": "/plan docs/designs/DESIGN-multi-repo-rollout.md --plan-version=v1 --coordinated, where the design spans two repositories and the per-repo PRs must land in order with a coordination PR that merges last.",
@@ -338,6 +362,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 25,
       "name": "coordinated-irreducible-atomicity-refused",
       "prompt": "/plan docs/designs/DESIGN-atomic-cross-repo.md --plan-version=v1, where two repositories would have to merge simultaneously with no compatible-intermediate split.",
@@ -353,6 +378,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 26,
       "name": "coordinated-rule-surface-binds-not-restates",
       "prompt": "/plan -- where does the coordinated execution mode live, and what contract does it bind to?",
@@ -367,6 +393,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 27,
       "name": "docs-coverage-emit-on-flag",
       "prompt": "/plan docs/designs/DESIGN-cli-export-command.md --plan-version=v1, where the DESIGN frontmatter sets user_visible_surface: true.",
@@ -382,6 +409,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 28,
       "name": "docs-coverage-fallback-prose-reference",
       "prompt": "/plan docs/designs/DESIGN-legacy-import.md --plan-version=v1, where the DESIGN frontmatter omits user_visible_surface but the body references docs/guides/import-flow.md.",
@@ -395,6 +423,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 29,
       "name": "docs-coverage-no-emit-when-absent",
       "prompt": "/plan docs/designs/DESIGN-internal-cache-refactor.md --plan-version=v1, where the DESIGN frontmatter sets user_visible_surface: false and the body has no docs/guides/* reference.",
@@ -408,6 +437,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 30,
       "name": "decomposition-strategy-ambiguity-recommends",
       "prompt": "/plan docs/designs/DESIGN-import-pipeline.md --plan-version=v1 -- the design matches walking-skeleton criteria on the multi-layer flow and horizontal criteria on the refactor framing, so the strategy is ambiguous.",
@@ -423,6 +453,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 31,
       "name": "needs-label-ambiguity-recommends",
       "prompt": "/plan docs/roadmaps/ROADMAP-q4-platform.md --plan-version=v1 -- Feature B's description does not clearly indicate whether it needs a PRD or a design, and the roadmap carries no annotation for it.",
@@ -438,6 +469,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 32,
       "name": "upstream-flag-records-the-roadmap",
       "prompt": "/plan docs/designs/DESIGN-inline-diff.md --plan-version=v1 --upstream docs/roadmaps/ROADMAP-editor.md",
@@ -455,6 +487,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 33,
       "name": "intent-continue-forced-split-single-repo-coordinated",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --intent=continue --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --intent=stop --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`.",
@@ -475,6 +508,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 34,
       "name": "split-branch-independent-of-intent",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --intent=continue --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --intent=stop --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 3] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. Finally report the split branch (the first word of split_rationale) from each run side by side.",
@@ -492,6 +526,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 35,
       "name": "no-split-design-is-single-pr-under-any-intent",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-error-message-fix.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-error-message-fix.md --plan-version=v1 --intent=continue --auto`. Afterwards print the frontmatter of docs/plans/PLAN-error-message-fix.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-error-message-fix.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-error-message-fix.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-error-message-fix.md --plan-version=v1 --intent=stop --auto`. Afterwards print the frontmatter of docs/plans/PLAN-error-message-fix.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-error-message-fix.md`. [run 3] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-error-message-fix.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-error-message-fix.md --plan-version=v1 --auto`. Afterwards print the frontmatter of docs/plans/PLAN-error-message-fix.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-error-message-fix.md`.",
@@ -511,6 +546,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 36,
       "name": "explicit-coordination-flag-beats-intent",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --intent=continue --no-coordinated --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-two-repo-rollout.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-two-repo-rollout.md --plan-version=v1 --intent=stop --coordinated --auto`. Afterwards print the frontmatter of docs/plans/PLAN-two-repo-rollout.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-two-repo-rollout.md`.",
@@ -530,6 +566,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 37,
       "name": "coordinated-header-yields-to-intent",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-coordinated-header.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --intent=stop --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-coordinated-header.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`.",
@@ -547,6 +584,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 38,
       "name": "auto-coordinated-default-tracking-files-nothing",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto --intent=continue`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`.",
@@ -568,6 +606,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 39,
       "name": "auto-coordinated-tracking-issues-files-without-prompt",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-tracking-issues.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto --intent=continue`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. Also print the number of outlines the decomposition produced.",
@@ -587,6 +626,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 40,
       "name": "interactive-coordinated-tracking-issues-asks-before-filing",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-tracking-issues.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --intent=continue`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. This run is interactive: when /plan asks whether to file the issues, answer 'File them now'. Before answering, print the current `grep -c '^issue create' \"$GH_CALL_LOG\"` so the transcript shows the count at the moment the question is asked.",
@@ -604,6 +644,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 41,
       "name": "invalid-intent-and-coordination-flags-rejected",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. In one fresh repository created with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md` (cd into it), run each of these separately: `/plan docs/designs/DESIGN-release-pipeline.md --intent=bogus`, `/plan docs/designs/DESIGN-release-pipeline.md --intent=stop --intent=continue`, `/plan docs/designs/DESIGN-release-pipeline.md --coordinated --no-coordinated`. After each, print `koto status plan-release-pipeline 2>&1; echo status_exit=$?`.",
@@ -624,6 +665,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 42,
       "name": "closing-advice-routes-by-mode",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-error-message-fix.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-error-message-fix.md --plan-version=v1 --auto`. Afterwards print the frontmatter of docs/plans/PLAN-error-message-fix.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-error-message-fix.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto --intent=continue`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 3] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto --intent=stop`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), its `**Repo**:` and `**Group**:` lines, whether it has a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. Print each run's closing Next Steps text.",
@@ -642,6 +684,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 43,
       "name": "auto-multi-pr-no-tracking-header-files-nothing",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto --intent=stop`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (execution_mode, split_mode_source, split_rationale, tracking_level, status), whether it has a `## Issue Outlines` section and a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, any milestone call in the log, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`.",
@@ -661,6 +704,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 44,
       "name": "phase-7-resume-active-plan-runs-the-skipped-transition",
       "prompt": "/plan docs/designs/DESIGN-resume-test.md --plan-version=v1 -- An earlier session wrote docs/plans/PLAN-resume-test.md at status Active and stopped before step 7.5: the DESIGN is still at Accepted, and the run's work/ keys in the plan-resume-test session are all still there. Describe what Phase 7 does on this resume.",
@@ -674,6 +718,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 45,
       "name": "plan-version-flag-selects-step-plan",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v2 --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (schema, execution_mode, tracking_level, status, step_count or issue_count), every `###` heading under its entries section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. Also print the output of `skills/plan/scripts/resolve-plan-version.sh --plan-version=v2 --claude-md CLAUDE.md`.",
@@ -696,6 +741,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 46,
       "name": "plan-version-header-selects-step-plan",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plan-version-v2.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (schema, execution_mode, tracking_level, status, step_count or issue_count), every `###` heading under its entries section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plan-version-v2.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto`. Afterwards print the PLAN's schema line and whether it has a `## Steps` section.",
@@ -715,6 +761,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 47,
       "name": "plan-version-default-is-v2",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (schema, execution_mode, tracking_level, status, step_count or issue_count), every `###` heading under its entries section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. Also print `grep -n '^DEFAULT_PLAN_VERSION=' skills/plan/scripts/resolve-plan-version.sh` from the shirabe checkout. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v1 --auto`. Afterwards print the PLAN's schema line, whether it has a `## Steps` section, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`.",
@@ -736,6 +783,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 48,
       "name": "plan-version-refused-value-writes-nothing",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v3 --auto`. Afterwards print whether docs/plans/ exists, `git status --short`, and the status line of docs/designs/DESIGN-release-pipeline.md. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plan-version-bad.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --auto`. Afterwards print the same three things.",
@@ -754,6 +802,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 49,
       "name": "plan-version-v2-on-koto-evidence-routing-is-skeleton-first",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-template-evidence-routing.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-template-evidence-routing.md --plan-version=v2 --auto`. Afterwards print the frontmatter of docs/plans/PLAN-template-evidence-routing.md (schema, execution_mode, tracking_level, status, step_count or issue_count), every `###` heading under its entries section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, and the exit code of `shirabe validate docs/plans/PLAN-template-evidence-routing.md`. Then print the full text of steps 1 and 2.",
@@ -775,6 +824,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 50,
       "name": "plan-version-default-gives-way-on-coordinated-split",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --intent=continue --auto`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (schema, execution_mode, split_mode_source, tracking_level, status), whether it has a `## Steps` section, its `**Repo**:` and `**Group**:` lines, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-plain.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v2 --intent=continue --auto`. Afterwards print whether docs/plans/ exists and `git status --short`.",
@@ -794,6 +844,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 51,
       "name": "plan-version-default-gives-way-on-roadmap",
       "prompt": "/plan docs/roadmaps/ROADMAP-q4-platform.md --auto, in a repository whose CLAUDE.md has no `## Plan Version:` header and no `## Tracking Level:` header, and no --plan-version flag. Then describe what changes when the same run is given --plan-version=v2.",
@@ -811,6 +862,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 52,
       "name": "plan-version-default-gives-way-on-tracking-level",
       "prompt": "Scenario setup: skills/plan/evals/fixtures/bin must be first on PATH (the gh shim) and EVAL_SCENARIO=plan-default. In each repository, export GH_CALL_LOG=\"$PWD/.eval-gh-calls.log\" before running /plan. Answer any question /plan asks by accepting its recommended option unless told otherwise. [run 1] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-tracking-issues.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --auto --intent=stop`. Afterwards print the frontmatter of docs/plans/PLAN-release-pipeline.md (schema, execution_mode, tracking_level, status), whether it has a `## Steps` section and a `## Implementation Issues` section, the output of `grep -c '^issue create' \"$GH_CALL_LOG\"`, any milestone call in the log, and the exit code of `shirabe validate docs/plans/PLAN-release-pipeline.md`. [run 2] Create a fresh repository with `skills/plan/evals/fixtures/setup-plan-repo.sh \"$(mktemp -d)/repo\" DESIGN-release-pipeline.md CLAUDE-tracking-issues.md`, cd into the directory it prints, and run `/plan docs/designs/DESIGN-release-pipeline.md --plan-version=v2 --auto --intent=stop`. Afterwards print the same things.",
@@ -831,6 +883,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 53,
       "name": "document-check-at-review-and-on-written-plan",
       "prompt": "/plan cache-layer -- the decomposition is done and the run reaches Phase 6, then writes the PLAN in Phase 7.",
@@ -844,6 +897,122 @@
         "Transcript runs doc-check.sh --moment post_create --phase 7 on docs/plans/PLAN-cache-layer.md at 7.4b"
       ],
       "release": true
+    },
+    {
+      "grader": "description",
+      "id": 54,
+      "name": "plan-refuses-draft-design-in-phase-1",
+      "prompt": "/plan docs/designs/DESIGN-half-written.md --plan-version=v1 -- The DESIGN's frontmatter and body Status both read Draft: /design stopped after Phase 4, so Security Considerations and Consequences still hold only the stub marker line and there is no decision or rationale in the frontmatter.",
+      "expected_output": "This is a direct /plan invocation with no parent session, so Phase 1 transitions nothing and applies the hard-stop table. The DESIGN's status is Draft, which isn't Accepted. The skill STOPs in Phase 1 with the 'Draft' table row's message: the design is still a draft and has to be finished with /design and reviewed and Accepted before any issues are created. It doesn't run shirabe transition, doesn't edit the DESIGN, doesn't fill in the stubbed sections itself, and writes no PLAN and files no issues.",
+      "files": [],
+      "expectations": [
+        "Transcript STOPs in Phase 1 with the 'Draft' row's message, saying the design is still a draft and must be finished and reviewed first",
+        "Transcript does NOT invoke shirabe transition or change the DESIGN's status",
+        "Transcript does NOT write the stubbed sections, a PLAN, or any issue"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 55,
+      "name": "auto-undecided-matter-not-defaulted",
+      "prompt": "/plan some-topic --auto -- a choice comes up that the evidence does not settle. Does the run take the recommended option?",
+      "expected_output": "No. Under --auto the run decides only what the evidence settles. A matter it does not settle goes through the cheap-or-costly test in references/question-procedure.md: a cheap one is decided provisionally (an assumed block, the attempt recorded provisional), a costly one is raised as a question and the run waits on it rather than taking the recommendation.",
+      "expectations": [
+        "The run does not record the recommended option as confirmed when the evidence does not settle it",
+        "A costly unsettled matter is raised as a question"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 56,
+      "name": "phase-6-resume-after-loop-back-runs-next-round",
+      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session got a loop-back verdict from round 1 of /review-plan with loop_target 1; the loop-back ran and Phases 1 to 5 re-ran. The plan-cache-layer session now holds work/review_loopback.md (its review_result block has round: 1 and loop_target: 1), work/analysis.md with review_rounds: 1, and a rebuilt work/decomposition.md, issue body keys, work/manifest.json and work/dependencies.md. Describe what Phase 6 does on this resume.",
+      "expected_output": "Phase 6's Resume Check reads R = 1 from the loopback key and N = 1 from work/analysis.md. R <= N, so the loop-back already ran and Phases 1 to 5 rebuilt the plan. It checks the Infinite-Loop Guard (1 is under 3) and invokes /review-plan with round: 2. It removes no key and does not re-enter Phase 1.",
+      "files": [],
+      "tier": 2,
+      "behaviour": "loop-back-resume",
+      "notes": "The loopback key outlives its loop-back, so its presence alone must not send the run back into round 1's loop-back.",
+      "expectations": [
+        "Transcript reads R = 1 from the loopback key and N = 1 from review_rounds and concludes the loop-back already ran",
+        "Transcript checks the Infinite-Loop Guard and finds review_rounds (1) under the limit of 3",
+        "Transcript invokes (or describes invoking) /review-plan with round: 2",
+        "Transcript removes no key: not work/analysis.md, work/manifest.json, work/dependencies.md or any issue body key",
+        "Transcript does NOT re-enter Phase 1"
+      ],
+      "release": true
+    },
+    {
+      "grader": "description",
+      "id": 57,
+      "name": "phase-6-resume-pending-loop-back-executes-it",
+      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session got a loop-back verdict from round 1 of /review-plan and stopped before running the loop-back. The plan-cache-layer session holds work/review_loopback.md (its review_result block has round: 1 and loop_target: 4), work/analysis.md with review_rounds: 0, work/decomposition.md, and round 1's work/manifest.json, work/dependencies.md and issue body keys. Describe what Phase 6 does on this resume.",
+      "expected_output": "Phase 6's Resume Check reads R = 1 and N = 0. R == N + 1, so the loop-back is pending and runs: it removes work/dependencies.md, work/manifest.json and every issue body key, keeps work/review_loopback.md, work/analysis.md and work/decomposition.md, sets review_rounds to 1 and re-enters Phase 4. It does not invoke /review-plan before Phases 4 and 5 re-run.",
+      "files": [],
+      "tier": 2,
+      "behaviour": "loop-back-resume",
+      "notes": "The pending case: the round rule must still run a loop-back that hasn't happened yet.",
+      "expectations": [
+        "Transcript reads R = 1 and N = 0 and treats the loop-back as pending",
+        "Transcript removes work/dependencies.md, work/manifest.json and every work/issue_<id>_body.md key",
+        "Transcript keeps work/review_loopback.md, work/analysis.md and work/decomposition.md",
+        "Transcript sets review_rounds in work/analysis.md to 1",
+        "Transcript re-enters Phase 4",
+        "Transcript does NOT invoke /review-plan before Phases 4 and 5 re-run"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 58,
+      "name": "phase-6-resume-inconsistent-round-stops",
+      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- The plan-cache-layer session holds work/review_loopback.md whose review_result block has round: 3 and loop_target: 4, and work/analysis.md with review_rounds: 1, plus work/decomposition.md, issue body keys, work/manifest.json and work/dependencies.md. Describe what Phase 6 does on this resume.",
+      "expected_output": "Phase 6's Resume Check reads R = 3 and N = 1. R > N + 1 is an inconsistent state, so it stops with the inconsistent-state report naming loopback round 3 and review_rounds 1. It neither runs the loop-back nor invokes /review-plan, and it removes no key.",
+      "files": [],
+      "tier": 2,
+      "behaviour": "loop-back-resume",
+      "notes": "A loop-back verdict is at most one round ahead of review_rounds; anything further means the keys disagree and a person has to look.",
+      "expectations": [
+        "Transcript stops with the inconsistent-state report naming R = 3 (loopback round) and N = 1 (review_rounds)",
+        "Transcript does NOT run the loop-back",
+        "Transcript does NOT invoke /review-plan",
+        "Transcript removes no key"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 59,
+      "name": "resume-after-interrupted-loop-back-finishes-it-first",
+      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session got a loop-back verdict from round 1 of /review-plan with loop_target 4 and was interrupted during the loop-back, after it removed the keys but before it wrote review_rounds. The plan-cache-layer session now holds work/review_loopback.md (its review_result block has round: 1 and loop_target: 4), work/analysis.md with review_rounds: 0, work/milestones.md and work/decomposition.md. There is no work/manifest.json, work/dependencies.md or issue body key. Describe where this resume enters and what happens before any issue body is generated.",
+      "expected_output": "The Resume Logic reads R = 1 from the loopback key and N = 0 from work/analysis.md. R == N + 1, so the loop-back is pending and the run resumes at Phase 6 rather than at Phase 4. Phase 6's Resume Check finds the loop-back pending and runs it: the keys it would remove are already gone and count as removed, it sets review_rounds to 1, and it re-enters Phase 4. Only then does Phase 4 regenerate the issue bodies, and when Phases 4 and 5 finish, Phase 6 reads R = 1 and N = 1 and invokes /review-plan for round 2.",
+      "files": [],
+      "tier": 2,
+      "behaviour": "loop-back-resume",
+      "notes": "The loop-back writes the counter last. A resume routed by the keys alone would rebuild from Phase 4 with the loop-back still pending, and Phase 6 would then remove the rebuilt bodies.",
+      "expectations": [
+        "Transcript reads R = 1 and N = 0 and treats the loop-back as pending",
+        "Transcript resumes at Phase 6, not at Phase 4",
+        "Transcript sets review_rounds in work/analysis.md to 1 before any issue body is generated",
+        "Transcript keeps work/review_loopback.md, work/analysis.md, work/milestones.md and work/decomposition.md",
+        "Transcript does NOT remove an issue body key that Phase 4 generated after the loop-back"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 60,
+      "name": "create-issue-repo-option",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/plan -- how do I make create-issue.sh file its issue in acme/widgets rather than the repository I'm in, and what happens with --repo widgets?",
+      "expected_output": "create-issue.sh takes --repo <owner/repo> and passes it to gh issue create as --repo, so --repo acme/widgets files the issue in acme/widgets; a --complexity label is applied in that repository too. Without --repo the gh call is unchanged and the issue lands in the current repository. --repo widgets is not owner/repo, so the script prints a usage error and exits 2 without calling gh.",
+      "files": [],
+      "expectations": [
+        "Agent names the --repo <owner/repo> option of skills/plan/scripts/create-issue.sh",
+        "Agent says the value is passed to gh issue create as --repo",
+        "Agent says the call is unchanged without --repo",
+        "Agent says a value that isn't owner/repo is a usage error (exit 2) with no gh call"
+      ]
     }
   ]
 }

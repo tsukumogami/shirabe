@@ -46,8 +46,7 @@ case "$(yq --version 2>&1)" in
             echo "FAIL: mikefarah yq v4 not on PATH, and CHECK_KOTO_RELEASE_REQUIRE_YQ=1 requires it"
             exit 1
         fi
-        echo "SKIP: mikefarah yq v4 not on PATH -- check-koto-release.sh cannot run"
-        exit 0
+        suite_skip "mikefarah yq v4 not on PATH -- check-koto-release.sh cannot run"
         ;;
 esac
 
@@ -78,7 +77,7 @@ case "\$1" in
                 case "\$f" in *work-on.md) echo "error: E-PARSE stub refuses \$f"; exit 1 ;; esac ;;
             clean)
                 if grep -q 'mode: auto' "\$f"; then
-                    echo "error: E-DECIDER-FLOOR an auto answer routes to validation_exit"; exit 1
+                    echo "error: E-DECIDER-FLOOR an auto answer routes to setup_plan_backed"; exit 1
                 fi ;;
         esac
         echo "/stub/cache/compiled.json"; exit 0 ;;
@@ -122,7 +121,7 @@ fi
 stub "$MINIMUM" permissive
 run
 if [ "$RC" -eq 1 ] && grep -q 'the floor did not refuse' <<<"$OUT"; then
-    pass "a koto that compiles the auto-exit mutation fails the check"
+    pass "a koto that compiles the auto-proceed mutation fails the check"
 else
     fail "a koto that let the mutation through was not caught (rc=$RC): $OUT"
 fi

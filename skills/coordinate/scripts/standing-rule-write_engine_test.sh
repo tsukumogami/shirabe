@@ -16,8 +16,9 @@
 #   the inferred, inferred brief, pinned and doc forms each write the same
 #        shape, and --rules --id reads each's class, status, confirm and
 #        pointer as step 1's reader does;
-#   R31. a decision Source is refused, 65, nothing written, and no koto
-#        decisions command is run;
+#   R31. a decision Source citing a decision koto doesn't hold is refused,
+#        65, as unreadable, nothing written, and the one koto decisions
+#        command run is the show of the cited decision;
 #   R6.  on a private host a skill row makes exactly the compare read and the
 #        contents read for its repository, and no visibility read of it;
 #   R7.  on each host, a commit the default branch doesn't hold (diverged,
@@ -61,7 +62,7 @@
 # directory, and `koto session dir` must name a directory there for the
 # session before the first koto command, or the suite stops.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/standing-rule-write_engine_test.sh
 set -uo pipefail
@@ -70,7 +71,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 ORIG_PATH=$PATH
 # test-lib.sh makes the scratch directory T, the gh DB helpers, state_json and
@@ -282,11 +283,16 @@ before=$(snap); reset_calls
     --source "decision example 000000000007") > "$T/out" 2> "$T/err"; RC=$?
 if [ "$before" = "$(snap)" ]; then NOTHING=yes; else NOTHING=no; fi
 refused "the decision form" 65 "refused: standing.s"
-grep -qF ": the Source's decision form isn't written before koto's decision commands; write the row as inferred" "$T/err" \
+grep -qF ": the Source cites a decision that reads unreadable, not owner-said or dispatcher-said (koto can't read the decision: koto exited " "$T/err" \
+    || needf "the refusal reads otherwise: $(cat "$T/err")"
+grep -qF "; write the ruling as an \`inferred\` rule row instead, --standing rule --source inferred with the ruling as its What" "$T/err" \
     || needf "the refusal reads otherwise: $(cat "$T/err")"
 [ -s "$T/koto.calls" ] || needf "the logging koto was never run"
-grep -qE '(^| )decisions?( |$)' "$T/koto.calls" && needf "a koto decision command ran: $(grep -E '(^| )decisions?( |$)' "$T/koto.calls")"
-crit "R31. a decision Source is refused, 65, telling the writer to write it inferred, nothing written, and no koto decisions command runs"
+# The cited decision is read, and koto holds none, so the one decision call
+# is its show.
+need "  ... its one koto decisions command the show of the cited decision" "decisions show example 000000000007" \
+    "$(grep -E '(^| )decisions?( |$)' "$T/koto.calls")"
+crit "R31. a decision Source citing a decision koto doesn't hold is refused, 65, as unreadable, telling the writer to write it inferred, nothing written, and its one koto decisions command the show"
 
 # ---- R6 -------------------------------------------------------------------------
 host_private true

@@ -15,22 +15,22 @@
 # coord_compute and coord-merge.sh read them from there, never from the
 # coordination PR's body.
 #
-# The coordination PR's body is the record's rendering, built and posted by
-# coord-render.sh through scripts/lib/coordination-body.sh, the one codec of
-# its PR index. Nothing here reads or writes the index.
+# The coordination PR's body is plain prose: coord-render.sh writes a summary
+# with no declaration, run lines, PR index or merge order. The coordination PR
+# is recognized by the number the run recorded at setup and by the fleet's
+# record, never by its body. Nothing here reads or writes a body's index.
 #
 # Callers set COORD_SELF_DIR (this directory) before sourcing.
 #
-# Every owned-PR lookup here goes through coord_owned, which carries the run's
-# identity (owned-pr.sh --run-id) when the caller set COORD_RUN_ID: from its
-# own --run-id flag (coordinated-next.sh, coordination-verdict.sh,
-# node-push.sh), or from its session through run-id.sh (coord-merge.sh,
-# record-coordination-verdict.sh). Empty means a hand run, and owned-pr.sh then
-# matches by login and branch alone. record-coord-setup.sh's recovery empties
-# it on purpose for its node-branch lookups, so a PR another run marked is
-# found and its marker read rather than refused.
+# Every owned-PR lookup here goes through coord_owned, which runs
+# held/held-own.sh naming the caller's session, so the fleet's record decides
+# which PR is the run's: COORD_SESSION when the caller set it, else
+# coord_compute's CC_SESSION, else the caller's SESSION. With none (a hand
+# run) held-own.sh reads no record, and with held pull requests off it
+# matches by login and branch. COORD_RUN_ID is still parsed from --run-id by
+# the scripts that accept it, for one release, and is no longer read.
 #
-# Requires: bash 3.2+, jq, gh (through owned-pr.sh and the reads below), koto
+# Requires: bash 3.2+, jq, gh (through held-own.sh and the reads below), koto
 # (the run record's reads).
 
 # The run record's reader. The coordinate skill's reconcile scripts source
@@ -43,6 +43,7 @@ fi
 
 COORD_MARKER='This is a **coordination PR**'
 COORD_RUN_ID=""
+COORD_SESSION="${COORD_SESSION:-}"
 RE_COORD_RUN_ID='^[0-9a-f]{32}$'
 # The cross-skill paths the coordinated scripts share: the PLAN's node list,
 # from /plan's script, and a PR's checks, from work-on's one check read.
@@ -81,6 +82,21 @@ coord_valid_repo() {
 coord_valid_branch() {
     [[ $1 =~ $RE_COORD_BRANCH ]] || return 1
     case "$1" in -*|/*|*..*|*/) return 1 ;; esac
+    return 0
+}
+
+# coord_plan_problem <path>: prints why a --plan path is refused and returns 1,
+# or prints nothing and returns 0. The character class keeps shell
+# metacharacters out of a value that later lands in a resume command; `+` is in
+# it because a niwa instance directory is named <workspace>+<instance>, so every
+# absolute PLAN path under one holds a `+`.
+coord_plan_problem() {
+    if [ -z "$1" ]; then
+        echo "is empty"
+        return 1
+    fi
+    case "/$1/" in */../*) echo "has a .. segment"; return 1 ;; esac
+    case "$1" in *[!A-Za-z0-9._/+-]*) echo "holds a character outside [A-Za-z0-9._/+-]"; return 1 ;; esac
     return 0
 }
 
@@ -234,14 +250,22 @@ coord_node_visibility() {
     return 0
 }
 
-# coord_owned <repo> <head> <state> -- owned-pr.sh, carrying COORD_RUN_ID.
-# Prints its output and returns its exit code.
+# coord_session -- the session coord_owned names: COORD_SESSION, else
+# CC_SESSION, else SESSION; empty for a hand run.
+coord_session() {
+    printf '%s' "${COORD_SESSION:-${CC_SESSION:-${SESSION:-}}}"
+}
+
+# coord_owned <repo> <head> <state> -- held/held-own.sh, naming
+# coord_session's session. Prints its output and returns its exit code.
 coord_owned() {
-    if [ -n "$COORD_RUN_ID" ]; then
-        "$BASH" "$COORD_SELF_DIR/owned-pr.sh" --repo "$1" --head "$2" --state "$3" \
-            --run-id "$COORD_RUN_ID" </dev/null
+    local s
+    s=$(coord_session)
+    if [ -n "$s" ]; then
+        "$BASH" "$COORD_SELF_DIR/held/held-own.sh" --repo "$1" --head "$2" --state "$3" \
+            --session "$s" </dev/null
     else
-        "$BASH" "$COORD_SELF_DIR/owned-pr.sh" --repo "$1" --head "$2" --state "$3" </dev/null
+        "$BASH" "$COORD_SELF_DIR/held/held-own.sh" --repo "$1" --head "$2" --state "$3" </dev/null
     fi
 }
 
@@ -249,10 +273,9 @@ coord_owned() {
 # by the ownership lookup. Only record-coord-setup.sh calls it, once, on a new
 # run; every later step reads the number the run recorded (coord_recorded_pr).
 # Sets C_URL, C_NUM, C_JSON (state,isDraft,body,title,headRefOid,url), and C_WHY to
-# why it failed: none (no owned PR), several (several, or an ambiguous
-# lookup), foreign (another run's PR), marker (the declaration marker
-# missing), or read (a failed read). Returns 0 on success, 2 on a failed
-# read, 3 when no single owned PR carries the marker.
+# why it failed: none (no owned PR), several (several owned PRs), foreign (a
+# PR the fleet can't tell is its own), or read (a failed read). Returns 0 on
+# success, 2 on a failed read, 3 when there is no single owned PR.
 coord_find_pr() {
     local out rc
     C_URL=""; C_NUM=""; C_JSON=""; C_WHY=""
@@ -261,9 +284,10 @@ coord_find_pr() {
     case "$rc" in
         0) [ -n "$out" ] || { C_WHY=none; echo "$PROG: no owned coordination PR on $1 head $2" >&2; return 3; } ;;
         2) C_WHY=read; echo "$PROG: the coordination PR lookup failed" >&2; return 2 ;;
-        3|4) C_WHY=several; echo "$PROG: several owned PRs on $1 head $2, or an ambiguous lookup (owned-pr.sh exit $rc); refusing to pick one" >&2; return 3 ;;
-        5) C_WHY=foreign; echo "$PROG: the PR on $1 head $2 was opened by another run" >&2; return 3 ;;
-        *) C_WHY=read; echo "$PROG: owned-pr.sh exited $rc" >&2; return 2 ;;
+        3) C_WHY=several; echo "$PROG: several owned PRs on $1 head $2 (held-own.sh exit 3); refusing to pick one" >&2; return 3 ;;
+        5) C_WHY=foreign; echo "$PROG: a PR on $1 head $2 this fleet can't tell is its own" >&2
+           sed -n '/^next=/p' <<<"$out" >&2; return 3 ;;
+        *) C_WHY=read; echo "$PROG: held-own.sh exited $rc" >&2; return 2 ;;
     esac
     C_URL="$out"
     C_NUM="${out##*/}"
@@ -272,23 +296,16 @@ coord_find_pr() {
 }
 
 # coord_view_pr <home-repo> -- read the coordination PR #C_NUM into C_JSON and
-# check it is a PR object carrying the declaration marker. Returns 2 on a
-# failed read (C_WHY read), 3 when the marker is missing (C_WHY marker).
+# check it is a PR object. The PR is the coordination PR because the run
+# recorded its number (or the fleet's record lists it), not because of
+# anything in its body: a plain body, and an old one carrying the
+# declaration, both pass. Returns 2 on a failed read (C_WHY read).
 coord_view_pr() {
     coord_gh_read C_JSON pr view "$C_NUM" --repo "$1" --json url,state,isDraft,body,title,headRefOid \
         || { C_WHY=read; echo "$PROG: gh pr view of the coordination PR failed" >&2; return 2; }
     printf '%s' "$C_JSON" | jq -e 'type == "object" and (.state | type) == "string"' >/dev/null \
         || { C_WHY=read; echo "$PROG: the coordination PR read is not a PR object" >&2; return 2; }
     [ -n "$C_URL" ] || C_URL=$(printf '%s' "$C_JSON" | jq -r '.url // ""')
-    # A here-string, not a pipe into grep -q: under pipefail an early grep
-    # exit can SIGPIPE the producer and fail a match that succeeded.
-    local c_body
-    c_body=$(printf '%s' "$C_JSON" | jq -r '.body // ""')
-    if ! grep -qF "$COORD_MARKER" <<<"$c_body"; then
-        C_WHY=marker
-        echo "$PROG: $C_URL does not carry the coordination PR declaration marker" >&2
-        return 3
-    fi
     return 0
 }
 
@@ -297,7 +314,7 @@ coord_view_pr() {
 # with `gh pr view`: no lookup, so the loop makes no owned-PR read for it.
 # Sets C_URL, C_NUM, C_JSON as coord_find_pr does. Returns 0 on success, 2 on
 # a failed read (the record's or GitHub's), 3 when `open` was asked and the PR
-# is not OPEN, or it no longer carries the marker, and 4 when the session has
+# is not OPEN, and 4 when the session has
 # no run/setup.
 coord_recorded_pr() {
     local setup rc
@@ -470,6 +487,10 @@ cc_pr_node() {
     case "$rc" in
         0) ;;
         2) CC_ACTION="error:execute:status-read"; return 1 ;;
+        5) # A PR the fleet can't tell is its own: relay held-own.sh's next=.
+           echo "$PROG: a PR on $n_repo $node_branch this fleet can't tell is its own" >&2
+           sed -n '/^next=/p' <<<"$out" >&2
+           CC_ACTION="error:execute:pr-adopt"; return 1 ;;
         *) CC_ACTION="error:execute:pr-adopt"; return 1 ;;
     esac
     if [ -z "$out" ] || [ "${out##*/}" != "$n_pr" ]; then
@@ -492,6 +513,13 @@ cc_pr_node() {
     esac
     all_merged=0
     cc_deferral_record "$name" "$issues" "$n_repo" "$node_branch" "$node_rec" || return 1
+    cc_rerun_record "$name" "$issues" "$n_repo" "$node_branch" "$node_rec" || return 1
+    cc_hosted_record "$name" "$url" "$n_sha" "$draft"
+    case $? in
+        0) ;;
+        2) [ -n "$eval_cand" ] || eval_cand="$name"; return 0 ;;
+        *) return 1 ;;
+    esac
     if [ "$draft" = "true" ]; then
         # A check that failed, was cancelled, or is `unreadable` (a required
         # check nothing the token can read answers) stops the run, as in
@@ -577,7 +605,7 @@ cc_deferral_record() {
     # --body: a node PR's body carries the record whatever the repository's
     # PR Workflow Content setting.
     args+=(--body -- --repo "$3" --head "$4" --state open)
-    [ -n "$COORD_RUN_ID" ] && args+=(--run-id "$COORD_RUN_ID")
+    [ -n "$(coord_session)" ] && args+=(--session "$(coord_session)")
     # Its stderr is shown only when it holds the node: a node with no
     # deferral prints nothing new.
     err=$("$BASH" "$COORD_SELF_DIR/shared-deferral-record.sh" "${args[@]}" </dev/null 2>&1 >/dev/null)
@@ -591,6 +619,126 @@ cc_deferral_record() {
         CC_ACTION="error:execute:status-read"
     fi
     return 1
+}
+
+# cc_rerun_record <node> <items> <repo> <branch> <node record> -- an open node
+# PR whose work items re-ran a failed verification command at the same head
+# is evaluated (and so readied) or merged only once its body carries each
+# re-run line: cc_deferral_record's counterpart for re-runs.
+#
+# The lines come from the node's run record: node-push.sh writes `reruns`
+# into run/node/<node> at every push, read from the node's children in the
+# node worktree (shared-rerun-record.sh --lines). With `reruns` recorded no
+# child session is read: an empty list holds nothing and reads nothing, and a
+# non-empty one has shared-rerun-record.sh check the PR's body against it
+# (--recorded), the only GitHub read. A record with `deferrals` but no
+# `reruns` was pushed by a node-push.sh older than the verification_attempts
+# ledger, so its children have no attempts to read and nothing is asked for:
+# no child is read and GitHub isn't asked. Only a record with neither key (for
+# example one rebuilt by record-coord-setup.sh's recover) has the node's
+# children read for their lines (cc_children_reruns), and the body is checked
+# against those as against recorded ones. The lines are required whatever the
+# repository's PR Workflow Content setting.
+#
+# Called from cc_pr_node, in coord_compute's scope. Returns 1 once it has set
+# CC_ACTION: error:execute:rerun-record when the body misses a line or has a
+# wrong one, error:execute:status-read when it can't be decided.
+cc_rerun_record() {
+    local item rc err args state recorded rerun_gate
+    args=(--session "$CC_SESSION")
+    state=$(printf '%s' "$5" | jq -r \
+        'if has("reruns") then "reruns" elif has("deferrals") then "old" else "none" end') \
+        || state=""
+    case "$state" in
+        reruns)
+            # run-record.sh holds each line to one non-empty line.
+            recorded=$(printf '%s' "$5" | jq -r '.reruns[]') \
+                || { CC_ACTION="error:execute:status-read"; return 1; }
+            ;;
+        old)
+            # Pushed before the verification_attempts ledger: no re-run.
+            return 0
+            ;;
+        none)
+            recorded=$(cc_children_reruns "$1" "$2") \
+                || { CC_ACTION="error:execute:status-read"; return 1; }
+            ;;
+        *) CC_ACTION="error:execute:status-read"; return 1 ;;
+    esac
+    [ -n "$recorded" ] || return 0
+    while IFS= read -r item; do
+        args+=(--recorded "$item")
+    done <<< "$recorded"
+    args+=(-- --repo "$3" --head "$4" --state open)
+    [ -n "$(coord_session)" ] && args+=(--session "$(coord_session)")
+    # Its stderr is shown only when it holds the node: a node with no re-run
+    # prints nothing new.
+    rerun_gate="$COORD_SELF_DIR/shared-rerun-record.sh"
+    err=$("$BASH" "$rerun_gate" "${args[@]}" </dev/null 2>&1 >/dev/null)
+    rc=$?
+    [ "$rc" -eq 0 ] && return 0
+    [ -n "$err" ] && printf '%s\n' "$err" >&2
+    if [ "$rc" -eq 1 ]; then
+        echo "$PROG: node $1's PR carries a verification re-run its body doesn't record" >&2
+        CC_ACTION="error:execute:rerun-record"
+    else
+        CC_ACTION="error:execute:status-read"
+    fi
+    return 1
+}
+
+# cc_hosted_record <node> <url> <head> <draft> -- an open node PR whose work
+# items took the hosted-of-record route (node-push.sh wrote
+# run/hosted/<node>, which the run record holds) is evaluated and readied, or
+# merged, only once that record is settled at the node's head.
+#
+# work-on's verification-route.sh decides, over the node's own key and PR:
+# `--read --dry-run` reads each declared job's latest attempt at the record's
+# head and writes nothing (this script writes nothing anywhere), so a refused
+# job (1) or one still pending 120 minutes after the record's taken_at (3) is
+# error:execute:ci, its stderr naming each job and the node head. A pending
+# job (75) leaves the node to be evaluated, never merged. A non-draft node
+# goes to its merge verdict only when `--ready` is 0: the record filled by a
+# real read (the evaluate action's), every run re-read, the PR out of draft
+# and every body line linking its run. A draft node is evaluated as before;
+# the evaluate action reads and marks it ready through the route script,
+# whose --mark-ready refuses an unsettled record.
+#
+# Called from cc_pr_node, in coord_compute's scope. Returns 0 to go on as
+# before (no record, or a settled one), 2 when the node is to be evaluated
+# instead of merged, and 1 once it has set CC_ACTION.
+cc_hosted_record() {
+    local has route err rc args
+    has=$(printf '%s' "$rec" | jq -r --arg k "run/hosted/$1" 'has($k)') \
+        || { CC_ACTION="error:execute:status-read"; return 1; }
+    [ "$has" = true ] || return 0
+    # COORD_VERIFICATION_ROUTE is the tests' seam for the route script.
+    route="${COORD_VERIFICATION_ROUTE:-$COORD_SELF_DIR/../../work-on/scripts/verification-route.sh}"
+    [ -f "$route" ] || { echo "$PROG: verification-route.sh is missing at $route" >&2; CC_ACTION="error:execute:status-read"; return 1; }
+    [[ $3 =~ $RE_COORD_SHA ]] || { echo "$PROG: node $1 has a hosted record and no recorded head" >&2; CC_ACTION="error:execute:status-read"; return 1; }
+    args=(--session "$CC_SESSION" --key "run/hosted/$1" --pr "$2" --head "$3")
+    err=$("$BASH" "$route" --read --dry-run "${args[@]}" </dev/null 2>&1 >/dev/null)
+    rc=$?
+    case "$rc" in
+        0) ;;
+        75) return 2 ;;
+        1|3)
+            [ -n "$err" ] && printf '%s\n' "$err" >&2
+            echo "$PROG: node $1's hosted jobs of record at $3 did not settle (the jobs are named above)" >&2
+            CC_ACTION="error:execute:ci"; return 1 ;;
+        *)
+            [ -n "$err" ] && printf '%s\n' "$err" >&2
+            CC_ACTION="error:execute:status-read"; return 1 ;;
+    esac
+    [ "$4" = true ] && return 0
+    err=$("$BASH" "$route" --ready "${args[@]}" </dev/null 2>&1 >/dev/null)
+    rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        1) return 2 ;;
+        *) [ -n "$err" ] && printf '%s\n' "$err" >&2
+           CC_ACTION="error:execute:status-read"; return 1 ;;
+    esac
 }
 
 # cc_children_deferrals <node> <items> -- the verification deferral reasons
@@ -639,6 +787,49 @@ cc_children_deferrals() {
         cargs=(--session "$CC_SESSION" --verification "" --child "$child")
         [ -n "$dir" ] && [ -d "$dir" ] && cargs+=(--child-dir "$dir")
         out=$("$BASH" "$COORD_SELF_DIR/shared-deferral-record.sh" "${cargs[@]}" --list </dev/null) || return 1
+        [ -z "$out" ] || printf '%s\n' "$out"
+    done
+    return 0
+}
+
+# cc_children_reruns <node> <items> -- the re-run lines of a node's work
+# items, read from their sessions, one per line: cc_children_deferrals'
+# counterpart, for a record with neither `reruns` nor `deferrals`. Each child
+# is found and read where it is bound in the same way, with
+# shared-rerun-record.sh --child [--child-dir] --lines, the read node-push.sh
+# makes at push time; with no items (the PLAN gone) the children are the
+# sessions `koto session list` names `work-on-<slug>-<node>-<number>`. None
+# listed is no re-run.
+#
+# Returns 1 when it can't decide: the listing failed or isn't a list, or a
+# child's read failed for any reason (shared-rerun-record.sh's message is on
+# stderr). A failed read is never a child that didn't re-run.
+cc_children_reruns() {
+    local listing names="$2" item child dir out rerun_read
+    local -a items cargs
+    rerun_read="$COORD_SELF_DIR/shared-rerun-record.sh"
+    listing=$(koto session list </dev/null) || {
+        echo "$PROG: koto session list failed, so node $1's work items can't be found where they are bound" >&2
+        return 1
+    }
+    printf '%s' "$listing" | jq -e 'type == "array"' >/dev/null || {
+        echo "$PROG: koto session list did not answer a list of sessions" >&2
+        return 1
+    }
+    if [ -z "$names" ]; then
+        names=$(printf '%s' "$listing" | jq -r --arg p "work-on-$CC_SLUG-$1-" \
+            '[.[] | .id | select(type == "string" and startswith($p)) | ltrimstr($p)
+              | select(test("^[1-9][0-9]*$"))] | join(",")') || return 1
+        [ -n "$names" ] || return 0
+    fi
+    IFS=, read -r -a items <<< "$names"
+    for item in "${items[@]}"; do
+        child="work-on-$CC_SLUG-$1-$item"
+        dir=$(printf '%s' "$listing" | jq -r --arg c "$child" \
+            '[.[] | select(.id == $c) | .execution_dir | strings][0] // ""') || return 1
+        cargs=(--session "$CC_SESSION" --child "$child")
+        [ -n "$dir" ] && [ -d "$dir" ] && cargs+=(--child-dir "$dir")
+        out=$("$BASH" "$rerun_read" "${cargs[@]}" --lines </dev/null) || return 1
         [ -z "$out" ] || printf '%s\n' "$out"
     done
     return 0

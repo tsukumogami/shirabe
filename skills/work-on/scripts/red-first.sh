@@ -12,6 +12,7 @@
 #   red-first.sh observe <session> --phase before|after --file <observation.md>
 #   red-first.sh green <session> [--timeout <secs>]
 #   red-first.sh check-red <session>
+#   red-first.sh has-red <session>
 #   red-first.sh check-green <session>
 #
 #   red          runs <command> on the base code with the unit's tests applied
@@ -52,19 +53,38 @@
 #                needs a `before`. The file's blob id is its digest.
 #   green        runs the red's command at HEAD, in a detached temporary
 #                worktree (committed changes only), and records the result:
-#                head, exit, output tail, time. Exit 0 when the command
-#                passed; exit 1 (`failed:`) when it didn't, with the failing
-#                green recorded.
+#                head, exit, output tail, bound, duration, time. It bounds the
+#                command as the red does (--timeout, default 600). Exit 0
+#                when the command passed; exit 1 (`failed:`) when it ran and
+#                failed, with the failing green recorded; exit 1 (`timed
+#                out:`) when it was killed at its bound before it finished,
+#                recorded with exit 124 and timed_out, which says nothing
+#                about the fix: record the green again with a longer
+#                --timeout.
 #   check-red    reproduce's red_recorded gate. Passes for a unit that isn't a
 #                fix, and for a fix with a red or a before-observation.
 #                Otherwise holds with finding red-first/no-red.
+#   has-red      check-red's decision with nothing else: no finding, no
+#                delivery record, nothing on stdout. Exit 0 when check-red
+#                would pass (the unit isn't a fix, or a red or a
+#                before-observation is recorded), 1 when it would hold, 2 when
+#                it can't decide. reproduce's action runs it to deliver the
+#                rule-distance probe's far rule only when the state is going
+#                to stop, so a red recorded before reproduce leaves the rule
+#                for implementation.
 #   check-green  pass_counting's fix_green gate. Passes for a unit that isn't
 #                a fix, for a fix whose green ran the red's command at HEAD
-#                and exited 0, and for a fix recorded by an observation pair
-#                that a live acceptance covers (test-change.sh covered). An
-#                observation pair without one is held with a `refused:` line
-#                saying observations wait for acceptance. Every hold prints
-#                finding red-first/no-green.
+#                and exited 0 (a green that timed out holds, naming
+#                --timeout, apart from one that failed), and for a fix
+#                recorded by an observation pair
+#                that test-change.sh covered counts: a pair the review panels
+#                judged at its current digests, with no open not-shown
+#                finding. A pair no panel has judged yet is due, and a pair
+#                not counted is held
+#                with a `refused:` line naming what test-change.sh holds it
+#                on (`observation due for <panel>`, say). Every hold prints
+#                finding red-first/no-green; a covered that can't decide
+#                exits 2.
 #
 # The record (`red_first.json`, schema shirabe-red-first/v1):
 #   red           command (argv), base, head, tests and harness ([{path,
@@ -74,7 +94,8 @@
 #                 marker, report_source, timeout_secs, duration_secs, ran_at
 #   observations  before and after: digest, text, head, recorded_at (and
 #                 passage and marker on before)
-#   green         command, head, exit, output_tail, ran_at
+#   green         command, head, exit (124 when killed at its bound),
+#                 timed_out, output_tail, timeout_secs, duration_secs, ran_at
 #
 # The red's command is the agent's; this script doesn't sandbox it. The
 # temporary worktree shares the repository's object store and the network;
@@ -82,9 +103,10 @@
 # GITHUB_TOKEN, GIT_*) out of it by accident, not by containment.
 #
 # Exit codes:
-#   0   recorded, or the gate passes
+#   0   recorded, or the gate passes (has-red: check-red would pass)
 #   1   refused (a `refused:` line names the condition), a failing green
-#       (`failed:`), or the gate holds (`hold:`, then a finding)
+#       (`failed:`), a green killed at its bound (`timed out:`), or the gate
+#       holds (`hold:`, then a finding; has-red: it would hold, nothing printed)
 #   2   could not decide: no impl_base, no rules copy, the worktree could not
 #       be built, the record doesn't parse, or the gate's rules don't resolve
 #   64  usage
@@ -128,6 +150,7 @@ usage: red-first.sh red <session> --marker <text> --passage-file <file> [--tests
        red-first.sh observe <session> --phase before|after --file <observation.md>
        red-first.sh green <session> [--timeout <secs>]
        red-first.sh check-red <session>
+       red-first.sh has-red <session>
        red-first.sh check-green <session>
 EOF
     exit 64
@@ -277,6 +300,21 @@ marker_context() {
         }' "$1" | head -c "$TAIL_BYTES"
 }
 
+# filter_warning <command> [<arg>...]: a warning line when the command pipes
+# into a line filter (grep, egrep, fgrep, rg), whose exit then decides the
+# command's: once the test passes the matched lines are gone, the filter exits
+# 1, and no green can ever exit 0 (#2017). The words are read joined, so a
+# pipe inside a `sh -c` script counts; `||` is not a pipe. A text heuristic,
+# so it warns and never refuses.
+filter_warning() {
+    local words re
+    words=" $* "
+    re='(^|[^|])[|]&?[[:space:]]*(egrep|fgrep|grep|rg)[[:space:]]'
+    [[ $words =~ $re ]] || return 0
+    printf 'warning: the command pipes its output through %s, so its exit comes from %s, not only from the test: once the test passes and the matched lines are gone, %s exits 1 and every green fails. A red'"'"'s command has to exit 0 once the test passes, since the green runs it unchanged. Run the test without the filter (its output is already checked for the marker) and record the red again.\n' \
+        "${BASH_REMATCH[2]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[2]}"
+}
+
 # make_worktree <commit>: a detached temporary worktree at <commit> in $WT.
 make_worktree() {
     WT="$TMP/wt"
@@ -369,7 +407,7 @@ cmd_red() {
     git cat-file -e "$base^{commit}" 2>>"$ERRLOG" || undecided "impl_base [$base] names no commit"
     head=$(git rev-parse -q --verify "HEAD^{commit}") || undecided "HEAD names no commit"
     ctx_get "$s" "$RULES_KEY" "$TMP/rules" || die66 "could not read $RULES_KEY"
-    [ -s "$TMP/rules" ] || undecided "no rules copy ($RULES_KEY) is stored; review_level_choice stores it"
+    [ -s "$TMP/rules" ] || undecided "no rules copy ($RULES_KEY) is stored; review-level.sh init stores it, in analysis's action"
 
     # shellcheck source=../../../scripts/lib/test-classify.sh
     . "$PLUGIN_ROOT_SELF/scripts/lib/test-classify.sh" || undecided "cannot load scripts/lib/test-classify.sh"
@@ -482,6 +520,7 @@ cmd_red() {
         | .green = null' "$TMP/record" > "$TMP/record.next" || undecided "could not build the record"
     save_record "$s"
     echo "recorded: red at base $base, exit $RUN_EXIT, marker found; reproducing tests: $(cut -f 1 "$TMP/tests.tsv" | paste -sd, -)"
+    filter_warning "$@"
     exit 0
 }
 
@@ -585,17 +624,21 @@ cmd_green() {
     local code="$RUN_EXIT"
     [ "$RUN_TIMED_OUT" = false ] || code=124
     jq --arg head "$head" --argjson exit "$code" --rawfile tail "$TMP/tail" --arg ts "$(now)" \
-        --argjson to "$RUN_TIMED_OUT" '
+        --argjson to "$RUN_TIMED_OUT" --argjson timeout "$timeout" --argjson secs "$RUN_SECS" '
         .green = {command: .red.command, head: $head, exit: $exit, timed_out: $to,
-                  output_tail: $tail, ran_at: $ts}' "$TMP/record" > "$TMP/record.next" \
+                  output_tail: $tail, timeout_secs: $timeout, duration_secs: $secs,
+                  ran_at: $ts}' "$TMP/record" > "$TMP/record.next" \
         || undecided "could not build the record"
     save_record "$s"
     if [ "$code" -eq 0 ]; then
-        echo "recorded: green at HEAD $head, exit 0"
+        echo "recorded: green at HEAD $head, exit 0, in ${RUN_SECS}s of a ${timeout}s bound"
         exit 0
     fi
+    # A run killed at its bound never finished, so it says nothing about the
+    # fix: a passing check on a busy host is killed the same way. Say so, and
+    # name the way to give it more time, rather than read it as a failure.
     if [ "$RUN_TIMED_OUT" = true ]; then
-        echo "failed: the check ran past $timeout seconds at HEAD $head and was killed; the fix's check doesn't pass"
+        echo "timed out: the check ran past its ${timeout}-second bound at HEAD $head and was killed before it finished, so it shows neither a pass nor a failure; record the green again with a longer bound: red-first.sh green $s --timeout <secs> (at most $TIMEOUT_MAX)"
     else
         echo "failed: the check exited $code at HEAD $head; the fix's check doesn't pass yet"
     fi
@@ -623,29 +666,46 @@ gate_hold() {
     exit 0
 }
 
-cmd_check_red() {
-    [ $# -eq 1 ] || usage "check-red takes <session>"
+# red_passes <session>: 0 with a `pass:` line when the red_recorded gate
+# passes (the unit isn't a fix, or it has a red or a before-observation), 1
+# when it holds; exits 2 (undecided) when it can't tell. check-red and has-red
+# share it, so the two never disagree.
+red_passes() {
     local s="$1" kind
-    valid_session "$s" || usage "bad session name [$s]"
-    gate_setup
-    rf_require red-first/no-red
     kind=$("$HERE/fix-kind.sh" kind "$s" 2>>"$ERRLOG") || undecided "could not read the unit's kind"
     if [ "$kind" != fix ]; then
         echo "pass: the unit is not a fix"
-        exit 0
+        return 0
     fi
     ctx_get "$s" "$KEY" "$TMP/record" || undecided "could not read $KEY"
     if [ -s "$TMP/record" ]; then
         jq -e --arg s "$SCHEMA" '.schema == $s' "$TMP/record" >/dev/null 2>>"$ERRLOG" || undecided "$KEY is not a $SCHEMA record"
         if jq -e '.red != null' "$TMP/record" >/dev/null; then
             echo "pass: a red is recorded at base $(jq -r .red.base "$TMP/record")"
-            exit 0
+            return 0
         fi
         if jq -e '.observations.before != null' "$TMP/record" >/dev/null; then
             echo "pass: a before-observation is recorded"
-            exit 0
+            return 0
         fi
     fi
+    return 1
+}
+
+cmd_has_red() {
+    [ $# -eq 1 ] || usage "has-red takes <session>"
+    valid_session "$1" || usage "bad session name [$1]"
+    red_passes "$1" >/dev/null && exit 0
+    exit 1
+}
+
+cmd_check_red() {
+    [ $# -eq 1 ] || usage "check-red takes <session>"
+    local s="$1"
+    valid_session "$s" || usage "bad session name [$s]"
+    gate_setup
+    rf_require red-first/no-red
+    red_passes "$s" && exit 0
     gate_hold red-first/no-red "the unit is a fix and has neither a red nor a before-observation; record a red with red-first.sh red $s --marker <text> --passage-file <file> -- <command>, or an observation with red-first.sh observe $s --phase before --file <observation.md>"
 }
 
@@ -671,11 +731,17 @@ cmd_check_green() {
             || gate_hold red-first/no-green "no green is recorded; run red-first.sh green $s to re-run the red's command at HEAD"
         jq -e '.green.command == .red.command' "$TMP/record" >/dev/null \
             || gate_hold red-first/no-green "the green ran a different command from the red's; run red-first.sh green $s"
-        local gh gx
+        local gh gx gt gb
         gh=$(jq -r '.green.head' "$TMP/record")
         gx=$(jq -r '.green.exit' "$TMP/record")
+        gt=$(jq -r '.green.timed_out // false' "$TMP/record")
+        gb=$(jq -r '.green.timeout_secs // empty' "$TMP/record")
         [ "$gh" = "$head" ] \
             || gate_hold red-first/no-green "the green was recorded at $gh, not HEAD $head; run red-first.sh green $s again"
+        # A green killed at its bound (a record from before timeout_secs was
+        # kept still says timed_out) never finished: it isn't a failing fix.
+        [ "$gt" != true ] \
+            || gate_hold red-first/no-green "the green at HEAD timed out${gb:+ at its ${gb}-second bound} and was killed before it finished, so it shows neither a pass nor a failure; record it again with a longer bound: red-first.sh green $s --timeout <secs>"
         [ "$gx" = 0 ] \
             || gate_hold red-first/no-green "the green at HEAD exited $gx; the fix's check doesn't pass, so change the code and record the green again"
         echo "pass: the red's command passed at HEAD $head"
@@ -683,14 +749,22 @@ cmd_check_green() {
     fi
     if jq -e '.observations.before != null' "$TMP/record" >/dev/null; then
         if jq -e '.observations.after != null' "$TMP/record" >/dev/null; then
-            # An observation pair counts once a live acceptance covers both
-            # digests; test-change.sh holds the ledger and asks the rule.
-            if "$HERE/test-change.sh" covered "$s" observation:before observation:after > "$TMP/covered" 2>>"$ERRLOG"; then
-                echo "pass: the observation pair has a live acceptance"
-                exit 0
-            fi
-            echo "refused: observations wait for acceptance; an observation pair counts only once someone other than the run accepts it ($(paste -sd ';' "$TMP/covered" | sed 's/;/; /g'))"
-            gate_hold red-first/no-green "the unit's red and green are observations that no live acceptance covers yet; mint a seat with test-change.sh seat $s"
+            # An observation pair counts once the review panels have judged
+            # it shown at its current digests (test-change.sh covered, which
+            # reads panel-scope.sh --due-items; before any panel has recorded,
+            # the pair is due).
+            local crc=0
+            "$HERE/test-change.sh" covered "$s" observation:before observation:after > "$TMP/covered" 2>>"$ERRLOG" || crc=$?
+            case "$crc" in
+                0)
+                    echo "pass: the observation pair is counted at its current digests"
+                    exit 0
+                    ;;
+                1) ;;
+                *) undecided "test-change.sh covered could not decide the observation pair (exit $crc)" ;;
+            esac
+            echo "refused: the observation pair is not counted at its current digests; it counts only once the review panels have judged it shown as it is now ($(paste -sd ';' "$TMP/covered" | sed 's/;/; /g'))"
+            gate_hold red-first/no-green "the unit's red and green are observations the review panels have not judged shown as they are now; the next panel round judges the pair ($(sed -n 's/^held: //p' "$TMP/covered" | paste -sd ';' - | sed 's/;/; /g'))"
         fi
         gate_hold red-first/no-green "no after-observation is recorded; record one with red-first.sh observe $s --phase after --file <observation.md>"
     fi
@@ -707,6 +781,7 @@ case "$sub" in
     observe)     cmd_observe "$@" ;;
     green)       cmd_green "$@" ;;
     check-red)   cmd_check_red "$@" ;;
+    has-red)     cmd_has_red "$@" ;;
     check-green) cmd_check_green "$@" ;;
     *) usage "unknown subcommand [$sub]" ;;
 esac

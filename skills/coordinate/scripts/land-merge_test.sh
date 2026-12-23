@@ -7,7 +7,8 @@
 # called when the posture re-read denies or asks for confirmation, when
 # land's capture is stale (land entered again since it was sealed), absent,
 # not permit, or unsealed, when provenance fails (another plugin root, an
-# edited template), when the run has a directed transition, when a hold in
+# edited template), when the run has a directed transition, when another
+# session has taken the run over, when a hold in
 # the record stands on the pull request now, when a pause holds its unit (exit
 # 12), or when its title and Part 1 don't build a message; and it must be
 # called with the repository, the pull request and the verified sha
@@ -24,9 +25,10 @@
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
 # Usage: bash skills/coordinate/scripts/land-merge_test.sh
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/land-merge-test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 . "$HERE/testdata/board/helpers.sh"
@@ -74,6 +76,24 @@ never "an empty Part 1: no message, no merge" 10
 at_land; rm -f "$GH_BOARD_DIR/prview-12.out"; echo 1 > "$GH_BOARD_DIR/prview-12.rc"; echo "gh: Server Error (HTTP 502)" > "$GH_BOARD_DIR/prview-12.err"
 never "a body that can't be read: no merge" 10
 
+at_land "readable merge:deny close:permit teardown:permit release:permit"
+OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
+eq "the re-read decides: a deny sealed at start, a permit now, merges" "0 acme/widgets 12 $H" "$rc $(cat "$CALLS" 2>/dev/null)"
+
+echo "== the merge's read goes on the authority entries =="
+# The re-read's detail is recorded by authority-refresh.sh --from-detail, which
+# reads nothing more: the merge's one posture read stays its only one.
+at_land
+printf '%s\n' '{"grant_check":{"lookup":"answered","state":"bound","level":"autonomous","grant":["merge-pr"],
+    "held":[{"authority":"merge-pr","since":"2026-09-26T08:00:00Z"}],"level_since":"2026-09-26T07:00:00Z"}}' > "$BT_STATE/posture.json"
+rm -f "$BT_STATE/posture.calls"
+OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
+eq "a merge with the read recorded still merges" "0 acme/widgets 12 $H" "$rc $(cat "$CALLS" 2>/dev/null)"
+eq "  ... with one posture read in all" 1 "$(wc -l < "$BT_STATE/posture.calls" | tr -d ' ')"
+eq "  ... and the read's start entries in the record" "start merge-pr 2026-09-26T08:00:00Z|start autonomous" \
+    "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r '"\(.kind) \(.authority // .level)\(if .authority then " \(.since)" else "" end)"' | jq -Rrs 'split("\n") | map(select(length > 0)) | join("|")')"
+rm -f "$BT_STATE/posture.json"
+
 echo "== never merges =="
 at_land; printf '%s\n' "readable merge:deny close:permit teardown:permit release:permit" > "$BT_STATE/posture"
 never "the posture re-read denies" 10
@@ -81,8 +101,9 @@ at_land; printf '%s\n' "readable merge:confirm close:permit teardown:permit rele
 never "the posture re-read asks for a person's confirmation" 10
 at_land; echo 2 > "$BT_STATE/posture.rc"
 never "the posture re-read fails" 10
-at_land "readable merge:deny close:permit teardown:permit release:permit"
-never "the start's posture denied, whatever the re-read says" 10
+at_land "readable merge:permit close:permit teardown:permit release:permit"
+printf '%s\n' "unread merge:unread close:unread teardown:unread release:unread" > "$BT_STATE/posture"
+never "the re-read unread, the start's permit lifting nothing" 10
 at_land; bt_enter "$S" land
 never "land's capture is stale (land entered again since)" 10
 at_land; bt_enter "$S" land; bt_sealed "$S" land LAND "deny 12 $H"; bt_enter "$S" surface
@@ -91,6 +112,9 @@ at_land; bt_enter "$S" land; bt_capture "$S" LAND "permit 12 $H"
 never "land's capture is unsealed" 10
 at_land; bt_enter "$S" land; bt_sealed "$S" land_merge LAND "permit 12 $H"
 never "land's capture is sealed at another state" 10
+at_land; bt_append "$S" session_superseded '{"by":"coordinate-demo-20260926T115900Z"}'
+never "another session took the run over since the land check: no merge" 10
+case "$(cat "$T/err")" in *"coordinate-demo-20260926T115900Z has taken the run over"*) ok "  ... naming the run that holds it" ;; *) bad "  ... naming the run that holds it" "$(cat "$T/err")" ;; esac
 at_land; bt_append "$S" directed_transition '{"from":"verify","to":"land"}'
 never "the run has a directed transition" 10
 at_land; jq -c '.template_hash = "0000"' "$(bt_logf "$S")" | head -1 > "$T/h"; { cat "$T/h"; tail -n +2 "$(bt_logf "$S")"; } > "$T/l"; mv "$T/l" "$(bt_logf "$S")"

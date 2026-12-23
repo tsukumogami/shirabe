@@ -194,6 +194,10 @@ eval_expr() {
         github.repository) RESULT="example-org/example-repo" ;;
         github.token) RESULT="fake-github-token" ;;
         secrets.token) RESULT="" ;;
+        # The repository and commit the reusable workflow was called at, from
+        # which the required-checks gate fetches its two scripts.
+        job.workflow_repository) RESULT="example-org/shirabe" ;;
+        job.workflow_sha) RESULT="0000000000000000000000000000000000000000" ;;
         steps.*.outputs.*)
             id="${e#steps.}"; id="${id%%.*}"
             key="${e##*.outputs.}"
@@ -345,6 +349,8 @@ set_inputs() {
                         tag) printf 'v1.2.3' > "$IN/$name" ;;
                         version) printf '1.2.3' > "$IN/$name" ;;
                         ref) printf 'main' > "$IN/$name" ;;
+                        commit) : > "$IN/$name" ;;
+                        required-checks) : > "$IN/$name" ;;
                         dev-suffix) printf -- '-dev' > "$IN/$name" ;;
                         *) echo "  no clean value for string input $name"; return 2 ;;
                     esac

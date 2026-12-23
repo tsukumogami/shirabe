@@ -15,6 +15,7 @@ skills/coordinate/scripts/state-find_test.sh
 skills/coordinate/scripts/find-reads_test.sh
 skills/coordinate/scripts/state-open_test.sh
 skills/coordinate/scripts/state-write_test.sh
+skills/coordinate/scripts/state-write-race_test.sh
 skills/coordinate/scripts/state-holding_test.sh
 skills/coordinate/scripts/state-confirm_test.sh
 skills/coordinate/scripts/start-check_test.sh
@@ -42,13 +43,15 @@ skills/coordinate/scripts/quiet-check_test.sh
 skills/coordinate/scripts/skill-hygiene_test.sh
 skills/coordinate/scripts/progress-view_test.sh
 skills/coordinate/scripts/coord-verdict-table_test.sh
+# The roadmap's own held pull request: the gh and koto stand-ins
+# with the held scripts stood in, so every case runs on 3.2.
+skills/coordinate/scripts/roadmap-held_test.sh
 # The dispatch path's scripts: test-local niwa, koto, gh and record
 # stand-ins, so every case runs on 3.2.
 skills/coordinate/scripts/dispatch-common_test.sh
 skills/coordinate/scripts/render-brief_test.sh
 skills/coordinate/scripts/dispatch-worker_test.sh
 skills/coordinate/scripts/wait-target_test.sh
-skills/coordinate/scripts/teardown-inventory_test.sh
 # The teardown pass's field checks and its cost capture: stand-in
 # niwa, claude, gh and record scripts, process groups under the
 # deadline, so every case runs on 3.2.
@@ -73,3 +76,4 @@ skills/coordinate/scripts/roadmap-status_test.sh
 skills/coordinate/scripts/state-stored-set_test.sh
 skills/coordinate/scripts/state-entry_test.sh
 skills/coordinate/scripts/milestone-verdicts_test.sh
+skills/coordinate/scripts/reader-agreement_test.sh

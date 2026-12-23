@@ -1,0 +1,15 @@
+# Fails: a job that runs no shell suite but takes a macOS runner on a pull
+# request. The pull request rule covers every job, not only the ones that run
+# a floor script.
+name: pr-macos-no-suite
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: echo build

@@ -44,10 +44,9 @@
 #   1. clear coord_verdict, pr, waiting, resume, reason, step, and body, so an action
 #      that fails or times out part-way leaves nothing from an earlier entry
 #      for the gates or the result map to read as current;
-#   2. read and check the recorded coord_setup values and this run's identity
-#      (`run-id.sh get <session>`), then run coordination-verdict.sh with
-#      --session and --run-id, so its lookups never adopt a PR another run
-#      opened;
+#   2. read and check the recorded coord_setup values, then run
+#      coordination-verdict.sh with --session, so its lookups name the
+#      session and the fleet's record decides which PR is the run's;
 #   3. check every field against its closed pattern: coord_verdict
 #      ^(merged|ready|paused|dirty|error)$; pr a PR URL; waiting comma-joined
 #      <url>:<human|predecessor>; resume `/execute <plan>[ --merge]`; reason
@@ -88,10 +87,10 @@ RE_SLUG='^[a-z0-9-]+$'
 RE_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$'
 RE_VERDICT='^(merged|ready|paused|dirty|error)$'
 RE_WAITING_ENTRY='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*:(human|predecessor)$'
-RE_RESUME='^/execute [A-Za-z0-9._/-]+\.md( --merge)?$'
+RE_RESUME='^/execute [A-Za-z0-9._/+-]+\.md( --merge)?$'
 RE_REASON='^(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?|merge-call-failed|merge-not-observed|merge-refused|merge-refused:(body-stale|body-full|squash-message)|predecessor-unmerged|gate-unverified|follow-up-closed:https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*)$'
 # The same step set as coordination-verdict.sh's RE_STEP_SET: add a step to both.
-RE_STEP='^execute:(pr-closed|ready|ci|ci-timeout|status-read|pr-adopt|write-set|dispatch|push|cascade|merge-gate|visibility|coord-loop|deferral-record)$'
+RE_STEP='^execute:(pr-closed|ready|ci|ci-timeout|status-read|pr-adopt|write-set|dispatch|push|cascade|merge-gate|visibility|coord-loop|deferral-record|rerun-record)$'
 # coord-common.sh's RE_COORD_ATTEMPTS, kept in step with it: an id is a node,
 # a follow-up's <node>/follow-up-<n>, or coordination. A value outside it is
 # dropped, and a dropped follow-up refusal would make the verdict recompute a
@@ -175,13 +174,8 @@ LOOP_LINE=$(ctx_get loop_line)
 [[ $CB =~ $RE_BRANCH ]] || usage_error "the recorded coord_branch [$CB] is missing or invalid"
 [ -z "$ATTEMPTS" ] || [[ $ATTEMPTS =~ $RE_ATTEMPTS ]] || ATTEMPTS=""
 [ -z "$LOOP_LINE" ] || [[ $LOOP_LINE =~ $RE_LOOP_LINE ]] || LOOP_LINE=""
-RUN_ID=$("$BASH" "$SELF_DIR/run-id.sh" get "$SESSION" </dev/null) || {
-    echo "$PROG: could not read this run's identity in session $SESSION" >&2
-    exit 70
-}
-
 set -- --session "$SESSION" --plan "$PLAN" --slug "$SLUG" --repos "$REPOS" --home-repo "$HOME_REPO" \
-    --coord-branch "$CB" --merge "$MERGE" --run-id "$RUN_ID"
+    --coord-branch "$CB" --merge "$MERGE"
 [ -n "$ATTEMPTS" ] && set -- "$@" --attempts "$ATTEMPTS"
 [ -n "$LOOP_LINE" ] && set -- "$@" --loop-line "$LOOP_LINE"
 
@@ -215,6 +209,7 @@ if [ -n "$WAITING" ]; then
     done
 fi
 [ -z "$RESUME" ] || [[ $RESUME =~ $RE_RESUME ]] || bad "resume [$RESUME] is not an /execute command"
+case "/${RESUME#/execute } " in */../*) bad "resume [$RESUME] has a .. segment" ;; esac
 [ -z "$REASON" ] || [[ $REASON =~ $RE_REASON ]] || bad "reason [$REASON] is outside the closed condition set"
 [ -z "$STEP" ] || [[ $STEP =~ $RE_STEP ]] || bad "step [$STEP] is outside the closed step set"
 if [ "$V" = error ] && [ -z "$STEP" ]; then bad "an error verdict carries no step"; fi

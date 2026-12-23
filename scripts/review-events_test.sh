@@ -108,41 +108,60 @@ done
 # Seat names come from the seat list, matched to the pinned file names.
 dct_repo seatnames
 dct_session design-t
-ev round-started --skill design --topic t --doc docs/designs/DESIGN-t.md --seat-count 3
+ev round-started --skill design --topic t --doc docs/designs/DESIGN-t.md --seat-count 2
 seatdir design
 ev verdicts --skill design --topic t --doc docs/designs/DESIGN-t.md --dir "$WORKDIR/v"
 got=$(batches | jq -r '"\(.seat) \(.rule_id)"' | sort -u | tr '\n' ' ')
 case "$got" in
-    *"architecture rs-047 "*"security rs-051 "*"structural-format rs-055 "*) pass "R7: a seat's name follows its pinned file" ;;
+    *"architecture rs-047 "*"architecture rs-057 "*"security rs-051 "*) pass "R7: a seat's name follows its pinned file" ;;
     *) fail "R7: seat names [$got]" ;;
 esac
+seats_seen=$(batches | jq -r '.seat' | sort -u | tr '\n' ' ')
+[ "$seats_seen" = "architecture security " ] && pass "R7: the design jury records two seats, architecture and security" \
+    || fail "R7: design seats [$seats_seen]"
 
 # --- R7: what is dropped, remapped or replaced ------------------------------------
 
 dct_repo bad
 dct_session brief-t
 write_doc brief brief/v1
-ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 2
+ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 1
 seatdir bad
 ev verdicts --skill brief --topic t --doc docs/briefs/BRIEF-t.md --dir "$WORKDIR/v"
 cq=$(batches | jq -c 'select(.seat == "content-quality") | [.rule_id, .section, .verdict]' | tr '\n' ' ')
 want='["rs-021","problem-statement","PASS"] ["rs-024","document","FAIL"] ["rs-025","document","FAIL"] '
 [ "$cq" = "$want" ] && pass "R7: an unregistered id, a bad verdict, a non-string field and a non-object are dropped; an off-list or multi-line section becomes document" \
     || fail "R7: content-quality entries [$cq] $(show)"
-sf=$(batches | jq -c 'select(.seat == "structural-format") | [.rule_id, .section, .verdict]' | tr '\n' ' ')
-[ "$sf" = '["rs-verdict-missing","document","FAIL"] ' ] && pass "R7: an unparseable block records one rs-verdict-missing FAIL" \
-    || fail "R7: structural-format entries [$sf]"
 for want in "entry 2: rule_id is not a registered rule" "entry 3: verdict is not PASS or FAIL" \
     "entry 4: section is not on the brief list" "entry 5: rule_id is not a registered rule" \
     "entry 6: section is missing or not a string" "entry 7: entry is missing or not a string" \
-    "entry 8: section is not on the brief list" \
-    "seat structural-format: the review-verdicts block is not a JSON array"; do
+    "entry 8: section is not on the brief list"; do
     grep -qF -- "$want" "$ERR" && pass "R7: stderr names [$want]" || fail "R7: stderr lacks [$want] $(show)"
 done
 if grep -qF "$LEAK" "$OUT" "$ERR" "$LOG"; then
     fail "R7: the seat's text reached the output or the record"
 else
     pass "R7: no text a seat wrote is echoed or recorded"
+fi
+
+# A block that doesn't parse records one rs-verdict-missing FAIL for its seat.
+dct_repo unparseable
+dct_session design-t
+write_doc design design/v1
+ev round-started --skill design --topic t --doc docs/designs/DESIGN-t.md --seat-count 2
+seatdir design
+printf '# Security Review\n\nA seat output whose block does not parse.\n\n```review-verdicts\n[{"rule_id": "rs-051", "section": "security-considerations", "verdict": "PASS"} %s\n```\n' \
+    "$LEAK" > "$WORKDIR/v/phase6_security-review.md"
+ev verdicts --skill design --topic t --doc docs/designs/DESIGN-t.md --dir "$WORKDIR/v"
+sec=$(batches | jq -c 'select(.seat == "security") | [.rule_id, .section, .verdict]' | tr '\n' ' ')
+[ "$sec" = '["rs-verdict-missing","document","FAIL"] ' ] && pass "R7: an unparseable block records one rs-verdict-missing FAIL" \
+    || fail "R7: security entries [$sec] $(show)"
+want="seat security: the review-verdicts block is not a JSON array"
+grep -qF -- "$want" "$ERR" && pass "R7: stderr names [$want]" || fail "R7: stderr lacks [$want] $(show)"
+if grep -qF "$LEAK" "$OUT" "$ERR" "$LOG"; then
+    fail "R7: the unparseable seat's text reached the output or the record"
+else
+    pass "R7: no text an unparseable seat wrote is echoed or recorded"
 fi
 
 # A seat with no file, or a file with no block, records the one FAIL.
@@ -175,19 +194,19 @@ n=$(batches | jq -c 'select(.seat == "scope-gate")' | wc -l | tr -d ' ')
 dct_repo rounds
 dct_session design-t
 write_doc design design/v1
-ev round-started --skill design --topic t --doc docs/designs/DESIGN-t.md --seat-count 3
-ev round-started --skill design --topic t --doc docs/designs/DESIGN-t.md --seat-count 3 --fallback
+ev round-started --skill design --topic t --doc docs/designs/DESIGN-t.md --seat-count 2
+ev round-started --skill design --topic t --doc docs/designs/DESIGN-t.md --seat-count 2 --fallback
 got=$(grep ' round-started ' "$LOG" | sed 's/.*--round \([0-9]*\).*/\1/' | tr '\n' ' ')
 [ "$got" = "1 2 " ] && pass "R8: two rounds record rounds 1 and 2" || fail "R8: rounds [$got]"
 [ "$(dct_key design-t review/round | tr -d '[:space:]')" = 2 ] && pass "R8: review/round holds 2" \
     || fail "R8: review/round [$(dct_key design-t review/round)]"
-first=$(grep -c -- '--seat-count 3 --fallback$' "$LOG")
-[ "$first" -eq 1 ] && grep -q -- '--doc-type design --schema design/v1 --round 1 --seat-count 3$' "$LOG" \
+first=$(grep -c -- '--seat-count 2 --fallback$' "$LOG")
+[ "$first" -eq 1 ] && grep -q -- '--doc-type design --schema design/v1 --round 1 --seat-count 2$' "$LOG" \
     && pass "R8: round-started carries doc type, schema, seat count and the fallback flag" || fail "R8: [$(cat "$LOG")]"
 seatdir design
 ev verdicts --skill design --topic t --doc docs/designs/DESIGN-t.md --dir "$WORKDIR/v"
 order=$(awk '/ round-started / { print "r" } / verdicts / { print "v" }' "$LOG" | tr -d '\n')
-[ "$order" = rrvvv ] && pass "R8: round-started is recorded before the round's verdicts" || fail "R8: order [$order]"
+[ "$order" = rrvv ] && pass "R8: round-started is recorded before the round's verdicts" || fail "R8: order [$order]"
 [ "$(batches | jq -r '.round' | sort -u)" = 2 ] && pass "R8: verdicts carry the current round" \
     || fail "R8: verdict rounds [$(batches | jq -r '.round' | sort -u | tr '\n' ' ')]"
 
@@ -206,9 +225,9 @@ check_ref() { # <file> <skill> <spawn line>
         fail "R8: $1 has no round-started before [$3]"
     fi
 }
-check_ref skills/brief/references/phases/phase-4-validate.md brief "Spawn both agents in parallel"
+check_ref skills/brief/references/phases/phase-4-validate.md brief "**Fixed preamble"
 check_ref skills/prd/references/phases/phase-4-validate.md prd "Launch all 3 agents in parallel"
-check_ref skills/design/references/phases/phase-6-final-review.md design "Launch three review agents in parallel"
+check_ref skills/design/references/phases/phase-6-final-review.md design "Launch two review agents in parallel"
 for f in skills/brief/references/phases/phase-4-validate.md skills/prd/references/phases/phase-4-validate.md \
     skills/design/references/phases/phase-6-final-review.md; do
     order_in "$f" 'review-events.sh" verdicts ' 'skill-session.sh" ingest ' \
@@ -241,7 +260,7 @@ dct_session brief-t
 dct_session scope-t
 printf 'main' | dct_put scope-t session/branch
 printf 'child: brief\nsuppress_status_aware_prompt: false\nrationale: fresh-chain\n' | dct_put scope-t chain/dispatch
-ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 2
+ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 1
 grep -q '^scope-t round-started ' "$LOG" && pass "a jury dispatched by /scope records on the scope session" \
     || fail "routing: [$(cat "$LOG")]"
 [ "$(dct_key brief-t review/round | tr -d '[:space:]')" = 1 ] && pass "the round counter stays in the skill's own session" \
@@ -255,14 +274,14 @@ for mode in missing refuse; do
     printf '1\n' | dct_put brief-t review/round
     seatdir brief
     export STUB_KOTO_REVIEW=$mode
-    ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 2
+    ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 1
     rc1=$RC; n1=$(grep -c 'notice: telemetry for round' "$ERR")
     ev verdicts --skill brief --topic t --doc docs/briefs/BRIEF-t.md --dir "$WORKDIR/v"
     rc2=$RC; n2=$(grep -c "notice: telemetry for seat" "$ERR")
     ev decision --skill brief --topic t --doc docs/briefs/BRIEF-t.md --decision proceed
     rc3=$RC; n3=$(grep -c 'notice: telemetry for the round' "$ERR")
     unset STUB_KOTO_REVIEW
-    if [ "$rc1$rc2$rc3" = 000 ] && [ "$n1" -eq 1 ] && [ "$n2" -eq 2 ] && [ "$n3" -eq 1 ]; then
+    if [ "$rc1$rc2$rc3" = 000 ] && [ "$n1" -eq 1 ] && [ "$n2" -eq 1 ] && [ "$n3" -eq 1 ]; then
         pass "a stub koto in mode $mode leaves every call exiting 0 with one stderr line each"
     else
         fail "best effort $mode: rc=$rc1$rc2$rc3 notices=$n1/$n2/$n3"
@@ -332,7 +351,7 @@ slugs_of() { # <format>...: their required sections, slugged, plus frontmatter a
 }
 seats_listed=$(seats_of_lib brief prd design plan)
 slugs=$(slugs_of brief prd design plan)
-[ "$(echo "$seats_listed" | wc -l | tr -d ' ')" -eq 12 ] && pass "the parser lists the twelve seats of the four /scope juries" \
+[ "$(echo "$seats_listed" | wc -l | tr -d ' ')" -eq 11 ] && pass "the parser lists the eleven seats of the four /scope juries" \
     || fail "seat list [$seats_listed]"
 charter_vocab=$(awk '/^review_vocabulary:/ { f = 1; next } f && /^[a-z_]+:/ { exit } f' "$REPO_ROOT/koto-templates/skill-session.md" | tr -d '[],' | tr ' ' '\n')
 missing=""
@@ -430,7 +449,7 @@ if [ -n "$REAL_KOTO" ] && "$REAL_KOTO" review record --help >/dev/null 2>&1; the
     dct_repo contract
     dct_session brief-t
     write_doc brief brief/v1
-    ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 2
+    ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 1
     seatdir brief
     ev verdicts --skill brief --topic t --doc docs/briefs/BRIEF-t.md --dir "$WORKDIR/v"
     sed -n 's/^file://p' "$LOG" | head -n 1 > "$WORKDIR/batch.json"
@@ -450,7 +469,7 @@ else
     dct_repo contract-shape
     dct_session brief-t
     write_doc brief brief/v1
-    ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 2
+    ev round-started --skill brief --topic t --doc docs/briefs/BRIEF-t.md --seat-count 1
     seatdir brief
     ev verdicts --skill brief --topic t --doc docs/briefs/BRIEF-t.md --dir "$WORKDIR/v"
     bad=$(batches | jq -c 'select((keys - ["doc_type","round","rule_id","schema","seat","section","verdict"]) != []

@@ -53,7 +53,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 # state-entry.sh posts on an item only when its repository opts in to
 # workflow content; acme/widgets does here, through the reader's stand-in.
@@ -301,8 +301,8 @@ grep -q -- '--on owner/repo#n, or --on none' "$T/err" && ok "  ... naming --on" 
 OUT=$(bash "$HERE/state-entry.sh" --session "$S2" --kind cost --text-file "$T/cost.txt" --on acme/widgets#12 2>"$T/err"); rc=$?
 eq "state-entry.sh --session S --kind cost --on <pull request> posts on it" "0 https://github.com/acme/widgets/issues/12#issuecomment-1001" "$rc $OUT"
 BODY=$(jq -r '.comments[0].body' "$GH_DB")
-[ "$(head -1 <<<"$BODY")" = '<!-- coordinator-record-entry v1 kind=cost -->' ] \
-    && ok "  ... a comment whose first line is the cost marker the join selects on" || bad "  ... a comment whose first line is the cost marker the join selects on" "$BODY"
+[ "$(sed -n 2p <<<"$BODY")" = 'Cost' ] \
+    && ok "  ... a comment whose second line is the word Cost the join selects on" || bad "  ... a comment whose second line is the word Cost the join selects on" "$BODY"
 L=$(bash "$HERE/state-entry.sh" --session "$S2" --list 2>"$T/err"); eq "state-entry.sh --session S --list reads" 0 $?
 eq "  ... the entry, with its kind and text" "cost|$(cat "$T/cost.txt")" "$(printf '%s' "$L" | jq -r '.[0] | "\(.kind)|\(.text)"')"
 eq "  ... in the list's shape" '["author","created","edited","id","kind","stamp","text"]' "$(printf '%s' "$L" | jq -c '.[0] | keys')"
@@ -336,13 +336,20 @@ SN=coordinate-roadmap-plugin-system-20260926T110500Z
 log_new "$SN" "$(roadmap_vars plugin-system)"
 eq "rs_record_api on a run with no found record fails" rc=2 \
     "$( ( PROG=t; . "$HERE/state-common.sh"; rs_record_api "$T/api2" "$SN" 2>/dev/null; echo "rc=$?" ) )"
-# A write part way through: record/meta marked pending.
+# A write part way through: record/meta marked pending, its writer holding
+# the record's write lock.
 SP=coordinate-roadmap-plugin-system-20260926T110100Z
 session_keys "$SP" "$T/rec.json" true
+PLOCK="$(koto session dir "$SP")/record-write.lock"
+printf '%s %s\n' "$$" "$(date +%s)" > "$PLOCK"
 : > "$KOTO_STORE/calls"
 eq "a record marked pending is re-read and then refused record-changed" rc=12 "$(seam_read "$T/p" "$SP")"
 eq "  ... after three re-reads" 4 "$(grep -c "^context get $SP record/meta" "$KOTO_STORE/calls")"
 grep -q record-changed "$T/p.err" && ok "  ... naming record-changed" || bad "  ... naming record-changed" "$(cat "$T/p.err")"
+# The same mark with no live writer holding the lock: a stopped writer's,
+# read past.
+rm -f "$PLOCK"
+eq "a pending mark no live writer holds the lock for is read past" rc=0 "$(seam_read "$T/p" "$SP")"
 # No record/meta in the run's session.
 SA=coordinate-roadmap-plugin-system-20260926T110200Z
 eq "a session holding no record/meta is session-absent" rc=4 "$(seam_read "$T/a" "$SA")"
@@ -459,6 +466,19 @@ OUT=$(WS_MODE=fail KOTO_BIN="$T/ws/koto" bash "$RS" --run --workspace /srv/sourc
 eq "  ... a failed read exits 2 with nothing on stdout, never []" "2 " "$rc $OUT"
 bash "$RS" --workspace /srv/source-ws --session "$SU" --record >/dev/null 2>&1
 eq "  ... and --workspace goes only with --run or --predecessors" 64 $?
+# --meta --workspace: the source's record/meta where it is, which an import
+# judges the source's template by before koto copies the run (shirabe#1941).
+: > "$KOTO_STORE/ws-calls"
+OUT=$(KOTO_BIN="$T/ws/koto" bash "$RS" --meta --workspace /srv/source-ws --session "$SU" 2>"$T/err"); rc=$?
+eq "--meta --workspace prints a present record/meta as koto holds it" "0 $(koto context get "$SU" record/meta | jq -c .)" "$rc $OUT"
+eq "  ... every koto call it made naming the workspace" "" "$(grep -v '^--workspace /srv/source-ws context ' "$KOTO_STORE/ws-calls")"
+eq "  ... and writing nothing" "$WSNAP" "$(session_snapshot "$SU")"
+OUT=$(KOTO_BIN="$T/ws/koto" bash "$RS" --meta --workspace /srv/source-ws --session "$SW0" 2>"$T/err"); rc=$?
+eq "  ... {} for a source with no record/meta, exit 0" "0 {}" "$rc $OUT"
+OUT=$(WS_MODE=refuse KOTO_BIN="$T/ws/koto" bash "$RS" --meta --workspace /srv/source-ws --session "$SU" 2>"$T/err"); rc=$?
+eq "  ... a koto refusal exits 3, printing refused=<code>" "3 refused=workspace_needs_cloud" "$rc $OUT"
+OUT=$(WS_MODE=fail KOTO_BIN="$T/ws/koto" bash "$RS" --meta --workspace /srv/source-ws --session "$SU" 2>"$T/err"); rc=$?
+eq "  ... a failed read exits 2 with nothing on stdout, never {}" "2 " "$rc $OUT"
 # --predecessors: PR1 continues PR0 (koto's relation), is linked by a carry to
 # PR2 (a run of its own scope) and by a dispatcher to another scope's run; a
 # rotation names its predecessor in record/rotation.
@@ -480,6 +500,15 @@ jq -nc '{start: "2026-10-08", end: "2026-10-14", host_repo: "acme/widgets", pred
     | koto context add "$RP" record/rotation
 OUT=$(bash "$RS" --predecessors --session "$RP" 2>"$T/err"); rc=$?
 eq "  ... a rotation's predecessor" "0 coordinate-discipline-ci-health-20261001T100000Z" "$rc $OUT"
+# A run a carry joined (coordinate-open.sh's join_pred): coord/predecessor
+# names the run it carried, beside chain/parent, and its one dispatched-by
+# link is its route, another scope's run, which isn't a predecessor.
+PJ=coordinate-roadmap-plugin-system-20260926T130000Z
+printf '%s' "$PR1" | koto context add "$PJ" coord/predecessor
+printf '%s' "$PR1" | koto context add "$PJ" chain/parent
+printf '{}' | koto context add "$PJ" koto/links/dispatched-by/coordinate-roadmap-director-20260926T060000Z
+OUT=$(bash "$RS" --predecessors --session "$PJ" 2>"$T/err"); rc=$?
+eq "  ... the run a carry joined it to (coord/predecessor), not its route" "0 $PR1" "$rc $OUT"
 OUT=$(bash "$RS" --predecessors --session "$PR0" 2>"$T/err"); rc=$?
 eq "  ... nothing for a run that continues none, exit 0" "0 " "$rc $OUT"
 OUT=$(WS_MODE=refuse KOTO_BIN="$T/ws/koto" bash "$RS" --predecessors --workspace /srv/source-ws --session "$PR1" 2>"$T/err"); rc=$?
@@ -567,6 +596,40 @@ grep -q 'the read of' <<< "$(jq -r .reason "$T/cand.json")" && ok "  ... its rea
 clear_rp; mk "$R1"; log_end "$R1"; mk "$R2"
 eq "an unreadable run older than the newest holder changes nothing" "resume $R2" "$(KOTO_BOUND_ELSEWHERE=$R1 cand)"
 clear_rp
+# A discipline rotation past its end date, handed to this Claude session.
+RO=coordinate-discipline-late-probe-20261001T100000Z ME=0a0b0c0d0001
+late_cand() { CLAUDE_CODE_SESSION_ID=${1-$ME} KOTO_COMPILED_HASH=$HS bash "$RS" --candidate --scope discipline --name late-probe --hash "$HS" 2>"$T/c.err" | jq -r '"\(.action) \(.session)"'; }
+late_run() { # late_run <key>: the rotation, ended 2026-10-07, with this session's id in <key>
+    rm -rf "$KOTO_STORE/sessions/$RO" "$KOTO_STORE/context/$RO"
+    found_session "$RO" "$(discipline_vars late-probe)" "$HS"
+    jq -c '.scope = {kind: "discipline", name: "late-probe"}' "$T/rec.json" > "$T/ro.json"; session_keys "$RO" "$T/ro.json"
+    jq -nc '{start: "2026-10-01", end: "2026-10-07", host_repo: "acme/widgets", predecessor: null}' | koto context add "$RO" record/rotation
+    printf '{"source":"session","reason":"found"}' | koto context add "$RO" coord/source.json
+    printf '%s' "$ME" | koto context add "$RO" "$1"
+}
+late_run coord/successor_id; eq "an ended rotation handed to this session is its candidate" "resume $RO" "$(late_cand)"
+log_end "$RO"; eq "  ... once the run has ended too" "carry $RO" "$(late_cand)"
+# A key that can't be read isn't one that says it was handed to nobody.
+mkdir -p "$T/fk"
+cat > "$T/fk/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1-}" = context ] && [ -n "\${FK_KEY-}" ]; then
+    case "\${2-} \$* " in "get "*" \$FK_KEY "*|"exists "*" \$FK_KEY "*|"list "*" \$FK_KEY "*) echo '{"error":"the bucket could not be reached"}'; exit 7 ;; esac
+fi
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/fk/koto"
+for k in coord/successor_id record/reasoning; do
+    late_run coord/successor_id
+    OUT=$(PATH="$T/fk:$PATH" FK_KEY=$k CLAUDE_CODE_SESSION_ID=$ME KOTO_COMPILED_HASH=$HS bash "$RS" --candidate --scope discipline --name late-probe --hash "$HS" 2>"$T/c.err"); rc=$?
+    eq "  ... and with $k unreadable there is no answer, only a failed read" "2 " "$rc $OUT"
+done
+late_run coord/successor_late
+OUT=$(PATH="$T/fk:$PATH" FK_KEY=coord/successor_late CLAUDE_CODE_SESSION_ID=$ME KOTO_COMPILED_HASH=$HS bash "$RS" --candidate --scope discipline --name late-probe --hash "$HS" 2>"$T/c.err"); rc=$?
+eq "  ... nor with coord/successor_late unreadable" "2 " "$rc $OUT"
+late_run coord/successor_late; eq "  ... after its hand-over's deadline, while the run is live" "resume $RO" "$(late_cand)"
+eq "  ... and for no other session" "none $RO" "$(late_cand 0a0b0c0d0002)"
+log_end "$RO"; eq "  ... but not once that run has ended" "none $RO" "$(late_cand)"
 bash "$RS" --candidate --scope roadmap --name resume-probe --hash abc >/dev/null 2>&1; eq "--candidate refuses a hash that isn't 64 hex" 64 $?
 # The carry's write path: core_carry is called only by the opener.
 eq "only coordinate-open.sh calls core_carry" "" "$(fn_callers "$HERE" core_carry '^coordinate-open\.sh$')"

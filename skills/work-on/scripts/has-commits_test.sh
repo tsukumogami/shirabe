@@ -51,7 +51,7 @@ NC='\033[0m'
 pass() { echo -e "${GREEN}PASS${NC}: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo -e "${RED}FAIL${NC}: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
 [ -x "$SCRIPT" ] || { echo "FAIL: $SCRIPT is missing or not executable" >&2; exit 1; }
 
 WORKDIR=$(mktemp -d) || exit 1
@@ -244,13 +244,16 @@ tick() {
 
 ctx() { (cd "$RUN" && koto context "$@") 2>/dev/null; }
 
-# at_verification <session>: the run reached the verification state. koto runs
-# that state itself on entry, and these fixtures commit no verification map,
-# so the run either waits there (a launcher that can't resolve a merge-base)
-# or has already failed closed at done_blocked with verification's reason.
+# at_verification <session>: the run took the verification path. These runs
+# are VERIFICATION=auto, so the way in is verification_plan, which decides in
+# the same tick and records its decision as verification_plan. These fixtures
+# commit no verification map, no pull-request workflow and no test entry
+# point, so the plan resolves none and the run goes on through
+# verification_deferred rather than failing closed at done_blocked.
 at_verification() {
-    [ "$STATE" = verification ] && return 0
-    [ "$STATE" = done_blocked ] && ctx get "$1" failure_reason | grep -q '^verification'
+    local res
+    res=$(ctx get "$1" verification_plan | jq -r '.resolution // empty' 2>/dev/null)
+    [ "$res" = none ] && [ "$STATE" != done_blocked ]
 }
 
 # to_routing <session>: issue-backed through analysis (which records impl_base
@@ -265,14 +268,12 @@ to_routing() {
     # is unavailable (exit 3) and the run is already at analysis.
     tick "$1" '{"status":"override"}'
     printf 'plan\n' | ctx add "$1" plan.md
+    # plan_ready runs through fix_determination, whose action records the
+    # bound and the kind and whose kind_route gate routes on it in the same
+    # tick, to implementation.
     tick "$1" '{"plan_outcome":"plan_ready"}'
-    # The review level, chosen before implementation; full keeps scrutiny on
-    # the code route.
+    # A raise to full, which the level check keeps: scrutiny on the code route.
     (cd "$RUN" && "$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh" set "$1" full) >/dev/null 2>&1
-    # Into fix_determination, whose action binds UNIT_KIND; koto routes on it
-    # from the next tick, to implementation.
-    tick "$1"
-    tick "$1"
 }
 
 for sh in plain nomain worktree; do

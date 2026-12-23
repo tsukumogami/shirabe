@@ -1,0 +1,13 @@
+# Fails: a pull request job whose whole strategy is an expression, so the
+# matrix its runner comes from can't be read here.
+name: pr-strategy-expression
+on:
+  pull_request:
+jobs:
+  build:
+    strategy: ${{ fromJSON(vars.BUILD_STRATEGY) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: echo build

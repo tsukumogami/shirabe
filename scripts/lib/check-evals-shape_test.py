@@ -68,7 +68,8 @@ def write(path, text, mode=None):
 
 
 def scenario(name, tier=1, **extra):
-    entry = {"name": name, "prompt": "do " + name, "expectations": ["it works"]}
+    entry = {"grader": "description", "name": name, "prompt": "do " + name,
+             "expectations": ["it works"]}
     if tier != 1:
         entry["tier"] = tier
     entry.update(extra)
@@ -167,6 +168,41 @@ class ReleaseSubsetTest(ShapeCase):
         self.assertIn("needs a kebab-case `behaviour`", out)
 
 
+class RepeatedIdTest(ShapeCase):
+    """Scenario ids name scenarios, so no two entries in one file share one."""
+
+    def test_a_repeated_id_fails_naming_both(self):
+        rc, out = self.check([scenario("plan-a", id=70), scenario("plan-b", id=71),
+                              scenario("plan-c", id=70)])
+        self.assertIn("repeated id 70", out)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("eval 'plan-c' (#3): repeated id 70, also on eval 'plan-a' (#1)", out)
+        self.assertNotIn("plan-b", out)
+
+    def test_a_repeat_with_a_script_case_fails(self):
+        # A script case is checked apart from the graded rules; its id is
+        # compared with every other entry's all the same.
+        fx = Fixture()
+        self.addCleanup(fx.close)
+        rc, out = fx.check([scenario("plan-a", id=34), script_case()])
+        self.assertIn("repeated id 34", out)
+        self.assertEqual(rc, 1, out)
+        rc, out = fx.check([scenario("plan-a", id=33), script_case()])
+        self.assertEqual(rc, 0, out)
+
+    def test_distinct_ids_pass(self):
+        rc, out = self.check([scenario("plan-a", id=1), scenario("plan-b", id=2)])
+        self.assertEqual(rc, 0, out)
+
+    def test_entries_without_an_id_are_not_compared(self):
+        rc, out = self.check([scenario("plan-a"), scenario("plan-b")])
+        self.assertEqual(rc, 0, out)
+
+    def test_one_and_true_are_not_the_same_id(self):
+        rc, out = self.check([scenario("plan-a", id=1), scenario("plan-b", id=True)])
+        self.assertEqual(rc, 0, out)
+
+
 def script_case(name="handoff-execute-contract", **extra):
     entry = {"id": 34, "name": name, "grader": "script", "handoff": "execute",
              "run": "scripts/check-handoff.sh deliver execute"}
@@ -184,6 +220,9 @@ class Fixture:
         self.skill = skill
         write(self.path("scripts/check-handoff.sh"), "#!/bin/sh\nexit 0\n", 0o755)
         write(self.path("scripts/release-eval-check.sh"), "#!/bin/sh\nexit 0\n", 0o755)
+        write(self.path("scripts/check-handoff.routes.tsv"), "# from, to, suite\n"
+              "deliver\texecute\tskills/deliver/scripts/a_test.sh\n"
+              "deliver\texecute\tskills/deliver/scripts/b_test.sh\tB_SECTION/2\n")
         os.makedirs(self.path("scripts/lib"))
         shutil.copy(RUNNER, self.path("scripts/lib/script-cases.py"))
         write(self.path("skills/%s/SKILL.md" % skill), "# %s\n" % skill)
@@ -276,6 +315,8 @@ class ScriptCaseTest(unittest.TestCase):
         rc, out = self.check([entry])
         self.assertEqual(rc, 1, out)
         self.assertIn("missing or empty `prompt`", out)
+        self.assertIn("eval 'handoff-execute-contract' (#1): `grader` is \"scripted\"; "
+                      "it is \"script\" or \"description\"", out)
 
     def test_handoff_and_run_disagree(self):
         rc, out = self.check([script_case(handoff="scope")])
@@ -290,6 +331,46 @@ class ScriptCaseTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("its `run` checks the hand-off from `execute`, a skill other than "
                       "`deliver`, whose file holds the case", out)
+
+
+class GraderTest(ShapeCase):
+    """Every case declares its grader: "script" or "description"."""
+
+    def test_missing_grader_is_refused_naming_the_case(self):
+        entry = scenario("plan-a")
+        del entry["grader"]
+        rc, out = self.check([scenario("plan-b"), entry])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("eval 'plan-a' (#2): no `grader`", out)
+        self.assertNotIn("plan-b", out)
+
+    def test_unknown_grader_is_refused_naming_the_case(self):
+        for bad in ("model", "Description", "", 1, None, True):
+            with self.subTest(bad=bad):
+                rc, out = self.check([scenario("plan-a", grader=bad)])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("eval 'plan-a' (#1): `grader` is %s; it is \"script\" or "
+                              "\"description\"" % json.dumps(bad), out)
+
+    def test_description_is_accepted(self):
+        rc, out = self.check([scenario("plan-a")])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("shape ok", out)
+
+    def test_description_keeps_the_prose_rules(self):
+        entry = scenario("plan-a")
+        del entry["prompt"]
+        rc, out = self.check([entry])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("eval 'plan-a' (#1): missing or empty `prompt`", out)
+        self.assertNotIn("grader", out)
+
+    def test_script_is_accepted(self):
+        fx = Fixture()
+        self.addCleanup(fx.close)
+        rc, out = fx.check([scenario("plan-a", id=1), script_case()])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("shape ok", out)
 
 
 class ContainmentTest(unittest.TestCase):
@@ -317,10 +398,16 @@ class ContainmentTest(unittest.TestCase):
             "scripts/check-handoff.sh --all execute",
             "scripts/check-handoff.sh deliver;id execute",
             "scripts/check-handoff.sh deliver nosuchskill",
+            "scripts/check-handoff.sh deliver",
+            "scripts/check-handoff.sh deliver execute contract contract",
+            "scripts/check-handoff.sh deliver execute nosuchpart",
+            "scripts/check-handoff.sh deliver execute b_test.sh",
+            "scripts/check-handoff.sh deliver execute b_test.sh.3-of-2",
         ]
         for run in runs:
             with self.subTest(run=run):
-                handoff = run.split(" ")[-1] if run.startswith("scripts/check-handoff.sh") \
+                words = run.split(" ")
+                handoff = words[2] if words[0] == "scripts/check-handoff.sh" and len(words) > 2 \
                     else "execute"
                 rc, out = self.fx.check([script_case(handoff=handoff, run=run)])
                 self.assertEqual(rc, 1, out)
@@ -334,6 +421,64 @@ class ContainmentTest(unittest.TestCase):
     def test_a_contained_run_passes_both(self):
         rc, out = self.fx.check([script_case()])
         self.assertEqual(rc, 0, out)
+
+
+class HandoffPartsTest(unittest.TestCase):
+    """A hand-off split over cases by part has a case for every part."""
+
+    PARTS = ("contract", "a_test.sh", "b_test.sh.1-of-2", "b_test.sh.2-of-2")
+
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(self.fx.close)
+
+    def check(self, *parts):
+        return self.fx.check([
+            script_case("case-%d" % i, id=i,
+                        run=" ".join(["scripts/check-handoff.sh deliver execute", part]).strip())
+            for i, part in enumerate(parts)])
+
+    def test_a_case_per_part_passes(self):
+        rc, out = self.check(*self.PARTS)
+        self.assertEqual(rc, 0, out)
+
+    def test_each_missing_part_is_named(self):
+        for part in self.PARTS:
+            with self.subTest(part=part):
+                rc, out = self.check(*[p for p in self.PARTS if p != part])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("none runs its part `%s`; add a case whose `run` is "
+                              "`scripts/check-handoff.sh deliver execute %s`" % (part, part), out)
+                self.assertEqual(out.count("none runs its part"), 1, out)
+
+    def test_a_case_with_no_part_runs_them_all(self):
+        rc, out = self.check("", "a_test.sh")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_table_the_parts_cant_be_read_from_is_refused(self):
+        row = "deliver\texecute\tskills/deliver/scripts/%s\n"
+        for table, rule in (
+                (row % "a_test.sh\tB_SECTION", "is not from, to, suite and an optional"),
+                (row % "a_test.sh\tB_SECTION/0", "is not from, to, suite and an optional"),
+                (row % "a_test.sh" + row % "x/a_test.sh", "two suites of one file name"),
+                ("# none\n", "from deliver to execute no suite")):
+            with self.subTest(table=table):
+                write(self.fx.path("scripts/check-handoff.routes.tsv"), table)
+                rc, out = self.check("contract")
+                self.assertEqual(rc, 1, out)
+                self.assertIn(rule, out)
+
+
+class OneLimitTest(unittest.TestCase):
+    """The suites on coordinate's hand-off to /deliver don't share a case's limit."""
+
+    def test_no_case_runs_every_suite_of_the_edge(self):
+        with open(os.path.join(ROOT, "skills", "coordinate", "evals", "evals.json"),
+                  encoding="utf-8") as fh:
+            runs = [c.get("run") for c in json.load(fh)["evals"] if c.get("handoff") == "deliver"]
+        self.assertNotIn("scripts/check-handoff.sh coordinate deliver", runs,
+                         "one case runs all the suites of the hand-off to /deliver, so they "
+                         "share one 300 s limit")
 
 
 DIRECTIVE_BODY = "\n## work\n\nRun `/shirabe:review --koto-leg={{REQ}}:review`.\n"
@@ -464,7 +609,7 @@ class RealTreeTest(unittest.TestCase):
 
     def test_every_skill_passes_and_lists_its_targets(self):
         want = {"deliver": "execute, scope", "execute": "work-on",
-                "coordinate": "deliver, execute, scope, work-on (declared for the templated leg)"}
+                "coordinate": "coordinate, deliver, execute, scope, work-on (declared for the templated leg)"}
         seen = 0
         for skill in sorted(os.listdir(os.path.join(ROOT, "skills"))):
             evals = os.path.join(ROOT, "skills", skill, "evals", "evals.json")
@@ -497,7 +642,12 @@ class RealTreeTest(unittest.TestCase):
                                  "work-on.md` reference in state spawn_and_await of "
                                  "skills/execute/koto-templates/execute.md"])):
             with self.subTest(case=cid):
-                self.edit_evals(skill, lambda e: [c for c in e if c.get("id") != cid])
+                # Every case naming the same target goes, so the target is left
+                # with none: a skill may keep more than one case per target.
+                def drop(e, cid=cid):
+                    target = next(c.get("handoff") for c in e if c.get("id") == cid)
+                    return [c for c in e if c.get("handoff") != target]
+                self.edit_evals(skill, drop)
                 rc, out = self.check_copy(skill)
                 self.assertEqual(rc, 1, out)
                 self.assertIn("has no `grader: script` case naming it in `handoff`", out)
@@ -532,11 +682,11 @@ class RealTreeTest(unittest.TestCase):
 
     def test_a_declared_target_must_take_a_leg(self):
         self.edit_evals("coordinate", lambda e: e + [{
-            "id": 99, "name": "handoff-explore-contract", "grader": "script",
-            "handoff": "explore", "run": "scripts/check-handoff.sh coordinate explore"}])
+            "id": 99, "name": "handoff-plan-contract", "grader": "script",
+            "handoff": "plan", "run": "scripts/check-handoff.sh coordinate plan"}])
         rc, out = self.check_copy("coordinate")
         self.assertEqual(rc, 1, out)
-        self.assertIn("declares `explore` for the templated leg, but skills/explore/SKILL.md "
+        self.assertIn("declares `plan` for the templated leg, but skills/plan/SKILL.md "
                       "doesn't declare --koto-leg", out)
 
     def test_handoff_and_run_agree_on_the_real_cases(self):

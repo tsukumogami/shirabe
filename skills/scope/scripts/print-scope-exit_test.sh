@@ -7,7 +7,7 @@
 # asserts the whole printed block. Covers every terminal in scope.md
 # (done_full_run by mode with and without intent, done_republished,
 # done_executed, done_re_evaluation, done_abandonment, done_cancelled,
-# done_refused, done_error), asserts no terminal ever prints outcome=refused,
+# done_refused, done_error, done_waiting), asserts no terminal ever prints outcome=refused,
 # and that values outside their closed patterns are dropped rather than
 # printed. Through --session, against a stand-in koto, it pins that a session
 # koto removed at its terminal prints its block from the record koto answers
@@ -18,7 +18,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/print-scope-exit.sh"
 
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/print-exit-test.XXXXXX")" || exit 1
 ktg_on_exit 'rm -rf "$T"'
@@ -132,6 +132,16 @@ render done_cancelled '{"outcome":"cancelled","intent":"none","via":"bail"}'
 eq "cancelled" "/scope cancelled: no exit was recorded and nothing was force-materialized
 intent=none" "$OUT"
 
+echo "== waiting =="
+render done_waiting '{"outcome":"waiting","intent":"none","question":"q1-aaaa/000000000001"}'
+eq "a run waiting on its question" "/scope waiting: nothing was written for an exit
+intent=none
+outcome=waiting
+question=q1-aaaa/000000000001
+next=/scope t" "$OUT"
+render done_waiting '{"outcome":"waiting","intent":"none","question":"q1 aaaa; rm -rf /"}'
+case "$OUT" in *question=*) bad "a question outside its pattern is dropped" "$OUT" ;; *) ok "a question outside its pattern is dropped" ;; esac
+
 echo "== refusals and errors =="
 render done_refused '{"outcome":"refused","reason":"upstream-wip","step":"scope:refused","intent":"none","recorded":"","requested":""}'
 eq "an intake refusal" "/scope refused: --upstream resolves under wip/; an upstream must be a durable ROADMAP under docs/roadmaps/.
@@ -202,6 +212,10 @@ if [ "${1:-}" = status ] && [ -f "$STATUS_ANSWERS/${2:-}" ]; then
     cat "$STATUS_ANSWERS/$2"
     exit 0
 fi
+case "${1:-} ${2:-}" in
+    "context exists") [ -f "$STATUS_ANSWERS/fleet-${3:-}" ]; exit ;;
+    "context get") cat "$STATUS_ANSWERS/fleet-${3:-}" 2>/dev/null; exit ;;
+esac
 [ "${1:-}" = status ] && { printf '{"command":"status","error":"workflow '"'"'%s'"'"' not found"}\n' "${2:-}"; exit 2; }
 exit 1
 STUB
@@ -223,6 +237,17 @@ eq "a removed session prints the block a kept one does" "/scope finished: exit=f
 intent=none
 outcome=scoped
 next=/execute docs/plans/PLAN-t.md" "$OUT"
+# With held pull requests on, the command names the fleet, read from the
+# session, so a hand-started /execute finds the pull request /scope published.
+FL=0123456789abcdef0123456789abcdef
+printf '%s' "$FL" >"$T/answers/fleet-scope-t"
+SHIRABE_HELD_PR=on session scope-t
+eq "held on: the /execute command carries the run's fleet" "next=/execute docs/plans/PLAN-t.md --fleet=$FL" "$(grep '^next=' <<<"$OUT")"
+SHIRABE_HELD_PR=off session scope-t
+eq "held off: the /execute command is as before" "next=/execute docs/plans/PLAN-t.md" "$(grep '^next=' <<<"$OUT")"
+rm -f "$T/answers/fleet-scope-t"
+SHIRABE_HELD_PR=on session scope-t
+eq "held on, no fleet id in the session: the command is as before" "next=/execute docs/plans/PLAN-t.md" "$(grep '^next=' <<<"$OUT")"
 session scope-never
 eq "a session that never existed exits 1" "1" "$RC"
 eq "a session that never existed prints no block" "" "$OUT"

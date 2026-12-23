@@ -15,88 +15,106 @@
 #   1. validate --topic against the slug pattern; read the mode from the PLAN's
 #      frontmatter (never from evidence) -- required on a full-run exit
 #   2. refuse a detached HEAD, a branch failing `git check-ref-format --branch`,
-#      a missing `origin`, and the remote's default branch (or main/master)
+#      a missing `origin`, and the remote's default branch (or main/master);
+#      name the branch to push from the work (held-lib.sh held_branch_name,
+#      then held_branch_check): a niwa worktree's local `session/<hex>`
+#      branch is pushed as `docs/<topic>`, with the setting on or off, and
+#      the local branch stays as niwa made it. Any other name the check
+#      refuses stops here with held-lib.sh's next= line on stdout
 #                                                            -> scope:push
-#   3. push with `git push origin HEAD:refs/heads/<branch>` -- never a force
-#      option, never a `+` refspec                           -> scope:push
-#   4. look the PR up through skills/execute/scripts/owned-pr.sh, unchanged,
-#      with --state open, --base <default>, and this run's identity:
+#   3. push with held-lib.sh held_push, `git push origin
+#      HEAD:refs/heads/<branch>` -- never a force option, never a `+`
+#      refspec. A branch origin already has that the fleet's record doesn't
+#      hold (with the setting on, or a record entry the fleet let go), or a
+#      push origin rejects on such a branch, is contested: result=contested,
+#      contested=<branch> and a next= line on stdout, exit 12, nothing
+#      written to the branch. A rejected push on a branch the record holds is
+#      behind: result=behind and a next= line, exit 10       -> scope:push
+#
+# From step 2 on, <branch> is the pushed name: the PR lookup, `gh pr create
+# --head`, the record write and --verify all use it, never `session/`.
+#   4. look the PR up through skills/execute/scripts/held/held-own.sh, with
+#      --state open, --base <default>, and --session when given:
 #        one survivor   reused; with --session, its body is rewritten with
 #                       `gh pr edit --body-file` unless the session's
 #                       published_intent key already equals --intent,
 #                       keeping the live body's Part 1 and the Part 2
 #                       sections the template doesn't write (keep_live,
-#                       below), the record /execute rendered into a
-#                       coordination body (keep_record, below), and any run
-#                       marker line it carries (`run-id.sh carry`)
+#                       below), and with every piece of the toolkit's old
+#                       content dropped (pb_strip, scripts/lib/plain-body.sh)
 #        zero           one `gh pr create --head <branch> --base <default>
-#                       --title <title> --body-file <file>` (a foreign-only
-#                       branch counts as zero), then looked up again
-#        several (3), ambiguous (4), or another run's PR (5)
-#                       scope:pr-create, no write
+#                       --title <title> --body-file <file>`, whose printed URL
+#                       is the PR; with --session it is then written to the
+#                       fleet's record (held/held-record.sh)
+#        several (3), or one the fleet can't tell is its own (5)
+#                       scope:pr-create, no write; on 5, held-own's next=
+#                       line goes to stderr
 #        read fails (2) scope:pr-create, no write
 #
-# The run identity. Every lookup carries --run-id when the script has one:
-# given as --run-id (/deliver's probe passes its own), or read from --session
-# through skills/execute/scripts/run-id.sh get (scope-open.sh minted it). /scope
-# stamps no marker on the PR it opens, so its own PR is matched on owned-pr.sh's
-# login-and-branch fallback; the identity is what keeps a PR another run
-# marked from being reused, edited, or verified. With neither flag (a hand
-# run) the lookups match by login and branch alone.
+# Ownership. The fleet's record decides which PR is the run's, through
+# held-own.sh --session; no body is read for it and none carries a marker.
+# With no --session (a hand run) the lookup has no record, and the setting
+# decides: off matches by login and branch, on can't tell. --run-id is
+# accepted on --verify for one release and not read.
+#
+# Held mode. With the setting on and a session whose held_issue
+# (scripts/held-issue.sh) is in this repository, /scope's setup already took
+# the unit and opened its draft on <branch> (held-take.sh). Before the push:
+# the lookup runs, and finding none is scope:pr-create with a next= line and
+# nothing pushed or created; held-check.sh --pr re-reads the issue, and a
+# lower-numbered claim makes the pull request withdraw (state=withdrawn,
+# yielded_to= and next= on stdout, scope:pr-create, nothing pushed); origin's
+# <branch> is fetched and HEAD rebased onto it unless it already contains it
+# (a conflict is undone, scope:push with a next= line). Then the push as in
+# step 3, and step 4 always reuses: the body, whose Part 1 ends with
+# `Closes #<n>.`, is written with `gh pr edit --body-file`, a multi-pr
+# full-run is marked ready with `gh pr ready`, and `gh pr create` never runs.
+# --verify needs nothing of its own: the held pull request is the one owned
+# open PR on <branch>.
 #
 # Draft or ready (R9): a draft for a single-pr or coordinated full-run and for
 # the re-evaluation and abandonment-forced exits; ready for a multi-pr
 # full-run, which is meant to merge and land the Active PLAN.
 #
-# The body is a fixed template over validated fields only: the slug, exit,
-# outcome, `intent=`, mode, the docs/ artifact paths that exist, and the PLAN's
-# work-item IDs. No free-text state field reaches it. The one text read from a
+# The body is a fixed template over validated fields only: the slug, the
+# docs/ artifact paths that exist, and the PLAN's work-item IDs. No free-text state field reaches it. The one text read from a
 # document is a plan/v2 step plan's step headings, which the body lists as
 # `### Step <N>: <title>` lines (a step has no ID beyond its number). They go
 # inside a fenced code block, with every control character made a space and a
 # fence longer than any backtick run in them, so a title stays literal text:
 # no heading, link, mention or closing keyword in it is live. A coordinated
-# body starts with the fixed coordination-PR declaration prefix and is checked
-# with `shirabe validate --coordination-body` before it is posted.
+# body is plain like every other, and is checked with `shirabe validate
+# --coordination-body` before it is posted.
 #
-# Which of those fields a body carries depends on the repository. The record
-# lines (topic=, exit=, outcome=, intent=, mode=) and the PLAN's own path are
-# the run's records, written only when scripts/pr-workflow-content.sh prints
-# include for the repository. By default the body is one sentence naming the
-# topic, the durable documents under `## Documents`, and the work items. A
-# coordination body is written whole either way, since the merge gate reads
-# its index.
+# No body carries a record line (topic=, exit=, outcome=, intent=, mode=), a
+# declaration, a PR Index or a Merge Order: those values live in the scope
+# session's work/state.md and published_intent. The PLAN's own path is listed
+# only when scripts/pr-workflow-content.sh prints include for the repository.
+# By default the body is one sentence naming the topic, the durable documents
+# under `## Documents`, and the work items.
 #
 # Every body has two parts (references/pr-body-conformance.md, PB2 and PB4):
 # Part 1, one plain sentence naming the topic with no heading, then a bare
 # `---` line, then everything else as Part 2. The squash message is the
-# title and Part 1 (scripts/lib/squash-message.sh), so the record lines and
-# sections never reach it. A rewrite of a reused PR whose live body has a
+# title and Part 1 (scripts/lib/squash-message.sh), so the sections never
+# reach it. A rewrite of a reused PR whose live body has a
 # top-level `---` keeps that body's Part 1 byte for byte in place of the
 # sentence, and carries every `## ` section of its Part 2 whose heading the
 # template never writes (KEEP_OWNED), unchanged, after the template's
 # sections, naming each on stderr. A live Part 1 with no text is not kept.
-# A coordinated full-run rewrite whose live body /execute rendered (cb_parse
-# reads a `run=` line from it) also keeps that record: the live store= and
-# run= lines after the template's run lines, and the live `## PR Index` and
-# `## Merge Order` sections in place of the template's placeholders. A live
-# body cb_parse refuses is scope:pr-create, with no edit.
-# A re-evaluation or abandonment-forced rewrite writes a plain scoping body,
-# which has none of that record, so over a body /execute rendered (the same
-# cb_parse test) it stops at scope:pr-create with no edit and no
-# published_intent write, and the coordination PR is left as it is
-# (refuse_rendered, below); so does one over a live body cb_parse refuses.
+# A rewrite drops the toolkit's old content from a body written before
+# bodies were plain: a run marker, record lines, the coordination
+# declaration, the PR Index and the Merge Order (pb_strip).
 #
-# The intent last published. The body's `intent=` line is text for people; no
-# step reads it back. With --session, a successful publish writes the intent
+# The intent last published. No body carries it. With --session, a successful publish writes the intent
 # it published to the session's context key published_intent, and that key is
 # what both modes compare against:
 #
 #   publish   rewrites a reused PR's body when the key is absent or differs
 #             from --intent. A session without the key (a new run
 #             republishing, or one from before the key existed) always
-#             rewrites: the body is a fixed template and the run marker is
-#             carried, so a rewrite that changes nothing is harmless. With no
+#             rewrites: the body is a fixed template, so a rewrite that
+#             changes nothing is harmless. With no
 #             --session (a hand run) there is no run state to compare, so a
 #             reused PR's body is left as it is.
 #   verify    --expect-intent <v> passes only when the key equals <v>. It
@@ -106,7 +124,7 @@
 # `git rev-parse HEAD`, exactly one owned open PR exists on the branch, and,
 # with --expect-intent, the session's published_intent equals <value>. It
 # makes no GitHub or git write, and no koto context write: given --session, it
-# only reads the session's run identity (run-id.sh get) and published_intent.
+# only reads the session's fleet (through held-own.sh) and published_intent.
 #
 # Usage:
 #   publish-scoping-pr.sh --topic <slug> --exit <full-run|re-evaluation|abandonment-forced>
@@ -118,17 +136,18 @@
 # publish_step when it starts and writes it (scope:push or scope:pr-create)
 # with `koto context add` when it fails. The publish states route on
 # publish_step through non-overridable context-matches gates. In either mode,
-# --session is also where the run identity comes from (run_id, above).
+# --session is also the session held-own.sh reads the fleet from.
 #
 # Output (stdout, key=value lines):
 #   publish:  mode=<mode>, pr=<url> on success; step=<scope:push|scope:pr-create> on failure
 #   verify:   pr=<url> on success
 #
 # Exit codes:
-#   publish:  0 published; 10 scope:push; 11 scope:pr-create; 64 usage;
-#             66 a koto context call failed
+#   publish:  0 published; 10 scope:push; 11 scope:pr-create; 12 scope:push,
+#             contested (the branch is one this fleet can't tell is its own);
+#             64 usage; 66 a koto context call failed
 #   verify:   0 verified; 1 not verified; 2 could not read (published_intent
-#             included); 64 usage; 66 the run identity could not be read
+#             included); 64 usage
 #
 # Requires: bash 3.2+, git, gh, jq; shirabe for a coordinated body; koto with
 # --session.
@@ -136,19 +155,26 @@ set -uo pipefail
 
 PROG=publish-scoping-pr
 HERE=$(cd "$(dirname "$0")" && pwd)
-OWNED="$HERE/../../execute/scripts/owned-pr.sh"
+OWNED="$HERE/../../execute/scripts/held/held-own.sh"
+HELD_RECORD="$HERE/../../execute/scripts/held/held-record.sh"
+HELD_CHECK=${HELD_CHECK_BIN:-"$HERE/../../execute/scripts/held/held-check.sh"}
+HELD_ISSUE_SH="$HERE/../../../scripts/held-issue.sh"
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
+# held_branch_name, held_branch_check and held_push: the branch named from the
+# work, and the push that never forces.
+. "$HERE/../../execute/scripts/held/held-lib.sh"
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 RE_PR_URL='^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*$'
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 RE_RUN_ID='^[0-9a-f]{32}$'
-RUNID="$HERE/../../execute/scripts/run-id.sh"
 # cb_part1, the Part 1 reader squash-message.sh's separator rule is written once for.
 . "$HERE/../../../scripts/lib/coordination-body.sh"
+# pb_strip, which takes the toolkit's old content out of a body on rewrite.
+. "$HERE/../../../scripts/lib/plain-body.sh"
 # The `## ` headings the template writes; a rewrite replaces these and keeps any other.
 KEEP_OWNED='|## Documents|## Artifact Chain|## Work Items|## PR Index|## Merge Order|'
-DECLARATION='> This is a **coordination PR** for a coordinated effort. It is docs-only and'
 
 usage() {
     printf '%s: %s\n' "$PROG" "$1" >&2
@@ -207,20 +233,10 @@ else
     fi
 fi
 
-# resolve_run_id -- the run identity every lookup carries: --run-id as given,
-# else the session's (run-id.sh get; never minted here), else none. Sets OWNED_RUN to the
-# owned-pr.sh arguments.
+# OWNED_RUN -- the held-own.sh arguments that name the run: --session when
+# given. --run-id is accepted and not read.
 OWNED_RUN=()
-resolve_run_id() {
-    if [ -z "$RUN_ID" ] && [ -n "$SESSION" ]; then
-        RUN_ID=$(bash "$RUNID" get "${KOTO_TICK_SESSION:-$SESSION}" </dev/null) || {
-            printf '%s: could not read this run'"'"'s identity\n' "$PROG" >&2
-            exit 66
-        }
-    fi
-    if [ -n "$RUN_ID" ]; then OWNED_RUN=(--run-id "$RUN_ID"); fi
-    return 0
-}
+[ -z "$SESSION" ] || OWNED_RUN=(--session "${KOTO_TICK_SESSION:-$SESSION}")
 
 PLAN="docs/plans/PLAN-${TOPIC}.md"
 SCRATCH=""
@@ -282,9 +298,11 @@ published_intent() {
 if [ "$VERIFY" -eq 1 ]; then
     not_verified() { printf '%s: not verified: %s\n' "$PROG" "$1" >&2; exit 1; }
     unreadable()   { printf '%s: cannot verify: %s\n' "$PROG" "$1" >&2; exit 2; }
-    resolve_run_id
 
-    BRANCH=$(git symbolic-ref --quiet --short HEAD) || not_verified "HEAD is detached"
+    LOCAL=$(git symbolic-ref --quiet --short HEAD) || not_verified "HEAD is detached"
+    # The branch the publish pushed: docs/<topic> from a session/ branch.
+    BRANCH=$(held_branch_name "$TOPIC" "$LOCAL") || unreadable "the pushed branch cannot be named"
+    BRANCH=${BRANCH#branch=}
     git remote get-url origin >/dev/null || not_verified "no origin remote"
     HEAD_SHA=$(git rev-parse HEAD) || unreadable "git rev-parse HEAD failed"
     REMOTE=$(git ls-remote origin "refs/heads/$BRANCH") || unreadable "git ls-remote origin failed"
@@ -298,12 +316,13 @@ if [ "$VERIFY" -eq 1 ]; then
     RC=$?
     case "$RC" in
         0) ;;
-        3|4) not_verified "several owned open PRs on $BRANCH, or an ambiguous lookup (owned-pr.sh exit $RC)" ;;
-        5) not_verified "the PR on $BRANCH was opened by another run" ;;
-        *) unreadable "owned-pr.sh exited $RC" ;;
+        3) not_verified "several owned open PRs on $BRANCH (held-own.sh exit 3)" ;;
+        5) sed -n '/^next=/p' <<<"$URL" >&2
+           not_verified "a PR on $BRANCH this fleet can't tell is its own" ;;
+        *) unreadable "held-own.sh exited $RC" ;;
     esac
     [ -n "$URL" ] || not_verified "no owned open PR on $BRANCH"
-    [[ "$URL" =~ $RE_PR_URL ]] || unreadable "owned-pr.sh printed a URL outside the pattern"
+    [[ "$URL" =~ $RE_PR_URL ]] || unreadable "held-own.sh printed a URL outside the pattern"
     if [ -n "$EXPECT" ]; then
         GOT=$(published_intent) || unreadable "the session's published_intent cannot be read"
         [ -n "$GOT" ] || not_verified "the session records no published_intent; no publish has succeeded in it"
@@ -327,10 +346,11 @@ ctx() { # ctx add|remove <key> [value]
     exit 66
 }
 
-fail() { # fail <step> <message>
+fail() { # fail <step> <message> [<exit>]
     printf '%s: %s\n' "$PROG" "$2" >&2
     ctx add publish_step "$1"
     printf 'step=%s\n' "$1"
+    [ -z "${3:-}" ] || exit "$3"
     case "$1" in
         scope:push) exit 10 ;;
         *) exit 11 ;;
@@ -338,7 +358,6 @@ fail() { # fail <step> <message>
 }
 
 ctx remove publish_step
-resolve_run_id
 
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/publish-scoping-pr.XXXXXX") || fail scope:push "could not make a scratch directory"
 
@@ -367,24 +386,104 @@ DEFAULT=$(default_branch)
 case "$BRANCH" in
     "$DEFAULT"|main|master) fail scope:push "[$BRANCH] is the default branch; /scope never pushes to it" ;;
 esac
+# The branch pushed, named from the work: a session/ branch maps to
+# docs/<topic>, then the name is checked. BRANCH is the pushed name from here
+# on; the local branch is never renamed.
+BRANCH=$(held_branch_name "$TOPIC" "$BRANCH") || fail scope:push "the branch to push cannot be named"
+BRANCH=${BRANCH#branch=}
+if ! CHECK=$(held_branch_check "$BRANCH" "$TOPIC"); then
+    sed -n '/^next=/p' <<<"$CHECK"
+    fail scope:push "[$BRANCH] is not named from the work: it holds a session id or a long hexadecimal run"
+fi
+case "$BRANCH" in
+    "$DEFAULT"|main|master) fail scope:push "[$BRANCH] is the default branch; /scope never pushes to it" ;;
+esac
 
-# 3. the push, skipped when origin already holds HEAD (a re-run after success)
-HEAD_SHA=$(git rev-parse HEAD) || fail scope:push "git rev-parse HEAD failed"
-REMOTE_SHA=$(git ls-remote origin "refs/heads/$BRANCH" | awk 'NR == 1 { print $1 }')
-if [ "$REMOTE_SHA" != "$HEAD_SHA" ]; then
-    git push -q origin "HEAD:refs/heads/$BRANCH" </dev/null >&2 \
-        || fail scope:push "the push of HEAD to origin's $BRANCH failed"
+REPO=$(repo_name) || fail scope:push "the repository name cannot be read"
+# The fleet whose record says which branches it holds; none for a hand run or
+# a session without one.
+FLEET_ID=""
+if [ -n "$SESSION" ]; then
+    FOUT=$(bash "$FLEET_ID_SH" get "${KOTO_TICK_SESSION:-$SESSION}" </dev/null 2>/dev/null)
+    case $? in
+        0) FLEET_ID=${FOUT#fleet_id=} ;;
+        3) ;;
+        *) fail scope:push "the session's fleet id cannot be read" ;;
+    esac
 fi
 
-# 4. the PR
-REPO=$(repo_name) || fail scope:pr-create "the repository name cannot be read"
+# Held mode: the setting on, and the session holds an issue in this
+# repository. /scope's setup took the unit (held-take.sh), so its pull request
+# already exists on BRANCH: it is found, checked, caught up and pushed to, and
+# never created.
+HELD_N=""
+if [ -n "$SESSION" ] && [ "$(bash "$HERE/../../../scripts/held-setting.sh" </dev/null 2>/dev/null)" = held=on ]; then
+    IOUT=$(bash "$HELD_ISSUE_SH" get "${KOTO_TICK_SESSION:-$SESSION}" </dev/null 2>/dev/null)
+    case $? in
+        0) HELD_ISSUE=${IOUT#issue=}
+           [ "${HELD_ISSUE%%#*}" = "$REPO" ] && HELD_N=${HELD_ISSUE##*#} ;;
+        3) ;;
+        *) fail scope:push "the session's held issue cannot be read" ;;
+    esac
+fi
 
-OUTCOME=""
-case "$EXIT" in
-    full-run) if [ "$MODE" = multi-pr ]; then OUTCOME=handed-off-multi-pr; else OUTCOME=scoped; fi ;;
-    re-evaluation) OUTCOME=re-evaluation ;;
-    abandonment-forced) OUTCOME=abandonment ;;
+lookup() {
+    URL=$(bash "$OWNED" --repo "$REPO" --head "$BRANCH" --state open --base "$DEFAULT" ${OWNED_RUN[@]+"${OWNED_RUN[@]}"} </dev/null)
+    LRC=$?
+}
+
+if [ -n "$HELD_N" ]; then
+    lookup
+    case "$LRC" in
+        0) ;;
+        3) fail scope:pr-create "several owned open PRs on $BRANCH (held-own.sh exit 3); refusing to pick one" ;;
+        5) sed -n '/^next=/p' <<<"$URL" >&2
+           fail scope:pr-create "a PR on $BRANCH this fleet can't tell is its own; a person closes or adopts it, and nothing was written" ;;
+        *) fail scope:pr-create "the owned-PR lookup failed (held-own.sh exit $LRC)" ;;
+    esac
+    if [ -z "$URL" ]; then
+        printf 'next=take the unit again at /scope'"'"'s setup, so its pull request on %s is in the fleet'"'"'s record, then publish again\n' "$BRANCH"
+        fail scope:pr-create "the held pull request on $BRANCH is not in the fleet's record; nothing was pushed or created"
+    fi
+    [[ "$URL" =~ $RE_PR_URL ]] || fail scope:pr-create "held-own.sh printed a URL outside the pattern"
+    HELD_PR="$REPO#${URL##*/}"
+    # Still this unit's: a lower-numbered claim makes it withdraw before any push.
+    COUT=$(bash "$HELD_CHECK" --pr "$HELD_PR" --session "${KOTO_TICK_SESSION:-$SESSION}" </dev/null)
+    case $? in
+        0) ;;
+        4) sed -n -E '/^(state|yielded_to|next)=/p' <<<"$COUT"
+           fail scope:pr-create "$HELD_PR yielded the unit to a lower-numbered claim; nothing was pushed" ;;
+        *) sed -n '/^next=/p' <<<"$COUT"
+           fail scope:pr-create "the held pull request $HELD_PR could not be checked; nothing was pushed" ;;
+    esac
+    # Catch up with origin's branch (the start commit, or a push from another
+    # session of the fleet) before pushing; a conflict stops with nothing pushed.
+    if git fetch -q origin "refs/heads/$BRANCH" </dev/null; then
+        if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            if ! git rebase -q FETCH_HEAD </dev/null >&2; then
+                git rebase --abort >/dev/null 2>&1 || true
+                printf 'next=rebase this branch onto origin'"'"'s %s by hand, resolve the conflict, then publish again\n' "$BRANCH"
+                fail scope:push "this branch conflicts with origin's $BRANCH; the rebase was undone and nothing was pushed"
+            fi
+        fi
+    else
+        fail scope:push "origin's $BRANCH could not be fetched"
+    fi
+fi
+
+# 3. the push: held_push skips it when origin already holds HEAD (a re-run
+# after success), and never forces.
+PUSH_OUT=$(held_push "$BRANCH" "$REPO" "$FLEET_ID")
+case $? in
+    0) ;;
+    3) sed -n -E '/^(result|contested|next)=/p' <<<"$PUSH_OUT"
+       fail scope:push "origin's $BRANCH is a branch this fleet can't tell is its own; nothing was pushed" 12 ;;
+    5) sed -n -E '/^(result|next)=/p' <<<"$PUSH_OUT"
+       fail scope:push "origin's $BRANCH has commits HEAD lacks; nothing was forced" ;;
+    *) fail scope:push "the push of HEAD to origin's $BRANCH failed" ;;
 esac
+
+# 4. the PR
 
 DRAFT=1
 [ "$EXIT" = full-run ] && [ "$MODE" = multi-pr ] && DRAFT=0
@@ -442,11 +541,10 @@ render_steps() {
 render_body() {
     local f="$1" p ids records=1 coord=0
     [ "$MODE" = coordinated ] && [ "$EXIT" = full-run ] && coord=1
-    # The run's record (the topic=/exit=/outcome=/intent=/mode= lines and the
-    # PLAN's path, a file deleted when the work completes) is written only for a
-    # repository that opts in to workflow content. A coordination body keeps
-    # its record whatever the switch says: the merge gate reads its index.
-    [ "$coord" = 1 ] || [ "$CONTENT" = include ] || records=0
+    # The PLAN's path, a file deleted when the work completes, is listed only
+    # for a repository that opts in to workflow content. No body carries a
+    # record line, a declaration, a PR Index or a Merge Order.
+    [ "$CONTENT" = include ] || records=0
     {
         # Part 1, the squash message's body: one plain sentence, no heading.
         if [ "$coord" = 1 ]; then
@@ -458,25 +556,12 @@ render_body() {
                 *) printf 'The scoping documents for %s, which was abandoned.\n\n' "$TOPIC" ;;
             esac
         fi
+        # A held pull request closes its issue, so Part 1 ends with the line.
+        [ -z "$HELD_N" ] || printf 'Closes #%s.\n\n' "$HELD_N"
         printf -- '---\n\n'
-        if [ "$coord" = 1 ]; then
-            printf '# Coordination PR: %s\n\n' "$TOPIC"
-            printf '%s\n' "$DECLARATION"
-            printf '> merges **last**, once every indexed PR has merged and finalization is\n'
-            printf '> complete. See `references/coordination-strategy.md`.\n\n'
-        elif [ "$records" = 1 ]; then
-            printf '# /scope: %s\n\n' "$TOPIC"
-        fi
-        if [ "$records" = 1 ]; then
-            printf 'topic=%s\n' "$TOPIC"
-            printf 'exit=%s\n' "$EXIT"
-            printf 'outcome=%s\n' "$OUTCOME"
-            printf 'intent=%s\n' "$INTENT"
-            printf 'mode=%s\n\n' "${MODE:-none}"
-            printf '## Artifact Chain\n\n'
-        else
-            printf '## Documents\n\n'
-        fi
+        # The heading goes above the documents the checkout holds. A held pull
+        # request leaves it out when there are none (each was folded into
+        # another and removed).
         for p in "docs/briefs/BRIEF-${TOPIC}.md" "docs/prds/PRD-${TOPIC}.md" \
                  "docs/designs/DESIGN-${TOPIC}.md" "docs/designs/current/DESIGN-${TOPIC}.md" \
                  "docs/plans/PLAN-${TOPIC}.md"; do
@@ -484,10 +569,18 @@ render_body() {
             [ "$EXIT" = abandonment-forced ] && [ "$p" = "$PLAN" ] && continue
             [ "$records" = 0 ] && [ "$p" = "$PLAN" ] && continue
             [ -f "$p" ] && printf -- '- %s\n' "$p"
-        done
+        done >"$f.docs"
         for p in docs/decisions/DECISION-*-"${TOPIC}"-*.md; do
             [ -f "$p" ] && printf -- '- %s\n' "$p"
-        done
+        done >>"$f.docs"
+        if [ -s "$f.docs" ] || [ -z "$HELD_N" ]; then
+            if [ "$records" = 1 ]; then
+                printf '## Artifact Chain\n\n'
+            else
+                printf '## Documents\n\n'
+            fi
+            cat "$f.docs"
+        fi
         if [ -f "$PLAN" ] && [ "$EXIT" != abandonment-forced ]; then
             # Issue numbers from the Implementation Issues table (the first
             # cell of each row), else the outline IDs.
@@ -508,12 +601,6 @@ render_body() {
                 printf '\n## Work Items\n\n'
                 printf '%s\n' "$ids" | sed 's/^/- /'
             fi
-        fi
-        if [ "$MODE" = coordinated ] && [ "$EXIT" = full-run ]; then
-            printf '\n## PR Index\n\nNo node PR is open yet; /execute opens one per PR node.\n\n'
-            printf '## Merge Order\n\n```merge-order\n'
-            printf "# /execute renders the PLAN's merge order here (PR and gate nodes, one per line).\n"
-            printf '```\n'
         fi
     } >"$f"
     check_coord_body "$f"
@@ -584,134 +671,71 @@ keep_live() {
     return 0
 }
 
-# keep_record <live> <new> -- on a coordinated full-run rewrite whose live body
-# /execute rendered (cb_parse reads a run from it; only a render writes run=,
-# below a top-level `---`), keep that record in the template's <new>: the live
-# store= and run= lines after the template's run lines, and the live
-# `## PR Index` and `## Merge Order` sections, byte for byte, in place of the
-# template's, each only when the live body has it. Any other body leaves <new>
-# as it is. Returns 1 when cb_parse refuses the live body, so a record the
-# rewrite can't read is never overwritten. A run marker inside a kept section
-# is left to `run-id.sh carry`, which drops it and appends the live one.
-keep_record() {
-    local live="$1" new="$2" parsed run store
-    [ "$MODE" = coordinated ] && [ "$EXIT" = full-run ] || return 0
-    parsed=$(cb_parse "$live") || return 1
-    run=$(printf '%s' "$parsed" | jq -r '.run // empty') || return 1
-    [ -n "$run" ] || return 0
-    store=$(printf '%s' "$parsed" | jq -r '.store // empty') || return 1
-    LC_ALL=C awk -v run="$run" -v store="$store" '
-        { line = $0; sub(/\r$/, "", line) }
-        # The live body: each kept section below its separator, heading to
-        # its last non-blank line.
-        FNR == NR {
-            if (!lsep) {
-                if (line ~ /^[ \t]*```/) lf = !lf
-                else if (!lf && line ~ /^[ \t]*---[ \t]*$/) { lsep = 1; lf = 0 }
-                next
-            }
-            if (line ~ /^[ \t]*```/) lf = !lf
-            else if (!lf && line ~ /^## /) {
-                h = line; sub(/[ \t]+$/, "", h)
-                cur = ((h == "## PR Index" || h == "## Merge Order") && !(h in n)) ? h : ""
-            }
-            if (cur != "") { buf[cur, ++n[cur]] = $0; if (line ~ /[^ \t]/) last[cur] = n[cur] }
-            next
-        }
-        # The template: the run lines after mode=, a kept section in place of its own.
-        !sep {
-            if (line ~ /^[ \t]*```/) f = !f
-            else if (!f && line ~ /^[ \t]*---[ \t]*$/) { sep = 1; f = 0 }
-            print; next
-        }
-        line ~ /^[ \t]*```/ { f = !f; if (!skip) print; next }
-        !f && line ~ /^## / {
-            heading = 1
-            if (skip) { print ""; skip = 0 }
-            h = line; sub(/[ \t]+$/, "", h)
-            if (h in n) { for (i = 1; i <= last[h]; i++) print buf[h, i]; skip = 1; next }
-        }
-        skip { next }
-        { print }
-        !heading && !added && line ~ /^mode=/ {
-            if (store != "") print "store=" store
-            print "run=" run
-            added = 1
-        }
-    ' "$live" "$new" >"$new.record" || return 1
-    mv -f "$new.record" "$new" || return 1
-    printf '%s: kept the rendered record of the live body: its store= and run= lines, and its PR Index and Merge Order where it has them\n' "$PROG" >&2
-    return 0
-}
-
-# refuse_rendered <live> -- on a re-evaluation or abandonment-forced rewrite,
-# stop at scope:pr-create when the live body is one /execute rendered
-# (cb_parse reads a run from it, keep_record's test) or one cb_parse refuses.
-# Those exits write a plain scoping body, with no declaration, run lines, PR
-# Index or Merge Order, so the rewrite would drop the record; the PR is left
-# as it is. A full-run exit, and a live body with no run, return 0.
-refuse_rendered() {
-    local parsed run
-    [ "$EXIT" = full-run ] && return 0
-    parsed=$(cb_parse "$1") \
-        || fail scope:pr-create "the live body can't be read as a coordination body, so the $EXIT publish leaves the PR as it is"
-    run=$(printf '%s' "$parsed" | jq -r '.run // empty') \
-        || fail scope:pr-create "the live body's run can't be read, so the $EXIT publish leaves the PR as it is"
-    [ -z "$run" ] \
-        || fail scope:pr-create "the PR is a coordination PR /execute rendered, which the $EXIT body would rewrite as a plain scoping body; it is left as it is"
-}
 
 BODY="$SCRATCH/body.md"
 render_body "$BODY"
 
-lookup() {
-    URL=$(bash "$OWNED" --repo "$REPO" --head "$BRANCH" --state open --base "$DEFAULT" ${OWNED_RUN[@]+"${OWNED_RUN[@]}"} </dev/null)
-    LRC=$?
-}
-
-lookup
-case "$LRC" in
-    0) ;;
-    3|4) fail scope:pr-create "several owned open PRs on $BRANCH, or an ambiguous lookup (owned-pr.sh exit $LRC); refusing to pick one" ;;
-    5) fail scope:pr-create "the PR on $BRANCH was opened by another run; not reusing it" ;;
-    *) fail scope:pr-create "the owned-PR lookup failed (owned-pr.sh exit $LRC)" ;;
-esac
+# Held mode looked its pull request up before the push; any other run looks now.
+if [ -z "$HELD_N" ]; then
+    lookup
+    case "$LRC" in
+        0) ;;
+        3) fail scope:pr-create "several owned open PRs on $BRANCH (held-own.sh exit 3); refusing to pick one" ;;
+        5) sed -n '/^next=/p' <<<"$URL" >&2
+           fail scope:pr-create "a PR on $BRANCH this fleet can't tell is its own; a person closes or adopts it, and nothing was written" ;;
+        *) fail scope:pr-create "the owned-PR lookup failed (held-own.sh exit $LRC)" ;;
+    esac
+fi
 
 if [ -n "$URL" ]; then
-    [[ "$URL" =~ $RE_PR_URL ]] || fail scope:pr-create "owned-pr.sh printed a URL outside the pattern"
+    [[ "$URL" =~ $RE_PR_URL ]] || fail scope:pr-create "held-own.sh printed a URL outside the pattern"
     LAST=$(published_intent) || fail scope:pr-create "the session's published_intent cannot be read"
     # No --session: no run state to compare against, so the PR is reused as is.
     if [ -n "$SESSION" ] && [ "$LAST" != "$INTENT" ]; then
-        # A full-body rewrite keeps the live Part 1, the Part 2 sections the
-        # template doesn't write, a record /execute rendered, and whatever run
-        # marker the live body carries.
+        # A full-body rewrite keeps the live Part 1 and the Part 2 sections the
+        # template doesn't write, and drops the toolkit's old content: a run
+        # marker, record lines, a declaration, a PR Index, a Merge Order.
         gh pr view "$URL" --json body --jq .body </dev/null > "$SCRATCH/live-body.md" \
             || fail scope:pr-create "the owned PR's body cannot be read"
-        refuse_rendered "$SCRATCH/live-body.md"
-        keep_record "$SCRATCH/live-body.md" "$BODY" \
-            || fail scope:pr-create "the live coordination body's record cannot be read or kept; the PR is left as it is"
         keep_live "$SCRATCH/live-body.md" "$BODY" \
             || fail scope:pr-create "could not keep the PR's Part 1 and sections in the new body"
+        pb_strip "$BODY" || fail scope:pr-create "could not take the old record out of the new body"
         check_coord_body "$BODY"
-        bash "$RUNID" carry "$SCRATCH/live-body.md" "$BODY" </dev/null \
-            || fail scope:pr-create "could not carry the PR's run marker into the new body"
         gh pr edit "$URL" --body-file "$BODY" </dev/null >&2 \
             || fail scope:pr-create "gh pr edit --body-file failed"
     fi
-else
-    if [ "$DRAFT" -eq 1 ]; then
-        gh pr create --repo "$REPO" --draft --head "$BRANCH" --base "$DEFAULT" \
-            --title "$TITLE" --body-file "$BODY" </dev/null >&2 \
-            || fail scope:pr-create "gh pr create failed"
-    else
-        gh pr create --repo "$REPO" --head "$BRANCH" --base "$DEFAULT" \
-            --title "$TITLE" --body-file "$BODY" </dev/null >&2 \
-            || fail scope:pr-create "gh pr create failed"
+    # A held pull request opens with its issue's title, which can't be the
+    # squash commit's subject. It gets this run's, unless the live title is a
+    # Conventional Commits one already: /execute's or a person's.
+    if [ -n "$HELD_N" ]; then
+        LIVE_TITLE=$(gh pr view "$URL" --json title --jq .title </dev/null) \
+            || fail scope:pr-create "the held pull request's title cannot be read"
+        if ! hl_conventional_title "$LIVE_TITLE"; then
+            gh pr edit "$URL" --title "$TITLE" </dev/null >&2 \
+                || fail scope:pr-create "gh pr edit --title failed"
+        fi
     fi
-    lookup
-    [ "$LRC" -eq 0 ] && [ -n "$URL" ] \
-        || fail scope:pr-create "the created PR is not found as the one owned open PR on $BRANCH"
-    [[ "$URL" =~ $RE_PR_URL ]] || fail scope:pr-create "owned-pr.sh printed a URL outside the pattern"
+    # A held pull request opened as a draft; a multi-pr full-run is meant to
+    # merge, so it is marked ready.
+    if [ -n "$HELD_N" ] && [ "$DRAFT" -eq 0 ]; then
+        gh pr ready "$URL" </dev/null >&2 || fail scope:pr-create "gh pr ready failed"
+    fi
+else
+    DRAFT_FLAG=()
+    [ "$DRAFT" -eq 1 ] && DRAFT_FLAG=(--draft)
+    CREATED=$(gh pr create --repo "$REPO" ${DRAFT_FLAG[@]+"${DRAFT_FLAG[@]}"} --head "$BRANCH" --base "$DEFAULT" \
+        --title "$TITLE" --body-file "$BODY" </dev/null) \
+        || fail scope:pr-create "gh pr create failed"
+    printf '%s\n' "$CREATED" >&2
+    URL=$(grep -E "$RE_PR_URL" <<<"$CREATED" | tail -1)
+    [[ "$URL" =~ $RE_PR_URL ]] || fail scope:pr-create "gh pr create printed no PR URL"
+    # The new PR is the fleet's: written to its record right after the
+    # create. A hand run, with no session, has no record to write.
+    if [ -n "$SESSION" ]; then
+        bash "$HELD_RECORD" --repo "$REPO" --pr "$URL" --branch "$BRANCH" \
+            --session "${KOTO_TICK_SESSION:-$SESSION}" </dev/null >&2 \
+            || fail scope:pr-create "the new PR $URL could not be written to the fleet's record"
+    fi
 fi
 
 # The PR now carries this run's intent; record it as the intent last published.

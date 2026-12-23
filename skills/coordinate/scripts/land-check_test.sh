@@ -19,15 +19,22 @@
 # report's; a failing, malformed or too-small one is unready; with no round,
 # no bound child or a request this host doesn't hold, the report's round is
 # read, and a table in the body is still no-evidence; a request or holdings
-# read that fails is exit 2. The reviewed head:
+# read that fails is exit 2. The round's level: a code round (light,
+# standard, full or none) still needs three seats; a document jury's round
+# needs its jury's size (design 2, brief 1, PRD 3), lands only on documents
+# of its kind (case-folded, added or modified, a regular file at the head),
+# and is level-mismatch for a code path, another kind, a symlink, a rename, a
+# mode change, a removal or a nested path; an unknown jury is
+# malformed:level; a file list or listing that fails or can't settle a file
+# is exit 2. The reviewed head:
 # fresh one main merge-in behind; stale for a file main didn't touch, a
 # non-merge commit, a second parent not on main, more than ten merge-ins, a
 # comparison at the 300-file limit; a failed read (exit 2). The body: failing
 # PR-body checks, and a Part 1 the message builder refuses.
 #
 # Covers: each token; a head that moved before or during the re-read; the
-# posture's narrowing both ways (a start deny isn't widened by a permit now,
-# a start permit is narrowed by a deny now); an unread posture that becomes
+# posture read fresh deciding both ways (a start deny is lifted by a permit
+# now, a start permit is narrowed by a deny now); an unread posture that becomes
 # permit only when posture_ask's latest evidence reads merge: permitted and a
 # Reversals row from the human about the posture, dated at or after it, is in
 # the record (Reversals prose alone never widens it); a missing,
@@ -60,7 +67,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/land-check-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'
 . "$HERE/testdata/board/helpers.sh"
@@ -81,7 +88,7 @@ scenario() {
     bt_verified "$S" 12 "$H"
     bt_enter "$S" land
     printf '%s\n' "$2" > "$BT_STATE/posture"
-    rm -f "$BT_STATE/posture.rc"
+    rm -f "$BT_STATE/posture.rc" "$BT_STATE/posture.json"
     bt_board complete-board
     bt_prview "${3:-CLEAN}"
     bt_record_body '[]'
@@ -112,9 +119,115 @@ jq -c --arg m "$MOVED" '.object.sha = $m' "$GH_BOARD_DIR/ref.out" > "$T/r" && mv
 eq "a push landing during the re-read is moved" "moved 12 $H $MOVED" "$(token)"
 grep -q 'pr view' "$GH_BOARD_DIR/calls" && bad "a moved head reads nothing after the head" || ok "a moved head reads nothing after the head"
 
-echo "== the posture only narrows =="
+echo "== a reservation read while the grant lookup didn't run =="
+CONFIRM_NOW="readable merge:confirm close:confirm teardown:confirm release:confirm"
+landpl() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r '.posture_lookup // "none"'; }
+scenario "$PERMIT" "$CONFIRM_NOW"
+echo '{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set and KOTO_ANCHOR names no agent session"}}' > "$BT_STATE/posture.json"
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+eq "a confirm read with the lookup skipped is still confirm" "confirm 12 $H" "${OUT% sealed:*}"
+eq "  ... and coord/land.json says the lookup was skipped" skipped "$(landpl)"
+bt_capture "$S" LAND "$OUT"
+MOE=$(bash "$PS/merge-order-entry.sh" --session "$S" --repo acme/widgets 2>"$T/moe.err")
+case "$MOE" in
+    *"the merge is behind your confirmation; the coordinator's grant lookup was skipped, so this may not be a real reservation"*)
+        ok "  ... and the hand-over block tells the person the lookup was skipped" ;;
+    *) bad "  ... and the hand-over block tells the person the lookup was skipped" "$MOE $(cat "$T/moe.err")" ;;
+esac
+scenario "$PERMIT" "$CONFIRM_NOW"
+echo '{"grant_check":{"lookup":"failed","why":"niwa authority check exited non-zero or ran past its bound"}}' > "$BT_STATE/posture.json"
+rm -f "$BT_STATE/posture.calls"
+token >/dev/null
+eq "a confirm read with the lookup failed says it failed" failed "$(landpl)"
+eq "  ... and the read goes on the authority entries as unreadable, with no second read" "unreadable|1" \
+    "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r .kind)|$(wc -l < "$BT_STATE/posture.calls" | tr -d ' ')"
+scenario "$PERMIT" "$CONFIRM_NOW"
+echo '{"grant_check":{"lookup":"skipped","why":"no niwa on PATH or in NIWA_BIN","niwa":"absent"}}' > "$BT_STATE/posture.json"
+token >/dev/null
+eq "with niwa absent there is no lookup to report" none "$(landpl)"
+scenario "$PERMIT" "$CONFIRM_NOW"
+echo '{"grant_check":{"lookup":"answered","state":"not-dispatched"}}' > "$BT_STATE/posture.json"
+token >/dev/null
+eq "an answered lookup adds nothing" none "$(landpl)"
+scenario "$PERMIT" "$PERMIT"
+echo '{"grant_check":{"lookup":"skipped","why":"CLAUDE_CODE_SESSION_ID is not set and KOTO_ANCHOR names no agent session"}}' > "$BT_STATE/posture.json"
+token >/dev/null
+eq "a permitted merge says nothing about the lookup" none "$(landpl)"
+
+echo "== the hand-over names what held the merge =="
+# The posture here is the real posture-read.sh, reading a niwa double for a
+# session bound with merge-pr, close-issue and cut-release at level
+# autonomous; its token and detail stand in for the land step's fresh read.
+GW="$T/gate-ws"; GI="$GW/inst"
+mkdir -p "$GW/.niwa" "$GI/.niwa" "$GI/.claude" "$T/niwa-double"
+: > "$GW/.niwa/workspace.toml"; printf '{}' > "$GI/.niwa/instance.json"
+cat > "$T/niwa-double/niwa" <<EOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$T/niwa-double/calls"
+cat "$T/niwa-double/answer.json"
+EOF
+chmod +x "$T/niwa-double/niwa"
+niwa_answer() { # niwa_answer <jq patch>: the bound answer with the patch applied
+    jq -nc '{schema: "niwa.authority.check/v1", state: "bound", binding: "mapping", dispatch_id: "dispatch-under-test",
+             grant: [("merge-pr", "close-issue", "cut-release") | {authority: ., sources: ["dispatch"]}],
+             level: "autonomous", points: [("merge-pr", "close-issue", "cut-release") | {point: ., decider: "session", author_exclusion: "off"}]}' \
+        | jq -c "$1" > "$T/niwa-double/answer.json"
+}
+# real_read: the real reader's token and detail, as the land step's read.
+real_read() {
+    CLAUDE_CODE_SESSION_ID=session-under-test PATH="$T/niwa-double:$PATH" bash "$HERE/posture-read.sh" \
+        --instance-root "$GI" --workspace-root "$GW" --no-seal --detail "$BT_STATE/posture.json" > "$BT_STATE/posture" 2>"$T/pr.err"
+}
+moe() { bash "$PS/merge-order-entry.sh" --session "$S" --repo acme/widgets 2>"$T/moe.err" | head -1; }
+PR12="**[#12](https://github.com/acme/widgets/pull/12)**"
+
+scenario "$PERMIT" "$PERMIT"
+niwa_answer '(.points[] | select(.point == "merge-pr")) |= (.refused = true | .decider = "person" | .author_exclusion = "on" | .source = "pr-merge is mapped to deny"
+    | .operations = [{operation: "pr-merge", refused: true, source: "[gate.operations] pr-merge", reason: "pr-merge is mapped to deny"}])'
+rm -f "$T/niwa-double/calls"
+real_read
+eq "the real read of a refused pr-merge prints merge:deny" "readable merge:deny close:permit teardown:confirm release:permit" "$(cat "$BT_STATE/posture")"
+: > "$GH_BOARD_DIR/calls"
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+eq "  ... and the land check prints deny" "deny 12 $H" "${OUT% sealed:*}"
+eq "  ... with the read's why and source in coord/land.json" \
+    "gate-table|gate table denies pr-merge: [gate.operations] pr-merge, pr-merge is mapped to deny" \
+    "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r '.posture | "\(.source)|\(.why)"')"
+bt_capture "$S" LAND "$OUT"
+eq "  ... and the hand-over block names the gate table and its entry" \
+    "$PR12, ready; held by the gate table: gate table denies pr-merge: [gate.operations] pr-merge, pr-merge is mapped to deny" "$(moe)"
+grep -q 'pr merge' "$GH_BOARD_DIR/calls" && bad "  ... with no gh pr merge call" "$(grep 'pr merge' "$GH_BOARD_DIR/calls")" \
+    || ok "  ... with no gh pr merge call"
+eq "  ... and one niwa authority check for the read" 1 "$(wc -l < "$T/niwa-double/calls" | tr -d ' ')"
+
+scenario "$PERMIT" "$PERMIT"
+niwa_answer '.grant = [{authority: "close-issue", sources: ["dispatch"]}]'
+real_read
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+bt_capture "$S" LAND "$OUT"
+eq "a merge the grant doesn't hold names what the grant holds and needs merge-pr" \
+    "$PR12, ready; held by the grant: the grant holds close-issue; needs merge-pr" "$(moe)"
+
+scenario "$PERMIT" "$PERMIT"
+niwa_answer '.'
+printf '{"permissions":{"deny":["Bash(gh pr merge:*)"]}}' > "$GI/.claude/settings.json"
+real_read
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+bt_capture "$S" LAND "$OUT"
+eq "a merge a deny rule holds names the rule" \
+    "$PR12, ready; held by a workspace rule: deny Bash(gh pr merge:*)" "$(moe)"
+rm -f "$GI/.claude/settings.json"
+
+scenario "$PERMIT" "readable merge:deny close:permit teardown:permit release:permit"
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+bt_capture "$S" LAND "$OUT"
+eq "a detail with no merge step keeps the plain wording" "$PR12, ready; the workspace reserves the merge for you" "$(moe)"
+
+echo "== the fresh read decides =="
 scenario "readable merge:deny close:permit teardown:permit release:permit" "$PERMIT"
-eq "a start deny isn't widened by a permit now" "deny 12 $H" "$(token)"
+eq "a start deny is lifted by a permit now (a grant added since)" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "readable merge:deny close:permit teardown:permit release:permit"
+eq "a start permit is narrowed by a deny now (a grant withdrawn since)" "deny 12 $H" "$(token)"
 scenario "readable merge:confirm close:permit teardown:permit release:permit" "unread merge:unread close:permit teardown:permit release:permit"
 eq "a start confirm stays confirm when the re-read is unread" "confirm 12 $H" "$(token)"
 scenario "$PERMIT" "unread merge:unread close:unread teardown:unread release:unread"
@@ -234,6 +347,108 @@ bash "$CL" check --session "$S" --state land --sealed "$OUT" >/dev/null 2>&1 \
         "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r .message)" \
     || bad "  ... the sealed deny token checks"
 eq "  ... and the changed files" '["skills/x.sh"]' "$("$KOTO_BIN" context get "$S" coord/land.json | jq -c .files)"
+
+echo "== the round's level: code rounds keep three seats =="
+# leveled <level|""> <seats>: a passing round of the first <seats> seats at
+# the head, with that level (none for "").
+leveled() { bt_round | jq -c --arg l "$1" --argjson n "$2" '.seats |= .[0:$n] | if $l == "" then . else .level = $l end'; }
+evlevel() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r '.evidence.level // ""'; }
+for c in light:1 standard:2 full:2 :2; do
+    scenario "$PERMIT" "$PERMIT"
+    reported "$(leveled "${c%:*}" "${c#*:}")"
+    eq "a ${c#*:}-seat round at level [${c%:*}] is unready" "unready 12 $H" "$(token)"
+    eq "  ... for too-few-seats" too-few-seats "$(reason)"
+done
+scenario "$PERMIT" "$PERMIT"
+reported "$(leveled light 3)"
+eq "a three-seat all-pass light round gets past step 4" "permit 12 $H" "$(token)"
+eq "  ... and coord/land.json's evidence carries its level" light "$(evlevel)"
+
+echo "== the round's level: document juries =="
+# prfiles <path:status>...: pull request #12's file list, as the REST read
+# returns it.
+prfiles() {
+    printf '%s\n' "$@" | jq -Rsc '[split("\n")[] | select(. != "") | split(":")
+        | {filename: .[0], status: .[1], additions: 1, deletions: 0}]' > "$GH_BOARD_DIR/files.out"
+}
+# listing <dir> <path:type>...: the head's listing of <dir>.
+listing() {
+    local d=$1
+    shift
+    printf '%s\n' "$@" | jq -Rsc '[split("\n")[] | select(. != "") | split(":")
+        | {name: (.[0] | split("/") | last), path: .[0], type: .[1]}]' \
+        > "$GH_BOARD_DIR/contents-$H-$(printf '%s' "$d" | sed 's#/#__#g').out"
+}
+# jury <level> <seats>: a fresh run whose worker reported a passing jury round.
+jury() { scenario "$PERMIT" "$PERMIT"; reported "$(leveled "$1" "$2")"; }
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+listing docs/designs docs/designs/DESIGN-bar.md:file docs/designs/DESIGN-foo.md:file
+eq "a two-seat jury:design round on a design document reaches freshness and lands" "permit 12 $H" "$(token)"
+eq "  ... matching DESIGN-foo.md case-folded, with freshness checked" fresh "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r .freshness)"
+eq "  ... and coord/land.json's evidence carries jury:design" jury:design "$(evlevel)"
+jury jury:brief 1
+prfiles docs/briefs/BRIEF-foo.md:added
+listing docs/briefs docs/briefs/BRIEF-foo.md:file
+eq "a one-seat jury:brief round on a new brief passes step 4" "permit 12 $H" "$(token)"
+jury jury:prd 3
+prfiles docs/prds/PRD-foo.md:modified
+listing docs/prds docs/prds/PRD-foo.md:file
+eq "a three-seat jury:prd round on a PRD passes step 4" "permit 12 $H" "$(token)"
+jury jury:prd 2
+prfiles docs/prds/PRD-foo.md:modified
+eq "a two-seat jury:prd round is too-few-seats" too-few-seats "$(token >/dev/null; reason)"
+jury jury:design 1
+prfiles docs/designs/DESIGN-foo.md:modified
+eq "a one-seat jury:design round is too-few-seats" too-few-seats "$(token >/dev/null; reason)"
+jury jury:plan 2
+prfiles docs/plans/PLAN-foo.md:modified
+eq "a two-seat jury the table doesn't name (jury:plan) is unready" "unready 12 $H" "$(token)"
+eq "  ... for malformed:level, before any seat count" malformed:level "$(reason)"
+
+echo "== the round's level: level-mismatch =="
+# mismatch <label> <level> <seats> <listing-dir|-> <listing-entry> <path:status>...
+mismatch() {
+    local label=$1 lv=$2 n=$3 d=$4 e=$5
+    shift 5
+    jury "$lv" "$n"
+    prfiles "$@"
+    [ "$d" = - ] || listing "$d" "$e"
+    eq "$label is unready" "unready 12 $H" "$(token)"
+    eq "  ... for level-mismatch" level-mismatch "$(reason)"
+}
+mismatch "a jury:design round that also changes scripts/foo.sh" jury:design 2 docs/designs docs/designs/DESIGN-foo.md:file \
+    docs/designs/DESIGN-foo.md:modified scripts/foo.sh:modified
+eq "  ... naming the file in coord/land.json" "scripts/foo.sh (modified)" "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r .level_mismatch)"
+mismatch "a jury:brief round changing a design document" jury:brief 1 - - docs/designs/DESIGN-foo.md:modified
+mismatch "a jury:brief round whose BRIEF-foo.md is a symlink (mode 120000)" jury:brief 1 docs/briefs docs/briefs/BRIEF-foo.md:symlink \
+    docs/briefs/BRIEF-foo.md:added
+mismatch "a jury:design round renaming DESIGN-a.md to DESIGN-b.md" jury:design 2 - - docs/designs/DESIGN-b.md:renamed
+mismatch "a jury:design round whose design document only changes mode" jury:design 2 - - docs/designs/DESIGN-foo.md:changed
+mismatch "a jury:design round removing a design document" jury:design 2 - - docs/designs/DESIGN-foo.md:removed
+mismatch "a jury:design round on a design one directory down" jury:design 2 - - docs/designs/current/DESIGN-foo.md:modified
+
+echo "== the round's level: reads that can't settle the documents =="
+# lcexit: land-check's exit status, its token discarded.
+lcexit() { bash "$LC" --session "$S" --repo acme/widgets >/dev/null 2>"$T/err"; echo $?; }
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+echo 'HTTP 502: Bad Gateway' > "$GH_BOARD_DIR/files.err"; echo 1 > "$GH_BOARD_DIR/files.rc"
+eq "a file list read that fails exits 2" 2 "$(lcexit)"
+rm -f "$GH_BOARD_DIR/files.err" "$GH_BOARD_DIR/files.rc"
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+echo 'HTTP 502: Bad Gateway' > "$GH_BOARD_DIR/contents-$H-docs__designs.err"; echo 1 > "$GH_BOARD_DIR/contents-$H-docs__designs.rc"
+eq "a directory listing that fails exits 2" 2 "$(lcexit)"
+rm -f "$GH_BOARD_DIR/contents-$H-docs__designs.err" "$GH_BOARD_DIR/contents-$H-docs__designs.rc"
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+listing docs/designs docs/designs/DESIGN-bar.md:file
+eq "a listing that doesn't hold the file exits 2" 2 "$(lcexit)"
+jury jury:design 2
+prfiles docs/designs/DESIGN-foo.md:modified
+echo '{"message":"not a list"}' > "$GH_BOARD_DIR/files.out"
+eq "a file list that isn't a list exits 2" 2 "$(lcexit)"
 
 echo "== the round a message-path worker's report carried =="
 NOROUND=1 scenario "$PERMIT" "$PERMIT"
@@ -358,6 +573,61 @@ bash "$LC" --session "$S" --repo acme/widgets --no-seal >/dev/null 2>&1
 eq "holdings that can't be read: exit 2" 2 $?
 rm -f "$BT_STATE/holding.rc"
 
+echo "== a worker re-briefed off its leg onto the message path =="
+# rebriefed_case <topic-of-key> [round-json]: the holding returns by message
+# (dispatch-worker.sh --rebrief moved it), the run's key for the leg it left
+# names worker w, the child koto bound to it and `rebriefed`, and that child
+# holds the round when one is given; no report carries a round.
+rebriefed_case() {
+    NOROUND=1 scenario "$PERMIT" "$PERMIT"
+    jq -nc '[{worker: "w", pull_request: "[#12](https://github.com/acme/widgets/pull/12)", repo: "acme/widgets", return_path: "message"}]' > "$BT_STATE/holdings"
+    jq -nc --arg t "$1" '{request: "req-left", leg: "work-on", topic: $t, state: "taken", templates: ["work-on.md"], inputs: {},
+        child: "issue_12", rebriefed: "2026-09-26T10:00:00Z"}' > "$T/key"
+    "$KOTO_BIN" context add "$S" legs/req-left/work-on --from-file "$T/key"
+    mkdir -p "$KOTO_BOARD_DIR/sessions/issue_12/ctx"
+    rm -f "$KOTO_BOARD_DIR/sessions/issue_12/ctx/review_round.json"
+    [ $# -lt 2 ] || printf '%s\n' "$2" > "$KOTO_BOARD_DIR/sessions/issue_12/ctx/review_round.json"
+}
+rebriefed_case w "$(bt_round)"
+OUT=$(bash "$LC" --session "$S" --repo acme/widgets 2>"$T/err")
+eq "a round in the session the re-briefed worker's leg was bound to lands with no report block" "permit 12 $H" "${OUT% sealed:*}"
+eq "  ... and coord/land.json says the session was read" session "$(evsrc)"
+eq "  ... naming the worker's session" issue_12 "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r .evidence.session)"
+rebriefed_case w "$(bt_round "$H" fail)"
+eq "a failing seat in that session's round is not unanimous" not-unanimous "$(token >/dev/null; reason)"
+rebriefed_case w
+bt_report "$S" w "$(bt_round)"
+eq "no round in that session: the round the worker's report carried" "permit 12 $H" "$(token)"
+eq "  ... read from the report" report "$(evsrc)"
+rebriefed_case someone-else "$(bt_round)"
+eq "a stamped key of another worker is not this worker's evidence" no-evidence "$(token >/dev/null; reason)"
+# The holding's Dispatched date: the re-brief's own day keeps the stamp; a
+# later dispatch makes it stale.
+dispatched_on() {
+    jq -c --arg d "$1" '.[0].dispatched = $d' "$BT_STATE/holdings" > "$T/h" && mv "$T/h" "$BT_STATE/holdings"
+}
+rebriefed_case w "$(bt_round)"
+dispatched_on 2026-09-26
+eq "a stamp dated the holding's dispatch day is read" "permit 12 $H" "$(token)"
+rebriefed_case w "$(bt_round)"
+dispatched_on 2026-09-27
+eq "a stamp older than the holding's dispatch is stale: no-evidence" no-evidence "$(token >/dev/null; reason)"
+# other_leg <opened>: another leg key of worker w, opened at that time and
+# never stamped.
+other_leg() {
+    jq -nc --arg o "$1" '{request: "req-later", leg: "work-on", topic: "w", state: "replaced", templates: ["work-on.md"], inputs: {},
+        opened: $o}' > "$T/key2"
+    "$KOTO_BIN" context add "$S" legs/req-later/work-on --from-file "$T/key2"
+}
+rebriefed_case w "$(bt_round)"
+other_leg 2026-09-26T09:00:00Z
+eq "a leg of the topic opened before the stamp leaves it in effect" "permit 12 $H" "$(token)"
+rebriefed_case w "$(bt_round)"
+other_leg 2026-09-26T11:00:00Z
+eq "a leg of the topic opened after the stamp supersedes it: no-evidence" no-evidence "$(token >/dev/null; reason)"
+bt_report "$S" w "$(bt_round)"
+eq "  ... and the worker's report is read instead" report "$(token >/dev/null; evsrc)"
+
 echo "== the reviewed head =="
 OLD=2222222222222222222222222222222222222222
 MAINC=3333333333333333333333333333333333333333
@@ -457,6 +727,54 @@ scenario "$PERMIT" "$PERMIT"
 bt_record_body '[]'
 rm -f "$KOTO_BOARD_DIR/sessions/$S/ctx/record__meta"
 bash "$LC" --session "$S" --repo acme/widgets >/dev/null 2>&1; eq "a session that holds no record can't be read for its holds: exit 2" 2 $?
+
+echo "== a director's alignment call (director-alignment Step 5) =="
+# role_record <role|-> [holds-json]: the record with a Run `role` row (none for
+# -), and the run's coordinator; align <n> <head> <call> [pr]: an alignment
+# entry on acme/widgets#12 (or <pr>), as state-entry.sh writes one.
+role_record() {
+    jq -nc --arg r "$1" --argjson h "${2:-[]}" '{scope: {kind: "roadmap", name: "demo"}, holdings: [], deferrals: [], side_effects: [], reversals: [], holds: $h,
+        run: ([{key: "coordinator", value: "director-a", set_by: "alice", set: "2026-09-26T08:00Z"}]
+              + (if $r == "-" then [] else [{key: "role", value: $r, set_by: "alice", set: "2026-09-26T08:00Z"}] end))}' > "$T/rec.json"
+    bt_session_record "$S"
+}
+align() {
+    jq -nc --argjson n "$1" --arg t "$(printf 'Alignment: %s at %s -- %s\nRead: full\nSources: standing s1\nReason: r\nEvidence: none\nFollow-ups: none\nAction: %s' \
+        "${4:-acme/widgets#12}" "$2" "$3" "$([ "$3" = diverges ] && echo hold || echo none)")" \
+        '{n: $n, stamp: "2026-09-26T09:00:00Z", kind: "alignment", text: $t}' > "$T/al.json"
+    "$KOTO_BIN" context add "$S" "record/entries/$(printf '%06d' "$1")" --from-file "$T/al.json" >/dev/null
+}
+aligned() { "$KOTO_BIN" context get "$S" coord/land.json | jq -c '.alignment'; }
+scenario "$PERMIT" "$PERMIT"; role_record -
+eq "a record with no role row gets no call check: permit" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record manager
+eq "a manager's record gets no call check: permit" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record director
+eq "a director with no call on the pull request: uncalled" "uncalled 12 $H" "$(token)"
+eq "  ... coord/land.json counts the calls read" '{"on":"acme/widgets#12","calls":0,"standing":null}' "$(aligned)"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits
+eq "a director's fits call at the head: permit" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "readable merge:deny close:permit teardown:permit release:permit"; role_record director; align 1 "$H" "fits with follow-ups"
+eq "a fits-with-follow-ups call goes on to the posture: deny" "deny 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$MOVED" fits
+eq "a call only for another head: uncalled" "uncalled 12 $H" "$(token)"
+grep -q '1 call(s), none for this head' "$T/err" && ok "  ... saying no call is for this head" || bad "  ... saying no call is for this head" "$(cat "$T/err")"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits; align 2 "$H" diverges
+eq "a later diverges call at the head stands: uncalled" "uncalled 12 $H" "$(token)"
+eq "  ... naming the standing call" '{"n":2,"head":"'"$H"'","call":"diverges"}' "$(aligned | jq -c '.standing')"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" diverges; align 2 "$H" fits
+eq "a later fits call at the head stands over an earlier diverges: permit" "permit 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits acme/widgets#13; align 2 "$H" fits acme/gadgets#12
+eq "calls on another pull request, or the same number elsewhere, don't count: uncalled" "uncalled 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record director "[$(hold align-widgets-12 acme/widgets#12 lifted)]"; align 1 "$H" diverges
+eq "a director's standing diverges hold reads held, before the call check" "held 12 $H" "$(token)"
+scenario "$PERMIT" "$PERMIT"; role_record observer; align 1 "$H" fits
+eq "a role row reading neither role: unready" "unready 12 $H" "$(token)"
+eq "  ... for role-unreadable" role-unreadable "$(reason)"
+scenario "$PERMIT" "$PERMIT"; role_record director
+jq -c '.run = {role: "director"}' "$T/rec.json" > "$T/r2" && mv "$T/r2" "$T/rec.json"; bt_session_record "$S"
+eq "a Run section that isn't rows: unready" "unready 12 $H" "$(token)"
+eq "  ... for role-unreadable" role-unreadable "$(reason)"
 
 echo "== reads and repository =="
 scenario "$PERMIT" "$PERMIT"
@@ -751,6 +1069,10 @@ koto_calls() {
     bt_record_here
     main_roadmap "$T/v2.md"
     filler "$S" "$1"
+    # Both counts run in the one session (scenario's N doesn't leave the
+    # command substitution): the authority baseline the first left would
+    # cost the second a read the first didn't make.
+    rm -f "$KOTO_BOARD_DIR/sessions/$S/ctx/coord__authority_read.json"
     : > "$KOTO_BOARD_DIR/koto.calls"
     OUT=$(bash "$LC" --session "$S" 2>"$T/err")
     printf '%s %s %s' "${OUT% sealed:*}" "$(landjson | jq -r '.milestone.tag')" "$(wc -l < "$KOTO_BOARD_DIR/koto.calls" | tr -d ' ')"

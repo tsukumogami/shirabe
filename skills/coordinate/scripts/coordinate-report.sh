@@ -10,16 +10,29 @@
 # Usage: koto status <session> | coordinate-report.sh [--session S] [FILE]
 #        coordinate-report.sh --session S --record-line
 # Prints:
-#   outcome=<closed|handed-over|stopped|not-active>
+#   outcome=<closed|handed-over|handed_over|stopped|not-active|held>
+#                              handed-over is a close handed to the person
+#                              (done_handed_over); handed_over a run that
+#                              handed over to the successor it dispatched
+#                              (done_succeeded, shirabe#2681)
 #   scope=<roadmap|discipline>
 #   host=<owner/repo>
 #   record=<the record's session name, coordinate-<slug>-<stamp>, or, from a
 #          run that kept its record on GitHub, the record's issue or pull
 #          request URL https://github.com/<owner>/<repo>/(issues|pull)/<n>>
+#   successor=<topic>          the successor a handed_over run dispatched, by
+#                              its topic only: the result's successor_id is
+#                              never printed
 #   events=<n>                 (with --session)
 #   source_workspace=<path>, source_session=<session>, template_hash=<64 hex>
 #                              (with --session, for a run imported from another
 #                              host: record/host's import facts)
+#   findings_open=<n|unknown>  (with --session, always the last line) the
+#                              misbehavior findings open in host's issues,
+#                              misbehavior.sh read --open's open, traced and
+#                              fix-named lines; unknown, with the reason on
+#                              stderr, when the result names no host or the
+#                              read fails
 #
 # --record-line prints the record line and nothing else: the one line every
 # report starts with, naming the record's session, its host repository, this
@@ -79,10 +92,12 @@ emit() { # emit <key> <pattern>
     grep -Eq "$2" <<<"$v" && printf '%s=%s\n' "$1" "$v"
     return 0
 }
-emit outcome '^(closed|handed-over|stopped|not-active)$'
+emit outcome '^(closed|handed-over|handed_over|stopped|not-active|held)$'
 emit scope '^(roadmap|discipline)$'
 emit host '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 emit record '^(coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z|https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(issues|pull)/[0-9]+)$'
+emit successor '^[a-z0-9][a-z0-9-]*$'
+HOST=$(printf '%s' "$PAYLOAD" | jq -r '.host // empty | tostring')
 if [ -n "$SESSION" ]; then
     N=$(bash "$HERE/coord-log.sh" count --session "$SESSION" 2>/dev/null) && printf 'events=%s\n' "$N"
     # An imported run names where its state came from (PRD R14), so the next
@@ -93,6 +108,24 @@ if [ -n "$SESSION" ]; then
         emit source_workspace '^/[^[:cntrl:]]*$'
         emit source_session '^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$'
         emit template_hash '^[0-9a-f]{64}$'
+    fi
+    # The closing line: how many misbehavior findings are open in the host's
+    # issues (open, traced or fix-named), however the run ended; a finding
+    # waiting on its fix counts here and holds nothing. A read that fails
+    # prints unknown, never 0.
+    if ! [[ $HOST =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+        echo "coordinate-report: the result names no host repository, so its misbehavior findings can't be counted" >&2
+        echo "findings_open=unknown"
+    elif ! ERRF=$(mktemp "${TMPDIR:-/tmp}/coordinate-report.XXXXXX"); then
+        echo "coordinate-report: no temporary file for the misbehavior findings read" >&2
+        echo "findings_open=unknown"
+    elif OPEN=$(bash "$HERE/../../../scripts/misbehavior.sh" read --open --repo "$HOST" </dev/null 2>"$ERRF"); then
+        rm -f "$ERRF"
+        printf 'findings_open=%s\n' "$(printf '%s\n' "$OPEN" | grep -cE '^#[1-9][0-9]* (open|traced|fix-named)$')"
+    else
+        echo "coordinate-report: the misbehavior findings of $HOST can't be read: $(head -c 300 "$ERRF" | tr '\n' ' ')" >&2
+        rm -f "$ERRF"
+        echo "findings_open=unknown"
     fi
 fi
 exit 0

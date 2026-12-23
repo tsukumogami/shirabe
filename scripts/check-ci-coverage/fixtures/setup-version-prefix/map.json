@@ -1,0 +1,15 @@
+{
+  "schema": "shirabe-verification-map/v1",
+  "commands": {},
+  "entries": [],
+  "coverage": [
+    {"id": "lint",
+     "run": ["scripts/lint.sh", "--all"],
+     "class": "neutral",
+     "reason": "Reads source text only.",
+     "tools": ["python3"]}
+  ],
+  "tools": {
+    "python3": {"version": "3.12.3", "probe": ["python3", "--version"]}
+  }
+}

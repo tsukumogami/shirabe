@@ -24,6 +24,18 @@ code as **[code]**. This file stays the normative spec: the probe's
 header, its `_test.sh` (one fixture per row), and the routing table
 in `skills/scope/koto-templates/scope.md` follow it.
 
+A run waiting on its question never reaches the ladder. A session at
+`done_waiting` is continued in place by `scope-open.sh`, not replaced:
+while the question its result names is open, the open prints
+`waiting=<identity>` and stops (exit 3) with nothing opened; once the
+question is answered or withdrawn, `koto rewind` takes the session back
+to `decide_first`, the arrival it waited from, and the open attaches to
+it. The run then stands at `decide_first` until an attempt citing the
+answer is recorded, and goes back to the hop or `full_run_blocked` it
+left, or takes the exit it was about to take, as that decision says.
+Nothing the run wrote is re-read, since nothing was written for an
+exit.
+
 The meta-ladder head and tail (rows 1-4 and 8-9 of the template) map
 to these codes:
 
@@ -37,6 +49,7 @@ to these codes:
 | 8 | nothing on disk, on a branch naming the topic | [11] | `setup` |
 | 9 | nothing on disk, any other branch | [10] | `setup` |
 | — | the probe cannot tell | [2] | `done_error` with `step=scope:resume-probe` |
+| — | a lookup the ladder needs ran past the probe's deadline, or koto refused it | [3] | none: the run holds at `resume_route`, and the probe's finding lines are on the gate's blocking condition |
 
 The publish retry sits under row 2 because it is an exit already
 recorded: the run ended at `done_error` before cleanup, so `work/state.md`
@@ -108,7 +121,7 @@ shortcuts; they fire only when the run's effective intent is
   `boundary: design`. This row MUST NOT contain a "Continue /
   Start fresh" prompt — that vocabulary belongs to a child's own
   resume ladder, not to `/scope`'s boundary re-evaluation.
-- **5.5 DESIGN-Proposed detected [46].** A Proposed DESIGN exists.
+- **5.5 DESIGN-Proposed detected [46].** A Draft or Proposed DESIGN exists.
   `/scope` offers the Continue / Discard / Bail prompt against the
   draft.
 - **5.6 PRD-Accepted detected [47].** `docs/prds/PRD-<topic>.md`
@@ -171,7 +184,8 @@ surface they defended.
 live session, so a child whose direct run finished and closed its
 session falls through to the Slot 5 artifact rows, which read the
 durable document's status. A session koto cannot report is the
-probe's cannot-tell [2]; koto absent from `PATH` means no child
+probe's cannot-tell [2], and a child koto refuses (`has-work` exit 7)
+is the unsettled answer [3], never a miss; koto absent from `PATH` means no child
 session can exist, so Slot 6 matches nothing and the ladder falls
 through.
 

@@ -56,7 +56,7 @@
 # directory, and `koto session dir` must name a directory there for the
 # session before the first koto command, or the suite stops.
 #
-# Needs koto, jq and git; SKIPs (exit 0) without koto, which
+# Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
 # Usage: bash skills/coordinate/scripts/rule-grants_engine_test.sh
 set -uo pipefail
@@ -65,7 +65,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 ORIG_PATH=$PATH
 # test-lib.sh makes the scratch directory T, the gh DB helpers, state_json and
@@ -322,6 +322,8 @@ crit "8. no niwa, no session id, no instance root, or record/meta naming another
 # A copy of the plugin whose manifest has no repository field.
 mkdir -p "$T/bare/skills" "$T/bare/.claude-plugin"
 cp -R "$REPO_ROOT/skills/coordinate" "$T/bare/skills/" || stop "the plugin is copied" ""
+# state-common.sh sources the login pattern and scrubber from scripts/lib.
+mkdir -p "$T/bare/scripts/lib" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$T/bare/scripts/lib/" || stop "the claim library is copied" ""
 jq 'del(.repository)' "$REPO_ROOT/.claude-plugin/plugin.json" > "$T/bare/.claude-plugin/plugin.json"
 answer "$BOUND_MERGE"
 (cd "$WD" && CLAUDE_CODE_SESSION_ID=$SID bash "$T/bare/skills/coordinate/scripts/state-stored-set.sh" --session "$G" --rules) > "$T/bare.out" 2> "$T/bare.err"

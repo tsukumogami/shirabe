@@ -15,6 +15,9 @@
 #   --title <string>    Issue title
 #
 # Options:
+#   --repo <owner/repo> Repository to create the issue in, passed to
+#                       `gh issue create --repo`; the complexity label goes
+#                       there too. Without it, the current repository.
 #   --milestone <name>  Milestone name to assign
 #   --labels <labels>   Comma-separated labels to apply
 #   --map <file>        JSON file mapping internal IDs to GitHub numbers
@@ -48,6 +51,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Default values
 FILE=""
 TITLE=""
+REPO=""
+REPO_SET=false
 MILESTONE=""
 LABELS=""
 MAP_FILE=""
@@ -64,6 +69,7 @@ Required:
   --title <string>    Issue title
 
 Options:
+  --repo <owner/repo> Repository to create the issue in (default: current)
   --milestone <name>  Milestone name to assign
   --labels <labels>   Comma-separated labels to apply
   --map <file>        JSON file mapping internal IDs to GitHub numbers
@@ -87,6 +93,12 @@ while [[ $# -gt 0 ]]; do
             ;;
         --title)
             TITLE="$2"
+            shift 2
+            ;;
+        --repo)
+            [[ $# -ge 2 ]] || { log "Error: --repo needs a value"; usage; }
+            REPO="$2"
+            REPO_SET=true
             shift 2
             ;;
         --milestone)
@@ -137,6 +149,15 @@ fi
 if [[ ! -f "$FILE" ]]; then
     log "Error: file not found: $FILE"
     exit 1
+fi
+
+# Validate the repository's shape before it reaches gh: owner, then a name
+# that isn't `.` or `..`.
+if [[ "$REPO_SET" == "true" ]]; then
+    if [[ ! "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$ ]] || [[ "${REPO#*/}" == "." || "${REPO#*/}" == ".." ]]; then
+        log "Error: --repo must be owner/repo, got: $REPO"
+        usage
+    fi
 fi
 
 # Validate complexity if provided
@@ -244,6 +265,10 @@ main() {
     # Build gh issue create command
     local gh_args=("issue" "create" "--title" "$TITLE")
 
+    if [[ -n "$REPO" ]]; then
+        gh_args+=("--repo" "$REPO")
+    fi
+
     # Use heredoc for body to handle special characters
     gh_args+=("--body" "$body")
 
@@ -276,7 +301,11 @@ main() {
     # Apply complexity label if specified
     if [[ -n "$COMPLEXITY" ]]; then
         log "Applying complexity label: validation:$COMPLEXITY"
-        "$SCRIPT_DIR/apply-complexity-label.sh" "$issue_number" "$COMPLEXITY" || {
+        # With --repo, GH_REPO points the label script's gh calls at that
+        # repository; without it the environment is left as it was.
+        local label_env=()
+        [[ -z "$REPO" ]] || label_env=("GH_REPO=$REPO")
+        env ${label_env[@]+"${label_env[@]}"} "$SCRIPT_DIR/apply-complexity-label.sh" "$issue_number" "$COMPLEXITY" || {
             log "Warning: failed to apply complexity label (issue still created)"
         }
     fi

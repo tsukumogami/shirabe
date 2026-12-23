@@ -268,7 +268,7 @@ Cost of <topic> (<capture key>): <n> sessions, <worker output> output tokens, di
 | Field | Shape |
 |---|---|
 | `schema` | `"unit-cost/1"`; a reader treats any other value as unreadable |
-| `key` | the archive directory's name, `<UTC date>-<topic>-<job id>` |
+| `key` | the archive directory's name, `<topic>-<job id>` (`<UTC date>-<topic>-<job id>` for an archive an older pass took) |
 | `captured_at` | UTC, to the second |
 | `topic` | the dispatch topic |
 | `record` | `{scope, name, repo}` from the run facts, with `ref` kept in the shape and always `""`, or `null` |
@@ -354,9 +354,16 @@ and every coordinator wake started one too. On a busy host those sweeps
 piled up, each re-reading every kept record, until they were most of the
 host's load. #1410 replaces end-of-life capture with cost emitted as a
 session runs; until it lands, `scripts/unit-removed.sh record` and
-`unit-removed.sh start` launch nothing. Each prints one line saying the
-sweep is retired and exits 0; `record` writes no removal record and makes
-no removals directory. `unit-removed.sh sweep` is unchanged and runs only
+`unit-removed.sh start` launch nothing. Each first checks that no one but
+the user can write it or the two libraries it loads: write by others
+refuses, and so does write by a group unless the group is the user's own
+private one (the user's primary group, with no other member and no other
+account using it as primary, as `getent` reports; a file with an ACL, or a
+host without `getent`, refuses). A refusal prints one line naming every
+file at fault with the `chmod go-w` that fixes them, and exits 3. Past the
+check, each prints one line saying the sweep is retired and exits 0;
+`record` writes no removal record and makes no removals directory.
+`unit-removed.sh sweep` is unchanged and runs only
 by hand, to drain or inspect records already on a host. The rest of this
 section describes the records and the sweep as they stand.
 
@@ -434,7 +441,11 @@ seconds), `pending github`, `no coordinator`, `several coordinators` or
 **The on-reap line.** shirabe needs no on-reap step: a unit's cost and
 milestone facts are sent as it runs. A workspace whose `[session.on_reap]`
 command still names shirabe's `unit-removed.sh record` line can drop it. If
-the line stays, it does nothing: `record` prints one line and exits 0.
+the line stays, it does nothing: `record` prints one line and exits 0. On a
+host where the mode check above refuses, `record` exits 3 instead, and niwa
+counts that as a failed on-reap run: it prints a warning, keeps the
+session's mapping and runs the step again at a later reap, and drops the
+mapping with a final warning after ten failed runs.
 
 ## Evidence, not proof
 
@@ -448,8 +459,9 @@ computed what the archive holds, not that the archive holds what happened.
 
 ## Reading entries
 
-The entries are ordinary comments carrying the `kind=cost` marker. A run from
-before the GitHub record was removed posted them all on its record issue; with
+The entries are ordinary comments. A run from before the GitHub record was
+removed posted them all on its record issue, each opening with the
+`kind=cost` marker; with
 `gh` and `jq`, for such a record `owner/repo#n`:
 
 ```bash
@@ -481,7 +493,9 @@ in the session's Holdings, or the ones the roadmap's Delivered lines name),
 one `owner/repo#n` per line in `units.txt`, and read each one's comments.
 Anyone can comment on a pull request, so keep only the comments the
 coordinator posted: filter on the login it posts as (`gh api user` on its
-host), compared without case.
+host), compared without case, and on the comment's second line, the word
+`Cost`. The comment carries no marker; the record's `record/posted/<n>` key
+is what ties a comment to its entry.
 
 ```bash
 # gh's --jq takes no arguments, so the login goes into the filter; a login
@@ -490,7 +504,7 @@ login=$(printf '%s' '<the coordinator login>' | tr 'A-Z' 'a-z')
 while read -r unit; do
   gh api "repos/${unit%#*}/issues/${unit##*#}/comments" --paginate \
     --jq '.[] | select((.user.login | ascii_downcase) == "'"$login"'")
-          | select(.body | startswith("<!-- coordinator-record-entry v1 kind=cost -->")) | .body'
+          | select(.body | split("\n")[1] == "Cost") | .body'
 done < units.txt \
   | sed -n '/^```json$/,/^```$/p' | grep -v '^```' \
   | jq -c 'select(.schema == "unit-cost/1")

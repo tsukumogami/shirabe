@@ -10,9 +10,12 @@
 # makes it a request this host's store doesn't hold (koto's exit 2). Every
 # call is appended to $KOTO_STORE/calls.
 #
-# Served: `session dir S`, `session list` (a JSON array of {id,
+# Served: `version` (`koto <v>`, v the plugin's koto minimum as
+# scripts/assert-koto-floor.sh --print-floor prints it, or KOTO_STUB_VERSION
+# when set), `session dir S`, `session list [--execution-dir D]` (a JSON array of {id,
 # parent_workflow} for every session directory; parent_workflow is null unless
-# the directory holds a .parent file), `status S` ({name, is_terminal}; the
+# the directory holds a .parent file, and created_at and session_id are added
+# from a .created_at or .session_id file there), `status S` ({name, is_terminal}; the
 # session is terminal when its directory holds a .terminal file; exit 1 for a
 # session that doesn't exist), `context add S K [--from-file F]` (stdin
 # without --from-file), `context get S K`, `context exists S K` (exit 1 when
@@ -41,6 +44,7 @@
 # result line; KOTO_FAIL_REVIEW set refuses it as koto does (its JSON on
 # stdout, exit 1), and nothing is kept. KOTO_FAIL_REVIEW=session_terminal
 # refuses it as koto refuses a finished session (error code session_terminal).
+# Every `decisions` call is served by testdata/koto-decisions, from fixtures.
 set -uo pipefail
 [ -n "${KOTO_STORE:-}" ] || { echo "koto stub: KOTO_STORE is not set" >&2; exit 9; }
 printf '%s\n' "$*" >> "$KOTO_STORE/calls"
@@ -58,16 +62,49 @@ case "${1:-} ${2:-}" in
         done ;;
 esac
 case "${1:-} ${2:-}" in
+    "version ")
+        v=${KOTO_STUB_VERSION:-}
+        [ -n "$v" ] || v=$(env -u KOTO_FLOOR bash "$(dirname "$0")/../../../../scripts/assert-koto-floor.sh" --print-floor) || exit 1
+        printf 'koto %s (stand-in)\n' "$v"
+        ;;
     "session dir")
+        # A session real koto holds context for always has its directory;
+        # one the stand-in holds context for gets it here, so the record's
+        # write lock has somewhere to go.
+        [ -d "$KOTO_STORE/context/${3:-none}" ] && mkdir -p "$KOTO_STORE/sessions/${3:-none}"
         printf '%s\n' "$KOTO_STORE/sessions/${3:-none}"
         ;;
     "session list")
+        if [ "${3:-}" = --execution-dir ]; then
+            # As koto: the sessions whose header's execution_dir is the
+            # directory or under it, by whole components, the directory
+            # resolved when it exists and each execution_dir as recorded,
+            # wrapped as {sessions, excluded_remote_only}. KOTO_NO_EXEC_DIR=1
+            # refuses the flag as a koto without it would.
+            [ -z "${KOTO_NO_EXEC_DIR:-}" ] || { echo "error: unexpected argument '--execution-dir' found" >&2; exit 2; }
+            f=${4:-}
+            [ -n "$f" ] || exit 2
+            [ -d "$f" ] && f=$(cd -P -- "$f" && pwd -P)
+            for d in "$KOTO_STORE"/sessions/*/; do
+                [ -d "$d" ] || continue
+                id=$(basename "$d")
+                ex=$(head -n 1 "$d/koto-$id.state.jsonl" 2>/dev/null | jq -r '.execution_dir // "" | strings' 2>/dev/null)
+                case "$ex" in "$f" | "$f"/*) ;; *) continue ;; esac
+                parent=null
+                [ -f "$d/.parent" ] && parent=$(jq -Rs 'rtrimstr("\n")' < "$d/.parent")
+                jq -nc --arg id "$id" --argjson p "$parent" '{id: $id, parent_workflow: $p}'
+            done | jq -s -c '{sessions: ., excluded_remote_only: 0}'
+            exit 0
+        fi
         for d in "$KOTO_STORE"/sessions/*/; do
             [ -d "$d" ] || continue
             id=$(basename "$d")
             parent=null
             [ -f "$d/.parent" ] && parent=$(jq -Rs 'rtrimstr("\n")' < "$d/.parent")
-            jq -nc --arg id "$id" --argjson p "$parent" '{id: $id, parent_workflow: $p}'
+            extra='{}'
+            [ -f "$d/.created_at" ] && extra=$(jq -Rsc --argjson x "$extra" '$x + {created_at: rtrimstr("\n")}' < "$d/.created_at")
+            [ -f "$d/.session_id" ] && extra=$(jq -Rsc --argjson x "$extra" '$x + {session_id: rtrimstr("\n")}' < "$d/.session_id")
+            jq -nc --arg id "$id" --argjson p "$parent" --argjson x "$extra" '{id: $id, parent_workflow: $p} + $x'
         done | jq -s -c '.'
         ;;
     "status "*)
@@ -146,10 +183,41 @@ case "${1:-} ${2:-}" in
             echo '[]'
         fi
         ;;
+    "request create")
+        # --with-data D --requested-by X --coordinator-of-record C: the next
+        # req_<n>, its view kept under requests/ as open, every leg open.
+        # pick-facts_test's skeleton dispatches through dispatch-worker.sh's
+        # leg path, which opens a request here and lists the open ones.
+        mkdir -p "$KOTO_STORE/requests"
+        n=$(( $(cat "$KOTO_STORE/requests/.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$KOTO_STORE/requests/.n"
+        d='' c=''
+        shift 2
+        while [ $# -gt 0 ]; do
+            case "$1" in --with-data) d=${2:-} ;; --coordinator-of-record) c=${2:-} ;; esac
+            shift; [ $# -gt 0 ] && shift
+        done
+        jq -c --arg id "req_$n" --arg c "$c" '{request_id: $id, request_state: "open", coordinator_of_record: $c,
+            legs: (.legs | map({key: .name, value: (. + {disposition: "open", bound_child: null})}) | from_entries)}' \
+            <<<"$d" > "$KOTO_STORE/requests/req_$n.json" || exit 1
+        printf '{"request_id":"req_%s"}\n' "$n"
+        ;;
+    "request list")
+        # The open requests kept under requests/, as {requests: [view...]}.
+        if [ -d "$KOTO_STORE/requests" ]; then
+            find "$KOTO_STORE/requests" -name 'req_*.json' -exec cat {} + | jq -sc '{requests: [.[] | select(.request_state == "open")]}'
+        else
+            echo '{"requests":[]}'
+        fi
+        ;;
     "request get")
         # A request this host's store doesn't hold is answered with koto's 2.
         [ -e "$KOTO_STORE/requests/${3:-none}.gone" ] && { echo "koto stub: request_not_found ${3:-}" >&2; exit 2; }
         cat "$KOTO_STORE/requests/${3:-none}.json" 2>/dev/null || { echo "koto stub: no request ${3:-}" >&2; exit 1; }
+        ;;
+    "request abandon-request")
+        # Served for --retire's release of a gone worker's leg (shirabe#1833):
+        # the call is logged above, and KOTO_ABANDON_FAIL fails it.
+        if [ -n "${KOTO_ABANDON_FAIL:-}" ]; then echo "koto stub: abandon failed ${3:-}" >&2; exit 1; fi
         ;;
     "template compile")
         [ -z "${KOTO_COMPILE_FAIL:-}" ] || { echo "koto stub: compile failed" >&2; exit 1; }
@@ -173,5 +241,6 @@ case "${1:-} ${2:-}" in
         cp "$f" "$KOTO_STORE/review/$s/round-$r.json" || exit 1
         jq -nc --argjson c "$(jq length "$f")" '{count: $c, event: "code-round", status: "recorded"}'
         ;;
+    decisions\ *) exec bash "$(dirname "$0")/koto-decisions" "$@" ;;
     *) echo "koto stub: unexpected: $*" >&2; exit 9 ;;
 esac

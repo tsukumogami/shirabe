@@ -14,7 +14,7 @@ name: Check skill-session
 on:
   # The two paths lists below must match; edit both together.
   pull_request:
-    # ready_for_review runs the macOS leg a draft skipped.
+    # ready_for_review starts a Linux-only run like any other pull request event.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/skill-session.sh'
@@ -27,6 +27,9 @@ on:
       # adopt and open --dispatched-by link through it.
       - 'scripts/lib/dispatch-link.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/skill-session.list'
       - '.tsuku.toml'
       - '.github/workflows/check-skill-session.yml'
@@ -42,21 +45,42 @@ on:
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'
       - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/skill-session.list'
       - '.tsuku.toml'
       - '.github/workflows/check-skill-session.yml'
+  # build-and-test.yml's proof run calls this with inject-download-failure
+  # set, so every tool download here fails its first attempt on purpose.
+  workflow_call:
+    inputs:
+      inject-download-failure:
+        description: 'Fail the first attempt of every covered tool download, to prove the retries'
+        type: boolean
+        required: false
+        default: false
+
+# The jobs read the checkout and nothing else of the repository's. Declared
+# so build-and-test.yml's proof job can hold exactly the same.
+permissions:
+  contents: read
 
 env:
   # `tsuku install` calls the GitHub API; the token
   # keeps shared runners from hitting the unauthenticated rate limit.
   GITHUB_TOKEN: ${{ github.token }}
+  # What the retried downloads in .github/actions/setup-suites read: `true`
+  # only on the proof run that asks for it.
+  CI_INJECT_DOWNLOAD_FAILURE: ${{ github.event_name == 'workflow_dispatch' && inputs.inject-download-failure && 'true' || 'false' }}
 
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
-# workflow plus the pull request; any other event groups on its own commit
-# and is never cancelled.
+# workflow's name plus the pull request; any other event groups on its own
+# run and is never cancelled. The name is written out, not
+# github.workflow, which a called workflow reads as its caller's.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: Check skill-session-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -64,7 +88,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # No macOS leg while the pull request is a draft (shirabe#1300);
+        # Linux only on a draft pull request; Linux and macOS on a ready one,
+        # on the push to main where this workflow has one, and in
+        # macos-floor.yml before a release. A newer push cancels the run.
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
         os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
@@ -79,15 +105,13 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install jq
 
-      - name: Install tsuku (Linux)
+      # tsuku and the newest koto, each download retried
+      # (.github/actions/setup-suites).
+      - name: Install tsuku and koto (Linux)
         if: runner.os == 'Linux'
-        uses: tsukumogami/tsuku/.github/actions/setup-tsuku@d45bd520886554384942a6e017908bdf6b8cf0b9  # installs tsuku 0.15.2
-
-      - name: Install project tools (Linux)
-        if: runner.os == 'Linux'
-        env:
-          TSUKU_TELEMETRY: "0"
-        run: tsuku install -y
+        uses: ./.github/actions/setup-suites
+        with:
+          koto: 'true'
 
       - name: Assert koto meets the floor (Linux)
         if: runner.os == 'Linux'

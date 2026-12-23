@@ -13,7 +13,7 @@ description: >-
   because a search for merged pull requests returns work the release does not
   contain and only the commit range is correct. This is releasing a version,
   not merging a change — shipping one piece of work is `/work-on`.
-argument-hint: '[version] [--dry-run]'
+argument-hint: '[version] [--commit <sha>] [--dry-run]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -31,13 +31,18 @@ and the host installs the repository declares for after a release.
 ## Invocation
 
 ```
-/release [version] [--dry-run]
+/release [version] [--commit <sha>] [--dry-run] [--koto-leg <request-id>:release]
 ```
 
 - **`/release`** -- analyzes commits and recommends a version
 - **`/release 0.3.0`** -- uses the specified version (`v0.3.0` also accepted);
   anything other than `X.Y.Z` or `X.Y.Z-<pre>` stops the run before it starts
+- **`/release 0.3.0 --commit <sha>`** -- cuts the release from that commit
+  instead of the tip of the base branch; the commit must be on the base branch
+  (an abbreviated sha is fine; the skill resolves it to the full one)
 - **`/release --dry-run`** -- previews without side effects
+- **`--koto-leg=<request-id>:release`** -- answers a coordinator's request
+  leg at the close (see "Answering a Caller's Leg"); never part of the version
 
 ## The release grant
 
@@ -101,6 +106,26 @@ stop on it the same way without running the command. The check is the same
 for every session, whatever its grant. Nothing is open yet, so there is no
 session to close.
 
+**Resolve a given commit next.** When the invocation has `--commit <sha>`,
+resolve and check it before anything else reads the tree. It names the commit
+the release is cut from, in place of the tip of the base branch:
+
+```bash
+RELEASE_COMMIT=$(git rev-parse --verify '<sha as typed>^{commit}') || exit
+git fetch --quiet origin '<base>' || exit
+git merge-base --is-ancestor "$RELEASE_COMMIT" 'origin/<base>' || exit
+```
+
+A value that doesn't resolve, or a commit that is not an ancestor of
+`origin/<base>` (the branch the dispatch below passes as `ref`), stops the run
+there with a message naming it; nothing is open yet. From here on
+`RELEASE_COMMIT` is the full sha, and it replaces "HEAD" and "the tip" wherever
+this file uses them for the release: the membership call, the range, the
+`git diff --stat` for declared checks, the notes, the CI check and the dispatch.
+Later phases run in new shells, so they read it back with
+`release-state.sh read <topic> head`. Without `--commit` none of this applies
+and the release is cut from HEAD, as before.
+
 Establish what the release contains, once, and keep it in the release's koto
 session, `release-<topic>`. Phase 2's security check and Phase 3's notes are
 both consumers of the pull request set derived here; neither re-derives it.
@@ -112,7 +137,7 @@ writes no file to the `wip/` staging folder.
 ```bash
 topic=$("${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/release-state.sh" topic) || exit
 echo "Release session: release-$topic"
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open release "$topic" || exit
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open release "$topic" [--koto-leg <request-id>:release] || exit
 "${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/release-state.sh" membership "$topic" || exit
 echo "In the release, not in a pull request:"
 "${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/release-state.sh" read "$topic" unattributed
@@ -123,20 +148,24 @@ owner and name from `gh repo view`, joined and lowercased (`tsukumogami-shirabe`
 for this repository). A later phase recomputes it with the same command.
 
 - **`open`** attaches to a live `release-<topic>`, replaces a finished one, or
-  creates it. A non-zero exit stops the run with the script's message: 127 or 69
-  means koto is missing or too old, 6 means HEAD is detached, and the skill
-  never falls back to files.
+  creates it, and passes the invocation's `--koto-leg`, unchanged, only when
+  it carried one. A non-zero exit stops the run with the script's message: 127 or 69
+  means koto is missing or too old, 6 means HEAD is detached, 64 a `--koto-leg`
+  that isn't `<request-id>:release`, and the skill never falls back to files.
 - **`refused=branch_mismatch`** (exit 5) means a `release-<topic>` is still live
   from an interrupted run on another branch. Every run closes its session, so a
   live one is a run that never finished. Stop and tell the author to close it
   and run `/release` again:
 
   ```bash
-  "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned
+  "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned \
+    --outcome abandoned --reason "an interrupted run on another branch"
   ```
 
 - **`membership`** computes the range (`<last v* tag>..HEAD`, or `HEAD` when no
-  tag exists), the pull requests in it and the commits that name none, and
+  tag exists; with `--commit`, add `"$RELEASE_COMMIT"` as the call's last
+  argument and the range is `<last v* tag>..<sha>`, where the last tag is the
+  newest one on the branch's history or whose parent is), the pull requests in it and the commits that name none, and
   writes them as `work/range`, `work/prs` and `work/unattributed`, replacing
   whatever an earlier run left. It also removes a `work/notes.md` an earlier
   run left, so a crashed run's notes can't be published. A release with no
@@ -205,13 +234,35 @@ accepted.
 All must pass before proceeding:
 
 1. **Clean working tree**: `git status --porcelain` is empty
-2. **CI green on HEAD**: Check CI status using this fallback chain:
-   - First try commit status: `gh api repos/{owner}/{repo}/commits/{sha}/status`
-   - If state is `pending` with 0 check runs (common for squash-merge commits where
-     CI ran on the PR branch, not the merge result), fall back to checking the latest
-     workflow runs on the branch: `gh run list --branch main --limit 3 --json conclusion`
-   - If the latest completed run has `conclusion: success`, treat as green
-   - Only fail if there's an actual failure, not just missing status data
+2. **CI green on HEAD**: read every push run at the exact commit you release
+   from, job by job, and the commit's statuses:
+
+   ```bash
+   "${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/head-ci.sh" "$(git rev-parse HEAD)"
+   ```
+
+   With `--commit`, pass the release commit instead: the output of
+   `release-state.sh read <topic> head`, not `git rev-parse HEAD`.
+
+   A run has no conclusion while any of its jobs waits for a runner, so a run's
+   status, or the latest completed run on the branch, can read green over a
+   failed job. The script reads each run's jobs at their latest attempt instead.
+   - Exit 1: something failed. Each `failed:` line names a job that failed or
+     timed out, a run that failed with no job to name, or a commit status in
+     failure or error. Stop and don't release from this commit, even while other
+     legs are still queued.
+   - Exit 3: nothing has failed, but the `pending:` lines name jobs still queued
+     or running. Not a failure, since a queued leg may wait hours for a shared
+     runner: go on, and name the pending jobs in the Phase 2 summary.
+   - Exit 0: every job finished and none failed, or the commit has no push run
+     at all (`no push run at this commit`, common for a squash-merge commit whose
+     CI ran on its pull request). Not a failure either. A commit that isn't
+     pushed has no push run too, so release only from a pushed HEAD.
+   - Exit 2: the read itself failed. Stop and run it again; never read it as
+     green.
+
+   `cancelled:` lines are listed and not counted. Only an actual failure stops
+   the release, never a queued, running or missing job.
 3. **No existing tag**: `git tag -l v<version>` returns empty
 4. **No existing draft**: `gh release view v<version>` returns 404
 5. **No release blockers**: Query `gh issue list --label blocks-release --state open`.
@@ -290,7 +341,9 @@ All must pass before proceeding:
       is a new shell: `RANGE=$("${CLAUDE_PLUGIN_ROOT}/skills/release/scripts/release-state.sh"
       read <topic> range) || exit`. When it reads `HEAD` (a first release, no
       tag) print `git diff --stat "$(git hash-object -t tree /dev/null)" HEAD --
-      scripts/ skills/ .claude/shirabe-extensions/` instead.
+      scripts/ skills/ .claude/shirabe-extensions/` instead. With `--commit`
+      the range already ends at the sha, and a first release's `HEAD` becomes
+      the sha.
 
    b. **For each check, in order** (`release.md`'s first, then
       `release.local.md`'s), print the command and the file it came from. A
@@ -307,17 +360,19 @@ All must pass before proceeding:
       already holds:
 
       ```bash
-      env | grep -o '^RELEASE_CONFIRMED_[A-Za-z0-9_]*='
+      env | cut -d= -f1 | grep -x 'RELEASE_CONFIRMED_[A-Za-z0-9_]*'
       ```
 
-      Each `NAME=` it prints goes on every check's command line beside
-      `RELEASE_CONFIRMED_DROPS=`, so no confirmation set in advance reaches a
-      check.
+      It prints names only, never values, so an environment-print guard lets
+      it run. Each `NAME` it prints goes on every check's command line as
+      `NAME=`, beside `RELEASE_CONFIRMED_DROPS=`, so no confirmation set in
+      advance reaches a check.
 
       | Variable | Value |
       |----------|-------|
       | `RELEASE_VERSION` | the version Phase 1 recommends, or the one given, as bare `X.Y.Z` (strip a leading `v`). Phase 3 may still change it; the `## Release assets` step in Phase 4 gets the confirmed one |
-      | `RELEASE_LAST_TAG` | the last release tag: `RANGE` above without its `..HEAD`, empty when `RANGE` is `HEAD` (a first release) |
+      | `RELEASE_LAST_TAG` | the last release tag: `RANGE` above without its `..HEAD` (with `--commit`, its `..<sha>`), empty when `RANGE` is `HEAD` or the sha alone (a first release) |
+      | `RELEASE_COMMIT` | the full sha given with `--commit`; the empty string otherwise, so an inherited value can't name a commit |
       | `RELEASE_DRY_RUN` | `1` under `--dry-run`, `0` otherwise |
       | `RELEASE_CONFIRMED_DROPS` and every `RELEASE_CONFIRMED_*` name the listing printed | the empty string, each, so a value inherited from the environment can't pre-confirm anything |
 
@@ -327,7 +382,7 @@ All must pass before proceeding:
       RELEASE_VERSION=0.3.0 RELEASE_LAST_TAG=v0.2.0 RELEASE_DRY_RUN=0 RELEASE_CONFIRMED_DROPS= scripts/example-check.sh --flag
       ```
 
-      And when the listing printed `RELEASE_CONFIRMED_SKIPS=`:
+      And when the listing printed `RELEASE_CONFIRMED_SKIPS`:
 
       ```bash
       RELEASE_VERSION=0.3.0 RELEASE_LAST_TAG=v0.2.0 RELEASE_DRY_RUN=0 RELEASE_CONFIRMED_DROPS= RELEASE_CONFIRMED_SKIPS= scripts/example-check.sh --flag
@@ -359,7 +414,7 @@ All must pass before proceeding:
       read as shell.
 
 Report the specific failure and stop on any check, closing the session first:
-`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned`.
+`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned --outcome abandoned --reason "<the check that stopped the run>"`.
 Name the check that stopped the run (clean tree, CI, tag, draft, blockers, or
 the declared check's command and file). These checks stop every run the same
 way, a session holding the release grant included.
@@ -447,7 +502,7 @@ for a session holding the release grant on an ordinary cut, from the grant
    author declines the version or the notes, or the question can't be put to
    a person, stop: close the session `abandoned`
    (`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic>
-   abandoned`) and report that the run stopped at the go, and why.
+   abandoned --outcome abandoned --reason "<why the go was not given>"`) and report that the run stopped at the go, and why.
 
 ### Phase 4: Draft Release
 
@@ -516,7 +571,8 @@ Either way close the session `abandoned`; the stored notes stay readable
 (`release-state.sh read <topic> notes`):
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> abandoned \
+  --outcome abandoned --reason "<the step refused and the reason given>"
 ```
 
 Never reach a refused step another way: no other command, API call or
@@ -535,6 +591,42 @@ gh workflow run <workflow-file> \
   -f tag=v<version> \
   -f ref=main
 ```
+
+Add `-f commit=<sha>` (the full sha from `--commit`) only when `--commit` was
+given. Before dispatching with it, check that the dispatched workflow file
+declares a `commit` input under `workflow_dispatch`. If it doesn't, stop, close
+the session `abandoned`, and say the repository's release workflow must pass
+`commit` through to `tsukumogami/shirabe/.github/workflows/release.yml` first;
+never dispatch an input the workflow doesn't declare, and never fall back to
+releasing the branch tip.
+
+**The required-checks gate.** A caller workflow that passes `required-checks`
+to the reusable `release.yml` (one entry per line: a check name, or `<file>.yml: <check name>`, at least one space after the colon, to let the release dispatch it; `test.yml:Unit Tests` is refused as a usage error) makes the release
+refuse unless every named check is green on the exact release commit. The
+step runs once the commit resolves and before the version is stamped, in a
+dry run too, where it only reads: a dry run names what it would wait for, re-run or dispatch, and refuses without starting anything. It reads each name's newest result on that commit through
+`scripts/signoff-read.sh`, via `skills/release/scripts/required-checks.sh`.
+A check that already passed on the commit is reused as it stands, and when
+every one has, the release runs and waits on nothing. A check passes only
+when its newest result is a check run that concluded `success`. The release
+then runs only what the commit lacks, through
+`skills/release/scripts/required-checks-run.sh`: it waits for a check still
+running, re-runs the failed jobs of a check that failed, and dispatches the
+workflow of a check that is missing or skipped when its line names the
+workflow (`test.yml: Unit Tests`) and `ref` is still at the release commit.
+That needs `actions: write`, `checks: read`, `contents: read` and
+`statuses: read` on the caller's release job, and a `workflow_dispatch`
+trigger on a workflow it dispatches. A commit status in place of a check run,
+a missing check whose line names no workflow, a check that fails again, a
+dispatched run that records on another commit (`ref` moved), a dispatched
+run that finishes without a new result for its check (a path filter or job
+condition skipped it again), or a wait past
+three hours refuses, and the run's error lines name each check and the
+reason. A result recorded on another commit never counts. With no
+`required-checks` the step warns and skips, so a caller that hasn't added the
+list yet releases as before. List only checks that run on the release commit
+itself: on a squash-merge commit that means push, schedule and dispatch jobs,
+never a pull request's own checks.
 
 Once the dispatch succeeds, record it, so Phase 7 knows this run dispatched
 this version and nothing else can start its installs:
@@ -652,11 +744,38 @@ its two halves.
    run's report; never copy it into an issue or a pull request.
 
 The run ends here, and so does its state. Close the session `done`, whatever
-the monitoring and the installs found; its keys stay readable:
+the monitoring and the installs found, naming how the release ended; its keys
+stay readable:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> done
+"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close release-<topic> done \
+  --outcome <published|failed|running|skill-only> [--version v<version>] \
+  --reason "<one sentence: how the release ended>"
 ```
+
+The outcome follows what Phase 6 recorded: `published` when the workflow
+concluded `success`, with `--version v<version>` (the version `mark
+dispatched` stored); `failed` when it concluded `failure`; `running` when it
+timed out still running; `skill-only` when no release workflow was found.
+
+## Answering a Caller's Leg
+
+A coordinator that dispatches `/release` as a worker passes
+`--koto-leg=<request-id>:release` (or `--koto-leg <request-id>:release`), so
+it reads the result from koto's request store rather than from a message. Set
+the token aside when reading the version, and pass it unchanged to
+`skill-session.sh open` in Phase 1, which binds the session to the leg and
+refuses (exit 64, nothing opened) any other leg. The close is the answer: koto
+promotes `outcome`, `artifact` (always empty here), `version` and `reason`
+onto the leg. Every close names its outcome and a one-sentence reason (at most
+500 characters): `published` with `--version` (a release version such as
+`v1.4.0`, at most 64 characters), `failed`, `running`, `skill-only` or
+`dry-run`, which close `done`, and `abandoned` for every close `abandoned`,
+including the ones the phases above describe without a command. A close that
+breaks a rule, `published` with no version most of all, is refused: `close`
+prints `refused=leg_result_fields` and a `finding=` line, exits 3 and leaves the
+session open, so fix the flags and close again. Without the flag nothing is
+bound and the run is as it always was.
 
 ## Dry-Run Mode
 
@@ -673,7 +792,7 @@ When `--dry-run` is passed:
   command runs, nothing is attached, and no `## After release` command
   runs. The session is closed `done` at the
   end of the dry run: `"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close
-  release-<topic> done`.
+  release-<topic> done --outcome dry-run --reason "<one sentence>"`.
 - Print what would happen: which files change, what tag, what dev version
 
 ## Error Recovery
@@ -681,9 +800,9 @@ When `--dry-run` is passed:
 | Phase | Failure | Recovery |
 |-------|---------|---------|
 | 1 | `version` prints `refused=bad_version` | The version given isn't `X.Y.Z` or `X.Y.Z-<pre>`. Nothing ran and no session is open; run `/release` again with a version that is |
-| 1 | `open` prints `refused=branch_mismatch` | A `release-<topic>` is live from an interrupted run on another branch. Run `skill-session.sh close release-<topic> abandoned`, then `/release` again |
+| 1 | `open` prints `refused=branch_mismatch` | A `release-<topic>` is live from an interrupted run on another branch. Run `skill-session.sh close release-<topic> abandoned --outcome abandoned --reason "<why>"`, then `/release` again |
 | 1 | `work/prs` is empty but the range has commits | Read `work/unattributed` (`release-state.sh read <topic> unattributed`): if every commit is listed there, the repository is not writing `(#N)` suffixes (the merge strategy changed) and the derivation's assumption no longer holds |
-| 1 | `work/range` holds `HEAD` on a repo that has tags | `git describe` found no `v*` tag from this commit -- check you are on the release branch and that tags are fetched (`git fetch --tags`) |
+| 1 | `work/range` holds `HEAD` (with `--commit`, the sha alone) on a repo that has tags | No `v*` tag, nor any tag's parent, is on the release commit's history -- check you are on the release branch and that tags are fetched (`git fetch --tags`) |
 | 2, 3 | `read` exits 1 saying Phase 1 did not run | The key is absent: Phase 1's `membership` step did not complete in this session. Run Phase 1 again |
 | 2 | `UNRESOLVED #N` from the security check | The `(#N)` names something that is not a pull request here (a revert, a hand-written subject, a cherry-pick). Check it by hand before releasing |
 | 2 | Dirty tree | `git stash` or commit |
@@ -700,6 +819,7 @@ When `--dry-run` is passed:
 | 4 | Draft creation fails | Check `gh auth status`; the notes are still in `work/notes.md`. Close the session `abandoned` and run again |
 | 5 | The workspace gate refuses the workflow dispatch | The run stopped, closed its session `abandoned`, and printed the gate's reason. The draft stands; a person dispatches the workflow, never through the REST endpoint as a way around the gate |
 | 5 | Dispatch fails | Check workflow exists and permissions |
+| 6 | Workflow fails at "Check required checks on the release commit" | A required check isn't green on the release commit and the release couldn't supply it; the error lines name each check and why: one that can't be run (a commit status, or missing with no workflow on its line), a token without `actions: write`, a check that failed again after the release ran it, `ref` moved off the release commit (release `ref`'s tip instead, or get the checks onto the commit another way), a dispatched run that finished without the check or without a new result for it, a wait past three hours, or a dry run, which names what it would run and starts nothing. Fix that cause (a failed check is a real failure once it fails twice), then dispatch again. The draft stands and no version commit was made |
 | 6 | Workflow fails | `gh run view <id> --log-failed` |
 | 6 | Timeout | Check URL printed at timeout |
 | 7 | `plan` prints `published=no reason=wait-ran-out` | The release is still a draft after 30 minutes; a later workflow may still publish it. Once it is published, run each command it named from the repository root with `RELEASE_VERSION` set |

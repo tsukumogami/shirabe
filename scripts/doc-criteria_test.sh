@@ -40,13 +40,12 @@ fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 for tool in git jq python3 koto; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "SKIP: $tool is not on PATH"
-        exit 0
+        suite_skip "$tool is not on PATH"
     fi
 done
 KV=$(koto version 2>/dev/null | sed -n '1s/^koto v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\)\..*/\1/p')
 case "$KV" in
-    0.[0-9]|0.1[0-9]|0.2[0-5]|"") echo "SKIP: koto $KV is older than 0.26.0, the first with unit-mode checks"; exit 0 ;;
+    0.[0-9]|0.1[0-9]|0.2[0-5]|"") suite_skip "koto $KV is older than 0.26.0, the first with unit-mode checks" ;;
 esac
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/doc-criteria-test.XXXXXX") || exit 2
@@ -255,9 +254,10 @@ L=$(latest brief-b1)
     && pass "latest.json in the skill's own session holds the moment, the counter, and each rule's section and child" \
     || fail "latest.json [$L]"
 [ "$(printf '%s' "$L" | jq -r '.commit')" = "$(git -C "$REPO" rev-parse HEAD)" ] && pass "latest.json names the graded commit" || fail "commit [$L]"
-# The run's log gains only what koto writes for its children (their results)
-# and the latest.json key; never a transition or an evidence event.
-[ "$(jq -r '.type' "$(slog brief-b1)" | grep -v -e '^child_completed$' -e '^context_added$' | tr '\n' ' ')" = "$(printf '%s\n' "$RUN_LOG_BEFORE" | jq -r '.type' | tr '\n' ' ')" ] \
+# The run's log gains only what koto writes for its children (their results
+# and, from koto 0.59.0, their registrations) and the latest.json key; never a
+# transition or an evidence event.
+[ "$(jq -r '.type' "$(slog brief-b1)" | grep -v -e '^child_completed$' -e '^child_list_begun$' -e '^child_registered$' -e '^context_added$' | tr '\n' ' ')" = "$(printf '%s\n' "$RUN_LOG_BEFORE" | jq -r '.type' | tr '\n' ' ')" ] \
     && [ "$(koto status brief-b1 | jq -r .current_state)" = work ] \
     && pass "the run's own session was never ticked: no transition or evidence in its log, and its state is unchanged" \
     || fail "the run session changed: [$(jq -r .type "$(slog brief-b1)" | tr '\n' ' ')]"
@@ -617,6 +617,63 @@ if grep -v '^[[:space:]]*#' "$DC" | grep -q -E 'curl|wget|/dev/tcp|urllib|http\.
     fail "doc-criteria.sh has a request path of its own"
 else
     pass "doc-criteria.sh sends nothing itself: unit text reaches the decider only through a child's koto next"
+fi
+
+# A tick subshell bash has just forked keeps the step's traps until it runs its
+# first command, so a deadline TERM in that window runs the step's cleanup and
+# removes $WORK while the step still reads it. In a real run the $(date) fork
+# between the tick's fork and the TERM hides the window except on a starved
+# host; this case makes that host: the run is pinned to one CPU, a koto stub
+# answers everything at once but hangs in `next`, and an exported `date` reports
+# the deadline passed as soon as the children are started, so every tick is
+# TERMed right after its fork. 4 callers grade a three-criterion brief 15 times
+# each; every run must stop all three ticks and still count them, which needs
+# $WORK intact. At the base code about one run in twenty lost it.
+echo "--- grade: a tick stopped right after its fork leaves the step's scratch directory"
+if ! command -v taskset >/dev/null 2>&1 || ! taskset -c 0 true 2>/dev/null; then
+    echo "SKIP: taskset cannot pin this host to one CPU"
+else
+    FR="$WORKDIR/fork-race"
+    mkdir -p "$FR/bin" "$FR/repo/docs/briefs" "$FR/out"
+    cat > "$FR/bin/koto" <<FORKEOF
+#!$RUN_BASH
+case "\$1" in
+    version) echo "koto 0.40.0" ;;
+    init) : > "$FR/inited.\$PPID" ;;
+    next) sleep 5 ;;
+    status) echo '{"is_terminal":true}' ;;
+    cancel) ;;
+    *) exit 1 ;;
+esac
+exit 0
+FORKEOF
+    chmod +x "$FR/bin/koto"
+    git -C "$FR/repo" init -q
+    printf '# repo\n\n## Repo Visibility: Public\n' > "$FR/repo/CLAUDE.md"
+    printf -- '# BRIEF\n\n## User Journeys\n\n### One\n\nA person waits.\n\n## Scope Boundary\n\n- Covers waiting.\n' > "$FR/repo/docs/briefs/BRIEF-fr.md"
+    git -C "$FR/repo" add -A && git -C "$FR/repo" commit -qm "docs: fr" >/dev/null
+    fr_caller() {
+        local r=0 out err
+        while [ "$r" -lt 15 ]; do
+            r=$((r + 1))
+            out=$(cd "$FR/repo" && taskset -c 0 "$RUN_BASH" "$DC" grade --doc docs/briefs/BRIEF-fr.md --format brief --topic fr --skill brief 2>"$FR/err.$1")
+            err=$(grep -c 'stopped: deadline' "$FR/err.$1")
+            if [ "$err" -ne 3 ] || [ "$out" != "doc-criteria: moment 1 graded 3 of 3 criteria" ]; then
+                printf 'run %s: %s ticks stopped, [%s]\n' "$r" "$err" "$out"
+            fi
+        done
+    }
+    (
+        export KOTO_BIN="$FR/bin/koto" DOC_CRITERIA_DEADLINE=1 FR
+        date() { if [ -e "$FR/inited.$$" ]; then echo 2000000000; else echo 1000000000; fi; }
+        export -f date
+        for c in 1 2 3 4; do fr_caller "$c" > "$FR/out/$c" & done
+        wait
+    )
+    lost=$(cat "$FR/out"/* | grep -c .)
+    [ "$lost" -eq 0 ] \
+        && pass "60 runs whose ticks were TERMed right after their fork each stopped and counted all three: no tick ran the step's cleanup" \
+        || fail "$lost of 60 runs lost the step's scratch directory to a tick that ran the step's cleanup; first: $(sed -n 1p "$FR"/out/*)"
 fi
 
 echo

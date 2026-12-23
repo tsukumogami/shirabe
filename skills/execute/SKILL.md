@@ -31,7 +31,8 @@ From `$ARGUMENTS`:
    - `coordinated` — run the coordinated execution path below.
    - `multi-pr` — out of scope for `/execute`; multi-pr plans run one issue at a time
      through `/work-on` against the repo-persisted PLAN. Direct the user to `/work-on`.
-2. **Empty** — ask which PLAN to execute.
+2. **Empty** — when the conversation already names the PLAN, use it; otherwise
+   ask which PLAN to execute.
 
 The PLAN's `execution_mode` is an enum-typed input surface; re-validate it against
 `{single-pr, coordinated, multi-pr}` before it selects an execution path or is
@@ -112,6 +113,20 @@ Two more flags, on both paths:
   remaining children unbounded, and children already spawned keep the bound they
   started with. A value outside the three names is koto's `invalid_var`, a
   repeat its `duplicate_var`, each with exit 2 and no session.
+- `--step-drafts=<on|off>` (default `on`; single-pr only) — whether each
+  lead-shape step agent drafts the next step's PLAN entry for the owning session
+  (see "The lead shape"). It becomes the koto variable `STEP_DRAFTS`, passed
+  only when given and only on a single-pr PLAN; a coordinated PLAN has no step
+  agents' drafts, so the flag is ignored there. A value other than `on` or `off`
+  is koto's `invalid_var`.
+- `--max-concurrent-steps=<N>` (1 to 6, default 2; single-pr only) — how many
+  ready plan steps the lead shape starts together (see "The lead shape"). `1`
+  is one step at a time in PLAN order, the run as it was before the limit, and
+  the opt-out. It becomes the koto variable `MAX_CONCURRENT_STEPS`, passed only
+  when given and only on a single-pr PLAN; a coordinated PLAN dispatches one
+  work item at a time, so the flag is ignored there. Like the bound it belongs
+  to one invocation: a run resumed without it goes back to the default. A
+  value outside 1 to 6 is koto's `invalid_var`, a repeat its `duplicate_var`.
 - `--verification=<local|hosted-ci>` and `--verification-reason=<text>`
   (default `local`, no reason) — the verification deferral `/work-on` takes
   (`skills/work-on/SKILL.md`), for the whole plan. They become the koto
@@ -125,12 +140,22 @@ Two more flags, on both paths:
   verification did not run, a `Reason: <reason>` line for each reason, and
   that hosted CI is the build of record. On a single-pr PLAN every child task
   gets both through the spawn, and under `include` `pr_finalization` holds
-  until the shared PR's body records it. On a
+  until the shared PR's body records it. Whatever the setting,
+  `pr_finalization` also holds until the shared PR's body carries each
+  child's re-run lines, one per verification attempt the child archived
+  (`rerun_recorded`, through `shared-rerun-record.sh`), and, when the PR holds
+  an issue (held pull requests on), until the body still closes it
+  (`held_closing_line`, through `held/held-body.sh check`). On a
   coordinated PLAN, whatever the setting, the dispatch step gives both to every
   work item's child on every node; `node-push.sh` writes the section into each node PR it opens
   and refuses to push to a node PR already open that doesn't carry it (exit
   80), and the loop neither readies nor merges a node PR whose children
-  deferred until its body records it (`error:execute:deferral-record`).
+  deferred until its body records it (`error:execute:deferral-record`). The
+  same holds for re-runs on a coordinated PLAN: `node-push.sh` writes each
+  child's re-run lines into the `## Verification` section of a node PR it
+  opens and records them as the node's `reruns`, refuses to push to an open
+  node PR whose body lacks one (exit 82), and the loop neither readies nor
+  merges such a PR (`error:execute:rerun-record`).
   Unlike the bound, both are fixed
   for a live run, as in `/work-on`: a resume that attaches to it and leaves them
   out keeps them, and one that passes another value is koto's refusal. A
@@ -144,6 +169,11 @@ Two more flags, on both paths:
   reason uses only letters, digits, spaces and `. _ / : @ + -` and starts
   with a letter or digit, for example `--verification-reason=host is in a
   measurement window until 02:40Z`.
+- `--retire-stalled` (boolean, default off; single-pr only) — retire this
+  PLAN's stalled live batch and start a new one, carrying the owner questions
+  its steps hold (see **Resume**). It never reaches koto. On a coordinated
+  PLAN it is refused as `error=usage`, and on a live batch that is not
+  stalled as `error=not-stalled`, both with exit 64 and nothing changed.
 - Five more, on a coordinated PLAN only (on a single-pr PLAN each is koto's
   `unknown_var`), each `--flag <value>` or `--flag=<value>`. They become the
   koto variables `STORE`, `COORDINATION_PR`, `FOLLOW_UP`, `FOLLOW_UP_REMOVE` and
@@ -154,20 +184,17 @@ Two more flags, on both paths:
     invocation with the other value stops `store-mismatch` and changes nothing,
     and one without the flag reads the sealed value.
   - `--coordination-pr <url>` — the coordination PR, verified at setup through
-    the ownership lookup and its number recorded; a PR by another author or on
-    another branch, one without the marker, or one other than the lookup's
-    stops `coordination-pr-mismatch`.
-  - `--adopt-run <id>` — honoured only on a start that recovers a lost
-    record (see **Recovery**): `<id>` becomes the run's identity, outranking a
-    carried `run_id`, and setup stamps its marker on the node PRs that carry
-    another run's or none, recording who adopted the run and when. On a
-    start that doesn't recover, setup stops first with `session-absent` or
-    `recovery-plan-gone` when one of those applies, and with
-    `adopt-run-refused` otherwise; each changes nothing.
+    the ownership lookup and its number recorded; a PR on another branch, one
+    the fleet's record doesn't hold, or one other than the lookup's stops
+    `coordination-pr-mismatch`.
+  - `--adopt-run <id>` — no longer honoured: ownership comes from the fleet's
+    record, and nothing is stamped on a PR. Setup stops first with
+    `session-absent` or `recovery-plan-gone` when one of those applies, and
+    with `adopt-run-refused` otherwise; each changes nothing.
   - `--follow-up <node>=<url>`, with `--remove` — record a follow-up PR
     against a node, so the run merges it after that node and the
-    coordination PR waits for it. Setup checks it once the record is loaded
-    or recovered, and each refusal changes nothing: `follow-up-node` when the
+    coordination PR waits for it. Setup checks it once the record is loaded,
+    and each refusal changes nothing: `follow-up-node` when the
     node has no recorded PR in this run or the URL is a node PR, the
     coordination PR, or a follow-up of another node; `follow-up-repo` when it
     is in another repository than the node's; `follow-up-base` when it isn't
@@ -192,6 +219,18 @@ Two more flags, on both paths:
   `/execute` answers; both are checked before any koto call. It changes nothing
   but where the result goes: the run, its prints, and its exit lines are the same
   as without it.
+- `--fleet=<id>`, or `--fleet <id>` — the fleet a dispatching coordinator or
+  `/deliver` runs this session in, 32 lowercase hexadecimal characters. `execute-open.sh` takes it out of the
+  tokens before anything else reads them and records it as the session's
+  `fleet_id`; without it the session keeps a replaced run's `fleet_id`, or
+  mints one as its fleet's root. A malformed or repeated value exits 2 with a
+  `next=` line before any session opens. The id never reaches GitHub.
+
+At entry `execute-open.sh` reads the held-pull-request setting once
+(`scripts/held-setting.sh`). When it reads off because the session started
+without it, one line on stderr says held pull requests are off and the run goes
+on; any value other than `on` or `off` exits 2 with a `next=` line
+(`docs/guides/held-pull-request.md`).
 
 **koto is the only judge of the arguments.** `/execute` makes no refusal of its
 own before `koto init` for anything a koto variable can express: the merge flag,
@@ -255,8 +294,10 @@ maps them to the session's variables with `jq` (never `eval`) and makes the one
 ARGS_DIR=$(${CLAUDE_PLUGIN_ROOT}/scripts/koto-open.sh --alloc-dir)
 # The invocation's tokens, one JSON string each, in order: the PLAN path and any
 # of --auto, --interactive, --merge, --review-floor=<level>,
-# --review-ceiling=<level>, --verification=<local|hosted-ci>,
-# --verification-reason=<text>, --koto-leg=<request-id>:execute, and on a
+# --review-ceiling=<level>, --step-drafts=<on|off>,
+# --max-concurrent-steps=<N>, --verification=<local|hosted-ci>,
+# --verification-reason=<text>, --retire-stalled,
+# --koto-leg=<request-id>:execute, and on a
 # coordinated PLAN --store, --coordination-pr, --follow-up [--remove],
 # --adopt-run with their values.
 jq -n '$ARGS.positional' --args -- <token> <token> ... > "$ARGS_DIR/tokens.json"
@@ -329,10 +370,12 @@ those answers through gates and routes on them itself: which PR the run owns
 (`orchestrator_setup`, `pr_finalization`, `plan_completion` and `ci_monitor`
 each look it up through `check-pr-output.sh --owned-pr`), whether the PR body,
 the shared branch's commits and its `docs/` visibility pass, and whether the
-body records every verification deferral the run carries
-(`pr_finalization`), the cascade's verdict (`plan_completion`, from the
+body records every verification deferral the run carries and has each
+child's re-run lines (`pr_finalization`), the cascade's verdict (`plan_completion`, from the
 `cascade_result.json` that `run-cascade.sh --session` records), the CI and merge
-state, and whether GitHub reports the PR `MERGED` (`ci_monitor`), and the pause
+state, whether GitHub reports the PR `MERGED`, and whether a CI fix changed a
+test no fix round's panels judged (`ci_monitor`, the last through
+`ci-fix-tests.sh`), and the pause
 (`PAUSE_BEFORE_FINALIZE`). A failing output check holds the run in its state
 with findings naming the rule; fix the output
 and tick again. The evidence a state still takes is the agent's own account:
@@ -340,6 +383,21 @@ and tick again. The evidence a state still takes is the agent's own account:
 `updated` (you wrote the PR body; the checks then judge it) and
 `update_failed`, `cascade_detail`, and the CI repair outcomes. The routes are tested in
 `scripts/execute-output-gates-routing_test.sh`.
+
+**Issues held elsewhere are left out of the spawn.** Every edge into
+`spawn_and_await` passes through `claim_check` first, whose gate runs
+`scripts/claim-check.sh read`: one `scripts/unit-claim.sh read` per GitHub
+issue the PLAN's tasks name, recorded as `exec/claims.json` (each issue's
+claim, holders and `next=`). The spawn passes its tasks through
+`claim-check.sh spawn`, which keeps a free issue and one already assigned to
+the session's own login and leaves out one that reads held, contested, done or
+unreadable, with the tasks that wait on a left-out one that isn't done. A free
+issue in a repository where the login can't assign issues reads
+`needs-assignment` and is left out too: a person gets it assigned to the
+login the repository's way, and the next run spawns it. The
+run's report names each left-out issue, its holder and its `next=` line. The
+run assigns nothing: a spawned issue's own `/work-on` child takes it. A plan
+whose tasks name no GitHub issue reads nothing and spawns as before.
 
 **The per-issue `/work-on` children carry it too.** `/work-on`'s own rule is
 every tick, root or child. On a child the flag only keeps the session: its
@@ -349,28 +407,140 @@ not it carried the flag, so the per-child record a `needs_attention` batch most
 wants is readable afterwards: `koto status <child>` for where it stopped, and
 `koto context get <child> failure_reason` for why.
 
+**Compaction note: write it at the checkpoints below, not on every tick.**
+A session can be compacted in place at any turn, and the hooks that bring it
+back read the note its ledger entry names; nothing writes the note for
+`execute-<plan-slug>` but this step. Write it on landing at `spawn_and_await`,
+`ci_monitor`, `park_own`, `escalate_parked`, `waiting_record`, `escalate`,
+`escalate_upstream_drift` or `escalate_dirty_merge_state`, the states where
+the run waits on step agents, on CI or on a person, and on landing at
+`paused_for_review` or `ready_awaiting_merge`, where it stops. A tick can
+chain through a state without stopping there, so a state counts only when the
+tick lands at it. Each `/work-on` child writes its own note, and that call
+points this session's ledger entry at the child's run, so after a compaction
+the hooks would bring back the child instead of this run. When a step agent
+returns, your first action is this run's note: write it before you read the
+child's result or run `koto next`, so the entry names `execute-<plan-slug>`
+again. At every checkpoint, write a few plain lines to `note.md` in a private
+scratch directory with the Write tool, not a shell heredoc or an `echo`
+redirect: the state, the next step, and any words from the person you're
+holding to. Never a token or a secret. Then register it from this checkout, as
+a command of its own with nothing chained before or after it:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session execute-<plan-slug> \
+  --skill "shirabe:execute <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/execute/SKILL.md" \
+  --reasoning <scratch>/note.md
+```
+
+Once it has run, remove `<scratch>/note.md` as a separate step.
+Under `/deliver`, pass its `--skill` line first, outermost first
+(`references/handoff-brief.md`). `note` runs the same secret scan `write`
+does and refuses a note that trips it (exit 1, naming what matched). A
+refusal doesn't stop the run: rewrite the note without the flagged text and
+run `note` once more. If that's refused too, or `note` fails any other way,
+carry on without a note and say so in your next report.
+`scripts/compaction-note_test.sh` pins this paragraph.
+
 ### The lead shape
 
 A single-pr run takes the lead shape: the owning session, the one ticking
 `execute-<plan-slug>`, hands each `/work-on` child to its own step agent and
 spends its own context on the plan, not on the steps. The step agent is a
-subagent started in the foreground, in this checkout, from the one hand-off
-template in
+subagent started in the foreground, in this checkout or in its step's own
+worktree, from the one hand-off template in
 [`references/step-agent-handoff.md`](references/step-agent-handoff.md), and it
 drives its child from where it stands to its terminal, panels included. The
 owning session never runs `koto next` on a child.
 
-Steps go one at a time, in PLAN order, even when `waits_on` would let two start
-together. The next step starts only after `koto status` on the previous child
-shows a terminal; the step agent's report never decides that. Before each step
-after the first, after the previous step's child reaches its terminal and
-before the next step's agent starts, the owning session details that step: it
-reads what the previous step landed, rewrites the step's entry in the PLAN to
-match it, commits that one path on the shared branch, and records the entry as
-`step_refine/<step>.md` in `execute-<plan-slug>`. No step agent edits a step's
-entry. The `spawn_and_await` directive in `koto-templates/execute.md` carries
-the whole loop: the report's two fixed lines, the one retry for a child left
-non-terminal, the outline case, and what counts as data.
+Ready steps start together, up to a limit. `--max-concurrent-steps=N` sets it
+(1 to 6, default 2), and `scripts/step-group.sh next` names each group: the
+steps whose child koto lists and whose `waits_on` have all landed, in PLAN
+order, up to the limit. On a plan where steps 2 and 3 wait only on step 1,
+both start once step 1 has landed and before either finishes; step 4, which
+waits on step 2, does not start before step 2 lands; three ready steps under a
+limit of 2 start two. A group of one runs as a step always has, in this
+checkout on the shared branch, and `--max-concurrent-steps=1` makes every
+group one step, in PLAN order. The next group starts only after `koto status`
+shows every child of the previous one terminal and that group has landed; the
+step agent's report never decides that. `next` prints each step with its
+child's session name, read from koto's list: that name isn't always
+`execute-<topic>.<step>`, so never build it. A step that is due and has no child
+is printed as `unlisted=<step>`, and another tick of the session starts it.
+
+**Per-step worktrees.** In a group of two or more, each step works in its own
+worktree on its own step branch. `scripts/step-group.sh cut` makes the
+worktree `<top-level>-step-worktrees/<session>.<step>`, next to the checkout
+and outside every work tree, on the branch `<shared branch>--<step>` cut from
+the shared branch's head, and binds the step's child to it with `koto session
+rebind`, so no two steps share a tree or a koto session. The group's step
+agents are started together, each in its step's worktree. A child at `done`
+there was built, reviewed and verified on its step branch. It has not landed.
+
+**Landing by rebase, in PLAN order.** The owning session lands the group with
+`scripts/step-group.sh land`, one step at a time: each step branch is rebased
+onto the shared head, or onto the step of the group rebased before it. Then
+`scripts/step-group.sh check` fast-forwards the shared branch to the rebased
+tip and removes the worktrees. A step reaches the shared branch either
+there or, when it needs a panel, in its own fix round; four things can stand
+in the way:
+
+- **A conflict.** The rebase is aborted and that step is held. It does not
+  fail the run or stop the others: the rest of the group lands, steps that
+  wait only on landed steps go on, and a step that waits on the held one does
+  not start. The owning session resolves the conflict by rebasing the step
+  branch itself, in the step's worktree, and the resolution is reviewed as
+  its own change: `land` then answers `round`. It can do that after later
+  groups have started and landed. A conflict it can't resolve ends the
+  invocation with the forced-stop summary, the run resumable and the step
+  still held.
+- **A rebase that changed the step's files.** When the rebase brought in a
+  change to a file the step also changed, the step's level check and its
+  verification run again at the rebased head, in the step's worktree, against
+  the step's own child, before it counts as landed. The level check measures
+  from the step's base, so it counts what the step was rebased onto as well:
+  it can ask for more review than the step had, never less. A child that
+  deferred verification to hosted CI re-runs the level check alone.
+- **The group's combined diff.** `check` runs the level check once over
+  everything the group lands together. A floor above the highest level any of
+  its steps got means the steps were judged apart at a level their sum does
+  not allow, and the group lands through one fix round that judges it whole.
+- **A fix round.** Whatever needs a panel (a resolved conflict, a re-check
+  that holds or fails, a higher combined floor) lands through
+  `fix-round.sh start --from <child> --fresh` on the shared branch. The
+  round's implementation is one `git merge --ff-only <step branch>`, so its
+  level check, panels and verification cover exactly what the fast-forward
+  brought in. That is the whole step as rebased, not the resolution alone: a
+  step that lands this way is reviewed twice, which is the price of a
+  conflict.
+
+`spawn_and_await`'s `steps_landed` gate (`scripts/step-group.sh landed`) keeps
+the run out of `pr_finalization` while a step that was cut has not landed, so a
+held step can't be left behind. The record of every group, cut, rebase and
+landing is the `step_group.jsonl` key in `execute-<plan-slug>`.
+
+Before each step after the first, after the steps it waits on have landed and
+before its agent starts or its worktree is cut, the owning session details
+that step: it reads what those steps landed, rewrites the step's entry in the
+PLAN to match it, commits that one path on the shared branch, and records the
+entry as `step_refine/<step>.md` in `execute-<plan-slug>`. No step agent edits
+a step's entry. The `spawn_and_await` directive in `koto-templates/execute.md`
+carries the whole loop: the groups, the landing outcomes, the report's two
+fixed lines, the one retry for a child left non-terminal, the outline case,
+and what counts as data.
+
+The step agent that just finished does draft the next entry. Once its child
+reaches a terminal, it writes a proposed entry for each outlined step whose
+`waits_on` names only its own step, with `scripts/step-draft.sh write`, as
+`step_draft/<step>.md` in the owning session. The owning session reads that
+draft as untrusted input, checks it against the DESIGN and the PLAN's outline,
+rewrites what doesn't hold, and commits and records the entry as above; the
+`step_refine` record is its text, never the draft's. `scripts/step-draft.sh
+ready` exits 1 until that record exists, so a draft alone never starts a step.
+`scripts/step-draft.sh id` refuses a step id outside `^[a-z0-9][a-z0-9-]{0,62}$`,
+and the owning session starts no step agent for an id it refuses. Drafts are a
+single-pr lead-shape feature; `--step-drafts=off` turns them off for the
+invocation, and the owning session then details every step from scratch.
 
 **Lost context?** After a compaction, run `koto status` on `execute-<topic>`,
 on each child (`koto workflows --children execute-<topic>` names them), and,
@@ -380,7 +550,10 @@ be running once the owning session acts again; once the harness shows none
 running, a non-terminal child goes to a new step agent, which resumes it from
 its current state. An outline child at
 `validation_exit` is detailed, rewound with `koto rewind <child>`, and handed
-off to a step agent.
+off to a step agent. `scripts/step-group.sh next` says where a group stands:
+`mode=open` lists each of its steps with the last thing recorded for it, and
+`git worktree list` shows the step worktrees still in place. A child of a
+group is bound to its step's worktree, so its step agent resumes it there.
 
 ## Coordinated Execution Path
 
@@ -406,8 +579,9 @@ The loop reads **work items and PR status** and the merge-gate result, never a
 child PR's body. It runs against an existing coordination PR; creating it stays
 `/scope`'s job. Setup finds it once, by an ownership-filtered head-branch lookup
 on the coordination branch (never by title), or verifies the one
-`--coordination-pr` hands it against that lookup; it must carry the
-`This is a **coordination PR**` marker, and setup records its number.
+`--coordination-pr` hands it against that lookup, and records its number. The
+body is never read to recognize it: the fleet's record and the recorded number
+say which PR it is.
 
 **Where a multi-repo run can run.** A PLAN with nodes in more than one
 repository needs a session that isn't isolated in one repository's worktree. A
@@ -425,7 +599,7 @@ worktree.
 
 **The run record is the run's store.** A coordinated run keeps its
 control-plane facts as `run/` keys in its own session, `execute-<plan-slug>`,
-beside its `run_id`: `run/setup` (the store, the coordination PR's number,
+beside its `fleet_id`: `run/setup` (the store, the coordination PR's number,
 `repos`, the mode, the PLAN's node list, and `/scope`'s run lines, sealed at the
 run's first setup), `run/node/<node>` (each node's repository, PR, and pushed
 head), `run/follow-up/<node>/<n>` (a follow-up PR recorded against a node: its
@@ -450,14 +624,15 @@ renders it through `scripts/lib/coordination-body.sh` after every transition it
 shows (a node PR opened or pushed, a node or follow-up PR GitHub reports
 MERGED, a follow-up recorded or removed, the cascade pushed or failed) and
 before every terminal, and posts it only when it differs from the live body, so a change in live state alone (checks finishing, a ready toggle)
-posts nothing. The body keeps the live Part 1 (everything above its first
-top-level `---`) byte for byte, or composes one sentence when there is none
-(`/scope`'s body is replaced whole), then carries the declaration marker, the
-run lines with `store=` and `run=`, one PR Index line per recorded node and
-follow-up (`- <node>[/follow-up-<n>] | <repo>:<path>#<n> | <state> | head=<sha>`,
-where `<state>` is `open`, `merged`, `closed` or `unknown`),
-and the merge-order block from `run/setup`'s node list, so the block outlives
-the PLAN. The coordination PR never indexes itself. A merge it sees is recorded
+posts nothing. The body is plain, a body a person would write: it keeps the
+live Part 1 (everything above its first top-level `---`) byte for byte, or
+composes one sentence when there is none (`/scope`'s body is replaced whole;
+a held coordination PR keeps the line closing its issue),
+then lists one line per recorded node and follow-up PR under `## Node pull
+requests` (`- <owner/repo>#<n> (<state>)`, where `<state>` is `open`, `merged`,
+`closed` or `unknown`). It carries no declaration, no `store=` or `run=` line,
+no PR Index, no Merge Order and no head; a body an older run rendered with
+those loses them on the next render. The coordination PR never lists itself. A merge it sees is recorded
 first (`run-record.sh observe` records the PR's merge commit), so the
 body never shows a head the record doesn't hold. A body over 60,000 bytes is
 `body=full`; a post that fails, or a Part 1 a person edited between the render
@@ -522,8 +697,7 @@ opens `execute-<plan-slug>` from `execute-coordinated.md` through
 coordinated variables (`STORE`, `COORDINATION_PR`, `FOLLOW_UP`,
 `FOLLOW_UP_REMOVE`, `ADOPT_RUN`) on every invocation, empty when their flag is
 absent. The session stays a root, and every `koto next` on it
-carries `--no-cleanup`, as on the single-pr path. The opener mints no `run_id`
-for a coordinated PLAN: `coord_setup` mints it when it seals a new run record.
+carries `--no-cleanup`, as on the single-pr path.
 
 The two templates share the `execute-<plan-slug>` name. A live session of that
 name built from `execute.md` is **refused** by koto (`template_mismatch`), the
@@ -533,13 +707,16 @@ the refusal on the leg with source `refused`. A finished (retained terminal)
 session of either template is replaced.
 
 **Ownership and the write set.** Every recorded node PR and every head-branch
-lookup goes through `owned-pr.sh` with the run's `--run-id`, keeping
-only PRs with `isCrossRepository == false`, the authenticated author, the
-default branch as base, for a recorded node PR head branch `impl/<slug>-<node-id>`
-for that node, and a run marker that names this run or none. Zero survivors let `node-push.sh` open a node's PR, stamped with the
-run's marker; where an existing PR must be adopted (a recorded node PR) zero
-survivors, or a survivor other than the recorded PR, end
-`step=execute:pr-adopt`; several, an ambiguous lookup, or another run's PR end
+lookup goes through `held/held-own.sh` naming the run's session, keeping
+only PRs with `isCrossRepository == false`, the default branch as base, for a
+recorded node PR head branch `impl/<slug>-<node-id>` for that node, and listed
+in the fleet's record (with the held pull request setting off and no record
+entry for the branch, the authenticated author decides instead). Zero survivors
+let `node-push.sh` open a node's PR, which it writes to the fleet's record right
+after the create; the body carries no marker. Where an existing PR must be
+adopted (a recorded node PR) zero survivors, or a survivor other than the
+recorded PR, end `step=execute:pr-adopt`; several, or a PR the fleet can't tell
+is its own (held-own's exit 5, whose `next=` line is relayed), end
 `step=execute:pr-adopt`, and a failed read ends `step=execute:status-read`.
 Setup's own lookup of the coordination PR ends `coordination-pr-missing` for
 none and `coordination-pr-ambiguous` for several. A recorded node PR, an outline
@@ -570,10 +747,10 @@ this invocation had `--merge`.
 
 **Resume.** A later `/execute` (or `/deliver`) on the same PLAN replaces the
 retained paused session. The opener first snapshots the finished session's
-`run/` keys and `run_id` under the per-user state directory, then carries them
+`run/` keys under the per-user state directory, then carries them
 into the replacement (`run-record.sh carry`) and keeps the snapshot until the
 carry succeeds, so a crash between koto's replacement and the carry is repaired
-by the next open. The resumed run continues with the same `run_id`, node map,
+by the next open. The resumed run continues with the same node map,
 and heads, and with its merge attempts empty (the opener removes
 `merge_attempts`); it reads node state from the run record and live `gh`,
 doesn't re-dispatch the work items of a node whose PR is `MERGED`, opens no PR
@@ -585,40 +762,20 @@ the coordinated template too: the opener reads the mode from the record's
 node list from it.
 
 **Recovery.** A start whose session holds no record (`run/setup` absent) first
-asks whether a run had started: a carried `run_id`, a `run=` line in the
-coordination PR's rendered body, a PR Index line, or an owned PR on a PLAN
-node's `impl/<slug>-<node>` branch. Nothing started is a new run, sealed on
-either store. A started run on the `session` store stops `session-absent`: its
-record lives in an execute session that isn't here, so bring that session over
+asks whether a run had started: an owned PR on a PLAN node's
+`impl/<slug>-<node>` branch, or one there the fleet can't tell is its own. No
+body is read. Nothing started is a new run, sealed on either store. A started
+run on the `session` store stops `session-absent`: its record lives in an
+execute session that isn't here, so bring that session over
 (`skill-session.sh import execute <topic> --from <workspace>`) or run where it
-lives. After that import the next `/execute` continues the imported run with
-the same `run_id` and record, and no recovery runs. On `github` setup rebuilds the record, reading the body only through the
-codec's `cb_parse`: the node list comes from the PLAN (none left stops
-`recovery-plan-gone`, or `coordination-index-missing` when the body has no
-index line either), each indexed node must be one of the PLAN's PR nodes, the
-one owned PR on its branch, and carry the run's marker, and each head is read
-live, never taken from the body's `head=`. The identity is, in order,
-`--adopt-run`, the carried `run_id`, the body's `run=` line, the one id every
-node PR's marker names, and a freshly minted one only when the index holds no
-node PR. A node PR with another run's marker or none, or every node PR when no
-identity is found, stops `recovery-unproven` naming each with its reason and
-URL; `--adopt-run <id>` stamps exactly those instead, never one that failed
-the ownership lookup, and a stamp that fails stops naming that PR as not
-stampable. An index with no node line beside an owned node PR stops
-`coordination-index-missing`, and a body over the size cap
-`coordination-body-full`. The recovered record holds `run/setup`, each node's
-`run/node/<node>`, the cascade `not-run`, and `run/recovered` (the coordination
-PR and the identity's source); the run continues from it, and the exit lines
-carry `recovered=<url>`. Each follow-up line is kept or dropped: kept, with
-its live head and no marker asked of it, when its node is one the recovery
-rebuilt, it is in that node's repository, its id names the number its ref
-does, and a live read finds it based on the default branch, by the invoking
-login and not a fork, and not closed unmerged; dropped otherwise, which setup
-reports as `follow-up-dropped:<url>`. A failed read of one stops the start
-(a GitHub read failed) rather than dropping it. A run
-from before the record existed (a session holding only its `run_id`, an
-old-format index with its `coordination` self row) recovers this way once,
-keeping its `run_id`, and every later invocation finds the record.
+lives; after that import the next `/execute` continues the imported run with
+its record. A started run whose PLAN is gone stops `recovery-plan-gone`. Any
+other started run stops `recovery-unproven` with a `next=` line: import the
+run's session, or close or adopt the PRs on the node branches by hand, then run
+`/execute` again. Nothing is rebuilt from a body and nothing is written to
+GitHub. `coordination-index-missing` and `coordination-body-full` are no longer
+printed by setup; they stay in the stop enum so an older run's result still
+reads.
 
 ### Abandonment (R20)
 
@@ -656,7 +813,37 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   answer `action: "done"` and report the plan complete on the strength of work
   this run did not do;
 - a live session from another template, worktree, or store is **refused**, and
-  the run ends `outcome=error`, `step=execute:refused` with nothing changed.
+  the run ends `outcome=error`, `step=execute:refused` with nothing changed;
+- a session at `done_waiting` (single-pr only: its parked steps wait on open
+  questions) is **continued in place**, never replaced, since its children are
+  named after it. While a question its result names is open, the opener prints
+  `waiting=<identity>` for each and `session=execute-<plan-slug>` and exits 3
+  with no koto init: report that the run is still waiting and stop. Once every
+  one is answered or withdrawn, it runs `koto rewind`, which takes the session
+  back to `waiting_record`, the state its last tick chained through, prints
+  `continued=waiting` and attaches. The next tick returns to `spawn_and_await`,
+  whose directive (Parked steps) says how each parked step is taken up.
+- a live single-pr session that has **stalled** (nothing in it running or
+  waiting to be scheduled, and at least one step ended at a failure
+  terminal, such as `done_blocked` or `done_waiting`) is attached like any live one, and the opener says on stderr that
+  it is stalled. To start the remaining steps in a new batch instead, on the
+  installed shirabe, run `/execute <PLAN> --retire-stalled`; that is the one
+  supported way, so never drive the old batch to a terminal by hand. The
+  opener withdraws every open question to the owner that the batch or its
+  steps hold, keeping a copy of each, pins and cancels the batch, and prints
+  `retired=execute-<plan-slug>`. The open then replaces it: koto moves it
+  aside with its steps (`moved_to=execute-<plan-slug>_r<N>`), where its
+  record stays readable. Only questions to the owner are carried. Each one is then raised again in the new batch
+  with the same content, its steps parked on it, and the opener prints
+  `carried_questions=<n>`; the new batch's `retired_batch.json` names where
+  the old one went and each question's old and new identity. Go on with the
+  new batch from `spawn_and_await` as for any run with parked steps. The flag
+  on a live batch that is not stalled is `error=not-stalled` (exit 64,
+  nothing changed), and on a coordinated PLAN `error=usage`. A retirement or a
+  carry that fails is `failed=retire` (exit 70, after `retire=pending` once
+  the new batch is open): the copy is kept, and `/execute` invoked again
+  finishes it. The old batch stays pinned; once nobody needs its record,
+  `koto session unpin` it and clean it up as any finished session.
 
 So retention buys a record that can be read after the fact, not a session a
 later run resumes in place: the replacement starts at `write_set_record` and
@@ -701,9 +888,13 @@ line by `print-exit.sh`:
   completed, what remains, and why it stopped.
 - **`re-evaluation`** — an **upstream-must-change boundary** found by the drift
   check before any child is dispatched: `worktree_discipline_check` judges main's
-  change `intent-changing`, and the run stops there (`escalate_upstream_drift` to
-  `done_blocked`, with the rationale in `failure_reason`) and **does NOT
-  re-execute**. A child that finds an upstream must change fails, and the batch
+  change `intent-changing`. The run first arrives at `decide_first`, where it
+  records an attempt (`references/question-procedure.md`): a decided `resume`
+  goes back to `worktree_discipline_check`, a decided `stop` takes this exit
+  (`escalate_upstream_drift` to `done_blocked`, with the rationale in
+  `failure_reason`) and **does NOT re-execute**, and a raised question parks the
+  steps it names while the others run. An answer to a parked step's question
+  that says the step must not run as the PLAN states it takes this exit too. A child that finds an upstream must change fails, and the batch
   ends through `escalate` as `abandonment-forced`.
 
 These bindings follow the blocker handling in `spawn_and_await`'s autonomy directive: an
@@ -711,6 +902,40 @@ intent-changing drift before dispatch routes to `re-evaluation`; the other genui
 (failed/blocked child needing human judgment, merge conflict, dirty or destructive
 state) route to `abandonment-forced` with the forced-stop summary; reaching the
 `merged` or `ready_awaiting_merge` terminal routes to `full-run`.
+
+A run whose steps are parked on open questions ends at `done_waiting`
+instead, a failure terminal whose result is `outcome: waiting` and `question`,
+the open questions' identities separated by a space; `print-exit.sh` prints
+`outcome=waiting` and one `question=` line each, and no `exit=` line. It is not
+one of the three exit paths: the run is not finished, and `/execute` invoked
+again on the PLAN continues it (Resume).
+
+While a person is there to answer, the run presents its own question once
+it's raised at `decide_first` (`shirabe question render`, the question prompt,
+`shirabe question answer` with `--in` naming the session the prompt was opened
+from, never the run's own), records a deciding attempt citing the answer and
+submits `decided`; in a turn where no person can answer, it opens no prompt
+and submits `raised`. An `answer` that exits 10 (`not_recorded`) recorded
+nothing, so there is no answer to cite yet: tell the person it is owed, run
+its `retry_command` from the same session once koto answers, and submit
+`raised` if no retry has exited 0 by the end of the turn. `references/question-procedure.md` (step 5) says when a
+person counts as there. A child's question is presented the same way, by
+whoever holds the session the person is in.
+
+A parked step is taken up from `spawn_and_await` once its question is
+answered. For a child's question that means `retry_failed` with
+`include_skipped` for the child, then the PLAN's tasks submitted again: the
+child goes back to its first state with its context kept, and from there to
+`resume_waiting`, which holds until an attempt in the child cites the answer.
+`park.sh clear` then drops the step's key. Only an answer that carries
+authority over the run counts: a verified person's answer, a session answer
+from the run's dispatcher linked before the question was raised, or a settle
+resting on a verified person's answer. The run's own answer never counts, and
+neither does an unrelated session's; `park.sh` asks /work-on's
+`decide-first-gate.sh --answer` for that rule rather than keeping a copy.
+Leaving a parked step's child alone until then is an instruction to the
+agent, not something koto enforces: nothing stops a tick of that child. What
+is enforced is that the batch doesn't finish while a step's key stands.
 
 ## Security Considerations
 
@@ -748,26 +973,29 @@ against its chain shape:
      commit), and `scripts/node-push.sh` (each `impl/<slug>-<node-id>` branch, and
      the coordination branch after its cascade). None force-pushes, and none pushes
      the default branch.
-   - **`head=` fields** on the coordination PR's index, rendered only by the
-     codec (`scripts/lib/coordination-body.sh`) from the run record: a node's
-     pushed head, which only `node-push.sh` records, or its merge commit, which
-     only `coord-render.sh` records. No script under `skills/execute/` builds
-     one.
+   - **The start commit**, only through `scripts/start-commit.sh`, at
+     `orchestrator_setup` before the shared branch's first push: one empty commit
+     on `impl/<slug>`, and only when that branch has no commit the remote's
+     default branch lacks (an earlier pull request already landed its PLAN
+     there), so the draft PR can be opened. It refuses any other branch and
+     never pushes.
+   - **The coordination PR's body**, posted only by `coord-render.sh` from
+     `cb_render_plain` (`scripts/lib/coordination-body.sh`): a plain list of the
+     node pull requests and their states. It carries no head, no index and no
+     record line; a node's pushed head (which only `node-push.sh` records) and
+     its merge commit (which only `coord-render.sh` records) stay in the run
+     record.
    - **The run record**, a coordinated run's store: the `run/` keys in
      `execute-<plan-slug>`, each written only through `run-record.sh`, by the
      verb that owns its fields (any other verb is refused `not-owner`):
-     `run/setup` (verb `setup`, from `record-coord-setup.sh` on a new run, or
-     `recover` on a recovering start),
+     `run/setup` (verb `setup`, from `record-coord-setup.sh` on a new run),
      `run/node/<node>` (`push`, from `node-push.sh` after a successful push),
      `run/follow-up/<node>/<n>` (`follow-up`, from `record-coord-setup.sh`
-     given `--follow-up`; `recover` on a recovering start, for each
-     follow-up line it keeps),
+     given `--follow-up`),
      `run/cascade` (`cascade`: `pushed` from `node-push.sh` coordination mode,
-     `failed` from `record-coordination-verdict.sh`), `run/recovered` and
-     `run/adopted` (`recover` and `adopt`, from `record-coord-setup.sh` on a
-     recovering start, `adopt` only with `--adopt-run`; `recover` also writes
-     the rebuilt `run/setup`, `run/node/<node>` and `run/cascade`, all in one
-     call); the head a
+     `failed` from `record-coordination-verdict.sh`; `run/recovered` and
+     `run/adopted` are read only from an older run's record: setup no longer
+     rebuilds a record or adopts a run); the head a
      node's or follow-up's merge landed at belongs to `observe`, written only
      by `coord-render.sh` from the merge commit GitHub reports, before the
      body that shows it is posted. `carry`,
@@ -776,21 +1004,37 @@ against its chain shape:
      directory (`$SHIRABE_STATE_DIR`, else `$XDG_STATE_HOME/shirabe`, whose
      default is `.local/state/shirabe` under the home directory, in
      `execute-carry/`, mode 0700) only until the
-     carry succeeds.
-   - **Node PR marker edits** (`gh pr edit --body-file`), only from
-     `record-coord-setup.sh` on a recovering start given `--adopt-run`, after
-     every recovery check passed, and only on node PRs that passed the
-     ownership lookup: `run-id.sh` restamps or stamps the body with the
-     adopted id's marker, the rest of it kept, and a re-read must show the
-     id.
+     carry succeeds. One `run/` key belongs to both modes:
+     `run/cleanup/<id>` (verb `pin`, from `build-output-pin.sh`), a recorded
+     worktree's path and the base pinned for its build-output cleanup, `single`
+     on single-pr (from `drift-facts.sh`, right after its fetch) and the node id
+     on coordinated (from `node-push.sh node`, on every push). `pin` writes a
+     key once and keeps the first value, and `carry` restores it into a
+     replacement session, on single-pr as on coordinated.
+   - **Declared build output**, the paths a repository's verification map
+     lists in `build_output`, removed from each recorded worktree only at the
+     run's successful end, by `build-output-end.sh` from the `merged` and
+     `ready_awaiting_merge` directives, which hands each worktree whose own pull
+     request's CI is green to `clean-build-output.sh` with the base pinned for
+     it, and only when the parent checkout's untracked `CLAUDE.local.md`
+     carries `## Build Output Cleanup: on`. It writes the session's
+     `build_output_cleanup` key once. No other state or script removes build
+     output, and nothing it finds changes the run's result.
+   - **The fleet's record** (`held/<owner>/<repo>/<n>`), written only by
+     `held/held-record.sh` right after a `gh pr create` this run made
+     (`adopt-or-create-pr.sh`, `node-push.sh`), and by `held/held-adopt.sh`
+     when the opener adopts the PR `/scope` recorded in the same fleet. No PR
+     body is ever stamped or edited to mark ownership.
    - **koto context keys** this run's scripts write: `repos` (the write set,
-     fixed at start), `home_pr` (only from `owned-pr.sh`'s output), `waiting`,
+     fixed at start), `home_pr` (only from `held-own.sh`'s output), `waiting`,
      `expected_head` (only after a successful push), `cascade_result.json`
      (only `run-cascade.sh --session`'s own verdict), `merge_verdict`,
      `confirm_verdict`, `reason`, and `step`; on coordinated, `home_repo`,
      `coord_branch`, `plan_abs` (fixed at setup, except that the opener
-     re-roots it on a moved attach: when the recorded PLAN is gone and this
-     checkout is on `coord_branch` with `home_repo` as its origin, it becomes
+     re-roots it on a moved attach: when this checkout is on `coord_branch`
+     with `home_repo` as its origin and the recorded PLAN is gone, or the old
+     checkout was kept and the session was rebound here (`koto session
+     rebind`) with the old PLAN the same file at the same commit, it becomes
      the PLAN here, through `record-coord-setup.sh --reroot-plan`),
      `merge_attempts` (`<id>:<result>` entries,
      the id a node, a follow-up's `<node>/follow-up-<n>` or `coordination`:
@@ -798,13 +1042,11 @@ against its chain shape:
      `coord-merge.sh`, and `coordination:body-stale` or `coordination:body-full`
      from `coord-render.sh --before-coordination`; the opener removes it at
      every invocation's start), `coord_verdict`, `pr`, `resume`, and `body`
-     (the last render's token), `recovered` (the coordination PR's URL, from
-     `record-coord-setup.sh` when it recovered the record; the opener removes
+     (the last render's token), `recovered` (the coordination PR's URL, which
+     an older run's setup wrote when it recovered a record and none writes now; the opener removes
      it at every invocation's start), and
-     `run_id`, minted by `record-coord-setup.sh` when it seals a new run record
-     or recovers one with no identity (by `execute-open.sh` on single-pr),
-     seeded from the run line or the markers on a recovery, and overwritten
-     only by `run-id.sh adopt` on a recovery given `--adopt-run`; and the
+     `run_id`, minted by `execute-open.sh` on single-pr and read by no
+     ownership lookup; and the
      `outcome`, `step`, `reason`,
      `loop_line`, and `waiting` keys the templates' own edges assign.
 
@@ -829,11 +1071,9 @@ against its chain shape:
    `run-record.sh` checks against a closed pattern on every write (and again on
    a carry), and every `coordinated-next.sh` read re-checks each recorded
    node's repository against the write set and its PR against the ownership
-   filter. The one read of the body is setup's on a start with no record,
-   through the codec: what it names is only a claim, which the PLAN's node
-   list, the ownership lookup, the run's marker and a live head read must each
-   bear out before anything is recorded, and a head the body shows is never
-   used.
+   filter. No step reads the coordination PR's body to decide anything: a
+   start with no record looks only at the PLAN's node branches through the
+   ownership lookup, and a head is always read live.
 4. **Visibility boundary.** `/execute` runs in public and private repositories, and a
    PLAN in either may drive pull requests in both. Visibility is checked against
    each pull request's own target, never against where the PLAN lives. Placement

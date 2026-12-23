@@ -22,8 +22,9 @@
 # printing its own PASS/FAIL line and running `[ "$FAIL" -eq 0 ]`.
 
 REPO_ROOT=$(cd "$HERE/../../.." && pwd -P)
+. "$REPO_ROOT/scripts/lib/suite-skip.sh" || exit 1
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- the engine cases did not run"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- the engine cases did not run"
 done
 # koto's recorded command environment hides this harness's stand-in variables
 # from the commands koto runs; the knob keeps the old environment where the
@@ -45,6 +46,9 @@ unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/board/helpers.sh"
 mkdir -p "$T/bin"
 export GH_BOARD_DIR="$T/ghb" COORD_TESTDATA="$HERE/testdata"
+# A fixed harness id for this run and the stand-in workers it launches; a
+# suite that plays two sessions exports its own.
+export CLAUDE_CODE_SESSION_ID=a1b2c3d4e5f60718
 mkdir -p "$GH_BOARD_DIR"
 
 # `gh` is testdata/gh (the DB stand-in) for everything but the board reads
@@ -53,7 +57,8 @@ mkdir -p "$GH_BOARD_DIR"
 # GraphQL query but the author/editor one) and the REST reads only the board
 # makes (runs, jobs, rules, branch, the ref, files, checks), and the merge
 # confirmation's reads (the pull request's record, the repository, and the
-# comparison of the default branch with the merge commit) when the case
+# comparison of the default branch with the merge commit, and the off-path
+# exit's list of the pull requests from a branch) when the case
 # directory holds them. The DB stand-in is sourced rather than started, and
 # the case directory is read with a glob rather than ls, so a call costs one
 # shell.
@@ -80,6 +85,7 @@ case "${1-} ${2-}" in
             repos/*/*) key=repo ;;
         esac ;;
     "pr view") key="prview-${3-}" ;;
+    "pr list") key=prlist ;;
 esac
 if [ -n "$key" ] && has "$GH_BOARD_DIR/$key."; then exec "$COORD_TESTDATA/gh-board" "$@"; fi
 # The stand-in runs in this shell, so it starts with none of this wrapper's
@@ -91,6 +97,10 @@ chmod +x "$T/bin/gh"
 # The land check runs the repository's PR-body rule through the shirabe
 # binary; the stand-in answers clean, so the run never needs a real one.
 ln -sf "$HERE/testdata/board/stand-in-shirabe" "$T/bin/shirabe"
+# The questions koto holds: the stand-in hands `shirabe question` to the
+# branch's shirabe, and the q_ helpers raise, attempt and answer them
+# (testdata/engine-questions.sh).
+. "$HERE/testdata/engine-questions.sh"
 
 # A clock the quiet case can move forward: set_clock <seconds> and clear_clock
 # (testdata/date-stand-in.sh).
@@ -124,7 +134,7 @@ db_init
 # ---- helpers the cases define -----------------------------------------------
 
 roadmap_text() { # roadmap_text <status>
-    printf -- '---\nstatus: %s\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Dependencies:** None\n**Status:** Planned\n\n### Feature 2: second\n\n**Dependencies:** Feature 1\n**Status:** Planned\n' "$1"
+    printf -- '---\nstatus: %s\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Issue:** acme/widgets#101\n**Dependencies:** None\n**Status:** Planned\n\n### Feature 2: second\n\n**Issue:** acme/widgets#102\n**Dependencies:** Feature 1\n**Status:** Planned\n' "$1"
 }
 
 seed_roadmap() { # seed_roadmap <name> [status]; ROADMAP_TEXT, when set, is the roadmap instead
@@ -135,12 +145,12 @@ seed_roadmap() { # seed_roadmap <name> [status]; ROADMAP_TEXT, when set, is the 
 # reconcile's handover gate passes: the run's arguments and cap, this
 # coordinator's address, who it reports to (every run is on the session, so the
 # gate asks every run for it), its role (manager, the role open_run starts
-# with), and for every live holding a next step and its worker told. The
-# handover cases build theirs by hand.
+# with), and for every dispatched holding a next step and its worker told: a
+# merged one is live too until its worker is seen to have finished
+# (state-handover.sh). The handover cases build theirs by hand.
 stored() {
     printf '%s' "$1" | jq -c '
-        ([.holdings[] | select(.dispatch_status == "dispatched")
-          | select(((.verified_head // "") != "" and (.pull_request // "") == "") | not)]) as $live
+        ([.holdings[] | select(.dispatch_status == "dispatched")]) as $live
         | .run = ((.run // []) + [{key: "arguments", value: "--roadmap docs/roadmaps/ROADMAP-test.md", set_by: "the human", set: "2026-09-26T08:00Z"},
                                   {key: "cap", value: "5", set_by: "the human", set: "2026-09-26T08:00Z"},
                                   {key: "coordinator", value: "coord-test", set_by: "coord-test", set: "2026-09-26T08:00Z"},
@@ -189,6 +199,26 @@ tick() { # tick [koto next args...]: one advance of $S from $WD; stdout is koto'
 }
 
 at() { tick "$@" | jq -r '.state // empty'; }            # the state an advance lands on
+# run_why: where $S stands and why, for a failed check: the last advance's
+# stderr, then each action and gate result the log holds since the run entered
+# its state (exit code, time taken, stderr). An action that failed or timed out
+# leaves the run where it was, and only these say so. The log's first line is a
+# header with no type.
+run_why() {
+    local log
+    [ -n "${S:-}" ] || return 0
+    log=$(logf 2>/dev/null)
+    [ -f "$log" ] || return 0
+    printf '     %s is at [%s]\n' "$S" "$(now_at)"
+    [ ! -s "$T/tick.err" ] || tail -n 5 "$T/tick.err" | cut -c1-500 | sed 's/^/     koto: /'
+    jq -rs '
+        (map((.type // "") | . == "transitioned" or . == "directed_transition") | rindex(true) // -1) as $in
+        | .[$in + 1:][]
+        | select((.type // "") | . == "default_action_executed" or . == "gate_evaluated")
+        | "     \(.type) \(.timestamp // "") \(.payload | del(.command) | tojson | .[0:700])"' "$log" 2>&1 | tail -n 8
+}
+# bad replaces test-lib.sh's: the same FAIL line, then run_why.
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; run_why; }
 now_at() { koto status "$S" 2>/dev/null | jq -r '.current_state // .state // empty'; }
 logf() { printf '%s/koto-%s.state.jsonl' "$(koto session dir "$S")" "$S"; }
 entered() { # entered <state>: how many times the run entered it
@@ -283,12 +313,22 @@ empty_row() {
 
 # empty_run <name> [return path]: a run at wait whose one holding has no pull
 # request yet; acme/widgets#12 is open on feat/w-head, board complete.
+# keep_leg <request> <leg> [topic]: the leg key a launch leaves, keeping the
+# harness id of the worker it launched: this session's, which the stand-in
+# workers these suites run share, so leg_origin confirms their results.
+keep_leg() {
+    jq -cn --arg r "$1" --arg l "$2" --arg t "${3:-feat-1}" --arg h "$CLAUDE_CODE_SESSION_ID" \
+        '{request: $r, leg: $l, topic: $t, state: "open", harness_id: $h}' |
+        (cd "$WD" && koto context add "$S" "legs/$1/$2" >/dev/null)
+}
+
 empty_run() {
     db '.prs = [{repo: "acme/widgets", number: 12, title: "feat", body: "", state: "OPEN", isDraft: false,
         isCrossRepository: false, baseRefName: "main", headRefName: "feat/w-head", headRefOid: $h, author: "alice",
         mergeStateStatus: "CLEAN"}]' --arg h "$H"
     bt_board complete-board
     to_pick "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(empty_row "${2-}")" '.holdings = [$h]')" || return 1
+    case "${2-}" in leg\ *:*) local r=${2#leg }; keep_leg "${r%%:*}" "${r#*:}" ;; esac
     [ "$(at --with-data '{"choice":"hold"}')" = wait ]
 }
 
@@ -329,11 +369,14 @@ with_decisions() { # with_decisions <name> <entries-json>
 
 # to_reconciled <name> <record-json>: open a run and tick past reconcile; sets
 # S and REACHED, the state it lands on. Never called in $(...), which would
-# keep S from the caller.
+# keep S from the caller. With AT_OPEN naming a function, it runs once the
+# session is open and before the first tick (a case records the run's own
+# attempt at a question there), and its failure stops the start.
 to_reconciled() {
     REACHED=
     seed_roadmap "$1"; seed_record "$1" "$2"
     open_run "$1" || return 1
+    [ -z "${AT_OPEN-}" ] || "$AT_OPEN" || return 1
     [ "$(at)" = reconcile ] || return 1
     REACHED=$(at --with-data '{"reconciled":"reported"}')
 }
@@ -357,7 +400,7 @@ dispatch_as_agent() { # dispatch_as_agent <brief-json>: dispatch-worker.sh at di
 
 three_features() { # three_features <name>: three independent features
     db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-\($n).md"] = $t' --arg n "$1" \
-        --arg t "$(printf -- '---\nstatus: Active\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 2: second\n\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 3: third\n\n**Dependencies:** None\n**Status:** Not started\n')"
+        --arg t "$(printf -- '---\nstatus: Active\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n\n**Issue:** acme/widgets#103\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 2: second\n\n**Issue:** acme/widgets#104\n**Dependencies:** None\n**Status:** Not started\n\n### Feature 3: third\n\n**Issue:** acme/widgets#105\n**Dependencies:** None\n**Status:** Not started\n')"
 }
 
 pickf() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }

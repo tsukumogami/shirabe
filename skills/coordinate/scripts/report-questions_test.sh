@@ -3,8 +3,11 @@
 # stand-ins: the Questions part and its citations, question-shaped and
 # phrasing-matched lines, fenced and quoted lines skipped, the caps, a report
 # with no holding, a coordinator's escalation (its digest checked) and
-# withdrawal (its whole rendered shape checked), each round-tripped through
-# decision-render.sh, and the sealed list.
+# withdrawal (its whole rendered shape checked), questions held by identity
+# (taken from koto decisions open, filtered by raiser, read from koto's
+# content, an identity only in the text opening nothing), an escalation by
+# identity and a withdrawal each round-tripped through decision-render.sh,
+# and the sealed list.
 #
 # testdata/report-questions/questions-shape.txt is the contract fixture: a
 # report written to the exact Questions: shape a worker's report is asked to
@@ -26,17 +29,27 @@ ENTRY='{"decision":"3","round":"0","question":"What cap does one question get?",
   "source":"worker w1 [20260926T080000Z report 5.1]","updated":"2026-09-26T09:00Z"}'
 
 N=0
+# with_big: the record on stdin, with BIG_ENTRIES' entries (a file holding a
+# JSON array, when set) added to its Decisions section. A file, not an
+# argument, since the section it builds is larger than one argument may be.
+with_big() {
+    if [ -n "${BIG_ENTRIES-}" ]; then
+        jq -c --slurpfile b "$BIG_ENTRIES" '.decisions.entries += $b[0]
+            | .decisions.next = ([.decisions.next, ($b[0] | map(.decision | tonumber) | max) + 1] | max)'
+    else cat; fi
+}
 # run <report-facts token> <report text> [holding-json] [entries-json]: a fresh
 # record and session, report_facts' sealed verdict, the report, then the
 # extraction. Sets S, OUT (stdout) and RC.
 run() {
     N=$((N + 1))
     local rec
-    rec=$(record_json roadmap feat | jq -c --argjson e "${4:-[]}" '.decisions = {next: 10, entries: $e}')
+    rec=$(record_json roadmap feat | jq -c --argjson e "${4:-[]}" '.decisions = {next: 10, entries: $e}' | with_big)
     [ -n "${3-}" ] && rec=$(printf '%s' "$rec" | jq -c --argjson h "$3" '.holdings = [$h]')
     S="coordinate-roadmap-feat-q$N-$RUNSTAMP"
     found_session "$S" "$(roadmap_vars feat)"
     seed_session "$S" "$rec"
+    [ -z "${PRE:-}" ] || "$PRE" # koto's decisions fixtures for this session
     log_to "$S" wait take_report
     printf '%s' "$2" > "$T/report"
     koto context add "$S" worker_report --from-file "$T/report"
@@ -80,7 +93,7 @@ SETTLED3=$(printf '%s' "$ENTRY" | jq -c '. + {state: "settled", verdict: "settle
 archive_row() {
     jq -nr -L "$HERE" --argjson e "$1" 'include "state-schema";
         def enc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;") | gsub("\\\\"; "&#92;") | gsub("\\|"; "\\|") | gsub("\n"; "<br>") | gsub("@"; "&#64;");
-        "Decisions 3, settled, moved out of the record body as it held them.\n\n\(d_header)\n| " + (decisions_cols | map($e[.[0]] // "" | enc) | join(" | ")) + " |"' > "$T/arch.md"
+        "Decisions 3, settled, moved out of the record body as it held them.\n\n\(d_header)\n| " + (d_archive_cols | map($e[.[0]] // "" | enc) | join(" | ")) + " |"' > "$T/arch.md"
     bash "$HERE/state-entry.sh" --session "$S" --kind decisions --text-file "$T/arch.md" > /dev/null
 }
 ARCHIVED='.decisions = {next: 10, entries: [], archived: [3]}'
@@ -90,7 +103,7 @@ others_archive() { archive_row "$(printf '%s' "$SETTLED3" | jq -c '.source = "wo
 run_archived() {
     N=$((N + 1))
     local rec
-    rec=$(record_json roadmap feat | jq -c --argjson h "$WORKER" ".holdings = [\$h] | $ARCHIVED")
+    rec=$(record_json roadmap feat | jq -c --argjson h "$WORKER" ".holdings = [\$h] | $ARCHIVED" | with_big)
     S="coordinate-roadmap-feat-q$N-$RUNSTAMP"
     found_session "$S" "$(roadmap_vars feat)"
     seed_session "$S" "$rec"
@@ -215,24 +228,12 @@ eq "escalation: one item from a coordinator holding" "0 questions 1" "$RC $(prin
 eq "escalation: its question, options, recommendation and source" \
     'escalation|Merge before the release?|wait -- one upgrade carries both,merge now -- the format lands this week|wait|coordinator rr #4 round 1|4 1' \
     "$(list | jq -r '.[0] | "\(.kind)|\(.text)|\(.options | join(","))|\(.recommended)|\(.source)|\(.n) \(.round)"')"
-# The contract with decision-render.sh: an escalation it renders, relayed as a
-# report, reads back as the same question, options and recommendation.
+# A coordinator's escalation as decision-render.sh renders it now names its
+# questions by identity; it is read back in the next section.
 RENDERED_ESC='{"decision":"4","round":"1","question":"Merge before the release?",
   "options":"merge now -- the format lands this week\nwait -- one upgrade carries both","state":"escalated",
   "source":"self [20260926T080000Z raise 2]","verdict":"escalate","recommendation":"wait","reason":"the release is Friday",
   "context":"The context.","problem":"The problem.","grounds":"scope","target":"coordinator ws","owed":"escalation","updated":"2026-09-26T09:00Z"}'
-LOW="coordinate-roadmap-low-$RUNSTAMP"
-found_session "$LOW" "$(roadmap_vars low | jq -c '.REPORTS_TO = "ws"')"
-seed_session "$LOW" "$(record_json roadmap low | jq -c --argjson e "[$RENDERED_ESC]" '.decisions = {next: 5, entries: $e}')"
-log_to "$LOW" reconcile decision_next
-log_capture "$LOW" DECISION_NEXT "$(bash "$HERE/coord-log.sh" seal --session "$LOW" --state decision_next --token "escalate 4")"
-log_to "$LOW" decision_next escalate
-bash "$HERE/decision-render.sh" --session "$LOW" --state escalate --kind escalation > /dev/null 2> "$T/render.err" ||
-    bad "the round trip renders an escalation" "$(cat "$T/render.err")"
-run "holding none rr" "$(koto context get "$LOW" coord/decision_message.txt)" "$COORD"
-eq "round trip: decision-render.sh's escalation reads back as the same question, options and recommendation" \
-    'Merge before the release?|wait -- one upgrade carries both,merge now -- the format lands this week|wait|coordinator rr #4 round 1' \
-    "$(list | jq -r '.[0] | "\(.text)|\(.options | join(","))|\(.recommended)|\(.source)"')"
 
 run "holding none rr" "$(escalation 4 1 | sed 's/The problem./A changed problem./')" "$COORD"
 eq "escalation: a body that doesn't hash to its digest is unreadable" "0 unreadable" "$RC $(word)"
@@ -313,6 +314,157 @@ eq "a coordinator's escalation isn't held to the 400-character cap" "0 questions
 run "holding none rr" "$(printf 'Answer: decision 4 round 1.\n\nOutcome: wait\n')" "$COORD" "$OPEN_UP"
 eq "an Answer: first line is ordinary text" "0 none" "$RC $(word)"
 
+# --- questions held by identity -----------------------------------------------------------
+# Questions koto lists open at this session (koto decisions open --at), raised
+# by the reporting worker, are items whatever the report says; a text line
+# naming an identity opens nothing. Fixtures for the koto stand-in
+# (testdata/koto-decisions), written for each run's session by PRE.
+QA=0a1b2c3d-a/000000000002
+QB=0a1b2c3d-b/000000000003
+qkey() { printf '%s' "$1" | tr '/' '_'; }
+KD() { mkdir -p "$KOTO_STORE/decisions/$1"; printf '%s' "$KOTO_STORE/decisions/$1"; }
+CONTENT='{"context":"CTX","problem":"PROB","ask":"Which store, @alice?","question":"CTX\n\nPROB\n\nWhich store, @alice?","options":[{"label":"SQLite","reason":"one file"},{"label":"Postgres","reason":"shared"}],"ground":"G","waiting":[],"label":"cache"}'
+# OPEN: "<identity>:<raiser session>[:<machine>]" triples koto's combined read
+# lists waiting on the run's session; UNREAD: "<machine>" labels whose part of
+# the tree koto couldn't read. WAITS: unset, each item has `waiting_on`
+# naming the run's session and no `waiting_on_now`, as a koto before the
+# field gives; "<waiting_on>|<waiting_on_now>" sets both (RUN stands for the
+# run's session; an empty side leaves that field out).
+OPEN= UNREAD= WAITS=
+open_pre() {
+    local p q='[]' u='[]' m rest
+    rm -rf "$KOTO_STORE/decisions"
+    for p in $OPEN; do
+        rest=${p#*:}
+        m=this-host
+        case "$rest" in *:*) m=${rest#*:}; rest=${rest%%:*} ;; esac
+        q=$(printf '%s' "$q" | jq -c --arg i "${p%%:*}" --arg r "$rest" --arg m "$m" --arg s "$S" --arg w "$WAITS" \
+            'def run: gsub("RUN"; $s);
+             (if $w == "" then {waiting_on: "session:\($s)"}
+              else ($w | split("|")) as [$on, $now]
+                | (if $on == "" then {} else {waiting_on: ($on | run)} end)
+                + (if ($now // "") == "" then {} else {waiting_on_now: ($now | run)} end) end) as $waits
+             | . + [{identity: $i, question: "Which store?", raised_by: $r, machine: $m, age_seconds: 30,
+                   kind: "open", raiser_ended: false, key: null, links: [], anomalies: []} + $waits]')
+        printf '%s' "$CONTENT" > "$(KD content)/$(qkey "${p%%:*}").json"
+    done
+    for m in $UNREAD; do
+        u=$(printf '%s' "$u" | jq -c --arg m "$m" '. + [{machine: $m, part: "sessions under \($m)", reason: "timed out after 3 seconds"}]')
+    done
+    printf '{"v":1,"items":%s,"unread":%s}' "$q" "$u" > "$(KD open-fleet)/$S.json"
+}
+PRE=open_pre
+OPEN="$QA:work-on-w1"
+run "holding none w1" "Done with the first half." "$WORKER"
+eq "identity: a question the worker raised is an item, though the report asks nothing" "0 questions 1" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+eq "identity: its identity, ask, labels and source, read from koto" "question|$QA|Which store, &#64;alice?|SQLite,Postgres|question $QA|null" \
+    "$(list | jq -r '.[0] | "\(.kind)|\(.identity)|\(.text)|\(.options | join(","))|\(.source)|\(.cite)"')"
+# A question waits on this run once a takeover is followed: koto names the
+# run in `waiting_on_now` while `waiting_on` still names the superseded run or
+# the anchor it was addressed to (shirabe#2833).
+OPEN="$QA:w1" WAITS="session:coordinate-roadmap-feat-$RUNSTAMP-prev|session:RUN"
+run "holding none w1" "Done with the first half." "$WORKER"
+eq "identity: a question addressed to a superseded run, waiting on this one now, is an item" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+WAITS="anchor:anchor-taken-over|session:RUN"
+run "holding none w1" "Done with the first half." "$WORKER"
+eq "identity: a question addressed to an anchor taken over by this run is an item" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+WAITS="session:RUN|session:coordinate-roadmap-feat-$RUNSTAMP-next"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: one addressed to this run that waits on another run now is no item" "0 none" "$RC $(word)"
+# A koto too old to give `waiting_on_now`: `waiting_on` alone decides.
+WAITS="session:RUN|"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: with no waiting_on_now, one waiting on this run is an item" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+WAITS="session:coordinate-roadmap-feat-$RUNSTAMP-prev|"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: with no waiting_on_now, one waiting on a superseded run is no item" "0 none" "$RC $(word)"
+WAITS=
+OPEN="$QA:w1:other-host"
+run "holding none w1" "Done with the first half." "$WORKER"
+eq "identity: a worker question raised on another machine is listed" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+unknown() { printf '%s' "$OUT" | tr ' ' '\n' | grep '^unknown:'; }
+OPEN= UNREAD="far-host"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: an unread part is unknown for its machine, not zero questions" "0 none|unknown:far-host" "$RC $(word)|$(unknown)"
+OPEN="$QA:w1" UNREAD="far-host near-host far-host"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: listed questions keep their count, and each unread machine is named once" "0 questions 1|unknown:far-host/near-host" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(unknown)"
+UNREAD=
+# The read is the combined one: owner, the run's session and format v1.
+OPEN="$QA:w1"
+run "holding none w1" "Should the second half wait for the release?" "$WORKER"
+eq "identity: koto is read with --person owner --at <session> --format v1" "1" \
+    "$(grep -c -- "decisions open --person owner --at $S --format v1" "$KOTO_STORE/calls")"
+eq "identity: a session named by the topic alone is the worker's too, and a bare question line still opens" "question|$QA question|" \
+    "$(list | jq -r '[.[] | "\(.kind)|\(.identity // "")"] | join(" ")')"
+OPEN=
+run "holding none w1" "$(printf 'Should we settle %s?\n' "$QB")" "$WORKER"
+eq "identity: an identity found only in the text opens nothing" "0 none" "$RC $(word)"
+OPEN="$QA:w1"
+run "holding none w1" "$(printf 'Done.\nShould we settle %s?\n' "$QB")" "$WORKER"
+eq "identity: only koto's listing opens; the line naming another identity is dropped" "1 $QA" "$(list | jq -r '"\(length) \(.[0].identity)"')"
+OPEN="$QA:work-on-w9"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: a question another session raised is no item" "0 none" "$RC $(word)"
+OPEN="$QA:w1 $QA:w1"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: one koto lists twice is one item" "0 questions 1" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+OPEN="$QA:w1"
+run "holding none w1" "Done." "$WORKER" \
+    "[{\"decision\":\"2\",\"round\":\"0\",\"question\":\"Which store?\",\"options\":\"\",\"state\":\"proposed\",\"source\":\"question $QA [20260926T070000Z report 3.1]\",\"updated\":\"2026-09-26T09:00Z\"}]"
+eq "identity: one that already has an entry adds none" "0 none" "$RC $(word)"
+# The contract with decision-render.sh: an escalation it renders to this
+# coordinator names each identity; the question the lower coordinator passed
+# up is read back from koto, not from the message's text.
+LOW="coordinate-roadmap-rr-$RUNSTAMP"
+OPEN=
+open_pre
+# The renderer reads the entry, and koto's content for its question with it.
+printf '%s' "$CONTENT" > "$(KD content)/$(qkey "$QA").json"
+found_session "$LOW" "$(roadmap_vars rr | jq -c '.REPORTS_TO = "ws"')"
+seed_session "$LOW" "$(record_json roadmap rr | jq -c --argjson e "[$(printf '%s' "$RENDERED_ESC" | jq -c --arg q "$QA" '.source = "question \($q) [20260926T080000Z report 2.1]" | .options = "" | .grounds = "changes-scope"')]" '.decisions = {next: 5, entries: $e}')"
+log_to "$LOW" reconcile decision_next
+log_capture "$LOW" DECISION_NEXT "$(bash "$HERE/coord-log.sh" seal --session "$LOW" --state decision_next --token "escalate 4")"
+log_to "$LOW" decision_next escalate
+bash "$HERE/decision-render.sh" --session "$LOW" --state escalate --kind escalation > /dev/null 2> "$T/render.err" ||
+    bad "the round trip renders an escalation" "$(cat "$T/render.err")"
+koto context get "$LOW" coord/decision_message.txt > "$T/low.msg"
+round_pre() {
+    open_pre
+    jq -nc --arg q "$QA" --arg l "$LOW" '{identity: $q, open: true, raiser: {name: "w7"}, entries: [{entry: "raise", session: "w7"}, {entry: "pass-up", session: $l}]}' \
+        > "$(KD history)/$(qkey "$QA").json"
+}
+PRE=round_pre OPEN="$QA:w7"
+run "holding none rr" "$(cat "$T/low.msg")" "$COORD"
+eq "round trip: decision-render.sh's escalation reads back as the question it passed up, from koto" "0 1|$QA|Which store, &#64;alice?|question $QA" \
+    "$RC $(list | jq -r '"\(length)|\(.[0].identity)|\(.[0].text)|\(.[0].source)"')"
+PRE=round_pre OPEN="$QA:w7"
+run "holding none w1" "Done." "$WORKER"
+eq "identity: a nested pass-up counts only for a coordinator's holding" "0 none" "$RC $(word)"
+# Only a line naming an identity (<session>/<1 to 20 digits>, standing alone)
+# is dropped, and every dropped line is counted in the verdict.
+dropped() { printf '%s' "$OUT" | tr ' ' '\n' | grep '^dropped:'; }
+PRE=open_pre OPEN=
+run "holding none w1" "Should we rerun https://github.com/o/r/actions/runs/123456789 before merging?" "$WORKER"
+eq "identity: a line with a CI run link is a question, not dropped" "0 questions 1|" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(dropped)"
+run "holding none w1" "$(printf 'Should we settle %s?\nAnd %s?\nShould the second half wait?\n' "$QB" "$QA")" "$WORKER"
+eq "identity: each line naming an identity is dropped and counted" "0 questions 1|dropped:2" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(dropped)"
+# A withdrawal of an entry held by a question names its identity on the
+# question line, and reaches that entry by it.
+HELD_UP=$(printf '%s' "$OPEN_UP" | jq -c --arg q "$QA" '.[0].source = "question \($q) [20260926T070000Z report 3.1]" | .[0].options = "" | .[0].grounds = "changes-scope"')
+run "holding none rr" "$(withdrawal 4 1 | sed "3s#.*#$QA#")" "$COORD" "$HELD_UP"
+eq "withdrawal: one naming an identity an entry holds is matched by identity" "0 questions|withdrawal|$QA" \
+    "$RC $(word)|$(list | jq -r '.[0] | "\(.kind)|\(.identity)"')"
+run "holding none rr" "$(withdrawal 4 1 | sed "3s#.*#$QB#")" "$COORD" "$HELD_UP"
+eq "withdrawal: one naming an identity no entry holds falls back to its source, which opened nothing" "0 none" "$RC $(word)"
+PRE= OPEN=
+rm -rf "$KOTO_STORE/decisions"
+
 # --- robustness ------------------------------------------------------------------------
 
 # A context or problem line that starts like an option: the options are read
@@ -337,11 +489,11 @@ eq "the brief's Questions example reads as its two questions, the first citing d
     "$(list | jq -r '[.[] | "\(.text):\(.cite | tostring)"] | join("|")')"
 run "holding none w1" "$(printf 'Verdict: done.\n```\nlog line one\nShould it ship?\n')" "$WORKER"
 eq "a fence that never closes hides nothing" "Should it ship?" "$(list | jq -r '[.[].text] | join("|")')"
-VIA=leg run "holding none w1" 'leg result: status success; final state done; outcome blocked; step 3; reason Should the pin track v2.1.0 or main?; pull request ' "$WORKER"
+VIA=leg run "holding none w1" 'leg result: status success; final state done; outcome blocked; step 3; reason Should the pin track v2.1.0 or main?; pull request ; artifact ; version ; scope ; host ; record ; successor ' "$WORKER"
 eq "a leg result's reason is read on its own, so its question is found" "question|Should the pin track v2.1.0 or main?" "$(list | jq -r '[.[] | "\(.kind)|\(.text)"] | join(" ")')"
-VIA=leg run "holding none w1" 'leg result: status success; final state done; outcome blocked; step 3; reason Keep the text; pull request here or split it?; pull request ' "$WORKER"
+VIA=leg run "holding none w1" 'leg result: status success; final state done; outcome blocked; step 3; reason Keep the text; pull request here or split it?; pull request ; artifact ; version ; scope ; host ; record ; successor ' "$WORKER"
 eq "a reason holding '; pull request ' is cut at the last one, the real field" "Keep the text; pull request here or split it?" "$(list | jq -r '.[0].text')"
-VIA=leg run "holding none w1" 'leg result: status success; final state done; outcome ready; step ; reason ; pull request https://github.com/acme/widgets/pull/9' "$WORKER"
+VIA=leg run "holding none w1" 'leg result: status success; final state done; outcome ready; step ; reason ; pull request https://github.com/acme/widgets/pull/9; artifact ; version ; scope ; host ; record ; successor ' "$WORKER"
 eq "a leg result with no reason gives none" "0 none" "$RC $(word)"
 VIA=leg run "holding none w1" "$(for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "Question $i?"; done)" "$WORKER"
 eq "a leg report over the cap goes to the human, since its worker can't be rebriefed by message" "0 unreadable" "$RC $(word)"
@@ -355,6 +507,24 @@ eq "a question with a tab in it is measured whole, as a leg report over the cap 
 run "holding none rr" "$(escalation 4 1)" "$COORD" \
     '[{"decision":"2","round":"0","question":"Merge before the release?","options":"wait\nmerge now","state":"settled","source":"coordinator rr #4 round 1 [20260926T070000Z report 3.1]","outcome":"wait; reason: r","decided_by":"a person","updated":"2026-09-26T09:00Z"}]'
 eq "escalation: a re-sent one whose entry has settled still opens nothing" "0 none" "$RC $(word)"
+
+# A Decisions section larger than one command-line argument may be (128 KiB
+# on Linux, shirabe#2042): every path that reads the section still runs.
+jq -nc '[range(20; 270) | tostring as $n | {decision: $n, round: "0", state: "proposed",
+    question: "Which of the listed approaches should entry \($n) take? \("context " * 40)",
+    options: "\("first approach " * 12)\n\("second approach " * 12)",
+    source: "worker w9 [20260926T080000Z report \($n).1]", updated: "2026-09-26T09:00Z"}]' > "$T/big-entries.json"
+export BIG_ENTRIES="$T/big-entries.json"
+run "holding none w1" "$(cat "$HERE/testdata/report-questions/questions-shape.txt")" "$WORKER" "[$ENTRY]"
+SEC_BYTES=$(bash "$HERE/state-decision.sh" --session "$S" --list | wc -c | tr -d ' ')
+[ "$SEC_BYTES" -gt 131072 ] && ok "the section is larger than one argument may be ($SEC_BYTES bytes)" ||
+    bad "the section is larger than one argument may be" "$SEC_BYTES bytes"
+eq "a report on a section over 128 KiB is read" "0 questions 2" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+[ "$RC" = 0 ] || sed 's/^/     stderr: /' "$T/err"
+eq "  ... a citation of the worker's own entry kept" "null 3" "$(list | jq -r '[.[].cite | tostring] | join(" ")')"
+run_archived own_archive
+eq "an archived citation on a section over 128 KiB is kept" "0|null 3" "$RC|$(list | jq -r '[.[].cite | tostring] | join(" ")')"
+unset BIG_ENTRIES
 
 # Linear in the report: a long fenced log with a question after it.
 { echo 'Verdict: the build log is below.'; echo '```'

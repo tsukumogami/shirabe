@@ -17,7 +17,7 @@ and skills run inline read each other's files. The decisions behind it, and
 the alternatives they rejected, are in
 `docs/designs/current/DESIGN-resume-convention.md`.
 
-It describes koto 0.15.0 and later. shirabe's koto minimum is 0.33.0
+It describes koto 0.15.0 and later. shirabe's koto minimum is 0.56.0
 (`scripts/assert-koto-floor.sh`).
 
 ## The pieces
@@ -55,6 +55,17 @@ dispatched is opened with `--dispatched-by <dispatcher>` added, which records
 the dispatcher in the opened session (see **Recording the dispatcher**); a
 session nothing dispatched is opened without it.
 
+A session a coordinator dispatched on a request leg is opened with
+`--koto-leg=<request-id>:<leg>` added, which binds it to that leg at open,
+self-attached, so the coordinator reads its result from the leg rather than
+from a message. The leg must be the one the skill's row in
+`skills/coordinate/references/entry-points.tsv` names (`explore` for
+`/explore`, `decision` for `/decision`, `release` for `/release`), and
+`skill-session.sh` refuses any other before koto runs. Those three share the
+store template, so the leg name is what keeps one from answering another's
+leg. Binding the leg changes nothing about the chain: the session is still a
+root, and nothing a chain needs rests on the leg.
+
 ### Key naming
 
 A staging-folder file `<skill>_<topic>_<rest>` becomes key `work/<rest>` in
@@ -68,7 +79,7 @@ The areas are fixed:
 |------|-------|------------|
 | `work/` | the skill's own working files | the session's own skill |
 | `research/` | agent outputs, reviewer verdicts | the session's own skill (through `ingest`) |
-| `chain/` | what passes between a parent and a child: `chain/dispatch`, `chain/roadmap-scope`, `chain/parent` | the parent writes `dispatch` and `roadmap-scope` in its own session; the child writes `parent` in its own |
+| `chain/` | what passes between a parent and a child: `chain/dispatch`, `chain/roadmap-scope`, `chain/parent` | the parent writes `dispatch` and `roadmap-scope` in its own session; the child writes `parent` in its own; a carried or taken-over `/coordinate` run writes `parent` naming the run it continues, so koto keeps it in that run's hierarchy |
 | `handoff/` | what one skill leaves for another's entry (`handoff/scope.md`, `handoff/charter.md`) | the leaving skill |
 | `session/` | the convention's bookkeeping: `session/branch`, and `session/link-warning` when a dispatcher link could not be recorded | `skill-session.sh`; `session/link-warning` by `scripts/lib/dispatch-link.sh`, for every opener that links |
 | `record/`, `legs/` | reserved for coordinator state | no skill under this convention |
@@ -256,8 +267,9 @@ does the same after its open, and a coordinated `/execute` run's step agent
 opens each `/work-on` child with `koto init --dispatched-by execute-<slug>`
 (`skills/execute/references/step-agent-handoff.md`). `/coordinate`'s opener,
 `coordinate-open.sh`, takes `--dispatched-by` too, and its
-`link-dispatcher.sh` links a session already open; a worker `/coordinate`
-dispatches on the message path runs the one its brief shows
+`link-dispatcher.sh` links a session already open, kept for briefs already
+in flight; a worker `/coordinate` dispatches on the message path runs the
+open its brief shows, when its entry point's opener takes the flag
 (`references/koto-session-retention.md`).
 
 A failed link is run once more. When the retry fails too, the script prints
@@ -273,7 +285,8 @@ it is only outside its dispatcher's hierarchy, so koto may reclaim it on its
 own schedule once it finishes, and the key is how a later reader finds out
 why. A link that works, at once or on the retry, prints nothing and removes a
 `session/link-warning` an earlier failure left. A session linked to more than
-one dispatcher (a carried `/coordinate` run) keeps one `dispatched_by` line
+one dispatcher (by hand: a `/coordinate` run holds one, its route, and joins
+an earlier run through `chain/parent`) keeps one `dispatched_by` line
 per dispatcher whose link failed under the one `warning=link-failed` line, and
 a link that works takes out only its own line. The retry, warning and record
 are one shared piece of code, `scripts/lib/dispatch-link.sh`.
@@ -286,6 +299,19 @@ close keeps the session and its keys stay readable;
 argument. `skill-session.sh close <session> <done|abandoned>` submits the
 close evidence to a live store-template session, prints koto's `retention`
 object, and leaves a finished or absent session alone.
+
+A session that answers a coordinator's request leg (`open --koto-leg`, which
+records the leg as key `session/leg`) closes with its result:
+`--outcome`, `--artifact`, `--version` and `--reason`, written as keys under
+the `result/` prefix (`result/outcome` and so on, plus `result/close`) before
+the tick. Both terminals promote the four onto the leg, and the template's
+`leg_result_fields` gate, `scripts/skill-result.sh`, checks them on both close
+edges against the rules of the skill the leg names: `/explore` and
+`/decision` name the document they wrote as the artifact, `/release` names
+the version it published, and the reason is one sentence. A close that breaks
+a rule leaves the session open and prints `refused=leg_result_fields`.
+`scripts/skill-result.sh`'s header has the outcomes and the caps. Without a
+leg only the caps apply, so a skill passes the flags on every close.
 
 - A chain child never closes its own session.
 - At an exit that records an `exit:` value (full-run, re-evaluation,

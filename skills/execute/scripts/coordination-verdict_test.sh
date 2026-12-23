@@ -206,6 +206,31 @@ run_verdict "$PLANDIR" --merge true --attempts "$CT_CORE:merge-not-observed"
 check "a root whose merge was not observed (with --merge: resume carries it)" paused \
     "$U11:human,$COORD_URL:predecessor" "/execute docs/plans/PLAN-t.md --merge" "merge-not-observed" ""
 
+# The PLAN's absolute path under a niwa instance directory holds a `+`.
+ct_case plan-path-plus
+ct_record_setup
+ct_record_node "$CT_CORE" "$CT_REPO" 11 "$CT_HEAD"
+ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE"
+ct_write_db
+PLUSDIR="$CT_WORK/ws+inst/plan"
+ct_plan "$PLUSDIR"
+: > "$CASE/koto-calls.log"
+OUT=$(cd "$GONEDIR" && bash "$VERDICT" --session "$S" --plan "$PLUSDIR/docs/plans/PLAN-t.md" --slug "$CT_SLUG" \
+    --repos "acme/repo-a,acme/repo-b" --home-repo "$CT_REPO" --coord-branch "$CT_CB" --merge false 2>"$CASE/stderr")
+RC=$?
+check "an absolute --plan under a directory whose name holds a +" paused \
+    "$U11:human,$COORD_URL:predecessor" "/execute $PLUSDIR/docs/plans/PLAN-t.md" "merge-not-requested" ""
+for bad in 'docs/plans/PLAN-t.md;x' 'docs/plans/$(x).md' 'docs/plans/PLAN t.md' 'docs/plans/`x`.md' \
+    'docs/../plans/PLAN-t.md' "$PLUSDIR/../plan/docs/plans/PLAN-t.md" "$PLUSDIR/docs/plans/PLAN-t.md;x"; do
+    OUT=$(cd "$PLANDIR" && bash "$VERDICT" --session "$S" --plan "$bad" --slug "$CT_SLUG" \
+        --repos "acme/repo-a,acme/repo-b" --home-repo "$CT_REPO" --coord-branch "$CT_CB" --merge false 2>/dev/null); RC=$?
+    if [ "$RC" -eq 64 ] && [ -z "$OUT" ]; then
+        pass "--plan [$bad] is a usage error"
+    else
+        fail "--plan [$bad]: rc=$RC out=[$OUT]"
+    fi
+done
+
 ct_case head-moved
 ct_record_setup
 ct_record_node "$CT_CORE" "$CT_REPO" 11 "$CT_OTHER"
@@ -246,6 +271,19 @@ mkdir -p "$CASE/ctx/work-on-t-$CT_CORE-1"
 printf '%s' "CI only" > "$CASE/ctx/work-on-t-$CT_CORE-1/verification_deferral"
 run_verdict "$PLANDIR" --merge true --loop-line "error:execute:deferral-record"
 check "a node PR missing its deferral record" error "" "" "" "execute:deferral-record"
+
+# The same for a work item that re-ran a failed verification command and a
+# body without its re-run line.
+ct_case error-rerun-record
+ct_record_setup
+ct_record_node "$CT_CORE" "$CT_REPO" 11 "$CT_HEAD"
+ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE" 'isDraft=true'
+ct_write_db
+mkdir -p "$CASE/ctx/work-on-t-$CT_CORE-1"
+jq -cn --arg h "$CT_HEAD" '{attempt: 1, head: $h, merge_base: $h, status: "done", reason: "flaky test",
+    commands: [{id: "unit", exit_status: 1, timed_out: false}]}' > "$CASE/ctx/work-on-t-$CT_CORE-1/verification_attempts"
+run_verdict "$PLANDIR" --merge true --loop-line "error:execute:rerun-record"
+check "a node PR missing its re-run record" error "" "" "" "execute:rerun-record"
 
 ct_case error-early
 ct_record_setup

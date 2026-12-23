@@ -5,17 +5,18 @@
 # resolves, and the activate path re-runs it before the transition -- so
 # `roadmap populate --no-issues` is always-required. The flag is named because
 # the subcommand's default flipped once while its surface stayed identical; no
-# path in this skill may depend on that default.
+# path in this skill may depend on that default. Populate files no issues and
+# refuses `--issues`, so no populate record carries a filing flag.
 #
-# Issue-creating mode is reached only by an explicit post-approval invocation.
-# It is where the milestone and mapping flags appear, and it is the only path
-# that reaches GitHub: `--no-issues` makes no gh call of any kind, so gh is
-# declared for that mode and not always.
+# The issue step is `roadmap-issues.sh ensure` at activation and
+# `roadmap-issues.sh sync` at done. It is the only path that reaches GitHub:
+# `--no-issues` makes no gh call of any kind, so gh is declared for that mode
+# and not always.
 #
-# The two mode:issues records are not checked at load. SKILL.md's "Mode-scoped
-# prerequisite check (issue-creating mode)" section verifies them with
-# `skill-preflight.sh roadmap --mode issues`, once the mode is settled and
-# before the R14 gate.
+# The mode:issues record is not checked at load. SKILL.md's "Mode-scoped
+# prerequisite check (the issue step)" section verifies it with
+# `skill-preflight.sh roadmap --mode issues`, before the first
+# roadmap-issues.sh call.
 # Session keys: SKILL.md "Session and Keys" and the phase files list a
 # session's keys by prefix.
 koto	context add	-	always
@@ -26,5 +27,6 @@ koto	context list	--prefix	always
 shirabe	roadmap populate	--no-issues	always
 shirabe	transition	-	always
 git	-	-	always
-shirabe	roadmap populate	--issues,--milestone,--milestone-description,--output-map	mode:issues
 gh	-	-	mode:issues
+#not-a-call-site	skills/roadmap/SKILL.md	shirabe	--issues	named only as the flag populate refuses with exit 2
+#not-a-call-site	skills/roadmap/references/roadmap-format.md	shirabe	--issues	named only as the flag populate refuses with exit 2

@@ -20,8 +20,10 @@ import unittest
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
+sys.path.append(os.path.join(HERE, "..", "lib"))
 import ablation  # noqa: E402
 import records  # noqa: E402
+import suite_skip  # noqa: E402
 
 CASE_FILE = os.path.join(HERE, "cases", "work-on-introspection-evidence.json")
 STUB = os.path.join(HERE, "testdata", "stub-agent")
@@ -578,6 +580,10 @@ def manifest_bytes(tree, profile):
                 out.append(line)
         while out and out[-1] == "":
             out.pop()
+        # A state the tree's template no longer has loads nothing: 0 bytes,
+        # as offload-baseline.sh count --tree counts it.
+        if not out:
+            continue
         total += len(("\n".join(out) + "\n").encode())
     return total
 
@@ -801,4 +807,4 @@ class Summary(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    suite_skip.main()

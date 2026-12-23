@@ -1,0 +1,1 @@
+{"schema_version":"shirabe-dashboard/v1","schema_revision":1,"kind":"error","read_at":"<read_at>","visibility":"public","code":"required_read_missing","message":"required read missing: seat reader, which this build doesn't have yet"}

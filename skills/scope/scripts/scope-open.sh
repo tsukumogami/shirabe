@@ -58,7 +58,24 @@
 #                       not a variable: passed to koto-open.sh as --koto-leg.
 #                       The request id must match koto's grammar and the leg
 #                       must be `scope`.
-#   anything else       the positional residue; joined with single spaces it
+#   --fleet=<id>        not a variable: taken out of the tokens before they
+#                       are mapped (scripts/fleet-id.sh take) and recorded as
+#                       the session's fleet_id once it is open. Without it the
+#                       session keeps the fleet_id it has, or the replaced
+#                       run's, or mints one: it is the fleet's root. A
+#                       malformed or repeated one exits 2 with a next= line
+#                       before any session opens.
+#   --issue=<owner/repo#N>
+#                       not a variable: the issue the unit is held by, taken
+#                       out of the tokens the same way (scripts/held-issue.sh
+#                       take), checked against GitHub's owner, repository and
+#                       number grammar, and recorded as the session's context
+#                       key held_issue once it is open. A malformed or
+#                       repeated one exits 2 with a next= line naming the
+#                       expected form before any session opens. Without it a
+#                       replaced run's held_issue is carried into the new
+#                       session, and an attached session keeps its own.
+#   anything else      the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails
 #                       the topic pattern at koto
 #
@@ -107,11 +124,24 @@
 # per-run record a coordinator reads from this session; nothing else of the
 # finished session is carried beyond the keys named here.
 #
+# The held-pull-request setting is read once at entry, through
+# scripts/held-setting.sh --entry. When it reads off because its variable is
+# unset, the reader prints one line on stderr saying held pull requests are
+# off, and the open goes on. A value other than on or off exits 2 with the
+# reader's next= line on stdout and nothing opened.
+#
 # Output. stdout carries koto-open.sh's machine-readable lines, then:
 #
 #   session=scope-<topic>            on success
 #   outcome=error                    on every refusal or failure, followed by
 #   step=scope:refused
+#
+# For a session at done_waiting (continue_waiting, below), before any of
+# those: `waiting=<identity>` and `session=<name>` while its question is open
+# (exit 3, nothing opened), `continued=waiting` once it is closed and the
+# session rewound, or `failed=waiting` (exit 70, nothing opened). A session
+# koto reports as held under another directory (`session_unlocated`, reason
+# `no_local_copy`) is `failed=waiting` too, with stderr saying so.
 #
 # `refused` is never printed after `outcome=`; it is only ever a value in a
 # result payload. The human-readable message goes to stderr, rendered from
@@ -119,7 +149,11 @@
 #
 # Exit codes: koto-open.sh's, passed through (0 opened, 2 refused, 74
 # replace_failed, 75 replace_held_live, 64 usage, 127 koto or jq missing,
-# other koto failures); 64 for this script's own refusals.
+# other koto failures); 64 for this script's own refusals; 3 a waiting run
+# whose question is open; 70 a waiting run that could not be read or rewound;
+# 2 also for a held-pull-request setting other than on or off, or a malformed
+# or repeated --fleet= or --issue=, each with a next= line and no session
+# opened.
 #
 # Requires: bash 3.2+, jq. No eval anywhere, and no token is ever expanded by
 # a shell: the tokens reach koto only through the vars file.
@@ -234,6 +268,55 @@ if ! command -v jq >/dev/null 2>&1; then
     own_refusal "failed=jq_missing" "jq is not on PATH" 127
 fi
 [ -f "$ARGS_FILE" ] && [ -r "$ARGS_FILE" ] || own_refusal "error=usage" "the args file cannot be read: $ARGS_FILE" 64
+
+# --- the held-pull-request setting and the fleet id ---------------------------
+
+# The setting is read once, here, by its one reader. With --entry the reader
+# itself prints the one line saying the setting is off because the session
+# was started without it (on stderr, passed through) and the open carries on;
+# a value other than on or off stops the open with exit 2 and the reader's
+# next= line, unchanged.
+HELD_OUT=$(bash "$HERE/../../../scripts/held-setting.sh" --entry)
+case "$?" in
+    0) ;;
+    *)
+        printf '%s\n' "$HELD_OUT" | grep '^next='
+        exit 2
+        ;;
+esac
+
+# --fleet=<id>, the fleet a dispatching coordinator runs this session in,
+# taken out of the tokens before they are mapped. A malformed or repeated one
+# stops the open with exit 2 before any session opens. Without it the session
+# is the fleet's root and mints its own id once it is open.
+FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
+FLEET_OUT=$(bash "$FLEET_ID_SH" take "$ARGS_FILE" 2>/dev/null)
+case "$?" in
+    0) FLEET=$(printf '%s\n' "$FLEET_OUT" | sed -n 's/^fleet=//p') ;;
+    # Not a token array: the mapping below refuses it in its own words.
+    64) FLEET="" ;;
+    *)
+        printf '%s\n' "$FLEET_OUT" | grep '^next='
+        printf '/scope: --fleet must be given at most once, as --fleet=<32 lowercase hexadecimal characters>\n' >&2
+        exit 2
+        ;;
+esac
+
+# --issue=<owner/repo#N>, the issue the unit is held by, taken out the same
+# way and checked against GitHub's owner, repository and number grammar. A
+# malformed or repeated one stops the open with exit 2 and the reader's next=
+# line naming the expected form, before any session opens.
+HELD_ISSUE_SH="$HERE/../../../scripts/held-issue.sh"
+ISSUE_OUT=$(bash "$HELD_ISSUE_SH" take "$ARGS_FILE" 2>/dev/null)
+case "$?" in
+    0) HELD_ISSUE=$(printf '%s\n' "$ISSUE_OUT" | sed -n 's/^issue=//p') ;;
+    64) HELD_ISSUE="" ;;
+    *)
+        printf '%s\n' "$ISSUE_OUT" | grep '^next='
+        printf '/scope: --issue must be given at most once, as --issue=<owner>/<repo>#<number>\n' >&2
+        exit 2
+        ;;
+esac
 
 # --- tokens to pairs, in jq ----------------------------------------------------
 
@@ -458,15 +541,111 @@ write_prior_round() {
     return 0
 }
 
+# --- a run waiting on its question ---------------------------------------------------
+
+# A session at done_waiting is never replaced: --replace-terminal below would
+# move it aside and start over at intake, losing the question the run waits
+# on. While the question its result names is open, the open prints
+# `waiting=<identity>` and `session=<name>` and exits 3, with no koto init.
+# Once it is closed (answered or withdrawn), `koto rewind` takes the session
+# back one transition, to waiting_record (koto rewinds one transition at a
+# time; a second rewind would only return to done_waiting). The open then
+# attaches to it as to any live session, without --replace-terminal, and
+# prints `continued=waiting` first. On the next tick waiting_record reads the
+# question as closed (decide-first-gate.sh --recorded exits 1) and goes to
+# decide_first, which holds until an attempt citing the answer is recorded. A
+# status koto answers with anything but a session or `not found`, a question
+# that can't be read, and a rewind koto refuses are `failed=waiting`, exit 70:
+# nothing is opened, so a session that might be waiting is never replaced on a
+# failed read. With no koto to run, nothing here can be read, and koto-open.sh
+# reports it (failed=koto_missing).
+CONTINUED=0
+continue_waiting() {
+    local status rc=0 q h o
+    command -v "${KOTO_BIN:-koto}" >/dev/null || return 0
+    status=$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        # koto answers no_local_copy only when another directory's part of the
+        # sync bucket holds a copy of the session (a session held nowhere is
+        # `not found`, below). That copy may be waiting on a question, so the
+        # open refuses as for any failed read, and says what koto found. The
+        # code and reason come from koto's JSON fields, never from its message.
+        if printf '%s' "$status" | jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' >/dev/null 2>&1; then
+            printf 'failed=waiting\n'
+            printf '%s: a copy of %s is held under another directory, not this one, and that run may be waiting on a question. Nothing was opened or replaced.\n' "$PROG" "$SESSION" >&2
+            printf '%s: to read that copy without changing it, run `koto --workspace <the directory %s was started in> status %s`.\n' "$PROG" "$SESSION" "$SESSION" >&2
+            printf '%s: whether to move that run into this directory is a person'"'"'s decision. To scope the topic here now without touching it, use a different topic name.\n' "$PROG" >&2
+            exit 70
+        fi
+        case "$status" in
+            *"not found"*) return 0 ;;
+        esac
+        printf 'failed=waiting\n'
+        printf '%s: koto status %s failed (exit %s): %s\n' "$PROG" "$SESSION" "$rc" "$status" >&2
+        exit 70
+    fi
+    if ! printf '%s' "$status" | jq -e 'type == "object" and has("current_state")' >/dev/null; then
+        printf 'failed=waiting\n'
+        printf '%s: koto status %s answered something other than a session status\n' "$PROG" "$SESSION" >&2
+        exit 70
+    fi
+    printf '%s' "$status" | jq -e '.removed != true and .is_terminal == true and .current_state == "done_waiting"' >/dev/null \
+        || return 0
+    q=$(printf '%s' "$status" | jq -r '.result.payload.question // empty | strings')
+    if [ -z "$q" ]; then
+        printf 'failed=waiting\n'
+        printf '%s: %s is at done_waiting with no question in its result\n' "$PROG" "$SESSION" >&2
+        exit 70
+    fi
+    if ! h=$("${KOTO_BIN:-koto}" decisions history -- "$q" </dev/null); then
+        printf 'failed=waiting\n'
+        printf '%s: could not read the question %s\n' "$PROG" "$q" >&2
+        exit 70
+    fi
+    o=$(printf '%s' "$h" | jq -r '.open')
+    case "$o" in
+        true)
+            printf 'waiting=%s\n' "$q"
+            printf 'session=%s\n' "$SESSION"
+            printf '%s: %s is waiting on %s, still open\n' "$PROG" "$SESSION" "$q" >&2
+            exit 3
+            ;;
+        false) ;;
+        *)
+            printf 'failed=waiting\n'
+            printf '%s: the question %s reads neither open nor closed\n' "$PROG" "$q" >&2
+            exit 70
+            ;;
+    esac
+    if ! "${KOTO_BIN:-koto}" rewind "$SESSION" --rationale "the question the run waited on is closed" </dev/null >/dev/null; then
+        printf 'failed=waiting\n'
+        printf '%s: koto could not rewind %s from done_waiting\n' "$PROG" "$SESSION" >&2
+        exit 70
+    fi
+    printf 'continued=waiting\n'
+    CONTINUED=1
+    return 0
+}
+
 # --- the one koto init ----------------------------------------------------------------
 
 # --replace-terminal beside --attach-live: a scope-<topic> session that already
 # reached a terminal is replaced by a fresh one, which walks intake and
 # resume_route like any new run, instead of being ticked into nothing. A live
-# session is never replaced; --attach-live joins it or koto refuses.
+# session is never replaced; --attach-live joins it or koto refuses. A waiting
+# one is continued or left as it is, first, and a continued one is attached
+# without --replace-terminal, so it is never replaced.
+continue_waiting
 read_prior_round "$SESSION"
-set -- "$SESSION" "$PLUGIN_ROOT/skills/scope/koto-templates/scope.md" "$VARS_FILE" \
-    --attach-live --replace-terminal --wording "$WORDING"
+# The finished run's fleet id, kept the same way: read before the open (a read
+# only), written into the new session after opened=replaced, so a replaced
+# run stays in its fleet. No session or no key reads as none.
+PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
+# The finished run's held issue, carried across a replace the same way.
+PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
+set -- "$SESSION" "$PLUGIN_ROOT/skills/scope/koto-templates/scope.md" "$VARS_FILE" --attach-live
+[ "$CONTINUED" -eq 1 ] || set -- "$@" --replace-terminal
+set -- "$@" --wording "$WORDING"
 [ -n "$KOTO_LEG" ] && set -- "$@" --koto-leg "$KOTO_LEG"
 
 OUT=$(bash "$KOTO_OPEN" "$@")
@@ -486,6 +665,21 @@ if [ "$RC" -eq 0 ]; then
     # where the session is born, and only read afterwards (run-id.sh get).
     bash "$HERE/../../execute/scripts/run-id.sh" mint "$SESSION" </dev/null >/dev/null \
         || printf '%s: could not record a run identity in %s; its PR lookups will fail until it has one\n' "$PROG" "$SESSION" >&2
+    # The fleet id: the dispatcher's from --fleet=, else the replaced run's,
+    # else the attached session's own, else a new one (this is the fleet's
+    # root). A failed write is a warning; the open stands.
+    case "$OUT" in *opened=replaced*) ;; *) PRIOR_FLEET="" ;; esac
+    FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
+    bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
+        || printf '%s: could not record a fleet id in %s; run fleet-id.sh ensure %s to record one\n' "$PROG" "$SESSION" "$SESSION" >&2
+    # The held issue: this invocation's --issue=, else the replaced run's.
+    # An attached session keeps the one it has when none is given.
+    case "$OUT" in *opened=replaced*) ;; *) PRIOR_ISSUE="" ;; esac
+    ISSUE_FOR="${HELD_ISSUE:-$PRIOR_ISSUE}"
+    if [ -n "$ISSUE_FOR" ]; then
+        bash "$HELD_ISSUE_SH" set "$SESSION" "$ISSUE_FOR" </dev/null >/dev/null 2>&1 \
+            || printf '%s: could not record the held issue in %s; run held-issue.sh set %s <owner/repo#N> to record it\n' "$PROG" "$SESSION" "$SESSION" >&2
+    fi
     printf 'session=%s\n' "$SESSION"
 else
     printf 'outcome=error\n'

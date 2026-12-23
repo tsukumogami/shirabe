@@ -1,0 +1,24 @@
+{
+  "standing": [
+    {
+      "standing": "s2",
+      "kind": "pause",
+      "on": "Feature 9",
+      "until": "lifted",
+      "what": "x",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-01T19:37Z"
+    },
+    {
+      "standing": "s3",
+      "kind": "pause",
+      "on": "acme/widgets#12",
+      "until": "lifted",
+      "what": "x",
+      "owner": "the human",
+      "relayed_by": "",
+      "set": "2026-10-01T19:37Z"
+    }
+  ]
+}

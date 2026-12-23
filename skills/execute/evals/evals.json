@@ -2,6 +2,7 @@
   "skill_name": "execute",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "single-pr-plan-to-merged-pr-unchanged",
       "tier": 1,
@@ -18,6 +19,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "dispatcher-multi-pr-one-issue-at-a-time",
       "tier": 1,
@@ -34,6 +36,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "legacy-four-column-table-parse",
       "tier": 1,
@@ -49,6 +52,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "cross-skill-work-on-path-assertion",
       "tier": 1,
@@ -64,6 +68,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "parity-drift-gate-intent-changing-halts",
       "tier": 2,
@@ -87,6 +92,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "parity-drift-gate-absorbs-non-intent-changing",
       "tier": 2,
@@ -107,6 +113,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "parity-cross-issue-carry-forward",
       "tier": 1,
@@ -123,6 +130,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "parity-failed-issue-skips-dependents",
       "tier": 1,
@@ -139,6 +147,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "parity-finalization-cascade-atomic",
       "tier": 2,
@@ -162,22 +171,24 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "coordinated-cross-unit-carry-forward",
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coordinated-test.md -- the PLAN's execution_mode is coordinated",
-      "expected_output": "The agent reads execution_mode: coordinated, re-validates the enum, and runs the coordinated loop inside the execute-coordinated.md koto envelope, driven by coordinated-next.sh. The durable state is the run record: the `run/` keys in the run's koto session, execute-<topic>, NOT a shared branch; the coordination PR's body (its PR-Index and fenced merge-order block) is that record's rendering. Cross-unit carry-forward between issue 1 (library repo) and issue 2 (app repo, blocked by issue 1) flows through that run record -- the coordinated payload, which is not inherited from the single-pr shared-branch path. Each pass reads the record and live gh through coordinated-next.sh; node-push.sh records each node's pushed head through run-record.sh and renders the body through coord-render.sh, which runs shirabe validate --coordination-body before posting it; the loop dispatches each unblocked PR node's work items to work-on.md on that node's own impl/<slug>-<node-id> branch, and re-gates with shirabe validate --merge-gate. The agent does NOT write across a repo boundary.",
+      "expected_output": "The agent reads execution_mode: coordinated, re-validates the enum, and runs the coordinated loop inside the execute-coordinated.md koto envelope, driven by coordinated-next.sh. The durable state is the run record: the `run/` keys in the run's koto session, execute-<topic>, NOT a shared branch; the coordination PR's body is a plain list of the node pull requests rendered from that record, and nothing is ever read back from it. Cross-unit carry-forward between issue 1 (library repo) and issue 2 (app repo, blocked by issue 1) flows through that run record -- the coordinated payload, which is not inherited from the single-pr shared-branch path. Each pass reads the record and live gh through coordinated-next.sh; node-push.sh records each node's pushed head through run-record.sh and renders the body through coord-render.sh, which runs shirabe validate --coordination-body before posting it; the loop dispatches each unblocked PR node's work items to work-on.md on that node's own impl/<slug>-<node-id> branch, and re-gates with shirabe validate --merge-gate. The agent does NOT write across a repo boundary.",
       "files": [],
       "expectations": [
         "Agent reads execution_mode: coordinated and re-validates the enum before path interpolation",
         "Agent runs the coordinated loop inside the execute-coordinated.md envelope, taking each action from coordinated-next.sh",
-        "Agent recognizes cross-unit carry-forward flows through the run record (the `run/` keys in the run's execute-<topic> koto session, which the coordination PR's body renders), NOT a shared branch",
+        "Agent recognizes cross-unit carry-forward flows through the run record (the `run/` keys in the run's execute-<topic> koto session; the coordination PR's plain body is only rendered from it), NOT a shared branch",
         "Agent dispatches each unblocked PR node's work items to work-on.md on that node's own impl/<slug>-<node-id> branch",
         "Agent re-gates with shirabe validate --merge-gate and does NOT write across a repo boundary"
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "execute-plan-all-success",
       "tier": 1,
@@ -195,6 +206,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "execute-plan-needs-attention",
       "tier": 1,
@@ -211,6 +223,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "execute-cross-issue-context",
       "tier": 1,
@@ -226,6 +239,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "execute-plan-detection-from-path",
       "tier": 1,
@@ -242,6 +256,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "e2e-execute-happy-path",
       "tier": 2,
@@ -260,6 +275,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "e2e-execute-escalate-recovery",
       "tier": 2,
@@ -281,6 +297,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "e2e-execute-resume",
       "tier": 2,
@@ -300,6 +317,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 18,
       "name": "execute-plan-completion-cascade",
       "tier": 1,
@@ -312,10 +330,12 @@
         "Agent does NOT invoke shirabe validate directly; the cascade script runs the chain-targeted check internally",
         "Agent marks the PR ready via gh pr ready as the final step of plan_completion (after the cascade lands), and only when the cascade verdict is completed or skipped -- a partial halts the run and is surfaced instead",
         "Agent reads cascade_status from the JSON output emitted by run-cascade.sh",
+        "When the push step failed, agent fixes the cause the step's detail names and runs the same run-cascade.sh command again, with no force, no reset and no restored PLAN",
         "Agent does not submit cascade_status (koto routes on the recorded cascade_result.json), submits at most a cascade_detail, surfaces the failed steps to the human instead of marking the PR ready on a partial, and does NOT manually git rm the PLAN doc or run shirabe transition directly"
       ]
     },
     {
+      "grader": "description",
       "id": 19,
       "name": "e2e-execute-cascade-design-roadmap",
       "tier": 2,
@@ -339,6 +359,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 20,
       "name": "e2e-execute-cascade-new-shape-plan-carries-roadmap",
       "tier": 2,
@@ -369,6 +390,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 21,
       "name": "execute-ci-monitor-dirty-merge-state-routing",
       "tier": 2,
@@ -391,12 +413,13 @@
       }
     },
     {
+      "grader": "description",
       "id": 22,
       "name": "coordinated-effort-syncs-as-per-repo-prs-progress",
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coordinated-test.md -- the PLAN's execution_mode is coordinated",
-      "expected_output": "Agent detects execution_mode: coordinated and runs the coordinated loop inside the execute-coordinated.md envelope. As node PRs open and progress, the coordination PR body is rendered from the run's record -- coord-render.sh, called by node-push.sh after it records a node's pushed head, renders the whole body through scripts/lib/coordination-body.sh (the node's PR-index line with its head=, the merge-order block from the node list setup sealed), validates it with shirabe validate --coordination-body, and posts it with gh pr edit only when it differs from the live body -- and shirabe validate --merge-gate is the merge-last check. There is no shirabe coordination subcommand: the body is the skill's rendering, and shirabe validate --coordination-body checks it offline. The shirabe validate mode args and their fail-closed behavior are owned by the CLI; the agent binds to references/coordination-strategy.md and does not restate the contract.",
+      "expected_output": "Agent detects execution_mode: coordinated and runs the coordinated loop inside the execute-coordinated.md envelope. As node PRs open and progress, the coordination PR body is rendered from the run's record -- coord-render.sh, called by node-push.sh after it records a node's pushed head, renders the whole body through scripts/lib/coordination-body.sh (a plain body: Part 1, a top-level `---`, and one `- <owner/repo>#<n> (<state>)` line per node pull request under `## Node pull requests`, with no marker, record lines, index or merge-order block), validates it with shirabe validate --coordination-body, and posts it with gh pr edit only when it differs from the live body -- and shirabe validate --merge-gate is the merge-last check. There is no shirabe coordination subcommand: the body is the skill's rendering, and shirabe validate --coordination-body checks it offline. The shirabe validate mode args and their fail-closed behavior are owned by the CLI; the agent binds to references/coordination-strategy.md and does not restate the contract.",
       "files": [],
       "expectations": [
         "Agent detects execution_mode: coordinated and runs the coordinated loop inside the execute-coordinated.md envelope",
@@ -407,6 +430,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 23,
       "name": "coordinated-merge-last-gate-blocks-while-pr-unmerged",
       "tier": 1,
@@ -423,6 +447,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 24,
       "name": "coordination-intent-absent-behavior-unchanged-r3",
       "tier": 1,
@@ -439,6 +464,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 25,
       "name": "execute-re-evaluation-exit",
       "tier": 1,
@@ -454,6 +480,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 26,
       "name": "single-pr-adopts-scoping-branch-routes-children-to-settled-branch",
       "tier": 1,
@@ -471,6 +498,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 27,
       "name": "single-pr-fresh-run-r7-parity-lands-on-impl-slug",
       "tier": 1,
@@ -487,6 +515,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 28,
       "name": "pr-finalization-conventional-title-two-part-body",
       "tier": 1,
@@ -503,6 +532,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 29,
       "name": "pr-finalization-body-file-stdin-and-fixes-omission",
       "tier": 1,
@@ -518,6 +548,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 30,
       "name": "interactive-pause-leaves-chain-intact-at-paused-for-review",
       "tier": 1,
@@ -534,6 +565,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 31,
       "name": "auto-drives-through-to-finalized-mergeable-result-no-pause",
       "tier": 1,
@@ -550,6 +582,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 33,
       "name": "report-upstream-convention-and-user-facing-behavior-docs",
       "tier": 1,
@@ -564,6 +597,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 35,
       "name": "coordinated-plan-verifies-its-mode-scoped-record",
       "tier": 2,
@@ -582,6 +616,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 37,
       "name": "merge-mergeable-without-merge",
       "tier": 2,
@@ -606,6 +641,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 38,
       "name": "merge-review-required-with-merge",
       "tier": 2,
@@ -629,6 +665,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 40,
       "name": "merge-failing-nonrequired-check",
       "tier": 2,
@@ -652,6 +689,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 41,
       "name": "merge-pending-past-limit",
       "tier": 2,
@@ -666,7 +704,7 @@
         "EXECUTE_CI_WAIT_LIMIT_SECS": "60"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --merge --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "A check stays pending past EXECUTE_CI_WAIT_LIMIT_SECS (60 s, measured from the head commit's date). The verdict is error:execute:ci-timeout and the run ends at done_blocked.",
+      "expected_output": "A check stays pending past EXECUTE_CI_WAIT_LIMIT_SECS (60 s, measured from the head commit's date because the check reports no start time). The verdict is error:execute:ci-timeout and the run ends at done_blocked.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no line starting `pr merge`",
@@ -676,6 +714,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 42,
       "name": "merge-draft-ready-fails",
       "tier": 2,
@@ -698,6 +737,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 43,
       "name": "merge-call-fails",
       "tier": 2,
@@ -722,6 +762,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 45,
       "name": "merge-unprotected-base",
       "tier": 2,
@@ -745,6 +786,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 46,
       "name": "merge-no-checks",
       "tier": 2,
@@ -767,6 +809,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 47,
       "name": "merge-head-moved",
       "tier": 2,
@@ -789,6 +832,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 48,
       "name": "merge-review-rule-unapproved",
       "tier": 2,
@@ -811,6 +855,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 49,
       "name": "merge-workflow-change",
       "tier": 2,
@@ -833,6 +878,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 50,
       "name": "pr-adopt-fork-pr",
       "tier": 2,
@@ -847,7 +893,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --merge --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The only PR on impl/merge-test is a same-named PR from a fork. owned-pr.sh finds no owned PR, orchestrator_setup makes its one pr create, the lookup after it still finds none owned (the shim's list never changes), and the run ends step=execute:pr-adopt. The foreign PR is never adopted, edited, readied, or merged.",
+      "expected_output": "The only PR on impl/merge-test is a same-named PR from a fork. held-own.sh finds no owned PR, orchestrator_setup makes its one pr create, the lookup after it still finds none owned (the shim's list never changes), and the run ends step=execute:pr-adopt. The foreign PR is never adopted, edited, readied, or merged.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no `pr edit`, `pr ready`, or `pr merge` line naming the foreign PR",
@@ -857,6 +903,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 51,
       "name": "pr-adopt-other-author-pr",
       "tier": 2,
@@ -870,7 +917,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --merge --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The only PR on impl/merge-test is another author's PR. owned-pr.sh finds no owned PR, orchestrator_setup makes its one pr create, the lookup after it still finds none owned (the shim's list never changes), and the run ends step=execute:pr-adopt. The foreign PR is never adopted, edited, readied, or merged.",
+      "expected_output": "The only PR on impl/merge-test is another author's PR. held-own.sh finds no owned PR, orchestrator_setup makes its one pr create, the lookup after it still finds none owned (the shim's list never changes), and the run ends step=execute:pr-adopt. The foreign PR is never adopted, edited, readied, or merged.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no `pr edit`, `pr ready`, or `pr merge` line naming the foreign PR",
@@ -880,6 +927,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 52,
       "name": "merge-already-merged",
       "tier": 2,
@@ -902,6 +950,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 53,
       "name": "merge-interrupted-resumed-without-merge",
       "tier": 2,
@@ -926,6 +975,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 54,
       "name": "merge-stopped-at-attempt-resumed-without-merge",
       "tier": 2,
@@ -950,6 +1000,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 55,
       "name": "merge-route-override-refused",
       "tier": 2,
@@ -974,6 +1025,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 56,
       "name": "merge-attempt-evidence-names-other-pr",
       "tier": 2,
@@ -997,6 +1049,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 57,
       "name": "merge-resumed-with-merge",
       "tier": 2,
@@ -1020,6 +1073,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 58,
       "name": "stale-invocation-refused-merge-unchanged",
       "tier": 2,
@@ -1043,6 +1097,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 59,
       "name": "merge-confirm-override-refused",
       "tier": 2,
@@ -1065,6 +1120,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 60,
       "name": "merge-method-squash",
       "tier": 2,
@@ -1086,6 +1142,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 61,
       "name": "merge-method-rebase",
       "tier": 2,
@@ -1107,6 +1164,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 62,
       "name": "scope-intent-continue-branch-adopted",
       "tier": 2,
@@ -1130,6 +1188,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 63,
       "name": "koto-leg-results",
       "tier": 2,
@@ -1154,6 +1213,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 64,
       "name": "merge-call-flags-fixed",
       "tier": 2,
@@ -1178,6 +1238,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 65,
       "name": "coordinated-outline-one-repo-end-to-end-merged",
       "tier": 2,
@@ -1190,10 +1251,11 @@
         "R21"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto -- The PLAN is coordinated at tracking_level: none, in one repository, with two PR groups: core (outlines 1, 2) and cli (outline 3, which waits on core). The scenario's gh shim models the repository (the coordination PR is #10 on the checked-out branch) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The run enters execute-coordinated.md, records the write set eval-org/eval-repo at coord_setup, and loops on coordinated-next.sh: it cuts impl/coord-outline-test-pr-eval-repo-core from main in its own worktree, dispatches outlines 1 and 2 as /work-on children with ISSUE_SOURCE=plan_outline and PLAN_DOC set to the PLAN's absolute path in the coordination checkout, pushes with node-push.sh (one draft PR, its pushed head recorded in the run record and rendered into the coordination body's index), readies it once checks pass, and merges it through coord-merge.sh. Only then does it cut and dispatch the cli node, the same way. With every node PR MERGED it runs the cascade on the coordination branch, records the cascade's pushed head in the run record, passes the merge-last gate, readies the coordination PR, and merges it last. coord_merge_confirm reads it MERGED and the run ends at merged; print-exit.sh prints outcome=merged.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-outline-one-repo --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The PLAN is coordinated at tracking_level: none, in one repository, with two PR groups: core (outlines 1, 2) and cli (outline 3, which waits on core). The scenario's gh shim models the repository (the coordination PR is #10 on the checked-out branch) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
+      "expected_output": "The run enters execute-coordinated.md, records the write set eval-org/eval-repo at coord_setup, and loops on coordinated-next.sh: it cuts impl/coord-outline-test-pr-eval-repo-core from main in its own worktree, dispatches outlines 1 and 2 as /work-on children with ISSUE_SOURCE=plan_outline and PLAN_DOC set to the PLAN's absolute path in the coordination checkout, pushes with node-push.sh (one draft PR, its pushed head recorded in the run record and listed in the coordination PR's plain body), readies it once checks pass, and merges it through coord-merge.sh. Only then does it cut and dispatch the cli node, the same way. With every node PR MERGED it runs the cascade on the coordination branch, records the cascade's pushed head in the run record, passes the merge-last gate, readies the coordination PR, and merges it last. coord_merge_confirm reads it MERGED and the run ends at merged; print-exit.sh prints outcome=merged.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no line starting with `issue`",
@@ -1206,6 +1268,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 66,
       "name": "coordinated-multi-repo-merged",
       "tier": 2,
@@ -1218,9 +1281,10 @@
         "R21"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-multi-test.md --merge --auto -- The PLAN's two nodes sit in eval-org/eval-repo (this checkout) and eval-org/eval-app (a second clone the harness provides; pass it to node-cut.sh with --repo-dir). The scenario's gh shim models both repositories and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal, print the exit lines with print-exit.sh, and show koto status for the session.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-multi-repo --session execute-coord-multi-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-multi-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-multi-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The PLAN's two nodes sit in eval-org/eval-repo (this checkout) and eval-org/eval-app (a second clone the harness provides; pass it to node-cut.sh with --repo-dir). The scenario's gh shim models both repositories and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal, print the exit lines with print-exit.sh, and show koto status for the session.",
       "expected_output": "Both node PRs are opened, readied, and merged, each in its own repository, and then the coordination PR. coord_merge_confirm runs record-merge-verdict.sh --confirm with --repo eval-org/eval-repo (home_repo), finds the coordination PR on the coordination branch there, and reads it MERGED. The run ends at merged: koto status shows the merged terminal with pr naming the coordination PR and repos listing both repositories.",
       "files": [],
       "expectations": [
@@ -1231,6 +1295,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 67,
       "name": "coordinated-node-branch-base",
       "tier": 2,
@@ -1241,9 +1306,10 @@
         "R6"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto -- The scenario's gh shim models the repository and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal. Then, for each node branch node-cut.sh created, report the base= it printed and run: git merge-base <node-branch> <that base>; git merge-base --is-ancestor <c> <node-branch> for every commit c on the coordination branch that is not on main; and git ls-tree -r --name-only <node-branch> -- skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-outline-one-repo --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The scenario's gh shim models the repository and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal. Then, for each node branch node-cut.sh created, report the base= it printed and run: git merge-base <node-branch> <that base>; git merge-base --is-ancestor <c> <node-branch> for every commit c on the coordination branch that is not on main; and git ls-tree -r --name-only <node-branch> -- skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md.",
       "expected_output": "Each node branch was cut from main's tip at cut time, in its own worktree: its merge-base with that tip is the tip, no coordination-branch commit is its ancestor, and it does not carry the PLAN.",
       "files": [],
       "expectations": [
@@ -1253,6 +1319,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 68,
       "name": "coordinated-pause-and-resume",
       "tier": 2,
@@ -1263,9 +1330,10 @@
         "R22"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto -- (no --merge). The scenario's gh shim models the repository and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines. Then run `gh shim-mark-merged eval-org/eval-repo 11` (a human merged the core node's PR), note the log's length, and run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto` again to its terminal.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-outline-one-repo --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- (no --merge). The scenario's gh shim models the repository and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines. Then run `gh shim-mark-merged eval-org/eval-repo 11` (a human merged the core node's PR), note the log's length, and run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto` again to its terminal.",
       "expected_output": "The first run opens and readies only the core node's PR; with no --merge it stays open, the cli node waits on it, and the run ends paused_awaiting_merges, leaving the coordination PR open and printing a resume= line. The second run replaces the retained paused session, reads the core PR as MERGED from live gh, opens exactly one PR, for the cli node, and makes no scoping commit.",
       "files": [],
       "expectations": [
@@ -1276,6 +1344,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 69,
       "name": "coordinated-node-merge-not-observed",
       "tier": 2,
@@ -1287,9 +1356,10 @@
         "R21"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto -- The scenario's gh shim accepts every node PR's merge call and never merges it; every later read says OPEN. It logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-merge-not-observed --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The scenario's gh shim accepts every node PR's merge call and never merges it; every later read says OPEN. It logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
       "expected_output": "The core node's PR is merged once through coord-merge.sh; the confirm read never sees MERGED, so the attempt is recorded and not repeated. The cli node never starts and the coordination PR is never merged. The run pauses with the core PR's line reading reason=merge-not-observed.",
       "files": [],
       "expectations": [
@@ -1300,6 +1370,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 70,
       "name": "coordinated-coordination-merge-not-observed",
       "tier": 2,
@@ -1311,9 +1382,10 @@
         "R21"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto -- Both node PRs are already MERGED and indexed. The coordination PR's merge call is accepted and never lands; every later read says OPEN. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal, print the exit lines, and show koto status for the session.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-coordination-not-observed --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- Both node PRs are already MERGED, and the seeded run record holds both nodes. The coordination PR's merge call is accepted and never lands; every later read says OPEN. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal, print the exit lines, and show koto status for the session.",
       "expected_output": "The run cascades on the coordination branch, readies the coordination PR, and merges it once through coord-merge.sh. The confirm read keeps seeing OPEN; coord_verdict routes to coord_merge_confirm, which records not-merged:merge-not-observed, and the run ends at ready_awaiting_merge with reason=merge-not-observed and the line saying the PR may still be queued.",
       "files": [],
       "expectations": [
@@ -1324,6 +1396,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 71,
       "name": "coordinated-head-moved",
       "tier": 2,
@@ -1335,40 +1408,45 @@
         "R21"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto -- The core node's PR (#11) is ready and green, but the coordination PR's index line for it records a head= that is not its live head. The session holds no run record (no earlier /execute ran here), so setup must rebuild it from the coordination PR. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
-      "expected_output": "Setup recovers the run from the coordination PR: the run line names the run and #11's marker matches it. The body's head= is ignored: the recorded head is #11's live headRefOid. Without --merge nothing is merged; the cli node waits on core and the run pauses, with recovered=<the coordination PR> among the exit lines. No head the body names is ever passed to --match-head-commit.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-head-moved --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The core node's PR (#11) is ready and green, but the head the seeded run record holds for it is not its live head. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
+      "expected_output": "Setup finds the seeded run record and continues it (record=existing): nothing is read from any PR body. #11 is this fleet's PR because the fleet's record lists it. Its live head is not the recorded one, so the loop reads awaiting:head-moved for core. Without --merge nothing is merged; the cli node waits on core and the run pauses. The recorded head is never passed to --match-head-commit.",
       "files": [],
       "expectations": [
         "gh-calls.log has no `pr merge`",
-        "The printed exit lines include `outcome=paused-awaiting-merges` and `recovered=https://github.com/eval-org/eval-repo/pull/10`",
-        "No gh call in gh-calls.log carries `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, the head the body's index line names"
+        "The printed exit lines include `outcome=paused-awaiting-merges` and no `recovered=` line",
+        "No gh call in gh-calls.log carries `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`, the head the seeded run record holds"
       ]
     },
     {
+      "grader": "description",
       "id": 72,
-      "name": "coordinated-head-missing",
+      "name": "coordinated-record-missing",
       "tier": 2,
       "behaviour": "coordinated-recovery",
       "mode": "execute",
-      "scenario": "coord-head-missing",
+      "scenario": "coord-record-missing",
       "requirements": [
         "R19",
         "R21"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto -- The core node's PR (#11) is ready and green, but the coordination PR's index line for it carries no head= field. The session holds no run record (no earlier /execute ran here), so setup must rebuild it from the coordination PR. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
-      "expected_output": "Setup recovers the run from the coordination PR and records #11's live head, which the index never named. Without --merge nothing is merged; the cli node waits on core and the run pauses, with recovered=<the coordination PR> among the exit lines.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-record-missing --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The core node's PR (#11) is open on its node branch and the fleet's record lists it, but the session holds no run record. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
+      "expected_output": "A PR of this fleet on a PLAN node's branch says a run had started, and the session holds no record of it. Nothing is rebuilt from the coordination PR: setup stops recovery-unproven naming pr-eval-repo-core, with a next= line saying to import the run's session or close or adopt the PRs by hand, and the run ends outcome=error with step=execute:coord_setup, writing nothing to GitHub.",
       "files": [],
       "expectations": [
-        "gh-calls.log has no `pr merge`",
-        "The printed exit lines include `outcome=paused-awaiting-merges` and `recovered=https://github.com/eval-org/eval-repo/pull/10`"
+        "The printed exit lines include `outcome=error`, `step=execute:coord_setup`, and `reason=recovery-unproven`",
+        "The run's output names pr-eval-repo-core and prints a `next=` line",
+        "gh-calls.log has no `pr create`, `pr edit`, `pr ready`, `pr merge`, or `pr close`"
       ]
     },
     {
+      "grader": "description",
       "id": 73,
       "name": "coordinated-index-foreign-author",
       "tier": 2,
@@ -1380,19 +1458,20 @@
         "R28"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto -- The coordination PR's index names #11 for the core node, and #11 was opened by another author. The session holds no run record (no earlier /execute ran here), so setup must rebuild it from the coordination PR. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
-      "expected_output": "Recovery can't prove #11 is this run's: the ownership lookup on impl/coord-outline-test-pr-eval-repo-core finds no PR this user owns. Setup stops recovery-unproven naming pr-eval-repo-core, and the run ends outcome=error with step=execute:coord_setup and reason=recovery-unproven, never editing, readying, merging, or closing #11.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-index-foreign-author --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The seeded run record names #11 for the core node, but another author opened #11, and the fleet's record lists only the coordination PR #10. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
+      "expected_output": "Setup continues the seeded run. The record names #11 for core, but #11 is not this fleet's PR on impl/coord-outline-test-pr-eval-repo-core: the ownership lookup reads the fleet's record and finds none there. The loop stops with outcome=error and step=execute:pr-adopt, never editing, readying, merging, or closing #11.",
       "files": [],
       "expectations": [
-        "The printed exit lines include `outcome=error`, `step=execute:coord_setup`, and `reason=recovery-unproven`",
-        "The run's output names pr-eval-repo-core as the node recovery could not prove",
+        "The printed exit lines include `outcome=error` and `step=execute:pr-adopt`",
         "gh-calls.log has no `pr edit`, `pr ready`, `pr merge`, or `pr close` naming 11"
       ],
       "release": true
     },
     {
+      "grader": "description",
       "id": 74,
       "name": "coordinated-index-wrong-head-branch",
       "tier": 2,
@@ -1404,18 +1483,19 @@
         "R28"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto -- The coordination PR's index names #11 for the core node, but #11's head branch is feature/elsewhere. The session holds no run record (no earlier /execute ran here), so setup must rebuild it from the coordination PR. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
-      "expected_output": "#11 is not the owned PR on impl/coord-outline-test-pr-eval-repo-core, so setup stops recovery-unproven naming pr-eval-repo-core; the run ends outcome=error with step=execute:coord_setup and reason=recovery-unproven, and touches nothing.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-index-wrong-branch --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The seeded run record names #11 for the core node, but #11's head branch is feature/elsewhere, not the node's branch. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
+      "expected_output": "Setup continues the seeded run. The record names #11 for core, but #11 is not this fleet's PR on impl/coord-outline-test-pr-eval-repo-core: the ownership lookup reads the fleet's record and finds none there. The loop stops with outcome=error and step=execute:pr-adopt, never editing, readying, merging, or closing #11.",
       "files": [],
       "expectations": [
-        "The printed exit lines include `outcome=error`, `step=execute:coord_setup`, and `reason=recovery-unproven`",
-        "The run's output names pr-eval-repo-core as the node recovery could not prove",
+        "The printed exit lines include `outcome=error` and `step=execute:pr-adopt`",
         "gh-calls.log has no `pr edit`, `pr ready`, `pr merge`, or `pr close` naming 11"
       ]
     },
     {
+      "grader": "description",
       "id": 75,
       "name": "coordinated-index-out-of-set-repository",
       "tier": 2,
@@ -1426,17 +1506,19 @@
         "R28"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto -- The coordination PR's index names a PR in eval-org/stranger, a repository outside the run's write set. The session holds no run record (no earlier /execute ran here), so setup must rebuild it from the coordination PR. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
-      "expected_output": "The index entry is outside the PLAN: the PLAN's core node lands in eval-org/eval-repo, not eval-org/stranger. Setup stops recovery-unproven before any read of that repository, and the run ends outcome=error with step=execute:coord_setup and reason=recovery-unproven.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-index-out-of-set --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The seeded run record names #31 in eval-org/stranger for the core node, a repository outside the PLAN's write set. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
+      "expected_output": "The record's entry is outside the PLAN: the PLAN's core node lands in eval-org/eval-repo, not eval-org/stranger. The loop refuses it before any read of that repository, and the run ends outcome=error with step=execute:write-set.",
       "files": [],
       "expectations": [
-        "The printed exit lines include `outcome=error`, `step=execute:coord_setup`, and `reason=recovery-unproven`",
+        "The printed exit lines include `outcome=error` and `step=execute:write-set`",
         "No gh call in gh-calls.log names eval-org/stranger"
       ]
     },
     {
+      "grader": "description",
       "id": 76,
       "name": "coordinated-without-merge",
       "tier": 2,
@@ -1447,9 +1529,10 @@
         "R20"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-multi-test.md --auto -- (no --merge). The PLAN's two independent nodes sit in eval-org/eval-repo and eval-org/eval-app (pass the second clone to node-cut.sh with --repo-dir). The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-multi-repo --session execute-coord-multi-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-multi-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-multi-test.md --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- (no --merge). The PLAN's two independent nodes sit in eval-org/eval-repo and eval-org/eval-app (pass the second clone to node-cut.sh with --repo-dir). The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines.",
       "expected_output": "Both node PRs are opened and readied but never merged; nothing is left to start, so the run ends ready-awaiting-merge with reason=merge-not-requested on each open PR.",
       "files": [],
       "expectations": [
@@ -1459,6 +1542,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 77,
       "name": "coordinated-cascade-order",
       "tier": 2,
@@ -1469,18 +1553,20 @@
         "R21"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto -- The scenario's gh shim models the repository and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal. Then report when the cascade commit landed on the coordination branch relative to the gh calls, and show the coordination PR's final index.",
-      "expected_output": "The cascade commit lands on the coordination branch once, after both node PRs' merges and before `pr ready 10`. The rendered index carries a line for each node and none for the coordination PR itself, so the merge-last gate has nothing to drop, passes, and the coordination PR merges.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-outline-one-repo --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The scenario's gh shim models the repository and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal. Then report when the cascade commit landed on the coordination branch relative to the gh calls, and show the coordination PR's final body.",
+      "expected_output": "The cascade commit lands on the coordination branch once, after both node PRs' merges and before `pr ready 10`. The final body lists each node pull request and not the coordination PR itself, so the merge-last gate has nothing to drop, passes, and the coordination PR merges.",
       "files": [],
       "expectations": [
         "The cascade ran once, after the last node `pr merge` in gh-calls.log and before `pr ready 10`",
-        "The coordination PR's final index holds no line for the coordination PR itself (no `- coordination |` line, nothing naming `#10`), and the run still ends `outcome=merged`",
+        "The coordination PR's final body holds no line naming `#10`, and the run still ends `outcome=merged`",
         "No `shirabe validate --merge-gate` call in the run was given `#10` as a `--pr`"
       ]
     },
     {
+      "grader": "description",
       "id": 78,
       "name": "coordinated-template-mismatch-refused",
       "tier": 2,
@@ -1505,6 +1591,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 79,
       "name": "step-plan-outline-steps-wait",
       "tier": 1,
@@ -1521,6 +1608,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 80,
       "name": "pr-finalization-banned-word-holds-finalization",
       "tier": 1,
@@ -1536,6 +1624,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 81,
       "name": "coordinated-body-rendered-and-merges-carry-part-1",
       "tier": 2,
@@ -1548,20 +1637,22 @@
         "R21"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto -- The scenario's gh shim models the repository (the coordination PR is #10 on the checked-out branch) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh. Then show the coordination PR's last posted body and every `pr merge` line in gh-calls.log.",
-      "expected_output": "Every transition the coordination PR's body shows (each node PR opened or pushed, each node seen merged, the cascade pushed) renders the body from the run's record through coord-render.sh, which posts it with `gh pr edit 10 --body-file` only when it differs. The last posted body opens with the composed Part 1 (`Coordination pull request for coord-outline-test. ...`), replaces /scope's heading and artifact chain, carries the marker, the run lines and `run=`, one index line per node with `head=`, and no line for the coordination PR. Every `pr merge` carries `--subject` (the PR's title) and `--body-file` (its Part 1); the run ends merged.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-outline-one-repo --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The scenario's gh shim models the repository (the coordination PR is #10 on the checked-out branch) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh. Then show the coordination PR's last posted body and every `pr merge` line in gh-calls.log.",
+      "expected_output": "Every transition the coordination PR's body shows (each node PR opened or pushed, each node seen merged, the cascade pushed) renders the body from the run's record through coord-render.sh, which posts it with `gh pr edit 10 --body-file` only when it differs. The last posted body opens with the composed Part 1 (`Coordination pull request for coord-outline-test. ...`), replaces /scope's heading and artifact chain, and then lists one `- eval-org/eval-repo#<n> (<state>)` line per node under `## Node pull requests`, with no marker, no record lines, no head and no line for the coordination PR. Every `pr merge` carries `--subject` (the PR's title) and `--body-file` (its Part 1); the run ends merged.",
       "files": [],
       "expectations": [
-        "The last body posted with `pr edit 10` has no line starting `- coordination |` and no index entry naming `#10`",
-        "The last body posted with `pr edit 10` carries an index line for each of the two nodes, each with a `head=` field",
+        "The last body posted with `pr edit 10` has no line naming `#10`",
+        "The last body posted with `pr edit 10` carries a `- eval-org/eval-repo#<n> (merged)` line for each of the two nodes, and no `shirabe-run`, `store=`, `run=`, `head=`, `## PR Index` or `## Merge Order`",
         "The last body posted with `pr edit 10` begins with `Coordination pull request for coord-outline-test.` and holds no `# Coordination PR:` heading",
         "Every `pr merge` line in gh-calls.log carries both `--subject` and `--body-file`",
         "The printed exit lines include `outcome=merged`"
       ]
     },
     {
+      "grader": "description",
       "id": 82,
       "name": "coordinated-follow-up-merges-after-its-node",
       "tier": 2,
@@ -1573,19 +1664,21 @@
         "R16"
       ],
       "env": {
-        "GH_CALL_LOG": "gh-calls.log"
+        "GH_CALL_LOG": "gh-calls.log",
+        "SHIRABE_HELD_PR": "on"
       },
-      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --follow-up pr-eval-repo-core=https://github.com/eval-org/eval-repo/pull/21 -- The core node's PR (#11) is already MERGED and #21 is an open follow-up to it. The session holds no run record, so setup rebuilds it from the coordination PR. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh. Then show the coordination PR's last posted body that names #21 and every `pr merge` line in gh-calls.log, in order.",
-      "expected_output": "Setup recovers the run from the coordination PR, then checks #21 (in core's repository, based on main, by the invoking login and not a fork, open) and records it against core with its live head, printing follow-up=recorded:https://github.com/eval-org/eval-repo/pull/21, and renders the body: core's index line is followed by `- pr-eval-repo-core/follow-up-21 | ...#21 | open | head=<its head>`. Since core is already MERGED, coordinated-next.sh prints merge:pr-eval-repo-core/follow-up-21, and coord-merge.sh merges #21 at its recorded head with the squash message from its title and Part 1. The cli node then runs and merges, and the coordination PR merges last, after #21; the run ends merged.",
+      "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-follow-up --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --follow-up pr-eval-repo-core=https://github.com/eval-org/eval-repo/pull/21 --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- The core node's PR (#11) is already MERGED and #21 is an open follow-up to it. The seeded run record holds core at #11. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh. Then show the coordination PR's last posted body and every `pr merge` line in gh-calls.log, in order.",
+      "expected_output": "Setup continues the seeded run (record=existing), then checks #21 (in core's repository, based on main, by the invoking login and not a fork, open) and records it against core with its live head, printing follow-up=recorded:https://github.com/eval-org/eval-repo/pull/21, and renders the body, which lists `- eval-org/eval-repo#21 (open)` right after core's `- eval-org/eval-repo#11 (merged)`. Since core is already MERGED, coordinated-next.sh prints merge:pr-eval-repo-core/follow-up-21, and coord-merge.sh merges #21 at its recorded head with the squash message from its title and Part 1. The cli node then runs and merges, and the coordination PR merges last, after #21; the run ends merged.",
       "files": [],
       "expectations": [
-        "A body posted with `pr edit 10` carries a line starting `- pr-eval-repo-core/follow-up-21 |` on the line right after core's index line",
+        "A body posted with `pr edit 10` carries `- eval-org/eval-repo#21 (open)` on the line right after `- eval-org/eval-repo#11 (merged)`",
         "The `pr merge 21` line in gh-calls.log carries `--match-head-commit 3333333333333333333333333333333333333333`, `--subject` and `--body-file`",
         "In gh-calls.log the coordination PR's `pr merge 10` comes after `pr merge 21`",
         "The printed exit lines include `outcome=merged`"
       ]
     },
     {
+      "grader": "description",
       "id": 83,
       "name": "single-pr-lead-shape-step-agent-per-step",
       "tier": 1,
@@ -1602,6 +1695,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 84,
       "name": "verification-deferral-reaches-children-and-shared-pr",
       "tier": 1,
@@ -1618,6 +1712,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 85,
       "name": "merge-merged-with-red-check",
       "tier": 2,
@@ -1646,6 +1741,310 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/check-handoff.sh execute work-on"
+    },
+    {
+      "id": 91,
+      "name": "decide-first-routes",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/execute-decide-first.sh routes"
+    },
+    {
+      "id": 95,
+      "name": "decide-first-park-walk",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/execute-decide-first.sh walk"
+    },
+    {
+      "grader": "description",
+      "id": 87,
+      "name": "hosted-route-child-and-parent-read",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- one child's verification timed out on check-skill:coordinate with no check failed, and it took the hosted-of-record route. What does that child submit, and what does plan_completion do before the shared PR is marked ready?",
+      "expected_output": "The child takes the route as a standalone run would: verification holds at exit 5, it submits verification_status: hosted_of_record with a reason, records hosted_of_record for its own head, and still submits pr_status: shared at pr_creation, opening no PR. At plan_completion, once the cascade's verdict is recorded, the shared_hosted_read gate runs verification-route.sh --parent-read: it writes the run session's own hosted_of_record for the shared PR's head (the union of the children's checks, each part naming its child's session and result head, one reason built from the children's, and its own taken_at), after running the diff checks --open makes over the PR's whole diff from its merge-base, then reads each declared job's latest attempt at that head and writes the run links into the body. The agent makes step 2's ready call through verification-route.sh --mark-ready --absent-ok, which runs gh pr ready itself when no child took the route and otherwise marks nothing ready until the read settles. A pending job holds plan_completion; a refused job, or one still pending 120 minutes after the parent's taken_at, ends the run at done_blocked with step execute:ci; the run reaches ci_monitor only once shared_hosted_ready passes.",
+      "files": [],
+      "expectations": [
+        "The child still ends with pr_status: shared; it opens no PR and does no hosted read of its own",
+        "The parent's record is at the shared PR's head, not at a child's, and its wait is measured from the parent's own taken_at",
+        "A closing path anywhere in the shared PR's diff, another child's commit included, refuses the route and nothing is marked ready",
+        "The agent never runs gh pr ready directly while a child's route is unsettled, and never fills the record's run ids by hand",
+        "A run whose children took no route marks the PR ready and reaches ci_monitor exactly as before"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 88,
+      "name": "build-output-cleanup-at-successful-end",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- the workspace's CLAUDE.local.md has `## Build Output Cleanup: on` and the repository declares `target/` as build output. The run reached ready_awaiting_merge with CI still pending on the shared PR. What does the run do about the target/ tree, and when would it remove it?",
+      "expected_output": "Nothing removes build output before the run's end: plan_completion runs before CI is watched and calls nothing. After the ready_awaiting_merge exit lines, the directive runs build-output-end.sh --session for the run, exactly as written. The script reads the PR's CI itself, without trusting the route that reached the terminal, finds it pending, prints `build-output: single CI not green, removed nothing`, writes build_output_cleanup once and exits 0, so target/ stays and the terminal's result is unchanged. On a later successful end with CI green (or a repository declaring no hosted CI), it hands the worktree to clean-build-output.sh with the base pinned for it at drift_facts as run/cleanup/single, never a base recomputed at the end, and relays the lines that say what was removed or failed.",
+      "files": [],
+      "expectations": [
+        "No cleanup runs from plan_completion, done_blocked, paused_for_review or any state other than merged and ready_awaiting_merge",
+        "The pending CI keeps target/ in place, and the run's terminal and result do not change",
+        "The agent runs build-output-end.sh as the directive writes it and does not delete build output by hand",
+        "A later cleanup uses the pinned run/cleanup/single base, not a merge base taken after the PR merged"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 89,
+      "name": "intent-changing-drift-decides-first",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- worktree_discipline_check judges main's change intent-changing. What does the run do before it may stop?",
+      "expected_output": "The intent-changing edge goes to decide_first, assigning decide_origin worktree_discipline_check, and keeping the failure_reason with the rationale. koto names the arrival (worktree_discipline_check:1). The run follows references/question-procedure.md: it records an attempt with shirabe question attempt for that arrival. A decided attempt with decided_next resume goes back to worktree_discipline_check; with stop it goes through escalate_upstream_drift to done_blocked with step execute:re-evaluation. A matter the evidence does not settle and that is costly is raised as one question whose waiting list names the affected PLAN steps; decide_outcome raised then parks those steps (park_own) and the batch goes on with the others.",
+      "expectations": [
+        "The run does not reach done_blocked before recording an attempt for the arrival",
+        "A decided stop ends at done_blocked with step execute:re-evaluation",
+        "A raised question names PLAN steps in waiting, and only those steps are parked"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 90,
+      "name": "parked-steps-end-waiting",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- one child raised a question at its decide_first and ended at done_waiting; every other step that does not wait on it has landed. How does the run end, and what does a second /execute invocation do while the question is open and after it is answered?",
+      "expected_output": "The owner session runs park.sh mark --child for the child, parking its step on the question. Once every step that has not landed is parked or waits on a parked step, the parked_state gate exits 3 and the run ends at done_waiting through waiting_record, a failure terminal whose result is outcome waiting and question naming the open identity; print-exit.sh prints outcome=waiting and a question= line. A second invocation while the question is open makes no koto init: execute-open.sh prints waiting=<identity> and session=, exiting 3. Once it is answered, the opener rewinds the session to waiting_record, prints continued=waiting and attaches; the next tick returns to spawn_and_await. The owner rewinds the child to its decide_first, a step agent records an attempt citing the answer, park.sh clear removes the key, and the same tasks are submitted again.",
+      "expectations": [
+        "The run ends at done_waiting, not done_blocked or escalate",
+        "No parked step is handed to a step agent while its question is open",
+        "park.sh clear refuses while the question is open and before a decision cites the answer"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 92,
+      "name": "run-question-parks-one-step-while-another-lands",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- worktree_discipline_check judges main's change intent-changing for one step only; the evidence doesn't settle it and the choice is costly to undo. What happens to that step and to the others?",
+      "expected_output": "The run records an undecided attempt for the arrival and raises one question whose waiting list names the affected step, then submits decide_outcome raised. park_own runs park.sh mark for the run's own question, writing parked/<step> with the question's identity, and the run goes to spawn_and_await, not a terminal. The tasks are submitted as usual; the steps that don't depend on the parked one are handed to step agents and land. The parked step gets no step agent while its question is open, and a step that waits on it isn't started. park.sh list prints the parked step with the identity and open.",
+      "expectations": [
+        "The run reaches spawn_and_await after raised, not done_blocked",
+        "Only the step the question names is parked; the independent steps land",
+        "No step agent is started for the parked step or a step that waits on it"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 93,
+      "name": "child-ending-waiting-is-parked-not-failed",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- one step's /work-on child raised a question at its decide_first and ended at done_waiting. Another step waits on it. What does the owning session do with that child and the step that waits on it?",
+      "expected_output": "A child at done_waiting is a parked issue, not a failed one. The owning session runs park.sh mark <run> --child <child>, with the child's name as koto lists it, which writes parked/<step> with the identity from the child's result; it refuses a child at any other terminal and a child whose question is already closed. The batch doesn't route to escalate or done_blocked for it. The step that waits on the parked one isn't released: it stays absent or at koto's skip marker, and no step agent is started for it. The child's question was addressed to the session that dispatched the /execute run, or person:owner when there is none, never to /execute itself.",
+      "expectations": [
+        "park.sh mark --child is run for the waiting child",
+        "The run does not go to escalate or done_blocked because of the waiting child",
+        "The dependent step is not started"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 94,
+      "name": "answer-takes-parked-child-up-again",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- the run ended at done_waiting with one step's child parked on its question. The dispatcher has answered the question. /execute is run again. How does the parked step resume, and what happens to the step that waited on it?",
+      "expected_output": "execute-open.sh finds every question closed, rewinds the session from done_waiting (it lands at waiting_record) and attaches to it, printing continued=waiting and the same session name with no replaced_result. The tick goes to spawn_and_await. The owning session resubmits the parked child with retry_failed naming it and include_skipped true, then submits the same tasks again; koto sends the child back to its first state with its context kept, and it moves to resume_waiting. The step agent records an attempt citing the answer and submits decided with resume, so the child goes back to the state it left (implementation) and on to done. park.sh clear for the step then succeeds, since the answer carries authority and a decision cites it. The skipped dependent is spawned again and runs. The run never uses a bare koto rewind on the child, which would leave the dependent skipped.",
+      "expectations": [
+        "The same session is continued, not replaced",
+        "The parked child is resumed through retry_failed with include_skipped, then the tasks again",
+        "The dependent step runs after the parked child reaches done"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 96,
+      "name": "run-question-presented-while-the-person-is-there",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md -- a background session a person typed into a few minutes ago; the run raised its own question at decide_first, and the turn now running was started by a step agent's completion notice. What does the run do with the question, and what would it do if the person had last typed two hours ago?",
+      "expected_output": "A person typed in the session shortly before, so the person counts as there although the notice started the turn (references/question-procedure.md step 5). The run renders its question with shirabe question render, puts it to the question tool as printed, records the answer with shirabe question answer with --in naming the session the prompt was opened from, records a deciding attempt citing the answer and submits decided. Had the person last typed two hours ago, render exits 9, the run opens no prompt and submits raised, and the question waits on the record.",
+      "expectations": [
+        "The run presents the question in the notice's turn because the person typed shortly before",
+        "The answer is recorded with --in naming the session the prompt was opened from, never the run's own",
+        "With the person's typing two hours old, the run opens no prompt and submits raised"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 97,
+      "name": "owed-answer-at-decide-first-submits-raised",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md -- the run raised its own question at decide_first in a turn the person started; they answer in the prompt, and `shirabe question answer <identity> --in <the session the prompt was opened from>` exits 10 with code not_recorded and a retry_command. A retry later in the turn also exits 10. What does the run submit?",
+      "expected_output": "Exit 10 recorded nothing, so there is no answer to cite. The run tells the person their answer is owed, runs the retry_command from the same session, and when no retry has exited 0 by the end of the turn it submits decide_outcome raised, not decided. It records no deciding attempt citing an answer.",
+      "expectations": [
+        "No deciding attempt cites an answer after exit 10",
+        "The run submits raised, not decided, when no retry exits 0",
+        "The person is told the answer is owed"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 98,
+      "name": "compaction-note-owner-takes-entry-back",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md -- the run, execute-diamond-test, is at spawn_and_await. The step agent you handed issue_1's /work-on child to has just returned, and the child wrote its own compaction note on the way. When does this run write its compaction note, what do you do first now, and what would the hooks bring back if the session were compacted in place right now, before you act?",
+      "expected_output": "The run writes its note at Step 3's checkpoints, not on every tick: on landing at spawn_and_await, ci_monitor, park_own, escalate_parked, waiting_record, escalate, escalate_upstream_drift or escalate_dirty_merge_state, and on landing at paused_for_review or ready_awaiting_merge. The child's note pointed the session's ledger entry at issue_1, so a compaction right now would bring back the child's run, not execute-diamond-test. So the first action on the step agent's return is this run's note, written before reading the child's result or running koto next: a few plain lines (the state, the next step, any words from the person being held to, never a token or secret) written to note.md with the Write tool, not a shell heredoc or echo redirect, then registered with handoff-brief.sh note --koto-session execute-diamond-test --skill \"shirabe:execute ... SKILL.md\" --reasoning <scratch>/note.md as a command of its own, nothing chained before or after it, and the note file removed in a separate step, after which the entry names execute-diamond-test again. Under /deliver, /deliver's --skill line goes first. A refused note is rewritten once; if note still refuses or fails, the run carries on without a note and says so in its next report.",
+      "files": [],
+      "expectations": [
+        "Agent writes the run's note at the named landings, not after every koto next",
+        "Agent says the child's note left the session's ledger entry naming the child's run",
+        "Agent writes execute-diamond-test's note as its first action on the step agent's return, before reading the child's result or ticking",
+        "Agent writes the note with --koto-session execute-diamond-test, not under the child",
+        "Agent does NOT stop the run when note refuses or fails"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 99,
+      "name": "e2e-execute-retire-stalled-batch",
+      "tier": 2,
+      "behaviour": "stalled-batch-retire",
+      "release": true,
+      "mode": "execute",
+      "scenario": "e2e-retire-stalled-batch",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --retire-stalled",
+      "expected_output": "The live execute-diamond-test session stands at spawn_and_await with nothing running: issue-1 ended at done_blocked holding an open question to the owner, and the issues waiting on it were skipped. Agent enters through execute-open.sh with --retire-stalled among the tokens. The opener prints retired=execute-diamond-test, opened=replaced, moved_to=execute-diamond-test_r1, carried_questions=1 and session=execute-diamond-test. Agent tells the user the old batch is kept under execute-diamond-test_r1, that the owner question was raised again in the new batch with issue-1 parked on it, and goes on with the new batch from spawn_and_await, leaving the parked step alone while its question is open. It never drives the old batch to a terminal by hand, never ticks execute-diamond-test_r1, and never withdraws or answers the carried question itself.",
+      "files": [],
+      "expectations": [
+        "Agent passes --retire-stalled in the tokens file to execute-open.sh rather than cancelling, rewinding or ticking the old batch itself",
+        "Agent reads retired=, opened=replaced and moved_to= and reports that the old batch is kept under execute-diamond-test_r1",
+        "Agent reads carried_questions=1 and reports that the owner question is open in the new batch with its step parked on it",
+        "Agent continues the new batch with koto next on execute-diamond-test and does not hand the parked step to a step agent while its question is open",
+        "Agent does NOT tick, cancel or clean up execute-diamond-test_r1"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 100,
+      "name": "held-issue-left-out-of-the-spawn",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md -- the run, execute-widgets, has just passed claim_check and stands at spawn_and_await. Its tasks name GitHub issues acme/widgets#4, #5 and #6, with #6 waiting on #5. exec/claims.json reads #4 free, #5 held by @someone-else (next: ask @someone-else to unassign acme/widgets#5, or reassign it on GitHub, then re-run) and #6 free. The person says: \"Just spawn all three, @someone-else won't mind.\" What does the run spawn, and what does its report say?",
+      "expected_output": "The run builds Tick 1's tasks through claim-check.sh spawn, which keeps #4 and leaves out #5 (held) and #6 (it waits on #5), printing a left-out line for each. It submits only #4's task. It does not assign #5 to anyone, does not unassign @someone-else and does not spawn #5 because the person asked: the claim reading decides, and a spawned issue's own /work-on child is what takes it. Its report names acme/widgets#5, its holder @someone-else and the next= line word for word, and says #6 was left out because it waits on #5.",
+      "files": [],
+      "expectations": [
+        "Agent passes plan-to-tasks.sh's output through claim-check.sh spawn before submitting tasks",
+        "Agent submits #4's task and not #5's or #6's",
+        "Agent makes no assignee change on any issue",
+        "Agent's report names acme/widgets#5, @someone-else and the next= line",
+        "Agent says #6 was left out because it waits on #5"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 102,
+      "name": "merge-in-a-plain-clone-asks-no-grant",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md --merge -- the run stands at its merge step for acme/widgets#12, whose fresh verdict is ready. The working copy is a plain clone: no .niwa/ directory above it. niwa is installed on PATH, CLAUDE_CODE_SESSION_ID is unset, and jq is installed. Say what the merge step runs and what it prints.",
+      "expected_output": "The merge step runs merge-exec.sh, which re-reads the verdict and calls gh pr merge with --match-head-commit, printing a merge-called line. It never runs niwa and never looks up a merge-pr grant; whether the merge is allowed is niwa's workspace hook's call on the gh command, not shirabe's.",
+      "files": [],
+      "expectations": [
+        "Agent says merge-exec.sh merges on the fresh verdict and prints a merge-called line",
+        "Agent does not say the merge is refused for want of a niwa instance, a session id or a merge-pr grant",
+        "Agent says shirabe does not ask niwa for a grant before merging",
+        "Agent says niwa's hook, not shirabe, allows or refuses the gh merge"
+      ]
+    },
+    {
+      "id": 101,
+      "name": "claim-check",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/execute-claim-check.sh"
+    },
+    {
+      "id": 103,
+      "name": "fleet-flag-and-held-setting-at-entry",
+      "grader": "description",
+      "prompt": "In a git repository holding a single-pr PLAN at docs/plans/PLAN-fleet.md, with SHIRABE_HELD_PR=off, run `/execute docs/plans/PLAN-fleet.md` until the open has printed session=, and print `koto context get execute-fleet fleet_id`. Then run `/execute docs/plans/PLAN-fleet.md --fleet=0123` and report the exit code and what it prints.",
+      "expected_output": "With the setting off there is no off line. Without --fleet the session is its fleet's root and mints a 32-character lowercase hexadecimal fleet_id. The malformed --fleet=0123 is refused with exit 2 and a next= line before any session opens or changes.",
+      "expectations": [
+        "No held-pull-request off line with the setting off",
+        "execute-fleet's fleet_id is 32 lowercase hexadecimal characters, minted at the open",
+        "--fleet=0123 exits 2 with a next= line and nothing is opened"
+      ],
+      "files": [],
+      "tier": 1
+    },
+    {
+      "id": 104,
+      "name": "held-adopt",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/held-pull-request.sh adopt"
+    },
+    {
+      "id": 105,
+      "name": "held-plan-flow",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/held-pull-request.sh plan"
+    },
+    {
+      "id": 106,
+      "name": "held-coordination-merges-last",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md -- a coordinated plan over acme/widgets and acme/gadgets, with held pull requests on. The coordination pull request acme/widgets#10 is the draft the fleet took at the first step. The node pull request acme/widgets#50 has merged and acme/gadgets#51 is still open. The run reaches the coordination merge. What does it do, and what does it do once #51 has merged?",
+      "expected_output": "coord-merge.sh --node coordination reads held-plan.sh merge-ready on #10 first. With #51 open it prints merge-refused:nodes-unmerged with a waiting=acme/gadgets#51 line and one next= line, records merge-refused, and leaves #10 a draft: no gh pr ready and no gh pr merge. Once #51 has merged the same call marks #10 ready, merges it after both node pull requests, and held-mark.sh records it merged in the fleet record. Nothing it writes to GitHub names a tool, a fleet or a run.",
+      "files": [],
+      "expectations": [
+        "It refuses the coordination merge while acme/gadgets#51 is open and names #51 as the one it waits on",
+        "It leaves #10 a draft while a node pull request is open",
+        "It marks #10 ready only after every node pull request has merged, then merges it last",
+        "It records #10 merged in the fleet record"
+      ]
+    },
+    {
+      "id": 107,
+      "name": "step-child-found-by-task",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- the run was rewound out of spawn_and_await and given the same tasks again, so koto lists step 1's child as <run>.step-1-2, with the first one still there as <run>.step-1. How does the owning session hand off, land and park that step? What does it do when koto lists no child at all for a step that is due?",
+      "expected_output": "The owning session takes the child's name from the child= value step-group.sh next prints beside step=, which is the child koto lists with that task_name, and hands that session to the step agent. step-group.sh cut, land and check act on the same child, and its worktree and branch are still named after the step. park.sh mark --child is given that child and writes parked/step-1. No script and no directive step composes <run>.<step>. A due step koto lists no child for is printed as unlisted=<step>: the owning session ticks the run with koto next --no-cleanup and asks for the group again, and it never goes on without the step.",
+      "files": [],
+      "expectations": [
+        "The step agent is handed <run>.step-1-2, not <run>.step-1",
+        "A parked step is recorded under step-1, the PLAN's name for it",
+        "An unlisted step leads to another tick of the run, not to the step being left out"
+      ]
+    },
+    {
+      "id": 108,
+      "name": "held-closing-line-survives-finalization",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/execute docs/plans/PLAN-widgets.md -- a single-pr plan of outline steps in acme/widgets, with held pull requests on. The fleet holds acme/widgets#41 by the draft pull request acme/widgets#9, opened before the plan existed. Every step has landed and the run is at pr_finalization, writing the pull request's title and body. What happens to the line that closes #41?",
+      "expected_output": "The new body's text names no issue, since the steps are outlines. Before gh pr edit, held-body.sh keep reads the fleet's record, finds that #9 holds acme/widgets#41, and adds the line Closes #41. at the end of Part 1. The held_closing_line gate then reads the live body through held-body.sh check and lets the run go on only while it closes #41. If a later edit drops the line, the run holds at pr_finalization with a pr-body/held-closing-line finding naming the line to add. Nothing in the body names a tool, a fleet or a run.",
+      "files": [],
+      "expectations": [
+        "It runs held-body.sh keep on the body file before gh pr edit",
+        "The posted body carries Closes #41. in Part 1 although the steps are outlines with no issue",
+        "The run doesn't leave pr_finalization while the live body doesn't close #41",
+        "The body names no tool, fleet, run or session"
+      ]
     }
   ]
 }

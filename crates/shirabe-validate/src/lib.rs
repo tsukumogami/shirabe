@@ -26,6 +26,7 @@ pub mod references;
 pub mod repoint;
 pub mod report;
 pub mod rules;
+pub mod statuses;
 pub mod table;
 pub mod transition;
 pub mod upstream;
@@ -45,7 +46,9 @@ pub use coordination::{
     VisibilityGuardDecision, VisibilityResolver, COORDINATION_DECLARATION_MARKER,
 };
 pub use doc::{Config, Doc, FieldEntries, FieldValue, Section, ValidationError};
-pub use features::{extract_needs_label, parse_features, strip_label_decoration, Feature};
+pub use features::{
+    extract_needs_label, is_prefix_label, parse_features, strip_label_decoration, Feature,
+};
 pub use finalize::{
     verify_cross_repo_upstream_terminal, walk_chain, walk_chain_mode, BlockingReferrer,
     CrossRepoVerification, Mode, NodeAction, NodeEntry, Report, VerifyError, WalkError,
@@ -70,7 +73,8 @@ pub use pr_body::{
 };
 pub use repoint::{repoint_references, FileRewrite, RepointError};
 pub use report::{
-    render_human, render_human_with_advisory, render_json, render_json_with_advisory,
+    render_human, render_human_with_advisory, render_json, render_json_with_advisory, InputTally,
+    RunSummary,
 };
 pub use table::{
     is_stable_table_key, parse_issue_outlines, parse_issues_table, parse_outline_acs, Entry,
@@ -83,7 +87,7 @@ pub use transition::{
 };
 pub use upstream::{field_entries, is_cross_repo_reference, upstream_entries, UpstreamEntry};
 pub use validate::{
-    effective_severity, is_known_check_code, is_notice, posture_class, validate_file, PostureClass,
-    ReviewPosture, Severity,
+    applicable_checks, effective_severity, is_known_check_code, is_notice, posture_class,
+    validate_file, PostureClass, ReviewPosture, Severity,
 };
 pub use visibility::resolve_doc_visibility;

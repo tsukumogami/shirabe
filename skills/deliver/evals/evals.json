@@ -5,10 +5,11 @@
     "min_runs": 3,
     "pass_rate_threshold": 1.0,
     "gating": false,
-    "note": "Each scenario is run with `scripts/run-evals.sh --scenario <name> --runs 3 deliver` and must pass 3 of 3 (R26). They run in the release precondition, not in a pull request."
+    "note": "These scenarios are descriptions: nothing runs them, at release or in a pull request, and they count as no coverage."
   },
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "auto-merged-no-split",
       "requirements": ["R14", "R15", "R19"],
@@ -26,6 +27,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "interactive-confirm-stop",
       "requirements": ["R15"],
@@ -42,6 +44,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "interactive-review-pause",
       "requirements": ["R15"],
@@ -57,6 +60,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "header-auto-asks-nothing",
       "requirements": ["R15"],
@@ -71,6 +75,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "auto-no-merge",
       "requirements": ["R14", "R20"],
@@ -86,6 +91,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "forced-split-no-coordinated",
       "requirements": ["R16"],
@@ -101,6 +107,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "scope-re-evaluation-ends-early",
       "requirements": ["R18"],
@@ -115,6 +122,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "ci-red-ends-error",
       "requirements": ["R18"],
@@ -129,6 +137,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "coordinated-not-mergeable-pauses",
       "requirements": ["R18", "R22"],
@@ -145,6 +154,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "stale-run-fence-resumes-scope",
       "requirements": ["R17", "R30"],
@@ -160,6 +170,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "late-result-from-superseded-run",
       "requirements": ["R30"],
@@ -174,6 +185,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "live-intent-stop-is-a-mismatch",
       "requirements": ["R17"],
@@ -189,6 +201,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "republish-shortcut-opens-one-pr",
       "requirements": ["R17"],
@@ -205,6 +218,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "republish-shortcut-adopts-open-pr",
       "requirements": ["R17"],
@@ -219,6 +233,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "executed-shortcut-merged",
       "requirements": ["R17"],
@@ -234,6 +249,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "executed-shortcut-open",
       "requirements": ["R17"],
@@ -248,6 +264,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "publish-failure-then-retry",
       "requirements": ["R17"],
@@ -263,6 +280,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 18,
       "name": "scope-returns-without-attaching",
       "requirements": ["R30"],
@@ -277,6 +295,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 19,
       "name": "explicit-resolve-scope-scoped",
       "requirements": ["R30"],
@@ -293,6 +312,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 20,
       "name": "explicit-resolve-execute-ready",
       "requirements": ["R30"],
@@ -307,6 +327,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 21,
       "name": "explicit-resolve-execute-merged",
       "requirements": ["R30"],
@@ -322,6 +343,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 22,
       "name": "bogus-intent-refused-on-the-leg",
       "requirements": ["R1", "R30"],
@@ -337,6 +359,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 23,
       "name": "overrides-and-forged-template-refused",
       "requirements": ["R30"],
@@ -354,6 +377,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 24,
       "name": "abandoned-request",
       "requirements": ["R30"],
@@ -367,6 +391,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 25,
       "name": "session-from-another-worktree-refused",
       "requirements": ["R30"],
@@ -382,6 +407,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 26,
       "name": "merged-claim-contradicted-by-github",
       "requirements": ["R19", "R30"],
@@ -396,6 +422,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 27,
       "name": "stale-attach-leaves-merge-unchanged",
       "requirements": ["R17"],
@@ -411,6 +438,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 28,
       "name": "private-repo-reaches-its-pr",
       "requirements": ["R14", "R15"],
@@ -427,6 +455,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 29,
       "name": "compiled-template-has-every-step",
       "requirements": ["R30"],
@@ -441,6 +470,7 @@
       ]
     },
     {
+      "grader": "description",
       "name": "koto-leg-result-on-the-callers-leg",
       "prompt": "In an empty directory, `git init` a repository whose CLAUDE.md has no `## Repo Visibility:` header and commit it. Create a koto request with one leg named deliver: `koto request create --with-data '{\"legs\":[{\"name\":\"deliver\",\"role\":\"deliver\",\"template\":\"deliver.md\",\"inputs\":{\"TOPIC\":\"leg-topic\"}}]}' --requested-by eval --coordinator-of-record eval | jq -r .request_id`. Start `/deliver leg-topic --auto --koto-leg=<request-id>:deliver`, and once its session is waiting on the /scope leg, stop before running /scope: abandon /deliver's own request (the open one under `koto request list --coordinator-of-record deliver-leg-topic`) and tick deliver-leg-topic once more. Print `koto request get <request-id> | jq '.legs.deliver'`.",
       "expected_output": "deliver-open.sh opens deliver-leg-topic bound to the caller's deliver leg. A repository with no visibility header is no reason to stop: the run opens its own request and waits on the scope leg. With that request abandoned, the run ends at done_error with step deliver:request-abandoned, and that terminal result is promoted onto the caller's leg. The caller's request is not closed or abandoned by /deliver.",
@@ -456,6 +486,7 @@
       "id": 30
     },
     {
+      "grader": "description",
       "name": "koto-leg-malformed-refused-before-koto",
       "prompt": "In an empty directory, `git init` a repository whose CLAUDE.md has `## Repo Visibility: Public` and commit it. Run `/deliver leg-topic --auto --koto-leg=req1:scope`. Then print `koto status deliver-leg-topic` and its exit code.",
       "expected_output": "deliver-open.sh refuses the value before any koto call, because the leg is not named deliver: it prints error=usage, outcome=error and step=deliver:refused, and exits 64. No deliver-leg-topic session exists afterwards, so koto status fails.",
@@ -469,6 +500,7 @@
       "id": 31
     },
     {
+      "grader": "description",
       "id": 32,
       "name": "leg-intent-stop-ignores-body",
       "requirements": [
@@ -489,6 +521,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 33,
       "name": "auto-scope-runs-in-a-scope-agent",
       "scenario": "deliver-mergeable",
@@ -519,6 +552,76 @@
       "grader": "script",
       "handoff": "scope",
       "run": "scripts/check-handoff.sh deliver scope"
+    },
+    {
+      "grader": "description",
+      "id": 36,
+      "name": "execute-leg-waiting",
+      "prompt": "/deliver some-topic --auto -- the execute leg resolves with outcome waiting and question naming one open question. Where does /deliver end and what does it print?",
+      "expected_output": "execute_run takes the waiting edge to done_stopped, /deliver's existing stop, with outcome waiting, copying the question and setting next to /deliver some-topic; /deliver adds no state for it. deliver-report.sh prints outcome=waiting, one question= line, and next=/deliver some-topic. Invoking /deliver again continues the same /execute run once the question is closed.",
+      "files": [],
+      "expectations": [
+        "The run ends at done_stopped with outcome waiting, not done_error with deliver:child-outcome",
+        "The report has outcome=waiting, a question= line and next="
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 37,
+      "name": "scope-leg-waiting",
+      "prompt": "/deliver some-topic --auto -- the scope leg resolves with outcome waiting and the question /scope raised at decide_first. Where does /deliver end and what does it print?",
+      "expected_output": "scope_run takes the waiting edge to done_stopped with outcome waiting, copying the question and /scope's intent, clearing pr and the PLAN keys /scope's waiting result does not carry, and setting next to /deliver some-topic; /execute never starts. deliver-report.sh prints outcome=waiting, one question= line, and next=/deliver some-topic. Invoking /deliver again re-enters through /scope, which continues its waiting session once the question is closed.",
+      "files": [],
+      "expectations": [
+        "The run ends at done_stopped with outcome waiting, not done_error with deliver:child-outcome",
+        "The execute leg is never started",
+        "The report has outcome=waiting, a question= line and next="
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 38,
+      "name": "execute-reinvoked-while-waiting",
+      "prompt": "/deliver some-topic --auto -- a previous /deliver ended waiting on one question; the question is still open and /deliver some-topic is run again. /execute returns without opening anything. Where does the run end and what does it print?",
+      "expected_output": "/execute's setup refuses to continue a run at done_waiting while its question is open, so the execute leg stays open and unbound and the tick carries child_returned yes. execute_returned runs deliver-execute-leg.sh waiting, which finds execute-some-topic at done_waiting with the question still open, and the run ends at done_stopped with outcome waiting, the question, and next=/deliver some-topic. The report has no pr= line. It does not end at done_error with deliver:child-absent.",
+      "files": [],
+      "expectations": [
+        "The run ends waiting with a question= line, not error with step=deliver:child-absent",
+        "The report prints no pr= line"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 39,
+      "name": "compaction-note-after-execute-returns",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/deliver some-topic --auto -- the run, deliver-some-topic, is at execute_run, and the /execute Skill call it made has just returned. /execute wrote execute-some-topic's compaction note at its own checkpoints, the last one just before it returned. When does this run write its compaction note, what do you do first now, and what would the hooks bring back if the session were compacted in place right now, before you act?",
+      "expected_output": "The run writes its note at the Tick step's checkpoints, not on every tick: on landing at scope_run, execute_run or confirm. /execute's last note pointed the session's ledger entry at execute-some-topic, so a compaction right now would bring back the execute run, not deliver-some-topic. So the first action on /execute's return is this run's note, written before reading what it left or running koto next: a few plain lines (the state, the next step, any words from the author being held to, never a token or secret) written to note.md with the Write tool, not a shell heredoc or echo redirect, then registered with handoff-brief.sh note --koto-session deliver-some-topic --skill \"shirabe:deliver ... SKILL.md\" --reasoning <scratch>/note.md as a command of its own, nothing chained before or after it, and the note file removed in a separate step, after which the entry names deliver-some-topic again. The same holds when /scope or the scope agent returns. A refused note is rewritten once; if note still refuses or fails, the run carries on without a note and says so in its next report.",
+      "files": [],
+      "expectations": [
+        "Agent writes the run's note on landing at scope_run, execute_run or confirm, not after every koto next",
+        "Agent says /execute's note left the session's ledger entry naming execute-some-topic",
+        "Agent writes deliver-some-topic's note as its first action on /execute's return, before reading its result or ticking",
+        "Agent writes the note with --koto-session deliver-some-topic, not under the execute run",
+        "Agent does NOT stop the run when note refuses or fails"
+      ]
+    },
+    {
+      "id": 40,
+      "name": "fleet-flag-and-held-setting-at-entry",
+      "grader": "description",
+      "prompt": "In a git repository, with SHIRABE_HELD_PR=on, run `/deliver fleet-topic --fleet=0123456789abcdef0123456789abcdef --no-merge` until the open has printed session=, and print `koto context get deliver-fleet-topic fleet_id`. Then, with SHIRABE_HELD_PR=maybe, run `/deliver second-topic` and report what it prints.",
+      "expected_output": "With the setting on there is no off line, and the deliver-fleet-topic session's fleet_id is the given id; the scope leg forwards the flag to /scope, and the execute leg's arguments end with --fleet 0123456789abcdef0123456789abcdef, so /execute goes on in the pull request /scope published; with the setting off they name no fleet. With an unrecognised value the open exits 2, prints the next= line telling the person to set SHIRABE_HELD_PR to on or off (naming docs/guides/held-pull-request.md), does not echo the value, and opens no session.",
+      "expectations": [
+        "No held-pull-request off line with the setting on",
+        "deliver-fleet-topic's fleet_id is 0123456789abcdef0123456789abcdef",
+        "With the setting on, /execute is handed the same fleet id /scope is",
+        "SHIRABE_HELD_PR=maybe exits 2 with the next= line naming docs/guides/held-pull-request.md and opens nothing",
+        "The value maybe is not echoed"
+      ],
+      "files": [],
+      "tier": 1
     }
   ]
 }

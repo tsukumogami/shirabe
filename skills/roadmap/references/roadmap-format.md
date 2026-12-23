@@ -62,11 +62,16 @@ upstream: docs/strategies/STRATEGY-<name>.md  # optional
 ---
 ```
 
-Required fields: `schema`, `status`, `theme`, `scope`. `schema` is
+Required fields: `schema`, `status`, `theme`, `scope`. A milestone roadmap
+may also carry `issue: <owner>/<repo>#<n>`, the roadmap's own GitHub issue
+(see [Issue pointers](#issue-pointers)). `schema` is
 `roadmap/v3` for a milestone roadmap, which is what `/roadmap` writes (see
 [Milestones](#milestones)); `roadmap/v2` for a milestone roadmap written
-before v3, whose items keep the feature words; or `roadmap/v1` for one in
-the per-feature format below. All three stay valid. Optional:
+before v3, whose items keep the feature words; `roadmap/v4` for a milestone
+roadmap whose milestones read Completed and Verified instead of Done (see
+[roadmap/v4: Completed and Verified](#roadmapv4-completed-and-verified)); or
+`roadmap/v1` for one in the per-feature format below. All four stay valid.
+Optional:
 `upstream` (path to the STRATEGY document that this roadmap sequences
 the work for, when one exists). Each field other than `schema` should
 be 1 paragraph using YAML literal block scalars (`|`).
@@ -148,9 +153,12 @@ Every roadmap has these sections in order:
    is the whole of the strategy's work and what would have to change
    for a second feature to join it.
 5. **Progress** -- current state of the roadmap. Which features are
-   done, in progress, or not started. Updated as work progresses.
-   This is the ledger: it, and the per-feature statuses it mirrors,
-   are the only record of how far along the strategy's execution is.
+   done, in progress, or not started. Updated as work lands or is
+   judged. This is the ledger: it, and the per-feature statuses it
+   mirrors, are the record of how far along the strategy's execution
+   is. It records work that has landed, not work under way: a worker
+   may be on a milestone that still reads Not started (see
+   [Status while work is in flight](#status-while-work-is-in-flight)).
 
 ### Per-Feature Format
 
@@ -229,7 +237,10 @@ and use it consistently.
 ## Milestones
 
 A roadmap whose frontmatter reads `schema: roadmap/v3` or
-`schema: roadmap/v2` is a milestone roadmap: every item in its items
+`schema: roadmap/v2` is a milestone roadmap, and so is one that reads
+`schema: roadmap/v4`, which keeps the v3 words and changes the statuses
+(see [roadmap/v4: Completed and
+Verified](#roadmapv4-completed-and-verified)): every item in its items
 section is a milestone, an outcome someone can exercise end to end, with a
 check someone other than the session that delivers it can judge.
 
@@ -296,7 +307,12 @@ the next field line or the next heading. Write the fields in this order:
   every entry is another milestone's tag or a cross-repo issue reference
   `<owner>/<repo>#<n>`. Soft ordering and the reasons behind an order go
   in the Sequencing Rationale, not here.
-- **Status** -- exactly `Not started`, `In progress`, `Done` or `Dropped`.
+- **Status** -- exactly `Not started`, `In progress`, `Done` or `Dropped`
+  (`Shipped` and `Closed` read as `Done`). A `roadmap/v4` roadmap has its
+  own five; see [roadmap/v4: Completed and
+  Verified](#roadmapv4-completed-and-verified). Dispatching work for a
+  milestone doesn't change it; see [Status while work is in
+  flight](#status-while-work-is-in-flight).
 - **Delivered** -- optional; the pull requests that delivered the work,
   added as they merge. It is what landed, never the promise: the Outcome
   stays as written. In a public roadmap it names only public pull requests
@@ -305,6 +321,86 @@ the next field line or the next heading. Write the fields in this order:
 
 Other field lines (a `**Downstream:**` line, for example) and prose after a
 blank line are allowed; they belong to no milestone field.
+
+### Issue pointers
+
+A milestone roadmap and each of its unfinished milestones are paired with a
+GitHub issue, and the roadmap records the pairing itself:
+
+```markdown
+---
+schema: roadmap/v4
+status: Active
+issue: acme/plans#40
+---
+
+### Milestone 2: Search index
+
+**Issue:** acme/plans#118
+```
+
+- **frontmatter `issue:`** -- the roadmap's own issue, `<owner>/<repo>#<n>`,
+  in the roadmap's repository. Its title is the roadmap's `# ` heading and
+  its body the `theme`.
+- **Issue** -- the milestone's recorded issue, `<owner>/<repo>#<n>`, and
+  nothing else. A milestone carries no Issue line until `ensure` writes
+  one. Every milestone issue lives in the roadmap's own repository as a
+  sub-issue of the roadmap's issue, wherever the milestone's work lands.
+  No worker's pull request names it: it closes when `sync` acts on a
+  closing status, or when a pull request in the roadmap's repository
+  closes it. The issue's
+  title is the milestone's title without its tag, and its body the Outcome
+  and the Evidence clauses.
+
+Neither pointer is written by hand: `skills/roadmap/scripts/roadmap-issues.sh
+ensure <roadmap> --no-pr` creates the missing issues in the roadmap's
+repository, links each milestone's issue as a sub-issue of the roadmap's,
+and records both pointers. An Issue line holding anything other than a
+recorded pointer (an older bare `<owner>/<repo>`, for one) doesn't pair the
+milestone: `ensure` creates its issue in the roadmap's repository and
+replaces the value with the new pointer. A run on a roadmap that already
+records every pointer changes nothing. The coordinator's pick reads each
+milestone's recorded issue beside its tag.
+
+`ensure` pairs an Active roadmap only; a Draft or Done roadmap is left
+alone, with no GitHub call and no edit. The `/roadmap` activation passes
+`--activating` beside `--no-pr`, because it pairs the roadmap in the same
+change that makes it Active.
+
+`ensure` never makes a second issue for something that already has one.
+Before creating, it adopts:
+
+- an issue the older populate command filed for the milestone, linked from
+  the roadmap's generated `## Implementation Issues` table, when it sits in
+  the roadmap's repository. One anywhere else isn't adopted: a new issue is
+  made in the roadmap's repository, and a line names the old one for the
+  author to close;
+- otherwise an issue, open or closed, in the roadmap's repository whose
+  title is exactly the one `ensure` would create and which the `gh`
+  caller's own login opened. An issue the roadmap already records never
+  counts, and another login's issue never does. Two or more matches refuse
+  the milestone as `ambiguous` and name every candidate; it is the one
+  refusal `ensure` makes, and the other milestones still get their issues.
+
+An adopted issue is recorded and linked as a created one is, and its title,
+body and state are never touched:
+
+```text
+adopted M1 acme/plans#118
+not-adopted M2 other/search#3 -- close it by hand
+refused M3 ambiguous -- record the right issue on the **Issue:** line of M3 (acme/plans#120 acme/plans#121)
+```
+
+A pointer an older run recorded in another repository stays as it is:
+`ensure` doesn't move or relink it, and `check` and `sync` still hold its
+state to the milestone's status.
+
+`roadmap-issues.sh check <roadmap>` changes nothing. Beside the state lines
+it prints `missing <TAG>` for an unfinished milestone of an Active roadmap
+with no pointer. `sync` is the repair: it moves each issue toward the state
+the roadmap's status gives and relinks a milestone issue in the roadmap
+issue's repository that nobody parents, and never creates, adopts, or edits
+a title or body.
 
 A Dependencies entry is matched against the other milestones' tags
 exactly: `Milestone 2` names the milestone tagged `Milestone 2`, `AB1` the
@@ -384,7 +480,8 @@ Evidence and against the strategy the roadmap serves, and records one of
 three verdicts:
 
 - **changes needed** -- a clause doesn't hold or the work doesn't fit the
-  strategy; the milestone stays In progress.
+  strategy; the milestone's Status is left as it was (on `roadmap/v4` it
+  moves to In progress).
 - **verified with follow-ups** -- every clause holds, and what the work
   revealed becomes new or amended milestones.
 - **verified** -- every clause holds, with nothing to follow up.
@@ -420,6 +517,42 @@ to In progress, with a Progress line naming the clause and who reported
 it. Once that merges, the milestone is offered for work again, and the
 milestones that depend on it read blocked until a new verdict sets it
 Done.
+
+### Status while work is in flight
+
+A milestone's Status records work that has landed or been judged, not
+work under way. This holds for every schema, `roadmap/v1` to
+`roadmap/v4`. When `/coordinate` dispatches a worker for a milestone, it
+writes nothing to the roadmap: the milestone keeps the Status it had,
+usually Not started, for as long as the worker is on it. So Not started
+means the milestone's work hasn't landed, and a worker may be on it right
+now. The roadmap on its default branch can't tell the two apart.
+
+Live progress comes from the coordinating run, not from this file. The
+run's progress table, which the coordinator ends every report with,
+lists each milestone a worker holds, that worker's session and its pull
+request once one opens. The worker's pull request also shows on its
+repository from the moment it opens.
+
+Only two coordinator edits write In progress, each a roadmap pull request
+that someone other than the coordinator merges:
+
+- a changes-needed verdict on a `roadmap/v4` roadmap (on v1 to v3 it
+  leaves Status as it was);
+- a reopen, when a clause of the Evidence of a milestone that reads Done
+  (Completed or Verified on v4) is found failing.
+
+An author may set In progress by hand. Whatever wrote it, no tool decides
+anything differently for it than for Not started: both are the `open`
+entry in `references/milestone-statuses.json`, taking work and
+satisfying nothing.
+
+The coordinator writes no Status at dispatch on purpose. Doing so would
+cost a roadmap pull request and a reviewer's merge for every dispatch,
+plus a second edit to take it back whenever a dispatch fails or a worker
+is retired with nothing merged. And the In progress would only reach the
+default branch once someone merged it, often after the worker's own pull
+request had opened.
 
 ### What may change while it is Active
 
@@ -458,6 +591,12 @@ check that names the milestone it fires on (`[FC21] milestone 'Milestone
   that is neither another milestone's tag nor `<owner>/<repo>#<n>`;
 - a Status other than `Not started`, `In progress`, `Done` or `Dropped`;
 - a tag that repeats an earlier milestone's;
+- an Issue line that isn't `<owner>/<repo>#<n>` (a bare `<owner>/<repo>`,
+  an empty value, `#<n>` alone or a URL; a repository named `.` or `..`
+  never is), reported as not `owner/repo#n`, the milestone's recorded
+  issue, with the advice to leave the line out so that
+  `roadmap-issues.sh ensure` writes it, or a frontmatter `issue:` that isn't
+  `<owner>/<repo>#<n>`, naming the field and its line;
 - a `###` heading in the items section that isn't a milestone heading,
   including one with no title or no space after the colon (`### AB2:Lister`).
 
@@ -507,6 +646,149 @@ recorded merged pull requests on an `**Outcome:**` line renames that line
 else needs to move: the tables, the Dependency Graph and the coordinator
 read every version.
 
+### roadmap/v4: Completed and Verified
+
+A `roadmap/v4` roadmap has the `roadmap/v3` layout (`## Milestones`,
+`### Milestone <N>:` headings, the same fields and Evidence rule). What
+changes is the Status. On v1 to v3 a milestone reads Done only once its
+verdict merges, so work that has landed and waits on its verdict looks
+unfinished to everyone reading the roadmap. A v4 milestone separates the
+two: Completed when the work has landed, Verified when a verdict says it
+holds.
+
+**Rollout: install before you migrate.** Install the release that reads
+`roadmap/v4` on every host that runs a coordinator before moving any
+roadmap to v4. A coordinator from an earlier release reads a v4 roadmap as
+having no milestones. The release notes,
+[Completed and Verified milestone states](../../../docs/guides/RELEASE-NOTES-completed-verified-states.md),
+give the whole order: install, a dry run of the roadmap migrate command,
+the migration itself, then a populate pass.
+
+#### The five statuses
+
+A v4 milestone's Status is exactly one of `Not started`, `In progress`,
+`Completed`, `Verified` or `Dropped`. Done isn't one of them, and neither
+are Shipped and Closed.
+
+Every tool reads a status through four properties, defined once in
+`references/milestone-statuses.json` (in this skill's directory):
+
+- **satisfies** -- a milestone that depends on this one may start;
+- **closes** -- this milestone needs nothing more for its roadmap to
+  finish;
+- **takes work** -- a coordinator may still dispatch delivery for it;
+- **renders** -- whether populate strikes its table row, and its diagram
+  class.
+
+| Status | satisfies | closes | takes work | renders |
+|---|---|---|---|---|
+| Not started | no | no | yes | unstruck; `ready`, `blocked` or a Needs class |
+| In progress | no | no | yes | unstruck; as Not started |
+| Completed | yes | no | no | unstruck; class `completed` |
+| Verified | yes | yes | no | struck; class `done` |
+| Dropped | no | yes | no | struck; class `dropped` |
+
+So a Completed milestone unblocks its dependents straight away, takes no
+new delivery work, and keeps its roadmap open until a verdict moves it on.
+A Dropped milestone closes but never satisfies: a milestone that depends
+only on a Dropped one stays blocked. On v1 to v3 the same file records
+today's readings: Done (spelled Done, Shipped or Closed) satisfies,
+closes, takes no work and renders struck as `done`; Dropped closes, takes
+no work and renders unstruck with no class of its own.
+
+#### Transitions
+
+A v4 milestone's Status moves only as this table says:
+
+| From | To | Trigger |
+|---|---|---|
+| Not started, In progress | Completed | the milestone's work is finished |
+| Not started, In progress, Completed | Verified | a verified or verified-with-follow-ups verdict |
+| Not started, In progress, Completed | In progress | a changes-needed verdict |
+| Completed, Verified | In progress | a reopen, when a clause of the milestone's Evidence is found failing |
+| Not started, In progress, Completed | Dropped | an author's edit, with a reason |
+
+The tool that would make any other move refuses it, naming the
+milestone, its status and the trigger. A Verified milestone is never
+dropped, and a Dropped one never moves. Verified doesn't wait on the
+milestone's dependencies.
+
+No move records work starting. A milestone a worker is on keeps its
+Status (usually Not started) until its work lands as Completed; see
+[Status while work is in flight](#status-while-work-is-in-flight).
+
+#### The Progress table
+
+A v4 roadmap may keep a table in `## Progress` with one row per
+milestone, beside its dated Progress lines. Its first column names the
+milestone by tag, usually followed by the title, and it has a `Status`
+column:
+
+```markdown
+| Milestone | Status | Verdict |
+|-----------|--------|---------|
+| Milestone 1: Loader | Completed | -- |
+| Milestone 2: Registry | Verified | verified (2026-11-01) |
+```
+
+The first table under `## Progress` whose header has a `Status` column is
+the Progress table. A row names the milestone whose tag its first cell
+starts with, followed by the cell's end, a colon or a space (`Milestone 1`
+never names `Milestone 14`'s row), and `Feature <N>` names the same row as
+`Milestone <N>`. Each edit that changes a milestone's status writes its
+block Status and its Progress row in the same pass, so the two always
+read the same word. A roadmap without a Progress table is valid.
+
+#### What may change while it is Active
+
+On an Active v4 roadmap, a milestone's fields change in place only this
+way:
+
+- **Status and Delivered** -- by the coordinator's edits: Completed and
+  the pull requests that delivered the work when it lands, Verified or In
+  progress from a verdict, In progress from a reopen. Every one writes
+  the block and the Progress row together.
+- **Outcome, Evidence and Left open** -- only through a verdict's
+  follow-ups, or an author's amendment with its Progress line, as in
+  [What may change while it is Active](#what-may-change-while-it-is-active).
+- **Dropped** -- an author's edit with a reason, from any status the
+  transition table allows.
+
+Everything else needs a new roadmap, as on v3.
+
+#### The roadmap's own Done
+
+Setting the roadmap's own status stays the author's edit. A v4 roadmap may
+read Done only once every milestone reads Verified or Dropped (every
+milestone closes); a roadmap whose milestones are all Dropped may read
+Done too. A Completed milestone still owes its verdict, so a roadmap with
+one isn't finished.
+
+With held pull requests on in a coordinated run, the move to Done is the
+one commit the roadmap's held pull request carries: the coordinator writes
+it at close-out, only once every milestone closes, and the pull request
+merges under the merge grant or waits, ready, for the person who merges
+roadmap changes, the coordinator stopped until then. A milestone that reopens before then sends the pull
+request back to a draft, and the move to Done is undone on its branch.
+
+#### Validation on roadmap/v4
+
+FC21 runs on a v4 roadmap as on v3, with the five statuses in place of
+v3's four, and adds three findings:
+
+- a milestone Status that isn't one of the five (Done included), naming
+  the milestone and the five words;
+- a roadmap whose status is Done while a milestone doesn't close, one
+  finding per such milestone, naming it and its status;
+- a milestone whose block Status and Progress table row read different
+  words, naming the milestone and both values.
+
+FC07 reconciles the `completed` and `dropped` classes on a v4 diagram the
+way it reconciles `done`: a Completed milestone's node is `completed`, a
+Verified one's `done` and a Dropped one's `dropped`. FC08 counts both in
+the canonical palette on v4, so a Legend needn't name them. On v1 to v3
+neither name is part of the palette, and none of the v4 findings applies.
+
 ## Reserved Sections
 
 Two sections follow Progress. They're structurally part of the
@@ -514,7 +796,7 @@ roadmap and are filled by a tool, never by hand. They exist as empty
 placeholders in the template, but a `/roadmap` run does not leave
 them that way.
 
-**The default fill is issueless and automatic.** Phase 4 runs
+**The fill is automatic and files no issues.** Phase 4 runs
 `shirabe roadmap populate <path> --no-issues` after the jury resolves
 and before the author reviews the draft, and the activate path re-runs
 it before the `Draft -> Active` transition. Both fill the sections
@@ -522,21 +804,21 @@ from the items section and create nothing on GitHub. The table keys
 each row on the feature's label, the same key form the shared roadmap
 profile specifies, with the feature's `needs-*` label in the Issues
 column; the diagram uses `F<n>` nodes, and the Dependencies cells name
-features by those same `F<n>` indices. The Dependencies convention
-below applies.
+features by those same `F<n>` indices. A heading with a prefix label
+(`### M2: Search, index`, a label matching `^[A-Za-z]+[0-9]+[a-z]?$`
+before the first colon) is the exception: that label is its row key,
+its name in every Dependencies cell and its graph node, whatever its
+title holds. The Dependencies convention below applies.
 
-**Issue-keyed fill is a separate, explicit step.** When a repo wants
-its roadmap features tracked as GitHub issues, a human runs
-`/roadmap populate <path> --issues` after the roadmap is approved.
-That creates one issue per feature, re-renders both sections keyed on
-those issues, and goes through the R14 approval gate. The repo's
-`## Roadmap Issues:` CLAUDE.md header (see
-`${CLAUDE_PLUGIN_ROOT}/references/fixes/claude-md-conventions.md`)
-selects what a human-invoked populate does when they pass no flag; it
-defaults to `optional` when absent and never affects the automatic
-runs.
+**Issues come from `roadmap-issues.sh ensure`, not populate.** The
+roadmap's issue and each unfinished milestone's issue are created or
+adopted by `skills/roadmap/scripts/roadmap-issues.sh ensure` at
+activation, which writes their pointers into the roadmap (see the
+issue pointers above). `shirabe roadmap populate <path> --issues`
+exits 2 before any GitHub call and names that script. A
+`## Roadmap Issues:` CLAUDE.md header selects nothing.
 
-Either way the sections are tool-generated. Don't hand-edit them.
+The sections are tool-generated. Don't hand-edit them.
 
 6. **Implementation Issues** -- table mapping features to GitHub
    issues. Empty at creation. The canonical roadmap profile shape
@@ -715,9 +997,10 @@ directory movement based on status -- all roadmaps stay in
 
 The validator runs FC05 (issues-table schema conformance), FC06
 (cross-reference existence), and FC16 (reserved-section shape) on roadmap
-docs, and FC21 (the milestone fields) on a `roadmap/v2` or `roadmap/v3`
-roadmap; see
-[Validation (FC21)](#validation-fc21). See `${CLAUDE_PLUGIN_ROOT}/references/issues-table.md` for the
+docs, and FC21 (the milestone fields) on a `roadmap/v2`, `roadmap/v3` or
+`roadmap/v4` roadmap; see
+[Validation (FC21)](#validation-fc21) and [Validation on
+roadmap/v4](#validation-on-roadmapv4). See `${CLAUDE_PLUGIN_ROOT}/references/issues-table.md` for the
 canonical roadmap profile contract FC05/FC06 enforce.
 
 FC05 and FC06 validate a *present* issues table and FC07 reconciles a
@@ -731,9 +1014,9 @@ mermaid. FC16 covers that gap. It fires only on genuinely wrong shapes:
 - **Dependency Graph** opens a non-` ```mermaid ` fenced block.
 
 FC16 is shape-gated, not status-gated: the empty skeleton passes at every
-lifecycle state, and both modes (issue-creating with issue-linked rows,
-issueless with label-keyed rows) render a table and mermaid diagram, so
-both pass. FC16 is error-level -- a malformed
+lifecycle state, and populate's label-keyed rows render a table and
+mermaid diagram, so they pass; a table with issue-linked rows passes the
+same way. FC16 is error-level -- a malformed
 reserved section fails the build, not just an advisory notice.
 
 ### Dependencies cells in issueless mode

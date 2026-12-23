@@ -150,6 +150,7 @@ mod tests {
             line: 1,
             entries,
             source_lines: None,
+            literal_block: None,
         }
     }
 

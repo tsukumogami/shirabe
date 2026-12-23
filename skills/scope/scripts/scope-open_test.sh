@@ -22,7 +22,7 @@
 # skipped with a message.
 # CI runs with a clean TMPDIR and so runs the shipped template unmodified.
 #
-# Exit 0 when every case that ran passed; SKIP (exit 0) when koto or jq is
+# Exit 0 when every case that ran passed; a self-skip (exit 87) when koto or jq is
 # absent. The CI job asserts koto is present first.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -34,13 +34,19 @@ KOTO_OPEN="$REPO/scripts/koto-open.sh"
 TEMPLATE="$REPO/skills/scope/koto-templates/scope.md"
 
 for bin in koto jq git; do
-    command -v "$bin" >/dev/null 2>&1 || { echo "SKIP: $bin not on PATH -- no case ran"; exit 0; }
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin not on PATH -- no case ran"
 done
 REAL_KOTO=$(command -v koto)
 if ! "$REAL_KOTO" init --help 2>/dev/null | grep -q -- '--vars-file'; then
-    echo "SKIP: this koto predates --vars-file -- no case ran"
-    exit 0
+    suite_skip "this koto predates --vars-file -- no case ran"
 fi
+
+# The held-pull-request setting reads off for every case but the ones that set
+# it, so the line an unset setting prints doesn't reach the other cases'
+# stderr. The variable is named through HV: scripts/held-setting.sh is the
+# only script that may spell it out.
+HV="SHIRABE_HELD""_PR"
+export "$HV=off"
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/scope-open-test.XXXXXX")" || exit 1
 T="$(cd -P "$T" && pwd -P)" || exit 1
@@ -710,6 +716,142 @@ BAD
     PLUGIN_ARG="$FP" open_scope '["t-rl"]'
     eq "a JSON array: no round is written" "0" "$(round_writes)"
     has "a JSON array: the warning says why" "is not one JSON object" "$STDERR"
+
+    echo "== the held-pull-request setting and the fleet id =="
+
+    OFF_LINE="Held pull requests are off: $HV isn't set in this session."
+    BAD_NEXT="next=set $HV to on or off in the environment the session starts with (docs/guides/held-pull-request.md)"
+    fleet_of() { k context get "scope-$1" fleet_id 2>/dev/null; }
+    off_lines() { printf '%s\n' "$STDERR" | grep -cxF "$OFF_LINE"; }
+    # gh and git stand-ins that log every argument and their stdin; git then
+    # runs the real one. Every case below runs with them first on PATH, and
+    # the logs are searched for every fleet id at the end.
+    LOGBIN="$T/logbin"
+    mkdir -p "$LOGBIN"
+    : >"$T/ghgit.log"
+    REAL_GIT=$(command -v git)
+    cat >"$LOGBIN/gh" <<LOGGH
+#!/usr/bin/env bash
+printf 'gh %s\n' "\$*" >>"$T/ghgit.log"
+[ -t 0 ] || cat >>"$T/ghgit.log"
+exit 0
+LOGGH
+    cat >"$LOGBIN/git" <<LOGGIT
+#!/usr/bin/env bash
+printf 'git %s\n' "\$*" >>"$T/ghgit.log"
+exec "$REAL_GIT" "\$@"
+LOGGIT
+    chmod +x "$LOGBIN/gh" "$LOGBIN/git"
+    # held_open <value|-unset-> <tokens> -- open_scope with the setting at
+    # <value> and the logging stand-ins on PATH; the suite's own off is put
+    # back after.
+    held_open() {
+        local saved="$PATH"
+        if [ "$1" = -unset- ]; then unset "$HV"; else export "$HV=$1"; fi
+        PATH="$LOGBIN:$PATH"
+        PLUGIN_ARG="$FP" open_scope "$2"
+        PATH="$saved"
+        export "$HV=off"
+    }
+
+    held_open on '["t-hon"]'
+    eq "setting on: the open succeeds" "0" "$RC"
+    eq "setting on: no off line" "0" "$(off_lines)"
+    F_ON=$(fleet_of t-hon)
+    if [[ $F_ON =~ ^[0-9a-f]{32}$ ]]; then ok "setting on, no --fleet: the session's fleet_id is a minted id"; else bad "setting on: a minted fleet_id" "[$F_ON]"; fi
+    # End to end: a fixture entry written into that fleet's record, listed and
+    # read back in a second shell.
+    LIB="$REPO/skills/execute/scripts/held/held-lib.sh"
+    (cd "$R" && HOME="$KH" KOTO_BIN="$REAL_KOTO" bash -c '. "$0"; hl_held_json acme/widgets 12 acme/widgets#3 docs/topic held | hl_write "$1" held/acme/widgets/12.json' "$LIB" "$F_ON")
+    eq "setting on: a fixture entry is written into the fleet's record" "0" "$?"
+    E2E=$(cd "$R" && HOME="$KH" KOTO_BIN="$REAL_KOTO" bash -c '. "$0"; hl_list_held "$1" acme widgets; hl_read "$1" held/acme/widgets/12.json' "$LIB" "$F_ON" \
+        | jq -r '"\(.repo) \(.number) \(.branch) \(.state)"' | sort -u)
+    eq "setting on: a second shell lists and reads the same repo, number, branch and state" "acme/widgets 12 docs/topic held" "$E2E"
+
+    held_open off '["t-hoff"]'
+    eq "setting off: the open succeeds" "0" "$RC"
+    eq "setting off: no off line" "0" "$(off_lines)"
+
+    held_open -unset- '["t-hun"]'
+    eq "setting unset: the open succeeds" "0" "$RC"
+    eq "setting unset: exactly one off line" "1" "$(off_lines)"
+    has "setting unset: the session is reported" "session=scope-t-hun" "$STDOUT"
+    if [[ $(fleet_of t-hun) =~ ^[0-9a-f]{32}$ ]]; then ok "setting unset: a fleet_id is minted all the same"; else bad "setting unset: a fleet_id" "[$(fleet_of t-hun)]"; fi
+
+    held_open yes '["t-hbad"]'
+    eq "setting yes: exit 2" "2" "$RC"
+    eq "setting yes: stdout is the reader's next= line, unchanged" "$BAD_NEXT" "$STDOUT"
+    if no_session t-hbad; then ok "setting yes: no session opened"; else bad "setting yes: no session opened"; fi
+    if [ -e "$ARGS" ]; then bad "setting yes: the args file is removed" "$ARGS"; else ok "setting yes: the args file is removed"; fi
+
+    FID=0123456789abcdef0123456789abcdef
+    held_open on "[\"t-hfl\",\"--fleet=$FID\"]"
+    eq "--fleet given: the open succeeds" "0" "$RC"
+    eq "--fleet given: the session's fleet_id is that id" "$FID" "$(fleet_of t-hfl)"
+    eq "--fleet given: TOPIC is the topic alone" '"t-hfl"' "$(vars '[.[] | select(.[0] == "TOPIC") | .[1]][0]')"
+    held_open on '["t-hfl"]'
+    eq "--fleet then none, attached: the fleet_id is kept" "$FID" "$(fleet_of t-hfl)"
+
+    for badf in '--fleet=ABC' '--fleet=' '--fleet'; do
+        held_open on "[\"t-hfb\",\"$badf\"]"
+        eq "$badf: exit 2" "2" "$RC"
+        has "$badf: a next= line" "next=" "$STDOUT"
+        if no_session t-hfb; then ok "$badf: no session opened"; else bad "$badf: no session opened"; fi
+    done
+    held_open on "[\"t-hfb\",\"--fleet=$FID\",\"--fleet=$FID\"]"
+    eq "--fleet given twice: exit 2" "2" "$RC"
+    if no_session t-hfb; then ok "--fleet given twice: no session opened"; else bad "--fleet given twice: no session opened"; fi
+
+    # A replaced run keeps its fleet: the old key and the new one compared.
+    held_open on '["t-hrp"]'
+    F_OLD=$(fleet_of t-hrp)
+    k next scope-t-hrp --no-cleanup --with-data '{"pick":"clean"}' >/dev/null 2>&1
+    held_open on '["t-hrp"]'
+    eq "a replaced run: the replace is reported" "opened=replaced" "$(printf '%s\n' "$STDOUT" | sed -n 1p)"
+    if [[ $F_OLD =~ ^[0-9a-f]{32}$ ]] && [ "$(fleet_of t-hrp)" = "$F_OLD" ]; then
+        ok "a replaced run: the new session's fleet_id equals the old one's"
+    else
+        bad "a replaced run keeps its fleet_id" "old [$F_OLD] new [$(fleet_of t-hrp)]"
+    fi
+
+    echo "== --issue=, the issue the unit is held by =="
+    issue_of() { k context get "scope-$1" held_issue 2>/dev/null; }
+    held_open on '["t-his","--issue=acme/widgets#12"]'
+    eq "--issue given: the open succeeds" "0" "$RC"
+    eq "--issue given: the session's held_issue is that issue" "acme/widgets#12" "$(issue_of t-his)"
+    eq "--issue given: TOPIC is the topic alone" '"t-his"' "$(vars '[.[] | select(.[0] == "TOPIC") | .[1]][0]')"
+    held_open on '["t-his"]'
+    eq "--issue then none, attached: the held_issue is kept" "acme/widgets#12" "$(issue_of t-his)"
+    held_open on '["t-hin"]'
+    if k context exists scope-t-hin held_issue >/dev/null 2>&1; then
+        bad "no --issue: no held_issue is recorded" "$(issue_of t-hin)"
+    else
+        ok "no --issue: no held_issue is recorded"
+    fi
+    for badi in '--issue=widgets#12' '--issue=acme/widgets#0' '--issue=acme/widgets#12x' '--issue=-acme/widgets#1' '--issue=acme/..#1' '--issue=' '--issue'; do
+        held_open on "[\"t-hib\",\"$badi\"]"
+        eq "$badi: exit 2" "2" "$RC"
+        has "$badi: the next= line names the expected form" "next=give --issue=<owner>/<repo>#<number>" "$STDOUT"
+        if no_session t-hib; then ok "$badi: no session opened"; else bad "$badi: no session opened"; fi
+    done
+    held_open on '["t-hib","--issue=acme/widgets#1","--issue=acme/widgets#1"]'
+    eq "--issue given twice: exit 2" "2" "$RC"
+    if no_session t-hib; then ok "--issue given twice: no session opened"; else bad "--issue given twice: no session opened"; fi
+    held_open on '["t-hir","--issue=acme/widgets#7"]'
+    k next scope-t-hir --no-cleanup --with-data '{"pick":"clean"}' >/dev/null 2>&1
+    held_open on '["t-hir"]'
+    eq "a replaced run: the replace is reported" "opened=replaced" "$(printf '%s\n' "$STDOUT" | sed -n 1p)"
+    eq "a replaced run: the new session's held_issue equals the old one's" "acme/widgets#7" "$(issue_of t-hir)"
+
+    LEAK=""
+    for id in "$F_ON" "$FID" "$F_OLD" "$(fleet_of t-hun)" "$(fleet_of t-hoff)"; do
+        [ -n "$id" ] && grep -qF -- "$id" "$T/ghgit.log" && LEAK="$LEAK $id"
+    done
+    if [ -s "$T/ghgit.log" ] && [ -z "$LEAK" ]; then
+        ok "no gh or git call carried a fleet id (git calls were logged)"
+    else
+        bad "no gh or git call carried a fleet id" "leaked [$LEAK], log size $(wc -c <"$T/ghgit.log")"
+    fi
 else
     echo "SKIP: TMPDIR holds a character koto refuses in a plugin root -- the prior-run cases did not run"
 fi
@@ -745,6 +887,151 @@ printf 'not json' >"$T/garbage.json"
 (cd "$R" && HOME="$KH" KOTO_BIN="$WRAP" bash "$OPEN" --plugin-root "$PLUGIN" "$T/garbage.json" >"$T/out" 2>"$T/err"); RC=$?
 eq "an args file that is not a JSON array: usage exit 64" "64" "$RC"
 if [ -e "$T/garbage.json" ]; then bad "a malformed args file is removed too"; else ok "a malformed args file is removed too"; fi
+
+# --- a run waiting on its question --------------------------------------------------
+#
+# A stub koto, set as KOTO_BIN, answers `koto status scope-wait` with a session
+# at done_waiting until a `koto rewind` is logged (KOTO_STUB_STATUS names
+# another answer: `missing` is koto's not-found, `broken` a failed read,
+# `unlocated` koto's session_unlocated with reason no_local_copy (a copy held
+# under another directory), `unlocated_other` the same code with another
+# reason, `lookalike` another code whose message names both), and
+# with the session at decide_first after it; `koto decisions history` answers
+# the question open when KOTO_STUB_OPEN is set; `koto rewind` exits
+# KOTO_STUB_REWIND_RC on its first call and KOTO_STUB_REWIND2_RC on its second.
+# It logs and refuses `init`, so nothing is opened, and hands every other call
+# to the real koto.
+
+STUB="$T/wait-bin/koto"
+mkdir -p "$T/wait-bin"
+cat >"$STUB" <<'STUBEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${KOTO_STUB_LOG:?}"
+case "${1-} ${2-}" in
+"status scope-wait")
+    case "${KOTO_STUB_STATUS-}" in
+        missing) echo '{"command":"status","error":"workflow '"'"'scope-wait'"'"' not found"}'; exit 2 ;;
+        broken) echo '{"command":"status","error":"io error"}'; exit 1 ;;
+        unlocated) echo '{"error":"session_unlocated: session '"'"'scope-wait'"'"' has no copy on this host and the bucket holds none under this directory'"'"'s prefix 0123456789abcdef, so nothing was read; run the command from the directory the session was started in","command":"status","code":"session_unlocated","session":"scope-wait","reason":"no_local_copy","locations":["0123456789abcdef"]}'; exit 2 ;;
+        unlocated_other) echo '{"error":"session_unlocated: session '"'"'scope-wait'"'"' records its copy under prefix 0123456789abcdef, but the bucket holds another session there","command":"status","code":"session_unlocated","session":"scope-wait","reason":"recorded_copy_mismatch","locations":["0123456789abcdef"]}'; exit 2 ;;
+        lookalike) echo '{"error":"session_lookup_failed: the lookup for no_local_copy and session_unlocated did not finish","command":"status","code":"session_lookup_failed","reason":"timed_out"}'; exit 3 ;;
+        noquestion) echo '{"name":"scope-wait","current_state":"done_waiting","is_terminal":true,"result":{"status":"failure","payload":{"outcome":"waiting"}}}'; exit 0 ;;
+    esac
+    if grep -q '^rewind ' "$KOTO_STUB_LOG"; then
+        echo '{"name":"scope-wait","current_state":"waiting_record","is_terminal":false}'
+    else
+        echo '{"name":"scope-wait","current_state":"done_waiting","is_terminal":true,"result":{"status":"failure","payload":{"outcome":"waiting","question":"q1-aaaa/000000000001"}}}'
+    fi
+    exit 0 ;;
+"decisions history")
+    if [ -n "${KOTO_STUB_OPEN-}" ]; then echo '{"open":true}'; else echo '{"open":false}'; fi
+    exit 0 ;;
+"rewind scope-wait") exit "${KOTO_STUB_REWIND_RC:-0}" ;;
+"init "*) exit 1 ;;
+esac
+exec "${SCOPE_TEST_REAL_KOTO:?}" "$@"
+STUBEOF
+chmod +x "$STUB"
+
+# wait_scope [VAR=value...] -- scope-open for topic `wait` through the stub.
+wait_scope() {
+    ARGS_DIR=$(bash "$KOTO_OPEN" --alloc-dir)
+    ARGS="$ARGS_DIR/args.json"
+    printf '%s' '["wait"]' >"$ARGS"
+    : >"$T/wait.log"
+    (cd "$R" && env HOME="$KH" KOTO_BIN="$STUB" KOTO_STUB_LOG="$T/wait.log" "$@" \
+        bash "$OPEN" --plugin-root "$PLUGIN" "$ARGS" >"$T/out" 2>"$T/err")
+    RC=$?
+    STDOUT=$(cat "$T/out")
+    STDERR=$(cat "$T/err")
+}
+rewinds() { grep -c '^rewind scope-wait --rationale ' "$T/wait.log"; }
+
+wait_scope KOTO_STUB_OPEN=1
+eq "a waiting run whose question is open: exit 3" "3" "$RC"
+eq "a waiting run whose question is open: waiting= and session=, nothing else" "waiting=q1-aaaa/000000000001
+session=scope-wait" "$STDOUT"
+eq "a waiting run whose question is open: no rewind" "0" "$(rewinds)"
+hasnt "a waiting run whose question is open: no koto init" "init " "$(cat "$T/wait.log")"
+
+wait_scope
+eq "a waiting run whose question is closed: continued=waiting first" "continued=waiting" "${STDOUT%%$'\n'*}"
+eq "a waiting run whose question is closed: rewound once, to waiting_record" "1" "$(rewinds)"
+has "a waiting run whose question is closed: attached as a live session" "--attach-live" "$(grep '^init ' "$T/wait.log")"
+hasnt "a waiting run whose question is closed: the session is never replaced" "--replace-terminal" "$(cat "$T/wait.log")"
+hasnt "a waiting run whose question is closed: no moved_to" "moved_to=" "$STDOUT"
+
+wait_scope KOTO_STUB_REWIND_RC=1
+eq "a rewind koto refuses: exit 70" "70" "$RC"
+eq "a rewind koto refuses: failed=waiting" "failed=waiting" "$STDOUT"
+hasnt "a rewind koto refuses: no koto init" "init " "$(cat "$T/wait.log")"
+
+wait_scope KOTO_STUB_STATUS=broken
+eq "a status koto fails to read: exit 70, fail closed" "70" "$RC"
+eq "a status koto fails to read: failed=waiting" "failed=waiting" "$STDOUT"
+hasnt "a status koto fails to read: no koto init" "init " "$(cat "$T/wait.log")"
+
+wait_scope KOTO_STUB_STATUS=noquestion
+eq "done_waiting with no question in its result: exit 70" "70" "$RC"
+eq "done_waiting with no question in its result: failed=waiting" "failed=waiting" "$STDOUT"
+
+wait_scope KOTO_STUB_STATUS=missing
+hasnt "no session: nothing about waiting is printed" "waiting" "$STDOUT"
+eq "no session: no rewind" "0" "$(rewinds)"
+has "no session: the open goes on to koto init" "init " "$(cat "$T/wait.log")"
+
+# koto's no_local_copy means another directory holds a copy, which may be
+# waiting on a question: the open refuses, and says so.
+wait_scope KOTO_STUB_STATUS=unlocated
+eq "a copy held under another directory: exit 70" "70" "$RC"
+eq "a copy held under another directory: failed=waiting" "failed=waiting" "$STDOUT"
+hasnt "a copy held under another directory: no koto init" "init " "$(cat "$T/wait.log")"
+eq "a copy held under another directory: no rewind" "0" "$(rewinds)"
+has "a copy held under another directory: stderr says where the copy is" "under another directory" "$STDERR"
+has "a copy held under another directory: stderr says it may be waiting" "may be waiting on a question" "$STDERR"
+has "a copy held under another directory: stderr names the read-only read" "koto --workspace <the directory scope-wait was started in> status scope-wait" "$STDERR"
+has "a copy held under another directory: stderr leaves moving the run to a person" "a person's decision" "$STDERR"
+# The refusal is text an agent acts on, so it offers one command, the read
+# that changes nothing, and no other: every backticked span is that read (and
+# there is at least one), nothing says import, `koto` appears only inside the
+# read, and no word names a command that moves, copies, removes or rewinds.
+ALLOWED_READ='`koto --workspace <the directory scope-wait was started in> status scope-wait`'
+SPANS=$(grep -o '`[^`]*`' <<<"$STDERR")
+if [ -z "$SPANS" ]; then
+    bad "a copy held under another directory: stderr's only command is the read" "no backticked command in [$STDERR]"
+elif grep -qvxF -- "$ALLOWED_READ" <<<"$SPANS"; then
+    bad "a copy held under another directory: stderr's only command is the read" "$SPANS"
+else
+    ok "a copy held under another directory: stderr's only command is the read"
+fi
+if grep -qi 'import' <<<"$STDERR"; then
+    bad "a copy held under another directory: stderr never says import" "$STDERR"
+else
+    ok "a copy held under another directory: stderr never says import"
+fi
+OUTSIDE_READ=${STDERR//"$ALLOWED_READ"/}
+if grep -qi 'koto' <<<"$OUTSIDE_READ"; then
+    bad "a copy held under another directory: koto appears only inside the read" "$OUTSIDE_READ"
+else
+    ok "a copy held under another directory: koto appears only inside the read"
+fi
+if grep -Eqiw 'mv|cp|rm|copy-to|rebind|resolve|rewind|cleanup|cancel|init|session' <<<"$OUTSIDE_READ"; then
+    bad "a copy held under another directory: no command word outside the read" "$OUTSIDE_READ"
+else
+    ok "a copy held under another directory: no command word outside the read"
+fi
+
+wait_scope KOTO_STUB_STATUS=unlocated_other
+eq "an unlocated session for another reason: exit 70" "70" "$RC"
+eq "an unlocated session for another reason: failed=waiting" "failed=waiting" "$STDOUT"
+hasnt "an unlocated session for another reason: no koto init" "init " "$(cat "$T/wait.log")"
+has "an unlocated session for another reason: the failed-read message" "koto status scope-wait failed (exit 2)" "$STDERR"
+hasnt "an unlocated session for another reason: not the other-directory message" "under another directory" "$STDERR"
+
+wait_scope KOTO_STUB_STATUS=lookalike
+eq "another code whose message names no_local_copy: exit 70" "70" "$RC"
+has "another code whose message names no_local_copy: the failed-read message" "koto status scope-wait failed (exit 3)" "$STDERR"
+hasnt "another code whose message names no_local_copy: read from the fields, not the text" "under another directory" "$STDERR"
 
 EVAL_HITS=$(grep -n 'eval' "$OPEN" | grep -v '^[0-9]*:[[:space:]]*#')
 if grep -q . <<<"$EVAL_HITS"; then

@@ -47,7 +47,7 @@
 #
 # A missing koto exits 0 with a loud SKIP rather than failing, matching
 # retry-clearing_test.sh. The suite runs on three legs and two have koto: the
-# Linux leg of check-work-on-scripts.yml installs the newest koto 0.x through the
+# skill gate's Linux leg (check-skill-gate.yml) installs the newest koto 0.x through the
 # project tool manifest, check-koto-entry-floor.yml installs exactly the
 # minimum, so the assertions genuinely run on both; the macOS leg is the bash
 # 3.2 floor check and exists to test portability of the shell itself. The Linux
@@ -177,15 +177,15 @@ command -v koto >/dev/null 2>&1 || {
     echo
     echo "SKIP: koto not on PATH -- the engine-backed cases did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 }
 command -v jq >/dev/null 2>&1 || {
     echo
     echo "SKIP: jq not on PATH -- the engine-backed cases did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
-    [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit $?
 }
 
 WORKDIR=$(mktemp -d) || exit 1

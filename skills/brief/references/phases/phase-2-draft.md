@@ -53,7 +53,7 @@ visibility is Public, surface a warning to the user before drafting:
 > forward; please review the Problem Statement and User Outcome when the draft is
 > ready to confirm no private wording slipped through.
 
-This is a defense-in-depth warning. The Phase 4 structural-format reviewer also
+This is a defense-in-depth warning. The Phase 4 content-quality reviewer also
 flags likely-private content, but the author's eye at Phase 2 is the cheapest place
 to catch the issue.
 
@@ -150,7 +150,7 @@ them with placeholder content:
 ```
 
 The stubs satisfy the structural validator but make obvious to a reader that Phase
-3 has not yet run. Phase 4's structural-format reviewer will reject the draft if it
+3 has not yet run. Phase 4's content-quality reviewer will reject the draft if it
 sees these placeholders unfilled.
 
 ## 2.7 Present the Partial Draft

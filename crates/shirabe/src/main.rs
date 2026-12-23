@@ -15,20 +15,25 @@ use saphyr::{LoadableYamlNode, Yaml};
 use shirabe_validate::rules::{load_rules, resolve_rules_path, Rules};
 use shirabe_validate::visibility::resolve_prose_vocabulary_from_dir;
 use shirabe_validate::{
-    check_coordination_body, check_pr_body, check_slug_prefix, detect_format, detect_pr_draft,
-    explain_advisory, format_error, format_notice, is_known_check_code, is_notice, parse_doc,
-    render_human_with_advisory, render_json_with_advisory, resolve_doc_visibility,
+    applicable_checks, check_coordination_body, check_pr_body, check_slug_prefix, detect_format,
+    detect_pr_draft, explain_advisory, format_error, format_notice, is_known_check_code, is_notice,
+    parse_doc, render_human_with_advisory, render_json_with_advisory, resolve_doc_visibility,
     root_has_artifact_dirs, run_lifecycle_chain_check, run_lifecycle_check, run_merge_gate,
     run_transition, validate_file, walk_chain_mode, AdvisoryReport, Config, Flags,
-    GhSubprocessClient, GhVisibilityResolver, MergeGateOutcome, Mode, ParseError, PrPosture,
-    ReviewPosture, SlugPrefixCheck, ValidationError, ARTIFACT_DIRS, SCHEMA_SKIP_CODE,
+    GhSubprocessClient, GhVisibilityResolver, InputTally, MergeGateOutcome, Mode, ParseError,
+    PrPosture, ReviewPosture, RunSummary, SlugPrefixCheck, ValidationError, ARTIFACT_DIRS,
+    SCHEMA_SKIP_CODE,
 };
 use shirabe_validate::{check_pr_writing_style, suppressed_terms};
 
+mod compaction;
+mod migrate;
 mod plan_outlines;
 mod populate;
 mod pr_body_hook;
 mod pre_action;
+mod question;
+mod question_guard;
 mod work_summary;
 
 /// The maximum accepted size of the `--custom-statuses` value, matching the
@@ -87,9 +92,10 @@ enum Commands {
     /// after the artifact-type prefix, and reports the result.
     SlugPrefixDetect(SlugPrefixDetectArgs),
     /// Install a local git pre-commit hook that runs `shirabe validate` over
-    /// the staged documents at commit time. Safe by default: an existing
-    /// pre-commit hook is left untouched and reported unless `--force` is
-    /// given.
+    /// the staged documents at commit time, and a pre-push hook that
+    /// publishes a local run's sign-off without ever blocking a push. Safe by
+    /// default: an existing hook of either kind is left untouched and
+    /// reported unless `--force` is given.
     InstallHooks(InstallHooksArgs),
     /// Session "work in flight" summary component: capture PR identity from
     /// `gh pr create` output into a private per-session ledger, gate
@@ -98,6 +104,12 @@ enum Commands {
     /// emit hook JSON) and the `/inflight` skill (`render`, which prints the
     /// plain block). Every subcommand exits 0 (fail-safe).
     WorkSummary(work_summary::WorkSummaryArgs),
+    /// Compaction hooks: `pre-compact` (PreCompact) prints the summary
+    /// instruction and `re-anchor` (SessionStart, matched on `compact`) sends a
+    /// compacted session back to its skills, its koto session and its note,
+    /// both from the ledger entry `scripts/handoff-brief.sh note` writes. Both
+    /// read a Claude Code hook JSON on stdin and always exit 0.
+    Compaction(compaction::CompactionArgs),
     /// Client-side PreToolUse hook: deny a `gh pr create` / `gh pr edit`
     /// command whose title or body breaks a PR-body rule
     /// (references/pr-body-conformance.md) before it runs. Reads a Claude Code
@@ -115,6 +127,53 @@ enum Commands {
     /// stdin; exits 0, or 3 when `--rules` names a rule this binary doesn't
     /// check. Run by the plugin's `hooks/pre-action-deny.sh`.
     PreActionHook(PreActionHookArgs),
+    /// The plugin's hooks other than the Bash pre-action hook.
+    Hook(HookArgs),
+    /// Raise, list, render, answer, withdraw, pass up and settle a question a
+    /// session cannot settle alone, record an attempt, and read the owner's
+    /// earlier answers, recorded in koto. Exits 0 done, 1 refused before any koto write,
+    /// 2 usage, 3 koto missing or below the minimum, 4 koto refused,
+    /// 5 cannot be presented or the answer does not read as verified,
+    /// 6 a koto call ran past its time bound or failed to answer, 7 an answer
+    /// koto recorded that did not read back, 8 a question no longer open.
+    Question(question::QuestionArgs),
+    /// Read one koto session and print it as a dated, sourced document:
+    /// `--session <name> --json`. Every fact carries the time of the record
+    /// it comes from and its source. Exits 0 with the document, 2 usage,
+    /// 3 the store can't be read, 4 no session of this host has the name.
+    /// `dashboard <seat>` shows one seat, and exits 3 with
+    /// `required_read_missing` until this build has the seat reader.
+    /// See docs/guides/dashboard-document.md.
+    Dashboard(shirabe::dashboard::DashboardArgs),
+    /// List this host's seats. Exits 3 with `required_read_missing` until
+    /// this build has the seat reader; 2 on a usage error.
+    /// See docs/guides/dashboard-document.md.
+    Seats(shirabe::dashboard::SeatsArgs),
+    /// Print the bash or zsh completion script, which completes seat names
+    /// after `shirabe dashboard `. Reads nothing; exits 0.
+    Completion(shirabe::dashboard::completion::CompletionArgs),
+    /// The seat names completion offers. Hidden: the completion scripts run it.
+    #[command(name = "__seat-names", hide = true)]
+    SeatNames(shirabe::dashboard::completion::SeatNamesArgs),
+}
+
+#[derive(clap::Args)]
+struct HookArgs {
+    #[command(subcommand)]
+    command: HookCommands,
+}
+
+#[derive(Subcommand)]
+enum HookCommands {
+    /// The plugin's PreToolUse hook on the question tool (AskUserQuestion):
+    /// deny a question prompt where nobody may be there to answer it (a turn
+    /// no person typed, with no person typing in the session in the last 30
+    /// minutes, or a subagent's call), read from the
+    /// session record the hook's input names, and give no decision
+    /// otherwise. Reads a Claude Code hook JSON on stdin; prints nothing or
+    /// one deny line; always exits 0. Run by the plugin's
+    /// `hooks/question-guard.sh`.
+    QuestionGuard,
 }
 
 #[derive(clap::Args)]
@@ -138,11 +197,18 @@ struct RoadmapArgs {
 #[derive(Subcommand)]
 enum RoadmapCommands {
     /// Populate a roadmap's reserved Implementation Issues and Dependency
-    /// Graph sections. Renders issuelessly by default -- a label-keyed table
-    /// and an `F<n>` diagram from feature context, with no GitHub calls. Pass
-    /// `--issues` to create one GitHub issue per feature and key both
-    /// sections on those issues; `--no-issues` names the default explicitly.
+    /// Graph sections from feature context, with no GitHub calls: a
+    /// label-keyed table and a diagram whose nodes are each feature's alias.
+    /// `--no-issues` names that mode explicitly. Populate files no issues:
+    /// `--issues` exits 2 and points at
+    /// `skills/roadmap/scripts/roadmap-issues.sh ensure <roadmap>`.
     Populate(populate::PopulateArgs),
+    /// Move a `roadmap/v2` or `roadmap/v3` roadmap to `roadmap/v4`. Each
+    /// milestone at Done, Shipped or Closed becomes Verified when its latest
+    /// verdict line in Progress is verified (with or without follow-ups) and
+    /// Completed otherwise; a v2 `## Features` layout becomes `## Milestones`.
+    /// Prints one line per milestone; `--dry-run` writes nothing.
+    Migrate(migrate::MigrateArgs),
 }
 
 #[derive(clap::Args)]
@@ -188,7 +254,7 @@ struct SlugPrefixDetectArgs {
 
 #[derive(clap::Args)]
 struct InstallHooksArgs {
-    /// Overwrite an existing pre-commit hook instead of leaving it in place
+    /// Overwrite an existing pre-commit or pre-push hook instead of leaving it in place
     /// and reporting the collision.
     #[arg(long)]
     force: bool,
@@ -248,8 +314,8 @@ struct ValidateArgs {
     /// Run only the named check(s) instead of the full applicable pass.
     /// Repeatable and comma-splittable (e.g. `--check FC01 --check R7` or
     /// `--check FC01,R7`). Codes are the per-file checks: `SCHEMA`,
-    /// `FC01`-`FC25`, `FC-CONVENTIONS`, `R6`-`R11`. The lifecycle codes
-    /// `L01`-`L11` come from `--lifecycle` and `--lifecycle-chain` and are not
+    /// `FC01`-`FC26`, `FC-CONVENTIONS`, `R6`-`R11`. The lifecycle codes
+    /// `L01`-`L12` come from `--lifecycle` and `--lifecycle-chain` and are not
     /// selectable. An unknown code is a tool error. A valid but
     /// format-inapplicable code is a clean no-op.
     #[arg(long, value_delimiter = ',')]
@@ -349,8 +415,8 @@ struct ValidateArgs {
     upstream: Vec<String>,
 
     /// The static coordination-body check mode. Reads an authored coordination
-    /// PR body FILE and checks it **offline** (no `gh`): the declaration marker
-    /// is present, every `owner/repo:path#number` cross-repo ref parses and
+    /// PR body FILE and checks it **offline** (no `gh`): a plain body passes,
+    /// every `owner/repo:path#number` cross-repo ref parses and
     /// passes F2, and the fenced merge-order block is acyclic. This is the
     /// static analog of `shirabe validate <brief-file>` — authoring feedback
     /// before the body is posted. The visibility rule and live merge state need
@@ -427,13 +493,38 @@ struct ValidateArgs {
 /// stderr for a usage error), so only the integer changes; the annotation
 /// bytes frozen for CI parity are untouched because a usage error emits none.
 fn exit_for_parse_error(err: clap::Error) -> ExitCode {
+    // `shirabe dashboard`, `seats`, `completion` and the hidden names
+    // subcommand answer a refused line with their own usage error (exit 2,
+    // and a document under `--json` where the command prints one) and don't
+    // print clap's message, which would repeat the argument it refused.
+    let help_or_version = matches!(
+        err.kind(),
+        clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+    );
+    if !help_or_version {
+        if let Some(code) = shirabe::dashboard::parse_failure() {
+            return code;
+        }
+    }
     // Swallow a write failure (e.g. closed stdout) exactly as clap's own
     // `exit` does -- the exit code is the contract.
     let _ = err.print();
     match err.kind() {
-        clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => {
+        clap::error::ErrorKind::DisplayVersion => {
+            // The milestone status table this binary embeds, so a host can
+            // see which statuses its binary reads. On stderr: stdout stays
+            // the single `shirabe <version>` line that the release check and
+            // the version tests compare exactly.
+            eprintln!(
+                "milestone statuses table version {}",
+                shirabe_validate::statuses::table_version()
+            );
             ExitCode::SUCCESS
         }
+        clap::error::ErrorKind::DisplayHelp => ExitCode::SUCCESS,
+        // `shirabe question` keeps the usage exit of its own contract, 2,
+        // distinct from its refusal of the input (1).
+        _ if question::invoked() => ExitCode::from(question::EXIT_USAGE),
         _ => ExitCode::from(ValidateOutcome::ToolError.exit_code()),
     }
 }
@@ -447,6 +538,7 @@ fn main() -> ExitCode {
         Some(Commands::Validate(args)) => run_validate(&args),
         Some(Commands::Roadmap(args)) => match args.command {
             RoadmapCommands::Populate(p) => populate::run(&p),
+            RoadmapCommands::Migrate(m) => migrate::run(&m),
         },
         Some(Commands::Plan(args)) => match args.command {
             plan_outlines::PlanCommands::Outlines(o) => plan_outlines::run(&o),
@@ -456,10 +548,19 @@ fn main() -> ExitCode {
         Some(Commands::SlugPrefixDetect(args)) => run_slug_prefix_detect(&args),
         Some(Commands::InstallHooks(args)) => run_install_hooks_cmd(&args),
         Some(Commands::WorkSummary(args)) => work_summary::run(&args.command),
+        Some(Commands::Compaction(args)) => compaction::run(&args.command),
         Some(Commands::PrBodyHook) => pr_body_hook::run(),
         Some(Commands::PreActionHook(args)) => {
             pre_action::run_plugin(&args.plugin_root, &args.rules)
         }
+        Some(Commands::Hook(args)) => match args.command {
+            HookCommands::QuestionGuard => question_guard::run(),
+        },
+        Some(Commands::Question(args)) => question::run(args),
+        Some(Commands::Dashboard(args)) => shirabe::dashboard::run(&args),
+        Some(Commands::Seats(args)) => shirabe::dashboard::run_seats(&args),
+        Some(Commands::Completion(args)) => shirabe::dashboard::completion::run(&args),
+        Some(Commands::SeatNames(args)) => shirabe::dashboard::completion::run_seat_names(&args),
         // Bare invocation: print the long help to stdout and exit 0,
         // matching cobra's behavior for a command with no `Run`. clap would
         // otherwise leave `command` as `None` and exit 0 silently.
@@ -486,10 +587,13 @@ fn main() -> ExitCode {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValidateOutcome {
     Clean,
-    /// Exit code `4`. At least one input was accepted and then NOT checked:
-    /// its format was detected from the filename prefix, but the `schema`
-    /// field was missing or out of range, so the structural pass returned the
-    /// SCHEMA notice and ran nothing else.
+    /// Exit code `4`. The run checked less than it was asked to, in one of
+    /// two ways. At least one input was accepted and then NOT checked: its
+    /// format was detected from the filename prefix, but the `schema` field
+    /// was missing or out of range, so the structural pass returned the
+    /// SCHEMA notice and ran nothing else. Or the run was given no files at
+    /// all, so it checked nothing and says `no files given: nothing was
+    /// checked`.
     ///
     /// This is deliberately not a violation. What is known about such a
     /// document is that it was never examined, which is a different claim from
@@ -506,12 +610,121 @@ enum ValidateOutcome {
     Incomplete,
     Violations,
     ToolError,
-    /// Exit code `3`. Reserved to complete the shared contract with
-    /// `transition`/`finalize-chain`; `validate` only reads files and prints,
-    /// so it does not currently emit an I/O failure, but the variant keeps the
-    /// vocabulary identical across commands.
-    #[allow(dead_code)]
+    /// Exit code `3`. At least one named input could not be read: it doesn't
+    /// exist, isn't a regular file (a directory, a FIFO, a socket or a
+    /// device), or opening it failed. Such an input was never checked, and
+    /// the run says so ahead of everything else it found.
     Io,
+}
+
+/// What happened to one input named on the command line of a per-file run.
+/// Each path gets exactly one, decided before any `--check` filtering, so a
+/// subset run can't turn a skipped input into a checked one. The
+/// dispositions decide the `inputs` tally and their part of the outcome (see
+/// [`Disposition::outcome`]); violations and a frontmatter that won't parse
+/// still reach the outcome through what `validate_one_input` merges.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Disposition {
+    /// Read and run through its checks.
+    Validated,
+    /// A regular file with no artifact prefix that isn't Markdown: nothing
+    /// applies to it.
+    NotApplicable,
+    /// Routed to a format, then not checked against it: the SCHEMA gate
+    /// fired, or its frontmatter wouldn't parse. The parse failure also
+    /// merges a tool error, which outranks this, so it exits 1, not 4.
+    NotChecked,
+    /// Missing, not a regular file, or not readable. Never read.
+    Unreadable,
+}
+
+impl Disposition {
+    /// The part of the run's outcome the disposition decides by itself. An
+    /// unreadable input makes the run exit 3 whatever else it found, and an
+    /// input that wasn't checked keeps it from exiting 0; the other
+    /// dispositions leave the outcome to the findings.
+    fn outcome(self) -> ValidateOutcome {
+        match self {
+            Disposition::Unreadable => ValidateOutcome::Io,
+            Disposition::NotChecked => ValidateOutcome::Incomplete,
+            Disposition::Validated | Disposition::NotApplicable => ValidateOutcome::Clean,
+        }
+    }
+
+    /// Counts this disposition in `tally`.
+    fn count(self, tally: &mut InputTally) {
+        tally.given += 1;
+        match self {
+            Disposition::Validated => tally.validated += 1,
+            Disposition::NotApplicable => tally.not_applicable += 1,
+            Disposition::NotChecked => tally.not_checked += 1,
+            Disposition::Unreadable => tally.unreadable += 1,
+        }
+    }
+}
+
+/// The message a per-file run given no files prints, on stderr in the
+/// annotation and human formats and as the envelope's `message` in JSON.
+const NO_FILES_MESSAGE: &str = "no files given: nothing was checked";
+
+/// Pushes an error-level `IO` finding for `path`. `IO` findings are added
+/// outside the `--check` filter, so every run reports them.
+fn push_io_finding(findings: &mut Vec<ValidationError>, path: &str, message: String) {
+    findings.push(ValidationError {
+        file: path.to_string(),
+        line: 1,
+        code: "IO".to_string(),
+        message,
+    });
+}
+
+/// Checks a path's metadata before anything reads it. Returns `None` for a
+/// regular file (links followed), else the message of the `IO` finding that
+/// says why the path can't be checked. Nothing but a regular file is ever
+/// opened, so a FIFO or a device can't block or flood the run.
+fn unreadable_reason(path: &str) -> Option<String> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Some(format!("{path}: no such file or directory"));
+        }
+        Err(err) => return Some(format!("{path}: {err}")),
+    };
+    let file_type = meta.file_type();
+    if file_type.is_file() {
+        return None;
+    }
+    if file_type.is_dir() {
+        return Some(format!(
+            "{path} is a directory; pass files (for example: {path}/**/*.md)"
+        ));
+    }
+    Some(format!(
+        "{path} is not a regular file ({}); pass files",
+        special_file_kind(&file_type)
+    ))
+}
+
+/// Names the kind of a non-regular, non-directory file for the `IO` message.
+#[cfg(unix)]
+fn special_file_kind(file_type: &std::fs::FileType) -> &'static str {
+    use std::os::unix::fs::FileTypeExt;
+    if file_type.is_fifo() {
+        "a FIFO"
+    } else if file_type.is_socket() {
+        "a socket"
+    } else if file_type.is_block_device() {
+        "a block device"
+    } else if file_type.is_char_device() {
+        "a character device"
+    } else {
+        "a special file"
+    }
+}
+
+#[cfg(not(unix))]
+fn special_file_kind(_file_type: &std::fs::FileType) -> &'static str {
+    "a special file"
 }
 
 impl ValidateOutcome {
@@ -586,9 +799,11 @@ fn resolve_posture(strict: bool, mode: PostureMode) -> ReviewPosture {
 
 /// Runs the `validate` subcommand. Returns the multi-level exit code per
 /// the `ValidateOutcome` contract: `0` clean, `1` tool-error (bad
-/// invocation, unreadable or unparseable file), `2` violations found
-/// (any error-level result), `3` I/O. Notice-level results never make a
-/// run non-clean. Across multiple documents the most-severe outcome wins.
+/// invocation or unparseable frontmatter), `2` violations found (any
+/// error-level result), `3` an input couldn't be read, `4` an input (or the
+/// whole run, given no files) wasn't checked. Other notice-level results
+/// never make a run non-clean. Across inputs the most severe outcome wins,
+/// in the order 3, 1, 2, 4, 0.
 /// The annotation output bytes are unchanged from the prior behavior.
 fn run_validate(args: &ValidateArgs) -> ExitCode {
     // The two lifecycle modes (whole-tree `--lifecycle <ROOT>` and
@@ -640,7 +855,7 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
     for code in &args.check {
         if !is_known_check_code(code) {
             eprintln!(
-                "unknown --check code {:?}; valid codes: SCHEMA, FC01-FC25, FC-CONVENTIONS, R6-R11 (the lifecycle codes L01-L11 come from --lifecycle and --lifecycle-chain and are not selectable)",
+                "unknown --check code {:?}; valid codes: SCHEMA, FC01-FC26, FC-CONVENTIONS, R6-R11 (the lifecycle codes L01-L12 come from --lifecycle and --lifecycle-chain and are not selectable)",
                 code
             );
             return ValidateOutcome::ToolError.exit();
@@ -690,10 +905,6 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
         );
     }
 
-    if args.files.is_empty() {
-        return ValidateOutcome::Clean.exit();
-    }
-
     let custom_statuses = match parse_custom_statuses(&args.custom_statuses) {
         Ok(map) => map,
         Err(msg) => {
@@ -719,124 +930,44 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
     // used, so its output bytes are unchanged.
     let mut worst = ValidateOutcome::Clean;
     let mut findings: Vec<ValidationError> = Vec::new();
+    let mut summary = RunSummary::default();
+    // The checks that apply to what the run validated, gathered only for a
+    // `--check` run: the ones it didn't select become `checks_not_run`.
+    let mut applicable: std::collections::BTreeSet<&'static str> = Default::default();
     for path in &args.files {
-        // A directory argument matched no artifact prefix and was silently
-        // skipped, so `shirabe validate -- docs` reported success at exit 0
-        // having read nothing, while the same corpus passed as files
-        // reported 5 errors and 139 notices. Reject it: a checking surface
-        // that reports success without having checked is the failure this
-        // capability exists to end. CI passes changed files individually,
-        // so nothing depends on the old behavior.
-        if std::path::Path::new(path).is_dir() {
-            findings.push(ValidationError {
-                file: path.clone(),
-                line: 1,
-                code: "IO".to_string(),
-                message: format!("{path} is a directory; pass files (for example: {path}/**/*.md)"),
-            });
-            worst = worst.merge(ValidateOutcome::ToolError);
-            continue;
+        let disposition = validate_one_input(
+            path,
+            args,
+            posture,
+            &explicit_visibility,
+            &custom_statuses,
+            &mut findings,
+            &mut worst,
+        );
+        worst = worst.merge(disposition.outcome());
+        disposition.count(&mut summary.inputs);
+        if !args.check.is_empty() && disposition == Disposition::Validated {
+            let spec = detect_format(basename(path));
+            applicable.extend(applicable_checks(spec.as_ref()));
         }
+    }
+    if !args.check.is_empty() {
+        summary.checks_not_run = Some(
+            applicable
+                .into_iter()
+                .filter(|code| !args.check.iter().any(|c| c == code))
+                .map(str::to_string)
+                .collect(),
+        );
+    }
 
-        let spec = detect_format(basename(path));
-
-        // A file carrying no artifact prefix still gets the prose family.
-        // Only Markdown: the reusable workflow passes the PR's whole
-        // changed-file set, so a non-Markdown path reaching prose checking
-        // would be a new way to produce nonsense findings.
-        let is_markdown = std::path::Path::new(path)
-            .extension()
-            .map(|e| e.eq_ignore_ascii_case("md"))
-            .unwrap_or(false);
-        if spec.is_none() && !is_markdown {
-            continue;
-        }
-
-        let doc = match parse_doc(path) {
-            Ok(d) => d,
-            Err(err) if spec.is_none() => {
-                // Frontmatter that will not parse is not a tool error on a
-                // non-artifact file. Two of shirabe's own skill files fail
-                // here today, and they are exactly the class R3 exists to
-                // cover; treating the failure as fatal would turn CI red on
-                // the change that adds the coverage. Fall back to scanning
-                // the raw file as prose.
-                match std::fs::read_to_string(path) {
-                    Ok(text) => shirabe_validate::Doc {
-                        path: path.clone(),
-                        schema: String::new(),
-                        status: String::new(),
-                        fields: Default::default(),
-                        sections: Vec::new(),
-                        body: text.lines().map(str::to_string).collect(),
-                        body_start_line: 1,
-                    },
-                    Err(_) => {
-                        findings.push(ValidationError {
-                            file: path.clone(),
-                            line: 1,
-                            code: "IO".to_string(),
-                            message: format!("could not read file: {}", io_error_text(&err)),
-                        });
-                        worst = worst.merge(ValidateOutcome::ToolError);
-                        continue;
-                    }
-                }
-            }
-            Err(err) => {
-                // An unreadable or unparseable input is a tool error: the
-                // run could not complete for this file. Exit code 1, not a
-                // violation.
-                findings.push(ValidationError {
-                    file: path.clone(),
-                    line: 1,
-                    code: "IO".to_string(),
-                    message: format!("could not read file: {}", io_error_text(&err)),
-                });
-                worst = worst.merge(ValidateOutcome::ToolError);
-                continue;
-            }
-        };
-
-        let visibility = match &explicit_visibility {
-            Some(v) => v.clone(),
-            None => resolve_doc_visibility(std::path::Path::new(path)),
-        };
-        let cfg = Config {
-            custom_statuses: custom_statuses.clone(),
-            visibility,
-            allow_untracked_acs: args.allow_untracked_acs,
-        };
-
-        let file_findings = match &spec {
-            Some(s) => validate_file(&doc, s, &cfg),
-            None => shirabe_validate::validate::validate_prose(&doc, &cfg),
-        };
-
-        for ve in file_findings {
-            // When --check selects a subset, skip any finding whose code was
-            // not requested: it is neither reported nor counted toward the
-            // outcome (so selecting only a check that passes is a clean run,
-            // even if an unselected check would have failed). The IO/parse
-            // tool-error above is orthogonal and always surfaces.
-            if !args.check.is_empty() && !args.check.iter().any(|c| c == &ve.code) {
-                continue;
-            }
-            if !is_notice(&ve, posture) {
-                worst = worst.merge(ValidateOutcome::Violations);
-            } else if ve.code == SCHEMA_SKIP_CODE {
-                // The schema gate fired, so `validate_structural` returned
-                // this finding and ran nothing else: the document was routed
-                // to a format and then not checked against it. Reporting
-                // clean here is what #276 is about.
-                //
-                // This sits inside the retained-finding branch on purpose, so
-                // `--check` selection drives the outcome exactly as it drives
-                // reporting: a run that deselected SCHEMA has not been told to
-                // care about the skip and stays clean.
-                worst = worst.merge(ValidateOutcome::Incomplete);
-            }
-            findings.push(ve);
+    // No files is a run that checked nothing, not a clean one. It renders
+    // like any other run, with an empty findings list and a zero tally.
+    if args.files.is_empty() {
+        worst = worst.merge(ValidateOutcome::Incomplete);
+        summary.message = Some(NO_FILES_MESSAGE.to_string());
+        if args.format != Format::Json {
+            eprintln!("{NO_FILES_MESSAGE}");
         }
     }
 
@@ -854,19 +985,164 @@ fn run_validate(args: &ValidateArgs) -> ExitCode {
             let advisory = compute_advisory(&findings, posture);
             print!(
                 "{}",
-                render_json_with_advisory(&findings, worst.label(), posture, Some(&advisory))
+                render_json_with_advisory(
+                    &findings,
+                    worst.label(),
+                    posture,
+                    Some(&advisory),
+                    Some(&summary),
+                )
             )
         }
         Format::Human => {
             let advisory = compute_advisory(&findings, posture);
             print!(
                 "{}",
-                render_human_with_advisory(&findings, worst.label(), posture, Some(&advisory))
+                render_human_with_advisory(
+                    &findings,
+                    worst.label(),
+                    posture,
+                    Some(&advisory),
+                    Some(&summary),
+                )
             )
         }
     }
 
     worst.exit()
+}
+
+/// Checks one input of a per-file run and returns its [`Disposition`].
+/// Findings go to `findings`, and the outcomes the findings decide (a
+/// violation, a schema skip, a frontmatter that won't parse) are merged into
+/// `worst`; the caller merges the disposition's own part.
+///
+/// The path's metadata is checked before anything else, so a missing path, a
+/// directory or any other non-regular file is unreadable whatever its name,
+/// and is never opened. A directory used to be skipped in silence, so
+/// `shirabe validate -- docs` reported success having read nothing; a missing
+/// non-Markdown path was skipped the same way.
+fn validate_one_input(
+    path: &str,
+    args: &ValidateArgs,
+    posture: ReviewPosture,
+    explicit_visibility: &Option<String>,
+    custom_statuses: &HashMap<String, Vec<String>>,
+    findings: &mut Vec<ValidationError>,
+    worst: &mut ValidateOutcome,
+) -> Disposition {
+    if let Some(message) = unreadable_reason(path) {
+        push_io_finding(findings, path, message);
+        return Disposition::Unreadable;
+    }
+
+    let spec = detect_format(basename(path));
+
+    // A file carrying no artifact prefix still gets the prose family.
+    // Only Markdown: the reusable workflow passes the PR's whole
+    // changed-file set, so a non-Markdown path reaching prose checking
+    // would be a new way to produce nonsense findings.
+    let is_markdown = std::path::Path::new(path)
+        .extension()
+        .map(|e| e.eq_ignore_ascii_case("md"))
+        .unwrap_or(false);
+    if spec.is_none() && !is_markdown {
+        return Disposition::NotApplicable;
+    }
+
+    let doc = match parse_doc(path) {
+        Ok(d) => d,
+        Err(err @ ParseError::Io(_)) => {
+            // The metadata said a regular file, and opening or reading it
+            // still failed (no read permission, say). The OS error text
+            // says why.
+            push_io_finding(
+                findings,
+                path,
+                format!("could not read file: {}", io_error_text(&err)),
+            );
+            return Disposition::Unreadable;
+        }
+        Err(_) if spec.is_none() => {
+            // Frontmatter that will not parse is not a tool error on a
+            // non-artifact file. Two of shirabe's own skill files fail
+            // here today, and they are exactly the class R3 exists to
+            // cover; treating the failure as fatal would turn CI red on
+            // the change that adds the coverage. Fall back to scanning
+            // the raw file as prose.
+            match std::fs::read_to_string(path) {
+                Ok(text) => shirabe_validate::Doc {
+                    path: path.to_string(),
+                    schema: String::new(),
+                    status: String::new(),
+                    fields: Default::default(),
+                    sections: Vec::new(),
+                    body: text.lines().map(str::to_string).collect(),
+                    body_start_line: 1,
+                },
+                Err(read_err) => {
+                    push_io_finding(
+                        findings,
+                        path,
+                        format!("could not read file: read {path}: {read_err}"),
+                    );
+                    return Disposition::Unreadable;
+                }
+            }
+        }
+        Err(err) => {
+            // Frontmatter that won't parse on an artifact file is a tool
+            // error: the run could not check this file. Exit code 1, not a
+            // violation.
+            push_io_finding(
+                findings,
+                path,
+                format!("could not read file: {}", io_error_text(&err)),
+            );
+            *worst = worst.merge(ValidateOutcome::ToolError);
+            return Disposition::NotChecked;
+        }
+    };
+
+    let visibility = match explicit_visibility {
+        Some(v) => v.clone(),
+        None => resolve_doc_visibility(std::path::Path::new(path)),
+    };
+    let cfg = Config {
+        custom_statuses: custom_statuses.clone(),
+        visibility,
+        allow_untracked_acs: args.allow_untracked_acs,
+    };
+
+    let file_findings = match &spec {
+        Some(s) => validate_file(&doc, s, &cfg),
+        None => shirabe_validate::validate::validate_prose(&doc, &cfg),
+    };
+
+    let mut disposition = Disposition::Validated;
+    for ve in file_findings {
+        if ve.code == SCHEMA_SKIP_CODE {
+            // The schema gate fired, so `validate_structural` returned this
+            // finding and ran nothing else: the document was routed to a
+            // format and then not checked against it. The disposition, not
+            // the finding, makes the run incomplete, so `--check` can't
+            // take the fact away, and the finding itself is exempt from
+            // the filter below so the envelope's `skipped` list keeps it.
+            disposition = Disposition::NotChecked;
+        } else if !args.check.is_empty() && !args.check.iter().any(|c| c == &ve.code) {
+            // When --check selects a subset, skip any finding whose code
+            // was not requested: it is neither reported nor counted toward
+            // the outcome (so selecting only a check that passes is a clean
+            // run, even if an unselected check would have failed). The IO
+            // findings above and the SCHEMA skip always surface.
+            continue;
+        }
+        if !is_notice(&ve, posture) {
+            *worst = worst.merge(ValidateOutcome::Violations);
+        }
+        findings.push(ve);
+    }
+    disposition
 }
 
 /// Runs the `validate --merge-gate` mode: the coordination merge-last gate
@@ -959,7 +1235,7 @@ fn run_merge_gate_mode(args: &ValidateArgs, posture: ReviewPosture) -> ExitCode 
 /// the author what to fix and why before the body is posted.
 ///
 /// The pure check logic lives in `shirabe_validate::check_coordination_body`
-/// (declaration marker present, every cross-repo ref passes F2, the merge-order
+/// (every cross-repo ref passes F2, the merge-order
 /// block is acyclic); this fn owns the CLI shell — reading the file, rendering
 /// findings per `--format`, and the exit code. The mode is posture-independent:
 /// any finding is a violation (exit 2). An unreadable file is a tool error
@@ -1328,14 +1604,14 @@ fn render_lifecycle(
             let advisory = compute_advisory(findings, posture);
             print!(
                 "{}",
-                render_json_with_advisory(findings, worst.label(), posture, Some(&advisory))
+                render_json_with_advisory(findings, worst.label(), posture, Some(&advisory), None)
             )
         }
         Format::Human => {
             let advisory = compute_advisory(findings, posture);
             print!(
                 "{}",
-                render_human_with_advisory(findings, worst.label(), posture, Some(&advisory))
+                render_human_with_advisory(findings, worst.label(), posture, Some(&advisory), None)
             )
         }
     }
@@ -1502,10 +1778,13 @@ fi
 # Collect staged files NUL-delimited so a filename with spaces, newlines,
 # glob characters, or a leading dash cannot split arguments or smuggle
 # options. Narrow to Markdown; shirabe's own format detection skips any
-# non-artifact .md file.
+# non-artifact .md file. Files under a tests/fixtures/ or evals/fixtures/
+# directory are test inputs, some invalid on purpose, and are skipped, the
+# same paths CI's document validation leaves out.
 docs=()
 while IFS= read -r -d '' file; do
   case "$file" in
+    tests/fixtures/*|*/tests/fixtures/*|evals/fixtures/*|*/evals/fixtures/*) ;;
     *.md) docs+=("$file") ;;
   esac
 done < <(git diff --cached -z --name-only --diff-filter=ACMR)
@@ -1518,7 +1797,22 @@ fi
 exec shirabe validate --format human -- "${docs[@]}"
 "#;
 
-/// The kind of pre-commit hook already present at the target path.
+/// The static pre-push hook script written by `install-hooks`: it hands a
+/// local run's sign-off to the poster as a push goes out, and never blocks,
+/// fails or prints on a push. Its source, and the reasoning, is
+/// `scripts/local-ci-pre-push.sh`.
+const PRE_PUSH_HOOK: &str = include_str!("../../../scripts/local-ci-pre-push.sh");
+
+/// The sign-off poster the pre-push hook starts, written beside it in the
+/// hooks directory under [`LOCAL_CI_POSTER_NAME`]. Its source is
+/// `scripts/local-ci-post.sh`.
+const LOCAL_CI_POSTER: &str = include_str!("../../../scripts/local-ci-post.sh");
+
+/// The file name the poster is installed under, which the pre-push hook
+/// looks for beside itself.
+const LOCAL_CI_POSTER_NAME: &str = "shirabe-local-ci-post";
+
+/// The kind of hook already present at the target path.
 #[derive(Debug, PartialEq, Eq)]
 enum ExistingHook {
     /// A hook this command previously installed (carries the shirabe marker).
@@ -1557,7 +1851,40 @@ enum InstallOutcome {
 /// `run_install_hooks_cmd` so it can be tested against a temp directory
 /// without depending on the process working directory or a real git repo.
 fn install_hook_at(hooks_dir: &std::path::Path, force: bool) -> std::io::Result<InstallOutcome> {
-    let hook_path = hooks_dir.join("pre-commit");
+    install_named_hook(hooks_dir, "pre-commit", PRE_COMMIT_HOOK, force)
+}
+
+/// Install the pre-push hook into `hooks_dir`, with the same rules as
+/// [`install_hook_at`], and the poster it starts beside it. The poster is
+/// written whenever the hook is, and put back when the hook is ours and left
+/// in place but the poster is missing; beside a hook of another origin it is
+/// not written.
+fn install_pre_push_at(
+    hooks_dir: &std::path::Path,
+    force: bool,
+) -> std::io::Result<InstallOutcome> {
+    let outcome = install_named_hook(hooks_dir, "pre-push", PRE_PUSH_HOOK, force)?;
+    let poster = hooks_dir.join(LOCAL_CI_POSTER_NAME);
+    match outcome {
+        InstallOutcome::Installed => write_hook_file(&poster, LOCAL_CI_POSTER)?,
+        InstallOutcome::Preserved(ExistingHook::Ours) if !poster.exists() => {
+            write_hook_file(&poster, LOCAL_CI_POSTER)?
+        }
+        InstallOutcome::Preserved(_) => {}
+    }
+    Ok(outcome)
+}
+
+/// The shared core: when `name` is already present in `hooks_dir` and
+/// `force` is false, it is left byte-unchanged and its classified kind is
+/// returned; otherwise `content` is written there at mode `0755`.
+fn install_named_hook(
+    hooks_dir: &std::path::Path,
+    name: &str,
+    content: &str,
+    force: bool,
+) -> std::io::Result<InstallOutcome> {
+    let hook_path = hooks_dir.join(name);
 
     if hook_path.exists() && !force {
         let existing = std::fs::read_to_string(&hook_path).unwrap_or_default();
@@ -1565,16 +1892,43 @@ fn install_hook_at(hooks_dir: &std::path::Path, force: bool) -> std::io::Result<
     }
 
     std::fs::create_dir_all(hooks_dir)?;
-    std::fs::write(&hook_path, PRE_COMMIT_HOOK)?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook_path, std::fs::Permissions::from_mode(0o755))?;
+    write_hook_file(&hook_path, content)?;
     Ok(InstallOutcome::Installed)
+}
+
+/// Write one executable file of the hooks directory, mode `0755`.
+fn write_hook_file(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    std::fs::write(path, content)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+}
+
+/// Report what [`install_named_hook`] did with an existing hook it left in
+/// place, in the words `install-hooks` has always used for pre-commit.
+fn report_preserved_hook(name: &str, hook_path: &std::path::Path, kind: ExistingHook) {
+    match kind {
+        ExistingHook::Ours => println!(
+            "install-hooks: a shirabe {} hook is already installed at {} (unchanged). Pass --force to refresh it.",
+            name,
+            hook_path.display()
+        ),
+        ExistingHook::Framework => println!(
+            "install-hooks: a pre-commit-framework hook is present at {} (unchanged). Add shirabe to your .pre-commit-config.yaml instead of installing a raw hook, or pass --force to replace it.",
+            hook_path.display()
+        ),
+        ExistingHook::Other => println!(
+            "install-hooks: an existing {} hook is present at {} (unchanged). Pass --force to overwrite it.",
+            name,
+            hook_path.display()
+        ),
+    }
 }
 
 /// Runs the `install-hooks` subcommand. Resolves the repo's hooks directory
 /// (via `git rev-parse --git-path hooks`, which is correct for worktrees and
 /// submodules where `.git` is a file), then writes the static pre-commit
-/// hook via [`install_hook_at`]. An existing hook is left byte-unchanged and
+/// hook via [`install_hook_at`] and the pre-push hook with its poster via
+/// [`install_pre_push_at`]. An existing hook is left byte-unchanged and
 /// reported unless `--force` is given. Exit `0` on success or a reported
 /// no-op; `1` on a tool error (not a git repo, write failure).
 fn run_install_hooks_cmd(args: &InstallHooksArgs) -> ExitCode {
@@ -1595,22 +1949,9 @@ fn run_install_hooks_cmd(args: &InstallHooksArgs) -> ExitCode {
     let hooks_dir = std::path::Path::new(&hooks_dir);
     let hook_path = hooks_dir.join("pre-commit");
 
-    match install_hook_at(hooks_dir, args.force) {
+    let pre_commit = match install_hook_at(hooks_dir, args.force) {
         Ok(InstallOutcome::Preserved(kind)) => {
-            match kind {
-                ExistingHook::Ours => println!(
-                    "install-hooks: a shirabe pre-commit hook is already installed at {} (unchanged). Pass --force to refresh it.",
-                    hook_path.display()
-                ),
-                ExistingHook::Framework => println!(
-                    "install-hooks: a pre-commit-framework hook is present at {} (unchanged). Add shirabe to your .pre-commit-config.yaml instead of installing a raw hook, or pass --force to replace it.",
-                    hook_path.display()
-                ),
-                ExistingHook::Other => println!(
-                    "install-hooks: an existing pre-commit hook is present at {} (unchanged). Pass --force to overwrite it.",
-                    hook_path.display()
-                ),
-            }
+            report_preserved_hook("pre-commit", &hook_path, kind);
             ExitCode::SUCCESS
         }
         Ok(InstallOutcome::Installed) => {
@@ -1639,6 +1980,35 @@ fn run_install_hooks_cmd(args: &InstallHooksArgs) -> ExitCode {
         Err(err) => {
             eprintln!(
                 "install-hooks: could not write the hook under {}: {}",
+                hooks_dir.display(),
+                err
+            );
+            return ExitCode::from(1);
+        }
+    };
+
+    // The pre-push hook, by the same rules: it publishes a local run's
+    // sign-off as the push goes out, and never blocks or prints on a push.
+    let push_path = hooks_dir.join("pre-push");
+    match install_pre_push_at(hooks_dir, args.force) {
+        Ok(InstallOutcome::Preserved(kind)) => {
+            report_preserved_hook("pre-push", &push_path, kind);
+            pre_commit
+        }
+        Ok(InstallOutcome::Installed) => {
+            println!(
+                "install-hooks: installed pre-push hook at {}, with its sign-off poster beside it as {}",
+                push_path.display(),
+                LOCAL_CI_POSTER_NAME
+            );
+            println!(
+                "install-hooks: the pre-push hook never blocks a push; it publishes a local run's sign-off only where `gh` and `jq` are on PATH and the gh login can push (see docs/guides/local-ci.md)."
+            );
+            pre_commit
+        }
+        Err(err) => {
+            eprintln!(
+                "install-hooks: could not write the pre-push hook under {}: {}",
                 hooks_dir.display(),
                 err
             );
@@ -2147,6 +2517,78 @@ mod tests {
             InstallOutcome::Installed
         );
         assert_eq!(std::fs::read_to_string(&hook).unwrap(), PRE_COMMIT_HOOK);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn pre_push_hook_is_recognized_as_ours_and_never_blocks() {
+        assert_eq!(classify_existing_hook(PRE_PUSH_HOOK), ExistingHook::Ours);
+        // The hook runs no test: it ends 0 whatever happens, and starts the
+        // poster detached under the name it is installed with.
+        assert!(PRE_PUSH_HOOK.contains("trap 'exit 0' EXIT"));
+        assert!(PRE_PUSH_HOOK.contains(LOCAL_CI_POSTER_NAME));
+        assert!(PRE_PUSH_HOOK.contains("nohup bash \"$poster\""));
+        assert!(LOCAL_CI_POSTER.contains("local-ci/$ID@$PLATFORM"));
+    }
+
+    #[test]
+    fn install_pre_push_at_writes_preserves_and_forces() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "shirabe-hooktest-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let hooks = base.join("hooks");
+        let _ = std::fs::remove_dir_all(&base);
+        let hook = hooks.join("pre-push");
+        let poster = hooks.join(LOCAL_CI_POSTER_NAME);
+
+        // Fresh install: the hook and the poster beside it, both 0755.
+        assert_eq!(
+            install_pre_push_at(&hooks, false).unwrap(),
+            InstallOutcome::Installed
+        );
+        for (path, content) in [(&hook, PRE_PUSH_HOOK), (&poster, LOCAL_CI_POSTER)] {
+            let mode = std::fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+            assert_eq!(std::fs::read_to_string(path).unwrap(), content);
+        }
+
+        // Ours again: left as it is, and a missing poster is put back.
+        std::fs::remove_file(&poster).unwrap();
+        assert_eq!(
+            install_pre_push_at(&hooks, false).unwrap(),
+            InstallOutcome::Preserved(ExistingHook::Ours)
+        );
+        assert_eq!(std::fs::read_to_string(&poster).unwrap(), LOCAL_CI_POSTER);
+
+        // A foreign hook is preserved byte-unchanged without --force.
+        std::fs::write(&hook, "#!/bin/sh\nmake check\n").unwrap();
+        assert_eq!(
+            install_pre_push_at(&hooks, false).unwrap(),
+            InstallOutcome::Preserved(ExistingHook::Other)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&hook).unwrap(),
+            "#!/bin/sh\nmake check\n"
+        );
+
+        // A pre-commit-framework hook is recognized as one.
+        std::fs::write(&hook, "#!/bin/sh\n# File generated by pre-commit.com\n").unwrap();
+        assert_eq!(
+            install_pre_push_at(&hooks, false).unwrap(),
+            InstallOutcome::Preserved(ExistingHook::Framework)
+        );
+
+        // --force overwrites with ours.
+        assert_eq!(
+            install_pre_push_at(&hooks, true).unwrap(),
+            InstallOutcome::Installed
+        );
+        assert_eq!(std::fs::read_to_string(&hook).unwrap(), PRE_PUSH_HOOK);
 
         let _ = std::fs::remove_dir_all(&base);
     }

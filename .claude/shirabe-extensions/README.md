@@ -10,6 +10,29 @@ but no skill needs loaded (it is **not** imported).
 | `work-on.md` | `/work-on` | where the verification map lives (imported, minimal) |
 | `verification-map.json` | `/work-on` | the verification map for the definition-of-done gate |
 | `release.md` | `/shirabe:release` | the release checks and release assets, including the eval check |
+| `review-level-rules.tsv` | `/work-on` (`review-level.sh`) | shirabe's own review-level rules, on top of the shipped ones: the engine class and its `full` rule |
+
+## `review-level-rules.tsv` — shirabe's own review-level rules
+
+`review-level.sh init` stores the rules a run's review level is set from: the shipped
+`skills/work-on/references/review-level-rules.tsv`, a header line, then this file. It reads
+this file with `git show` at the commit `origin/HEAD` names, the default-branch tip, not at
+the merge-base the verification map is read from, so a rule merged to `main` reaches every
+run from then on, including runs on branches forked before it. With no remote default ref it
+falls back to the merge-base with the default branch. The working tree, the index and the
+branch's own commits never reach it, so a branch can't loosen the rules it is reviewed under.
+The file is in the shipped `security` class, so a change to it is reviewed at `full`.
+
+The file can only add and tighten: `class` lines, `rule standard` and `rule full` lines,
+`carry lines <n>` and `light off`. A cap, a `light` rule, a fallback or anything else is
+refused with exit 64, naming the file, the commit and the line. Check an edit with
+`review-level.sh rules --check .claude/shirabe-extensions/review-level-rules.tsv` before
+committing it, and see what a run would store with `review-level.sh rules`.
+
+shirabe keeps its `engine` class here: every `class engine` line, `rule full class:engine`
+and the step-agent-handoff `template` line, copied verbatim from the shipped file, which still
+carries them too. `review-level-rules_engine_test.sh` checks the engine rows against this file
+with the shipped engine rows stripped.
 
 ## `verification-map.json` — the verification map
 
@@ -49,14 +72,16 @@ and **fails closed** (never reads as "verified").
   run back to back in one invocation and take longer than 1800 seconds.
 
   No model-graded scenario runs, here or anywhere else. A pull request that changes a skill
-  writes or updates the scenarios in `evals/evals.json`; the model-graded ones describe the
+  writes or updates the scenarios in `evals/evals.json`; the description cases describe the
   skill and don't run. At release, the eval check declared in [`release.md`](release.md)
   runs every skill's script cases and stops the release on any failing case until the
   maintainer confirms it. `scripts/run-evals.sh <skill>` runs a skill's script cases on an
   author's host.
 
-- **Default** (no entry matches) — every one of `cargo test --workspace` (with a 1200-second
-  deadline), `skills/plan/scripts/plan-to-tasks_test.sh`, and
+- **Default** (no entry matches) — every one of `cargo test --workspace -- --skip host_shell_`
+  and `cargo test --workspace -- host_shell_` (each with a 1200-second deadline; the second
+  runs the tests that depend on the host's shell, the first everything else),
+  `skills/plan/scripts/plan-to-tasks_test.sh`, and
   `skills/work-on/scripts/run-cascade_test.sh` must pass.
 
 ### `--changed`: the suites a change touches
@@ -67,7 +92,24 @@ every suite under `--changed` too, short of a change only to `evals/` (below).
 default branch, the gate's own base, and classifies each changed path:
 
 - a suite (`scripts/<name>_test.sh`) runs itself;
-- a script under `scripts/` that is neither shared nor deleted runs its own
+- a shared script (below), and the skill's `SKILL.md`, a file under its `references/`
+  or one of its koto templates, runs what it reaches: the suites that name it or one of
+  its callers, the own `<stem>_test.sh` of it and of each caller, and every engine suite
+  when it is the template or the template's front matter names it or a caller. A caller
+  is one of the skill's scripts, or a file under a subdirectory of `scripts/`, whose code
+  names it or another caller (a comment line doesn't count: it reads and runs nothing).
+  Callers are followed all the way up, to the end of every chain, so a suite that reaches
+  the file through any number of scripts runs. A jq module is also named by its
+  quoted stem, the way `include` names it. A file under `references/` is also named by
+  `references`, since suites and scripts build those paths at run time, and by `SKILL.md`
+  when `SKILL.md` lists it, since a script can follow that table. Engine suites come in
+  only through the front matter, where koto's gates and default actions name the scripts
+  it runs; the body's directives tell the agent what to run, which an engine suite
+  doesn't do. A file on an `all` row of `check-skill.tsv`, or one with such a file among
+  its callers, runs every suite, and so does a file nothing names, or a deleted one;
+- a script under `scripts/` that is neither shared nor deleted runs every suite when a
+  script on an `all` row reaches it, directly or through other scripts (its callers
+  followed all the way up, as for a shared script). Otherwise it runs its own
   `<stem>_test.sh` and the unit suites that name it or one of its direct callers, the
   skill's other scripts that name it. Engine suites (`*_engine_test.sh`) run only when no
   unit suite names any of them, so a script that only an engine suite tests still gets
@@ -82,25 +124,68 @@ default branch, the gate's own base, and classifies each changed path:
   `evals/fixtures/` or read `evals.json`. Unlike the rules for scripts, a miss here
   can't fall back to every suite, so a suite that reaches `evals/` another way (a third
   helper in a chain, a path built at run time) isn't run locally; CI still runs it;
-- everything else runs every suite: a shared script, anything under a subdirectory of
-  `scripts/` (testdata and the test libraries), a koto template, the skill's Markdown and
-  data files, `check-skill.tsv` itself, a deleted file, and any other path outside the
-  skill, `scripts/check-skill.sh` included. So do a change with no merge-base and a
-  branch with no changes. Markdown and data files run everything because suites read them
-  by glob as well as by name (`references/`, `SKILL.md`, `requires.tsv`), which name
-  matching can't see.
+- a `koto-templates/<name>.compat.json` runs what a change to a script would: the suites
+  that name it or one of the skill's scripts that names it, unit suites first. The
+  skill's scripts read it, not the template compile;
+- a Markdown file under `docs/` or at the repository root, or a file under
+  `.github/workflows/`, runs the suites that name it, and none when no suite does. The
+  suites that walk the tree aren't added for these paths, since CI runs every suite and
+  adding them would select about half of coordinate's suites again;
+- everything else runs every suite: anything under a subdirectory of `scripts/`
+  (testdata and the test libraries), the skill's other Markdown and data files
+  (`requires.tsv`, say), `check-skill.tsv` itself, a deleted file, and any other path
+  outside the skill (`scripts/`, `references/`, another skill's files),
+  `scripts/check-skill.sh` included. So do a change with no merge-base and a
+  branch with no changes.
 
-Callers are followed one level only. A suite that reaches a changed script only through
-two scripts in a row, or an engine suite that drives the script while a unit suite names
-it, isn't run locally. That's the one place a selection can miss a suite that would fail.
-Followed further, callers reach 45 of coordinate's 77 suites from almost any script, so
-the gate would gain nothing, and CI runs every suite before merge.
+On top of whatever its kind selects, a path under the skill's directory selects every
+suite a `walk` row of `check-skill.tsv` declares as walking to it. Such a suite lists the
+tree (`find`, `git ls-files`) and reads each file it finds, so it reaches a file without
+naming it, and none of the rules above would select it. On coordinate three suites do:
+`skill-hygiene_test.sh`, `state-structure_test.sh` and
+`coordinate-template-structure_engine_test.sh`. The last reads more than scripts: besides
+every `.sh` and `.jq` file, it scans `SKILL.md`, the `references/` documents and the koto
+templates, so its rows cover those too. A suite change is no exception: it runs
+itself, and the suites whose walk reads suites too. A malformed walk row, or one that names
+no suite of the skill, runs every suite, since it would otherwise drop the suite it declares.
+
+For a plain script, the one neither shared nor on an `all` row, callers are followed one
+level only when choosing its suites; only the test for an `all` row follows them all the
+way up. A suite that reaches it only through two scripts in a row, or an engine suite
+that drives it while a unit suite names it, isn't run locally. That's the one place a
+selection can miss a suite that would fail, and CI runs every suite before merge. A
+shared script, the template, `SKILL.md` and the reference documents follow callers to the
+end of every chain instead, since what they reach is wide and a missed chain there would
+drop suites the change does reach.
 
 A script is shared when two or more of the skill's files source it, which the script works
-out on each run, or when `check-skill.tsv` names it on a `shared` row. The rows hold what
-sourcing can't show. For coordinate, that's the template's own scripts (`coord-verdict.sh`,
-`coord-log.sh`, `coordinate-open.sh` and its wording table), which every engine suite drives,
-and the record's schema (`state-schema.jq`).
+out on each run, or when `check-skill.tsv` names it on a `shared` or `all` row. The rows
+hold what sourcing can't show. For coordinate, the `shared` rows are the template's own
+scripts (`coord-verdict.sh`, `coord-log.sh`, `coordinate-open.sh` and its wording table),
+which every engine suite drives, and the record's schema (`state-schema.jq`). Its `all` row
+is `run-tests.sh`, which CI and an author run every suite through, so a change to it, or to
+anything it runs, runs every suite. A shared script used to run every suite; it now runs
+what it reaches (shirabe#1934). Callers are followed all the way up, and on coordinate
+almost every chain reaches `scripts/testdata/test-lib.sh`, which most suites name, so most
+paths still select about 119 to 121 of the 127 suites. A plain script selects far fewer,
+the walking suites among them. Measured with the `cost` rows: the CPU seconds summed, and
+the shortest wall time those rows allow at four suites at a time (the sum over four, or the
+costliest suite when that's longer). A loaded host takes far longer than that.
+
+| Changed path | Suites | CPU seconds | At 4 jobs |
+|--------------|--------|-------------|-----------|
+| `coord-verdict.sh` | 58 | 3,065 | 767 |
+| `coordinate-open.wording.tsv` | 119 | 6,162 | 1,541 |
+| `SKILL.md` | 121 | 6,163 | 1,541 |
+| `references/teardown-agent.md` | 121 | 6,163 | 1,541 |
+| `koto-templates/coordinate.md` | 121 | 6,163 | 1,541 |
+| `state-schema.jq` | 120 | 6,168 | 1,542 |
+| `coord-log.sh` | 119 | 6,162 | 1,541 |
+| `run-tests.sh` (the `all` row) | 127 | 6,194 | 1,549 |
+| `state-common.sh` | 119 | 6,162 | 1,541 |
+| `quiet-check.sh` (a plain script) | 4 | 62 | 46 |
+| `state-holding.sh` (a plain script) | 41 | 2,232 | 558 |
+| #1934's example diff (`state-holding.sh`, `teardown-pass.sh`, the template, `teardown-agent.md`, two suites) | 121 | 6,163 | 1,541 |
 
 `check-skill.tsv`'s `cost` rows give each suite's measured CPU seconds. With or without
 `--changed`, suites launch costliest first, so a long suite doesn't start last and set the
@@ -120,13 +205,22 @@ Keeping `check-skill.tsv` current:
 
 - Add a `shared` row when a script becomes one that many others reach without sourcing it:
   a script the template or another skill's code drives directly, or a jq module. A script
-  two files source is shared without a row.
+  two files source is shared without a row. The row makes a change to it run what it
+  reaches, engine suites included, instead of only the unit suites a plain script gets.
+- Add an `all` row for a script that runs every suite, such as a test runner. A change to
+  it, or to any file it runs directly or through other scripts, then runs every suite; a
+  `shared` row would run only the suites that name it.
+- Add `walk` rows for a suite that walks the skill's tree and reads what it finds:
+  `walk<TAB><suite><TAB><glob>[<TAB><skip glob>]`, the globs matched against the path under
+  `skills/<skill>/` as case patterns, where `*` also matches `/`. Declare the whole walk, a
+  row per glob when it covers several; a narrower glob drops the suite for a file it reads,
+  and a wider one only runs it more often. Change the rows when the suite's walk changes.
 - Add a `cost` row for a new suite, and re-measure the rows when a suite's cost changes
   much. A suite with no row launches last, which costs time but never correctness;
   `scripts/check-cost-rows.sh` fails when a skill's rows and suites differ. The
-  `check-cost-rows.yml` workflow runs it on every pull request that adds or removes a
-  skill suite or edits a `check-skill.tsv`, and `scripts/check-skill_test.sh` runs it
-  for coordinate on the macOS floor.
+  `static-checks` job (`ci-static.yml`) runs it on every pull request that adds or
+  removes a skill suite or edits a `check-skill.tsv`, and `scripts/check-skill_test.sh`
+  runs it for coordinate on the macOS floor.
 - A skill opts in by adding the file. Until it has one, its suites have never been
   classified, so `--changed` runs them all.
 - A suite that drives a script only through a variable, never by name, can't be found by

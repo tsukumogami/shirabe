@@ -65,7 +65,7 @@
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
 # asserted under the scratch directory. The Claude job directory is a fixture
-# (DC_CLAUDE_HOME). Needs koto, jq, git and perl (or flock); SKIPs (exit 0)
+# (DC_CLAUDE_HOME). Needs koto, jq, git and perl (or flock); skips itself (exit 87)
 # without one, which run-tests.sh --engine turns into a failure. On a koto
 # without --supersede (the floor koto CI's entry-floor job installs) it opens
 # A and runs only case 5's koto-too-old refusal, against that koto.
@@ -78,7 +78,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # SKIPs, so the floor job runs that one case rather than skipping the suite.
 . "$HERE/testdata/takeover-flags.sh"
 command -v flock >/dev/null 2>&1 || command -v perl >/dev/null 2>&1 \
-    || { echo "SKIP: neither flock nor perl is on PATH -- the lock case can't hold koto's append lock; no case ran"; exit 0; }
+    || suite_skip "neither flock nor perl is on PATH -- the lock case can't hold koto's append lock; no case ran"
 case "$(koto session dir probe)" in "$T"/*|"$KOTO_TEST_GUARD_DIR"/*) ;; *) echo "FAIL: the koto store is outside the scratch directory"; exit 1 ;; esac
 REAL_KOTO=$(command -v koto)
 mkdir -p "$T/tmp"
@@ -403,6 +403,24 @@ if PR=$T/pcopy PS=$T/pcopy/skills/coordinate/scripts open_run compat && [ "$(at)
             ok "5:   ... naming the run's recorded compat $PCOMPAT and hash and the shipped compat $SHIP_COMPAT and hash" ;;
         *) bad "5:   ... naming the run's recorded compat $PCOMPAT and hash and the shipped compat $SHIP_COMPAT and hash" "$(cat "$T/open.err")" ;;
     esac
+    # The same run once its driver is gone (shirabe#1650): no Claude job for A
+    # is seen here and its last koto event is past 10 minutes, so nobody
+    # drives it. The start carries its record into a new run on the shipped
+    # template and cancels it, rather than refusing. B's own job stays, so B
+    # still knows its name and the start still sees A's run as another's.
+    mkdir -p "$T/claude-b-only/jobs"
+    cp -R "$DC_CLAUDE_HOME/jobs/job-b" "$T/claude-b-only/jobs/"
+    DC_CLAUDE_HOME=$T/claude-b-only DC_NOW=$(( $(date +%s) + 700 )) opener compat "$T/work2"
+    if [ "$ORC" = 0 ] && [ "$(line carried)" = "$A2" ]; then
+        ok "5: a run on a template the shipped table doesn't list, whose driver is gone, is carried"
+    else
+        bad "5: a run on a template the shipped table doesn't list, whose driver is gone, is carried" "exit $ORC; out: $OUT; $(cat "$T/open.err")"
+    fi
+    eq "5:   ... into a new run of the scope, cancelling the old one" "carried=$A2|cancelled=$A2" \
+        "$(grep -E '^(carried|cancelled)=' <<< "$OUT" | tr '\n' '|' | sed 's/|$//')"
+    C5=$(line session)
+    eq "5:   ... the new run is on the shipped template" "$SHIPPED" \
+        "$( [ -n "$C5" ] && bash "$REPO_ROOT/skills/coordinate/scripts/coord-log.sh" template-hash --session "$C5" 2>/dev/null)"
 else
     bad "5: the run from the plugin copy opens and reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi

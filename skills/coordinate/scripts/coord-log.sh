@@ -32,25 +32,41 @@
 #       with --any-visit at any real entry (a per-unit read, where later visits
 #       concern other units). Exit 0 found; 1 absent or its seal fails; 2 read
 #       failure.
-#   coord-log.sh directed-since --session S --from SEQ
+#   coord-log.sh directed-since --session S --from SEQ [--cited]
 #       Prints "seq from->to" per directed transition after SEQ. Exit 0 none;
-#       1 some; 2 read failure.
+#       1 some; 2 read failure. With --cited, a transition the run's opener
+#       decided first on its escalation target's answer is passed over: an
+#       in-effect settled judgment in S's own decisions, in the state it moved
+#       from, recorded before it, whose subject is `what=transition <to>`,
+#       whose observed harness is one koto recorded for the anchor holding S
+#       (its koto/links/held-by/ link), and whose basis names a question S
+#       raised, by that harness, on the visit the move leaves, that its
+#       escalation target answered `go on to <to>` before the move: a
+#       verified person, or an anchor above S's holder along koto's
+#       dispatched-by links (or a session such an anchor holds), answered by
+#       a harness behind that anchor (target_said). The harness checks catch
+#       mistakes, not a hostile caller (target_said says why).
+#       Only a check on the caller's own run passes --cited; a check on
+#       another session's run never does.
 #   coord-log.sh run-facts --session S
 #       Prints {"scope","name","repo"}. Exit 0; 1 no found record in the run
 #       (the find's sealed token is `found`, the run's own session holding the
 #       record, or at discipline scope `first` or `predecessor
 #       coordinate-<slug>-<stamp>`, the rotation record_open or
-#       predecessor_carry puts there). A successor that took a run over
-#       (koto init --supersede) has found it too, before its own find runs,
-#       once it holds koto/superseded-carry-complete and record/meta: the
-#       record its predecessor found, carried at the fence. 2 read failure.
+#       predecessor_carry puts there). A run whose record was carried in
+#       before its own find runs has found it too: it holds record/meta and a
+#       carry marker, koto/superseded-carry-complete for a successor that
+#       took a run over (koto init --supersede), or coord/source.json with
+#       `imported: true` for a run the legacy importer read a record into,
+#       until its find's first tick overwrites it. 2 read failure.
 #   coord-log.sh fence --session S
 #       Prints S's fence, the first session_superseded event in its log, as
 #       {"by","by_session_id","claude_session"}: the successor koto init
 #       --supersede named and the Claude session that ran it ("" when the
 #       environment gave none). Exit 0 fenced; 1 not fenced; 2 read failure.
 #   coord-log.sh run-start --session S       Prints the header's created_at.
-#   coord-log.sh chain-start --session S
+#   coord-log.sh chain-start --session S [--back-to TIME] [--deadline SECS]
+#                            [--from CURSOR] [--id]
 #       Prints the created_at of the earliest run in S's chain: the runs that
 #       led to S, as koto's links give them, whatever the runs are named. The
 #       walk goes back from S one member at a time. A member's continues
@@ -58,9 +74,11 @@
 #       another over; koto lets a session continue at most one) names the run
 #       before it, whatever that run's state, so a run that took over has its
 #       predecessor's chain start as its own.
-#       A member with no relation falls back to the dispatched-by link
-#       coordinate-open.sh writes to the run it carried
-#       (koto/links/dispatched-by/<run>), followed only to a cancelled run of
+#       A member with no relation falls back to the run coordinate-open.sh
+#       joined it to when it carried that run (coord/predecessor, beside
+#       chain/parent), or, for a run opened before that join, the
+#       dispatched-by link it wrote instead
+#       (koto/links/dispatched-by/<run>), either followed only to a cancelled run of
 #       the same scope and name (SCOPE and the roadmap or discipline, as the
 #       runs opened with them; a member without both, which no coordinator
 #       run is, has no such link): coordinate-open.sh cancels the live run it
@@ -75,6 +93,46 @@
 #       which only makes the chain shorter; a run met twice ends it too, and the
 #       walk stops after 1024 runs. Exit 0; 2 S's own log or a member's
 #       links can't be read.
+#       The walk reads every member's links, so a long chain can take longer
+#       than a caller has (shirabe#1548). Three flags bound it; with none of
+#       them the walk and its output are as above.
+#       --back-to TIME (YYYY-MM-DDTHH:MM[:SS[.fff]]Z) stops the walk, before
+#       each hop, once the earliest start it has met is at or before TIME's
+#       minute, so S's own start can end it with no hop, and prints that
+#       earliest start. The bound rests on one precondition: no run in the
+#       chain started before the run it continues or carried, as runs opened
+#       one after another on one clock do. Under it the time printed is good
+#       only for comparing a time at or after TIME's minute with the chain
+#       start: such a time is before the printed start exactly when it is
+#       before the chain start. Holding the earliest start met, not the last,
+#       means a clock that ran back between two members can't make the walk
+#       stop on, or print, a start later than one it has already passed.
+#       --deadline SECS (a whole number) stops the walk once SECS seconds have
+#       passed since the call began, and prints `partial CURSOR`, exit 3. It
+#       is checked before each hop after the call's first, before the walk
+#       looks for a run before the member, so a call can stop with no hop
+#       left; the resume then makes none and prints the start. A call always
+#       makes one hop when one is left, so --deadline 0 makes exactly one hop
+#       per call.
+#       --from CURSOR resumes the walk a partial line stopped: CURSOR is the
+#       rest of that line, "<hops> <start> <earliest> <member> <seen...>":
+#       the hops made, the member's own start, the earliest start met so far,
+#       the member reached and the members seen from S on, space-separated.
+#       The cycle and 1024-run rules count across resumes. A cursor that isn't
+#       one this walk could have printed for S (its seen list not starting at
+#       S, a hop count over 1024 or not its length, a member that isn't the
+#       last seen, a start that isn't the member's own created_at, an
+#       earliest start after it, or with no hop made other than it) is a
+#       usage error.
+#       --id prints, in place of a time, the session_id in the header of the
+#       run the walk ended at: the chain's first run, the lineage its cuts are
+#       sent under. Exit 1 when that header holds none. A partial line is
+#       printed as without it.
+#   coord-log.sh predecessor --session S
+#       Prints the run S took over: the one its continues relation names,
+#       read as chain-start reads it. A restart's dispatched-by link is not
+#       followed. Exit 0 printed; 1 no relation, or the run it names has no
+#       readable log; 2 S's log or its relation can't be read.
 #   coord-log.sh provenance --session S [--template PATH]
 #       Exit 0 when the session's template is one this plugin can drive and
 #       its PLUGIN_ROOT, as koto applies it now (the value it opened with,
@@ -98,6 +156,11 @@
 #       runs from can't be read).
 #       Exit 0 when the table lists the run's fingerprint at the shipped compat
 #       number; 1 otherwise; 2 the log or the table can't be read.
+#   coord-log.sh compat --fingerprint F [--template PATH]
+#       The same line and exit status for a template structure given by its
+#       fingerprint, with no session here: the compat is the table's, `-`
+#       when it doesn't list F. An import judges a source's template this way
+#       before koto copies the run (coordinate-open.sh).
 #   coord-log.sh plugin-root --session S
 #       Prints {"root","rebind"}: the run's PLUGIN_ROOT as koto applies it now,
 #       and whether the compiled template the run runs from declares it
@@ -115,6 +178,15 @@
 #       session_superseded event) isn't live, and neither is one imported to
 #       another host (koto's dashboard detail says it migrated).
 #       With --all, prints every live one, one per line. Exit 0; 1 none.
+#   coord-log.sh live-runs [--execution-dir DIR]
+#       Prints every live coordinate run in the local koto store, whatever its
+#       scope: each root session named coordinate-<slug>-<UTC stamp> that
+#       live-session would call live, one per line, sorted. Exit 0; 1 none.
+#       With --execution-dir, only the runs `koto session list
+#       --execution-dir DIR` returns, the sessions whose recorded
+#       execution_dir is DIR or under it: one list, and with no run among
+#       them, exit 1 with no other koto call. Exit 4 when koto refuses that
+#       list or it doesn't parse, as a koto without the flag would.
 #   coord-log.sh slug --scope SCOPE --name NAME
 #       Prints the scope slug sessions are named by: `<scope>-<name>` lowercased,
 #       every character outside [a-z0-9-] made `-`, runs of `-` squeezed, one
@@ -167,14 +239,60 @@
 #   coord-log.sh wakes --session S [--after-time T]
 #       The run's wakes, attributed (docs/designs/current/DESIGN-coordinate-paused-state.md,
 #       Decision 4): a wake is `wait` evidence whose event is report, progress,
-#       leg, quiet, merged or resume, after T (an ISO-8601 time; every wake
-#       when absent). report, progress and merged count for their evidence's
-#       unit; leg for `leg <request>`, the request of the first WAIT_REQ
+#       leg, quiet, merged, checks or resume, after T (an ISO-8601 time; every
+#       wake when absent). report, progress, merged and checks count for their
+#       evidence's unit; leg for `leg <request>`, the request of the first WAIT_REQ
 #       capture after it and before the next `wait` evidence, when it read
 #       one; quiet for each topic the first QUIET capture after it named
 #       silent; anything else, resume included, for the run. Prints one JSON
 #       object, {"<topic>" | "leg <request>" | "": count}. Exit 0; 2 read
 #       failure.
+#   coord-log.sh wake-record --session S [--after-time T]
+#       Every wake after T, one JSON line each, oldest first:
+#       {"time","cause","causes","unit","acted"} (docs/designs/current/DESIGN-cf1-manager-wait.md,
+#       Decision Outcome). A wake is `wait` evidence carrying `wake`, or with
+#       no `wake` a report, progress or checks event (a worker's message, or a
+#       checks finish ticked by hand). Its window runs to the next `wait`
+#       evidence, except that the follow-up `leg` ticks after a ring, which
+#       carry no `wake`, stay in the ring's window.
+#       cause: `checks` and `bound` as the wake says (a checks event is
+#       `checks` whatever its `wake`); a `message` (or unmarked) wake is
+#       `report` for a report event and `message` for any other; a `ring` is
+#       `question` when a QUESTIONS capture in its window reads `questions`,
+#       and `report` otherwise, a ring that found neither included.
+#       The capture that tells the two rings apart is QUESTIONS, the verdict
+#       report_questions seals into the log: a leg tick that entered a
+#       question took it in through report_questions, whose `questions`
+#       verdict is the one that opens its entry (decision_open), while a leg
+#       result with no question reads `none`. wait_target's `unentered` list
+#       would not do: it is a context key, not in the log, and lists questions
+#       waiting on the run, not the one a tick entered.
+#       causes: every arrival the wake carried, `cause` first, so a reader of
+#       `cause` alone reads what it always did. One wake can carry more than
+#       one: a worker that raises a question to the run as it sends its report
+#       arrives as one `report` (or `message`) wake whose report_questions read
+#       `questions`. So any wake whose window holds a QUESTIONS capture reading
+#       `questions` lists `question` too, and a ring whose cause is `question`
+#       lists `report` too when another QUESTIONS capture in its window read
+#       anything else (a leg result with no question beside the one that
+#       raised). Each cause appears once.
+#       unit: the evidence's unit; for a ring, the topic of the holding whose
+#       return path is `leg <request>:<leg>`, the request being the first
+#       WAIT_REQ capture in its window that names one (state-holding.sh
+#       --list, read only when a ring named a request); the log holds the
+#       request, not the topic. `leg <request>` when no holding does or the
+#       holdings can't be read, and "" when the window named no request;
+#       for a bound, "".
+#       acted: false exactly when every transition in the window is one of
+#       wait->leg_pick and leg_pick->wait (leg_pick offering none),
+#       wait->checks_facts and checks_facts->wait (stale, closed or
+#       unreadable) or wait->quiet_check and quiet_check->wait (quiet-none),
+#       or the window has no transition; those are the only edges from the
+#       three states back to wait. An event leaves wait through resume_read,
+#       which reads the run's authority and goes on to the event's state, so
+#       wait->resume_read, resume_read to each of the three and
+#       resume_read->wait don't count as acting either; the direct edges are
+#       those of a log from before resume_read. Writes nothing. Exit 0; 2 read failure.
 #   coord-log.sh result-line --session S --unit TOPIC --line KEY
 #       A line of a message-path worker's result block, as its report
 #       carried it. Of the `wait` evidence whose event is report or progress
@@ -242,12 +360,71 @@ session_log() {
     printf '%s\n' "$f"
 }
 
+# continues_of <session> <its log>: prints the run the session continues, the
+# name under its koto/links/continues/ (koto lets a session continue at most
+# one), or an empty line when it holds no such relation. Returns 2 when the
+# relation can't be listed, 3 when the listing isn't a key list.
+#
+# The relation is read first as the session's local context manifest holds
+# it, without a koto call. koto's listing is this manifest's keys, plus any
+# key only the bucket holds, sorted; every local write or removal of the link
+# updates the manifest, a take-back after a failed push and an import's
+# rewrite included, which the session log can miss. The manifest is read only
+# when it is the bytes jq prints for it (koto writes it pretty-printed, so a
+# byte-order mark, a duplicate key, a non-integer number or a stray escape
+# fails) and is one document of koto's manifest shape, {"keys": {<key>:
+# {"created_at": <string>, "size": <unsigned integer>, "hash": <string>,
+# "writer": <string or absent>}}}. Any other manifest, and one that names no
+# continues key, falls back to the listing, which then reads, or refuses, the
+# manifest as koto does. Two cases read differently. A session whose manifest
+# names one predecessor while the bucket alone holds a second that sorts
+# first: koto refuses a second predecessor, so only a race between two hosts
+# writing the link leaves that state. And a member imported into another
+# workspace: the listing refuses it, which only the bucket can tell, while its
+# local manifest still names the predecessor it had before the import.
+continues_of() {
+    local manifest=${2%/*}/ctx/manifest.json canon prev= rel
+    if canon=$(jq . "$manifest" 2>/dev/null) && [ "$canon" = "$(cat "$manifest" 2>/dev/null)" ]; then
+        prev=$(jq -rs --arg p koto/links/continues/ 'if length == 1 then .[0] else error("not one document") end
+            | .keys
+            | if type == "object" and all(.[]; type == "object"
+                    and (.created_at | type == "string") and (.hash | type == "string")
+                    and (.writer | . == null or type == "string")
+                    and (.size | type == "number" and (tojson | test("^(0|[1-9][0-9]{0,19})$") and (length < 20 or . <= "18446744073709551615"))))
+                then [keys[] | select(startswith($p))] else error("not a manifest") end
+            | .[0] // "" | ltrimstr($p)' "$manifest" 2>/dev/null) || prev=
+    fi
+    if [ -z "$prev" ]; then
+        rel=$("$KOTO" context list "$1" --prefix koto/links/continues/ </dev/null) || return 2
+        prev=$(printf '%s' "$rel" | jq -r '.[0] // "" | ltrimstr("koto/links/continues/")') || return 3
+    fi
+    printf '%s\n' "$prev"
+}
+
 # migrated_away <session>: exit 0 when koto says the session was imported
 # elsewhere. `koto dashboard <session> --detail` is a read that changes
 # nothing and answers such a session with a `migrated` object naming the copy;
 # `koto status` doesn't say. state-read.sh's rs_migrated asks the same.
 migrated_away() {
     "$KOTO" dashboard "$1" --detail </dev/null | jq -e '.migrated | type == "object"' >/dev/null
+}
+
+# live_run <session>: exit 0 when the run is live, the rule live-session and
+# live-runs share. A terminal run isn't, nor one cancelled, nor one another
+# session took over (its log holds session_superseded: koto refuses every
+# write to it, so its successor is the live run), nor one imported to another
+# host (koto 0.32.0 and later answer its reads and refuse every write,
+# session_migrated, so the copy is the live run). The import is asked last,
+# as it's one more koto call; a koto that can't answer leaves the run live.
+live_run() {
+    local st log
+    st=$("$KOTO" status "$1") || return 1
+    [ "$(printf '%s' "$st" | jq -r '.is_terminal')" = false ] || return 1
+    log=$(session_log "$1") || return 1
+    jq -e 'select(.type == "workflow_cancelled")' "$log" >/dev/null && return 1
+    jq -e 'select(.type == "session_superseded")' "$log" >/dev/null && return 1
+    migrated_away "$1" && return 1
+    return 0
 }
 
 # events <log>: every event line (the header has no "type").
@@ -262,6 +439,127 @@ is_entry() { # is_entry <log> <state> <seq>
 }
 
 seal_hash() { printf '%s|%s|%s|%s' "$1" "$2" "$3" "$4" | sha256; }
+
+# anchor_harnesses <anchor>: the harness ids koto recorded each time it opened
+# <anchor> (the anchor_started events in the anchor's own log), as a JSON
+# array; [] for a name that isn't a readable anchor.
+anchor_harnesses() {
+    local log
+    [[ $1 =~ ^[A-Za-z][A-Za-z0-9._~-]*$ ]] || { echo '[]'; return 0; }
+    log=$(session_log "$1") || { echo '[]'; return 0; }
+    jq -s -c 'if .[0].kind == "anchor"
+        then [.[] | select(.type == "anchor_started") | .payload.harness_session | strings | select(length > 0)] | unique
+        else [] end' "$log" || echo '[]'
+}
+
+# one_link <session> <kind>: the one name under <session>'s koto/links/<kind>/
+# (koto writes those links; agents can't write under koto/), or nothing when
+# it holds none, more than one, or can't be read. Read failures fail closed.
+one_link() {
+    local l
+    l=$("$KOTO" context list "$1" --prefix "koto/links/$2/" </dev/null) || return 0
+    jq -r --arg p "koto/links/$2/" 'if type == "array" and length == 1 then .[0] | ltrimstr($p) else empty end' <<<"$l" || true
+}
+
+# holder_anchor <session>: the anchor holding <session> (its held-by link,
+# written at the init the anchor made).
+holder_anchor() { one_link "$1" held-by; }
+
+# escalation_chain <anchor>: the anchors and sessions above <anchor> as koto
+# links them, each one's dispatched-by link in turn, nearest first, as a JSON
+# array; at most 32 hops, stopping at a name already met. A question passed
+# up goes to one of them; <anchor> itself is never in it.
+escalation_chain() {
+    local cur=$1 next seen=" $1 " out='[]' n=0
+    while [ "$n" -lt 32 ]; do
+        [[ $cur =~ ^[A-Za-z][A-Za-z0-9._~-]*$ ]] || break
+        next=$(one_link "$cur" dispatched-by)
+        [ -n "$next" ] || break
+        case "$seen" in *" $next "*) break ;; esac
+        out=$(jq -c --arg n "$next" '. + [$n]' <<<"$out") || break
+        seen="$seen$next " cur=$next n=$((n + 1))
+    done
+    printf '%s\n' "$out"
+}
+
+# target_said <session> <question id> <openers> <to> <chain>: koto shows the
+# question <session> raised as <question id>, by one of <openers> (a JSON
+# array of harness ids: every harness koto recorded opening the run's holder,
+# more than one when the anchor was opened again), answered by the run's
+# escalation target. That is a verified person when a person is the addressee;
+# otherwise the addressee must be in <chain> (escalation_chain of the run's
+# holder, so never the opener's own anchor or a sibling's), or a session held
+# by an anchor in it, and the answer's observed harness one behind that
+# anchor. The answer, in effect, reads `go on to <to>`, case and outer spaces
+# aside, optionally followed by a character that can't continue a state name
+# (a space or punctuation other than `-`, `.`, `~` and `_`). The answer's text
+# is the only text read; the citing decision's text is never read. The
+# question was raised on the visit the move leaves (its log_seq at or after
+# <entered>, the last entry into the from-state, and before <move seq>), and
+# its answer was recorded before <move time> by koto's clock, so an answer
+# given after the move or to an earlier wedge cites nothing. Returns 0 cited,
+# 1 otherwise, a koto read failure included: reads fail closed.
+#
+# This stops mistakes, not a hostile caller: koto reads an observed harness
+# from the caller's CLAUDE_CODE_SESSION_ID, which the caller sets, and the
+# escalation target's harness id is in plain text in its anchor's
+# anchor_started event, so a process that sets that variable can answer as
+# the target. It keeps a run from moving on its own say-so, a sibling's, or
+# a stale or missing answer, so the move rests on the answer it was meant to.
+target_said() {
+    local s=$1 q=$2 openers=$3 to=$4 chain=$5 entered=$6 mseq=$7 mtime=$8 raise ident hist kind name as aid shown want text held atime
+    local re_time='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
+    case "$q" in '' | *[!0-9]*) return 1 ;; esac
+    case "$entered$mseq" in '' | *[!0-9]*) return 1 ;; esac
+    [[ $mtime =~ $re_time ]] || return 1
+    raise=$("$KOTO" decisions show "$s" "$q" </dev/null) || return 1
+    jq -e --argjson o "$openers" --argjson e "$entered" --argjson m "$mseq" '(.status == null or .status == "in-effect")
+        and .decision.kind == "escalate" and .decision.outcome == "escalated"
+        and (.decision.log_seq | type) == "number" and .decision.log_seq >= $e and .decision.log_seq < $m
+        and .decision.decider.harness.source == "observed"
+        and (.decision.decider.harness.value as $h | $o | index($h)) != null' <<<"$raise" >/dev/null || return 1
+    # The question's identity is koto's `<raiser's session id>/<decision id>`,
+    # the raiser's id read from the raise itself (written before the floor
+    # reached a koto with `decisions raised` to list it).
+    ident=$(jq -r --arg s "$s" --arg q "$q" '.decision.session
+        | if .name == $s and (.id | type) == "string" and (.id | length) > 0 then "\(.id)/\($q)" else empty end' <<<"$raise") || return 1
+    [ -n "$ident" ] || return 1
+    hist=$("$KOTO" decisions history "$ident" </dev/null) || return 1
+    jq -e '.open == false and .answer.outcome == "answered"' <<<"$hist" >/dev/null || return 1
+    kind=$(jq -r '.addressee.kind // "" | strings' <<<"$hist")
+    name=$(jq -r '.addressee.name // "" | strings' <<<"$hist")
+    as=$(jq -r '.answer.session // "" | strings' <<<"$hist")
+    aid=$(jq -r '.answer.id // "" | strings' <<<"$hist")
+    text=$(jq -r '.answer.text // "" | strings' <<<"$hist")
+    atime=$(jq -r '.answer.time // "" | strings' <<<"$hist")
+    [ -n "$as" ] && [ -n "$aid" ] || return 1
+    # The answer is in another session's log, so the move's log position can't
+    # order it: koto's own times do, both written in one fixed UTC format, so
+    # they compare as strings. Same-millisecond ties are refused.
+    [[ $atime =~ $re_time ]] && [[ $atime < $mtime ]] || return 1
+    shown=$("$KOTO" decisions show "$as" "$aid" </dev/null) || return 1
+    jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null || return 1
+    case "$kind" in
+        person)
+            # koto shows reading at the top level; older shows kept it inside
+            # the decision, which origin-hold.sh reads the same way.
+            jq -e '(.reading // .decision.reading) == "verified" and .decision.decider.kind == "person"' <<<"$shown" >/dev/null || return 1 ;;
+        anchor | session)
+            if [ "$kind" = anchor ]; then held=$name; else held=$(holder_anchor "$name"); fi
+            [ -n "$held" ] || return 1
+            jq -e --arg a "$held" --arg n "$name" 'index($a) != null or index($n) != null' <<<"$chain" >/dev/null || return 1
+            want=$(anchor_harnesses "$held")
+            jq -e --argjson w "$want" '.decision.decider.harness.source == "observed"
+                and (.decision.decider.harness.value as $h | ($h | length > 0) and ($w | index($h)) != null)' <<<"$shown" >/dev/null || return 1 ;;
+        *) return 1 ;;
+    esac
+    text=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+    case "$text" in
+        "go on to $to") return 0 ;;
+        "go on to $to"[!a-z0-9_.~-]*) return 0 ;;
+    esac
+    return 1
+}
 
 # effective_root <log>: the run's PLUGIN_ROOT as koto applies it now, the
 # value it opened with folded with every variables_rebound event in log order
@@ -314,9 +612,9 @@ compat_verdict() {
 default_template() { printf '%s/skills/coordinate/koto-templates/coordinate.md' "$(cd "$HERE/../../.." && pwd -P)"; }
 
 SESSION= STATE= TOKEN= FILE= KEY= SEALED= NAME= FOR= FROM= TEMPLATE= SLUG= AFTER= BEFORE=
-SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE=
+SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE= BACK_TO= DEADLINE= FINGERPRINT= EXEC_DIR=
 WHERE='[]'
-ANY=0 ALL=0 WITH_TIME=0
+ANY=0 ALL=0 WITH_TIME=0 WANT_ID=0 CITED=0
 CMD=${1-}
 [ -n "$CMD" ] || usage
 shift
@@ -336,19 +634,25 @@ while [ $# -gt 0 ]; do
         --after-time) [ $# -ge 2 ] || usage; AFTER_TIME=$2; shift 2 ;;
         --before) [ $# -ge 2 ] || usage; BEFORE=$2; shift 2 ;;
         --template) [ $# -ge 2 ] || usage; TEMPLATE=$2; shift 2 ;;
+        --fingerprint) [ $# -ge 2 ] || usage; FINGERPRINT=$2; shift 2 ;;
         --scope-slug) [ $# -ge 2 ] || usage; SLUG=$2; shift 2 ;;
         --scope) [ $# -ge 2 ] || usage; SCOPE=$2; shift 2 ;;
         --event) [ $# -ge 2 ] || usage; EVENT=$2; shift 2 ;;
         --has) [ $# -ge 2 ] || usage; HAS=$2; shift 2 ;;
         --unit) [ $# -ge 2 ] || usage; UNIT=$2; shift 2 ;;
         --line) [ $# -ge 2 ] || usage; LINE=$2; shift 2 ;;
+        --back-to) [ $# -ge 2 ] || usage; BACK_TO=$2; shift 2 ;;
+        --deadline) [ $# -ge 2 ] || usage; DEADLINE=$2; shift 2 ;;
+        --execution-dir) [ $# -ge 2 ] || usage; EXEC_DIR=$2; [ -n "$EXEC_DIR" ] || usage; shift 2 ;;
         --where) [ $# -ge 2 ] || usage
             case "$2" in ?*=*) ;; *) usage ;; esac
             WHERE=$(jq -nc --argjson w "$WHERE" --arg f "${2%%=*}" --arg v "${2#*=}" '$w + [[$f, $v]]') || usage
             shift 2 ;;
         --any-visit) ANY=1; shift ;;
+        --cited) CITED=1; shift ;;
         --all) ALL=1; shift ;;
         --with-time) WITH_TIME=1; shift ;;
+        --id) WANT_ID=1; shift ;;
         *) usage ;;
     esac
 done
@@ -449,6 +753,55 @@ directed-since)
     case "$FROM" in *[!0-9]*) usage ;; esac
     LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     OUT=$(jq -r --argjson q "$FROM" 'select(.type == "directed_transition" and .seq > $q) | "\(.seq) \(.payload.from)->\(.payload.to)"' "$LOG")
+    if [ -n "$OUT" ] && [ "$CITED" = 1 ]; then
+        # The run's own decisions, read from koto, never from an argument: a
+        # --to is cited by an in-effect settled judgment recorded in this run,
+        # in the state the move left, before the move, whose subject is
+        # `transition <the state it moved to>`. Its writer is the run's opener
+        # as far as koto records it: its observed harness is one koto recorded
+        # for the anchor holding the run (decider.session names the run
+        # written into, not the writer, so it proves nothing). Its basis names
+        # a question this run raised on the visit the move leaves, which its
+        # escalation target answered `go on to <that state>` before the move
+        # (target_said): a verified person, or an anchor above the run's
+        # holder as koto links them, never the opener's own anchor or a
+        # sibling's. A run with no holder, an entry with no harness, and an
+        # entry citing no such answer cite nothing. OPENERS is a set on
+        # purpose: an anchor opened again records its harness again. The
+        # harness match catches mistakes, not a hostile caller, who can set
+        # CLAUDE_CODE_SESSION_ID to any harness id (target_said says more).
+        # Decisions that can't be read cite nothing: every --to is reported.
+        DEC=$("$KOTO" decisions list "$SESSION" --format v1 --kind judgment 2>/dev/null) || DEC='{}'
+        HOLDER=$(holder_anchor "$SESSION")
+        OPENERS='[]' CHAIN='[]'
+        if [ -n "$HOLDER" ]; then
+            OPENERS=$(anchor_harnesses "$HOLDER")
+            CHAIN=$(escalation_chain "$HOLDER")
+        fi
+        OUT=$(printf '%s\n' "$OUT" | while read -r seq edge; do
+            f=${edge%%->*} t=${edge#*->} ok=
+            # The visit the move leaves (the last entry into its from-state
+            # before it) and the move's own time, both from the run's log.
+            ENTERED=$(jq -r --arg s "$f" --argjson n "$seq" 'select((.type == "transitioned" or .type == "directed_transition" or .type == "rewound")
+                and .payload.to == $s and .seq < $n) | .seq' "$LOG" | tail -1)
+            MTIME=$(jq -r --argjson n "$seq" 'select(.seq == $n) | .timestamp | strings' "$LOG" | tail -1)
+            if [ "$OPENERS" != '[]' ] && [ -n "$ENTERED" ] && [ -n "$MTIME" ]; then
+                for q in $(jq -r --arg s "$SESSION" --arg f "$f" --arg w "transition $t" --argjson n "$seq" --argjson o "$OPENERS" '
+                    (.decisions // [])[]
+                    | select(.status == "in-effect" and .session == $s)
+                    | .decision
+                    | select(.kind == "judgment" and .outcome == "settled" and .state == $f and .subject.what == $w
+                        and .session.name == $s and .decider.kind == "session"
+                        and .decider.harness.source == "observed"
+                        and (.decider.harness.value as $h | ($h | length > 0) and ($o | index($h)) != null)
+                        and (.log_seq | type) == "number" and .log_seq < $n)
+                    | .basis[]? | select(.session == $s) | .id | strings' <<<"$DEC"); do
+                    target_said "$SESSION" "$q" "$OPENERS" "$t" "$CHAIN" "$ENTERED" "$seq" "$MTIME" && { ok=1; break; }
+                done
+            fi
+            [ -n "$ok" ] || printf '%s %s\n' "$seq" "$edge"
+        done)
+    fi
     [ -z "$OUT" ] && exit 0
     printf '%s\n' "$OUT"
     exit 1
@@ -460,53 +813,87 @@ run-start)
     ;;
 chain-start)
     need SESSION
-    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
-    START=$(head -1 "$LOG" | jq -er '.created_at') || die "no created_at in the header"
-    CUR=$SESSION CUR_LOG=$LOG SEEN=" $SESSION " HOPS=0
+    # A koto session name, as koto's session-ID rule takes one: a letter,
+    # then letters, digits, `.`, `_`, `~` or `-` (`~` is koto's own, for the
+    # epoch branches a rewind makes). So no member the walk can reach makes a
+    # cursor its own resume refuses.
+    RE_NAME='[A-Za-z][A-Za-z0-9._~-]*'
+    RE_TIME='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{1,9})?)?Z'
+    RE_CURSOR="^(0|[1-9][0-9]{0,3}) ($RE_TIME) ($RE_TIME) ($RE_NAME)(( $RE_NAME)+)\$"
+    RE_SECS='^(0|[1-9][0-9]{0,5})$'
+    RE_TIME_ONLY="^$RE_TIME\$"
+    [ -z "$BACK_TO" ] || [[ $BACK_TO =~ $RE_TIME_ONLY ]] || usage
+    [ -z "$DEADLINE" ] || [[ $DEADLINE =~ $RE_SECS ]] || usage
+    if [ -n "$FROM" ]; then
+        # A cursor is taken only in the shape a partial line prints it, for
+        # this S: the seen list starts at S and holds hops + 1 distinct
+        # names, the last of them the member, so a resume can't skip the
+        # cycle or 1024-run rules, or walk another session's chain. Its
+        # start is checked against the member's own header below, so the
+        # check doesn't rest on whoever kept the cursor; its earliest start
+        # is one the walk met, so never after that start, and with no hop
+        # made, that start itself.
+        [[ $FROM =~ $RE_CURSOR ]] || usage
+        HOPS=${BASH_REMATCH[1]} START=${BASH_REMATCH[2]} LEAST=${BASH_REMATCH[5]}
+        CUR=${BASH_REMATCH[8]} LIST=${BASH_REMATCH[9]}
+        [ "$HOPS" -le 1024 ] || usage
+        ! [[ ${LEAST:0:16} > ${START:0:16} ]] || usage
+        [ "$HOPS" -gt 0 ] || [ "$LEAST" = "$START" ] || usage
+        SEEN=" " n=0 last=
+        for id in $LIST; do
+            case "$SEEN" in *" $id "*) usage ;; esac
+            [ "$n" -gt 0 ] || [ "$id" = "$SESSION" ] || usage
+            SEEN="$SEEN$id " n=$((n + 1)) last=$id
+        done
+        [ "$n" = $((HOPS + 1)) ] && [ "$last" = "$CUR" ] || usage
+        CUR_LOG=$(session_log "$CUR") || die "no readable log for $CUR"
+        AT=$(head -1 "$CUR_LOG" | jq -er '.created_at') || die "no created_at in $CUR's header"
+        [ "$AT" = "$START" ] || usage
+    else
+        LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+        START=$(head -1 "$LOG" | jq -er '.created_at') || die "no created_at in the header"
+        CUR=$SESSION CUR_LOG=$LOG SEEN=" $SESSION " HOPS=0 LEAST=$START
+    fi
+    BEGAN=$SECONDS MOVED=0
     while [ "$HOPS" -lt 1024 ]; do
-        # The relation as CUR's local context manifest holds it, read without
-        # a koto call. koto's listing is this manifest's keys, plus any key
-        # only the bucket holds, sorted; every local write or removal of the
-        # link updates the manifest, a take-back after a failed push and an
-        # import's rewrite included, which the session log can miss. The
-        # manifest is read only when it is the bytes jq prints for it (koto
-        # writes it pretty-printed, so a byte-order mark, a duplicate key, a
-        # non-integer number or a stray escape fails) and is one document of
-        # koto's manifest shape, {"keys": {<key>: {"created_at": <string>,
-        # "size": <unsigned integer>, "hash": <string>, "writer": <string or
-        # absent>}}}. Any other manifest, and one that names no continues
-        # key, falls back to the listing, which then reads, or refuses, the
-        # manifest as koto does. Two cases read differently. A session
-        # whose manifest names one predecessor while the bucket alone holds a
-        # second that sorts first: koto refuses a second predecessor, so only
-        # a race between two hosts writing the link leaves that state. And a
-        # member imported into another workspace: the listing refuses it,
-        # which only the bucket can tell, while its local manifest still
-        # names the predecessor it had before the import.
-        CUR_MANIFEST=${CUR_LOG%/*}/ctx/manifest.json PREV=
-        if CANON=$(jq . "$CUR_MANIFEST" 2>/dev/null) && [ "$CANON" = "$(cat "$CUR_MANIFEST" 2>/dev/null)" ]; then
-            PREV=$(jq -rs --arg p koto/links/continues/ 'if length == 1 then .[0] else error("not one document") end
-                | .keys
-                | if type == "object" and all(.[]; type == "object"
-                        and (.created_at | type == "string") and (.hash | type == "string")
-                        and (.writer | . == null or type == "string")
-                        and (.size | type == "number" and (tojson | test("^(0|[1-9][0-9]{0,19})$") and (length < 20 or . <= "18446744073709551615"))))
-                    then [keys[] | select(startswith($p))] else error("not a manifest") end
-                | .[0] // "" | ltrimstr($p)' "$CUR_MANIFEST" 2>/dev/null) || PREV=
+        # Minutes compare as strings: every time here is the same fixed
+        # width up to its minute.
+        if [ -n "$BACK_TO" ] && ! [[ ${LEAST:0:16} > ${BACK_TO:0:16} ]]; then break; fi
+        if [ -n "$DEADLINE" ] && [ "$MOVED" = 1 ] && [ $((SECONDS - BEGAN)) -ge "$DEADLINE" ]; then
+            # A start that isn't a time would make a cursor no resume takes.
+            [[ $START =~ $RE_TIME_ONLY ]] || die "$CUR's created_at is not a time"
+            [[ $LEAST =~ $RE_TIME_ONLY ]] || die "a created_at the walk met is not a time"
+            LIST=${SEEN# }
+            printf 'partial %s %s %s %s %s\n' "$HOPS" "$START" "$LEAST" "$CUR" "${LIST% }"
+            exit 3
         fi
-        if [ -z "$PREV" ]; then
-            REL=$("$KOTO" context list "$CUR" --prefix koto/links/continues/ </dev/null) || die "can't list $CUR's continues relation"
-            PREV=$(printf '%s' "$REL" | jq -r '.[0] // "" | ltrimstr("koto/links/continues/")') || die "$CUR's continues relation isn't a key list"
-        fi
+        PREV=$(continues_of "$CUR" "$CUR_LOG")
+        case $? in
+            0) ;;
+            3) die "$CUR's continues relation isn't a key list" ;;
+            *) die "can't list $CUR's continues relation" ;;
+        esac
         if [ -n "$PREV" ]; then
             PREV_LOG=$(session_log "$PREV") || break
         else
             # No relation: the run this one carried, if it was a restart.
             DBY=$("$KOTO" context list "$CUR" --prefix koto/links/dispatched-by/ </dev/null) || die "can't list $CUR's dispatched-by links"
+            # The run a carry joined this one to (coord/predecessor), and a
+            # run opened before the join's dispatched-by link to it.
+            JOIN=$("$KOTO" context list "$CUR" --prefix coord/predecessor </dev/null) || die "can't list $CUR's coord/predecessor"
+            if printf '%s' "$JOIN" | jq -e 'index("coord/predecessor") != null' >/dev/null; then
+                JOIN=$("$KOTO" context get "$CUR" coord/predecessor </dev/null) || die "can't read $CUR's coord/predecessor"
+                [[ $JOIN =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || JOIN=
+            else
+                # jq -e exits 1 when the key is absent; anything else is a
+                # listing it couldn't parse, which jq has said on stderr.
+                [ $? -eq 1 ] || die "can't parse $CUR's coord/predecessor listing"
+                JOIN=
+            fi
             WANT=$(scope_key "$CUR_LOG")
             [ -n "$WANT" ] || break
             PREV= PREV_LOG= PREV_AT=
-            for id in $(printf '%s' "$DBY" | jq -r '.[] | ltrimstr("koto/links/dispatched-by/")'); do
+            for id in $JOIN $(printf '%s' "$DBY" | jq -r '.[] | ltrimstr("koto/links/dispatched-by/")'); do
                 L=$(session_log "$id") || continue
                 jq -e 'select(.type == "workflow_cancelled")' "$L" >/dev/null || continue
                 [ "$(scope_key "$L")" = "$WANT" ] || continue
@@ -517,9 +904,29 @@ chain-start)
         fi
         case "$SEEN" in *" $PREV "*) break ;; esac
         START=$(head -1 "$PREV_LOG" | jq -er '.created_at') || die "no created_at in $PREV's header"
-        CUR=$PREV CUR_LOG=$PREV_LOG SEEN="$SEEN$PREV " HOPS=$((HOPS + 1))
+        CUR=$PREV CUR_LOG=$PREV_LOG SEEN="$SEEN$PREV " HOPS=$((HOPS + 1)) MOVED=1
+        if [[ ${START:0:16} < ${LEAST:0:16} ]]; then LEAST=$START; fi
     done
-    printf '%s\n' "$START"
+    # --id: the header session_id of the member the walk ended at.
+    if [ "$WANT_ID" = 1 ]; then
+        head -1 "$CUR_LOG" | jq -er '.session_id | strings | select(length > 0)' || exit 1
+        exit 0
+    fi
+    # With no bound the start printed is the last member's, as it always was.
+    if [ -n "$BACK_TO" ]; then printf '%s\n' "$LEAST"; else printf '%s\n' "$START"; fi
+    ;;
+predecessor)
+    need SESSION
+    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+    PREV=$(continues_of "$SESSION" "$LOG")
+    case $? in
+        0) ;;
+        3) die "$SESSION's continues relation isn't a key list" ;;
+        *) die "can't list $SESSION's continues relation" ;;
+    esac
+    [ -n "$PREV" ] || exit 1
+    session_log "$PREV" >/dev/null || exit 1
+    printf '%s\n' "$PREV"
     ;;
 fence)
     need SESSION
@@ -535,14 +942,21 @@ run-facts)
     LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     VARS=$(jq -c 'select(.type == "workflow_initialized") | .payload.variables' "$LOG" | head -1)
     [ -n "$VARS" ] || die "no workflow_initialized event"
-    # A successor that took the run over (koto init --supersede) holds the
-    # record its predecessor found, carried at the fence, before its own find
-    # has run: the carry's completion marker and record/meta say so.
+    # A run whose record was carried in before its own find has run holds it
+    # too: record/meta, and a carry marker saying how it came. A successor
+    # that took the run over (koto init --supersede) holds
+    # koto/superseded-carry-complete, the record its predecessor found,
+    # carried at the fence. A run the legacy importer read a GitHub record
+    # into holds coord/source.json with `imported: true`, which only the
+    # importer's write core (core_import_meta) writes and the find's first
+    # tick overwrites (shirabe#2557).
     if ! { FOUND=$(NAME=RECORD_FIND FOR= STATE= ANY=0; cmd_capture) \
             && found_token "${FOUND% sealed:*}" "$(printf '%s' "$VARS" | jq -r '.SCOPE // ""')" \
             && (STATE=record_find SEALED=$FOUND KEY= ANY=1; cmd_check) >/dev/null 2>&1; }; then
+        "$KOTO" context exists "$SESSION" record/meta </dev/null >/dev/null 2>&1 || exit 1
         "$KOTO" context exists "$SESSION" koto/superseded-carry-complete </dev/null >/dev/null 2>&1 \
-            && "$KOTO" context exists "$SESSION" record/meta </dev/null >/dev/null 2>&1 || exit 1
+            || "$KOTO" context get "$SESSION" coord/source.json </dev/null 2>/dev/null \
+                | jq -e '.imported == true' >/dev/null 2>&1 || exit 1
     fi
     printf '%s' "$VARS" | jq -c '{
         scope: .SCOPE,
@@ -590,6 +1004,19 @@ EOF
     exit 1
     ;;
 compat)
+    if [ -n "$FINGERPRINT" ]; then
+        # A fingerprint given directly: the table's verdict alone, since there
+        # is no session here whose record/meta could name its own compat.
+        [ -z "$SESSION" ] || usage
+        [[ $FINGERPRINT =~ ^[0-9a-f]{64}$ ]] || usage
+        [ -n "$TEMPLATE" ] || TEMPLATE=$(default_template)
+        TABLE=${TEMPLATE%.md}.compat.json
+        compat_verdict "$FINGERPRINT" "$TABLE"
+        RC=$?
+        [ $RC -eq 2 ] && die "the compat table $TABLE can't be read"
+        jq -r --arg f "$FINGERPRINT" '"\(.fingerprints[$f] // "-") \(.compat) \($f)"' "$TABLE"
+        exit $RC
+    fi
     need SESSION
     LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     FP=$(run_fingerprint "$LOG") || FP=
@@ -638,18 +1065,7 @@ live-session)
     # A run's name is coordinate-<slug>-<UTC stamp>; matching the stamp keeps a
     # longer slug (a -v2 roadmap) from reading as this scope's run.
     for id in $("$KOTO" session list | jq -r --arg p "coordinate-$SLUG-" '.[] | select(.parent_workflow == null) | .id | select(startswith($p) and (.[($p | length):] | test("^[0-9]{8}T[0-9]{6}Z$")))'); do
-        st=$("$KOTO" status "$id") || continue
-        [ "$(printf '%s' "$st" | jq -r '.is_terminal')" = false ] || continue
-        LOG=$(session_log "$id") || continue
-        jq -e 'select(.type == "workflow_cancelled")' "$LOG" >/dev/null && continue
-        # A run another session took over is fenced: koto refuses every write
-        # to it, so its successor is the live run.
-        jq -e 'select(.type == "session_superseded")' "$LOG" >/dev/null && continue
-        # A run imported to another host is its copy's read-only predecessor
-        # here: koto 0.32.0 and later answer its reads and refuse every write
-        # (session_migrated), so the copy is the live run. Asked last, as it's
-        # one more koto call; a koto that can't answer leaves the run listed.
-        migrated_away "$id" && continue
+        live_run "$id" || continue
         [ "$ALL" = 1 ] && printf '%s\n' "$id"
         LIVE=$id
         n=$((n + 1))
@@ -658,6 +1074,26 @@ live-session)
     [ "$ALL" = 1 ] && exit 0
     [ $n -gt 1 ] && { echo "coord-log: several live sessions for $SLUG" >&2; exit 3; }
     printf '%s\n' "$LIVE"
+    ;;
+live-runs)
+    n=0
+    RUN_IDS='select(.parent_workflow == null) | .id | strings | select(test("^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$"))'
+    if [ -n "$EXEC_DIR" ]; then
+        # Only the sessions koto finds at or under the directory: one list,
+        # and no other koto call when none of them is a run.
+        IDS=$("$KOTO" session list --execution-dir "$EXEC_DIR" </dev/null) || exit 4
+        IDS=$(printf '%s' "$IDS" | jq -r ".sessions | if type == \"array\" then .[] else error(\"rows\") end | $RUN_IDS") || exit 4
+        IDS=$(printf '%s\n' "$IDS" | LC_ALL=C sort)
+    else
+        IDS=$("$KOTO" session list | jq -r ".[] | $RUN_IDS" | LC_ALL=C sort)
+    fi
+    for id in $IDS; do
+        live_run "$id" || continue
+        printf '%s\n' "$id"
+        n=$((n + 1))
+    done
+    [ $n -eq 0 ] && exit 1
+    exit 0
     ;;
 slug)
     need SCOPE NAME
@@ -770,7 +1206,7 @@ wakes)
               | (($x.payload.fields // {}) | (.event // "") | tostring) as $ev
               | (($x.payload.fields // {}) | (.unit // "") | tostring) as $u
               | if ($cut != null and ($x.timestamp | secs) <= $cut) then .
-                elif ($ev == "report" or $ev == "progress" or $ev == "merged") then .open = {ev: $ev, k: [$u]}
+                elif ($ev == "report" or $ev == "progress" or $ev == "merged" or $ev == "checks") then .open = {ev: $ev, k: [$u]}
                 elif ($ev == "leg" or $ev == "quiet") then .open = {ev: $ev, k: null}
                 elif $ev == "resume" then .open = {ev: $ev, k: [""]}
                 else . end
@@ -785,6 +1221,72 @@ wakes)
             else . end)
         | close
         | reduce .keys[] as $k ({}; .[$k] += 1)' "$LOG" || die "cannot read $LOG"
+    ;;
+wake-record)
+    need SESSION
+    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+    # One pass over the log builds each wake's window (see the header); the
+    # cause, unit and acted are read from it after.
+    WAKES=$(jq -cn --arg t "$AFTER_TIME" '
+        def secs: (. // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | try fromdateiso8601 catch 0;
+        def close: if .cur == null then . else .out += [.cur] | .cur = null end;
+        def word: (. // "") | tostring | sub(" sealed:.*$"; "") | split(" ") | .[0] // "";
+        ($t | if . == "" then null else secs end) as $cut
+        | reduce (inputs | select(.type != null)) as $x ({cur: null, out: []};
+            if $x.type == "evidence_submitted" and $x.payload.state == "wait" then
+              ($x.payload.fields // {}) as $f
+              | (($f.event // "") | tostring) as $ev
+              | ($f.wake // null) as $wk
+              | if $wk == null and $ev == "leg" and .cur != null and .cur.wake == "ring" then .
+                else close
+                  | if ($wk != null and ($wk | type) == "string") or $ev == "report" or $ev == "progress" or $ev == "checks" then
+                      .cur = {time: $x.timestamp, wake: ($wk // (if $ev == "checks" then "checks" else "message" end)),
+                              ev: $ev, unit: (($f.unit // "") | tostring), trans: [], req: null, questions: false, results: false}
+                    else . end
+                end
+            elif .cur == null then .
+            elif ($x.type == "transitioned" or $x.type == "directed_transition" or $x.type == "rewound") then
+              .cur.trans += ["\(($x.payload.from // "") | tostring)>\(($x.payload.to // "") | tostring)"]
+            elif $x.type == "variable_captured" and $x.payload.key == "WAIT_REQ" and .cur.req == null then
+              ($x.payload.value | word) as $r | if $r == "" or $r == "none" then . else .cur.req = $r end
+            elif $x.type == "variable_captured" and $x.payload.key == "QUESTIONS" then
+              if ($x.payload.value | word) == "questions" then .cur.questions = true else .cur.results = true end
+            else . end)
+        | close
+        | .out[]
+        | select($cut == null or ((.time | secs) > $cut))
+        | ["wait>resume_read", "resume_read>wait",
+           "wait>leg_pick", "resume_read>leg_pick", "leg_pick>wait",
+           "wait>checks_facts", "resume_read>checks_facts", "checks_facts>wait",
+           "wait>quiet_check", "resume_read>quiet_check", "quiet_check>wait"] as $noop
+        | (if .ev == "checks" or .wake == "checks" then "checks"
+           elif .wake == "bound" then "bound"
+           elif .wake == "ring" then (if .questions then "question" else "report" end)
+           elif .ev == "report" then "report"
+           else "message" end) as $cause
+        | {time,
+           cause: $cause,
+           causes: ([$cause]
+                    + (if .questions and $cause != "question" then ["question"] else [] end)
+                    + (if .wake == "ring" and $cause == "question" and .results then ["report"] else [] end)),
+           unit: (if .wake == "bound" and .ev != "checks" then "" else .unit end),
+           req: (if .wake == "ring" then .req else null end),
+           acted: any(.trans[]; . as $s | $noop | index([$s]) == null)}' "$LOG") || die "cannot read $LOG"
+    [ -n "$WAKES" ] || exit 0
+    # A ring's unit is its request's holding topic; the holdings are read only
+    # when some ring named a request, and a failed read leaves `leg <request>`.
+    HOLD='[]'
+    if printf '%s\n' "$WAKES" | jq -e 'select(.req != null)' > /dev/null; then
+        HOLD=$(bash "$HERE/state-holding.sh" --session "$SESSION" --list 2> /dev/null) || HOLD='[]'
+        printf '%s' "$HOLD" | jq -e 'type == "array"' > /dev/null 2>&1 || HOLD='[]'
+    fi
+    printf '%s\n' "$WAKES" | jq -c --argjson h "$HOLD" '
+        . as $w
+        | {time, cause, causes,
+           unit: (if .req == null then .unit
+                  else ([$h[] | select((.return_path // "") | tostring | startswith("leg \($w.req):")) | .worker] | first)
+                       // "leg \($w.req)" end),
+           acted}' || die "cannot read the wakes"
     ;;
 result-line)
     need SESSION UNIT LINE

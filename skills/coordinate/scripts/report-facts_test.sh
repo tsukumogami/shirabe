@@ -2,7 +2,9 @@
 # report-facts_test.sh -- report-facts.sh finds the reporting worker's
 # holding by topic and checks its pull request before anything verifies it.
 #
-# Covers: a holding found by the `wait` evidence's unit (only a `report`
+# Covers: a message take_report demoted to progress (report_source
+# progress, shirabe#2683) reading as progress and linking nothing, whatever
+# it names; a holding found by the `wait` evidence's unit (only a `report`
 # event counts) and coord/report.json with the pull request's state, draft,
 # head and merge state and the holding, and no worker text; a pull request in
 # another holding's repository accepted; refusals for a repository outside the
@@ -31,7 +33,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 RF="$HERE/report-facts.sh"
 CL="$HERE/coord-log.sh"
@@ -229,6 +231,46 @@ eq "a coordinate holding's report naming a pull request still links it" "link 23
 report '{"event":"progress","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
 eq "a worker holding's progress naming a pull request still links it" "link 20 zeta" "${OUT% sealed:*}"
 
+echo "== a message take_report demoted to progress (shirabe#2683) =="
+# report-source.sh exit 4: the worker's leg is spent, so its message is never
+# its result. take_report's edge writes report_source progress; the message
+# reads as progress and never moves the Pull request cell, whatever it names.
+# zeta's Pull request cell is empty (report_link, not run here, writes links).
+ZETA_BEFORE=$(cat "$KOTO_STORE/context/$S/record/holdings")
+printf progress > "$KOTO_STORE/context/$S/report_source"
+: > "$KOTO_STORE/calls"
+report '{"event":"report","unit":"alpha","report":"done, see acme/widgets#12"}'
+eq "a demoted message for a linked holding reads as progress" "progress 12 alpha" "${OUT% sealed:*}"
+report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a demoted message naming a pull request its holding lacks gives no link" "progress none zeta" "${OUT% sealed:*}"
+eq "  ... and the holdings are byte-identical" "$ZETA_BEFORE" "$(cat "$KOTO_STORE/context/$S/record/holdings")"
+eq "  ... with no record/holdings write" 0 "$(grep -c "^context add $S record/holdings" "$KOTO_STORE/calls")"
+eq "  ... and no pull request in its facts" null "$(facts | jq -c '.pull_request')"
+printf message > "$KOTO_STORE/context/$S/report_source"
+report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a message take_report admitted still links" "link 20 zeta" "${OUT% sealed:*}"
+# A report_source that is there but can't be read stops the action (exit 2):
+# reading it as not demoted could link the pull request a demoted message
+# names. Both the read and the existence check are covered.
+printf progress > "$KOTO_STORE/context/$S/report_source"
+mkdir -p "$T/srcfail"
+cat > "$T/srcfail/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-} \${4:-}" = "\${SRCFAIL_ON:-} report_source" ]; then
+    echo "koto stub: read failed" >&2
+    exit 3
+fi
+exec "$HERE/testdata/koto" "\$@"
+EOF
+chmod +x "$T/srcfail/koto"
+: > "$KOTO_STORE/calls"
+SRCFAIL_ON="context get" PATH="$T/srcfail:$PATH" report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a report_source that can't be read exits 2" 2 "$RC"
+eq "  ... with no record/holdings write" 0 "$(grep -c "^context add $S record/holdings" "$KOTO_STORE/calls")"
+SRCFAIL_ON="context exists" PATH="$T/srcfail:$PATH" report '{"event":"report","unit":"zeta","report":"PR is up","pull_request":"acme/widgets#20"}'
+eq "a report_source whose presence can't be told exits 2" 2 "$RC"
+rm -f "$KOTO_STORE/context/$S/report_source"
+
 echo "== failures =="
 db '.fail = [{match: "pr view 12", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
 report '{"event":"report","unit":"alpha"}'
@@ -309,23 +351,35 @@ eq "  ... and no record/holdings write" 0 "$(holdings_adds)"
 report '{"event":"progress","unit":"alpha","report":"checkpoint"}'
 eq "  ... progress the same" "progress 12 alpha 0" "${OUT% sealed:*} $(holdings_adds)"
 
+# Each timed case allows MARGIN seconds past its deadline for the stop, the
+# TERM/KILL grace and the exit, which a loaded host can stretch past 2 s
+# (shirabe#1724). FIRST_DEADLINE is for a case whose first call is the slow
+# one. A case that reaches its slow call after other reads, which a loaded host
+# can take 3 s over, gets LATE_DEADLINE (shirabe#1705, shirabe#1872).
+MARGIN=5 FIRST_DEADLINE=3 LATE_DEADLINE=10
 seed
 BEFORE=$(cat "$KOTO_STORE/context/$S/record/holdings")
 rm -f "$KOTO_STORE/context/$S/coord/report.json"
+# SLOW stays past LATE_DEADLINE + MARGIN, so a write left running fails the case.
 SLOW=20
 rm -f "$KOTO_STORE/add-delay.pid"
+# The reads before the write take time on a loaded host: the coord/report.json
+# add, written before the pushed-head write, is held until 3 s after the case
+# starts, so the write is reached a few seconds into the script's clock.
+HOLD_UNTIL=$(($(date +%s) + 3))
 START=$SECONDS
-KOTO_ADD_DELAY="record/holdings:$SLOW" REPORT_FACTS_DEADLINE=3 report '{"event":"report","unit":"alpha"}'
+KOTO_ADD_UNTIL="coord/report.json:$HOLD_UNTIL" KOTO_ADD_DELAY="record/holdings:$SLOW" REPORT_FACTS_DEADLINE=$LATE_DEADLINE \
+    report '{"event":"report","unit":"alpha"}'
 TOOK=$((SECONDS - START))
 eq "a slow write: the same verdict and exit code" "holding 12 alpha 0" "${OUT% sealed:*} $RC"
-[ "$TOOK" -le 5 ] && ok "  ... the action returns within the deadline and a small margin (${TOOK} s)" \
-    || bad "  ... the action returns within the deadline and a small margin" "${TOOK} s"
+[ "$TOOK" -le $((LATE_DEADLINE + MARGIN)) ] && ok "  ... the action returns within its deadline plus a small margin (${TOOK} s)" \
+    || bad "  ... the action returns within its deadline plus a small margin" "${TOOK} s"
 log_to "$S" wait report_facts
 bash "$CL" check --session "$S" --state report_facts --sealed "$OUT" --any-visit && ok "  ... the token is sealed" || bad "  ... the token is sealed"
 log_to "$S" report_facts wait
 [ -s "$KOTO_STORE/context/$S/coord/report.json" ] && ok "  ... coord/report.json is written" || bad "  ... coord/report.json is written"
 eq "  ... record/holdings is unchanged" "$BEFORE" "$(cat "$KOTO_STORE/context/$S/record/holdings")"
-grep -qF "alpha's pushed head $SHA_HEAD wasn't kept: the write took longer than the 3 s the action allows; it's tried again on the holding's next visit" "$T/err" \
+grep -qF "alpha's pushed head $SHA_HEAD wasn't kept: the write took longer than the $LATE_DEADLINE s the action allows; it's tried again on the holding's next visit" "$T/err" \
     && ok "  ... and stderr names the head the stopped write didn't keep" \
     || bad "  ... and stderr names the head the stopped write didn't keep" "$(cat "$T/err")"
 eq "  ... with nothing else on stderr" 1 "$(wc -l < "$T/err" | tr -d ' ')"
@@ -405,15 +459,13 @@ eq "a deadline that isn't whole seconds is a usage error" 64 "$RC"
 echo "== the reads and the coord/report.json add bounded by the deadline (shirabe#1531) =="
 # Every backend call before the verdict is stopped at the deadline, so the
 # action exits 2 (a failed read, never a verdict) before koto's kill. Each
-# case times the script alone and allows MARGIN seconds past the deadline for
-# the stop, the TERM/KILL grace and the exit, which a loaded host can stretch
-# past 2 s (shirabe#1724); SLOW stays past the bound, so a call left running
-# still fails it. With KOTO_CALL_DELAY every call is slow from the first, and
-# a deadline the earlier work spent refuses the read with the same text, so
-# FIRST_DEADLINE can be short. A slowed call after other reads needs those
-# reads done first, which a loaded host can take 3 s over, so those cases
-# give them LATE_DEADLINE, as the slow write does (shirabe#1705).
-MARGIN=5 FIRST_DEADLINE=3 LATE_DEADLINE=10
+# case times the script alone and allows MARGIN seconds past the deadline, as
+# the slow write does (MARGIN, FIRST_DEADLINE and LATE_DEADLINE are set there);
+# SLOW stays past the bound, so a call left running still fails it. With
+# KOTO_CALL_DELAY every call is slow from the first, and a deadline the earlier
+# work spent refuses the read with the same text, so FIRST_DEADLINE can be
+# short. A slowed call after other reads needs those reads done first, so
+# those cases give them LATE_DEADLINE, as the slow write does.
 seed
 rm -f "$KOTO_STORE/context/$S/coord/report.json"
 KOTO_CALL_DELAY=$SLOW REPORT_FACTS_DEADLINE=$FIRST_DEADLINE report '{"event":"report","unit":"alpha"}'

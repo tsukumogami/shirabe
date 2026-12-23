@@ -14,9 +14,10 @@
 # Usage:
 #   skill-session.sh name <skill> <topic>
 #   skill-session.sh open <skill> <topic> [--dispatched-by <dispatcher>]
+#                         [--koto-leg=<request-id>:<leg>]
 #   skill-session.sh status <session>
 #   skill-session.sh has-work <skill> <topic>
-#   skill-session.sh close <session> <done|abandoned>
+#   skill-session.sh close <session> <done|abandoned> [--outcome <o>] [--artifact <a>] [--version <v>] [--reason <r>]
 #   skill-session.sh dispatch write <parent> <topic> <child> <fresh-chain|revise> [--no-suppress]
 #   skill-session.sh dispatch read <child> <topic>
 #   skill-session.sh dispatch clear <parent> <topic>
@@ -89,6 +90,26 @@
 #             link step below, after the lines above. Without the flag no link
 #             is written and open behaves as it always has. A refused or
 #             failed open links nothing.
+#             With --koto-leg=<request-id>:<leg> (or --koto-leg <value>, at
+#             most once), the open binds the session to that request leg, as
+#             scope-open.sh and work-on-open.sh do: koto-open.sh passes it to
+#             `koto init --attach-live`, which self-attaches a new or live
+#             session, and its leg=<compact JSON> line is printed after the
+#             open's. Before any koto call the value must be
+#             <request-id>:<leg> in koto's grammars (request
+#             ^[a-z0-9_][a-z0-9_-]{0,63}$, leg ^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$),
+#             and the leg must be the one <skill>'s row in
+#             skills/coordinate/references/entry-points.tsv names; anything
+#             else is a usage error naming the leg the skill answers (or that
+#             it answers none), and nothing is opened or bound. The leg name,
+#             not the template, keeps entry points apart: /explore, /decision
+#             and /release all run skill-session.md, and koto still checks the
+#             template against the ones the leg admits. A table that can't be
+#             read prints failed=entry_points_unreadable, exit 1. A bound
+#             open also writes key session/leg (the value), which tells
+#             scripts/skill-result.sh whose result rules the close must meet.
+#             Without the flag no leg is bound and open behaves as it always
+#             has. Every open passes the template's PLUGIN_ROOT variable.
 #
 #   the link step (open --dispatched-by, adopt)
 #             runs `koto session link <session> --dispatched-by <dispatcher>`,
@@ -113,7 +134,30 @@
 #
 #   has-work  exit 0 when <skill>-<topic> is live, its session/branch equals
 #             the current branch, and it holds a key under work/; exit 1
-#             otherwise. Prints nothing.
+#             otherwise. Prints nothing on either. When koto refuses the
+#             status read or the session/branch read (see the reply table
+#             below), exit 7: koto's reply line on stdout, unchanged, and one
+#             stderr line naming <skill>-<topic>.
+#
+#   the reply table (status, has-work, dispatch read, adopt)
+#             koto's replies are read by exit code and `code` first, its text
+#             only where no code tells (tsukumogami/shirabe#1792):
+#               exit 0, a status object       live, finished, or absent when
+#                                             "removed": true
+#               exit 2, error exactly "workflow '<session>' not found", no code
+#                                             absent, the only not-found reply
+#               any other exit 2, including a "not found" inside another error
+#                 or the exact text with a code          a refusal
+#               exit 3, code session_lookup_failed       a refusal
+#               anything else, among them exit 3 with another code or none
+#                 and an exit 0 that isn't a status      cannot tell
+#             status answers a refusal or cannot-tell with exit 4. has-work
+#             answers a refusal with exit 7 and cannot-tell with exit 4; its
+#             session/branch read is a refusal on exit 2, or exit 3 with code
+#             session_lookup_failed, and its key list stays 4 on any failure.
+#             dispatch read and adopt read a parent as below; the session
+#             adopt reads for itself is absent, live or finished as status
+#             reads it, and exit 4 otherwise.
 #
 #   close     a live session from the store template gets
 #             `koto next <session> --no-cleanup --with-data {"close":<v>}`.
@@ -121,6 +165,17 @@
 #             finished or absent session is left alone: closed=noop and
 #             status=finished|absent. A live session from another template
 #             is refused (refused=not_store_session).
+#             --outcome, --artifact, --version and --reason (each at most
+#             once, with a value) are the leg result (shirabe#2680): before
+#             the tick they're written as keys result/outcome, result/artifact,
+#             result/version and result/reason, with result/close=<v>, and a
+#             field left off is removed, so nothing from a refused close
+#             lingers. Both terminals promote the four onto a bound leg. The
+#             template's leg_result_fields gate (scripts/skill-result.sh) checks
+#             them against the skill's rules; a result that breaks one leaves
+#             the session open and prints refused=leg_result_fields and one
+#             finding=<rule>: <message> line per broken rule, exit 3. Without
+#             the flags nothing is written, which a session with no leg needs.
 #
 #   dispatch write   stores key chain/dispatch in <parent>-<topic>, which must
 #             be live, as exactly three lines:
@@ -133,24 +188,26 @@
 #             Prints dispatched=<child>.
 #
 #   dispatch read    checks scope-<topic> and charter-<topic>. A parent session
-#             that is absent or finished, whose session/branch is missing or
-#             differs from the current branch, with no chain/dispatch, or
-#             whose value fails re-validation (exactly the three lines above;
-#             child in the closed set of children; the other two fields in
-#             their sets) or names another child, is no match. On one match:
+#             that is absent, finished or not a parent here, whose
+#             session/branch is missing or differs from the current branch,
+#             with no chain/dispatch, or whose value fails re-validation
+#             (exactly the three lines above; child in the closed set of
+#             children; the other two fields in their sets) or names another
+#             child, is no match. On one match:
 #               parent=<parent>-<topic>
 #               child=<child>
 #               suppress_status_aware_prompt=true|false
 #               rationale=fresh-chain|revise
 #             No match: no output, exit 0. Two matches: no output, exit 3,
-#             both session names on stderr. A parent koto reports as having
-#             no copy on this host and none under this directory's prefix is
-#             absent, even when koto can't list the other directories'
-#             prefixes: the parent that dispatched this child ran `dispatch
-#             write` from this checkout. Any other answer koto gives that is
-#             neither a state nor not found, among them koto not telling
-#             whether this directory's prefix holds the parent, exits 4 with
-#             the parent's name and koto's reason on stderr.
+#             both session names on stderr. A parent is not a parent here, and
+#             never absent, on two of koto's refusals: exit 3 with code
+#             session_lookup_failed, read by its code alone whatever its text,
+#             and an exit 2 saying it has no copy on this host and none under
+#             this directory's prefix (koto up to 0.37.0). The parent that
+#             dispatched this child ran `dispatch write` from this checkout, so
+#             koto can read it here. Any other answer that is neither a state
+#             nor koto's exact not-found reply exits 4 with the parent's name
+#             and koto's reason on stderr.
 #
 #   dispatch clear   removes chain/dispatch from <parent>-<topic>; idempotent.
 #             Prints cleared=<parent>-<topic> (or cleared=absent when there is
@@ -233,7 +290,8 @@
 #
 # Exit codes:
 #   0    success; has-work: there is work
-#   1    has-work: no work; otherwise a koto operation failed (ingest: at
+#   1    has-work: no work; open --koto-leg: entry-points.tsv unreadable;
+#        otherwise a koto operation failed (ingest: at
 #        least one add failed; close-children: at least one close failed;
 #        import: a name koto did not import, or a shipped template the
 #        execute or deliver set compiles first did not compile)
@@ -241,12 +299,17 @@
 #        a session not in the state the subcommand needs, a path that fails
 #        the scratch checks, a key outside work/ and research/
 #   3    dispatch read / adopt: two parent sessions match; import: no
-#        session of the set exists at the source
+#        session of the set exists at the source; close: the leg result
+#        broke its skill's rules (refused=leg_result_fields)
 #   4    cannot tell: koto answered something other than a session's state
-#        (status, has-work, dispatch read, adopt, close-children)
+#        (status, has-work, dispatch read, adopt, close-children); for every
+#        subcommand but has-work, a refusal too
 #   5    refused=branch_mismatch: the session belongs to another branch
 #   6    refused=no_branch: HEAD is not on a branch, or not in a git work tree
-#   64   usage error; no koto call was made
+#   7    has-work: koto refused the status or session/branch read; its reply
+#        line is on stdout
+#   64   usage error, a --koto-leg the skill doesn't answer among them; no
+#        koto call was made
 #   69   failed=koto_below_floor: koto is older than shirabe's floor;
 #        import: failed=koto_no_import, the installed koto has no
 #        `session import`
@@ -282,6 +345,11 @@ RE_SKILL='^[a-z][a-z-]*$'
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_SESSION='^[a-z][a-z-]*-[a-z0-9][a-z0-9-]*$'
 RE_COMPONENT='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+# koto's request id and leg name grammars, as scripts/koto-open.sh checks them.
+RE_LEG_REQ='^[a-z0-9_][a-z0-9_-]{0,63}$'
+RE_LEG_NAME='^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$'
+# The leg each entry point answers, and the templates its leg admits.
+ENTRY_POINTS="$PLUGIN_ROOT/skills/coordinate/references/entry-points.tsv"
 
 PARENTS="scope charter"
 ALL_CHILDREN="brief prd design plan vision strategy roadmap"
@@ -500,8 +568,18 @@ check_area() {
 # --- koto reads ----------------------------------------------------------------
 
 # session_state <session> -- set SSTATE to absent, live or finished. Returns 4
-# when koto's answer is neither a state nor "not found". `koto status` reads
-# only; nothing here ticks.
+# when koto's answer is neither a state nor its exact not-found reply. `koto
+# status` reads only; nothing here ticks.
+#
+# koto's replies are read by exit code and `code` first (tsukumogami/shirabe#1792):
+#   exit 0, a status object       live, finished, or absent when "removed": true
+#   exit 2, last JSON object line with no `code` and `error` exactly
+#           "workflow '<session>' not found"                  absent
+#   any other exit 2              a refusal: return 4, SREFUSED=1
+#   exit 3, code session_lookup_failed                        a refusal, the same
+#   anything else                 return 4, SREFUSED=0
+# A "not found" inside another error, or the exact text with a `code`, is not
+# the not-found reply.
 #
 # A session koto removed at its terminal is absent. A koto that keeps finished
 # records (tsukumogami/koto#355) answers for one from the record: exit 0,
@@ -511,28 +589,36 @@ check_area() {
 #
 # On return 4, SERR holds koto's reason: the error text of its answer, or the
 # exit code when the answer carries none. SRC and SOUT keep koto's exit code and
-# stdout for a caller that reads more of the answer (parent_state).
-SSTATE=""; SERR=""; SRC=0; SOUT=""
+# stdout for a caller that reads more of the answer (parent_state, has-work).
+SSTATE=""; SERR=""; SRC=0; SOUT=""; SREFUSED=0
 session_state() {
-    local out rc=0 term
-    SSTATE=""; SERR=""
+    local out rc=0 term nf
+    SSTATE=""; SERR=""; SREFUSED=0
     out=$("$KOTO" status "$1" 2>/dev/null) || rc=$?
     SRC="$rc"; SOUT="$out"
-    if [ "$rc" -eq 0 ]; then
-        term=$(printf '%s' "$out" | jq -r 'if type != "object" then "" elif .removed == true then "removed" elif has("is_terminal") then (.is_terminal | tostring) else "" end' 2>/dev/null) || term=""
-        case "$term" in
-            removed) SSTATE=absent; return 0 ;;
-            true) SSTATE=finished; return 0 ;;
-            false) SSTATE=live; return 0 ;;
-        esac
-        SERR=$(koto_reason "$out" "$rc")
-        return 4
-    fi
-    if [ "$rc" -eq 2 ]; then
-        case "$out" in
-            *"not found"*) SSTATE=absent; return 0 ;;
-        esac
-    fi
+    case "$rc" in
+        0)
+            term=$(printf '%s' "$out" | jq -r 'if type != "object" then "" elif .removed == true then "removed" elif has("is_terminal") then (.is_terminal | tostring) else "" end' 2>/dev/null) || term=""
+            case "$term" in
+                removed) SSTATE=absent; return 0 ;;
+                true) SSTATE=finished; return 0 ;;
+                false) SSTATE=live; return 0 ;;
+            esac
+            ;;
+        2)
+            nf=$(printf '%s\n' "$out" | jq -R -r --arg want "workflow '$1' not found" 'fromjson? | select(type == "object") | if (has("code") | not) and .error == $want then "yes" else "no" end' 2>/dev/null | tail -n 1) || nf=""
+            if [ "$nf" = yes ]; then
+                SSTATE=absent
+                return 0
+            fi
+            SREFUSED=1
+            ;;
+        3)
+            if [ "$(koto_code "$out")" = session_lookup_failed ]; then
+                SREFUSED=1
+            fi
+            ;;
+    esac
     SERR=$(koto_reason "$out" "$rc")
     return 4
 }
@@ -548,32 +634,34 @@ koto_reason() {
 }
 
 # parent_state <session> -- session_state for a parent dispatch_match checks,
-# which also reads as absent a session koto reports as having no copy on this
-# host and none under this directory's prefix, whether or not another
-# directory's prefix holds it or could be listed (tsukumogami/shirabe#1637). A
-# parent dispatches its child by running `dispatch write` from this checkout,
-# which leaves its copy here, so a session with no copy here is not this child's
-# parent. Any other answer session_state can't place still returns 4, among
-# them koto not telling whether this directory's prefix holds the session.
-#
-# koto up to 0.37.0 gives that answer with exit 2. From 0.37.1 a lookup that
-# couldn't finish refuses with exit 3 and code session_lookup_failed
-# (tsukumogami/koto#670, tsukumogami/shirabe#1764); its text keeps the same
-# words when only other directories' prefixes failed, and says koto can't tell
-# whether this directory's prefix holds the session when that one failed, which
-# stays 4.
+# which also sets SSTATE=not_parent_here, "not a parent here", for two of
+# koto's refusals (tsukumogami/shirabe#1637, tsukumogami/shirabe#1792):
+#   exit 3 with code session_lookup_failed, read by its code alone, whatever
+#     its text (koto 0.37.1 on, tsukumogami/koto#670, tsukumogami/shirabe#1764);
+#   exit 2 whose stdout says the session has no copy on this host and none
+#     under this directory's prefix (koto up to 0.37.0).
+# A parent dispatches its child by running `dispatch write` from this checkout,
+# which leaves its copy here and keeps it readable, so a session koto can't
+# read here is not this child's parent. Such a session is never absent: only
+# koto's exact not-found reply is. Any other answer session_state can't place
+# still returns 4.
 PARENT_NO_COPY_HERE="has no copy on this host and the bucket holds none under this directory's prefix"
 parent_state() {
     session_state "$1" && return 0
     case "$SRC" in
-        2) ;;
-        3) [ "$(koto_code "$SOUT")" = session_lookup_failed ] || return 4 ;;
+        3)
+            [ "$(koto_code "$SOUT")" = session_lookup_failed ] || return 4
+            ;;
+        2)
+            case "$SOUT" in
+                *"$PARENT_NO_COPY_HERE"*) ;;
+                *) return 4 ;;
+            esac
+            ;;
         *) return 4 ;;
     esac
-    case "$SOUT" in
-        *"$PARENT_NO_COPY_HERE"*) SSTATE=absent; SERR=""; return 0 ;;
-    esac
-    return 4
+    SSTATE=not_parent_here; SERR=""
+    return 0
 }
 
 # koto_code <stdout> -- print the `code` of koto's answer: the last stdout line
@@ -583,12 +671,15 @@ koto_code() {
 }
 
 # kget <session> <key> -- set KVAL to the key's exact bytes. Returns 0 when
-# read, 1 when the key is absent, 4 when koto's answer is anything else.
-KVAL=""
+# read, 1 when the key is absent, 4 when koto's answer is anything else. KRC and
+# KOUT keep the exit code and stdout of `context exists`, for a caller that
+# tells a refusal from another answer (has-work).
+KVAL=""; KRC=0; KOUT=""
 kget() {
     local rc=0 out
     KVAL=""
-    "$KOTO" context exists "$1" "$2" >/dev/null 2>&1 || rc=$?
+    KOUT=$("$KOTO" context exists "$1" "$2" 2>/dev/null) || rc=$?
+    KRC="$rc"
     case "$rc" in
         0) ;;
         1) return 1 ;;
@@ -629,22 +720,74 @@ cmd_name() {
 
 # --- open ------------------------------------------------------------------------
 
-cmd_open() {
-    local skill topic s dir out rc first line dispatcher=""
-    if [ "$#" -eq 4 ] && [ "$3" = "--dispatched-by" ]; then
-        dispatcher="$4"
-    elif [ "$#" -ne 2 ]; then
-        usage "open takes <skill> <topic> [--dispatched-by <dispatcher>]"
+# entry_leg <skill>: set ELEG to the leg <skill>'s row in entry-points.tsv
+# names (`-` for a row with no leg, empty for a skill with no row). Returns 1
+# when the table can't be read.
+entry_leg() {
+    ELEG=""
+    [ -f "$ENTRY_POINTS" ] && [ -r "$ENTRY_POINTS" ] || return 1
+    ELEG=$(awk -F '\t' -v s="$1" '$1 == s { print $2; exit }' "$ENTRY_POINTS") || return 1
+    return 0
+}
+
+# check_leg <skill> <value>: refuse, before any koto call, a --koto-leg value
+# that isn't <request-id>:<leg> in koto's grammars, and a leg other than the
+# one entry-points.tsv names for <skill>. The leg name keeps entry points
+# apart where their template can't: explore, decision and release all run
+# skill-session.md.
+check_leg() {
+    local skill=$1 v=$2 req leg
+    case "$v" in
+        *:*) ;;
+        *) usage "--koto-leg must be <request-id>:<leg>" ;;
+    esac
+    req=${v%%:*}
+    leg=${v#*:}
+    [[ "$req" =~ $RE_LEG_REQ ]] || usage "--koto-leg request id must match $RE_LEG_REQ"
+    [[ "$leg" =~ $RE_LEG_NAME ]] || usage "--koto-leg leg name must match $RE_LEG_NAME"
+    if ! entry_leg "$skill"; then
+        printf 'failed=entry_points_unreadable\n'
+        say "cannot read $ENTRY_POINTS, so the leg $skill answers is unknown; nothing was opened"
+        exit 1
     fi
+    case "$ELEG" in
+        "$leg") ;;
+        ''|-) usage "/shirabe:$skill answers no request leg, so it can't bind leg $leg" ;;
+        *) usage "/shirabe:$skill answers leg $ELEG, not $leg" ;;
+    esac
+}
+
+cmd_open() {
+    local skill topic s dir out rc first line dispatcher="" have_disp=0 kleg="" have_leg=0
+    [ "$#" -ge 2 ] || usage "open takes <skill> <topic> [--dispatched-by <dispatcher>] [--koto-leg=<request-id>:<leg>]"
     skill="$1"; topic="$2"
+    shift 2
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --dispatched-by)
+                [ "$have_disp" -eq 0 ] || usage "--dispatched-by may be given at most once"
+                [ "$#" -ge 2 ] || usage "--dispatched-by needs <dispatcher>"
+                dispatcher="$2"; have_disp=1; shift ;;
+            --koto-leg)
+                [ "$have_leg" -eq 0 ] || usage "--koto-leg may be given at most once"
+                [ "$#" -ge 2 ] || usage "--koto-leg needs <request-id>:<leg>"
+                kleg="$2"; have_leg=1; shift ;;
+            --koto-leg=*)
+                [ "$have_leg" -eq 0 ] || usage "--koto-leg may be given at most once"
+                kleg="${1#--koto-leg=}"; have_leg=1 ;;
+            *) usage "open takes <skill> <topic> [--dispatched-by <dispatcher>] [--koto-leg=<request-id>:<leg>]" ;;
+        esac
+        shift
+    done
     check_skill "$skill"
     check_topic "$topic"
     s="$skill-$topic"
-    if [ "$#" -eq 4 ]; then
+    if [ "$have_disp" -eq 1 ]; then
         dl_valid_dispatcher "$dispatcher" \
             || usage "--dispatched-by must name a koto session: ^[A-Za-z0-9][A-Za-z0-9._-]*\$, at most 200 bytes"
         [ "$dispatcher" != "$s" ] || usage "--dispatched-by names $s itself; a session is not its own dispatcher"
     fi
+    [ "$have_leg" -eq 0 ] || check_leg "$skill" "$kleg"
     need_tools
     if ! KOTO_BIN="$KOTO" "$BASH_BIN" "$FLOOR_CHECK" >&2; then
         printf 'failed=koto_below_floor\n'
@@ -668,9 +811,13 @@ cmd_open() {
         say "could not allocate a private directory for the args file"
         exit 1
     fi
-    printf '[]\n' >"$dir/args.json"
+    # PLUGIN_ROOT is the template's one variable, rebind: its leg_result_fields
+    # gate runs scripts/skill-result.sh from it (shirabe#2680).
+    jq -n -c --arg p "$PLUGIN_ROOT" '[["PLUGIN_ROOT", $p]]' >"$dir/args.json"
     rc=0
-    out=$(KOTO_BIN="$KOTO" "$BASH_BIN" "$KOTO_OPEN" "$s" "$TEMPLATE" "$dir/args.json" --attach-live --replace-terminal) || rc=$?
+    set -- "$s" "$TEMPLATE" "$dir/args.json" --attach-live --replace-terminal
+    [ "$have_leg" -eq 0 ] || set -- "$@" --koto-leg "$kleg"
+    out=$(KOTO_BIN="$KOTO" "$BASH_BIN" "$KOTO_OPEN" "$@") || rc=$?
     # koto-open.sh removes the args file and the directory it allocated; this
     # covers a koto-open that died before its own cleanup ran.
     [ -d "$dir" ] && rm -rf -- "$dir"
@@ -729,11 +876,22 @@ cmd_open() {
             ;;
     esac
 
+    # A bound leg names the skill whose result rules skill-result.sh applies
+    # at the close; written on every open that carries the flag, so a reopen
+    # under a new request records that request. An open without the flag
+    # leaves the key alone: the session is still bound to its leg in koto, and
+    # its close still owes that leg's result.
+    if [ "$have_leg" -eq 1 ] && ! kput "$s" session/leg "$kleg"; then
+        printf 'session=%s\n' "$s"
+        printf 'failed=koto_error\n'
+        say "could not write session/leg into $s"
+        exit 1
+    fi
     printf 'session=%s\n' "$s"
     printf '%s\n' "$first"
     printf '%s\n' "$out" | while IFS= read -r line; do
         case "$line" in
-            replaced_state=*|replaced_result=*|moved_to=*|moved_reason=*) printf '%s\n' "$line" ;;
+            replaced_state=*|replaced_result=*|moved_to=*|moved_reason=*|leg=*) printf '%s\n' "$line" ;;
         esac
     done
     # A failed link has printed its warning and recorded it; the open stands.
@@ -763,7 +921,15 @@ cmd_has_work() {
     check_topic "$2"
     s="$1-$2"
     need_tools
-    session_state "$s" || { say "cannot tell the state of $s"; exit 4; }
+    if ! session_state "$s"; then
+        if [ "$SREFUSED" -eq 1 ]; then
+            [ -z "$SOUT" ] || printf '%s\n' "$SOUT"
+            say "koto refused to report the state of $s"
+            exit 7
+        fi
+        say "cannot tell the state of $s"
+        exit 4
+    fi
     [ "$SSTATE" = "live" ] || exit 1
     current_branch || exit 1
     rc=0
@@ -771,8 +937,13 @@ cmd_has_work() {
     case "$rc" in
         0) [ "$KVAL" = "$BRANCH" ] || exit 1 ;;
         1) exit 1 ;;
-        *) say "cannot read session/branch from $s"; exit 4 ;;
     esac
+    if [ "$KRC" -eq 2 ] || { [ "$KRC" -eq 3 ] && [ "$(koto_code "$KOUT")" = session_lookup_failed ]; }; then
+        [ -z "$KOUT" ] || printf '%s\n' "$KOUT"
+        say "koto refused to read session/branch from $s"
+        exit 7
+    fi
+    [ "$rc" -eq 0 ] || { say "cannot read session/branch from $s"; exit 4; }
     list=$("$KOTO" context list "$s" 2>/dev/null) || { say "cannot list the keys of $s"; exit 4; }
     rc=0
     printf '%s' "$list" | jq -e 'type == "array" and any(.[]; type == "string" and startswith("work/"))' >/dev/null 2>&1 || rc=$?
@@ -808,6 +979,16 @@ close_session() {
         say "koto refused the close tick of $s"
         return 1
     fi
+    # A leg result that breaks its skill's rules fails the leg_result_fields gate,
+    # which matches no close edge: the tick succeeds and the session stays at
+    # open (shirabe#2680). Print the gate's findings, which say what to fix.
+    if [ "$(printf '%s' "$TICK_OUT" | jq -r '.state // ""' 2>/dev/null)" = open ]; then
+        printf 'refused=leg_result_fields\n'
+        printf '%s' "$TICK_OUT" | jq -r '.blocking_conditions[]? | select(.name == "leg_result_fields")
+            | .failure.findings[]? | "finding=" + (.rule_id // "") + ": " + (.message // "")' 2>/dev/null
+        say "the leg result of $s breaks its skill's rules; fix the fields above and close again"
+        return 3
+    fi
     retention=$(printf '%s' "$TICK_OUT" | jq -c '.retention // null' 2>/dev/null) || retention="null"
     if [ "$(printf '%s' "$TICK_OUT" | jq -r '.retention.retained // false' 2>/dev/null)" != "true" ]; then
         printf 'failed=koto_error\nretention=%s\n' "$retention"
@@ -819,15 +1000,73 @@ close_session() {
 }
 
 cmd_close() {
-    local rc=0
-    [ "$#" -eq 2 ] || usage "close takes <session> <done|abandoned>"
-    check_session "$1"
-    case "$2" in
+    local rc=0 s v f k val have_result=0 outcome="" artifact="" version="" reason=""
+    [ "$#" -ge 2 ] || usage "close takes <session> <done|abandoned> [--outcome <o>] [--artifact <a>] [--version <v>] [--reason <r>]"
+    s="$1" v="$2"
+    shift 2
+    check_session "$s"
+    case "$v" in
         done|abandoned) ;;
         *) usage "close value must be done or abandoned" ;;
     esac
+    # The leg result (shirabe#2680): each flag at most once, each value
+    # given. They're written as result/* keys before the tick, and the
+    # template's leg_result_fields gate checks them (scripts/skill-result.sh).
+    local seen=" "
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --outcome|--artifact|--version|--reason)
+                f="${1#--}"
+                [ "$#" -ge 2 ] && [ -n "$2" ] || usage "$1 needs a value"
+                case "$seen" in *" $f "*) usage "$1 given more than once" ;; esac
+                seen="$seen$f "
+                case "$f" in
+                    outcome) outcome="$2" ;;
+                    artifact) artifact="$2" ;;
+                    version) version="$2" ;;
+                    reason) reason="$2" ;;
+                esac
+                have_result=1
+                shift 2
+                ;;
+            *) usage "close takes no option $1" ;;
+        esac
+    done
     need_tools
-    close_session "$1" "$2" || rc=$?
+    # An absent or finished session closes as a no-op (close_session), so
+    # there is nothing to write into.
+    if [ "$have_result" -eq 1 ]; then
+        session_state "$s" || { say "cannot tell the state of $s"; exit 4; }
+        case "$SSTATE" in absent|finished) have_result=0 ;; esac
+    fi
+    if [ "$have_result" -eq 1 ]; then
+        # Every key is rewritten, an unset field removed, so a field left
+        # over from a refused close never reaches the terminal.
+        for k in close outcome artifact version reason; do
+            case "$k" in
+                close) val="$v" ;;
+                outcome) val="$outcome" ;;
+                artifact) val="$artifact" ;;
+                version) val="$version" ;;
+                reason) val="$reason" ;;
+            esac
+            if [ -n "$val" ]; then
+                kput "$s" "result/$k" "$val" || { printf 'failed=koto_error\n'; say "could not write result/$k into $s"; exit 1; }
+            else
+                rc=0
+                "$KOTO" context exists "$s" "result/$k" >/dev/null 2>&1 || rc=$?
+                case "$rc" in
+                    0) kremove "$s" "result/$k" || { printf 'failed=koto_error\n'; say "could not remove result/$k from $s"; exit 1; } ;;
+                    1) ;;
+                    *) printf 'failed=koto_error\n'; say "could not read result/$k from $s"; exit 4 ;;
+                esac
+            fi
+        done
+        # The loop above leaves the last key's `context exists` code in rc;
+        # the exit status is close_session's alone.
+        rc=0
+    fi
+    close_session "$s" "$v" || rc=$?
     exit "$rc"
 }
 

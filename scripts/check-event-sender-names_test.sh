@@ -9,7 +9,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 CHECK="$HERE/check-event-sender-names.sh"
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH"; exit 0; }
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH"
 
 PASS=0
 FAIL=0

@@ -48,10 +48,13 @@ name: Lifecycle Check
 # every chain in the tree regardless of which docs the diff touches.
 #
 # Under `posture: auto`, DRAFT PRs run in draft posture and pass against mid-PR
-# chain states; READY PRs run in ready posture and require single-pr chains
-# to be at their terminal (PLAN deleted, BRIEF/PRD Done, DESIGN
-# Current). See docs/briefs/BRIEF-lifecycle-draft-ready-discipline.md
-# for the DRAFT-vs-READY discipline.
+# chain states; READY PRs run in ready posture and fail while a single-pr
+# chain's PLAN is still present. Once the PLAN is deleted, the check reports a
+# DESIGN still at Planned that no PLAN names as L12, a notice that never fails
+# the job. It doesn't verify that the PRD is Done or that the DESIGN is
+# Current; those transitions belong to the finalization that deletes the PLAN.
+# See docs/briefs/BRIEF-lifecycle-draft-ready-discipline.md for the
+# DRAFT-vs-READY discipline.
 #
 # A second job, setup-script-copy, runs beside the lifecycle check: it fails
 # when the caller's scripts/setup/shirabe-pre-commit.sh differs from the
@@ -162,7 +165,7 @@ jobs:
         # runner. Later steps run `shirabe` through PATH, which $GITHUB_PATH
         # extends from the next step on; don't call it by an absolute path.
         run: |
-          cargo build --release --bin shirabe --manifest-path .shirabe-src/Cargo.toml
+          cargo build --release --locked --bin shirabe --manifest-path .shirabe-src/Cargo.toml
           install -D -m 0755 .shirabe-src/target/release/shirabe "$RUNNER_TEMP/bin/shirabe"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
@@ -193,6 +196,9 @@ jobs:
         # never on a draft PR whose cascade is legitimately mid-flight; a
         # caller on `posture: draft` gives the guard up for good. See
         # docs/guides/execute-friction.md (The finalization-not-done guard).
+        # What the guard sees ends with the PLAN: after it is deleted, a DESIGN
+        # left at Planned shows up only as an L12 notice (exit unchanged), and
+        # a PRD short of Done or a DESIGN short of Current isn't checked.
         env:
           POSTURE: ${{ inputs.posture }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}

@@ -12,7 +12,7 @@ description: >-
   knows where the topic stopped. Do NOT use it to write only the documents
   (`/scope`), to run a PLAN that already exists and needs no re-scoping
   (`/execute`), or to fix one known issue (`/work-on`).
-argument-hint: '<topic-slug> [--auto|--interactive] [--no-merge] [--upstream <path>] [--max-rounds=N] [--coordinated|--no-coordinated] [--review-floor=<level>] [--review-ceiling=<level>] [--store github|session] [--koto-leg=<request-id>:deliver]'
+argument-hint: '<topic-slug> [--auto|--interactive] [--no-merge] [--upstream <path>] [--max-rounds=N] [--coordinated|--no-coordinated] [--review-floor=<level>] [--review-ceiling=<level>] [--store github|session] [--koto-leg=<request-id>:deliver] [--fleet=<id>] [--issue=<owner/repo#N>]'
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)
 ---
 
@@ -49,6 +49,8 @@ store is local to a machine; Moving a Run, below, says what survives a move.
 | `--review-floor=<level>`, `--review-ceiling=<level>` | The review-level bound (`light`, `standard` or `full`), forwarded to `/execute` unchanged, which hands it to every `/work-on` run it starts. Without them `/execute` gets neither. |
 | `--store github\|session` | Where a coordinated run keeps its record, forwarded to `/execute` on a coordinated PLAN only, beside the PR `/scope` published, which `/execute` gets as `--coordination-pr`; its setup checks both. A single-pr PLAN gets neither, so `--store` is ignored there. |
 | `--koto-leg=<request-id>:deliver` | Binds this run's `deliver-<topic>` session to a leg of a caller's koto request; see Answering a Caller's Leg. Not forwarded to either child. |
+| `--fleet=<id>` | The fleet a dispatching coordinator runs this session in (32 lowercase hexadecimal characters). `deliver-open.sh` takes it out of the tokens and records it as the session's `fleet_id`; without it the session keeps a replaced run's, or mints one as its fleet's root. A malformed or repeated value exits 2 with a `next=` line before any session opens. Forwarded to `/scope`, so its pull request lands in this fleet's record. With held pull requests on, the run's fleet id, given here or minted, also goes to `/execute` as `--fleet <id>`, so `/execute` goes on in the pull request `/scope` published; with them off, `/execute` is given none. |
+| `--issue=<owner/repo#N>` | The issue the unit is held by, when a coordinator hands this session one. `deliver-open.sh` takes it out of the tokens, checks it against GitHub's owner, repository and number grammar, and records it as the session's `held_issue`; a replaced run's is carried. The scope leg forwards it to `/scope`, whose setup takes the unit by its held pull request. A malformed or repeated value exits 2 with a `next=` line before any session opens. |
 
 koto checks every argument a koto variable can express, not this file: a
 repeated flag, both mode flags, both coordination flags, a malformed topic or
@@ -57,7 +59,14 @@ upstream, a `--max-rounds` outside 1 to 50, a `--review-floor` or
 that isn't `github` or `session` is refused at `koto init` with exit 2 and no
 session. `--koto-leg` is the one exception: `deliver-open.sh`
 checks it before any koto call, because without a well-formed value there is
-no leg to record a refusal on (see Answering a Caller's Leg).
+no leg to record a refusal on (see Answering a Caller's Leg). `--fleet=` is
+checked there too, for the same reason: it is not a koto variable.
+
+At entry `deliver-open.sh` reads the held-pull-request setting once
+(`scripts/held-setting.sh`). When it reads off because the session started
+without it, one line on stderr says held pull requests are off and the run
+goes on; any value other than `on` or `off` exits 2 with a `next=` line
+(`docs/guides/held-pull-request.md`).
 
 `--merge` and the mode belong to one invocation. Nothing is remembered from an
 earlier run: a re-invocation without `--no-merge` merges, and one with it
@@ -179,8 +188,14 @@ nothing else.
 
 ## Running the Workflow
 
-1. **Write the args file.** Split `$ARGUMENTS` into tokens as typed, the topic
-   included, and write them in order as a JSON array of strings to a private
+1. **Write the args file.** Work out the topic first, as
+   `${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md` says: a slug given
+   as the first token is used as typed; otherwise derive a short kebab-case
+   slug from the prompt and, when it points back there, the conversation.
+   Name the slug in the first line of output. The args file's first token is
+   that slug, followed by the flags from `$ARGUMENTS` as typed; free text
+   describing the work stays out of the token list and informs the run
+   instead. Write them in order as a JSON array of strings to a private
    directory outside the work tree:
 
    ```bash
@@ -189,8 +204,9 @@ nothing else.
 
    Write `$ARGS_DIR/args.json` with the Write tool or `jq`, never by pasting
    tokens into a shell command and never with `eval`: a token is data, and the
-   file is the only route by which it reaches koto. If `$ARGUMENTS` holds no
-   topic, ask the author for one and stop instead.
+   file is the only route by which it reaches koto. Ask the author what the
+   work is, and stop, only when neither `$ARGUMENTS` nor the conversation
+   describes any work.
 
 2. **Open the session.**
 
@@ -235,6 +251,53 @@ nothing else.
    there and a subagent cannot reach the author. A scope agent that returns
    with the leg still open takes the same `child_returned: yes` path as a
    `/scope` call that does.
+
+   An `/execute` that returns with its leg still open goes first through
+   `execute_returned`, which koto runs itself
+   (`deliver-execute-leg.sh waiting`). That is the case of a `/deliver <topic>`
+   re-invoked while the execute run still stands at `done_waiting` with a
+   question open: `/execute` opens nothing then, and koto can't bind a leg to
+   a session at a terminal. When the read finds the execute session at
+   `done_waiting` with at least one question still open, the run ends
+   `outcome=waiting` with those questions and `next=/deliver <topic>`, as it
+   would had `/execute` answered the leg itself; the leg stays open and the
+   next `/deliver <topic>` abandons it with the request. Anything else, a
+   failed read included, records the child-absent result as before. The read
+   only sees this machine's store, so a question answered elsewhere and not
+   yet imported still reads as open.
+
+   **Compaction note: write it at the checkpoints below, not on every tick.**
+   A session can be compacted in place at any turn, and the hooks that bring
+   it back read the note its ledger entry names; nothing writes the note for
+   `deliver-<topic>` but this step. Write it on landing at `scope_run`,
+   `execute_run` or `confirm`, the states where the run waits on `/scope`, on
+   `/execute` or on the author. `/execute` writes its own run's note, and so
+   does each `/work-on` child under it; each such call points this session's
+   ledger entry at that run, so after a compaction the hooks would bring back
+   the nested run instead of this one. When `/scope`, the scope agent or
+   `/execute` returns, your first action is this run's note: write it before
+   you read what it left or run `koto next`, so the entry names
+   `deliver-<topic>` again. At every checkpoint, write a few plain lines to
+   `note.md` in a private scratch directory with the Write tool, not a shell
+   heredoc or an `echo` redirect: the state, the next step, and any words
+   from the author you're holding to. Never a token or a secret. Then
+   register it from this checkout, as a command of its own with nothing
+   chained before or after it:
+
+   ```bash
+   "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" note --koto-session deliver-<topic> \
+     --skill "shirabe:deliver <its arguments> ${CLAUDE_PLUGIN_ROOT}/skills/deliver/SKILL.md" \
+     --reasoning <scratch>/note.md
+   ```
+
+   Once it has run, remove `<scratch>/note.md` as a separate step.
+   The nested `/execute` passes this `--skill` line first, ahead of its own
+   (`references/handoff-brief.md`). `note` runs the same secret scan `write`
+   does and refuses a note that trips it (exit 1, naming what matched). A
+   refusal doesn't stop the run: rewrite the note without the flagged text
+   and run `note` once more. If that's refused too, or `note` fails any other
+   way, carry on without a note and say so in your next report.
+   `scripts/compaction-note_test.sh` pins this paragraph.
 
 4. **Report.** When `koto next` answers `"action": "done"`, print the report,
    verbatim, and compose no line of your own:

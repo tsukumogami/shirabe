@@ -59,7 +59,7 @@
 #   1 -- one or more cases failed
 #
 # A missing koto exits 0 with a loud SKIP, matching settled-branch-record_test.sh:
-# the Linux leg of check-execute-scripts.yml installs koto through the project
+# the skill gate's Linux legs (check-skill-gate.yml) install koto through the project
 # tool manifest so the assertions genuinely run, and the macOS leg is the bash
 # 3.2 floor check, where failing on absence would red the leg for a reason that
 # has nothing to do with what it checks.
@@ -239,10 +239,9 @@ fi
 
 skip_engine_cases() {
     echo
-    echo "SKIP: $1 -- the engine-backed cases did not run"
     echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
     [ "$FAIL_COUNT" -eq 0 ] || exit 1
-    exit 0
+    suite_skip "$1 -- the engine-backed cases did not run"
 }
 
 command -v koto >/dev/null 2>&1 || skip_engine_cases "koto not on PATH"
@@ -268,6 +267,8 @@ mkdir -p "$HOME"
 # The merge confirm read polls for up to 20 s by default; no case here needs to
 # wait for a merge to land.
 export MERGE_CONFIRM_WAIT_SECS=0
+# The held pull request setting off: the login match decides ownership.
+export SHIRABE_HELD_PR=off
 
 # --- the fixture the sessions run in ------------------------------------------
 #
@@ -387,7 +388,7 @@ gh_fixture() {
     rm -rf "$GH_FIX"; mkdir -p "$GH_FIX"; : > "$GH_FIX/gh.log"
     echo '{"login":"octo"}' > "$GH_FIX/user.out"
     echo '{"default_branch":"main","allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}' > "$GH_FIX/repo.out"
-    jq -nc --arg url "$PR_URL" '[{url: $url, state: "OPEN", isCrossRepository: false,
+    jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "OPEN", isCrossRepository: false,
         author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
     jq -nc --arg head "$HEAD_SHA" '{state: "OPEN", isDraft: false, mergeStateStatus: "CLEAN",
         reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 1,
@@ -426,6 +427,9 @@ init_orchestrator() {
     # The run identity execute-open.sh mints at the session's birth; the
     # scripts the template runs only read it.
     printf '00112233445566778899aabbccddeeff' | k context add "$s" run_id >/dev/null 2>&1
+    # The fleet the session belongs to (fleet-id.sh): held-own.sh reads its
+    # record, which is empty here, so the login match decides.
+    printf '00112233445566778899aabbccddeeff' | k context add "$s" fleet_id >/dev/null 2>&1
     # The settled branch, as settled_branch_record would record it. The
     # owned-PR lookups on pr_finalization, plan_completion and ci_monitor are
     # non-overridable, so a directed hop out of those states runs them, and
@@ -483,7 +487,7 @@ fi
 # a hop it cannot find in the template, so this list is checked against the real
 # graph on every run -- if a future edit reroutes the pause path, the walk stops
 # short and the assertions below fail rather than silently testing nothing.
-PAUSE_PATH="settled_branch_record drift_facts worktree_sync worktree_discipline_check spawn_and_await pr_finalization paused_for_review"
+PAUSE_PATH="settled_branch_record drift_facts worktree_sync worktree_discipline_check claim_check spawn_and_await pr_finalization paused_for_review"
 
 walk_to_pause() {
     # $1 session name, $2 extra flag for every hop ("" or --no-cleanup)
@@ -576,16 +580,40 @@ fi
 # still carries the result, and the session is gone, which is what the flag
 # exists to prevent.
 
-TO_CI="settled_branch_record drift_facts worktree_sync spawn_and_await pr_finalization plan_completion ci_monitor"
+TO_CI="settled_branch_record drift_facts worktree_sync claim_check spawn_and_await pr_finalization plan_completion ci_monitor"
+
+# A child that only holds context: the step whose counting gate passed at the
+# fixture's HEAD, so ci_monitor's ci_fix_tests_judged lets failing_fixed
+# route, as it does when no CI fix edited a test.
+cat > "$WORKDIR/counted-child.md" <<'EOF'
+---
+name: counted-child
+version: "1.0"
+description: A child session that only holds context.
+initial_state: idle
+states:
+  idle:
+    terminal: true
+---
+
+## idle
+
+Idle.
+EOF
 
 # at_ci_monitor <slug> [MERGE] — a session standing at ci_monitor with the
 # settled branch and the expected head recorded, as the skipped states and the
-# push would have left them.
+# push would have left them, and one child whose counting gate recorded the
+# fixture's HEAD as counted_head. A control case (no --no-cleanup on the
+# deciding tick) removes the child first: koto keeps a parent that still has
+# a child, which is not what the control is about.
 at_ci_monitor() {
     init_orchestrator "$1" "${2:-false}"
     walk "execute-$1" $TO_CI
     printf 'impl/probe' | k context add "execute-$1" settled_branch >/dev/null 2>&1
     printf '%s' "$HEAD_SHA" | k context add "execute-$1" expected_head >/dev/null 2>&1
+    k init "execute-$1.step-1" --template "$WORKDIR/counted-child.md" --parent "execute-$1" >/dev/null 2>&1
+    (cd "$FIXREPO" && git rev-parse HEAD) | k context add "execute-$1.step-1" counted_head >/dev/null 2>&1
     if [ "$(state_of "execute-$1")" != "ci_monitor" ]; then
         echo "FAIL: the walk to ci_monitor stopped at $(state_of "execute-$1")" >&2
         exit 1
@@ -658,7 +686,7 @@ pass_output_gates() {
     done
 }
 init_orchestrator payload-pause false true
-walk execute-payload-pause settled_branch_record drift_facts worktree_sync spawn_and_await pr_finalization
+walk execute-payload-pause settled_branch_record drift_facts worktree_sync claim_check spawn_and_await pr_finalization
 pass_output_gates execute-payload-pause
 decide execute-payload-pause '{"finalization_status":"updated"}' --no-cleanup
 expect_payload "paused_for_review" execute-payload-pause paused_for_review paused-for-review "" ""
@@ -668,7 +696,7 @@ else
     fail "paused_for_review resume: [$(k status execute-payload-pause | jq -r .result.payload.resume)]"
 fi
 init_orchestrator payload-pause-ctl false true
-walk execute-payload-pause-ctl settled_branch_record drift_facts worktree_sync spawn_and_await pr_finalization
+walk execute-payload-pause-ctl settled_branch_record drift_facts worktree_sync claim_check spawn_and_await pr_finalization
 pass_output_gates execute-payload-pause-ctl
 decide execute-payload-pause-ctl '{"finalization_status":"updated"}' ""
 expect_control "paused_for_review" execute-payload-pause-ctl paused-for-review
@@ -711,7 +739,7 @@ expect_control "the DIRTY done_blocked" execute-payload-dirty-ctl ready-awaiting
 gh_fixture merged-elsewhere
 echo '[{"name":"build","bucket":"pass"},{"name":"test (macos-latest)","bucket":"fail"}]' > "$GH_FIX/checks.out"
 at_ci_monitor payload-merged-elsewhere
-jq -nc --arg url "$PR_URL" '[{url: $url, state: "MERGED", isCrossRepository: false,
+jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "MERGED", isCrossRepository: false,
     author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
 jq -nc --arg head "$HEAD_SHA" '{state: "MERGED", isDraft: false, mergeStateStatus: "UNKNOWN",
     reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 1,
@@ -782,7 +810,7 @@ init_orchestrator payload-escalate
 # the directed hops go on from there.
 walk execute-payload-escalate settled_branch_record
 k next execute-payload-escalate --no-cleanup >/dev/null 2>&1
-walk execute-payload-escalate worktree_sync spawn_and_await
+walk execute-payload-escalate worktree_sync claim_check spawn_and_await
 k next execute-payload-escalate --with-data "{\"tasks\":[{\"name\":\"c1\",\"template\":\"$WORKDIR/failing-child.md\"}]}" --no-cleanup >/dev/null 2>&1
 k next execute-payload-escalate.c1 --with-data '{"go":"fail"}' --no-cleanup >/dev/null 2>&1
 k next execute-payload-escalate --no-cleanup >/dev/null 2>&1
@@ -824,6 +852,7 @@ else
 fi
 gh_fixture no-merge-ctl
 at_ci_monitor payload-ready-ctl false
+k session cleanup execute-payload-ready-ctl.step-1 >/dev/null 2>&1
 decide execute-payload-ready-ctl '{"ci_outcome":"pending"}' ""
 expect_control "ready_awaiting_merge" execute-payload-ready-ctl ready-awaiting-merge
 
@@ -848,6 +877,7 @@ fi
 gh_fixture merged-ctl
 at_ci_monitor payload-merged-ctl true
 k next execute-payload-merged-ctl --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+k session cleanup execute-payload-merged-ctl.step-1 >/dev/null 2>&1
 decide execute-payload-merged-ctl '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' ""
 expect_control "merged" execute-payload-merged-ctl merged
 

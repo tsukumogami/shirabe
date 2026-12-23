@@ -6,6 +6,9 @@ shirabe's declarations for `/shirabe:release`, imported by
 ## Release checks
 
 - `scripts/release-eval-check.sh`
+- `scripts/release-koto-reader.sh`
+- `scripts/release-floor-check.sh`
+- `scripts/release-review-rules.sh`
 
 ## Release assets
 
@@ -16,8 +19,30 @@ shirabe's declarations for `/shirabe:release`, imported by
 Run in order once the release is published. The version check stops the
 list before `niwa apply` when the update didn't land the new binary (tsuku
 hasn't seen the release yet, say), so a workspace is never re-applied with the
-old one; `niwa apply` also moves the workspace's Claude plugins to the new
-release.
+old one.
+
+`niwa apply` also re-adds the shirabe plugin marketplace at the new tag.
+Sessions load shirabe from a marketplace pinned to a release tag, so they stay
+on reviewed, released code, and a pinned ref doesn't move on a refresh: each
+instance has to be registered at the newest stable tag again (niwa's form is
+`tsukumogami/shirabe#v<version>`) and its install updated, which niwa does at
+local scope for every instance it applies. The pin stays on a release tag;
+never point the marketplace at a moving ref, which would pull unreleased main
+into every session. The release deliberately runs no `claude plugin
+marketplace add --scope user` of its own: a user-level declaration with
+another source makes Claude Code refuse niwa's per-instance pins.
+
+Claude Code can still refuse the pin, and niwa then only warns. The plugin
+check after it reads `claude plugin list --json` and stops the release unless
+every shirabe install a session in this workspace can load reports the
+released version, naming each one that didn't move. It reads and writes
+nothing else; to retry, fix the cause niwa warned about and run `niwa apply`
+and the check again. niwa moves local-scope installs only, so a user-scope
+install that lagged is updated by whoever owns it. A prerelease is never
+pinned, so for one the check says so and passes without reading anything.
+
+Each command starts in its own shell at the repository root, which is what
+the check's relative path assumes.
 
 - `tsuku update shirabe`: update the installed shirabe to the newest release.
   An `@v<version>` install would pin the recipe source's ref, leaving a second
@@ -26,6 +51,9 @@ release.
   binary on PATH reports the released version.
 - `cd "${RELEASE_WORKSPACE_ROOT:?not in a niwa workspace}" && niwa apply`:
   re-apply every instance of the workspace this repository is in.
+- `scripts/release-plugin-pin-check.sh`: fail unless every shirabe@shirabe
+  install at user scope or under the workspace root reports the released
+  version.
 
 ## The macOS floor run
 
@@ -36,29 +64,129 @@ macOS floor runs that are still queued or running, so a merged change's
 own macOS result is often never reported. The `macos-floor.yml` run is the
 only macOS check after merge.
 
-Before dispatching the release workflow, run every floor suite on the
-commit the release is cut from and wait for the result:
+The `scripts/release-floor-check.sh` check puts a green floor on the commit
+the release is cut from, where the release workflow's required-checks gate
+reads it. When `/release` got `--commit`, that is the full sha in
+`RELEASE_COMMIT`; otherwise it is `HEAD`. The check reads the newest run of
+`macos-floor.yml` recorded on that commit (its `head_sha`) that tested it: a
+scheduled run, or a dispatch titled `macOS floor on <full sha>`. A dispatch
+titled for `main` or for another sha never counts, whatever commit it is
+recorded on. When the commit has no such run, the check dispatches one with
+`ref=<full sha>`, but only while the commit is `origin/main`'s head after a
+fetch: a dispatch records its jobs on main's head at that moment, so for any
+other commit its results would never reach the release commit. On a commit
+behind main's head with no run, the check exits 1 and dispatches nothing;
+release main's head, or wait for a scheduled run on the commit. It never
+dispatches a second run for a commit that has one. It waits for the run and
+reads it by the rule the floor's own report uses,
+`scripts/macos-floor-verdict.sh`: each suite passed, failed, or was not run
+because its job never got a runner.
 
-```bash
-git fetch origin main
-sha=$(git rev-parse origin/main)
-gh workflow run macos-floor.yml -f ref="$sha"
-# The run is named after its ref; repeat until this prints an id.
-gh run list --workflow macos-floor.yml --event workflow_dispatch --json databaseId,displayTitle \
-  --jq ".[] | select(.displayTitle == \"macOS floor on $sha\") | .databaseId"
-gh run watch <databaseId> --exit-status
+A green verdict is then confirmed the way the release workflow will read it:
+the run's `macOS floor*` job names go through
+`skills/release/scripts/required-checks.sh` on the commit, which reads each
+one's newest result through `scripts/signoff-read.sh`. A newer result on the
+commit that isn't green, such as a later run that failed, replaces the run's
+own, and the check exits 1 naming the job.
+
+| The run | The check |
+|---------|-----------|
+| Every suite passed, and every floor job's newest result on the commit is green | exits 0; a green run already on record for the commit passes without a new one |
+| Every suite passed, but a floor job's newest result on the commit isn't green | exits 1 and names the job |
+| A suite failed | exits 1 and names each failed suite; no variable changes this |
+| The suites could not be listed, so no suite ran | exits 1 |
+| Suites not run, none failed, on the run's first attempt | asks GitHub once to re-run the run's failed jobs, waits, and reads the run again |
+| Suites still not run after that re-run, or the run was already on a later attempt | exits 1 and lists them |
+
+No variable passes an incomplete or a red floor: the tests stay in the
+release. A run stays incomplete or red until a person re-runs its failed jobs
+on GitHub, and the check, run again, then reads that run's newest attempt.
+
+The check never dispatches while any dispatched floor run for another commit is
+unfinished, as when main moved since an earlier pass: it waits for that run
+first.
+
+A call that fails stops the release with exit 1: a failed `git fetch` when
+the check would dispatch, a refused `gh` call for the floor run or the
+commit's results, or a run the verdict script can't read.
+Each wait for a run stops after five hours (`RELEASE_FLOOR_MAX_WAIT_SECONDS`,
+18000 by default), since a suite job's 90-minute timeout starts only once it
+has a runner, and a run left queued, whatever holds it, would otherwise
+hold the release without end. The check prints the run's status every 10
+minutes while it waits. At the cap it exits 1 and names the run: run the check
+again to keep waiting for the same run, or raise the cap. A person watching
+the release can still stop the check. With `RELEASE_DRY_RUN=1` the check
+starts nothing: it prints the commit and the run it found with its verdict,
+or that it found none, and exits 0.
+
+The check needs `git`, `jq` and a logged-in `gh` on the release host; the
+dispatch and the re-run are the releaser's own.
+
+A run with a failed suite also files an issue titled "CI: the macOS floor run
+is red", or comments on the open one, naming the suites that failed. The same
+workflow runs on main every day, so its latest scheduled run says whether the
+floor was already red before the release started. When no run named "macOS
+floor on main" (the scheduled run, or a dispatch with `ref=main`) has finished
+green or red for 36 hours, `macos-floor-watchdog.yml` files an issue titled
+"CI: the macOS floor run is missing" and dispatches one; an open one means the
+floor's state on main is unknown. A release run on a commit doesn't close it,
+and the watchdog neither counts nor re-runs it.
+
+## The koto session reader
+
+The shirabe binary compiles in koto's read-only session reader,
+`koto-session-reader`, from a koto release pinned in
+`crates/shirabe/Cargo.toml` by the commit its tag points at (`rev`), with the
+tag named in a comment beside it. The `scripts/release-koto-reader.sh` check
+fails unless that rev is exactly the commit `scripts/koto-release-tags.txt`
+records for the tag the comment names, and `Cargo.lock` resolves the
+dependency to that same commit; a branch, an untagged commit or a comment
+naming another tag is refused. It then prints one line naming that koto
+release:
+
+```text
+koto session reader: koto v<X.Y.Z> (<commit>)
 ```
 
-A red run stops the release; nothing enforces that but this step. The run
-files an issue titled "CI: the macOS floor run is red", or comments on the
-open one, naming the suites that failed; the release waits until a run on the
-new main commit is green. The same workflow
-runs on main every day, so its latest scheduled run says whether the floor was
-already red before the release started. When no run named "macOS floor on
-main" (the scheduled run, or a dispatch with `ref=main`) has finished green or
-red for 36 hours, `macos-floor-watchdog.yml` files an issue titled "CI: the
-macOS floor run is missing" and dispatches one; an open one means the floor's
-state on main is unknown. A release run on a commit doesn't close it.
+The release notes carry that line, so a shirabe release says which koto
+release its reader comes from. Moving the pin is a change to
+`crates/shirabe/Cargo.toml`, `Cargo.lock` and `scripts/koto-release-tags.txt`
+in a pull request, the new row checked against koto's published tag, never a
+step of the release.
+
+## The review-level rules
+
+The shipped review-level rules, `skills/work-on/references/review-level-rules.tsv`,
+name no engine class. The scripts shirabe's own koto templates run are listed
+in shirabe's local file, `.claude/shirabe-extensions/review-level-rules.tsv`,
+which `review-level.sh` reads at the default-branch tip and appends to the
+shipped file, and the local file's `rule full class:engine` keeps the full
+panel set on a change to any of them. A release cut from a tree that lost the
+local file, or lost lines from it, would let such a change take a light
+review.
+
+The `scripts/release-review-rules.sh` check reads both files as committed at
+`HEAD`, never the working tree. It fails unless the local file is committed,
+`review-level.sh rules --check` accepts it, it holds `rule full class:engine`
+and at least one `class engine` line, and it holds every `class engine` line,
+and the `class template` line for `skills/execute/references/step-agent-handoff.md`,
+that the shipped file had at `RELEASE_LAST_TAG` and no longer has. Each missing
+line is named on stderr. On success it prints one line:
+
+```text
+review-level rules: <n> engine lines in .claude/shirabe-extensions/review-level-rules.tsv
+```
+
+It writes nothing, so it runs the same under `RELEASE_DRY_RUN=1`. A line that
+moves from the shipped file to the local file is a pull request's change,
+never a step of the release.
+
+The release that first carries the widened light cap (`docs`, `test`,
+`executable` and the `other` fallback class) also carries
+`review-level.sh report --summary`, which reads the light share and the
+blocking rate the widened cap is judged by. Don't cut a release whose range
+holds the cap's change without the report's: the first tag that contains one
+contains the other.
 
 ## About the eval check
 

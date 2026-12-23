@@ -9,8 +9,12 @@
 # scratch HOME holding a fake sender that records its arguments and its
 # environment. The scratch HOME has to pass the same discovery checks a real
 # one does, so it is made under the first of $TMPDIR and this checkout's git
-# directory whose every directory up to / is owned by this user or root and
-# not writable by group or others (a sticky /tmp is writable by others).
+# directory whose every directory up to / passes the helper's own check: owned
+# by this user or root, not writable by others (a sticky /tmp is), and
+# writable by its group only when that is the user's private group, as every
+# directory is on a host whose default umask is 0002. The choice uses the
+# host's real id and getent; every case after it uses stand-ins for the two,
+# so the cases read the same on any host.
 #
 # Usage: bash scripts/emit-event_test.sh
 #        /bin/bash scripts/emit-event_test.sh     # the bash 3.2 floor
@@ -20,7 +24,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 HELPER="$HERE/emit-event.sh"
 BASH_BIN=$(command -v "${BASH:-bash}")
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 umask 022
 
 PASS=0
@@ -68,6 +72,41 @@ if [ -z "$T" ]; then
 fi
 cleanup() { pkill -f 'sleep 47' 2>/dev/null; rm -rf "$T"; }
 ktg_on_exit cleanup
+
+# Stand-ins for the helper's id and getent. FG is the scratch's group, which
+# every file and directory the cases make shares. By default it is the user's
+# private group: their primary gid, with no other member and no other account
+# using it as primary. A case changes one of the PG_ variables, in a subshell,
+# to make it something else.
+FG=$(/bin/ls -ldn -- "$T") && read -r _ _ _ FG _ <<EOF
+$FG
+EOF
+ME=$(id -un)
+PG_PRIMARY=$FG
+PG_MEMBERS=""
+PG_OTHER_PRIMARY=0
+PG_NO_GETENT=0
+ee_id() {
+    case "$*" in
+        -g) echo "$PG_PRIMARY" ;;
+        -un) echo "$ME" ;;
+        *) return 1 ;;
+    esac
+}
+ee_getent() {
+    [ "$PG_NO_GETENT" = 0 ] || return 127
+    case "$1" in
+        group) [ "$2" = "$FG" ] && echo "scratch:x:$FG:$PG_MEMBERS" ;;
+        passwd)
+            echo "$ME:x:$EUID:$PG_PRIMARY::/:/bin/sh"
+            [ "$PG_OTHER_PRIMARY" = 0 ] || echo "other:x:4242:$FG::/:/bin/sh"
+            ;;
+        *) return 2 ;;
+    esac
+}
+# pg_ok <path> <file|dir>: ee_mode_ok under the current stand-ins, with no
+# verdict kept from an earlier scenario.
+pg_ok() { EE_PG_GID=''; EE_PG_OK=''; ee_mode_ok "$@"; }
 
 # Tools for the cases: jq and the helpers' needs, plus a koto stub. A run with
 # NOTIMEOUT=1 gets a PATH without `timeout`. The helper never uses timeout(1):
@@ -126,6 +165,8 @@ run() {
         export HOME="$H"
         if [ "${NOTIMEOUT:-0}" = 1 ]; then PATH="$NOTO"; else PATH="$BIN"; fi
         export PATH
+        EE_PG_GID=''
+        EE_PG_OK=''
         ee_run "$now" "$@"
     )
 }
@@ -205,16 +246,40 @@ sent && bad "a sender that isn't executable is refused" || ok "a sender that isn
 new_home
 chmod 0775 "$SINK"
 run "$AFTER" "${EV[@]}"
-sent && bad "a group-writable sender is refused" || ok "a group-writable sender is refused"
+sent && ok "a sender writable by the user's private group is sent" || bad "a sender writable by the user's private group is sent"
 new_home
 chmod 0757 "$SINK"
 run "$AFTER" "${EV[@]}"
 sent && bad "an other-writable sender is refused" || ok "an other-writable sender is refused"
+# Under a shared group every group-writable directory above the sender
+# refuses too, so a run can't tell the sender's own refusal from theirs. These
+# ask ee_mode_ok about the one entry.
+new_home
+chmod 0775 "$SINK"
+( PG_MEMBERS="other"; pg_ok "$SINK" file ) && bad "a group-writable sender is refused when the group has another member" || ok "a group-writable sender is refused when the group has another member"
+( PG_MEMBERS="$ME,other"; pg_ok "$SINK" file ) && bad "a group-writable sender is refused when the group has the user and another member" || ok "a group-writable sender is refused when the group has the user and another member"
+( PG_OTHER_PRIMARY=1; pg_ok "$SINK" file ) && bad "a group-writable sender is refused when another account has the group as primary" || ok "a group-writable sender is refused when another account has the group as primary"
+( PG_PRIMARY=4242; pg_ok "$SINK" file ) && bad "a group-writable sender is refused when the group isn't the user's primary" || ok "a group-writable sender is refused when the group isn't the user's primary"
+( PG_NO_GETENT=1; pg_ok "$SINK" file ) && bad "a group-writable sender is refused when getent can't answer" || ok "a group-writable sender is refused when getent can't answer"
+( PG_MEMBERS="$ME"; pg_ok "$SINK" file ) && ok "a group listing only the user is still private" || bad "a group listing only the user is still private"
+pg_ok "$SINK" file && ok "a group-writable sender passes under the user's private group" || bad "a group-writable sender passes under the user's private group"
+chmod 0775 "$H/.local/libexec/fleet"
+( PG_MEMBERS="other"; pg_ok "$H/.local/libexec/fleet" dir ) && bad "a group-writable directory is refused under a shared group" || ok "a group-writable directory is refused under a shared group"
+new_home
+chmod 0775 "$SINK"
+if command -v setfacl >/dev/null 2>&1 && setfacl -m u:4242:rwx "$SINK" 2>/dev/null \
+    && /bin/ls -ldn -- "$SINK" | grep -q '^-.........+'; then
+    pg_ok "$SINK" file && bad "a group-writable sender with an ACL is refused" || ok "a group-writable sender with an ACL is refused"
+    run "$AFTER" "${EV[@]}"
+    sent && bad "a sender with an ACL is not sent" || ok "a sender with an ACL is not sent"
+else
+    echo "skip the ACL check: setfacl can't set one here"
+fi
 for d in .local/libexec/fleet .local/libexec .local ""; do
     new_home
     chmod 0775 "$H/$d"
     run "$AFTER" "${EV[@]}"
-    sent && bad "a group-writable directory [~/$d] above it is refused" || ok "a group-writable directory [~/$d] above it is refused"
+    sent && ok "a directory [~/$d] above it writable by the user's private group is sent" || bad "a directory [~/$d] above it writable by the user's private group is sent"
     chmod 0755 "$H/$d"
     new_home
     chmod 0757 "$H/$d"
@@ -292,6 +357,154 @@ done
 new_home
 run "$AFTER" send --scope unit-cost unit.request=req-1
 sent && bad "only the event form is taken" || ok "only the event form is taken"
+
+echo "== the coordinator-cut scope =="
+CUTF=(cut.id=0b1c2d3e-aaaa-4bbb-8ccc-01234567:1 cut.lineage=7f3e9a10-1111-4222-8333-44445555
+    cut.session=0b1c2d3e-aaaa-4bbb-8ccc-01234567 cut.cause=compaction cut.form=compaction
+    cut.capture=loop cut.at=1794200000 cut.context_before=181234 cut.context_after=24310)
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut "${CUTF[@]}"
+for want in event --scope coordinator-cut --kind cut "${CUTF[@]}"; do
+    has_arg "$want" && ok "coordinator-cut sends [$want]" || bad "coordinator-cut sends [$want]" "$(tr '\n' ' ' <"$H/sent.args" 2>/dev/null)"
+done
+[ "$(wc -l <"$H/sent.args" | tr -d ' ')" = $((5 + ${#CUTF[@]})) ] && ok "coordinator-cut sends nothing else" || bad "coordinator-cut sends nothing else" "$(cat "$H/sent.args")"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 \
+    "cut.session=/srv/u/.claude/projects/x y.jsonl" "cut.cause=\"compaction\"" cut.context_before=1.5 \
+    cut.secret=abc unit.request=req-1 "cut.at=-1" cut.breakdown=true
+for gone in "cut.session=" "cut.cause=" "cut.context_before=" "cut.secret=" "unit.request=" "cut.at="; do
+    grep -q "^$gone" "$H/sent.args" && bad "coordinator-cut drops [$gone...]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops [$gone...]"
+done
+has_arg "cut.id=s-1:1" && has_arg "cut.breakdown=true" && ok "coordinator-cut keeps the fields that pass" || bad "coordinator-cut keeps the fields that pass"
+# cut.class.unattributed is signed: a turn whose growth is negative leaves it
+# below zero so the classes still sum to cut.context_before. Only that key.
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 cut.class.unattributed=-1000
+has_arg "cut.class.unattributed=-1000" && ok "coordinator-cut keeps a negative cut.class.unattributed" || bad "coordinator-cut keeps a negative cut.class.unattributed" "$(cat "$H/sent.args")"
+for v in -0 -01 1.5 --1; do
+    new_home
+    run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 "cut.class.unattributed=$v"
+    grep -q "^cut.class.unattributed=" "$H/sent.args" && bad "coordinator-cut drops cut.class.unattributed=[$v]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops cut.class.unattributed=[$v]"
+done
+for k in cut.class.read_in cut.class.other cut.class.own_writing cut.context_before cut.readin.compaction_carry; do
+    new_home
+    run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 "$k=-1000"
+    grep -q "^$k=" "$H/sent.args" && bad "coordinator-cut drops a negative [$k]" "$(cat "$H/sent.args")" || ok "coordinator-cut drops a negative [$k]"
+done
+new_home
+run "$AFTER" event --scope unit-cost --kind cut cut.id=s-1:1
+sent && bad "kind cut under unit-cost sends nothing" || ok "kind cut under unit-cost sends nothing"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind landed cut.id=s-1:1
+sent && bad "kind landed under coordinator-cut sends nothing" || ok "kind landed under coordinator-cut sends nothing"
+new_home
+run "$AFTER" event --scope unit-cost --kind landed unit.request=req-1 cut.id=s-1:1
+grep -q '^cut.id=' "$H/sent.args" && bad "a cut.* key under unit-cost is dropped" || ok "a cut.* key under unit-cost is dropped"
+new_home
+run "$AFTER" event --scope coordinator-cut --kind cut --koto-dir "$T" cut.id=s-1:1 unit.koto_session=issue_7
+grep -q '^unit\.' "$H/sent.args" && bad "coordinator-cut makes no koto lookup and sends no unit.* key" "$(cat "$H/sent.args")" || ok "coordinator-cut makes no koto lookup and sends no unit.* key"
+
+# A cut carries item labels, so its sender must be one only the user can
+# change: owned by the user, writable by no group, private or not, and by no
+# one else. unit-cost keeps the wider discovery rule. The check is
+# ee_cut_sender_ok <path>; a case that calls it fails while it is undefined
+# rather than reading a missing function's 127 as a refusal.
+cut_check() { declare -F ee_cut_sender_ok >/dev/null || return 2; EE_PG_GID=''; EE_PG_OK=''; ee_cut_sender_ok "$@"; }
+new_home
+chmod 0775 "$SINK"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+! sent && [ "$rc" = 1 ] && ok "coordinator-cut refuses a sender writable by the user's private group" \
+    || bad "coordinator-cut refuses a sender writable by the user's private group" "rc=$rc"
+new_home
+chmod 0775 "$SINK"
+run "$AFTER" "${EV[@]}"
+sent && ok "unit-cost still sends to a sender writable by the user's private group" \
+    || bad "unit-cost still sends to a sender writable by the user's private group"
+# Discovery's ee_mode_ok already refuses an other-writable sender, so a 0757
+# sender would be refused whether or not the coordinator-cut check looks at
+# other-write. run_mode_stub runs ee_run exactly as run does, but with
+# ee_mode_ok redefined, inside the subshell, to pass every entry: the sourced
+# ee_discover calls it by name, so the stub reaches discovery and leaves the
+# coordinator-cut check as the only thing that can refuse the sender. The
+# unit-cost send under the same stub shows discovery really passes.
+run_mode_stub() {
+    local now="$1"
+    shift
+    (
+        export HOME="$H"
+        PATH="$BIN"
+        export PATH
+        EE_PG_GID=''
+        EE_PG_OK=''
+        ee_mode_ok() { return 0; }
+        ee_run "$now" "$@"
+    )
+}
+new_home
+chmod 0757 "$SINK"
+run_mode_stub "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+! sent && [ "$rc" = 1 ] && ok "coordinator-cut refuses an other-writable sender" \
+    || bad "coordinator-cut refuses an other-writable sender" "rc=$rc $(cat "$H/sent.args" 2>/dev/null)"
+new_home
+chmod 0757 "$SINK"
+run_mode_stub "$AFTER" "${EV[@]}"
+sent && ok "unit-cost sends to an other-writable sender once ee_mode_ok is stubbed to pass" \
+    || bad "unit-cost sends to an other-writable sender once ee_mode_ok is stubbed to pass"
+new_home
+chmod 0775 "$SINK"
+cut_check "$SINK"; rc=$?
+[ "$rc" != 0 ] && [ "$rc" != 2 ] && ok "the coordinator-cut check refuses a group-writable file" \
+    || bad "the coordinator-cut check refuses a group-writable file" "rc=$rc"
+new_home
+chmod 0757 "$SINK"
+cut_check "$SINK"; rc=$?
+[ "$rc" != 0 ] && [ "$rc" != 2 ] && ok "the coordinator-cut check refuses an other-writable file" \
+    || bad "the coordinator-cut check refuses an other-writable file" "rc=$rc"
+LS=$(cd "$(dirname "$(readlink -f /bin/ls)")" && pwd -P)/$(basename "$(readlink -f /bin/ls)")
+if [ "$EUID" = 0 ]; then
+    echo "SKIP: the coordinator-cut check refuses a file not owned by the user (running as root)"
+elif [ "$(/bin/ls -ldn "$LS" | awk '{print $3}')" != 0 ]; then
+    echo "SKIP: the coordinator-cut check refuses a file not owned by the user ($LS isn't owned by uid 0)"
+else
+    cut_check "$LS"; rc=$?
+    pg_ok "$LS" file && [ "$rc" != 0 ] && [ "$rc" != 2 ] \
+        && ok "the coordinator-cut check refuses a file not owned by the user" \
+        || bad "the coordinator-cut check refuses a file not owned by the user" "rc=$rc on $LS"
+fi
+new_home
+chmod 0755 "$SINK"
+run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1
+sent && has_arg "cut.id=s-1:1" && ok "coordinator-cut sends to a sender owned by the user with mode 0755" \
+    || bad "coordinator-cut sends to a sender owned by the user with mode 0755"
+
+echo "== --status =="
+new_home
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 0 ] && sent && ok "--status: 0 once the sender ran" || bad "--status: 0 once the sender ran" "rc=$rc"
+grep -qx -- '--status' "$H/sent.args" && bad "--status is not passed to the sender" || ok "--status is not passed to the sender"
+new_home
+echo fail >"$H/mode"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 0 ] && ok "--status: 0 when the sender ran and failed" || bad "--status: 0 when the sender ran and failed" "rc=$rc"
+new_home
+( FLEET_EVENT_SINK=off run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 1 ] && ! sent && ok "--status: 1 at the off switch" || bad "--status: 1 at the off switch" "rc=$rc"
+new_home
+rm -f "$SINK"
+run "$AFTER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 1 ] && ok "--status: 1 with no sender" || bad "--status: 1 with no sender" "rc=$rc"
+new_home
+run $((CUT - 1)) event --status --scope coordinator-cut --kind cut cut.id=s-1:1; rc=$?
+[ "$rc" = 1 ] && ok "--status: 1 before the date gate" || bad "--status: 1 before the date gate" "rc=$rc"
+new_home
+( FLEET_EVENT_SINK=off run "$AFTER" event --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 0 ] && ok "without --status a stop still returns 0" || bad "without --status a stop still returns 0" "rc=$rc"
+new_home
+( export HOME="$H" PATH="$BIN" FLEET_EVENT_SINK=off; "$BASH_BIN" "$HELPER" event --status --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 1 ] && ok "--status: the command line exits 1 at a stop" || bad "--status: the command line exits 1 at a stop" "rc=$rc"
+new_home
+( export HOME="$H" PATH="$BIN" FLEET_EVENT_SINK=off; "$BASH_BIN" "$HELPER" event --scope coordinator-cut --kind cut cut.id=s-1:1 ); rc=$?
+[ "$rc" = 0 ] && ok "the command line exits 0 at a stop without --status" || bad "the command line exits 0 at a stop without --status" "rc=$rc"
 
 echo "== the scrubbed environment =="
 new_home

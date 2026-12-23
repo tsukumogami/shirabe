@@ -34,7 +34,9 @@
 # that doesn't parse as this scope's record, a parsed state the write core's
 # state-schema.jq check refuses, or a rotation title without its dates, prints
 # `record-unreadable <n>` (exit 65). Any `store` Run row is
-# dropped. It reads the record's marked comments and keeps those whose author
+# dropped, and a rule row with no Source, as every rule row written before the
+# column was, has its Owner and Relayed by cleared and the Source
+# `imported <owner/repo>#<n>`. It reads the record's marked comments and keeps those whose author
 # has write access; an author whose access can't be read is
 # `record-unreadable <n>` too. Nothing is written before every read is done.
 # Then, in this order:
@@ -44,7 +46,8 @@
 #      core_import;
 #   2. one `moved` comment on the record naming S, unless the login gh answers
 #      for already posted one;
-#   3. record/meta, through core_import_meta.
+#   3. coord/source.json reading session, as the run's find leaves it, then
+#      record/meta, through core_import_meta.
 # Until record/meta lands S holds no record, so a run cut short leaves the
 # start fresh and the next one imports again: it rewrites the same keys and
 # finds its note posted. It makes no other GitHub write. It prints
@@ -243,7 +246,15 @@ parse "$W/body.md" "$W/parsed.json" || unreadable "$(sed 's/.*refused: //' "$W/p
 if [ "$SCOPE" = roadmap ] && moved "$W/parsed.json"; then
     echo "$PROG: refused: #$REF is in the moved shape: its state was moved before" >&2; exit 65
 fi
-jq -c 'if has("run") then .run |= map(select(.key != "store")) else . end' "$W/parsed.json" > "$W/state.json" || lib_die2 "jq failed"
+# A rule row written before rule rows had a Source names who decided it in
+# Owner (and who carried it in Relayed by), which the schema now refuses on a
+# rule row. Each one is brought into today's shape: both cleared, and the
+# Source `imported <repo>#<ref>`, the record it came from, whose body still
+# holds the row as written. state-schema.jq reads that Source as inferred, so
+# the rule stands unconfirmed until its owner confirms it.
+jq -c --arg src "imported $REPO#$REF" 'if has("run") then .run |= map(select(.key != "store")) else . end
+    | if has("standing") then .standing |= map(if .kind == "rule" and ((.source // "") == "")
+        then .owner = "" | .relayed_by = "" | .source = $src else . end) else . end' "$W/parsed.json" > "$W/state.json" || lib_die2 "jq failed"
 if [ "$SCOPE" = discipline ]; then
     rotation_dates "$(jq -r '.title // ""' "$W/target.json")" || unreadable "its title isn't this discipline's rotation title"
     jq -nc --arg s "$ROT_START" --arg e "$ROT_END" --arg r "$REPO" '{start: $s, end: $e, host_repo: $r, predecessor: null}' > "$W/rotation.json"

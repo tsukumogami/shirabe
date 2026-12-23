@@ -80,6 +80,7 @@ case "$1 ${2:-}" in
     "pr merge") key=merge ;;
     "api "*)
         case "$2" in
+            graphql) key=ready ;;
             repos/*/*/rules/branches/*) key=rules ;;
             repos/*/*/pulls/*/files) key=files ;;
             repos/*/*/commits/*) key=commit ;;
@@ -133,6 +134,8 @@ new_case() {
     echo '{"allow_squash_merge":true,"allow_merge_commit":true,"allow_rebase_merge":true}' > "$CASE/repo.out"
     echo '{"state":"MERGED"}' > "$CASE/confirm.out"
     : > "$CASE/merge.out"
+    # No ready_for_review event: a PR opened ready keeps the head-commit anchor.
+    echo '{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[]}}}}}' > "$CASE/ready.out"
 }
 
 # view <jq filter> — edit the PR snapshot fixture.
@@ -143,6 +146,13 @@ view() {
 # age <seconds> — set the head commit's committedDate that many seconds ago.
 age() {
     view ".commits[0].committedDate = ((now - $1) | todate)"
+}
+
+# ready_ago <seconds> — the PR's latest ready_for_review event, that many
+# seconds ago.
+ready_ago() {
+    jq -n --argjson s "$1" '{data: {repository: {pullRequest: {timelineItems: {nodes: [
+        {createdAt: ((now - $s) | todate)}]}}}}}' > "$CASE/ready.out"
 }
 
 # fixture <key> <json> — replace one fixture's stdout.
@@ -261,6 +271,29 @@ expect "row 5 cancel" "error:execute:ci"
 new_case r5u; fixture checks '[{"name":"build","bucket":"pass"},{"name":"codecov","bucket":"unreadable"}]'
 expect "row 5 a required check pr-checks.sh couldn't see (unreadable)" "error:execute:ci"
 
+# Edits to a pull request's title and body start a new run of a workflow that
+# listens for `edited`, at the same head, and cancel the run it replaces. The
+# live sequence: two cancelled runs of pr-body, then one in progress, then a
+# pass. The cancelled runs are not the check's answer; the newest run is.
+PRB='{"name":"pr-body","workflow":"PR body","bucket":"cancel","startedAt":"2026-12-20T21:20:01Z"},{"name":"pr-body","workflow":"PR body","bucket":"cancel","startedAt":"2026-12-20T21:21:30Z"}'
+new_case r5-superseded-running
+fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"lint\",\"workflow\":\"CI\",\"bucket\":\"pass\"},$PRB,{\"name\":\"pr-body\",\"workflow\":\"PR body\",\"bucket\":\"pending\",\"startedAt\":$(jq -cn '(now - 30) | todate')}]"
+expect "row 5 cancelled runs a running one replaced: pending, not ci" "pending:checks"
+if [ "$(calls 'pr checks .*--json name,bucket,startedAt,workflow')" -eq 1 ]; then
+    pass "row 5 the check read asks for each check's workflow"
+else
+    fail "row 5 the check read does not ask for workflow: $(grep 'pr checks' "$CASE/calls.log")"
+fi
+new_case r5-superseded-passed
+fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"lint\",\"workflow\":\"CI\",\"bucket\":\"pass\"},$PRB,{\"name\":\"pr-body\",\"workflow\":\"PR body\",\"bucket\":\"pass\",\"startedAt\":\"2026-12-20T21:23:00Z\"}]"
+expect "row 5 ... then the newest run passes: mergeable" "mergeable:squash:$HEAD"
+new_case r5-cancel-newest
+fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"pr-body\",\"workflow\":\"PR body\",\"bucket\":\"pass\",\"startedAt\":\"2026-12-20T21:19:00Z\"},$PRB]"
+expect "row 5 a cancelled run with no newer run of its check still fails" "error:execute:ci"
+new_case r5-cancel-other-workflow
+fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"pr-body\",\"workflow\":\"Other\",\"bucket\":\"pass\",\"startedAt\":\"2026-12-20T21:23:00Z\"},$PRB]"
+expect "row 5 a newer run of another workflow's same-named check hides nothing" "error:execute:ci"
+
 new_case r6-pass-skip; fixture checks '[{"name":"build","bucket":"pass"},{"name":"docs","bucket":"skipping"}]'
 expect "row 6 pass and skipping count as succeeded" "mergeable:squash:$HEAD"
 new_case r6-pending; fixture checks '[{"name":"build","bucket":"pass"},{"name":"lint","bucket":"pending"}]'
@@ -284,6 +317,143 @@ expect "row 6 limit 300, head 400 s old" "error:execute:ci-timeout"
 new_case r6-limit-200; fixture checks '[{"name":"build","bucket":"pending"}]'; age 200
 expect "row 6 limit 300, head 200 s old" "pending:checks"
 EXTRA_ENV=""
+
+# The deadline runs from each pending check's startedAt (#717): a head commit
+# older than the deadline whose checks started a minute ago (a re-run, or the
+# checks a ready event starts) is still pending. A pending check with no usable
+# start time, and a required check not yet reported, fall back to the commit.
+started() {
+    jq -cn --argjson s "$1" '((now - $s) | todate)'
+}
+new_case r6-fresh-start; age 2000
+fixture checks "[{\"name\":\"build\",\"bucket\":\"pending\",\"startedAt\":$(started 60)}]"
+expect "row 6 old head, pending check started 60 s ago" "pending:checks"
+if [ "$(calls 'pr checks .*--json name,bucket,startedAt')" -eq 1 ]; then
+    pass "row 6 the check read asks for startedAt"
+else
+    fail "row 6 the check read does not ask for startedAt: $(grep 'pr checks' "$CASE/calls.log")"
+fi
+
+new_case r6-fresh-fraction; age 2000
+fixture checks "[{\"name\":\"build\",\"bucket\":\"pending\",\"startedAt\":$(started 60 | sed 's/Z"$/.123Z"/')}]"
+expect "row 6 old head, start time with fractional seconds" "pending:checks"
+
+new_case r6-start-old; age 3000
+fixture checks "[{\"name\":\"build\",\"bucket\":\"pending\",\"startedAt\":$(started 60)},{\"name\":\"test\",\"bucket\":\"pending\",\"startedAt\":$(started 2000)}]"
+expect "row 6 one pending check started past the deadline" "error:execute:ci-timeout"
+
+new_case r6-start-zero; age 2000
+fixture checks '[{"name":"build","bucket":"pending","startedAt":"0001-01-01T00:00:00Z"}]'
+expect "row 6 zero start time falls back to the commit" "error:execute:ci-timeout"
+
+new_case r6-start-empty; age 2000
+fixture checks '[{"name":"build","bucket":"pending","startedAt":""}]'
+expect "row 6 empty start time falls back to the commit" "error:execute:ci-timeout"
+
+new_case r6-start-garbage; age 2000
+fixture checks '[{"name":"build","bucket":"pending","startedAt":"not-a-time"}]'
+expect "row 6 unreadable start time falls back to the commit" "error:execute:ci-timeout"
+
+new_case r6-start-young-head; age 60
+fixture checks '[{"name":"build","bucket":"pending","startedAt":"0001-01-01T00:00:00Z"}]'
+expect "row 6 zero start time on a young head is pending" "pending:checks"
+
+# The default fixture has no ready_for_review event, so the head commit is still
+# the anchor here; r6-ready-unreported below covers the same check after a
+# ready event.
+new_case r6-start-unreported; age 2000
+fixture checks "[{\"name\":\"lint\",\"bucket\":\"pending\",\"startedAt\":$(started 60)}]"
+expect "row 6 unreported required check falls back to the commit" "error:execute:ci-timeout"
+
+new_case r6-start-future; age 2000
+fixture checks "[{\"name\":\"build\",\"bucket\":\"pending\",\"startedAt\":$(started -300)}]"
+expect "row 6 start time in the future counts as just started" "pending:checks"
+
+# A PR marked ready after its head commit registers its checks after the ready
+# event (#2173), so the grace window and the fallbacks for a check with no start
+# time or not yet reported run from the later of the head commit and the
+# latest ready_for_review event. The ready time is read only when the head
+# commit's anchor would have expired.
+graphql_calls() {
+    grep -c '^api graphql' "$CASE/calls.log"
+}
+new_case r6-ready-grace; fixture checks '[]'; fixture rules '[]'; age 600; ready_ago 60
+expect "row 6 zero checks, head 600 s old, ready 60 s ago: the grace window runs from the ready event" "pending:checks"
+if [ "$(graphql_calls)" -eq 1 ]; then
+    pass "row 6 the ready time is read once"
+else
+    fail "row 6 the ready time was read $(graphql_calls) times: $(cat "$CASE/calls.log")"
+fi
+
+new_case r6-ready-expired; fixture checks '[]'; fixture rules '[]'; age 600; ready_ago 300
+expect "row 9 zero checks, ready 300 s ago" "awaiting:no-checks"
+
+new_case r6-ready-old-head; fixture checks '[]'; fixture rules '[]'; age 2000; ready_ago 60
+expect "row 6 zero checks, head 2000 s old, ready 60 s ago" "pending:checks"
+
+new_case r6-ready-before-head; fixture checks '[]'; fixture rules '[]'; age 600; ready_ago 900
+expect "row 9 ready event older than the head commit keeps the head anchor" "awaiting:no-checks"
+
+new_case r6-ready-before-young-head; fixture checks '[]'; fixture rules '[]'; age 60; ready_ago 900
+expect "row 6 young head after an old ready event" "pending:checks"
+
+new_case r6-ready-future; fixture checks '[]'; fixture rules '[]'; age 600; ready_ago -300
+expect "row 6 ready time in the future counts as just ready" "pending:checks"
+
+new_case r6-ready-fails; fixture checks '[]'; fixture rules '[]'; age 600; failing ready
+expect "row 9 unreadable ready time keeps the head anchor" "awaiting:no-checks"
+if [ "$(graphql_calls)" -eq 3 ]; then
+    pass "row 9 the ready read is retried like every other read"
+else
+    fail "row 9 the ready read was tried $(graphql_calls) times: $(cat "$CASE/calls.log")"
+fi
+
+new_case r6-ready-garbage; fixture checks '[]'; fixture rules '[]'; age 600
+fixture ready 'not json'
+expect "row 9 malformed ready read keeps the head anchor" "awaiting:no-checks"
+
+new_case r6-ready-errors; fixture checks '[]'; fixture rules '[]'; age 600
+fixture ready '{"data":null,"errors":[{"message":"Resource not accessible by integration"}]}'
+expect "row 9 ready read with GraphQL errors keeps the head anchor" "awaiting:no-checks"
+
+new_case r6-ready-bad-time; fixture checks '[]'; fixture rules '[]'; age 600
+fixture ready '{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[{"createdAt":"not-a-time"}]}}}}}'
+expect "row 9 unreadable ready time value keeps the head anchor" "awaiting:no-checks"
+
+new_case r6-ready-zero-start; age 2000; ready_ago 60
+fixture checks '[{"name":"build","bucket":"pending","startedAt":"0001-01-01T00:00:00Z"}]'
+expect "row 6 queued check on an old head, ready 60 s ago" "pending:checks"
+
+new_case r6-ready-zero-start-late; age 3000; ready_ago 2000
+fixture checks '[{"name":"build","bucket":"pending","startedAt":"0001-01-01T00:00:00Z"}]'
+expect "row 6 queued check, ready past the deadline" "error:execute:ci-timeout"
+
+new_case r6-ready-unreported; age 2000; ready_ago 60
+fixture checks "[{\"name\":\"lint\",\"bucket\":\"pending\",\"startedAt\":$(started 60)}]"
+expect "row 6 unreported required check on an old head, ready 60 s ago" "pending:checks"
+
+new_case r6-ready-started-old; age 3000; ready_ago 60
+fixture checks "[{\"name\":\"build\",\"bucket\":\"pending\",\"startedAt\":$(started 2000)}]"
+expect "row 6 a check's own start time still sets its deadline" "error:execute:ci-timeout"
+
+new_case r6-ready-unknown; view '.mergeStateStatus = "UNKNOWN"'; age 2000; ready_ago 60
+expect "row 10 UNKNOWN stays on the head commit after a ready event" "awaiting:merge-state:UNKNOWN"
+
+for C in r6-ready-none-ok r6-ready-none-grace r6-ready-none-fresh; do
+    new_case "$C"; ready_ago 60
+    case "$C" in
+        r6-ready-none-ok) WANT="mergeable:squash:$HEAD" ;;
+        r6-ready-none-grace) fixture checks '[]'; fixture rules '[]'; age 60; WANT="pending:checks" ;;
+        r6-ready-none-fresh) age 2000; WANT="pending:checks"
+            fixture checks "[{\"name\":\"build\",\"bucket\":\"pending\",\"startedAt\":$(started 60)}]" ;;
+    esac
+    expect "$C verdict" "$WANT"
+    if [ "$(graphql_calls)" -eq 0 ]; then
+        pass "$C reads no ready time while the head anchor holds"
+    else
+        fail "$C read the ready time: $(cat "$CASE/calls.log")"
+    fi
+done
 
 new_case r7
 expect "row 7 merge not requested" "awaiting:merge-not-requested" --repo o/r --pr 7 --merge false --expected-head "$HEAD"

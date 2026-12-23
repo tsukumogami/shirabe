@@ -1,0 +1,8 @@
+--capture
+takeover
+--after
+after.jsonl
+--session
+4e5f6071-aaaa-4bbb-8ccc-33333333
+--lineage
+11111111-2222-4333-8444-55555555

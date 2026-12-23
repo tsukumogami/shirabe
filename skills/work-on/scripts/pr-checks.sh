@@ -17,16 +17,37 @@
 #
 # Usage: pr-checks.sh [<number> | <url> | <branch>] [--repo <owner/repo>]
 #                     [--json <fields>] [--jq <filter>]
+#                     [--relevant <file> | --outside <file>]
 #
-# 1. It runs `gh pr checks` with its arguments as given. Unless gh's stderr
-#    says the read was refused (`Resource not accessible`), gh's stdout,
-#    stderr and exit status are passed through unchanged: where the token can
-#    read checks, nothing differs from calling gh directly, whatever the
+# --relevant and --outside are this script's own: gh never sees them. Without
+# either, everything below holds exactly as written. With one, see "The
+# relevant filter" at the end of this header.
+#
+# Local sign-offs are never listed. A commit status whose context starts
+# `local-ci/` is a local run's sign-off (docs/guides/local-ci.md, "How a
+# sign-off is published"); every form of the list below leaves it out, gh's
+# own included, so none reaches a gate or the agent reading it.
+#
+# 1. It runs `gh pr checks` with its arguments as given, but for two changes
+#    under --json: `name` is added to the fields when it isn't there, and
+#    --jq is kept back. Unless gh's stderr says the read was refused
+#    (`Resource not accessible`), gh's stderr and exit status are passed
+#    through unchanged, and so is its stdout less the sign-off rows: a line
+#    whose first tab-separated field starts `local-ci/` without --json, and
+#    with it an entry of that name, after which a `name` gh was asked for only
+#    here is dropped and the --jq is applied here. Where the token can read
+#    checks, nothing else differs from calling gh directly, whatever the
 #    arguments.
 # 2. On a refusal it reads, with `gh api` on the pull request's own host:
 #      gh pr view [<selector>] [--repo R] --json url,headRefOid,headRefName,baseRefName
 #      repos/R/actions/runs?head_sha=H           every run at the head
-#      repos/R/actions/runs/<id>/jobs            each run's jobs, latest attempt
+#      repos/R/actions/runs/<id>/jobs?filter=all each run's jobs, every attempt,
+#                                                reduced to each job name's
+#                                                latest attempt; a 5xx is
+#                                                tried again after 2, 5 and
+#                                                10 s (GH_RETRY_DELAYS
+#                                                overrides the waits), a 4xx
+#                                                or any other failure isn't
 #      repos/R/commits/H/status                  the combined status
 #      repos/R/branches/<base>                   classic required checks
 #      repos/R/rules/branches/<base>             required checks from rulesets,
@@ -51,7 +72,8 @@
 #    drops only when every one of its jobs is. A run that listed no jobs
 #    drops only behind a later run that finished success. A skipped later
 #    run supersedes nothing. A run for another head is never read, a re-run's earlier
-#    attempts are not either, and a run of another workflow or on another
+#    attempts are listed but only each job name's latest one counts (two
+#    jobs of one name in that attempt both count), and a run of another workflow or on another
 #    event never hides one. A run without a workflow id, event or creation
 #    time can't be keyed, so it fails the read, as it does on the board.
 #
@@ -85,6 +107,37 @@
 # Exit codes: gh's own on the passthrough; on the fallback 0 a list printed,
 # 1 no checks or a failed read, 2 usage.
 #
+# The relevant filter. `--relevant <file>` keeps only the checks a run waits
+# on; `--outside <file>` keeps only the others. The file is what
+# `run-verification.sh --relevant` prints (koto key relevant_checks.txt): one
+# line per check, `<workflow file>\t<job>\t<workflow display name>`, and a
+# check can have several lines, one per display name its workflow file has at
+# the commits read. A check is relevant when its name is a line's job and its
+# workflow (the display name gh reports, `name:` in the workflow file) is
+# that line's display name: the workflow and the job together, never a bare
+# check name, so a same-named job in another workflow is not relevant, and a
+# sliced or matrix job is relevant only under its exact name
+# (`skill-gate (ubuntu-latest)`, not `skill-gate-suites (ubuntu-latest, 2)`).
+# A line whose job is `*` stands for every check of its workflow (a workflow
+# the change edits): any check whose workflow is that line's display name.
+# Under --relevant, a check of the file that is not reported at all is listed
+# as pending (state EXPECTED, workflow its first display name), so a check
+# that hasn't started yet never reads as absent; for a `*` line with no check
+# of its workflow reported, that entry is named `*`. An empty file keeps nothing,
+# which no gate reads as green. Blank lines are ignored; a line without three
+# non-empty tab-separated fields is a usage error.
+#
+# With either flag the list is read in full before it is filtered: gh pr
+# checks is run with the selector, --repo, and --json carrying name and
+# workflow besides the fields asked for (name,bucket,workflow,link without
+# --json), never with --jq or any other flag, and its pending exit (8) with
+# a JSON list on stdout is a list like any other. Then the filter, the
+# fields asked for and --jq are applied here; without --json the lines are
+# the fallback's tab-separated ones. A refused read takes the fallback, whose
+# list is filtered the same way. Any other gh failure passes through as gh's
+# own. A flag the fallback can't serve is a usage error with either flag,
+# whether or not the token can read checks.
+#
 # Bash 3.2: no associative arrays, no mapfile.
 set -uo pipefail
 
@@ -94,7 +147,25 @@ PROG=pr-checks
 ACTIONS_APP=15368
 FIELDS_OK=" name workflow link state bucket description event startedAt completedAt "
 
-usage() { echo "$PROG: $*" >&2; echo "usage: pr-checks.sh [<number> | <url> | <branch>] [--repo <owner/repo>] [--json <fields>] [--jq <filter>]" >&2; exit 2; }
+usage() { echo "$PROG: $*" >&2; echo "usage: pr-checks.sh [<number> | <url> | <branch>] [--repo <owner/repo>] [--json <fields>] [--jq <filter>] [--relevant <file> | --outside <file>]" >&2; exit 2; }
+
+# --relevant and --outside come out first, so gh never sees them. A value
+# another flag takes is passed over, whatever it says.
+REL_MODE="" REL_FILE=""
+KEEP=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --relevant|--outside)
+            [ $# -ge 2 ] || usage "$1 needs a file"
+            [ -z "$REL_MODE" ] || usage "only one of --relevant and --outside, once"
+            REL_MODE=${1#--}; REL_FILE=$2; shift 2 ;;
+        --repo|-R|--json|--jq|-q)
+            KEEP+=("$1"); shift
+            [ $# -eq 0 ] || { KEEP+=("$1"); shift; } ;;
+        *) KEEP+=("$1"); shift ;;
+    esac
+done
+set -- ${KEEP[@]+"${KEEP[@]}"}
 
 # The arguments are read for the fallback only. Whatever they are, gh gets
 # them first, as given: a flag the fallback can't serve (--watch, --required,
@@ -116,21 +187,94 @@ done
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/pr-checks.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
+no() { echo "$PROG: $*" >&2; exit 1; }
+
+# The relevant filter's file, read before any check read: a bad file is a
+# usage error whatever GitHub would answer.
+if [ -n "$REL_MODE" ]; then
+    [ -z "$BADARG" ] || usage "with --$REL_MODE, $BADARG"
+    [ -f "$REL_FILE" ] && [ -r "$REL_FILE" ] || usage "--$REL_MODE file [$REL_FILE] is not a readable file"
+    jq -Rn '[inputs | select(test("\\S")) | split("\t")
+             | if length == 3 and all(.[]; length > 0) then {workflow: .[0], job: .[1], display: .[2]}
+               else error("the line [\(join("\t"))] is not <workflow file> TAB <job> TAB <display name>") end]' \
+        "$REL_FILE" >"$TMP/rel.json" 2>"$TMP/rel.err" \
+        || usage "--$REL_MODE file [$REL_FILE]: $(head -n 1 "$TMP/rel.err")"
+    if [ "$HAVE_JSON" = 1 ]; then
+        for f in $(printf '%s' "$FIELDS" | tr ',' ' '); do
+            case "$FIELDS_OK" in *" $f "*) ;; *) usage "field [$f] can't be read with --$REL_MODE" ;; esac
+        done
+        READ_FIELDS=$(jq -rn --arg f "name,workflow,$FIELDS" '$f | split(",") | map(select(. != "")) | unique | join(",")') \
+            || no "internal: the fields could not be read"
+    else
+        READ_FIELDS="name,bucket,workflow,link"
+    fi
+fi
+
 # ---- 1. the check read itself ---------------------------------------------
 # Only GitHub's refusal of the check read falls back: "Resource not
 # accessible" is in both the GraphQL and the REST wording. Any other failure,
 # a 403 for a rate limit included, passes through as gh's own.
-gh pr checks ${ARGS[@]+"${ARGS[@]}"} </dev/null >"$TMP/out" 2>"$TMP/err"
-RC=$?
-if [ "$RC" -eq 0 ] || ! grep -q 'Resource not accessible' "$TMP/err"; then
-    cat "$TMP/out"
-    cat "$TMP/err" >&2
-    exit "$RC"
+FALLBACK=1
+if [ -z "$REL_MODE" ]; then
+    # With --json, gh is asked for the names too and the --jq is kept back, so
+    # the local sign-off rows can be left out before the filter sees the list.
+    GH_ARGS=() NAME_ADDED=0 next=""
+    for a in ${ARGS[@]+"${ARGS[@]}"}; do
+        case "$next" in
+            jq) next=""; continue ;;
+            json)
+                next=""
+                case ",$a," in *,name,*) ;; *) a="$a,name"; NAME_ADDED=1 ;; esac
+                GH_ARGS+=("$a"); continue ;;
+            value) next=""; GH_ARGS+=("$a"); continue ;;
+        esac
+        case "$a" in
+            --jq|-q) next=jq; continue ;;
+            --json) next=json ;;
+            --repo|-R) next=value ;;
+        esac
+        GH_ARGS+=("$a")
+    done
+    gh pr checks ${GH_ARGS[@]+"${GH_ARGS[@]}"} </dev/null >"$TMP/out" 2>"$TMP/err"
+    RC=$?
+    if [ "$RC" -eq 0 ] || ! grep -q 'Resource not accessible' "$TMP/err"; then
+        if [ "$HAVE_JSON" = 0 ]; then
+            # gh's lines, tab-separated, the check's name first.
+            awk -F'\t' 'index($1, "local-ci/") != 1' "$TMP/out"
+        elif jq -e 'type == "array"' "$TMP/out" >/dev/null 2>"$TMP/out.jqerr"; then
+            jq -c --argjson drop "$NAME_ADDED" '[ .[] | select((.name // "") | startswith("local-ci/") | not)
+                                                 | if $drop == 1 then del(.name) else . end ]' \
+                "$TMP/out" >"$TMP/kept.json" || no "internal: the local sign-off rows could not be left out"
+            if [ "$HAVE_JQ" = 1 ]; then
+                jq -r "$JQF" "$TMP/kept.json" || exit 1
+            else
+                cat "$TMP/kept.json"
+            fi
+        else
+            cat "$TMP/out"
+        fi
+        cat "$TMP/err" >&2
+        exit "$RC"
+    fi
+    [ -z "$BADARG" ] || usage "the check read was refused, and $BADARG"
+else
+    # The full list, filtered below: gh's own --jq would run before the
+    # filter, so it is never passed.
+    gh pr checks ${SELECTOR:+"$SELECTOR"} ${REPO_ARG:+--repo "$REPO_ARG"} --json "$READ_FIELDS" \
+        </dev/null >"$TMP/out" 2>"$TMP/err"
+    RC=$?
+    if { [ "$RC" -eq 0 ] || [ "$RC" -eq 8 ]; } && jq -e 'type == "array"' "$TMP/out" >/dev/null 2>"$TMP/out.jqerr"; then
+        mv "$TMP/out" "$TMP/list.json"
+        FALLBACK=0
+    elif [ "$RC" -eq 0 ] || ! grep -q 'Resource not accessible' "$TMP/err"; then
+        [ "$RC" -ne 0 ] || no "gh pr checks printed no JSON list: $(head -n 1 "$TMP/out.jqerr")"
+        cat "$TMP/err" >&2
+        exit "$RC"
+    fi
 fi
-[ -z "$BADARG" ] || usage "the check read was refused, and $BADARG"
 
 # ---- 2. the fallback --------------------------------------------------------
-no() { echo "$PROG: $*" >&2; exit 1; }
+read_fallback() {
 echo "$PROG: the check read was refused ($(head -n 1 "$TMP/err" | cut -c1-160)); reading the Actions runs and the commit's statuses instead" >&2
 
 if [ "$HAVE_JSON" = 1 ]; then
@@ -173,16 +317,37 @@ jq -sc --arg h "$HEAD" '
       else [ $all[] | select(.head_sha == $h) ] end' "$TMP/runs.raw" >"$TMP/runs.json" 2>"$TMP/runs.jqerr" \
     || no "the runs at $HEAD could not be read: $(head -n 1 "$TMP/runs.jqerr")"
 
-# Each run's jobs: the default filter, the latest attempt only.
+# read_api_retry <out> <path> [--paginate]: read_api, but a 5xx is tried
+# again after each of GH_RETRY_DELAYS (2 5 10 by default); GitHub's jobs
+# listings fail that way now and then. A 4xx or any other failure, or a 5xx
+# after the last wait, ends the read as read_api does.
+read_api_retry() {
+    local out=$1 path=$2 d delays=${GH_RETRY_DELAYS:-2 5 10} re='^[0-9]+( [0-9]+)*$'
+    shift 2
+    [[ $delays =~ $re ]] || delays="2 5 10"
+    for d in $delays last; do
+        gh api --method GET "$path" --hostname "$HOST" "$@" </dev/null >"$out" 2>"$out.err" && return 0
+        if [ "$d" = last ] || ! grep -Eq 'HTTP 5[0-9][0-9]' "$out.err"; then
+            no "could not read $path: $(head -n 1 "$out.err")"
+        fi
+        sleep "$d"
+    done
+}
+
+# Each run's jobs: every attempt (filter=all; GitHub's latest-attempt filter
+# answers HTTP 502 often), counted against total_count over every entry, then
+# each job name keeps only its entries from its highest run_attempt.
 echo '[]' >"$TMP/jobs.json"
 for id in $(jq -r '.[].id' "$TMP/runs.json"); do
-    read_api "$TMP/jobs-$id.raw" "repos/$REPO/actions/runs/$id/jobs?per_page=100" --paginate
+    read_api_retry "$TMP/jobs-$id.raw" "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" --paginate
     jq -sc --argjson id "$id" --slurpfile runs "$TMP/runs.json" --slurpfile acc "$TMP/jobs.json" '
         (.[0].total_count) as $t | [ .[].jobs[]? ] as $all
         | ($runs[0][] | select(.id == $id)) as $r
         | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) jobs of \($t)")
-          elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or (.name | type) != "string") then error("a job outside its pattern")
-          else $acc[0] + [ $all[] | . + {run: $r} ] end' "$TMP/jobs-$id.raw" >"$TMP/jobs.next" 2>"$TMP/jobs.jqerr" \
+          elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or (.name | type) != "string"
+                           or ((.run_attempt // 1) | type) != "number") then error("a job outside its pattern")
+          else (reduce $all[] as $j ({}; .[$j.name] = ([(.[$j.name] // 0), ($j.run_attempt // 1)] | max))) as $top
+            | $acc[0] + [ $all[] | select((.run_attempt // 1) == $top[.name]) | . + {run: $r} ] end' "$TMP/jobs-$id.raw" >"$TMP/jobs.next" 2>"$TMP/jobs.jqerr" \
         || no "the jobs of run $id could not be read: $(head -n 1 "$TMP/jobs.jqerr")"
     mv "$TMP/jobs.next" "$TMP/jobs.json"
 done
@@ -282,7 +447,7 @@ jq -nc --argjson app "$ACTIONS_APP" --slurpfile runs "$TMP/runs.json" --slurpfil
             description: "the workflow run", event: (.event // ""), startedAt: (.run_started_at // .created_at // ""),
             completedAt: "", kind: "run"} ])
     as $actions
-    | [ $st[0][] | {name: .context, workflow: "", link: (.target_url // ""), state: ((.state // "pending") | ascii_upcase),
+    | [ $st[0][] | select(.context | startswith("local-ci/") | not) | {name: .context, workflow: "", link: (.target_url // ""), state: ((.state // "pending") | ascii_upcase),
           description: (.description // ""), event: "", startedAt: (.created_at // ""), completedAt: "", kind: "status"} ] as $statuses
     | ($actions + $statuses) as $seen
     | any($actions[]; .state | IN("QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING")) as $running
@@ -311,6 +476,34 @@ jq -nc --argjson app "$ACTIONS_APP" --slurpfile runs "$TMP/runs.json" --slurpfil
 if [ "$(jq length "$TMP/list.json")" = 0 ]; then
     echo "no checks reported on the '$BRANCH' branch" >&2
     exit 1
+fi
+}
+[ "$FALLBACK" = 0 ] || read_fallback
+
+# Local sign-offs (local-ci/* statuses) are left out of every list.
+jq -c '[ .[] | select((.name // "") | startswith("local-ci/") | not) ]' "$TMP/list.json" >"$TMP/kept.json" \
+    || no "internal: the local sign-off rows could not be left out"
+mv "$TMP/kept.json" "$TMP/list.json"
+
+# ---- 3. the relevant filter -------------------------------------------------
+# Workflow and job together, never a bare name (see the header).
+if [ -n "$REL_MODE" ]; then
+    jq -c --arg mode "$REL_MODE" --slurpfile rel "$TMP/rel.json" '
+        $rel[0] as $R
+        | def hit($c): any($R[]; (.job == "*" or .job == $c.name) and .display == ($c.workflow // ""));
+          ([ .[] | select(hit(.)) ]) as $kept
+        | if $mode == "outside" then [ .[] | select(hit(.) | not) ]
+          else $kept
+            + [ $R | map({workflow, job}) | unique | .[] | . as $g
+                | [ $R[] | select(.workflow == $g.workflow and .job == $g.job) | .display ] as $names
+                | select(any($kept[]; ($g.job == "*" or .name == $g.job) and ((.workflow // "") as $w | $names | index([$w]) != null)) | not)
+                | {name: $g.job, workflow: $names[0], link: "", state: "EXPECTED", bucket: "pending",
+                   description: (if $g.job == "*" then "every check of \($g.workflow), which this change edits, and none reported yet"
+                                 else "relevant to this change (\($g.workflow)), and not reported yet" end),
+                   event: "", startedAt: "", completedAt: ""} ]
+          end' "$TMP/list.json" >"$TMP/filtered.json" \
+        || no "internal: the relevant filter could not be applied"
+    mv "$TMP/filtered.json" "$TMP/list.json"
 fi
 
 if [ "$HAVE_JSON" = 0 ]; then

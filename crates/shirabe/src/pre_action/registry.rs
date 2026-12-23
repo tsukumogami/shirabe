@@ -355,9 +355,11 @@ mod tests {
     }
 
     /// The reader and `scripts/rule-registry.sh range` agree on every entry
-    /// the hook can name.
+    /// the hook can name. The script runs on the host's bash, awk and sed, so
+    /// the result is the platform's: the `host_shell_` prefix puts it with
+    /// the other tests `cargo test -- host_shell_` selects.
     #[test]
-    fn ranges_match_the_shell_reader() {
+    fn host_shell_ranges_match_the_shell_reader() {
         let root = repo_root();
         let reg = Registry::from_plugin_root(&root).unwrap();
         let embedded = Registry::embedded().unwrap();

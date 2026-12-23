@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 # Tests for check-bash-floor.sh.
 #
@@ -18,6 +19,14 @@ set -euo pipefail
 # Exit codes:
 #   0 - All tests passed
 #   1 - One or more tests failed
+
+# The runner slices a suite's list when SUITE_SLICE is set, and a developer or
+# a CI job may have it set in the environment that launches this test. Every
+# run below starts from neither variable; a slice case names its slice.
+unset SUITE_SLICE SUITE_SLICE_COSTS
+# A harness that skips itself fails under a non-empty CI; a case that wants
+# CI names it.
+unset CI
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNNER="$SCRIPT_DIR/check-bash-floor.sh"
@@ -279,7 +288,7 @@ cleanup_stub() {
     [ -n "$STUB_ROOT" ] && rm -rf "$STUB_ROOT"
     return 0
 }
-trap cleanup_stub EXIT
+ktg_on_exit cleanup_stub
 
 STUB_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/check-bash-floor-test.XXXXXX")
 STUB_ROOT=$(cd "$STUB_ROOT" && pwd)
@@ -688,8 +697,20 @@ test_every_list_names_a_workflow_and_scripts() {
         while IFS= read -r line || [ -n "$line" ]; do
             t=$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
             case "$t" in
-                ''|'#'*|'needs: shirabe') ;;
+                ''|'#'*|'needs: shirabe'|'slice: pass') ;;
                 workflow:*) ;;
+                cost:*)
+                    set -- $t
+                    cost_ok=1
+                    if [ "$#" -ne 3 ] || ! [ -f "$SCRIPT_DIR/../$2" ]; then
+                        cost_ok=0
+                    else
+                        case "$3" in
+                            ''|*[!0-9]*) cost_ok=0 ;;
+                        esac
+                    fi
+                    [ "$cost_ok" -eq 1 ] || bad="$bad $suite(bad cost line: $t)"
+                    ;;
                 *:*) bad="$bad $suite(unknown directive: $t)" ;;
                 *) [ -f "$SCRIPT_DIR/../$t" ] || bad="$bad $suite(no such script: $t)" ;;
             esac
@@ -704,20 +725,71 @@ test_every_list_names_a_workflow_and_scripts() {
 
 # A list edit re-runs its suite's floor only through the workflow's path
 # filter, so every workflow that runs a suite on the macOS floor has to name
-# that suite's list in its paths.
-test_every_macos_workflow_names_its_list() {
-    local name="every workflow that runs a suite on the macOS floor filters on its list"
-    local wf suite missing=""
-
-    for wf in "$SCRIPT_DIR"/../.github/workflows/*.yml; do
-        for suite in $(sed -n 's/.*check-bash-floor\.sh --backend system \([a-z0-9-]*\).*/\1/p' "$wf"); do
-            grep -qF "'scripts/bash-floor/$suite.list'" "$wf" || missing="$missing $(basename "$wf"):$suite"
+# that suite's list in its paths; a workflow with no path filter names none,
+# so each of its suites is reported. macos-floor.yml names its suites at run
+# time, so no call of its is read. Every suite of a floor call that names
+# several is read.
+#
+# lists_missing_from_filters <workflow>...: prints `<file>:<suite>` for each
+# suite a floor call hands the system backend whose list the workflow's
+# paths leave out.
+lists_missing_from_filters() {
+    local wf suite
+    for wf in "$@"; do
+        for suite in $(grep -o 'check-bash-floor\.sh --backend system [a-z0-9 -]*' "$wf" \
+                | sed 's/^check-bash-floor\.sh --backend system //'); do
+            grep -qF "'scripts/bash-floor/$suite.list'" "$wf" || printf '%s:%s\n' "$(basename "$wf")" "$suite"
         done
     done
+}
+test_every_macos_workflow_names_its_list() {
+    local name="every workflow that runs a suite on the macOS floor filters on its list"
+    local missing
+
+    missing=$(lists_missing_from_filters "$SCRIPT_DIR"/../.github/workflows/*.yml | tr '\n' ' ')
     if [ -n "$missing" ]; then
-        fail "$name" "no list in the paths filter:$missing"
+        fail "$name" "no list in the paths filter: $missing"
     else
         pass "$name"
+    fi
+}
+
+# The rule above, on fixtures: a workflow with a path filter must name every
+# suite's list, the second suite of a call included; one with no filter names
+# none, and fails for each.
+test_list_filter_rule_on_fixtures() {
+    local name="a floor workflow must name each floor suite's list in its path filter"
+    local dir got
+
+    dir=$(mktemp -d) || { fail "$name" "mktemp failed"; return; }
+    printf '%s\n' 'on:' '  pull_request:' '    paths:' "      - 'scripts/bash-floor/one.list'" \
+        'jobs:' '  t:' '    steps:' '      - run: scripts/check-bash-floor.sh --backend system one two' \
+        > "$dir/filtered.yml"
+    printf '%s\n' 'on:' '  pull_request:' '    types: [opened]' \
+        'jobs:' '  t:' '    steps:' '      - run: scripts/check-bash-floor.sh --backend system one two' \
+        > "$dir/unfiltered.yml"
+    got=$(lists_missing_from_filters "$dir/filtered.yml" "$dir/unfiltered.yml" | tr '\n' ' ')
+    rm -rf "$dir"
+    if [ "$got" = "filtered.yml:two unfiltered.yml:one unfiltered.yml:two " ]; then
+        pass "$name"
+    else
+        fail "$name" "reported [$got], expected [filtered.yml:two unfiltered.yml:one unfiltered.yml:two ]"
+    fi
+}
+
+# The smoke suite (run in macos-floor.yml's floor matrix) runs the scripts of
+# the skill-session and koto-open suites with koto installed, so its list
+# names exactly theirs.
+test_smoke_list_is_skill_session_and_koto_open() {
+    local name="the smoke list names exactly the skill-session and koto-open lists' scripts"
+    local want got
+
+    want=$({ $RUNNER --scripts skill-session; $RUNNER --scripts koto-open; } | LC_ALL=C sort -u | tr '\n' ' ')
+    got=$($RUNNER --scripts smoke | LC_ALL=C sort | tr '\n' ' ')
+    if [ -n "$want" ] && [ "$got" = "$want" ]; then
+        pass "$name"
+    else
+        fail "$name" "smoke: [$got]; skill-session and koto-open: [$want]"
     fi
 }
 
@@ -725,23 +797,51 @@ test_every_macos_workflow_names_its_list() {
 # renamed or removed would otherwise fail only when that workflow next runs,
 # and a suite would drop off the floor until then. It reads the one-line form
 # every workflow uses today (`check-bash-floor.sh --backend <b> <suite>`) and
-# the docker matrix in check-bash-floor.yml; a call written another way is not
-# seen, and check-macos-floor-legs.sh is what catches a leg that skips the runner.
+# the docker calls in the CI suite lists (scripts/ci/*.list), which may name
+# several suites; a call written another way is not seen, and
+# check-macos-floor-legs.sh is what catches a leg that skips the runner.
+#
+# floor_calls <file>...: the suite names those calls hand the runner.
+floor_calls() {
+    grep -ho 'check-bash-floor\.sh --backend [a-z]* [a-z0-9 -]*' "$@" 2>/dev/null \
+        | sed 's/^check-bash-floor\.sh --backend [a-z]* //' | tr ' ' '\n' | sed '/^$/d'
+}
 test_every_floor_call_names_a_list() {
-    local name="every suite a workflow runs on the floor has a list"
-    local calls suite missing=""
+    local name="every suite a workflow or a CI suite list runs on the floor has a list"
+    local calls docker suite missing=""
 
     calls=$(sed -n 's/.*check-bash-floor\.sh --backend [a-z]* \([a-z0-9-]*\).*/\1/p' "$SCRIPT_DIR"/../.github/workflows/*.yml
-        sed -n 's/^ *suite: \[\(.*\)\]/\1/p' "$SCRIPT_DIR/../.github/workflows/check-bash-floor.yml" | tr ',' '\n')
+        floor_calls "$SCRIPT_DIR"/ci/*.list)
+    docker=$(grep -h 'check-bash-floor\.sh --backend docker ' "$SCRIPT_DIR"/ci/*.list 2>/dev/null)
     for suite in $calls; do
         [ -f "$SCRIPT_DIR/bash-floor/$suite.list" ] || missing="$missing $suite"
     done
     if [ -z "$calls" ]; then
-        fail "$name" "found no floor call in .github/workflows/"
+        fail "$name" "found no floor call in .github/workflows/ or scripts/ci/"
+    elif [ -z "$docker" ]; then
+        fail "$name" "no CI suite list runs the docker floor"
     elif [ -n "$missing" ]; then
         fail "$name" "no list for:$missing"
     else
         pass "$name"
+    fi
+}
+
+# The reader above sees every suite of a call that names several, and stops
+# at the end of the call.
+test_floor_calls_reads_every_suite() {
+    local name="a floor call naming several suites is read whole"
+    local dir got
+
+    dir=$(mktemp -d) || { fail "$name" "mktemp failed"; return; }
+    printf '%s\n' 'floor | pr | * | alone | scripts/check-bash-floor.sh --backend docker templates no-such-suite && true' \
+        'other | pr | * | - | bash scripts/a_test.sh' > "$dir/a.list"
+    got=$(floor_calls "$dir/a.list" | tr '\n' ' ')
+    rm -rf "$dir"
+    if [ "$got" = "templates no-such-suite " ]; then
+        pass "$name"
+    else
+        fail "$name" "read [$got]"
     fi
 }
 
@@ -788,6 +888,10 @@ fi
 exec "$HOST_BASH" "\$@"
 EOF
 chmod +x "$FLOOR_STANDIN"
+mkdir -p "$STDIN_REPO/scripts/lib"
+cp "$SCRIPT_DIR/lib/suite-slice.sh" "$STDIN_REPO/scripts/lib/suite-slice.sh"
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$STDIN_REPO/scripts/lib/suite-run.sh"
+cp "$SCRIPT_DIR/lib/suite-skip.sh" "$STDIN_REPO/scripts/lib/suite-skip.sh"
 cp "$RUNNER" "$STDIN_REPO/scripts/check-bash-floor.sh"
 sed "s#/bin/bash#$FLOOR_STANDIN#g" "$RUNNER" >"$STDIN_REPO/scripts/check-bash-floor-system.sh"
 chmod +x "$STDIN_REPO/scripts/check-bash-floor-system.sh"
@@ -804,6 +908,36 @@ echo reader >>"$FLOOR_STDIN_MARKS"
 EOF
 echo 'echo second >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/stdin-second.sh"
 echo 'echo third >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/stdin-third.sh"
+# Two suites whose one harness fails, for a run of several suites.
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/failing-one.sh \
+    >"$STDIN_REPO/scripts/bash-floor/failing.list"
+echo 'echo failing >>"$FLOOR_STDIN_MARKS"; exit 1' >"$STDIN_REPO/scripts/failing-one.sh"
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/failing-two.sh \
+    >"$STDIN_REPO/scripts/bash-floor/failing-too.list"
+echo 'echo failing-too >>"$FLOOR_STDIN_MARKS"; exit 1' >"$STDIN_REPO/scripts/failing-two.sh"
+
+# The slice fixtures: four harnesses that record their name and the slice they
+# see. `slice` is sliced, `slice-pass` passes its slice through, and
+# `slice-cost` gives two of the harnesses a cost.
+for h in a b c d; do
+    echo "echo \"$h:\${SUITE_SLICE:-none}\" >>\"\$FLOOR_STDIN_MARKS\"" >"$STDIN_REPO/scripts/slice-$h.sh"
+done
+printf '%s\n' 'workflow: .github/workflows/none.yml' \
+    scripts/slice-a.sh scripts/slice-b.sh scripts/slice-c.sh scripts/slice-d.sh \
+    >"$STDIN_REPO/scripts/bash-floor/slice.list"
+{ echo 'slice: pass'; cat "$STDIN_REPO/scripts/bash-floor/slice.list"; } \
+    >"$STDIN_REPO/scripts/bash-floor/slice-pass.list"
+{ cat "$STDIN_REPO/scripts/bash-floor/slice.list"
+  echo 'cost: scripts/slice-d.sh 50'
+  echo 'cost: scripts/slice-a.sh 1'; } >"$STDIN_REPO/scripts/bash-floor/slice-cost.list"
+
+# A suite whose first harness skips itself and whose second passes with a
+# DISABLED line written to stderr, which only a merged log counts.
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/skip-one.sh scripts/after-skip.sh \
+    >"$STDIN_REPO/scripts/bash-floor/skips.list"
+printf '%s\n' 'echo "SUITE-SKIPPED: no docker on this host"' 'exit 87' >"$STDIN_REPO/scripts/skip-one.sh"
+printf '%s\n' 'echo "DISABLED case-a: #12 flaky" >&2' 'echo after >>"$FLOOR_STDIN_MARKS"' \
+    >"$STDIN_REPO/scripts/after-skip.sh"
 
 STDIN_OUT=""
 STDIN_RC=0
@@ -814,10 +948,22 @@ STDIN_RC=0
 run_stdin_suite() {
     rm -f "$STDIN_MARKS" "$STUB_ROOT/log.run" "$STUB_ROOT/log.build"
     STDIN_RC=0
-    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS PATH="$STUB_BIN:$PATH" \
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS PATH="$STUB_BIN:$PATH" \
         STUB_DAEMON=rootless STUB_LOG="$STUB_ROOT/log" STUB_EXEC=1 \
         FLOOR_STDIN_MARKS="$STDIN_MARKS" \
         "$STDIN_REPO/scripts/$1" --backend "$2" stdin </dev/null 2>&1) || STDIN_RC=$?
+}
+
+# run_slice_suite <runner> <backend> <suite> <slice>: runs a slice fixture
+# suite with SUITE_SLICE=<slice> and nothing else of the caller's slice
+# variables, leaving the output in STDIN_OUT and the status in STDIN_RC.
+run_slice_suite() {
+    rm -f "$STDIN_MARKS" "$STUB_ROOT/log.run" "$STUB_ROOT/log.build"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE_COSTS PATH="$STUB_BIN:$PATH" \
+        STUB_DAEMON=rootless STUB_LOG="$STUB_ROOT/log" STUB_EXEC=1 \
+        FLOOR_STDIN_MARKS="$STDIN_MARKS" SUITE_SLICE="$4" \
+        "$STDIN_REPO/scripts/$1" --backend "$2" "$3" </dev/null 2>&1) || STDIN_RC=$?
 }
 
 # The marks the fixture's harnesses left, on one line.
@@ -881,6 +1027,214 @@ test_a_suite_that_runs_short_fails() {
     esac
 }
 
+# -- a run of several suites names each one's result ---------------------------
+#
+# macos-floor.yml's folded job runs several suites in one floor call. Every
+# suite still runs after one fails, the log has one result line per suite,
+# the step summary gets a table of the suites, and under GitHub Actions one
+# error annotation names the failed suites, and only those, which
+# scripts/macos-floor-verdict.sh reads. One annotation, however many fail:
+# GitHub keeps ten error annotations per step.
+test_a_run_of_several_suites_names_each_result() {
+    local name="a run of several suites names each suite's result in the log, the summary and one annotation naming the failed suites"
+    local summary="$STUB_ROOT/several-summary.md"
+    rm -f "$STDIN_MARKS" "$summary"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS \
+        GITHUB_ACTIONS=true GITHUB_STEP_SUMMARY="$summary" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+        "$STDIN_REPO/scripts/check-bash-floor-system.sh" --backend system failing stdin failing-too </dev/null 2>&1) \
+        || STDIN_RC=$?
+    if [ "$STDIN_RC" -ne 1 ] || [ "$(stdin_marks)" != "failing reader second third failing-too " ]; then
+        fail "$name" "marks: $(stdin_marks) (exit $STDIN_RC): $STDIN_OUT"
+        return
+    fi
+    case "$STDIN_OUT" in
+        *"check-bash-floor: suite failing: failed"*"check-bash-floor: suite stdin: passed"*"check-bash-floor: suite failing-too: failed"*) ;;
+        *) fail "$name" "no result line per suite: $STDIN_OUT"; return ;;
+    esac
+    if [ "$(grep -c '^::error' <<<"$STDIN_OUT")" -ne 1 ] \
+        || ! grep -qxF "::error title=bash 3.2 floor: failed suites::failing failing-too" <<<"$STDIN_OUT"; then
+        fail "$name" "not one annotation naming the failed suites alone: $STDIN_OUT"
+        return
+    fi
+    if ! grep -q '^| failing | failed | [0-9]* |$' "$summary" 2>/dev/null \
+        || ! grep -q '^| failing-too | failed | [0-9]* |$' "$summary" \
+        || ! grep -q '^| stdin | passed | [0-9]* |$' "$summary"; then
+        fail "$name" "the summary has no row per suite: $(cat "$summary" 2>/dev/null)"
+        return
+    fi
+    pass "$name"
+}
+
+# A single suite outside GitHub Actions: its result line, no annotation, and
+# no table of suites under the harnesses'.
+test_one_suite_has_no_suite_table_or_annotation_outside_actions() {
+    local name="one failed suite outside GitHub Actions: a result line, no annotation, no suite table"
+    local summary="$STUB_ROOT/one-summary.md"
+    rm -f "$STDIN_MARKS" "$summary"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS -u GITHUB_ACTIONS \
+        GITHUB_STEP_SUMMARY="$summary" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+        "$STDIN_REPO/scripts/check-bash-floor-system.sh" --backend system failing </dev/null 2>&1) \
+        || STDIN_RC=$?
+    if [ "$STDIN_RC" -eq 1 ] && grep -qF "check-bash-floor: suite failing: failed" <<<"$STDIN_OUT" \
+        && ! grep -qF "::error" <<<"$STDIN_OUT" && ! grep -qF "| Suite |" "$summary" 2>/dev/null; then
+        pass "$name"
+    else
+        fail "$name" "exit $STDIN_RC: $STDIN_OUT; summary: $(cat "$summary" 2>/dev/null)"
+    fi
+}
+
+# -- slicing a suite's harness list ---------------------------------------------
+#
+# Four harnesses of no stated cost go one to a slice in name order, so slice 2
+# of 4 is slice-b.sh, and the harness sees no SUITE_SLICE: a sliced list's
+# children never slice again.
+test_a_sliced_suite_runs_its_slice_only() {
+    local name="SUITE_SLICE=2/4 runs one harness of four, which doesn't see the slice"
+    run_slice_suite check-bash-floor-system.sh system slice 2/4
+    if [ "$STDIN_RC" -ne 0 ] || [ "$(stdin_marks)" != "b:none " ]; then
+        fail "$name" "marks: $(stdin_marks) (exit $STDIN_RC): $STDIN_OUT"
+        return
+    fi
+    case "$STDIN_OUT" in
+        *"slice: ran 1 of 1 listed harnesses (slice 2/4 of 4)"*) pass "$name" ;;
+        *) fail "$name" "no count line naming the slice: $STDIN_OUT" ;;
+    esac
+}
+
+test_the_slices_together_run_every_harness_once() {
+    local name="the four slices of a list together run every harness once"
+    local i all=""
+    for i in 1 2 3 4; do
+        run_slice_suite check-bash-floor-system.sh system slice "$i/4"
+        all="$all$(stdin_marks)"
+    done
+    if [ "$all" = "a:none b:none c:none d:none " ]; then
+        pass "$name"
+    else
+        fail "$name" "marks: $all"
+    fi
+}
+
+# `slice: pass` leaves the list whole and the slice in the harness's hands.
+test_slice_pass_runs_every_harness_with_the_slice() {
+    local name="a list with slice: pass runs every harness, and each sees the slice"
+    run_slice_suite check-bash-floor-system.sh system slice-pass 2/4
+    if [ "$STDIN_RC" -eq 0 ] && [ "$(stdin_marks)" = "a:2/4 b:2/4 c:2/4 d:2/4 " ]; then
+        case "$STDIN_OUT" in
+            *"slice-pass: ran 4 of 4 listed harnesses"*) pass "$name"; return ;;
+        esac
+    fi
+    fail "$name" "marks: $(stdin_marks) (exit $STDIN_RC): $STDIN_OUT"
+}
+
+# The docker backend hands a passed-through slice to the container explicitly.
+test_docker_backend_passes_a_slice_through() {
+    local name="docker backend: a slice: pass list hands SUITE_SLICE to the container"
+    run_slice_suite check-bash-floor.sh docker slice-pass 2/4
+    if [ "$STDIN_RC" -eq 0 ] && run_has "SUITE_SLICE=2/4"; then
+        pass "$name"
+    else
+        fail "$name" "exit $STDIN_RC; docker run args: $(tr '\n' ' ' <"$STUB_ROOT/log.run" 2>/dev/null)"
+    fi
+}
+
+# With slice-d.sh costing 50 it fills slice 1 alone, and the three others,
+# costing 1 each, shift up a slice: slice 2 of 4 becomes slice-a.sh.
+test_a_cost_line_moves_a_harness() {
+    local name="a cost: line changes which harness lands in which slice"
+    run_slice_suite check-bash-floor-system.sh system slice-cost 2/4
+    if [ "$STDIN_RC" -eq 0 ] && [ "$(stdin_marks)" = "a:none " ]; then
+        pass "$name"
+    else
+        fail "$name" "marks: $(stdin_marks) (exit $STDIN_RC): $STDIN_OUT"
+    fi
+}
+
+test_a_malformed_slice_fails_the_suite() {
+    local name="a malformed SUITE_SLICE fails the suite, naming the value"
+    run_slice_suite check-bash-floor-system.sh system slice 5/4
+    if [ "$STDIN_RC" -eq 1 ] && [ -z "$(stdin_marks)" ]; then
+        case "$STDIN_OUT" in
+            *"SUITE_SLICE=5/4"*) pass "$name"; return ;;
+        esac
+    fi
+    fail "$name" "marks: $(stdin_marks) (exit $STDIN_RC): $STDIN_OUT"
+}
+
+# The test unset the slice variables at its top, so a slice exported around a
+# fixture run doesn't reach it.
+# run_skips_suite <runner> <backend> <CI> <summary>: the skips fixture suite
+# with CI as given, output in STDIN_OUT and status in STDIN_RC.
+run_skips_suite() {
+    rm -f "$STDIN_MARKS" "$4"
+    STDIN_RC=0
+    STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS -u GITHUB_ACTIONS \
+        PATH="$STUB_BIN:$PATH" STUB_DAEMON=rootless STUB_LOG="$STUB_ROOT/log" STUB_EXEC=1 \
+        CI="$3" GITHUB_STEP_SUMMARY="$4" FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+        "$STDIN_REPO/scripts/$1" --backend "$2" skips </dev/null 2>&1) || STDIN_RC=$?
+}
+
+# A harness that exits 87 after a SUITE-SKIPPED: line, on both backends: with
+# CI empty it is reported and the suite passes, with CI=true it fails the
+# suite, and a declaration for its list makes it `self-skipped (declared)`.
+# The harness after it still runs, and its DISABLED line, written to stderr,
+# is counted, since each harness's stderr is merged into the kept output.
+test_a_harness_that_skips_itself() {
+    local backend runner summary="$STUB_ROOT/skips-summary.md"
+    local decl="$STDIN_REPO/scripts/ci/declared-skips.tsv"
+    for backend in system docker; do
+        runner=check-bash-floor.sh
+        [ "$backend" = system ] && runner=check-bash-floor-system.sh
+        rm -f "$decl"
+        run_skips_suite "$runner" "$backend" "" "$summary"
+        if [ "$STDIN_RC" -eq 0 ] && [ "$(stdin_marks)" = "after " ] \
+            && grep -qF "check-bash-floor: skips: scripts/skip-one.sh skipped itself (reported, not failed: CI is unset or empty): no docker on this host" <<<"$STDIN_OUT" \
+            && grep -qF "check-bash-floor: skips: scripts/after-skip.sh: disabled case-a (#12)" <<<"$STDIN_OUT" \
+            && grep -qE '^\| skips: scripts/skip-one.sh \| self-skipped \| [0-9]+ \| 0 \|$' "$summary" \
+            && grep -qE '^\| skips: scripts/after-skip.sh \| passed \| [0-9]+ \| 1 \|$' "$summary" \
+            && grep -qxF 'self-skipped: skips: scripts/skip-one.sh: no docker on this host' "$summary"; then
+            pass "$backend backend, CI empty: a harness that skipped itself is reported, not failed, and the next one runs"
+        else
+            fail "$backend backend, CI empty: a self-skip" "exit $STDIN_RC, marks $(stdin_marks): $STDIN_OUT; summary: $(cat "$summary" 2>/dev/null)"
+        fi
+        run_skips_suite "$runner" "$backend" true "$summary"
+        if [ "$STDIN_RC" -eq 1 ] \
+            && grep -qF "::error title=bash 3.2 floor: skips: scripts/skip-one.sh::scripts/skip-one.sh skipped itself under CI with no declaration: no docker on this host" <<<"$STDIN_OUT"; then
+            pass "$backend backend, CI=true: an undeclared self-skip fails the suite"
+        else
+            fail "$backend backend, CI=true: an undeclared self-skip" "exit $STDIN_RC: $STDIN_OUT"
+        fi
+        mkdir -p "$STDIN_REPO/scripts/ci"
+        printf 'scripts/bash-floor/skips.list\tscripts/skip-one.sh\tno docker\tthe floor image has no docker\n' >"$decl"
+        run_skips_suite "$runner" "$backend" true "$summary"
+        if [ "$STDIN_RC" -eq 0 ] && grep -qF "skips: scripts/skip-one.sh: self-skipped (declared): no docker on this host" <<<"$STDIN_OUT" \
+            && grep -qE '^\| skips: scripts/skip-one.sh \| self-skipped \(declared\) \|' "$summary"; then
+            pass "$backend backend, CI=true: a declared self-skip reads self-skipped (declared) and passes"
+        else
+            fail "$backend backend, CI=true: a declared self-skip" "exit $STDIN_RC: $STDIN_OUT; summary: $(cat "$summary" 2>/dev/null)"
+        fi
+        printf 'scripts/bash-floor/skips.list\tscripts/skip-one.sh\tno docker\n' >"$decl"
+        run_skips_suite "$runner" "$backend" "" "$summary"
+        if [ "$STDIN_RC" -eq 2 ] && grep -qF "scripts/ci/declared-skips.tsv:1:" <<<"$STDIN_OUT" && [ -z "$(stdin_marks)" ]; then
+            pass "$backend backend: a malformed declaration row exits 2 before any harness runs"
+        else
+            fail "$backend backend: a malformed declaration row" "exit $STDIN_RC, marks $(stdin_marks): $STDIN_OUT"
+        fi
+        rm -f "$decl"
+    done
+}
+
+test_an_ambient_slice_does_not_reach_a_fixture_run() {
+    local name="an ambient SUITE_SLICE doesn't slice a fixture run"
+    (
+        export SUITE_SLICE=2/4
+        run_stdin_suite check-bash-floor-system.sh system
+        [ "$(stdin_marks)" = "reader second third " ] && [ "$STDIN_RC" -eq 0 ]
+    ) && pass "$name" || fail "$name" "the fixture run was sliced or failed"
+}
+
 echo "Running check-bash-floor.sh tests..."
 echo ""
 
@@ -892,7 +1246,10 @@ test_registry_scripts_exist
 test_machine_readable_registry
 test_every_list_names_a_workflow_and_scripts
 test_every_macos_workflow_names_its_list
+test_list_filter_rule_on_fixtures
+test_smoke_list_is_skill_session_and_koto_open
 test_every_floor_call_names_a_list
+test_floor_calls_reads_every_suite
 test_suite_name_is_not_a_path
 test_unknown_suite_is_refused
 test_no_suite_is_refused
@@ -914,6 +1271,16 @@ test_image_recipe
 test_system_backend_runs_every_harness_after_a_stdin_reader
 test_docker_backend_runs_every_harness_after_a_stdin_reader
 test_a_suite_that_runs_short_fails
+test_a_run_of_several_suites_names_each_result
+test_one_suite_has_no_suite_table_or_annotation_outside_actions
+test_a_sliced_suite_runs_its_slice_only
+test_the_slices_together_run_every_harness_once
+test_slice_pass_runs_every_harness_with_the_slice
+test_docker_backend_passes_a_slice_through
+test_a_cost_line_moves_a_harness
+test_a_malformed_slice_fails_the_suite
+test_an_ambient_slice_does_not_reach_a_fixture_run
+test_a_harness_that_skips_itself
 
 echo ""
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

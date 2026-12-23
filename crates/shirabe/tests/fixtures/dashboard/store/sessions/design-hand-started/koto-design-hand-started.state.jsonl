@@ -1,0 +1,3 @@
+{"schema_version":1,"workflow":"design-hand-started","template_hash":"8f77c797fc9d177272fc69259df8bad4d69e1455b9f191057809808ec7a45334","created_at":"2026-11-01T10:00:00Z","session_id":"df9c9f10-aa7d-477c-8610-ca8bff0a9a06","template_name":"design"}
+{"seq":1,"timestamp":"2026-11-01T10:00:01Z","type":"workflow_initialized","payload":{"template_path":"design.md","variables":{},"machine":"fixture-host"}}
+{"seq":2,"timestamp":"2026-11-01T10:02:00Z","type":"transitioned","payload":{"from":null,"to":"framing","condition_type":"auto"}}

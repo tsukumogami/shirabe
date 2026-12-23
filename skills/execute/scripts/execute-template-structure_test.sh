@@ -32,7 +32,14 @@
 #   every edge into a terminal assigns `outcome` as a literal, no assignment
 #     reads `${context.`, and a `step` or `reason` assignment is a literal
 #   every terminal declares the result map, with step and reason read from
-#     context
+#     context; done_waiting's adds question, the open identities, and nothing
+#     else
+#   a child at the waiting terminal routes the batch (parked_state 3) through
+#     waiting_record to done_waiting; a child at done_blocked still routes it
+#     to escalate, which now also needs parked_state 0
+#   only the merged and ready_awaiting_merge directives run
+#     build-output-end.sh (no other state's directive, details, default
+#     action or gate names it)
 #   MERGE and PAUSE_BEFORE_FINALIZE are values [true, false], default false,
 #     rebind: true; PLUGIN_ROOT carries the absolute-path pattern; PLAN_DOC and
 #     PLAN_SLUG are not rebindable
@@ -101,8 +108,7 @@ fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 if ! command -v koto >/dev/null 2>&1; then
-    echo "SKIP: koto not on PATH -- the template was not compiled, so nothing was checked"
-    exit 0
+    suite_skip "koto not on PATH -- the template was not compiled, so nothing was checked"
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/execute-structure-test.XXXXXX") || exit 1
@@ -146,9 +152,12 @@ CHECKS=(
 "every edge into a terminal assigns a literal outcome|[.states as \$all | .states[] | (.transitions // [])[] | select(\$all[.target].terminal == true) | ((.context_assignments.outcome // \"\") | (length > 0 and (contains(\"\${\") | not) and (contains(\"{{\") | not)))] | length > 0 and all"
 "no assignment reads \${context.|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | .[] | contains(\"\${context.\")] | any | not"
 "step and reason are assigned only as literals|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | to_entries[] | select(.key == \"step\" or .key == \"reason\") | .value | (contains(\"\${\") or contains(\"{{\"))] | any | not"
-"every terminal declares the full result map|[.states[] | select(.terminal == true) | (.result // {}) | keys == [\"outcome\",\"pr\",\"reason\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length >= 5 and all"
+"every terminal declares the full result map|[.states | to_entries[] | select(.value.terminal == true) | (if .key == \"done_waiting\" then (.value.result // {} | del(.question)) else (.value.result // {}) end) | keys == [\"outcome\",\"pr\",\"reason\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length >= 5 and all"
+"done_waiting's result adds only question, the open identities|.states.done_waiting.result.question == \"\${context.waiting_questions}\" and (.states.done_waiting.result | keys | length) == 8"
+"a waiting child routes the batch to done_waiting through waiting_record, a blocked one to escalate|([.states.spawn_and_await.transitions[] | select(.when[\"gates.parked_state.exit_code\"] == 3) | .target] == [\"waiting_record\"]) and ([.states.waiting_record.transitions[] | select(.target == \"done_waiting\")] | length == 1) and ([.states.spawn_and_await.transitions[] | select(.target == \"escalate\") | .when[\"gates.parked_state.exit_code\"]] == [0])"
 "every terminal reads step and reason from context|[.states[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
 "the legacy done terminal's outcome is ready-awaiting-merge|.states.done.result.outcome == \"ready-awaiting-merge\""
+"only the merged and ready_awaiting_merge directives run build-output-end.sh|[.states | to_entries[] | select([.value.directive, .value.details, .value.default_action.command, ((.value.gates // {})[] | .command)] | map(. // \"\") | join(\"\\n\") | contains(\"build-output-end.sh\")) | .key] | sort == [\"merged\", \"ready_awaiting_merge\"]"
 "MERGE is values [true, false], default false, rebind|.variables.MERGE | (.values == [\"true\",\"false\"] and .default == \"false\" and .rebind == true)"
 "PAUSE_BEFORE_FINALIZE is values [true, false], rebind|.variables.PAUSE_BEFORE_FINALIZE | (.values == [\"true\",\"false\"] and .rebind == true)"
 "PLAN_DOC and PLAN_SLUG are not rebindable|(.variables.PLAN_DOC.rebind // false) == false and (.variables.PLAN_SLUG.rebind // false) == false"
@@ -156,7 +165,13 @@ CHECKS=(
 "REVIEW_FLOOR and REVIEW_CEILING are optional, the level pattern, rebind|[.variables.REVIEW_FLOOR, .variables.REVIEW_CEILING] | all((.required // false) == false and .pattern == \"^(light|standard|full)?\$\" and .rebind == true)"
 "VERIFICATION is optional, local by default, values [local, hosted-ci], not rebind|.variables.VERIFICATION | ((.required // false) == false and .default == \"local\" and .values == [\"local\",\"hosted-ci\"] and (.rebind // false) == false)"
 "VERIFICATION_DEFERRAL_REASON is optional, starts with a letter or digit, not rebind|.variables.VERIFICATION_DEFERRAL_REASON | ((.required // false) == false and .pattern == \"^([a-zA-Z0-9].*)?\$\" and (.rebind // false) == false)"
+"MAX_CONCURRENT_STEPS is optional, empty or 1 to 6, rebind|.variables.MAX_CONCURRENT_STEPS | ((.required // false) == false and .pattern == \"^[1-6]?\$\" and .rebind == true)"
+"spawn_and_await's edge to pr_finalization needs steps_landed at 0|[.states.spawn_and_await.transitions[] | select(.target == \"pr_finalization\") | .when[\"gates.steps_landed.exit_code\"] == 0] | (length == 1 and all)"
+"spawn_and_await's edge to escalate does not wait on steps_landed|[.states.spawn_and_await.transitions[] | select(.target == \"escalate\") | .when | has(\"gates.steps_landed.exit_code\")] | (length == 1 and (any | not))"
+"steps_landed runs step-group.sh landed on the run's own session|(.states.spawn_and_await.gates.steps_landed.command // \"\") | contains(\"/skills/execute/scripts/step-group.sh\\\" landed \\\"{{SESSION_NAME}}\\\"\")"
 "pr_finalization's two forward edges need deferral_recorded at 0|[.states.pr_finalization.transitions[] | select(.target == \"paused_for_review\" or .target == \"plan_completion\") | .when[\"gates.deferral_recorded.exit_code\"] == 0] | (length == 2 and all)"
+"pr_finalization's two forward edges need held_closing_line at 0|[.states.pr_finalization.transitions[] | select(.target == \"paused_for_review\" or .target == \"plan_completion\") | .when[\"gates.held_closing_line.exit_code\"] == 0] | (length == 2 and all)"
+"pr_finalization's edit keeps a held pull request's closing line before it posts|.states.pr_finalization.directive | (index(\"/held/held-body.sh keep \") as \$k | index(\"--body-file \\\"\") as \$e | \$k != null and \$e != null and \$k < \$e)"
 "deferral_recorded runs shared-deferral-record.sh with the run's two variables|(.states.pr_finalization.gates.deferral_recorded.command // \"\") | (contains(\"/skills/execute/scripts/shared-deferral-record.sh\\\" --session execute-\") and contains(\"--verification \\\"\") and contains(\"--reason \\\"\"))"
 "worktree_sync merges origin/main in|.states.worktree_sync.default_action.command == \"git merge --no-edit origin/main\""
 "no default action or gate runs git rebase|[.states[] | ((.default_action.command // \"\"), ((.gates // {})[] | (.command // \"\"))) | contains(\"git rebase\")] | any | not"

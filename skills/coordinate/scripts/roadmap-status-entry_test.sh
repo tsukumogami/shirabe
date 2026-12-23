@@ -6,7 +6,7 @@
 #
 # Covers: --verdict --entry opening one pull request with the entry in its
 # body, posting the session entry on it as a comment by the coordinator
-# (marker, kind and text as state-entry.sh posts them, an `@` escaped),
+# (stamp, kind word and text as state-entry.sh posts them, an `@` escaped),
 # keeping its URL in record/posted/<n>, writing a milestone-done row whose How
 # to confirm names the entry, and pushing a second commit whose Progress line
 # names that comment and the entry's hash, nothing posted on any issue;
@@ -38,7 +38,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-command -v jq >/dev/null 2>&1 || { echo "SKIP: jq not on PATH"; exit 0; }
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 . "$HERE/testdata/test-lib.sh"
 # state-entry.sh posts on an item only when its repository opts in to
 # workflow content; acme/widgets does here, through the reader's stand-in.
@@ -187,7 +187,8 @@ case "$URL1" in https://github.com/acme/widgets/pull/8\#issuecomment-*) ok "  ..
 C1=$(jq -r --argjson i "${URL1##*-}" '.comments[] | select(.id == $i) | "\(.number)|\(.user)"' "$GH_DB")
 eq "  ... as a comment on pull request 8 by the coordinator" "8|coord" "$C1"
 B1=$(jq -r --argjson i "${URL1##*-}" '.comments[] | select(.id == $i) | .body' "$GH_DB")
-eq "  ... under the milestone-verdict marker" "<!-- coordinator-record-entry v1 kind=milestone-verdict -->" "$(printf '%s\n' "$B1" | sed -n 1p)"
+eq "  ... a plain comment under the word Verdict" "Verdict" "$(printf '%s\n' "$B1" | sed -n 2p)"
+grep -q '<!--' <<<"$B1" && bad "  ... with no marker" "$B1" || ok "  ... with no marker"
 case "$B1" in *'as &#64;alice asked'*) case "$B1" in *@alice*) bad "  ... with its @ escaped" "$B1" ;; *) ok "  ... with its @ escaped" ;; esac ;;
     *) bad "  ... with its @ escaped" "$B1" ;; esac
 eq "  ... and its text the entry's" "$(cat "$T/v1.txt")" "$(printf '%s\n' "$B1" | sed -n '4,$p' | sed -e 's/&#64;/@/g' -e 's/&amp;/\&/g')"
@@ -288,6 +289,13 @@ case "$URLF" in https://github.com/acme/widgets/pull/8\#issuecomment-*) ok "  ..
 eq "  ... a milestone-reopen row naming the entry" "milestone-reopen|the roadmap on main reads MV1 In progress (entry $NF)" \
     "$(slive | jq -r '.side_effects[0] | "\(.action)|\(.how_to_confirm)"')"
 to_main "$(on_branch "$(branch_of 8)")"
+# A comment the session didn't keep as this entry's post: no marker can vouch
+# for it, so it is refused, naming the repost.
+printf 'https://github.com/acme/widgets/pull/8#issuecomment-9999\n' | koto context add "$SV" "record/posted/$(printf '%06d' "$NF")"
+rs --confirm MV1 >/dev/null 2>"$T/err"; eq "--confirm refuses a comment that isn't the entry's posted one" 65 $?
+grep -q "is not a milestone-failure entry" "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+grep -qxF "next=state-entry.sh --repost $NF --on acme/widgets#8" "$T/err" && ok "  ... and naming the repost" || bad "  ... and naming the repost" "$(cat "$T/err")"
+printf '%s\n' "$URLF" | koto context add "$SV" "record/posted/$(printf '%06d' "$NF")"
 rs --confirm MV1 >/dev/null 2>"$T/err"; rc=$?; eq "--confirm once main reads it" 0 "$rc"
 [ $rc = 0 ] || printf '     %s\n' "$(cat "$T/err")"
 eq "  ... writes the rework row" "failure ${URLF##*-}|Evidence clause 2 failed: the removed manifest was listed as installed by @carol" \
@@ -331,9 +339,10 @@ diff "$T/mv.md" <(on_branch "$(branch_of 8)") > "$T/d"
 eq "  ... and writes a Progress line citing entry N and its hash" \
     "$(printf '%s\n' '21d20' '< **Needs:** `needs-design` -- the list layout' '23,24c22,23' '< **Status:** In progress' '< **Delivered:** acme/widgets#3' '---' '> **Status:** Done' '> **Delivered:** acme/widgets#3, acme/widgets#12' '52a52' "> - $TODAY: MV1 -- verified, checked by coordinate-plugins (entry $NS1, $HS1)")" "$(cat "$T/d")"
 BODY=$(jq -r '.prs[] | select(.number == 8) | .body' "$GH_DB")
-case "$BODY" in *"posted as a comment"*) bad "  ... its body says the entry stays in the session" "$BODY" ;;
-    *"coordinator's session"*) ok "  ... its body says the entry stays in the session" ;;
-    *) bad "  ... its body says the entry stays in the session" "$BODY" ;; esac
+case "$BODY" in *"posted as a comment"*) bad "  ... its body says no comment carries the entry" "$BODY" ;;
+    *"The verdict, as recorded; a Progress line cites it:"*) ok "  ... its body says no comment carries the entry" ;;
+    *) bad "  ... its body says no comment carries the entry" "$BODY" ;; esac
+plain_body "  ... a plain body: no tool, coordinator, opener, entry or hash" 8
 eq "  ... a milestone-done row naming the entry" "milestone-done|the roadmap on main reads MV1 Done (entry $NS1)" \
     "$(slive | jq -r '.side_effects[0] | "\(.action)|\(.how_to_confirm)"')"
 reset_calls

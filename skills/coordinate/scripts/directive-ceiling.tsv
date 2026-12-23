@@ -7,3 +7,8 @@
 #
 # state<TAB>bytes
 wait	10802
+record_open	1791
+reconcile	8346
+pick	8655
+checks_facts	840
+checks_notify	808

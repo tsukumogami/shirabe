@@ -421,13 +421,25 @@ fi
 # Each tick is a background job in its own process group (job control on), so a
 # signal reaches koto and the gate command it runs. A job writes its marker on
 # exit; the watcher reads markers, never a process table.
+#
+# A subshell bash has just forked keeps this script's traps until it runs its
+# first command, and a TERM in that window would run cleanup and remove $WORK
+# while the step still reads it. So a tick drops the inherited traps before it
+# writes its ready mark, and the deadline's TERM waits for the mark, as
+# with_limit in skills/work-on/scripts/probe.sh does. A stopped tick then dies
+# of the TERM itself and runs no cleanup.
 tick_all() {
-    local i=0 child pid now running
+    local i=0 child pid now running tries
     set -m
     while IFS='	' read -r rule section child status; do
         [ "$status" = started ] || continue
         i=$((i + 1))
-        ( "$KOTO" next "$child" --no-cleanup >/dev/null 2>&1; echo done > "$WORK/tick.$i.done" ) &
+        (
+            trap - EXIT INT TERM HUP
+            : > "$WORK/tick.$i.ready"
+            "$KOTO" next "$child" --no-cleanup >/dev/null 2>&1
+            echo "done" > "$WORK/tick.$i.done"
+        ) &
         printf '%s\t%s\t%s\n' "$i" "$!" "$child" >> "$WORK/ticks"
     done < "$WORK/results"
     set +m
@@ -442,6 +454,17 @@ tick_all() {
         if [ $((now - STEP_START)) -ge "$DEADLINE" ]; then
             while IFS='	' read -r i pid child; do
                 [ -f "$WORK/tick.$i.done" ] && continue
+                # Wait for the tick's ready mark: on builtins first, then 0.01s
+                # apart, giving up after about a second or once it is gone.
+                tries=0
+                while [ ! -e "$WORK/tick.$i.ready" ] && [ "$tries" -lt 1000 ] && kill -0 "$pid" 2>/dev/null; do
+                    tries=$((tries + 1))
+                done
+                tries=0
+                while [ ! -e "$WORK/tick.$i.ready" ] && [ "$tries" -lt 100 ] && kill -0 "$pid" 2>/dev/null; do
+                    sleep 0.01 2>/dev/null || sleep 1
+                    tries=$((tries + 1))
+                done
                 kill -TERM -- "-$pid" 2>/dev/null
                 printf '%s\n' "$child" >> "$WORK/stopped"
             done < "$WORK/ticks"

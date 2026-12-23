@@ -35,20 +35,28 @@ BL_RE_BRANCH='^[A-Za-z0-9._/-]+$'
 BL_RE_SESSION='^[A-Za-z0-9._-]+$'
 KOTO=${KOTO_BIN:-koto}
 
+# Each check matches under LC_ALL=C. Under a UTF-8 locale a bracket range such
+# as A-Z or a-z can admit non-ASCII letters (`fé` passed as a branch name), so
+# the closed patterns above would accept more than ASCII depending on the host.
+# unit-prs_test.sh's branch refusal case for `fé` is the test: it failed under
+# en_US.UTF-8 and passed under C.UTF-8 before this, which kept the coordinate
+# suites from passing on every host the brief change had to be verified on.
 bl_repo_ok() {
+    local LC_ALL=C
     [[ $1 =~ $BL_RE_REPO ]] || return 1
     case "/$1/" in */./*|*/../*) return 1 ;; esac
     return 0
 }
-bl_pr_ok() { [[ $1 =~ $BL_RE_PR ]] && [ ${#1} -le 9 ]; }
-bl_sha_ok() { [[ $1 =~ $BL_RE_SHA ]]; }
+bl_pr_ok() { local LC_ALL=C; [[ $1 =~ $BL_RE_PR ]] && [ ${#1} -le 9 ]; }
+bl_sha_ok() { local LC_ALL=C; [[ $1 =~ $BL_RE_SHA ]]; }
 bl_branch_ok() {
+    local LC_ALL=C
     [[ $1 =~ $BL_RE_BRANCH ]] || return 1
     case "$1" in *..*|/*|*/|*//*|.*) return 1 ;; esac
     return 0
 }
-bl_session_ok() { [[ $1 =~ $BL_RE_SESSION ]]; }
-bl_topic_ok() { [[ $1 =~ $RE_TOPIC ]]; }
+bl_session_ok() { local LC_ALL=C; [[ $1 =~ $BL_RE_SESSION ]]; }
+bl_topic_ok() { local LC_ALL=C; [[ $1 =~ $RE_TOPIC ]]; }
 
 BL_DEADLINE=24
 case "${BOARD_DEADLINE_SECS-}" in
@@ -153,10 +161,6 @@ bl_unit_repo() {
     printf '%s\n' "$repos"
 }
 
-# bl_posture_rank <v>: permit 0, unread 1, confirm 2, deny 3 (stricter is higher).
-bl_posture_rank() {
-    case "$1" in permit) echo 0 ;; unread) echo 1 ;; confirm) echo 2 ;; deny) echo 3 ;; *) echo 9 ;; esac
-}
 # bl_posture_merge <token>: the merge step's value in a posture token
 # (`readable|unread merge<sep><v> ...`). The separator may be `=` or `:`:
 # koto refuses a capture holding `=`, so the captured form may use `:`.
@@ -199,26 +203,34 @@ bl_human_holds_merge() {
 }
 
 # bl_merge_posture <session>: the merge step's effective posture, printed as
-# permit, deny or confirm. The start's read (the POSTURE capture, sealed at
-# start_posture) and a fresh posture-read.sh can only narrow each other: the
-# stricter wins (deny > confirm > unread > permit). An unread result becomes
-# permit only when the start read was unread for merge and the human's answer
-# at posture_ask permitted the merge and is on GitHub now (bl_human_holds_merge),
-# and confirm otherwise. A missing or invalid start capture counts as unread
-# with no recorded answer. Returns 0 printed; 2 the fresh read failed.
+# permit, deny or confirm, from a fresh posture-read.sh at the step. The fresh
+# read decides, in both directions: a merge permitted at the start and
+# narrowed since (a grant withdrawn, a deny or ask rule added, a narrowing
+# row written) reads as narrowed now, and one denied or confirmed at the
+# start and permitted now (a grant added since) reads permit. The start's
+# read (the POSTURE capture, sealed at start_posture) stays for the start
+# report and for one case only, the posture_ask path: a fresh merge that
+# reads unread becomes permit only when the start read was unread for merge
+# too and the human's answer at posture_ask permitted the merge and is on
+# GitHub now (bl_human_holds_merge), and confirm otherwise. A missing or
+# invalid start capture counts as unread with no recorded answer. With a
+# second argument, the fresh read's detail is also copied to that file, for
+# a caller that reports its grant lookup. Returns 0 printed; 2 the fresh read
+# failed.
 bl_merge_posture() {
-    local s=$1 start start_v start_known=1 now now_v eff rs rn
-    start=$(bl_capture "$s" POSTURE start_posture 2>/dev/null)
-    start_v=$(bl_posture_merge "$start")
-    case "$start_v" in permit|deny|confirm|unread) ;; *) start_v=unread; start_known=0 ;; esac
-    now=$(bash "$HERE/posture-read.sh" --session "$s" --no-seal) || { echo "$PROG: the posture re-read failed" >&2; return 2; }
+    local s=$1 out=${2:-} start start_v start_known=1 now now_v eff d
+    d=$(mktemp -d "${TMPDIR:-/tmp}/board-posture.XXXXXX") || return 2
+    now=$(bash "$HERE/posture-read.sh" --session "$s" --no-seal --detail "$d/detail.json") || { rm -rf "$d"; echo "$PROG: the posture re-read failed" >&2; return 2; }
+    [ -z "$out" ] || cp "$d/detail.json" "$out" 2>/dev/null || : > "$out"
+    rm -rf "$d"
     now_v=$(bl_posture_merge "$now")
     case "$now_v" in permit|deny|confirm|unread) ;; *) echo "$PROG: the posture re-read printed [$now]" >&2; return 2 ;; esac
-    rs=$(bl_posture_rank "$start_v"); rn=$(bl_posture_rank "$now_v")
-    eff=$start_v
-    [ "$rn" -gt "$rs" ] && eff=$now_v
+    eff=$now_v
     if [ "$eff" = unread ]; then
         eff=confirm
+        start=$(bl_capture "$s" POSTURE start_posture 2>/dev/null)
+        start_v=$(bl_posture_merge "$start")
+        case "$start_v" in permit|deny|confirm|unread) ;; *) start_v=unread; start_known=0 ;; esac
         if [ "$start_known" = 1 ] && [ "$start_v" = unread ]; then
             bl_human_holds_merge "$s" && eff=permit
         fi
@@ -346,6 +358,13 @@ bl_reviewed_fresh() {
 #      how a worker with no leg, or whose session this host's store can't
 #      read, gives the land step its round: the coordinator's own session is
 #      the one record it can read wherever it runs.
+#   Between the two, for a row that returns by message: the session a leg of
+#      the row's Worker was bound to before a re-brief moved the holding off
+#      it (dispatch-worker.sh --rebrief stamps that leg's key in <session>
+#      with `rebriefed` and the bound `child`), and that session's
+#      review_round.json (bl_rebriefed_round). `source` is `session`. A
+#      worker no re-brief moved off a leg has no stamped key and goes on to
+#      its report.
 # Neither (no leg, no bound child, a request this host's store doesn't hold,
 # no key, no report carrying a round) is `{"status":"absent","source":"none"}`.
 # The pull request body is never read: a Review panel table there is not a
@@ -353,18 +372,19 @@ bl_reviewed_fresh() {
 # couldn't be read, or the round couldn't be judged, so the tick reads again
 # rather than call the round missing.
 bl_review_evidence() {
-    local s=$1 repo=$2 pr=$3 rows rws rp worker rc ev d line
+    local s=$1 repo=$2 pr=$3 rows rws rp worker dispatched rc ev d line
     rows=$(bash "$HERE/state-holding.sh" --session "$s" --list) || {
         echo "$PROG: the record's holdings could not be read" >&2; return 2; }
-    # One line per row: its return path (or `-`) and its Worker, tab-separated.
+    # One line per row: its return path (or `-`), its Worker and its
+    # Dispatched date, tab-separated.
     rws=$(printf '%s' "$rows" | jq -r -L "$HERE" --arg n "$pr" --arg r "$repo" 'include "state-schema";
         [.[]? | select(any(.pull_request // "" | pr_link; .number == $n and (.repo | ascii_downcase) == ($r | ascii_downcase)))
          | [(.return_path // "" | strings | select(test("^leg [^: ]+:[^: ]+$")) | ltrimstr("leg ")) // "-",
-            (.worker // "" | strings)] | join("\t")]
+            (.worker // "" | strings), (.dispatched // "" | strings)] | join("\t")]
         | reverse | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end) | .[]') || {
         echo "$PROG: the holdings list is not JSON" >&2; return 2; }
     d=$(mktemp -d "${TMPDIR:-/tmp}/board-round.XXXXXX") || return 2
-    while IFS='	' read -r rp worker; do
+    while IFS='	' read -r rp worker dispatched; do
         [ -n "$rp" ] || continue
         ev=$(bl_leg_round "$rp" "$d")
         rc=$?
@@ -374,6 +394,15 @@ bl_review_evidence() {
             *) rm -rf "$d"; return 2 ;;
         esac
         [ -n "$worker" ] && bl_topic_ok "$worker" || continue
+        if [ "$rp" = - ]; then
+            ev=$(bl_rebriefed_round "$s" "$worker" "$dispatched" "$d")
+            rc=$?
+            case "$rc" in
+                0) rm -rf "$d"; printf '%s\n' "$ev"; return 0 ;;
+                1) ;;
+                *) rm -rf "$d"; return 2 ;;
+            esac
+        fi
         line=$(bash "$HERE/coord-log.sh" result-line --session "$s" --unit "$worker" --line review_round 2>"$d/err")
         case $? in
             0) ;;
@@ -414,6 +443,75 @@ bl_leg_round() {
     child=$(printf '%s' "$view" | jq -r --arg l "$leg" '(.request // .) | .legs[$l].bound_child // "" | strings') || {
         echo "$PROG: request $req is not JSON" >&2; return 2; }
     [ -n "$child" ] && bl_session_ok "$child" || return 1
+    bl_child_round "$child" "$d"
+}
+
+# bl_rebriefed_round <session> <worker> <dispatched> <scratch-dir>: the review
+# round in the session a leg of <worker> was bound to before a re-brief moved
+# its holding to the message path. Of <session>'s legs/ keys whose topic is
+# <worker> and that carry `rebriefed` and a `child` (dispatch-worker.sh
+# --rebrief writes both), the one stamped latest is read, as bl_child_round
+# reads it. Only a key of the worker's own topic counts, and only the child
+# koto bound to that leg, so no other session's round is read. A stamp
+# something later replaced is never read: one dated before the holding's
+# <dispatched> date (the worker was dispatched again since), or one older
+# than the `opened` time of another leg key of the topic (a later leg
+# superseded it). The fields are read through dispatch-common.sh's
+# dc_leg_field. Returns 0 printed; 1 no stamped key in effect or no round
+# there; 2 a read failed or the round couldn't be judged.
+bl_rebriefed_round() {
+    local s=$1 worker=$2 dispatched=$3 d=$4 keys k req leg key at opened child
+    local best="" bestat="" lastopened=""
+    keys=$("$KOTO" context list "$s" --prefix legs/ </dev/null 2>"$d/err") || {
+        echo "$PROG: $s's leg keys couldn't be listed: $(head -1 "$d/err")" >&2; return 2; }
+    keys=$(printf '%s' "$keys" | jq -r '.[]? | strings') || {
+        echo "$PROG: $s's leg key listing is not JSON" >&2; return 2; }
+    while IFS= read -r k; do
+        [ -n "$k" ] || continue
+        req=${k#legs/}
+        leg=${req#*/}
+        req=${req%%/*}
+        [[ $req =~ $DC_RE_REQ ]] && [[ $leg =~ $DC_RE_LEG ]] || continue
+        key=$(dc_leg_get "$s" "$req" "$leg")
+        case "$?" in
+            0) ;;
+            1) continue ;;
+            *) echo "$PROG: the leg key $k couldn't be read" >&2; return 2 ;;
+        esac
+        [ "$(printf '%s' "$key" | jq -r '.topic // "" | strings')" = "$worker" ] || continue
+        opened=$(dc_leg_field "$key" opened) && child=$(dc_leg_field "$key" child) &&
+            at=$(dc_leg_field "$key" rebriefed) || {
+            echo "$PROG: the leg key $k is malformed" >&2; return 2; }
+        if [ -n "$opened" ] && { [ -z "$lastopened" ] || [[ $opened > $lastopened ]]; }; then
+            lastopened=$opened
+        fi
+        [ -n "$at" ] && [ -n "$child" ] || continue
+        if [ -z "$best" ] || [[ $at > $bestat ]]; then
+            best=$key bestat=$at
+        fi
+    done <<EOF
+$keys
+EOF
+    [ -n "$best" ] || return 1
+    # Stale: dated before the holding's latest dispatch.
+    if [ -n "$dispatched" ] && [[ ${bestat:0:10} < $dispatched ]]; then
+        return 1
+    fi
+    # Superseded: another leg of the topic opened after the stamp.
+    if [ -n "$lastopened" ] && [[ $lastopened > $bestat ]]; then
+        return 1
+    fi
+    child=$(dc_leg_field "$best" child) || return 2
+    bl_session_ok "$child" || return 1
+    bl_child_round "$child" "$d"
+}
+
+# bl_child_round <child> <scratch-dir>: <child>'s review_round.json, printed
+# as bl_review_evidence's JSON with `source: "session"` and `session`.
+# Returns 0 printed; 1 no such key; 2 a read failed or the round couldn't be
+# judged.
+bl_child_round() {
+    local child=$1 d=$2 rc ev
     # koto's 1 is no such key: the worker recorded no round there. Any other
     # failure is a read that didn't happen.
     rc=0
@@ -450,19 +548,21 @@ bl_holds_on() {
     return $rc
 }
 
-# bl_pauses_on <parsed-record-file> <repo> <pr>: the record's pauses as
-# pause-read.sh evaluates them, for the unit of the Holdings row whose pull
-# request is <repo>#<pr>, printed as pause-read.sh's JSON plus `unit` and
-# `paused` (the id of the pause that holds that unit, or null)
-# (docs/designs/current/DESIGN-coordinate-paused-state.md, Decision 1). Returns 0
-# printed; 2 the file couldn't be read or a condition's read ran out of time.
+# bl_pauses_on <parsed-record-file> <repo> <pr> [<session>]: the record's
+# pauses as pause-read.sh evaluates them, for the unit of the Holdings row
+# whose pull request is <repo>#<pr>, printed as pause-read.sh's JSON plus
+# `unit` and `paused` (the id of the pause that holds that unit, or null)
+# (docs/designs/current/DESIGN-coordinate-paused-state.md, Decision 1).
+# <session>, the record's, is passed on as --session, so a cited go-ahead is
+# tested against it. Returns 0 printed; 2 the file couldn't be read or a
+# condition's read ran out of time.
 bl_pauses_on() {
-    local f=$1 repo=$2 pr=$3 unit
+    local f=$1 repo=$2 pr=$3 s=${4:-} unit
     unit=$(jq -r --arg r "$repo" --arg n "$pr" \
         '[.holdings[] | select(.pull_request | test("^\\[#" + $n + "\\]\\(https://github\\.com/" + ($r | gsub("\\."; "\\.")) + "/pull/" + $n + "\\)$"; "i")) | .unit][0] // ""' "$f") || return 2
     jq '{standing: (.standing // [])}' "$f" > "$f.standing" || return 2
     jq -nc --arg u "$unit" 'if $u == "" then [] else [$u] end' > "$f.units" || return 2
-    bash "$HERE/pause-read.sh" --standing "$f.standing" --units "$f.units" > "$f.pauses" || return 2
+    bash "$HERE/pause-read.sh" --standing "$f.standing" --units "$f.units" ${s:+--session "$s"} > "$f.pauses" || return 2
     jq -c --arg u "$unit" '. + {unit: $u, paused: (if $u == "" then .all else .covers[$u] end)}' "$f.pauses"
 }
 

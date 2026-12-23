@@ -173,6 +173,7 @@ chmod +x "$BIN/mktemp"
 G="$T/g"
 mkdir -p "$G/scripts/lib"
 cp "$GUARD" "$G/scripts/lib/koto-test-guard.sh"
+cp "$(dirname "$GUARD")/suite-skip.sh" "$G/scripts/lib/suite-skip.sh"
 REPORT='echo CASES RAN<NL>env | sed -n -E "s/^((KOTO|AWS)_[A-Za-z0-9_]*|CLAUDE_CODE_SESSION_ID)=.*/still set: \1/p"<NL>echo "HOME=$HOME"<NL>echo "DIR=$KOTO_TEST_GUARD_DIR"'
 put "$G/scripts/s_test.sh" "set -uo pipefail<NL>. \"\$(dirname \"\$0\")/lib/koto-test-guard.sh\" || exit 1<NL>$REPORT"
 put "$G/scripts/unguarded_test.sh" 'set -uo pipefail<NL>koto session dir probe'
@@ -221,6 +222,28 @@ case "$DIR" in "$T/tmp/suite-scratch."*) ok "the guard's directory is under TMPD
 case "$OUT" in *"HOME=$DIR/home"*) ok "HOME is under the guard's directory" ;; *) bad "HOME is under the guard's directory" "$OUT" ;; esac
 [ -n "$DIR" ] && [ ! -e "$DIR" ] && ok "the guard's directory is gone after a suite that sets no trap" \
     || bad "the guard's directory is gone after a suite that sets no trap" "$DIR"
+
+# The guard strips the cloud settings, so it must hand the koto a suite then
+# starts a koto home that isn't the caller's: a koto left with the caller's
+# home and no backend settings would act on the caller's cloud sessions' local
+# copies as a local-backend process. The child koto resolves its store the
+# way koto does (KOTO_HOME, else $HOME/.koto), with the caller's koto home
+# moved by KOTO_HOME and left at $HOME/.koto in turn.
+put "$G/scripts/child_test.sh" "set -uo pipefail<NL>. \"\$(dirname \"\$0\")/lib/koto-test-guard.sh\" || exit 1<NL>echo \"CHILD=\$(koto session dir child-probe)\""
+for parent in "$T/dummy-root" "$T/caller-home/.koto"; do
+    case "$parent" in "$T/dummy-root") extra=KOTO_HOME="$T/dummy-root" ;; *) extra=KOTO_HOME= ;; esac
+    run honest "$BIN:$SYS" "$T/tmp" "$G/scripts/child_test.sh" "$extra"
+    CHILD=$(sed -n 's/^CHILD=//p' <<<"$OUT")
+    case "$RC:$CHILD" in
+        0:"$parent"/*|0:) bad "a child koto under the guard, caller's koto home $parent: its own home" "rc=$RC child=$CHILD out=$OUT" ;;
+        0:"$T/tmp/suite-scratch."*) ok "a child koto under the guard, caller's koto home $parent: its own home" ;;
+        *) bad "a child koto under the guard, caller's koto home $parent: its own home" "rc=$RC child=$CHILD out=$OUT" ;;
+    esac
+    case "$(sed -n '/child-probe/,$p' "$LOG")" in
+        *"env: KOTO_SESSION_"*|*"env: AWS_"*) bad "  ... and is handed no stripped setting it could mix with the caller's home" "$(cat "$LOG")" ;;
+        *) ok "  ... and is handed no stripped setting it could mix with the caller's home" ;;
+    esac
+done
 
 run honest "$BIN:$SYS" "$T/tmp" "$G/scripts/unguarded_test.sh"
 case "$(cat "$LOG")" in
@@ -306,6 +329,22 @@ case "$(cat "$MARK"):$LEFT" in
     own-ran:suite-scratch.*) ok "its own trap ... EXIT: the guard's directory is left in TMPDIR" ;;
     *) bad "its own trap ... EXIT: the guard's directory is left in TMPDIR" "mark=$(cat "$MARK") left=$LEFT" ;;
 esac
+
+echo "== a push from a suite =="
+# The suite's own git, over a local bare repository and a remote on a host.
+PUSHED=$(
+    . "$REPO/scripts/lib/koto-test-guard.sh" || exit 1
+    D="$KOTO_TEST_GUARD_DIR/push"
+    mkdir "$D" && cd "$D" || exit 1
+    git init -q --bare origin.git && git init -q -b main clone && cd clone || exit 1
+    git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m start
+    git push -q ../origin.git main 2>/dev/null && echo local-pushed
+    for u in https://example.invalid/o/r.git ssh://git@example.invalid/o/r.git git@example.invalid:o/r.git; do
+        git push -q "$u" main 2>&1 | grep -c "transport .* not allowed"
+    done
+)
+[ "$PUSHED" = $'local-pushed\n1\n1\n1' ] && ok "a suite's git pushes to a local path and to no host" \
+    || bad "a suite's git pushes to a local path and to no host" "$PUSHED"
 
 echo "== deliver-open_test.sh =="
 run outside "$BIN:$SYS" "$T/tmp" "$REPO/skills/deliver/scripts/deliver-open_test.sh"

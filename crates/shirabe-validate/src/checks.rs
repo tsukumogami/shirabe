@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::doc::{Config, Doc, FieldEntries, ValidationError};
-use crate::features::{non_milestone_headings, parse_features, RoadmapVersion};
+use crate::features::{is_prefix_label, non_milestone_headings, parse_features, RoadmapVersion};
 use crate::formats::{
     design_draft_required_fields, detect_format, plan_v2_required_fields,
     plan_v2_required_sections, FormatId, FormatSpec, Lifetime, PLAN_V2_SCHEMA,
@@ -966,13 +966,29 @@ pub fn check_roadmap_reserved_sections(doc: &Doc, spec: &FormatSpec) -> Vec<Vali
     errs
 }
 
-/// The four Status values a milestone may carry.
-const MILESTONE_STATUSES: [&str; 4] = ["Not started", "In progress", "Done", "Dropped"];
-
 /// A cross-repo issue reference, `<owner>/<repo>#<n>`, the one Dependencies
 /// entry FC21 accepts that names no milestone of the roadmap.
 static CROSS_REPO_ISSUE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$").unwrap());
+
+/// A recorded issue, `<owner>/<repo>#<n>`: the one shape a roadmap's
+/// frontmatter `issue:` and a milestone's `**Issue:**` line may hold. The
+/// owner is GitHub's login alphabet; `.` and `..` as the repository are
+/// refused separately ([`issue_value_ok`]).
+static ROADMAP_ISSUE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*/([A-Za-z0-9_.-]+)#[1-9][0-9]*$").unwrap()
+});
+
+/// Whether `value` is a roadmap issue pointer, `owner/repo#n`. A bare
+/// `owner/repo` names no issue and is refused, and a repository named `.` or
+/// `..` is no repository.
+fn issue_value_ok(value: &str) -> bool {
+    let Some(caps) = ROADMAP_ISSUE_RE.captures(value) else {
+        return false;
+    };
+    let repo = caps.get(1).map_or("", |m| m.as_str());
+    repo != "." && repo != ".."
+}
 
 /// FC21 -- the milestone shape on a `roadmap/v2` or `roadmap/v3` roadmap.
 ///
@@ -1001,7 +1017,12 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
     if spec.id != FormatId::Roadmap || !version.is_milestone() {
         return Vec::new();
     }
-    let v3 = version == RoadmapVersion::V3;
+    // v4 shares v3's layout, so it takes v3's word checks too; the messages
+    // name the document's own schema.
+    let v3 = version.uses_milestone_words();
+    let schema = doc.schema.as_str();
+    let family = crate::statuses::StatusFamily::of(schema);
+    let statuses = crate::statuses::table();
     let finding = |line: usize, message: String| ValidationError {
         file: doc.path.clone(),
         line,
@@ -1014,7 +1035,22 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
         if let Some(line) = section_line(doc, RoadmapVersion::V2.items_section()) {
             errs.push(finding(
                 line,
-                "section '## Features' is the roadmap/v2 items section; a roadmap/v3 roadmap lists its milestones under '## Milestones', and nothing under '## Features' is read as a milestone -- see skills/roadmap/references/roadmap-format.md".to_string(),
+                format!("section '## Features' is the roadmap/v2 items section; a {schema} roadmap lists its milestones under '## Milestones', and nothing under '## Features' is read as a milestone -- see skills/roadmap/references/roadmap-format.md"),
+            ));
+        }
+    }
+
+    // The roadmap's own issue, frontmatter `issue: owner/repo#n`, written
+    // by roadmap-issues.sh ensure.
+    if let Some(fv) = doc.fields.get("issue") {
+        if !issue_value_ok(fv.value.trim()) {
+            errs.push(finding(
+                fv.line,
+                format!(
+                    "frontmatter 'issue: {}' at line {} is not owner/repo#n, the roadmap's recorded issue -- see skills/roadmap/references/roadmap-format.md",
+                    fv.value.trim(),
+                    fv.line
+                ),
             ));
         }
     }
@@ -1032,7 +1068,7 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
             .flatten();
         let message = match number {
             Some(n) => format!(
-                "heading '{text}' uses the roadmap/v2 word; on a roadmap/v3 roadmap '### Feature {n}:' is written '### Milestone {n}:' -- see skills/roadmap/references/roadmap-format.md"
+                "heading '{text}' uses the roadmap/v2 word; on a {schema} roadmap '### Feature {n}:' is written '### Milestone {n}:' -- see skills/roadmap/references/roadmap-format.md"
             ),
             None => format!(
                 "heading '{text}' is not a milestone heading; a milestone heading is '### <tag>: <title>' with a tag like '{classic} 3' or 'AB1' -- see skills/roadmap/references/roadmap-format.md"
@@ -1102,7 +1138,7 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
                         .filter(|want| features.iter().any(|g| g.id != f.id && g.tag == *want));
                     let message = match renamed {
                         Some(want) => format!(
-                            "{name} names '{entry}' in Dependencies; on a roadmap/v3 roadmap an entry names the milestone's tag, '{want}'"
+                            "{name} names '{entry}' in Dependencies; on a {schema} roadmap an entry names the milestone's tag, '{want}'"
                         ),
                         None => format!(
                             "{name} names '{entry}' in Dependencies, which is no other milestone"
@@ -1115,11 +1151,29 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
         let status = f.status.trim();
         if status.is_empty() {
             errs.push(finding(at, format!("{name} has no Status")));
-        } else if !MILESTONE_STATUSES.contains(&status) {
+        } else if !statuses.is_allowed(family, status) {
+            // The words come from the status table for the document's
+            // family: on v1 to v3 the four canonical words (Shipped and
+            // Closed are accepted as spellings of Done but not named), on v4
+            // the five.
             errs.push(finding(
                 at,
-                format!("{name} has Status '{status}', not one of Not started, In progress, Done, Dropped"),
+                format!(
+                    "{name} has Status '{status}', not one of {}",
+                    statuses.canonical_words(family).join(", ")
+                ),
             ));
+        }
+        if let Some(value) = f.issue.as_deref() {
+            if !issue_value_ok(value) {
+                errs.push(finding(
+                    f.issue_line,
+                    format!(
+                        "{name} has '**Issue:** {value}' at line {}, which is not owner/repo#n, the milestone's recorded issue; leave the line out and roadmap-issues.sh ensure writes it -- see skills/roadmap/references/roadmap-format.md",
+                        f.issue_line
+                    ),
+                ));
+            }
         }
         if let Some(first) = features.iter().find(|g| g.tag == f.tag && g.id < f.id) {
             errs.push(finding(
@@ -1129,6 +1183,111 @@ pub fn check_fc21_milestones(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationErro
                     first.heading_line
                 ),
             ));
+        }
+    }
+    if family == crate::statuses::StatusFamily::V4 {
+        let skip = |f: &&crate::features::Feature| {
+            f.label.is_empty() || bad_headings.iter().any(|(line, _)| *line == f.heading_line)
+        };
+        let named: Vec<&crate::features::Feature> = features.iter().filter(|f| !skip(f)).collect();
+        errs.extend(fc21_v4_roadmap_done(doc, &named, &finding));
+        errs.extend(fc21_v4_progress_rows(doc, &named, &finding));
+    }
+    errs
+}
+
+/// FC21 on `roadmap/v4`: a roadmap whose own status is Done while a
+/// milestone doesn't close.
+///
+/// A v4 roadmap is finished only when every milestone reads a status the
+/// table says `closes` (Verified or Dropped); a Completed milestone still
+/// owes its verdict. One finding per milestone that doesn't close, at its
+/// heading, naming it and its status. Setting the roadmap's status stays the
+/// author's edit: this refuses the Done, it never writes anything. A roadmap
+/// whose milestones are all Dropped may read Done.
+fn fc21_v4_roadmap_done(
+    doc: &Doc,
+    features: &[&crate::features::Feature],
+    finding: &dyn Fn(usize, String) -> ValidationError,
+) -> Vec<ValidationError> {
+    if !doc.status.trim().eq_ignore_ascii_case("Done") {
+        return Vec::new();
+    }
+    let family = crate::statuses::StatusFamily::V4;
+    let statuses = crate::statuses::table();
+    features
+        .iter()
+        .filter(|f| !statuses.props(family, &f.status).closes)
+        .map(|f| {
+            finding(
+                f.heading_line,
+                format!(
+                    "milestone '{}: {}' has Status '{}' on a roadmap whose status is Done; a roadmap/v4 roadmap is Done only once every milestone reads Verified or Dropped",
+                    f.tag,
+                    f.label,
+                    f.status.trim()
+                ),
+            )
+        })
+        .collect()
+}
+
+/// Whether a Progress table row's first cell names the milestone tagged
+/// `tag`: the cell (less a leading `[` of a link) starts with the tag,
+/// followed by its end, a `:` or whitespace, so `Milestone 1` never names
+/// the row `Milestone 14`. `Feature N` and `Milestone N` name each other,
+/// as every reader of a record treats the two classic words.
+fn progress_row_names(item: &str, tag: &str) -> bool {
+    let item = item.strip_prefix('[').unwrap_or(item);
+    let other = tag
+        .strip_prefix("Milestone ")
+        .map(|n| format!("Feature {n}"))
+        .or_else(|| {
+            tag.strip_prefix("Feature ")
+                .map(|n| format!("Milestone {n}"))
+        });
+    std::iter::once(tag.to_string())
+        .chain(other)
+        .any(|t| match item.strip_prefix(t.as_str()) {
+            Some(rest) => rest
+                .chars()
+                .next()
+                .is_none_or(|c| c == ':' || c.is_whitespace()),
+            None => false,
+        })
+}
+
+/// FC21 on `roadmap/v4`: a milestone whose block `**Status:**` and Progress
+/// table row read different statuses.
+///
+/// Every edit that moves a v4 milestone's status writes both places in one
+/// pass, so a disagreement is an edit that wrote one and not the other. The
+/// Progress table is the first table under `## Progress` with a `Status`
+/// column ([`crate::table::parse_progress_table`]); a roadmap without one
+/// has nothing to compare, and a milestone without a row in it is not
+/// reported. The two values are compared exactly, after trimming and
+/// removing any strikethrough from the cell.
+fn fc21_v4_progress_rows(
+    doc: &Doc,
+    features: &[&crate::features::Feature],
+    finding: &dyn Fn(usize, String) -> ValidationError,
+) -> Vec<ValidationError> {
+    let Some(rows) = crate::table::parse_progress_table(doc) else {
+        return Vec::new();
+    };
+    let mut errs = Vec::new();
+    for f in features {
+        let block = f.status.trim();
+        for row in rows.iter().filter(|r| progress_row_names(&r.item, &f.tag)) {
+            if row.status != block {
+                errs.push(finding(
+                    row.line,
+                    format!(
+                        "milestone '{}: {}' has Status '{}' in its block but '{}' in its Progress table row; an edit that moves a milestone's status writes both",
+                        f.tag, f.label, block, row.status
+                    ),
+                ));
+            }
         }
     }
     errs
@@ -1333,8 +1492,9 @@ fn validate_row_shape(doc: &Doc, table: &Table) -> Vec<ValidationError> {
 /// exists as an entity row in the same table (R7). The check is
 /// document-local (no graph model). FC06 is error-level.
 ///
-/// A roadmap-profile token may also name a feature by its `F<n>` index
-/// instead of repeating the row's key; see [`index_alias_resolves`] for the
+/// A roadmap-profile token may also name a feature by its `F<n>` index or
+/// its heading's prefix label instead of repeating the row's key; see
+/// [`index_alias_resolves`] for the
 /// rule and why the key lookup runs first.
 ///
 /// FC06 is a no-op when the format has no issues table or the table is
@@ -1369,6 +1529,18 @@ pub fn check_fc06(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
         Profile::Plan => 0,
     };
 
+    // The prefix labels (`M2`, `AB10a`) the document's item headings carry.
+    // Empty outside the roadmap profile, for the same reason the row count
+    // is zero there.
+    let prefix_labels: HashSet<String> = match table.profile {
+        Profile::Roadmap => parse_features(doc)
+            .into_iter()
+            .map(|f| f.tag)
+            .filter(|tag| is_prefix_label(tag))
+            .collect(),
+        Profile::Plan => HashSet::new(),
+    };
+
     let mut errs = Vec::new();
     for row in &table.rows {
         if row.kind != RowKind::Entity {
@@ -1388,7 +1560,9 @@ pub fn check_fc06(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
             // Key first, alias second. The alias is only ever reached by a
             // token that would otherwise be an error, so it can turn an
             // error into a pass but never the reverse.
-            if keys.contains(dep.as_str()) || index_alias_resolves(dep, alias_row_count) {
+            if keys.contains(dep.as_str())
+                || index_alias_resolves(dep, alias_row_count, &prefix_labels)
+            {
                 continue;
             }
             errs.push(ValidationError {
@@ -1405,18 +1579,27 @@ pub fn check_fc06(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
     errs
 }
 
-/// Reports whether `dep` is an `F<n>` index alias naming one of the
-/// `entity_rows` entity rows of the table it appears in.
+/// Reports whether `dep` is an alias naming an item of the roadmap: an
+/// `F<n>` index alias naming one of the `entity_rows` entity rows of the table
+/// it appears in, or a prefix label (`M2`, `AB10a`) one of the document's
+/// item headings carries (`prefix_labels`).
+///
+/// A prefix label is how `shirabe roadmap populate` names a prefixed item in
+/// its rows, Dependencies cells and graph nodes, so a table it generated
+/// resolves the label as a key already. The heading lookup is for a table
+/// whose rows carry titles while its Dependencies cells carry labels. A label
+/// no heading carries (`M9` on a roadmap without an `M9` heading) resolves to
+/// nothing and stays an error.
 ///
 /// The roadmap profile numbers its features positionally -- `parse_features`
 /// assigns `F1`, `F2`, ... in document order, and both the Implementation
 /// Issues table and the Dependency Graph are rendered from that list in that
 /// order -- so the nth entity row is the feature the author means by `F<n>`.
-/// Resolving positionally keeps FC06 document-local: the answer comes from
-/// the parsed table alone, never the Features section.
+/// The index alias resolves positionally, from the parsed table alone.
 ///
-/// The match is exactly `^F[0-9]+$`, so `f1`, `F1a`, and `F1 (soft)` are
-/// ordinary tokens that resolve only as keys. Numbering is 1-based, which
+/// The index match is exactly `^F[0-9]+$`, so `f1`, `F1a`, and `F1 (soft)`
+/// are not index aliases (`F1a` resolves only as a key or a heading's
+/// label). Numbering is 1-based, which
 /// rules out `F0`, and an index past the last entity row resolves to
 /// nothing -- that is what keeps the check catching stale references.
 /// `entity_rows` is zero for the plan profile, where `F<n>` names nothing.
@@ -1424,7 +1607,10 @@ pub fn check_fc06(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
 /// Callers must try the key set first. A feature can be labelled `F2`, and
 /// that label is its row's key; resolving the alias first would change what
 /// such a document means.
-fn index_alias_resolves(dep: &str, entity_rows: usize) -> bool {
+fn index_alias_resolves(dep: &str, entity_rows: usize, prefix_labels: &HashSet<String>) -> bool {
+    if prefix_labels.contains(dep) {
+        return true;
+    }
     let Some(digits) = dep.strip_prefix('F') else {
         return false;
     };
@@ -1844,6 +2030,24 @@ static ISSUE_REF_IN_CELL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"#([0-9
 /// the `koto` external-node marker) is recorded by the extractor but is
 /// not reconciled.
 const STATUS_CLASSES: &[&str] = &["done", "ready", "blocked"];
+
+/// The Status-bearing classes on a `roadmap/v4` diagram: the three above
+/// plus `completed` (a Completed milestone) and `dropped` (a Dropped one),
+/// the two classes the status table gives v4 statuses and populate declares
+/// only on a v4 diagram. On every other document those two names are
+/// ordinary classes, reconciled by neither FC07 nor FC08's palette.
+const V4_STATUS_CLASSES: &[&str] = &["done", "ready", "blocked", "completed", "dropped"];
+
+/// The Status-bearing class set for `doc`'s schema: [`V4_STATUS_CLASSES`] on
+/// `roadmap/v4`, [`STATUS_CLASSES`] on everything else. FC07 reconciles this
+/// set.
+fn status_classes_for(doc: &Doc) -> &'static [&'static str] {
+    if crate::statuses::StatusFamily::of(&doc.schema) == crate::statuses::StatusFamily::V4 {
+        V4_STATUS_CLASSES
+    } else {
+        STATUS_CLASSES
+    }
+}
 
 /// Non-Status classes the extractor records but FC07 ignores for the
 /// class-versus-Status pass. Includes the pipeline-stage palette per
@@ -2391,6 +2595,12 @@ fn edge_pass_roadmap(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Validat
 /// node carries multiple classes (a combinatorial assignment), each
 /// Status-bearing class is evaluated against the truth table
 /// independently; the other classes are observed but not reconciled.
+///
+/// When the diagram assigns at least one Status-bearing class and none of
+/// those assignments is on an issue-keyed node (a feature-keyed roadmap's
+/// `F<n>`, say), the pass compared nothing; it emits one notice at line 1
+/// saying how many assignments it left unexamined, so the diagram doesn't
+/// pass in silence.
 fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<ValidationError> {
     let mut errs = Vec::new();
 
@@ -2436,13 +2646,21 @@ fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Vali
             .collect(),
     };
 
+    let status_classes = status_classes_for(doc);
+    // Counted so a diagram whose status classes all sit on nodes this pass
+    // can't key to a row (a feature-keyed roadmap's `F1`) says so instead of
+    // passing in silence.
+    let mut status_assignments = 0usize;
+    let mut issue_keyed = 0usize;
     for assign in &diagram.class_assignments {
-        if !STATUS_CLASSES.contains(&assign.name.as_str()) {
+        if !status_classes.contains(&assign.name.as_str()) {
             continue;
         }
+        status_assignments += 1;
         if !ISSUE_KEYED_NODE_ID.is_match(&assign.id) {
             continue;
         }
+        issue_keyed += 1;
         let row = match row_by_id.get(&assign.id) {
             Some(r) => *r,
             None => continue, // node-set pass already reported this
@@ -2456,10 +2674,22 @@ fn class_vs_status_pass(doc: &Doc, table: &Table, diagram: &Diagram) -> Vec<Vali
                 &assign.id,
                 &assign.name,
                 observed,
-                expected,
+                &expected,
                 assign.line,
             ));
         }
+    }
+
+    if status_assignments > 0 && issue_keyed == 0 {
+        errs.push(ValidationError {
+            file: doc.path.clone(),
+            line: 1,
+            code: "FC07".to_string(),
+            message: format!(
+                "[FC07] skipped: examined 0 of {} status-class assignments; no node is issue-keyed (I<number>)",
+                status_assignments
+            ),
+        });
     }
 
     errs
@@ -2494,9 +2724,15 @@ fn expected_class(
     profile: Profile,
     row_by_id: &std::collections::HashMap<String, &Row>,
     label_to_row: &std::collections::HashMap<String, &Row>,
-) -> &'static str {
+) -> String {
+    // A roadmap row whose status the table gives a class (Done on v1 to v3;
+    // Completed, Verified or Dropped on v4) expects exactly that class. On
+    // v1 to v3 that is `done` for every terminal row, as before.
+    if let Some(class) = &row.class {
+        return class.clone();
+    }
     if row.terminal {
-        return "done";
+        return "done".to_string();
     }
     // Inspect dependency state to decide ready vs blocked.
     let mut all_deps_terminal = true;
@@ -2517,7 +2753,10 @@ fn expected_class(
         };
         match dep_row {
             Some(r) => {
-                if r.terminal {
+                // A dependency is met when its row satisfies one (the status
+                // table's `satisfies`), which is `terminal` everywhere but a
+                // `roadmap/v4` Completed or Dropped row.
+                if r.satisfies {
                     // dep is closed
                 } else {
                     has_open_dep = true;
@@ -2534,12 +2773,12 @@ fn expected_class(
         }
     }
     if has_open_dep {
-        return "blocked";
+        return "blocked".to_string();
     }
     if all_deps_terminal {
-        return "ready";
+        return "ready".to_string();
     }
-    "ready"
+    "ready".to_string()
 }
 
 fn class_status_notice(
@@ -2703,6 +2942,18 @@ fn extract_closes_refs(body: &str, default_owner: &str, default_repo: &str) -> V
 /// so the array deliberately duplicates the contents rather than
 /// aliasing to keep each check's binding self-contained.
 const FC08_STATUS_PALETTE: &[&str] = &["done", "ready", "blocked"];
+
+/// FC08's canonical palette for `doc`: on `roadmap/v4` it adds `completed`
+/// and `dropped`, which populate declares on every v4 diagram, so a v4
+/// Legend need not name them; on any other document a `classDef completed`
+/// is outside the palette, as before v4 existed.
+fn fc08_palette(doc: &Doc) -> &'static [&'static str] {
+    if crate::statuses::StatusFamily::of(&doc.schema) == crate::statuses::StatusFamily::V4 {
+        V4_STATUS_CLASSES
+    } else {
+        FC08_STATUS_PALETTE
+    }
+}
 
 /// The pipeline-stage and tracks-prefix class set FC08 expects the
 /// Legend to name when the diagram declares them. These classes are
@@ -2911,7 +3162,7 @@ fn check_fc08_sub_a(
             continue;
         }
         let normalized = normalize_kebab_to_camel(name);
-        let in_palette = FC08_STATUS_PALETTE
+        let in_palette = fc08_palette(doc)
             .iter()
             .any(|p| *p == name.as_str() || *p == normalized.as_str());
         let in_classdefs = class_defs.contains(name) || class_defs.contains(&normalized);
@@ -2948,7 +3199,7 @@ fn check_fc08_sub_b(
     class_def_names.sort();
     let mut errs = Vec::new();
     for cd in class_def_names {
-        if FC08_STATUS_PALETTE.iter().any(|p| *p == cd.as_str()) {
+        if fc08_palette(doc).iter().any(|p| *p == cd.as_str()) {
             continue;
         }
         if legend.iter().any(|n| n == cd) || legend_normalized.contains(cd) {
@@ -5031,19 +5282,59 @@ pub const DESIGN_KEY_ORDER: &[&str] = &[
     "decision_provenance",
 ];
 
-/// FC24 -- a DESIGN's frontmatter keys appear in [`DESIGN_KEY_ORDER`].
+/// The DESIGN frontmatter keys FC24 requires as a YAML literal block scalar,
+/// `key: |`.
+pub const DESIGN_LITERAL_BLOCK_KEYS: &[&str] =
+    &["problem", "decision", "rationale", "motivating_context"];
+
+/// FC24 -- a DESIGN's frontmatter keys appear in [`DESIGN_KEY_ORDER`], and
+/// each of [`DESIGN_LITERAL_BLOCK_KEYS`] it carries is a literal block
+/// scalar.
 ///
-/// Notice-level (in `is_intrinsic_notice`). The listed keys the document
-/// carries, in written order, are compared with the same keys in canonical
-/// order; the finding is at the first position where they differ, naming
-/// the key written there. So `upstream:` written before `problem:` is
-/// reported at the `upstream:` line, the key that moved, rather than at
-/// every key after it. One finding per document: once one key is out of
-/// place, the positions after it say nothing new.
+/// Notice-level (in `is_intrinsic_notice`). Two parts, as
+/// `skills/design/references/design-format.md` ("Frontmatter") states them.
+///
+/// Order: the listed keys the document carries, in written order, are
+/// compared with the same keys in canonical order; the finding is at the
+/// first position where they differ, naming the key written there. So
+/// `upstream:` written before `problem:` is reported at the `upstream:` line,
+/// the key that moved, rather than at every key after it. One order finding
+/// per document: once one key is out of place, the positions after it say
+/// nothing new.
+///
+/// Shape: each of `problem`, `decision`, `rationale` and
+/// `motivating_context` that is present is written as `key: |` (`|-` and `|+`
+/// too), read from [`crate::doc::FieldValue::literal_block`]. One finding per
+/// key that is not, at the key's line, naming the key. A folded `>` block
+/// and a plain value on the key's line both fail. An absent key is FC01's or
+/// optional, and a value built in code (no source to read) is skipped. The
+/// order finding, when there is one, comes first.
 pub fn check_fc24_key_order(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
     if spec.id != FormatId::Design {
         return Vec::new();
     }
+    let mut errs = fc24_order(doc);
+    for key in DESIGN_LITERAL_BLOCK_KEYS {
+        let Some(field) = doc.fields.get(*key) else {
+            continue;
+        };
+        if field.literal_block != Some(false) {
+            continue;
+        }
+        errs.push(ValidationError {
+            file: doc.path.clone(),
+            line: field.line,
+            code: "FC24".to_string(),
+            message: format!(
+                "[FC24] frontmatter '{key}' is not a literal block scalar; a design writes problem, decision, rationale and motivating_context as `key: |`"
+            ),
+        });
+    }
+    errs
+}
+
+/// FC24's order part: at most one finding, at the first key out of place.
+fn fc24_order(doc: &Doc) -> Vec<ValidationError> {
     let mut written: Vec<(usize, &str)> = DESIGN_KEY_ORDER
         .iter()
         .filter_map(|key| doc.fields.get(*key).map(|f| (f.line, *key)))
@@ -5174,6 +5465,121 @@ pub fn check_fc25_provenance_opener(doc: &Doc, spec: &FormatSpec) -> Vec<Validat
             message: format!(
                 "[FC25] Considered Options entry {} {why}; with decision_provenance set, each entry's first line starts with 'Resolved inline.' or 'Delegated to /decision.'",
                 n + 1
+            ),
+        });
+    }
+    errs
+}
+
+/// The word budget of each of a DESIGN's nine required sections (FC26).
+///
+/// The figures are the table in `skills/design/references/design-format.md`
+/// ("Section length budgets"), which also gives the corpus they were
+/// calibrated on; change the two together.
+pub const DESIGN_SECTION_BUDGETS: &[(&str, usize)] = &[
+    ("Status", 100),
+    ("Context and Problem Statement", 800),
+    ("Decision Drivers", 400),
+    ("Considered Options", 4500),
+    ("Decision Outcome", 800),
+    ("Solution Architecture", 2500),
+    ("Implementation Approach", 900),
+    ("Security Considerations", 1200),
+    ("Consequences", 600),
+];
+
+/// The words in `lines`, a section's body, counted as FC26 counts them.
+///
+/// `in_code` flags the lines inside a code block, one per line of `lines`;
+/// those lines are skipped. So is a table row (a line whose first non-blank
+/// character is `|`) and the text of an HTML comment (`<!--` to `-->`, on one
+/// line or across several). A word is a run of non-whitespace characters.
+fn section_prose_words(lines: &[String], in_code: &[bool]) -> usize {
+    let mut words = 0;
+    let mut in_comment = false;
+    for (line, &code) in lines.iter().zip(in_code) {
+        if code {
+            continue;
+        }
+        if !in_comment && line.trim_start().starts_with('|') {
+            continue;
+        }
+        let mut rest = line.as_str();
+        loop {
+            if in_comment {
+                match rest.find("-->") {
+                    Some(i) => {
+                        rest = &rest[i + "-->".len()..];
+                        in_comment = false;
+                    }
+                    None => break,
+                }
+            } else {
+                match rest.find("<!--") {
+                    Some(i) => {
+                        words += rest[..i].split_whitespace().count();
+                        rest = &rest[i + "<!--".len()..];
+                        in_comment = true;
+                    }
+                    None => {
+                        words += rest.split_whitespace().count();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    words
+}
+
+/// FC26 -- each of a DESIGN's required sections stays within half again
+/// its word budget in [`DESIGN_SECTION_BUDGETS`].
+///
+/// Notice-level (in `is_intrinsic_notice`). A section runs from the line
+/// after its `## ` heading to the next `## ` heading outside a code block, or
+/// the end of the body; a heading inside a code block neither starts nor
+/// ends one. Its words are counted by `section_prose_words`, so fenced and
+/// indented code, table rows and HTML comments are left out. A section whose
+/// count is more than 50% over its budget (more than one and a half times
+/// it) gets one finding at its heading, naming the section, the count and
+/// the budget; exactly one and a half times passes. A `## ` heading that
+/// names no required section is not measured.
+pub fn check_fc26_section_length(doc: &Doc, spec: &FormatSpec) -> Vec<ValidationError> {
+    if spec.id != FormatId::Design {
+        return Vec::new();
+    }
+    let in_code = code_block_lines(&doc.body);
+    let outside = |i: usize| !in_code.get(i).copied().unwrap_or(false);
+
+    // Each `## ` heading outside a code block, as (body index, section name).
+    let headings: Vec<(usize, &str)> = doc
+        .sections
+        .iter()
+        .filter_map(|s| {
+            let i = s.line.checked_sub(doc.body_start_line)?;
+            (i < doc.body.len() && outside(i)).then_some((i, s.name.trim_end()))
+        })
+        .collect();
+
+    let mut errs = Vec::new();
+    for (n, &(start, name)) in headings.iter().enumerate() {
+        let Some(&(_, budget)) = DESIGN_SECTION_BUDGETS.iter().find(|(s, _)| *s == name) else {
+            continue;
+        };
+        let end = headings
+            .get(n + 1)
+            .map(|&(i, _)| i)
+            .unwrap_or(doc.body.len());
+        let words = section_prose_words(&doc.body[start + 1..end], &in_code[start + 1..end]);
+        if words * 2 <= budget * 3 {
+            continue;
+        }
+        errs.push(ValidationError {
+            file: doc.path.clone(),
+            line: doc.body_start_line + start,
+            code: "FC26".to_string(),
+            message: format!(
+                "[FC26] section '{name}' runs {words} words, more than 50% over its {budget}-word budget"
             ),
         });
     }
@@ -5572,6 +5978,7 @@ mod tests {
                 line: 7,
                 entries: FieldEntries::Sequence(entries.iter().map(|e| (*e).to_string()).collect()),
                 source_lines: None,
+                literal_block: None,
             }
         };
         let mut fields = HashMap::new();
@@ -6074,6 +6481,7 @@ mod tests {
             line,
             entries: FieldEntries::Sequence(items.iter().map(|s| s.to_string()).collect()),
             source_lines: None,
+            literal_block: None,
         }
     }
 
@@ -6137,6 +6545,7 @@ mod tests {
                     line: 9,
                     entries,
                     source_lines: None,
+                    literal_block: None,
                 },
             );
             let doc = make_doc("plan/v1", "Draft", fields, vec![], vec![]);
@@ -6188,6 +6597,7 @@ mod tests {
                 line: 2,
                 entries: FieldEntries::Other,
                 source_lines: None,
+                literal_block: None,
             },
         );
         let doc = make_doc("plan/v1", "Draft", fields, vec![], vec![]);
@@ -6685,6 +7095,65 @@ mod tests {
         );
     }
 
+    /// The FC07 notice a diagram gets when its status classes sit only on
+    /// nodes that aren't issue-keyed.
+    fn fc07_skipped_notices(errs: &[ValidationError]) -> Vec<&ValidationError> {
+        errs.iter()
+            .filter(|e| e.code == "FC07" && e.message.contains("examined 0 of"))
+            .collect()
+    }
+
+    #[test]
+    fn check_fc07_feature_keyed_roadmap_status_classes_say_skipped() {
+        let doc = doc_md(
+            "---\nschema: roadmap/v1\nstatus: Active\n---\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n| F1 | needs-design | None | Not started |\n| _Alpha._ | | | |\n| F2 | needs-spike | F1 | Not started |\n| _Beta._ | | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    F1[\"alpha\"]\n    F2[\"beta\"]\n    F1 --> F2\n    classDef ready fill:#bbdefb\n    classDef blocked fill:#fff9c4\n    class F1 ready\n    class F2 blocked\n```\n",
+        );
+        let errs = check_fc07(&doc, &spec_for("roadmap/v1"));
+        let skipped = fc07_skipped_notices(&errs);
+        assert_eq!(skipped.len(), 1, "want one skipped notice, got {:?}", errs);
+        let e = skipped[0];
+        assert_eq!(e.line, 1);
+        assert!(e.message.starts_with("[FC07]"), "{}", e.message);
+        assert!(
+            e.message
+                .contains("examined 0 of 2 status-class assignments"),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("issue-keyed"), "{}", e.message);
+    }
+
+    #[test]
+    fn check_fc07_plan_diagram_without_issue_node_says_skipped() {
+        let md = "---\nschema: plan/v1\nstatus: Active\nexecution_mode: multi-pr\nmilestone: \"foo\"\nissue_count: 1\n---\n\n## Status\n\nActive\n\n## Implementation Issues\n\n| Issue | Dependencies | Complexity |\n|-------|--------------|------------|\n| [#1: alpha](https://example.com/1) | None | simple |\n| _Alpha._ | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    O1[\"outline 1\"]\n    classDef ready fill:#bbdefb\n    class O1 ready\n```\n";
+        let errs = check_fc07(&doc_md(md), &spec_for("plan/v1"));
+        let skipped = fc07_skipped_notices(&errs);
+        assert_eq!(skipped.len(), 1, "want one skipped notice, got {:?}", errs);
+        assert!(skipped[0]
+            .message
+            .contains("examined 0 of 1 status-class assignments"));
+    }
+
+    #[test]
+    fn check_fc07_no_skipped_notice_when_an_issue_node_is_compared() {
+        // `check_fc07_non_issue_keyed_node_id_does_not_fire`'s fixture: I1
+        // carries `ready`, O1/O2 carry a non-status class.
+        let md = "---\nschema: plan/v1\nstatus: Active\nexecution_mode: multi-pr\nmilestone: \"foo\"\nissue_count: 1\n---\n\n## Status\n\nActive\n\n## Implementation Issues\n\n| Issue | Dependencies | Complexity |\n|-------|--------------|------------|\n| [#1: alpha](https://example.com/1) | None | simple |\n| _Alpha._ | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    I1[\"#1: alpha\"]\n    O1[\"outline 1\"]\n    classDef ready fill:#bbdefb\n    class I1 ready\n    class O1 ready\n```\n";
+        let errs = check_fc07(&doc_md(md), &spec_for("plan/v1"));
+        assert!(fc07_skipped_notices(&errs).is_empty(), "got {:?}", errs);
+    }
+
+    #[test]
+    fn check_fc07_no_skipped_notice_without_status_class_assignment() {
+        // Only pipeline-stage classes on feature nodes: nothing to examine,
+        // so nothing to report (the issueless roadmap stays clean).
+        let doc = doc_md(
+            "---\nschema: roadmap/v1\nstatus: Active\n---\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n| F1 | needs-design | None | Not started |\n| _Alpha._ | | | |\n\n## Dependency Graph\n\n```mermaid\ngraph TD\n    F1[\"alpha\"]\n    classDef needsDesign fill:#e1bee7\n    class F1 needsDesign\n```\n",
+        );
+        let errs = check_fc07(&doc, &spec_for("roadmap/v1"));
+        assert!(fc07_skipped_notices(&errs).is_empty(), "got {:?}", errs);
+    }
+
     #[test]
     fn check_fc06_roadmap_annotated_dep_fires() {
         // The boundary the issueless mode's bare-key rule exists to avoid:
@@ -6716,6 +7185,51 @@ mod tests {
             errs.len(),
             0,
             "expected the F1 alias to resolve, got {:?}",
+            errs
+        );
+    }
+
+    /// A two-milestone roadmap whose headings carry prefix labels, with the
+    /// given rows under its Implementation Issues table.
+    fn prefix_label_roadmap(rows: &str) -> Doc {
+        doc_md(&format!(
+            "---\nschema: roadmap/v2\nstatus: Active\n---\n\n## Features\n\n### M1: Index\n\n**Dependencies:** None\n\n**Status:** Not started\n\n### M2: Search, index\n\n**Dependencies:** M1\n\n**Status:** Not started\n\n## Implementation Issues\n\n| Feature | Issues | Dependencies | Status |\n|---------|--------|--------------|--------|\n{rows}"
+        ))
+    }
+
+    #[test]
+    fn check_fc06_roadmap_prefix_label_resolves_as_key_and_as_heading_label() {
+        // Rows keyed by label, as populate renders them.
+        let doc = prefix_label_roadmap(
+            "| M1 | None | None | Not started |\n| _Index._ | | | |\n| M2 | None | M1 | Not started |\n| _Search._ | | | |\n",
+        );
+        let errs = check_fc06(&doc, &spec_for("roadmap/v1"));
+        assert!(errs.is_empty(), "label-keyed rows: {:?}", errs);
+
+        // Rows keyed by title: `M1` resolves against the heading's label.
+        let doc = prefix_label_roadmap(
+            "| Index | None | None | Not started |\n| _Index._ | | | |\n| Search | None | M1 | Not started |\n| _Search._ | | | |\n",
+        );
+        let errs = check_fc06(&doc, &spec_for("roadmap/v1"));
+        assert!(errs.is_empty(), "title-keyed rows: {:?}", errs);
+    }
+
+    #[test]
+    fn check_fc06_roadmap_unresolved_prefix_label_and_index_fire() {
+        // `M9` names no heading and no row; `F9` is past the last row.
+        let doc = prefix_label_roadmap(
+            "| M1 | None | None | Not started |\n| _Index._ | | | |\n| M2 | None | M9, F9 | Not started |\n| _Search._ | | | |\n",
+        );
+        let errs = check_fc06(&doc, &spec_for("roadmap/v1"));
+        assert_eq!(errs.len(), 2, "expected M9 and F9 to fire, got {:?}", errs);
+        assert!(
+            errs.iter().any(|e| e.message.contains("\"M9\"")),
+            "{:?}",
+            errs
+        );
+        assert!(
+            errs.iter().any(|e| e.message.contains("\"F9\"")),
+            "{:?}",
             errs
         );
     }
@@ -10891,5 +11405,31 @@ mod plan_v2_tests {
     #[test]
     fn fc22_is_selectable_with_check() {
         assert!(crate::validate::is_known_check_code("FC22"));
+    }
+}
+
+#[cfg(test)]
+mod v4_progress_row_tests {
+    use super::progress_row_names;
+
+    #[test]
+    fn progress_row_names_its_tag_and_no_longer_one() {
+        assert!(progress_row_names("Milestone 1: Loader", "Milestone 1"));
+        assert!(progress_row_names("Milestone 1", "Milestone 1"));
+        assert!(progress_row_names(
+            "[Milestone 1: Loader](#m1)",
+            "Milestone 1"
+        ));
+        assert!(progress_row_names("EB1 Loader", "EB1"));
+        assert!(!progress_row_names("Milestone 14: Search", "Milestone 1"));
+        assert!(!progress_row_names("EB10: Search", "EB1"));
+        assert!(!progress_row_names("Loader", "Milestone 1"));
+    }
+
+    #[test]
+    fn progress_row_reads_feature_and_milestone_alike() {
+        assert!(progress_row_names("Feature 2: Registry", "Milestone 2"));
+        assert!(progress_row_names("Milestone 2: Registry", "Feature 2"));
+        assert!(!progress_row_names("Feature 2: Registry", "AB2"));
     }
 }

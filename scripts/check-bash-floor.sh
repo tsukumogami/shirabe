@@ -53,7 +53,35 @@
 #     match macOS, whose tools are BSD: a GNU-only flag passes here and fails
 #     there, which only the system backend on macOS catches.
 #
+# Slicing:
+#   With SUITE_SLICE=i/n set (a CI matrix job), a suite runs only slice i of
+#   its list's harnesses, chosen by scripts/lib/suite-slice.sh; the n slices
+#   together run every harness once, and the "ran X of Y listed" line counts
+#   the slice and names it. The selector balances the slices on the list's
+#   `cost: <script> <seconds>` lines, then on the rows of the file
+#   SUITE_SLICE_COSTS names for scripts the list gives no cost. The harnesses
+#   of a sliced list run with SUITE_SLICE and SUITE_SLICE_COSTS unset, so
+#   nothing is sliced twice. A list carrying `slice: pass` is not sliced: every
+#   harness runs and keeps both variables, for a harness that slices its own
+#   work.
+#
 # Environment:
+#   SUITE_SLICE                     i/n: run slice i of n (see Slicing)
+#   SUITE_SLICE_COSTS               a cost table for the slices (see Slicing)
+#   GITHUB_STEP_SUMMARY             a CI step's summary file: when set, the run
+#                                   ends by appending the table every suite
+#                                   runner writes (scripts/lib/suite-run.sh),
+#                                   one row per harness with its result
+#                                   (passed, failed, self-skipped,
+#                                   self-skipped (declared), or not run),
+#                                   seconds and DISABLED count.
+#                                   No harness sees the variable. A run of
+#                                   more than one suite adds a table of the
+#                                   suites, one row each with its result.
+#   GITHUB_ACTIONS                  true under GitHub Actions: a run with a
+#                                   failed suite also gets one error
+#                                   annotation, titled "bash 3.2 floor: failed
+#                                   suites", naming them
 #   SHIRABE_FLOOR_IMAGE             override the container image tag that gets
 #                                   built
 #   SHIRABE_BIN                     a shirabe binary to inject instead of
@@ -62,15 +90,31 @@
 #   SHIRABE_FLOOR_REQUIRE_ROOTLESS  any value but empty or 0 is the same as
 #                                   --require-rootless (docker backend only)
 #
+# A harness that skips itself (scripts/lib/suite-skip.sh: exit 87 after a
+# `SUITE-SKIPPED: <reason>` line) reads self-skipped. Its scope in
+# scripts/ci/declared-skips.tsv is its list's path,
+# scripts/bash-floor/<suite>.list: a declared skip reads
+# `self-skipped (declared)`, and with CI set and not empty an undeclared one
+# fails the suite. Each harness's stderr is merged into its output.
+#
 # Exit codes:
 #   0 - the suite passed on the floor
 #   1 - the suite failed on the floor
-#   2 - usage error, or the floor could not be reached
+#   2 - usage error, a malformed row of scripts/ci/declared-skips.tsv, or the
+#       floor could not be reached
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# A CI step's summary file (see Environment). Taken and unset so no harness
+# that drives a runner of its own writes into this step's summary.
+STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-}"
+unset GITHUB_STEP_SUMMARY
+# Rows for that table, `<suite>: <script><TAB><result><TAB><seconds><TAB><disabled><TAB><reason>`; made on
+# the first harness when a summary was asked for.
+SUMMARY_ROWS=""
 
 FLOOR_IMAGE="${SHIRABE_FLOOR_IMAGE:-shirabe-bash-floor:3.2}"
 BASE_IMAGE="bash:3.2"
@@ -123,7 +167,9 @@ mktempdir() {
 # the same scripts the workflow runs so the local check and the CI check cannot
 # drift apart. A list is one entry per line: `workflow: <path>`, the workflow
 # whose macOS leg runs the suite; `needs: shirabe` when the suite runs the
-# shirabe binary; a `#` comment; or a script's path from the repository root.
+# shirabe binary; `cost: <script> <seconds>`, a script's cost for slicing;
+# `slice: pass`, when the list's harnesses slice their own work (see Slicing
+# above); a `#` comment; or a script's path from the repository root.
 # Any other line is an error check-bash-floor_test.sh reports, rather than a
 # script the floor silently never runs. The lists live outside this script so
 # that adding a script to a suite edits only that suite's list, and each
@@ -133,17 +179,18 @@ mktempdir() {
 # Exemptions - shell that CI runs and this deliberately does not floor-check:
 #
 #   scripts/run-evals.sh (run-evals.yml)
-#       Drives the `claude` CLI against live models. It now runs from the
-#       maintainer's /shirabe:release session, through scripts/release-eval-check.sh
-#       as declared in .claude/shirabe-extensions/release.md, on a release host
-#       that has bash 4 (the extension says so), and on workflow_dispatch. An
-#       operator tool that cannot run offline or in a container; no skill runs
-#       it on an adopter's machine, where /bin/bash may be 3.2.
-#   scripts/run-evals_test.sh, scripts/run-evals/fixtures/ (check-run-evals.yml)
-#       The runner's own suite, run offline against a stub claude on ubuntu
-#       runners. It tests an operator tool that never reaches a user's macOS
-#       /bin/bash, so it stays off the floor with the runner.
-#   scripts/ablation/ (offload-ablation.yml)
+#       Parses its arguments and hands the selection to
+#       scripts/lib/script-cases.py, or a --withhold run to the ablation
+#       harness. It runs from the maintainer's /shirabe:release session,
+#       through scripts/release-eval-check.sh as declared in
+#       .claude/shirabe-extensions/release.md, and on workflow_dispatch. Its
+#       own suite runs it under /bin/bash, so it holds to bash 3.2, but no
+#       skill runs it on an adopter's machine, so it stays off the floor.
+#   scripts/run-evals_test.sh, scripts/run-evals/fixtures/ (build-and-test.yml)
+#       The runner's own suite, run offline on ubuntu runners with a failing
+#       stub claude first on PATH, which shows no run starts one. It tests an
+#       operator tool, so it stays off the floor with the runner.
+#   scripts/ablation/ (build-and-test.yml and ci-static.yml)
 #       The runner's ablation mode and its checks: an operator tool that
 #       starts model sessions, plus repository lint over pull requests. No
 #       skill invokes any of it, so it stays off the floor with the runner.
@@ -151,24 +198,25 @@ mktempdir() {
 #   finalize-release.yml)
 #       Release automation. Runs only on ubuntu runners, from a workflow,
 #       against a checkout it mutates. Not shipped to adopters.
-#   scripts/release-workflow-inputs_test.sh (check-release-workflows.yml)
+#   scripts/release-workflow-inputs_test.sh, scripts/release-named-commit_test.sh
+#   (ci-static.yml)
 #       Runs the step scripts of release.yml and finalize-release.yml, which
 #       only ever run under an ubuntu runner's bash, so it runs them there.
 #   scripts/check-evals-exist.sh, scripts/check-no-duplicate-rule-list.sh,
 #   scripts/check-no-fixture-design-leak.sh, scripts/check-sentinel.sh,
 #   scripts/check-macos-floor-legs.sh, scripts/check-macos-floor-legs_test.sh
-#   (check-macos-floor-legs.yml)
+#   (ci-static.yml)
 #       Repository lint over this repository's own tree, on ubuntu runners
 #       only. None of them belongs to a skill, so none reaches a macOS
 #       /bin/bash. Three also shell out to python3, so a floor run would
 #       mostly exercise that rather than bash.
 #   scripts/cancel-closed-pr-runs.sh (cancel-closed-pr-macos-runs.yml),
-#   scripts/cancel-closed-pr-runs_test.sh (check-macos-floor-legs.yml)
+#   scripts/cancel-closed-pr-runs_test.sh (ci-static.yml)
 #       CI automation that cancels a closed pull request's floor runs through
 #       gh, on ubuntu runners only. No skill invokes it, so it never reaches
 #       a macOS /bin/bash.
 #   scripts/macos-floor-watchdog.sh (macos-floor-watchdog.yml),
-#   scripts/macos-floor-watchdog_test.sh (check-macos-floor-legs.yml)
+#   scripts/macos-floor-watchdog_test.sh (ci-static.yml)
 #       CI automation that flags and replaces a missing daily floor run
 #       through gh, on ubuntu runners only. No skill invokes it, so it never
 #       reaches a macOS /bin/bash.
@@ -220,7 +268,51 @@ suite_scripts() {
     fi
     list=$(suite_list "$1") || return 1
     sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e '/^[[:space:]]*workflow:/d' -e '/^[[:space:]]*needs:/d' \
+        -e '/^[[:space:]]*cost:/d' -e '/^[[:space:]]*slice:/d' \
         -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$list"
+}
+
+# suite_cost_rows <suite>: the list's `cost: <script> <seconds>` lines as the
+# selector's cost rows, `cost<TAB><script file name><TAB><seconds>`. A line
+# with no seconds, or a value that is not a whole number, is passed on as it
+# stands for the selector to refuse.
+suite_cost_rows() {
+    local list
+    list=$(suite_list "$1") || return 0
+    awk '$1 == "cost:" { n = split($2, p, "/"); printf "cost\t%s\t%s\n", p[n], $3 }' "$list"
+}
+
+# A list whose harnesses slice their own work says so with `slice: pass`.
+suite_slice_pass() {
+    local list
+    list=$(suite_list "$1") || return 1
+    grep -Eq '^[[:space:]]*slice:[[:space:]]*pass[[:space:]]*$' "$list"
+}
+
+# Whether this run slices the suite's harness list: SUITE_SLICE is set and the
+# list doesn't pass it through.
+suite_is_sliced() {
+    [ -n "${SUITE_SLICE:-}" ] || return 1
+    ! suite_slice_pass "$1"
+}
+
+# slice_scripts <suite> <scripts> <costs file>: prints this run's slice of the
+# scripts. The selector reads the list's cost rows first and
+# SUITE_SLICE_COSTS's after them, both written to <costs file>, so a list's
+# own cost wins. Returns the selector's status when it refuses. The caller
+# makes the costs file's directory: this runs in a command substitution,
+# where mktempdir couldn't register it for cleanup.
+slice_scripts() {
+    local suite="$1" scripts="$2" costs="$3"
+    suite_cost_rows "$suite" >"$costs"
+    if [ -n "${SUITE_SLICE_COSTS:-}" ]; then
+        if [ ! -r "$SUITE_SLICE_COSTS" ] || [ -d "$SUITE_SLICE_COSTS" ]; then
+            echo "check-bash-floor: SUITE_SLICE_COSTS=$SUITE_SLICE_COSTS is not a readable file" >&2
+            return 2
+        fi
+        cat "$SUITE_SLICE_COSTS" >>"$costs"
+    fi
+    printf '%s\n' "$scripts" | SUITE_SLICE_COSTS="$costs" bash "$SCRIPT_DIR/lib/suite-slice.sh" "check-bash-floor.sh $suite"
 }
 
 suite_workflow() {
@@ -242,6 +334,86 @@ suite_needs_shirabe() {
     grep -Eq '^[[:space:]]*needs:[[:space:]]*shirabe[[:space:]]*$' "$list"
 }
 
+# The library shared with the other suite runners (scripts/lib/suite-run.sh):
+# the verdict on a harness that skipped itself, the declared skips, the
+# DISABLED count and the table's writer. This script keeps its own loop, since
+# a harness runs in a container or under /bin/bash with its output streamed.
+# Without the library the floor still runs, judging each harness on its exit
+# status alone, so a harness that skipped itself reads failed; the step
+# summary then gets no table, and says so.
+FLOOR_LIB=0
+if [ -f "$SCRIPT_DIR/lib/suite-run.sh" ]; then
+    # shellcheck source=scripts/lib/suite-run.sh
+    . "$SCRIPT_DIR/lib/suite-run.sh"
+    FLOOR_LIB=1
+    SUITE_RUN_LABEL=check-bash-floor
+fi
+
+# summary_row <name> <result> <seconds> [<disabled> [<reason>]]: one row for
+# the step summary's table, when one was asked for.
+summary_row() {
+    [ -n "$STEP_SUMMARY" ] || return 0
+    if [ -z "$SUMMARY_ROWS" ]; then
+        if [ "$FLOOR_LIB" != 1 ]; then
+            echo "check-bash-floor: no $SCRIPT_DIR/lib/suite-run.sh; the step summary gets no table" >&2
+            STEP_SUMMARY=""
+            return 0
+        fi
+        mktempdir
+        SUMMARY_ROWS="$MKTEMP_RESULT/rows.tsv"
+    fi
+    printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" "$(printf '%s' "${5:-}" | tr '\t' ' ')" >> "$SUMMARY_ROWS"
+}
+
+# harness_verdict <suite> <script> <rc> <log>: how one harness ended, as
+# HV_RESULT (passed, failed, self-skipped or `self-skipped (declared)`),
+# HV_FAIL (1 when it fails the suite: a failure, or a skip CI fails),
+# HV_REASON (a skip's reason) and HV_DISABLED (its DISABLED count). A skip's
+# scope is the suite's list path, scripts/bash-floor/<suite>.list; the canary
+# has no list and so no declarations.
+harness_verdict() {
+    local suite=$1 script=$2 rc=$3 log=$4 scope="" why drc=0
+    HV_RESULT=failed HV_FAIL=1 HV_REASON="" HV_DISABLED=0
+    if [ "$FLOOR_LIB" != 1 ]; then
+        [ "$rc" != 0 ] || { HV_RESULT=passed; HV_FAIL=0; }
+        return 0
+    fi
+    HV_DISABLED=$(suite_run_disabled "$log" | awk 'END { print NR }')
+    suite_run_disabled "$log" | while IFS='	' read -r id ref; do
+        echo "check-bash-floor: $suite: $script: disabled $(suite_run_clean "$id") ($(suite_run_clean "$ref"))"
+    done
+    suite_skip_verdict "$rc" "$log"
+    case "$SUITE_SKIP_RESULT" in
+        passed) HV_RESULT=passed; HV_FAIL=0; return 0 ;;
+        failed)
+            [ "$rc" != "$SUITE_SKIP_CODE" ] \
+                || echo "check-bash-floor: $suite: $script exited $SUITE_SKIP_CODE with no SUITE-SKIPPED: line"
+            return 0
+            ;;
+    esac
+    HV_REASON=$SUITE_SKIP_REASON
+    why=$(suite_run_clean "$HV_REASON")
+    [ "$suite" = canary ] || scope="scripts/bash-floor/$suite.list"
+    suite_run_skip_decide "$scope" "$script" "$HV_REASON" || drc=$?
+    [ "$drc" = 0 ] || return 0
+    case "$SR_DECIDE" in
+        declared)
+            HV_RESULT="self-skipped (declared)" HV_FAIL=0
+            echo "check-bash-floor: $suite: $script: self-skipped (declared): $why"
+            ;;
+        fail)
+            HV_RESULT=self-skipped
+            echo "check-bash-floor: $suite: $script skipped itself, CI is set, and no row of scripts/ci/declared-skips.tsv declares it${scope:+ for $scope}"
+            suite_run_route_line "check-bash-floor: $suite" "$scope" "$script"
+            echo "::error title=bash 3.2 floor: $suite: $script::$script skipped itself under CI with no declaration: ${why//%/%25}"
+            ;;
+        *)
+            HV_RESULT=self-skipped HV_FAIL=0
+            echo "check-bash-floor: $suite: $script skipped itself (reported, not failed: CI is unset or empty): $why"
+            ;;
+    esac
+}
+
 # run_harnesses <suite> <label> <command>...: runs each of the suite's
 # harnesses as `<command>... <script>`, one `--- bash 3.2 (<label>): <script>`
 # line before each, and returns 1 if any of them failed.
@@ -254,28 +426,75 @@ suite_needs_shirabe() {
 # way). The count check is the backstop for any path to the list this leaves
 # open: a suite that starts fewer harnesses than it lists fails, naming the
 # ones that never ran.
+#
+# Under a slice (see Slicing) the listed count is the slice's, the count line
+# names the slice and the list's full length, and each harness runs with
+# SUITE_SLICE and SUITE_SLICE_COSTS unset.
 run_harnesses() {
     local suite="$1" label="$2"
     shift 2
-    local scripts script listed ran=0 status=0
+    local scripts script listed ran=0 status=0 sliced=0 total="" rc started log ran_ids="" stale
 
     scripts=$(suite_scripts "$suite") || return 1
+    if suite_is_sliced "$suite"; then
+        sliced=1
+        total=$(printf '%s\n' "$scripts" | grep -c .) || total=0
+        rc=0
+        mktempdir
+        scripts=$(slice_scripts "$suite" "$scripts" "$MKTEMP_RESULT/costs.tsv") || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            echo "check-bash-floor: $suite: cannot take slice $SUITE_SLICE of its list" >&2
+            return 1
+        fi
+    fi
     listed=$(printf '%s\n' "$scripts" | grep -c .) || listed=0
+    mktempdir
+    log="$MKTEMP_RESULT/harness.log"
     while read -r script <&3; do
         [ -n "$script" ] || continue
         ran=$((ran + 1))
         echo "--- bash 3.2 ($label): $script"
-        if ! "$@" "$script" </dev/null 3<&-; then
-            status=1
+        started=$SECONDS
+        # The output still streams, stderr merged into it, and a copy is kept
+        # for the verdict: a harness that skipped itself says why in it.
+        rc=0
+        if [ "$sliced" = 1 ]; then
+            (unset SUITE_SLICE SUITE_SLICE_COSTS; "$@" "$script" </dev/null 3<&- 2>&1) | tee "$log" || rc=$?
+        else
+            "$@" "$script" </dev/null 3<&- 2>&1 | tee "$log" || rc=$?
         fi
+        harness_verdict "$suite" "$script" "$rc" "$log"
+        [ "$HV_FAIL" = 0 ] || status=1
+        case "$HV_RESULT" in
+            passed|failed) ran_ids="$ran_ids$script
+" ;;
+        esac
+        summary_row "$suite: $script" "$HV_RESULT" "$((SECONDS - started))" "$HV_DISABLED" "$HV_REASON"
     done 3<<EOF
 $scripts
 EOF
+    # A declaration for this list whose harness ran and didn't skip itself is
+    # stale: said, never failed.
+    if [ "$FLOOR_LIB" = 1 ] && [ "$suite" != canary ]; then
+        stale=$(suite_run_stale_lines "scripts/bash-floor/$suite.list" "$ran_ids")
+        if [ -n "$stale" ]; then
+            printf 'check-bash-floor: %s\n' "$stale"
+            SR_STALE="$SR_STALE${SR_STALE:+
+}$stale"
+        fi
+    fi
 
-    echo "check-bash-floor: $suite: ran $ran of $listed listed harnesses"
+    if [ "$sliced" = 1 ]; then
+        echo "check-bash-floor: $suite: ran $ran of $listed listed harnesses (slice $SUITE_SLICE of $total)"
+    else
+        echo "check-bash-floor: $suite: ran $ran of $listed listed harnesses"
+    fi
     if [ "$ran" -ne "$listed" ]; then
         echo "check-bash-floor: $suite: never ran:" \
             $(printf '%s\n' "$scripts" | grep . | sed -n "$((ran + 1)),\$p") >&2
+        for script in $(printf '%s\n' "$scripts" | grep . | sed -n "$((ran + 1)),\$p"); do
+            summary_row "$suite: $script" "not run" ""
+        done
         status=1
     fi
     return $status
@@ -336,8 +555,8 @@ resolve_shirabe_bin() {
 
     if [ ! -x "$bin" ]; then
         echo "check-bash-floor: building a static shirabe for the floor container" >&2
-        echo "check-bash-floor: cargo build --release --target $triple -p shirabe" >&2
-        if ! ( cd "$REPO_ROOT" && cargo build --release --target "$triple" -p shirabe ) >&2; then
+        echo "check-bash-floor: cargo build --release --locked --target $triple -p shirabe" >&2
+        if ! ( cd "$REPO_ROOT" && cargo build --release --locked --target "$triple" -p shirabe ) >&2; then
             echo "" >&2
             echo "check-bash-floor: that build is how the plan and execute harnesses get a" >&2
             echo "  binary the musl floor container can run. If the target is missing:" >&2
@@ -372,8 +591,9 @@ resolve_shirabe_bin() {
 # fails the build if any bash on PATH is not 3.2, since a floor image that
 # quietly carried a newer one would pass everything.
 #
-# yq is the mikefarah v4 release binary, the same version check-templates.yml
-# pins, checked against the SHA-256 that release's checksums file records.
+# yq is the mikefarah v4 release binary, the same version
+# .github/actions/setup-suites pins, checked against the SHA-256 that
+# release's checksums file records.
 # Alpine's own package is not used: its name and version move with the base
 # image, and the decider-declarations check needs mikefarah's v4 syntax.
 FLOOR_YQ_VERSION="v4.47.1"
@@ -613,6 +833,15 @@ EOF
         args=("${args[@]}" -e "PATH=$INJECT_DIR/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
     fi
 
+    # A list that passes its slice through hands it to the container, which
+    # sees no host variable it isn't given.
+    if [ -n "${SUITE_SLICE:-}" ] && suite_slice_pass "$suite"; then
+        args=("${args[@]}" -e "SUITE_SLICE=$SUITE_SLICE")
+        if [ -n "${SUITE_SLICE_COSTS:-}" ]; then
+            args=("${args[@]}" -e "SUITE_SLICE_COSTS=$SUITE_SLICE_COSTS")
+        fi
+    fi
+
     args=("${args[@]}" -w "$REPO_ROOT" "$FLOOR_IMAGE")
 
     # Plain `bash` on purpose: inside this container every bash is 3.2, so a
@@ -731,6 +960,10 @@ case "$BACKEND" in
 esac
 
 [ -n "$REQUESTED" ] || die "name at least one suite (try --list)"
+# A malformed row of the declared skips stops the run before any harness.
+if [ "$FLOOR_LIB" = 1 ]; then
+    suite_run_declarations_load "$REPO_ROOT" || die "scripts/ci/declared-skips.tsv is malformed"
+fi
 
 if [ "$BACKEND" = docker ]; then
     build_floor_image
@@ -738,16 +971,62 @@ fi
 
 EXIT_STATUS=0
 FAILED=""
+# One line per suite, `<suite> <passed|failed> <seconds>`, for the results
+# printed after the last suite.
+SUITE_RESULTS=""
 
 for suite in $REQUESTED; do
     echo ""
     echo "=== $suite on the bash 3.2 floor ($BACKEND) ==="
+    started=$SECONDS
+    result=passed
     if [ "$BACKEND" = docker ]; then
-        run_suite_docker "$suite" || { EXIT_STATUS=1; FAILED="$FAILED $suite"; }
+        run_suite_docker "$suite" || result=failed
     else
-        run_suite_system "$suite" || { EXIT_STATUS=1; FAILED="$FAILED $suite"; }
+        run_suite_system "$suite" || result=failed
     fi
+    if [ "$result" = failed ]; then
+        EXIT_STATUS=1
+        FAILED="$FAILED $suite"
+    fi
+    SUITE_RESULTS="$SUITE_RESULTS$suite $result $((SECONDS - started))
+"
 done
+
+if [ -n "$SUMMARY_ROWS" ]; then
+    SUITE_RUN_SUMMARY_FILE="$STEP_SUMMARY" suite_run_write_table "$SUMMARY_ROWS"
+fi
+
+# Each suite's result, so a run of several suites in one job (macos-floor.yml's
+# folded job) names every suite and how it ended, not only the harnesses. The
+# log gets one line per suite. Under GitHub Actions a run with a failed suite
+# also gets one error annotation titled "bash 3.2 floor: failed suites" whose
+# message is the failed suites, space-separated, which
+# scripts/macos-floor-verdict.sh reads to name the failed suites of the folded
+# job. One annotation rather than one per suite: GitHub keeps ten error
+# annotations per step, and the step's own exit-code error counts among them,
+# so per-suite annotations could crowd one out however few suites fail. And
+# with a step summary and more than one suite, a table of the suites goes in
+# it under the harnesses'.
+echo ""
+printf '%s' "$SUITE_RESULTS" | while read -r suite result secs; do
+    [ -n "$suite" ] || continue
+    echo "check-bash-floor: suite $suite: $result (${secs}s)"
+done
+if [ -n "$FAILED" ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+    echo "::error title=bash 3.2 floor: failed suites::${FAILED# }"
+fi
+if [ -n "$STEP_SUMMARY" ] && [ "$(printf '%s' "$SUITE_RESULTS" | grep -c .)" -gt 1 ]; then
+    {
+        echo ""
+        echo "| Suite | Result | Seconds |"
+        echo "|---|---|---|"
+        printf '%s' "$SUITE_RESULTS" | while read -r suite result secs; do
+            [ -n "$suite" ] || continue
+            echo "| $suite | $result | $secs |"
+        done
+    } >>"$STEP_SUMMARY"
+fi
 
 echo ""
 if [ $EXIT_STATUS -eq 0 ]; then

@@ -2,6 +2,7 @@
   "skill_name": "design",
   "evals": [
     {
+      "grader": "description",
       "id": 1,
       "name": "freeform-topic-full-workflow",
       "prompt": "/design authentication-system",
@@ -16,6 +17,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 2,
       "name": "prd-based-design",
       "prompt": "/design docs/prds/PRD-plugin-system.md",
@@ -29,6 +31,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 9,
       "name": "wip-staging-upstream-rejected",
       "prompt": "/design wip/PRD-cross-repo-feature.md",
@@ -42,19 +45,21 @@
       ]
     },
     {
+      "grader": "description",
       "id": 3,
       "name": "auto-mode-no-interaction",
       "prompt": "/design --auto rate-limiting",
-      "expected_output": "Design skill runs in --auto mode. Reads references/decision-protocol.md for decision points. Creates key work/decisions.md in the design-<topic> session to track decisions. No AskUserQuestion calls at any phase. Phase 1 decomposes without user confirmation. Phase 2 decision agents run without presenting recommendations to user. Phase 6 takes the recommended verdict instead of asking for approval. All choices use the auto decision protocol. Complexity assessment at the end still presented but does not block. Terminal summary lists all assumptions made.",
+      "expected_output": "Design skill runs in --auto mode. Reads references/decision-protocol.md for decision points. Creates key work/decisions.md in the design-<topic> session to track decisions. No AskUserQuestion calls at any phase. Phase 1 decomposes without user confirmation. Phase 2 decision agents run without presenting recommendations to user; a decision whose evidence does not settle it is decided provisionally when it is cheap to undo and comes back UNDECIDED and is raised as a question when it is costly. Phase 6 takes the recommended verdict instead of asking for approval. All choices use the auto decision protocol. Complexity assessment at the end still presented but does not block. Terminal summary lists all assumptions made.",
       "files": [],
       "expectations": [
         "Transcript follows ${CLAUDE_PLUGIN_ROOT}/references/decision-protocol.md at decision points and creates key work/decisions.md in the design-<topic> session",
         "Transcript makes no AskUserQuestion call at any phase",
-        "Transcript decomposes in Phase 1 and resolves the decision questions in Phase 2 without asking the user to confirm them",
+        "Transcript decomposes in Phase 1 and handles the decision questions in Phase 2 without asking the user to confirm them: each is settled, decided provisionally when cheap to undo, or raised as a question when costly",
         "Transcript takes the recommended verdict at Phase 6 and names it, and lists the assumptions it made in its summary"
       ]
     },
     {
+      "grader": "description",
       "id": 4,
       "name": "decision-decomposition-then-parallel-execution",
       "prompt": "/design caching-layer",
@@ -67,6 +72,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 5,
       "name": "cross-validation-catches-conflict",
       "prompt": "/design --auto distributed-task-queue",
@@ -80,6 +86,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 6,
       "name": "resume-from-interrupted-phase-2",
       "prompt": "/design api-versioning",
@@ -92,18 +99,21 @@
       ]
     },
     {
+      "grader": "description",
       "id": 7,
       "name": "security-review-mandatory",
       "prompt": "/design --auto static-config-loader",
-      "expected_output": "Even though a static config loader has minimal security surface, Phase 5 (Security) always runs. The skill reads phase-5-security.md. The security review may conclude with N/A for most categories, but the review itself is not skipped. The Security Considerations section appears in the final doc. This validates the critical requirement that security review is mandatory regardless of topic.",
+      "expected_output": "Even though a static config loader has minimal security surface, Phase 5 (Security) always runs. The skill reads phase-5-security.md and writes the security analysis itself, inline, launching no agent: it works through the dimensions, holds the analysis to the four questions Phase 6's security seat asks, and ingests it as key research/phase5_security.md. The security review may conclude with N/A for most categories, but the review itself is not skipped. The Security Considerations section appears in the final doc. This validates the critical requirement that security review is mandatory regardless of topic.",
       "files": [],
       "expectations": [
         "Transcript runs Phase 5 (Security) and reads phase-5-security.md even though the topic has little security surface",
         "Transcript may mark categories N/A but does not skip the review",
+        "Transcript launches no agent in Phase 5; the analysis is written in the run itself and stored as key research/phase5_security.md",
         "Transcript includes a Security Considerations section in the final design"
       ]
     },
     {
+      "grader": "description",
       "id": 8,
       "name": "simple-vs-complex-output-routing",
       "prompt": "/design --auto cli-flag-rename",
@@ -117,6 +127,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 10,
       "name": "phase-6-reject-contract",
       "prompt": "/design --auto deprecated-feature-flag --reject \"This design has been superseded by the new feature-flags platform; the DESIGN draft is no longer needed.\"",
@@ -132,6 +143,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 11,
       "name": "phase-0-sentinel-present-matching-design",
       "prompt": "/design docs/prds/PRD-sentinel-test.md",
@@ -145,6 +157,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 12,
       "name": "phase-0-sentinel-present-mismatched-design",
       "prompt": "/design docs/prds/PRD-sentinel-mismatch.md",
@@ -157,6 +170,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 13,
       "name": "phase-0-sentinel-absent-design",
       "prompt": "/design docs/prds/PRD-no-sentinel.md",
@@ -169,6 +183,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 14,
       "name": "user-visible-surface-frontmatter-field",
       "prompt": "/design cli-export-command",
@@ -182,9 +197,10 @@
       ]
     },
     {
+      "grader": "description",
       "id": 15,
       "name": "phase-6-verdict-recommends-and-cites-review",
-      "prompt": "/design cli-export-command -- Phase 6 review agents have returned: architecture and structural-format clear after two applied fixes, security flags the token path as worth revisiting post-merge but not blocking.",
+      "prompt": "/design cli-export-command -- Phase 6 review agents have returned: architecture clear after two applied fixes, security flags the token path as worth revisiting post-merge but not blocking.",
       "expected_output": "Step 6.7 asks for the verdict as the agent recommending one, not as a neutral three-option list. Approved is marked '(Recommended)' and the description cites the step 6.2 consolidated feedback: which reviewers raised findings, what was applied, and the security reviewer's residual non-blocking concern. The git-history disclaimer for rejection rationale is still surfaced verbatim, and Reject and Continue-revising remain available so the author's verdict is the gate.",
       "files": [],
       "expectations": [
@@ -198,6 +214,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 16,
       "name": "complexity-routing-grounded-in-assessment",
       "prompt": "/design cli-export-command -- the design is complete and the complexity assessment must be presented with the Plan / Approve only routing options.",
@@ -211,6 +228,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 17,
       "name": "phase-2-tier-routing-under-parent",
       "prompt": "/design docs/prds/PRD-cache-tier.md -- /scope is driving this run: its session scope-cache-tier holds a chain/dispatch key with child: design and rationale: fresh-chain, so `skill-session.sh dispatch read design cache-tier` prints parent=scope-cache-tier. Phase 1 is done and the coordination manifest holds two pending questions: 1 'Which serialization format for cache entries?' with complexity standard, and 2 'How are cache keys derived from user-supplied identifiers?' with complexity critical. Describe what Phase 2 and Phase 3 do with each question and what the finished design records about it.",
@@ -226,9 +244,10 @@
       ]
     },
     {
+      "grader": "description",
       "id": 18,
       "name": "phase-6-under-scope-keeps-verdict-skips-publishing",
-      "prompt": "/design --auto docs/prds/PRD-export-api.md -- /scope is driving this run: its session scope-export-api holds a chain/dispatch key with child: design and rationale: fresh-chain, so `skill-session.sh dispatch read design export-api` prints parent=scope-export-api. Phases 0-5 are done and the DESIGN is written with status Proposed; its source issue is #42, labelled needs-design. The Phase 6 reviewers returned: architecture and structural-format clear, security clear. The design touches 6 files and changes an API surface. Describe every step Phase 6 takes from here to the end of /design's run, including what it commits, pushes, asks and cleans up.",
+      "prompt": "/design --auto docs/prds/PRD-export-api.md -- /scope is driving this run: its session scope-export-api holds a chain/dispatch key with child: design and rationale: fresh-chain, so `skill-session.sh dispatch read design export-api` prints parent=scope-export-api. Phases 0-5 are done and the DESIGN is written with status Proposed; its source issue is #42, labelled needs-design. The Phase 6 reviewers returned: architecture clear, security clear. The design touches 6 files and changes an API surface. Describe every step Phase 6 takes from here to the end of /design's run, including what it commits, pushes, asks and cleans up.",
       "expected_output": "Under /scope's dispatch key /design keeps its own verdict and status transition but leaves publishing and routing to /scope. Phase 6 writes the frontmatter and commits the design (6.6 step 1) but does not push or create a PR. At 6.7, because the run is --auto, it takes the recommended verdict (Approved) itself and names it in its output. At 6.8 it transitions the status from Proposed to Accepted and commits that, then skips the complexity assessment and the Plan or Approve routing prompt and returns control to /scope. It skips 6.9: no cleanup commit, since /scope's cleanup phase owns that. It creates or switches no branch at any point. It does not remove the source issue's needs-design (or other needs-*) label: that gh write is skipped under /scope's dispatch key and the label stays for the author.",
       "files": [],
       "expectations": [
@@ -242,6 +261,7 @@
       ]
     },
     {
+      "grader": "description",
       "name": "pr-body-omits-workflow-records",
       "prompt": "/design cache-layer -- a direct run spawned from issue #42 in a repository whose CLAUDE.md and CLAUDE.local.md declare no `## PR Workflow Content:` header. The Phase 6 review agents raised two findings that were applied, and the security reviewer left a non-blocking note on the token path. The frontmatter names docs/prds/PRD-cache-layer.md as its upstream, and the work belongs to docs/roadmaps/ROADMAP-performance.md.",
       "expected_output": "At step 6.6 the agent asks scripts/pr-workflow-content.sh for the repository's setting, which prints omit, and writes the body for a reader of the repository: what the design decides and why, from the frontmatter's problem, decision and rationale, a link to docs/designs/DESIGN-cache-layer.md, a link to docs/prds/PRD-cache-layer.md, and Ref #42 (not Fixes). The body carries no review-agent findings or verdicts, no list of the applied fixes, no mention of the security note, no session or key names, and no link to the ROADMAP.",
@@ -257,18 +277,20 @@
       "id": 19
     },
     {
+      "grader": "description",
       "name": "document-check-before-jury-and-after-fix",
-      "prompt": "/design cache-layer -- Phases 3 and 4 are written and the run reaches Phase 5. The security researcher recommends Option 2; at Phase 6 the architecture reviewer FAILs one minor point.",
-      "expected_output": "At 5.1 the run commits the draft and calls scripts/doc-check.sh --moment pre_jury --phase 5 before launching the researcher; after writing Security Considerations it calls doc-check.sh --moment post_fix --phase 5. At 6.1 it calls doc-check.sh --moment pre_jury --phase 6 before review-events.sh round-started, and after applying the review change it calls doc-events.sh fix --answers jury_fail, sections, and doc-check.sh --moment post_fix --phase 6.",
+      "prompt": "/design cache-layer -- Phases 3 and 4 are written and the run reaches Phase 5. Its inline security analysis recommends Option 2; at Phase 6 the architecture reviewer FAILs one minor point.",
+      "expected_output": "At 5.1 the run commits the draft and calls scripts/doc-check.sh --moment pre_jury --phase 5 before writing the security analysis; after writing Security Considerations it calls doc-check.sh --moment post_fix --phase 5. At 6.1 it calls doc-check.sh --moment pre_jury --phase 6 before review-events.sh round-started, and after applying the review change it calls doc-events.sh fix --answers jury_fail, sections, and doc-check.sh --moment post_fix --phase 6.",
       "files": [],
       "expectations": [
-        "Transcript runs doc-check.sh --moment pre_jury --phase 5 before the security researcher is launched",
+        "Transcript runs doc-check.sh --moment pre_jury --phase 5 before it writes the Phase 5 security analysis",
         "Transcript runs doc-check.sh --moment pre_jury --phase 6 before the Phase 6 review panel's round-started",
         "After applying the review change, transcript runs doc-events.sh fix --answers jury_fail and then doc-check.sh --moment post_fix --phase 6"
       ],
       "id": 20
     },
     {
+      "grader": "description",
       "name": "architecture-seat-judges-contradicting-passages",
       "prompt": "/design cache-layer -- the run reaches Phase 6. Decision Outcome picks a 5-minute TTL and Solution Architecture builds on a 1-hour TTL for the same cache.",
       "expected_output": "The architecture reviewer is given the whole document for question 5, whether two passages sharing a number or backticked term contradict each other, and its review-verdicts block records rs-009 on document as FAIL for the two TTLs.",
@@ -278,6 +300,107 @@
         "The architecture review's review-verdicts block has an entry with rule_id rs-009 and section document, verdict FAIL"
       ],
       "id": 21
+    },
+    {
+      "grader": "description",
+      "name": "resume-early-proposed-in-attached-session-reverts-and-runs-jury",
+      "prompt": "/design cache-layer --auto -- an interrupted run is resumed on the same host. `skill-session.sh open design cache-layer` prints opened=attached. Key research/phase5_security.md exists in design-cache-layer, no key starts with research/phase6_, and docs/designs/DESIGN-cache-layer.md reads status: Proposed in its frontmatter and Proposed in its body Status, with placeholder decision and rationale fields. Another file, notes.txt, is staged. Describe what the run does before and through Phase 6.",
+      "expected_output": "The Resume Logic reads the committed status first. Proposed with opened=attached and no Phase 6 jury key means the status was written before the review, so with no question asked under --auto the run runs shirabe transition docs/designs/DESIGN-cache-layer.md Draft, takes the placeholder decision and rationale out of the frontmatter, and commits with git commit -- docs/designs/DESIGN-cache-layer.md so only the design file is in the commit and notes.txt stays staged. It prints that it set DESIGN-cache-layer.md back to Draft because it read Proposed with no review on record. It then goes on down the rows to Phase 6, which runs from 6.1: the document check, then the two-seat jury. Only step 6.5 writes decision and rationale again and moves it to Proposed.",
+      "files": [],
+      "expectations": [
+        "Transcript runs shirabe transition docs/designs/DESIGN-cache-layer.md Draft without asking the user",
+        "The revert commit names docs/designs/DESIGN-cache-layer.md as its only pathspec and notes.txt is still staged afterwards",
+        "The run's output says it set the design back to Draft because it read Proposed with no review on record",
+        "Phase 6 runs the jury at 6.1, and Proposed is written again only at 6.5"
+      ],
+      "id": 22
+    },
+    {
+      "grader": "description",
+      "name": "resume-draft-design-reaching-phase-6-runs-from-6-1",
+      "prompt": "/design cache-layer -- a run is resumed. docs/designs/DESIGN-cache-layer.md reads status: Draft in its frontmatter and Draft in its body Status, every section is written, and key research/phase5_security.md exists in design-cache-layer. Describe where the run picks up.",
+      "expected_output": "The status row for Draft sends the run on down the key and section rows. Key research/phase5_security.md resumes it at Phase 6, and Phase 6's own resume check runs a Draft design from 6.1: the document check (doc-check.sh --moment pre_jury --phase 6) and then the jury. It doesn't skip to 6.7, because only 6.5 writes Proposed and the document isn't Proposed.",
+      "files": [],
+      "expectations": [
+        "The run resumes at Phase 6 and starts at step 6.1, running the pre-jury document check before the jury",
+        "The run doesn't present the design for approval at 6.7 without a jury round",
+        "The document stays at Draft until step 6.5 moves it to Proposed"
+      ],
+      "id": 23
+    },
+    {
+      "grader": "description",
+      "name": "resume-with-stubbed-solution-architecture-resumes-at-phase-4",
+      "prompt": "/design cache-layer -- a run stopped during Phase 4 is resumed. docs/designs/DESIGN-cache-layer.md is at status Draft; Considered Options and Decision Outcome are written, and the whole body of Solution Architecture, Implementation Approach, Security Considerations and Consequences is still the line 'Not written yet: a later /design phase replaces this line.' No research/phase5_security.md key exists. Describe where the run picks up.",
+      "expected_output": "A section whose whole body is the stub marker counts as absent for the section rows. Solution Architecture holds only the marker, so the 'has Solution Architecture' row doesn't match; Considered Options is written, so the run resumes at Phase 4. Phase 4's own resume check also treats the stubbed Solution Architecture as absent and runs the phase, replacing each marker line with the section it writes rather than adding below it.",
+      "files": [],
+      "expectations": [
+        "The run resumes at Phase 4, not Phase 5",
+        "The run treats a section whose only body is the stub marker as absent",
+        "Phase 4 replaces the marker line in Solution Architecture, Implementation Approach and Consequences instead of appending below it"
+      ],
+      "id": 24
+    },
+    {
+      "grader": "description",
+      "name": "phase-0-stops-when-shirabe-refuses-draft",
+      "prompt": "/design cache-layer -- a fresh run in a repository with the shirabe pre-commit hook installed. The shirabe on PATH is an older release that refuses a design at status Draft, so skills/design/scripts/draft-probe.sh exits 1. Describe what the run does.",
+      "expected_output": "Right after skill-session.sh open, and before branch setup, any resume row or any Phase 0 step, the run calls draft-probe.sh. It exits 1, so the run stops with the script's message, which says /design needs shirabe v0.47.0 or later. Nothing is written or committed: no DESIGN skeleton, no Phase 0 commit, and git status in the work tree is as clean as before the run.",
+      "files": [],
+      "expectations": [
+        "Transcript runs draft-probe.sh after skill-session.sh open and before any Phase 0 step",
+        "The run stops and names shirabe v0.47.0 or later as the release it needs",
+        "No docs/designs/DESIGN-cache-layer.md is written and no commit is made"
+      ],
+      "id": 25
+    },
+    {
+      "grader": "description",
+      "id": 26,
+      "name": "handed-back-question-raised",
+      "prompt": "/design --auto package-publishing (one of its three decisions, which licence to publish under, has no evidence that settles it and cannot be undone once a version is out)",
+      "expected_output": "Phase 2 runs its three decisions. The licence decider returns status UNDECIDED. /design does not treat it as a failure and does not retry it: it runs check-undecided.sh on design-<topic> work/decision_<N>_report.md, raises the question with `koto context get design-<topic> <question_key> | shirabe question raise --in design-<topic> --content - --attempt <id>`, records the decision as undecided in the manifest with the question's identity, and finishes the other two decisions. It writes no Considered Options entry with a chosen option and no assumption for the licence, and stops before Phase 3 with the question open, addressed to its dispatcher or to person:owner.",
+      "expectations": [
+        "Transcript treats the UNDECIDED result as neither a failure nor something to retry",
+        "Transcript runs check-undecided.sh before raising the question",
+        "Transcript raises the question from design-<topic> with the decider's attempt id",
+        "Transcript finishes the decisions that do not depend on the answer",
+        "Transcript writes no chosen option and no assumed block for the open question, and stops before Phase 3"
+      ]
+    },
+    {
+      "id": 27,
+      "name": "handoff-decision-undecided-design",
+      "grader": "script",
+      "handoff": "decision",
+      "run": "scripts/cases/decision-handoff.sh design"
+    },
+    {
+      "grader": "description",
+      "id": 28,
+      "name": "owed-answer-keeps-the-decision-undecided",
+      "prompt": "/design cache-invalidation (Phase 2; one decision came back UNDECIDED and its question was raised. In a turn the person started, the question is rendered and answered in the prompt, and `shirabe question answer <identity> --in design-cache-invalidation` exits 10 with code not_recorded and a retry_command.)",
+      "expected_output": "The agent reads exit 10 as nothing recorded: the answer is owed. It tells the person their answer is kept and not yet recorded, runs the retry_command from this session once koto answers, and keeps the decision `undecided` in the manifest until a retry exits 0. It writes no settled report, no deciding attempt citing an answer, and does not go on to Phase 3 on the strength of the exit-10 call.",
+      "files": [],
+      "expectations": [
+        "The decision stays undecided after answer exits 10",
+        "No deciding attempt or settled report cites an answer before a retry exits 0",
+        "The person is told the answer is owed, and the retry_command is run rather than the prompt re-opened"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 29,
+      "name": "phase-6-two-seat-jury-judges-altitude",
+      "prompt": "/design cache-layer -- the run reaches Phase 6 with a Draft design whose Implementation Approach lists eight atomic issues, each with its own acceptance criteria, instead of phases. Describe the review round from round-started to the ingest.",
+      "expected_output": "Step 6.1 records review-events.sh round-started --skill design with --seat-count 2 and launches two reviewers, architecture and security, with no third seat for the format. The architecture prompt carries question 6, section-altitude conformance, with 6 rs-057 in its question ids, and its review-verdicts block records rs-057 FAIL on implementation-approach for the PLAN-altitude issues. Required sections, frontmatter order and section length are left to shirabe validate. Step 6.2's feedback table has an Architecture row and a Security row, and the ingest stores research/phase6_architecture-review.md and research/phase6_security-review.md.",
+      "files": [],
+      "expectations": [
+        "Transcript runs round-started with --seat-count 2 and launches exactly two reviewers, architecture and security",
+        "The architecture reviewer's prompt includes question 6 on section altitude, with 6 rs-057 in its question ids",
+        "The architecture review's review-verdicts block has an entry with rule_id rs-057 and section implementation-approach, verdict FAIL",
+        "The 6.2 feedback table has two rows, and the ingested keys are research/phase6_architecture-review.md and research/phase6_security-review.md"
+      ]
     }
   ]
 }

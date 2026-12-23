@@ -5,11 +5,15 @@
 #
 # Proves, on a run A opened by one Claude session (CLAUDE_CODE_SESSION_ID set
 # by the suite, a synthetic value per session) and holding one dispatched and
-# one parked holding (a verified, ready pull request waiting on a merge),
+# one parked holding (a ready pull request whose checks passed, waiting on a merge),
 # record entries, two open legs (one taken), taken_legs and leg_children:
 #   1. the opener run by another Claude session from another directory prints
 #      outcome=continued, predecessor=A, session=B and, A's last koto event
 #      being seconds old and no Claude job for A seen, predecessor_stopped=yes;
+#      its stderr carries the takeover's guidance block once, its line telling
+#      the agent to start `wait-watch.sh --session B`
+#      before the first tick with B's name filled in, every guide line before
+#      the last `coordinate-open:` line, and its stdout only key=value lines;
 #   2. no session is cancelled, `koto session hierarchy B` shows B continuing
 #      A, and every key A held under legs/, taken_legs, leg_children and
 #      record/ (but record/meta and record/run, which the takeover rewrites)
@@ -37,7 +41,8 @@
 #      message, and opens, cancels and writes nothing; with the stand-in
 #      refusing the fence as koto's cloud backend does (cloud_unsupported),
 #      the start prints outcome=refused reason=cloud_unsupported, exit 2, and
-#      writes nothing; and a run with no driver and no coordinator row is
+#      writes nothing, its stderr carrying the refused takeover's guidance
+#      block before the refusal's own line; and a run with no driver and no coordinator row is
 #      still resumed;
 #   9. with a run's record holding a Standing row of a kind this plugin
 #      doesn't know (as a newer plugin's row looks to it), the start prints
@@ -78,11 +83,36 @@
 #      again from the fencing session, its koto init failing again after the
 #      fence, does the same; and run again with the real koto, it prints
 #      outcome=continued naming the fenced successor, with one takeover entry.
+#  14. the questions a takeover carries: with the run reporting to a director
+#      session (its route) and a worker it dispatched holding a question
+#      passed up to it, the takeover prints questions_carried=1 and no
+#      questions_left; koto's history shows the worker's question open,
+#      raised once by the worker at its original time, with one `carried`
+#      entry naming the replacement, and waiting on the new run; shirabe
+#      question pending at the director lists it once, waiting on the new
+#      run, raised by the worker; the predecessor's own question to the owner
+#      keeps its holder; and the opener run again resumes, carrying nothing.
+#      Left out, with a line saying so, without a shirabe that has the
+#      question commands.
+#  15. a worker's question to the anchor that held the run: with the run
+#      held by a lane's anchor under a top anchor, a worker under that anchor
+#      asking it a question, and the takeover opened under a new anchor the
+#      top dispatched, the takeover prints questions_carried=1 and no
+#      questions_left, the question waits on the new run with one `carried`
+#      entry from the old anchor, and the opener run again resumes, carrying
+#      nothing. Left out on a koto whose read doesn't follow a lane to its
+#      successor.
+# And the run chain a takeover carries: B holds A's telemetry/cuts-sent byte
+# for byte, record/meta.sessions [A's, B's] with B's once, and the lineage A
+# lacked filled with A's header session_id; a resume, and a start with no
+# caller id, change neither; a predecessor with no telemetry/ key gives a
+# successor with none (7); the fenced successor's list ends with the caller
+# once (12); and a lineage the predecessor holds is kept (13).
 #
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
 # asserted under the scratch directory. The Claude job directory is a fixture
-# (DC_CLAUDE_HOME). Needs koto, jq and git; SKIPs (exit 0) without one, which
+# (DC_CLAUDE_HOME). Needs koto, jq and git; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure. On a koto without --supersede it
 # runs case 0 alone: the opener refuses the takeover and writes nothing.
 set -uo pipefail
@@ -111,6 +141,20 @@ opener() { # opener <name> <workdir>: coordinate-open.sh as the agent runs it, a
     OUT=$(cd "$2" && bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err"); ORC=$?
 }
 line() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
+# guided <label> <text>: the opener's last run printed its guidance block (the
+# `coordinate-open guide: ` lines of $T/open.err) with <text> on exactly one
+# line, every guide line before the last `coordinate-open: ` line when there
+# is one, and nothing on stdout ($OUT) but key=value lines.
+guided() {
+    local n g m odd
+    n=$(grep '^coordinate-open guide: ' "$T/open.err" | grep -cF -- "$2")
+    g=$(grep -n '^coordinate-open guide: ' "$T/open.err" | tail -1 | cut -d: -f1)
+    m=$(grep -n '^coordinate-open: ' "$T/open.err" | tail -1 | cut -d: -f1)
+    if [ "$n" = 1 ] && [ -n "$g" ] && { [ -z "$m" ] || [ "$g" -lt "$m" ]; }; then ok "$1"
+    else bad "$1" "$(cat "$T/open.err")"; fi
+    odd=$(printf '%s\n' "$OUT" | grep -v '^$' | grep -vE '^[a-z][a-z_-]*=')
+    eq "$1, stdout holding only key=value lines" "" "$odd"
+}
 keyset() { # keyset <session> <workdir>: every carried key and its value's digest
     local p k
     for p in record/ legs/ taken_legs leg_children; do
@@ -180,6 +224,19 @@ needs_takeover "1-7: B takes the run over, and every case after it" || {
 # (shirabe#1333, case 5).
 STALE_FP=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 put "$A" record/meta "$( (cd "$WD" && koto context get "$A" record/meta) | jq -c --arg f "$STALE_FP" '. + {template_compat: 1, template_fingerprint: $f}')"
+# The run chain: A's record/meta lists A's Claude session and holds no
+# lineage (a run opened before the stored lineage), and A's cut ledger holds
+# one cut, so the fence's carry of telemetry/ and the opener's sessions append
+# and lineage fill show in B.
+meta() { # meta <session> <workdir> [jq args...] <jq>: the run's record/meta through jq, compact, strings raw
+    local s=$1 w=$2
+    shift 2
+    (cd "$w" && koto context get "$s" record/meta 2>/dev/null) | jq -cr "$@"
+}
+put "$A" record/meta "$( (cd "$WD" && koto context get "$A" record/meta) | jq -c --arg a "$A_ID" '.sessions = [$a] | del(.lineage)')"
+A_HDR=$(head -1 "$(koto session dir "$A")/koto-$A.state.jsonl" | jq -r '.session_id // empty')
+put "$A" telemetry/cuts-sent "$A_ID:1 1795946700"
+(cd "$WD" && koto context get "$A" telemetry/cuts-sent) > "$T/ledger-a" 2>/dev/null
 
 # ---- 1. B takes it over --------------------------------------------------------
 export CLAUDE_CODE_SESSION_ID=$B_ID
@@ -191,12 +248,16 @@ B=$(line session)
 case "$B" in coordinate-roadmap-takeover-2*Z) [ "$B" != "$A" ] && ok "1: session= names a new run" || bad "1: session= names a new run" "$B" ;; *) bad "1: session= names a new run" "$OUT $(cat "$T/open.err")" ;; esac
 eq "1: A's last event is seconds old and no job for A is seen: predecessor_stopped=yes" yes "$(line predecessor_stopped)"
 eq "1: the role A records, named by the start, is printed" manager "$(line role)"
+# The one pre-tick step no template state repeats: the watch on the new run,
+# named from session= and started before the first tick.
+guided "1: stderr carries the takeover's block once, its watch line naming B" \
+    "start one background \`wait-watch.sh --session $B\`"
 
 # ---- 2. nothing cancelled, the relation, the carried keys -------------------------
 ALOG="$(koto session dir "$A")/koto-$A.state.jsonl"
 eq "2: A is not cancelled" 0 "$(jq -s '[.[] | select(.type == "workflow_cancelled")] | length' "$ALOG")"
 grep -q "^cancelled=" <<< "$OUT" && bad "2: the opener cancels nothing" "$OUT" || ok "2: the opener cancels nothing"
-(cd "$T/work2" && koto session hierarchy "$B") | grep -qx "continues: $A" && ok "2: koto session hierarchy shows B continuing A" \
+grep -qx "continues: $A" <<< "$(cd "$T/work2" && koto session hierarchy "$B")" && ok "2: koto session hierarchy shows B continuing A" \
     || bad "2: koto session hierarchy shows B continuing A" "$( (cd "$T/work2" && koto session hierarchy "$B") 2>&1)"
 AFTER=$(keyset "$B" "$T/work2")
 # grep, not comm: run-tests.sh's PATH has no comm, and a comparison that
@@ -258,12 +319,23 @@ eq "5: exactly one takeover entry" 1 "$(printf '%s' "$TK" | jq length)"
 TKT=$(jq -r '.[0].text' <<< "$TK")
 grep -q "$A" <<< "$TKT" && grep -q "$B" <<< "$TKT" \
     && ok "5:   ... naming A and B" || bad "5:   ... naming A and B" "$TK"
+# The run chain the takeover carries: A's cut ledger byte for byte, A's
+# session list with B's Claude session after it, once, and the lineage A held
+# none of filled with A's header session_id, the chain start.
+(cd "$WD" && koto context get "$B" telemetry/cuts-sent) > "$T/ledger-b" 2>/dev/null
+[ -s "$T/ledger-a" ] && cmp -s "$T/ledger-a" "$T/ledger-b" && ok "5: B holds A's telemetry/cuts-sent byte for byte" \
+    || bad "5: B holds A's telemetry/cuts-sent byte for byte" "A: [$(cat "$T/ledger-a")] B: [$(cat "$T/ledger-b")]"
+eq "5: B's record/meta.sessions is A's list with B's Claude session after it, once" "[\"$A_ID\",\"$B_ID\"]" "$(meta "$B" "$WD" '.sessions')"
+[ -n "$A_HDR" ] && ok "5: A's log header carries a session_id" || bad "5: A's log header carries a session_id" "none"
+eq "5: B's record/meta.lineage, which A's meta lacked, is A's header session_id" "${A_HDR:-A has none}" "$(meta "$B" "$WD" '.lineage // "none"')"
 
 # ---- 6. a re-run from B resumes ---------------------------------------------------------------
 NE=$(printf '%s' "$ENTRIES" | jq length)
 opener takeover "$T/work2"
 eq "6: the opener again from B's session resumes B" "0 resumed $B" "$ORC $(line outcome) $(line session)"
 eq "6:   ... adding no entry" "$NE" "$( (cd "$WD" && bash "$PS/state-entry.sh" --session "$B" --list 2>/dev/null) | jq length)"
+eq "6:   ... and leaving record/meta.sessions as it was" "[\"$A_ID\",\"$B_ID\"]" "$(meta "$B" "$WD" '.sessions')"
+eq "6:   ... and record/meta.lineage as it was" "${A_HDR:-A has none}" "$(meta "$B" "$WD" '.lineage // "none"')"
 
 # ---- 6. the next brief B renders names B's session as reports_to -------------------------------
 # niwa, for the dispatch: `list --json` names the sessions launched so far,
@@ -278,7 +350,7 @@ case "\$1 \${2-}" in
     dispatch*) shift; t=; while [ \$# -gt 0 ]; do [ "\$1" = --name ] && t=\$2; shift; done
         n="\$(printf '%s' "\$t" | tr '-' '_')-1a2b3c4d"
         jq -c --arg n "\$n" '. + [{name: "w", path: "/w", session_name: \$n}]' "$T/niwa-sessions.json" > "$T/niwa-s.tmp" && mv "$T/niwa-s.tmp" "$T/niwa-sessions.json"
-        printf 'Dispatched\n  session name: %s\n' "\$n" ;;
+        printf 'Dispatched\n  session name: %s\nDispatched session %s\n' "\$n" "\$CLAUDE_CODE_SESSION_ID" ;;
     *) exit 64 ;;
 esac
 EOF
@@ -298,6 +370,15 @@ BRIEF=$(cat "$WD/.niwa/dispatch-briefs/feat-3.md" 2>/dev/null)
 case "$BRIEF" in *'addressed to `coord-b`, the address its record names'*) ok "6: the brief B renders carries B's session as reports_to" ;;
     *) bad "6: the brief B renders carries B's session as reports_to" "$(printf '%s' "$BRIEF" | grep -i 'report to the coordinator') $(cat "$T/dw.err")" ;; esac
 
+# A start by a caller with no CLAUDE_CODE_SESSION_ID appends nothing, whether
+# it resumes B or takes it over (nothing after this case uses B).
+unset CLAUDE_CODE_SESSION_ID
+opener takeover "$T/work2"
+export CLAUDE_CODE_SESSION_ID=$B_ID
+NC=$(line session)
+[ -n "$NC" ] || NC=$B
+eq "6: a start with no caller id appends nothing to record/meta.sessions" "[\"$A_ID\",\"$B_ID\"]" "$(meta "$NC" "$T/work2" '.sessions')"
+
 # ---- 7. a predecessor quiet for 11 minutes, with no job seen ---------------------------------------
 export CLAUDE_CODE_SESSION_ID=$A_ID
 WD=$T/work
@@ -313,6 +394,9 @@ if PR=$T/pcopy PS=$T/pcopy/skills/coordinate/scripts to_reconciled quiet "$(two_
     eq "7: from another plugin root, A2 is taken over without a rebind" 0 \
         "$(jq -s '[.[] | select(.type == "variables_rebound")] | length' "$(koto session dir "$A2")/koto-$A2.state.jsonl")"
     eq "7:   ... and B2 runs from this plugin's root" "$PR" "$( (cd "$T/work2" && bash "$PS/coord-log.sh" vars --session "$(line session)") | jq -r .PLUGIN_ROOT)"
+    # A2 holds no telemetry/ key, so B2 holds none, and the takeover succeeds as before.
+    eq "7: a predecessor with no telemetry/ key gives a successor with none" 0 \
+        "$( (cd "$T/work2" && koto context list "$(line session)" --prefix telemetry/ 2>/dev/null) | jq 'length')"
 else
     bad "7: the second run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
@@ -370,7 +454,7 @@ if to_reconciled unread "$(two_holdings unread)"; then
         RS_RUN=$A3 RS_ARM=$arm PATH="$T/rshim:$PATH" opener unread "$T/work2"
         eq "8 $arm: a refused read stops the start: failed=takeover_read, exit 1" "1 takeover_read" "$ORC $(line failed)"
         eq "8 $arm:   ... neither resumed nor taken over: no outcome=, no session=" "" "$(line outcome)$(line session)"
-        case $arm in status) what="$A3's state couldn't be read" ;; *) what="$A3's driver" ;; esac
+        case $arm in status) what="$A3's state couldn't be read" ;; meta) what="$A3's coord/successor_id couldn't be read" ;; *) what="$A3's driver" ;; esac
         grep -qF "$what" "$T/open.err" && grep -q 'no copy on this host' "$T/open.err" && grep -q 0123456789abcdef "$T/open.err" \
             && ok "8 $arm:   ... the message names the read and carries koto's reason and location" \
             || bad "8 $arm:   ... the message names the read and carries koto's reason and location" "$(cat "$T/open.err")"
@@ -384,6 +468,8 @@ if to_reconciled unread "$(two_holdings unread)"; then
     rm -f "$T/rs-armed"
     RS_FENCE=1 PATH="$T/rshim:$PATH" opener unread "$T/work2"
     eq "8 fence: a cloud_unsupported fence refuses with koto's code" "2 refused cloud_unsupported" "$ORC $(line outcome) $(line reason)"
+    guided "8 fence:   ... stderr carrying the refused takeover's block before the refusal's line" \
+        "A refused takeover wrote nothing, and the old run still drives."
     eq "8 fence:   ... opening no run" "$BEFORE_S" "$(sessions)"
     eq "8 fence:   ... and writing nothing to the run" "$BEFORE_L" "$(wc -l < "$A3LOG")"
     # A run whose record/meta names no driver and whose record has no
@@ -545,11 +631,41 @@ if role_run tk-s "[$(trow role director),$(trow reports-to "the human"),$(trow c
     TSB=$(line session)
     eq "10: a successor's brief (--dispatched-by naming the predecessor) takes it over" "0 continued $TS director" "$ORC $(line outcome) $(line predecessor) $(line role)"
     eq "10:   ... the successor's Run role row reading director" director "$(koto context get "$TSB" record/run | jq -r '.[] | select(.key == "role") | .value')"
-    eq "10:   ... and its dispatched-by link naming the predecessor" "koto/links/dispatched-by/$TS" "$(koto context list "$TSB" --prefix koto/links/dispatched-by/ | jq -r '.[]')"
+    eq "10:   ... holding no dispatched-by link: its predecessor isn't its route, and it had none" "" "$(koto context list "$TSB" --prefix koto/links/dispatched-by/ | jq -r '.[]')"
+    eq "10:   ... joined to the predecessor through chain/parent" "$TS" "$(koto context get "$TSB" chain/parent)"
+    eq "10:   ... and coord/predecessor" "$TS" "$(koto context get "$TSB" coord/predecessor)"
+    eq "10:   ... so koto's session origin names no dispatcher, and a question passes up to the owner" "" "$(koto session origin "$TSB" 2>/dev/null | jq -r '.origin.dispatcher // empty')"
     topen tk-s "$B_ID" '["--role","director"]' --dispatched-by "$TSB"
     eq "10: a resume whose --dispatched-by names the resumed run still exits 64" 64 "$ORC"
     topen tk-s "$B_ID" '["--role","director"]' --dispatched-by "$TS"
     eq "10: ... and one naming the predecessor, which the start resumes past, is a plain resume" "0 resumed $TSB" "$ORC $(line outcome) $(line session)"
+fi
+# The route after a succession: a run dispatched by a reviewer outside its
+# chain (lane-reviewer, linked as its opener's --dispatched-by links it), taken
+# over by a successor's brief and that successor taken over in turn. Each
+# successor holds one dispatched-by link, the reviewer, so koto's origin, the
+# default addressee of `shirabe question raise` and koto's readdress all
+# reach the reviewer, not a predecessor; each is joined to the run before it
+# through chain/parent, so koto keeps it while that run's hierarchy is alive.
+if role_run tk-r "[$(trow role director),$(trow reports-to "the human"),$(trow coordinator coord-test)]"; then
+    TR=$R
+    koto session link "$TR" --dispatched-by lane-reviewer > /dev/null 2>&1
+    topen tk-r "$B_ID" '["--role","director"]' --dispatched-by "$TR"
+    TRB=$(line session)
+    eq "10: a successor's brief takes over a reviewer-dispatched run" "0 continued $TR" "$ORC $(line outcome) $(line predecessor)"
+    eq "10:   ... the successor's one dispatched-by link is the reviewer" "koto/links/dispatched-by/lane-reviewer" "$(koto context list "$TRB" --prefix koto/links/dispatched-by/ | jq -r '.[]')"
+    eq "10:   ... koto's origin names the reviewer" lane-reviewer "$(koto session origin "$TRB" 2>/dev/null | jq -r '.origin.dispatcher // empty')"
+    eq "10:   ... joined to the run it took over" "$TR" "$(koto context get "$TRB" chain/parent)"
+    topen tk-r "$C_ID" '["--role","director"]' --dispatched-by "$TRB"
+    TRC=$(line session)
+    eq "10: a takeover of the takeover" "0 continued $TRB" "$ORC $(line outcome) $(line predecessor)"
+    eq "10:   ... still holds one dispatched-by link, the reviewer" "koto/links/dispatched-by/lane-reviewer" "$(koto context list "$TRC" --prefix koto/links/dispatched-by/ | jq -r '.[]')"
+    eq "10:   ... koto's origin and a raise with no --to address the run's current reviewer, not the predecessor or the owner" lane-reviewer "$(koto session origin "$TRC" 2>/dev/null | jq -r '.origin.dispatcher // empty')"
+    eq "10:   ... joined to the run it took over" "$TRB" "$(koto context get "$TRC" chain/parent)"
+    (cd "$WD" && koto session hierarchy "$TRC") > "$T/hier" 2>&1
+    grep -q "chain/parent names $TRB" "$T/hier" && ok "10:   ... koto's hierarchy keeps it joined through chain/parent" \
+        || bad "10:   ... koto's hierarchy keeps it joined through chain/parent" "$(head -c 600 "$T/hier")"
+    eq "10:   ... state-read.sh --predecessors names the run it took over" "$TRB" "$(cd "$WD" && bash "$PS/state-read.sh" --predecessors --session "$TRC" 2>/dev/null)"
 fi
 
 # ---- 11. a coordinator's brief, rendered and opened end to end ---------------
@@ -574,7 +690,8 @@ cinput() { # cinput <topic> <unit> <roadmap name> [jq]: a coordinate brief input
         dispatcher_session: "coord-x"}' | jq -c "${4:-.}"
 }
 # A successor: its predecessor P, recorded director, renders its brief with
-# dispatch-worker.sh, and the successor opens from it.
+# dispatch-worker.sh --successor from successor_input.json, the one route to
+# a successor, and the successor opens from it.
 export CLAUDE_CODE_SESSION_ID=$A_ID
 WD=$T/work
 three_features tk-p
@@ -582,11 +699,15 @@ RAW_RECORD=1 seed_record tk-p "$(record_json roadmap tk-p | jq -c --argjson r "[
 if OPEN_ROLE=director open_run tk-p && [ "$(at)" = reconcile ] && [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] \
     && [ "$(at --with-data '{"choice":"dispatch","unit":"succ-p"}')" = dispatch ]; then
     P=$S
-    dispatch_as_agent "$(cinput succ-p "Feature 3" tk-p '.grant = "own"')"
+    cinput succ-p "Feature 3" tk-p > "$T/succ.json"
+    (cd "$WD" && koto context add "$S" successor_input.json --from-file "$T/succ.json" >/dev/null)
+    : > "$T/work/.niwa/workspace.toml"
+    (cd "$WD" && NIWA="$T/niwa-bin/niwa" bash "$PS/dispatch-worker.sh" --session "$S" --successor >"$T/dw.out" 2>"$T/dw.err"); DW_RC=$?
+    rm -f "$T/work/.niwa/workspace.toml"
     eq "11: a predecessor recorded director renders its successor's brief" 0 "$DW_RC"
     SBF="$T/work/.niwa/dispatch-briefs/succ-p.md"
     eq "11:   ... whose invocation line carries --role director" 'Run `/shirabe:coordinate docs/roadmaps/ROADMAP-tk-p.md --role director` in acme/widgets.' "$(grep -F -- '--role' "$SBF")"
-    eq "11:   ... and whose opener line names the predecessor" "\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $P \"\$ARGS_DIR/args.json\"" "$(brief_opener "$SBF")"
+    eq "11:   ... and whose opener line names the predecessor" "\"\${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/coordinate-open.sh\" --plugin-root \"\${CLAUDE_PLUGIN_ROOT}\" --dispatched-by $P --brief '$SBF' \"\$ARGS_DIR/args.json\"" "$(brief_opener "$SBF")"
     bopen "$SBF" "$T/work2" "$B_ID"
     eq "11: the successor's opener, run as its brief renders it, takes the predecessor over as director" "0 continued $P director" "$ORC $(line outcome) $(line predecessor) $(line role)"
     SUCC=$(line session)
@@ -643,8 +764,8 @@ if OPEN_ROLE=director open_run tk-d && [ "$(at)" = reconcile ]; then
         if [ "$RD2" = dispatch ]; then
             dispatch_as_agent "$(cinput lane-l2 "Feature 2" tk-l)"
             NBF="$T/work/.niwa/dispatch-briefs/lane-l2.md"
-            eq "11: the lane dispatched again renders --role manager" "0 Run \`/shirabe:coordinate docs/roadmaps/ROADMAP-tk-l.md --role manager\` in acme/widgets." \
-                "$DW_RC $(grep -F -- '--role' "$NBF")"
+            eq "11: the lane dispatched again renders --role manager, on its coordinate leg" "0 Run \`/shirabe:coordinate docs/roadmaps/ROADMAP-tk-l.md --role manager --koto-leg=<req>:coordinate\` in acme/widgets." \
+                "$DW_RC $(grep -F -- '--role' "$NBF" | sed -E 's/--koto-leg=[A-Za-z0-9_-]+:coordinate/--koto-leg=<req>:coordinate/')"
             LSNAP=$(tsnap "$L")
             bopen "$NBF" "$T/work2" "$B_ID"
             eq "11:   ... and its start is refused role-mismatch" "2 refused role-mismatch" "$ORC $(line outcome) $(line reason)"
@@ -735,8 +856,183 @@ if to_reconciled unfinished "$(two_holdings unfinished)"; then
     opener unfinished "$T/work2"
     eq "12: the same start with the real koto finishes the takeover" "0 continued $U $SUCC" "$ORC $(line outcome) $(line predecessor) $(line session)"
     eq "12:   ... with one takeover entry" 1 "$( (cd "$T/work2" && bash "$PS/state-entry.sh" --session "$SUCC" --list 2>/dev/null) | jq '[.[] | select(.kind == "takeover")] | length')"
+    # Three starts reached the fence's successor; its list ends with the
+    # caller, once.
+    eq "12:   ... its record/meta.sessions ending with the caller, once" "1 $B_ID" \
+        "$(meta "$SUCC" "$T/work2" --arg b "$B_ID" '"\([(.sessions // [])[] | select(. == $b)] | length) \((.sessions // [])[-1] // "none")"')"
 else
     bad "12: the fifth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+# ---- 13. the successor re-briefs a worker the predecessor dispatched -----------
+# A successor starts at start, so it never passes dispatch for a worker A
+# dispatched. When that worker reports and needs another brief, rebrief reads
+# the brief input A wrote at dispatch, and leg_pick's select reads the
+# wait_target and leg_consumed A's wait_leg left: the fence carries all three.
+export CLAUDE_CODE_SESSION_ID=$A_ID
+WD=$T/work
+if to_reconciled rebrief "$(two_holdings rebrief | jq -c '.holdings[0].entry_point = "deliver"')"; then
+    RA=$S
+    put "$RA" brief_input.json "$(brief feat-1 "Feature 1" deliver feat-1 executing)"
+    put "$RA" wait_target '{"path":"leg","request":"req-r1","leg":"work-on","topic":"feat-1"}'
+    put "$RA" leg_consumed yes
+    RA_KEYS=$(for k in brief_input.json wait_target leg_consumed; do
+        printf '%s %s\n' "$k" "$( (cd "$WD" && koto context get "$RA" "$k") | $SHA256 | cut -d' ' -f1)"; done)
+    # A lineage the predecessor already holds is carried as it is.
+    L_KEPT=$(printf '%s-%s-%s-%s-%s' 1a2b3c4d 5e6f 4a7b 8c9d 000000000013)
+    put "$RA" record/meta "$( (cd "$WD" && koto context get "$RA" record/meta) | jq -c --arg l "$L_KEPT" '.lineage = $l')"
+    export CLAUDE_CODE_SESSION_ID=$B_ID
+    opener rebrief "$T/work2"
+    RB=$(line session)
+    eq "13: B takes the run over" "0 continued $RA" "$ORC $(line outcome) $(line predecessor)"
+    eq "13: the lineage RA held is kept as it is" "$L_KEPT" "$(meta "$RB" "$T/work2" '.lineage // "none"')"
+    RB_KEYS=$(for k in brief_input.json wait_target leg_consumed; do
+        printf '%s %s\n' "$k" "$( (cd "$T/work2" && koto context get "$RB" "$k" 2>/dev/null) | $SHA256 | cut -d' ' -f1)"; done)
+    eq "13: B holds A's brief_input.json, wait_target and leg_consumed" "$RA_KEYS" "$RB_KEYS"
+    S=$RB WD=$T/work2
+    eq "13: B reaches its first reconcile" reconcile "$(at)"
+    write_as_agent state-stored-set.sh --told feat-1 --by coord-b && write_as_agent state-stored-set.sh --told feat-2 --by coord-b
+    eq "13: B records both workers told" 0 $?
+    eq "13: B is at pick after its reconcile" pick "$(at --with-data '{"reconciled":"reported"}')"
+    eq "13: B holds and waits" wait "$(at --with-data '{"choice":"hold"}')"
+    eq "13: feat-1's report reaches classify_report" classify_report \
+        "$(at --with-data '{"event":"report","unit":"feat-1","report":"CI fails on the new test; needs another brief"}')"
+    eq "13: needs_fix reaches rebrief" rebrief "$(at --with-data '{"classification":"needs_fix"}')"
+    # The directive: update the brief input with what was learned, then run
+    # dispatch-worker.sh --rebrief.
+    if UPD=$( (cd "$WD" && koto context get "$S" brief_input.json 2>"$T/bi.err") | jq -c '.checkpoints += ["The new test passes."]') && [ -n "$UPD" ]; then
+        ok "13: B reads the brief input it needs at rebrief (brief_input.json)"
+        printf '%s' "$UPD" > "$T/brief.json"
+        (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/brief.json" >/dev/null)
+    else
+        bad "13: B reads the brief input it needs at rebrief (brief_input.json)" "$(cat "$T/bi.err")"
+    fi
+    : > "$WD/.niwa/workspace.toml"
+    (cd "$WD" && bash "$PS/dispatch-worker.sh" --session "$S" --rebrief >"$T/dw.out" 2>"$T/dw.err"); DW_RC=$?
+    rm -f "$WD/.niwa/workspace.toml"
+    eq "13: dispatch-worker.sh --rebrief from B exits 0" "0 brief=$WD/.niwa/dispatch-briefs/feat-1.md" "$DW_RC $(cat "$T/dw.out")"
+    grep -qF 'The new test passes.' "$WD/.niwa/dispatch-briefs/feat-1.md" 2>/dev/null \
+        && ok "13:   ... its brief carrying the updated brief input" || bad "13:   ... its brief carrying the updated brief input" "$(cat "$T/dw.err")"
+    case "$(at --with-data '{"sent":"sent"}')" in
+        rebrief|'') bad "13: sent leaves rebrief" "$(cat "$T/tick.err")" ;;
+        *) ok "13: sent leaves rebrief" ;;
+    esac
+    export CLAUDE_CODE_SESSION_ID=$A_ID
+else
+    bad "13: the sixth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+# ---- 14. a question waiting on the predecessor is carried to the new run -------
+# The run QA reports to a director session, qdir, its route, so the new run
+# the takeover opens lands in qdir's fleet tree (koto refuses a carry outside
+# the raiser's tree). A worker qw, dispatched by QA, passes a question up to
+# QA; QA raises one of its own to the owner. The takeover carries the
+# worker's question to the new run once, keeping its raiser and raise time,
+# and leaves QA's own question waiting on the owner; a resume carries
+# nothing again.
+export CLAUDE_CODE_SESSION_ID=$A_ID
+WD=$T/work
+if ! q_have; then
+    echo "left out 14: no shirabe with the question commands (SHIRABE_BIN or target/release/shirabe)"
+elif to_reconciled carryq "$(two_holdings carryq)"; then
+    QA_RUN=$S
+    mkdir -p "$T/qdir" "$T/qw"
+    if q_session "$T/qdir" qdir && (cd "$WD" && koto session link "$QA_RUN" --dispatched-by qdir >/dev/null 2>"$T/q.err") \
+        && q_session "$T/qw" qw --dispatched-by "$QA_RUN" \
+        && q_raise "$T/qw" qw "session:$QA_RUN" "Which cache layout should the loader keep?" cache-layout "flat" "nested" && QW_Q=$QI \
+        && q_raise "$WD" "$QA_RUN" person:owner "Should the legacy loader be dropped?" legacy-loader "drop" "keep" && QA_Q=$QI; then
+        ok "14: qw passes a question up to QA, and QA raises one to the owner"
+        (cd "$WD" && koto decisions history "$QW_Q") > "$T/qw-before.json" 2>/dev/null
+        export CLAUDE_CODE_SESSION_ID=$B_ID
+        opener carryq "$T/work2"
+        QB_RUN=$(line session)
+        eq "14: B takes QA over" "0 continued $QA_RUN" "$ORC $(line outcome) $(line predecessor)"
+        eq "14: questions_carried=1, no questions_left" "1 " "$(line questions_carried) $(line questions_left)"
+        guided "14: the guidance block still comes before the opener's last own line" \
+            "start one background \`wait-watch.sh --session $QB_RUN\`"
+        (cd "$T/work2" && koto decisions history "$QW_Q") > "$T/qw-after.json" 2>/dev/null
+        eq "14: qw's question now waits on the new run, open, raised once by qw, with one carried entry" \
+            "true session:$QB_RUN qw 1 1 the run $QA_RUN was replaced by $QB_RUN" \
+            "$(jq -r '"\(.open) \(.addressee.kind):\(.addressee.name) \(.raiser.name) \([.entries[] | select(.entry == "raise")] | length) \([.entries[] | select(.entry == "carried")] | length) \([.entries[] | select(.entry == "carried")][0].reason)"' "$T/qw-after.json")"
+        eq "14:   ... its raise time unchanged" "$(jq -r '.question.time' "$T/qw-before.json")" "$(jq -r '.question.time' "$T/qw-after.json")"
+        (cd "$T/work2" && "$SHIRABE_BIN" question pending --in qdir) > "$T/qpending.json" 2>"$T/q.err"
+        eq "14: shirabe question pending at qdir lists it once, waiting on the new run, raised by qw, at its raise time" \
+            "1 session:$QB_RUN qw $(jq -r '.question.time' "$T/qw-before.json")" \
+            "$(jq -r --arg q "$QW_Q" '[.questions[]? | select(.identity == $q)] | "\(length) \(.[0].waiting_on) \(.[0].raised_by) \(.[0].raised)"' "$T/qpending.json")"
+        eq "14:   ... and no second copy of it is raised" 1 \
+            "$(jq -r '[.questions[]? | select(.label == "cache-layout")] | length' "$T/qpending.json")"
+        eq "14: QA's own question to the owner keeps its holder, carried nowhere" "person:owner 0" \
+            "$( (cd "$T/work2" && koto decisions history "$QA_Q") | jq -r '"\(.addressee.kind):\(.addressee.handle) \([.entries[] | select(.entry == "carried")] | length)"')"
+        opener carryq "$T/work2"
+        eq "14: the opener run again from B resumes, carrying nothing" "resumed " "$(line outcome) $(line questions_carried)"
+        eq "14:   ... and qw's question still holds one carried entry" 1 \
+            "$( (cd "$T/work2" && koto decisions history "$QW_Q") | jq '[.entries[] | select(.entry == "carried")] | length')"
+    else
+        bad "14: qw passes a question up to QA, and QA raises one to the owner" "$(cat "$T/q.err")"
+    fi
+    export CLAUDE_CODE_SESSION_ID=$A_ID
+else
+    bad "14: the seventh run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+# ---- 15. a worker's question to the anchor that held the run is carried ------
+# A lane as an agent harness lays it out: a top anchor, the lane's anchor
+# under it holding run QC, a worker under the lane's anchor whose question to
+# its manager is addressed to that anchor, and the takeover opened under a
+# new anchor dispatched by the top. koto's read at the new run lists the
+# worker's question once it reads the old anchor as taken over, and the
+# opener carries it to the new run. Left out, with a line saying so, on a
+# koto whose combined read doesn't name the session standing for a raiser now
+# (`raised_by_now`): that koto lists nothing waiting on the old anchor at the
+# new run, so nothing is carried.
+lane_anchor() { # lane_anchor <harness> [dispatcher anchor]: open an agent-session anchor, print its name
+    (cd "$T/work" && if [ -n "${2:-}" ]; then KOTO_DISPATCHER_ANCHOR=$2 koto session anchor open --harness-session="$1" --source=startup
+    else koto session anchor open --harness-session="$1" --source=startup; fi) 2>"$T/q.err" | sed -n 's/^anchor=//p'
+}
+export CLAUDE_CODE_SESSION_ID=$A_ID
+WD=$T/work
+if ! q_have; then
+    echo "left out 15: no shirabe with the question commands (SHIRABE_BIN or target/release/shirabe)"
+elif ! L_TOP=$(lane_anchor lane-top) || [ -z "$L_TOP" ] || ! L_OLD=$(lane_anchor lane-old "$L_TOP") || [ -z "$L_OLD" ]; then
+    bad "15: the top and lane anchors open" "$(cat "$T/q.err")"
+elif KOTO_ANCHOR=$L_OLD to_reconciled anchorq "$(two_holdings anchorq)"; then
+    QC_RUN=$S
+    # A lane manager has a dispatcher, and koto's origin then names no anchor
+    # (`via` is null): the opener reads the anchor from QC's held-by link.
+    (cd "$T/work" && koto session link --dispatched-by lane-reviewer "$QC_RUN") > /dev/null 2>&1
+    eq "15: QC has a dispatcher, so koto's origin names no anchor for it" "lane-reviewer null" \
+        "$( (cd "$T/work" && koto context list "$QC_RUN" --prefix koto/links/dispatched-by/) 2>/dev/null | jq -r '.[0] | ltrimstr("koto/links/dispatched-by/")') $( (cd "$T/work" && koto session origin "$QC_RUN") 2>/dev/null | jq -c '.via')"
+    mkdir -p "$T/qw15"
+    if L_W=$(lane_anchor lane-worker "$L_OLD") && [ -n "$L_W" ] \
+        && KOTO_ANCHOR=$L_W q_session "$T/qw15" qw15 \
+        && q_raise "$T/qw15" qw15 "anchor:$L_OLD" "Which retry budget should the fetcher keep?" retry-budget "three" "five" && QW15_Q=$QI \
+        && L_NEW=$(lane_anchor lane-new "$L_TOP") && [ -n "$L_NEW" ]; then
+        ok "15: QC runs under the lane's anchor, and its worker asks the anchor a question"
+        export CLAUDE_CODE_SESSION_ID=$B_ID
+        KOTO_ANCHOR=$L_NEW opener anchorq "$T/work2"
+        QD_RUN=$(line session)
+        eq "15: the new run takes QC over" "0 continued $QC_RUN" "$ORC $(line outcome) $(line predecessor)"
+        if ! (cd "$T/work2" && koto decisions open --person owner --at "$QD_RUN" --format v1) 2>/dev/null \
+                | jq -e '.items | arrays | any(has("raised_by_now"))' > /dev/null 2>&1; then
+            echo "left out 15: this koto's read doesn't follow a lane to its successor (raised_by_now), so the opener carries nothing waiting on the old anchor"
+        else
+            eq "15: questions_carried=1, no questions_left" "1 " "$(line questions_carried) $(line questions_left)"
+            eq "15: the worker's question now waits on the new run, carried once from the old anchor" \
+                "true session:$QD_RUN 1 anchor:$L_OLD" \
+                "$( (cd "$T/work2" && koto decisions history "$QW15_Q") | jq -r '"\(.open) \(.addressee.kind):\(.addressee.name) \([.entries[] | select(.entry == "carried")] | length) \([.entries[] | select(.entry == "carried")][0].from)"')"
+            (cd "$T/work2" && "$SHIRABE_BIN" question pending --in "$QD_RUN") > "$T/qpending15.json" 2>"$T/q.err"
+            eq "15: shirabe question pending at the new run lists the lane's question once, waiting on it" \
+                "1 session:$QD_RUN" \
+                "$(jq -r --arg q "$QW15_Q" '[.questions[]? | select(.identity == $q)] | "\(length) \(.[0].waiting_on_now // .[0].waiting_on)"' "$T/qpending15.json")"
+            opener anchorq "$T/work2"
+            eq "15: the opener run again from the new run's session resumes, carrying nothing" "resumed " "$(line outcome) $(line questions_carried)"
+        fi
+    else
+        bad "15: QC runs under the lane's anchor, and its worker asks the anchor a question" "$(cat "$T/q.err")"
+    fi
+    export CLAUDE_CODE_SESSION_ID=$A_ID
+else
+    bad "15: the eighth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 
 echo; echo "coordinate-takeover engine: $PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

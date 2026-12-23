@@ -12,7 +12,8 @@
 #
 # Each case builds a throwaway skills/ tree and points the script at it through
 # its test-only CHECK_SKILL_ROOT. Stub shirabe and koto stand in for the real
-# tools: the shirabe stub rejects any file holding STUB-REJECT and logs its
+# tools: the shirabe stub rejects any file holding STUB-REJECT, exits 4 (a
+# skipped file) on one holding STUB-UNCHECKED, and logs its
 # arguments, the koto stub fails to compile any template holding STUB-BAD. A
 # recording claude stub sits on PATH too, and every case asserts it was never
 # called: the gate must not start a model session. Needs bash, git and python3,
@@ -26,6 +27,13 @@ set -uo pipefail
 # suites); these fixtures exercise the stubs, so it is cleared here and set
 # only by the case that tests it.
 unset SHIRABE_BIN
+# The skill gate's part and slice change what check-skill runs; a CI job that
+# sets them for its own run must not reach these cases, which set them where
+# they test them.
+unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS
+# A suite that skips itself fails under a non-empty CI; a case that wants CI
+# names it.
+unset CI
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 CHECK_SH="$SCRIPT_DIR/check-skill.sh"
@@ -60,6 +68,9 @@ for f in "$@"; do
     if grep -q STUB-REJECT "$f"; then
         echo "::error file=$f::stub rejection"
         rc=1
+    elif grep -q STUB-UNCHECKED "$f" && [ "$rc" -eq 0 ]; then
+        echo "::notice file=$f::stub skip"
+        rc=4
     fi
 done
 exit $rc
@@ -109,7 +120,7 @@ new_tree() {
         > "$ROOT/skills/demo/SKILL.md"
     cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
 {"skill_name": "demo", "evals": [
-  {"id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]}
+  {"grader": "description", "id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]}
 ]}
 EOF
     : > "$SHIRABE_LOG"
@@ -200,23 +211,23 @@ run_check
 expect "invalid JSON fails, naming the file" 1 "skills/demo/evals/evals.json: invalid JSON"
 
 new_tree
-write_evals '{"evals": [{"prompt": "p", "expectations": ["e"]}]}'
+write_evals '{"evals": [{"grader": "description", "prompt": "p", "expectations": ["e"]}]}'
 run_check
 expect "missing name fails, naming the eval" 1 "eval #1: missing or empty \`name\`"
 
 new_tree
-write_evals '{"evals": [{"name": "noprompt", "prompt": "  ", "expectations": ["e"]}]}'
+write_evals '{"evals": [{"grader": "description", "name": "noprompt", "prompt": "  ", "expectations": ["e"]}]}'
 run_check
 expect "empty prompt fails, naming the eval" 1 "eval 'noprompt' (#1): missing or empty \`prompt\`"
 
 new_tree
-write_evals '{"evals": [{"name": "ok", "prompt": "p", "expectations": ["e"]}, {"name": "bare", "prompt": "p", "expectations": [], "assertions": []}]}'
+write_evals '{"evals": [{"grader": "description", "name": "ok", "prompt": "p", "expectations": ["e"]}, {"grader": "description", "name": "bare", "prompt": "p", "expectations": [], "assertions": []}]}'
 run_check
 expect "an eval with neither list non-empty fails, naming it" 1 \
     "eval 'bare' (#2): needs a non-empty \`expectations\` or \`assertions\` list"
 
 new_tree
-write_evals '{"evals": [{"name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
+write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
 run_check
 expect "assertions is accepted in place of expectations" 0
 
@@ -244,6 +255,14 @@ printf 'STUB-REJECT\n' > "$ROOT/skills/demo/references/bad.md"
 run_check
 expect "Markdown shirabe validate rejects fails, naming the file" 1 \
     "skills/demo/references/bad.md" "shirabe validate rejected"
+
+new_tree
+mkdir -p "$ROOT/skills/demo/references"
+printf 'STUB-UNCHECKED\n' > "$ROOT/skills/demo/references/DESIGN-example.md"
+run_check
+expect "Markdown shirabe validate leaves unchecked (exit 4) passes with a notice naming the file" 0 \
+    "skills/demo/references/DESIGN-example.md" "left some of the skill's Markdown unchecked (exit 4" \
+    "check-skill: demo passed"
 
 new_tree
 mkdir -p "$ROOT/skills/demo/koto-templates" "$ROOT/skills/demo/evals/fixtures"
@@ -351,7 +370,7 @@ new_tree
 mkdir -p "$ROOT/skills/demo/scripts" "$ROOT/skills/demo/koto-templates"
 printf 'exit 1\n' > "$ROOT/skills/demo/scripts/a_test.sh"
 printf 'STUB-BAD\n' > "$ROOT/skills/demo/koto-templates/t.md"
-write_evals '{"evals": [{"name": "n", "prompt": "p"}]}'
+write_evals '{"evals": [{"grader": "description", "name": "n", "prompt": "p"}]}'
 run_check
 expect "every failure is reported, not only the first" 1 \
     "koto template compile: skills/demo/koto-templates/t.md" \
@@ -648,6 +667,36 @@ else
     fail "results print in the glob's order: got [$order]"
 fi
 
+# -- Where a stopped check stood --------------------------------------------------
+# Each launch prints a line, and a TERM prints, before the suites are stopped,
+# how many suites finished and which are still running, so the log of a check
+# stopped at its time limit says where it stood.
+new_tree
+mkdir -p "$ROOT/skills/demo/scripts"
+rm -rf "$MARKS"; mkdir -p "$MARKS"
+printf 'exit 0\n' > "$ROOT/skills/demo/scripts/fast_test.sh"
+printf ': > "$MARKS/slow.started"\nsleep 30 &\nwait\n' > "$ROOT/skills/demo/scripts/slow_test.sh"
+cd "$WORK" || exit 1
+CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" demo >"$WORK/stopped.out" 2>&1 &
+CHECKER=$!
+cd - >/dev/null || exit 1
+n=0
+while [ ! -f "$MARKS/slow.started" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+sleep 1
+kill -TERM "$CHECKER"
+wait "$CHECKER" 2>/dev/null
+OUT=$(cat "$WORK/stopped.out")
+if out_has "check-skill: started bash skills/demo/scripts/slow_test.sh (" \
+    && grep -q '^check-skill: stopped with 1 of 2 suites done; still running: .*skills/demo/scripts/slow_test\.sh' <<EOF
+$OUT
+EOF
+then
+    pass "a stopped check names each launch, and how many suites finished and which still run"
+else
+    fail "a stopped check doesn't say where it stood"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+
 # -- Selecting suites by changed path (--changed) ---------------------------------
 # select_tree: skill demo with a check-skill.tsv and these scripts:
 #   lib.sh       sourced by one.sh and two.sh, so shared without a row
@@ -780,11 +829,10 @@ expect_listed "an evals change selects the suites that name evals, walk the tree
 
 # Every way to reach every suite. Each case's reason must be printed too.
 for c in \
-    "skills/demo/scripts/lib.sh|is sourced by 2 files" \
-    "skills/demo/scripts/pinned.sh|is shared (check-skill.tsv)" \
+    "skills/demo/scripts/pinned.sh|no suite names skills/demo/scripts/pinned.sh" \
     "skills/demo/scripts/testdata/lib.sh|is shared test code" \
     "skills/demo/check-skill.tsv|is not one of skills/demo's scripts" \
-    "skills/demo/SKILL.md|is not one of skills/demo's scripts" \
+    "skills/demo/SKILL.md|no suite names skills/demo/SKILL.md" \
     "scripts/check-skill.sh|is not one of skills/demo's scripts" \
     "skills/other/x.sh|is not one of skills/demo's scripts" \
     "skills/other/scripts/evals/x.sh|is not one of skills/demo's scripts" \
@@ -814,13 +862,302 @@ skills/demo/scripts/caller.sh"
 expect_listed "  ... and an evals change beside any other runs every suite" "$ALL_DEMO" \
     "has no check-skill.tsv"
 
+# A Markdown file outside skills/ (a design doc) selects only the suites that
+# name it, so beside a script change it selects what the script change does.
+select_tree
+run_list "docs/designs/DESIGN-demo.md
+skills/demo/scripts/caller.sh"
+expect_listed "a design doc beside a script change selects what the script change does" \
+    "skills/demo/scripts/caller_test.sh"
+
+# A koto-templates/*.compat.json is read by the skill's scripts: it selects the
+# suites that name it or a script that reads it, unit suites before engine
+# suites, as a change to that script would.
+select_tree
+mkdir -p "$ROOT/skills/demo/koto-templates"
+printf '{}\n' > "$ROOT/skills/demo/koto-templates/demo.compat.json"
+printf 'jq . "$HERE/../koto-templates/demo.compat.json"\n' > "$ROOT/skills/demo/scripts/fingerprint.sh"
+printf '# fingerprint.sh\nexit 0\n' > "$ROOT/skills/demo/scripts/fingerprint_test.sh"
+printf '# demo.compat.json\nexit 0\n' > "$ROOT/skills/demo/scripts/compat_engine_test.sh"
+run_list skills/demo/koto-templates/demo.compat.json
+expect_listed "a compat.json change selects the unit suites of the scripts that read it" \
+    "skills/demo/scripts/fingerprint_test.sh"
+
+# -- What a shared script or one of the skill's documents reaches (shirabe#1934) --
+# reach_tree: select_tree plus
+#   koto-templates/demo.md   front matter runs gate.sh; a comment there names
+#                            quiet.sh; the body names body.sh
+#   gate.sh, quiet.sh        on shared rows; own suites gate_test.sh and
+#                            quiet_test.sh, which name nothing
+#   body.sh                  on a shared row, named by body_test.sh only
+#   mod.jq                   on a shared row; uses.sh includes it as "mod"
+#   references/guide.md      read by reader.sh by path; SKILL.md lists it,
+#                            and table.sh reads SKILL.md
+#   noter.sh                 names guide.md and gate.sh in comments only
+#   references/stray.md      named by nothing, and not listed in SKILL.md
+# and suites reader_test.sh, table_test.sh, noter_test.sh, uses_test.sh and
+# tpl_test.sh (names demo.md), each naming its script in a comment.
+reach_tree() {
+    select_tree
+    local s="$ROOT/skills/demo" d="$ROOT/skills/demo/scripts"
+    mkdir -p "$s/koto-templates" "$s/references"
+    printf 'shared\tgate.sh\nshared\tquiet.sh\nshared\tbody.sh\nshared\tmod.jq\nshared\tpinned.sh\n' \
+        > "$s/check-skill.tsv"
+    printf '%s\n' '---' 'states:' '  check:' '    gates:' '      ok:' \
+        '        # quiet.sh used to run here' \
+        "        command: 'bash \"{{PLUGIN_ROOT}}/skills/demo/scripts/gate.sh\"'" '---' '' \
+        '## check' '' 'Run body.sh yourself.' > "$s/koto-templates/demo.md"
+    printf 'guide\n' > "$s/references/guide.md"
+    printf 'stray\n' > "$s/references/stray.md"
+    printf '| `references/guide.md` | always |\n' > "$s/SKILL.md"
+    printf 'gate\n' > "$d/gate.sh"
+    printf 'quiet\n' > "$d/quiet.sh"
+    printf 'body\n' > "$d/body.sh"
+    printf 'def m: 1;\n' > "$d/mod.jq"
+    printf 'jq -L "$HERE" '"'"'include "mod"; m'"'"'\n' > "$d/uses.sh"
+    printf 'cat "$HERE/../references/guide.md"\n' > "$d/reader.sh"
+    printf 'awk 1 "$HERE/../SKILL.md"\n' > "$d/table.sh"
+    printf '# guide.md says when gate.sh runs\ntrue\n' > "$d/noter.sh"
+    printf 'exit 0\n' > "$d/gate_test.sh"
+    printf 'exit 0\n' > "$d/quiet_test.sh"
+    printf '# body.sh\nexit 0\n' > "$d/body_test.sh"
+    printf '# reader.sh\nexit 0\n' > "$d/reader_test.sh"
+    printf '# table.sh\nexit 0\n' > "$d/table_test.sh"
+    printf '# noter.sh\nexit 0\n' > "$d/noter_test.sh"
+    printf '# uses.sh\nexit 0\n' > "$d/uses_test.sh"
+    printf '# demo.md\nexit 0\n' > "$d/tpl_test.sh"
+}
+RD="skills/demo/scripts"
+
+# caller.sh runs one.sh, which sources lib.sh: caller_test.sh reaches lib.sh
+# two scripts away, so it runs too.
+reach_tree
+run_list skills/demo/scripts/lib.sh
+expect_listed "a script two files source selects what it and they reach, through every caller in the chain, their own suites too, not every suite" \
+    "$RD/caller_test.sh $RD/flow_engine_test.sh $RD/one_test.sh $RD/two_test.sh" "selects 4 of 12 suites"
+
+reach_tree
+run_list skills/demo/scripts/gate.sh
+expect_listed "a shared script the template's front matter runs selects its own suite and every engine suite" \
+    "$RD/flow_engine_test.sh $RD/gate_test.sh"
+
+reach_tree
+run_list skills/demo/scripts/quiet.sh
+expect_listed "  ... but one only a front-matter comment names selects no engine suite" \
+    "$RD/quiet_test.sh"
+
+reach_tree
+run_list skills/demo/scripts/body.sh
+expect_listed "  ... nor one only the template's body names, which koto doesn't run" \
+    "$RD/body_test.sh"
+
+reach_tree
+run_list skills/demo/scripts/mod.jq
+expect_listed "a shared jq module reaches the scripts that include it by its stem" \
+    "$RD/uses_test.sh"
+
+reach_tree
+run_list skills/demo/koto-templates/demo.md
+expect_listed "a template change selects the suites that name it and every engine suite" \
+    "$RD/flow_engine_test.sh $RD/tpl_test.sh"
+
+reach_tree
+run_list skills/demo/references/guide.md
+expect_listed "a reference doc selects the suites of the scripts that read it, by path or through SKILL.md's table, not a comment's" \
+    "$RD/reader_test.sh $RD/table_test.sh"
+
+reach_tree
+run_list skills/demo/SKILL.md
+expect_listed "SKILL.md selects the suites of the scripts that read it" \
+    "$RD/table_test.sh"
+
+reach_tree
+run_list "skills/demo/references/guide.md
+skills/demo/koto-templates/demo.md
+skills/demo/scripts/caller.sh"
+expect_listed "a template, a reference doc and a script together select what each reaches" \
+    "$RD/caller_test.sh $RD/flow_engine_test.sh $RD/reader_test.sh $RD/table_test.sh $RD/tpl_test.sh"
+
+REACH_ALL_DEMO="$RD/body_test.sh $RD/caller_test.sh $RD/flow_engine_test.sh $RD/gate_test.sh $RD/noter_test.sh $RD/one_test.sh $RD/quiet_test.sh $RD/reader_test.sh $RD/table_test.sh $RD/tpl_test.sh $RD/two_test.sh $RD/uses_test.sh"
+
+# Callers are followed to the end of the chain: hops_test.sh names only
+# hop1.sh, which runs hop2.sh, which runs the changed hop3.sh. hop3.sh runs
+# hop1.sh too, a cycle the walk must end.
+reach_tree
+printf 'shared\thop3.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+printf 'bash "$HERE/hop2.sh"\n' > "$ROOT/$RD/hop1.sh"
+printf 'bash "$HERE/hop3.sh"\n' > "$ROOT/$RD/hop2.sh"
+printf 'bash "$HERE/hop1.sh"\n' > "$ROOT/$RD/hop3.sh"
+printf '# hop1.sh\nexit 0\n' > "$ROOT/$RD/hops_test.sh"
+run_list skills/demo/scripts/hop3.sh
+expect_listed "a suite that reaches a shared script two scripts away is selected, and a cycle of callers ends" \
+    "$RD/hops_test.sh" "selects 1 of 13 suites"
+
+# The template's front matter runs gate.sh, which runs mid.sh, which runs the
+# changed deep.sh: koto reaches deep.sh in an engine run, so every engine
+# suite runs, with gate.sh's own suite.
+reach_tree
+printf 'shared\tdeep.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+printf 'bash "$HERE/mid.sh"\n' > "$ROOT/$RD/gate.sh"
+printf 'bash "$HERE/deep.sh"\n' > "$ROOT/$RD/mid.sh"
+printf 'deep\n' > "$ROOT/$RD/deep.sh"
+run_list skills/demo/scripts/deep.sh
+expect_listed "a script the front matter reaches through two callers selects every engine suite" \
+    "$RD/flow_engine_test.sh $RD/gate_test.sh"
+
+# A file under a subdirectory of scripts/ is a caller only on a code line:
+# testdata/runs.sh runs the changed noted.sh, so runs_test.sh is selected;
+# testdata/notes.sh names noted.sh only in a comment, so notes_test.sh isn't.
+reach_tree
+printf 'shared\tnoted.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+printf 'noted\n' > "$ROOT/$RD/noted.sh"
+printf 'bash "$HERE/../noted.sh"\n' > "$ROOT/$RD/testdata/runs.sh"
+printf '# noted.sh used to be run from here\ntrue\n' > "$ROOT/$RD/testdata/notes.sh"
+printf 'exit 0\n' > "$ROOT/$RD/noted_test.sh"
+printf '# testdata/runs.sh\nexit 0\n' > "$ROOT/$RD/runs_test.sh"
+printf '# testdata/notes.sh\nexit 0\n' > "$ROOT/$RD/notes_test.sh"
+run_list skills/demo/scripts/noted.sh
+expect_listed "a file under scripts/ subdirectories that names a script only in a comment is not its caller" \
+    "$RD/noted_test.sh $RD/runs_test.sh" "selects 2 of 15 suites"
+
+# runner.sh is on an `all` row: it runs every suite. A change to it, to a
+# shared script it reaches through step.sh, to a plain script it runs, or to
+# leaf.sh, a plain script only middle.sh names, which runner.sh runs, runs
+# every suite.
+# runner_tree: reach_tree plus runner.sh on an `all` row, running step.sh and
+# middle.sh; step.sh runs the shared wrapped.sh, middle.sh the plain leaf.sh.
+runner_tree() {
+    reach_tree
+    printf 'all\trunner.sh\nshared\twrapped.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+    printf 'bash "$HERE/step.sh"\nbash "$HERE/middle.sh"\nfor t in "$HERE"/*_test.sh; do bash "$t"; done\n' \
+        > "$ROOT/$RD/runner.sh"
+    printf 'bash "$HERE/wrapped.sh"\n' > "$ROOT/$RD/step.sh"
+    printf 'wrapped\n' > "$ROOT/$RD/wrapped.sh"
+    printf 'bash "$HERE/leaf.sh"\n' > "$ROOT/$RD/middle.sh"
+    printf 'leaf\n' > "$ROOT/$RD/leaf.sh"
+}
+for c in \
+    "skills/demo/scripts/runner.sh|runner.sh runs every suite (an all row of check-skill.tsv)" \
+    "skills/demo/scripts/wrapped.sh|wrapped.sh is reached through runner.sh, which runs every suite" \
+    "skills/demo/scripts/step.sh|step.sh is reached through runner.sh, which runs every suite" \
+    "skills/demo/scripts/leaf.sh|leaf.sh is reached through runner.sh, which runs every suite"; do
+    runner_tree
+    run_list "${c%%|*}"
+    expect_listed "a change to ${c%%|*}, with runner.sh on an all row, runs every suite" \
+        "$REACH_ALL_DEMO" "${c#*|}"
+done
+
+# A plain script whose callers never reach runner.sh still selects its own
+# suite and its caller's, nothing more.
+runner_tree
+printf 'apart\n' > "$ROOT/$RD/apart.sh"
+printf 'bash "$HERE/apart.sh"\n' > "$ROOT/$RD/user.sh"
+printf 'exit 0\n' > "$ROOT/$RD/apart_test.sh"
+printf '# user.sh\nexit 0\n' > "$ROOT/$RD/user_test.sh"
+run_list skills/demo/scripts/apart.sh
+expect_listed "a plain script no all-row script reaches still selects only its own and its callers' suites" \
+    "$RD/apart_test.sh $RD/user_test.sh" "selects 2 of 14 suites"
+
+# A reach nobody can see still runs every suite.
+for c in \
+    "skills/demo/scripts/pinned.sh|no suite names skills/demo/scripts/pinned.sh" \
+    "skills/demo/references/gone.md|is deleted" \
+    "skills/demo/koto-templates/gone.md|is deleted" \
+    "skills/demo/references/stray.md|no suite names skills/demo/references/stray.md"; do
+    reach_tree
+    # stray.md sits beside guide.md, which reader.sh reads by path, so the
+    # `references` name form reaches reader.sh: drop it to leave stray.md
+    # named by nothing.
+    case "$c" in *stray.md*) printf 'true\n' > "$ROOT/$RD/reader.sh" ;; esac
+    run_list "skills/demo/scripts/one.sh
+${c%%|*}"
+    expect_listed "a change to ${c%%|*} runs every suite" "$REACH_ALL_DEMO" "${c#*|}"
+done
+
+# -- Suites that walk the tree (walk rows) ------------------------------------------
+# walk_tree: reach_tree plus scan_test.sh, a suite that names nothing and walks
+# the skill's scripts/*.sh (its suites left out) and references/, declared on
+# walk rows. A change to a file its walk covers selects it whatever else the
+# path selects: a plain script, a shared one, a reference doc.
+walk_tree() {
+    reach_tree
+    printf 'walk\tscan_test.sh\tscripts/*.sh\t*_test.sh\nwalk\tscan_test.sh\treferences/*\n' \
+        >> "$ROOT/skills/demo/check-skill.tsv"
+    printf 'find "$HERE/.." -type f\nexit 0\n' > "$ROOT/$RD/scan_test.sh"
+}
+WALK_ALL_DEMO="$RD/body_test.sh $RD/caller_test.sh $RD/flow_engine_test.sh $RD/gate_test.sh $RD/noter_test.sh $RD/one_test.sh $RD/quiet_test.sh $RD/reader_test.sh $RD/scan_test.sh $RD/table_test.sh $RD/tpl_test.sh $RD/two_test.sh $RD/uses_test.sh"
+
+walk_tree
+run_list skills/demo/scripts/one.sh
+expect_listed "a walk row selects its suite for a plain script its walk covers, beside the script's own and its caller's" \
+    "$RD/caller_test.sh $RD/one_test.sh $RD/scan_test.sh" "selects 3 of 13 suites"
+
+walk_tree
+run_list skills/demo/scripts/gate.sh
+expect_listed "a walk row selects its suite for a shared script its walk covers, beside what the script reaches" \
+    "$RD/flow_engine_test.sh $RD/gate_test.sh $RD/scan_test.sh"
+
+walk_tree
+run_list skills/demo/references/guide.md
+expect_listed "a walk row selects its suite for a document its walk covers, beside what the document reaches" \
+    "$RD/reader_test.sh $RD/scan_test.sh $RD/table_test.sh"
+
+walk_tree
+run_list skills/demo/SKILL.md
+expect_listed "a walk row doesn't select its suite for a path outside its glob" "$RD/table_test.sh"
+
+walk_tree
+run_list skills/demo/scripts/mod.jq
+expect_listed "  ... nor for a file of another kind in the walked directory" "$RD/uses_test.sh"
+
+walk_tree
+run_list skills/demo/scripts/two_test.sh
+expect_listed "  ... nor for a path its skip glob leaves out" "$RD/two_test.sh"
+
+walk_tree
+run_list docs/designs/DESIGN-demo.md
+expect_listed "  ... nor for a path outside the skill's directory" "" "selects 0 of 13 suites"
+
+walk_tree
+run_list "skills/demo/scripts/one.sh
+skills/demo/scripts/pinned.sh"
+expect_listed "a walked path that otherwise runs every suite still runs every suite" \
+    "$WALK_ALL_DEMO" "no suite names skills/demo/scripts/pinned.sh"
+
+# A walk row that can't be used would drop its suite, so it runs every suite.
+# Each row is written with \t for a tab.
+for c in \
+    'walk\tnope_test.sh\t*|names nope_test.sh, which is not one of skills/demo'"'"'s suites' \
+    'walk\tone.sh\t*|names one.sh, which is not one of skills/demo'"'"'s suites' \
+    'walk\tscan_test.sh|is a malformed walk row' \
+    'walk\tscan_test.sh\t\t*_test.sh|is a malformed walk row' \
+    'walk\tscan_test.sh\t*\t*_test.sh\textra|is a malformed walk row'; do
+    walk_tree
+    printf '%b\n' "${c%%|*}" >> "$ROOT/skills/demo/check-skill.tsv"
+    run_list skills/demo/scripts/one.sh
+    expect_listed "a walk row ${c%%|*} runs every suite" "$WALK_ALL_DEMO" "${c#*|}"
+done
+
 new_tree
 run_check_args() {
     OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" "$@" 2>&1)
     RC=$?
 }
+# --list without --changed prints every suite the plain check launches, one
+# repo-relative line each and no --changed header, and runs nothing. select_tree
+# also holds a scripts/testdata/ directory and plain scripts, neither a suite.
+select_tree
 run_check_args --list demo
-expect "--list without --changed is a usage error" 2 "usage:"
+LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
+ON_DISK=$(cd "$ROOT" && ls skills/demo/scripts/*_test.sh | sort | tr '\n' ' ' | sed 's/ $//')
+expect_listed "--list without --changed lists the suites on disk" "$ON_DISK"
+if out_has 'check-skill: --changed'; then
+    fail "  ... but prints a --changed header"
+elif [ -s "$SHIRABE_LOG" ]; then
+    fail "  ... but ran shirabe validate"
+else
+    pass "  ... with no --changed header, running no check"
+fi
 run_check_args --bogus demo
 expect "an unknown option is a usage error" 2 "usage:"
 
@@ -857,13 +1194,48 @@ RC=$?
 LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
 expect_listed "  ... and counts an untracked file" "$ALL_DEMO" "untracked.sh"
 
+# SHIRABE_VERIFY_BASE, a fix round's base, replaces the merge-base: the branch
+# changed caller.sh, then two_test.sh after the base, so only two_test.sh's
+# change is the round's.
+rm -f "$ROOT/skills/demo/scripts/untracked.sh"
+VBASE=$(cd "$ROOT" && git rev-parse HEAD)
+(cd "$ROOT" && printf '# again\n' >> skills/demo/scripts/two_test.sh \
+    && git -c user.name=t -c user.email=t@t commit -qam round) >/dev/null 2>&1
+OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" SHIRABE_VERIFY_BASE="$VBASE" \
+    "$BASH_BIN" "$CHECK_SH" --changed --list demo 2>&1)
+RC=$?
+LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
+expect_listed "--changed with SHIRABE_VERIFY_BASE diffs against it, not the merge-base" \
+    "skills/demo/scripts/two_test.sh" "diffs against SHIRABE_VERIFY_BASE $VBASE"
+OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" \
+    "$BASH_BIN" "$CHECK_SH" --changed --list demo 2>&1)
+RC=$?
+LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
+expect_listed "  ... and without it, the same branch diffs against the merge-base" \
+    "skills/demo/scripts/caller_test.sh skills/demo/scripts/two_test.sh"
+OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" SHIRABE_VERIFY_BASE=--output=x \
+    "$BASH_BIN" "$CHECK_SH" --changed --list demo 2>&1)
+RC=$?
+LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
+expect_listed "  ... and one that names no commit is ignored for the merge-base" \
+    "skills/demo/scripts/caller_test.sh skills/demo/scripts/two_test.sh" "is not a commit here"
+[ ! -e "$ROOT/x" ] && [ ! -e "$WORK/x" ] && pass "  ... and never reaches git as an option" \
+    || fail "SHIRABE_VERIFY_BASE=--output=x wrote a file"
+
 # -- Script cases (check 6) -------------------------------------------------------
 # The trees new_tree builds hold no script case and no git repository, and
-# the check passes them having run none.
+# the check passes them having run none, showing the runner's line that says
+# so rather than a count of nothing.
 new_tree
 run_check
 expect "a tree with no script cases passes the script-case check" 0 \
-    "ok: script cases (0 of 0 passed)" "check-skill: demo passed"
+    "no case ran: demo: no script case of its own and none hands off to it" \
+    "check-skill: demo passed"
+if out_has "ok: script cases (0 of 0 passed)"; then
+    fail "  ... and prints no 0 of 0 count"
+else
+    pass "  ... and prints no 0 of 0 count"
+fi
 
 new_tree
 rm "$ROOT/skills/demo/evals/evals.json"
@@ -871,7 +1243,7 @@ printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\
     > "$ROOT/skills/demo/SKILL.md"
 run_check
 expect "a skill with no evals.json has no script cases of its own" 0 \
-    "ok: script cases (0 of 0 passed)"
+    "no case ran: demo: no script case of its own and none hands off to it"
 
 new_tree
 rm "$ROOT/scripts/lib/script-cases.py"
@@ -922,7 +1294,7 @@ case_repo() {
     done
     cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
 {"skill_name": "demo", "evals": [
-  {"id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]},
+  {"grader": "description", "id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]},
   {"id": 2, "name": "own-check", "grader": "script", "handoff": "caller", "run": "scripts/cases/ok.sh"}
 ]}
 EOF
@@ -1117,8 +1489,9 @@ fi
 case_repo
 RUNNER="$ROOT/scripts/lib/script-cases.py"
 OUT=$(python3 "$RUNNER" demo --summary-out "$WORK/one.json" 2>&1); RC=$?
-expect "script-cases.py <skill> lists graded cases as refused and runs the rest" 0 \
-    "REFUSED 1 first: graded cases don't run" "PASS 2 own-check" "script cases: 1 of 1 passed"
+expect "script-cases.py <skill> lists description cases and runs the rest" 0 \
+    "DESCRIBED 1 first" "PASS 2 own-check" "script cases: 1 of 1 passed" \
+    "described: 1 description case listed; graded cases don't run"
 if python3 - "$WORK/one.json" <<'EOF'
 import json, sys
 s = json.load(open(sys.argv[1]))
@@ -1126,7 +1499,8 @@ d = s["skills"]["demo"]
 assert s["schema"] == "script-cases-summary/v1"
 assert list(s["skills"]) == ["demo"]
 assert d["cases_run"] == 1 and d["cases_passed"] == 1 and d["pass_rate"] == 1.0
-assert d["refused"] == [{"id": 1, "name": "first"}]
+assert d["refused"] == []
+assert d["uncovered"] is False
 assert d["cases"] == [{"id": 2, "name": "own-check", "verdict": "pass"}]
 EOF
 then
@@ -1193,7 +1567,8 @@ fi
 
 # -- The coordinate skill's own selection ----------------------------------------
 # Against the real skills/coordinate: a change to anything shared selects every
-# suite, and a one-script change selects only that script's suites.
+# suite, and a one-script change selects only that script's suites and the
+# suites that walk the tree to it.
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 COORD_ALL=$(cd "$REPO_ROOT" && ls skills/coordinate/scripts/*_test.sh | sort | tr '\n' ' ' | sed 's/ $//')
 # run_coord_list <path>: --changed --list on the real coordinate skill.
@@ -1204,31 +1579,170 @@ run_coord_list() {
     LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
 }
 for path in \
-    skills/coordinate/scripts/dispatch-common.sh \
-    skills/coordinate/scripts/state-common.sh \
-    skills/coordinate/scripts/coord-log.sh \
-    skills/coordinate/scripts/coord-verdict.sh \
-    skills/coordinate/scripts/coordinate-open.sh \
-    skills/coordinate/scripts/state-schema.jq \
     skills/coordinate/scripts/testdata/test-lib.sh \
     skills/coordinate/scripts/testdata/coordinate-engine-lib.sh \
-    skills/coordinate/koto-templates/coordinate.md \
     skills/coordinate/check-skill.tsv \
-    skills/coordinate/SKILL.md \
     scripts/check-skill.sh \
     scripts/lib/koto-legacy-env.sh; do
     run_coord_list "$path"
     expect_listed "coordinate: a change to shared $path selects all $(printf '%s\n' "$COORD_ALL" | wc -w | tr -d ' ') suites" \
         "$COORD_ALL" "runs every suite"
 done
-run_coord_list skills/coordinate/scripts/need-check.sh
-expect_listed "coordinate: a change to need-check.sh selects only need-check_test.sh" \
-    "skills/coordinate/scripts/need-check_test.sh" "selects 1 of"
+
+# run-tests.sh is on an `all` row: CI and an author run every suite through
+# it, so a change to it selects every suite.
+run_coord_list skills/coordinate/scripts/run-tests.sh
+expect_listed "coordinate: a change to run-tests.sh selects all $(printf '%s\n' "$COORD_ALL" | wc -w | tr -d ' ') suites" \
+    "$COORD_ALL" "run-tests.sh runs every suite (an all row of check-skill.tsv)"
+
+# A shared script, the template, SKILL.md and a reference doc select what they
+# reach (shirabe#1934), with callers followed to the end of every chain: fewer
+# than all, every suite that names one of the changed files among them, and
+# every engine suite when the template runs the file or is the file.
+COORD_ENGINES=$(cd "$REPO_ROOT" && ls skills/coordinate/scripts/*_engine_test.sh)
+# coord_narrowed <name> <engines: 1 or 0> <changed paths, one per line>
+coord_narrowed() {
+    local miss="" s n
+    run_coord_list "$3"
+    n=$(printf '%s\n' "$LISTED" | wc -w | tr -d ' ')
+    for s in $(cd "$REPO_ROOT" && printf '%s\n' "$3" | while read -r f; do
+        grep -lF -- "${f##*/}" skills/coordinate/scripts/*_test.sh; done | sort -u); do
+        case " $LISTED " in *" $s "*) ;; *) miss="$miss ${s##*/}" ;; esac
+    done
+    if [ "$2" = 1 ]; then
+        for s in $COORD_ENGINES; do
+            case " $LISTED " in *" $s "*) ;; *) miss="$miss ${s##*/}" ;; esac
+        done
+    fi
+    if [ "$RC" = 0 ] && [ "$LISTED" != "$COORD_ALL" ] && [ "$n" -gt 0 ] && [ -z "$miss" ] \
+        && out_has "check-skill: --changed selects $n of "; then
+        pass "coordinate: $1 selects $n suites it reaches, not every suite"
+    else
+        fail "coordinate: $1: exit $RC, $n selected, missing:${miss:- none}"
+        printf '%s\n' "$OUT" | grep '^check-skill:' | sed 's/^/    /'
+    fi
+}
+CS=skills/coordinate
+coord_narrowed "coord-verdict.sh (a shared row the template runs)" 1 $CS/scripts/coord-verdict.sh
+coord_narrowed "coord-log.sh (a shared row the template runs)" 1 $CS/scripts/coord-log.sh
+coord_narrowed "coordinate-open.sh (a shared row the template runs)" 1 $CS/scripts/coordinate-open.sh
+coord_narrowed "state-schema.jq (a shared row)" 0 $CS/scripts/state-schema.jq
+coord_narrowed "state-common.sh (sourced by several)" 0 $CS/scripts/state-common.sh
+coord_narrowed "dispatch-common.sh (sourced by several)" 0 $CS/scripts/dispatch-common.sh
+coord_narrowed "coordinate.md (the template)" 1 $CS/koto-templates/coordinate.md
+coord_narrowed "SKILL.md" 0 $CS/SKILL.md
+coord_narrowed "references/teardown-agent.md" 0 $CS/references/teardown-agent.md
+# The diff #1934 names: two scripts, the template, a reference doc and two
+# suites. It selects what it reaches, which is still most suites.
+coord_narrowed "#1934's diff (state-holding.sh, teardown-pass.sh, coordinate.md, teardown-agent.md, two suites)" 1 \
+    "$CS/scripts/state-holding.sh
+$CS/scripts/teardown-pass.sh
+$CS/koto-templates/coordinate.md
+$CS/references/teardown-agent.md
+$CS/scripts/state-holding_test.sh
+$CS/scripts/teardown-pass_test.sh"
+# A plain script selects its own suite and the three suites that walk the tree
+# to it (the walk rows), nothing more.
+CW="$CS/scripts/coordinate-template-structure_engine_test.sh"
+for s in quiet-check; do
+    run_coord_list $CS/scripts/$s.sh
+    expect_listed "coordinate: a change to $s.sh selects only ${s}_test.sh and the suites that walk to it" \
+        "$CW $CS/scripts/${s}_test.sh $CS/scripts/skill-hygiene_test.sh $CS/scripts/state-structure_test.sh" \
+        "selects 4 of"
+done
+# need-check.sh is also driven by report-item_test.sh, which checks the items
+# need-check adds, so a change to it selects that suite as well.
+run_coord_list $CS/scripts/need-check.sh
+expect_listed "coordinate: a change to need-check.sh selects need-check_test.sh, report-item_test.sh and the suites that walk to it" \
+    "$CW $CS/scripts/need-check_test.sh $CS/scripts/report-item_test.sh $CS/scripts/skill-hygiene_test.sh $CS/scripts/state-structure_test.sh" \
+    "selects 5 of"
+
+# The suites that walk the tree reach a file without naming it: skill-hygiene
+# greps every file git tracks under the skill but the suites, state-structure
+# every file under scripts/ and koto-templates/, and template-structure every
+# .sh and .jq file but the suites. Each is selected for every changed file its
+# walk covers, whatever kind of path that is.
+# coord_walks <name> <walking suites, space-separated> <changed paths>
+coord_walks() {
+    local miss="" w
+    run_coord_list "$3"
+    for w in $2; do
+        case " $LISTED " in *" $CS/scripts/$w "*) ;; *) miss="$miss $w" ;; esac
+    done
+    if [ "$RC" = 0 ] && [ -z "$miss" ]; then
+        pass "coordinate: $1 selects the suites that walk to it ($2)"
+    else
+        fail "coordinate: $1: exit $RC, missing:${miss:- none}"
+        printf '%s\n' "$OUT" | grep '^check-skill:' | sed 's/^/    /'
+    fi
+}
+WALK3="skill-hygiene_test.sh state-structure_test.sh coordinate-template-structure_engine_test.sh"
+coord_walks "coord-log.sh (a shared script)" "$WALK3" $CS/scripts/coord-log.sh
+coord_walks "state-schema.jq (a shared jq module)" "$WALK3" $CS/scripts/state-schema.jq
+coord_walks "quiet-check.sh (a plain script)" "$WALK3" $CS/scripts/quiet-check.sh
+coord_walks "state-holding.sh (a plain script)" "$WALK3" $CS/scripts/state-holding.sh
+coord_walks "coordinate.md (the template)" "skill-hygiene_test.sh state-structure_test.sh" \
+    $CS/koto-templates/coordinate.md
+coord_walks "references/teardown-agent.md" "skill-hygiene_test.sh" $CS/references/teardown-agent.md
+coord_walks "SKILL.md" "skill-hygiene_test.sh" $CS/SKILL.md
+coord_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scripts/teardown-pass_test.sh
+
+# The walk rows alone, not the walkers' text. The three walking suites name
+# `references`, `SKILL.md` and many scripts, and template-structure is an
+# engine suite, which a document or the template selects anyway, so a walk row
+# that misses a path they read passes the cases above unnoticed. On a copy of
+# the real skill, the walking suites name nothing and template-structure runs
+# under a unit suite's name, its rows renamed with it: there only a walk row
+# can select them, and each must still be selected for every changed file its
+# walk reads.
+WALK_COPY="$WORK/walk-copy"
+rm -rf "$WALK_COPY"
+if mkdir -p "$WALK_COPY/scripts/lib" \
+    && cp "$SCRIPT_DIR/lib/script-cases.py" "$WALK_COPY/scripts/lib/" \
+    && (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z -- "$CS" | tar -cf - --null -T -) \
+        | tar -xf - -C "$WALK_COPY"; then
+    for w in $WALK3; do
+        printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$WALK_COPY/$CS/scripts/$w"
+    done
+    TS=template-walk_test.sh
+    mv "$WALK_COPY/$CS/scripts/coordinate-template-structure_engine_test.sh" "$WALK_COPY/$CS/scripts/$TS"
+    sed "s/coordinate-template-structure_engine_test\.sh/$TS/" "$WALK_COPY/$CS/check-skill.tsv" > "$WALK_COPY/tsv" \
+        && mv "$WALK_COPY/tsv" "$WALK_COPY/$CS/check-skill.tsv"
+    WALKED="skill-hygiene_test.sh state-structure_test.sh $TS"
+    # copy_walks <name> <walking suites, space-separated> <changed path>
+    copy_walks() {
+        local miss="" w
+        OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$WALK_COPY" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$3" \
+            "$BASH_BIN" "$CHECK_SH" --changed --list coordinate 2>&1)
+        RC=$?
+        LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
+        for w in $2; do
+            case " $LISTED " in *" $CS/scripts/$w "*) ;; *) miss="$miss $w" ;; esac
+        done
+        if [ "$RC" = 0 ] && [ -z "$miss" ] && out_has "check-skill: --changed selects "; then
+            pass "coordinate, walkers naming nothing: $1 selects the suites whose walk rows cover it ($2)"
+        else
+            fail "coordinate, walkers naming nothing: $1: exit $RC, missing:${miss:- none}"
+            printf '%s\n' "$OUT" | grep '^check-skill:' | sed 's/^/    /'
+        fi
+    }
+    copy_walks "SKILL.md" "skill-hygiene_test.sh $TS" $CS/SKILL.md
+    copy_walks "references/state-keys.md" "skill-hygiene_test.sh $TS" $CS/references/state-keys.md
+    copy_walks "references/teardown-agent.md" "skill-hygiene_test.sh $TS" $CS/references/teardown-agent.md
+    copy_walks "koto-templates/coordinate.md" "$WALKED" $CS/koto-templates/coordinate.md
+    copy_walks "coord-log.sh (a shared script)" "$WALKED" $CS/scripts/coord-log.sh
+    copy_walks "state-schema.jq (a shared jq module)" "$WALKED" $CS/scripts/state-schema.jq
+    copy_walks "quiet-check.sh (a plain script)" "$WALKED" $CS/scripts/quiet-check.sh
+    copy_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scripts/teardown-pass_test.sh
+else
+    fail "coordinate, walkers naming nothing: could not copy the skill"
+fi
+rm -rf "$WALK_COPY"
 
 # Every coordinate suite has a cost row and every cost row names a suite, so
 # a new suite can't quietly launch last. scripts/check-cost-rows.sh holds the
-# one copy of the comparison; pull request CI runs it in check-cost-rows.yml,
-# and this case keeps it on the macOS floor.
+# one copy of the comparison; pull request CI runs it in the static-checks
+# job, and this case keeps it on the macOS floor.
 if OUT=$("$BASH_BIN" "$SCRIPT_DIR/check-cost-rows.sh" coordinate 2>&1); then
     pass "coordinate: check-skill.tsv has one cost row per suite"
 else
@@ -1239,12 +1753,14 @@ fi
 # What check 6 runs for each skill, read from --changed --list on an evals-only
 # change, the way the coordinate cases read the real tree: a skill's own cases,
 # then every other skill's whose handoff names it.
+DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-deliver-worker-1;coordinate 138 handoff-deliver-worker-2;coordinate 139 handoff-deliver-worker-3;coordinate 140 handoff-deliver-worker-4;coordinate 141 handoff-deliver-worker-5;coordinate 142 handoff-deliver-worker-6;coordinate 143 handoff-deliver-worker-7;coordinate 144 handoff-deliver-worker-8;coordinate 145 handoff-deliver-wait-target;coordinate 146 handoff-deliver-dispatch-path"
 for c in \
-    "execute|execute 86 handoff-work-on-contract;coordinate 71 handoff-execute-contract;deliver 34 handoff-execute-contract" \
-    "work-on|coordinate 73 handoff-work-on-contract;execute 86 handoff-work-on-contract" \
-    "scope|coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
-    "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;coordinate 70 handoff-deliver-contract" \
-    "coordinate|coordinate 70 handoff-deliver-contract;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract" \
+    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;deliver 34 handoff-execute-contract" \
+    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
+    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
+    "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
+    "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request" \
+    "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
     "plan|"; do
     skill=${c%%|*}
     want=${c#*|}
@@ -1265,8 +1781,9 @@ done
 # becomes `landed`, and the copy's own check-skill.sh, for execute and for
 # deliver, fails deliver's case 34 with `landed` in the reason. The unchanged
 # copy passes first, so the failure is the rename's. Nothing heavy runs: the
-# two skills' suites and every route suite check-handoff.sh would run are
-# stand-ins that pass (check-handoff_test.sh's stub_suite), SHIRABE_BIN is the
+# two skills' suites (execute's held/ ones too) and every route suite
+# check-handoff.sh would run are stand-ins that pass (check-handoff_test.sh's
+# stub_suite), SHIRABE_BIN is the
 # stub so the copy builds no shirabe, and the cases run as the check runs
 # them. They need the real koto (with --koto-leg) under the guard's scratch
 # HOME, so koto here is the one on PATH, not the stub. The full run, with every
@@ -1293,8 +1810,9 @@ elif ! { mkdir -p "$COPY" \
         | tar -xf - -C "$COPY"; }; then
     fail "real-tree copy: merged renamed to landed: could not copy the tree"
 else
-    for s in $(awk -F '\t' '$0 !~ /^#/ && NF == 3 { print $3 }' "$COPY/scripts/check-handoff.routes.tsv") \
-        "$COPY"/skills/execute/scripts/*_test.sh "$COPY"/skills/deliver/scripts/*_test.sh; do
+    for s in $(awk -F '\t' '$0 !~ /^#/ && NF >= 3 { print $3 }' "$COPY/scripts/check-handoff.routes.tsv") \
+        "$COPY"/skills/execute/scripts/*_test.sh "$COPY"/skills/execute/scripts/held/*_test.sh \
+        "$COPY"/skills/deliver/scripts/*_test.sh; do
         case "$s" in /*) ;; *) s="$COPY/$s" ;; esac
         printf '%s\n' '#!/usr/bin/env bash' "echo 'ok   stand-in suite'" \
             "echo 'Results: 1 passed, 0 failed'" > "$s"
@@ -1303,8 +1821,8 @@ else
     : > "$SHIRABE_LOG"
     : > "$CLAUDE_LOG"
     run_copy execute
-    if [ "$RC" = 0 ] && out_has "ok: script cases (3 of 3 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
-        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 3 script cases"
+    if [ "$RC" = 0 ] && out_has "ok: script cases (9 of 9 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
+        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 9 script cases"
     else
         fail "real-tree copy, unchanged: execute's check: exit $RC"
         printf '%s\n' "$OUT" | sed 's/^/    /'
@@ -1329,6 +1847,658 @@ else
     fi
 fi
 rm -rf "$COPY"
+
+# -- The suite summary (SHIRABE_SUITE_SUMMARY) ----------------------------------
+# The verification gate's supervisor hands check-skill.sh a file to keep its
+# suite summary in. summary_tree <sleep>: skill demo with five suites, four of
+# which the change below selects with --changed, each by its own path. They
+# run one at a time, costliest first: pass_test.sh (which also tries to write
+# the summary itself), fail_test.sh, slow_test.sh (marks that it started,
+# records its pids, then sleeps <sleep> seconds), later_test.sh.
+# unpicked_test.sh is never selected.
+SUM_CHANGED="skills/demo/scripts/pass_test.sh
+skills/demo/scripts/fail_test.sh
+skills/demo/scripts/slow_test.sh
+skills/demo/scripts/later_test.sh"
+SUMF="$WORK/summary.json"
+summary_tree() {
+    new_tree
+    local d="$ROOT/skills/demo/scripts"
+    mkdir -p "$d"
+    rm -rf "$MARKS"; mkdir -p "$MARKS"
+    rm -f "$SUMF"
+    printf 'cost\tpass_test.sh\t40\ncost\tfail_test.sh\t30\ncost\tslow_test.sh\t20\ncost\tlater_test.sh\t10\n' \
+        > "$ROOT/skills/demo/check-skill.tsv"
+    printf 'if [ -n "${SHIRABE_SUITE_SUMMARY+x}" ]; then\n  echo seen > "$MARKS/summary.seen"\n  echo forged > "$SHIRABE_SUITE_SUMMARY"\nfi\nexit 0\n' \
+        > "$d/pass_test.sh"
+    printf 'exit 1\n' > "$d/fail_test.sh"
+    printf 'echo $$ > "$MARKS/pid.slow"\nsleep %s &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' "$1" \
+        > "$d/slow_test.sh"
+    printf 'exit 0\n' > "$d/later_test.sh"
+    printf 'exit 0\n' > "$d/unpicked_test.sh"
+}
+# start_summarized: the check on demo with --changed and a summary file, in the
+# background; CHECKER is its pid.
+start_summarized() {
+    cd "$WORK" || exit 1
+    CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SUM_CHANGED" CHECK_SKILL_JOBS=1 \
+        SHIRABE_SUITE_SUMMARY="$SUMF" "$BASH_BIN" "$CHECK_SH" --changed demo >"$WORK/summary.out" 2>&1 &
+    CHECKER=$!
+    cd - >/dev/null || exit 1
+}
+wait_slow_started() {
+    local n=0
+    while [ ! -f "$MARKS/slow.started" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+    # The summary is rewritten right after each launch; give that write time.
+    sleep 0.5
+}
+# read_summary <file>: SUM_ALL (every listed suite, sorted, space-separated),
+# SUM_DUP (dup when a suite is in two lists) and SUM_LISTS (each list's suites
+# by file name, `passed=... failed=... self_skipped=... running=... not_started=...`), or
+# SUM_ALL=unparsable when the file isn't one object of the five lists.
+read_summary() {
+    local got
+    got=$(python3 -c '
+import json, sys
+keys = ["passed", "failed", "self_skipped", "running", "not_started"]
+d = json.load(open(sys.argv[1]))
+assert isinstance(d, dict) and sorted(d) == sorted(keys)
+assert all(isinstance(d[k], list) and all(isinstance(x, str) for x in d[k]) for k in keys)
+every = [x for k in keys for x in d[k]]
+print(" ".join(sorted(every)))
+print("dup" if len(set(every)) != len(every) else "nodup")
+print(" ".join(k + "=" + ",".join(sorted(x.rsplit("/", 1)[-1] for x in d[k])) for k in keys))
+' "$1" 2>/dev/null) || got="unparsable"
+    SUM_ALL=$(sed -n 1p <<EOF
+$got
+EOF
+)
+    SUM_DUP=$(sed -n 2p <<EOF
+$got
+EOF
+)
+    SUM_LISTS=$(sed -n 3p <<EOF
+$got
+EOF
+)
+}
+kill_slow() {
+    local f
+    for f in "$MARKS/pid.slow" "$MARKS/pid.slow.child"; do
+        [ -f "$f" ] && kill -KILL "$(cat "$f")" 2>/dev/null
+    done
+    return 0
+}
+
+# What --changed --list selects for the change: the four suites, by the names
+# the summary has to use.
+summary_tree 30
+run_list "$SUM_CHANGED"
+SUM_SELECTED=$LISTED
+if [ "$(printf '%s\n' $SUM_SELECTED | wc -l | tr -d ' ')" = 4 ]; then
+    pass "summary: --changed --list selects the four changed suites"
+else
+    fail "summary: --changed --list selected [$SUM_SELECTED]"
+fi
+
+# Stopped by TERM partway: one suite passed, one failed, one running, one not
+# started, every selected suite in exactly one list.
+start_summarized
+wait_slow_started
+kill -TERM "$CHECKER"
+wait "$CHECKER" 2>/dev/null
+RC=$?
+kill_slow
+read_summary "$SUMF"
+if [ "$RC" = 143 ] && [ "$SUM_ALL" = "$SUM_SELECTED" ] && [ "$SUM_DUP" = nodup ] \
+    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh self_skipped= running=slow_test.sh not_started=later_test.sh" ]; then
+    pass "summary: a check stopped by TERM leaves passed, failed, running and not-started suites, adding up to the --list selection"
+else
+    fail "summary: after TERM: exit $RC, all [$SUM_ALL] want [$SUM_SELECTED], $SUM_DUP, lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+if [ ! -f "$MARKS/summary.seen" ]; then
+    pass "summary: a suite finds SHIRABE_SUITE_SUMMARY unset, and the summary left is the script's own"
+else
+    fail "summary: a suite saw SHIRABE_SUITE_SUMMARY set"
+fi
+
+# A run that finishes: nothing running or not started, the same total.
+summary_tree 1
+start_summarized
+wait "$CHECKER" 2>/dev/null
+RC=$?
+read_summary "$SUMF"
+if [ "$RC" = 1 ] && [ "$SUM_ALL" = "$SUM_SELECTED" ] && [ "$SUM_DUP" = nodup ] \
+    && [ "$SUM_LISTS" = "passed=later_test.sh,pass_test.sh,slow_test.sh failed=fail_test.sh self_skipped= running= not_started=" ]; then
+    pass "summary: a finished check leaves empty running and not-started lists and the same total"
+else
+    fail "summary: finished: exit $RC, all [$SUM_ALL] want [$SUM_SELECTED], $SUM_DUP, lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+[ ! -f "$MARKS/summary.seen" ] && pass "summary: in a finished check too, no suite sees SHIRABE_SUITE_SUMMARY" \
+    || fail "summary: a suite saw SHIRABE_SUITE_SUMMARY set in a finished check"
+
+# KILLed, so no trap runs: the last summary renamed into place is still whole
+# JSON, written when slow_test.sh launched.
+summary_tree 30
+start_summarized
+wait_slow_started
+kill -KILL "$CHECKER"
+wait "$CHECKER" 2>/dev/null
+kill_slow
+read_summary "$SUMF"
+if [ "$SUM_ALL" = "$SUM_SELECTED" ] \
+    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh self_skipped= running=slow_test.sh not_started=later_test.sh" ]; then
+    pass "summary: a check killed with no chance to trap leaves the last whole summary it renamed into place"
+else
+    fail "summary: after KILL: all [$SUM_ALL], lists [$SUM_LISTS]"
+fi
+
+# Unset: the check writes no file and reports as before.
+summary_tree 1
+BEFORE=$(find "$WORK" -type f ! -path "$MARKS/*" | sort)
+OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SUM_CHANGED" \
+    "$BASH_BIN" "$CHECK_SH" --changed demo 2>&1)
+RC=$?
+AFTER=$(find "$WORK" -type f ! -path "$MARKS/*" | sort)
+expect "summary unset: the check reports as before" 1 \
+    "ok: bash skills/demo/scripts/pass_test.sh" "FAIL: bash skills/demo/scripts/fail_test.sh"
+[ "$BEFORE" = "$AFTER" ] && pass "summary unset: no file is written" \
+    || fail "summary unset: files appeared: $(comm -13 <(printf '%s\n' "$BEFORE") <(printf '%s\n' "$AFTER") | tr '\n' ' ')"
+
+# -- A suite that skips itself (exit 87 with a SUITE-SKIPPED: line) ---------------
+# skip_tree: skill demo with skip_test.sh, which skips itself, ok_test.sh,
+# which passes and prints a DISABLED line, and bare_test.sh, which exits 87
+# with no reason line. run_skips <CI>: the check on it with a suite summary and
+# a step summary.
+SKIP_CHANGED="skills/demo/scripts/skip_test.sh
+skills/demo/scripts/ok_test.sh"
+skip_tree() {
+    new_tree
+    mkdir -p "$ROOT/skills/demo/scripts"
+    printf 'echo "SUITE-SKIPPED: no docker here"\nexit 87\n' > "$ROOT/skills/demo/scripts/skip_test.sh"
+    printf 'echo "DISABLED case-a: #12 flaky"\nexit 0\n' > "$ROOT/skills/demo/scripts/ok_test.sh"
+    rm -f "$SUMF" "$WORK/step-summary.md"
+}
+run_skips() {
+    OUT=$(cd "$WORK" && CI="$1" CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SKIP_CHANGED" \
+        SHIRABE_SUITE_SUMMARY="$SUMF" GITHUB_STEP_SUMMARY="$WORK/step-summary.md" \
+        "$BASH_BIN" "$CHECK_SH" --changed demo 2>&1)
+    RC=$?
+    read_summary "$SUMF"
+}
+skip_tree
+run_skips ""
+if [ "$RC" = 0 ] && out_has "skip: bash skills/demo/scripts/skip_test.sh: no docker here (reported, not failed: CI is unset or empty)" \
+    && out_has "ok: bash skills/demo/scripts/ok_test.sh" && out_has "    disabled case-a (#12)" \
+    && [ "$SUM_LISTS" = "passed=ok_test.sh failed= self_skipped=skip_test.sh running= not_started=" ] \
+    && grep -qF '| skills/demo/scripts/skip_test.sh | self-skipped |' "$WORK/step-summary.md" \
+    && grep -qF '| skills/demo/scripts/ok_test.sh | passed | ' "$WORK/step-summary.md" \
+    && grep -qE '^\| skills/demo/scripts/ok_test.sh \| passed \| [0-9]+ \| 1 \|$' "$WORK/step-summary.md" \
+    && grep -qxF 'self-skipped: skills/demo/scripts/skip_test.sh: no docker here' "$WORK/step-summary.md"; then
+    pass "self-skip: with CI empty a suite that skipped itself is a skip: line, self_skipped in the summary, a self-skipped row, and the check passes"
+else
+    fail "self-skip, CI empty: exit $RC, lists [$SUM_LISTS]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+    sed 's/^/    /' "$WORK/step-summary.md" 2>/dev/null
+fi
+run_skips true
+if [ "$RC" = 1 ] && out_has "skip: bash skills/demo/scripts/skip_test.sh: no docker here" \
+    && out_has "FAIL: bash skills/demo/scripts/skip_test.sh skipped itself under CI, and no row of scripts/ci/declared-skips.tsv declares it for check-skill:demo" \
+    && [ "$SUM_LISTS" = "passed=ok_test.sh failed=skip_test.sh self_skipped= running= not_started=" ]; then
+    pass "self-skip: with CI=true an undeclared skip fails the check and is listed failed"
+else
+    fail "self-skip, CI=true: exit $RC, lists [$SUM_LISTS]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+mkdir -p "$ROOT/scripts/ci"
+printf 'check-skill:demo\tskills/demo/scripts/skip_test.sh\tno docker\tthe runner has no docker\ncheck-skill:demo\tskills/demo/scripts/ok_test.sh\tnever\tit used to skip\n' \
+    > "$ROOT/scripts/ci/declared-skips.tsv"
+run_skips true
+if [ "$RC" = 0 ] && out_has "skip: bash skills/demo/scripts/skip_test.sh: no docker here (declared)" \
+    && out_has "check-skill: stale declaration: check-skill:demo skills/demo/scripts/ok_test.sh" \
+    && [ "$SUM_LISTS" = "passed=ok_test.sh failed= self_skipped=skip_test.sh running= not_started=" ] \
+    && grep -qF '| skills/demo/scripts/skip_test.sh | self-skipped (declared) |' "$WORK/step-summary.md" \
+    && grep -qxF 'stale declaration: check-skill:demo skills/demo/scripts/ok_test.sh' "$WORK/step-summary.md"; then
+    pass "self-skip: with CI=true a declared skip reads self-skipped (declared) and passes, and a declared suite that ran is stale"
+else
+    fail "self-skip, declared: exit $RC, lists [$SUM_LISTS]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+printf 'check-skill:demo\tskills/demo/scripts/skip_test.sh\tno docker\n' > "$ROOT/scripts/ci/declared-skips.tsv"
+run_skips ""
+if [ "$RC" = 2 ] && out_has "scripts/ci/declared-skips.tsv:1:" && ! out_has "started bash"; then
+    pass "self-skip: a malformed declaration row exits 2 before any suite starts"
+else
+    fail "self-skip, malformed row: exit $RC"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+rm -f "$ROOT/scripts/ci/declared-skips.tsv"
+printf 'echo "nothing said"\nexit 87\n' > "$ROOT/skills/demo/scripts/skip_test.sh"
+run_skips ""
+if [ "$RC" = 1 ] && out_has "FAIL: bash skills/demo/scripts/skip_test.sh" \
+    && [ "$SUM_LISTS" = "passed=ok_test.sh failed=skip_test.sh self_skipped= running= not_started=" ]; then
+    pass "self-skip: an exit 87 with no SUITE-SKIPPED: line fails"
+else
+    fail "self-skip, an 87 with no reason: exit $RC, lists [$SUM_LISTS]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+
+# -- The skill gate's parts and slices (SKILL_GATE_PART, SUITE_SLICE) -------------
+# Six suites, each recording its name and the three variables as it saw them.
+# check-skill.tsv makes heavy_test.sh cost as much as the other five together.
+SLICE_MARKS="$WORK/slice-marks"
+export SLICE_MARKS
+slice_tree() {
+    local s
+    new_tree
+    mkdir -p "$ROOT/skills/demo/scripts"
+    for s in heavy s1 s2 s3 s4 s5; do
+        printf 'printf "%%s %%s|%%s|%%s\\n" %s "${SUITE_SLICE-unset}" "${SUITE_SLICE_COSTS-unset}" "${SKILL_GATE_PART-unset}" >> "$SLICE_MARKS"\n' \
+            "$s" > "$ROOT/skills/demo/scripts/${s}_test.sh"
+    done
+    printf 'cost\theavy_test.sh\t500\ncost\ts1_test.sh\t100\ncost\ts2_test.sh\t100\ncost\ts3_test.sh\t100\ncost\ts4_test.sh\t100\ncost\ts5_test.sh\t100\n' \
+        > "$ROOT/skills/demo/check-skill.tsv"
+    : > "$SLICE_MARKS"
+}
+# run_part <SKILL_GATE_PART> <SUITE_SLICE> [args...]: run_check with the two set
+# (an empty value leaves the variable unset).
+run_part() {
+    local part=$1 slice=$2
+    shift 2
+    OUT=$(cd "$WORK" && unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS \
+        && { [ -z "$part" ] || export SKILL_GATE_PART="$part"; } \
+        && { [ -z "$slice" ] || export SUITE_SLICE="$slice"; } \
+        && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" "$@" demo 2>&1)
+    RC=$?
+}
+ran_suites() { sed 's/ .*//' "$SLICE_MARKS" | sort | tr '\n' ' ' | sed 's/ $//'; }
+
+slice_tree
+ALL_SEEN=""
+for i in 1 2 3 4; do
+    : > "$SLICE_MARKS"
+    : > "$SHIRABE_LOG"
+    run_part suites "$i/4"
+    n=$(grep -c . "$SLICE_MARKS")
+    expect "suites part, slice $i/4: passes and counts its share" 0 "check-skill: $n of 6 suites (slice $i/4)"
+    ALL_SEEN="$ALL_SEEN $(ran_suites)"
+    if out_has "eval shape" || grep -q '^call' "$SHIRABE_LOG"; then
+        fail "  ... slice $i/4 ran a check outside step 4"
+    fi
+done
+ALL_SEEN=$(printf '%s\n' $ALL_SEEN | sort | tr '\n' ' ' | sed 's/ $//')
+if [ "$ALL_SEEN" = "heavy s1 s2 s3 s4 s5" ]; then
+    pass "the four slices together run every suite exactly once"
+else
+    fail "the four slices ran [$ALL_SEEN], want each of the six suites once"
+fi
+
+slice_tree
+run_part suites 1/2
+if [ "$(ran_suites)" = "heavy" ]; then
+    pass "unset SUITE_SLICE_COSTS balances on the skill's check-skill.tsv (heavy runs alone)"
+else
+    fail "slice 1/2 on check-skill.tsv ran [$(ran_suites)], want [heavy]"
+fi
+if grep -qv ' unset|unset|unset$' "$SLICE_MARKS"; then
+    fail "a suite saw SUITE_SLICE, SUITE_SLICE_COSTS or SKILL_GATE_PART: $(cat "$SLICE_MARKS")"
+else
+    pass "  ... and no suite sees SUITE_SLICE, SUITE_SLICE_COSTS or SKILL_GATE_PART"
+fi
+
+slice_tree
+run_part checks ""
+expect "checks part: every step but 4 runs" 0 "ok: eval shape" "no case ran: demo:" "check-skill: demo passed"
+if [ -s "$SLICE_MARKS" ] || out_has "started bash"; then
+    fail "  ... but a suite ran: $(cat "$SLICE_MARKS")"
+elif ! grep -q '^call' "$SHIRABE_LOG"; then
+    fail "  ... but shirabe validate did not run"
+else
+    pass "  ... and no suite runs"
+fi
+
+slice_tree
+run_part "" ""
+expect "SKILL_GATE_PART unset: both parts run" 0 "ok: eval shape" "ok: bash skills/demo/scripts/heavy_test.sh"
+if [ "$(ran_suites)" = "heavy s1 s2 s3 s4 s5" ] && ! out_has "suites (slice"; then
+    pass "  ... every suite, unsliced"
+else
+    fail "  ... ran [$(ran_suites)]"
+fi
+
+for bad in all SUITES "suites checks"; do
+    slice_tree
+    run_part "$bad" ""
+    expect "SKILL_GATE_PART [$bad] is a usage error" 2 "check-skill: SKILL_GATE_PART must be suites or checks (or unset)"
+    [ -s "$SLICE_MARKS" ] && fail "  ... but a suite ran"
+done
+
+slice_tree
+run_part "" 9/4
+expect "a malformed SUITE_SLICE exits 2" 2 "cannot take slice 9/4"
+
+slice_tree
+run_part checks "" --list
+if [ "$RC" = 0 ] && ! out_has "skills/demo/scripts/"; then
+    pass "--list under the checks part lists no suite"
+else
+    fail "--list, checks part (rc=$RC): $OUT"
+fi
+run_part suites 1/2 --list
+LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | tr '\n' ' ' | sed 's/ $//')
+if [ "$RC" = 0 ] && [ "$LISTED" = "skills/demo/scripts/heavy_test.sh" ] && [ ! -s "$SLICE_MARKS" ]; then
+    pass "--list lists the slice, running nothing"
+else
+    fail "--list, slice 1/2 (rc=$RC) listed [$LISTED]: $OUT"
+fi
+
+# -- What a suite starts with, and the runner it starts through -------------------
+# A suite is a background job of the check, and a bash without job control
+# starts one with SIGINT and SIGQUIT ignored; bash 3.2 and 5.3 hand the
+# ignores on to what the job starts. The check starts each suite through the
+# suite runner library's suite_run_direct, which gives both back. The suite
+# signals a `sleep` it started under `set -m` (which hands the child the
+# suite's own dispositions) and records how it ended: 130 and 131 are a child
+# killed by SIGINT and by SIGQUIT, `ignored` one the signal left running.
+SIGNAL_MARKS="$WORK/signal-marks"
+export SIGNAL_MARKS
+signal_tree() {
+    new_tree
+    mkdir -p "$ROOT/skills/demo/scripts"
+    cat > "$ROOT/skills/demo/scripts/starts_test.sh" <<'EOF'
+ulimit -c 0 2>/dev/null
+sent() {
+    local p i=0
+    set -m
+    sleep 30 &
+    p=$!
+    set +m
+    while [ $i -lt 50 ]; do
+        case "$(ps -o comm= -p "$p" 2>/dev/null)" in *sleep*) break ;; esac
+        sleep 0.1
+        i=$((i + 1))
+    done
+    kill -"$1" "$p"
+    i=0
+    while kill -0 "$p" 2>/dev/null && [ $i -lt 15 ]; do sleep 0.1; i=$((i + 1)); done
+    if kill -0 "$p" 2>/dev/null; then
+        kill -KILL "$p"
+        wait "$p" 2>/dev/null
+        echo "$2=ignored" >> "$SIGNAL_MARKS"
+    else
+        wait "$p" 2>/dev/null
+        echo "$2=$?" >> "$SIGNAL_MARKS"
+    fi
+}
+sent INT int
+sent QUIT quit
+echo "args=$*" >> "$SIGNAL_MARKS"
+EOF
+    : > "$SIGNAL_MARKS"
+}
+signal_tree
+run_check
+GOT=$(tr '\n' ' ' < "$SIGNAL_MARKS" | sed 's/ $//')
+if [ "$RC" = 0 ] && [ "$GOT" = "int=130 quit=131 args=" ]; then
+    pass "a suite starts with SIGINT and SIGQUIT at their defaults (a child sent each exits 130 and 131)"
+else
+    fail "a suite's signals (rc=$RC): got [$GOT], want [int=130 quit=131 args=]"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+# The same suite started the way the check started suites before, from a
+# plain background subshell, where this bash hands the ignores on: the case
+# above is what fails without suite_run_direct. A bash that does not hand
+# them on (5.2) shows nothing here, and the case says so.
+: > "$SIGNAL_MARKS"
+( "$BASH_BIN" "$ROOT/skills/demo/scripts/starts_test.sh" </dev/null >/dev/null 2>&1 ) &
+wait "$!"
+GOT=$(tr '\n' ' ' < "$SIGNAL_MARKS" | sed 's/ $//')
+case "$GOT" in
+    "int=ignored quit=ignored args=")
+        pass "  ... and started from a plain background subshell the same suite has both ignored, on this bash" ;;
+    "int=130 quit=131 args=")
+        pass "  ... (this bash does not hand a background job's ignores on, so the plain start shows no difference here)" ;;
+    *) fail "the plain background start: got [$GOT]" ;;
+esac
+
+# On such a bash the run above can't tell the two starts apart, so the launch
+# itself is read too: the one line that starts a suite goes through
+# suite_run_direct, and no line starts one with a bare `bash "${suites[...`.
+if grep -Eq '^[[:space:]]*suite_run_direct bash .*"\$\{suites\[\$i\]\}"' "$CHECK_SH" \
+    && ! grep -Eq '^[[:space:]]*bash "\$\{suites\[' "$CHECK_SH"; then
+    pass "check-skill.sh starts a suite through suite_run_direct, and nowhere with a bare bash"
+else
+    fail "check-skill.sh's launch line does not go through suite_run_direct"
+fi
+
+# A skill's row of scripts/ci/skill-paths.tsv may name the runner its suites
+# start through. The stand-in runner records its arguments and runs the suite.
+runner_table() { # runner_table <runner field>
+    signal_tree
+    mkdir -p "$ROOT/scripts/ci"
+    cat > "$ROOT/scripts/wrap.sh" <<'EOF'
+echo "wrap $*" >> "$SIGNAL_MARKS"
+for last in "$@"; do :; done
+exec bash "$last" via-wrap
+EOF
+    printf '# skill\trunner\tjobs\tpaths\nother\tscripts/nope.sh\tw/j\tskills/other/**\ndemo\t%s\tw/j\tskills/demo/**\n' "$1" \
+        > "$ROOT/scripts/ci/skill-paths.tsv"
+}
+runner_table "scripts/wrap.sh --suite"
+run_check
+if [ "$RC" = 0 ] && grep -qxF "wrap --suite skills/demo/scripts/starts_test.sh" "$SIGNAL_MARKS" \
+    && grep -qxF "args=via-wrap" "$SIGNAL_MARKS" && grep -qxF "int=130" "$SIGNAL_MARKS" \
+    && out_has "check-skill: each suite starts through bash scripts/wrap.sh --suite" \
+    && out_has "ok: bash skills/demo/scripts/starts_test.sh"; then
+    pass "a runner on the skill's row: each suite starts as bash <runner> <suite>, signals at their defaults"
+else
+    fail "a runner on the skill's row (rc=$RC): $(tr '\n' ' ' < "$SIGNAL_MARKS")"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+runner_table "-"
+run_check
+if [ "$RC" = 0 ] && grep -qxF "args=" "$SIGNAL_MARKS" && ! grep -q '^wrap' "$SIGNAL_MARKS" \
+    && ! out_has "each suite starts through"; then
+    pass "a row whose runner is - starts each suite with bash"
+else
+    fail "a - runner (rc=$RC): $(tr '\n' ' ' < "$SIGNAL_MARKS")"
+fi
+runner_table "scripts/missing.sh"
+run_check
+expect "a runner that is not a file is refused before any suite starts" 2 \
+    "the runner of demo, scripts/missing.sh, is not a file"
+[ ! -s "$SIGNAL_MARKS" ] || fail "  ... but a suite ran"
+for bad in '/bin/echo' '../wrap.sh' 'scripts/wrap.sh;id' '-c id'; do
+    runner_table "$bad"
+    run_check
+    if [ "$RC" = 2 ] && [ ! -s "$SIGNAL_MARKS" ] && out_has "the runner of demo"; then
+        pass "a runner [$bad] is refused before any suite starts"
+    else
+        fail "a runner [$bad] (rc=$RC): $OUT"
+    fi
+done
+runner_table "scripts/missing.sh"
+OUT=$(cd "$WORK" && SKILL_GATE_PART=checks CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" demo 2>&1)
+RC=$?
+expect "the checks part starts no suite, so it reads no runner" 0 "check-skill: demo passed"
+
+# -- coordinate's runner, one suite at a time (run-tests.sh --suite) ---------------
+# The coordinate row names skills/coordinate/scripts/run-tests.sh --suite, so
+# the check starts each coordinate suite in the environment that runner gives
+# a whole run: a PATH of declared tools with gh and koto shadowed and the
+# GitHub tokens unset, the real koto for an *_engine_test.sh, and a suite
+# that skips or prints "command not found" failed. A copy of the runner in a
+# throwaway tree runs stand-in suites that record what they were handed.
+RT="$WORK/run-tests-tree"
+RT_DIR="$RT/skills/coordinate/scripts"
+RT_MARKS="$WORK/run-tests-marks"
+export RT_MARKS
+mkdir -p "$RT_DIR" "$RT/scripts/lib" "$WORK/rt-koto"
+cp "$SCRIPT_DIR/../skills/coordinate/scripts/run-tests.sh" "$RT_DIR/run-tests.sh"
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$SCRIPT_DIR/lib/suite-skip.sh" "$RT/scripts/lib/"
+printf '#schema\tskill-requires/v1\nkoto\tnext\t-\talways\ngh\t-\t-\talways\n' > "$RT/skills/coordinate/requires.tsv"
+printf '#!/bin/sh\necho real-koto\n' > "$WORK/rt-koto/koto"
+chmod +x "$WORK/rt-koto/koto"
+rt_suite() { # rt_suite <name> <last lines>
+    {
+        printf 'gh >/dev/null 2>&1; g=$?\nk=$(koto 2>/dev/null); kr=$?\n'
+        printf 'echo "%s tokens=${GH_TOKEN-unset}/${GITHUB_TOKEN-unset}/${GH_ENTERPRISE_TOKEN-unset} gh=$g koto=$kr:$k slice=${SUITE_SLICE-unset}" >> "$RT_MARKS"\n' "$1"
+        printf '%s\n' "$2"
+    } > "$RT_DIR/$1"
+}
+rt_suite env_test.sh 'echo "env: 1 passed, 0 failed"'
+rt_suite env_engine_test.sh 'echo "engine: 1 passed, 0 failed"'
+rt_suite skips_test.sh 'echo "SUITE-SKIPPED: jq is not installed"; exit 87'
+rt_suite missing_test.sh 'echo "line 3: nosuchtool: command not found"'
+rt_suite fails_test.sh 'exit 3'
+# run_rt <args...>: the copied runner, with tokens set, a koto on PATH and a
+# slice in the environment, all of which a suite must not see.
+# RT_CI is the run's CI variable: `true` as a hosted run has it, empty for a
+# developer's host.
+RT_CI=true
+run_rt() {
+    : > "$RT_MARKS"
+    OUT=$(cd "$RT" && GH_TOKEN=t1 GITHUB_TOKEN=t2 GH_ENTERPRISE_TOKEN=t3 SUITE_SLICE=2/2 CI="$RT_CI" \
+        PATH="$WORK/rt-koto:$PATH" "$BASH_BIN" skills/coordinate/scripts/run-tests.sh "$@" 2>&1)
+    RC=$?
+}
+run_rt --suite skills/coordinate/scripts/env_test.sh
+if [ "$RC" = 0 ] && [ "$(cat "$RT_MARKS")" = "env_test.sh tokens=unset/unset/unset gh=97 koto=97: slice=unset" ] \
+    && out_has "run-tests: 1 suites"; then
+    pass "run-tests.sh --suite: an offline suite runs alone, tokens unset, gh and koto shadowed, unsliced"
+else
+    fail "run-tests.sh --suite, offline (rc=$RC): $(cat "$RT_MARKS")"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+run_rt --suite "$RT_DIR/env_engine_test.sh"
+if [ "$RC" = 0 ] && [ "$(cat "$RT_MARKS")" = "env_engine_test.sh tokens=unset/unset/unset gh=97 koto=0:real-koto slice=unset" ]; then
+    pass "run-tests.sh --suite: an engine suite gets the real koto, by its name, and gh still shadowed"
+else
+    fail "run-tests.sh --suite, engine (rc=$RC): $(cat "$RT_MARKS")"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+# --suite judges no skip: it passes the suite's own SUITE-SKIPPED: line and
+# exit 87 up to check-skill.sh, which has the scope, in CI and out of it.
+for RT_CI in true ""; do
+    run_rt --suite skills/coordinate/scripts/skips_test.sh
+    if [ "$RC" = 87 ] && [ "$(printf '%s\n' "$OUT" | tail -n 1)" = "SUITE-SKIPPED: jq is not installed" ] \
+        && out_has "run-tests: skips_test.sh skipped itself: jq is not installed" \
+        && ! out_has "::error title=skips_test.sh::"; then
+        pass "run-tests.sh --suite, CI='$RT_CI': a suite that skipped itself is passed up as exit 87 with its reason"
+    else
+        fail "run-tests.sh --suite, a self-skip with CI='$RT_CI' (rc=$RC): $OUT"
+    fi
+done
+RT_CI=""
+# An exit 87 with no SUITE-SKIPPED: line is a failure, never a skip.
+rt_suite noreason_test.sh 'exit 87'
+run_rt --suite skills/coordinate/scripts/noreason_test.sh
+if [ "$RC" = 1 ] && out_has "::error title=noreason_test.sh::noreason_test.sh exited 87; it exited 87 with no SUITE-SKIPPED: line"; then
+    pass "run-tests.sh --suite: an exit 87 with no reason line fails"
+else
+    fail "run-tests.sh --suite, an 87 with no reason (rc=$RC): $OUT"
+fi
+rm -f "$RT_DIR/noreason_test.sh"
+run_rt --suite skills/coordinate/scripts/missing_test.sh
+if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then
+    pass "  ... while a suite whose output holds the shell's missing-command phrase still fails there"
+else
+    fail "run-tests.sh --suite, the shell's missing-command phrase outside CI (rc=$RC): $OUT"
+fi
+mkdir -p "$WORK/rt-whole/skills/coordinate/scripts" "$WORK/rt-whole/scripts"
+cp "$RT_DIR/run-tests.sh" "$RT_DIR/skips_test.sh" "$WORK/rt-whole/skills/coordinate/scripts/"
+cp "$RT/skills/coordinate/requires.tsv" "$WORK/rt-whole/skills/coordinate/"
+cp -R "$RT/scripts/lib" "$WORK/rt-whole/scripts/"
+# run_whole <CI>: the whole run of the copy, which holds only skips_test.sh.
+run_whole() {
+    OUT=$(cd "$WORK/rt-whole" && CI="$1" PATH="$WORK/rt-koto:$PATH" "$BASH_BIN" skills/coordinate/scripts/run-tests.sh 2>&1)
+    RC=$?
+}
+run_whole ""
+if [ "$RC" = 0 ] && out_has "run-tests: skips_test.sh skipped itself (reported, not failed: CI is unset or empty)" \
+    && out_has "| skips_test.sh | self-skipped |" && ! out_has "::error title=skips_test.sh::"; then
+    pass "run-tests.sh, a whole run outside CI: an undeclared self-skip is reported and not failed"
+else
+    fail "run-tests.sh, a whole run outside CI with a self-skip (rc=$RC): $OUT"
+fi
+run_whole true
+if [ "$RC" = 1 ] && out_has "::error title=skips_test.sh::skips_test.sh skipped itself under CI with no declaration" \
+    && out_has "run-tests: failed: skips_test.sh"; then
+    pass "run-tests.sh, a whole run with CI=true: an undeclared self-skip fails"
+else
+    fail "run-tests.sh, a whole run in CI with an undeclared self-skip (rc=$RC): $OUT"
+fi
+mkdir -p "$WORK/rt-whole/scripts/ci"
+printf '# declared\ncheck-skill:coordinate\tskills/coordinate/scripts/skips_test.sh\tjq is not\ttest row\n' \
+    > "$WORK/rt-whole/scripts/ci/declared-skips.tsv"
+run_whole true
+if [ "$RC" = 0 ] && out_has "| skips_test.sh | self-skipped (declared) |" && ! out_has "::error title=skips_test.sh::"; then
+    pass "run-tests.sh, a whole run with CI=true: a declared self-skip reads self-skipped (declared) and passes"
+else
+    fail "run-tests.sh, a whole run in CI with a declared self-skip (rc=$RC): $OUT"
+fi
+printf 'check-skill:coordinate\tskills/coordinate/scripts/skips_test.sh\t\tno reason\n' \
+    > "$WORK/rt-whole/scripts/ci/declared-skips.tsv"
+run_whole ""
+if [ "$RC" = 2 ] && out_has "scripts/ci/declared-skips.tsv:1:" && ! out_has "::group::skips_test.sh"; then
+    pass "run-tests.sh: a malformed declaration row exits 2, naming the row, before any suite runs"
+else
+    fail "run-tests.sh, a malformed declaration (rc=$RC): $OUT"
+fi
+rm -rf "$WORK/rt-whole/scripts/ci"
+RT_CI=true
+# getent is on the restricted PATH where the host has one: unit-removed.sh
+# reads a group-writable file as writable by others without it, which fails
+# its suite on a host whose umask is 0002.
+if command -v getent >/dev/null 2>&1; then
+    rt_suite getent_test.sh 'command -v getent >/dev/null && echo "getent=found" >> "$RT_MARKS"'
+    run_rt --suite skills/coordinate/scripts/getent_test.sh
+    if [ "$RC" = 0 ] && grep -qxF "getent=found" "$RT_MARKS"; then
+        pass "run-tests.sh --suite: the restricted PATH holds getent on a host that has it"
+    else
+        fail "run-tests.sh --suite, getent (rc=$RC): $(cat "$RT_MARKS")"
+    fi
+    rm -f "$RT_DIR/getent_test.sh"
+else
+    pass "run-tests.sh --suite: (this host has no getent, so there is none to put on the restricted PATH)"
+fi
+run_rt --suite skills/coordinate/scripts/missing_test.sh
+if [ "$RC" = 1 ] && out_has "::error title=missing_test.sh::"; then
+    pass "run-tests.sh --suite: a suite whose output holds the shell's missing-command phrase fails"
+else
+    fail "run-tests.sh --suite, the shell's missing-command phrase (rc=$RC): $OUT"
+fi
+run_rt --suite skills/coordinate/scripts/fails_test.sh
+if [ "$RC" = 1 ] && out_has "run-tests: failed: fails_test.sh"; then
+    pass "run-tests.sh --suite: a failing suite exits 1, named"
+else
+    fail "run-tests.sh --suite, a failure (rc=$RC): $OUT"
+fi
+printf 'echo "elsewhere" >> "$RT_MARKS"\n' > "$RT/scripts/lib/other_test.sh"
+printf 'echo "not a suite" >> "$RT_MARKS"\n' > "$RT_DIR/helper.sh"
+for args in "--suite scripts/lib/other_test.sh" "--suite skills/coordinate/scripts/helper.sh" \
+    "--suite skills/coordinate/scripts/gone_test.sh" "--suite" \
+    "--engine --suite skills/coordinate/scripts/env_test.sh" "--suite skills/coordinate/scripts/env_test.sh --list"; do
+    # Word splitting is the point: each entry is an argument list.
+    # shellcheck disable=SC2086
+    run_rt $args
+    if [ "$RC" = 2 ] && [ ! -s "$RT_MARKS" ]; then
+        pass "run-tests.sh [$args] is refused (exit 2) and runs nothing"
+    else
+        fail "run-tests.sh [$args] (rc=$RC): $OUT; ran: $(cat "$RT_MARKS")"
+    fi
+done
+# The real table's coordinate row names that runner, and work-on's the list
+# runner, so the cases above are what the gate runs those skills' suites by.
+TABLE="$SCRIPT_DIR/ci/skill-paths.tsv"
+if [ "$(awk -F'\t' '$1 == "coordinate" { print $2 }' "$TABLE")" = "skills/coordinate/scripts/run-tests.sh --suite" ] \
+    && [ "$(awk -F'\t' '$1 == "work-on" { print $2 }' "$TABLE")" = "scripts/run-suites.sh" ]; then
+    pass "scripts/ci/skill-paths.tsv starts coordinate's suites through run-tests.sh --suite and work-on's through run-suites.sh"
+else
+    fail "scripts/ci/skill-paths.tsv does not name the two runners"
+fi
 
 echo ""
 echo "check-skill_test: $PASS_COUNT passed, $FAIL_COUNT failed"

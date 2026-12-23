@@ -146,11 +146,12 @@ too light for the facts of the change.
 
 **Sources.** `review_facts.json`, which the state's own `default_action`
 (`review-level.sh facts`) writes from git; `review_level_rules.tsv`, the copy
-of `review-level-rules.tsv` that `review-level.sh init` stores as
-`review_level_choice`'s action, which `facts` derived the floor from (a
+of `review-level-rules.tsv` that `review-level.sh init` stores in
+`analysis`'s action, which `facts` derived the floor from (a
 session with no stored copy, one `init` never ran for, uses the shipped file,
-as `facts` does); and `REVIEW_LEVEL`, the level the agent chose, which is what
-the criterion judges.
+as `facts` does); and the ledger's level, which `set-from-facts` set from the
+facts in the same action (raised above the floor when the agent raised it),
+which is what the criterion judges.
 
 **Slice.** `review-level.sh slice` prints one JSON line of typed facts (changed
 lines and files as non-negative integers, at most 16 path-class names, whether
@@ -308,8 +309,9 @@ with fields that are null, false or an empty list left out. A kept unit's
 `blocked_by` names its blockers by tag rather than by position, because the
 positions count the full list and the slice no longer carries the done units
 they would point at. `scope`, `name`, `host`, `cap`, `active`, `parked`,
-`parked_bound`, `paused_all`, `pauses`, `go_aheads` and `decisions` are the
-facts' own.
+`parked_bound`, `paused_all`, `pauses`, `go_aheads`, `decisions` and, at
+roadmap scope, `unpaired` (the tags of the units that record no issue, which
+pick never offers) are the facts' own.
 
 **Completeness.** Pick's rules never act on a done unit that no holding
 covers, that isn't owed a verdict and that wasn't sent back: it can't be

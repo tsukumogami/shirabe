@@ -143,6 +143,12 @@ stub_gates() {
             if (gate == "fix_green" || gate == "tests_counted") { print "        command: \"exit 0\""; next }
             # The leak gate of the probe passes, as it does for a run in no arm.
             if (gate == "probe_value_absent") { print "        command: \"exit 0\""; next }
+            # The hosted-twin re-check passes, as it does for any run that
+            # did not resolve to hosted CI under VERIFICATION=auto.
+            if (gate == "hosted_twins") { print "        command: \"exit 0\""; next }
+            # The zero-checks route passes, as it does for any run with checks
+            # on its head (verification-deferral_test.sh drives it).
+            if (gate == "zero_checks_route") { print "        command: \"exit 0\""; next }
         }
         { print }
     '
@@ -171,8 +177,21 @@ $(stub_gates "$block" "${3:-0}" "${4:-0}" "${5:-0}")
 $(stub_gates "$CI_PASS_COUNTING" "${3:-0}" "${4:-0}" "${5:-0}")
   cascade_entry:
     terminal: true
+  hosted_record:
+    terminal: true
+  implementation:
+    terminal: true
+  verification_ready:
+    terminal: true
+  verification_plan:
+    terminal: true
   done:
     terminal: true
+  # The hand-back every stop passes on its way to done_blocked; with
+  # nothing taken it passes at once, so the fixture passes straight through.
+  release_issue:
+    transitions:
+      - target: done_blocked
   done_blocked:
     terminal: true
     failure: true
@@ -187,6 +206,18 @@ Stand-in for pr_creation.
 ## ci_monitor
 Green CI routes on the gates; submit ci_outcome only while CI fails.
 
+## hosted_record
+Stub terminal for the hosted-of-record read, which a run with no record never reaches.
+
+## implementation
+Stub terminal for ci_pass_counting's test_gap edges, which no case here takes.
+
+## verification_ready
+Stub terminal for the hosted-twin re-check's way back, which a run with its twins never takes.
+
+## verification_plan
+Stub terminal for the zero-checks way back, which a head with checks never takes.
+
 ## ci_pass_counting
 Counts the pass, then routes on is_root.
 
@@ -195,6 +226,9 @@ Stub terminal standing in for the cascade path.
 
 ## done
 Done.
+
+## release_issue
+Hand-back.
 
 ## done_blocked
 Blocked.

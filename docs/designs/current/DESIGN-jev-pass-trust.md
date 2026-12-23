@@ -508,8 +508,9 @@ registry, `references/jev-criteria.md`, `scripts/jev-criteria/**`,
 secret, and installs yq with the same version and checksum-verified step as
 `check-templates.yml`, copied verbatim. On Linux it runs
 `test_jev_criteria.py`, `jev_criteria.py check --base <merge base>` and
-`jev-withhold_test.sh`; on macOS it runs `jev-withhold_test.sh` on the bash
-3.2 floor. No job has a decider key or runs `fixtures`, `measure` or
+`jev-withhold_test.sh`. Its macOS job, which runs `jev-withhold_test.sh` on
+the bash 3.2 floor, runs on no pull request or push; `macos-floor.yml` runs
+that suite daily and on the commit a release is cut from. No job has a decider key or runs `fixtures`, `measure` or
 `figures` outside their tests, and the tests replace the module's network
 opener with one that refuses every call.
 

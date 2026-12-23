@@ -56,9 +56,9 @@ NC='\033[0m'
 pass() { echo -e "${GREEN}PASS${NC}: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo -e "${RED}FAIL${NC}: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
-command -v jq  >/dev/null 2>&1 || { echo "SKIP: jq not on PATH -- no case ran"; exit 0; }
-command -v git >/dev/null 2>&1 || { echo "SKIP: git not on PATH -- no case ran"; exit 0; }
-command -v koto >/dev/null 2>&1 || { echo "SKIP: koto not on PATH -- engine cases did not run"; exit 0; }
+command -v jq  >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
+command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH -- engine cases did not run"
 [ -f "$TEMPLATE" ] || { echo "FAIL: template not found at $TEMPLATE" >&2; exit 1; }
 
 WORKDIR=$(mktemp -d) || exit 1
@@ -187,20 +187,22 @@ to_scrutiny() {
     tick "$s" '{"status":"override"}'
     printf '# Issue\n\n## Acceptance Criteria\n\n- [ ] it works\n' | koto context add "$s" context.md >/dev/null 2>&1
     printf 'plan\n' | koto context add "$s" plan.md >/dev/null 2>&1
-    tick "$s" '{"plan_outcome":"plan_ready"}'
+    # Before plan_ready, whose tick runs fix_determination's action, which
+    # reads it.
     printf '%s\n' "$MAIN" | koto context add "$s" impl_base >/dev/null 2>&1
-    "$RL" set "$s" standard >/dev/null 2>"$WORKDIR/set.err" || { fail "$s: set standard: $(cat "$WORKDIR/set.err")"; return 1; }
-    # Into fix_determination, whose action binds UNIT_KIND; koto routes on it
-    # from the next tick, to implementation.
-    tick "$s"
-    tick "$s"
+    # plan_ready runs through fix_determination, whose action records the
+    # bound and the kind and whose kind_route gate routes on it in the same
+    # tick, to implementation.
+    tick "$s" '{"plan_outcome":"plan_ready"}'
     [ "$NEXT_STATE" = implementation ] || { fail "$s: at [$NEXT_STATE], not implementation"; return 1; }
+    # A raise to standard, which the level check keeps over the docs floor.
+    "$RL" set "$s" standard >/dev/null 2>"$WORKDIR/set.err" || { fail "$s: set standard: $(cat "$WORKDIR/set.err")"; return 1; }
     if [ -n "$2" ]; then
         koto decisions record "$s" --with-data "$2" >/dev/null 2>"$WORKDIR/dec.err" \
             || { fail "$s: koto decisions record failed: $(cat "$WORKDIR/dec.err")"; return 1; }
     fi
     tick "$s" '{"implementation_status":"complete"}'
-    tick "$s" '{"issue_type":"code"}'
+    [ "$NEXT_STATE" = issue_type_routing ] && tick "$s" '{"issue_type":"code"}'
     pass_level_check "$s"
     [ "$NEXT_STATE" = scrutiny ] || { fail "$s: at [$NEXT_STATE], not scrutiny"; return 1; }
     return 0
@@ -259,12 +261,12 @@ if to_scrutiny "$S" "$DECISION"; then
     expect_state "a passed, answered first round" review
     # A blocking review round sends the run back with no new commit, so the
     # next scrutiny round has nothing to run.
-    record_round "$S" review '[{"seat":"pragmatic","findings":[{"severity":"blocking","summary":"rename x"}]},{"seat":"architect","findings":[]},{"seat":"maintainer","findings":[]}]'
+    record_round "$S" review '[{"seat":"architect","findings":[{"severity":"blocking","summary":"rename x"}]},{"seat":"maintainer","findings":[]}]'
     tick "$S"
     tick "$S" '{"review_outcome":"blocking_retry"}'
     expect_state "a review retry" implementation
     tick "$S" '{"implementation_status":"complete"}'
-    tick "$S" '{"issue_type":"code"}'
+    [ "$NEXT_STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
     pass_level_check "$S"
     expect_state "back at scrutiny" scrutiny
     GOT=$(koto context get "$S" scrutiny_scope.json 2>/dev/null \

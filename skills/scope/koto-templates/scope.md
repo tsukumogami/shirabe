@@ -2,14 +2,15 @@
 name: scope
 version: "1.0"
 description: >
-  Tactical-chain orchestrator for /scope. Forty-one states across five phases:
+  Tactical-chain orchestrator for /scope. Forty-four states across five phases:
   setup (intake, the branch check, resume routing and its five ladder
   prompts, setup), discovery and the chain proposal, four hop states, the
   shared fold state, the check_exit marker a document gate's named exit
   passes through, and the hop selector a resume enters the chain through,
-  six exit states, three publish states, three cleanup states, the two intent
-  shortcuts and the record state behind one of them, and eight terminals,
-  each declaring its result. Each hop delivers its own directive on
+  decide_first and the waiting_record state behind it, six exit states,
+  three publish states, three cleanup states, the two intent shortcuts and
+  the record state behind one of them, and nine terminals, each declaring
+  its result. Each hop delivers its own directive on
   entry and carries a command gate that decides completion from the artifact
   tree through skills/scope/scripts/hop-complete.sh; the full-run exit re-runs
   that predicate for every hop and refuses unless each one has either its
@@ -485,6 +486,9 @@ states:
 
   resume_stale:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder row 4. The pointer gate re-runs the probe with --ignore-stale, so
     # Resume goes where a fresh state file would.
     gates:
@@ -526,6 +530,9 @@ states:
 
   resume_malformed:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder row 1: a hard surface, never a fall-through.
     accepts:
       malformed_choice:
@@ -550,6 +557,9 @@ states:
 
   resume_exit_set:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder row 2: the run already recorded an exit and has nothing left to
     # publish.
     accepts:
@@ -578,6 +588,9 @@ states:
 
   resume_draft:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder rows 5.3, 5.5, 5.7 and 5.9: a draft this chain owns. resume_route
     # set resume_hop to the draft's hop.
     accepts:
@@ -606,6 +619,9 @@ states:
 
   resume_boundary:
     # phase: 0
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     # Ladder rows 5.4 and 5.6: a settled upstream. resume_route set boundary
     # and resume_hop to the boundary's own hop.
     accepts:
@@ -635,11 +651,21 @@ states:
     # A resume that names a hop (a partial, a draft's Continue, a boundary's
     # Revise) goes through hop_select to that hop once setup is done; every
     # other run goes to discovery.
+    # held_take_refused: the take at the first step (held-take.sh) wrote bail
+    # or failed, so the unit isn't this run's to take and the run stops at
+    # bail before any hop. off, ready, or no key (a session from before the
+    # take) goes on. A publish with the setting on still finds no held pull
+    # request for a run that skipped the take, and stops there.
     gates:
       resume_hop_set:
         type: context-matches
         key: resume_hop
         pattern: '^(brief|prd|design|plan)$'
+        overridable: false
+      held_take_refused:
+        type: context-matches
+        key: work/held_take
+        pattern: '^(bail|failed)$'
         overridable: false
     accepts:
       setup_result:
@@ -654,10 +680,16 @@ states:
         when:
           setup_result: ready
           gates.resume_hop_set.matches: true
+          gates.held_take_refused.matches: false
       - target: discovery
         when:
           setup_result: ready
           gates.resume_hop_set.matches: false
+          gates.held_take_refused.matches: false
+      - target: bail
+        when:
+          setup_result: ready
+          gates.held_take_refused.matches: true
       - target: bail
         when:
           setup_result: blocked
@@ -769,6 +801,9 @@ states:
 
   chain_proposal:
     # phase: 1
+    # The run waits on the author's reply (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     accepts:
       author_decision:
         type: enum
@@ -856,9 +891,14 @@ states:
       - target: exit_re_evaluation
         when:
           outcome: rejected
-      - target: bail
+      # A bail goes to decide_first first: the run settles what it can, or
+      # raises the question and waits on it, and reaches bail from there only
+      # on a decision to stop.
+      - target: decide_first
         when:
           outcome: bail
+        context_assignments:
+          decide_origin: hop_brief
 
   hop_prd:
     # phase: 2
@@ -910,9 +950,14 @@ states:
       - target: exit_re_evaluation
         when:
           outcome: rejected
-      - target: bail
+      # A bail goes to decide_first first: the run settles what it can, or
+      # raises the question and waits on it, and reaches bail from there only
+      # on a decision to stop.
+      - target: decide_first
         when:
           outcome: bail
+        context_assignments:
+          decide_origin: hop_prd
 
   hop_design:
     # phase: 2
@@ -969,9 +1014,14 @@ states:
       - target: exit_re_evaluation
         when:
           outcome: rejected
-      - target: bail
+      # A bail goes to decide_first first: the run settles what it can, or
+      # raises the question and waits on it, and reaches bail from there only
+      # on a decision to stop.
+      - target: decide_first
         when:
           outcome: bail
+        context_assignments:
+          decide_origin: hop_design
 
   hop_plan:
     # phase: 2
@@ -1087,9 +1137,14 @@ states:
       - target: finalize
         when:
           outcome: skipped
-      - target: bail
+      # A bail goes to decide_first first: the run settles what it can, or
+      # raises the question and waits on it, and reaches bail from there only
+      # on a decision to stop.
+      - target: decide_first
         when:
           outcome: bail
+        context_assignments:
+          decide_origin: hop_plan
 
   fold:
     # phase: 2
@@ -1413,10 +1468,13 @@ states:
           failure_reason: "full_run_blocked: recheck could not be decided (chain_complete exit 2). No hop was found incomplete; the predicate reached no verdict."
       # The escape. An agent that cannot satisfy the chain-wide gate is not
       # stuck here permanently, and it is reachable on every gate outcome
-      # because it names no gate.
-      - target: exit_abandonment
+      # because it names no gate. It passes decide_first on the way, which
+      # reaches exit_abandonment on a decision to stop.
+      - target: decide_first
         when:
           next_move: abandon
+        context_assignments:
+          decide_origin: full_run_blocked
 
   exit_re_evaluation:
     # phase: 3
@@ -1536,6 +1594,10 @@ states:
 
   bail:
     # phase: 3
+    # The run waits on the author's cancel or force choice
+    # (references/template-waits.tsv).
+    wait:
+      - kind: next-instruction
     gates:
       # The four children's sessions only. The parent's own session is not a
       # child's output and is deliberately not part of this test, which is why
@@ -1592,6 +1654,161 @@ states:
         context_assignments:
           outcome: cancelled
           via: bail
+
+  # The covered exits: a hop's bail and full_run_blocked's abandon arrive here
+  # first. As in /work-on and /execute, the action names the arrival in
+  # decide_arrival and counts the laps, and captures nothing; koto 0.42.0
+  # takes a timeout on a default action only with background: true, so this
+  # foreground one has none, and the gates below have theirs. decide_from
+  # names the state the run left (30 to 33 the four hops, 34
+  # full_run_blocked), so a decision goes back to it or takes the exit it was
+  # about to take, with the directive that state printed before.
+  decide_first:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" --arrive "scope-{{TOPIC}}"'
+      fallback: >-
+        koto could not name this arrival at decide_first. Read the command's
+        own output above: decide-first-gate.sh exits 2 when koto is missing,
+        a context read or write failed, or decide_origin names no covered
+        state. Stop and report it; do not submit decide_outcome without an
+        arrival name.
+    gates:
+      attempt_recorded:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" "{{SESSION_NAME}}"'
+        timeout: 120
+        overridable: false
+      decide_from:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" --from "{{SESSION_NAME}}"'
+        timeout: 120
+        overridable: false
+      # The lap cap /work-on's and /execute's decide_first keep: past three
+      # arrivals from the same state, resume is refused and the run stops or
+      # raises the question.
+      decide_laps:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" --laps "{{SESSION_NAME}}"'
+        timeout: 120
+        overridable: false
+    accepts:
+      decide_outcome:
+        type: enum
+        values: [decided, raised]
+        required: true
+      decided_next:
+        type: enum
+        values: [resume, stop]
+        description: >-
+          With decided: resume goes back to the state the run left, stop takes
+          the exit it was about to take (bail from a hop, exit_abandonment from
+          full_run_blocked).
+    transitions:
+      - target: waiting_record
+        when:
+          decide_outcome: raised
+          gates.attempt_recorded.exit_code: 3
+      - target: hop_brief
+        when:
+          decide_outcome: decided
+          decided_next: resume
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 30
+          gates.decide_laps.exit_code: 0
+      - target: hop_prd
+        when:
+          decide_outcome: decided
+          decided_next: resume
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 31
+          gates.decide_laps.exit_code: 0
+      - target: hop_design
+        when:
+          decide_outcome: decided
+          decided_next: resume
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 32
+          gates.decide_laps.exit_code: 0
+      - target: hop_plan
+        when:
+          decide_outcome: decided
+          decided_next: resume
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 33
+          gates.decide_laps.exit_code: 0
+      - target: full_run_blocked
+        when:
+          decide_outcome: decided
+          decided_next: resume
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 34
+          gates.decide_laps.exit_code: 0
+      - target: bail
+        when:
+          decide_outcome: decided
+          decided_next: stop
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 30
+      - target: bail
+        when:
+          decide_outcome: decided
+          decided_next: stop
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 31
+      - target: bail
+        when:
+          decide_outcome: decided
+          decided_next: stop
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 32
+      - target: bail
+        when:
+          decide_outcome: decided
+          decided_next: stop
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 33
+      - target: exit_abandonment
+        when:
+          decide_outcome: decided
+          decided_next: stop
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 34
+
+  # Records the run's own open question in decide_question (the default
+  # action, as /work-on's waiting_record does; no gate writes context) and
+  # ends the run at done_waiting. The way out: when the question closed
+  # (answered or withdrawn) before this tick, --record-question finds none
+  # open and leaves decide_question unset, --recorded exits 1, and the run
+  # goes back to decide_first for the same arrival, where the answer is cited
+  # or the withdrawal read. That edge writes no decide_origin, so it is not a
+  # new arrival and adds no lap.
+  waiting_record:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" --record-question "scope-{{TOPIC}}"'
+      fallback: >-
+        koto could not record the question this run waits on. Read the
+        command's own output above: decide-first-gate.sh exits 2 when the
+        record cannot be read. Tick again with nothing submitted once it reads.
+    gates:
+      question_recorded:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" --recorded "{{SESSION_NAME}}"'
+        timeout: 120
+        overridable: false
+    transitions:
+      - target: done_waiting
+        when:
+          gates.question_recorded.exit_code: 0
+        context_assignments:
+          outcome: waiting
+          failure_reason: "scope: waiting on an open question"
+      # No question for the arrival is open now (answered or withdrawn since
+      # it was raised): back to decide_first, which reads the answer or the
+      # withdrawal. The edge writes no decide_origin, so the arrival is the
+      # same one.
+      - target: decide_first
+        when:
+          gates.question_recorded.exit_code: 1
 
   publish_full_run:
     # phase: 3
@@ -1814,8 +2031,8 @@ states:
     # publish-scoping-pr.sh for the PLAN's mode, which reuses or opens the
     # owned PR, rewrites its body for this run's intent, and records that
     # intent as the session key published_intent. No child runs and no BRIEF,
-    # PRD or DESIGN commit is made. A finished run whose PR records
-    # intent=stop, re-invoked with --intent=continue, is not a mismatch: the
+    # PRD or DESIGN commit is made. A finished run that published
+    # stop, re-invoked with --intent=continue, is not a mismatch: the
     # new session has no published_intent, so the body is rewritten, and the
     # key the publish records is what makes the verify below pass.
     gates:
@@ -1928,7 +2145,7 @@ states:
     # The `--intent` shortcut for an executed topic (ladder row 44): the
     # cascade deleted the PLAN and moved the DESIGN under current/. The
     # default action finds the branch's owned PR through the shared
-    # owned-pr.sh --state all and writes executed_verdict, executed_pr and
+    # held/held-own.sh --state all and writes executed_verdict, executed_pr and
     # executed_pr_state; the gates below route on them and refuse overrides.
     # There is nothing to create here, so zero, several, another run's PR
     # (foreign), a failed read, a closed PR, or no verdict at all end at
@@ -2175,6 +2392,23 @@ states:
       intent: "{{RUN_INTENT}}"
       via: "${context.via}"
 
+  # The run waits on the question it raised at decide_first, its documents
+  # as they were: nothing was written for an abandonment. failure is true so
+  # a caller not taught this terminal reads it as it reads a blocked run,
+  # never as success. /scope invoked again continues this session in place
+  # (scope-open.sh rewinds it to waiting_record once the question is closed,
+  # and waiting_record goes on to decide_first);
+  # it is never replaced while the question is open.
+  done_waiting:
+    # phase: 4
+    # no wait: terminal (references/template-waits.md)
+    terminal: true
+    failure: true
+    result:
+      outcome: "${context.outcome}"
+      question: "${context.decide_question}"
+      intent: "{{RUN_INTENT}}"
+
   # The two failure terminals. `outcome: refused` is a result-payload value
   # only: the printed exit line for done_refused is `outcome=error` with
   # `step=scope:refused`. A refusal from resume_route (plan-active,
@@ -2356,7 +2590,7 @@ A Draft artifact this chain owns exists for the topic. Offer the
 
 <!-- details -->
 
-The probe's row names the draft (a Draft PLAN, a Proposed DESIGN, a Draft PRD,
+The probe's row names the draft (a Draft PLAN, a Draft or Proposed DESIGN, a Draft PRD,
 or a Draft BRIEF). If a router handoff key `handoff/scope.md` exists in
 `explore-{{TOPIC}}`, say that it exists and was not consumed, and
 offer its problem statement as context for the choice.
@@ -2405,6 +2639,18 @@ worktree is the one this run owns. Every later mention of the state record
 or state file in this template means that key. The arguments were checked
 at `koto init` and in `intake`; the branch is settled as `{{BRANCH}}`. Submit
 `setup_result: ready`, or `blocked` with `detail`.
+
+**Take the unit.** Before submitting, run, from the worktree:
+
+`"{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-take.sh" --session "scope-{{TOPIC}}" --topic "{{TOPIC}}"`
+
+It records `work/held_take` in the session. With held pull requests off, or no
+issue handed to this run (`--issue=` at open), it prints `held=off` and does
+nothing else. Otherwise it takes the issue by its pull request: a free unit's
+draft is opened on the branch this run publishes, and a unit this fleet already
+holds is reused. Submit `ready` whatever it printed: when it printed
+`held=bail` or `held=failed`, koto routes the run to `bail` rather than to the
+chain, and the lines it printed are the reason.
 
 <!-- details -->
 
@@ -3225,6 +3471,13 @@ on the tick that reaches the terminal.
 Read the R8 Bail Route section of
 `skills/scope/references/phases/phase-3-exit-finalization.md`.
 
+**A run that couldn't take its unit.** When setup's take printed `held=bail`
+or `held=failed` (the session's `work/held_take` reads `bail` or `failed`),
+the run reached here before any hop. Tell the author, or the caller that
+started this run, the take's lines as it printed them: the `holder=` and
+`pr=` lines name who holds the unit, and its `next=` line says what to do.
+Nothing was written for the chain, so submit `bail_ack: cancel`.
+
 The `child_intermediate_present` gate asks the four children's sessions with
 `skill-session.sh has-work`: a live `<child>-<topic>` on this branch holding a
 `work/` key is a child mid-flight. The parent's own session counts for
@@ -3253,6 +3506,49 @@ stopped; see `references/koto-session-retention.md`.
 Evidence schema:
 - `bail_ack`: `cancel` or `force_materialize`
 - `detail`: what the author chose and why
+
+## decide_first
+
+The run was about to stop: a hop's child bailed, or the chain was about to be
+abandoned at `full_run_blocked`. koto printed this arrival's name above
+(`koto context get {{SESSION_NAME}} decide_arrival` reads it again): pass it
+as `--state` to every command below. Follow
+`{{PLUGIN_ROOT}}/references/question-procedure.md`; it says when the run
+settles the matter itself and when it asks, and what each command takes. The
+commands here are:
+
+- `shirabe question precedent --in {{SESSION_NAME}} --label <label>`: an
+  answer already given in this run's chain, read before anything is raised.
+- `shirabe question attempt --in {{SESSION_NAME}} --state <arrival> ...`: your
+  attempt for this arrival, required before you leave.
+- `shirabe question raise --in {{SESSION_NAME}} --attempt <id> --state <arrival> ...`:
+  the one question, when the attempt is undecided.
+
+Then submit:
+
+- `decide_outcome: decided` with `decided_next: resume` to go back to the
+  state the run left, where its own directive is delivered again, or
+  `decided_next: stop` to take the exit it was about to take: `bail` from a
+  hop, `exit_abandonment` from `full_run_blocked`. Needs a decided or
+  provisional attempt for this arrival. From the fourth arrival from the
+  same state on, `decide_laps` refuses resume: stop, or raise the question.
+- `decide_outcome: raised` once the undecided attempt and its open question
+  are on the record. The run ends waiting on it, with its documents as they
+  are; nothing is written for an abandonment.
+
+`attempt_recorded` holds the submission when the record does not match it;
+its finding says what is missing, and it cannot be overridden. In a run
+continued after its question closed, a deciding attempt must cite the answer.
+
+## waiting_record
+
+koto runs this state itself: it records the question the run waits on and
+ends it at `done_waiting`. If the question closed before this tick, nothing is
+recorded and the run goes back to `decide_first` for the same arrival: cite the
+answer there, or record a new attempt if it was withdrawn. There is nothing to
+submit. If it holds
+here, read the action's output and tick again with
+`koto next {{SESSION_NAME}} --no-cleanup`.
 
 ## publish_full_run
 
@@ -3290,8 +3586,8 @@ Submit `publish_result: attempted` either way. The `published` gate re-checks
 with the script's `--verify`, which writes nothing to GitHub or git -- origin's branch equals `HEAD`, exactly
 one owned open PR exists, and this session's `published_intent` key, which a
 successful publish records, is `{{RUN_INTENT}}` -- and that decides whether
-the run goes to cleanup or to the error terminal. The body's `intent=` line is
-for people reading the PR; nothing reads it back.
+the run goes to cleanup or to the error terminal. The body carries no
+`intent=` line or other record line: the intent lives in the session.
 
 Evidence schema:
 - `publish_result`: `attempted`
@@ -3356,7 +3652,7 @@ script for the PLAN's mode, then submit `publish_result: attempted`.
 The script reuses the owned PR on this branch, or opens it when there is none,
 and rewrites the PR body for `{{RUN_INTENT}}` unless this session's
 `published_intent` key already says it published that intent. A finished run
-whose PR says `intent=stop`, re-invoked with `--intent=continue`, is not a
+that published `stop`, re-invoked with `--intent=continue`, is not a
 mismatch: this session has published nothing yet, so the body is rewritten,
 which is the point. A successful publish records `published_intent`, and the
 `published` gate verifies the push, the one owned PR, and that key.
@@ -3497,6 +3793,18 @@ when `/plan` was running, of the nearest upstream document. No PLAN was written.
 
 The run was cancelled. Nothing was force-materialized and no exit was recorded:
 a cancel finalizes nothing.
+
+## done_waiting
+
+The run is waiting on the question it raised; its documents are as they were.
+Compose no exit line yourself; print what this prints, verbatim:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/scope/scripts/print-scope-exit.sh" --topic "{{TOPIC}}" --session "scope-{{TOPIC}}"
+```
+
+`/scope {{TOPIC}}` run again continues this run once the question is answered
+or withdrawn; while it is open, the run stays waiting.
 
 ## done_refused
 

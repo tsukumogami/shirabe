@@ -1,9 +1,10 @@
-//! FC23 (BRIEF summary length), FC24 (DESIGN key order) and FC25 (DESIGN
-//! provenance openers), run the way `shirabe validate` runs them: parsed from
-//! document text by `parse_doc_bytes`, so line counts and positions come from
-//! the source an author wrote.
+//! FC23 (BRIEF summary length), FC24 (DESIGN key order and summary shape),
+//! FC25 (DESIGN provenance openers) and FC26 (DESIGN section length), run the
+//! way `shirabe validate` runs them: parsed from document text by
+//! `parse_doc_bytes`, so line counts and positions come from the source an
+//! author wrote.
 //!
-//! All three are notice-level. Every fixture here that breaks one of them is
+//! All four are notice-level. Every fixture here that breaks one of them is
 //! otherwise clean, and the tests assert each of its findings is a notice in
 //! both postures, which is what keeps `shirabe validate`'s exit status at 0.
 
@@ -226,6 +227,99 @@ fn fc24_reports_a_late_status_at_the_first_displaced_key() {
     assert_eq!(fc24[0].line, 3, "problem: sits where status: belongs");
 }
 
+/// The order notice is the only difference keys out of order make: the
+/// other findings, and so the exit status and every severity, are the ones
+/// the same document gets with its keys in order.
+#[test]
+fn fc24_order_notice_changes_no_exit_status() {
+    let in_order = findings(
+        "docs/designs/DESIGN-widgets.md",
+        &design(CANONICAL, ONE_OPTION),
+    );
+    let out_of_order =
+        "schema: design/v1\nproblem: |\n  Widgets are hard to find.\nstatus: Proposed\n\
+                        decision: |\n  An index.\nrationale: |\n  Fast to read.\n";
+    let moved = findings(
+        "docs/designs/DESIGN-widgets.md",
+        &design(out_of_order, ONE_OPTION),
+    );
+    assert!(with_code(&in_order, "FC24").is_empty(), "{in_order:?}");
+    let fc24 = with_code(&moved, "FC24");
+    assert_eq!(fc24.len(), 1, "{moved:?}");
+    assert!(
+        fc24[0].message.contains("out of order"),
+        "{}",
+        fc24[0].message
+    );
+    fn others(errs: &[ValidationError]) -> Vec<(String, String)> {
+        errs.iter()
+            .filter(|e| e.code != "FC24")
+            .map(|e| (e.code.clone(), e.message.clone()))
+            .collect()
+    }
+    assert_eq!(others(&in_order), others(&moved));
+    assert_exits_clean(&in_order);
+    assert_exits_clean(&moved);
+}
+
+#[test]
+fn fc24_reports_a_summary_key_that_is_not_a_literal_block() {
+    let fm = "schema: design/v1\nstatus: Proposed\nproblem: plain text\n\
+              decision: |\n  d\nrationale: |\n  r\n";
+    let errs = findings("docs/designs/DESIGN-widgets.md", &design(fm, ONE_OPTION));
+    let fc24 = with_code(&errs, "FC24");
+    assert_eq!(fc24.len(), 1, "{errs:?}");
+    assert_eq!(fc24[0].line, 4, "the problem: line");
+    assert!(
+        fc24[0]
+            .message
+            .contains("'problem' is not a literal block scalar"),
+        "{}",
+        fc24[0].message
+    );
+    assert!(!fc24[0].message.contains("plain text"), "no value quoted");
+    assert_exits_clean(&errs);
+}
+
+#[test]
+fn fc24_passes_every_literal_block_header() {
+    for header in ["|", "|-", "|+", "|2", "| # summary"] {
+        let fm = format!(
+            "schema: design/v1\nstatus: Proposed\nproblem: {header}\n  p\ndecision: {header}\n  d\n\
+             rationale: {header}\n  r\nmotivating_context: {header}\n  m\n"
+        );
+        let errs = findings("docs/designs/DESIGN-widgets.md", &design(&fm, ONE_OPTION));
+        assert!(with_code(&errs, "FC24").is_empty(), "{header}: {errs:?}");
+    }
+}
+
+#[test]
+fn fc24_reports_each_key_not_written_as_a_literal_block() {
+    // A folded block and a quoted value fail as a plain one does; the order
+    // finding, here on the late status, comes before the shape findings.
+    let fm = "schema: design/v1\nproblem: >\n  p\ndecision: \"d\"\nrationale: |\n  r\n\
+              motivating_context: m\nstatus: Proposed\n";
+    let errs = findings("docs/designs/DESIGN-widgets.md", &design(fm, ONE_OPTION));
+    let fc24 = with_code(&errs, "FC24");
+    assert_eq!(fc24.len(), 4, "{errs:?}");
+    assert!(
+        fc24[0].message.contains("out of order"),
+        "{}",
+        fc24[0].message
+    );
+    let shape: Vec<(usize, &str)> = fc24[1..]
+        .iter()
+        .map(|e| (e.line, e.message.as_str()))
+        .collect();
+    assert_eq!(shape[0].0, 3, "problem: line");
+    assert!(shape[0].1.contains("'problem'"));
+    assert_eq!(shape[1].0, 5, "decision: line");
+    assert!(shape[1].1.contains("'decision'"));
+    assert_eq!(shape[2].0, 8, "motivating_context: line");
+    assert!(shape[2].1.contains("'motivating_context'"));
+    assert_exits_clean(&errs);
+}
+
 fn provenance_design(options: &str) -> String {
     design(
         &format!("{CANONICAL}decision_provenance: inline-resolved\n"),
@@ -315,11 +409,118 @@ fn fc25_does_not_run_without_decision_provenance() {
     assert!(with_code(&errs, "FC25").is_empty(), "{errs:?}");
 }
 
+// --- FC26: section length -------------------------------------------------
+
+/// `n` words of prose, ten to a line.
+fn words(n: usize) -> String {
+    let mut s = String::new();
+    for i in 0..n {
+        s.push_str("word");
+        s.push(if i % 10 == 9 { '\n' } else { ' ' });
+    }
+    s.trim_end().to_string()
+}
+
+/// A design whose `## Decision Drivers` section (a 400-word budget) holds
+/// `body`, and the file line of that heading.
+fn drivers_design(body: &str) -> (String, usize) {
+    let md = design(CANONICAL, ONE_OPTION).replace(
+        "## Decision Drivers\n\nSearch must be fast.",
+        &format!("## Decision Drivers\n\n{body}"),
+    );
+    let line = md.lines().position(|l| l == "## Decision Drivers").unwrap() + 1;
+    (md, line)
+}
+
+#[test]
+fn fc26_reports_a_section_more_than_half_again_over_its_budget() {
+    // 604 words is 51% over the 400-word budget.
+    let (md, line) = drivers_design(&words(604));
+    let errs = findings("docs/designs/DESIGN-widgets.md", &md);
+    let fc26 = with_code(&errs, "FC26");
+    assert_eq!(fc26.len(), 1, "{errs:?}");
+    assert_eq!(fc26[0].line, line, "the section's heading");
+    assert_eq!(
+        fc26[0].message,
+        "[FC26] section 'Decision Drivers' runs 604 words, more than 50% over its 400-word budget"
+    );
+    assert_exits_clean(&errs);
+}
+
+#[test]
+fn fc26_passes_a_section_at_and_under_half_again_its_budget() {
+    for n in [600, 400, 1] {
+        let (md, _) = drivers_design(&words(n));
+        let errs = findings("docs/designs/DESIGN-widgets.md", &md);
+        assert!(with_code(&errs, "FC26").is_empty(), "{n} words: {errs:?}");
+    }
+}
+
+#[test]
+fn fc26_leaves_out_code_tables_and_html_comments() {
+    let mut code = String::from("```text\n");
+    code.push_str(&words(700));
+    code.push_str("\n```");
+    let table = format!(
+        "| a | b |\n|---|---|\n| {} | x |",
+        words(700).replace('\n', " ")
+    );
+    let comment = format!("<!-- {} -->", words(700));
+    let inline = format!("Before <!-- {} --> after.", words(50));
+    let body = format!(
+        "{}\n\n{code}\n\n{table}\n\n{comment}\n\n{inline}",
+        words(590)
+    );
+    let (md, _) = drivers_design(&body);
+    let errs = findings("docs/designs/DESIGN-widgets.md", &md);
+    // 590 + "Before" + "after." is 592 words, within 600.
+    assert!(with_code(&errs, "FC26").is_empty(), "{errs:?}");
+    // Nine more words of prose make 601, past 600.
+    let (md, _) = drivers_design(&format!("{body}\n\n{}", words(9)));
+    let errs = findings("docs/designs/DESIGN-widgets.md", &md);
+    let fc26 = with_code(&errs, "FC26");
+    assert_eq!(fc26.len(), 1, "601 words: {errs:?}");
+    assert!(
+        fc26[0].message.contains("runs 601 words"),
+        "{}",
+        fc26[0].message
+    );
+}
+
+#[test]
+fn fc26_ignores_a_heading_inside_a_code_block_and_an_unbudgeted_section() {
+    // A `## Consequences` line inside a fence does not end Decision Drivers,
+    // and a section with no budget is never measured.
+    let body = format!(
+        "{}\n\n```markdown\n## Consequences\n```\n\n{}",
+        words(300),
+        words(301)
+    );
+    let (md, _) = drivers_design(&body);
+    let md = md.replace(
+        "## Consequences\n\nSearch gets faster.",
+        &format!(
+            "## Consequences\n\nSearch gets faster.\n\n## Appendix\n\n{}",
+            words(5000)
+        ),
+    );
+    let errs = findings("docs/designs/DESIGN-widgets.md", &md);
+    let fc26 = with_code(&errs, "FC26");
+    assert_eq!(fc26.len(), 1, "{errs:?}");
+    assert!(
+        fc26[0]
+            .message
+            .contains("'Decision Drivers' runs 601 words"),
+        "{}",
+        fc26[0].message
+    );
+}
+
 // --- Codes, levels and the envelope ---------------------------------------
 
 #[test]
-fn the_three_codes_are_selectable_notices() {
-    for code in ["FC23", "FC24", "FC25"] {
+fn the_codes_are_selectable_notices() {
+    for code in ["FC23", "FC24", "FC25", "FC26"] {
         assert!(is_known_check_code(code), "--check {code} must be accepted");
         for posture in [ReviewPosture::Draft, ReviewPosture::Ready] {
             assert_eq!(effective_severity(code, posture), Severity::Notice);
@@ -328,13 +529,17 @@ fn the_three_codes_are_selectable_notices() {
 }
 
 /// A document of every other format, written with a one-line `problem:`,
-/// `upstream:` before `problem:` and a `decision_provenance` key over an
-/// opener-less Considered Options entry, never gets FC23, FC24 or FC25.
+/// `upstream:` before `problem:`, a `decision_provenance` key over an
+/// opener-less Considered Options entry and an overlong `## Status`, never
+/// gets FC23, FC24, FC25 or FC26.
 #[test]
-fn other_formats_never_produce_the_three_codes() {
+fn other_formats_never_produce_the_codes() {
     let fm_tail = "upstream: acme/widgets:docs/x.md\nproblem: One line.\noutcome: One line.\n\
                    decision_provenance: inline-resolved\n";
-    let body = "\n## Status\n\nDraft\n\n## Considered Options\n\n### One\n\nNo opener.\n";
+    let body = format!(
+        "\n## Status\n\nDraft\n\n{}\n\n## Considered Options\n\n### One\n\nNo opener.\n",
+        words(200)
+    );
     for (path, schema, status) in [
         ("docs/prds/PRD-w.md", "prd/v1", "Draft"),
         ("docs/plans/PLAN-w.md", "plan/v1", "Draft"),
@@ -345,7 +550,7 @@ fn other_formats_never_produce_the_three_codes() {
     ] {
         let md = format!("---\nschema: {schema}\nstatus: {status}\n{fm_tail}---\n{body}");
         let errs = findings(path, &md);
-        for code in ["FC23", "FC24", "FC25"] {
+        for code in ["FC23", "FC24", "FC25", "FC26"] {
             assert!(
                 with_code(&errs, code).is_empty(),
                 "{schema} produced {code}: {errs:?}"

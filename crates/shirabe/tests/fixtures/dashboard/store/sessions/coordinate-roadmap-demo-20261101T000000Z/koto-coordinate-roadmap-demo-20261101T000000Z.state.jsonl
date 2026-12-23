@@ -1,0 +1,5 @@
+{"schema_version":1,"workflow":"coordinate-roadmap-demo-20261101T000000Z","template_hash":"a453c439fc25bbd54f5d206822ad7fd8439c744cca8e8e2b3e1da82f30e662ee","created_at":"2026-11-01T08:55:00Z","session_id":"cc0a4247-40cd-4d12-8721-a4ddf70bb7fd","template_name":"coordinate"}
+{"seq":1,"timestamp":"2026-11-01T08:55:01Z","type":"workflow_initialized","payload":{"template_path":"coordinate.md","variables":{"ROADMAP_DOC":"docs/roadmaps/ROADMAP-demo.md"},"machine":"fixture-host"}}
+{"seq":2,"timestamp":"2026-11-01T08:56:00Z","type":"transitioned","payload":{"from":null,"to":"dispatch","condition_type":"auto"}}
+{"seq":3,"timestamp":"2026-11-01T09:30:00Z","type":"context_added","payload":{"key":"record/holdings","hash":"2eaf446f1fce7abc01ac680491c68b9c7d2d2839265c5c16c3042e81ff32ac53","size":1567,"writer":"agent"}}
+{"seq":4,"timestamp":"2026-11-01T09:31:00Z","type":"context_added","payload":{"key":"record/notes","hash":"53bc5138920ba0ea708d3f3c58a78c4dd26f00791ba9d57442b14da67b431405","size":18,"writer":"agent"}}

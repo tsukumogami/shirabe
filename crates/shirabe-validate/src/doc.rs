@@ -74,6 +74,18 @@ pub struct FieldValue {
     /// which has no source to count; a check that judges the written length
     /// skips such a value rather than guess.
     pub source_lines: Option<usize>,
+    /// Whether the value was written as a YAML literal block scalar, when
+    /// the value was read from a document: `true` when the text after the
+    /// key's colon is a `|` header (with or without a `-` or `+` chomping
+    /// indicator, an indentation digit, or a trailing comment), `false` for
+    /// anything else, a folded `>` block and a plain value on the key's line
+    /// included.
+    ///
+    /// Read from the source because the parsed text of a one-line `|` block
+    /// and a plain scalar can be the same. `None` for a value built in code,
+    /// which has no source to read; a check that judges the written shape
+    /// skips such a value rather than guess.
+    pub literal_block: Option<bool>,
 }
 
 /// A frontmatter field's value by YAML shape, carrying each entry's
@@ -107,6 +119,7 @@ impl FieldValue {
             value,
             line,
             source_lines: None,
+            literal_block: None,
         }
     }
 }

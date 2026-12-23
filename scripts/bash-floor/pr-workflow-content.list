@@ -3,3 +3,8 @@ workflow: .github/workflows/check-pr-workflow-content.yml
 # CLAUDE.md files and needs only bash, awk, tr and git, so every case
 # runs on 3.2.
 scripts/pr-workflow-content_test.sh
+# The suite runners' shared library (scripts/lib/suite-run.sh). Its suite
+# runs fixture lists through a copy of scripts/run-suites.sh in a throwaway
+# git repository, so the polling loop, the list parser and path skipping all
+# run on 3.2.
+scripts/lib/suite-run_test.sh

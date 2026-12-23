@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # teardown-handoff.sh -- the one verdict a teardown pass acts on.
 #
-# The teardown_handoff state runs this after the inventory read durable (or
-# absent, for a unit removed outside the pass; see Removed mode below). It
+# The teardown_handoff state runs this once the unit is retired (teardown:
+# stopped or removed; see Removed mode below). It
 # reads, before anything is removed, every fact the pass needs, and seals them
 # as one verdict, so the local agent that runs the pass (teardown-pass.sh) is
 # handed a target it can check rather than one it is told:
 #
-#   topic <t>                      teardown_topic, as the sealed inventory has it
+#   topic <t>                      teardown_topic
 #   instance <name> <path>         from `niwa list --json`, matched by the
-#                                  inventory's instance path
+#                                  topic's instance path (teardown-locate.sh)
 #   job <id> <session id>          from `claude agents --json --all`: the one
-#                                  job whose cwd is the instance path,
+#                                  job whose cwd is the instance path or a
+#                                  directory under it (a worktree; not a
+#                                  sibling such as <path>-other),
 #                                  finished as dc_job_finished reads it: its
 #                                  own jobs/<id>/state.json reads done,
 #                                  stopped or failed, and the listing shows
@@ -19,37 +21,87 @@
 #                                  is activity and isn't read; a live pid, a
 #                                  state file reading working or any other
 #                                  state, or no state file, refuses
+#                                  `job -` when Claude Code lists no job for
+#                                  the instance (the worker's session was
+#                                  removed by hand), with no transcript line
 #   transcript <path>              <claude home>/projects/*/<session id>.jsonl
 #   pr <owner/repo>#<n> <sha>      each pull request GitHub lists as merged
 #                                  from the holding's branch, with its merge
-#                                  commit; one line per pull request
+#                                  commit; one line per pull request, or
+#                                  `pr none` for a unit that ended with no
+#                                  pull request (below)
+#   branch none | branch <owner/repo> <name>
+#                                  only beside `pr none` with a handoff link
 #   handoff <url>                  the comment link submitted with `teardown:
 #                                  stopped` (or `removed`; see Removed mode)
 #                                  at the latest visit to teardown,
 #                                  read back from GitHub: a comment on one of
 #                                  those pull requests or on the holding's
-#                                  issue, with a body
+#                                  issue, with a body that names none of the
+#                                  worker's topic, job id, session id or
+#                                  dispatch id, nor this session's name
 #   dispatch <id>|-|invalid        niwa's dispatch_id on the matched listing
 #                                  row: `-` when the row has none, `invalid`
 #                                  when it isn't ^[A-Za-z0-9._:-]{1,128}$
-#   inventory <sealed:...>         the sealed inventory the verdict stands on
 #
-# Removed mode. When the sealed inventory is `absent` (niwa lists no instance
-# for the topic; teardown-verdict.sh read answers 5) and the latest teardown
-# evidence is `teardown: removed`, the unit was torn down outside the pass,
-# and the verdict describes what is left of it instead:
+# A unit that ends with no pull request (shirabe#1075): a report-only spike, a
+# worker stopped before it pushed anything, one whose open failed. When no
+# pull request from the holding's branch merged, or the holding names no
+# branch, the verdict is ready only when the handoff link is a comment on the
+# unit's own issue and the holding's branch, if it names one, holds no commit
+# beyond its repository's default branch on GitHub (dc_branch_ahead: a branch
+# GitHub doesn't have counts as empty; niwa's own answer at the ask decides
+# what the instance holds). It then says `pr none`, with `branch none` or `branch
+# <owner/repo> <name>` before it. A branch with a commit beyond its base, an
+# unmerged pull request's included, is refused, as is a stopped unit with no
+# link, a unit that names no issue, and a link anywhere but the issue. A unit
+# named by its milestone tag names the issue the pick's facts list for that
+# tag, so a manager can hand back a milestone dropped before its pull request
+# opened. This
+# holds in stopped and removed mode alike; a removed unit with no link takes
+# the `pr none` / `handoff none` route below instead, branch or none.
+#
+# A report unit (result kind `report`, shirabe#1270). The holding says its unit
+# ends with a handoff comment and no pull request: a spike, a survey. The
+# verdict is ready on that comment alone. The row's Pull request and Verified
+# head cells must be blank and no pull request of the unit's branch may have
+# merged, since a unit that should have produced one can't leave as a report.
+# The comment may be on any issue or pull request of the holding's repository;
+# it must exist, have been posted by the coordinator's own login (`gh api
+# user`) at or after the day the holding was dispatched, and, beyond the names
+# every handoff comment is held to, hold neither the instance's path nor a
+# token-shaped string. The verdict says `branch none` and `pr none`, and a
+# removed unit needs the comment too: the `handoff none` route is for a pull
+# request unit's gone worker only.
+#
+# Removed mode. When niwa lists no instance for the topic (teardown-locate.sh
+# answers 5), the unit was torn down outside the pass, whether the latest
+# teardown evidence says `teardown: removed` or `teardown: stopped` (a stopped
+# worker whose instance is already gone reads as removed, not as a defect),
+# and the verdict describes what is left of it instead. Whether the worker is
+# gone is worker-join.sh's answer, the one the cap count reads: the holding
+# (wj_holding_of, from the record's Holdings rows, or just the topic when the
+# record can't be read) read against niwa's listing by wj_liveness. Only
+# `gone` goes on; `live` refuses, and `unknown` refuses too, or stops the
+# seal (exit 2) when the listing itself couldn't be read. A gone worker
+# still needs its instance directory off the disk (wj_instance_dirs finds
+# none, and the recovered path below isn't a directory) and no Claude Code
+# job paired with it still running here (wj_jobs_clear 0; an unfinished job
+# refuses, a jobs read that fails stops the seal):
 #
 #   removed yes
 #   instance - <path>              the instance's path, recovered: from koto
 #                                  session headers whose execution_dir is at
-#                                  or under a path whose last component is
-#                                  `<anything>+<niwa slug of the topic>-<8
-#                                  hex>`, else from transcript `cwd` values
-#                                  in Claude Code project directories named
-#                                  for such a path. It must be absolute, hold
-#                                  no `..`, and sit directly under the
-#                                  workspace root; no candidate, or two
-#                                  distinct ones, refuses
+#                                  or under a path one of whose components
+#                                  is the holding's instance
+#                                  (wj_instance_named: its kept instance
+#                                  name, else `<anything>+<niwa slug of the
+#                                  topic>-<8 hex>`), else from transcript
+#                                  `cwd` values in Claude Code project
+#                                  directories named for such a path. It
+#                                  must be absolute, hold no `..`, and sit
+#                                  directly under the workspace root; no
+#                                  candidate, or two distinct ones, refuses
 #   job <id> <session id> | job -  the worker's session: of the main session
 #                                  transcripts (`<session id>.jsonl` directly
 #                                  in the project directory named for the
@@ -57,7 +109,14 @@
 #                                  latest; the job id is its first eight hex
 #                                  digits. `job -` when there is none
 #   transcript <path>              that transcript, when there is one
-#   pr                             as for a stopped unit
+#   pr ... | pr none               as for a stopped unit, or the one line `pr
+#                                  none` when no pull request from the branch
+#                                  merged and the verdict is `handoff none`:
+#                                  the worker was torn down outside the run
+#                                  before anything of it landed
+#                                  (shirabe#1833). With a link and no merged
+#                                  pull request it refuses, as a stopped
+#                                  unit does
 #   handoff <url>|none             as for a stopped unit, or `none` when the
 #                                  evidence carried no link: the worker is
 #                                  gone and never wrote a handoff comment
@@ -74,16 +133,16 @@
 #                                  (exit 2). The pass then records an entry
 #                                  in place of the link
 #   dispatch -                     niwa's row is gone with the instance
-#   inventory <sealed:...>
 #
 # It fails closed: a niwa or Claude Code listing that can't be read or parsed
-# stops the seal (exit 2), and it refuses when niwa lists an instance for the
-# topic or at the path, or Claude Code lists a job whose cwd is the path. The
-# path is only ever compared and used to name directories to read; nothing
-# here or in the pass removes anything in removed mode.
+# stops the seal (exit 2), and it refuses when the worker reads live or
+# unknown, niwa lists an instance at the path, the instance directory is
+# still on disk, a job paired with the worker is unfinished, or Claude Code
+# lists a job whose cwd is the path or lies under it. The path is only ever compared and used to name directories
+# to read; nothing here or in the pass removes anything in removed mode.
 #
-# Nothing here comes from an argument: the topic and the inventory from the
-# session, the handoff link from the session's own log of the evidence, the
+# Nothing here comes from an argument: the topic from the
+# session, the instance from niwa's listing, the handoff link from the session's own log of the evidence, the
 # rest from niwa, Claude Code, koto's session headers, the transcripts and
 # GitHub.
 #
@@ -116,12 +175,16 @@ PROG=teardown-handoff
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=dispatch-common.sh
 . "$HERE/dispatch-common.sh"
+# shellcheck source=worker-join.sh
+declare -F wj_open >/dev/null || . "$HERE/worker-join.sh"
 
 KOTO="${KOTO:-koto}"
 GH="${GH:-gh}"
 CLAUDE_CLI="${CLAUDE_CLI:-claude}"
 NIWA="${NIWA:-niwa}"
 CLAUDE_HOME="${TEARDOWN_CLAUDE_HOME:-$HOME/.claude}"
+# The jobs worker-join.sh pairs with the worker are this Claude home's.
+DC_CLAUDE_HOME=$CLAUDE_HOME
 KOTO_SESSIONS="${TEARDOWN_KOTO_SESSIONS:-$HOME/.koto/sessions}"
 FETCH_SECS="${TEARDOWN_FETCH_SECS:-8}"
 
@@ -216,11 +279,11 @@ agents_list() {
     printf '%s' "$AG" | jq -e 'type == "array"' >/dev/null || die2 "claude agents is not a JSON array"
 }
 
-# stopped_mode: the instance by the inventory's path in niwa's listing, and
+# stopped_mode: the instance niwa lists for the topic, by its path, and
 # the one finished Claude Code job in it, with its transcript.
 stopped_mode() {
     IPATH=$(sed -n '/^instance /{s///p;q;}' <<<"$INV")
-    case "$IPATH" in /*) ;; *) refuse "the sealed inventory names no instance path" ;; esac
+    case "$IPATH" in /*) ;; *) refuse "niwa lists no instance path for the topic" ;; esac
 
     # The instance, by its path, in niwa's listing.
     niwa_list
@@ -237,13 +300,25 @@ stopped_mode() {
           elif type == "string" and length >= 1 and length <= 128 and (gsub("[A-Za-z0-9._:-]"; "") == "") then .
           else "invalid" end')
 
-    # The job: the one Claude Code background job whose cwd is the instance.
+    # The job: the one Claude Code background job whose cwd is the instance
+    # or a directory in it, such as a worktree a resumed worker runs from.
     agents_list
-    JOBS=$(printf '%s' "$AG" | jq -c --arg p "$IPATH" '[.[] | select(.cwd == $p)]')
+    JOBS=$(printf '%s' "$AG" | jq -c --arg p "$IPATH" "$DC_JQ_IN_DIR"'[.[] | select(.cwd | in_dir($p))]')
     NJ=$(printf '%s' "$JOBS" | jq length)
     case "$NJ" in
         1) ;;
-        0) refuse "no Claude Code job runs in $IPATH" ;;
+        0)
+            # No job entry is left for the instance, as when someone removed
+            # the worker's Claude session by hand. That is a fact, not a
+            # keep rule: the verdict says `job -` with the instance still
+            # there, and niwa's own scan decides whether the instance may go
+            # (docs/designs/current/DESIGN-coordinator-teardown-question.md). A job
+            # that is listed is still judged below, so a running one never
+            # reaches here.
+            JOB="" SID=""
+            line "job -"
+            return 0
+            ;;
         *) refuse "$NJ Claude Code jobs ran in $IPATH ($(printf '%s' "$JOBS" | jq -r '[.[].id] | join(", ")')); name one by hand" ;;
     esac
     JOB=$(printf '%s' "$JOBS" | jq -r '.[0].id // ""')
@@ -273,15 +348,16 @@ stopped_mode() {
 project_dir_name() { printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
 
 # instance_of <path>: the shortest prefix of an absolute path whose last
-# component is `<anything>+<slug>-<8 hex>`, the shape of a niwa instance
-# directory for the topic; 1 when there is none.
+# component is the holding's instance directory, as worker-join.sh
+# wj_instance_named reads it (its kept instance name, else `<anything>+<niwa
+# slug>-<8 hex>` for the topic); 1 when there is none.
 instance_of() {
     local rest=${1#/} acc="" c
     case "$1" in /*) ;; *) return 1 ;; esac
     while [ -n "$rest" ]; do
         c=${rest%%/*}
         acc="$acc/$c"
-        if [[ $c =~ $RE_INSTANCE ]]; then
+        if wj_instance_named "$HOLD" "$c"; then
             printf '%s\n' "$acc"
             return 0
         fi
@@ -315,25 +391,43 @@ sort_key() {
 # removed_mode: the unit was torn down outside the pass. Read what is left of
 # it, refusing on any sign that it isn't gone.
 removed_mode() {
-    local slug enc re_dir f ed c n d name ts key best_ts="" best="" sid
+    local slug enc re_dir f ed c n d name ts key best_ts="" best="" sid rows live why iname needle dirs
     line "removed yes"
-    niwa_list
-    # niwa lists nothing for the topic: no session named for it.
-    printf '%s' "$NL" | jq -r '.[] | .session_name | strings' >"$T/niwa-sessions"
-    while IFS= read -r n; do
-        dc_session_matches "$TOPIC" "$n" && refuse "niwa lists an instance for $TOPIC (session $n); it was not removed"
-    done <"$T/niwa-sessions"
+    ROOT=$(dc_workspace_root) || refuse "no workspace root found"
+    # Whether the worker is gone: worker-join.sh's answer, for the holding the
+    # record keeps (its kept identity, when it has one), read against niwa's
+    # listing once for this seal.
+    wj_open "$T" || die2 "the niwa listing step could not be opened"
+    rows=$(dc_record_list "$SESSION" 2>/dev/null) || rows='[]'
+    HOLD=$(wj_holding_of "$TOPIC" "$rows")
+    live=$(wj_liveness "$HOLD" "$(wj_claimed_of "$TOPIC" "$rows")") || die2 "the holding for $TOPIC can't be read against niwa's listing"
+    why=$(printf '%s' "$live" | jq -r '.reason // ""')
+    case "$(printf '%s' "$live" | jq -r '.liveness // ""')" in
+        gone) ;;
+        live) refuse "niwa lists an instance for $TOPIC ($(printf '%s' "$live" | jq -r '.row | "session \(.session_name // "-"), instance \(.name // "-")"')); it was not removed" ;;
+        *)
+            case "$why" in listing-failed | listing-timeout | listing-invalid) die2 "niwa list could not be read ($why)" ;; esac
+            refuse "whether the worker of $TOPIC is gone can't be told from niwa's listing ($why); it was not shown removed" ;;
+    esac
+    # The listing wj_liveness read, for the path check below.
+    wj_listing "$ROOT" >/dev/null
+    [ "$WJ_OUTCOME" = good ] || die2 "niwa list could not be read ($WJ_OUTCOME)"
+    NL=$(cat "$WJ_LISTING") || die2 "niwa list could not be read"
 
     slug=$(dc_niwa_slug "$TOPIC")
     [ -n "$slug" ] || refuse "the topic has no niwa slug"
-    RE_INSTANCE="^[^/]+\\+${slug}-[0-9a-f]{8}\$"
+    # The string a file must hold to name the instance: its kept name, else
+    # the `+<slug>-` every fallback instance name carries.
+    iname=$(printf '%s' "$HOLD" | jq -r -L "$HERE" 'include "state-schema"; (.identity // {} | identity_clean | .instance_name) // "" | strings')
+    needle="+${slug}-"
+    [ -n "$iname" ] && needle=$iname
     # The instance's path. koto's session headers first: a worker's sessions
     # record the directory they ran in.
     : >"$T/cands"
     # `<candidate>\t<session file>` for each header that named one, so the
     # worker's own sessions can be judged when no handoff link was submitted.
     : >"$T/cand-files"
-    # Only a session file holding `+<slug>-` can record a path candidate()
+    # Only a session file holding the needle can record a path candidate()
     # accepts, so one grep picks the files whose header is worth opening; a
     # koto home with a thousand sessions would otherwise cost a head and a jq
     # for each of them. grep reads every session file whole, not only its
@@ -347,7 +441,7 @@ removed_mode() {
     : >"$T/headers"
     set -- "$KOTO_SESSIONS"/*/koto-*.state.jsonl
     if [ -e "$1" ] || [ -L "$1" ]; then
-        printf '%s\0' "$@" | xargs -0 grep -lsF --null -e "+${slug}-" -- >"$T/headers" 2>>"$T/grep.err"
+        printf '%s\0' "$@" | xargs -0 grep -lsF --null -e "$needle" -->"$T/headers" 2>>"$T/grep.err"
     fi
     while IFS= read -r -d '' f; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
@@ -362,8 +456,14 @@ removed_mode() {
     # Else the transcripts' cwd values, in the project directories named for
     # such a path (the instance itself, or a directory under it).
     if [ ! -s "$T/cands.u" ]; then
-        enc=$(project_dir_name "$slug")
-        re_dir="-${enc}-[0-9a-f]{8}(-|\$)"
+        # project_dir_name leaves only [A-Za-z0-9-], so the name is safe in
+        # the pattern.
+        if [ -n "$iname" ]; then
+            re_dir="-$(project_dir_name "$iname")(-|\$)"
+        else
+            enc=$(project_dir_name "$slug")
+            re_dir="-${enc}-[0-9a-f]{8}(-|\$)"
+        fi
         for d in "$CLAUDE_HOME/projects"/*/; do
             [ -d "$d" ] && [ ! -L "${d%/}" ] || continue
             name=$(basename "$d")
@@ -387,9 +487,22 @@ removed_mode() {
     IPATH=$(cat "$T/cands.u")
     printf '%s' "$NL" | jq -e --arg p "$IPATH" 'any(.[]; .path == $p) | not' >/dev/null \
         || refuse "niwa lists an instance at $IPATH; it was not removed"
+    # Gone from niwa's listing is not yet gone: the instance directory must be
+    # off the disk too, and no Claude Code job paired with the worker may
+    # still be running here.
+    if dirs=$(wj_instance_dirs "$HOLD"); then
+        refuse "niwa lists no instance for $TOPIC, but its instance directory ${dirs%%$'\n'*} is still on disk; it was not removed"
+    fi
+    [ -d "$IPATH" ] && refuse "niwa lists no instance for $TOPIC, but $IPATH is still on disk; it was not removed"
+    wj_jobs_clear "$HOLD"
+    case $? in
+        0) ;;
+        1) refuse "a Claude Code job of $TOPIC's worker is still running on this host; it was not removed" ;;
+        *) die2 "the Claude Code jobs of $TOPIC's worker could not be read" ;;
+    esac
     agents_list
-    printf '%s' "$AG" | jq -e --arg p "$IPATH" 'any(.[]; .cwd == $p) | not' >/dev/null \
-        || refuse "Claude Code lists job $(printf '%s' "$AG" | jq -r --arg p "$IPATH" '[.[] | select(.cwd == $p) | .id] | join(", ")') in $IPATH; it was not removed"
+    printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'any(.[]; .cwd | in_dir($p)) | not' >/dev/null \
+        || refuse "Claude Code lists job $(printf '%s' "$AG" | jq -r --arg p "$IPATH" "$DC_JQ_IN_DIR"'[.[] | select(.cwd | in_dir($p)) | .id] | join(", ")') in $IPATH; it was not removed"
     line "instance - $IPATH"
 
     # The worker's session: the main session transcript in the instance's own
@@ -420,7 +533,8 @@ removed_mode() {
 
 # no_handoff_checks: a removed unit submitted with no handoff link, because
 # its worker is gone and never wrote one (shirabe#1529). The instance, the
-# job by cwd and the merged pull request are checked before this; it adds
+# job by cwd and the merged pull requests (or that none merged, for `pr
+# none`) are read before this; it adds
 # that the worker itself is over: Claude Code lists no job for the worker's
 # session id, that session's job, when its state file is still there, reads
 # finished as dc_job_finished reads it, and no koto session that ran in the
@@ -451,21 +565,22 @@ no_handoff_checks() {
     done <"$T/cand-files"
 }
 
-# The topic and the sealed inventory.
+# The topic, and the instance niwa lists for it.
 TOPIC=$("$KOTO" context get "$SESSION" teardown_topic) || die2 "cannot read teardown_topic"
 dc_valid_topic "$TOPIC" || refuse "teardown_topic is not a dispatch topic"
 line "topic $TOPIC"
-INV=$(bash "$HERE/teardown-verdict.sh" read --session "$SESSION" 2>"$T/inv.err")
+INV=$(bash "$HERE/teardown-locate.sh" --session "$SESSION" 2>"$T/inv.err")
 case $? in
     0) REMOVED=0 ;;
-    2) die2 "the sealed inventory can't be read: $(tail -1 "$T/inv.err")" ;;
-    # 5: the sealed inventory stands and says absent (niwa lists no instance
-    # for the topic); only this seal, in removed mode, can admit it.
+    # 5: niwa lists no instance for the topic; only this seal, in removed
+    # mode, can admit it.
     5) REMOVED=1 ;;
-    *) refuse "the sealed inventory doesn't stand: $(tail -1 "$T/inv.err")" ;;
+    # 3: the topic is not a dispatch topic. Reading it again won't change that,
+    # so it is a refusal, which reaches teardown_defect, not a retry the run
+    # would hold forever.
+    3) refuse "the locator says teardown_topic is not a dispatch topic: $(tail -1 "$T/inv.err")" ;;
+    *) die2 "the instance can't be located: $(tail -1 "$T/inv.err")" ;;
 esac
-INV_TOKEN=$(dc_capture "$SESSION" TEARDOWN_SEAL | grep -Eo 'sealed:[0-9]+:[0-9a-f]{64}' | tail -1)
-[ -n "$INV_TOKEN" ] || refuse "the inventory's seal is missing"
 
 # The evidence submitted at the latest visit to teardown: its word picks the
 # mode, and its link is the handoff, checked below.
@@ -475,12 +590,16 @@ case $? in 0) ;; 1) refuse "no teardown: stopped or removed evidence at the late
 EVWORD=$(printf '%s' "$EV" | jq -r '.fields.teardown // ""')
 
 if [ "$REMOVED" = 1 ]; then
-    [ "$EVWORD" = removed ] || refuse "niwa lists no instance for $TOPIC, but the latest teardown evidence is $EVWORD, not removed"
+    # A stopped unit whose instance niwa no longer lists is a removal too: the
+    # worker's instance went before the pass could ask about it (niwa's own
+    # `already-gone` record says the same at the ask). Removed mode refuses
+    # unless Claude Code lists no job there either, so a worker still running
+    # is never read as gone.
     removed_mode
 else
     # A `removed` that finds the instance still listed is refused here: the
     # unit wasn't torn down, and nothing it claimed is acted on.
-    [ "$EVWORD" = stopped ] || refuse "teardown: $EVWORD, but niwa still lists the instance the inventory read; it was not removed"
+    [ "$EVWORD" = stopped ] || refuse "teardown: $EVWORD, but niwa still lists the instance; it was not removed"
     stopped_mode
 fi
 
@@ -491,61 +610,151 @@ REPO=$(printf '%s' "$ROW" | jq -r '.repo // ""')
 BRANCH=$(printf '%s' "$ROW" | jq -r '.branch // ""')
 UNIT=$(printf '%s' "$ROW" | jq -r '.unit // ""')
 grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' <<<"$REPO" || refuse "the holding names no repository"
-[ -n "$BRANCH" ] || refuse "the holding names no branch"
 # The pull request is in the repository its link names, which can differ from
 # the holding's repo (shirabe#1581); a link that names none means the repo.
 PR_REPO=$REPO
 RE_LINK='^\[#[0-9]+\]\(https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/[0-9]+\)$'
 PR_CELL=$(printf '%s' "$ROW" | jq -r '.pull_request // ""')
 [[ $PR_CELL =~ $RE_LINK ]] && PR_REPO=${BASH_REMATCH[1]}
-dc_with_deadline "$FETCH_SECS" "$GH" pr list --repo "$PR_REPO" --head "$BRANCH" --state merged --limit 100 \
-    --json number,mergeCommit,headRepositoryOwner >"$T/prs" 2>"$T/gh.err" || die2 "the merged pull requests could not be read: $(tail -1 "$T/gh.err")"
-# --head matches a branch name in any fork; only the branch in the pull
-# request's own repository is the unit's.
-jq -r --arg o "${PR_REPO%%/*}" '.[] | select((.headRepositoryOwner.login // "" | ascii_downcase) == ($o | ascii_downcase))
-    | select((.mergeCommit.oid // "") | test("^[0-9a-f]{40}$")) | "\(.number) \(.mergeCommit.oid)"' "$T/prs" >"$T/merged" \
-    || die2 "the merged pull requests are not readable JSON"
-[ -s "$T/merged" ] || refuse "no pull request from $BRANCH in $PR_REPO is merged"
-# A handoff comment may be on one of NUMS in PR_REPO, or on one of INUMS in
-# REPO; with one repository, NUMS holds both.
-NUMS="" INUMS=""
-while read -r n sha; do
-    line "pr $PR_REPO#$n $sha"
-    NUMS="$NUMS $n"
-done <"$T/merged"
-# The holding's issue, when its unit names one in the holding's repository.
-case "$UNIT" in
-    \#[0-9]*) INUMS="$INUMS ${UNIT#\#}" ;;
-    "$REPO#"[0-9]*) INUMS="$INUMS ${UNIT#"$REPO#"}" ;;
-esac
-[ "$PR_REPO" = "$REPO" ] && { NUMS="$NUMS$INUMS"; INUMS=""; }
-
+# A holding that names no branch never pushed one, so no pull request of it
+# can have merged (shirabe#1075): there is nothing to list.
+: >"$T/merged"
+if [ -n "$BRANCH" ]; then
+    dc_with_deadline "$FETCH_SECS" "$GH" pr list --repo "$PR_REPO" --head "$BRANCH" --state merged --limit 100 \
+        --json number,mergeCommit,headRepositoryOwner >"$T/prs" 2>"$T/gh.err" || die2 "the merged pull requests could not be read: $(tail -1 "$T/gh.err")"
+    # --head matches a branch name in any fork; only the branch in the pull
+    # request's own repository is the unit's.
+    jq -r --arg o "${PR_REPO%%/*}" '.[] | select((.headRepositoryOwner.login // "" | ascii_downcase) == ($o | ascii_downcase))
+        | select((.mergeCommit.oid // "") | test("^[0-9a-f]{40}$")) | "\(.number) \(.mergeCommit.oid)"' "$T/prs" >"$T/merged" \
+        || die2 "the merged pull requests are not readable JSON"
+fi
+RKIND=$(printf '%s' "$ROW" | jq -r '.result_kind // "pr"')
 # The handoff: the link submitted at the latest visit to teardown.
 URL=$(printf '%s' "$EV" | jq -r '.fields.handoff // ""')
-# A unit removed outside the pass may come with no link: its worker is gone
-# and can't write one. The verdict says `handoff none`, once the worker's
-# own sessions are shown to be over; the pass then records an entry in place
-# of the link. A stopped unit with no link is still refused below, and a
-# link that is there is checked in full, never read as none.
-if [ -z "$URL" ] && [ "$REMOVED" = 1 ]; then
+# A unit removed outside the pass before any pull request of it merged, with
+# no link, is a worker torn down and gone with nothing landed (shirabe#1833).
+# Once its sessions are shown to be over, the verdict says `pr none` beside
+# `handoff none`, so the pass can confirm it and the holding can end. A stopped
+# unit, or a removed one whose evidence carries a link, is still refused.
+if [ ! -s "$T/merged" ] && [ -z "$URL" ] && [ "$REMOVED" = 1 ] && [ "$RKIND" != report ]; then
     no_handoff_checks
+    line "pr none"
     line "handoff none"
     line "dispatch $DISPATCH"
-    line "inventory $INV_TOKEN"
     emit ready
 fi
-[ -n "$URL" ] || refuse "teardown: $EVWORD carried no handoff link"
 RE_URL='^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(pull|issues)/([1-9][0-9]*)#issuecomment-([1-9][0-9]*)$'
+# The holding's issue, when its unit names one in the holding's repository.
+INUM=""
+case "$UNIT" in
+    \#[0-9]*) INUM=${UNIT#\#} ;;
+    "$REPO#"[0-9]*) INUM=${UNIT#"$REPO#"} ;;
+esac
+# A unit named by its milestone tag (`Milestone 1`, or `Milestone 1: title`)
+# names no issue itself; the pick's facts (coord/pick.json, read from the
+# roadmap's `**Issue:**` lines) give the issue its tag stands for. Only an
+# issue in the holding's repository counts, as above. No pick facts, or a tag
+# they don't list, leaves the unit with no issue. koto's context exists
+# answers 1 for an absent key; any other failure is a read that failed.
+PICK_RC=1
+if [ -z "$INUM" ] && [ -n "$UNIT" ]; then
+    PICK_RC=0
+    "$KOTO" context exists "$SESSION" coord/pick.json >/dev/null 2>"$T/pick-exists.err" || PICK_RC=$?
+    [ "$PICK_RC" -le 1 ] || die2 "the pick's facts could not be checked: $(head -c 200 "$T/pick-exists.err" | tr '\n' ' ')"
+fi
+if [ "$PICK_RC" -eq 0 ]; then
+    "$KOTO" context get "$SESSION" coord/pick.json >"$T/pick.json" 2>"$T/pick.err" || die2 "the pick's facts could not be read"
+    # Tags compare by state-common.sh's tag_key, as pick-facts.sh compares
+    # them, so `Feature 1` and `Milestone 1` name the same unit; a title after
+    # the tag is set aside first.
+    TAG_KEY=$(PROG=$PROG; . "$HERE/state-common.sh" >/dev/null 2>"$T/tag-key.err"; printf '%s' "${JQ_TAG_KEY:-}")
+    [ -n "$TAG_KEY" ] || die2 "state-common.sh's tag rule could not be read (it needs scripts/lib/claim-state.sh): $(head -c 200 "$T/tag-key.err" | tr '\n' ' ')"
+    PISSUE=$(jq -r --arg u "$UNIT" "$TAG_KEY"'
+        ($u | if index(": ") then .[:index(": ")] else . end) as $ut
+        | [.units[]? | .unit as $x | select($x != null and ($x == $u or ($u | startswith($x + ": "))
+              or ($x | tag_key) == ($ut | tag_key)))][0].issue // ""' \
+        "$T/pick.json" 2>>"$T/jq.err") || die2 "the pick's facts are not readable JSON"
+    case "$PISSUE" in "$REPO#"[1-9]*) INUM=${PISSUE#"$REPO#"} ;; esac
+    [[ $INUM =~ ^[1-9][0-9]*$ ]] || INUM=""
+fi
+
+# A unit that ends with no pull request (shirabe#1075): a report-only spike,
+# a worker stopped before it pushed, an open that failed. Nothing of it
+# merged, so its handoff comment must be on its own issue, and its branch, if
+# it names one, must hold no commit beyond its repository's default branch on
+# GitHub; niwa's own answer at the ask says whether the instance may go.
+# The verdict then says `pr none` beside the handoff link, and a `branch`
+# line: `branch none` when the holding names no branch, `branch <owner/repo>
+# <name>` when it names one with nothing beyond its base, which the pass
+# reads again. A branch with a commit beyond its base, an unmerged pull
+# request's included, is still refused, as is a link anywhere but the issue.
+if [ "$RKIND" = report ]; then
+    [ ! -s "$T/merged" ] || refuse "the holding is a report, but a pull request from ${BRANCH:-its branch} in $PR_REPO merged; a unit that produced one is not a report"
+    printf '%s' "$ROW" | jq -e '((.pull_request // "") == "") and ((.verified_head // "") == "")' >/dev/null \
+        || refuse "the holding is a report, but its row links a pull request or holds a verified head; the unit's record expects a pull request"
+    [ -n "$URL" ] || refuse "the holding is a report, and teardown: $EVWORD carried no handoff link"
+    [[ $URL =~ $RE_URL ]] || refuse "the handoff link is not a GitHub comment link"
+    [ "${BASH_REMATCH[1]}" = "$REPO" ] || refuse "the handoff comment is in ${BASH_REMATCH[1]}, not the holding's $REPO"
+    line "branch none"
+    line "pr none"
+elif [ ! -s "$T/merged" ]; then
+    if [ -n "$BRANCH" ]; then WHAT="no pull request from $BRANCH in $PR_REPO is merged"; else WHAT="the holding names no branch"; fi
+    [ -n "$URL" ] || refuse "$WHAT, and teardown: $EVWORD carried no handoff link"
+    [ -n "$INUM" ] || refuse "$WHAT, and the unit names no issue in $REPO for its handoff comment"
+    if ! [[ $URL =~ $RE_URL ]] || [ "${BASH_REMATCH[1]}" != "$REPO" ] || [ "${BASH_REMATCH[3]}" != "$INUM" ]; then
+        refuse "$WHAT, and the handoff link is not a comment on the unit's issue $REPO#$INUM"
+    fi
+    if [ -n "$BRANCH" ]; then
+        dc_valid_branch "$BRANCH" || refuse "$WHAT, and the branch name [$BRANCH] is not one this check reads"
+        AHEAD=$(dc_branch_ahead "$FETCH_SECS" "$PR_REPO" "$BRANCH" 2>"$T/gh.err") \
+            || die2 "the branch $BRANCH in $PR_REPO could not be read: $(tail -1 "$T/gh.err")"
+        case "$AHEAD" in
+            absent | 0) ;;
+            *) refuse "$WHAT, and $BRANCH holds $AHEAD commits beyond $PR_REPO's default branch" ;;
+        esac
+        line "branch $PR_REPO $BRANCH"
+    else
+        line "branch none"
+    fi
+    line "pr none"
+    NUMS=$INUM
+else
+    # A handoff comment may be on one of NUMS in PR_REPO, or on one of INUMS
+    # in REPO; with one repository, NUMS holds both.
+    NUMS="" INUMS=""
+    while read -r n sha; do
+        line "pr $PR_REPO#$n $sha"
+        NUMS="$NUMS $n"
+    done <"$T/merged"
+    [ -n "$INUM" ] && INUMS=" $INUM"
+    [ "$PR_REPO" = "$REPO" ] && { NUMS="$NUMS$INUMS"; INUMS=""; }
+
+    # A unit removed outside the pass may come with no link: its worker is
+    # gone and can't write one. The verdict says `handoff none`, once the
+    # worker's own sessions are shown to be over; the pass then records an
+    # entry in place of the link. A stopped unit with no link is still
+    # refused below, and a link that is there is checked in full, never read
+    # as none.
+    if [ -z "$URL" ] && [ "$REMOVED" = 1 ]; then
+        no_handoff_checks
+        line "handoff none"
+        line "dispatch $DISPATCH"
+            emit ready
+    fi
+    [ -n "$URL" ] || refuse "teardown: $EVWORD carried no handoff link"
+    [[ $URL =~ $RE_URL ]] || refuse "the handoff link is not a GitHub comment link"
+    U_REPO=${BASH_REMATCH[1]} U_NUM=${BASH_REMATCH[3]}
+    if [ "$PR_REPO" = "$REPO" ]; then
+        [ "$U_REPO" = "$REPO" ] || refuse "the handoff comment is in $U_REPO, not the holding's $REPO"
+    elif [ "$U_REPO" = "$REPO" ]; then
+        NUMS=$INUMS
+    else
+        [ "$U_REPO" = "$PR_REPO" ] || refuse "the handoff comment is in $U_REPO, not the holding's $REPO or its pull request's $PR_REPO"
+    fi
+    case " $NUMS " in *" $U_NUM "*) ;; *) refuse "the handoff comment is on #$U_NUM, which is neither a merged pull request of the unit nor its issue" ;; esac
+fi
 [[ $URL =~ $RE_URL ]] || refuse "the handoff link is not a GitHub comment link"
 U_REPO=${BASH_REMATCH[1]} U_NUM=${BASH_REMATCH[3]} U_ID=${BASH_REMATCH[4]}
-if [ "$PR_REPO" = "$REPO" ]; then
-    [ "$U_REPO" = "$REPO" ] || refuse "the handoff comment is in $U_REPO, not the holding's $REPO"
-elif [ "$U_REPO" = "$REPO" ]; then
-    NUMS=$INUMS
-else
-    [ "$U_REPO" = "$PR_REPO" ] || refuse "the handoff comment is in $U_REPO, not the holding's $REPO or its pull request's $PR_REPO"
-fi
-case " $NUMS " in *" $U_NUM "*) ;; *) refuse "the handoff comment is on #$U_NUM, which is neither a merged pull request of the unit nor its issue" ;; esac
 dc_with_deadline "$FETCH_SECS" "$GH" api "repos/$U_REPO/issues/comments/$U_ID" >"$T/comment" 2>"$T/gh.err"
 case $? in
     0) ;;
@@ -554,7 +763,36 @@ case $? in
 esac
 jq -e --arg n "$U_NUM" '(.issue_url // "" | endswith("/issues/" + $n)) and ((.body // "") | test("[^[:space:]]"))' "$T/comment" >/dev/null \
     || refuse "the handoff comment is empty or not on #$U_NUM"
+# The comment is public text on GitHub, so it names nothing that identifies
+# the run behind it: not the worker's topic, its job or session id, its
+# dispatch id, or this session's name. Each is matched as a whole word, the
+# word ending at anything but a letter, digit, `_` or `-` (a trailing `.` or
+# `:` is punctuation). A comment that names one is refused until it's edited.
+IDS=$(jq -nc --arg a "$TOPIC" --arg b "${JOB:-}" --arg c "${SID:-}" --arg d "${DISPATCH:-}" --arg e "$SESSION" \
+    '[$a, $b, $c, $d, $e] | map(select(. != "" and . != "-" and . != "invalid")) | unique')
+NAMED=$(jq -r --argjson ids "$IDS" '[(.body // "") | [scan("[A-Za-z0-9._:-]+")][] | sub("[.:]+$"; "")] as $w
+    | [$ids[] | select(. as $i | $w | index([$i]))] | first // ""' "$T/comment" 2>>"$T/jq.err") \
+    || die2 "the handoff comment is not readable JSON"
+if [ "$RKIND" = report ]; then
+    # Posted by the coordinator, after the holding opened, and free of the
+    # instance's path and of anything shaped like a token.
+    ME=$(dc_with_deadline "$FETCH_SECS" "$GH" api user --jq .login 2>"$T/gh.err") \
+        || die2 "the coordinator's login could not be read: $(tail -1 "$T/gh.err")"
+    [ -n "$ME" ] || die2 "the coordinator's login could not be read"
+    jq -e --arg me "$ME" '((.user.login // "") | ascii_downcase) == ($me | ascii_downcase)' "$T/comment" >/dev/null \
+        || refuse "the handoff comment was not posted by the coordinator's own login"
+    DISPATCHED=$(printf '%s' "$ROW" | jq -r '.dispatched // ""')
+    [[ $DISPATCHED =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || refuse "the holding has no dispatch date to hold the comment's time against"
+    jq -e --arg d "${DISPATCHED}T00:00:00Z" '((.created_at // "") | strings) as $t | ($t | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) and $t >= $d' "$T/comment" >/dev/null \
+        || refuse "the handoff comment was posted before the holding was dispatched on $DISPATCHED"
+    if [ -n "${IPATH:-}" ] && jq -e --arg p "$IPATH" '(.body // "") | contains($p)' "$T/comment" >/dev/null; then
+        refuse "the handoff comment names the instance's path; edit the comment to say what the work found and what remains"
+    fi
+    jq -e '(.body // "") | test("gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY|Bearer [A-Za-z0-9._~+/=-]{20,}") | not' "$T/comment" >/dev/null \
+        || refuse "the handoff comment holds a token-shaped string; edit it out"
+fi
+[ -z "$NAMED" ] || refuse "the handoff comment names [$NAMED], which identifies the run behind it; edit the comment to say what the work found and what remains, in the repository's own terms"
 line "handoff $URL"
 line "dispatch $DISPATCH"
-line "inventory $INV_TOKEN"
+
 emit ready

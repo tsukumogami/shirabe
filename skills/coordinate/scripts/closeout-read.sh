@@ -13,17 +13,32 @@
 #                      it, `verdict-owed <tag>`, and the detail's blocker is
 #                      its row (docs/designs/DESIGN-milestone-verdicts.md)
 #   features-open      an item under the roadmap's items section
-#                      (`## Milestones` on roadmap/v3, `## Features`
-#                      otherwise) doesn't read Done, Shipped or Dropped
-#                      (annotated or not, as in `Done -- shipped in #12`, as
-#                      lib_roadmap_features reads it), the roadmap lists no
-#                      item, or it is missing; on v3 the reason names
-#                      milestones
+#                      (`## Milestones` on roadmap/v3 and v4, `## Features`
+#                      otherwise) has a status that doesn't close, as the
+#                      milestone status table says (state-common.sh
+#                      lib_status, through lib_roadmap_features): on v1 to
+#                      v3 one that doesn't read Done, Shipped, Closed or
+#                      Dropped (annotated or not, as in
+#                      `Done -- shipped in #12`), on roadmap/v4 one that
+#                      doesn't read Verified or Dropped, so a Completed
+#                      milestone keeps the roadmap open. Also when the
+#                      roadmap lists no item, or it is missing; on v3 and
+#                      v4 the reason names milestones
 #   holdings           Holdings isn't empty
 #   side-effects       Side effects in flight isn't empty; a milestone's
 #                      pending reopen edit (roadmap-status.sh --reopen) is
 #                      the blocker first, its reason `reopen-pending <tag>`
 #   deferrals          a Deferrals row isn't `filed #<n>` or `closed: <text>`
+#   findings           a misbehavior finding this run opened owes a step:
+#                      misbehavior.sh read --owed (state-common.sh
+#                      lib_findings_owed, one bounded read of the host's
+#                      issues) lists it at ask-owed, ask-expired,
+#                      person-owed, closable, stopgap-live or ask-pending;
+#                      the reason is `finding-owed #<n> <step>` for the first,
+#                      and the blocker {finding, step}. A finding at
+#                      fix-pending or settled, or one listed as skipped (its
+#                      record can't be read), doesn't hold the close
+#                      (docs/designs/DESIGN-shirabe-finding-source-fix.md)
 #   decisions          a Decisions entry isn't settled
 #   ready              all clear
 #
@@ -38,12 +53,13 @@
 # The override flags are for tests, with RS_SESSION naming the session that
 # holds the record.
 #
-# Exit codes: 0 a verdict was printed; 2 a read failed, or the run has no
-# record; 64 usage.
+# Exit codes: 0 a verdict was printed; 2 a read failed (the findings read
+# included), or the run has no record; 64 usage.
 #
 # GitHub reads (all reads):
 #   gh api --method GET repos/R --jq .default_branch
 #   gh api --method GET "repos/R/contents/<path>?ref=<ref>" --jq .content
+#   misbehavior.sh read --owed's own reads of the host's findings
 set -uo pipefail
 
 PROG=closeout-read
@@ -64,6 +80,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 . "$HERE/state-common.sh"
+lib_status
 ROADMAP=$ARG_ROADMAP
 lib_facts
 [ -z "$ARG_ROADMAP" ] || [ "$OVERRIDE" = 1 ] || usage
@@ -106,16 +123,19 @@ if [ "$BLOCKER" != null ]; then
     finish verdict-owed
 fi
 lib_roadmap_features "$T/roadmap.md" > "$T/features.json" || lib_die2 "cannot parse the roadmap's features"
-# RM_SECTION and RM_WORD, from the reader: the item is a milestone on v3.
+# RM_SECTION and RM_WORD, from the reader: the item is a milestone on v3
+# and v4. CLOSING names the statuses that close, for the reasons below.
 ITEM=feature
 [ "$RM_WORD" = Milestone ] && ITEM=milestone
+CLOSING="Done, Shipped or Dropped"
+[ "$(lib_status_family "$RM_SCHEMA")" = v4 ] && CLOSING="Verified or Dropped"
 if [ "$(jq length "$T/features.json")" -eq 0 ]; then
     REASON="the roadmap lists no $ITEM under ## $RM_SECTION"; finish features-open
 fi
-OPEN=$(jq -c '[.[] | select(.done | not)]' "$T/features.json")
+OPEN=$(jq -c '[.[] | select(.closes | not)]' "$T/features.json")
 if [ "$(printf '%s' "$OPEN" | jq length)" -gt 0 ]; then
     BLOCKER=$(printf '%s' "$OPEN" | jq -c '.[0] | {id, title, status}')
-    REASON="$(printf '%s' "$OPEN" | jq length) $ITEM(s) not Done, Shipped or Dropped"
+    REASON="$(printf '%s' "$OPEN" | jq length) $ITEM(s) not $CLOSING"
     finish features-open
 fi
 if [ "$(jq '.holdings | length' "$T/parsed.json")" -gt 0 ]; then
@@ -139,10 +159,21 @@ BLOCKER=$(jq -c '[.deferrals[] | select(.disposition | test("^(filed #[1-9][0-9]
 if [ "$BLOCKER" != null ]; then
     REASON="a deferral is not filed or closed"; finish deferrals
 fi
+# A finding this run opened that owes a step, or whose ask is still within its
+# 24 hours: close-out waits for the step (a misbehavior tick naming it).
+lib_findings_owed "${RS_SESSION:-$SESSION}" "$T" || lib_die2 "cannot read the run's misbehavior findings: $(cat "$T/owed.err")"
+OWED=$(grep -E '^#[1-9][0-9]* (ask-owed|ask-expired|person-owed|closable|stopgap-live|ask-pending)$' "$T/owed.txt" | head -1)
+if [ -n "$OWED" ]; then
+    FN=${OWED%% *} STEP=${OWED#* }
+    FN=${FN#\#}
+    BLOCKER=$(jq -nc --argjson n "$FN" --arg s "$STEP" '{finding: $n, step: $s}')
+    REASON="finding-owed #$FN $STEP: tick misbehavior naming the finding (finding \"$FN\") before the roadmap closes"
+    finish findings
+fi
 BLOCKER=$(jq -c '[(.decisions.entries // [])[] | select(.state != "settled")][0] // null
     | if . == null then null else {decision, state, question} end' "$T/parsed.json")
 if [ "$BLOCKER" != null ]; then
     REASON="a decision is not settled"; finish decisions
 fi
-REASON="every feature Done, Shipped or Dropped and the record is clear"
+REASON="every feature $CLOSING and the record is clear"
 finish ready

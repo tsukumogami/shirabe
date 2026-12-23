@@ -54,7 +54,7 @@ never lands on the criterion's id.
 | `rs-009` | `document` | DESIGN | architecture | 5: the same question, over the whole document |
 
 `rs-011`, `rs-012` and `rs-013` already had items of their own: content-quality
-item 3 and structural-format item 6 in /brief, and clarity item 3 in /prd.
+items 3 and 10 in /brief, and clarity item 3 in /prd.
 Each section key is declared in both review vocabularies
 (`koto-templates/skill-session.md`, and `skills/scope/koto-templates/scope.md`
 for the formats /scope runs), and `scripts/review-events_test.sh` records each

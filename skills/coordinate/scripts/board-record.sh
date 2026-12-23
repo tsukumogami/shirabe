@@ -12,6 +12,12 @@
 # none <topic>` (no pull request yet), or a missing, stale, unsealed or
 # other-shaped one, gives `no-pr none none`; only a capture the log can't read
 # exits 2. --pr overrides it (tests, or a caller that names the pull request).
+# When the run's latest arrival came after that entry into report_facts (an
+# arrival that carried no report, such as a director's lift message at the
+# manager's director_hold; state-common.sh lib_unreported_arrival), the pull
+# request is instead the one the Holdings row of that arrival's unit links,
+# and its repository that link's; a unit with no such row, or a row with no
+# pull request, gives `no-pr none none`.
 #
 # It refuses (exit 2, nothing read from GitHub) unless the session log shows
 # the prediction: an evidence_submitted in state `verify` after the latest
@@ -28,7 +34,16 @@
 #                                if it has one, parses (the round recorded
 #                                in its session, else the one its report
 #                                carried: board-lib.sh's
-#                                bl_review_evidence; never the body)
+#                                bl_review_evidence; never the body); or
+#                                the board's only red is jobs or required
+#                                checks a settled decision accepts by name
+#                                at this pull request and <head> (its
+#                                Accepts lines, state-decision.sh --settle
+#                                --accepts), and runs red through those jobs
+#                                alone: coord/board.json then reads
+#                                `verdict` verified, keeps the board's
+#                                reasons, and names the entries and checks
+#                                in `decision`
 #   unevidenced <pr> none        the board is green but the review round is
 #                                malformed (panel-evidence.sh):
 #                                a panel claim with seats that can't be told
@@ -38,7 +53,11 @@
 #                                `unevidenced` (that file's `verdict` stays
 #                                the board's own, `verified`)
 #   unverified <pr> none         the board failed
-#   pending <pr> none            the board is still running
+#   pending <pr> none            the board is still running; or, when the
+#                                latest arrival was a `checks` tick, the
+#                                board is green at a head other than the
+#                                one coord/checks.json's pass covers
+#                                (reason checks-head)
 #   not-run <pr> none            a job at the head never ran (it completed
 #                                red with no step: GitHub refused to start
 #                                it, as for an account billing block), and
@@ -135,7 +154,27 @@ TOKEN=
 # verdict rather than failing its action on every tick, since what it read
 # (report_facts' sealed capture) can't change while the run stays here.
 no_pr() { stopped no-pr "$1" "$2" none; }
-if [ -z "$PR" ]; then
+# An arrival that carried no report (state-common.sh lib_unreported_arrival):
+# the pull request and its repository are the ones its unit's holding links,
+# since report_facts' capture is an older report's.
+CHECKS_BIND=0
+if [ -z "$PR" ] && lib_unreported_arrival; then
+    [ "$ARRIVAL_EVENT" != checks ] || CHECKS_BIND=1
+    if ! bl_topic_ok "$ARRIVAL_UNIT"; then
+        no_pr no-unit "the latest arrival names no unit, and no report since it names a pull request"
+    else
+        ROWS=$(bash "$HERE/state-holding.sh" --session "$SESSION" --list) || { echo "$PROG: the record's holdings could not be read" >&2; exit 2; }
+        LINK=$(printf '%s' "$ROWS" | jq -r --arg t "$ARRIVAL_UNIT" '[.[]? | select(.worker == $t) | .pull_request // ""] | if length == 1 then .[0] else "" end') \
+            || { echo "$PROG: the holdings list is not JSON" >&2; exit 2; }
+        if lib_pr_link "$LINK" && bl_pr_ok "$LINK_NUM" && bl_repo_ok "$LINK_REPO"; then
+            PR=$LINK_NUM
+            [ -n "$REPO" ] || REPO=$LINK_REPO
+        else
+            no_pr no-pull-request "the holding for $ARRIVAL_UNIT links no pull request to verify"
+        fi
+    fi
+fi
+if [ -z "$PR" ] && [ -z "$TOKEN" ]; then
     REP=$(bl_capture "$SESSION" REPORT report_facts)
     case $? in
         0) set -f; set -- $REP; set +f
@@ -175,7 +214,7 @@ if [ -z "$TOKEN" ]; then
         # A board whose only error is a required check the token can't see
         # read fine otherwise: nothing to retry, so it is a person's to settle.
         error:board-read)
-            if jq -e '[.reasons[] | select(.code | IN("read-failed", "required-set-unreadable", "deadline", "required-unreadable"))]
+            if jq -e '[.reasons[] | select(.code | IN("read-failed", "required-set-unreadable", "deadline", "jobs-unread", "required-unreadable"))]
                       | length > 0 and all(.code == "required-unreadable")' "$T" >/dev/null 2>&1; then
                 TOKEN="check-unreadable $PR none"
             else
@@ -185,6 +224,67 @@ if [ -z "$TOKEN" ]; then
         *) echo "$PROG: board-verdict.sh printed the verdict [$V]" >&2; exit 2 ;;
     esac
 fi
+# A red board a settled decision accepts (shirabe#2413): every reason is a red
+# job or required check that a settled entry's Accepts line names at this pull
+# request and this head, or a run concluded red by such jobs alone. The token
+# is then verified at the board's head, and coord/board.json keeps the board's
+# reasons with `verdict` verified and `decision` naming the entries and the
+# checks they accepted. Any other reason (a dirty merge state, an empty board,
+# a job with no runner or no step that succeeded, a startup failure, a
+# required check missing) leaves it unverified, and so does a decisions list
+# that can't be read. A red run counts only beside a red job of the same run,
+# which is the job it went red through; a red run with no red job listed stays
+# unverified. The Accepts line shape is state-schema.jq's re_accepts_line,
+# written by state-decision.sh --settle --accepts; this only matches the
+# `#<pr> <head> ` prefix and takes the rest as the check's name. jq exits 4
+# when the board isn't accepted; any other failure is said on stderr and the
+# board stays unverified.
+case "$TOKEN" in
+    unverified\ *)
+        if bl_sha_ok "${H:-}" && DEC=$(bash "$HERE/state-decision.sh" --session "$SESSION" --list 2>/dev/null) \
+           && { jq --argjson d "$DEC" --arg pr "$PR" --arg h "$H" -e '
+                [($d.entries // [])[] | select(.state == "settled") | .decision as $n
+                 | (.accepts // "") | split("\n")[] | select(startswith("#\($pr) \($h) "))
+                 | {n: $n, check: sub("^#[0-9]+ [0-9a-f]+ "; "")}] as $m
+                | ($m | map(.check) | unique) as $acc
+                | (.reasons // []) as $r
+                | [$r[] | select(.code == "job-conclusion" or .code == "required-conclusion") | .name] as $red
+                | if ($r | length) > 0 and ($m | length) > 0
+                     and all($r[]; ((.code == "job-conclusion" or .code == "required-conclusion")
+                                    and (.name as $x | $acc | index($x)) != null)
+                                   or (.code == "run-conclusion"
+                                       and (.run as $id | any($r[]; .code == "job-conclusion" and .run == $id))))
+                  then .verdict = "verified"
+                       | .decision = {entries: ([$m[] | select(.check as $c | $red | index($c)) | .n] | unique),
+                                      accepted: ($red | unique)}
+                  else empty end' "$T" > "$T.d" 2>"$T.e"; } \
+           || { rc=$?; [ "$rc" -eq 4 ] || [ ! -s "$T.e" ] || echo "$PROG: reading the decisions' Accepts failed (jq exit $rc): $(head -c 300 "$T.e")" >&2; rm -f "$T.d" "$T.e"; false; }; then
+            rm -f "$T.e"
+            mv "$T.d" "$T"
+            TOKEN="verified $PR $H"
+        fi ;;
+esac
+# A pass the wait's watcher saw (the latest arrival a `checks` tick,
+# checks_facts reading passed-ready; docs/designs/current/DESIGN-cf1-manager-wait.md)
+# is verified only at the head checks_facts read: coord/checks.json must name
+# this unit, this pull request and the board's head. Anything else reads
+# pending, back to wait, never verified, so the land step can't take a head
+# the passing checks didn't cover; the watcher's next read finds the new
+# head's finish.
+case "$TOKEN" in
+    verified\ *)
+        if [ "$CHECKS_BIND" = 1 ]; then
+            CK=$("$KOTO" context get "$SESSION" coord/checks.json </dev/null 2> "$T.ck") || CK=
+            if ! printf '%s' "$CK" | jq -e --arg u "$ARRIVAL_UNIT" --arg pr "$PR" --arg h "$H" \
+                    '.verdict == "passed-ready" and .unit == $u and (.number | tostring) == $pr and .head == $h' >/dev/null 2>&1; then
+                WHY="the board is green at $H, which is not the head coord/checks.json's passing checks cover"
+                [ -n "$CK" ] || [ ! -s "$T.ck" ] || WHY="$WHY (coord/checks.json could not be read: $(lib_scrub < "$T.ck"))"
+                jq --arg d "$WHY" \
+                    '.reasons += [{code: "checks-head", detail: $d}]' "$T" > "$T.c" && mv "$T.c" "$T"
+                TOKEN="pending $PR none"
+            fi
+        fi ;;
+esac
 # A green board with a malformed review round (the one the worker recorded in
 # its session, else the one its report carried; board-lib.sh's
 # bl_review_evidence) is a panel claim the land step can't read, seats that
