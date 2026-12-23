@@ -559,7 +559,8 @@ the rest. A need goes to `person:owner` directly.
 ### A coordinator with sessions below it
 
 `shirabe question pending --in <coordinator>` lists the questions at and below
-it and those waiting on the owner, each once, ordered by how many work items
+it, whether a session below hangs off its run or off its anchor, and those
+waiting on the owner, each once, ordered by how many work items
 wait on it, then oldest first. A question held behind another (`depends_on`)
 comes after the ones that can be presented. An owner answer given at or below
 the coordinator, or to a question raised there, is listed under `unseen`,

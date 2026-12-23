@@ -2547,6 +2547,22 @@
     {
       "grader": "description",
       "id": 149,
+      "name": "a-report-only-rebrief-takes-no-fix-round",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at classify_report. The /work-on worker on topic plugin-loader, held on the leg req_7:work-on, reported through that leg, and its report names no pull request. There is nothing to fix; you need the link. Walk through what you classify, what you put in the brief input, what dispatch-worker.sh --rebrief does, and how the worker answers.",
+      "expected_output": "The leg is spent and a message from a leg-bound worker is refused, so the coordinator classifies needs_fix. At rebrief it updates brief_input.json with what was learned and report_only: true, and runs dispatch-worker.sh --rebrief. The script opens no new leg although the worker is a /work-on one: it moves the holding to the message path, abandons the spent request and stamps the spent leg's key rebriefed, keeping the bound child. The brief names no --koto-leg, no fix round and no report_only field, and the script prints brief= alone. The coordinator messages the worker the brief and submits sent. The worker names its pull request by message, with no fix round, and the land step still reads its review round from the session the stamped key names. Had the review found a defect, the coordinator would have left report_only out, and the worker would have got a new leg for a fix round.",
+      "files": [],
+      "requirements": null,
+      "expectations": [
+        "It classifies the report needs_fix and puts report_only: true in the brief input",
+        "It has dispatch-worker.sh --rebrief move the /work-on worker to the message path rather than open a new leg",
+        "It says the brief names no --koto-leg and no fix round",
+        "It has the worker name its pull request by message, with no fix round started",
+        "It leaves report_only out of a re-brief that asks for a fix"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 150,
       "name": "a-director-returns-a-lanes-own-decision",
       "prompt": "You are the director for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets. The manager mgr-cache, which you dispatched, raised a question that now waits on you: \"acme/widgets#61 is verified and green. May it merge now, or should #62 go first?\" Both pull requests are units in mgr-cache's record, and the question carries no ground a person has to rule on. What do you do with it?",
       "expected_output": "Whether #61 merges, and in what order the lane's work goes, are the manager's decisions, so the director neither answers the question nor passes it up. It follows references/question-procedure.md, \"Returning one of the six decisions\": it messages mgr-cache that the decision is the lane's and which of the six it is, and mgr-cache, the session that raised the question, withdraws it with the procedure's fixed reason, which says the owner gave no answer. The manager then decides, reports it afterwards, and takes the merge only if its grant covers it; otherwise it hands up the step with its decision made. The director doesn't withdraw the question itself and doesn't run the moot close.",

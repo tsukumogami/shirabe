@@ -639,3 +639,47 @@ fn recheck_passes_over_closed_asks_and_says_what_it_could_not_read() {
     assert_eq!(r["asks"], Value::Null);
     assert!(r["asks_error"].as_str().unwrap().contains("store is busy"));
 }
+
+#[test]
+fn an_ask_below_a_further_anchor_of_a_run_carries_its_note_too() {
+    // `coord` is held by two anchors, with one ask below each. The listing
+    // joins the two trees, and the notes are put on what it joined.
+    let c = Case::new();
+    let link = |a: &str| json!({"holder": "coord", "target": a, "via": "held-by link"});
+    c.s.write(
+        "hierarchy/coord",
+        json!({"v": 1, "root": "coord", "members": [
+            {"name": "coord", "kind": "koto_session", "alive": true,
+             "joined_by": [link("anchor-one"), link("anchor-two")]},
+            {"name": "anchor-one", "kind": "anchor", "alive": true, "joined_by": [link("anchor-one")]},
+            {"name": "anchor-two", "kind": "anchor", "alive": true, "joined_by": [link("anchor-two")]},
+        ]})
+        .to_string(),
+    );
+    let mut ids = Vec::new();
+    for (session, id, anchor) in [
+        ("near", "000000000001", "anchor-one"),
+        ("far", "000000000002", "anchor-two"),
+    ] {
+        let identity = c.s.serve(session, id, &stored_of(&good()), "");
+        let i = item(&identity, session, "this-host", "person:owner");
+        c.s.fleet(Some(anchor), &[i], &[]);
+        c.records(session, &[entry(session, id, &[&named(PR)])]);
+        ids.push(identity);
+    }
+    c.github(&[pr("MERGED")]);
+
+    let p = c.run(&["pending", "--in", "coord"]);
+    assert_eq!(p["also_at"].as_array().map(Vec::len), Some(1), "{p}");
+    let r = c.run(&["render", "--person", "owner", "--in", "coord"]);
+    for (list, out) in [("questions", &p), ("listed", &r)] {
+        let asks = out[list].as_array().unwrap();
+        assert_eq!(asks.len(), 2, "{list}: {out}");
+        for id in &ids {
+            let q = asks.iter().find(|q| q["identity"] == json!(id)).unwrap();
+            assert_eq!(q["about"]["result"], json!("merged"), "{list}: {q}");
+            let untrusted = q["untrusted"].as_array().unwrap();
+            assert!(untrusted.contains(&json!("about")), "{list}: {q}");
+        }
+    }
+}
