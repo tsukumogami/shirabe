@@ -1707,6 +1707,128 @@ fn a_keyless_answer_to_an_open_question_the_combined_read_does_not_list_is_refus
     );
 }
 
+// The combined read behind the key check, when it is slow (shirabe#2941). It
+// is kept, and runs outside the 20 seconds `answer`'s other reads share.
+
+/// The one `decisions answer` call made, exactly as logged.
+fn the_answer(s: &Standin) -> String {
+    let mut w: Vec<String> = s
+        .writes()
+        .into_iter()
+        .filter(|l| l.starts_with("decisions answer"))
+        .collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    w.remove(0)
+}
+
+/// What a keyless `answer` with no --in records when every read is quick.
+fn the_quick_answer() -> String {
+    let s = Standin::new();
+    answer_across(&s, "here", Value::Null).assert().success();
+    the_answer(&s)
+}
+
+/// The not-recorded error `c` exits 10 with, nothing written.
+fn not_recorded(s: &Standin, c: &mut assert_cmd::Command) -> Value {
+    let out = c.assert().code(10).get_output().clone();
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("not_recorded"), "{e}");
+    assert_eq!(e["cause"]["code"], json!("koto_timeout"), "{e}");
+    assert_eq!(answers(s), 0, "{:?}", s.writes());
+    e
+}
+
+/// Run the error's `retry` from the same harness session.
+fn retry_of(s: &Standin, c: &assert_cmd::Command, e: &Value) -> assert_cmd::assert::Assert {
+    let retry: Vec<&str> = e["retry"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(&retry[..3], ["shirabe", "question", "answer"], "{e}");
+    let mut again = s.cmd(&retry[2..]);
+    for (k, v) in c.get_envs() {
+        match v {
+            Some(v) => again.env(k, v),
+            None => again.env_remove(k),
+        };
+    }
+    again.assert()
+}
+
+#[test]
+fn an_answer_is_recorded_when_the_combined_read_outlasts_the_shared_limit() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("slow", "decisions open --person|21\n");
+    c.assert().success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_slow_combined_read_still_refuses_a_keyless_answer_raised_elsewhere() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "there", Value::Null);
+    s.write("slow", "decisions open --person|21\n");
+    assert_refused_naming(&s, &mut c, "was raised on the machine there");
+}
+
+#[test]
+fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    s.write("slow", "decisions open --person|4\n");
+    let e = not_recorded(&s, &mut c);
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--read-timeout 8"), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("2-second cap") && msg.contains(line) && msg.contains("8 seconds"),
+        "{msg}"
+    );
+    // koto is no quicker and the variable still says 2 seconds: the retry
+    // works because of what it carries.
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_trust_list_that_runs_out_of_time_leaves_the_answer_owed() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("sleep", "owner trust\n");
+    let e = not_recorded(&s, &mut c);
+    assert!(!e["retry_command"]
+        .as_str()
+        .unwrap()
+        .contains("--read-timeout"));
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn the_reads_after_a_slow_combined_read_keep_their_own_limit() {
+    // The combined read's time is given back, not the limit lifted: a hung
+    // read after it is still stopped.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("slow", "decisions open --person|3\n");
+    s.write("sleep", "session list\n");
+    let t = std::time::Instant::now();
+    let e = not_recorded(&s, &mut c);
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(45),
+        "{:?}",
+        t.elapsed()
+    );
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
 /// `adopt` with `env` set, its harness record (when given) `fixture` placed
 /// under a harness directory of its own.
 fn adopt_in(s: &Standin, fixture: Option<&str>, env: &[(&str, &str)]) -> std::process::Output {
