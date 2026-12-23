@@ -932,7 +932,7 @@ authority over the run counts: a verified person's answer, a session answer
 from the run's dispatcher linked before the question was raised, or a settle
 resting on a verified person's answer. The dispatcher may be a workflow or an
 anchor. The run's own answer never counts, nor does one given in an anchor that
-holds the run or by the run's own agent session in any anchor, nor an unrelated
+holds the run or anywhere by the run's own agent session, nor an unrelated
 session's; `park.sh` asks /work-on's `decide-first-gate.sh --answer` for that
 rule rather than keeping a copy.
 Leaving a parked step's child alone until then is an instruction to the

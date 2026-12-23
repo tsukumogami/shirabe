@@ -91,14 +91,20 @@
 #       anchor above the dispatching one; a dispatcher koto held no session
 #       for when it was linked
 #   the agent session behind the answer, by the ids koto stamps:
-#     passes: the dispatching anchor, answered by its own agent session, also
-#       after an attempt of its own and after a /clear; a parent run answering
-#       the child the same agent session opened
+#     passes: the dispatching anchor, and the dispatching workflow, answered by
+#       its own agent session, the anchor also after an attempt of its own and
+#       after a /clear; the dispatcher above a workflow the asking agent
+#       session opened; the dispatcher's answer to a second question, after
+#       the run answered the first itself
 #     refused: the asking agent session's first anchor, stamped and not; a
 #       second one it opened; the one from before a /clear, with the later one
 #       held and removed; an answer after a /clear in a second anchor, with
 #       the /clear's predecessor recorded, known only by the process, and not
-#       recorded at all; the dispatching anchor, answered by the asking one
+#       recorded at all; the dispatching anchor, and the dispatching workflow,
+#       answered by the asking one; a workflow the asking one opened, stamped
+#       and not, held by no anchor, and answered after a /clear; that workflow
+#       answered by an agent session koto connects to neither; a coordinator
+#       whose /clear koto recorded nothing for
 #   names, links and chains:
 #     passes: a step whose holding anchor's dispatcher koto couldn't record; a
 #       dispatcher whose own dispatcher koto didn't hold; a workflow another
@@ -1331,13 +1337,81 @@ as_agent own anchor-own defers ags9
 as_agent boss anchor-boss "$SHIRABE" question attempt --in anchor-boss --what "cache store" --result undecided --state deferral_approval:1 > "$T/att.out" 2>"$T/att.err" || true
 as_agent boss anchor-boss answers anchor-boss ags9 "$Q"
 as_agent own anchor-own judged "the dispatching anchor's answer, after an attempt of its own" 0 ags9 anchor-boss
-# One agent session opens both the parent run and its child, as /deliver and
-# /execute do: the parent run's answer counts, as a workflow dispatcher's.
+# A coordinator whose /clear koto recorded nothing for: refused on purpose,
+# since koto's record doesn't tell it from any other agent session, and said
+# with the way on.
+anchor chief8
+anchor hand8 --dispatched-by anchor-chief8
+as_agent hand8 anchor-hand8 open ags15
+as_agent hand8 anchor-hand8 defers ags15
+clears chief9 ""
+as_agent chief9 anchor-chief9 answers anchor-chief8 ags15 "$Q"
+as_agent hand8 anchor-hand8 judged "the dispatching anchor's answer, its agent session cleared with nothing recorded" 1 ags15 anchor-chief8
+finding_says "a coordinator koto doesn't connect to its anchor" "needs a verified person's answer"
+
+# --- a workflow the asking agent session opened ----------------------------------------
+
+# One agent session opens a run and its parent: koto names its anchor in both
+# and stamps the answer, so it is the agent answering itself.
 as_agent own anchor-own open agparent
 as_agent own anchor-own open agchild --dispatched-by agparent
 as_agent own anchor-own defers agchild --to session:agparent
 as_agent own anchor-own answers agparent agchild "$Q"
-as_agent own anchor-own judged "a parent run's answer to the child the same agent session opened" 0 agchild agparent
+stamped agparent own
+as_agent own anchor-own judged "a workflow the asking agent session opened" 1 agchild agparent
+finding_says "a workflow the asking agent session opened" "given by the agent session that asked"
+# The stamp alone tells, for a workflow no anchor holds; the anchor alone, for
+# an answer with no stamp.
+as_agent own "" open agp2
+as_agent own "" open agc2 --dispatched-by agp2
+as_agent own "" defers agc2 --to session:agp2
+as_agent own "" answers agp2 agc2 "$Q"
+as_agent own "" judged "a workflow it opened that no anchor holds" 1 agc2 agp2
+KOTO_ANCHOR=anchor-own open agp3
+KOTO_ANCHOR=anchor-own open agc3 --dispatched-by agp3
+KOTO_ANCHOR=anchor-own defers agc3 --to session:agp3
+answers agp3 agc3 "$Q"
+prints "a workflow it opened, the answer not stamped" agc3 "$Q" ""
+# Its question passed up to the dispatcher above both: that answer counts, as
+# it does for a step /execute's own session opened.
+as_agent own anchor-own open agp4 --dispatched-by anchor-boss
+as_agent own anchor-own open agc4 --dispatched-by agp4
+as_agent own anchor-own defers agc4 --to anchor:anchor-boss
+as_agent boss anchor-boss answers anchor-boss agc4 "$Q"
+as_agent own anchor-own judged "the dispatcher above a workflow the same agent session opened" 0 agc4 anchor-boss
+# A coordinator's workflow, answered by its own agent session.
+as_agent boss anchor-boss open bosswork
+as_agent own anchor-own open agc5 --dispatched-by bosswork
+as_agent own anchor-own defers agc5 --to session:bosswork
+as_agent boss anchor-boss answers bosswork agc5 "$Q"
+stamped bosswork boss
+as_agent own anchor-own judged "a workflow dispatcher's answer, each call stamped by its own agent session" 0 agc5 bosswork
+# The same workflow, answered by the asking agent session, and by one koto
+# connects to neither.
+as_agent own anchor-own open agc6 --dispatched-by bosswork
+as_agent own anchor-own defers agc6 --to session:bosswork
+as_agent own anchor-own answers bosswork agc6 "$Q"
+as_agent own anchor-own judged "an answer in the dispatching workflow, given by the asking agent session" 1 agc6 bosswork
+as_agent own anchor-own open agc7 --dispatched-by bosswork
+as_agent own anchor-own defers agc7 --to session:bosswork
+as_agent stray "" answers bosswork agc7 "$Q"
+prints "an answer in the dispatching workflow, by an agent session koto doesn't connect to it" agc7 "$Q" ""
+# Opened before a /clear and answered after it.
+anchor cleared9 --dispatched-by anchor-boss --process "$PROCESS2.9"
+as_agent cleared9 anchor-cleared9 open agp8
+as_agent cleared9 anchor-cleared9 open agc8 --dispatched-by agp8
+as_agent cleared9 anchor-cleared9 defers agc8 --to session:agp8
+clears fresh9 "$PROCESS2.9"
+as_agent fresh9 anchor-fresh9 answers agp8 agc8 "$Q"
+prints "a workflow it opened, answered after a clear" agc8 "$Q" ""
+
+# A refused answer to one question doesn't hide the good one to another.
+as_agent own anchor-own open agtwo
+as_agent own anchor-own defers agtwo
+as_agent own anchor-own answers anchor-boss agtwo "$Q"
+raise agtwo --content "$T/q.json" --attempt "$A" --state deferral_approval:1
+as_agent boss anchor-boss answers anchor-boss agtwo "$Q"
+as_agent own anchor-own judged "a second question's answer by the dispatcher, after the run answered the first itself" 0 agtwo anchor-boss
 
 # --- names and links that don't show what they seem to --------------------------------
 

@@ -408,7 +408,7 @@ attempt for the deferral cites such an answer, or a settle whose basis holds a
 verified person's answer; whether that answer speaks to this deferral is the
 settling session's judgment, and the gate checks only what the settle rests
 on. An answer the run gave itself, one given in a session it continues, in an
-anchor that holds it or in any anchor by its own agent session, and an answer
+anchor that holds it or anywhere by its own agent session, and an answer
 to a question some other session raised approve nothing.
 `scripts/decide-first-gate.sh`'s header says whose answers count. The run first
 submits `approval_decision: needs_answer`, which takes it to `decide_first` (see
