@@ -699,6 +699,29 @@ fn an_incomplete_read_never_goes_past_the_link() {
 }
 
 #[test]
+fn a_link_list_that_is_not_a_list_of_keys_never_goes_past_the_link() {
+    let s = linked_to_a_seat();
+    s.write("context-list/manager", r#"{"keys": []}"#);
+    assert!(stops(&s, 1).contains("links could not be read"));
+}
+
+#[test]
+fn the_refusals_advice_holds_for_an_outside_scope_question() {
+    let s = linked_to_a_seat();
+    anchor_origin(&s, json!({"state": "none"}));
+    let outside = ["--ground", "outside-scope", "--attempt", "000000000001"];
+    let j = refused(&s, &outside, "to");
+    // The owner takes no outside-scope question, so the message says to
+    // change the ground too, and doing both goes through.
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("--to person:owner, with a --ground other than outside-scope"),
+        "{msg}"
+    );
+    stops(&s, 1);
+}
+
+#[test]
 fn two_holding_anchors_are_taken_only_when_they_name_one_dispatcher() {
     for (second, to) in [
         (ABOVE, Some(format!("anchor:{ABOVE}"))),

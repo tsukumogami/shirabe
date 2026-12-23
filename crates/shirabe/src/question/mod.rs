@@ -1240,7 +1240,7 @@ fn dispatcher_walk(
         Instead::Raise => format!(
             "give --to session:<name> naming a live session that can answer it, or --to person:{OWNER}"
         ),
-        Instead::PassUp => format!("give --to person:{OWNER}"),
+        Instead::PassUp => owner_instead(),
     };
     Err(Failure::refused(
         "to",
@@ -1310,7 +1310,8 @@ fn pass_up_recipient(session: &str) -> Result<String, Failure> {
         Failure::refused(
             "to",
             format!(
-                "the recipient {named} resolves to no koto session or anchor: koto holds none named {unheld}, and {why}; nothing was recorded: give --to person:{OWNER}"
+                "the recipient {named} resolves to no koto session or anchor: koto holds none named {unheld}, and {why}; nothing was recorded: {}",
+                owner_instead()
             ),
         )
         .with("recipient", json!(named))
@@ -1359,6 +1360,15 @@ fn pass_up_recipient(session: &str) -> Result<String, Failure> {
             "the dispatcher found past it, {found}, is not one koto holds either"
         ))),
     }
+}
+
+/// What a refused pass-up can give instead. The owner is the one other
+/// recipient it takes, and not on every ground.
+fn owner_instead() -> String {
+    format!(
+        "give --to person:{OWNER}, with a --ground other than {}, which goes only to a coordinator",
+        ladder::OUTSIDE_SCOPE
+    )
 }
 
 /// Why [`holding_dispatcher`] found none: a failed read, or what it read.
