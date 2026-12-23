@@ -500,14 +500,16 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   dispatched the worker (the identity kept on the row, in `coord/unit_dispatches/` or a
   leg key's dispatch id); the unit has ended (`lib_ended`); no session of the worker is
   running (Claude Code's job list and each job's `state.json`); the archive matches its
-  manifest. A worker niwa still lists, whose job has finished, has its run cancelled:
+  manifest. With a run still going, niwa isn't asked for that dispatch either. A worker niwa still lists, whose job has finished, has its run cancelled:
   niwa's listing says the instance exists, not that its session is live
 - [ ] The manifest's line for the run's own copy, under `koto/<run>/`, is read for each run:
   one without it isn't cancelled, and the others are
 - [ ] With two runs still going and only one of them in the manifest, that one is cancelled
   and the other gets `Run not cancelled:` with the archive as the reason
 - [ ] `wj_jobs_clear` returns 2, not 0, for a job's `state.json` it can't read and for a jobs
-  directory that is missing or can't be listed, one case each. Nothing is cancelled then
+  directory that is missing or can't be listed, one case each. Nothing is cancelled then.
+  The change is in the scan it shares with `wj_jobs_finished`, whose case with no jobs
+  directory goes from 1 to 2. A suite whose fixture has no jobs directory gets an empty one
 - [ ] With no dispatch id kept and no run going, that dispatch is archived and niwa is
   asked. With no dispatch id and a run still going, nothing is cancelled, niwa isn't asked,
   and that dispatch's part ends as one whose facts couldn't be read
@@ -568,7 +570,7 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 - [ ] `SKILL.md`'s rule, the loop reference and the template's passage each state the
   exception and keep the rest. The copies in the scope and deliver skills are unchanged
 - [ ] `SKILL.md` stays under its ceiling. It renders 8870 bytes on main today and
-  `entry-ceiling_test.sh` allows 8873, read from main, so this pull request can't raise it.
+  `entry-ceiling_test.sh` allows 8873, and this issue doesn't raise it.
   The exception needs about 130 bytes. To make room, the last sentence of the Director's
   alignment duties goes, the one from "Hold a diverging head until a new head is called" to
   "name each follow-up and relayed lift in your next report" (about 135 bytes).
@@ -588,7 +590,7 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
 
 **Type**: code
 
-**Files**: `scripts/assert-koto-floor.sh`, `crates/shirabe/src/question/koto.rs`, `crates/shirabe/tests/fixtures/question/koto-standin.sh`, `crates/shirabe/tests/question_support/mod.rs`, `crates/shirabe/tests/question_fleet.rs`, `crates/shirabe/tests/question_cli.rs`, `crates/shirabe/tests/question_lifecycle.rs`, `crates/shirabe/tests/question_session.rs`, `crates/shirabe/tests/question_content.rs`, `crates/shirabe/tests/question_slow_reads.rs`, `crates/shirabe/tests/question_typed_answer.rs`, `skills/deliver/requires.tsv`, `references/skill-session-convention.md`, `docs/guides/execute-friction.md`, `docs/guides/question-commands.md`, `skills/decision/scripts/undecided-result_test.sh`, `skills/coordinate/scripts/question-ladder_engine_test.sh`, `skills/work-on/scripts/record-choice_test.sh`, `skills/work-on/scripts/decide-first-gate_test.sh`, `skills/work-on/scripts/decide-first-routes_test.sh`, `skills/coordinate/scripts/worker-join_test.sh`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `scripts/assert-koto-floor.sh`, `crates/shirabe/src/question/koto.rs`, `crates/shirabe/tests/fixtures/question/koto-standin.sh`, `crates/shirabe/tests/question_support/mod.rs`, `crates/shirabe/tests/question_fleet.rs`, `crates/shirabe/tests/question_cli.rs`, `crates/shirabe/tests/question_lifecycle.rs`, `crates/shirabe/tests/question_session.rs`, `crates/shirabe/tests/question_content.rs`, `crates/shirabe/tests/question_slow_reads.rs`, `crates/shirabe/tests/question_typed_answer.rs`, `skills/deliver/requires.tsv`, `references/skill-session-convention.md`, `docs/guides/execute-friction.md`, `docs/guides/question-commands.md`, `skills/decision/scripts/undecided-result_test.sh`, `skills/coordinate/scripts/question-ladder_engine_test.sh`, `skills/work-on/scripts/record-choice_test.sh`, `skills/work-on/scripts/decide-first-gate_test.sh`, `skills/work-on/scripts/decide-first-routes_test.sh`, `skills/coordinate/scripts/worker-join_test.sh`, `skills/coordinate/scripts/handover-deadline_engine_test.sh`, `skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh`, `skills/coordinate/scripts/testdata/takeover-flags.sh`, `scripts/ci/declared-skips.tsv`, `.tsuku.toml`, `README.md`, `.github/workflows/build-and-test.yml`, `scripts/ci/koto-contract.sh`, `scripts/skill-session-koto-contract_test.sh`, `skills/work-on/scripts/probe-routes_test.sh`, `references/koto-session-retention.md`, `skills/scope/requires.tsv`, `skills/execute/requires.tsv`, `skills/work-on/requires.tsv`, `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/archive-common.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/teardown-handoff.sh`, `skills/coordinate/scripts/worker-join.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/wait-target.sh`, `skills/coordinate/SKILL.md`, `skills/coordinate/requires.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 8: test(coordinate): one ended unit goes from its last prompt to an empty instance
 
@@ -758,8 +760,9 @@ issue here makes more units end.
   test when it is called with it
 - [ ] For a landed unit whose worker's clone, on the unit's own branch, holds an untracked
   file the record doesn't name, the pass ends `kept` with exit 4: the file and the instance
-  are still there, and the `Teardown kept:` entry names the file. The same for a stash, and
-  for a commit on a branch whose pull request was closed unmerged
+  are still there, and the `Teardown kept:` entry names the file, which is read from the
+  held check's own `paths` in niwa's answer. The entry no longer speaks of accounting. The
+  same for a stash, and for a commit on a branch whose pull request was closed unmerged
 - [ ] The cases of `teardown-defect_test.sh` that expect a forced ask are turned round or
   go with what they test. "a fully accounted held unit is discarded and its row retired"
   becomes the case above. "an item with no reason keeps the unit" and "a question still
@@ -772,15 +775,16 @@ issue here makes more units end.
   `teardown-ask_test.sh` and `teardown-act_test.sh` go the same way
 - [ ] A held answer still gets one round of acts, and one more ask when an act did
   something. When none could (the act's exit 1), the pass ends `kept` (exit 4), not as a
-  defect; the act's exit 13 stays a defect and its exit 5 stays a pass to try again. The
+  defect; the act's exits 13 and 2 (an answer or workspace root it can't read) stay defects,
+  with a case for 2, and its exit 5 stays a pass to try again. The
   cases of `teardown-defect_test.sh` and `teardown-act_test.sh` where no act could run or
   succeed, and that expect exit 2 today, expect exit 4. A merged
   worker whose commits niwa finds on the default branch is removed with no act at all
 - [ ] `unit-files.sh` and `coord/unit_files/<topic>` stay, since the act that commits a
   held unit's own files reads that list
 - [ ] The teardown agent's charter, the `destroy` state's text in the coordinate template,
-  `MAINTAINING.md` and the current design of the teardown question no longer describe a
-  forced ask, and the rows for the removed code in `references/tool-diagnostic-discards.md`
+  `MAINTAINING.md` and the current designs of the teardown question, the teardown agent and
+  the dispatch path no longer describe a forced ask, and the rows for the removed code in `references/tool-diagnostic-discards.md`
   are gone. So are the comment in `unit-files.sh` that describes the scratch rule and
   `dc_bundle_name` in `dispatch-common.sh`, which loses its only caller
 
@@ -788,7 +792,7 @@ issue here makes more units end.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/unit-files.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/MAINTAINING.md`, `references/tool-diagnostic-discards.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`
+**Files**: `skills/coordinate/scripts/teardown-pass.sh`, `skills/coordinate/scripts/teardown-ask.sh`, `skills/coordinate/scripts/unit-files.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-ask_test.sh`, `skills/coordinate/scripts/teardown-act_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/teardown-agent.md`, `skills/coordinate/MAINTAINING.md`, `references/tool-diagnostic-discards.md`, `docs/designs/current/DESIGN-coordinator-teardown-question.md`, `docs/designs/current/DESIGN-coordinate-teardown-agent.md`, `docs/designs/current/DESIGN-coordinate-dispatch-path.md`
 
 ### Gate: load-survival-first-issues
 
@@ -800,7 +804,7 @@ issue here makes more units end.
 
 **Before**: Issue 4, Issue 5
 
-**Condition**: the code of issues 3 to 9 of the plan in tsukumogami/shirabe#2901 has merged to main, or that plan has been withdrawn. The pull request #2901 itself merges last and isn't waited for.
+**Condition**: the code of issues 3 to 9 of the plan in tsukumogami/shirabe#2901 has merged to main, or that plan has been withdrawn. The pull request #2901 itself merges last and isn't waited for. Issue 4 can be written earlier; its merge waits.
 
 ## Dependency Graph
 

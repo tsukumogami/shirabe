@@ -364,7 +364,8 @@ outcome it serves.
   branch as much as off it, and the manager's opinion that it is scratch
   changes nothing. What exists nowhere else is niwa's to tell, and what it
   clears without counting it as unique is under Known Limitations. Before its second ask the manager may save work to
-  GitHub: push commits, or commit and push a file the unit's record names.
+  GitHub: push commits, or commit and push changed tracked files and the files
+  the unit's record names.
   The instance stays on disk and its row stays in the record, marked as
   kept, until a later pass or niwa's own removal clears it.
 - **R19** (O5, O6;
@@ -798,14 +799,17 @@ if it has one, is left open.
     inside the clones as well as outside them, tracked files excepted;
   - files git ignores, unless the workspace sets ignored files to count as
     unique;
-  - build trees, and files niwa's own setup generated that nobody changed;
+  - build trees, files niwa's own setup generated that nobody changed, and
+    files niwa takes as its own by name or place;
   - the job's scratch directory, unless the workspace sets it to count as
     unique, a handoff brief may be in it, or niwa can't read the workspace's
     settings.
 
-  A path the workspace lists as unique is unique whatever else it matches, so
-  a worker's file that matters and falls in one of these has to be on that
-  list. Commits only a reflog still reaches go too, and niwa doesn't judge
+  A path that matches a pattern the workspace lists as unique is unique
+  whatever else it matches, so a worker's file that matters and falls in one
+  of these has to be on that list. Where niwa takes an ignored or disposable
+  directory whole, the pattern has to match the directory and not only a file
+  in it. Commits only a reflog still reaches go too, and niwa doesn't judge
   them at all. The question the manager asks niwa first, `niwa reap
   --verdict-only --json`, lists each path with its class and removes nothing,
   but the manager reads only what is held.

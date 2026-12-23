@@ -348,12 +348,13 @@ Key assumptions:
 The forced ask goes. `account_and_discard` and its scratch rule leave
 `teardown-pass.sh`, and `--discard-unpushed` with the arguments that served
 it leaves `teardown-ask.sh`. A held answer still gets one round of acts,
-since the acts only save work: they push commits, or commit
-and push a file the unit's record names. When one of them did something, niwa
+since the acts only save work or let go of it: they push commits, commit and
+push changed tracked files and the files the unit's record names, try a
+release, or stop the unit's own session. When one of them did something, niwa
 is asked once more. When none could, as for a stash or a file nobody
 recorded (the act's exit 1), the pass ends `kept` at once, where today it ends
 as a defect. The act's exit 13, a lineage that doesn't match, stays a defect,
-and its exit 5, a clone that can't be read, stays a pass to try again.
+and so does its exit 2, an answer or a workspace root it can't read. Its exit 5, a clone that can't be read, stays a pass to try again.
 Whatever niwa holds after that is kept and reported. With no forced ask there is nothing left to bundle or to
 account for, so the archive's `bundles/` and `coord/teardown_judgment.json`
 are no longer written.
@@ -373,8 +374,8 @@ These things still go when an instance is removed, each for a stated reason:
 |---|---|
 | commits whose changes are on the default branch | niwa compared the content with GitHub's current default branch |
 | commits on a branch GitHub has now, with an open pull request or none | niwa read the branch from GitHub, and nothing there is about to delete it |
-| commits a release names | a person made the release, and niwa checked that a merged pull request's head holds them |
-| the job files | the pass copied them to the archive first and checked its manifest. The transcript and the koto sessions stay where they are, and are archived too |
+| commits a release names | a person made the release. niwa checked that a merged pull request's head holds them, unless the person recorded it as unchecked |
+| the job files: `state.json`, `timeline.jsonl` and the job's `tmp/` | the pass copied them to the archive first and checked its manifest. The transcript and the koto sessions stay where they are, and are archived too |
 | build trees in the job's `tmp/` (cargo targets, `node_modules`) | they can be built again, and the archive's `SKIPPED` lists each |
 
 A commit on a branch whose pull request was closed unmerged isn't in the
@@ -392,14 +393,19 @@ because niwa's rule doesn't count them as unique:
   `info/exclude`, unless the workspace sets `ignored_files = "unique"`;
 - build trees in a clone: a directory the workspace declares as one, or an
   ignored directory with a `CACHEDIR.TAG`, whatever `ignored_files` says;
-- files niwa's own setup generated that nobody has changed since;
+- files niwa's own setup generated that nobody has changed since, and the ones
+  niwa takes as its own by name or place, such as its entries under `.niwa/`;
 - the job's scratch directory, unless the workspace sets
   `job_scratch = "unique"`, a handoff brief may be in it, or niwa can't read
   the workspace's settings;
 - commits only a reflog still reaches, as after an amend or a reset. niwa
   doesn't judge these, so they have no class.
 
-A pattern the workspace lists as unique wins over all of these. A tracked file
+A pattern the workspace lists as unique wins over the class a path would
+otherwise get. It has to match the path niwa looks at, and niwa takes some
+directories whole: with `notes/` ignored in a clone, or disposable outside
+one, `notes/` or `notes/**` keeps it and `notes/plan.md` doesn't. No pattern
+keeps a commit only a reflog reaches. A tracked file
 with changes, a stash, and a read of a clone that fails each keep the instance.
 
 The pass already gets the rest and doesn't read it. Its first question to niwa
@@ -910,7 +916,8 @@ first cancel:
 | this run dispatched that worker | the identity on the unit's holding row, or in `coord/unit_dispatches/<topic>.json`, or a leg key's dispatch id as above. While niwa lists the instance, its dispatch id must be the kept one |
 | the unit has ended | `lib_ended` on the row, read again |
 | the worker's session isn't running | Claude Code's job list and each job's `state.json`, in two reads: `wj_jobs_clear` in `worker-join.sh` for the jobs paired with that worker, and the pass's own look through the same list for any job whose directory is in the instance |
-| the archive is complete and holds this run | `archive_check`: the `MANIFEST` matches `MANIFEST.sha256`, and every file in it is there at its recorded size. And the `MANIFEST` has a line for the run's own copy, under `koto/<run>/` |
+| the archive is complete | `archive_check`: the `MANIFEST` matches `MANIFEST.sha256`, and every file in it is there at its recorded size |
+| the archive holds this run | the `MANIFEST` has a line for the run's own copy, under `koto/<run>/` |
 
 `archive_check` alone proves only that the files the manifest lists are there.
 An archive that never copied the run passes it. So the last fact is read for
@@ -923,7 +930,9 @@ A job state that can't be read is unknown, never clear. Today
 errors are dropped, and it returns 0 when there is no jobs directory. Now a
 `state.json` it can't read, or a jobs directory that is missing or can't be
 listed, makes it return 2. Its callers (this pass, the handoff seal and the
-reconcile check) already take a 2 as a read that failed.
+reconcile check) already take a 2 as a read that failed. The change is in the
+scan it shares with `wj_jobs_finished`, which then returns 2 there as well,
+where it returns 1 today; that function's callers treat the two alike.
 
 niwa's listing isn't a source for the third. Its rows say an instance
 exists. Two fields say something about whether the session runs, and neither
@@ -936,10 +945,11 @@ object. `state` tells only an instance half made, being made or half removed.
 A listed instance is therefore no sign of a live worker. There is no log of dispatches to read for the first either; the kept
 identity is the only trace.
 
-A fact that is missing or can't be read cancels nothing and ends that
-dispatch's part of the pass the way an unreadable listing ends the pass
+One of the first four facts that is false, missing or can't be read cancels
+nothing and ends that dispatch's part of the pass, with niwa not asked, the way
+an unreadable listing ends the pass
 today. So does a session listing that fails as a whole, whatever else is
-known. A missing fact does so only when there is a run to cancel. A missing
+known. A fact does so only when there is a run to cancel. A missing
 dispatch id is the case that matters: the
 first fact can't hold without one. When koto lists no running run in the
 instance, there is nothing to cancel, so the id isn't asked for and that
@@ -1364,7 +1374,7 @@ external content, adds a dependency, or sends data to a new service.
 
 **Cancelling the wrong run.** A cancel can't be undone. The cancel step
 takes no run name from any message, report or agent. It works from koto's
-own listing and the four facts Key Interfaces lists, read just before the
+own listing and the five facts Key Interfaces lists, read just before the
 first cancel, and a fact it can't read cancels nothing. The removing
 form is never used, so the log survives a mistake. A run a person or another
 session opened by hand inside that instance is cancelled too, even when niwa
@@ -1511,7 +1521,7 @@ goes with the instance.
   diagrams can leave out the edges to `unit_ended` and say so in one line.
 - The wait is spent at the hub, so other units go on.
 - The older worker's case ends by itself once those workers finish.
-- The cancel is limited by the four facts in Key Interfaces, all checked
+- The cancel is limited by the five facts in Key Interfaces, all checked
   inside the script just before it acts.
 - `unit-due.sh` reads niwa once per visit and GitHub only for rows with an
   open pull request, through the step's read cache.
