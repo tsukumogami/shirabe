@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A coordinate manager records a unit as ended and then leaves its worker's
   koto run unfinished, because nothing in the skill closes it. A cancel made
@@ -22,7 +22,7 @@ upstream: docs/briefs/BRIEF-cf2-close-worker-run-scoping.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
