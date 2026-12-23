@@ -5423,7 +5423,8 @@ the brief input's what-was-learned says so, names the pause from
 ready report again when the resume line arrives and not before. Put
 `report_only: true` in that brief input: the script moves a leg-bound worker
 of any entry point to the message path, so its report comes back by message
-with no fix round. A re-brief for a fix while its unit is paused leaves
+with no fix round. The stored brief input keeps the field, so delete it before
+any later re-brief for a fix. A re-brief for a fix while its unit is paused leaves
 `report_only` out and is sent as any fix is, with its message saying the fix
 starts at the resume.
 
@@ -5457,13 +5458,14 @@ message the worker that brief. The new request names the session bound to the
 spent leg as its owner, and `fix-round.sh` refuses a round of any other worker's
 run onto it. A brief input with `report_only: true` asks for a report and no
 change, so the script moves even a /work-on worker to the message path, as
-below, rather than re-legging it. The fixed result comes back on the new leg, so
+below, rather than re-legging it. A later re-brief of that worker for a fix,
+without the field, re-legs it as above. The fixed result comes back on the new leg, so
 `wait` passes on it through `wait_leg` and the land step reads the round from
 the session bound to it. Any other leg-bound worker has no way to bind a new
 leg once its run ended, so the script moves its holding to the message path,
 abandons the spent request and stamps the leg's key so the land step still
-reads the round from the session bound to it; a worker already on the message
-path stays there. Both print `brief=` alone; message the worker that brief.
+reads the round from the session bound to it; any other worker already on the
+message path stays there. Both print `brief=` alone; message the worker that brief.
 A leg whose waiting run's question was answered is re-legged whatever its
 entry point, since its run is still waiting rather than finished: the script
 runs the unit's entry point again on a new leg, renders the brief with

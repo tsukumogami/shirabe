@@ -117,7 +117,8 @@ request or sending its ready report again after a pause. `dispatch-worker.sh
 does every other entry point's worker, rather than re-legging it, so the
 worker sends a message instead of running a fix round. Anything but `true` or
 absent is refused. The script deletes it before rendering, so no brief shows
-it.
+it, but the stored input keeps it: delete it there before a later re-brief for
+a fix, which then re-legs the /work-on worker.
 
 `unseen_answers`, on a coordinate brief only, lists the owner answers in
 effect at or below the run that no decision in it cites yet, as

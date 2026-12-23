@@ -313,12 +313,14 @@
 # change (name the pull request, send the ready report again after a pause),
 # so a /work-on worker isn't re-legged for it: it moves to the message path
 # as below. The field is true or absent; anything else is refused (exit 1).
+# A later re-brief of that worker for a fix re-legs it, from the leg the
+# report-only one moved it off (dispatch-common.sh dc_rebriefed_leg).
 # Any other leg-bound worker has no way to bind a new leg after its run
 # ends, so it moves to the message path (its spent request is abandoned) and
 # its `dispatched` date is updated; the leg's key keeps the session bound to
 # it, stamped `rebriefed`, so the land step still reads the round the worker
 # records there (stamp_rebriefed). A worker already on the message path stays
-# there. Either way the script prints brief= alone. The coordinator then
+# there, unless it is that /work-on one. The script then prints brief= alone. The coordinator then
 # sends the worker a message pointing at the brief. A held coordinate lane's re-brief
 # carries no --role, since it isn't a new dispatch: the lane continues the
 # role its record holds, so a plain re-brief never undoes a change. Its
@@ -1733,7 +1735,8 @@ EOF
     # the request's own inputs as owner_run. koto compares only a leg's
     # inputs against the binding session's variables, so this refuses no
     # bind by itself: work-on's fix-round.sh reads it and refuses a round of
-    # any other run (wrong-owner, shirabe#2731).
+    # any other run (wrong-owner, shirabe#2731). A session opened on the leg
+    # with the plain invocation isn't checked: only a round is.
     data=$(jq -nc --arg leg "$leg" --arg t "$templates" --argjson in "$inputs" --arg owner "${LEG_OWNER:-}" \
         '{legs: [{name: $leg, role: $leg, template: ($t | split(",") | if length == 1 then .[0] else . end), inputs: $in}]}
          + (if $owner == "" then {} else {inputs: {owner_run: $owner}} end)')
@@ -2499,12 +2502,32 @@ if [ "$REBRIEF" = 1 ]; then
     # A re-brief with report_only asks for a report, not a change (name the
     # pull request, send the ready report again after a pause), so it takes
     # no fix round: the worker goes to the message path below, as any other
-    # entry point's does (shirabe#2731). The new leg names its owner: the
-    # session koto bound to the spent leg, the worker's run or its last
-    # round, as owner_run (open_leg), which fix-round.sh checks. A spent leg
-    # with no bound session leaves the new one unowned, as before.
-    if [ "$ROW_RP" != message ] && [ -n "$ROW_RP" ] && [ "$REPORT_ONLY" != true ] &&
-        [ "$(jq -r '.entry_point // "" | strings | ltrimstr("/shirabe:")' "$WORK/rebrief.json")" = work-on ]; then
+    # entry point's does (shirabe#2731). A fix asked of that worker later
+    # still needs a leg: its round is a new session, and the land step would
+    # otherwise read the review round of the run the stamped key names, not
+    # the fix's. So the row takes back, in memory, the leg the report-only
+    # re-brief moved it off, and is re-legged from that one. The new leg
+    # names its owner: the session koto bound to the spent leg, the worker's
+    # run or its last round, as owner_run (open_leg), which fix-round.sh
+    # checks. The session comes from the request, else from the leg's key. A
+    # spent leg with neither leaves the new one unowned, and stderr says so.
+    WORK_ON_FIX=""
+    [ "$REPORT_ONLY" != true ] &&
+        [ "$(jq -r '.entry_point // "" | strings | ltrimstr("/shirabe:")' "$WORK/rebrief.json")" = work-on ] &&
+        WORK_ON_FIX=1
+    if [ -n "$WORK_ON_FIX" ] && [ "$ROW_RP" = message ]; then
+        STAMPED=$(dc_rebriefed_leg "$SESSION" "$TOPIC")
+        case "$?" in
+            0)
+                ROW_RP=$(jq -r '"\(.request):\(.leg)"' <<<"$STAMPED") &&
+                    ROW=$(jq -c --arg rp "$(dc_rp_to_row "$ROW_RP")" '.return_path = $rp' <<<"$ROW") ||
+                    die 2 "cannot read the leg $TOPIC was moved off"
+                ;;
+            1) ;;
+            *) die 2 "cannot tell whether $TOPIC was moved off a leg: nothing re-briefed" ;;
+        esac
+    fi
+    if [ -n "$WORK_ON_FIX" ] && [ "$ROW_RP" != message ] && [ -n "$ROW_RP" ]; then
         jq '.fix_round = true' "$WORK/rebrief.json" >"$WORK/rebrief-fix.json" ||
             die 2 "cannot build the re-brief input"
         LEG_OWNER=""
@@ -2512,7 +2535,12 @@ if [ "$REBRIEF" = 1 ]; then
             LEG_OWNER=$(jq -r --arg l "${ROW_RP#*:}" '(.request // .) | .legs[$l].bound_child // "" | strings' <<<"$VIEW") ||
                 LEG_OWNER=""
         fi
+        if [ -z "$LEG_OWNER" ] && SPENT_KEY=$(dc_leg_get "$SESSION" "${ROW_RP%%:*}" "${ROW_RP#*:}"); then
+            LEG_OWNER=$(dc_leg_field "$SPENT_KEY" child) || LEG_OWNER=""
+        fi
         [[ $LEG_OWNER =~ ^[A-Za-z0-9._-]+$ ]] || LEG_OWNER=""
+        [ -n "$LEG_OWNER" ] ||
+            printf '%s: no session is known for the spent leg %s: the new leg for %s names no owner\n' "$PROG" "$ROW_RP" "$TOPIC" >&2
         rebind "$WORK/rebrief-fix.json" "$TOPIC was re-briefed for a fix and reports on a new leg" \
             '.return_path = $rp | .dispatched = $d' no
     fi

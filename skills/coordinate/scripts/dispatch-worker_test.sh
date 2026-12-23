@@ -1932,6 +1932,23 @@ lacks "rebrief, report only: the field itself is not rendered" "$B" "report_only
 has "rebrief, report only: the worker gets the report step" "$B" 'render-result.sh" --session <your session> --dispatcher coord`'
 eq  "rebrief, report only: the spent key keeps the bound session, stamped" "issue_12 yes" \
     "$(jq -r '"\(.child) \(if (.rebriefed // "") != "" then "yes" else "no" end)"' "$ST/ctx/legs/req_1/work-on")"
+# The same worker is then asked for a fix. Its round is a new session, so it
+# gets a new leg again, owned by the session the spent key keeps, and the land
+# step reads the round bound to that leg, not the one the stamped key names.
+printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c 'del(.report_only)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+jq -c '.harness_id = "0c1d2e3f-0000-4000-8000-000000000001"' "$ST/ctx/legs/req_1/work-on" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_1/work-on"
+: >"$ST/calls.log"
+OUT=$(run --rebrief 2>"$T/ro.err"); RC=$?
+eq  "rebrief, a fix after report only: exit 0" 0 "$RC"
+LEG=$(sed -n 's/^leg=//p' <<<"$OUT")
+has "rebrief, a fix after report only: a new leg is opened" "$LEG" ":work-on"
+eq  "rebrief, a fix after report only: the holding returns on it" "leg $LEG" "$(row return_path)"
+CREATE=$(grep '^koto request create' "$ST/calls.log" | sed 's/.*--with-data //; s/ --requested-by .*//')
+eq  "rebrief, a fix after report only: owned by the moved worker's session" issue_12 "$(jq -r '.inputs.owner_run // ""' <<<"$CREATE" 2>/dev/null)"
+has "rebrief, a fix after report only: the brief names the fix round" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "fix-round.sh"
+eq  "rebrief, a fix after report only: the worker's identity follows" "0c1d2e3f-0000-4000-8000-000000000001" \
+    "$(jq -r '.harness_id // ""' "$ST/ctx/legs/${LEG%%:*}/work-on" 2>/dev/null)"
 for bad in false '"true"' 1 null; do
     reset "$INPUT_WORKON"
     run >/dev/null 2>&1

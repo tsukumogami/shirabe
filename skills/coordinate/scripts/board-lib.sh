@@ -456,49 +456,14 @@ bl_leg_round() {
 # something later replaced is never read: one dated before the holding's
 # <dispatched> date (the worker was dispatched again since), or one older
 # than the `opened` time of another leg key of the topic (a later leg
-# superseded it). The fields are read through dispatch-common.sh's
-# dc_leg_field. Returns 0 printed; 1 no stamped key in effect or no round
+# superseded it). dispatch-common.sh's dc_rebriefed_leg picks the key. Returns 0 printed; 1 no stamped key in effect or no round
 # there; 2 a read failed or the round couldn't be judged.
 bl_rebriefed_round() {
-    local s=$1 worker=$2 dispatched=$3 d=$4 keys k req leg key at opened child
-    local best="" bestat="" lastopened=""
-    keys=$("$KOTO" context list "$s" --prefix legs/ </dev/null 2>"$d/err") || {
-        echo "$PROG: $s's leg keys couldn't be listed: $(head -1 "$d/err")" >&2; return 2; }
-    keys=$(printf '%s' "$keys" | jq -r '.[]? | strings') || {
-        echo "$PROG: $s's leg key listing is not JSON" >&2; return 2; }
-    while IFS= read -r k; do
-        [ -n "$k" ] || continue
-        req=${k#legs/}
-        leg=${req#*/}
-        req=${req%%/*}
-        [[ $req =~ $DC_RE_REQ ]] && [[ $leg =~ $DC_RE_LEG ]] || continue
-        key=$(dc_leg_get "$s" "$req" "$leg")
-        case "$?" in
-            0) ;;
-            1) continue ;;
-            *) echo "$PROG: the leg key $k couldn't be read" >&2; return 2 ;;
-        esac
-        [ "$(printf '%s' "$key" | jq -r '.topic // "" | strings')" = "$worker" ] || continue
-        opened=$(dc_leg_field "$key" opened) && child=$(dc_leg_field "$key" child) &&
-            at=$(dc_leg_field "$key" rebriefed) || {
-            echo "$PROG: the leg key $k is malformed" >&2; return 2; }
-        if [ -n "$opened" ] && { [ -z "$lastopened" ] || [[ $opened > $lastopened ]]; }; then
-            lastopened=$opened
-        fi
-        [ -n "$at" ] && [ -n "$child" ] || continue
-        if [ -z "$best" ] || [[ $at > $bestat ]]; then
-            best=$key bestat=$at
-        fi
-    done <<EOF
-$keys
-EOF
-    [ -n "$best" ] || return 1
+    local s=$1 worker=$2 dispatched=$3 d=$4 best at child
+    best=$(dc_rebriefed_leg "$s" "$worker") || return
     # Stale: dated before the holding's latest dispatch.
-    if [ -n "$dispatched" ] && [[ ${bestat:0:10} < $dispatched ]]; then
-        return 1
-    fi
-    # Superseded: another leg of the topic opened after the stamp.
-    if [ -n "$lastopened" ] && [[ $lastopened > $bestat ]]; then
+    at=$(dc_leg_field "$best" rebriefed) || return 2
+    if [ -n "$dispatched" ] && [[ ${at:0:10} < $dispatched ]]; then
         return 1
     fi
     child=$(dc_leg_field "$best" child) || return 2
