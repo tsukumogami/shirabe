@@ -314,8 +314,11 @@ queues nothing for its own. When the pass recorded a cause on this visit,
 `coord/teardown_defect/<instance>.json`, and otherwise uses the cause it
 works out itself. Its own entry and the item are both keyed by the cause it
 used, so a second, different defect gets its own. That file holds a key and a
-fingerprint today. It gains the reason and the pass's id, and the pass writes
-it for a clone it couldn't read three times too. `report-item.sh add` addresses
+fingerprint today. It gains the reason and the visit's sealed handoff
+verdict, which `teardown-defect.sh` can read too, so it can tell this
+visit's cause from an old one. The pass also writes the file for a clone it
+couldn't read three times. When several dispatches fail in one pass, the item
+names the first, and the record has an entry for each. `report-item.sh add` addresses
 the item to the escalation target, and adds nothing for a repeat of the same
 kind, step and target.
 
@@ -629,7 +632,8 @@ after fixing what a defect named.
 | the manager answers `kept` at `teardown` | `kept` | one, with its reason | the worker goes from alive to not alive |
 
 `coord/teardown_retry/<unit>.json`, which holds the could-not-check count
-today, also holds the time of the last attempt and of the last stop.
+today, also holds the time of the last attempt and of the last stop, and
+whether the worker was alive at the last attempt.
 `teardown-ask.sh` and `teardown-pass.sh` write the first, and
 `teardown-handoff.sh` the second when it seals a stopped worker.
 
@@ -656,8 +660,9 @@ first cancel:
 - niwa lists no live session for the worker, and Claude Code no live job;
 - the archive's `MANIFEST` is complete.
 
-A fact that is missing or can't be read cancels nothing and ends the pass
-the way an unreadable listing does today. When the facts hold, it goes
+A fact that is missing or can't be read cancels nothing and ends that
+dispatch's part of the pass the way an unreadable listing ends the pass
+today. When the facts hold, it goes
 children first:
 
 1. abandon the unit's request, if it is open (koto exits 2 on one already
