@@ -22,7 +22,10 @@
 #     `pr edit --body-file` stores the body (edited-body) and sets it in
 #     pr.json, `pr ready` clears isDraft, `api <path>` prints
 #     api/<path with / ? & = as _>.json (missing: HTTP 404, exit 1; a .fail
-#     twin: exit 1). Every call is logged to $FAKE_GH/calls.
+#     twin: exit 1; a .reply twin: that text, headers and body as GitHub sent
+#     them, exit 1). With --include a good answer carries its headers, as gh's
+#     does. pr.fail refuses `pr view` with its text. Every call is logged to
+#     $FAKE_GH/calls.
 #   - clock: SHIRABE_ROUTE_NOW on each call.
 #
 # Usage: verification-route_test.sh
@@ -79,6 +82,7 @@ cat > "$WORKDIR/bin/gh" <<'EOF'
 printf '%s\n' "$*" >> "$FAKE_GH/calls"
 case "${1-} ${2-}" in
     "pr view")
+        [ ! -s "$FAKE_GH/pr.fail" ] || { cat "$FAKE_GH/pr.fail" >&2; exit 1; }
         [ ! -e "$FAKE_GH/pr.fail" ] || { echo "gh: could not read the pull request" >&2; exit 1; }
         [ -f "$FAKE_GH/pr.json" ] || { echo "no pull requests found for branch" >&2; exit 1; }
         cat "$FAKE_GH/pr.json" ;;
@@ -93,7 +97,9 @@ case "${1-} ${2-}" in
     api\ *)
         name=$(printf '%s' "$2" | tr '/?&=' '____')
         [ ! -e "$FAKE_GH/api/$name.fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+        [ ! -e "$FAKE_GH/api/$name.reply" ] || { cat "$FAKE_GH/api/$name.reply"; echo "gh: refused" >&2; exit 1; }
         [ -f "$FAKE_GH/api/$name.json" ] || { echo "gh: HTTP 404: Not Found ($2)" >&2; exit 1; }
+        case " $* " in *" --include "*) printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nX-Ratelimit-Remaining: 4000\r\n\r\n' ;; esac
         cat "$FAKE_GH/api/$name.json" ;;
     *) echo "gh stand-in: unexpected call: $*" >&2; exit 9 ;;
 esac
@@ -553,6 +559,7 @@ gh_reset() {
     local body
     rm -rf "$FAKE_GH"
     mkdir -p "$FAKE_GH/api"
+    rm -f "$KOTO_STUB_STORE/$1/hosted_read_wait"
     set_key "$1" "$RECORD"
     body="Summary of the change.
 
@@ -747,6 +754,199 @@ runs_page "$HEAD_SHA" 1 "[$(run_obj 530 9 1 completed failure)]"
 jobs_at 530 1 "[$(job_obj completed failure)]"
 read_at 30 s-read2
 expect "--read: two refusing jobs are both named" 1 "check check-skill:coordinate, job $JOB" "check check-skill:plan, job $JOB"
+
+# --- one read per run, a pace of minutes, and a refusal waited out ------------------------
+
+# gh_calls [<pattern>]: how many calls the stand-in logged since the last
+# clear_calls, or how many of them match <pattern>.
+gh_calls() { if [ -f "$FAKE_GH/calls" ]; then grep -c -- "${1:-.}" "$FAKE_GH/calls"; else echo 0; fi; }
+clear_calls() { rm -f "$FAKE_GH/calls"; }
+wait_of() { cat "$KOTO_STUB_STORE/$1/hosted_read_wait" 2>/dev/null; }
+# calls_are <label> <pattern> <count>
+calls_are() {
+    local n
+    n=$(gh_calls "$2")
+    [ "$n" -eq "$3" ] && pass "$1" || fail "$1: $n calls match [$2], want $3: $(cat "$FAKE_GH/calls" 2>/dev/null)"
+}
+# refuse <api path> <status line> <body> [<header>]...: GitHub refuses that
+# path with those headers.
+refuse() {
+    local path=$1 status=$2 body=$3 h
+    shift 3
+    {
+        printf 'HTTP/2.0 %s\r\nContent-Type: application/json\r\n' "$status"
+        for h in "$@"; do printf '%s\r\n' "$h"; done
+        printf '\r\n%s\n' "$body"
+    } > "$FAKE_GH/api/$(api_name "$path").reply"
+}
+PRIMARY='{"message": "API rate limit exceeded for user ID 1."}'
+SECONDARY='{"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}'
+FORBIDDEN='{"message": "Resource not accessible by integration"}'
+
+echo "--- one read per run"
+RECORD=$(key_of s-read2)
+gh_reset s-read2
+runs_page "$HEAD_SHA" 1 "[$(run_obj 540 9 1 completed success)]"
+jobs_at 540 1 "[$(job_obj completed success)]"
+run_file "$(run_obj 540 9 1 completed success)"
+read_at 30 s-read2
+expect "--read: two jobs in one workflow, both concluded success (0)" 0
+calls_are "--read: two jobs in one workflow cost one listing of the head's runs" 'runs?head_sha=' 1
+calls_are "--read: two jobs in one workflow cost one listing of that run's jobs" 'runs/540/attempts/1/jobs' 1
+clear_calls
+route --settled --session s-read2
+expect "--settled: two jobs in one workflow, re-read and settled (0)" 0
+calls_are "--settled: two jobs in one workflow cost one read of the run" 'actions/runs/540 ' 1
+calls_are "--settled: two jobs in one workflow cost one listing of its jobs" 'runs/540/attempts/1/jobs' 1
+clear_calls
+route --settled --session s-read2
+calls_are "--settled: a second call reads the run again rather than trusting the first" 'actions/runs/540 ' 1
+
+echo "--- the pace of the wait"
+RECORD=$(jq -c '.checks[].jobs[] |= (.run_id = null | .conclusion = null | .attempt = null)' <<<"$(key_of s-read)")
+UNFILLED=$RECORD
+# pending_read: run 550 in progress, read once at 30 minutes.
+pending_read() {
+    RECORD=$UNFILLED
+    gh_reset s-read
+    runs_page "$HEAD_SHA" 1 "[$(run_obj 550 9 1 in_progress '')]"
+    jobs_at 550 1 "[$(job_obj in_progress '')]"
+    read_at "${1:-30}"
+}
+pending_read
+expect "--read: a pending job waits (75)" 75
+clear_calls
+read_at 33
+expect "--read: a second read three minutes later waits on the saved one, and says how old it is (75)" 75 "waiting on check-skill:coordinate/$JOB" "3 minutes ago"
+calls_are "--read: the saved read costs no call" . 0
+jobs_at 550 1 "[$(job_obj completed success)]"
+read_at 35
+expect "--read: five minutes after the last read it reads again (0)" 0
+[ -z "$(wait_of s-read)" ] && pass "--read: a settled read leaves no saved wait" || fail "--read: a settled read left $(wait_of s-read)"
+pending_read
+jq -c '.head = "2222222222222222222222222222222222222222"' <<<"$(wait_of s-read)" > "$WORKDIR/w" && cp "$WORKDIR/w" "$KOTO_STUB_STORE/s-read/hosted_read_wait"
+clear_calls
+read_at 31
+calls_are "--read: a read saved at another head is not used" 'runs?head_sha=' 1
+pending_read 118
+clear_calls
+read_at 121
+expect "--read: past 120 minutes a saved read doesn't decide; a fresh one does (3)" 3
+calls_are "--read: the read past 120 minutes is a fresh one" 'runs?head_sha=' 1
+pending_read
+echo 'not json' > "$KOTO_STUB_STORE/s-read/hosted_read_wait"
+read_at 31
+expect "--read: a saved wait that isn't JSON is dropped and the jobs are read (75)" 75
+RECORD=$UNFILLED
+gh_reset s-read
+runs_page "$HEAD_SHA" 1 "[$(run_obj 550 9 1 in_progress '')]"
+jobs_at 550 1 "[$(job_obj in_progress '')]"
+SHIRABE_ROUTE_NOW=$((T0 + 1800)) route --read --dry-run --session s-read
+expect "--read --dry-run: pending (75)" 75
+[ -z "$(wait_of s-read)" ] && pass "--read --dry-run: saves no wait" || fail "--read --dry-run saved $(wait_of s-read)"
+
+echo "--- a refused call"
+# refused_setup: a fresh record whose job passed, for refuse to stand in front
+# of. Removing the refusal shows what was behind it.
+refused_setup() {
+    RECORD=$UNFILLED
+    gh_reset s-read
+    runs_page "$HEAD_SHA" 1 "[$(run_obj 560 9 1 completed success)]"
+    jobs_at 560 1 "[$(job_obj completed success)]"
+}
+RUNS_REPLY="$FAKE_GH/api/$(api_name "$(runs_path "$HEAD_SHA" 1)").reply"
+refused_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 55 * 60))"
+read_at 30
+expect "--read: the hourly quota used up is a wait, not a refused check (75)" 75 "GitHub refused the call" "no good read yet"
+[ "$(key_of s-read)" = "$UNFILLED" ] && pass "--read: a refused call leaves the record as it was" || fail "--read: a refused call changed the record: $(key_of s-read)"
+rm -f "$RUNS_REPLY"
+clear_calls
+read_at 54
+expect "--read: before the time x-ratelimit-reset names, still waiting (75)" 75
+calls_are "--read: no call is made before the time x-ratelimit-reset names" . 0
+read_at 56
+expect "--read: after that time it reads, and the jobs settle (0)" 0
+
+refused_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "429 Too Many Requests" "$SECONDARY" "Retry-After: 900"
+read_at 30
+expect "--read: a 429 with retry-after is a wait (75)" 75
+rm -f "$RUNS_REPLY"
+clear_calls
+read_at 44
+calls_are "--read: no call is made before retry-after has passed" . 0
+read_at 46
+expect "--read: after retry-after it reads (0)" 0
+
+refused_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$SECONDARY" "X-Ratelimit-Remaining: 4000"
+read_at 30
+expect "--read: a secondary refusal that names no time is a wait (75)" 75
+W1=$(wait_of s-read | jq '.until - .refused_at')
+read_at 36
+W2=$(wait_of s-read | jq '.until - .refused_at')
+read_at 47
+W3=$(wait_of s-read | jq '.until - .refused_at')
+expect "--read: three such refusals in a row still wait (75)" 75
+[ "$W1 $W2 $W3" = "300 600 1200" ] && pass "--read: with no time named, the wait grows with each refusal in a row (300, 600, 1200 s)" \
+    || fail "--read: the waits were [$W1 $W2 $W3], want 300 600 1200"
+rm -f "$RUNS_REPLY"
+jobs_at 560 1 "[$(job_obj in_progress '')]"
+runs_page "$HEAD_SHA" 1 "[$(run_obj 560 9 1 in_progress '')]"
+read_at 68
+expect "--read: a good read after them, still pending (75)" 75 "waiting on"
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$SECONDARY"
+read_at 74
+expect "--read: a refusal says how old the last good read is (75)" 75 "6 minutes ago"
+[ "$(wait_of s-read | jq '.until - .refused_at')" = 300 ] && pass "--read: a good read starts the growing wait again" \
+    || fail "--read: after a good read the wait is $(wait_of s-read)"
+
+refused_setup
+refuse "repos/acme/widgets/actions/runs/560/attempts/1/jobs?per_page=100&page=1" "403 Forbidden" "$PRIMARY" "x-ratelimit-remaining: 0" "x-ratelimit-reset: $((T0 + 55 * 60))"
+read_at 30
+expect "--read: a refused jobs listing is a wait too (75)" 75 "GitHub refused the call"
+refused_setup
+echo "GraphQL: API rate limit already exceeded for user ID 1." > "$FAKE_GH/pr.fail"
+read_at 30
+expect "--read: a gh pr view refused for quota is a wait (75)" 75 "GitHub refused the call"
+refused_setup
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$FORBIDDEN" "X-Ratelimit-Remaining: 4000" "X-Ratelimit-Reset: $((T0 + 55 * 60))"
+read_at 30
+expect "--read: a 403 for no access is still refused, not waited out (1)" 1 "unreadable"
+[ -z "$(wait_of s-read)" ] && pass "--read: a 403 for no access saves no wait" || fail "--read: a 403 for no access saved $(wait_of s-read)"
+
+echo "--- a refusal and the 120 minutes"
+refused_setup
+rm -f "$KOTO_STUB_STORE/s-read/failure_reason"
+refuse "$(runs_path "$HEAD_SHA" 1)" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 150 * 60))"
+read_at 110
+expect "--read: refused at 110 minutes waits (75)" 75
+clear_calls
+read_at 121
+expect "--read: still refused past 120 minutes ends the wait, and never passes (3)" 3 "GitHub was still refusing"
+calls_are "--read: ending that wait makes no call before the time GitHub named" . 0
+grep -qF "GitHub was still refusing" "$KOTO_STUB_STORE/s-read/failure_reason" 2>/dev/null && grep -qF "$HEAD_SHA" "$KOTO_STUB_STORE/s-read/failure_reason" \
+    && pass "--read: the failure_reason says GitHub was still refusing, and at which commit" \
+    || fail "--read: failure_reason is [$(cat "$KOTO_STUB_STORE/s-read/failure_reason" 2>&1)]"
+
+echo "--- a refused --settled"
+RECORD=$(jq -c '.checks[0].jobs[0] |= (.run_id = 570 | .conclusion = "success" | .attempt = 1)' <<<"$UNFILLED")
+gh_reset s-read
+run_file "$(run_obj 570 9 1 completed success)"
+jobs_at 570 1 "[$(job_obj completed success)]"
+refuse "repos/acme/widgets/actions/runs/570" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 55 * 60))"
+SHIRABE_ROUTE_NOW=$((T0 + 1800)) route --settled --session s-read
+expect "--settled: a refused call settles nothing (1)" 1 "GitHub refused the call"
+rm -f "$FAKE_GH/api/$(api_name repos/acme/widgets/actions/runs/570).reply"
+clear_calls
+SHIRABE_ROUTE_NOW=$((T0 + 2400)) route --mark-ready --session s-read
+expect "--mark-ready: refuses before the time GitHub named (1)" 1
+calls_are "--mark-ready: makes no call before the time GitHub named" . 0
+SHIRABE_ROUTE_NOW=$((T0 + 56 * 60)) route --mark-ready --session s-read
+expect "--mark-ready: goes on after it, on a fresh read (0)" 0
+calls_are "--mark-ready: that read is of the run itself" 'actions/runs/570 ' 1
+RECORD=$UNFILLED
 
 # --- --settled and the ready gate over hand-filled keys ------------------------------------
 
