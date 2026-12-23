@@ -145,7 +145,8 @@
 # It reads up to LIST_READS entries at once, since one koto call after another
 # outran koto's 30-second action limit on a long record (shirabe#3011), and
 # prints what reading them in turn would. A read that fails, or half an entry,
-# fails the whole list with exit 2, naming the entry, so a list is never short.
+# fails the whole list with exit 2, naming the entry, rather than leaving it
+# out. A key koto answers with nothing isn't a failed read: it adds no entry.
 #
 # An append prints the entry's key, record/entries/<n>, or, for an outward
 # kind posted on an item, the comment's URL. A post that fails keeps the

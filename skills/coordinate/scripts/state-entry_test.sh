@@ -384,8 +384,8 @@ for how in fail half killed lost; do
         grep -q "record/entries/$n" "$T/err" && ok "  ... naming the entry" || bad "  ... naming the entry" "$(cat "$T/err")"
     done
 done
-# koto answering with nothing, or with null, isn't a failed read: such a key is
-# no entry, and state-confirm.sh reads it the same way.
+# koto answering with nothing, or with null, isn't a failed read: nothing adds
+# no entry, and null one with null fields, as when each was read in turn.
 for how in empty blank null; do
     for n in 000001 000013 000030; do
         reads_reset
