@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # pending.sh -- the script cases for /pending.
 #
-# Usage: scripts/cases/pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>
+# Usage: scripts/cases/pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>
 #
-# listing, no-prompt, attending, bare, provisional, need, kept and recheck each run
+# listing, anchors, no-prompt, attending, bare, provisional, need, kept and
+# recheck each run
 # one group of skills/pending/scripts/pending_test.sh against the real koto,
-# after its shared setup: the listing across the five sessions, the prompt
+# after its shared setup: the listing across the five sessions, a listing at a
+# run that reaches what hangs off its anchors, the prompt
 # input refused in a turn no person typed, a person attending a turn a notice
 # began, the anchor a bare harness session opens, the provisional review, a
 # need's own options rendered with what happens next (the default ones for a
@@ -27,11 +29,11 @@
 # Exit codes: the suite's (0 pass, 1 fail), 2 usage.
 
 set -uo pipefail
-[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>"; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>"; exit 2; }
 DIR="$(dirname "$0")/../../skills/pending/scripts"
 case "$1" in
-    listing|no-prompt|attending|bare|provisional|need|kept|recheck) exec bash "$DIR/pending_test.sh" "$1" ;;
+    listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck) exec bash "$DIR/pending_test.sh" "$1" ;;
     thin) exec bash "$DIR/thin-skill_test.sh" ;;
     lifecycle) exec bash "$DIR/question-lifecycle_engine_test.sh" ;;
-    *) echo "usage: pending.sh <listing|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>"; exit 2 ;;
+    *) echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>"; exit 2 ;;
 esac
