@@ -56,8 +56,9 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 # costed differently: coordinate-outcome_engine_test.sh measured alone on an
 # idle host, coordinate-open-carry-window_engine_test.sh and
 # state-carry_test.sh each measured alone in one run on main at 214a06cb, and
-# coordinate-takeover-load_engine_test.sh at the cost of its skip, since it
-# runs on CI only (CI set) and SKIPs anywhere check-skill.sh runs it;
+# coordinate-takeover-load_engine_test.sh at the cost of its skip, which is
+# all it does where CI is unset. With CI set it runs in full, for minutes, and
+# its own-slice row below, not its cost, decides which gate slice runs it;
 # rule-sources_engine_test.sh, brief-intake_engine_test.sh,
 # discipline-carry_engine_test.sh, review-round-telemetry_engine_test.sh,
 # review-round-audit_engine_test.sh,
