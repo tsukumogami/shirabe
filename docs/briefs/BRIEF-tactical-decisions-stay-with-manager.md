@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   The owner gets asked questions that belong to the manager running the lane:
   may this merge, should this stay open, who does this next. The manager's
@@ -23,7 +23,7 @@ motivating_context: |
 
 ## Status
 
-Draft
+Accepted
 
 Framed from issue #2977 and its first comment, with the issues that send the
 same kind of decision to the wrong place: #2971, #2834, #2501, #2956, and the
