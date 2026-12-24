@@ -305,29 +305,32 @@ grade brief b9
 mode pass
 
 echo "--- grade: the deadline"
-run_session brief-b4
+# The topic carries this run's process id, so the child session's name is this
+# run's alone: the search below would otherwise also match another copy's tick.
+B4="b4-$$"
+run_session "brief-$B4"
 mkdir -p "$REPO/docs/briefs"
-printf -- '# BRIEF\n\n## User Journeys\n\n### One\n\nA person waits.\n\n## Scope Boundary\n\n- Covers waiting.\n' > "$REPO/docs/briefs/BRIEF-b4.md"
+printf -- '# BRIEF\n\n## User Journeys\n\n### One\n\nA person waits.\n\n## Scope Boundary\n\n- Covers waiting.\n' > "$REPO/docs/briefs/BRIEF-$B4.md"
 git -C "$REPO" add -A && git -C "$REPO" commit -qm "docs: b4" >/dev/null
 koto config set --user decider.timeout_ms 10000 >/dev/null 2>&1
 mode pass rs-073=hang
 export DOC_CRITERIA_DEADLINE=3
-grade brief b4
+grade brief "$B4"
 unset DOC_CRITERIA_DEADLINE
-c=$(child_for brief-b4 rs-073)
+c=$(child_for "brief-$B4" rs-073)
 [ "$RC" -eq 0 ] && [ "$ELAPSED" -le 8 ] && err_is "doc-criteria: rs-073 stopped: deadline" \
     && pass "a tick past the deadline is stopped within it, with one line, and the step exits 0 (${ELAPSED}s)" \
     || fail "deadline: rc=$RC ${ELAPSED}s err=[$(cat "$ERR")]"
 cancelled "$c" && [ -z "$(pgrep -f "next $c" 2>/dev/null)" ] \
     && pass "the stopped child is cancelled and no process of its tick is left" \
     || fail "the stopped child [$c] is not cancelled or still runs: [$(pgrep -fl "next $c")] events=[$(jq -r .type "$(slog "$c")" | tr '\n' ' ')]"
-[ "$(checked "$(child_for brief-b4 rs-011)")" = "user-journeys/1|pass|" ] \
-    && pass "the criteria that finished keep their records" || fail "rs-011 [$(checked "$(child_for brief-b4 rs-011)")]"
+[ "$(checked "$(child_for "brief-$B4" rs-011)")" = "user-journeys/1|pass|" ] \
+    && pass "the criteria that finished keep their records" || fail "rs-011 [$(checked "$(child_for "brief-$B4" rs-011)")]"
 t0=$(date +%s)
 (cd "$REPO" && koto next "$c" --no-cleanup >/dev/null 2>&1)
 [ $(( $(date +%s) - t0 )) -le 3 ] && pass "no lock is left behind: the stopped child answers at once" || fail "the stopped child's session is held"
 mode pass
-agreement brief b4 --round 1
+agreement brief "$B4" --round 1
 printf '%s' "$(last_entries)" | jq -e --arg c "$c" 'any(.[]; .rule_id == "rs-073" and .criteria_session == $c)' >/dev/null \
     && pass "the agreement after a stop names the stopped child, so it is computed from the records made" || fail "entries [$(last_entries)]"
 koto config unset --user decider.timeout_ms >/dev/null 2>&1
