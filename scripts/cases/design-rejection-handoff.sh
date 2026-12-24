@@ -18,6 +18,9 @@
 # subject is compared rather than missed. A side with no subject there, or
 # more than one, fails the case, and every failure names the hand-off.
 #
+# It compares text and runs no command, so it doesn't source
+# scripts/lib/handoff-case.sh, which fails a case when koto is missing.
+#
 # Exit codes: 0 the subjects match, 1 they don't or one can't be read, 2 usage.
 
 set -uo pipefail

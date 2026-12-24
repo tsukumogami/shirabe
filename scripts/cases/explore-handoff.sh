@@ -70,6 +70,11 @@ else
     only "the handoff's file name" "$WRITER" "$(spans <<<"$BINDING" | grep -E '^[a-z-]+\.md$')"
     FILE=$ONLY
     only "the ingest step of the /charter binding" "$WRITER" "$(spans <<<"$BINDING" | grep '^ingest ')"
+    # The /charter binding names its steps without the script or the directory,
+    # so both come from the /scope command: its script, this step, its last
+    # word. Today that makes
+    #   "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" ingest explore-<topic> handoff "$dir"
+    # and finish-handoff below is put together the same way, with no directory.
     INGEST="${INGEST%% ingest *} $ONLY ${INGEST##* }"
     only "the finish-handoff step of the /charter binding" "$WRITER" "$(spans <<<"$BINDING" | grep '^finish-handoff ')"
     FINISH="${FINISH%% finish-handoff *} $ONLY"

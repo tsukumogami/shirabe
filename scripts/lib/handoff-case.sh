@@ -3,7 +3,8 @@
 # commands they state, so a case never needs a copy of a name.
 #
 # Usage, after the case has sourced koto-test-guard.sh (it needs
-# KOTO_TEST_GUARD_DIR) and set HANDOFF to the hand-off its failures name:
+# KOTO_TEST_GUARD_DIR) and set HANDOFF to the hand-off its failures name, and
+# TOPIC to the topic slug if it calls scratch_repo or run:
 #
 #     . "$(dirname "$0")/../lib/handoff-case.sh" || exit 1
 #
@@ -15,6 +16,11 @@
 #   only             the one distinct line of a list, or the case ends
 #   scratch_repo     an empty git repository to run in
 #   run              run a command lifted from a skill's file
+#   why              the exit status and stderr of the last run, for a message
+#
+# Set for the case: ROOT, the repository; WORK, a scratch directory; REPO, the
+# scratch repository in it; ONLY, what `only` found; OUT and RC, the output and
+# exit status of the last run; FAILED, 1 once a check has failed.
 #
 # A command, passage or name that isn't where it was read from is a failure,
 # never a skip. The case ends with `exit "$FAILED"`.

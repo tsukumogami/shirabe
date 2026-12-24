@@ -4,9 +4,11 @@
 #
 # Usage: scripts/cases/scope-handoff.sh <brief|prd|design|plan>
 #
-# Nothing here restates the hand-off. The commands, paths and flags are read
-# from both skills' own files, so a change to one side alone fails, and the
-# same change made to both sides passes.
+# The commands, paths and flags are read from both skills' own files, so a
+# change to one side alone fails, and the same change made to both sides
+# passes. Two checks hold words of their own instead: check_hop_argument, as
+# said below, and parse_brief, which knows the placeholders /scope writes for
+# the ROADMAP's path.
 #
 #   dispatch key  /scope gives its `dispatch write` and `dispatch clear` in two
 #                 places, the Phase 2 file and the child's own hop in the
@@ -63,7 +65,9 @@ CHILD_ARGS=$(section "$PHASE2" '^## Child Invocation$' '^## ')
 # ------------------------------------------------------------- the arguments
 
 # parse_brief <file> <invocation>: read it as /brief's Phase 0 does, the flag
-# and the token after it first, then what is left as the topic.
+# and the token after it first, then what is left as the topic. The accepted
+# values are the placeholders /scope's files write today, <roadmap-path> and
+# <that path>. If one is renamed there, change it here too.
 parse_brief() {
     local file="$1" line="$2" word left="" values="" want=0
     set -f
@@ -145,7 +149,8 @@ check_path() {
     local given pattern before="" name patterns match=""
     only "the /$CHILD row's path" "$PHASE2" "$(row | spans | sed -n 1p)"
     given=$ONLY
-    # The children, in the order Phase 2 lists them.
+    # CHILDREN is in the chain's order, so the one before $CHILD is the child
+    # whose document it gets.
     for name in $CHILDREN; do
         [ "$name" != "$CHILD" ] || break
         before=$name
@@ -251,7 +256,9 @@ dispatch_round() {
         || bad "/scope's [$clear] ($file) leaves a key /$CHILD still matches: $(why) [$(flat <<<"$OUT")]"
 }
 
-# Phase 2 gives one command for every child, and lists the children beside it.
+# Phase 2 gives one command for every child, and the sentence under it that
+# starts "`<child>` is" lists the children, in the chain's order. The cut drops
+# the rest of the sentence. check_path relies on the order.
 CHILDREN=$(section "$PHASE2" '^`<child>` is ' '^$' | flat | sed 's/, the child .*//' | spans | grep -E '^[a-z]+$')
 grep -qxF -- "$CHILD" <<<"$CHILDREN" \
     || die "$PHASE2 doesn't list $CHILD among the children the dispatch key names: [$(flat <<<"$CHILDREN")]"
