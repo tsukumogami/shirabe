@@ -453,18 +453,31 @@ pub fn classify_entry(e: &Value) -> Option<Origin> {
 /// and a subagent's sidechain is not a person typing. Such an entry never
 /// starts a turn, so it moves only the clock, never a turn's origin.
 pub fn is_typed_queued_command(e: &Value) -> bool {
-    let Some(a) = e.get("attachment") else {
-        return false;
-    };
+    classify_queued_command(e) == Some(Origin::TypedLabel)
+}
+
+/// Who sent a message queued while a turn was running, by the same rule:
+/// `None` when `e` is no such entry of the session's own conversation, and
+/// unknown when its origin is none the capture showed.
+pub fn classify_queued_command(e: &Value) -> Option<Origin> {
+    let a = e.get("attachment")?;
+    if str_field(e, "type") != Some("attachment")
+        || is_true(e, "isSidechain")
+        || str_field(a, "type") != Some("queued_command")
+    {
+        return None;
+    }
     let hook_or_meta = |v: &Value| {
         str_field(v, "rowSource") == Some("hook") || is_true(v, "hookText") || is_true(v, "isMeta")
     };
-    str_field(e, "type") == Some("attachment")
-        && !is_true(e, "isSidechain")
-        && !hook_or_meta(e)
-        && !hook_or_meta(a)
-        && str_field(a, "type") == Some("queued_command")
-        && a.get("origin").and_then(|o| str_field(o, "kind")) == Some("human")
+    if hook_or_meta(e) || hook_or_meta(a) {
+        return Some(Origin::NotTyped);
+    }
+    Some(match a.get("origin").and_then(|o| str_field(o, "kind")) {
+        Some("human") => Origin::TypedLabel,
+        Some(k) if NOT_TYPED_ORIGIN_KINDS.contains(&k) => Origin::NotTyped,
+        _ => Origin::Unknown,
+    })
 }
 
 /// Calls `each` with every record line of at most `MAX_LINE` bytes that

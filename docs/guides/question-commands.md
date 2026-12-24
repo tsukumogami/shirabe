@@ -128,9 +128,11 @@ a combined read that came back without the question; see its refusals under
 [`shirabe question answer`](#shirabe-question-answer).) The error
 carries `recorded: false`, `owed: true`, `identity`, `cause` (the read's code
 and message), and `retry`, the command that records the answer, as an
-argument list and as one shell line in `retry_command`. Run a `settle`'s once
-koto answers. Run an `answer`'s at once: it works only in the turn the person
-answered in, and after that the question has to be asked again, as the message
+argument list and as one shell line in `retry_command`. Run it once koto
+answers. A pick's retry works in a later turn of the same harness session too,
+as [a pick from an earlier turn](#a-pick-from-an-earlier-turn) says. A typed
+reply's (`--typed`) works only in the turn the person typed it in: run it at
+once, and after that turn the question has to be asked again, as the message
 says. What the retry needs is in it:
 
 - for `answer`, the identity, `--in` when given, and `--call` and
@@ -145,8 +147,8 @@ says. What the retry needs is in it:
   `--read-timeout` with four times the seconds that read had (540 at most),
   since a plain repeat would stop at the same place. The message says how many
   seconds to allow the command: 370 after a default run, and never more than
-  590, so a `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the
-  retry;
+  590 (10 more for a retry with `--unrelated-through`), so a
+  `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the retry;
 - for `settle`, the identity, the session given or resolved before the stop
   as `--in`, and `--chosen`, `--reason`, `--basis`, `--owner-note` and
   `--what` as given, also as fields. With `--in` in it, any process can run it
@@ -783,7 +785,7 @@ hash to its `packet` exits 5 and prints nothing from the content.
 ## `shirabe question answer`
 
 ```text
-shirabe question answer <identity> [--in <session>] [--call <call-id> --position <n>] [--read-timeout <seconds>]
+shirabe question answer <identity> [--in <session>] [--call <call-id> --position <n>] [--unrelated-through <message-id>] [--read-timeout <seconds>]
 ```
 
 It takes no answer text: the answer is what the owner chose in the prompt.
@@ -824,10 +826,12 @@ Refusals:
 - exit 1 with `field: turn` when the question-tool call isn't in a turn where
   `render` would have printed the prompt (the same rule, applied to the turn
   the call's result is recorded in), so in an unattended run only a turn a
-  person typed after the opening turn records an answer; and exit 1 with
-  `field: turn` when the call is in an earlier turn than the session's latest,
-  even one a person typed, since that pick may since have been taken back.
-  Either way nothing is recorded and the question stays open;
+  person typed after the opening turn records an answer. For a call in an
+  earlier turn than the session's latest, the rule is applied as of the time
+  the owner picked. Nothing is recorded and the question stays open;
+- exit 1 with `field: turn` when the call is in an earlier turn and the owner
+  may have changed their mind since
+  ([a pick from an earlier turn](#a-pick-from-an-earlier-turn));
 - exit 4 with `check: call` when no call carries the question (without
   `--call`, a prompt whose question text or an option label differs matches
   no call and is refused here; koto's `question-text` and `options` checks
@@ -868,15 +872,59 @@ Refusals:
   combined read failed, names no machine for the question, or left parts of
   the tree unread and doesn't list the question. koto ends its own walk of the tree
   after about 20 seconds whatever `--read-timeout` says
-  (tsukumogami/koto#1038), so on a large tree the last is the likely one.
-  Nothing is recorded. When the machine can't be told, the message says the
-  question has to be asked again and there is no `retry`; enrolling an owner
-  key on this machine (`koto owner trust`) makes the combined read
-  unnecessary;
+  (tsukumogami/koto#1038). It starts the walk at the session that raised the
+  question, from this machine's own store, so a question raised here is listed
+  even when a large tree is cut short. An open question waiting on someone
+  other than the owner isn't listed. Nothing is recorded, and there is no
+  `retry`. When the machine can't be told, the message says to run the same
+  command again once the read works, in this turn or a later one; for a typed
+  reply it says the question has to be asked again. Enrolling an owner key on
+  this machine (`koto owner trust`) makes the combined read unnecessary;
 - exit 10 when any other read before the write stops on time, the combined
   read at its cap included: nothing is recorded, and `retry` records it from
-  the same harness session, in the same turn only
+  the same harness session, in a later turn too for a pick, and in the same
+  turn only for a typed reply
   ([When a read is slow](#when-a-read-is-slow)).
+
+### A pick from an earlier turn
+
+A pick the owner made in a prompt can still be recorded after its turn ends,
+from the same harness session, with the command that failed or its `retry`. A
+person has to have been able to answer in the turn the pick was made. What
+came after it in the session's record decides the rest:
+
+- **The owner typed nothing since:** the pick is recorded. A background
+  notice, a wake-up, another session's message or a pick in a prompt for
+  another question isn't typing.
+- **The owner typed something since:** the command records nothing and exits 1
+  with `field: turn`. `typed_since` lists what they typed, in order, each with
+  its `id`, `at`, `text` and `new`, messages typed while a turn was running
+  included. Read all of it. If none of it has anything to do with the
+  question, run `retry_command`, which adds `--unrelated-through` with the
+  last message's id. If any of it touches the question or leaves a doubt, put
+  the question to the owner again. When the owner has typed more by the time
+  the flag is used, the command refuses again, and `new` is true for the
+  messages after the one the flag named.
+- **A later prompt put the same question:** refused, answered or not. Only the
+  later prompt's answer counts.
+- **The record leaves a doubt:** refused, and no flag changes that. It doesn't
+  say who started a later turn, a line after the pick can't be read, a later
+  message can't be shown in full (an image, say), or one has the shape of a
+  secret, which is never printed or stored. Put the question to the owner
+  again.
+
+With `--unrelated-through`, the pick is stored first, with the later messages'
+ids as its reason. What the owner typed then goes into the answering session's
+koto context, on standard input, under
+`question/typed-since/<raiser>/<decision id>/<call>-<position>.json`, so the
+judgement can be checked afterwards: `ids` and `messages`. The output's
+`typed_since_kept` says where it is, or `kept: false` with a `message` when
+koto didn't take it; the pick is recorded either way. The flag does nothing
+when the owner typed nothing since.
+
+A message the owner has queued that the harness hasn't delivered yet isn't in
+the record, so the command can't see it. When no record can be found outside
+an unattended run, the check is left to koto, which doesn't look at turns.
 
 ### `--relayed`: closing a question with a kept answer
 

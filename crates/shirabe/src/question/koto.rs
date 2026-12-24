@@ -752,7 +752,12 @@ pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> 
 
 /// Run koto and return its stdout unchanged (for `content read`).
 pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
-    let out = exec(args, None).map_err(|e| not_run(args, e))?;
+    run_raw_input(args, None)
+}
+
+/// [`run_raw`], with `input` written to koto's standard input.
+pub fn run_raw_input(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Refused> {
+    let out = exec(args, input).map_err(|e| not_run(args, e))?;
     if out.ok {
         Ok(out.stdout)
     } else {

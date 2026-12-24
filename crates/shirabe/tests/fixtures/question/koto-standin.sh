@@ -81,6 +81,8 @@
 #                      flag a person's typed reply is recorded with
 #   words-stdin        written by the stand-in: what `decisions answer
 #                      --words-file -` read on standard input
+#   context/<s>/<key>  a session's context key; `context add` writes it from
+#                      standard input
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -415,6 +417,11 @@ case "${1:-} ${2:-}" in
             keys=$(cd "$D/context/$3" && find . -type f | sed 's|^\./||; s|.*|"&"|' | sort | paste -s -d, -)
         fi
         printf '[%s]\n' "$keys"
+        ;;
+    "context add")
+        # `context add -- <session> <key>`: the content on standard input.
+        mkdir -p "$(dirname "$D/context/$3/$4")"
+        cat > "$D/context/$3/$4"
         ;;
     "context get")
         # `context get -- <session> <key>`: context/<session>/<key> when

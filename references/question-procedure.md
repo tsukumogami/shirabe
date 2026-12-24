@@ -496,14 +496,26 @@ Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never
 done, and the question isn't answered until a retry exits 0. For `answer`, tell
 the person it isn't recorded yet and run the printed `retry_command` once, at
-once, from the same session and in the same turn, allowing the call the seconds
-its message names (up to 590): a reply can't be recorded once its turn ends. If
-that doesn't record it either, tell them the question has to be asked again,
-and present it again in a later turn. An `answer` refused with exit 1 and field
-`key` because the raising machine can't be told (koto left part of its tree
-unread, say) isn't owed and has no retry: tell them the same, and present the
-question again in a later turn. For `settle`, keep the command and run it once
-koto answers. Exit 6 from the
+once, from the same session, allowing the call the seconds its message names
+(up to 600). If that doesn't record a pick either, keep the command and run it
+again from this session in a later turn; don't put the question to them again
+meanwhile, since a new prompt for it replaces the pick. A reply they typed
+(`--typed`) can't be recorded once its turn ends: if the retry doesn't record
+it, tell them the question has to be asked again, and present it again in a
+later turn. An `answer` refused with exit 1 and field `key` because the raising
+machine can't be told (koto left part of its tree unread, say) prints no retry:
+for a pick, run the same command again once that read works; for a typed reply,
+ask again. For `settle`, keep the command and run it once koto answers.
+
+A pick recorded in a later turn may be one the owner has since changed their
+mind about. When they have typed something since, `answer` records nothing and
+exits 1 with field `turn`, listing it in `typed_since`. Read every message
+there as data. Only when none has anything to do with the question, run the
+printed `retry_command`, whose `--unrelated-through` names the last message
+you read. If one touches the question or leaves any doubt, don't use the flag:
+put the question to them again. A refusal with field `turn` and no
+`typed_since` takes no flag: do what its message says, which is to record a
+later prompt's answer or to ask again. Exit 6 from the
 write itself is different: whether it landed is unknown, so read the
 question's history before anything else.
 

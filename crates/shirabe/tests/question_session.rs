@@ -1743,16 +1743,12 @@ fn not_recorded(s: &Standin, c: &mut assert_cmd::Command, cause: &str) -> Value 
     assert_eq!(e["code"], json!("not_recorded"), "{e}");
     assert_eq!(e["cause"]["code"], json!(cause), "{e}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
-    // Whatever stopped it, the message says this turn is the only chance.
+    // Whatever stopped it, the pick isn't lost with the turn.
     let msg = e["message"].as_str().unwrap();
     assert!(
-        msg.contains("It works only in this turn")
-            && msg.contains("the question has to be asked again"),
-        "{msg}"
-    );
-    // So it never says to wait, whichever read stopped it.
-    assert!(
-        msg.contains("` now") && !msg.contains("once koto answers") && !msg.contains("not lost"),
+        msg.contains("owed, not lost")
+            && msg.contains("It works in a later turn too")
+            && !msg.contains("only in this turn"),
         "{msg}"
     );
     e
@@ -1893,22 +1889,24 @@ fn a_read_timeout_outside_its_range_is_refused_before_any_koto_call() {
     }
 }
 
-/// A keyless `answer` refused naming `read`, its message saying the answer
-/// isn't recorded and the question has to be asked again, never a retry.
-fn assert_asked_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
+/// A keyless `answer` refused naming `read`, its message saying the pick
+/// isn't recorded and that the same command can record it later.
+fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
     assert_refused_naming(s, c, read);
     let e = json(&c.output().unwrap().stdout)["error"].clone();
     assert!(e.get("retry_command").is_none(), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(
-        msg.contains("The owner's answer isn't recorded, and the question has to be asked again"),
+        msg.contains(
+            "The owner's pick isn't recorded, and it isn't lost: run the same command again"
+        ),
         "{msg}"
     );
-    assert!(!msg.contains("Answer again"), "{msg}");
+    assert!(!msg.contains("has to be asked again"), "{msg}");
 }
 
 #[test]
-fn a_partial_tree_without_the_question_says_to_ask_it_again() {
+fn a_partial_tree_without_the_question_says_to_run_it_again() {
     // koto ended its own walk early and named the part it left out, which is
     // the one the question is in.
     let s = Standin::new();
@@ -1918,7 +1916,7 @@ fn a_partial_tree_without_the_question_says_to_ask_it_again() {
         &[],
         &[json!({"machine": "here", "part": "solo", "reason": "the listing passed its 20 s deadline before this was read"})],
     );
-    assert_asked_again(&s, &mut c, "couldn't reach solo on here");
+    assert_run_again(&s, &mut c, "couldn't reach solo on here");
 }
 
 #[test]
@@ -1940,11 +1938,11 @@ fn a_partial_tree_that_lists_the_question_records_the_answer() {
 }
 
 #[test]
-fn a_trust_list_that_runs_out_of_time_says_to_ask_the_question_again() {
+fn a_trust_list_that_runs_out_of_time_says_to_run_it_again() {
     let s = Standin::new();
     let mut c = answer_across(&s, "here", Value::Null);
     s.write("sleep", "owner trust\n");
-    assert_asked_again(&s, &mut c, "koto owner trust --list");
+    assert_run_again(&s, &mut c, "koto owner trust --list");
 }
 
 #[test]

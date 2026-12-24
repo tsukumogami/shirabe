@@ -42,6 +42,9 @@
 #     question (exit 8); a second answer from a new prompt, opened from the
 #     first render, names the first in its basis; an identity no question has is refused
 #     with decision_not_found
+#   a pick is recorded after a notice ended its turn; one the owner typed
+#     something after is refused, printing it, and recorded with
+#     --unrelated-through, the later words kept in koto context
 #   an answer the owner typed in a later turn (answer --typed) is recorded as
 #     theirs, reads verified with the typed text stored, and pending stops
 #     listing the question; from the opening turn it is refused (exit 9);
@@ -564,6 +567,82 @@ if [ "$RC" -eq 0 ] && [ -n "$SECOND" ] \
     pass "a second owner answer from a new prompt names the first in its basis"
 else
     fail "second answer: exit $RC, first $FIRST: $(cat "$T/a.out" "$T/a.err"; koto decisions show manager "$SECOND" 2>&1 | head -c 800)"
+fi
+
+# --- a pick from an earlier turn ----------------------------------------------
+
+# late_pick <question>: the owner types a turn, picks SQLite in a prompt there,
+# and a background notice then starts a turn of its own. Harness id in $LATE.
+late_pick() {
+    "$SHIRABE" question render "$1" >"$T/l.render" 2>/dev/null
+    sleep 1
+    LATE=$(harness_id)
+    record "$T/l.render" "$LATE" "SQLite" none
+    jq -c --arg h "$LATE" 'if .type == "user" then .promptId = "pick-turn" | .turnPromptId = "pick-turn" else . end' \
+        "$RECORDS/$LATE.jsonl" > "$T/l.pick"
+    {
+        late_turn pick-turn 2 human human typed "what is pending?"
+        cat "$T/l.pick"
+        late_turn notice-turn 3 task_notification task-notification system "a task finished"
+    } > "$RECORDS/$LATE.jsonl"
+}
+
+# late_turn <turn> <index> <turnOrigin> <origin kind> <promptSource> <text>: a
+# user entry starting a turn, now, in $LATE's record. Its uuid is <turn>-id.
+late_turn() {
+    jq -nc --arg h "$LATE" --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" --arg id "$1" --argjson i "$2" \
+        --arg turn "$3" --arg kind "$4" --arg source "$5" --arg text "$6" \
+        '{type: "user", isSidechain: false, promptId: $id, turnPromptId: $id, sessionId: $h,
+          timestamp: $now, uuid: ($id + "-id"), origin: {kind: $kind}, promptSource: $source,
+          turnOrigin: $turn, turnPosition: {promptIndex: $i, turnIndex: $i},
+          message: {role: "user", content: $text}}'
+}
+
+# late_answer <question> [args]: output in $T/l.out, exit in $RC.
+late_answer() {
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$LATE" \
+        "$SHIRABE" question answer "$1" --in manager "${@:2}" >"$T/l.out" 2>"$T/l.err"
+    RC=$?
+}
+
+content "$T/late1.json" "case late notice" "Which store, case late notice?"
+raise solo "$T/late1.json" --attempt "$(attempt solo)"
+Q_LATE=$(jq -r '.identity' "$T/raise.out")
+late_pick "$Q_LATE"
+late_answer "$Q_LATE"
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/l.out")" = verified ] && [ "$(jq -r '.text' "$T/l.out")" = SQLite ]; then
+    pass "a pick is recorded, verified, after a notice ended its turn"
+else
+    fail "a pick after a notice: exit $RC: $(cat "$T/l.out" "$T/l.err")"
+fi
+
+content "$T/late2.json" "case late typed" "Which store, case late typed?"
+raise solo "$T/late2.json" --attempt "$(attempt solo)"
+Q_LATE=$(jq -r '.identity' "$T/raise.out")
+late_pick "$Q_LATE"
+LATER_WORDS="run the linter ZQXLATER too"
+late_turn later-turn 4 human human typed "$LATER_WORDS" >> "$RECORDS/$LATE.jsonl"
+before=$(entries manager)
+late_answer "$Q_LATE"
+if [ "$RC" -eq 1 ] && [ "$(entries manager)" = "$before" ] \
+    && jq -e --arg w "$LATER_WORDS" '.error.field == "turn" and (.error.typed_since | map(.text) == [$w])' "$T/l.out" >/dev/null; then
+    pass "a pick the owner typed something after is refused, printing it, with nothing recorded"
+else
+    fail "a pick after typing: exit $RC: $(cat "$T/l.out" "$T/l.err")"
+fi
+late_answer "$Q_LATE" --unrelated-through later-turn-id
+LATE_ID=$(jq -r '.id // empty' "$T/l.out")
+LATE_IN=$(jq -r '.session // empty' "$T/l.out")
+LATE_KEY=$(jq -r '.typed_since_kept.key // empty' "$T/l.out")
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/l.out")" = verified ] \
+    && [ "$(jq -r '.typed_since_kept.kept' "$T/l.out")" = true ] \
+    && koto decisions show "$LATE_IN" "$LATE_ID" 2>/dev/null \
+        | jq -e '[.. | strings | select(contains("later-turn-id"))] | length >= 1' >/dev/null \
+    && koto context get "$LATE_IN" "$LATE_KEY" 2>/dev/null \
+        | jq -e --arg w "$LATER_WORDS" '.ids == ["later-turn-id"] and .messages[0].text == $w' >/dev/null; then
+    pass "with --unrelated-through the pick is recorded, and the later words are kept in koto context"
+else
+    fail "a pick with --unrelated-through: exit $RC: $(cat "$T/l.out" "$T/l.err"; koto decisions show "$LATE_IN" "$LATE_ID" 2>&1 | head -c 800)"
 fi
 
 # An identity no question has.

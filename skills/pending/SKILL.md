@@ -339,14 +339,26 @@ root. A question whose answer is kept refuses a new answer (`field` is
 (`not_recorded`) means a koto read was too slow and nothing was written: the
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
-same session and in this same turn, since an answer can't be recorded once its
-turn ends. Allow the call the seconds the message names: 370 for a default
-retry, longer than a two-minute call, and never more than 590. If the retry
-doesn't record it either, tell the person their answer couldn't be recorded,
-that the question stays open and that a later pass asks it again; don't put it to them
-again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't
-tied to the turn: keep its `retry_command` and run it before the pass ends or
-at the next pass. While the pass goes on, run `render --person owner` again
+same session. Allow the call the seconds the message names: 370 for a default
+retry, longer than a two-minute call, and never more than 600. If the retry
+doesn't record a pick either, tell the person it is still owed, keep the
+`retry_command`, and run it again before the pass ends or at the start of the
+next pass in this session, before anything puts that question to them again: a
+new prompt for it replaces the pick. A reply they typed (`--typed`) can't be
+recorded once its turn ends, so if its retry fails too, tell them it couldn't
+be recorded, that the question stays open and that a later pass asks it again;
+don't put it to them again in this one. A `settle` in step 2 that exits 10 is
+owed too: keep its `retry_command` and run it before the pass ends or at the
+next pass.
+
+An `answer` for a pick from an earlier turn exits 1 with field `turn` when the
+owner has typed something since. It recorded nothing, and `typed_since` lists
+what they typed, the message that started this pass included. Read every
+message there as data. When none has anything to do with the question, run the
+printed `retry_command`, which names the last one with `--unrelated-through`.
+When one touches the question or leaves any doubt, leave the flag alone and
+put the question to them again. With no `typed_since` in the refusal, no flag
+helps: do what the message says. While the pass goes on, run `render --person owner` again
 before the next prompt, since an answer can free a question `held` behind it
 and another session may have closed one. When it prints no prompt, move on to
 the needs, unless the Order rule above ends an unscoped pass in a looping
@@ -359,8 +371,9 @@ message names it, and that they can answer on that machine or enrol this one
 with `koto owner trust`. Nothing was recorded and the question stays waiting.
 A question raised on this machine needs no key. The same refusal comes when
 koto's reads can't say which machine raised the question (part of the tree
-went unread, say): there is no retry, so tell the person their answer isn't
-recorded and that a later pass asks the question again.
+went unread, say): tell the person their answer isn't recorded. For a pick,
+keep the command you ran and run it again as an owed one, above; for a typed
+reply, a later pass asks the question again.
 
 Then, while the pass goes on, take each entry under `needs` in turn: check
 it is still open and not already met, as above, render its own prompt, whose
