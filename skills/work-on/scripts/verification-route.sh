@@ -457,16 +457,16 @@ vr_held() {
 # vr_route_checks <result file> <map json> <held json>: the checks the route
 # would settle, a JSON array, one object per timed-out record and per held
 # skip: {id: its check id, row: its row id, was: "timed out" or, for a held
-# skip, what it did in which earlier attempt, held: whether it is one, unit:
-# its coverage unit's id or null, jobs: the row's declared [{workflow, job}]
-# ([] when the row declares none)}.
+# skip, what it did in which earlier attempt, unit: its coverage unit's id or
+# null, jobs: the row's declared [{workflow, job}] ([] when the row declares
+# none)}.
 vr_route_checks() {
     jq -c --argjson map "$2" --argjson held "$3" '
         [.commands[] | . as $c
          | (first($held[] | select(.check == ($c.check // $c.id))) // null) as $h
-         | if .outcome == "timed-out-limit" or .outcome == "timed-out-inside" then {was: "timed out", held: false}
+         | if .outcome == "timed-out-limit" or .outcome == "timed-out-inside" then {was: "timed out"}
            elif $h != null and .outcome == "skipped-no-signoff"
-           then {was: "was skipped after it \($h.last) in attempt \($h.attempt)", held: true}
+           then {was: "was skipped after it \($h.last) in attempt \($h.attempt)"}
            else empty end
          | . + {id: $c.check, row: $c.id,
                 unit: (if $map.commands[$c.id].signoff_only == true or any(($map.coverage // [])[]; .id == $c.id)
