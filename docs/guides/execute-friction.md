@@ -123,15 +123,16 @@ accepted but that a re-read doesn't yet show merged (a merge queue, for
 example) ends `ready-awaiting-merge` with `reason=merge-not-observed` and a
 note that the PR may still merge later. On a coordinated PLAN it is an error
 instead (`step=execute:closing`, same reason) when the run also left something
-uncleared in its checkout or couldn't write its run-end brief.
+uncleared in its checkout or couldn't write or check its run-end brief.
 
 Before it merges, or ends `ready-awaiting-merge` on a finished PR, the run
 checks its own checkout for stray files, uncommitted changes and unpushed
-commits, and writes its run-end brief. On a coordinated PLAN run with
-`--merge`, both come after the merge calls and before the read that confirms
-the coordination PR's. If the run can't clear something, or can't write the
-brief, it ends with `step=execute:closing`. A run that has seen its PR merged
-isn't stopped by either one. `references/handoff-brief.md` has the rules.
+commits, and writes its run-end brief. On a coordinated PLAN whose
+coordination PR `--merge` has merged, or called the merge of, both come after
+that call and before the read that confirms it. If the run can't clear
+something, or can't write or check the brief, it ends with
+`step=execute:closing`. A run that has seen its PR merged isn't stopped by
+either one. `references/handoff-brief.md` has the rules.
 
 On a coordinated PLAN, `--merge` applies to each node PR in merge order and
 then to the coordination PR, last. A node that can't start until a

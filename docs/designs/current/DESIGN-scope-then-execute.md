@@ -308,10 +308,11 @@ action on `merge_readiness` records it.
 chooses, in both templates. A mergeable, awaiting or merged verdict at
 `merge_route`, and a ready or merged one at `coord_verdict`, goes to
 `closing_check` and `run_brief`, and `run_brief` sends the run on. A run that
-can't clear its checkout or write its brief ends in `error` at
+can't clear its checkout, or write or check its brief, ends in `error` at
 `step=execute:closing`, unless it saw its pull request merged. So a coordinated
 run whose merge was called and never seen (`merge-not-observed`) is an error,
-not `ready-awaiting-merge`, when it has something left or no brief. The route
+not `ready-awaiting-merge`, when it has something left or a brief it couldn't
+write or check. The route
 sentences, the diagram and the tables below leave this out;
 `references/handoff-brief.md` describes it.)
 

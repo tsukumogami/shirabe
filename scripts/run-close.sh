@@ -20,8 +20,9 @@
 # doesn't stop on files the run didn't make. The openers call it, only for a
 # session they just created: recorded on a resume, it would cover the run's
 # own leftovers. With <from-session>, a session that carries on another's
-# work copies that session's record instead; when that one has none, nothing
-# is recorded and every leftover counts.
+# work copies that session's record instead; when that one has none, this
+# records nothing. /execute's opener then records a fresh one, and for the
+# other two every leftover counts.
 #
 # enter records, in closing_head, the head the remote branch has as the run
 # reaches its end, as this checkout last saw it (the upstream's commit, `none`
@@ -57,13 +58,14 @@
 # and check still passes.
 #
 # A child run passes check and brief at once, and write writes nothing for it:
-# its parent checks the checkout the parent runs in, and writes the brief. A
+# the run that owns its branch checks its own checkout, and writes the brief. A
 # child is a session with a koto parent (session-role.sh), or one opened with
 # SHARED_BRANCH: another session owns its branch, its pushes and its pull
 # request. That second kind is a coordinated run's work item, which has no koto
 # parent and whose commits stay local until the node is done. A child in a
-# worktree of its own, a coordinated node's or a grouped step's, is checked by
-# nobody. A run whose
+# worktree of its own, a coordinated node's or a grouped step's, gets no closing
+# check, though landing a grouped step refuses uncommitted changes to tracked
+# files (step-group.sh). A run whose
 # result_route is already_complete opened no pull request, so no head of its
 # has a CI result to hold it to.
 #

@@ -539,10 +539,17 @@ A run doesn't follow that order by hand. Its template stops it, and
 
 | Run | Closing check | Brief |
 | --- | --- | --- |
-| `/work-on`, on its way to `done` or `done_already_complete` | `closing_check` | `result_report` |
+| `/work-on`, a root run on its way to `done` or `done_already_complete` | `closing_check` | `result_report` |
 | `/work-on`, a root run on its way to `validation_exit` | `exit_closing` | `exit_closing` |
 | `/execute`, before it merges or ends at `ready_awaiting_merge` | `closing_check` | `run_brief` |
 | `/execute`, on its way to `merged` when the pull request had already merged | `closing_check` | `run_brief` |
+
+A child run isn't stopped by either and writes no brief (the list below says
+which runs are children), unless it was opened without `SHARED_BRANCH` and its
+role can't be read: then the check, if the run gets there, holds it. A
+`/work-on` run, root or child, whose role can't be read once its CI has passed
+isn't stopped either: `ci_pass_counting` takes it for a child and sends it
+straight to `done`.
 
 The check blocks on what `closing-step.sh` names, and on a tracked file with a
 change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
@@ -558,16 +565,21 @@ stray file or uncommitted change the earlier run left counts as there before. It
 commits that were never pushed do too, but only while HEAD is still the commit
 the new run opened at. A run that was opened before this existed keeps its own
 template and ends as it did. When HEAD isn't the head the remote branch had as
-the run reached its end, the run goes back to its CI state rather than end on an
-unchecked commit.
+the run reached its end, the run goes back to read CI again (a coordinated run:
+to read a new verdict) rather than end on an unchecked commit. A run whose issue
+was already complete has no CI result to go back for, nor has one whose pull
+request merged at HEAD; an `/execute` run that has seen its merge goes on.
 
 No reviewer sees a commit made at the check, so only a leftover that changes no
-behaviour is committed there. Anything else ends the run as blocked. A pull
-request merged at HEAD closes the run even when the merge deleted its branch.
+behaviour is committed there. One that does change behaviour ends the run as
+blocked, except on an `/execute` run that has seen its merge. A pull request
+merged at HEAD settles a missing upstream and a moved head, so a branch the
+merge deleted doesn't stop the run; a stray file or an uncommitted change still
+does.
 
-A pull request can be merged before `/execute` reaches its end, and always is on
-a coordinated run with `--merge`, whose loop merges the coordination pull request
-first. An `/execute` run that has seen its merge never ends as blocked: it ends
+A pull request can be merged before `/execute` reaches its end, as on a
+coordinated run whose `--merge` landed: its loop merges the coordination pull
+request before the check. An `/execute` run that has seen its merge never ends as blocked: it ends
 as `merged`. When its last read of the pull request fails, it ends at
 `ready_awaiting_merge` if it saw the merge before `closing_check`, and still as
 `merged` if it first saw it after. The agent moves its own scratch away and
@@ -583,10 +595,10 @@ and then says that.
 On a coordinated run a merge can be called and not seen to land. With nothing
 left, that run writes its brief and reads the pull request once more: it ends as
 `merged`, or at `ready_awaiting_merge` when that read doesn't confirm the merge.
-With something left, or no brief to be had, that read decides more: merged, the
-run isn't blocked, and one with something left goes on to its brief; not
-confirmed, it ends at `done_blocked` with `reason=merge-not-observed`, since the
-pull request may still be open.
+With something left, or a brief it couldn't write or check, that read decides
+more: merged, the run isn't blocked, and one with something left goes on to its
+brief; not confirmed, it ends at `done_blocked` with
+`reason=merge-not-observed`, since the pull request may still be open.
 
 The brief is written with `run-close.sh write <session> <reasoning-file>`,
 which runs the check again first. It has no `--keep-record`: with no path set,
@@ -608,16 +620,19 @@ These endings write no brief, each for its own reason:
   after that, without going back to `closing_check`, keeps it.
 - `done_waiting`, `paused_for_review` and `paused_awaiting_merges`: the run
   isn't over. The same session or its successor goes on from koto's record.
-- `skipped_due_to_dep_failure`, and any child run: its parent checks the
-  checkout the parent runs in and writes the brief. A child stopped by its own
-  verdict doesn't enter `exit_closing` at all: `/execute` rewinds a child whose
+- `skipped_due_to_dep_failure`, and any child run: the run that owns its branch
+  checks the checkout it runs in itself and, when it finishes, writes the brief.
+  A child stopped by its own verdict doesn't enter `exit_closing` at all: `/execute` rewinds a child whose
   step was an outline, and the rewind has to land where the child can go on,
   at `decide_first`. A child is a run with a koto parent, or one opened with
   `SHARED_BRANCH`, as a coordinated run opens its work items: another session
   owns that branch and pushes it, so an item's commits are only local when it
   ends. A child in a worktree of its own, which is a coordinated node or a step
-  of a group, isn't covered: nothing checks that worktree, and the brief doesn't
-  name what is in it.
+  of a group, isn't covered by the closing check, and no brief names what is in
+  that worktree. Landing a grouped step refuses uncommitted changes to tracked
+  files there, and untracked files keep the worktree, with a warning.
+- A root `/work-on` run whose role can't be read at `ci_pass_counting`: it is
+  taken for a child and ends at `done`, with neither step.
 - `/execute`'s `done`: only a run opened on an older template reaches it.
 
 ## The brief at a run's end
@@ -715,11 +730,12 @@ scratch:
 - the job's scratch directory, `$CLAUDE_JOB_DIR/tmp`;
 - with `--instance <root>`, loose files at that root, outside every repository
   worktree and every dot-directory there (`.git/`, `.claude/` and the like);
-- for the reasoning and rules files only, the job directory itself, or the koto
-  run's own scratch directory, the one `scripts/skill-session.sh scratch`
-  makes: `koto-open-args.<6 characters>` directly under `$TMPDIR` or `/tmp`,
-  owned by the caller, mode 0700 and not a link. A run outside a job has no
-  other private place for them.
+- for the reasoning and rules files only, the job directory itself, or a koto
+  run's scratch directory, as `scripts/skill-session.sh scratch` makes it:
+  `koto-open-args.<6 characters>` directly under `$TMPDIR` or `/tmp`, owned by
+  the caller, mode 0700 and not a link. A run outside a job has no other
+  private place for them. The name doesn't say which run made it, so another
+  run's directory of the same user is taken too.
 
 `--instance` must be an existing directory that encloses the working
 directory and doesn't itself sit inside a git worktree.

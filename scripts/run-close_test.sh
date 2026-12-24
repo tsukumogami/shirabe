@@ -31,10 +31,11 @@
 #               it; a later one does; a successor copies the record, and one
 #               whose predecessor has none gets none
 #   merged      a pull request already merged when /execute or a coordinated run
-#               reaches its end gets the check and the brief, and always ends
-#               merged: with something left, merged at another head, GitHub
-#               down, the worktree gone, or a check that timed out. What was
-#               left is named in the brief and the result, and still there
+#               reaches its end gets the check, and the brief when one can be
+#               written, and ends merged in each case here: with something left,
+#               merged at another head, GitHub down, the worktree gone, or a
+#               check that timed out. What was left is named in the result, and
+#               in the brief when there is one, and still there
 #   timeout     a closing gate that timed out has a way out in every template
 #   children    a child passes both gates, and one whose issue was already
 #               complete ends with no brief beside another run's file; one

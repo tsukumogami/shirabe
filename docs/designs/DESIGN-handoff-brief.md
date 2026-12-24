@@ -76,8 +76,10 @@ the brief and names a larger one by reference, enforces two named limits, and,
 where a workspace gives it a record path, writes the keep record's file list
 once, with a hold computed from the event. Where a cleanup tool can read that
 record, a park holds the instance until a resume mark voids the hold, and a
-file named by reference holds it until the kept set exists. A closing step runs before the brief at a run's end and blocks on a stray file
-or an unpushed commit.
+file named by reference holds it until the kept set exists. A closing step runs
+before the brief at a run's end and blocks a root run on a stray file, an
+uncommitted change or an unpushed commit of its own, except an /execute run that
+has seen its pull request merged.
 
 **Compaction in place (R10-R18).** A compaction note is a koto key the session
 keeps current; it names no files and writes no record. A PreCompact hook asks
@@ -634,29 +636,33 @@ R9 orders the closing step before the brief; R22 forbids a second format.
 
 Placement inside a run came later, with #3001 (R24): `scripts/run-close.sh`
 wraps both scripts, and `closing_check` with a brief gate behind it sits in
-front of each ending a finished /work-on or /execute run can reach, a pull
-request that had already merged included. The one exception is /work-on's
-`validation_exit`, where a single state, `exit_closing`, holds both gates. An
+front of each ending a finished root /work-on or /execute run can reach, a pull
+request that had already merged included. One exception is /work-on's
+`validation_exit`, where a single state, `exit_closing`, holds both gates. The
+other is a root /work-on run whose role can't be read at `ci_pass_counting`: it
+is taken for a child and goes to `done` with neither. A child isn't stopped by
+either gate. An
 /execute run that has seen its merge never ends as blocked over a leftover: its
 result names it, its directive has the brief name it too, and nothing is
 deleted, committed or pushed. A coordinated run whose merge was called and not
 seen reads the pull request again, at the confirm state that was there already.
-When that read can't confirm the merge, a run with something left, or with no
-brief, ends as blocked; one with nothing left and its brief written ends as
-ready and awaiting its merge.
+When that read can't confirm the merge, a run with something left, or whose
+brief couldn't be written or checked, ends as blocked; one with nothing left and
+its brief written ends as ready and awaiting its merge.
 
 Three kinds of ending write no brief. A blocked run leaves its reason in koto's
 record, and whoever takes it up starts from that. A brief written before the
 block stays, unless the run went back to `closing_check`, which drops it. A run that
 waits or pauses isn't over: the same session or its successor goes on from
-koto's record. A child run's parent writes the brief, for the checkout the
-parent runs in. A child stopped by its own verdict skips `exit_closing` as well:
+koto's record. A child run writes none: the run that owns its branch writes one
+when it finishes, for the checkout it runs in. A child stopped by its own verdict skips `exit_closing` as well:
 /execute rewinds a child whose step was still an outline, `koto rewind` lands at
 the state before the terminal, and from `exit_closing` the child could only end
 again. A coordinated run's work item has no koto parent, so `SHARED_BRANCH`, which
 says another session owns its branch, makes it a child here.
 `references/handoff-brief.md` lists these endings. /deliver's
-own session has neither step: the /execute run it starts does both.
+own session has neither step: the /execute run it starts does both when it
+finishes.
 
 #### Chosen: a separate closing-step script and four fixed sections
 
@@ -685,7 +691,8 @@ Reasoning of a brief through the same script, then supervising sessions.
 ## Decision Outcome
 
 The five decisions make one path for each event. At a run's end the closing
-step passes, `handoff-brief.sh write` hashes the named files, refuses on any
+step passes (or an /execute run that has seen its merge names what is left),
+`handoff-brief.sh write` hashes the named files, refuses on any
 limit or bad path, stores the brief and small files under `brief/`, and,
 where the workspace gave a record path, writes the keep record's one file
 list with the hold computed from the event.

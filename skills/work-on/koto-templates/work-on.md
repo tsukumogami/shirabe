@@ -641,8 +641,9 @@ states:
         values: [blocked]
         required: true
         description: >-
-          blocked when what the gate names can't be cleared, or this run was
-          told not to push. Clearing it needs nothing: tick with no evidence.
+          blocked when what the gate names can't be cleared, or is a commit
+          this run was told not to push, or when the brief can't be written or
+          checked. Otherwise tick with no evidence.
       closing_detail:
         type: string
         required: false
@@ -5054,7 +5055,8 @@ states:
         context_assignments:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
 
-  # A root run reaches done or done_already_complete only through here. A root
+  # A root run reaches done or done_already_complete only through here, save one
+  # whose role can't be read at ci_pass_counting, which ends as a child does. A
   # run stopped by its own verdict ends at validation_exit instead, through
   # exit_closing, which runs the same run-close.sh check but no enter, so it
   # has no moved head to answer: change both. run-close.sh check exits 0 with
@@ -5063,10 +5065,10 @@ states:
   # one the remote branch had as the run got here, which enter recorded: a
   # commit pushed to clear the check goes back through ci_monitor.
   # A gate that timed out answers -1. Nothing here deletes, commits or pushes.
-  # A run that can't clear it, or was told not to push, ends at done_blocked
-  # with its reason, through release_issue. `blocked` has an edge per code
-  # because a `when` matches one value: a code with no edge would hold the run
-  # here with no way out.
+  # A run that can't clear it, a commit it was told not to push included, ends
+  # at done_blocked with its reason, through release_issue. `blocked` has an
+  # edge per code because a `when` matches one value: a code with no edge would
+  # hold the run here with no way out.
   closing_check:
     # A brief from an earlier lap describes the worktree as it was then.
     clear_on_entry: [brief/brief.md]
@@ -5089,8 +5091,9 @@ states:
         required: true
         description: >-
           pushed when the gate says the head moved, since CI has to pass on it;
-          blocked when what it names can't be cleared, or this run was told
-          not to push. Clearing it needs neither: tick with no evidence.
+          blocked when what it names can't be cleared, or is a commit this run
+          was told not to push. Clearing it needs neither: tick with no
+          evidence.
       closing_detail:
         type: string
         required: false
@@ -5141,8 +5144,8 @@ states:
   #
   # brief_written holds the submission until the run-end brief is there and
   # was written at HEAD; 3 means the worktree is no longer closed, and goes
-  # back to closing_check. A brief that can't be written ends the run at
-  # done_blocked on outcome: blocked.
+  # back to closing_check. A brief that can't be written or checked ends the
+  # run at done_blocked on outcome: blocked.
   result_report:
     gates:
       brief_written:
@@ -5158,7 +5161,7 @@ states:
         description: >-
           pr_ready when the run opened its pull request and CI passed;
           already_complete when analysis found the issue already done;
-          blocked only when the run-end brief can't be written.
+          blocked only when the run-end brief can't be written or checked.
       step:
         type: string
         required: true
@@ -5206,19 +5209,19 @@ states:
           outcome: blocked
           gates.brief_written.exit_code: 1
         context_assignments:
-          failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
+          failure_reason: "result_report: the run-end brief could not be written or checked: ${evidence.reason}"
       - target: release_issue
         when:
           outcome: blocked
           gates.brief_written.exit_code: 2
         context_assignments:
-          failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
+          failure_reason: "result_report: the run-end brief could not be written or checked: ${evidence.reason}"
       - target: release_issue
         when:
           outcome: blocked
           gates.brief_written.exit_code: -1
         context_assignments:
-          failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
+          failure_reason: "result_report: the run-end brief could not be written or checked: ${evidence.reason}"
 
   # result-fields.sh check: every cap holds, outcome matches the route, and a
   # done run names its pull request. 0 goes to done, 3 to
@@ -5516,7 +5519,7 @@ one more try after a wait.
 
 Tick with no evidence after either.
 
-A run that was told not to push doesn't push to get past this. When that holds, or
+A run that was told not to push doesn't push to get past this. When that leaves a commit only here, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`
 naming what is left and why; the run ends at `done_blocked` with that
 reason. Start `closing_detail` with the verdict, which
@@ -5736,7 +5739,8 @@ per sibling; its "Earlier Children's Summaries" section says how.
 already fully satisfied by current code. If all acceptance criteria are already met,
 submit `plan_outcome: already_complete` — no implementation needed. Routes to
 `closing_check`, and ends at `done_already_complete` (a non-failure terminal) once
-the worktree is closed and the run-end brief written.
+the worktree is closed and the run-end brief written. A child run passes both at
+once and writes no brief.
 
 koto records `impl_base`, the commit this work starts from, as it enters this
 state. Off a shared branch that's the merge-base with the default branch, so
@@ -7297,8 +7301,14 @@ the commit in local history: fix its cause and run the same command again.
 
 ## closing_check
 
-The run is done and something is still in the worktree. The gate names each thing.
-Nothing is deleted for you. Clear what is this run's:
+The run's work is done and the closing check didn't pass. The gate names each thing in
+the way, or says what it couldn't tell. Nothing is deleted for you.
+
+First run `gh pr view --json state --jq .state`. When it prints `MERGED`, commit nothing
+and push nothing: a commit made or pushed now is in no pull request, and a push can bring
+back a branch the merge deleted. Move your own scratch away, and for anything else submit
+`closing_status: blocked` and name it. When the command fails for any reason but having
+no pull request, push nothing until a read succeeds. Otherwise clear what is this run's:
 
 - `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
   the job's scratch directory. If it's this run's work and changes no behaviour,
@@ -7320,7 +7330,7 @@ is only for your information.
 `head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so CI may not have passed on it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back.
 Submit `closing_status: pushed`, and the run watches CI on it.
 
-A run that was told not to push doesn't push to get past this. When that holds, or
+A run that was told not to push doesn't push to get past this. When that leaves a commit only here, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`
 naming what is left and why; the run ends at `done_blocked` with that reason.
 
@@ -7336,7 +7346,7 @@ secrets. Then, from the worktree:
 
 It adds the run, the branch, the pull request and the pushed head itself. If it refuses,
 it names the cause: fix the text and run it again. A GitHub read that failed is worth
-one more try after a wait. A child run writes no brief, since its parent does: there the
+one more try after a wait. A child run writes no brief, since the run that owns its branch does: there the
 command says so and writes nothing.
 
 Then state the run's result. These fields become the result koto promotes onto a
@@ -7345,8 +7355,8 @@ caller's leg, so a coordinator reads them from koto's record. Write the JSON to
 
 - `outcome` (required): `pr_ready` when the run opened its pull request and CI
   passed, `already_complete` when analysis found the issue already done, `blocked`
-  only when the brief can't be written, with the cause as `reason`; that ends the run
-  at `done_blocked`.
+  only when the brief can't be written, or is written and its gate still can't check
+  it, with the cause as `reason`; that ends the run at `done_blocked`.
 - `step` (required, at most 120 characters): the step the run ended on, such as
   `ci_green` or `analysis`.
 - `reason` (required, at most 500 characters): one plain sentence on why the run
@@ -7426,11 +7436,26 @@ were required. This is a successful terminal state — it is not a failure.
 
 ## done_blocked
 
-If the blocker has been resolved externally, use `koto rewind <name>` to walk
-back to the originating state. `koto rewind` rewinds one step per call; call
-it repeatedly to reach a non-adjacent origin state. For example, if blocked
-from ci_monitor, one rewind reaches pr_creation; from analysis, one rewind
-reaches the previous state in the path.
+Most runs that end here came through `release_issue`, those the closing check or the
+brief stopped included, and `koto rewind` can't take such a run back to where it was
+blocked: one rewind lands on `release_issue`, whose next tick ends the run here again,
+and a second rewind only returns here. Once the blocker is resolved, start a new run
+on the same branch, under another workflow name to keep this one's record, as the
+skill's **Resume** section says; leave a child of `/execute` to its parent.
+
+The new run counts the files this one left as there before it, and commits this one
+never pushed too while it adds none of its own, so its closing check names them and
+doesn't stop on them. Take what is this work's into the new run's plan, then commit and
+push it through that run. Leave a file whose owner you don't know, and never commit one
+that may hold a credential. Work that is only on this branch doesn't make the issue
+already complete.
+
+A blocked fix round is followed by another round, `fix-round.sh start --from` the run it
+was started for, not by a new run. When this branch's pull request has already merged,
+what is left needs a branch and an issue of its own.
+
+A run stopped at `context_injection`, `take_issue` or `result_check` came here directly:
+there one `koto rewind {{SESSION_NAME}}` goes back to that state.
 
 ## done_waiting
 

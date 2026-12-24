@@ -61,8 +61,8 @@
 # Refused (exit 1, a `refused=<reason>` line on stdout, nothing written):
 #
 #   not-done         the original isn't at `done` or `done_already_complete`.
-#                    A run at `done_blocked` walks back with `koto rewind`, as
-#                    its directive says. A run at `done_already_complete` gets
+#                    A run at `done_blocked` is taken up again as its
+#                    directive says. A run at `done_already_complete` gets
 #                    a round like one at `done` (shirabe#2731): a coordinator
 #                    that classifies its report needs_fix re-briefs it onto a
 #                    new leg, and the round is the one way onto it. Such a run

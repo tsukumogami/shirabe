@@ -877,8 +877,10 @@ line by `print-exit.sh`:
   `--merge` a run that finishes ends `ready-awaiting-merge`: for single-pr the
   `plan_completion` finalization cascade has run DRAFT-before-READY and the PR is
   ready; for coordinated nothing is left to start and a node PR or the
-  coordination PR waits on a human. Either way the checkout is closed and the
-  run-end brief written first. The `merged` terminal is reached only with
+  coordination PR waits on a human. Either way the closing check and the
+  run-end brief come first. A run that saw its merge can still end with
+  something left in its checkout, or with no brief: read the result's `left`
+  and `no_brief`. The `merged` terminal is reached only with
   `--merge` and only through a confirm read that sees the PR `MERGED`; for
   coordinated that is the coordination PR, whose merge comes **last** and is gated
   on `shirabe validate --merge-gate --mode=ready`. `exit: full-run` on its own
@@ -1017,18 +1019,23 @@ against its chain shape:
      at `run_brief` by `scripts/run-close.sh write`, after `closing_check` found
      nothing stray, uncommitted or unpushed in this checkout. Both come before
      the merge or `ready_awaiting_merge`, or, when the pull request had merged
-     by then (as in every coordinated run given `--merge`), before the confirm
+     by then (as in a coordinated run whose `--merge` landed), before the confirm
      read. A run that saw its merge never ends blocked on what is left: the
-     result's `left` names it, and so does the brief, written then with
-     `handoff-brief.sh write`. `no_brief` says why when none could be written.
+     result's `left` names it, and the directive has the brief name it too,
+     written then with `handoff-brief.sh write`. `no_brief` says why when none
+     could be written, or the one there couldn't be checked.
      A coordinated run whose merge was called and not seen, with something left
-     or no brief, reads the pull request again: still not seen, it ends at
-     `done_blocked` (`execute:closing`, `merge-not-observed`). `closing_check`
+     or a brief it couldn't write or check, reads the pull request again: still
+     not seen, it ends at `done_blocked` (`execute:closing`,
+     `merge-not-observed`). `closing_check`
      deletes, commits and pushes nothing. No reviewer sees a commit made there,
-     so only a leftover that changes no behaviour is committed. One that does,
-     or a run told not to push, ends at `done_blocked` (`execute:closing`) with
-     that reason. Only the checkout this run is in is checked: not a node's
-     worktree, nor that of a step of a group.
+     so only a leftover that changes no behaviour is committed. On a run whose
+     pull request hasn't merged, one that does, or a commit the run was told
+     not to push, ends it at `done_blocked` (`execute:closing`) with that
+     reason. The closing check looks only at the checkout this run is in: not
+     at a node's worktree, nor at that of a step of a group. Landing a grouped
+     step refuses uncommitted changes to tracked files there, and untracked
+     files keep that worktree, with a warning.
    - **Declared build output**, the paths a repository's verification map
      lists in `build_output`, removed from each recorded worktree only at the
      run's successful end, by `build-output-end.sh` from the `merged` and
