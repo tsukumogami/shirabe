@@ -277,6 +277,49 @@ refuses an echo, printf or heredoc that prints one by hand. Reviewers: read a
 change that adds, removes or edits a `case_disabled` call as a change to test
 policy, the same as a change to the case's assertions.
 
+## Tests and GitHub
+
+Tests don't depend on GitHub or on the caller's sign-in. A suite started through
+`scripts/run-suites.sh`, and a test program started by cargo, begins with the
+GitHub tokens unset and a `gh` that records its arguments and refuses. A
+recorded call fails the suite or the test program afterwards, even when every
+case passed, and the report names the call. `shirabe validate` runs
+`gh auth status` at its first GitHub read, which a plan or roadmap can need when
+the environment names a pull request, as it does in CI. A test that validates
+one can pass on your machine without a stand-in and fail there.
+
+- **A script suite** puts `scripts/lib/stand-in-gh` first on PATH, or a fake
+  of its own that gives the answers it needs.
+- **A Rust test** that starts the program sets its `PATH` to
+  `gh_support::stand_in_path()` (`crates/shirabe/tests/gh_support/mod.rs`).
+  One that calls the validator in its own process uses
+  `gh_support::reran_with_stand_in`.
+- **A test that needs the real `gh`** runs the one at the path in
+  `SHIRABE_TEST_REAL_GH` and says beside the call why it needs it. It signs in
+  with gh's stored sign-in, or with a token the person running it sets for that
+  one test under a name the test chooses.
+
+The guard is in `scripts/lib/suite-run.sh` and
+`scripts/lib/cargo-test-runner.sh`. These have no guard, so a call to the real
+`gh` there goes unreported:
+
+- A suite that `scripts/check-skill.sh` or `scripts/check-bash-floor.sh` starts
+  itself. A skill whose row in `scripts/ci/skill-paths.tsv` names
+  `scripts/run-suites.sh` as its runner is guarded under `check-skill.sh` too.
+- A suite or a test program you start directly. Use
+  `scripts/run-suites.sh <suite>` or `cargo test`.
+- `cargo test --manifest-path <path>` run from outside the checkout, where cargo
+  doesn't read `.cargo/config.toml`.
+- A `gh` that isn't found through the PATH the test was given: one named by its
+  full path, or found on a PATH the test sets itself, such as `/usr/bin:/bin`.
+
+`skills/coordinate/scripts/run-tests.sh` puts its own `gh` first. That one
+refuses but doesn't record, so a suite that ignores the refusal still passes.
+
+Run `scripts/lib/suite-run_test.sh`, the suite runner's own suite, directly with
+`bash` and not through `scripts/run-suites.sh`: its output says "command not
+found", which the runner reads as a failure.
+
 ## Suites That Ask the Owner
 
 A skill that puts questions to the owner, such as `/pending`, is tested
