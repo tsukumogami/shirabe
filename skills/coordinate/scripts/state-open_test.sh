@@ -284,7 +284,10 @@ P=coordinate-discipline-brief-c-20261001T100000Z SC2=coordinate-discipline-brief
 log_new "$P" "$(discipline_vars brief-c)"
 log_to "$P" start_posture record_find 2026-09-26T08:01:00.000Z
 log_capture "$P" RECORD_FIND "$(bash "$HERE/coord-log.sh" seal --session "$P" --state record_find --token found)" 2026-09-26T08:01:00.000Z
-record_json discipline brief-c | jq -c '. + {written: "2026-10-01T10:00:00Z"}' > "$T/pred.json"
+record_json discipline brief-c | jq -c --arg d "sha256:$(printf 'a%.0s' {1..64})" '. + {written: "2026-10-01T10:00:00Z"}
+    | .standing = [{standing: "s1", kind: "narrowing", on: "merge", until: "", what: "Keep merges for the dispatcher.", owner: "", relayed_by: "", set: "2026-10-01T09:00Z", source: "pinned worker \($d)"},
+        {standing: "s2", kind: "parent-word", on: "lift s1", until: "", what: "Merge again.", owner: "", relayed_by: "", set: "2026-10-01T09:30Z", source: "parent lead-coord"},
+        {standing: "s3", kind: "parent-word", on: "name deputy-coord", until: "", what: "deputy-coord directs you.", owner: "", relayed_by: "", set: "2026-10-01T09:40Z", source: "parent lead-coord"}]' > "$T/pred.json"
 session_keys "$P" "$T/pred.json"
 jq -nc '{start: "2026-10-01", end: "2026-10-07", host_repo: "acme/widgets", predecessor: null}' | koto context add "$P" record/rotation
 touch "$KOTO_STORE/sessions/$P/.terminal"
@@ -294,6 +297,8 @@ log_capture "$SC2" RECORD_FIND "$(bash "$HERE/coord-log.sh" seal --session "$SC2
 brief_key "$SC2" "$BD/topic-a.md"
 OUT=$(bash "$O" --session "$SC2" --carry --role manager 2>"$T/err"); rc=$?
 eq "a carry whose start stored a brief carries, with no warning" "0 carried=$P" "$rc $(printf '%s\n' "$OUT" | grep -E '^(carried|warning)=')"
+eq "  ... keeping the narrowing row and leaving the old parent's words behind" "s1 narrowing" \
+    "$(printf '%s\n' "$OUT" | grep '^{' | jq -r '[.standing[] | "\(.standing) \(.kind)"] | join(",")')"
 eq "  ... writing both rows after the carry" "$BD/topic-a.md|$BSUM" "$(hostrow "$SC2")"
 HSNAP=$(key "$SC2" record/host)
 OUT=$(bash "$O" --session "$SC2" --carry --role manager 2>"$T/err"); rc=$?

@@ -152,6 +152,12 @@
 #                    dispatcher's instance (grant_check.parent.instance,
 #                    `<step> <link>, for dispatcher <instance>`), or `for the
 #                    dispatcher` when the answer names no instance.
+#   parentless       (a bound answer with a `launcher` object: a session
+#                    started with `niwa dispatch --no-parent`) the person
+#                    running the sessions is its parent and escalation
+#                    target, never the launcher: `<step> <link>, for the
+#                    person running the sessions`, raised in the question
+#                    queue like any person's need.
 #   not-dispatched   (an answered lookup) nothing dispatched this coordinator,
 #                    so its escalation target is the person who started it:
 #                    `<step> <link>, for the person who started this run`,
@@ -168,6 +174,13 @@
 #                    (`..., reserved for a person (the grant lookup was
 #                    skipped)`).
 #   anything else    (record-unusable) reserved for a person, as before.
+#
+# A gate's refusal is never a need. A reserved merge, close, release or
+# teardown whose step and target match a `gate-refusal` report item (a step
+# the parent directed that a workspace gate refused, report-item.sh add
+# --kind gate-refusal) is refused before any read: it goes to the parent in
+# the next report with the gate's message, and the session makes no other
+# attempt at the same result.
 #
 # A step routed to the escalation target under an answered lookup (bound or
 # not-dispatched) is also put in the coordinator's next report to that
@@ -369,7 +382,8 @@ baseline_detail() {
     "$KOTO" context get "$SESSION" coord/authority_read.json > "$T/base.json" 2> /dev/null \
         && jq -ce '(.latest | objects | .lookup) as $l
             | if $l == "answered" and .latest.state == "bound" then
-                {grant_check: ({lookup: "answered", state: "bound"} + (if (.accepted.parent | type) == "object" then {parent: .accepted.parent} else {} end))}
+                {grant_check: ({lookup: "answered", state: "bound"} + (if (.accepted.parent | type) == "object" then {parent: .accepted.parent} else {} end)
+                    + (if (.accepted.launcher | type) == "object" then {launcher: .accepted.launcher} else {} end))}
               elif $l == "answered" then {grant_check: {lookup: "answered", state: (.latest.state // "unknown" | tostring)}}
               elif $l == "failed" or $l == "skipped" then {grant_check: {lookup: $l, why: (.latest.how // "" | tostring)}}
               else null end' "$T/base.json" > "$T/posture.json" 2> /dev/null \
@@ -417,6 +431,19 @@ fi
 if [ "$KIND" = reserved-step ] && [ "$NSTEP" = force-push ]; then
     own_step "force-push $NTARGET is this session's own step, never a need: the force push it takes is to the pull request's branch when that is a branch this session created and pushed, in the pull request's own repository, not protected, with --force-with-lease naming the commit this session last pushed. When a workspace hook stops that push, put it in the next report to the escalation target with report-item.sh add --kind hook-stop --step force-push --target $NTARGET --message-file <a file holding the hook's message, written with the Write tool>. Any other force push is not a step this run takes"
 fi
+# A gate's refusal is never a need (the header's): the report item the
+# session recorded for it is matched by step and target.
+if [ "$KIND" = reserved-step ]; then
+    case "$NSTEP" in
+        merge|close|release|teardown)
+            bash "$HERE/report-item.sh" list --session "$SESSION" < /dev/null > "$T/items.json" 2> /dev/null \
+                || die2 "cannot read the report items"
+            if jq -e --arg s "$NSTEP" --arg t "$NTARGET" 'any(.[]?; .kind == "gate-refusal" and .step == $s and .target == $t)' \
+                    "$T/items.json" > /dev/null 2>&1; then
+                refuse "a workspace gate refused $NSTEP $NTARGET, and the refusal is in the next report to the parent with the gate's message; a gate's refusal is never a need or a reserved step, and the session makes no other attempt at the same result"
+            fi ;;
+    esac
+fi
 if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
     set -- "$KIND" "$NSTEP" "$NTARGET"
     TD_ID=
@@ -438,6 +465,13 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         # No grant lets the step through, so it goes to a person, who can
         # change the table, and not to the dispatcher.
         CELL="$CELL ($CAUSE)"
+    elif [ "$STATE" = bound ] && [ "$LOOKUP" = answered ] && printf '%s' "$GC" | jq -e '.launcher | objects' > /dev/null 2>&1 \
+        && [ "$(jq -r --arg s "$2" '(.steps[$s] | objects | "\(.verdict // "")/\(.source // "")") // ""' "$T/posture.json" 2> /dev/null)" != permit/grant ]; then
+        # A parentless session: the person running the sessions is its
+        # parent and escalation target, and its launcher is neither. Asked
+        # through the question queue, like any person's need.
+        SEAT="the person running the sessions"
+        CELL="$(need_step_words), for $SEAT" ADDRESSEE=root
     elif [ "$STATE" = bound ]; then
         # A step the grant holds is the session's own: refused here, so it is
         # taken rather than shown to anyone. Only a fresh read refuses: the

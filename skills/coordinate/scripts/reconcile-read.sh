@@ -269,5 +269,11 @@ jq -c -L "$HERE" --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson i
     # confirmed, changed or retired; the key only when there are any.
     + ([(.standing // [])[] | select(rule_awaits_review)
         | {standing, what: (.what // ""), rule_kind: (if (.rule_kind // "") == "" then "standing" else .rule_kind end)}]
-       | if length == 0 then {} else {inferred_review: .} end)' "$T/record.json" \
+       | if length == 0 then {} else {inferred_review: .} end)
+    # The parent-word rows (state-stored-set.sh --parent-word): the pass
+    # lists those set since the last start report; the key only when there
+    # are any.
+    + ([(.standing // [])[] | select(.kind == "parent-word")
+        | {standing, on: (.on // ""), what: (.what // ""), source: (.source // ""), set: (.set // "")}]
+       | if length == 0 then {} else {parent_words: .} end)' "$T/record.json" \
     || refuse 5 failed "the record could not be assembled"

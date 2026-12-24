@@ -306,6 +306,9 @@ cost	handover-deadline_engine_test.sh	480
 cost	authority-refresh_test.sh	5
 cost	resume-route_test.sh	1
 cost	authority-resume_engine_test.sh	47
+# parent-word_test.sh was measured alone in one run
+# (26.9 user plus 35.0 system CPU seconds), rounded up.
+cost	parent-word_test.sh	62
 
 # own-slice <suite>: the suite takes the last skill-gate slice to itself, so no
 # other suite of this skill runs on its runner. The takeover load suite raises

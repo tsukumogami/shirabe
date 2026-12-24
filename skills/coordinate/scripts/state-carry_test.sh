@@ -174,6 +174,56 @@ carry "$SRC" "$DST" > /dev/null 2>"$T/err"
 eq "  ... and the same other calls as a carry of a small record" "$OTHER" \
     "$(grep -vc "^context get $SRC \(record/entries/\|record/posted/\|legs/\)\|^context add $DST " "$KOTO_STORE/calls")"
 
+echo "== the source's parent's words stay behind =="
+# A lift by the source's parent is not this run's parent's word: the narrowing
+# row is copied and in force again, and the ids of the rows left behind stay spent.
+WORDS='[
+    {standing: "s8", kind: "narrowing", on: "merge", until: "", what: "Do not merge.", owner: "", relayed_by: "", set: "2026-09-26T07:00Z", source: "pinned worker sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {standing: "s9", kind: "parent-word", on: "lift s8", until: "", what: "Merge again.", owner: "", relayed_by: "", set: "2026-09-26T07:10Z", source: "parent lead-coord"},
+    {standing: "s10", kind: "parent-word", on: "name deputy-coord", until: "", what: "deputy-coord directs you.", owner: "", relayed_by: "", set: "2026-09-26T07:20Z", source: "parent lead-coord"}]'
+ENTRIES=5 POSTED=1 LEGS=1 big_record
+jq -nc "$WORDS" > "$KOTO_STORE/context/$SRC/record/standing"
+carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "the carry succeeds" 0 $?
+[ -s "$T/err" ] && cat "$T/err"
+eq "  ... with the narrowing row and neither parent-word row" "s8" "$(jq -r '[.[].standing] | join(" ")' "$KOTO_STORE/context/$DST/record/standing")"
+eq "  ... the narrowing row as it was" "$(jq -cS '.[0]' "$KOTO_STORE/context/$SRC/record/standing")" "$(jq -cS '.[0]' "$KOTO_STORE/context/$DST/record/standing")"
+eq "  ... every other key with the source's bytes" "record/standing" "$(same_bytes)"
+eq "  ... and a standing_used no lower than the ids left behind" 10 "$(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
+# ids_read: the Standing ids of the new run's record, read as every reader reads it.
+ids_read() {
+    ( PROG=carry; . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; RS_RETRY_PAUSE=0
+      rs_session_read "$T/back" "$DST" roadmap plugin-system && jq -r '[.standing[].standing] | join(" ")' "$T/back" )
+}
+# The carry checks a value that starts with a byte order mark from a copy
+# without it, and writes the value itself.
+rm -rf "$KOTO_STORE/context/$DST"
+{ printf '\357\273\277'; jq -nc "$WORDS"; } > "$KOTO_STORE/context/$SRC/record/standing"
+carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "rows behind a byte order mark: the new record reads back without the parent's words" "0 s8 10" \
+    "$? $(ids_read) $(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
+# A reader takes a key's first value, and jq -e answers for the last.
+rm -rf "$KOTO_STORE/context/$DST"
+{ jq -nc "$WORDS"; echo '[]'; } > "$KOTO_STORE/context/$SRC/record/standing"
+carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "rows before a second value: the new record reads back without the parent's words" "0 s8 10" \
+    "$? $(ids_read) $(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
+# No value that passed the checks makes the look for these rows fail, so a jq
+# that fails on that filter alone stands in for one.
+rm -rf "$KOTO_STORE/context/$DST"
+jq -nc "$WORDS" > "$KOTO_STORE/context/$SRC/record/standing"
+mkdir -p "$T/badjq"
+cat > "$T/badjq/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *parent-word*) echo "jq: error: planted" >&2; exit 5 ;; esac
+exec "$(command -v jq)" "\$@"
+EOF
+chmod +x "$T/badjq/jq"
+PATH="$T/badjq:$PATH" carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "a look for the rows that fails stops the carry" 2 $?
+grep -q 'in record/standing: jq: error: planted' "$T/err" && ok "  ... naming the key" || bad "  ... naming the key" "$(cat "$T/err")"
+eq "  ... with nothing written" "" "$(find "$KOTO_STORE/context/$DST" -type f 2> /dev/null)"
+
 echo "== on a koto without session flush =="
 big_record
 : > "$KOTO_STORE/calls"; : > "$KOTO_STORE/wcalls"
@@ -577,6 +627,21 @@ eq "  ... the cut-short write marked over" false "$(fget record/meta | jq -r .pe
 eq "  ... and the record reads" 0 "$(freads)"
 SNAP=$(session_snapshot "$FIT"); WAS=$(fnames)
 fit; eq "run again it changes nothing, and says the same" "0 $WAS $SNAP" "$? $(fnames) $(session_snapshot "$FIT")"
+
+# The predecessor's parent's words are dropped, not set aside, in a record
+# that otherwise reads and beside a row that doesn't.
+fseed; fkey record/standing "$(jq -nc "$WORDS")"; fkey record/meta "$(fget record/meta | jq -c 'del(.standing_used)')"
+fit; eq "a fenced record's parent-word rows are dropped, nothing set aside for them" "0 s8 0" \
+    "$? $(fget record/standing | jq -r '[.[].standing] | join(" ")') $(fnames | grep -c standing)"
+eq "  ... their ids stay spent" 10 "$(fget record/meta | jq -r .standing_used)"
+eq "  ... and the record reads" 0 "$(freads)"
+fseed; fkey record/standing "$(jq -nc "$WORDS")"; fkey record/meta "$(fget record/meta | jq -c '.standing_used = 10')"
+fit; eq "  ... the same when nothing else needs fitting" "0  s8" "$? $(cat "$T/fit.out") $(fget record/standing | jq -r '[.[].standing] | join(" ")')"
+SNAP=$(session_snapshot "$FIT")
+fit; eq "  ... and run again it changes nothing" "0 $SNAP" "$? $(session_snapshot "$FIT")"
+fseed; fkey record/standing "$(jq -nc "$WORDS | .[0].lane = \"plugins\"")"
+fit; eq "  ... a row that doesn't read is set aside, the parent-word rows still dropped" "0 standing:s8 []" \
+    "$? $(cat "$T/fit.out") $(fget record/standing)"
 
 # A missing key reads as it does everywhere: a section with no rows.
 fseed; koto context remove "$FIT" record/holdings > /dev/null; koto context remove "$FIT" record/run > /dev/null
