@@ -344,8 +344,8 @@ recorded yet, and run the printed `retry_command` once, as printed, from this
 same session and in this same turn, since an answer can't be recorded once its
 turn ends. The retry itself gives koto longer, so add nothing to it. Allow the
 call the seconds the message names: 440 after a default run, longer than
-a two-minute call, and never more than 590 unless `SHIRABE_KOTO_CALL_TIMEOUT`
-is set above 10. If the retry
+a two-minute call, and never more than 590 unless the first run gave each koto
+call more than 10 seconds. If the retry
 doesn't record it either, tell the person their answer couldn't be recorded,
 that the question stays open and that a later pass asks it again; don't put it to them
 again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't

@@ -258,7 +258,7 @@ fn an_answer_stopped_before_its_write_is_owed_and_its_retry_records_it() {
         msg.contains("not recorded") && msg.contains("owed"),
         "{msg}"
     );
-    // 80 for the combined read, 120 for the reads that share a limit, and
+    // 80 for the combined read, 270 for the reads that share a limit, and
     // three calls of 30: the time the retry itself may take.
     assert!(
         msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 440 seconds."),

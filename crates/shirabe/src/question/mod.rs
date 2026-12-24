@@ -176,8 +176,9 @@ struct ReadTime {
 
 impl ReadTime {
     /// Four times what it had, up to the longest --read-timeout takes. A
-    /// SHIRABE_KOTO_READ_TIMEOUT past that is brought back to it, so no
-    /// printed retry outlasts ten minutes at the default call limit.
+    /// SHIRABE_KOTO_READ_TIMEOUT past that is brought back to it.
+    /// [`answer_retry_secs`] may cut it again, to keep the whole retry inside
+    /// ten minutes.
     fn longer(had: Duration) -> Self {
         let had = had.as_secs();
         let retry = had.saturating_mul(4).min(READ_TIMEOUT_MAX_SECS);
@@ -588,8 +589,9 @@ struct AnswerArgs {
     read_timeout: Option<u64>,
     /// How long one koto call of this run may take, in whole seconds (default:
     /// SHIRABE_KOTO_CALL_TIMEOUT, else 10). Given here, the reads before the
-    /// write share four times it. A not-recorded result prints a retry that
-    /// carries a longer one.
+    /// write share nine times it. The retry a not-recorded result prints
+    /// carries this limit, or a longer one when a call it bounds is what
+    /// stopped.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=koto::FLEET_READ_TIMEOUT_MAX_SECS))]
     call_timeout: Option<u64>,
 }

@@ -118,10 +118,16 @@ pub fn check_typed_answer() -> Result<(), Failure> {
         have[2],
         if pre { " (a pre-release)" } else { "" }
     );
-    let offered = match exec(&["decisions", "answer", "--help"], None) {
+    let ask = ["decisions", "answer", "--help"];
+    let offered = match exec(&ask, None) {
         Ok(o) => {
             let flag = |b: &[u8]| String::from_utf8_lossy(b).contains("--typed");
             flag(&o.stdout) || flag(&o.stderr)
+        }
+        // Stopped on time, it said nothing about the flag: the answer is
+        // owed, with a retry, as after any other read.
+        Err(e @ (ExecError::TimedOut(_) | ExecError::NoTime)) => {
+            return Err(Failure::koto(&not_run(&ask, e)))
         }
         Err(_) => false,
     };

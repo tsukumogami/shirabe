@@ -155,9 +155,10 @@ second you set past 10: 250 at 30, where the default needs 150.
 ahead of the variable. With the flag, its reads before the write share nine
 times the limit rather than twice (270 seconds at 30). Nine is the most koto
 calls it makes there, with `--in` and `--call` both left off, so each of them
-can take all of its own. The retry it prints when a read stopped carries the flag
-with a longer limit, because an answer can be recorded only in its own turn and
-a plain repeat would stop at the same read
+can take all of its own. Allow a run given 30 seconds this way 440. The retry it
+prints when a read stopped carries the flag, and gives the read that stopped
+longer, because an answer can be recorded only in its own turn and a plain
+repeat would stop at the same read
 ([What koto and the retry do](#what-koto-and-the-retry-do)).
 
 It has a variable of its own because `SHIRABE_KOTO_READ_TIMEOUT` is set for one
@@ -202,10 +203,13 @@ no question command and don't read the variable: the pre-action hook keeps its
   <session>`. Run the command again only when the record isn't there. A longer
   limit doesn't change that: the first write may still have landed. A
   `raise`, or a `provisional --review`, stopped while recording its `escalate`
-  is the one case where a record that's there isn't enough: that question has no
-  content and can't be put to anyone, so withdraw it, then raise it again. When
-  the command had opened its own session and that session turns out to hold
-  nothing, the message says it was removed and that running again is safe.
+  is one case where a record that's there isn't enough: that question has no
+  content and can't be put to anyone, so withdraw it, then raise it again. A
+  `provisional --review` stopped at the undecided attempt it records first is
+  the other: no question was raised yet, so run it again whether or not the
+  attempt landed. When the command had opened its own session and that session
+  turns out to hold nothing, the message says it was removed and that running
+  again is safe.
 - **A read after the command had written:** the same, history first.
 - **`raise`, once its `escalate` was recorded:** the message says whether the
   `escalate` was withdrawn. If it was, no question is open and raising it again
@@ -252,8 +256,8 @@ says. What the retry needs is in it:
   other, it carries `--call-timeout` with three times that limit (3600 at
   most), and `--read-timeout` where you had set one, so the retry works from a
   shell without the variables. The message says how many seconds to allow the
-  retry as printed: 440 after a default run. With
-  `SHIRABE_KOTO_CALL_TIMEOUT` at its default or below, it is never more than
+  retry as printed: 440 after a default run. When the run that stopped had a
+  limit of 10 seconds or less for one call, it is never more than
   590, so a longer `SHIRABE_KOTO_READ_TIMEOUT` is brought back on the retry to
   what fits, at the default 470, or 230 when the retry gives each call 30;
 - for `settle`, the identity, the session given or resolved before the stop
@@ -305,8 +309,10 @@ session's message right before the turn names the question by its header,
 stores the typed text with the answer, which then reads and counts as the
 owner's like a prompt answer, and refuses a question that is closed or no
 longer waiting on the owner. A koto whose `decisions answer --help` doesn't
-list `--typed` can't record it: exit 3. A typed reply koto refuses is never
-kept, since the owner can type it again.
+list `--typed` can't record it: exit 3. When that check itself runs out of
+time, the reply is owed (exit 10), with a retry, as after any other stopped
+read. A typed reply koto refuses is never kept, since the owner can type it
+again.
 
 A session or anchor name given to any subcommand (`--in`, `--at`, the session
 in `--attempt`) must have koto's session-name shape: a letter or digit first,
