@@ -218,12 +218,15 @@ test_no_suite_is_refused() {
 
 # "the floor could not be reached" and "your code fails on the floor" are
 # different answers and must not share an exit code. A missing shirabe binary
-# is the first kind: the suite never ran.
+# is the first kind: the suite never ran. The runner looks for docker before it
+# looks for the binary, so the stub docker below stands in for it and the case
+# reaches the binary on a host with no docker too (macOS).
 test_unreachable_floor_is_not_reported_as_a_suite_failure() {
     local name="a shirabe binary that cannot be produced exits 2, not 1"
     local out rc=0
 
-    out=$(SHIRABE_BIN=/nonexistent/shirabe $RUNNER --backend docker plan 2>&1) || rc=$?
+    out=$(PATH="$STUB_BIN:$PATH" STUB_LOG="$STUB_ROOT/log-nobin" SHIRABE_BIN=/nonexistent/shirabe \
+        $RUNNER --backend docker plan 2>&1) || rc=$?
     if [ $rc -eq 1 ]; then
         fail "$name" "reported the suite as failing on the floor; it never ran: $out"
         return
