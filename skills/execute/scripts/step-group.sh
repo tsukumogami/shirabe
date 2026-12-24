@@ -396,8 +396,11 @@ started() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//'
 # execute-open.sh, holding the holder's pid and, as in test-change.sh, its
 # start time, so a pid that was reused isn't taken for the holder. A holder
 # that is gone is replaced, and so is a lock that still names nobody after 2
-# seconds (its holder died before writing). Returns 1, at once, while a live
-# holder has it or when no lock can be made here.
+# seconds (its holder died before writing). Two calls that replace the same
+# dead lock at the same moment can both get in, and then both can send; that
+# is left, since both events carry the child's session id, which a reader
+# counts once. Returns 1, at once, while a live holder has it or when no lock
+# can be made here.
 OPENED_LOCK=""
 take_opened_lock() {
     local dir f mine pid start tries=0

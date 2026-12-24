@@ -481,8 +481,10 @@ can't reach the caller's shell.
   retried step sends no second one, and a crash between the two loses the
   event rather than doubling it. The read, the record and the send run under
   a lock file in shirabe's state directory, so of two calls at the same moment
-  one sends. A lock whose holder is gone is replaced; a call that gets no lock
-  sends nothing, and the next one that hands the child out tries again.
+  one sends. A lock whose holder is gone is replaced; if two calls replace it
+  at the same moment both can send, which the count key below makes one. A
+  call that gets no lock sends nothing, and the next one that hands the child
+  out, if there is one, tries again.
 - `skills/coordinate/scripts/land-merge.sh`, after the merge succeeds:
   `landed`.
 - `skills/coordinate/scripts/teardown-pass.sh`, where step 4a runs the
