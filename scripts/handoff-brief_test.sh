@@ -807,6 +807,7 @@ refused1 "reasoning through a symlink to the run's scratch" --reasoning "$B/syst
 chmod 755 "$RUNSCR"
 refused1 "reasoning in a scratch directory others can read" --reasoning "$RUNSCR/brief.md"
 check "  says it is outside scratch" 'grep -q "outside scratch" <<<"$OUT"'
+check "  names the command that makes an accepted one" 'grep -q "scripts/skill-session.sh scratch" <<<"$OUT"'
 chmod 700 "$RUNSCR"
 OUT=$(WR_KS=run-refuse wr --event end --reasoning "$RUNSCR/brief.md" --file "$RUNSCR/brief.md" 2>&1); rc=$?
 check "a file to carry from the run's scratch is refused" \

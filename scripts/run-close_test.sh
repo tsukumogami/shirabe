@@ -319,6 +319,9 @@ for e in work-on already-complete not-worth-doing mergeable awaiting coordinated
     (cd "$REPO" && git checkout -q -- app.sh)
     tick
     eq "$e: cleared, it asks for the brief" "$WANTS" "$AT"
+    # /work-on's SKILL.md names the command; /execute's directive has to.
+    [ "$WANTS" != run_brief ] || has "$e: names the command that makes a scratch directory" \
+        "$PLUGIN/scripts/skill-session.sh scratch" "$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")')"
     tick_data
     eq "$e: and holds until the brief is there" "$WANTS" "$AT"
     has "$e: saying so" "the run-end brief is not written yet" "$(said)"

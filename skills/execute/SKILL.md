@@ -423,7 +423,8 @@ the hooks would bring back the child instead of this run. When a step agent
 returns, your first action is this run's note: write it before you read the
 child's result or run `koto next`, so the entry names `execute-<plan-slug>`
 again. At every checkpoint, write a few plain lines to `note.md` in a private
-scratch directory with the Write tool, not a shell heredoc or an `echo`
+scratch directory (`${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh scratch`
+makes one) with the Write tool, not a shell heredoc or an `echo`
 redirect: the state, the next step, and any words from the person you're
 holding to. Never a token or a secret. Then register it from this checkout, as
 a command of its own with nothing chained before or after it:

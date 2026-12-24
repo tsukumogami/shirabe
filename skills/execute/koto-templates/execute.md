@@ -2883,9 +2883,10 @@ Evidence schema:
 
 ## run_brief
 
-Write the run-end brief. Write a few plain lines to `reasoning.md` in the run's scratch directory: what the run
+Write the run-end brief. Write a few plain lines to `reasoning.md` in a scratch directory: what the run
 did, what was decided and why, and what is left for whoever comes next. No tokens or
-secrets. Then, from the worktree:
+secrets. `{{PLUGIN_ROOT}}/scripts/skill-session.sh scratch` makes that directory and prints
+its path; a plain `mktemp -d` one may be refused. Then, from the worktree:
 
 ```bash
 {{PLUGIN_ROOT}}/scripts/run-close.sh write {{SESSION_NAME}} <scratch>/reasoning.md

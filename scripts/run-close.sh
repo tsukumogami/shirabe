@@ -19,10 +19,12 @@
 # stray or uncommitted file present as the run opens, so the end of the run
 # doesn't stop on files the run didn't make. The openers call it, only for a
 # session they just created: recorded on a resume, it would cover the run's
-# own leftovers. With <from-session>, a session that carries on another's
-# work copies that session's record instead; when that one has none, this
-# records nothing. /execute's opener then records a fresh one, and for the
-# other two every leftover counts.
+# own leftovers. With <from-session>, it copies that session's record instead;
+# when that one has none, it records nothing, and every leftover counts. A fix
+# round and a run that continues a waiting one are opened that way.
+# /execute's opener doesn't use that form: when it replaces a finished run it
+# puts that run's record back itself, and with none it calls baseline without
+# <from-session>, which records what is there now.
 #
 # enter records, in closing_head, the head the remote branch has as the run
 # reaches its end, as this checkout last saw it (the upstream's commit, `none`

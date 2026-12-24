@@ -62,8 +62,9 @@
 # scratch: the job's scratch directory ($CLAUDE_JOB_DIR/tmp), or loose files
 # at --instance outside every repository worktree and every dot-directory at
 # that root. The reasoning and rules files may also sit in the job directory,
-# or in the koto run's own scratch directory, as `skill-session.sh scratch`
-# makes it (koto-open-args.* under $TMPDIR or /tmp, the caller's own, 0700).
+# or in a koto run's scratch directory, as `skill-session.sh scratch` makes it
+# (koto-open-args.* under $TMPDIR or /tmp, owned by the caller, 0700). The name
+# doesn't say which run made it, so any run's of the same user is taken.
 # write refuses, writing nothing: empty reasoning; a line beginning `## ` in
 # the reasoning, the rules or a watch; a credential basename; a transcript; a
 # token-shaped string, a private key block, a JWT, a bearer header, a URL with
@@ -432,7 +433,7 @@ check_path() {
         root="$rp"
         break
     done
-    [ -n "$kind" ] || refuse "$what [$p]: outside scratch (the job's scratch directory, loose files at --instance or, for the reasoning and rules, the run's scratch directory)"
+    [ -n "$kind" ] || refuse "$what [$p]: outside scratch (the job's scratch directory, loose files at --instance or, for the reasoning and rules, a directory made by scripts/skill-session.sh scratch)"
     # Every component under the root, the last included, must not be a link.
     pre="$root"
     rest="$rel"
