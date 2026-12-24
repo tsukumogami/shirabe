@@ -185,6 +185,7 @@ scripts/ci/entry-floor.list
 scripts/ci/declared-skips.tsv'
 VR_HELD="[]"
 VR_HELD_WHY=""
+VR_HELD_RETRY=0
 VR_UNITS="{}"
 VR_STATUSES=""
 VR_SESSION_RE='^[A-Za-z0-9._][A-Za-z0-9._-]*$'
@@ -331,10 +332,12 @@ vr_map_at() {
 # the session's ledger from koto; returns 1 with VR_HELD_WHY when the earlier
 # attempts can't be read. A result that skipped nothing reads no koto. A
 # missing key is `koto context exists` exiting 1 with nothing on stdout;
-# anything else is a failed read, never an empty ledger.
+# anything else is a failed read, never an empty ledger. VR_HELD_RETRY is 1
+# when it was koto's read that failed, which another try may answer, and 0 for
+# a history that reads the same way every time.
 vr_held() {
     local out rc ledger koto=koto
-    VR_HELD="[]"; VR_HELD_WHY=""
+    VR_HELD="[]"; VR_HELD_WHY=""; VR_HELD_RETRY=0
     jq -e 'any(.commands[]?; type == "object" and .outcome == "skipped-no-signoff")' "$2" >/dev/null
     rc=$?
     [ "$rc" -ne 1 ] || return 0
@@ -357,6 +360,8 @@ vr_held() {
         rc=0
     fi
     if [ "$rc" -ne 0 ]; then
+        # shellcheck disable=SC2034 # check-verification.sh reads it
+        VR_HELD_RETRY=1
         VR_HELD_WHY="could not read $VR_LEDGER_KEY for session $1, and this attempt skipped $(jq -r \
             '[.commands[] | select(.outcome == "skipped-no-signoff") | .check // .id] | join(", ")' "$2")"
         return 1

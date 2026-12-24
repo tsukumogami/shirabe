@@ -44,11 +44,17 @@
 # out", one per check whose deciding attempt did not pass; a check that passed
 # there, or that no attempt ran, is not in it. The outcomes come from each
 # attempt's stored result (attempts/<folder>/result.json beside <result-file>),
-# since a ledger line has none. The history can't be read when the ledger
+# since a ledger line has none. An attempt folder with no result, other than the
+# one run.json names as this attempt's, is an attempt that was stopped, or
+# whose result was moved aside: the note its supervisor left
+# (attempts/<folder>/units.json, run-verification.sh) has to say that nothing
+# had run, or that each check skipped now was skipped or passed there, or that
+# it was for another head or merge-base. Such an attempt never decides a check;
+# it only has to leave nothing open. The history can't be read when the ledger
 # doesn't parse or its lines at the pair aren't numbered as --archive numbers
 # them, when the stored results at the pair aren't the ones the ledger names,
-# when one doesn't parse or gives a command other facts than its line, and
-# when the deciding attempt has no record of the check or an unknown outcome
+# when one doesn't parse or gives a command other facts than its line, when an
+# attempt with no result has no such note, and when the deciding attempt has no record of the check or an unknown outcome
 # for it. None of those is ever a clean history. A result that skipped nothing
 # reads no history and holds nothing.
 #
@@ -254,7 +260,7 @@ VE_WHY=""
 
 # shellcheck disable=SC2034 # as above
 verification_held_skips() {
-    local result=${1-} ledger=${2-} hd skips names head mb lines count f n at_pair disk=0 out
+    local result=${1-} ledger=${2-} hd skips names head mb lines count f n cur at_pair disk=0 out
     local -a files
     files=()
     VE_HELD="[]"
@@ -305,6 +311,24 @@ verification_held_skips() {
         VE_WHY="the ledger has $count earlier attempt(s) at this head and merge-base and $disk result(s) are on disk, and this attempt skipped $names"
         return 1
     fi
+
+    # An attempt with no result: only its note can say it left nothing open.
+    cur=$(jq -r '.attempt // empty' "$hd/run.json") || cur=""
+    for f in "$hd"/attempts/*; do
+        n=${f##*/}
+        case "$n" in ''|*[!0-9]*) continue ;; esac
+        [ -d "$f" ] && [ ! -e "$f/result.json" ] && [ "$n" != "$cur" ] || continue
+        [ -f "$f/units.json" ] && jq -es --arg head "$head" --arg mb "$mb" --argjson skips "$skips" \
+            "$VE_RECORD_JQ$VE_KIND_JQ"'
+            length == 1 and (.[0]
+            | (.head | type) == "string" and (.merge_base | type) == "string"
+              and (.head != $head or .merge_base != $mb or .state == "waiting"
+                   or (.state == "answered" and (.commands as $c | all($skips[]; . as $s
+                       | [$c[] | select(.id == $s.id) | kind] | length > 0 and all(.[]; . == "none" or . == "passed"))))))' \
+            "$f/units.json" >/dev/null && continue
+        VE_WHY="an earlier attempt was stopped or its result moved, and what it left in $f doesn't show that it skipped or passed $names, which this attempt skipped"
+        return 1
+    done
     [ "$count" -gt 0 ] || return 0
     for n in $(jq -r '.[].folder' <<<"$lines"); do
         files+=("$hd/attempts/$n/result.json")

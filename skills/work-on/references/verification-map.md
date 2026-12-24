@@ -89,7 +89,7 @@ Each value under `commands` is an object with these fields:
 | `max_procs` | integer | `256` | The most processes the command's process group may hold at once. A command that grows past it is killed and counts as not passed. |
 | `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. When the command is stopped at `timeout_secs`, a failure line that matches is passed over, and any other makes it `failed`; a coverage unit stopped inside the local runner is judged without the form. See [Command records](#command-records). |
 | `signoff_only` | boolean | `false` | The command exists only so its coverage unit can be signed off on this machine: the hosted pull-request job already runs it, so a local run is worth its time only when it saves that hosted run. The runner reads it only for a command whose id is a unit of [`coverage`](#coverage), which the gate runs through `scripts/local-ci.sh`. When the runner reports such a unit not run here, for any reason about this host (a platform the unit's class doesn't cover, a tool off its pin, no container runtime), a command without the flag falls back to running in the working tree, and a `signoff_only` command is skipped instead: it runs nothing, its record's `outcome` is `skipped-no-signoff`, and the supervisor's log gets one line naming the runner's reason. A runner that is missing, refuses the call or leaves no readable record still falls back, flag or not, since then nobody knows whether this host could sign the unit off. See [Command records](#command-records). Placement reads the flag on every row: `--plan` keeps a `signoff_only` command `local_only` even when a pull-request job runs it (see [Placement](#placement)). Such a row may declare `hosted` too, naming the job that runs its suite-list entry; without it, a timeout or a held skip of the row has no hosted run to rest on (see [A skip after a failure](#a-skip-after-a-failure)). |
-| `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: a run whose every started command has one verifies on hosted CI instead of here (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
+| `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, or is skipped after an attempt at the same head that ran it without passing, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: a run whose every started command has one verifies on hosted CI instead of here (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
 | `units` | array of strings | absent | The [`coverage`](#coverage) units this command runs, by `id`. Placement reads it: the command is placed as those units, on its declared twin, or else on a pull-request job that runs every one of the units' `run` argvs. Without it, a command whose `run` is exactly a unit's `run` is that unit. Every id must name a unit of `coverage`. |
 | `local_only` | boolean | `false` | `true` keeps the command on the host whatever hosted CI runs: placement puts it `local_only` before looking for a twin. For a command whose result a hosted job can't stand for. |
 
@@ -882,10 +882,16 @@ An `outcome` the verdict doesn't know never passes either. Nothing says what it 
 change, so the verdict holds at exit 2, unless another command already refuses the result
 with 1, 3 or 4.
 
-One limit: moving a stored result aside by hand, instead of letting `run-verification.sh`
-archive it, leaves no line in the ledger, so nothing it held is compared. Before moving a
-stopped supervisor's result, read it: one that already holds a failed or timed-out command
-needs a fix or `blocked`, not a move.
+An attempt can end with no stored result: its supervisor was killed, or someone moved the
+result aside. The supervisor leaves a note for that case, `attempts/<n>/units.json`, saying
+how each check the local runner answered for ended. When a later attempt skips a check, each
+attempt with no result needs a note that shows the check was skipped or passed there, or that
+nothing had run yet; anything else, a missing note included, is a history that can't be read,
+and the verdict holds at exit 2. A restart that skips nothing, or only what the stopped
+attempt also skipped, isn't held.
+
+One limit: the comparison sees only what is in the head's verification directory. Deleting an
+attempt's whole folder, when it has no line in the ledger, removes the only sign of it.
 
 ## Verdicts
 
@@ -911,7 +917,7 @@ for the current head. A settled result is also recorded in koto context as
 | 5 | a check timed out, or was skipped after an attempt that ran it without passing; no check failed in this attempt; and the hosted-of-record route is open: the timed-out hold | `verification/timed-out` or `verification/command-failed`, as the check last ended |
 | 2 | the result could not be read | none; the gate holds |
 | 2 | a record has an `outcome` the verdict doesn't know, and nothing else refuses the result | none; the gate holds |
-| 2 | a check was skipped and the earlier attempts at this head and merge-base can't be read, and nothing else refuses the result | none; the gate holds |
+| 2 | a check was skipped and the earlier attempts at this head and merge-base can't be read, and nothing else refuses the result; when only koto's read failed, ticking again may answer | none; the gate holds |
 | 2 | the supervisor stopped before every command ran (`supervisor-error`) | none; the gate holds |
 | 2 | a build-output removal was still running when the run's budget ran out, and no command started (`removal-running`) | none; the gate holds |
 
@@ -930,7 +936,9 @@ or a person may have killed it, or it could not run, and either way the result s
 about the change, so the gate neither sends the run back to implementation nor ends it. It
 holds with the run still in verification, records nothing in context, and says on stderr how
 to go on: move the result aside and tick to run the suite again, or submit
-`verification_status: blocked` to stop the run. The launcher reuses a result already on disk
+`verification_status: blocked` to stop the run. When the result already holds a sign-off-only
+check that failed or timed out, stderr says not to move it, since an attempt that skips the
+check afterwards holds too: the ways out are then a new head or `blocked`. The launcher reuses a result already on disk
 for the same head and merge-base, so a held tick never starts a new suite on its own; only
 moving the stopped result aside does.
 

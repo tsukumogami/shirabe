@@ -91,9 +91,10 @@
 # would end the run at a failure terminal over a killed process, with no moment
 # to decide otherwise. The gate holds on it instead, records nothing, and says
 # how to go on: move the result aside and tick to run the suite again (unless
-# it already holds a command that failed or timed out, which moving it would
-# leave no record of), or submit `verification_status: blocked` to stop. The launcher keeps the result
-# on disk until then, so a held tick never starts a new suite by itself.
+# it already holds a sign-off-only check that failed or timed out, since an
+# attempt that skips the check after that holds as well), or submit
+# `verification_status: blocked` to stop. The launcher keeps the result on disk
+# until then, so a held tick never starts a new suite by itself.
 #
 # A `removal-running` result is held the same way, and for the same reason:
 # the supervisor waited on a build-output removal still running in the work
@@ -118,6 +119,8 @@
 # Where the other causes already refuse the result (4, 3, 1, or timeouts with
 # the route closed) that verdict stands and stderr names what is unsure;
 # otherwise, the open route included, the gate holds at 2 and records nothing.
+# When koto's read of the ledger is all that failed, the message says to tick
+# again; every other cause reads the same way each time.
 # A not-started command, a runaway, a command that needs a person and a dirty
 # tree outrank everything (4); then no map or a bad one (3); then a failed
 # check (1), so a failed check beside a timed-out one goes back to
@@ -263,9 +266,12 @@ cv_attempts_listing() {
     jq -nR -r --arg head "$HEAD_SHA" --arg mb "$MB" "$VE_CLEAN_JQ"'
         [inputs | select(length > 0) | fromjson | select(.head == $head and .merge_base == $mb)]
         | sort_by(.attempt) | .[]
+        # Exit 5 is an attempt in which nothing failed, so a non-zero status
+        # there is a timeout inside the command.
+        | (.exit == 5) as $allt
         | ([.commands[]? | objects
             | select(.timed_out == true or ((.exit_status | type) == "number" and .exit_status != 0))
-            | "\(.id | clean) \(if .timed_out == true then "timed out" else "failed" end)"]
+            | "\(.id | clean) \(if .timed_out == true or $allt then "timed out" else "failed" end)"]
            | if length == 0 then "no failed command recorded" else join(", ") end) as $ids
         | "check-verification:   attempt \(.attempt | clean): \($ids); reason [\(.reason | clean)]"
     ' "$LEDGER_FILE" >&2
@@ -305,6 +311,14 @@ cv_held_message() {
         "merge-base, so the skip is no pass. A re-run request is refused for an attempt in which nothing failed." \
         "The ways out are a real fix, committed as a new head, or implementation_status: blocked with the reason" \
         "in rationale." >&2
+}
+
+# cv_held_closed_message: exit 4's line when a held skip's timeout is what the
+# closed route leaves unanswered.
+cv_held_closed_message() {
+    echo "check-verification: this attempt skipped $(cv_held_names), which did not pass when last run at this head and" \
+        "merge-base, so the skip is no pass, and the run ends here. A fix committed as a new head is verified with" \
+        "no earlier attempt." >&2
 }
 
 # cv_hold_message: exit 5's lines (see the header): earlier attempts, then
@@ -434,12 +448,20 @@ jq -e --arg schema "$RESULT_SCHEMA" '.schema == $schema and (.commands | type) =
 
 # A stopped supervisor is no verdict (see the header): hold, record nothing.
 if [ "$(jq -r .status "$RESULT")" = supervisor-error ]; then
-    if jq -e 'any(.commands[]?; type == "object"
-            and (.outcome == "failed" or .timed_out == true or ((.exit_status // 0) != 0)))' "$RESULT" >/dev/null; then
+    # A sign-off-only check that failed or timed out: a later attempt may skip
+    # it, and then holds on this one. run.json says which checks those are;
+    # without it, any that did not pass counts.
+    CV_RUN=$(jq -c '.invocations | arrays' "$(dirname "$RESULT")/run.json") || CV_RUN=""
+    CV_LOST=$(jq -r --argjson inv "${CV_RUN:-null}" "$VE_CLEAN_JQ"'[.commands[]? | objects
+        | select(.outcome == "failed" or .timed_out == true or ((.exit_status // 0) != 0))
+        | (.check // .id) as $c
+        | select($inv == null or any($inv[]; (.check // .id) == $c and .signoff_only == true))
+        | $c | clean] | join(", ")' "$RESULT") || undecided "could not read the result $RESULT"
+    if [ -n "$CV_LOST" ]; then
         undecided "the verification run for $HEAD_SHA stopped before every command ran" \
-            "($(jq -r '.commands | length' "$RESULT") finished), and a command that finished failed or timed out." \
-            "The result is $RESULT. Don't move it aside: that leaves no record of the command, and a later attempt" \
-            "that skips it would pass. The ways out are a real fix, committed as a new head, or" \
+            "($(jq -r '.commands | length' "$RESULT") finished), and $CV_LOST did not pass." \
+            "The result is $RESULT. Don't move it aside: this host can skip a sign-off-only check, and an attempt" \
+            "that skips it after this one holds here too. The ways out are a real fix, committed as a new head, or" \
             "verification_status: blocked with the reason in detail."
     fi
     undecided "the verification run for $HEAD_SHA stopped before every command ran" \
@@ -535,9 +557,13 @@ command -v koto >/dev/null || undecided "koto is not on PATH; the result was not
 # The held skips: each adds the finding it last earned, under a code of its
 # own, F for a failure and S for a timeout, since the route can settle it.
 CV_HELD="[]"
+CV_RETRY=0
 if vr_held "$SESSION" "$RESULT"; then
     CV_HELD=$VR_HELD
 else
+    # Only a failed koto read is worth another try, and only when it is the
+    # one thing not known.
+    [ -n "$CV_UNSURE" ] || CV_RETRY=$VR_HELD_RETRY
     CV_UNSURE="$CV_UNSURE${CV_UNSURE:+
 }$VR_HELD_WHY"
 fi
@@ -597,6 +623,9 @@ fi
 # record behind.
 if [ -n "$CV_UNSURE" ]; then
     if [ "$CV_OUT" -eq 0 ] && [ "$CV_FAIL" -eq 0 ] && [ "$CV_ROUTE" != timed-closed ]; then
+        [ "$CV_RETRY" -eq 0 ] || undecided "$CV_UNSURE. The result is $RESULT and nothing was recorded. A failed read" \
+            "may answer on another try, so tick again. If it keeps failing, submit verification_status: blocked with" \
+            "the reason in detail."
         undecided "there is no verdict to route on: $(printf '%s\n' "$CV_UNSURE" | jq -Rrs 'split("\n") | map(select(length > 0)) | join("; ")')." \
             "The result is $RESULT and nothing was recorded. The ways out are a real fix (a new head), whose" \
             "suite starts with no earlier attempt, or verification_status: blocked with the reason in detail."
@@ -656,6 +685,7 @@ elif [ $((TIMED + SKIP_FAILED + SKIP_TIMED)) -gt 0 ]; then
     else
         VERDICT=4
         [ "$CV_ROUTE" != closed ] || [ "$SKIP_FAILED" -eq 0 ] || VERDICT=1
+        [ "$VERDICT" -eq 1 ] || [ "$SKIP_TIMED" -eq 0 ] || cv_held_closed_message
         while IFS= read -r cause; do
             [ -n "$cause" ] && echo "check-verification: the hosted-of-record route is closed: $cause" >&2
         done <<EOF

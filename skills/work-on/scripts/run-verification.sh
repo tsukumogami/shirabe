@@ -419,7 +419,8 @@
 # one folder per attempt, attempts/<n>/, numbered from 1, holding that
 # attempt's command logs (<index>-<id>.log, mode 0600, the id with every
 # character outside [A-Za-z0-9._-] replaced) and, once archived, its
-# result.json and run.json. A run.json from before attempt folders, with no
+# result.json and run.json, and units.json, the note of what the local runner
+# answered (below). A run.json from before attempt folders, with no
 # "attempt", keeps its command logs in the head directory itself. result.json
 # is written atomically:
 #
@@ -432,6 +433,16 @@
 #
 # `carried_from` ({session, head}) is on a carried record only. `local_ci` is
 # on a coverage unit's record only (below).
+#
+# The note, attempts/<n>/units.json, outlives a supervisor that is killed, or
+# whose result is moved aside, so a later attempt that skips a check can tell
+# whether this one ran it (verification-eligibility.sh's
+# verification_held_skips reads it for a folder with no result.json). It is
+# {"head", "merge_base", "state", "commands": [the coverage units' records]},
+# `state` one of: waiting, written by --start, when nothing has run; running,
+# from before the runner's call until it has answered; answered. A unit with
+# no record in an answered note went to the working tree instead, so the note
+# doesn't say how it ended.
 #
 # The plan log. The koto session ends and takes verification_plan with it, so
 # each record --plan writes is also appended, as one JSON line, to a file per
@@ -1494,13 +1505,28 @@ unit_record() {
            + (if $progress == null then {} else {progress: $progress} end)' > "$SUP_DIR/.unit-$1.json"
 }
 
+# unit_note <state>: replace this attempt's note (units.json, see the header)
+# with <state> and the unit records there are now. A note that can't be written
+# is removed, since an older one would claim less than has run.
+unit_note() {
+    local f tmp
+    [ "$SUP_NOTE" ] || return 0
+    tmp="$SUP_NOTE.new"
+    (umask 077 && for f in "$SUP_DIR"/.unit-*.json; do
+        [ ! -f "$f" ] || cat "$f"
+    done | jq -cs --arg head "$HEAD_SHA" --arg mb "$MB" --arg state "$1" \
+        '{head: $head, merge_base: $mb, state: $state, commands: .}' > "$tmp") \
+        && mv -f "$tmp" "$SUP_NOTE" && return 0
+    echo "run-verification: could not write $SUP_NOTE" >&2
+    rm -f "$tmp" "$SUP_NOTE"
+}
+
 # run_units <logdir>: run every coverage unit of run.json (an invocation with
 # `unit: true` and no `carried`) through the local runner, in one call, and
 # leave each unit's record, or its fallback reason in .unit-<index>.fallback,
 # for the loop (see the header). Uses the supervisor's sup_start and budget.
 run_units() {
     local logdir=$1 idx i id runner rc rec lcirec unit outcome reason left maxp mp args ustatus stood
-    rm -f "$SUP_DIR"/.unit-*
     idx=$(jq -r '.invocations | to_entries[] | select(.value.unit == true and .value.carried == null) | .key' "$RUN")
     [ -n "$idx" ] || return 0
     runner=${SHIRABE_LOCAL_CI_RUNNER:-$LIB_DIR/../../../scripts/local-ci.sh}
@@ -1673,16 +1699,28 @@ supervise() {
     SUP_DIR=$dir
     SUP_ENTRIES="$dir/.entries"
     SUP_WRITTEN=0
+    SUP_NOTE=""
     : > "$SUP_ENTRIES"
+    # What a killed supervisor left is an earlier attempt's, never this one's.
+    rm -f "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
 
     # Whatever stops the supervisor, a result gets written, so the verdict
     # never waits on a supervisor that is gone.
     finish() {
+        local f
         [ "$SUP_WRITTEN" -eq 1 ] && return 0
+        # A coverage unit the runner answered for keeps its record, though the
+        # loop hadn't reached it: a failure left out would be lost. A record
+        # cut short by the signal is left out, and the note then says running.
+        for f in "$SUP_DIR"/.unit-*.json; do
+            [ -f "$f" ] && jq -c --slurpfile have "$SUP_ENTRIES" \
+                '(.check // .id) as $c | select(any($have[]; (.check // .id) == $c) | not)' "$f" >> "$SUP_ENTRIES.units"
+        done
+        [ ! -f "$SUP_ENTRIES.units" ] || cat "$SUP_ENTRIES.units" >> "$SUP_ENTRIES"
         write_result "$RESULT" "$(jq -cs --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" --arg fin "$(now_iso)" \
             '{schema: $schema, head: $head, merge_base: $mb, status: "supervisor-error",
               detail: "the supervisor stopped before every command ran", finished_at: $fin, commands: .}' "$SUP_ENTRIES")"
-        rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_DIR"/.unit-*
+        rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
     }
     trap finish EXIT
     # A signal that stops the supervisor stops the running command too. The
@@ -1711,6 +1749,7 @@ supervise() {
             if [ ! -d "$logdir" ]; then
                 (umask 077 && mkdir -p "$logdir") || { echo "could not create $logdir" >&2; exit 1; }
             fi
+            SUP_NOTE="$logdir/units.json"
             ;;
     esac
     budget=$(jq -r ".budget_secs // $BUDGET_SECS" "$RUN")
@@ -1742,7 +1781,9 @@ supervise() {
     fi
     # The coverage units, all in one call of the local runner, before the
     # commands that run here.
+    unit_note running
     run_units "$logdir"
+    unit_note answered
     n=$(jq '.invocations | length' "$RUN")
     i=0
     while [ "$i" -lt "$n" ]; do
@@ -3450,6 +3491,11 @@ fi
 ATTEMPT=$(next_attempt)
 (umask 077 && mkdir -p "$HEAD_DIR/attempts" && mkdir "$HEAD_DIR/attempts/$ATTEMPT") \
     || { held_abort; die "could not create $HEAD_DIR/attempts/$ATTEMPT"; }
+
+# Until the supervisor's first command, the note says nothing has run.
+(umask 077 && jq -cn --arg head "$HEAD_SHA" --arg mb "$MB" \
+    '{head: $head, merge_base: $mb, state: "waiting", commands: []}' > "$HEAD_DIR/attempts/$ATTEMPT/units.json") \
+    || { held_abort; die "could not write $HEAD_DIR/attempts/$ATTEMPT/units.json"; }
 
 # The invocations are the selection's after step 5b, a fix round's carried
 # records included.

@@ -3551,7 +3551,8 @@ write_history() {
                 elif $o == "no-outcome" then del(.outcome) | .exit_status = 3 | .timed_out = false
                 else .outcome = $o | .exit_status = $was[$o][0] | .timed_out = $was[$o][1] end]' \
             "$res" > "$hd/attempts/$n/result.json" || fail "$s: could not write attempt $n"
-        jq -c --argjson n "$n" '{attempt: $n, folder: $n, head, merge_base, exit: 1, status, reason: "again",
+        jq -c --argjson n "$n" '{attempt: $n, folder: $n, head, merge_base, status, reason: "again",
+            exit: (if any(.commands[]; (.outcome // "") | startswith("timed-out")) then 5 else 1 end),
             archived_at: "2026-01-01T00:00:00Z",
             commands: [.commands[] | {id, exit_status, timed_out, duration_secs, log: null}]}' \
             "$hd/attempts/$n/result.json" >> "$WORKDIR/history.ledger"
@@ -3596,6 +3597,7 @@ expect_no_finding "failed, passed, then skipped"
 history_case "timed out at its limit, then skipped" 4 timed-out-limit
 finding_says "timed out at its limit, then skipped" verification/timed-out "command sig" "attempt 1"
 err_has "timed out at its limit, then skipped" "the hosted-of-record route is closed"
+err_has "timed out at its limit, then skipped" "A fix committed as a new head"
 history_case "timed out inside, then skipped" 4 timed-out-inside
 finding_says "timed out inside, then skipped" verification/timed-out "command sig" "attempt 1"
 history_case "failed in a result without outcomes, then skipped" 1 no-outcome
@@ -3853,6 +3855,8 @@ for was in failed timed-out-limit timed-out-inside; do
     err_has "hosted: $was, then skipped" "blocked with the reason in detail"
     err_lacks "hosted: $was, then skipped" "verification_status: rerun"
     err_lacks "hosted: $was, then skipped" "a check timed out, none failed"
+    if [ "$was" = failed ]; then err_has "hosted: $was, then skipped" "attempt 1: sig failed; reason"
+    else err_has "hosted: $was, then skipped" "attempt 1: sig timed out; reason"; fi
 done
 cp "$(result_of s-skw)" "$WORKDIR/skw.json"
 write_history s-skw failed

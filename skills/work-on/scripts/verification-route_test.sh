@@ -18,7 +18,8 @@
 #     (context add, get, exists, remove), `session list` printing
 #     $KOTO_STUB_STORE/sessions.json; KOTO_STUB_FAIL=<subcommand> makes that
 #     subcommand exit 7, and KOTO_STUB_BOUND=<session> with KOTO_STUB_BOUND_DIR
-#     refuses that session (exit 2) from any other directory.
+#     refuses that session (exit 2) from any other directory;
+#     KOTO_STUB_SAY=<text> makes `context exists` print it and exit 1.
 #   - gh: a stand-in on PATH over $FAKE_GH: `pr view` prints pr.json,
 #     `pr edit --body-file` stores the body (edited-body) and sets it in
 #     pr.json, `pr ready` clears isDraft, `api <path>` prints
@@ -72,7 +73,8 @@ case "$1 ${2-}" in
     "context add")
         mkdir -p "$(dirname "$KOTO_STUB_STORE/$3/$4")"
         [ "${5-}" = --from-file ] && cp "$6" "$KOTO_STUB_STORE/$3/$4" || cat > "$KOTO_STUB_STORE/$3/$4" ;;
-    "context exists") [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
+    "context exists") [ -z "${KOTO_STUB_SAY-}" ] || { echo "$KOTO_STUB_SAY"; exit 1; }
+        [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
     "context get") [ -f "$KOTO_STUB_STORE/$3/$4" ] || exit 1; cat "$KOTO_STUB_STORE/$3/$4" ;;
     "context remove") rm -f "$KOTO_STUB_STORE/$3/$4" ;;
     "session list") [ -f "$KOTO_STUB_STORE/sessions.json" ] || exit 9; cat "$KOTO_STUB_STORE/sessions.json" ;;
@@ -1107,7 +1109,9 @@ UNIT_FAIL=$(cmd_rec unit failed)
 UNIT_OK=$(cmd_rec unit passed)
 
 # archived <session> <commands json>...: the attempts before the stored result,
-# oldest first: each one's result beside it and its line in the ledger.
+# oldest first: each one's result beside it and its line in the ledger, in the
+# shapes run-verification.sh --archive writes. --archive itself refuses a
+# result with a skipped check, so a history holding one is only written here.
 archived() {
     local s=$1 res n=0 c d
     shift
@@ -1142,6 +1146,8 @@ rm "$(dirname "$("$START" --locate --session s-held | sed -n 3p)")/attempts/1/re
 closed "a skipped check whose earlier result is missing" s-held "the earlier attempts can't be read" "unit"
 archived s-held "[$UNIT_FAIL, $PLAN_OK]"
 KOTO_STUB_FAIL=get closed "a skipped check whose ledger koto can't read" s-held "could not read verification_attempts"
+archived s-held
+KOTO_STUB_SAY='{"error":"backend"}' closed "koto failing with the exit an absent key has" s-held "could not read verification_attempts"
 put_result s-heldfail "[$UNIT_SKIP, $(cmd_rec check-skill:plan failed)]"
 archived s-heldfail "[$UNIT_FAIL, $PLAN_OK]"
 closed "a held skip beside a check that failed in this attempt" s-heldfail "check check-skill:plan failed"
@@ -1190,6 +1196,18 @@ bound_case() {
     expect "--collect in the node's worktree: $1: 0" 0
     route --check-record --session p-bound --key run/hosted/nb --head "$HELD_SHA"
     expect "--check-record from another checkout: $1: 0" 0
+    parent_pr "$HELD_SHA"
+    # Each check has its own job, in its own workflow; both are green.
+    RUN_HEAD=$HELD_SHA WF=$LWF runs_page "$HELD_SHA" 1 "[$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 611 7 1 completed success)]"
+    jobs_at 611 1 "[$(job_obj completed success build-and-test)]"
+    printf '[]\n' > "$FAKE_GH/api/$(api_name "repos/acme/widgets/commits/$HELD_SHA/statuses?per_page=100&page=1").json"
+    route --read --dry-run --session p-bound --key run/hosted/nb --pr "$SURL" --head "$HELD_SHA"
+    expect "--read --dry-run from another checkout: $1: 0" 0
+    run_file "$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 611 7 1 completed success)"
+    route --read --session p-bound --key run/hosted/nb --pr "$SURL" --head "$HELD_SHA"
+    route --mark-ready --session p-bound --key run/hosted/nb --pr "$SURL" --head "$HELD_SHA"
+    route --ready --session p-bound --key run/hosted/nb --pr "$SURL" --head "$HELD_SHA"
+    expect "--ready from another checkout: $1: 0" 0
 }
 bound_case "a child that also skipped a check" "[$UNIT_TO, $(cmd_rec plain skipped-no-signoff '{"exit_status": null}')]"
 bound_case "a child with a held skip" "[$UNIT_SKIP, $PLAN_OK]" "[$UNIT_FAIL, $PLAN_OK]"
@@ -1234,6 +1252,9 @@ expect "--read: a held skip settles on its green job when the unit was never sig
     && pass "--read: fills the held skip's run" || fail "--read filled $(key_of s-held)"
 route --settled --session s-held
 expect "--settled: the held skip's record settles (0)" 0
+rm -f "$FAKE_GH"/api/*statuses*
+route --settled --session s-held
+expect "--settled: statuses that can't be read settle nothing (1)" 1 "not settled" "gh api could not read the statuses"
 SIGNED="[$(status_of local-ci/unit@linux failure), $(status_of local-ci/unit@linux success)]"
 statuses_page 1 "$SIGNED"
 route --settled --session s-held
@@ -1296,6 +1317,34 @@ expect "--check-record: the parent's record of a child's held skip is valid (0)"
 route --check-record --session p-held --head "$HELD_SHA"
 expect "--check-record: the parent's record, once the child's ledger lost its line (1)" 1 "session s-hchild at $HELD_SHA: the earlier attempts can't be read"
 archived s-hchild "[$UNIT_FAIL, $PLAN_OK]"
+put_result s-hchild "[$UNIT_SKIP, $(cmd_rec check-skill:plan odd)]"
+archived s-hchild "[$UNIT_FAIL, $PLAN_OK]"
+child_session s-hchild
+route --check-record --session p-held --head "$HELD_SHA"
+expect "--check-record: a child's outcome the script doesn't know (1)" 1 "check check-skill:plan has an outcome this script does not know"
+put_result s-hchild "[$UNIT_SKIP, $PLAN_OK]"
+archived s-hchild "[$UNIT_FAIL, $PLAN_OK]"
+child_session s-hchild
+# A second child, with no sign-off-only check, doesn't hide the first one's.
+put_result s-hchild2 "[$PLAN_TO]"
+route --record --session s-hchild2 --reason "$REASON"
+child_session s-hchild2
+for signed in no yes; do
+    parent_pr "$HELD_SHA"
+    RUN_HEAD=$HELD_SHA runs_page "$HELD_SHA" 1 "[$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 621 7 1 completed success), $(RUN_HEAD=$HELD_SHA run_obj 622 8 1 completed success)]"
+    jobs_at 621 1 "[$(job_obj completed success build-and-test)]"
+    jobs_at 622 1 "[$(job_obj completed success)]"
+    rm -f "$KOTO_STUB_STORE/p-two/hosted_of_record"
+    if [ "$signed" = no ]; then
+        statuses_page 1 "[]"
+        route --parent-read --session p-two --pr "$SURL" --base main --child s-hchild --child s-hchild2
+        expect "--parent-read: two children, nothing signed off (0)" 0
+    else
+        statuses_page 1 "$SIGNED"
+        route --parent-read --session p-two --pr "$SURL" --base main --child s-hchild --child s-hchild2
+        expect "--parent-read: two children, the first one's check signed off (1)" 1 "local-ci/unit@linux"
+    fi
+done
 git checkout -q -B shared work
 echo change >> scripts/x && mkdir -p scripts/ci && echo x > scripts/ci/build-and-test.list
 git add -A && git commit -q -m "the list, elsewhere on the shared branch"
