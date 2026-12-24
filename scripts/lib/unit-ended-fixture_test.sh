@@ -11,8 +11,8 @@
 # Usage: bash scripts/lib/unit-ended-fixture_test.sh
 # Exit codes: 0 all pass (or the koto half skipped); 1 a failure.
 set -uo pipefail
+. "$(dirname "$0")/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd -P) || exit 1
-. "$HERE/koto-test-guard.sh" || exit 1
 . "$HERE/suite-skip.sh" || exit 1
 . "$HERE/unit-ended-fixture.sh" || exit 1
 ROOT=$(cd "$HERE/../.." && pwd -P) || exit 1

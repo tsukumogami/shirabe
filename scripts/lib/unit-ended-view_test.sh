@@ -11,12 +11,14 @@
 # Usage: bash scripts/lib/unit-ended-view_test.sh
 # Exit codes: 0 all pass; 1 a failure.
 set -uo pipefail
+. "$(dirname "$0")/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 . "$HERE/unit-ended-view.sh" || exit 1
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is not on PATH"; exit 1; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/unit-ended-view.XXXXXX") || exit 1
-trap 'case "$T" in */unit-ended-view.*) rm -rf "$T" ;; esac' EXIT
+cleanup() { case "${T:-}" in */unit-ended-view.*) rm -rf "$T" ;; esac; return 0; }
+ktg_on_exit cleanup
 
 PASS=0
 FAIL=0
