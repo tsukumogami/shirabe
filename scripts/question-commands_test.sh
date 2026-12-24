@@ -48,6 +48,10 @@
 #     a reply to a message that didn't name the question's header is refused;
 #     the owner's words (--words) reach koto and are stored.
 #     Skipped, saying so, under a koto whose decisions answer has no --typed
+#   what the owner typed about a unit the session holds (ruling) is recorded
+#     as their settled decision on it, with the text and the turn; the same
+#     turn is refused (exit 9) for a unit carried into a run that started
+#     after it
 #   every answer case installs harness records under a stand-in account home
 #     (KOTO_TEST_ACCOUNT_HOME, read only by debug builds of koto and
 #     shirabe); with release builds, under the real one only on a
@@ -678,6 +682,46 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     fi
 else
     echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"
+fi
+
+# --- the owner's typed word on a unit -----------------------------------------
+
+printf '%s' '[{"unit":"#12","worker":"store-choice","repo":"acme/app","pull_request":""}]' > "$T/holdings.json"
+koto context add manager record/holdings --from-file "$T/holdings.json" >/dev/null 2>"$T/ctx.err" \
+    || fail "koto context add record/holdings: $(cat "$T/ctx.err")"
+sleep 1
+h=$(harness_id)
+RULING_TEXT='--store-choice aside, store-choice is handled elsewhere.'
+typed_record "$h" "$RULING_TEXT" ""
+CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question ruling \
+    --in manager --unit store-choice >"$T/t.out" 2>"$T/t.err"
+RC=$?
+read -r R_IN R_ID < "$T/t.out"
+if [ "$RC" -eq 0 ] && [ "$R_IN" = manager ] \
+    && koto decisions show manager "$R_ID" 2>/dev/null \
+        | jq -e --arg t "$RULING_TEXT" --arg e "$h/typed-turn" '
+            ([.. | strings] | (index([$t]) != null) and (index(["unit:store-choice"]) != null)
+                and any(.[]; endswith($e)))
+            and ([.. | objects | select(.kind? == "person")] | length >= 1)' >/dev/null; then
+    pass "what the owner typed about a unit is recorded as their decision on it, with the text and the turn"
+else
+    fail "ruling: exit $RC: $(cat "$T/t.out" "$T/t.err"; koto decisions show manager "$R_ID" 2>&1 | head -c 800)"
+fi
+
+# The same turn, read by a run that started after it: the unit was carried in.
+sleep 1
+koto init later --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init later: $(cat "$T/init.err")"
+koto context add later record/holdings --from-file "$T/holdings.json" >/dev/null 2>"$T/ctx.err" \
+    || fail "koto context add record/holdings: $(cat "$T/ctx.err")"
+before=$(entries later)
+CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question ruling \
+    --in later --unit store-choice >"$T/t.out" 2>"$T/t.err"
+RC=$?
+if [ "$RC" -eq 9 ] && [ "$(jq -r '.error.check' "$T/t.out")" = before-dispatch ] \
+    && [ "$(entries later)" = "$before" ]; then
+    pass "a turn typed before a carried unit's run started is refused (exit 9) with nothing recorded"
+else
+    fail "ruling before the run started: exit $RC: $(cat "$T/t.out" "$T/t.err")"
 fi
 
 else
