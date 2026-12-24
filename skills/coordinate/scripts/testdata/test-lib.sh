@@ -199,11 +199,33 @@ log_capture() { # log_capture <session> <key> <value> [timestamp]
         log_ev "$1" variable_captured "$(jq -nc --arg k "$2" --arg v "$3" '{key: $k, value: $v}')" "${4:-2026-09-26T10:00:00.000Z}"
     fi
 }
+# log_key <session> added|removed <key>: koto's event for a context key.
+log_key() {
+    log_ev "$1" "context_$2" "$(jq -nc --arg k "$3" '{key: $k, writer: "agent"}')" 2026-09-26T10:00:00.000Z
+}
+# koto_unlisting <file> <key> [<times>]: a koto at <file> whose listing leaves
+# <key> out, every time or only the first <times> times, and that answers
+# everything else as the koto on PATH does. The times are counted in
+# <file>.count.
+koto_unlisting() {
+    : > "$1.count"
+    cat > "$1" <<EOF
+#!/bin/sh
+if [ "\$1 \$2" = "context list" ]; then
+    for a in "\$@"; do
+        [ "\$a" = "$2" ] || continue
+        echo x >> "$1.count"
+        [ "\$(wc -l < "$1.count")" -gt ${3:-999} ] || { echo '[]'; exit 0; }
+    done
+fi
+exec "$(command -v koto)" "\$@"
+EOF
+    chmod +x "$1"
+}
 # koto_failing <file> <key> [<command>]: a koto at <file> that can't read <key>
 # from the store and answers everything else as the koto on PATH does. It
-# fails as koto 0.59.1, the oldest the skill supports, fails: `context exists`
-# exits 1, the exit a missing key has too, and `context get` and `context
-# list` exit 3. With <command> (exists, get or list) only that one fails.
+# fails with koto's own exits: `context exists` exits 1, the exit a missing key
+# has too, and `context get` and `context list` exit 3. With <command> (exists, get or list) only that one fails.
 koto_failing() {
     cat > "$1" <<EOF
 #!/bin/sh

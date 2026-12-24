@@ -622,12 +622,52 @@ lookup_run "$IMPORTED" 'not json'
 failed_read "an import marker that isn't JSON" "$IMPORTED"
 printf '#!/bin/sh\n[ "$1 $2" = "context list" ] && exit 0\nexec "%s" "$@"\n' "$(command -v koto)" > "$FK"
 KOTO_BIN=$FK failed_read "a koto whose listing prints nothing" record/meta
+for said in '["record/meta"' 'koto: busy' '{"keys":["record/meta"]}'; do
+    printf '#!/bin/sh\n[ "$1 $2" = "context list" ] && { echo '"'%s'"'; exit 0; }\nexec "%s" "$@"\n' "$said" "$(command -v koto)" > "$FK"
+    KOTO_BIN=$FK failed_read "a koto whose listing is no list of keys ($said)" record/meta
+done
+# A listing stopped at a time limit, after it printed an answer: the status
+# says it didn't finish, so what it printed isn't read.
+printf '#!/bin/sh\n[ "$1 $2" = "context list" ] && { echo "[]"; exit 124; }\nexec "%s" "$@"\n' "$(command -v koto)" > "$FK"
+KOTO_BIN=$FK failed_read "a listing stopped at a time limit" record/meta
 lookup_run
 eq "a record with no marker of a carry is no found record" 1 "$(rf_rc)"
 rm -rf "$KOTO_STORE/context/$LS"
 eq "a session that holds no record has no found record" 1 "$(rf_rc)"
 koto_failing "$FK" "$CARRIED"
 eq "  ... whatever the markers' reads would answer" 1 "$(KOTO_BIN=$FK rf_rc)"
+
+# The run's log says which keys were added. A listing that lacks one of them is
+# read once more, and a log and a listing that still disagree are a failed read.
+lookup_run "$CARRIED" true
+log_key "$LS" added record/meta; log_key "$LS" added "$CARRIED"
+eq "a carried record is found when the log and the listing agree" 0 "$(rf_rc)"
+for key in record/meta "$CARRIED"; do
+    koto_unlisting "$FK" "$key"
+    KOTO_BIN=$FK failed_read "the log and the listing disagree about $key" "$key"
+    eq "  ... after two listings, no more" 2 "$(grep -c x "$FK.count")"
+    koto_unlisting "$FK" "$key" 1
+    eq "  ... while a second listing that shows the key settles it" 0 "$(KOTO_BIN=$FK rf_rc)"
+done
+lookup_run "$IMPORTED" '{"imported":true}'
+log_key "$LS" added "$IMPORTED"
+koto_unlisting "$FK" "$IMPORTED"
+KOTO_BIN=$FK failed_read "the log and the listing disagree about $IMPORTED" "$IMPORTED"
+# A log that never names the key, or last names its removal, agrees with a
+# listing that lacks it; so does one that names another key.
+lookup_run
+rm -rf "$KOTO_STORE/context/$LS"
+log_key "$LS" added record/meta-other
+eq "a session that never held a record has no found record" 1 "$(rf_rc)"
+log_key "$LS" added record/meta; log_key "$LS" removed record/meta
+eq "a record removed after it was last added is no found record" 1 "$(rf_rc)"
+log_key "$LS" added record/meta
+failed_read "a record added again after its removal" record/meta
+log_key "$LS" removed record/meta
+tool_killed "$T/killed-log" jq context_added
+PATH="$T/killed-log:$PATH" failed_read "a jq killed reading the log's events" record/meta
+echo '{"type":"context_' >> "$KOTO_STORE/sessions/$LS/koto-$LS.state.jsonl"
+eq "a log that can't be read whole is a failed read, never a missing record" 2 "$(rf_rc)"
 
 # The run's own capture and its seal come first. A check that couldn't be made
 # is no answer either: the lookup behind it finds no carry marker on such a run.

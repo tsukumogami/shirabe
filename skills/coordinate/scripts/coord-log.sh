@@ -24,7 +24,8 @@
 #   coord-log.sh check --session S --state ST --sealed V [--key K] [--any-visit]
 #       Exit 0 valid (with --key, prints the verified context bytes); 1 invalid
 #       (hash mismatch, another session's or state's seal, a visit that isn't
-#       the latest entry into ST unless --any-visit, unsealed input); 2 read failure.
+#       the latest entry into ST unless --any-visit, unsealed input); 2 read
+#       failure, a jq or a hash that failed while checking included.
 #   coord-log.sh capture --session S --name N [--for KEY] [--state ST [--any-visit]]
 #       Prints the latest engine-written value of capture N (with --for, the
 #       latest whose second word is KEY). With --state, the value is printed only
@@ -58,7 +59,12 @@
 #       carry marker, koto/superseded-carry-complete for a successor that
 #       took a run over (koto init --supersede), or coord/source.json with
 #       `imported: true` for a run the legacy importer read a record into,
-#       until its find's first tick overwrites it. 2 read failure.
+#       until its find's first tick overwrites it. 2 read failure, naming the
+#       read: 1 is only ever the answer that there is no record, so a koto, a
+#       jq or a hash that failed on the way is never read as none. Nor is a
+#       listing that lacks a key the run's own log says was added and not
+#       removed since: the listing is read once more, and if the two still
+#       disagree it is a read failure.
 #   coord-log.sh fence --session S
 #       Prints S's fence, the first session_superseded event in its log, as
 #       {"by","by_session_id","claude_session"}: the successor koto init
@@ -442,7 +448,7 @@ latest_entry() { # latest_entry <log> <state> -> seq of the latest entry, or emp
     jq -r --arg s "$2" 'select((.type == "transitioned" or .type == "directed_transition" or .type == "rewound") and .payload.to == $s) | .seq' "$1" | tail -1
 }
 
-is_entry() { # is_entry <log> <state> <seq>
+is_entry() { # is_entry <log> <state> <seq>: 0 it is; 1 or 4 (no output) it isn't; else jq failed
     jq -e --arg s "$2" --argjson q "$3" 'select(.seq == $q and (.type == "transitioned" or .type == "directed_transition" or .type == "rewound") and .payload.to == $s)' "$1" >/dev/null
 }
 
@@ -678,8 +684,10 @@ LOG=
 # reading LOG when this process has read it already. It ends the process with
 # its exit status, so a caller that goes on afterwards runs it in a subshell,
 # setting the variables it reads (SESSION, STATE, SEALED, KEY, ANY) to what the
-# subcommand would have been given.
+# subcommand would have been given. Exit 1 says the seal is wrong; a jq or a
+# hash that failed says nothing about it, so it is a read failure (2).
 cmd_check() {
+    local rc got
     need SESSION STATE SEALED
     [ -n "$LOG" ] || LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     case "$SEALED" in
@@ -692,21 +700,28 @@ cmd_check() {
     case "$SEQ" in ''|*[!0-9]*) echo "coord-log: malformed seal" >&2; exit 1 ;; esac
     case "$HASH" in *[!0-9a-f]*|'') echo "coord-log: malformed seal" >&2; exit 1 ;; esac
     if [ "$ANY" = 1 ]; then
-        is_entry "$LOG" "$STATE" "$SEQ" || { echo "coord-log: seq $SEQ is not an entry into $STATE" >&2; exit 1; }
+        is_entry "$LOG" "$STATE" "$SEQ"; rc=$?
+        case $rc in
+            0) ;;
+            1|4) echo "coord-log: seq $SEQ is not an entry into $STATE" >&2; exit 1 ;;
+            *) die "cannot read the entries into $STATE in $LOG" ;;
+        esac
     else
-        [ "$(latest_entry "$LOG" "$STATE")" = "$SEQ" ] || { echo "coord-log: seq $SEQ is not the latest entry into $STATE" >&2; exit 1; }
+        got=$(latest_entry "$LOG" "$STATE") || die "cannot read the entries into $STATE in $LOG"
+        [ "$got" = "$SEQ" ] || { echo "coord-log: seq $SEQ is not the latest entry into $STATE" >&2; exit 1; }
     fi
     if [ -n "$KEY" ]; then
         [ -z "$BODY" ] || usage
         T=$(mktemp "${TMPDIR:-/tmp}/coord-log.XXXXXX")
         trap 'rm -f "$T"' EXIT
         "$KOTO" context get "$SESSION" "$KEY" > "$T" || die "cannot read context key $KEY"
-        DIGEST=$(sha256 < "$T")
-        [ "$(seal_hash "$SESSION" "$STATE" "$SEQ" "$DIGEST")" = "$HASH" ] || { echo "coord-log: $KEY does not match its seal" >&2; exit 1; }
+        DIGEST=$(sha256 < "$T") && got=$(seal_hash "$SESSION" "$STATE" "$SEQ" "$DIGEST") || die "cannot hash $KEY to check its seal"
+        [ "$got" = "$HASH" ] || { echo "coord-log: $KEY does not match its seal" >&2; exit 1; }
         cat "$T"
     else
         [ -n "$BODY" ] || { echo "coord-log: a file seal needs --key" >&2; exit 1; }
-        [ "$(seal_hash "$SESSION" "$STATE" "$SEQ" "$BODY")" = "$HASH" ] || { echo "coord-log: the token does not match its seal" >&2; exit 1; }
+        got=$(seal_hash "$SESSION" "$STATE" "$SEQ" "$BODY") || die "cannot hash the token to check its seal"
+        [ "$got" = "$HASH" ] || { echo "coord-log: the token does not match its seal" >&2; exit 1; }
     fi
 }
 
@@ -731,12 +746,75 @@ cmd_capture() {
     need SESSION NAME
     [ -n "$LOG" ] || LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     V=$(jq -r --arg n "$NAME" --arg f "$FOR" 'select(.type == "variable_captured" and .payload.key == $n) | .payload.value
-        | select($f == "" or ((split(" ") | .[1]) == $f))' "$LOG" | tail -1)
+        | select($f == "" or ((split(" ") | .[1]) == $f))' "$LOG" | tail -1) || die "cannot read the capture $NAME from $LOG"
     [ -n "$V" ] || exit 1
     if [ -n "$STATE" ]; then
-        (SEALED=$V KEY=; cmd_check) >/dev/null || exit 1
+        (SEALED=$V KEY=; cmd_check) >/dev/null || exit $?
     fi
     printf '%s\n' "$V"
+}
+
+# listed <key>: 0 when koto's listing of the session's keys shows the key, 1
+# when it doesn't. A listing that failed ends the process with 2, naming the
+# key: `koto context exists` can't say so, since it exits 1 for a missing key
+# and for a store it couldn't read, and `koto context get` exits 3 for both
+# (state-read.sh's rs_key reads presence the same way).
+listed() {
+    local keys
+    keys=$("$KOTO" context list "$SESSION" --prefix "$1" </dev/null) || die "cannot read whether $SESSION holds $1: koto context list failed"
+    printf '%s' "$keys" | jq -e --arg k "$1" 'if type == "array" then any(.[]; . == $k) else error("not a key list") end' >/dev/null
+    case $? in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) die "cannot read whether $SESSION holds $1: the listing can't be read" ;;
+    esac
+}
+
+# logged <key>: 0 when the last thing the run's log ($LOG) says of the key is
+# that it was added, 1 when that is a removal or the log never names it. A log
+# that can't be read ends the process with 2.
+logged() {
+    local last
+    last=$(jq -nr --arg k "$1" 'reduce (inputs | select((.type == "context_added" or .type == "context_removed") and .payload.key == $k)) as $e ("none"; $e.type)' "$LOG") \
+        || die "cannot read whether $SESSION holds $1: its log can't be read"
+    [ "$last" = context_added ]
+}
+
+# holds_key <key>: 0 when the session holds the key, 1 when it doesn't: the
+# listing lacks it and the log doesn't say it was added. When the log and the
+# listing disagree, the listing is read again, and if they still do the process
+# ends with 2: a run whose log says it holds a record isn't one with none.
+holds_key() {
+    listed "$1" && return 0
+    logged "$1" || return 1
+    listed "$1" && return 0
+    die "cannot read whether $SESSION holds $1: its log and the listing disagree"
+}
+
+# own_find <scope>: 0 when the run's own find captured a record and its seal
+# checks, 1 when it didn't. A capture or a seal that couldn't be read ends the
+# process with 2: it is no answer, and the carry markers behind it say nothing
+# about a run whose own find has run.
+own_find() {
+    local found why
+    found=$(NAME=RECORD_FIND FOR= STATE= ANY=0; cmd_capture)
+    case $? in 0) ;; 1) return 1 ;; *) exit 2 ;; esac
+    found_token "${found% sealed:*}" "$1" || return 1
+    why=$( (STATE=record_find SEALED=$found KEY= ANY=1; cmd_check) 2>&1)
+    case $? in 0) return 0 ;; 1) return 1 ;; *) die "cannot check the find's seal: ${why#coord-log: }" ;; esac
+}
+
+# carried_in: 0 when the session holds a record carried in before its own find
+# ran, record/meta and a marker saying how it came; 1 when it doesn't. A read
+# that failed ends the process with 2.
+carried_in() {
+    local source
+    holds_key record/meta || return 1
+    holds_key koto/superseded-carry-complete && return 0
+    holds_key coord/source.json || return 1
+    source=$("$KOTO" context get "$SESSION" coord/source.json </dev/null) || die "cannot read coord/source.json: koto context get failed"
+    printf '%s' "$source" | jq -e '.imported == true' >/dev/null
+    case $? in 0) return 0 ;; 1) return 1 ;; *) die "cannot read coord/source.json: not the JSON the find writes" ;; esac
 }
 
 case "$CMD" in
@@ -961,18 +1039,12 @@ run-facts)
     # into holds coord/source.json with `imported: true`, which only the
     # importer's write core (core_import_meta) writes and the find's first
     # tick overwrites (shirabe#2557).
-    if ! { FOUND=$(NAME=RECORD_FIND FOR= STATE= ANY=0; cmd_capture) \
-            && found_token "${FOUND% sealed:*}" "$(printf '%s' "$VARS" | jq -r '.SCOPE // ""')" \
-            && (STATE=record_find SEALED=$FOUND KEY= ANY=1; cmd_check) >/dev/null 2>&1; }; then
-        "$KOTO" context exists "$SESSION" record/meta </dev/null >/dev/null 2>&1 || exit 1
-        "$KOTO" context exists "$SESSION" koto/superseded-carry-complete </dev/null >/dev/null 2>&1 \
-            || "$KOTO" context get "$SESSION" coord/source.json </dev/null 2>/dev/null \
-                | jq -e '.imported == true' >/dev/null 2>&1 || exit 1
-    fi
+    RUN_SCOPE=$(printf '%s' "$VARS" | jq -r '.SCOPE // ""') || die "cannot read the run's scope"
+    own_find "$RUN_SCOPE" || carried_in || exit 1
     printf '%s' "$VARS" | jq -c '{
         scope: .SCOPE,
         name: (if .SCOPE == "roadmap" then (.ROADMAP | split("/") | last | sub("^ROADMAP-"; "") | sub("\\.md$"; "")) else .DISCIPLINE end),
-        repo: .HOST_REPO}'
+        repo: .HOST_REPO}' || die "cannot read the run's variables"
     ;;
 provenance)
     need SESSION

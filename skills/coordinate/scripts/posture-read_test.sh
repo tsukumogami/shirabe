@@ -887,7 +887,15 @@ eq "an imported record's row holds the merge when koto answers" "$HELD_D" "$(rea
 koto_failing "$T/failing-koto" coord/source.json
 eq "a koto that can't read coord/source.json leaves merge, close, release and teardown unread" "$UNREAD_D" \
     "$(KOTO_BIN="$T/failing-koto" read_s "$LOOK" --teardown-of dsp-own)"
+printf '#!/bin/sh\ncase "$*" in "context list "*" record/meta") echo "[\\"record/meta"; exit 0 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/failing-koto"
+eq "a koto whose listing isn't valid JSON leaves merge, close, release and teardown unread" "$UNREAD_D" \
+    "$(KOTO_BIN="$T/failing-koto" read_s "$LOOK" --teardown-of dsp-own)"
+log_key "$LOOK" added record/meta
+koto_unlisting "$T/failing-koto" record/meta
+eq "a log and a listing that disagree leave merge, close, release and teardown unread" "$UNREAD_D" \
+    "$(KOTO_BIN="$T/failing-koto" read_s "$LOOK" --teardown-of dsp-own)"
 rm -rf "$KOTO_STORE/context/$LOOK/record" "$KOTO_STORE/context/$LOOK/coord"
+log_key "$LOOK" removed record/meta
 eq "a session that really has no record still has no rows" \
     "readable merge:permit close:permit teardown:permit release:permit" "$(read_s "$LOOK" --teardown-of dsp-own)"
 # The run's own sealed find, its check killed under it.
