@@ -40,11 +40,23 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
+      # Full history: run-evals-handoff_test.sh runs /work-on's script cases,
+      # and decide-first-routes_test.sh among them compares work-on.md with
+      # an earlier commit.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
+      # The shirabe build (rust, cargo-cache, shirabe) is for
+      # run-evals-handoff_test.sh too: its last case leaves cargo off PATH, so
+      # script-cases.py refuses to run unless target/release/shirabe exists.
+      # run-evals_test.sh uses stand-ins for both. Both suites need koto.
       - name: Set up the suites' tools
         uses: ./.github/actions/setup-suites
         with:
+          rust: 'true'
+          cargo-cache: 'true'
+          shirabe: 'true'
           koto: 'true'
 
       - name: Run the suites on the bash 3.2 floor (macOS, system bash)
