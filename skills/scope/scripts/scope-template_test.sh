@@ -29,6 +29,8 @@
 #   - the frontmatter description's state count matches the states declared.
 #   - the child-dispatch reference keeps a child's verdict and lists the
 #     publishing and routing steps a child skips under the dispatch key.
+#   - the /brief and /plan hops give whole invocations, with --upstream's path
+#     right after the flag, and /charter sends /strategy's nowhere else.
 #
 # Usage: bash skills/scope/scripts/scope-template_test.sh
 # Exit 0 when every case holds. The compiled-template cases need koto and jq and
@@ -443,6 +445,57 @@ if grep -q 'What a child keeps' "$PHASE2"; then
 else
     bad "Phase 2 cites the dispatch reference's keep-and-skip section" ""
 fi
+
+# A child takes the token after `--upstream` as the path and rejects one that
+# starts with `--` (/brief's and /strategy's Phase 0, /plan's `--upstream`
+# contract), so `--upstream -- <path>` is refused. Each hop that passes the flag
+# gives its whole invocation in a form the child accepts, the one Phase 2 gives,
+# and no text sends the flag's path after `--`.
+section_text() { awk -v h="## $1" '$0 == h { on = 1; next } on && /^## / { exit } on' "$TEMPLATE" | tr '\n' ' ' | tr -s ' '; }
+# calls <child>: the whole invocations of a child among the code spans on stdin.
+calls() { grep -oE '`[^`]*`' | tr -d '`' | grep -E "^/$1 " || true; }
+CHILD_ARGS=$(awk '/^## Child Invocation$/ { on = 1; next } on && /^## / { exit } on' "$PHASE2" | tr '\n' ' ' | tr -s ' ')
+for child in brief plan; do
+    sec=$(section_text "hop_$child")
+    case "$sec" in
+        *'pass it after `--`'*) bad "hop_$child keeps --upstream's path right after the flag" \
+            "\"pass it after \`--\`\" reads as \`--upstream -- <path>\`, which /$child rejects" ;;
+        *) ok "hop_$child keeps --upstream's path right after the flag" ;;
+    esac
+    WITH=$(printf '%s\n' "$sec" | calls "$child" | grep -E -- ' --upstream( |$)' || true)
+    if [ -z "$WITH" ]; then
+        bad "hop_$child gives the whole /$child invocation with --upstream" "no code span starts \"/$child \" and passes it"
+    elif grep -qE -- ' --upstream( --|$)' <<<"$WITH"; then
+        bad "hop_$child gives the whole /$child invocation with --upstream" "/$child rejects [$WITH]"
+    else
+        ok "hop_$child gives the whole /$child invocation with --upstream"
+    fi
+done
+
+# /brief's two forms are Phase 2's, word for word once the placeholders match.
+eq "hop_brief gives the /brief invocations Phase 2 gives" \
+    "$(printf '%s\n' "$CHILD_ARGS" | calls brief | sort -u)" \
+    "$(section_text hop_brief | calls brief | sed -e 's/{{TOPIC}}/<topic-slug>/' -e 's/<that path>/<roadmap-path>/' | sort -u)"
+# /plan's: Phase 2 puts the document first with no intent, and every flag before
+# a `--` that precedes the document with one.
+PLAN_CALLS=$(section_text hop_plan | calls plan)
+eq "hop_plan with no intent passes the document, then --upstream, and no --" \
+    "$(printf '%s\n' '/plan <artifact path>' '/plan <artifact path> --upstream <that path>')" \
+    "$(grep -v -- '--intent=' <<<"$PLAN_CALLS")"
+eq "hop_plan with an intent puts every flag before the -- that precedes the document" \
+    '/plan --upstream <that path> --intent=<intent> <coordination flag> <mode flag> -- <artifact path>' \
+    "$(grep -- '--intent=' <<<"$PLAN_CALLS")"
+
+# /charter hands /strategy a VISION through the same flag, under the same rule.
+for f in SKILL.md references/phases/phase-resume.md; do
+    HIT=$(tr '\n' ' ' <"$CHARTER/$f" | tr -s ' ' | grep -oE 'passed after `--`[^.]*`/strategy[^.]*' || true)
+    if [ -z "$HIT" ]; then
+        ok "/charter's $f keeps /strategy's --upstream path right after the flag"
+    else
+        bad "/charter's $f keeps /strategy's --upstream path right after the flag" \
+            "[$HIT] reads as \`--upstream -- <path>\`, which /strategy rejects"
+    fi
+done
 
 echo
 echo "passed: $PASS   failed: $FAIL"
