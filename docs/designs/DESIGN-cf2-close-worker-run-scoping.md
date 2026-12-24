@@ -571,10 +571,10 @@ with the owner as decider and the turn as evidence.
 
 The off-path check today takes a decision from any session outside the
 manager's run, and any that names a person. It is narrowed to two sources. A
-decision that names a person counts, wherever it was recorded, only when its
-evidence is a typed turn that still passes the checks `ruling` made, in the
-manager's own session or an earlier one of the same run, and after the unit
-was sent out. A
+decision that names a person counts, wherever it was recorded, only when it
+carries a typed turn as its evidence. As today, it also has to point at this
+unit and be recorded after the unit was sent out. All of that is read from
+the recorded decision. A
 decision a session made counts only when that session dispatched the manager,
 or is the run that took over from the one that did. The requirements
 rule out a closure on any other session's word. For the session above
@@ -589,6 +589,10 @@ tests.
 
 **Let the manager record the decision on its own reading of who spoke**:
 Rejected because a worker's message could then close a unit.
+
+**Read the cited turn again when a decision is used**: Rejected because
+these checks prevent mistakes, not bad faith, and `ruling` has already made
+them on a turn that doesn't change afterwards.
 
 **Drop the decision requirement for `handled`**: Rejected because who
 decided would then rest on prose.
@@ -997,9 +1001,11 @@ teardown of the unit looks at it, and its instance stays until a person removes 
 attempt is then on file. `--retire` asks for no entry of a row that has ended (below).
 
 The owner's word about a unit stays in the old run too. If the unit wasn't closed on it before the rotation,
-the owner has to give it again: the new run's `sessions` list doesn't hold the
-session the turn was typed to, so `ruling --verify` refuses it, unless the same Claude session drives both
-runs. A unit already closed needs nothing.
+a decision recorded there doesn't close it in the new one. The new run's log holds no
+dispatch of the unit, so the check on the decision's time uses the new run's start
+instead, as it does today, and the decision is older than that. The owner says it again, unless that turn is
+still the latest of the session that drives the new run and `ruling` can record it there. A unit already
+closed needs nothing.
 
 A row of an earlier release has no such value. It has the key of its request leg in the manager's run
 (`legs/<request>/<leg>`), which keeps the topic or the PLAN's slug the leg was
@@ -1653,34 +1659,24 @@ pull requests and branches in its message. An item is queued only when
 its record entry is first written, so one already delivered isn't sent again.
 
 **`shirabe question ruling --in <session> --unit <topic>`.** Refuses with
-exit 9 unless the session's latest turn is one the owner typed and that turn
+exit 9 unless the session's latest turn is one the owner typed after the
+opening turn, and that turn
 names the unit, as a whole word: its topic, the URL of its issue or pull
-request, or `#<n>` when that number matches one row only. One turn can close the units it names and no other. When it
+request, or `#<n>` when that number matches one row only. Each refusal says
+which of these failed. One turn can close the units it names and no other. When it
 names none, the manager's reply says how to name it. Otherwise it records a
 settled judgment with `--by person:owner`, `--surface terminal`,
 the pointer `unit:<topic>`, the typed text as the reason, and
 `--evidence typed-turn:<harness session>/<turn>`, and prints `<session>
-<id>`, the form an off-path event cites. `ruling --verify <session> <id>
---unit <topic> --manager <session> --after <time>` reads the cited turn
-again from the harness record. It answers yes only when all of these hold,
-and otherwise names the first that doesn't:
+<id>`, the form an off-path event cites.
 
-- the turn is one the owner typed, and not its session's opening turn;
-- it belongs to a session that drove this coordinator run: one in the
-  `sessions` list of the run's `record/meta`, which every start, resume,
-  takeover, carry and import already adds its session to. A turn from a
-  session not on the list is refused, and so is every turn when the list is
-  missing. Main only warns when it can't add a session, so the refusal says that the
-  session isn't listed and that the next start adds it;
-- it is later than the unit's latest dispatch, the same time the check on the
-  decision itself uses;
-- it names the unit.
-
-So the turn that asked for the work can't be cited to close it.
-`unit-prs.sh` calls it for every decision that names a person, and an answer
-other than yes refuses the decision, with that answer as the reason. A decision by a
+`unit-prs.sh` judges a cited decision from what koto recorded, and doesn't
+read the harness record. It keeps today's refusals, among them those of a
+decision whose pointer isn't `unit:<topic>` and of one recorded no later than the
+unit's latest dispatch, and adds two. A decision that names a person and
+carries no typed turn as evidence is refused, and so is one by a
 session that neither dispatched the manager nor took over from the one that
-did is refused too. Both come out of the exit as the word it has today for a
+did. Both new refusals come out of the exit as the word it has today for a
 decision it can't take, `bad-decision`, with `not-typed` or `not-dispatcher`
 stored beside it as the reason, so no new word needs a route.
 
@@ -1694,8 +1690,8 @@ closes nothing. An instruction that a unit landed needs no citation: the
 manager submits the off-path event with `claim: landed`, and GitHub decides.
 `reply` reads `coord/off_path_facts.json` and prints the
 answer the manager gives whoever asked. For a unit closed as handled it says
-so, naming the unit, what was left open, and quoting the words it acted on, taken from the cited
-turn itself when a person decided. For a unit that turned out to have landed
+so, naming the unit, what was left open, and quoting the words it acted on, taken from the reason the cited
+decision holds, which `ruling` fills with the typed text. For a unit that turned out to have landed
 it says that, and names what is left open. For a refusal it
 appends `Instruction waits: <unit>; from <owner or session>; <what is
 missing>` and prints each missing thing with what to do about it. For
@@ -1817,7 +1813,7 @@ Deliverables:
 Depends on Phase 2.
 
 Deliverables:
-- `shirabe question ruling` and its `--verify`
+- `shirabe question ruling`
 - `unit-handled.sh`, and the evidence rule in `unit-prs.sh`
 - `handled` with work left open and a listed worker, and the reply to a claim
   that a unit landed (the claim itself is in Phase 2)
@@ -1877,12 +1873,12 @@ merge. No check in the run reads that as a landing afterwards. The report
 item is what tells the session above, and the pull request keeps every rule
 of its repository, so nothing lands because of this.
 
-**A forged close message.** Another session could send a worker the `UNIT
+**A close message from the wrong session.** Another session could send a worker the `UNIT
 OVER` block. The block holds a unit and one of two words. The script's path,
-the place of the comment and the steps come from the brief, so a forger
-chooses none of them, and the script refuses a run outside its own instance.
+the place of the comment and the steps come from the brief, so the message
+sets none of them, and the script refuses a run outside its own instance.
 Whether the sender is the dispatcher is the worker's judgment of an address,
-not an enforced boundary. A worker that is fooled ends its run early: its
+not an enforced boundary. A worker that acts on such a message ends its run early: its
 branch, pull request and log stay, the result is a failure that no parent
 takes for finished work, and for a unit still open the manager records it,
 reports it and can send the unit out again, from the leg or, for a worker
@@ -1894,36 +1890,28 @@ to claim work. The result is a failure, it carries no pull request or head,
 and it never reaches verification or a landing. Abandoning a run was already
 possible by stopping. This makes it visible.
 
-**A forged result or cancellation on a leg.** Codes 5 and 6 let two kinds of
+**Another session's result or cancellation on a leg.** Codes 5 and 6 let two kinds of
 result past the owner's hold. Neither claims finished work, and neither can
 land, merge or close anything: code 5 needs the manager's own record to say
 the unit ended, and code 6 leads to a fresh read of niwa. Code 6 also puts an
 item in the next report, so a run stopped by someone else isn't lost in the
 record. A result that claims work keeps the hold.
 
-**A forged owner instruction.** Closing a unit as handled on the owner's word
-is worth forging. `ruling` accepts only the latest turn of the session's own
-harness record, labelled as typed and after the opening turn, so a dispatch
+**Mistaking someone's message for the owner's word.** `ruling` takes only a
+turn the owner typed after the session's opening turn, so a dispatch
 brief, a wake-up or another session's message never passes. The turn has to
-name the unit, so a "yes" typed about something else closes nothing. The
-off-path check reads the cited turn again for every decision that names a
-person, wherever it was recorded. A decision written by hand passes only if
-it cites a turn `ruling` would have taken: typed to this manager, after the
-unit was sent out, naming it. A session's decision counts only from the
-dispatcher or the run that took over from it. Whether the words ask
-for a closure ("handled elsewhere") or not ("don't close it yet") is the
-manager's reading, and no script can settle it. The entry quotes the words,
-and the reply quotes them back with the unit it closed, so the owner sees a
-wrong reading at once.
-The exit no longer refuses such a unit for an open pull
-request or unmerged work, so a forged word could end a unit somebody is
-working on. It would leave everything on GitHub as it was, name it in the
-report, and give a live worker ten minutes' notice. The exit can't see
-commits that were never pushed. For
-those the protection is niwa's own refusal to remove the instance, which the
-pass never overrides. A manager that writes koto's store or the harness
-record directly could defeat this. All of these processes run as one user,
-so the evidence is attribution, not proof, as the leg check already states.
+name the unit, so a "yes" typed about something else closes nothing. A
+decision that names a person and carries no typed turn is refused. A
+session's own decision counts only from the dispatcher or the run that took
+over from it. Whether the words ask for a closure ("handled elsewhere") or not ("don't close it
+yet") is the manager's reading, and no script can settle it. That includes
+the turn that asked for the work, when it is still the latest one. The entry
+quotes the words, and the reply quotes them back with the unit it closed, so
+the owner sees a wrong reading at once. A unit closed by mistake keeps
+everything it has on GitHub, the report names what was left open, and a live
+worker gets ten minutes' notice. The exit can't see commits that were never
+pushed. For those the protection is niwa's own refusal to remove the
+instance, which the pass never overrides.
 
 **Text from outside in the record and reports.** niwa's reasons, hook
 messages, koto's errors and the owner's words are quoted. They pass through
@@ -1941,8 +1929,8 @@ run with an event in the last ten minutes would refuse the removed-worker
 path, and for ended units that guard goes, because the requirements ask for
 the row to leave on the same visit. It needs an ended unit and a finished
 archive, so what is lost is the tail of a run whose unit is over. A worker decides by itself whether a close message is
-genuine. The owner's attribution can be defeated by a process that
-rewrites the harness record. And what niwa doesn't count as unique (leftovers
+genuine. A decision in the owner's name that was recorded without `ruling` is
+taken with the typed turn it cites, and nothing compares the two. And what niwa doesn't count as unique (leftovers
 and ignored files, inside the clones too, and commits only a reflog reaches)
 goes with the instance.
 

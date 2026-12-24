@@ -813,8 +813,9 @@ is what shows the parts agree before anything ships.
 **Group**: handled-outside
 
 **Goal**: One command turns what the owner just typed into a settled decision that names
-the unit and points at the turn, and a second form checks such a decision later. No
-session can make one from a message the owner didn't type.
+the unit and points at the turn, so that a manager doesn't mistake another session's
+message, or an instruction about another unit, for the owner's word about this one.
+Issue 10 is its first caller. Nothing reads the turn a second time later.
 
 **Acceptance Criteria**:
 
@@ -826,15 +827,11 @@ session can make one from a message the owner didn't type.
 - [ ] It exits 9 and records nothing for a message another session sent, a wake-up, the
   session's opening turn, a turn that names no unit or another one, and a number two rows
   share. Each refusal says which it was
-- [ ] `ruling --verify` answers yes only when the cited turn is typed and isn't the
-  opening one, its session is in the manager run's `sessions` list, it is later than the
-  unit's latest dispatch, and it names the unit. Otherwise it names the first that fails.
-  A missing or unreadable list refuses every turn. So does a list without the turn's session, as after
-  a rotation that another Claude session drives, and the owner is asked to say it again
-- [ ] Both forms use the typed-turn check `answer --typed` uses, not a second reader of
+- [ ] It uses the typed-turn check `answer --typed` uses, not a second reader of
   the harness record
-- [ ] `docs/guides/question-commands.md` describes both forms and their exit codes, and
-  `skills/coordinate/requires.tsv` declares them
+- [ ] `docs/guides/question-commands.md` describes the command and its exit codes, and
+  `skills/coordinate/requires.tsv` declares it
+- [ ] No existing command accepts anything it refuses today
 
 **Dependencies**: None
 
@@ -876,16 +873,18 @@ manager says exactly what is in the way. Covers
   pull request or unmerged work. When a read fails the unit stays open whoever asked, and
   the reply names the read
 - [ ] The reply to a closure names the unit and quotes the words it acted on, taken from
-  the cited turn
+  the reason the cited decision holds
 - [ ] When the dispatching session asks, the reply holds one `koto decisions record`
   command with the unit filled in. After that session runs it, one more prompt closes the
   unit and the record names that session
 - [ ] The same words from a worker or a sibling close nothing and are recorded as
   `Instruction not taken:` with the sender
 - [ ] `unit-prs.sh` refuses, as `bad-decision` with the reason `not-typed`, a decision that
-  names a person and fails
-  `ruling --verify`, wherever it was recorded, and with the reason `not-dispatcher` one by a session
-  that neither dispatched the manager nor took over from the one that did. A manager's
+  names a person and carries no typed turn as evidence, wherever it was recorded, and with the
+  reason `not-dispatcher` one by a session
+  that neither dispatched the manager nor took over from the one that did. As today it refuses
+  one that points at another unit, and one recorded no later than the unit's latest dispatch.
+  It judges all of these from the recorded decision, without reading the harness record. A manager's
   own judgment closes nothing as handled
 - [ ] With a `shirabe` that has no `ruling`, `unit-handled.sh` closes nothing and names
   the version that has it
