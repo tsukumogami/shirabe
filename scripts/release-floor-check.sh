@@ -196,6 +196,9 @@ RUN_URL=""
 # never let one in, and look, below, reads the whole history before anything
 # rests on there being no run. An answer without a list of runs on every page
 # is a failed read, not a commit with no run.
+#
+# The optional filter goes through the positional parameters because bash 3.2,
+# macOS's, fails on an empty array under set -u.
 find_run() {
     local line
     set -- "${1:-commit}"

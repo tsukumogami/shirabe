@@ -11,8 +11,9 @@
 # routes (checks-read.sh): its state, its head and that head's check runs and
 # statuses, three requests a pull request. The interval is five minutes for
 # up to ten tracked pull requests and five more for each further ten, so a
-# watcher stays within 360 requests an hour however many it tracks. Only
-# GitHub waits for the interval: a ring, a takeover, a hand-over's deadline
+# watcher stays within 360 requests an hour however many it tracks, but for
+# one early read after a line that ends the wait. A WAIT_WATCH_READ_SECS under
+# a minute can pass that. Only GitHub waits for the interval: a ring, a takeover, a hand-over's deadline
 # and the bound are heard in the koto slice, at once. The watcher exits 0 on
 # the first of:
 #
@@ -96,11 +97,11 @@
 # missing, can't be read or names a time that can't be right is passed over,
 # which costs one early read; one that can't be written is a message on
 # standard error. The longer interval after a 5xx or a network failure isn't
-# kept: the next watcher starts from the paced one.
+# kept: the next watcher starts from the paced one. Nothing removes the file
+# when the run ends: it is one short line a run, and safe to delete.
 #
-# A refusal of the token (HTTP 401, 404, a 403
-# that is no used-up quota, any other 4xx) won't clear by waiting, so it is
-# never silent: the watcher exits with cause=checks-error, whose detail is
+# A refusal of the token (HTTP 401, 404, a 403 that is no used-up quota, any
+# other 4xx) won't clear by waiting, so it is never silent: the watcher exits with cause=checks-error, whose detail is
 # `gh-exit-<n>[,http-<code>]` and nothing more of gh's stderr, and whose head
 # is the pull request's head when that read answered (`none` when the pull
 # request read was the one refused). Its signature is

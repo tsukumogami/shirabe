@@ -194,8 +194,8 @@ watch() {
     RC=$?
     EL=$((SECONDS - t0))
 }
-# paced [args]: the same with the watcher's own read interval, as shipped.
-paced() {
+# shipped_pace [args]: the same with the watcher's own read interval, as shipped.
+shipped_pace() {
     local t0=$SECONDS
     OUT=$(env -u WAIT_WATCH_READ_SECS WAIT_WATCH_SLICE_SECS=1 bash "$WWS" --session "$S" "$@" 2> "$T/err")
     RC=$?
@@ -324,10 +324,10 @@ eq "a worker's result wakes the coordinator with every setting at its default" "
 [ "$EL" -le 12 ] && ok "  ... at once, not at the next GitHub read (${EL}s, the ring at 3s)" || bad "  ... at once, not at the next GitHub read" "${EL}s"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 kept '{"read_at": -280}'
-paced --bound-secs 5
+shipped_pace --bound-secs 5
 eq "280 seconds after the last read the default pace reads nothing (it used to read every 60 seconds by default)" 0 "$(calls)"
 kept '{"read_at": -298}'
-paced --bound-secs 8
+shipped_pace --bound-secs 8
 eq "  ... and at five minutes it reads once" 3 "$(calls)"
 [ "$(field read_at)" -ge $(($(date +%s) - 10)) ] && ok "  ... and keeps the time of that read" || bad "  ... and keeps the time of that read" "$(cat "$KEPT" 2>&1)"
 rm -f "$WW/gh.calls"; kept '{"read_at": -100}'
@@ -376,6 +376,12 @@ READ=60 watch --bound-secs 4
 LEFT=$(($(field until) - $(date +%s)))
 [ "$(calls)" = 1 ] && [ "$LEFT" -ge 50 ] && [ "$LEFT" -le 60 ] && ok "a named time already past still waits an interval (${LEFT}s left)" \
     || bad "a named time already past still waits an interval" "$(calls) calls, ${LEFT}s left"
+fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
+echo "Retry-After: 90000" > "$WW/ghfail"
+READ=60 watch --bound-secs 4
+LEFT=$(($(field until) - $(date +%s)))
+[ "$(calls)" = 1 ] && [ "$LEFT" -ge 7185 ] && [ "$LEFT" -le 7200 ] && ok "a named time a day off is believed for two hours (${LEFT}s left)" \
+    || bad "a named time a day off is believed for two hours" "$(calls) calls, ${LEFT}s left"
 # The refusal names none: each in a row waits longer, and one good read
 # between two of them doesn't start the row again.
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
@@ -481,7 +487,7 @@ due() {
     fresh "$3"
     for i in $(jq -r '.[].pull_request' <<< "$3" | sed -n 's/.*pull\/\([0-9]*\)).*/\1/p'); do pr "acme/widgets#$i" OPEN "$SHA_HEAD" "$RUNNING"; done
     kept "{\"read_at\": -$2}"
-    if [ "$1" = default ]; then paced --bound-secs 6; else READ=$1 watch --bound-secs 6; fi
+    if [ "$1" = default ]; then shipped_pace --bound-secs 6; else READ=$1 watch --bound-secs 6; fi
     calls
 }
 ELEVEN=$(jq -c --argjson h "$(holding w10 '{"unit": "Feature 20", "pull_request": "[#30](https://github.com/acme/widgets/pull/30)"}')" '. + [$h]' <<< "$TEN")

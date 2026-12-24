@@ -651,14 +651,15 @@ runs and its head's combined status), the same read `checks_facts` makes.
 That is three requests a pull request, read once every five minutes for up
 to ten pull requests and five minutes more per further ten: at most 360
 requests an hour, plus one early read after each checks or checks-error line,
-since the next watcher reads at once. `WAIT_WATCH_READ_SECS` sets another pace. Only GitHub
-waits for it; a ring is heard at once. Two sessions read a pull request's
-checks: its worker, at `/work-on`'s own pace, while it brings them to green,
-and this one watcher for the run, never a second poll of yours. A merge rests on neither:
-`merge-exec.sh` reads the checks again at the exact head it merges. When GitHub's quota
-is used up the watcher waits until the time the reply names, or longer after
-each refusal that names none, and says on stderr how old its last good read
-is; that is never a failed or a passed check, so there is nothing to tick.
+since the next watcher reads at once. `WAIT_WATCH_READ_SECS` sets another
+pace. Only GitHub waits for it; a ring is heard at once. Two sessions read a
+pull request's checks: its worker, at `/work-on`'s own pace, while it brings
+them to green, and this one watcher for the run, never a second poll of
+yours. A merge rests on neither: `merge-exec.sh` reads the checks again at
+the exact head it merges. When GitHub's quota is used up the watcher waits
+until the time the reply names, or longer after each refusal that names none,
+and says on stderr how old its last good read is; that is never a failed or a
+passed check, so there is nothing to tick.
 It prints one line and exits on the first of a ring (a
 leg result, a question raised to the run, a takeover), a checks finish not
 yet in `wait/checks_seen`, a checks read GitHub refused that isn't there
@@ -746,10 +747,11 @@ hours prints `cause=bound`; tick `quiet` with `wake: bound`. That tick runs
 the quiet check, which flags any worker silent for 30 minutes, so a quiet
 lane spends one turn every two hours and a worker that went idle without a
 word is found within that. A quiet tick without `wake` isn't counted as a
-wake. A GitHub read that fails for a while (a rate limit, a server error,
-the network) never ends the wait: the watcher backs its reads off to fifteen
-minutes, and a failure that lasts to the bound ends with `cause=bound`. A
-refusal is never waited out: it is `cause=checks-error`, above.
+wake. A GitHub read that fails for a while never ends the wait: the watcher
+backs its reads off to fifteen minutes after a server or network error, waits
+out a used-up quota as above, and a failure that lasts to the bound ends with
+`cause=bound`. A refused token is never waited out: it is
+`cause=checks-error`, above.
 
 **The crash rule.** A watcher that exits non-zero (koto failed, or a field
 of its line failed its pattern) prints no cause: arm again, with the cursor

@@ -211,7 +211,7 @@ at once. It isn't in the run's context, because it is about this host's
 reads and nothing in the record rests on it.
 
 A used-up quota is now its own case, told apart from other refusals in one
-place, `checks-read.sh`'s `cr_quota`: the watcher reads nothing until the
+place for the watcher and `checks_facts`, `checks-read.sh`'s `cr_quota`: the watcher reads nothing until the
 time GitHub's reply names, and when it names none the wait doubles with each
 refusal in a row, up to half an hour. That is kept across armings as well. A
 refused read is no result: it is said on standard error with the age of the

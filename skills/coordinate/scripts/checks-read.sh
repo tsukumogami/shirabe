@@ -33,8 +33,9 @@
 #   run's details_url, a status's target_url; both raw, for the caller to
 #   clean). Returns 1 on a failure a later read may get past: a rate limit
 #   (cr_quota, below), HTTP 5xx, no HTTP status at all (the network, a
-#   deadline), or an answer of another shape. Returns 2 when GitHub refused the read: HTTP 401, 404, a 403 that
-#   is no rate limit, or any other 4xx. On 1 and 2 CR_DETAIL is set to
+#   deadline), or an answer of another shape. Returns 2 when GitHub refused
+#   the read: HTTP 401, 404, a 403 that is no rate limit, or any other 4xx.
+#   On 1 and 2 CR_DETAIL is set to
 #   `gh-exit-<n>[,http-<code>]` (exit `x` when the runner doesn't record it),
 #   CR_HTTP to the HTTP status or empty, and CR_HEAD to the head when the
 #   pull request read had answered one before a checks read failed (empty
@@ -42,8 +43,10 @@
 #
 # cr_quota <outfile>
 #   Whether a failed call was refused because the account's quota is used up,
-#   and until when: the one place that decides it. cr_read runs it on every
-#   failed call, so after it returns 1 CR_QUOTA is 1 when that was why, else
+#   and until when: the one place that decides it for the watcher and
+#   checks_facts. It goes by CR_HTTP, so cr_fail runs it once that is set.
+#   cr_read runs cr_fail on every failed call, so after it returns 1 CR_QUOTA
+#   is 1 when that was why, else
 #   empty, and CR_QUOTA_UNTIL is the epoch second GitHub named, or empty when
 #   it named none. A used-up quota is HTTP 429, or a 403 whose message names
 #   a rate limit, that carries retry-after, or whose x-ratelimit-remaining is
@@ -57,7 +60,8 @@
 # page's response headers to <outfile>.head, and returns non-zero on a failed
 # call. The default, cr_gh, runs gh once and writes both; checks-facts.sh sets
 # CR_GH to its deadline-bound runner, which writes no headers, so there
-# cr_quota goes by the status and the message alone.
+# cr_quota goes by the status and the message alone. A 403 that only its
+# headers show to be a used-up quota is then a refused read to checks_facts.
 #
 # The repository and number are checked against their patterns (no `.` or
 # `..` component in the repository), and the head against 40 hex before it
@@ -68,8 +72,9 @@ CR_GH=${CR_GH:-cr_gh}
 RE_CHECKS_DETAIL='^(gh-exit-([0-9]{1,3}|x)(,http-[0-9]{3})?|pattern)$'
 
 # With --include gh prints each page's status line and headers, an empty line,
-# then the page. A JSON answer has no raw newline inside a string, so a line
-# starting `HTTP/` outside the headers can only start the next page's.
+# then the page and a newline, so the next page's status line starts a line of
+# its own. A JSON answer has no raw newline inside a string, so a line
+# starting `HTTP/` outside the headers can only be that.
 cr_gh() {
     local out=$1 rc
     shift
@@ -111,7 +116,8 @@ cr_quota() {
 }
 
 # cr_fail <out>: classify the failed call whose files are <out>*; sets
-# CR_DETAIL and CR_HTTP and returns 1 (transient) or 2 (refused).
+# CR_DETAIL, CR_HTTP and, through cr_quota, CR_QUOTA and CR_QUOTA_UNTIL, and
+# returns 1 (transient) or 2 (refused).
 cr_fail() {
     local out=$1 rc=x
     CR_HTTP=$(grep -oE 'HTTP [0-9]{3}' "$out.err" 2> /dev/null | head -1 | sed 's/^HTTP //')
