@@ -388,7 +388,11 @@ directory created atomically, taken over when its owner's pid is gone, since
    message names it. One listed as `being-made`, or listed after a failed or
    stopped launch with no session recorded, settles nothing: the row stays
    `dispatching`, exit 6. A re-run that finds only a half-made or half-removed
-   instance reads the listing a second time before it launches again.
+   instance reads the listing a second time before it launches again. A re-run
+   that finds no worker reads the row's leg first: bound or resolved means a
+   worker started, so the row becomes `dispatched` with no launch; open and
+   unbound means launch again; a leg that can't be read, or a holding on the
+   message path, exits 6 and says what to check by hand.
 
 Exit codes: 0 dispatched or already dispatched, 1 brief refused, 2 usage,
 mismatched topic, no workspace root or unreadable record, 3 topic already

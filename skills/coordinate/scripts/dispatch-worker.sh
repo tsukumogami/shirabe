@@ -149,9 +149,12 @@
 #      re-dispatched under a new topic, by the coordinator's choice).
 #      `dispatching`: an earlier run
 #      stopped partway. When `niwa list --json` shows the topic's session, go
-#      to step 7 and confirm; otherwise re-check and re-render the brief
-#      (steps 3 and 4, reusing the recorded return path, so no second leg) and
-#      launch at step 6. This applies within the dispatch of the same topic
+#      to step 7 and confirm. When it shows none, the leg decides: bound or
+#      resolved, a worker started, so the row is settled as dispatched with no
+#      launch (already-dispatched); open and unbound, re-check and re-render the
+#      brief (steps 3 and 4, reusing the recorded return path, so no second leg)
+#      and launch at step 6; unreadable, or a holding on the message path, exit 6
+#      with what to check by hand. This applies within the dispatch of the same topic
 #      in the same run; once dispatch_check has seen the row, it refuses the
 #      topic as duplicate-topic, and a later run's reconcile settles the row
 #      instead (reconcile-settle.sh).
@@ -626,8 +629,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
 # 480: a launch, the instance's setup included, takes four to five minutes on
-# a busy machine. A stop at 480, niwa's rollback (10 s) and the listing read
-# that settles the row (at most 60 s; a successor makes two, seconds each on
+# a busy machine, and one was still in setup when 300 ran out. A stop at 480,
+# niwa's rollback (10 s) and the listing read that settles the row (at most 60 s; a successor makes two, seconds each on
 # a listing that answers) come to 550, which leaves 50 s of the ten minutes a
 # caller's shell may allow for the work before the launch: the first listing
 # read, the authority read, the brief and the record's writes, seconds in all
@@ -1436,7 +1439,14 @@ session_named() { jq -e '.session_name | type == "string"' "$WORK/listed.json" >
 # unrecorded: the instance of a row with no session, and how the row settles:
 # niwa's sweep takes an instance with no session, but spares one a worker runs
 # in or whose work its removal rule keeps.
+# A successor's row can have a session and no name, and is settled by name.
 unrecorded() {
+    if worker_recorded; then
+        jq -r '"niwa lists \(.name // "an unnamed instance") (\(.path // "no path")) with a session that has no name, and a successor is settled by its name"
+            | gsub("[[:cntrl:]]"; "?")' "$WORK/listed.json"
+        printf '%s' "; nothing is launched beside it. Run this again once niwa list no longer shows it"
+        return 0
+    fi
     jq -r '"niwa lists \(.name // "an unnamed instance") (\(.path // "no path")) with no session, so whether its worker started is unknown"
         | gsub("[[:cntrl:]]"; "?")' "$WORK/listed.json"
     printf '%s' "; nothing is launched beside it. A later niwa sweep removes it unless a worker runs in it or it holds work: run this again once niwa list no longer shows it"
@@ -2774,14 +2784,40 @@ esac
 ENTRY=$(jq -r '.entry_point // "" | strings' "$INPUT")
 REPO=$(jq -r '.repo // "" | strings' "$INPUT")
 
+# leg_started <return path>: whether the leg of a row left dispatching shows
+# that its worker started. Exit 0: the leg was bound or resolved. Exit 1: it is
+# open and nobody bound it. Exit 2: it can't say, because the request can't be
+# read, isn't held here, or ended with the leg unbound.
+leg_started() {
+    local view
+    view=$("$KOTO" request get "${1%%:*}" </dev/null 2>/dev/null) || return 2
+    case "$(printf '%s' "$view" | jq -r --arg l "${1#*:}" '(.request // .) as $r | $r.legs[$l] as $g
+        | if $g == null then "unknown"
+          elif $g.bound_child != null or $g.disposition == "resolved" then "started"
+          elif $g.disposition == "open" and ($r.request_state // "open") == "open" then "open"
+          else "unknown" end' 2>/dev/null)" in
+        started) return 0 ;;
+        open) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+# by_hand: how a person settles a row left dispatching that nothing here can.
+by_hand() {
+    printf '%s' "look for the unit's branch and pull request. If nobody worked on it, run \`$HERE/state-holding.sh --session $SESSION --topic $TOPIC --read | jq '.dispatch_status = \"dispatch-failed\"' >row.json\` and then \`$HERE/state-holding.sh --session $SESSION --topic $TOPIC --row-file row.json\`, and dispatch the unit under a new topic; if somebody did, write \"dispatched\" the same way"
+}
+
+# confirm <session name>: the worker launched. With no name (a leg that shows
+# its worker started, and no session to name) no identity is kept, and it
+# prints already-dispatched.
 confirm() {
     write_row "$(with_status "$ROW" dispatched)"
-    keep_identity "$1"
+    [ -z "$1" ] || keep_identity "$1"
     clear_rework "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     clear_follow_up "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     retire_stranded
     send_dispatched
-    printf 'session=%s\n' "$1"
+    if [ -n "$1" ]; then printf 'session=%s\n' "$1"; else printf 'already-dispatched\n'; fi
     exit 0
 }
 # keep_identity: write the launched worker's identity into the leg key its
@@ -3081,13 +3117,37 @@ fi
 
 open_step
 if [ "$STATUS" = dispatching ]; then
+    RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
     NAME=$(find_worker_again)
     case "$?" in
         0)
-            worker_recorded || die 6 "an earlier run left $TOPIC dispatching and $(unrecorded)"
+            if ! worker_recorded; then
+                case "$RETURN_PATH" in
+                    message | '') ;;
+                    *) ! leg_started "$RETURN_PATH" || confirm "" ;;
+                esac
+                die 6 "an earlier run left $TOPIC dispatching and $(unrecorded)"
+            fi
             confirm "$NAME"
             ;;
-        1) RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')") ;;
+        1)
+            # No worker listed now doesn't say none ran: one may have started,
+            # finished and been swept since. The leg says so when it was bound
+            # or resolved, and the row is settled as dispatched, for the leg's
+            # result or reconcile's missing-worker path to take on. An open,
+            # unbound leg is launched on again; a worker that started and was
+            # swept before it bound its leg can't be told from one that never
+            # started. The message path keeps no trace, so a person looks.
+            case "$RETURN_PATH" in
+                message | '') die 6 "an earlier run left $TOPIC dispatching, niwa lists no worker for it, and on the message path nothing shows whether one ran: $(by_hand)" ;;
+            esac
+            leg_started "$RETURN_PATH"
+            case "$?" in
+                0) confirm "" ;;
+                1) ;;
+                *) die 6 "an earlier run left $TOPIC dispatching, niwa lists no worker for it, and its leg $RETURN_PATH can't be read or ended unbound, so whether one ran is unknown. Run this again if koto failed; otherwise $(by_hand)" ;;
+            esac
+            ;;
         4) die 6 "an earlier run left $TOPIC dispatching and niwa is still making an instance for it; run this again once it's done" ;;
         3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled" ;;
         *) die 6 "an earlier run left $TOPIC dispatching and niwa list can't be read to settle it" ;;

@@ -4567,8 +4567,11 @@ record. Ask your shell tool for the longest timeout it allows (600 seconds)
 when you run it: a launch can take most of that on a busy machine. It is safe
 to run again: a dispatched topic prints
 `already-dispatched`, and while you are still in this state for the topic,
-running it again settles a `dispatching` row it left from `niwa list` without
-a second launch. Once the run has moved on (the record refused the write and
+running it again settles a `dispatching` row it left, from `niwa list` and the
+row's leg. It launches again only when no worker is listed and the leg is open
+with nobody bound to it. At exit 6 nothing more was launched: stderr says what
+to wait for, or what to check by hand. Once the run has moved on (the record
+refused the write and
 the run restarted, say), dispatch_check refuses the topic as `duplicate-topic`
 because a holding already names it: don't try to dispatch it again. The next
 run's reconcile settles the row instead: when the listing finds the worker and

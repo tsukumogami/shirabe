@@ -1251,14 +1251,68 @@ eq  "resume, launched: no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")
 eq  "resume, launched: row dispatched" dispatched "$(row dispatch_status)"
 fi
 
+# leg_view <request> <disposition> <bound child as JSON>: what koto answers for
+# a request whose one leg is scope.
+leg_view() {
+    jq -nc --arg r "$1" --arg d "$2" --argjson c "$3" \
+        '{request_id: $r, request_state: "open", legs: {scope: {name: "scope", disposition: $d, bound_child: $c}}}' >"$ST/request_get.json"
+}
 if section "scope" "a resumed dispatching row, not launched"; then
 reset "$INPUT_SCOPE"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue"}' >"$ST/rows/plugin-api.json"
+leg_view req_9 open null
 OUT=$(run 2>/dev/null); RC=$?
 eq  "resume, not launched: exit 0" 0 "$RC"
 eq  "resume, not launched: one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 lacks "resume, not launched: reuses the recorded request" "$(calls)" "koto request create"
 has "resume, not launched: prompt uses the recorded leg" "$(cat "$ST/prompt")" "--koto-leg=req_9:scope"
+
+# No worker is listed, but its leg was bound or resolved: one started, so the
+# row is settled and nothing is launched, then or on the next run.
+GONE='{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue"}'
+for leg in 'open "scope-plugin-api"' 'resolved "scope-plugin-api"' 'resolved null'; do
+    reset "$INPUT_SCOPE"
+    printf '%s' "$GONE" >"$ST/rows/plugin-api.json"
+    leg_view req_9 "${leg%% *}" "${leg#* }"
+    OUT=$(run 2>/dev/null); RC=$?
+    eq  "resume, worker gone, leg $leg: settled, no launch" "0 already-dispatched dispatched 0" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    OUT=$(run 2>/dev/null); RC=$?
+    eq  "resume, worker gone, leg $leg: a further run launches none" "0 already-dispatched 0" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
+done
+
+# An instance with no recorded session whose leg is bound: its worker started.
+reset "$INPUT_SCOPE"
+printf '%s' "$GONE" >"$ST/rows/plugin-api.json"
+jq -nc --arg n "ws+$NIWA_NAME" '[{name: $n, path: "/p"}]' >"$ST/sessions.json"
+leg_view req_9 open '"scope-plugin-api"'
+OUT=$(run 2>/dev/null); RC=$?
+eq  "resume, no session recorded, leg bound: settled, no launch" "0 already-dispatched dispatched 0" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+
+# A leg that can't say: koto fails, doesn't hold the request, answers no JSON,
+# or the leg was abandoned unbound.
+for leg in fail missing junk abandoned; do
+    reset "$INPUT_SCOPE"
+    printf '%s' "$GONE" >"$ST/rows/plugin-api.json"
+    case "$leg" in
+        fail) printf 1 >"$ST/request_get.rc" ;;
+        missing) printf 2 >"$ST/request_get.rc" ;;
+        junk) printf 'not json' >"$ST/request_get.json" ;;
+        abandoned) leg_view req_9 abandoned null ;;
+    esac
+    run >/dev/null 2>"$T/err"; RC=$?
+    eq  "resume, worker gone, leg unknown ($leg): exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    has "resume, worker gone, leg unknown ($leg): names the leg" "$(cat "$T/err")" "its leg req_9:scope can't be read or ended unbound"
+    rm -f "$ST/request_get.rc" "$ST/request_get.json"
+done
+fi
+
+if section "deliver" "a resumed dispatching row on the message path, its worker gone"; then
+reset "$INPUT_DELIVER"
+printf '%s' '{"dispatch_status":"dispatching","return_path":"message","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --no-merge"}' >"$ST/rows/plugin-api.json"
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "resume, message path, worker gone: exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "resume, message path, worker gone: says what to look for" "$(cat "$T/err")" "look for the unit's branch and pull request"
+has "resume, message path, worker gone: gives the command" "$(cat "$T/err")" "state-holding.sh --session coord --topic plugin-api --row-file row.json"
 fi
 
 # --- failures --------------------------------------------------------------------------------------
@@ -1396,6 +1450,7 @@ HELD='{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":
 reset "$INPUT_SCOPE"
 printf '%s' "$HELD" >"$ST/rows/plugin-api.json"
 left_row half-made plugin_api-""0000abcd | jq -sc . >"$ST/sessions.json"
+leg_view req_9 open null
 OUT=$(run 2>/dev/null); RC=$?
 eq  "resume, a half-made row: launched once and confirmed" "0 session=$NIWA_NAME 1" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
 reset "$INPUT_SCOPE"
@@ -1427,6 +1482,7 @@ for mode in hang-left fail-left; do
     eq  "$mode, no session recorded, re-run: exit 6, stays dispatching, no second launch" "6 dispatching 1" "$RC$OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
     has "$mode, no session recorded, re-run: names the instance" "$(cat "$T/err")" "ws+$NIWA_NAME (/ws/ws+$NIWA_NAME) with no session"
     printf '[]\n' >"$ST/sessions.json"
+    leg_view req_1 open null
     OUT=$(run 2>/dev/null); RC=$?
     eq  "$mode, no session recorded, the instance gone: launched again" "0 session=$NIWA_NAME 2" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
 done
@@ -1753,6 +1809,7 @@ reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.unit = "#12"')"
 printf '%s' "$PICK_DISC_FUP" >"$ST/ctx/coord/pick.json"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue","unit":"#12"}' >"$ST/rows/plugin-api.json"
 RECORD_WORK=$(jq -nc '[{item: "acme/widgets#12", kind: "follow-up", who: "acme/widgets#40", next: "/shirabe:scope ci-upload", wakes: "0", updated: "2026-09-26T07:00Z"}]'); export RECORD_WORK
+leg_view req_9 open null
 run >/dev/null 2>&1
 eq  "follow-up: a resumed /scope dispatch settles its row" dispatched "$(row dispatch_status)"
 has "follow-up: and removes the host-qualified row" "$(calls)" "state-stored-set --session coord --done acme/widgets#12 --kind follow-up"
@@ -1780,6 +1837,7 @@ if section "scope" "a resumed dispatch's recorded unit"; then
 reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.unit = "Feature 2 of ROADMAP-plugin-system"')"
 rm -f "$ST/ctx/coord/pick.json"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue","unit":"Feature 2 of ROADMAP-plugin-system"}' >"$ST/rows/plugin-api.json"
+leg_view req_9 open null
 run >/dev/null 2>&1; eq "unit: a resumed dispatch isn't refused on its recorded unit" 0 "$?"
 eq  "unit: and its row is settled" dispatched "$(row dispatch_status)"
 fi
