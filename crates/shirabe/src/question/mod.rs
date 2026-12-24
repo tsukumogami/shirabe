@@ -2291,7 +2291,7 @@ fn store_items() -> Result<Vec<Value>, koto::Refused> {
 /// Whether koto refused a combined read because it holds no such position,
 /// told by koto's code: `unknown_session` or, for an anchor, `no_anchor`.
 fn no_such_position(r: &koto::Refused) -> bool {
-    matches!(r.code.as_str(), "unknown_session" | "no_anchor") || r.not_found()
+    matches!(r.code.as_str(), "unknown_session" | "no_anchor")
 }
 
 /// Add the store's items to a tree read that came back partial or not at
@@ -2586,8 +2586,11 @@ fn printable_unread(parts: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// The open questions in koto's combined read (`read_fleet`), each with its
-/// own reads done, and koto's `unread` parts made safe to print. With
+/// The open questions `read_fleet` returned, each with its own reads done,
+/// and koto's `unread` parts made safe to print. The items may include some,
+/// or hold only those, that this machine's store alone gave (`store_only`):
+/// the mark is kept on each, and one that closed since the store was listed
+/// is left out, as the tree's read leaves out a closed question. With
 /// `deadline`, each question's own reads run under it and a question whose
 /// reads fail is returned as an `unread_questions` element rather than
 /// failing the command; without it a failed read fails it.
@@ -3096,6 +3099,7 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
             header: None,
         });
     }
+    drop_foreign_keys(&mut questions);
     questions.sort_by(|a, b| {
         a.held
             .cmp(&b.held)
@@ -3106,6 +3110,26 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
     Pending {
         questions,
         incomplete: g.incomplete.into_values().collect(),
+    }
+}
+
+/// Null the `key` of each question only the store's read found and raised
+/// elsewhere, when one the tree's read listed, or one raised at the position,
+/// has the same key. A key names one decision within one tree, and a reader
+/// finds its own question by it: two coordinators that need the same thing
+/// use the same key, and the other one's question must not be taken for this
+/// session's.
+fn drop_foreign_keys(questions: &mut [Listed]) {
+    let elsewhere = |e: &Map<String, Value>| e.contains_key("store_only") && e["below"].is_null();
+    let own: BTreeSet<String> = questions
+        .iter()
+        .filter(|q| !elsewhere(&q.element))
+        .filter_map(|q| q.element["key"].as_str().map(str::to_string))
+        .collect();
+    for q in questions.iter_mut().filter(|q| elsewhere(&q.element)) {
+        if q.element["key"].as_str().is_some_and(|k| own.contains(k)) {
+            q.element.insert("key".into(), Value::Null);
+        }
     }
 }
 
@@ -3286,7 +3310,8 @@ fn owner_only(person: Option<&str>) -> Result<bool, Failure> {
 /// the workflow, the questions waiting on the anchor would be dropped, while
 /// the anchor's tree holds the workflow too. With none there is nothing to
 /// scope the listing by, and the command fails: a listing is a session's
-/// tree, never what waits on the owner machine-wide.
+/// tree. What waits on the owner machine-wide is added only when that tree's
+/// read left something out, marked `store_only` (`with_store`).
 fn listing_position(
     at: Option<&str>,
     anchor: Option<&str>,
@@ -3767,10 +3792,16 @@ impl Parts {
 /// failed: the first one's code, and how many were not `verb`.
 fn questions_error(unread: &[Value], verb: &str) -> Option<Value> {
     let first = unread.first()?;
+    // One only the store's read found may lie outside the tree.
+    let place = if unread.iter().any(|u| u.get("store_only").is_some()) {
+        "found"
+    } else {
+        "in this session's tree"
+    };
     Some(part_error(
         first["code"].as_str().unwrap_or("koto_failed"),
         format!(
-            "{} of the questions in this session's tree could not be read just now and are not {verb}; they stay open. The first: {}",
+            "{} of the questions {place} could not be read just now and are not {verb}; they stay open. The first: {}",
             unread.len(),
             first["message"].as_str().unwrap_or("")
         ),

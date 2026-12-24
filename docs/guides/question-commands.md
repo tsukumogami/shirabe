@@ -84,8 +84,8 @@ combined read never leaves the reads after it with no time. So, however large
 the store, a person waits at most about 30 seconds for `answer` or `settle`
 (the 20-second budget and the 10-second write), and for
 `render --person owner` the combined read's cap plus the 20-second budget,
-about 45 at the default cap, and up to 10 seconds more when the tree isn't
-read whole and this machine's store is read as well.
+about 45 at the default cap. When the tree isn't read whole, reading this
+machine's store as well adds up to 10 seconds to it and to `pending`.
 
 **Widening the combined read's cap.** On a large store the combined read
 can take well past 25 seconds, and every `pending` and `render --person
@@ -550,7 +550,9 @@ for the questions and needs that wait on the owner. One only that read found
 carries `store_only: true`: it may lie outside this session's tree, so
 `raiser_ended` is null on it, and so is `below` unless it was raised at the
 position itself. Its `machine` is `machine not known`, since that read doesn't
-say, and its `key` and `links` come from its own history. `listing` is still
+say, and its `key` and `links` come from its own history. A key names one
+decision within one tree, so `key` is null on it when a question the tree's
+read listed, or one raised at the position, has the same key. `listing` is still
 `partial`, and what else is open, on this machine or another, is still
 unknown: a question carried to a session while it waited on the owner, for
 one, isn't in the store's read. A tree read whole makes no store read, and

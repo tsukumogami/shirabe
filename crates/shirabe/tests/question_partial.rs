@@ -576,6 +576,93 @@ fn store_questions_carry_the_key_and_links_their_history_holds() {
     assert_eq!((&q["key"], &q["links"]), (&Value::Null, &json!([])), "{p}");
 }
 
+/// Give a served question `key` in its history.
+fn keyed(s: &Standin, identity: &str, key: &str) {
+    let path = format!("history/{}", identity.replace('/', "_"));
+    let mut h: Value = serde_json::from_slice(&std::fs::read(s.data.join(&path)).unwrap()).unwrap();
+    h["question"]["key"] = json!(key);
+    s.write(&path, h.to_string());
+}
+
+/// Each need's key, by identity.
+fn keys(list: &Value) -> std::collections::BTreeMap<String, Value> {
+    list.as_array()
+        .unwrap_or_else(|| panic!("{EXPECTED}; not a list: {list}"))
+        .iter()
+        .map(|n| {
+            (
+                n["identity"].as_str().unwrap().to_string(),
+                n["key"].clone(),
+            )
+        })
+        .collect()
+}
+
+// Two coordinators that need the same thing raise it under the same key. A
+// reader takes the first need with its key, and the other coordinator's sorts
+// first here, so only this tree's own may carry it.
+#[test]
+fn store_questions_from_elsewhere_never_take_the_key_of_one_in_the_tree() {
+    const KEY: &str = "need/credential-npm";
+    let s = Standin::new();
+    owner_question(&s);
+    let own = s.serve("worker", "000000000004", &stored_of(&need()), "");
+    let same = s.serve("elsewhere", "000000000003", &stored_of(&need()), "");
+    let other = s.serve("elsewhere", "000000000005", &stored_of(&need()), "");
+    keyed(&s, &same, KEY);
+    keyed(&s, &other, "need/another");
+    store(&s, &[&same, &other]);
+    let mut listed = item(&own, "worker", "this-host", "person:owner");
+    listed["key"] = json!(KEY);
+    s.fleet(None, &[listed], &[unread_part()]);
+    let p = run(&s, &["pending"]);
+    let got = keys(&p["needs"]);
+    assert_eq!(got[&own], json!(KEY), "{p}");
+    assert_eq!(got[&same], Value::Null, "{p}");
+    assert_eq!(got[&other], json!("need/another"), "{p}");
+}
+
+#[test]
+fn a_store_question_raised_at_the_position_keeps_its_key_over_one_from_elsewhere() {
+    const KEY: &str = "need/credential-npm";
+    const AT: &str = "anchor-harness-partial";
+    let s = Standin::new();
+    owner_question(&s);
+    let same = s.serve("elsewhere", "000000000003", &stored_of(&need()), "");
+    let own = s.serve(AT, "000000000004", &stored_of(&need()), "");
+    keyed(&s, &same, KEY);
+    keyed(&s, &own, KEY);
+    store(&s, &[&same, &own]);
+    s.write("sleep", TREE_ONLY);
+    let p = run(&s, &["pending"]);
+    let got = keys(&p["store"]["needs"]);
+    assert_eq!(got[&own], json!(KEY), "{p}");
+    assert_eq!(got[&same], Value::Null, "{p}");
+}
+
+#[test]
+fn a_refused_tree_read_fails_the_listing_when_the_store_cannot_be_read_either() {
+    let s = Standin::new();
+    tree_and_store(&s);
+    s.write(
+        "fail",
+        "decisions open --person owner --at|store_locked|the store is locked\n",
+    );
+    s.write("open-person.json", "not the listing koto prints");
+    for args in [&["pending"][..], &["render", "--person", "owner"][..]] {
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .code(4)
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["code"], json!("store_locked"), "{j}");
+    }
+    assert_eq!(store_reads(&s), 2, "{:?}", s.log());
+}
+
 #[test]
 fn store_questions_are_listed_when_the_tree_read_times_out() {
     let s = Standin::new();
