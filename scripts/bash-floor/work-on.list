@@ -125,6 +125,10 @@ skills/work-on/scripts/verification-route_test.sh
 # The verification runner and verdict against git fixtures and a
 # koto stand-in; its real-koto case skips without koto.
 skills/work-on/scripts/run-verification_test.sh
+# The runner's start against a hosted record it can't remove or can't see:
+# git fixtures and a koto stand-in with two stores, so every case runs on
+# the floor.
+skills/work-on/scripts/stale-hosted-record_test.sh
 # The library the runner sources, alone: jq, ps and awk, a koto stub that
 # must not be called, and no repository, so every case runs on the floor.
 skills/work-on/scripts/verification-lib_test.sh
@@ -218,6 +222,7 @@ cost: skills/work-on/scripts/verification-pool_test.sh 25
 cost: skills/work-on/scripts/red-first-routes_test.sh 15
 cost: skills/work-on/scripts/red-first_test.sh 11
 cost: skills/work-on/scripts/pr-checks_test.sh 11
+cost: skills/work-on/scripts/stale-hosted-record_test.sh 11
 cost: skills/work-on/scripts/decide-first-gate_test.sh 10
 cost: skills/work-on/scripts/verification-hosted-coverage_test.sh 9
 cost: skills/work-on/scripts/pre-pr-evidence_test.sh 8

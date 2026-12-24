@@ -17,8 +17,12 @@
 #          written by verification-route.sh --record) whose head is not this
 #          HEAD is removed (`koto context remove`), so a record left from an
 #          earlier head never changes what a run at this head does. A key at
-#          this head is kept. koto failing is exit 2; koto not on PATH skips
-#          the step, since no key can exist without koto to hold it.
+#          this head is kept. koto refusing the removal, or failing to answer,
+#          is exit 2 with the next commands to run on stderr. No key visible
+#          while the session belongs to another store than this shell's (or
+#          koto can't say) is a WARNING on stderr, and the start goes on. koto
+#          not on PATH skips the step, since no key can exist without koto to
+#          hold it.
 #       1. Resolve HEAD and the merge-base of HEAD and the default branch. With
 #          koto on PATH, take the head's lock and, holding it, read the context
 #          key `verification_rerun_request` (its text is the reason for a
@@ -3239,25 +3243,110 @@ fi
 
 # 0. A hosted-of-record key from another head is no record for this one.
 #    Removed before anything else, so a result reused below, or one that then
-#    passes, never meets a record the head it is for didn't take.
+#    passes, never meets a record the head it is for didn't take. A start by
+#    hand often runs in a shell without the run's session store settings: koto
+#    then reads this host's copy of the session and refuses to write it.
+
+# koto_error_name <koto's output>: the name koto gives its error, or nothing.
+# It is `code`, `error.code`, or the `name:` an `error` string begins with.
+koto_error_name() {
+    printf '%s' "$1" | jq -Rrs '
+        [ (fromjson? // empty), (split("\n")[] | fromjson? // empty)
+          | select(type == "object")
+          | (.code?, (.error? | objects | .code?),
+             (.error? | strings | capture("^(?<n>[a-z][a-z0-9_]*):") | .n))
+          | strings | select(test("^[a-z][a-z0-9_]*$")) ] | .[0] // empty' 2>/dev/null
+}
+
+# say_steps <line>...: the lines on stderr. One that begins with `$ ` is a
+# command, printed alone on its line so it can be run as it stands.
+say_steps() {
+    local l
+    for l in "$@"; do
+        case "$l" in
+            '$ '*) printf '         %s\n' "${l#??}" ;;
+            *) printf '   %s\n' "$l" ;;
+        esac
+    done >&2
+}
+
+# stale_record_refused <recorded head> <exit> <koto's output>: koto wouldn't
+# remove the key. Not every reader of the key compares heads, so the start
+# can't go on past it. Only the error's name is passed on, since koto's own
+# text can name a store's settings or a `session resolve` command.
+stale_record_refused() {
+    local name own="In a shell on this host with the run's own session store settings"
+    name=$(koto_error_name "$3")
+    [ -n "$name" ] || [ -z "$3" ] || grep -v 'session resolve' <<<"$3" >&2
+    echo "run-verification: could not remove the hosted_of_record key of $SESSION, recorded for [$1], not $HEAD_SHA: koto exited $2${name:+ ($name)}. No suite was started. Next:" >&2
+    if [ "$name" = push_owed ]; then
+        say_steps "1. The key is removed on this host, but not yet in the run's store. $own, push it:" \
+            "\$ koto session flush $SESSION" \
+            "2. In $ROOT, repeat the start:" "\$ $AGAIN"
+        exit 2
+    fi
+    [ "$name" != session_conflict ] \
+        || say_steps "The session's copies differ, so first ask whoever owns the run to settle which one stands. Then:"
+    say_steps "1. $own, read the record:" \
+        "\$ koto context get $SESSION hosted_of_record" \
+        "If its \"head\" is $HEAD_SHA, stop: that record is for this commit and must stay." \
+        "2. Otherwise, in the same shell, remove it:" \
+        "\$ koto context remove $SESSION hosted_of_record" \
+        "3. In $ROOT, repeat the start:" "\$ $AGAIN"
+    exit 2
+}
+
+# store_unread <verb> <exit> <koto's output>: koto couldn't answer, which is
+# not the same as no record.
+store_unread() {
+    local name
+    name=$(koto_error_name "$3")
+    [ -n "$name" ] || [ -z "$3" ] || grep -v 'session resolve' <<<"$3" >&2
+    echo "run-verification: koto context $1 $SESSION hosted_of_record exited $2${name:+ ($name)}, so it isn't known whether the session holds a hosted record, or for which commit. No suite was started. Next:" >&2
+    say_steps "1. Fix what koto reported, until this command exits 0, or 1 for no record:" \
+        "\$ koto context $1 $SESSION hosted_of_record" \
+        "2. In $ROOT, repeat the start:" "\$ $AGAIN"
+    exit 2
+}
+
+# warn_unseen_store: no key is visible. That is an answer only when koto reads
+# the store the session belongs to; `koto status` has a `store` object when it
+# doesn't. Otherwise the start goes on and says what it didn't check.
+warn_unseen_store() {
+    local status why="koto here couldn't say which store the session belongs to"
+    if status=$(koto status "$SESSION" 2>/dev/null) \
+        && status=$(jq -r 'if type == "object" then (if .store then "other" else "own" end) else empty end' <<<"$status" 2>/dev/null); then
+        [ "$status" != own ] || return 0
+        [ "$status" != other ] || why="the session belongs to another store than the one this shell uses"
+    fi
+    echo "run-verification: WARNING: NOT CHECKED: whether the run's own session store holds a hosted_of_record key for this head, $HEAD_SHA" >&2
+    say_steps "No key is visible here, but $why. The start goes on." \
+        "If a record for this head does exist, a second local result can't replace it, and the run can stall at the record." \
+        "To check, in a shell with the run's own session store settings:" \
+        "\$ koto context get $SESSION hosted_of_record"
+}
+
 drop_stale_record() {
-    local rc key head
+    local rc out key head
     command -v koto >/dev/null 2>&1 || return 0
-    koto context exists "$SESSION" hosted_of_record
+    AGAIN="$(printf '%q' "$SELF") --start --session $SESSION${BASE_REF:+ --base-ref $BASE_REF}"
+    out=$(koto context exists "$SESSION" hosted_of_record 2>&1)
     rc=$?
     case "$rc" in
         0) ;;
-        1) return 0 ;;
-        *) die "koto context exists $SESSION hosted_of_record exited $rc" ;;
+        1) warn_unseen_store; return 0 ;;
+        *) store_unread exists "$rc" "$out" ;;
     esac
-    key=$(koto context get "$SESSION" hosted_of_record) \
-        || die "could not read the hosted_of_record key of $SESSION"
+    key=$(koto context get "$SESSION" hosted_of_record)
+    rc=$?
+    [ "$rc" -eq 0 ] || store_unread get "$rc" "$key"
     # A key that doesn't parse names no head, so it is stale too; jq's
     # message stays on stderr.
     head=$(printf '%s' "$key" | jq -r 'if type == "object" and (.head | type) == "string" then .head else "" end') || head=""
     [ "$head" = "$HEAD_SHA" ] && return 0
-    koto context remove "$SESSION" hosted_of_record \
-        || die "could not remove the hosted_of_record key of $SESSION, recorded for [$head], not $HEAD_SHA"
+    out=$(koto context remove "$SESSION" hosted_of_record 2>&1)
+    rc=$?
+    [ "$rc" -eq 0 ] || stale_record_refused "$head" "$rc" "$out"
     echo "run-verification: removed the hosted_of_record key recorded for [$head]; this head is $HEAD_SHA" >&2
 }
 drop_stale_record

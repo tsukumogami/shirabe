@@ -547,7 +547,9 @@ the record.
    `--start` removes a `hosted_of_record` key whose head isn't the new head
    before the map runs, so a clean pass at the new head goes through
    `pr_creation` and `ci_monitor` as today; if the new head times out again,
-   `--record` writes a fresh key that replaces any earlier one.
+   `--record` writes a fresh key that replaces any earlier one. When koto
+   refuses the removal, as it does in a shell without the run's session
+   store settings, `--start` exits 2 and prints the commands to run.
 
 Under `/execute`, a shared-branch child reaches `pr_status: shared` with
 its record, which names its checks at its own head. The shared pull request

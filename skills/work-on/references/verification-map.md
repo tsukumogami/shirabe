@@ -941,6 +941,18 @@ goes on. A key from an earlier head is removed by `run-verification.sh --start`,
 commit after the route was taken voids it: the record's head no longer matches, the read
 refuses and the new head is verified afresh.
 
+A start by hand often runs in a shell without the run's session store settings, where koto
+reads this host's copy of the session and refuses to change it. `--start` never removes a
+record for the current head, and does one of three things there:
+
+- It sees a key from an earlier head and can't remove it: it exits 2 and prints the commands
+  to run, one per line: read the record with the run's own settings, stop if it names the
+  current head, otherwise remove it, then repeat the start.
+- It sees no key: it warns on stderr that the run's own store wasn't checked, prints the
+  command that checks it, and goes on. A local result can't replace a record that does exist
+  for this head, and the run can stall at the record.
+- koto can't answer at all: it exits 2, since that isn't the same as no record.
+
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.
 
