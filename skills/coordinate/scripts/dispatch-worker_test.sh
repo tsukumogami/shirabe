@@ -1302,6 +1302,7 @@ for leg in fail missing junk abandoned; do
     run >/dev/null 2>"$T/err"; RC=$?
     eq  "resume, worker gone, leg unknown ($leg): exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
     has "resume, worker gone, leg unknown ($leg): names the leg" "$(cat "$T/err")" "its leg req_9:scope can't be read or ended unbound"
+    has "resume, worker gone, leg unknown ($leg): says to abandon the request" "$(cat "$T/err")" "koto request abandon-request req_9 --rationale"
     rm -f "$ST/request_get.rc" "$ST/request_get.json"
 done
 fi
@@ -1313,6 +1314,7 @@ run >/dev/null 2>"$T/err"; RC=$?
 eq  "resume, message path, worker gone: exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "resume, message path, worker gone: says what to look for" "$(cat "$T/err")" "look for the unit's branch and pull request"
 has "resume, message path, worker gone: gives the command" "$(cat "$T/err")" "state-holding.sh --session coord --topic plugin-api --row-file row.json"
+lacks "resume, message path, worker gone: no request to abandon" "$(cat "$T/err")" "abandon-request"
 fi
 
 # --- failures --------------------------------------------------------------------------------------
@@ -4459,6 +4461,11 @@ srun >/dev/null 2>"$T/err"; eq "successor, a resumed row with no session name: e
 eq "successor, a resumed row with no session name: launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "successor, a resumed row with no session name: names the instance" "$(cat "$T/err")" "ws+$SUCC_S (/ws/ws+$SUCC_S) with no session"
 has "successor, a resumed row with no session name: says how it ends" "$(cat "$T/err")" "run this again once niwa list no longer shows it"
+# A session recorded with no name isn't said to have none.
+sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"
+bare_row | jq -sc 'map(.dispatch_id = "0123456789abcdef0123456789abcdef")' >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor, a session with no name: exits 6, launches nothing" "6 0" "$? $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "successor, a session with no name: says so" "$(cat "$T/err")" "(/ws/ws+$SUCC_S) with a session that has no name"
 # Reads 1 to 3 show it half made, the fourth finished: nothing is launched.
 sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26" NIWA_LIST_AT=4
 left_row half-made | jq -sc . >"$ST/sessions.json"

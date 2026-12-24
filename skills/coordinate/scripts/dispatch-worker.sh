@@ -580,7 +580,8 @@
 #      --successor re-run of the row's own topic, niwa list can't be read
 #      to settle it, niwa is still making its instance or lists one with no
 #      session name, and the row stays as it was). Run this again to settle
-#      it; stderr says when an instance has to finish or go first
+#      it; stderr says when an instance has to finish or go first, and what
+#      to check and write by hand when no re-run can settle the row
 #   7  another run holds this topic's lock
 #   8  the record refused the write (no open record, or a directed transition
 #      in the run log): the run must restart before it writes again
@@ -630,12 +631,13 @@ KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
 # 480: a launch, the instance's setup included, takes four to five minutes on
 # a busy machine, and one was still in setup when 300 ran out. A stop at 480,
-# niwa's rollback (10 s) and the listing read that settles the row (at most 60 s; a successor makes two, seconds each on
-# a listing that answers) come to 550, which leaves 50 s of the ten minutes a
-# caller's shell may allow for the work before the launch: the first listing
-# read, the authority read, the brief and the record's writes, seconds in all
-# unless the machine is slow. A shell that stops this script first leaves the
-# row dispatching, for a re-run to settle.
+# niwa's rollback (10 s) and the listing read that settles the row (at most
+# 60 s; a successor makes two, seconds each on a listing that answers) come to
+# 550, which leaves 50 s of the ten minutes a caller's shell may allow for the
+# work before the launch: the first listing read, the authority read, the brief
+# and the record's writes, seconds in all unless the machine is slow. A shell
+# that stops this script first leaves the row dispatching, for a re-run to
+# settle.
 DEADLINE="${DISPATCH_DEADLINE_SECS:-480}"
 RE_REQ="$DC_RE_REQ"
 # The repository's one event helper, found from this script's own directory;
@@ -2790,7 +2792,7 @@ REPO=$(jq -r '.repo // "" | strings' "$INPUT")
 # read, isn't held here, or ended with the leg unbound.
 leg_started() {
     local view
-    view=$("$KOTO" request get "${1%%:*}" </dev/null 2>/dev/null) || return 2
+    view=$("$KOTO" request get "${1%%:*}" </dev/null) || return 2
     case "$(printf '%s' "$view" | jq -r --arg l "${1#*:}" '(.request // .) as $r | $r.legs[$l] as $g
         | if $g == null then "unknown"
           elif $g.bound_child != null or $g.disposition == "resolved" then "started"
@@ -2803,8 +2805,15 @@ leg_started() {
 }
 
 # by_hand: how a person settles a row left dispatching that nothing here can.
+# A failed one whose leg may still be open has its request abandoned too, as a
+# failed launch's is.
 by_hand() {
-    printf '%s' "look for the unit's branch and pull request. If nobody worked on it, run \`$HERE/state-holding.sh --session $SESSION --topic $TOPIC --read | jq '.dispatch_status = \"dispatch-failed\"' >row.json\` and then \`$HERE/state-holding.sh --session $SESSION --topic $TOPIC --row-file row.json\`, and dispatch the unit under a new topic; if somebody did, write \"dispatched\" the same way"
+    local also=""
+    case "$RETURN_PATH" in
+        message | '') ;;
+        *) also=", then \`koto request abandon-request ${RETURN_PATH%%:*} --rationale \"the dispatch of $TOPIC failed\"\`" ;;
+    esac
+    printf '%s' "look for the unit's branch and pull request. If nobody worked on it, run \`$HERE/state-holding.sh --session $SESSION --topic $TOPIC --read | jq '.dispatch_status = \"dispatch-failed\"' >row.json\` and then \`$HERE/state-holding.sh --session $SESSION --topic $TOPIC --row-file row.json\`$also, and dispatch the unit under a new topic; if somebody did, write \"dispatched\" the same way"
 }
 
 # confirm <session name>: the worker launched. With no name (a leg that shows
