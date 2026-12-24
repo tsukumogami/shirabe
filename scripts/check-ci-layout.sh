@@ -205,9 +205,10 @@
 #     pattern cheat sheet" states for paths. A filter that uses the characters
 #     any other way (a backslash, `[!a]`, `[ab]+`, `*?`, a `!` under
 #     `paths-ignore`) fails, since what it matches would be a guess. A filter
-#     whose every file a later `!` filter takes out fails too. "Tracked" is git's
-#     index, so `git add` a new file before running this; a tree with no
-#     `.git` (the suite's) is read from disk.
+#     whose every file a later `!` filter takes out fails too, and so does a
+#     `paths` list of `!` filters alone, since neither starts anything.
+#     "Tracked" is git's index, so `git add` a new file before running this;
+#     a tree with no `.git` (the suite's) is read from disk.
 #
 #     A filter that has to name a file that isn't in the tree has a row in
 #     scripts/ci/filter-exemptions.tsv with its reason. A row whose filter is
@@ -219,7 +220,8 @@
 #     fails when it matches a directory's path, unless every tracked file
 #     under that directory is matched by some filter of the same list. A `!`
 #     filter counts: `!dir/held/**` says the directory is left out on purpose,
-#     so this rule needs no exemption row.
+#     so this rule needs no exemption row. Under `paths-ignore`, where a `!`
+#     can't be judged, name the files one by one instead.
 #
 # Usage: scripts/check-ci-layout.sh
 #            every rule, on this repository
@@ -856,9 +858,9 @@ def check_filter_matches(workflows, tree):
     for name, _raw, wf in workflows:
         for trigger, key, globs in path_filters(wf):
             where = f"the {trigger} `{key}` filter"
-            # Files the filters after this one leave selected, read backwards:
-            # the last filter that matches a file decides it.
-            taken_out = set()
+            # The last filter that matches a file decides it, so the list is
+            # read backwards, and a decided file stays as it was decided.
+            decided, taken_out = set(), set()
             faults = []
             for glob in reversed(globs):
                 files = filter_files(tree, glob)
@@ -875,17 +877,21 @@ def check_filter_matches(workflows, tree):
                     unmatched.add((name, glob))
                     if (name, glob) not in exempt:
                         faults.append(
-                            f"{where} `{glob}` matches no tracked file, so no change starts "
-                            "the workflow by it; correct the path or remove the filter, or, "
+                            f"{where} `{glob}` matches no tracked file, so it "
+                            f"{'ignores no change' if key == 'paths-ignore' else 'starts nothing'}"
+                            "; correct the path or remove the filter, or, "
                             f"if it has to name a file that isn't here, add a row to {EXEMPTIONS}")
                 elif glob.startswith("!"):
-                    taken_out |= files
+                    taken_out |= files - decided
                 elif files <= taken_out:
                     faults.append(
                         f"{where} `{glob}` matches only files that a later `!` filter takes "
                         "out again; remove it, or move it after that filter")
-                else:
-                    taken_out -= files
+                decided |= files
+            if key == "paths" and all(glob.startswith("!") for glob in globs):
+                faults.append(
+                    f"the {trigger} `paths` list has only `!` filters, so no change starts "
+                    "the workflow by it; add a filter without `!`, or use `paths-ignore`")
             for fault in reversed(faults):
                 yield name, "filter-matches", fault
     for name, glob in tree["filter_exemptions"]:
@@ -906,11 +912,15 @@ def check_filter_directory(workflows, tree):
                     missed = tree["folders"][folder].difference(
                         *(filter_files(tree, g) for g in globs))
                     if missed:
+                        advice = (
+                            f"or `!{folder}/**` if the directory is left out on purpose"
+                            if key == "paths" else
+                            "or name the files one by one if the directory isn't to be ignored")
                         yield (name, "filter-directory",
                                f"the {trigger} `{key}` filter `{glob}` also matches the "
                                f"directory {folder}/, and its `*` stops at the `/`, so no "
                                f"filter of the list matches {min(missed)}; add `{folder}/**`, "
-                               f"or `!{folder}/**` if the directory is left out on purpose")
+                               f"{advice}")
 
 
 # A list's event names and the workflow triggers that start them.

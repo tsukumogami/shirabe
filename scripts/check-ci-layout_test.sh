@@ -1421,10 +1421,17 @@ fi
 filtered "$T/filter-ignore" push paths-ignore 'gone/**' 'tools/held*' '!README.md'
 if [ "$RC" -eq 1 ] && has 'gate.yml: filter-matches: the push `paths-ignore` filter `gone/**` matches no tracked file' \
     && has 'gate.yml: filter-directory: the push `paths-ignore` filter `tools/held*`' && has "filter \`!README.md\` can't be judged" \
-    && [ "$(count ': filter-')" -eq 3 ]; then
+    && has "name the files one by one if the directory isn't to be ignored" && [ "$(count ': filter-')" -eq 3 ]; then
     pass "both rules read paths-ignore, and any trigger; a ! there can't be judged"
 else
     fail "paths-ignore (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-only-out" pull_request paths '!README.md'
+if [ "$RC" -eq 1 ] && has 'the pull_request `paths` list has only `!` filters' && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "a paths list of ! filters alone starts nothing, and fails"
+else
+    fail "only ! filters (rc=$RC): $OUT"
 fi
 
 # GitHub's syntax: each of these matches a file only when it is read right.
@@ -1462,6 +1469,21 @@ if [ "$NEGATED_RC" -eq 1 ] && grep -qF 'filter `docs/guides/a.md` matches only f
     pass "a filter whose files a later ! takes out fails, and so does a dead ! filter; one that takes a file in again passes"
 else
     fail "negated filters (rc=$NEGATED_RC: $NEGATED_OUT; back rc=$RC: $OUT)"
+fi
+
+# The last filter that matches a file decides it, whatever overlaps before.
+filtered "$T/filter-out-last" pull_request paths 'docs/guides/a.md' 'docs/**' '!docs/guides/**'
+if [ "$RC" -eq 1 ] && has 'filter `docs/guides/a.md` matches only files that a later `!` filter takes out again' \
+    && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "a wider filter before the ! doesn't save one whose files the ! takes out"
+else
+    fail "a ! after a wider filter (rc=$RC): $OUT"
+fi
+filtered "$T/filter-back-last" pull_request paths 'docs/guides/a.md' '!docs/guides/**' 'docs/guides/**'
+if [ "$RC" -eq 0 ]; then
+    pass "a filter whose files the last filter takes in again passes"
+else
+    fail "a filter taken in again (rc=$RC): $OUT"
 fi
 
 filtered "$T/filter-held" pull_request paths 'tools/held*'
