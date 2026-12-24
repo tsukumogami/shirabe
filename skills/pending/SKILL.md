@@ -77,8 +77,9 @@ is unknown, not none, so print none of the headings below for it. Then:
   as its list is described below. When `store.unread_questions` holds any, say
   how many more are open in the store but couldn't be read just now. Only when
   all of these are empty, say nothing was found in this machine's store and the
-  rest is unknown. Go on with the pass from these
-  lists: `render --person owner` presents them under its own `store`.
+  rest is unknown. Print `provisional`, `answered` and `unseen` as below too,
+  then go on with the pass from the store's lists: `render --person owner`
+  presents them under its own `store`.
 - **`store` is null.** That read failed as well, and `tree_error` says the
   person's answers can't be taken until a read succeeds. Print `provisional`,
   `answered` and `unseen` as below, then end the pass:

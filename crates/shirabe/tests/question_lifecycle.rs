@@ -189,8 +189,10 @@ fn raise_key_with_the_tree_unread_records_and_says_what_it_could_not_check() {
             words.contains("unit-9/store") && words.contains(why),
             "{how}: {j}"
         );
-        // The question was recorded, so nothing says answers must wait.
+        // The question was recorded, so nothing says answers must wait, or
+        // to run a command again that would now be refused.
         assert!(!words.contains("answers can't be taken"), "{how}: {j}");
+        assert!(!words.contains("run the command again"), "{how}: {j}");
         assert!(
             writes(&s).iter().any(|l| l.starts_with("decisions record")),
             "{how}: {:?}",

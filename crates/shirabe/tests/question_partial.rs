@@ -173,7 +173,7 @@ fn assert_stopped_at_cap(e: &Value, cap: u64, store_read: bool) {
         "{msg}"
     );
     assert_eq!(
-        msg.contains("again. What `koto decisions open --person owner` finds"),
+        msg.contains("seconds above 2. What `koto decisions open --person owner` finds"),
         store_read,
         "{msg}"
     );
@@ -666,6 +666,35 @@ fn a_store_question_raised_at_the_position_keeps_its_key_over_one_from_elsewhere
     let got = keys(&p["store"]["needs"]);
     assert_eq!(got[&own], json!(KEY), "{p}");
     assert_eq!(got[&same], Value::Null, "{p}");
+}
+
+// Another anchor's tree stopped at the cap leaves one part unread. What was
+// read is listed and can be answered, so no part's reason says otherwise.
+#[test]
+fn a_further_anchor_stopped_at_its_cap_does_not_say_answers_must_wait() {
+    let s = Standin::new();
+    let tree = owner_question(&s);
+    let link = |a: &str| json!({"holder": "worker", "target": a, "via": "held-by link"});
+    s.write(
+        "hierarchy/worker",
+        json!({"v": 1, "root": "worker", "members": [
+            {"name": "worker", "kind": "koto_session", "alive": true,
+             "joined_by": [link(AT), link("anchor-earlier")]},
+            {"name": AT, "kind": "anchor", "alive": true, "joined_by": []},
+            {"name": "anchor-earlier", "kind": "anchor", "alive": false, "joined_by": []},
+        ]})
+        .to_string(),
+    );
+    store(&s, &[&tree]);
+    s.write(
+        "sleep",
+        "decisions open --person owner --at anchor-earlier\n",
+    );
+    let p = run(&s, &["pending", "--in", "worker"]);
+    assert_eq!(marks(&p, "questions"), [(tree, false)], "{p}");
+    let reason = p["tree_unread"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("2-second cap"), "{p}");
+    assert!(!p.to_string().contains("answers can't be taken"), "{p}");
 }
 
 // A run's tree is read from its anchor, but the run is what the listing is

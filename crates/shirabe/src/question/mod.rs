@@ -2334,17 +2334,18 @@ struct Reads {
 }
 
 impl Reads {
-    /// The tree part's message, saying what the store's read adds to it.
+    /// The tree part's message, saying what the store's read adds to it, or
+    /// that answers wait when neither read came back.
     fn tree_words(&self, words: String) -> String {
         match self.store {
             Some(Ok(())) => {
-                let words = words.replace(&format!(" {}", koto::ANSWERS_WAIT), "");
                 let place = match self.tree_failed {
                     Some(_) => "listed under `store`",
                     None => "listed all the same",
                 };
                 format!("{}. What `koto decisions open --person owner` finds in this machine's store is {place}; a question or need only that read found is marked `store_only` and may lie outside this session's tree. What else is open, on this machine or another, is unknown.", words.trim_end_matches('.'))
             }
+            _ if self.tree_failed.is_some() => format!("{words}. What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds."),
             _ => words,
         }
     }
