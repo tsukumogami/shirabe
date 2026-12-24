@@ -1083,14 +1083,23 @@ When the anchor has stopped, with no session still running that resumed it or
 took it over, nobody is left to act in its name, and the raiser acts instead.
 The raiser, or a session that continues it, withdraws the question. If it
 still needs an answer, the raiser raises it again, on an undecided attempt of
-its own, with the same reserved `--ground` if it had one (the refusal names it,
-whether an attempt or a pass-up recorded it), and with `--to`. Without `--to`
-it goes to the raiser's dispatcher, which is often the stopped anchor again.
+its own, with the same reserved `--ground` if an attempt or a pass-up recorded
+one, and with `--to`. Without `--to` it goes to the raiser's dispatcher, which
+is often the stopped anchor again.
 The refusal says this to every caller but the anchor itself, and to none when
 the anchor raised the question.
 
-koto shows what the raiser needs:
+koto shows what the raiser needs, all of it read before the question is
+withdrawn:
 
+- Whether a ground was recorded: `koto decisions history <identity>` lists the
+  question's entries, and `koto decisions show <session> <id>`, run for each
+  `attempt` and `pass-up` among them, prints a reserved ground in the entry's
+  `reason`, as `ground: <ground>`. A refusal on the ground names it too, but the
+  raiser doesn't always get that refusal: a settle gets past a ground that a
+  session above it recorded, as described below, and can then be refused for
+  something else. A question raised again without its ground can be settled by a
+  coordinator, though it was reserved for the owner.
 - Whether the anchor has stopped: `koto session hierarchy <anchor>` lists it
   under `members` as `alive` or `stopped`. `pending`'s `addressee_standing`
   alone doesn't settle it: it can read `live` for an anchor that has closed.
@@ -1108,7 +1117,8 @@ koto shows what the raiser needs:
   --harness-session <id>` lists the runs the anchor held, the id being the
   anchor's name without `anchor-` and without a trailing `-s<n>`. Take the runs
   the stopped session drove as its own work, not one it only opened or ticked for
-  another session, and skip any marked `removed`. For each, `koto session chain
+  another session, and skip any marked `removed`, since koto can't follow what
+  continued it. For each, `koto session chain
   <run>` marks the newest run that continues it `newest`, which is the run itself
   when none does, and `koto session hierarchy <newest run>` shows who drives that
   one: the anchors its "its held-by link names" lines name. When the run and one
@@ -1129,8 +1139,8 @@ koto shows what the raiser needs:
   origin reads `unrecorded`, as `raise` itself takes it. The origin of an anchor
   that a resume opened can be `none` when the one before it was dispatched, so
   read that one's too.
-- Whether that dispatcher still runs, checked before the question is withdrawn,
-  since `raise` takes one that has stopped and refuses one koto doesn't hold. An
+- Whether that dispatcher still runs, since `raise` takes one that has stopped,
+  and refuses one koto doesn't hold when the question is already withdrawn. An
   anchor is checked as above. A run reads `alive` after its session closed, so it
   doesn't count when every anchor that held it has stopped. If the dispatcher
   still runs, name it. If it has stopped, name the new anchor, as

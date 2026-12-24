@@ -414,11 +414,11 @@ dispatched the anchor (`koto session origin <anchor>`) when that still runs, or
 `person:owner` when nothing dispatched it or koto reads `unrecorded`. Left off,
 `--to` defaults to the raiser's dispatcher, which can be the stopped anchor
 again. `docs/guides/question-commands.md`, under `shirabe question settle`, has
-the commands that show whether the anchor stopped, whether a session still
-running resumed it or took it over, and whom to name when the dispatcher has
-stopped too. A session that resumed or took over, and is still running, acts,
-and then the raiser doesn't. Step 3 still says whose question it is.
-When the raiser is gone too, `/shirabe:pending`, step 2, says who else may
+the commands that show the recorded ground, whether the anchor stopped, whether
+a session still running resumed it or took it over, and whom to name when the
+dispatcher has stopped too. Read them all before withdrawing. A session that
+resumed or took over, and is still running, acts, and then the raiser doesn't.
+Step 3 still says whose question it is. When the raiser is gone too, `/shirabe:pending`, step 2, says who else may
 close it.
 
 ### 5. Present it only while the person is there, or leave it waiting
