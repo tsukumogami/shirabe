@@ -319,6 +319,25 @@ pub struct Turn {
     /// The same, counting only entries placed after the session's opening
     /// turn, so never a dispatch brief.
     pub last_typed_later: Typed,
+    /// What niwa's ledger alone says about the turn.
+    pub claim: Claim,
+}
+
+/// What niwa's ledger says about a turn whose own label says a person typed
+/// it. `Turn::origin` is `NotTyped` for a `Program`'s turn and for some an
+/// entry only leaves `Unsure`: enough to deny a prompt, but not to say that
+/// what was typed there isn't the owner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Claim {
+    /// No entry claims it.
+    Nobody,
+    /// A prompt a program recorded sending started it, and nothing else fits
+    /// that entry.
+    Program,
+    /// It may be a program's or a person's: the first turn after a resume,
+    /// one of two in an entry's window, one whose entry's prompt may have
+    /// landed as a queued command instead, or one that can't be placed.
+    Unsure,
 }
 
 /// When the record shows a person last typed.
@@ -340,6 +359,7 @@ impl Turn {
             opening: true,
             last_typed: Typed::Never,
             last_typed_later: Typed::Never,
+            claim: Claim::Unsure,
         }
     }
 }
@@ -687,7 +707,7 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
     } else {
         Origin::TypedLabel
     };
-    let (origin, counts) = apply_ledger(origin, &entries, ledger);
+    let (origin, counts, claim) = apply_ledger(origin, &entries, ledger);
     let mut last_typed = Typed::Never;
     let mut last_typed_later = Typed::Never;
     for (e, _) in entries.iter().zip(&counts).filter(|(_, c)| **c) {
@@ -701,18 +721,24 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
         opening: first || copy || !later,
         last_typed,
         last_typed_later,
+        claim,
     }
 }
 
 /// The turn's origin once `ledger` is applied, and which typed entries still
-/// count for the clock: none a ledger entry claims or leaves ambiguous.
-fn apply_ledger(origin: Origin, entries: &[TypedEntry], ledger: &Ledger) -> (Origin, Vec<bool>) {
+/// count for the clock: none a ledger entry claims or leaves ambiguous. Last,
+/// [`Turn::claim`].
+fn apply_ledger(
+    origin: Origin,
+    entries: &[TypedEntry],
+    ledger: &Ledger,
+) -> (Origin, Vec<bool>, Claim) {
     let mut counts = vec![true; entries.len()];
     let sends = match ledger {
         // The ledger only ever claims a turn as a program's. One that can't
         // be read claims nothing, so it leaves every turn as the record
         // labels it rather than making a typed turn nobody's.
-        Ledger::Empty | Ledger::Unreadable => return (origin, counts),
+        Ledger::Empty | Ledger::Unreadable => return (origin, counts, Claim::Nobody),
         Ledger::Entries(sends) => sends,
     };
     // The turns a program's prompt could be: typed later turns with a
@@ -728,16 +754,28 @@ fn apply_ledger(origin: Origin, entries: &[TypedEntry], ledger: &Ledger) -> (Ori
         .collect();
     candidates.sort_by_key(|&(t, _)| t);
     let times: Vec<i64> = candidates.iter().map(|&(t, _)| t).collect();
-    let (claimed, ambiguous) = ledger::claim(&times, sends);
+    let (claimed, ambiguous) = ledger::claimers(&times, sends);
+    // A program's prompt that landed while a turn ran is a queued command,
+    // which claims nothing, so its entry claims the next typed turn instead.
+    let queued_near = |s: &ledger::Send| {
+        entries.iter().filter(|e| e.queued).any(|e| match e.at {
+            Typed::At(t) => t >= s.at && t <= s.at + ledger::CLAIM_WINDOW_MS,
+            _ => true,
+        })
+    };
+    let mut program = false;
     let mut decided_claimed = false;
     let mut decided_ambiguous = false;
     for (k, &(_, i)) in candidates.iter().enumerate() {
-        if claimed[k] || ambiguous[k] {
+        if claimed[k].is_some() || ambiguous[k] {
             counts[i] = false;
         }
         if entries[i].decided {
-            decided_claimed |= claimed[k];
+            decided_claimed |= claimed[k].is_some();
             decided_ambiguous |= ambiguous[k];
+            program |= !ambiguous[k]
+                && claimed[k]
+                    .is_some_and(|s| s.kind == ledger::SendKind::Prompt && !queued_near(&s));
         }
     }
     // A typed later turn with no readable time can't be placed against the
@@ -745,12 +783,19 @@ fn apply_ledger(origin: Origin, entries: &[TypedEntry], ledger: &Ledger) -> (Ori
     let decided_unplaced = entries
         .iter()
         .any(|e| e.decided && e.placed && !e.queued && !matches!(e.at, Typed::At(_)));
+    let claim = if program {
+        Claim::Program
+    } else if decided_claimed || decided_ambiguous || decided_unplaced {
+        Claim::Unsure
+    } else {
+        Claim::Nobody
+    };
     let origin = match origin {
         Origin::TypedLabel if decided_ambiguous || decided_unplaced => Origin::Unknown,
         Origin::TypedLabel if decided_claimed => Origin::NotTyped,
         o => o,
     };
-    (origin, counts)
+    (origin, counts, claim)
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {

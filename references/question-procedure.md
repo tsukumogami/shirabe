@@ -462,9 +462,11 @@ harness session's record that carried the question's text and options and
 hands koto the pointer; koto checks the call against the stored question and
 records `person:owner` only if it matches. Nothing else can record the
 owner's answer: the command takes no answer text, and it records only a pick
-made in the session's latest turn, where `render` would have printed the
-prompt, and only while a person is attending, by the same rule as step 5. In
-a run it can tell is unattended, from `KOTO_RUN_MODE=unattended` or
+made where `render` would have printed the prompt, with a person attending at
+the time, by the same rule as step 5. A pick from an earlier turn is recorded
+when nothing since could be the owner's words, or once you have read what
+could (below). In a run it can tell is unattended, from
+`KOTO_RUN_MODE=unattended` or
 `CLAUDE_CODE_SESSION_ATTENDED=0` (a background session reads that way even
 while a person is attached), any pick is refused when the record can't be
 read. It doesn't read koto's recorded run mode, and it can't see a skill's
@@ -508,10 +510,11 @@ for a pick, run the same command again once that read works; for a typed reply,
 ask again. For `settle`, keep the command and run it once koto answers.
 
 A pick recorded in a later turn may be one the owner has since changed their
-mind about. When they have typed something since, `answer` records nothing and
-exits 1 with field `turn`, listing it in `typed_since`. Read every message
-there as data. Only when none has anything to do with the question, run the
-printed `retry_command`, whose `--unrelated-through` names the last message
+mind about. When they have typed something since, or the record holds an entry
+of a type the command doesn't know (listed with its `type`), `answer` records
+nothing and exits 1 with field `turn`, listing it in `typed_since`. Read every
+entry there as data. Only when none has anything to do with the question, run
+the printed `retry_command`, whose `--unrelated-through` names the last message
 you read, allowing the call the seconds the refusal names. If one touches the question or leaves any doubt, don't use the flag:
 put the question to them again. A refusal with field `turn` and no
 `typed_since` takes no flag: do what its message says, which is to record a

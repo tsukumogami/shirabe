@@ -949,9 +949,11 @@ came after it in the session's record decides the rest:
 - **The owner typed something since:** the command records nothing and exits 1
   with `field: turn`. `typed_since` lists what they typed, in order, each with
   its `id`, `at`, `text` and `new`. Messages typed while a turn was running
-  are included, and so are words typed when turning down a tool call. Read all
-  of it. If none of it has anything to do with the question, run
-  `retry_command`, which adds `--unrelated-through` with the last message's id,
+  are included, and so are words typed when turning down a tool call and the
+  `/` and `!` commands they ran, with the output. An entry of a type the
+  command doesn't know, as a new version of the harness may write, is listed
+  too, with its `type` and whatever text it holds. Read all of it. If none of
+  it has anything to do with the question, run `retry_command`, which adds `--unrelated-through` with the last message's id,
   allowing it the seconds the message names. If any of it touches the question
   or leaves a doubt, put the question to the owner again. When the owner has typed more by the time
   the flag is used, the command refuses again, and `new` is true for the
@@ -959,8 +961,9 @@ came after it in the session's record decides the rest:
 - **A later prompt put the same question:** refused, answered or not. Only the
   later prompt's answer counts.
 - **The record leaves a doubt:** refused, and no flag changes that. It doesn't
-  say who started a later turn, a line after the pick can't be read, a later
-  message can't be shown in full (an image, say), or one has the shape of a
+  say which turn the pick was made in, or who started a later turn (the first
+  message after the session was resumed from outside niwa, say), a line after
+  the pick can't be read, a later message can't be shown in full (an image, say), or one has the shape of a
   secret, which is never printed or stored. Put the question to the owner
   again.
 
@@ -976,9 +979,15 @@ session the driver koto records for that koto session. koto then refuses an
 answer recorded there from another harness session until that one's next
 committed event, such as a tick that moves the workflow.
 
-One limit: a message the owner has queued that the harness hasn't delivered yet
-isn't listed, and doesn't stop the pick from being recorded. Until it's delivered
-the record doesn't say who sent it (tsukumogami/shirabe#3214).
+So a pick is recorded without the flag only when every entry after it says it
+isn't the owner's. The table at the top of `crates/shirabe/src/question/late.rs`
+says what each kind of entry does.
+
+Two limits (tsukumogami/shirabe#3214). While the pick's own turn is still the
+latest, a message typed after the pick isn't shown before the pick is recorded.
+And a message the owner has queued that the harness hasn't delivered yet isn't
+listed, and doesn't stop the pick from being recorded: until it's delivered the
+record doesn't say who sent it.
 
 When no record can be found outside an unattended run, the check is left to
 koto, which doesn't look at turns.

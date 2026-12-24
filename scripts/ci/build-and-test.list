@@ -92,7 +92,7 @@ build-and-test@handoff-brief | pr,push | * | - | cargo build --release --quiet &
 build-and-test@closing-step | pr,push | * | - | bash scripts/closing-step_test.sh
 build-and-test@context-size | pr,push | * | - | bash scripts/context-size_test.sh && bash scripts/thrash-check_test.sh
 build-and-test@secret-shapes | pr,push | * | - | bash scripts/secret-shapes-consistency_test.sh
-build-and-test@question-commands | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash scripts/question-commands_test.sh
+build-and-test@question-commands | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" QUESTION_COMMANDS_REQUIRE_ALL=1 bash scripts/question-commands_test.sh
 build-and-test@pending | pr,push | * | - | cargo build --release --quiet && SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending_test.sh && bash skills/pending/scripts/thin-skill_test.sh
 build-and-test@cargo-test | pr,push | * | alone | cargo test --workspace -- --skip host_shell_
 build-and-test@cargo-test-host-shell | pr,push | * | alone | cargo test --workspace -- host_shell_

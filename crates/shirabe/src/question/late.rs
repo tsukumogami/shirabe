@@ -2,13 +2,49 @@
 //! run in a later turn than the one the pick was made in.
 //!
 //! The pick is still the owner's unless they may have changed their mind, so
-//! this reads what came after it, in record order: the messages the owner
-//! typed, a later prompt for the same question, and who started each later
-//! turn. It decides nothing about the owner's words. They go to the agent,
-//! which reads them and says whether they touch the question.
+//! it stands on its own only when this can place it and show that every later
+//! entry is one the owner didn't type. It decides nothing about the owner's
+//! words. They go to the agent, which reads them and says whether they touch
+//! the question.
 //!
-//! Anything it can't read or place is a [`Doubt`], which no flag gets past:
-//! the owner is asked again.
+//! What each kind of later entry does. The first row that fits decides, and
+//! an entry no row fits is a [`Doubt`]:
+//!
+//! | Entry after the pick | What happens |
+//! |---|---|
+//! | A line that isn't a JSON object with a `type`, or is over 16 MiB | doubt: `Record` |
+//! | Anything in a subagent's conversation (`isSidechain`) | passes |
+//! | An assistant entry showing the same question again | doubt: `AskedAgain` |
+//! | Any other assistant entry | passes |
+//! | A compaction's summary | passes |
+//! | A row a hook wrote | passes |
+//! | A tool call turned down with words | shown |
+//! | A turned-down call whose words are missing | doubt: `Origin` |
+//! | A prompt labelled as another session's, a notice, a scheduled wake-up, the system's or an auto-continuation, with no label saying a person | passes |
+//! | A prompt whose labels all say a person | shown; left out when niwa's ledger shows a program sent it; doubt: `Origin` when the ledger can't tell |
+//! | A prompt with any other label, or labels that disagree | doubt: `Origin` |
+//! | Tool results only, no label, a pick in another prompt included | passes |
+//! | No label, written by the harness: `isMeta`, `rowSource: harness`, or the interruption marker | passes |
+//! | No label, a `/` or `!` command the owner ran, or its output | shown |
+//! | No label, anything else | doubt: `Origin` |
+//! | A message queued while a turn ran, from a person | shown |
+//! | One from another session, a notice, a hook or an auto-continuation | passes |
+//! | One with no sender or another | doubt: `Origin` |
+//! | `system`/`local_command`: a command and its output | shown |
+//! | Any other type in [`LISTED`], [`LISTED_SYSTEM`] or [`LISTED_ATTACHMENTS`] | passes |
+//! | A type in none of them | shown, with its type |
+//!
+//! "Shown" means refused until the agent has read it and says so with
+//! `--unrelated-through`. A shown entry that isn't all text or has no id is
+//! doubt `Unshowable`, and one with the shape of a secret is doubt `Secret`.
+//! No flag gets past a doubt: the owner is asked again. A later turn also
+//! needs an entry that says who started it: one that opens on a tool result
+//! and never says is doubt `Origin`.
+//!
+//! The lists are the types counted in 5,071 records written by versions
+//! 2.1.263 to 2.1.358 of the harness. A `queue-operation` passes although it
+//! may hold a message the owner has queued: it doesn't say who sent it, and
+//! the message shows here once it is delivered (tsukumogami/shirabe#3214).
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
@@ -18,20 +54,148 @@ use serde_json::{json, Value};
 
 use super::{content, koto, Failure};
 use crate::question_guard::{
-    classify_entry, classify_queued_command, parse_timestamp, Origin, QUESTION_TOOL,
+    classify_entry, classify_queued_command, parse_timestamp, Claim, Origin, QUESTION_TOOL,
 };
 
 /// The longest record line read (koto's own bound).
 const MAX_LINE: u64 = 16 << 20;
 
-/// A message the owner typed after the pick.
+/// Entry types that hold nothing the owner says to the session.
+const LISTED: [&str; 30] = [
+    "agent-name",
+    "agent-setting",
+    "ai-title",
+    "api-request",
+    "api-request-blob",
+    "api-request-route",
+    "api-request-shape",
+    "artifact-autoreact-ledger",
+    "artifact-comment-monitor",
+    "atis-latch",
+    "bridge-session",
+    "call-started",
+    "cost-state",
+    "custom-title",
+    "data-flow-incomplete",
+    "data-flow-records",
+    "derived-from",
+    "file-history-delta",
+    "file-history-snapshot",
+    "frame-link",
+    "history-suppression",
+    "last-prompt",
+    "mode",
+    "permission-mode",
+    "pr-link",
+    "queue-operation",
+    "relocated",
+    "session-owner",
+    "tools-used",
+    "worktree-state",
+];
+
+/// The same for a `system` entry's `subtype`.
+const LISTED_SYSTEM: [&str; 8] = [
+    "away_summary",
+    "bridge_status",
+    "compact_boundary",
+    "informational",
+    "model_refusal_no_fallback",
+    "scheduled_task_fire",
+    "stop_hook_summary",
+    "turn_duration",
+];
+
+/// The same for an `attachment` entry's own `type`. A file or a skill the
+/// owner named comes with the message that names it.
+const LISTED_ATTACHMENTS: [&str; 46] = [
+    "agent_listing_delta",
+    "already_read_file",
+    "auto_mode",
+    "bash_output_audience_note",
+    "batching_reminder_sent",
+    "budget_usd",
+    "command_permissions",
+    "compact_file_reference",
+    "credential_org",
+    "critical_system_reminder",
+    "date",
+    "deferred_tools_delta",
+    "deferred_tools_record",
+    "directory",
+    "edited_text_file",
+    "environment",
+    "file",
+    "goal_status",
+    "hook_additional_context",
+    "hook_blocking_error",
+    "hook_cancelled",
+    "hook_non_blocking_error",
+    "hook_permission_decision",
+    "hook_success",
+    "hook_system_message",
+    "instructions",
+    "invoked_skills",
+    "mcp_instructions_delta",
+    "model",
+    "nested_memory",
+    "peer_mention",
+    "plan_mode",
+    "prompt_snapshot",
+    "read_truncation_notice",
+    "remote_session_change",
+    "sandbox_instructions",
+    "session_context",
+    "session_cron_carry",
+    "silent_turn_reminder",
+    "skill_listing",
+    "skill_mention",
+    "task_reminder",
+    "task_status",
+    "thinking_drop",
+    "total_tokens_reminder",
+    "workflow_size_guideline_change",
+];
+
+/// What the harness writes, with no label, when the owner stops a turn.
+const INTERRUPTED: [&str; 2] = [
+    "[Request interrupted by user]",
+    "[Request interrupted by user for tool use]",
+];
+
+/// How a row for a `/` or `!` command the owner ran, or its output, starts.
+const COMMAND_TAGS: [&str; 7] = [
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<command-name>",
+    "<command-message>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+];
+
+/// Something in the record after the pick that the agent has to read: a
+/// message the owner typed, or an entry of a type this doesn't know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Typed {
-    /// The record's own id for the entry (`uuid`).
+    /// The record's own id for the entry (`uuid`), or its place in the record
+    /// for an unlisted entry that has none.
     pub id: String,
+    /// The entry's type, when it is one this doesn't know.
+    pub kind: Option<String>,
     /// When it was typed, as the record writes it.
     pub at: Option<String>,
     pub text: String,
+}
+
+impl Typed {
+    fn json(&self) -> Value {
+        let mut v = json!({"id": self.id, "at": self.at, "text": self.text});
+        if let Some(k) = &self.kind {
+            v["type"] = json!(k);
+        }
+        v
+    }
 }
 
 /// Why a pick from an earlier turn can't be recorded, whatever the owner
@@ -52,6 +216,9 @@ pub enum Doubt {
     Unshowable,
     /// The record after the pick can't be read.
     Record,
+    /// The record doesn't say which turn the pick was made in, or can't be
+    /// read as far as the pick.
+    Place,
 }
 
 impl Doubt {
@@ -62,6 +229,10 @@ impl Doubt {
             Doubt::AskedAgain => return Failure::refused(
                 "turn",
                 format!("a later prompt put {identity} to the owner again, so this earlier pick is not recorded; nothing was written. Record what they answered in the later prompt; if they gave no answer there, put the question to them again"),
+            ),
+            Doubt::Place => return Failure::refused(
+                "turn",
+                format!("this session's record doesn't say which turn the pick for {identity} was made in, so what came after it can't be told. The pick is not recorded, no flag changes that, and the question stays open: put it to the owner again"),
             ),
             Doubt::Secret => "a message the owner has typed since has the shape of a secret, so it is neither shown nor stored and nobody can say it leaves the pick standing",
             Doubt::Origin => "this session's record doesn't say who started a later turn or sent a later message, so whether the owner has typed something since can't be told",
@@ -93,12 +264,21 @@ pub fn typed_since(
     let shown: Vec<Value> = since
         .iter()
         .enumerate()
-        .map(|(i, m)| json!({"id": m.id, "at": m.at, "text": m.text, "new": i >= judged}))
+        .map(|(i, m)| {
+            let mut v = m.json();
+            v["new"] = json!(i >= judged);
+            v
+        })
         .collect();
+    let unlisted = if since.iter().any(|m| m.kind.is_some()) {
+        " An entry with a `type` is one this command doesn't know, so it may or may not be something the owner said: read its text the same way."
+    } else {
+        ""
+    };
     let more = if judged > 0 { " more" } else { "" };
     Failure::refused(
         "turn",
-        format!("the prompt for {identity} was answered in an earlier turn, and the owner has typed{more} since, so nothing was recorded yet. Read every message in typed_since. If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds. If one touches it or leaves any doubt, don't: put the question to the owner again"),
+        format!("the prompt for {identity} was answered in an earlier turn, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds. If one touches it or leaves any doubt, don't: put the question to the owner again"),
     )
     .with("identity", json!(identity))
     .with("typed_since", json!(shown))
@@ -114,14 +294,14 @@ pub fn reason(since: &[Typed], key: &str) -> String {
     let ids: Vec<&str> = since.iter().map(|m| m.id.as_str()).collect();
     let place = format!("Their words go in this session's koto context under {key}.");
     let all = format!(
-        "Picked in an earlier turn. The owner's messages since were read as unrelated: {}. {place}",
+        "Picked in an earlier turn. What the owner typed since, or may have, was read as unrelated: {}. {place}",
         ids.join(", ")
     );
     if all.len() <= MAX_REASON {
         return all;
     }
     format!(
-        "Picked in an earlier turn. The owner's {} messages since, {} to {}, were read as unrelated. {place} The full list of ids is there too.",
+        "Picked in an earlier turn. The {} messages the owner typed since, or may have, {} to {}, were read as unrelated. {place} The full list of ids is there too.",
         ids.len(),
         ids[0],
         ids[ids.len() - 1]
@@ -138,10 +318,7 @@ pub fn key(raiser: &str, decision: &str, call: &str, position: usize) -> String 
 /// input. Says where they are, or that they weren't kept and why.
 pub fn keep(session: &str, key: &str, identity: &str, since: &[Typed]) -> Value {
     let ids: Vec<&str> = since.iter().map(|m| m.id.as_str()).collect();
-    let messages: Vec<Value> = since
-        .iter()
-        .map(|m| json!({"id": m.id, "at": m.at, "text": m.text}))
-        .collect();
+    let messages: Vec<Value> = since.iter().map(Typed::json).collect();
     let body = json!({"v": 1, "identity": identity, "ids": ids, "messages": messages});
     let added = koto::run_raw_input(
         &["context", "add", "--", session, key],
@@ -169,10 +346,22 @@ pub struct Pick {
     pub at: Option<i64>,
     /// Whether the record holds anything past the turn the pick was made in,
     /// or a line there it can't read or place. False only when the pick's own
-    /// turn is still the latest.
+    /// turn is still the latest; what came after it is then not judged.
     pub ended: bool,
-    /// The messages the owner typed since, in record order.
+    /// What came since that the agent has to read, in record order.
     pub since: Result<Vec<Typed>, Doubt>,
+}
+
+impl Pick {
+    fn unplaced(end: u64, at: Option<i64>) -> Pick {
+        Pick {
+            turn: String::new(),
+            end,
+            at,
+            ended: true,
+            since: Err(Doubt::Place),
+        }
+    }
 }
 
 /// A question as a prompt showed it.
@@ -211,6 +400,7 @@ fn koto_header(h: &str) -> bool {
 struct Message {
     turn: Option<String>,
     id: Option<String>,
+    kind: Option<String>,
     at: Option<String>,
     text: Option<String>,
 }
@@ -221,9 +411,54 @@ impl Message {
         Message {
             turn: turn.map(str::to_string),
             id: field("uuid").filter(|s| flag_safe(s)),
+            kind: None,
             at: field("timestamp"),
             text: words.and_then(whole_text),
         }
+    }
+
+    /// An entry of a type no list holds, `kind`, that starts at byte `from`
+    /// of the record: every string in it but the ones that only place it.
+    fn unlisted(e: &Value, kind: String, from: u64) -> Message {
+        let mut m = Message::of(e, None, None);
+        m.id = m.id.or_else(|| Some(format!("entry-{from}")));
+        m.kind = Some(kind);
+        let mut text = Vec::new();
+        for (k, v) in e.as_object().into_iter().flatten() {
+            if !ENVELOPE.contains(&k.as_str()) {
+                strings(v, &mut text);
+            }
+        }
+        m.text = Some(text.join("\n"));
+        m
+    }
+}
+
+/// The fields that only place an entry in the record.
+const ENVELOPE: [&str; 14] = [
+    "type",
+    "subtype",
+    "uuid",
+    "parentUuid",
+    "logicalParentUuid",
+    "sessionId",
+    "session_id",
+    "timestamp",
+    "version",
+    "cwd",
+    "gitBranch",
+    "userType",
+    "entrypoint",
+    "slug",
+];
+
+/// Every string in `v`, in order, the names of an object's fields left out.
+fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+    match v {
+        Value::String(s) => out.push(s),
+        Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
+        Value::Object(o) => o.values().for_each(|v| strings(v, out)),
+        _ => {}
     }
 }
 
@@ -253,11 +488,13 @@ fn whole_text(words: &Value) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// The labels seen on one later turn.
+/// One later turn.
 struct Later {
     turn: String,
+    /// It holds a prompt every label of which says a person typed it.
     typed: bool,
-    not_typed: bool,
+    /// An entry says who started it.
+    placed: bool,
 }
 
 /// What the pass has seen after the pick.
@@ -271,6 +508,50 @@ struct Since {
     adrift: bool,
 }
 
+/// What one user entry is, by the table at the top.
+enum Row {
+    Passes,
+    Shown,
+    /// Part of a turn some other entry started.
+    Result,
+    Typed,
+    Doubtful,
+}
+
+fn row(e: &Value) -> Row {
+    if hook_row(e) {
+        return Row::Passes;
+    }
+    let turn = e.get("turnOrigin").and_then(Value::as_str);
+    let kind = e.pointer("/origin/kind").and_then(Value::as_str);
+    let person = turn == Some("human") || kind == Some("human");
+    match classify_entry(e) {
+        Some(Origin::TypedLabel) => return Row::Typed,
+        Some(Origin::NotTyped) if !person => return Row::Passes,
+        Some(Origin::Unknown) if turn == Some("auto_continuation") && !person => {
+            return Row::Passes
+        }
+        Some(_) => return Row::Doubtful,
+        None => {}
+    }
+    let items = parts(e);
+    if !items.is_empty() && items.iter().all(|p| is(p, "type", "tool_result")) {
+        return Row::Result;
+    }
+    let text = e.pointer("/message/content").and_then(whole_text);
+    let text = text.as_deref().unwrap_or_default();
+    if e.get("isMeta") == Some(&Value::Bool(true))
+        || is(e, "rowSource", "harness")
+        || INTERRUPTED.contains(&text)
+    {
+        Row::Passes
+    } else if is(e, "rowSource", "local") || COMMAND_TAGS.iter().any(|t| text.starts_with(t)) {
+        Row::Shown
+    } else {
+        Row::Doubtful
+    }
+}
+
 impl Since {
     fn turn(&mut self, id: &str) -> &mut Later {
         let i = match self.turns.iter().position(|t| t.turn == id) {
@@ -279,7 +560,7 @@ impl Since {
                 self.turns.push(Later {
                     turn: id.to_string(),
                     typed: false,
-                    not_typed: false,
+                    placed: false,
                 });
                 self.turns.len() - 1
             }
@@ -289,36 +570,24 @@ impl Since {
 
     fn user_entry(&mut self, e: &Value) {
         let turn = turn_of(e);
-        if hook_row(e) {
-            // A hook's row says nothing about who started a turn already
-            // under way.
-            if let Some(t) = turn {
-                let opens = !self.turns.iter().any(|l| l.turn == t);
-                self.turn(t).not_typed |= opens;
-            }
-            return;
-        }
         self.refusal_words(e);
-        let origin = classify_entry(e);
-        self.adrift |=
-            turn.is_none() && !matches!(origin, Some(Origin::NotTyped)) && !starts_no_turn(e);
-        match (origin, turn) {
-            (Some(Origin::TypedLabel), _) => {
-                self.messages
-                    .push(Message::of(e, turn, e.pointer("/message/content")));
-                if let Some(t) = turn {
-                    self.turn(t).typed = true;
-                }
-            }
-            (Some(Origin::Unknown), _) => self.unplaced = true,
-            (Some(Origin::NotTyped), Some(t)) => self.turn(t).not_typed = true,
-            (Some(Origin::NotTyped), None) => {}
-            // A tool result or a skill's text: part of a turn whose first
-            // entry says who started it.
-            (None, Some(t)) => {
-                self.turn(t);
-            }
-            (None, None) => self.unplaced |= !starts_no_turn(e),
+        let row = row(e);
+        self.adrift |= turn.is_none() && matches!(row, Row::Typed | Row::Doubtful);
+        match row {
+            Row::Passes | Row::Result => {}
+            Row::Shown | Row::Typed => self.messages.push(Message::of(
+                e,
+                turn.filter(|_| matches!(row, Row::Typed)),
+                e.pointer("/message/content"),
+            )),
+            Row::Doubtful => self.unplaced = true,
+        }
+        if let Some(t) = turn {
+            // An unlabelled row says who started a turn only when it opens it.
+            let says = !self.turns.iter().any(|l| l.turn == t) || labelled(e);
+            let t = self.turn(t);
+            t.typed |= matches!(row, Row::Typed);
+            t.placed |= says && !matches!(row, Row::Result);
         }
     }
 
@@ -333,32 +602,81 @@ impl Since {
         }
     }
 
-    /// `started_by` is the guard's reading of a turn whose every label says a
-    /// person typed it, with niwa's ledger applied: a prompt niwa put into
-    /// the session carries the same label.
+    /// Any entry but a user's or the assistant's, which starts at byte `from`
+    /// of the record.
+    fn other_entry(&mut self, e: &Value, kind: &str, from: u64) {
+        let sub = |path: &str| e.pointer(path).and_then(Value::as_str).unwrap_or_default();
+        let (sub, listed) = match kind {
+            "attachment" => match sub("/attachment/type") {
+                "queued_command" => return self.queued(e),
+                t => (t, LISTED_ATTACHMENTS.contains(&t)),
+            },
+            "system" => match sub("/subtype") {
+                "local_command" => {
+                    return self.messages.push(Message::of(e, None, e.get("content")))
+                }
+                t => (t, LISTED_SYSTEM.contains(&t)),
+            },
+            t => ("", LISTED.contains(&t)),
+        };
+        if !listed {
+            let kind = format!("{kind} {sub}").trim_end().to_string();
+            self.messages.push(Message::unlisted(e, kind, from));
+        }
+    }
+
+    /// A message sent while a turn ran: it starts no turn of its own.
+    fn queued(&mut self, e: &Value) {
+        let kind = e.pointer("/attachment/origin/kind").and_then(Value::as_str);
+        let notice = kind.is_none()
+            && e.pointer("/attachment/origin").is_none_or(Value::is_null)
+            && e.pointer("/attachment/commandMode").and_then(Value::as_str)
+                == Some("task-notification");
+        match classify_queued_command(e) {
+            Some(Origin::TypedLabel) => {
+                self.messages
+                    .push(Message::of(e, None, e.pointer("/attachment/prompt")))
+            }
+            Some(Origin::NotTyped) if kind != Some("human") => {}
+            _ if notice || kind == Some("auto-continuation") => {}
+            _ => self.unplaced = true,
+        }
+    }
+
+    /// `claimed` is what niwa's ledger says about a turn whose labels say a
+    /// person typed it: a prompt niwa put into the session carries the same
+    /// ones.
     fn settle(
         mut self,
         pick_turn: &str,
-        started_by: impl Fn(&str) -> Origin,
+        claimed: impl Fn(&str) -> Claim,
     ) -> Result<Vec<Typed>, Doubt> {
         for t in self.turns.iter().filter(|t| t.turn != pick_turn) {
-            match (t.typed, t.not_typed) {
-                (false, false) => self.unplaced = true,
-                (true, false) => match started_by(&t.turn) {
-                    Origin::TypedLabel => {}
-                    Origin::NotTyped => self
-                        .messages
-                        .retain(|m| m.turn.as_deref() != Some(t.turn.as_str())),
-                    Origin::Unknown => self.unplaced = true,
-                },
-                (_, true) => {}
+            self.unplaced |= !t.placed;
+            if !t.typed {
+                continue;
+            }
+            let here = |m: &Message| m.turn.as_deref() == Some(t.turn.as_str());
+            match claimed(&t.turn) {
+                Claim::Nobody => {}
+                // A program's prompt is one message: a second is the owner's,
+                // and nothing says which is which.
+                Claim::Program if self.messages.iter().filter(|m| here(m)).count() == 1 => {
+                    self.messages.retain(|m| !here(m))
+                }
+                Claim::Program | Claim::Unsure => self.unplaced = true,
             }
         }
         if self.asked_again {
             return Err(Doubt::AskedAgain);
         }
-        let texts = self.messages.iter().filter_map(|m| m.text.as_deref());
-        if texts.clone().any(content::holds_secret) {
+        let shown = |m: &Message| {
+            m.text
+                .iter()
+                .chain(&m.kind)
+                .any(|t| content::holds_secret(t))
+        };
+        if self.messages.iter().any(shown) {
             return Err(Doubt::Secret);
         }
         if self.unplaced {
@@ -369,6 +687,7 @@ impl Since {
             .map(|m| {
                 Some(Typed {
                     id: m.id?,
+                    kind: m.kind,
                     at: m.at,
                     text: m.text?,
                 })
@@ -378,19 +697,14 @@ impl Since {
     }
 }
 
+/// Whether `e` carries the harness's own word on who sent it.
+fn labelled(e: &Value) -> bool {
+    !hook_row(e) && classify_entry(e).is_some()
+}
+
 /// Whether `e` is a row a hook wrote.
 fn hook_row(e: &Value) -> bool {
     is(e, "rowSource", "hook") || e.get("hookText") == Some(&Value::Bool(true))
-}
-
-/// Whether an unlabelled entry that names no turn is one that starts none: a
-/// row the harness wrote for a command it ran itself, such as a model change,
-/// or a tool's result.
-fn starts_no_turn(e: &Value) -> bool {
-    let parts = parts(e);
-    is(e, "rowSource", "local")
-        || is(e, "rowSource", "harness")
-        || (!parts.is_empty() && parts.iter().all(|p| is(p, "type", "tool_result")))
 }
 
 /// The turn a user entry belongs to, as the guard reads it.
@@ -416,11 +730,12 @@ fn is(v: &Value, key: &str, want: &str) -> bool {
 /// record at `path`, and what the record holds after it. `None` when the
 /// record holds no such call with a result in the session's own
 /// conversation. A line that can't be read counts only from the call on.
+/// A pick the record can't place has an empty `turn` and doubt `Place`.
 pub fn read(
     path: &Path,
     call: &str,
     position: usize,
-    started_by: impl Fn(&str) -> Origin,
+    claimed: impl Fn(&str) -> Claim,
 ) -> Option<Pick> {
     let mut reader = BufReader::with_capacity(1 << 16, File::open(path).ok()?);
     let mut line = Vec::new();
@@ -440,9 +755,11 @@ pub fn read(
             Ok(n) if n as u64 <= MAX_LINE => n,
             _ => break true,
         };
+        let from = end;
         end += n as u64;
         let e = match serde_json::from_slice::<Value>(&line) {
-            Ok(e) => e,
+            Ok(e) if e.is_object() || !called => e,
+            Ok(_) => break true,
             Err(_) if !called || line.trim_ascii().is_empty() => continue,
             Err(_) => break true,
         };
@@ -482,23 +799,23 @@ pub fn read(
                         .get("timestamp")
                         .and_then(Value::as_str)
                         .and_then(parse_timestamp);
-                    pick = Some((turn_of(&e)?.to_string(), end, at));
+                    pick = Some((turn_of(&e).unwrap_or_default().to_string(), end, at));
                 }
             }
-            _ if pick.is_some() => match classify_queued_command(&e) {
-                // Typed while a turn ran: it starts no turn of its own.
-                Some(Origin::TypedLabel) => {
-                    since
-                        .messages
-                        .push(Message::of(&e, None, e.pointer("/attachment/prompt")))
-                }
-                Some(Origin::Unknown) => since.unplaced = true,
-                Some(Origin::NotTyped) | None => {}
-            },
-            _ => {}
+            None if pick.is_none() => {}
+            Some("user") => {}
+            Some(t) if pick.is_some() => since.other_entry(&e, t, from),
+            Some(_) => {}
+            None => break true,
         }
     };
-    let (turn, end, at) = pick?;
+    let (turn, end, at) = match pick {
+        Some(p) if !p.0.is_empty() => p,
+        // Placed nowhere: read past, but in no turn, or not reached.
+        Some((_, end, at)) => return Some(Pick::unplaced(end, at)),
+        None if called && unread => return Some(Pick::unplaced(end, None)),
+        None => return None,
+    };
     let ended = unread || since.adrift || since.turns.iter().any(|t| t.turn != turn);
     Some(Pick {
         end,
@@ -507,7 +824,7 @@ pub fn read(
         since: if unread {
             Err(Doubt::Record)
         } else {
-            since.settle(&turn, started_by)
+            since.settle(&turn, claimed)
         },
         turn,
     })
@@ -581,19 +898,16 @@ mod tests {
             .collect()
     }
 
-    fn since_with(
-        after: &[Value],
-        started_by: impl Fn(&str) -> Origin,
-    ) -> Result<Vec<String>, Doubt> {
+    fn since_with(after: &[Value], claimed: impl Fn(&str) -> Claim) -> Result<Vec<String>, Doubt> {
         let r = Record::new(&lines(after));
-        read(&r.0, "c", 1, started_by)
+        read(&r.0, "c", 1, claimed)
             .expect("the pick is in the record")
             .since
             .map(|m| m.into_iter().map(|t| t.id).collect())
     }
 
     fn since(after: &[Value]) -> Result<Vec<String>, Doubt> {
-        since_with(after, |_| Origin::TypedLabel)
+        since_with(after, |_| Claim::Nobody)
     }
 
     fn ids(want: &[&str]) -> Result<Vec<String>, Doubt> {
@@ -608,18 +922,8 @@ mod tests {
                           "message": {"content": "wake"}});
         let result = json!({"type": "user", "turnPromptId": "P2",
                             "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}});
-        // What a model change writes: a command the harness ran itself.
-        let local = json!({"type": "user", "rowSource": "local",
-                           "message": {"content": "<command-name>/model</command-name>"}});
         assert_eq!(
-            since(&[
-                notice("P2"),
-                result,
-                peer,
-                wake,
-                local,
-                queued("q", Some("peer"))
-            ]),
+            since(&[notice("P2"), result, peer, wake, queued("q", Some("peer"))]),
             ids(&[])
         );
     }
@@ -635,7 +939,7 @@ mod tests {
                 json!([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]),
             ),
         ]));
-        let got = read(&r.0, "c", 1, |_| Origin::TypedLabel).unwrap();
+        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
         let got: Vec<(String, String)> = got
             .since
             .unwrap()
@@ -656,7 +960,7 @@ mod tests {
         sub["isSidechain"] = json!(true);
         rows.push(sub.to_string());
         let r = Record::new(&rows.join("\n"));
-        let got = read(&r.0, "c", 1, |_| Origin::TypedLabel).unwrap();
+        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
         assert_eq!(got.since, Ok(vec![]));
         assert_eq!(got.at, parse_timestamp("2026-12-03T12:00:00.000Z"));
         // The offset is just past the pick's own line.
@@ -670,21 +974,11 @@ mod tests {
             typed("P2", "niwa", json!("carry on")),
             typed("P3", "owner", json!("thanks")),
         ];
-        let by = |p2: Origin| {
-            since_with(
-                &after,
-                move |t| {
-                    if t == "P2" {
-                        p2
-                    } else {
-                        Origin::TypedLabel
-                    }
-                },
-            )
-        };
-        assert_eq!(by(Origin::NotTyped), ids(&["owner"]));
+        let by =
+            |p2: Claim| since_with(&after, move |t| if t == "P2" { p2 } else { Claim::Nobody });
+        assert_eq!(by(Claim::Program), ids(&["owner"]));
         // One the ledger can't tell apart is nobody's word either way.
-        assert_eq!(by(Origin::Unknown), Err(Doubt::Origin));
+        assert_eq!(by(Claim::Unsure), Err(Doubt::Origin));
     }
 
     #[test]
@@ -719,7 +1013,7 @@ mod tests {
             typed("P2", "niwa", json!("carry on")),
             turned_down("P2", "no", Some("no, use SQLite")),
         ];
-        assert_eq!(since_with(&rows, |_| Origin::NotTyped), ids(&["no"]));
+        assert_eq!(since_with(&rows, |_| Claim::Program), ids(&["no"]));
         // Turned down without a word.
         assert_eq!(
             since(&[turned_down("P1", "no", None), notice("P2")]),
@@ -729,6 +1023,155 @@ mod tests {
         let mut hidden = turned_down("P1", "no", None);
         hidden["holdsPersonsWords"] = json!(true);
         assert_eq!(since(&[hidden, notice("P2")]), Err(Doubt::Origin));
+    }
+
+    /// One entry of each kind in the table at the top, alone after the pick.
+    #[test]
+    fn each_kind_of_later_entry_does_what_the_table_says() {
+        let user = |labels: Value, content: Value| {
+            let mut e = json!({"type": "user", "turnPromptId": "P2", "uuid": "u",
+                               "message": {"content": content}});
+            for (k, v) in labels.as_object().unwrap() {
+                e[k] = v.clone();
+            }
+            e
+        };
+        let said = |labels: Value| user(labels, json!("words"));
+        let queued = |a: Value| {
+            let mut e = json!({"type": "attachment", "uuid": "u",
+                               "attachment": {"type": "queued_command", "prompt": "words"}});
+            for (k, v) in a.as_object().unwrap() {
+                e["attachment"][k] = v.clone();
+            }
+            e
+        };
+        let result = json!([{"type": "tool_result", "tool_use_id": "x"}]);
+        let passes = [
+            json!({"type": "assistant", "message": {"content": []}}),
+            json!({"type": "user", "isCompactSummary": true, "message": {"content": "words"}}),
+            json!({"type": "new-one", "isSidechain": true}),
+            said(json!({"rowSource": "hook"})),
+            said(json!({"turnOrigin": "peer", "origin": {"kind": "peer"},
+                        "promptSource": "system", "isMeta": true})),
+            said(json!({"turnOrigin": "task_notification",
+                        "origin": {"kind": "task-notification"}, "promptSource": "system"})),
+            said(json!({"origin": {"kind": "task-notification"}, "promptSource": "system"})),
+            said(json!({"turnOrigin": "scheduled", "promptSource": "system", "isMeta": true})),
+            said(json!({"turnOrigin": "system", "promptSource": "system", "isMeta": true})),
+            said(json!({"turnOrigin": "auto_continuation", "promptSource": "sdk"})),
+            said(json!({"isMeta": true})),
+            said(json!({"rowSource": "harness"})),
+            user(json!({}), json!([{"type": "text", "text": INTERRUPTED[0]}])),
+            queued(json!({"origin": {"kind": "peer"}, "isMeta": true})),
+            queued(json!({"origin": {"kind": "task-notification"}})),
+            queued(json!({"commandMode": "task-notification"})),
+            queued(json!({"origin": {"kind": "auto-continuation"}})),
+        ];
+        for e in passes {
+            assert_eq!(since(&[e.clone()]), ids(&[]), "{e}");
+        }
+        for t in LISTED {
+            assert_eq!(since(&[json!({"type": t})]), ids(&[]), "{t}");
+        }
+        for t in LISTED_SYSTEM {
+            let e = json!({"type": "system", "subtype": t});
+            assert_eq!(since(&[e]), ids(&[]), "{t}");
+        }
+        for t in LISTED_ATTACHMENTS {
+            let e = json!({"type": "attachment", "attachment": {"type": t}});
+            assert_eq!(since(&[e]), ids(&[]), "{t}");
+        }
+        let shown = [
+            typed("P2", "u", json!("words")),
+            said(json!({"rowSource": "local"})),
+            user(json!({}), json!("<bash-input>echo no</bash-input>")),
+            user(json!({}), json!("<command-name>/btw</command-name> no")),
+            queued(json!({"origin": {"kind": "human"}})),
+            json!({"type": "system", "subtype": "local_command", "uuid": "u", "content": "/btw no"}),
+            json!({"type": "new-one", "uuid": "u"}),
+            json!({"type": "system", "subtype": "new-one", "uuid": "u"}),
+            json!({"type": "attachment", "uuid": "u", "attachment": {"type": "new-one"}}),
+        ];
+        for e in shown {
+            assert_eq!(since(&[e.clone()]), ids(&["u"]), "{e}");
+        }
+        let doubts = [
+            said(json!({})),
+            said(json!({"rowSource": "recorded"})),
+            said(json!({"turnOrigin": "sdk", "promptSource": "sdk"})),
+            said(json!({"turnOrigin": "new-one"})),
+            // Labels that disagree.
+            said(json!({"turnOrigin": "human", "promptSource": "system"})),
+            said(json!({"turnOrigin": "human", "isMeta": true})),
+            said(json!({"turnOrigin": "peer", "origin": {"kind": "human"}})),
+            user(
+                json!({}),
+                json!([{"type": "tool_result"}, {"type": "text", "text": "words"}]),
+            ),
+            // A turn that opens on a result, and never says who started it.
+            user(json!({}), result.clone()),
+            queued(json!({})),
+            queued(json!({"origin": {"kind": "new-one"}})),
+            queued(json!({"origin": {"kind": "human"}, "isMeta": true})),
+        ];
+        for e in doubts {
+            assert_eq!(since(&[e.clone()]), Err(Doubt::Origin), "{e}");
+        }
+        let meta = said(json!({"isMeta": true}));
+        assert_eq!(
+            since(&[user(json!({}), result), meta]),
+            Err(Doubt::Origin),
+            "a row under way doesn't say who started the turn"
+        );
+        for line in ["[1]", "\"words\"", "{\"uuid\":\"u\"}", "{\"type\":3}", "{"] {
+            let r = Record::new(&format!("{}{line}\n", lines(&[])));
+            let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+            assert_eq!(got.since, Err(Doubt::Record), "{line}");
+        }
+    }
+
+    #[test]
+    fn an_entry_of_an_unlisted_type_is_shown_with_its_type_and_words() {
+        let e = json!({"type": "aside", "version": "9.9.9", "body": {"text": "no, SQLite"}});
+        let r = Record::new(&lines(&[notice("P2"), e.clone()]));
+        let got = read(&r.0, "c", 1, |_| Claim::Nobody)
+            .unwrap()
+            .since
+            .unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind.as_deref(), Some("aside"));
+        assert_eq!(got[0].text, "no, SQLite");
+        // With no id of its own it is named by its place in the record.
+        let place = lines(&[notice("P2")]).len();
+        assert_eq!(got[0].id, format!("entry-{place}"));
+        // Alone it doesn't end the pick's turn, so a new type can't stop a
+        // pick from being recorded where it was made.
+        let r = Record::new(&lines(&[e]));
+        assert!(!read(&r.0, "c", 1, |_| Claim::Nobody).unwrap().ended);
+        let secret = json!({"type": "aside", "text": format!("ghp_{}", "a1B2".repeat(9))});
+        assert_eq!(since(&[secret]), Err(Doubt::Secret));
+    }
+
+    #[test]
+    fn a_pick_that_names_no_turn_cant_be_placed() {
+        let mut pick = picked("P1", "c");
+        pick.as_object_mut().unwrap().remove("turnPromptId");
+        let r = Record::new(&format!("{}\n{pick}\n", ask("c", HEADER, "Which store?")));
+        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+        assert_eq!((got.ended, got.since), (true, Err(Doubt::Place)));
+        // Nor can one the record can't be read as far as.
+        let r = Record::new(&format!("{}\n{{\n", ask("c", HEADER, "Which store?")));
+        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+        assert_eq!(got.since, Err(Doubt::Place));
+    }
+
+    #[test]
+    fn a_second_message_in_a_turn_niwa_started_is_not_dropped() {
+        let rows = [
+            typed("P2", "niwa", json!("carry on")),
+            typed("P2", "owner", json!("no, SQLite")),
+        ];
+        assert_eq!(since_with(&rows, |_| Claim::Program), Err(Doubt::Origin));
     }
 
     #[test]
@@ -744,7 +1187,7 @@ mod tests {
     fn the_picks_turn_has_ended_unless_nothing_past_it_may_have_come() {
         let ended = |after: &[Value]| {
             let r = Record::new(&lines(after));
-            read(&r.0, "c", 1, |_| Origin::TypedLabel).unwrap().ended
+            read(&r.0, "c", 1, |_| Claim::Nobody).unwrap().ended
         };
         let own = json!({"type": "user", "turnPromptId": "P1",
                          "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}});
@@ -757,7 +1200,7 @@ mod tests {
             json!({"type": "user", "message": {"content": "x"}})
         ]));
         let r = Record::new(&format!("{}{{\"type\":\"us", lines(&[])));
-        assert!(read(&r.0, "c", 1, |_| Origin::TypedLabel).unwrap().ended);
+        assert!(read(&r.0, "c", 1, |_| Claim::Nobody).unwrap().ended);
     }
 
     #[test]
@@ -807,7 +1250,7 @@ mod tests {
     fn a_line_after_the_pick_that_cant_be_read_is_a_doubt() {
         let text = format!("not json\n{}{{\"type\":\"us", lines(&[]));
         let r = Record::new(&text);
-        let got = read(&r.0, "c", 1, |_| Origin::TypedLabel).unwrap();
+        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
         assert_eq!(got.since, Err(Doubt::Record));
     }
 
@@ -817,6 +1260,7 @@ mod tests {
             (0..n)
                 .map(|i| Typed {
                     id: format!("00000000-0000-4000-8000-{i:012}"),
+                    kind: None,
                     at: None,
                     text: "the owner's words".into(),
                 })
@@ -836,6 +1280,6 @@ mod tests {
     #[test]
     fn a_call_with_no_result_has_no_pick() {
         let r = Record::new(&format!("{}\n", ask("c", HEADER, "Which store?")));
-        assert!(read(&r.0, "c", 1, |_| Origin::TypedLabel).is_none());
+        assert!(read(&r.0, "c", 1, |_| Claim::Nobody).is_none());
     }
 }

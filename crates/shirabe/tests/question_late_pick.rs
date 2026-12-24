@@ -372,6 +372,119 @@ fn a_later_message_too_long_for_the_guard_or_naming_no_turn_ends_the_turn() {
     doubtful(&[nameless], says, "SOMEONES-WORDS");
 }
 
+/// niwa's record of this session: one entry of `kind`, dated a minute after
+/// the pick.
+fn ledger(s: &Standin, kind: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let root = s.root.join("ws");
+    std::fs::create_dir_all(root.join(".niwa")).unwrap();
+    std::fs::write(root.join(".niwa/workspace.toml"), "").unwrap();
+    let state = root.join(".niwa-launch/session-state");
+    std::fs::create_dir_all(&state).unwrap();
+    let at = now_ms() - AGO_MS + 60_000;
+    let mut entry = json!({"at": stamp(at), "kind": kind});
+    let mut schema = "niwa.session-state/v2";
+    if kind == "observe" {
+        entry["by"] = json!({"watcher": {"pid": 1, "host": "h", "start": stamp(at - 60_000)},
+                             "armed_by_user": "u"});
+        schema = "niwa.session-state/v1";
+    }
+    let body = json!({"schema": schema, "session_id": HID, "ledger": [entry]});
+    let p = state.join(format!("{HID}.json"));
+    std::fs::write(&p, body.to_string()).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+    state.display().to_string()
+}
+
+#[test]
+fn only_a_prompt_niwa_certainly_sent_is_left_out_of_the_owners_words() {
+    // Dated just after the ledger's entry.
+    let later = |mut e: Value| {
+        e["timestamp"] = json!(stamp(now_ms() - AGO_MS + 70_000));
+        e
+    };
+    let said = later(typed("P3", 3, "m3", "SOMEONES-WORDS"));
+    let with = |after: &[Value], kind: &str| {
+        let s = session(after);
+        let state = ledger(&s, kind);
+        let mut c = command(&s, "1", &[]);
+        let out = c.env("NIWA_SESSION_STATE_DIR", state).output().unwrap();
+        (s, out)
+    };
+    let (s, out) = with(&[said.clone()], "observe");
+    stored(&s, &out);
+    let unsure = |after: &[Value], kind: &str| {
+        let (s, out) = with(after, kind);
+        let msg = refused(&s, &out)["message"].to_string();
+        assert!(msg.contains("doesn't say who started"), "{msg}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("SOMEONES-WORDS"));
+    };
+    // The session was resumed and a message followed: niwa can't say whose,
+    // and it may be the owner taking the pick back.
+    unsure(&[said.clone()], "outside-resume");
+    // niwa's prompt may be the queued one, and the next turn the owner's.
+    let landed = later(queued("q1", "carry on", json!({"kind": "human"})));
+    unsure(&[landed, said], "observe");
+}
+
+#[test]
+fn an_entry_of_an_unlisted_type_is_read_like_a_later_message() {
+    let odd = |text: &str| json!({"type": "aside", "text": text});
+    let first = [notice("P3", 3), odd("no, use SQLite")];
+    let s = session(&first);
+    let e = refused(&s, &answer(&s, "1", &[]));
+    assert_eq!(e["typed_since"][0]["type"], json!("aside"), "{e}");
+    assert_eq!(e["typed_since"][0]["text"], json!("no, use SQLite"));
+    let id = e["typed_since"][0]["id"].as_str().unwrap().to_string();
+    assert!(
+        e["retry_command"].as_str().unwrap().contains(&id),
+        "the retry names it: {e}"
+    );
+    // A newer one is shown before the flag is taken.
+    let flag = ["--unrelated-through", id.as_str()];
+    record(&s, &[&first[..], &[odd("really")]].concat());
+    let e = refused(&s, &answer(&s, "1", &flag));
+    let new: Vec<bool> = listed(&e).into_iter().map(|(_, n)| n).collect();
+    assert_eq!(new, [false, true]);
+    // Named, it is stored beside the pick.
+    record(&s, &first);
+    let out = answer(&s, "1", &flag);
+    assert_eq!(stored(&s, &out)["typed_since_kept"]["kept"], json!(true));
+    let kept: Value =
+        serde_json::from_slice(&std::fs::read(s.data.join("context/manager").join(KEY)).unwrap())
+            .unwrap();
+    assert_eq!(kept["messages"][0]["type"], json!("aside"), "{kept}");
+    assert_eq!(kept["messages"][0]["text"], json!("no, use SQLite"));
+}
+
+#[test]
+fn a_pick_the_record_places_in_no_turn_is_refused_flag_or_not() {
+    let s = session(&[]);
+    let path = s
+        .root
+        .join(format!("account/.claude/projects/late-pick/{HID}.jsonl"));
+    let mut pick = picked("P2", 2, CALL);
+    for k in ["promptId", "turnPromptId", "turnPosition"] {
+        pick.as_object_mut().unwrap().remove(k);
+    }
+    let rows = [typed("P2", 2, "m2", "hello"), ask(CALL, QUESTION), pick];
+    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(path, text).unwrap();
+    for more in [&[][..], &["--unrelated-through", "m3"][..]] {
+        let e = refused(&s, &answer(&s, "1", more));
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("doesn't say which turn"), "{msg}");
+    }
+}
+
+#[test]
+fn a_repeat_of_the_question_in_the_picks_own_turn_replaces_the_pick() {
+    let s = session(&[ask("toolu_again", QUESTION), picked("P2", 2, "toolu_again")]);
+    let e = refused(&s, &answer(&s, "1", &[]));
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("a later prompt put"), "{msg}");
+}
+
 #[test]
 fn a_later_message_shaped_like_a_secret_is_refused_and_never_shown() {
     let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");

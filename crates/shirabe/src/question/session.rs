@@ -596,10 +596,10 @@ pub fn answer_verdict(
     let ledger = question_guard::ledger::from_process(harness_id().as_deref());
     let pick = record.and_then(|path| {
         let started_by = |turn: &str| match ledger {
-            question_guard::ledger::Ledger::Entries(_) => turn_in(path, turn).origin,
+            question_guard::ledger::Ledger::Entries(_) => turn_in(path, turn).claim,
             // No other ledger claims a turn, and reading each one takes a
             // pass over the whole record.
-            _ => question_guard::Origin::TypedLabel,
+            _ => question_guard::Claim::Nobody,
         };
         Some((path, late::read(path, call, position, started_by)?))
     });
@@ -613,6 +613,10 @@ pub fn answer_verdict(
     }
     match pick {
         Some((_, p)) if p.ended => p.since.map_err(NotAnswered::Doubt),
+        // The same question put again in the pick's own turn.
+        Some((_, p)) if p.since == Err(late::Doubt::AskedAgain) => {
+            Err(NotAnswered::Doubt(late::Doubt::AskedAgain))
+        }
         _ => Ok(Vec::new()),
     }
 }
@@ -1109,7 +1113,7 @@ mod tests {
         rows.extend(asks("P2", "call2"));
         let path = scratch(&rows);
         let turn = |call: &str| {
-            let p = late::read(&path, call, 1, |_| question_guard::Origin::TypedLabel);
+            let p = late::read(&path, call, 1, |_| question_guard::Claim::Nobody);
             p.map(|p| p.turn)
         };
         assert_eq!(turn("call1").as_deref(), Some("P1"));

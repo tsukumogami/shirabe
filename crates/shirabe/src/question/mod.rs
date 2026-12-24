@@ -5191,6 +5191,9 @@ fn cross_machine_key(
         Err(f) => return refuse(f.message),
     };
     let unknown = format!("which machine raised {identity}, and so whether an answer given here can be verified, can't be told");
+    // Asked here so its call spends READ_BUDGET: the seconds a printed retry
+    // is allowed count no other.
+    koto::deadline_offered();
     let read = match koto::outside(|| koto::fleet_read_within(OWNER, at, cap)) {
         Ok(r) => r,
         Err(r) if r.timed_out() && !unlisted_ok => {
