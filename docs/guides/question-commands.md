@@ -178,9 +178,9 @@ positionals after `--`.
 
 ## Where a command records when `--in` is left off
 
-`--in` is optional on every subcommand. Given, it always wins. Left off, the
-command works out a session from the harness session it runs in, named by
-`CLAUDE_CODE_SESSION_ID`:
+`--in` is optional on every subcommand but `ruling`. Given, it always wins.
+Left off, the command works out a session from the harness session it runs in,
+named by `CLAUDE_CODE_SESSION_ID`:
 
 1. The harness session's anchor is the newest `anchor-<harness id>` or
    `anchor-<harness id>-s<n>` that `koto session list` shows. `KOTO_ANCHOR`
@@ -1283,7 +1283,8 @@ It records only when all of this holds:
    name several units, and counts for each. A topic is matched in the case the
    table writes it, so `Alpha` doesn't name `alpha`. A `-`, `.`, `_`, `/` or
    `#` directly before a topic joins it into another word, so `-alpha` doesn't
-   name `alpha` and `- alpha` does.
+   name `alpha` and `- alpha` does. A `-`, `_` or `/` directly after it joins
+   too, so `alpha/beta` names neither. A URL starts with `https://github.com/`.
 3. The turn was typed after the unit's latest dispatch, so the message that
    asked for the work isn't taken for the word on what became of it. That time
    is the latest evidence at the session's `dispatch` state naming the topic. A
@@ -1292,21 +1293,23 @@ It records only when all of this holds:
    unit whose first dispatch isn't recorded yet reads the same way, so run the
    command only once the dispatch is recorded.
 
-An issue or pull request names a unit only when no other row of the Holdings
-table has it. When several units share an issue, its URL and its number are
+An issue or pull request names a unit only when the record shows no other row
+of the Holdings table with it. When several units share an issue, its URL and its number are
 refused for all of them, since only the topic says which one is meant. A bare
 `#<n>` is also refused when it is the number of different things in two rows,
 such as issues of two repositories. A number that one row alone has names that
 unit, even when it is both its issue's and its pull request's.
 
-A row's issue is the one its Unit cell gives (`#<n>` or `<owner>/<repo>#<n>`),
-or else the `issue` of that unit in the session's `coord/pick.json`. When some
-row's issue or pull request can't be established that way, a missing or
-unreadable `coord/pick.json` included, every bare `#<n>` is refused, since the
-number could be that row's too. An issue's URL or `<owner>/<repo>#<n>` has to
-match owner, repository and number, and is refused when this unit's own issue
-can't be established. The topic and the pull request's URL don't depend on
-that file. A pull request's cell is emptied once its merge is confirmed, and
+A row's issue is the one its Unit cell gives, `<owner>/<repo>#<n>`, or `#<n>`
+of the repository `coord/pick.json` in the session names as its `host`. For any
+other cell it's the `issue` that file gives the unit. When the file is missing
+or can't be read, a `#<n>` cell still gives its number but no repository, and a
+cell with no number gives no issue at all. While some row's issue number or
+pull request is unknown, every bare `#<n>` is refused, since it could be that
+row's too; a URL isn't. An issue's URL or `<owner>/<repo>#<n>` has to match
+owner, repository and number, and is refused when those of this unit's own
+issue aren't known. The topic, and the URL or `<owner>/<repo>#<n>` of the pull
+request, don't depend on that file. A pull request's cell is emptied once its merge is confirmed, and
 from then on its URL and number no longer name the unit.
 
 Refusals with exit 9, by `code` and `check`:
@@ -1319,12 +1322,12 @@ Refusals with exit 9, by `code` and `check`:
 | `no_person_turn` | `not-typed` | any other turn the record doesn't show the owner typed |
 | `no_person_turn` | `unattended` | the run reads unattended |
 | `no_person_turn` | `record` | the harness record or the turn's text can't be read |
-| `unit_not_named` | `names-no-unit` | the turn names no unit the session holds |
+| `unit_not_named` | `names-no-unit` | the turn names no unit the session holds, in a form listed above |
 | `unit_not_named` | `names-another-unit` | the turn names another unit and not this one |
 | `unit_not_named` | `number-shared` | the number given is an issue or pull request several units share, or different ones of theirs |
 | `unit_not_named` | `url-shared` | the URL given is of an issue or pull request several units share |
 | `unit_not_named` | `number-unsettled` | `#<n>`, and some row's issue or pull request can't be established |
-| `unit_not_named` | `issue-unsettled` | an issue's URL or `<owner>/<repo>#<n>`, and this unit's issue can't be established |
+| `unit_not_named` | `issue-unsettled` | an issue's URL or `<owner>/<repo>#<n>`, and the repository or number of this unit's issue isn't known |
 | `unit_not_named` | `no-holding` | the session holds no unit with that topic |
 | `unit_not_named` | `holdings` | the Holdings table can't be read, or lists the topic twice |
 | `not_after_dispatch` | `before-dispatch` | the turn isn't later than the unit's latest dispatch |

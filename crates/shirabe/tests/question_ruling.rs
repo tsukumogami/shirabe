@@ -412,6 +412,36 @@ fn a_number_only_this_unit_has_is_its_name_even_twice() {
 }
 
 #[test]
+fn a_url_ends_where_its_number_does() {
+    let (own, other) = (
+        "https://github.com/acme/app/issues/12",
+        "https://github.com/acme/app/issues/13",
+    );
+    for text in [
+        format!("{other},{own} are over"),
+        format!("{other};{own}"),
+        format!("[one]({other}),[two]({own})"),
+        format!("{other},alpha are over"),
+        "https://github.com/ACME/App/issues/12 is over".to_string(),
+    ] {
+        let c = Case::new(&text);
+        c.recorded(&c.rule());
+    }
+    // What a longer link holds is part of that link.
+    for text in [
+        format!("https://example.com/?u={other},alpha"),
+        format!("https://example.com/?u={own},x"),
+        format!("{other}?q=alpha"),
+        "https://example.com/a,alpha".to_string(),
+    ] {
+        let c = Case::new(&text);
+        let out = c.rule();
+        assert_eq!(out.status.code(), Some(9), "{text}");
+        assert!(c.s.writes().is_empty(), "{text}");
+    }
+}
+
+#[test]
 fn an_issue_several_units_share_names_none_of_them() {
     let mut rows = default_rows();
     rows[1]["unit"] = json!("Feature 1: the first");
@@ -524,7 +554,9 @@ fn a_number_is_refused_when_any_rows_issue_cannot_be_established() {
     rows[1]["unit"] = json!("Feature 9: unknown to the file");
     let mut cell = default_rows();
     cell[1]["pull_request"] = json!("soon");
-    for r in [rows, cell] {
+    let mut two_numbers = default_rows();
+    two_numbers[1]["pull_request"] = json!("[#50](https://github.com/acme/app/pull/51)");
+    for r in [rows, cell, two_numbers] {
         let c = Case::new("#12 is over");
         c.rows(&r);
         c.refused(&c.rule(), "number-unsettled");

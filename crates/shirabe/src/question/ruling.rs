@@ -422,15 +422,15 @@ impl NotNamed {
             ),
             NotNamed::IssueUnsettled => (
                 "issue-unsettled",
-                format!("the turn names an issue by its repository and number, and the record doesn't settle which issue {unit} has"),
+                format!("the turn names an issue by its repository and number, and the record doesn't settle both for the issue of {unit}"),
             ),
             NotNamed::Another => (
                 "names-another-unit",
-                format!("the turn the owner typed names another unit and not {unit}"),
+                format!("the turn the owner typed names another unit, and not {unit} in a form this command reads"),
             ),
             NotNamed::Nothing => (
                 "names-no-unit",
-                "the turn the owner typed names no unit the session's record holds".to_string(),
+                "the turn the owner typed names no unit of the session's record in a form this command reads".to_string(),
             ),
         };
         // Advise a URL only when it would be accepted, and only the topic when
@@ -472,9 +472,7 @@ fn shared_by(name: &Name, rows: &[Row]) -> String {
     let units = holders(name, rows).len();
     let held: Vec<&Ref> = rows.iter().flat_map(|r| r.held(name)).collect();
     if held.iter().any(|r| !r.same(held[0])) {
-        return format!(
-            "{name} is the number of different issues or pull requests, of {units} units"
-        );
+        return format!("{name} is the number of an issue or pull request of {units} units");
     }
     let pull = rows
         .iter()
@@ -575,7 +573,12 @@ fn mentions(text: &str) -> Mentions {
     static LINK: OnceLock<Regex> = OnceLock::new();
     static GITHUB: OnceLock<Regex> = OnceLock::new();
     static NUMBER: OnceLock<Regex> = OnceLock::new();
-    let link = re(&LINK, r"https?://\S+");
+    // A link runs to the next space, but an issue's or pull request's URL ends
+    // at the mark that sets it off, so what follows it is read too.
+    let link = re(
+        &LINK,
+        r#"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/[1-9][0-9]*[,;)\]>"'|]|https?://\S+"#,
+    );
     let github = re(
         &GITHUB,
         r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(issues|pull)/([1-9][0-9]*)",
