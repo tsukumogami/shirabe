@@ -14,6 +14,7 @@ import sys
 
 META = " \t\n;&|()<>"
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
+# Words after which the next word is still at a command's start.
 OPENERS = {"then", "do", "else", "if", "elif", "while", "until", "!", "{", "time"}
 SHEBANG = re.compile(r"#!.*\b(ba|da|k)?sh\b")
 HUNK = re.compile(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -34,8 +35,8 @@ class Reader:
     def at(self, i, s):
         return self.t.startswith(s, i)
 
-    # commands: the text from i to the closing `)` or backtick (end), or the
-    # end of the file.
+    # commands: past the commands from i to the `)` that closes them, when end
+    # is ")", or to the end of the file, when it is None.
     def commands(self, i, end):
         t = self.t
         start = True        # at a command's first word
@@ -55,8 +56,6 @@ class Reader:
             elif c == "#":
                 j = t.find("\n", i)
                 i = self.n if j < 0 else j
-            elif c == "`" and end == "`":
-                return i + 1
             elif c == ")":
                 i += 1
                 if cases and cases[-1][0] == "pattern" and cases[-1][1] == depth:
@@ -95,7 +94,7 @@ class Reader:
                 else:
                     redirect = "" if test else m.group()
             else:
-                j = self.word(i, end)
+                j = self.word(i)
                 w = t[i:j]
                 state = cases[-1][0] if cases else ""
                 if redirect:
@@ -135,7 +134,7 @@ class Reader:
         return i
 
     # word: the index after the word that starts at i.
-    def word(self, i, end):
+    def word(self, i):
         t, first = self.t, i
         while i < self.n:
             c = t[i]
@@ -143,7 +142,7 @@ class Reader:
                 i = self.commands(i + 1, ")")   # a=( ... )
             elif c in "<>" and self.at(i + 1, "(") and i == first:
                 i = self.commands(i + 2, ")")
-            elif c in META or (c == "`" and end == "`"):
+            elif c in META:
                 return max(i, first + 1)
             else:
                 i = self.piece(i)
@@ -234,7 +233,7 @@ class Reader:
     def bodies(self, i):
         pending, self.heredocs = self.heredocs, []
         for name, tabs, live in pending:
-            k = i if live else self.n
+            k = i if live else self.n   # a quoted delimiter: nothing to read
             while i < self.n:
                 j = self.t.find("\n", i)
                 j = self.n if j < 0 else j
@@ -267,7 +266,7 @@ class Reader:
                 i += 2
                 continue
             if c == "$" and self.at(i + 1, "{") and quoted != "'":
-                level += not quoted
+                level += not quoted     # its "}" is text inside quotes
                 i += 2
                 continue
             if quoted:
@@ -308,6 +307,8 @@ class Reader:
                 i += 1
         return sorted(found)
 
+    # in_string: every bash splits a pair outside double quotes, or inside
+    # backticks, so only one in a string is 3.2's alone.
     def in_string(self, i, first):
         return any(first <= a < i < b for a, b in self.dquoted) \
             and not any(a <= i < b for a, b in self.ticks)
