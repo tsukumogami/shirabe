@@ -4,10 +4,11 @@
 #
 # work-on.md's ci_passing gate runs this first. It waits on the relevant set
 # rather than on every check: the hosted twins of the commands the change
-# selects and the map's always_required list, read from the merge-base's
-# verification map and again from the current default branch's on every
-# read (run-verification.sh --relevant, which keeps the union and records it
-# as the koto key relevant_checks.txt).
+# selects, less those that can't report at the head, and the map's
+# always_required list, read from the merge-base's verification map and again
+# from the current default branch's on every read (run-verification.sh
+# --relevant, which says which twins it leaves out, keeps the union and
+# records it as the koto key relevant_checks.txt).
 #
 # Usage: ci-relevant.sh --session <s> [--ci-wait <all|>] [<pr>]
 #

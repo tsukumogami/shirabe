@@ -1003,3 +1003,17 @@ fn a_raise_still_refuses_a_dispatcher_koto_does_not_hold() {
     assert_eq!(out.status.code(), Some(1));
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
+
+#[test]
+fn a_question_that_says_what_it_asks_for_passes_up_as_any_other() {
+    for to in [&[][..], &["--to", "person:owner"][..]] {
+        same_with_declared_keys(|stored| {
+            let s = setup(&att("000000000001", "manager", "undecided", Q), "decision");
+            s.attach_content(Q, stored);
+            let mut args = vec!["--ground", "changes-scope", "--attempt", "000000000001"];
+            args.extend_from_slice(to);
+            let out = pass_up(&s, &args).output().unwrap();
+            (out, s.writes())
+        });
+    }
+}

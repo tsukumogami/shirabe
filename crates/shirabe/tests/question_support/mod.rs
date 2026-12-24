@@ -237,3 +237,55 @@ pub fn stored_of(v: &Value) -> Vec<u8> {
 pub fn good() -> Value {
     serde_json::from_slice(&std::fs::read(fixture("good.json")).unwrap()).unwrap()
 }
+
+/// The keys that say what a question asks for, each as its stored form has
+/// it, in the stored order.
+pub const DECLARED_KEYS: [(&str, &str); 4] = [
+    ("asks", r#""merge""#),
+    (
+        "matter",
+        r#"{"kind":"denied-step","states":"The *host* refused the merge.","refusal":"merge denied: *owner* only"}"#,
+    ),
+    ("checks", r#""read""#),
+    ("unit", r#""cache-store""#),
+];
+
+/// Stored content with `keys` written after every key it has. `raise` takes
+/// none of them yet, so the bytes are made by hand.
+pub fn stored_with(stored: &[u8], keys: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = stored.to_vec();
+    assert_eq!(out.pop(), Some(b'}'));
+    for (k, v) in keys {
+        out.extend_from_slice(format!(",\"{k}\":{v}").as_bytes());
+    }
+    out.push(b'}');
+    out
+}
+
+impl Standin {
+    /// Give a question whose history is served already the stored content
+    /// `stored`, and its packet.
+    pub fn attach_content(&self, identity: &str, stored: &[u8]) {
+        let key = identity.replace('/', "_");
+        self.write(&format!("content/{key}"), stored);
+        let path = self.data.join("history").join(&key);
+        let mut h: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        h["question"]["packet"] = Value::String(packet(stored));
+        h["question"]["content_stored"] = Value::Bool(true);
+        self.write(&format!("history/{key}"), h.to_string());
+    }
+}
+
+/// Run `act` on a question with no such key and on the same question with
+/// all four, and require the same exit, output and koto writes of both.
+/// `act` serves its question with the stored content it is given.
+pub fn same_with_declared_keys(act: impl Fn(&[u8]) -> (std::process::Output, Vec<String>)) {
+    let plain = stored_of(&good());
+    let (want, want_writes) = act(&plain);
+    let (got, got_writes) = act(&stored_with(&plain, &DECLARED_KEYS));
+    assert!(want.status.success(), "{want:?}");
+    assert!(!want_writes.is_empty(), "nothing was written");
+    assert_eq!(got.status.code(), want.status.code(), "{got:?}");
+    assert_eq!(json(&got.stdout), json(&want.stdout));
+    assert_eq!(got_writes, want_writes);
+}

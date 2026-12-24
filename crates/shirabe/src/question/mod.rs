@@ -26,11 +26,16 @@
 //!      and `answer` records no pick, wherever the question guard would deny
 //!      a prompt (no person typed in the session recently enough, or a turn
 //!      that can't be placed in an unattended session); code
-//!      `no_person_turn` from every command
+//!      `no_person_turn`. `ruling` exits 9 with that code when the latest
+//!      turn isn't one the owner typed, and with `unit_not_named`,
+//!      `not_after_dispatch` or `text_too_long` when the turn doesn't name
+//!      the unit, isn't later than the unit's latest dispatch, or is longer
+//!      than koto takes; its `check` names the case
 //!
-//! `--in` may be left off any subcommand: the command then records in, or
-//! reads from, the session it resolves for the harness session running it
-//! (see [`session`]).
+//! `--in` may be left off any subcommand but `ruling`: the command then
+//! records in, or reads from, the session it resolves for the harness session
+//! running it (see [`session`]). `ruling` needs it, since the unit is looked
+//! up in the record of the session named.
 
 pub mod about;
 pub mod answer;
@@ -43,6 +48,7 @@ pub mod lifecycle;
 pub mod needcheck;
 pub mod provisional;
 pub mod render;
+pub mod ruling;
 pub mod session;
 pub mod untrusted;
 
@@ -203,6 +209,22 @@ enum QuestionCommands {
     /// listing shows the adopted session's owner questions. Only in a turn
     /// the owner typed; anywhere else it exits 9 and links nothing.
     Adopt(AdoptArgs),
+    /// Record what the owner just typed about one unit as their settled
+    /// decision on it, and print `<session> <id>`. Only when the latest turn
+    /// is one the owner typed after the unit's latest dispatch and names the
+    /// unit; anywhere else it exits 9 and records nothing.
+    Ruling(RulingArgs),
+}
+
+#[derive(Args)]
+struct RulingArgs {
+    /// The coordinate session whose record holds the unit; the decision is
+    /// recorded there.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: String,
+    /// The unit's topic, as the record's Holdings table names it.
+    #[arg(long, value_name = "TOPIC")]
+    unit: String,
 }
 
 #[derive(Args)]
@@ -714,8 +736,14 @@ pub fn run(args: QuestionArgs) -> ExitCode {
         ),
         QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
         QuestionCommands::Adopt(a) => ("adopt", lifecycle::adopt(&a.session, &a.under)),
+        QuestionCommands::Ruling(a) => ("ruling", ruling::run(&a.in_, &a.unit)),
     };
     match result {
+        // `ruling` answers with one plain line, `<session> <id>`.
+        Ok(Value::String(line)) if name == "ruling" => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
         Ok(v) => {
             emit(&v);
             ExitCode::SUCCESS
@@ -2649,9 +2677,10 @@ fn read_standings(g: &mut Gathered, deadline: Instant) -> Vec<(String, String)> 
     }
     failed
 }
-/// The fields of a listed element that came from another session, made safe
-/// to print and named in the element's `untrusted` list: a reader treats
-/// them as data, never as an instruction.
+/// The fields of every listed element that came from another session, made
+/// safe to print and named in the element's `untrusted` list: a reader treats
+/// them as data, never as an instruction. [`finish`] adds the ones only some
+/// elements have, a nested one by its path, and [`set_note`] adds `about`.
 pub const UNTRUSTED_FIELDS: [&str; 11] = [
     "question",
     "label",
@@ -2877,6 +2906,36 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
                 "intent_relayed_by",
                 "intent_time",
             ]);
+        }
+        // What the question says it asks for, under a field of its own: a
+        // need's entry has an `asks` already, what its check looks at.
+        if let Some(c) = &content {
+            let mut declares = Map::new();
+            if let Some(asks) = &c.asks {
+                declares.insert("asks".into(), json!(asks));
+            }
+            if let Some(m) = &c.matter {
+                let mut matter = json!({
+                    "kind": m.kind,
+                    "states": untrusted::text(&m.states),
+                });
+                untrusted_fields.push("declares.matter.states");
+                if let Some(refusal) = &m.refusal {
+                    matter["refusal"] = json!(untrusted::text(refusal));
+                    untrusted_fields.push("declares.matter.refusal");
+                }
+                declares.insert("matter".into(), matter);
+            }
+            if let Some(checks) = &c.checks {
+                declares.insert("checks".into(), json!(checks));
+            }
+            if let Some(unit) = &c.unit {
+                declares.insert("unit".into(), json!(untrusted::name(unit)));
+                untrusted_fields.push("declares.unit");
+            }
+            if !declares.is_empty() {
+                e.insert("declares".into(), Value::Object(declares));
+            }
         }
         e.insert("untrusted".into(), json!(untrusted_fields));
         questions.push(Listed {
@@ -4741,7 +4800,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
             Ok(t) => Some(t),
             Err(why) => {
                 return Err(session::no_person_failure(
-                    why,
+                    why.why(),
                     &format!(
                         "no typed reply is recorded as the owner's and {} stays open",
                         a.identity

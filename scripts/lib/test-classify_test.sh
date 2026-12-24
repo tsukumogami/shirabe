@@ -16,6 +16,9 @@
 # After a merge of main, the unit's rows leave out main's tests, also when the
 # base is a commit only on the branch; a test both sides edited and a revert to
 # main's content stay.
+# Names with spaces, quotes, glob characters, a backslash and a non-ASCII
+# letter; a diff whose two lists don't agree is no answer; each git call
+# test_classify_unit makes failing in turn leaves every row or exit 2.
 #
 # Usage: bash scripts/lib/test-classify_test.sh
 set -uo pipefail
@@ -233,6 +236,113 @@ SB_WANT=$(printf 'edited\ttests/both_test.sh\t%s\nedited\ttests/own_test.sh\t%s\
     "$(git rev-parse "$SB_HEAD:tests/both_test.sh")" "$(git rev-parse "$SB_HEAD:tests/own_test.sh")" \
     "$(git rev-parse "$SB_HEAD:tests/revert_test.sh")")
 eq "a merge of main onto a branch-only base: the unit's own edit, a test both sides edited and a revert to main's content stay" "$SB_WANT" "$SU"
+cd "$R" || exit 1
+
+# Unusual names, each edited, each with its own digest: the two lists of one
+# diff are read side by side, so a name read wrong would shift the rows after.
+N="$W/names"
+mkdir -p "$N/tests"
+cd "$N" || exit 1
+git init -q -b main .
+git config user.email t@example.com
+git config user.name t
+NAMES=("tests/a space_test.sh" "tests/a'quote\"_test.sh" 'tests/[a]*?_test.sh' 'tests/back\slash_test.sh' "tests/caf$(printf '\303\251')_test.sh" "tests/z_test.sh")
+for f in "${NAMES[@]}"; do printf '%s\nsecond\n' "$f" > "$f"; done
+printf 'g1\ng2\n' > "tests/gone one_test.sh"
+printf 'v1\nv2\nv3\nv4\n' > "tests/move one_test.sh"
+printf 'b\000one' > "tests/bin one_test.sh"
+git add -A
+git commit -q -m base
+N_BASE=$(git rev-parse HEAD)
+for f in "${NAMES[@]}"; do printf '%s\n' "$f" > "$f"; done
+printf 'b\000two' > "tests/bin one_test.sh"
+git rm -q "tests/gone one_test.sh"
+git mv "tests/move one_test.sh" "tests/moved one_test.sh"
+git add -A
+git commit -q -m change
+N_HEAD=$(git rev-parse HEAD)
+NU=$(test_classify_unit "$N_BASE" "$N_HEAD" "$RULES")
+N_WRONG=""
+for f in "${NAMES[@]}"; do
+    grep -qxF -- "edited	$f	$(git rev-parse "$N_HEAD:$f")" <<< "$NU" || N_WRONG="$N_WRONG [$f]"
+done
+eq "a space, quotes, glob characters, a backslash and a non-ASCII name: each edited, with its own digest" "" "$N_WRONG"
+eq "beside them, the binary and the deleted test are edited and the renamed one unchanged" \
+    "edited	tests/bin one_test.sh	$(git rev-parse "$N_HEAD:tests/bin one_test.sh")
+edited	tests/gone one_test.sh	deleted
+unchanged	tests/moved one_test.sh	$(git rev-parse "$N_HEAD:tests/moved one_test.sh")" "$(printf '%s\n' "$NU" | grep ' one_test.sh')"
+eq "one row per test" 9 "$(printf '%s\n' "$NU" | grep -c .)"
+command -v jq >/dev/null 2>&1 && {
+    jq -n --arg p 'tests/back\slash_test.sh' '{red: {tests: [{path: $p, blob: "0"}, {path: "tests/gone one_test.sh", blob: "0"}, {path: "tests/never_test.sh", blob: "0"}]}}' > "$W/names.json"
+    eq "a red's test with a backslash in its name is listed once" 1 \
+        "$(test_classify_unit "$N_BASE" "$N_HEAD" "$RULES" "$W/names.json" | grep -cF 'back\slash_test.sh')"
+    eq "a red's tests the head doesn't have read as deleted" "tests/gone one_test.sh	deleted
+tests/never_test.sh	deleted" "$(test_classify_red_changed "$N_HEAD" "$W/names.json" | grep -v slash)"
+}
+
+# The two lists of a diff must agree: a path only one has, or a record cut
+# short, is no answer rather than a test with no changed line.
+Z=0000000000000000000000000000000000000000
+printf ':100644 100644 %s %s M\0tests/a_test.sh\0:100644 100644 %s %s M\0tests/b_test.sh\0' "$Z" "$Z" "$Z" "$Z" > "$W/raw2"
+printf ':100644 100644 %s %s M\0tests/a_test.sh\0' "$Z" "$Z" > "$W/raw1"
+printf '1\t1\ttests/a_test.sh\0001\t1\ttests/b_test.sh\000' > "$W/num2"
+printf '1\t1\ttests/a_test.sh\000' > "$W/num1"
+printf '1\t1\ttests/b_test.sh\0001\t1\ttests/a_test.sh\000' > "$W/num_swapped"
+printf '1\t1\ttests/a_test.sh\0001\t1\ttests/b_t' > "$W/num_cut"
+GLOBS=$(awk -F '\t' '$1 == "class" && $2 == "test" { print $3 }' "$RULES")
+_tc_rows "$W/raw2" "$W/num2" "$GLOBS" >/dev/null
+eq "two lists of the same paths are read" 0 $?
+for pair in "raw2 num1" "raw1 num2" "raw2 num_swapped" "raw2 num_cut"; do
+    # shellcheck disable=SC2086
+    set -- $pair
+    _tc_rows "$W/$1" "$W/$2" "$GLOBS" >/dev/null
+    eq "lists that don't agree ($pair) are no answer" 1 $?
+done
+
+# A git call that fails. Each call test_classify_unit makes is failed in turn,
+# by a shell function in git's place: the answer is every row there was, or
+# exit 2 with nothing printed. The unit is the shared branch's, which reads the
+# default branch's side too, with a red's record.
+cd "$SB" || exit 1
+printf '{"red":{"tests":[{"path":"tests/own_test.sh","blob":"0"},{"path":"tests/gone_test.sh","blob":"0"}]}}\n' > "$W/fail.json"
+# failing_unit <k>: the unit's rows with the k-th git call failing, 0 for none.
+failing_unit() {
+    : > "$W/calls"
+    (
+        git() {
+            local n=0
+            printf '%s\n' "$*" >> "$W/calls"
+            while read -r _; do n=$((n + 1)); done < "$W/calls"
+            [ "$n" != "$FAIL_AT" ] || return 128
+            command git "$@"
+        }
+        FAIL_AT=$1
+        test_classify_unit "$SB_BASE" "$SB_HEAD" "$RULES" "$W/fail.json" 2>/dev/null
+    )
+}
+if command -v jq >/dev/null 2>&1; then
+    GOOD=$(failing_unit 0)
+    CALLS=$(wc -l < "$W/calls" | tr -d ' ')
+    eq "with no call failing, the three edits and the red's deleted test" 4 "$(printf '%s\n' "$GOOD" | grep -c '^edited')"
+    k=0 WRONG="" STOPPED=0
+    while [ "$k" -lt "$CALLS" ]; do
+        k=$((k + 1))
+        GOT=$(failing_unit "$k")
+        rc=$?
+        if [ "$rc" = 2 ]; then
+            STOPPED=$((STOPPED + 1))
+            [ -z "$GOT" ] || WRONG="$WRONG; call $k exits 2 and prints rows"
+            continue
+        fi
+        [ "$rc" = 0 ] || WRONG="$WRONG; call $k exits $rc"
+        while IFS= read -r line; do
+            grep -qxF -- "$line" <<< "$GOT" || WRONG="$WRONG; call $k lost [$line]"
+        done <<< "$GOOD"
+    done
+    eq "each of the unit's $CALLS git calls failing: every row, or exit 2 and none" "" "$WRONG"
+    [ "$STOPPED" -ge 5 ] && ok "the calls that carry the answer stop it ($STOPPED of $CALLS)" \
+        || bad "the calls that carry the answer stop it" "$STOPPED of $CALLS exit 2"
+fi
 cd "$R" || exit 1
 
 echo

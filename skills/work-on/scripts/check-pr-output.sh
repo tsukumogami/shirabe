@@ -219,7 +219,7 @@
 #   --no-verification-record
 #       For an auto run whose plan resolved none (run-verification.sh --plan,
 #       exit 3): a repository with no verification map, no pull-request
-#       workflow that reaches the change and no test entry point, so nothing
+#       workflow known to reach the change and no test entry point, so nothing
 #       verified the change. pr_creation holds until the body says so: a
 #       whole line `No verification: <why>`, with more than spaces after the
 #       colon. Read under either workflow-content setting, as the re-run lines
@@ -751,7 +751,7 @@ check_deferral_record() {
 
 # --no-verification-record: the line a pull request carries when nothing
 # verified its change, because its repository has no verification map, no
-# pull-request workflow that reaches the change and no test entry point
+# pull-request workflow known to reach the change and no test entry point
 # (run-verification.sh --plan resolved none). The body must have a whole line
 # `No verification: <why>`, with more than spaces after the colon. It is read
 # whatever the workflow-content setting: like a re-run line, it says what was
@@ -769,7 +769,7 @@ check_no_verification_record() {
     # CRLF and lone CRs become newlines, as --deferral-record reads them.
     jq -j '.body | gsub("\r\n?"; "\n")' "$WORK/pr.json" > "$WORK/body.md"
     if ! grep -Eq '^No verification:[[:space:]]*[^[:space:]]' "$WORK/body.md"; then
-        echo "check-pr-output: the PR body has no line saying the change was not verified: add one starting \`No verification: \` that says the repository has no verification map, no pull-request workflow that reaches the change and no test entry point, with gh pr edit" >&2
+        echo "check-pr-output: the PR body has no line saying the change was not verified: add one starting \`No verification: \` that says the repository has no verification map, no pull-request workflow known to reach the change and no test entry point, with gh pr edit" >&2
         exit 1
     fi
     echo "check-pr-output: the PR body says nothing verified the change" >&2

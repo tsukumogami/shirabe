@@ -949,19 +949,19 @@ pub fn carried_to(session: &str) -> Option<String> {
 /// [`carried_to`], with a read that fails an error rather than no carry. A
 /// key naming a run koto answers it doesn't hold still names no successor.
 pub fn carried_to_read(session: &str) -> Result<Option<String>, Refused> {
-    let Some(to) = context_name(session, CARRIED_BY)? else {
+    let Some(to) = context_text(session, CARRIED_BY)? else {
         return Ok(None);
     };
-    let back = match context_name(&to, "coord/predecessor") {
+    let back = match context_text(&to, "coord/predecessor") {
         Err(r) if r.not_found() => None,
         read => read?,
     };
     Ok((back.as_deref() == Some(session)).then_some(to))
 }
 
-/// The name `session`'s context key `key` holds; `None` when koto lists no
-/// such key, or it is empty.
-fn context_name(session: &str, key: &str) -> Result<Option<String>, Refused> {
+/// The text `session`'s context key `key` holds, trimmed; `None` when koto
+/// lists no such key, or it is empty.
+pub fn context_text(session: &str, key: &str) -> Result<Option<String>, Refused> {
     let list = ["context", "list", "--", session];
     let keys = run(&list)?;
     let Some(keys) = keys
@@ -979,8 +979,8 @@ fn context_name(session: &str, key: &str) -> Result<Option<String>, Refused> {
         return Ok(None);
     }
     let raw = run_raw(&["context", "get", "--", session, key])?;
-    let name = String::from_utf8_lossy(&raw).trim().to_string();
-    Ok((!name.is_empty()).then_some(name))
+    let text = String::from_utf8_lossy(&raw).trim().to_string();
+    Ok((!text.is_empty()).then_some(text))
 }
 
 /// The run `session` was carried from: the run its `coord/predecessor` key
