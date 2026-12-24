@@ -97,7 +97,8 @@ EOF
 # error; $WW/ghrefuse refuses the check-runs route as a token GitHub won't
 # let read checks is refused (HTTP 403, no rate limit), the pull request
 # route still answering; $WW/runs.body and $WW/status.body are the whole body
-# of that route's answer, in place of the fixture's.
+# of that route's answer, in place of the fixture's, $WW/runs.only naming the
+# one head it is for.
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-} ${2:-} ${3:-}" = "api --method GET" ] || { echo "gh stub: unexpected: $*" >&2; exit 9; }
@@ -143,8 +144,9 @@ case "$route" in
         printf '%s\n' "$body" | pages ;;
     repos/*/commits/*/check-runs\?*)
         [ -e "$WW/ghrefuse" ] && { echo "gh: Resource not accessible by personal access token secret-body-text (HTTP 403)" >&2; exit 1; }
-        [ -e "$WW/runs.body" ] && { head_ "200 OK"; cat "$WW/runs.body"; exit 0; }
         r=${route#repos/}; r=${r%/commits/*}; h=${route#*/commits/}; h=${h%%/*}
+        [ -e "$WW/runs.body" ] && [ "$(cat "$WW/runs.only" 2>/dev/null || echo "$h")" = "$h" ] \
+            && { head_ "200 OK"; cat "$WW/runs.body"; exit 0; }
         # $WW/paged answers one page per check run, as --paginate prints them,
         # each page giving the whole count.
         jq -c --arg r "$r" --arg h "$h" --argjson paged "$([ -e "$WW/paged" ] && echo true || echo false)" '
@@ -449,8 +451,8 @@ eq "refusals that name no time are counted in a row, past one good read" "0 caus
 GAPS=$(grep '/pulls/' "$WW/gh.calls" | awk 'NR > 1 { printf "%s%d", s, $1 - a; s = " " } { a = $1 }')
 awk -v g="$GAPS" 'BEGIN { n = split(g, a, " "); exit !(n == 3 && a[1] >= 2 && a[2] >= 4 && a[3] < a[2]) }' \
     && ok "  ... each wait longer than the last, and the good read back at the pace (gaps of $GAPS)" || bad "  ... each wait longer than the last" "$GAPS"
-LEFT=$(($(field until) - $(date +%s)))
-[ "$LEFT" -ge 1 ] && ok "  ... the third still waiting at the bound (${LEFT}s left of 8)" || bad "  ... the third still waiting at the bound" "${LEFT}s left"
+THIRD=$(($(field until) - $(tail -n 1 "$WW/gh.calls" | cut -d' ' -f1)))
+[ "$THIRD" -ge 8 ] && [ "$THIRD" -le 10 ] && ok "  ... the third longer again (${THIRD}s)" || bad "  ... the third longer again" "${THIRD}s"
 kept '{"read_at": -4000, "refusals": 5, "until": -3000}'
 rm -f "$WW/ghfail.turns" "$WW/gh.calls"
 READ=60 watch --bound-secs 8
@@ -505,6 +507,20 @@ echo "Retry-After: 900" > "$WW/ghfail"; echo "repos/acme/widgets/pulls/12" > "$W
 watch --bound-secs 6
 eq "  ... a used-up quota met after a refusal is kept, though the line is the refusal's" "0 cause=checks-error unit=alpha 1" \
     "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2) $(field refusals)"
+fresh "$TWO"
+pr "acme/widgets#11" OPEN "$SHA_HEAD" "$RUNNING"
+pr "acme/widgets#12" OPEN "$SHA_OTHER" "$RUNNING"
+echo "Retry-After: 900" > "$WW/ghfail"; echo "repos/acme/widgets/pulls/12" > "$WW/ghfail.only"
+READ=60 watch --bound-secs 8
+[ "$(field refusals)" = 1 ] && [ "$(field good_at)" -gt 0 ] && ok "  ... and one read before a used-up quota was met makes it a good read" \
+    || bad "  ... and one read before a used-up quota was met makes it a good read" "$(cat "$KEPT" 2>&1)"
+fresh "$TWO"
+pr "acme/widgets#11" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z)"
+echo '{"total_count":3,"check_runs":[]}' > "$WW/runs.body"; echo "$SHA_HEAD" > "$WW/runs.only"
+READ=60 watch --bound-secs 8
+eq "a pull request whose answer is cut short doesn't hold back the other's finish either" \
+    "0 cause=checks unit=beta" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 
 echo "== ten pull requests, one read inside the bound =="
 TEN=$(for i in 0 1 2 3 4 5 6 7 8 9; do holding "w$i" "{\"unit\": \"Feature 1$i\", \"pull_request\": \"[#2$i](https://github.com/acme/widgets/pull/2$i)\"}"; done | jq -sc .)

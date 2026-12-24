@@ -77,8 +77,8 @@
 # the interval, if that is longer). A good read goes back to the paced
 # interval but doesn't end the row: that takes half an hour with no refusal
 # after the last wait ended. Standard error says until when nothing is read
-# and at what time the last good read was, one that read at least one pull
-# request's checks; the refused read is no result for any pull request.
+# and at what time the last good read was, one in which GitHub answered for at
+# least one pull request; the refused read is no result for any pull request.
 #
 # The two caps are there because GitHub's quota is hourly: a time further off
 # than two hours is taken for a wrong one, and half an hour is often enough to
@@ -87,20 +87,22 @@
 # Either kind of failed read, lasting to the bound, ends the wait with
 # cause=bound.
 #
-# What one arming leaves the next. The time of the last read, failed or not
-# (a used-up quota's sets the time nothing is read before instead, never
-# sooner than the pace), that of the last good one, the refusals in a row and
-# the time nothing is read before are kept in wait-watch/<session>.json under this host's shirabe
-# state directory (SHIRABE_STATE_DIR, else
+# What one arming leaves the next. The time of the last read, failed or not (a
+# used-up quota's sets the time nothing is read before instead, never sooner
+# than the pace), that of the last good one, the refusals in a row and the
+# time nothing is read before are kept in wait-watch/<session>.json under this
+# host's shirabe state directory (SHIRABE_STATE_DIR, else
 # ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe), so a watcher armed again
 # after a wake keeps to the pace and to a refusal. A read that ends the wait
 # with a line isn't kept: the next watcher reads at once, so another pull
-# request's finish isn't held back. A file that is missing, can't be read or
-# names a time that can't be right is passed over, which costs one early read;
-# one that can't be written is a message on standard error. The longer
-# interval after a 5xx or a network failure isn't kept: the next watcher reads
-# one paced interval after the failed read. Nothing removes the file when the
-# run ends: it is one short line a run, and safe to delete.
+# request's finish isn't held back. The exception is a checks-error line from
+# a read that met a used-up quota as well: that refusal is kept and waited
+# out. A file that is missing, can't be read or names a time that can't be
+# right is passed over, which costs one early read; one that can't be written
+# is a message on standard error. The longer interval after a 5xx or a network
+# failure isn't kept: the next watcher reads one paced interval after the
+# failed read. Nothing removes the file when the run ends: it is one short
+# line a run, and safe to delete.
 #
 # A refusal of the token (HTTP 401, 404, a 403 that is no used-up quota, any
 # other 4xx) won't clear by waiting, so it is never silent: the watcher exits
@@ -490,10 +492,10 @@ say_refused() {
 # read_checks: one read over the tracked pull requests (checks-read.sh's
 # cr_read for each). Returns 1 on a failure a later read may get past (the
 # caller backs off) and 3 on a used-up quota, which it has counted and kept;
-# emits a new finish, or else a new refusal; else returns 0, setting GOOD_AT
-# when it read any pull request: one that only met refusals isn't a good read.
+# emits a new finish, or else a new refusal; else returns 0. GOOD_AT is set for
+# each pull request read, so a read that only met refusals isn't a good one.
 read_checks() {
-    local topic repo num state head fin result latest sig rc err= good=
+    local topic repo num state head fin result latest sig rc err= short=
     # wait/checks_seen is read again for each GitHub read, never carried from
     # an earlier one: checks_facts may record a finish while this watcher runs
     # (a re-armed watcher racing the manager's tick), and a stale copy would
@@ -503,7 +505,7 @@ read_checks() {
         [ -n "$topic" ] || continue
         cr_read "$repo" "$num" "$T"; rc=$?
         case $rc in
-            0) good=1 ;;
+            0) GOOD_AT=$(date +%s) ;;
             2) echo "$PROG: GitHub refused the read of $repo#$num's checks ($CR_DETAIL)" >&2
                sig="$repo#$num ${CR_HEAD:-none} error refused"
                seen "$sig" && continue
@@ -515,6 +517,9 @@ read_checks() {
                    return 3
                fi
                echo "$PROG: the GitHub read failed ($CR_DETAIL)" >&2
+               # A cut-short answer is about this pull request alone, and may
+               # stay that way, so the ones after it are still read.
+               [ "$CR_DETAIL" != shape ] || { short=1; continue; }
                [ -z "$err" ] || break
                return 1 ;;
         esac
@@ -532,8 +537,7 @@ $err
 EOF
         emit checks-error "$topic" "https://github.com/$repo/pull/$num" "$head" "$CR_DETAIL"
     fi
-    [ -z "$good" ] || GOOD_AT=$(date +%s)
-    return 0
+    [ -z "$short" ]
 }
 
 START=$SECONDS

@@ -651,10 +651,10 @@ runs and its head's combined status), the same read `checks_facts` makes.
 That is three requests a pull request, read once every five minutes for up
 to ten pull requests and five minutes more per further ten: at most 360
 requests an hour, plus one early read after each checks or checks-error line,
-since the next watcher reads at once; one armed after any other line keeps
-the pace of the one before. A pull request linked while a watcher runs is
-found at its ten-minute re-read of Holdings, so its first read can take about
-15 minutes. `WAIT_WATCH_READ_SECS`, in seconds and in the environment of every
+since the next watcher reads at once unless a used-up quota is being waited
+out; one armed after any other line keeps the pace of the one before. A pull
+request linked while a watcher runs is found at its ten-minute re-read of
+Holdings, so its first read can take about 15 minutes. `WAIT_WATCH_READ_SECS`, in seconds and in the environment of every
 arming, sets another pace; the `arm:` line carries it when it is set.
 Only GitHub waits for it; a ring is heard at once. Two sessions read a
 pull request's checks: its worker, at `/work-on`'s own pace, while it brings

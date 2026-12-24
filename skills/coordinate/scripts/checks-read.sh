@@ -82,8 +82,8 @@ RE_CHECKS_DETAIL='^(gh-exit-([0-9]{1,3}|x)(,http-[0-9]{3})?|pattern)$'
 # With --include gh prints each page's status line and headers, an empty line,
 # then the page and a newline, so the next page's status line starts a line of
 # its own. A JSON answer has no raw newline inside a string, so a line
-# starting `HTTP/` outside the headers can only be that. A split that fails (a
-# full disk) is a failed call with no exit status of gh's, whatever gh said.
+# starting `HTTP/` outside the headers can only be that. When gh answered and
+# the split fails (a full disk), the call failed with no exit status of gh's.
 cr_gh() {
     local out=$1 rc
     shift
