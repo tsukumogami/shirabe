@@ -11,8 +11,9 @@
 #
 # Every case runs the script against a stub gh that logs each call and
 # answers from a case's fixture directory: runs.json for the push-run list,
-# jobs-<id>.json for a run's jobs, status.json for the commit's statuses, and
-# <name>.p2.json as a second page of either list. A watch case numbers its
+# jobs-<id>.json for a run's jobs, status.json for the commit's statuses,
+# notes-<job id>.json for a job's annotations, and <name>.p2.json as a second
+# page of any of these lists. A watch case numbers its
 # fixtures by read: the stub counts the push-run reads, and the n-th read (and
 # the job reads after it) answers from runs.<n>.json and jobs-<id>.<n>.json
 # when they exist. A read with no fixture answers an empty list. STUB_FAIL names a substring of the API path the stub
@@ -88,8 +89,20 @@ case "$path" in */jobs*)
         echo "HTTP 502: Server Error" >&2; exit 1
     fi ;;
 esac
+# notes-<job id>.fail holds the error the stub answers that job's annotations
+# read with, and notes-<job id>.502 how many reads answer 502 before one does.
+case "$path" in */check-runs/*/annotations*)
+    id=${path#*/check-runs/}; id=${id%%/*}
+    if [ -f "$FIX/notes-$id.fail" ]; then cat "$FIX/notes-$id.fail" >&2; exit 1; fi
+    if [ -f "$FIX/notes-$id.502" ] && [ "$(cat "$FIX/notes-$id.502")" -gt 0 ]; then
+        echo $(( $(cat "$FIX/notes-$id.502") - 1 )) >"$FIX/notes-$id.502"
+        echo "HTTP 502: Server Error" >&2; exit 1
+    fi ;;
+esac
 n=$(cat "$FIX/.reads" 2>/dev/null || echo 0)
 case "$path" in
+    */check-runs/*/annotations*)
+        base=notes-$id ;;
     */actions/runs\?*)
         n=$((n + 1)); echo "$n" >"$FIX/.reads"; base=runs ;;
     */actions/runs/*/jobs*)
@@ -104,6 +117,7 @@ if [ ! -f "$f" ]; then
     case "$base" in
         status) echo '{"state":"pending","statuses":[]}'; exit 0 ;;
         runs) echo '{"total_count":0,"workflow_runs":[]}'; exit 0 ;;
+        notes-*) echo '[]'; exit 0 ;;
         *) echo '{"total_count":0,"jobs":[]}'; exit 0 ;;
     esac
 fi
@@ -128,6 +142,28 @@ job() {
         '{name: $name, status: $st, conclusion: (if $c == "null" then null else $c end),
           labels: [$l], html_url: "https://example.test/job/\($name | gsub(" "; "_"))"}'
 }
+# cjob <id> <name> <label> -- a job GitHub ended as cancelled, with its id
+cjob() { job "$2" completed cancelled "$3" | jq -c --argjson id "$1" '. + {id: $id}'; }
+# notes <file> [<level> <message>]... -- a job's annotations
+notes() {
+    f=$1; shift
+    while [ $# -gt 0 ]; do
+        jq -cn --arg l "$1" --arg m "$2" '{path: ".github", annotation_level: $l, title: "", message: $m}'
+        shift 2
+    done | jq -s . >"$f"
+}
+# notes_reads <job id> -- how often the case read that job's annotations
+notes_reads() { grep -c "check-runs/$1/annotations" "$STUB_LOG"; }
+
+# Annotation texts copied from real jobs that GitHub ended as cancelled.
+AT_LIMIT="The job has exceeded the maximum execution time of 45m0s"
+NEWER_RUN="Canceling since a higher priority waiting request for Check skill gate-3204 exists"
+BY_PERSON="The run was canceled by @someone."
+BY_FORCE="The run was canceled forcefully by @someone."
+FAIL_FAST='The strategy configuration was canceled because "build.linux_amd64_prism-linux-a" failed'
+NO_RUNNER="The job was not acquired by Runner of type hosted even after multiple attempts"
+GENERIC="The operation was canceled." # beside each of the first five when the job had a runner
+
 # runs_file <file> <run json>... ; jobs_file <file> <job json>...
 runs_file() { f=$1; shift; printf '%s\n' "$@" | jq -s '{total_count: length, workflow_runs: .}' >"$f"; }
 jobs_file() { f=$1; shift; printf '%s\n' "$@" | jq -s '{total_count: length, jobs: .}' >"$f"; }
@@ -281,10 +317,123 @@ newcase
 runs_file "$FIX/runs.json" "$(run 61 'Check work-on scripts' completed cancelled)"
 jobs_file "$FIX/jobs-61.json" \
     "$(job 'test (ubuntu-latest)' completed success ubuntu-latest)" \
-    "$(job 'test (macos-latest)' completed cancelled macos-latest)"
+    "$(cjob 612 'test (macos-latest)' macos-latest)"
+notes "$FIX/notes-612.json" failure "$BY_PERSON" failure "$GENERIC"
 hc $R "$SHA"
-expect_rc 0 "a cancelled leg beside a passing one"
+expect_rc 0 "a leg a person cancelled beside a passing one"
 expect_out "cancelled: Check work-on scripts / test (macos-latest) (not counted)" "the cancelled leg is listed and not counted"
+expect_log "api --method GET repos/acme/widgets/check-runs/612/annotations?per_page=100 --paginate" "the cancelled job's annotations are read, paginated"
+[ "$(grep -c 'check-runs/' "$STUB_LOG")" = 1 ] && pass "only the cancelled job's annotations are read" || fail "annotation reads: $(grep 'check-runs/' "$STUB_LOG")"
+
+# --- cancelled jobs: at the time limit, or not ----------------------------------------------
+
+# one_cancelled -- a case with one cancelled job, id 622, and no other job
+one_cancelled() {
+    newcase
+    runs_file "$FIX/runs.json" "$(run 62 'validate' completed cancelled)"
+    jobs_file "$FIX/jobs-62.json" "$(cjob 622 'Tests' ubuntu-latest)"
+}
+
+one_cancelled
+notes "$FIX/notes-622.json" failure "$AT_LIMIT" warning "Node.js 20 is deprecated." failure "$GENERIC"
+hc $R "$SHA"
+expect_rc 1 "a job with '$AT_LIMIT'"
+expect_out "failed: validate / Tests (hit its time limit) https://example.test/job/Tests" "the job at its time limit is named with the reason"
+expect_no_out "cancelled:" "it is not also listed as not counted"
+expect_out "1 failed, 0 pending" "the summary counts it"
+
+one_cancelled
+notes "$FIX/notes-622.json" failure "$BY_PERSON" failure "$GENERIC"
+notes "$FIX/notes-622.p2.json" failure "$AT_LIMIT"
+hc $R "$SHA"
+expect_rc 1 "a job with both a person's cancel and the time limit, on two pages"
+
+for text in "$NEWER_RUN" "$BY_FORCE" "$FAIL_FAST"; do
+    one_cancelled
+    notes "$FIX/notes-622.json" failure "$text" failure "$GENERIC"
+    hc $R "$SHA"
+    expect_rc 0 "a job with '$text'"
+    expect_out "cancelled: validate / Tests (not counted)" "and it is listed, not counted"
+done
+
+one_cancelled
+hc $R "$SHA"
+expect_rc 0 "a cancelled job with no annotation, as when a job it needs was cancelled"
+expect_out "cancelled: validate / Tests (not counted)" "and it is listed, not counted"
+
+one_cancelled
+notes "$FIX/notes-622.json" warning "Node.js 20 is deprecated."
+hc $R "$SHA"
+expect_rc 0 "a cancelled job with only a warning"
+
+# A text this script doesn't know, so also the time limit's if GitHub rewords it.
+for text in "The job ran longer than its limit of 45m0s" "$GENERIC" "$NO_RUNNER"; do
+    one_cancelled
+    notes "$FIX/notes-622.json" failure "$text"
+    hc $R "$SHA"
+    expect_rc 2 "a cancelled job with only '$text'"
+    case "$ERR" in *"validate / Tests"*"$text"*) pass "the job and the text are named on stderr" ;; *) fail "stderr: $ERR" ;; esac
+    [ -z "$OUT" ] && pass "and no report is printed" || fail "a report was printed: $OUT"
+done
+
+one_cancelled
+echo "gh: Resource not accessible by integration (HTTP 403)" >"$FIX/notes-622.fail"
+hc $R "$SHA"
+expect_rc 2 "annotations that can't be read"
+case "$ERR" in *"validate / Tests"*"HTTP 403"*) pass "the job and the error are named on stderr" ;; *) fail "stderr: $ERR" ;; esac
+[ "$(notes_reads 622)" = 1 ] && pass "a 403 is not tried again" || fail "annotation reads: $(notes_reads 622), want 1"
+
+one_cancelled
+echo 2 >"$FIX/notes-622.502"
+notes "$FIX/notes-622.json" failure "$AT_LIMIT"
+hc $R "$SHA"
+expect_rc 1 "annotations that answer 502 twice and then are read"
+
+one_cancelled
+echo 99 >"$FIX/notes-622.502"
+hc $R "$SHA"
+expect_rc 2 "annotations that answer 502 on every try"
+
+for answer in '' 'not json' '{"message":"odd"}'; do
+    one_cancelled
+    printf '%s' "$answer" >"$FIX/notes-622.json"
+    hc $R "$SHA"
+    expect_rc 2 "annotations answered as '$answer'"
+    case "$ERR" in *"validate / Tests"*) pass "the job is named on stderr" ;; *) fail "stderr: $ERR" ;; esac
+done
+
+# A failure that is already known is worth more than the refusal.
+newcase
+runs_file "$FIX/runs.json" "$(run 63 'validate' completed failure)"
+jobs_file "$FIX/jobs-63.json" "$(cjob 631 'Tests' ubuntu-latest)" "$(job 'Lint' completed failure ubuntu-latest)"
+echo "HTTP 403: denied" >"$FIX/notes-631.fail"
+hc $R "$SHA"
+expect_rc 1 "a failed job beside one whose annotations can't be read"
+expect_out "failed: validate / Lint (failure)" "the failed job is named"
+expect_no_out "validate / Tests (not counted)" "the unread one is not called not counted"
+case "$ERR" in *"validate / Tests"*) pass "the unread one is named on stderr" ;; *) fail "stderr: $ERR" ;; esac
+
+# A re-run lists the jobs it leaves alone again, under a new id and with their
+# old times. The annotations are read from the attempt the job ran in.
+newcase
+runs_file "$FIX/runs.json" "$(run 64 'validate' completed cancelled)"
+jobs_file "$FIX/jobs-64.json" \
+    "$(cjob 641 'Tests' ubuntu-latest | jq -c '. + {run_attempt: 1, started_at: "2026-12-24T10:00:00Z", completed_at: "2026-12-24T10:45:00Z"}')" \
+    "$(cjob 642 'Tests' ubuntu-latest | jq -c '. + {run_attempt: 2, started_at: "2026-12-24T10:00:00Z", completed_at: "2026-12-24T10:45:00Z"}')"
+notes "$FIX/notes-641.json" failure "$AT_LIMIT"
+hc $R "$SHA"
+expect_rc 1 "a job at its time limit that a re-run left alone"
+[ "$(notes_reads 642)" = 0 ] && pass "its copy's annotations are not read" || fail "the copy's annotations were read"
+
+newcase
+runs_file "$FIX/runs.json" "$(run 65 'validate' in_progress null)"
+jobs_file "$FIX/jobs-65.json" \
+    "$(cjob 651 'Tests' ubuntu-latest | jq -c '. + {run_attempt: 1}')" \
+    "$(job 'Tests' in_progress null ubuntu-latest | jq -c '. + {id: 652, run_attempt: 2}')"
+notes "$FIX/notes-651.json" failure "$AT_LIMIT"
+hc $R "$SHA"
+expect_rc 3 "a job at its time limit that is running again is pending"
+expect_no_log "check-runs/" "and no annotations are read for it"
 
 newcase
 runs_file "$FIX/runs.json" "$(run 71 'Build and Test' completed success)"
@@ -449,6 +598,50 @@ jobs_file "$FIX/jobs-251.json" \
 hc $R --watch --interval 1 --settle 0 --deadline 1 "$SHA"
 expect_rc 3 "watch: a Linux leg still queued at the deadline"
 case "$ERR" in *"still waiting after 1s"*) pass "watch: the deadline is named on stderr" ;; *) fail "watch: stderr: $ERR" ;; esac
+
+# A macOS leg already cancelled at the first read, a Linux leg still running
+# for two more: the leg's annotations are read once, not on every poll.
+newcase
+runs_file "$FIX/runs.json" "$(run 271 'validate' in_progress null)"
+for n in 1 2; do
+    jobs_file "$FIX/jobs-271.$n.json" \
+        "$(cjob 2711 't (macos-latest)' macos-latest)" \
+        "$(job 't (ubuntu-latest)' in_progress null ubuntu-latest)"
+done
+jobs_file "$FIX/jobs-271.json" \
+    "$(cjob 2711 't (macos-latest)' macos-latest)" \
+    "$(cjob 2712 't (ubuntu-latest)' ubuntu-latest)"
+notes "$FIX/notes-2711.json" failure "$NEWER_RUN"
+notes "$FIX/notes-2712.json" failure "$AT_LIMIT"
+hc $R $W --deadline 15 "$SHA"
+expect_rc 1 "watch: a job that hits its time limit"
+expect_out "failed: validate / t (ubuntu-latest) (hit its time limit)" "watch: the job is named with the reason"
+expect_out "cancelled: validate / t (macos-latest) (not counted)" "watch: the replaced leg is not counted"
+[ "$(cat "$FIX/.reads")" = 3 ] && pass "watch: it stopped at the read that saw the limit" || fail "watch: reads $(cat "$FIX/.reads"), want 3"
+[ "$(notes_reads 2711)" = 1 ] && pass "watch: a finished job's annotations are read once in three reads" || fail "watch: annotation reads $(notes_reads 2711), want 1"
+
+newcase
+runs_file "$FIX/runs.json" "$(run 281 'validate' completed cancelled)"
+jobs_file "$FIX/jobs-281.json" "$(cjob 2811 't' ubuntu-latest)"
+notes "$FIX/notes-2811.json" failure "$BY_PERSON"
+hc $R $W --deadline 60 "$SHA"
+expect_rc 0 "watch: a job a person cancelled"
+
+newcase
+runs_file "$FIX/runs.json" "$(run 291 'validate' completed cancelled)"
+jobs_file "$FIX/jobs-291.json" "$(cjob 2911 't' ubuntu-latest)"
+echo "HTTP 403: denied" >"$FIX/notes-2911.fail"
+hc $R $W --deadline 60 "$SHA"
+expect_rc 2 "watch: annotations that can't be read are never green"
+[ "$(notes_reads 2911)" = 3 ] && pass "watch: a failed read is tried again at the next poll" || fail "watch: annotation reads $(notes_reads 2911), want 3"
+
+newcase
+runs_file "$FIX/runs.json" "$(run 292 'validate' completed cancelled)"
+jobs_file "$FIX/jobs-292.json" "$(cjob 2921 't' ubuntu-latest)"
+notes "$FIX/notes-2921.json" failure "The job ran longer than its limit of 45m0s"
+hc $R $W --deadline 60 "$SHA"
+expect_rc 2 "watch: an unknown text is never green"
+[ "$(notes_reads 2921)" = 1 ] && pass "watch: and it is read once" || fail "watch: annotation reads $(notes_reads 2921), want 1"
 
 newcase
 STUB_FAIL="actions/runs?"
