@@ -106,8 +106,23 @@ OLD_HEAD=$(git rev-parse HEAD)
 S=s-hand
 KEY="$S.hosted_of_record"
 
+# idle: no suite of $S is running at this head. A start that exits 0 leaves
+# its suite running, and the lock names it until its result is written.
+idle() {
+    "$START" --in-flight --session "$S" --base-ref main
+    [ $? -eq 1 ]
+}
+none_started() { idle && [ ! -e "$T/ran" ]; }
 # fresh: a new commit, so no result for the head is on disk; both stores empty.
+# It waits for the last case's suite first, which could otherwise leave its
+# mark in this one.
 fresh() {
+    local n=0
+    until idle; do
+        [ "$n" -lt 300 ] || { echo "the last case's suite is still running after 30 seconds" >&2; exit 2; }
+        sleep 0.1
+        n=$((n + 1))
+    done
     echo "change $RANDOM" >> top.txt
     git commit -q -a -m change
     HEAD_NOW=$(git rev-parse HEAD)
@@ -149,7 +164,7 @@ for form in code envelope named; do
     fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
     KOTO_STUB_REFUSAL=$form start
     check "$form: --start exits 2" rc_is 2
-    check "$form: no suite started" not test -e "$T/ran"
+    check "$form: no suite started" none_started
     check "$form: the refusal is named, with its exit code" said "exited 3 (store_mismatch)"
     check "$form: the key is still there" test -f "$T/store/host/$KEY"
     check "$form: three commands are printed" test "$(printed_count)" = 3
@@ -261,7 +276,7 @@ for verb in exists get; do
     fresh; seed host "$OLD_HEAD"
     KOTO_STUB_FAIL=$verb start
     check "$verb fails: --start exits 2" rc_is 2
-    check "$verb fails: no suite started" not test -e "$T/ran"
+    check "$verb fails: no suite started" none_started
     check "$verb fails: the error is named" said "exited 3 (cloud_bucket_unset)"
     check "$verb fails: it says what isn't known" said "it isn't known whether"
     check "$verb fails: nothing is removed" not grep -q '^context remove' "$T/store/calls"
