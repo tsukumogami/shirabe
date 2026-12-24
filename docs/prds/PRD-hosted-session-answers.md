@@ -66,7 +66,8 @@ made.
 
 - **R1.** The host states, for each message, whether its text is what a person
   entered and sent. A setting made once for the session doesn't count as that
-  statement.
+  statement. A message sent while a turn was running is left unstated, because the
+  person wrote it before seeing a question that turn may have ended with.
 - **R2.** shirabe and koto give the same verdict on the same message.
 - **R3.** A message with a missing or malformed statement isn't a person's. The
   label that only says a program delivered the message is never enough alone.
@@ -90,10 +91,9 @@ made.
   recorded as theirs, also when the session reads as unattended.
 - **R8.** The result of a question the person skipped, dismissed or replied to in
   chat, that closed by itself after a wait, or that the host refused, is never
-  recorded as their answer. This holds in
-  a terminal too. A host marks such a question as unanswered; one that can't
-  refuses it, because a note sent in the answer's place with no mark can't be told
-  from an answer. A reply typed in chat still counts under R5.
+  recorded as their answer, nor kept as one. This holds in a terminal too. A host
+  refuses such a question, because a note sent in the answer's place can't always be
+  told from an answer. A reply typed in chat afterwards still counts under R5.
 - **R9.** A subagent still can't ask.
 
 **Compatibility**
@@ -125,10 +125,12 @@ made.
 - [ ] An option picked, and a text typed, on the host's card are each recorded as
   the person's answer, whether the session reads as attended or not (R7).
 - [ ] An answer marked as skipped, dismissed, replied to in chat or closed after a
-  wait records nothing, and so does a question the host refused (R8).
-- [ ] In the host's own tests, a message a person sent carries the statement and
-  one a program composed doesn't; a question is refused when nobody has the
-  conversation open, and when it can't be marked as unanswered (R1, R6, R8).
+  wait records nothing and leaves nothing kept, and so does a question the host
+  refused (R8).
+- [ ] In the host's own tests, a message a person sent while no turn was running
+  carries the statement, and one sent during a turn or composed by a program
+  doesn't; a question is refused when nobody has the
+  conversation open, and when the person closed or skipped it (R1, R6, R8).
 - [ ] A subagent's question is denied in a hosted session (R9).
 - [ ] The tests that cover sessions no program hosts pass unchanged (R10).
 - [ ] With koto's change alone, and with koto's and shirabe's, a message with no

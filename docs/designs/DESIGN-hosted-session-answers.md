@@ -31,7 +31,7 @@ What each tool does today, read at shirabe `c67bd08a6`, koto `76dc0170` and bunk
 |---|---|---|---|
 | A typed message | `question_guard.rs` and `question/session.rs` accept `turnOrigin: human` with a `promptSource` of `typed`, `queued`, `suggestion_accepted` or none. A host's message has `promptSource: sdk`, so it is refused. | `decisions/typed.rs` has the same list and refuses it too. | Sends every message, a person's or a program's, through one `Send`, which writes `uuid` and nothing about who wrote it. |
 | A session that reads as unattended (`CLAUDE_CODE_SESSION_ATTENDED=0`) | Refuses to ask unless a person typed. | Refuses every typed reply. A hook copies the reading into `KOTO_RUN_MODE`. | Doesn't set or read it. |
-| An answered question | Records a pick only in a turn where it would let the agent ask. | Accepts `permissionDecision` of `accept` with source `user_temporary`. Reads the answer's text and nothing about how it came. | Writes that label itself. Can't answer a question yet and refuses each one. |
+| An answered question | Records a pick only in a turn where it would let the agent ask. When koto refuses the pick, `question answer` keeps the card's text as the owner's answer and doesn't ask again. | Accepts `permissionDecision` of `accept` with source `user_temporary`. Reads the answer's text and nothing about how it came. | Writes that label itself. Can't answer a question yet and refuses each one. |
 | Asking after a background notice | Allowed for 30 minutes after a person typed. A host's messages don't count, so asking is refused even in an attended session. | Not involved. | Not involved. |
 
 The label on an answered question comes from the host. bunki sends
@@ -55,8 +55,8 @@ Each has its outcomes in [What each result changes](#what-each-result-changes).
 - **M3.** What `CLAUDE_CODE_SESSION_ATTENDED` says. A plain `claude -p` reads `0`.
 - **M4.** Which labels Claude Code writes for a question the host answered.
 
-A message sent while a turn runs won't be measured. The design assumes a host holds
-it until the turn ends, as bunki does.
+A message sent while a turn runs won't be measured. The design has the host leave the
+statement off it, so it never counts as a reply.
 
 ## Decision Drivers
 
@@ -68,7 +68,8 @@ it until the turn ends, as bunki does.
 - A message from another session, a wake-up, a background notice, a hook's text or
   a subagent's text never counts, whatever it carries.
 - Text that isn't an answer is never recorded as one.
-- Sessions no program hosts behave as now.
+- Sessions no program hosts behave as now, except that a question that ended without
+  an answer is no longer recorded there either.
 - Each repository releases alone. No step may record what is refused both today and
   in the finished feature.
 - This prevents mistakes. It doesn't try to prove who typed, or stop a program that
@@ -91,7 +92,7 @@ Key assumptions:
 #### Chosen: Claude Code's own `origin` on the message
 
 The host puts `"origin": {"kind": "human"}` on the message line, only for text a
-person entered and sent. Both tools accept `promptSource: sdk` only together with
+person entered and sent while no turn was running. Both tools accept `promptSource: sdk` only together with
 `turnOrigin: human` and an explicit `origin.kind` of `human`. `sdk` alone stays
 "not typed".
 
@@ -126,8 +127,9 @@ first turn, before a person has sent anything the host would state.
 
 Key assumptions:
 
-- The host can refuse a question itself. bunki already does, after 3 seconds, when
-  nobody has the conversation open.
+- The host can refuse a question itself. bunki refuses every question at once today,
+  and refuses a permission request after 3 seconds when nobody has the conversation
+  open.
 - A resumed session keeps its id. The SDK reference says a resume continues the
   session unless a fork is asked for, and bunki refuses the fork flag. All 129
   resumed sessions in this Mac's records hold a single id. Two of them were started
@@ -156,28 +158,46 @@ the environment, so a second `claude` started from inside would inherit a plain
 - **A plain on/off variable.** Simpler to set. It loses because nested sessions
   inherit it.
 
-### Decision 3: Which answered questions koto records
+### Decision 3: What happens to a question that ended without an answer
 
 Resolved inline.
 
 A card can end without an answer. Claude Code then still writes an accepted result
-with some text in it, and koto would record that text as the person's words. This
-comes from reading koto and the SDK's types, and it applies in a terminal too. None
-of the 449 question results in this Mac's records carries such a mark.
+with some text in it, and koto would record that text as the person's words. shirabe
+has a second way to the same mistake. When koto refuses a card, `question answer`
+keeps its text as the owner's answer, for the root session to close the question
+with. That is right for a real pick koto couldn't verify, and wrong for a card the
+person declined.
 
-#### Chosen: keep the label rule and refuse results marked as no answer
+Both come from reading the code and the SDK's types, and both apply in a terminal
+too. None of the 449 question results in this Mac's records carries a mark that says
+it went unanswered.
 
-koto goes on accepting `user_temporary` only. It adds one check, `unanswered`, and
-refuses a result when any of these holds:
+#### Chosen: the host refuses the question, and both tools drop a marked result
 
-- `annotations[<question>].unanswered` is set. The known values are `skipped`,
-  `dismissed` and `replied_in_chat`; any other text there is refused too.
-- `afkTimeoutMs` is set, which Claude Code writes when a question closed itself
-  after a wait.
+A host that has no answer from the person denies the question. koto already refuses a
+denied result, on every version, and Claude Code needs no new feature for it.
+
+Other hosts and the terminal can instead send an accepted result with a mark. koto
+goes on accepting the source `user_temporary` only, and now refuses a result as
+unanswered when any of these holds:
+
+- `toolUseResult.annotations` has an `unanswered` that isn't null, for this question
+  or under a key that matches no question in the call. The known values are
+  `skipped`, `dismissed` and `replied_in_chat`.
+- `toolUseResult.afkTimeoutMs` is set, which Claude Code writes when a question
+  closed itself after a wait.
 - The answer is `[No preference]` and the question offered no such option.
+
+shirabe keeps nothing from a denied card, from one koto would refuse as unanswered,
+or from one whose source shows that a program answered. The question stays open.
 
 #### Alternatives Considered
 
+- **Have the host send `unanswered` with an allow.** bunki's maintainers proposed it
+  for a closed card, and it tells the agent how the card ended. It loses as the
+  host's rule because an older koto ignores the mark and records the text, and
+  Claude Code before 2.1.312 drops the mark. The deny's message can say the same.
 - **Require `grantScope: once` and no `reasonType` as well.** That is stricter for a
   terminal. It loses because a host writes the source label, so it separates nothing
   there, and 115 real terminal answers in this Mac's records have no `grantScope`.
@@ -201,46 +221,54 @@ a stated message isn't needed for asking.
 
 ### What the host writes
 
-For text a person entered and sent:
+For text a person entered and sent while no turn was running:
 
 ```json
 {"type":"user","message":{"role":"user","content":"Use SQLite"},"parent_tool_use_id":null,"uuid":"<id>","origin":{"kind":"human"}}
 ```
 
 For anything else, `origin` is left out. That covers a first message composed around
-the person's task, a brief, and another program's message. In bunki only the handler
-of the route that takes a message from the window may set it.
+the person's task, a brief, and another program's message. Each line has one author:
+a host never joins a person's text and a program's in one message. In bunki only the
+handler of the route that takes a message from the window may set the field.
+
+It is also left out for a message the host held because a turn was running. The
+person wrote it before seeing how that turn ended. If the turn ended with a question,
+the held text would arrive right after it and look like the reply. The message still
+reaches the agent. If it was meant as an answer, the agent asks and the person
+answers.
 
 For a question:
 
-| What happened | What the host sends | What koto records |
+| What happened | What the host sends | What is recorded |
 |---|---|---|
-| The person picked an option or typed a text | Allow, with the answer under the question's text, and `user_temporary` | The answer |
-| Closed the card | Allow, with `unanswered: dismissed` | Nothing |
-| Skipped the question | Allow, with `unanswered: skipped` | Nothing |
-| Sent a chat message instead | Allow, with `unanswered: replied_in_chat` | Nothing from the card. The message can count as a typed reply under its own rule. |
-| Nobody there, or the host refuses for its own reason | Deny, with `config` | Nothing. Already refused today. |
+| The person picked an option or typed a text on the card | Allow, with the answer under the question's text, and `user_temporary` | The answer |
+| The person closed or skipped the card | Deny, with `user_reject` and a message that says so | Nothing |
+| The person sent a chat message instead | Deny, with `user_reject` and a message that says so, then the chat message without `origin` | Nothing |
+| Nobody has the conversation open, or the host refuses for its own reason | Deny, with `config` and a message | Nothing |
 
-The host must send `decisionClassification` each time. Without it Claude Code fills
-in `user_temporary` for an allow, so a host answering by itself would leave a person's
+An open card means a turn is running, so a chat message sent instead of an answer is
+a held message like any other and carries no `origin`. The agent learns from the deny
+that the person wrote in chat. It asks again there, and the next reply counts.
+
+The host sends `decisionClassification` each time. Without it Claude Code fills in
+`user_temporary` for an allow, so a host answering by itself would leave a person's
 label.
-
-`unanswered` exists from Claude Code 2.1.312, which announces it as
-`ask_user_question_unanswered_v1`. Older versions drop the mark and keep only the
-text, and koto can't tell such a note from an answer. So a host that doesn't see the
-capability denies the question instead of sending a note.
 
 ### What koto changes
 
 - `decisions/typed.rs`, `label()`: accept `promptSource: sdk` only with
   `turnOrigin: human` and a present `origin.kind` of `human`. Such a turn is
-  **host-stated**. The exclusions above it (hook rows, meta entries, other turn
-  origins) stay first, so they win over any statement.
+  **host-stated**, a new value of `Label` beside `Typed`. The exclusions above it
+  (hook rows, meta entries, other turn origins) stay first, so they win over any
+  statement.
 - `cli/decisions.rs`: today an unattended reading refuses `--typed` before the turn
-  is read. For a host-stated turn, neither `CLAUDE_CODE_SESSION_ATTENDED=0` nor the
-  `KOTO_RUN_MODE` copied from it refuses. An explicit `--run-mode unattended` still
-  does.
-- `decisions/prompt.rs`: the `unanswered` check of Decision 3.
+  is read. For a host-stated turn, neither `CLAUDE_CODE_SESSION_ATTENDED=0` nor
+  `KOTO_RUN_MODE=unattended` refuses, since koto can't tell a copied value from one
+  set by hand. Only `--run-mode unattended` does.
+- `decisions/prompt.rs`: the check of Decision 3, under a new code,
+  `prompt_unanswered`. An older shirabe keeps a card's text only on
+  `prompt_unverified`, so the new code also stops it from keeping one.
 
 The other checks on a typed reply stay: it is the latest turn, not the session's
 first, at most 15 minutes old, after the question, and a reply to a message that names
@@ -252,6 +280,9 @@ reader of the same labels, answers another need and stays as it is.
 
 - `question_guard.rs` (`classify_entry`) and `question/session.rs` (`typed_label`):
   the same acceptance rule as koto, with the same test rows in both repositories.
+  The guard's `Turn` notes that it is host-stated. niwa's ledger of delivered prompts
+  leaves such a turn out: the ledger infers what the host states, and it lists every
+  resume, so it would claim a person's first message after one.
 - One function reads `SHIRABE_QUESTION_HOST` and compares it with the session's id:
   the hook input's `session_id` in the guard, `CLAUDE_CODE_SESSION_ID` in the
   commands. Empty, malformed or different means no word was given.
@@ -260,16 +291,27 @@ reader of the same labels, answers another need and stays as it is.
 - `person_can_answer`, which `question render` and `question answer` share with the
   guard, takes the same word. A question the guard lets open is then one whose
   answer is recorded. The check that the call sits in the latest turn stays.
-- `question answer`: refuses a result Decision 3 refuses, with its own message, and
-  leaves the question open. Otherwise koto's refusal would look like one worth
-  retrying.
+- `question answer`: reads the card's result before it calls koto. A denied card, an
+  unanswered one, or one with a source other than `user_temporary` is refused with
+  its own message, nothing is kept, and the question stays open. A typed reply
+  afterwards can then be recorded. A result with no `permissionDecision` goes the way
+  it goes today.
 - `owner_typed_turn`: a host-stated turn passes in a session that reads as
-  unattended.
+  unattended. `question adopt`, which only the owner may run, reads the same labels
+  and accepts such a turn too.
+- Skill text: `references/question-procedure.md` describes the new rules. It and
+  `skills/work-on/SKILL.md` tell an agent to open no prompt in an unattended run.
+  They will say to try `question render`, which knows the host's word.
+
+An undecided attempt is still recorded with the run mode Claude Code reports. With
+`CLAUDE_CONFIG_DIR` set, a session that reads as unattended has no record both tools
+can read, so `render` and `answer` refuse there whatever the host says.
 
 A stated later message also counts as a typed turn in today's rule, so it allows
 asking without the variable, as in a terminal. A host with no card refuses that
 question, as bunki does now. The first turn's present rule stays: without the
-variable it can ask only in an attended session or one niwa marked as interactive.
+variable it can ask only in a session that doesn't read as unattended or one niwa
+marked as interactive.
 
 ### If the variable's session id is wrong
 
@@ -287,7 +329,8 @@ Used only if M1 shows that `origin` is lost and M2 that `uuid` is kept.
 - **How it is found:** the host sets `CLAUDE_HOST_TYPED_DIR` to the absolute
   directory at launch. Both tools read the file named for their own session id.
 - **What it holds:** one line, `{"uuid":"<id>"}`, for each message a person sent,
-  written before the message is sent.
+  written before the message is sent. A message that would get no `origin` gets no
+  line.
 - **How it is read:** a turn whose first entry has a listed `uuid` and
   `promptSource: sdk` is host-stated. The exclusions still win.
 - **Missing, late or malformed:** no file, a symlink, another owner, a file over
@@ -300,16 +343,17 @@ Used only if M1 shows that `origin` is lost and M2 that `uuid` is kept.
 | Fact | Result | What the design does |
 |---|---|---|
 | M1 `origin` | Kept, with `turnOrigin: human` | As described. |
-| | Kept, with `turnOrigin: sdk` | The statement survived. Both tools accept that pair as well, and no record is needed. |
+| | Kept, with `turnOrigin: sdk` | The statement survived. Both tools accept that pair as well, the guard's search for typed entries looks for it, and no record is needed. |
+| | Lost or spread when two messages arrive together | The host sends one message for each turn, as bunki does. |
 | | Dropped or rewritten, and `uuid` kept | The fallback record. |
 | | Dropped or rewritten, and `uuid` lost | Hosted typed replies stay refused. Answers on the card still count. |
 | M2 `uuid` | Either | Matters only for the fallback. |
 | M3 attended | `0` | The host-stated exception and the variable are both needed. |
 | | `1` or unset | Typed replies need no exception. The variable is still needed after a background notice. The exception does no harm. |
 | M4 answer label | `accept` and `user_temporary` | As described. |
-| | Another source | Refused, as now, until koto's list gains that exact value. |
+| | Another source | Refused, as now, and the question stays open until both tools' lists gain that exact value. |
 | | No `permissionDecision` | Refused, as now. A host can record an option pick with `--program` meanwhile. |
-| A message sent mid-turn | Not measured | It is recorded as an attachment that starts no turn, so it never counts as a reply. A host that wants it to count holds it until the turn ends. |
+| A message sent mid-turn | Not measured | Sent at once or held, it carries no `origin`, so it never counts as a reply. |
 
 ## Implementation Approach
 
@@ -317,21 +361,22 @@ Each step is one issue in its own repository, to be filed after this design is r
 
 | Order | Repository | Change | What works before the next step |
 |---|---|---|---|
-| 1 | koto | The host-stated rule, the unattended exception and the `unanswered` check | Skipped questions are no longer recorded, in terminals too. Hosted replies still can't be recorded through shirabe. |
-| 2 | shirabe | The same rule in the guard and the question commands, the launch variable, the refusal in `question answer`, `references/question-procedure.md` and a guide for hosts | Replies from a host that already states them, such as the Claude desktop app, count. bunki is unchanged. |
-| 3 | bunki | `origin` on messages a person sends from the window | Typed replies in bunki count. Questions are still refused by bunki. |
-| 4 | bunki | The question card, the answers in the table above, and the launch variable, all in one release | Everything. |
+| 1 | koto | The host-stated rule, the unattended exception and `prompt_unanswered` | A question marked as unanswered is no longer recorded, in terminals too. shirabe still refuses hosted replies. |
+| 2 | shirabe | The same rule in the guard and the question commands, the launch variable, nothing kept from a card without an answer, the skill text, a guide for hosts, and koto's new version as the minimum | Replies from a host that already states them, such as the Claude desktop app, count. bunki is unchanged. |
+| 3 | bunki | `origin` on messages a person sends from the window | Typed replies in bunki count. bunki still refuses questions. |
+| 4 | bunki | The question card, the answers in the table above, and the launch variable, in one release | Everything. |
 
-The order isn't a condition for safety. An older reader ignores what a newer host
-sends and refuses as today, and a newer reader refuses what an older host leaves out.
-Two points matter: bunki sets the variable only with its card, since the variable
-says it can show a question, and M1 is known before step 1 starts, since it decides
-between the field and the record.
+Step 3 is safe with any koto and shirabe: an older reader refuses a host's message
+whatever it carries. Step 4 waits for the release of step 2. With an older shirabe, a
+declined card could still be kept as the owner's answer if the agent tried to record
+it. M1 is measured before step 1 starts, since it decides between the field and the
+record.
 
 koto and shirabe test the same rows: a stated message; the same with `origin`
 missing, null or of another kind; and each excluded kind with and without the
-statement. bunki's tests hold every caller but the window's route to leaving `origin`
-out.
+statement. A denied card and an unanswered one each leave nothing kept, and a typed
+reply after them is recorded. bunki's tests hold every caller but the window's route
+to leaving `origin` out, and a held message too.
 
 ## Security Considerations
 
@@ -342,10 +387,16 @@ are the mistakes that matter:
 - **A host states a program's message as a person's.** Both tools would believe it.
   The host's duty is narrow (one route may set the field) and has a test. koto's
   other checks still require a reply to a named question within 15 minutes.
+- **A message is taken as the reply to a question the person hadn't seen.** A held
+  message carries no statement, and one line never has two authors.
+- **A declined card counts as an answer.** The host denies it, koto refuses a marked
+  one, and shirabe keeps nothing from either.
 - **A relayed message carries the field.** Messages between sessions, wake-ups and
   notices get their own `turnOrigin`, which is refused before `origin` is read.
 - **The variable leaks into a child session.** It names one session, so it has no
-  effect in another.
+  effect in another. A process that resumes the same session outside the host would
+  still match. A question could then open with nobody there, and nothing false is
+  recorded.
 - **The host says it can show questions while nobody is there.** The agent asks, the
   host refuses, and nothing is recorded. The cost is a short wait.
 - **The host answers by itself and forgets the label.** Claude Code would then fill
@@ -354,8 +405,10 @@ are the mistakes that matter:
 - **The fallback record is read by two tools.** It holds message ids and no text. The
   readers refuse symlinks, other owners and oversized files.
 
-Nothing new is downloaded or sent over the network. No permission is widened: the
-host's word affects only whether a question may open.
+Nothing new is downloaded or sent over the network. The host's word does widen what
+is accepted: a stated message can be recorded as a typed reply, or adopt a session,
+in a session that reads as unattended, and the variable lets a pick there be
+recorded. That is the purpose, and every other check stays.
 
 ## Consequences
 
@@ -363,8 +416,8 @@ host's word affects only whether a question may open.
 
 - A person can be asked, pick, or answer in their own words in a hosted session.
 - Hosts that already follow the SDK reference work without a change of their own.
-- Questions that were skipped, dismissed or timed out stop being recorded, in
-  terminals as well.
+- A question that was skipped, dismissed or timed out stops being recorded or kept as
+  the owner's answer, in terminals as well.
 
 ### Negative
 
@@ -372,6 +425,7 @@ host's word affects only whether a question may open.
 - The design depends on a field whose survival isn't measured for a plain host.
 - On Claude Code older than 2.1.312 a skipped question can't be marked, so its text
   can still be recorded in a terminal, as today.
+- A message a person sends while the agent is working doesn't count as a reply.
 - A session that runs `/clear` loses the host's word until its next launch.
 
 ### Mitigations
@@ -379,4 +433,4 @@ host's word affects only whether a question may open.
 - The two repositories share the same test rows, and a difference shows as a failing
   row.
 - The fallback is specified, and M1 is measured before any code.
-- A host on an old Claude Code denies a question instead of sending a note.
+- A host denies a card that ended without an answer, which needs no new Claude Code.
