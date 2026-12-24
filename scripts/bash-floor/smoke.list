@@ -1,10 +1,12 @@
 workflow: .github/workflows/macos-floor.yml
-# The skill-session and koto-open suites' scripts, and the two scope-shared
-# suites with cases that need koto and no other macOS run with it. They run in
+# The skill-session and koto-open suites' scripts, and review-events_test.sh
+# and doc-criteria-wiring_test.sh from scope-shared. They run in
 # macos-floor.yml's scheduled and release floor with the newest koto installed,
 # so their koto cases run on the floor too, where their own macOS legs, which
-# have no koto, skip them. Keep it in step with the skill-session and koto-open
-# lists; each list is read by itself, so a script may be named in more than one.
+# have no koto, skip them. scope-shared's doc-criteria_test.sh needs koto too and
+# isn't here yet (shirabe#3238). Keep the list in step with the skill-session and
+# koto-open lists; each list is read by itself, so a script may be named in more
+# than one.
 scripts/skill-session_test.sh
 scripts/koto-open_test.sh
 scripts/lib/koto-legacy-env_test.sh
