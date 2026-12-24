@@ -193,7 +193,7 @@ test-rule-registry@rule-dispute | pr | references/**,skills/**,scripts/**,script
 
 # -- the bash 3.2 floor in docker, and the floor runner's own suite -----------
 runner | pr | scripts/**,skills/*/koto-templates/**,.github/workflows/check-bash-floor.yml | - | bash scripts/check-bash-floor_test.sh
-floor | pr | scripts/**,skills/*/koto-templates/**,.github/workflows/check-bash-floor.yml | alone | scripts/check-bash-floor.sh --backend docker templates template-consistency
+floor | pr | scripts/**,skills/*/koto-templates/**,.github/workflows/check-bash-floor.yml | alone | scripts/check-bash-floor.sh --backend docker templates template-consistency bash32-quotes
 bash-floor | pr,push | skills/coordinate/scripts/reconcile-*,skills/coordinate/scripts/state-*,skills/coordinate/scripts/coord-log.sh,skills/coordinate/scripts/coord-verdict.sh,skills/execute/scripts/coord-common.sh,scripts/lib/session-name.sh,scripts/check-bash-floor.sh,scripts/bash-floor/coordinate-reconcile.list,.github/workflows/check-coordinate-reconcile-scripts.yml | alone | scripts/check-bash-floor.sh --backend docker coordinate-reconcile
 
 # -- what the per-skill workflows ran beside their skills' suites -------------
