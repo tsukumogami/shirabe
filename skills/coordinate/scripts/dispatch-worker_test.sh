@@ -2419,17 +2419,13 @@ live; rm -f "$ST/request_get.json"
 live_refused "a leg koto doesn't have" 9 "put plugin-api in report_topic and run --releg without --live"
 printf 'plugin-api' >"$ST/ctx/report_topic"
 run --releg >/dev/null 2>&1; eq "live: a leg koto doesn't have: ... and that command replaces it, exit 0" 0 "$?"
-# With a pull request linked it doesn't, until the leg is abandoned.
+# With a pull request linked it refuses, and says why.
 live '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"'
 jq -c '.legs.scope += {bound_child: "scope-x", bound_superseded: true}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
-live_refused "a superseded leg, linked" 9 "put it to the owner"
+live_refused "a superseded leg, linked" 9 "which replaces it or says why not"
 printf 'plugin-api' >"$ST/ctx/report_topic"
-run --releg >/dev/null 2>&1; eq "live: a superseded leg, linked: ... and --releg refuses it too, exit 9" 9 "$?"
-live '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"'; spent abandoned ""
-jq -c '.legs.scope += {bound_child: "scope-x", bound_superseded: true}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
-live_refused "a superseded leg, linked, abandoned" 9 "run --releg without --live"
-printf 'plugin-api' >"$ST/ctx/report_topic"
-run --releg >/dev/null 2>&1; eq "live: a superseded leg, linked, abandoned: ... and that command replaces it, exit 0" 0 "$?"
+ERR=$(run --releg 2>&1 >/dev/null); eq "live: a superseded leg, linked: ... and that command refuses it, exit 9" 9 "$?"
+has "live: a superseded leg, linked: ... and says why" "$ERR" "links a pull request and its leg req_1:scope is superseded"
 live
 jq -c '.legs.other = {name: "other", disposition: "open", bound_child: null, result: null, result_source: null}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
 live_refused "a request with another leg still open" 9 "another open leg"
