@@ -15,6 +15,9 @@
 #
 # The commands --start prints are run as printed, one at a time.
 #
+# STALE_RECORD_MESSAGES=<folder> also writes each start's whole output there,
+# one numbered file per start, for a person to read. Without it nothing is kept.
+#
 # Usage: stale-hosted-record_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
 
@@ -49,9 +52,13 @@ git config --global init.defaultBranch main
 
 # KOTO_STUB_REFUSAL picks how a refused removal answers: `code` a top-level
 # code, `envelope` a code inside an error object, `named` the name only as the
-# message's prefix, `other` a message with no name in it, `conflict` and
-# `owed` koto's two other refusals. KOTO_STUB_FAIL=<context verb> makes that
-# read exit 3 with a named error. KOTO_STUB_STATUS=fail makes `status` exit 2.
+# message's prefix, `other` a message with no name in it, `conflict` a
+# session_conflict, and `owed*` the forms of push_owed listed in refuse().
+# KOTO_STUB_REFUSE_KEY=<key> refuses that key's removal in the run's own store
+# too. KOTO_STUB_FAIL=<context verb> makes that read exit 3 with a named error,
+# from the KOTO_STUB_FAIL_FROM-th such read of hosted_of_record on (default 1).
+# KOTO_STUB_EXISTS=loud1 makes `exists` exit 1 with an error on stdout, which is
+# no answer. KOTO_STUB_STATUS=fail makes `status` exit 2.
 cat > "$T/bin/koto" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$KOTO_STUB_STORE/calls"
@@ -68,6 +75,9 @@ refuse() {
         # can still go through, and one the store refused for good.
         owed) echo '{"error":"kept here","code":"push_owed","reason":"unreachable","applied":true,"session":"s","state":"x","owed":[{"object":"state_log"}],"push_command":"koto session flush s"}' ;;
         owed_refused) echo '{"error":"kept here","code":"push_owed","reason":"refused","applied":false,"session":"s","state":"x","owed":[{"object":"template"}],"push_command":null}' ;;
+        # The same, with the removal made in this host's copy.
+        owed_applied) rm -f "$KOTO_STUB_STORE/host/$key"
+            echo '{"error":"kept here","code":"push_owed","reason":"refused","applied":true,"session":"s","state":"x","owed":[{"object":"template"}],"push_command":null}' ;;
         # One of the two fields alone, and neither.
         owed_reason) echo '{"error":"kept here","code":"push_owed","reason":"refused"}' ;;
         owed_null) echo '{"error":"kept here","code":"push_owed","push_command":null}' ;;
@@ -75,7 +85,9 @@ refuse() {
     esac
     exit 3
 }
-[ -n "${KOTO_STUB_FAIL-}" ] && [ "${2-}" = "$KOTO_STUB_FAIL" ] && {
+key="${3-}.${4-}"
+[ -n "${KOTO_STUB_FAIL-}" ] && [ "${2-}" = "$KOTO_STUB_FAIL" ] \
+    && [ "$(grep -c "^context $2 .* hosted_of_record" "$KOTO_STUB_STORE/calls")" -ge "${KOTO_STUB_FAIL_FROM-1}" ] && {
     echo '{"error":"no bucket is set","code":"cloud_bucket_unset","applied":false}'; exit 3; }
 case "$1 ${2-}" in
     "context exists")
@@ -86,9 +98,11 @@ case "$1 ${2-}" in
         [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] || { echo '{"error":"failed to read the key","command":"context get"}'; exit 3; }
         cat "$KOTO_STUB_STORE/$copy/$3.$4" ;;
     "context remove")
-        [ "$copy" = own ] || refuse
+        [ "$copy" = own ] && [ "$4" != "${KOTO_STUB_REFUSE_KEY-}" ] || refuse
         rm -f "$KOTO_STUB_STORE/own/$3.$4" "$KOTO_STUB_STORE/host/$3.$4" ;;
-    "context add") cat > /dev/null ;;
+    "context add")
+        if [ "$copy" = own ] && [ "${5-}" = --from-file ]; then cp "$6" "$KOTO_STUB_STORE/own/$3.$4"
+        else cat > /dev/null; fi ;;
     "status "*)
         [ "${KOTO_STUB_STATUS-}" = fail ] && { echo '{"error":"not found"}'; exit 2; }
         if [ "$copy" = own ]; then echo '{"name":"s"}'
@@ -104,7 +118,8 @@ export PATH="$T/bin:$PATH"
 cd "$T/repo" || exit 2
 git init -q -b main .
 mkdir -p .claude/shirabe-extensions
-printf '#!/bin/sh\necho ran >> "$1"\n' > ran.sh
+# It fails while "$1.fail" is there.
+printf '#!/bin/sh\necho ran >> "$1"\n[ ! -e "$1.fail" ]\n' > ran.sh
 chmod +x ran.sh
 jq -cn --arg f "$T/ran" '{schema: "shirabe-verification-map/v1", commands: {ok: {run: ["./ran.sh", $f]}}, entries: [], default: ["ok"]}' \
     > .claude/shirabe-extensions/verification-map.json
@@ -136,8 +151,23 @@ fresh() {
     echo "change $RANDOM" >> top.txt
     git commit -q -a -m change
     HEAD_NOW=$(git rev-parse HEAD)
-    rm -f "$T/ran" "$T/store/own/$KEY" "$T/store/host/$KEY" "$T/store/calls"
+    rm -f "$T/ran" "$T/ran.fail" "$T/store/own/"* "$T/store/host/"* "$T/store/calls"
 }
+# ended: wait until the suite just started has written its result, and forget
+# that it ran and which calls koto got.
+ended() {
+    local n=0
+    until idle; do
+        [ "$n" -lt 300 ] || { echo "the suite is still running after 30 seconds" >&2; exit 2; }
+        sleep 0.1
+        n=$((n + 1))
+    done
+    rm -f "$T/ran" "$T/store/calls"
+}
+# result_file: the result the last suite wrote for this head.
+result_file() { find "$XDG_STATE_HOME" -path "*/$HEAD_NOW/result.json" ! -path '*/attempts/*'; }
+holds() { jq -e "$2" "$1" >/dev/null; }
+no_lock() { [ -z "$(find "$XDG_STATE_HOME" -path "*/$HEAD_NOW/lock")" ]; }
 # seed <own|host> <head>
 seed() {
     jq -cn --arg h "$2" '{head: $h, taken_at: "2026-01-01T00:00:00Z", reason: "x", checks: []}' > "$T/store/$1/$KEY"
@@ -146,7 +176,19 @@ seed() {
 start() {
     "$START" --start --session "$S" "$@" >"$T/out" 2>"$T/err"
     RC=$?
+    [ -n "${STALE_RECORD_MESSAGES-}" ] || return 0
+    MESSAGE_N=$((${MESSAGE_N-0} + 1))
+    {
+        printf 'case: %s\nkoto stand-in: ' "$SECTION"
+        env | grep '^KOTO_STUB_' | grep -v '^KOTO_STUB_STORE=' | LC_ALL=C sort | tr '\n' ' '
+        printf '\nexit: %s\n--- stdout\n' "$RC"
+        cat "$T/out"
+        printf '%s\n' '--- stderr'
+        cat "$T/err"
+    } > "$STALE_RECORD_MESSAGES/$(printf '%02d' "$MESSAGE_N").txt"
 }
+SECTION=""
+section() { SECTION=$1; echo "--- $1"; }
 ran() {
     local n=0
     while [ "$n" -lt 100 ]; do
@@ -169,7 +211,7 @@ rc_is() { [ "$RC" -eq "$1" ]; }
 printed() { sed -n 's/^         //p' "$T/err" | sed -n "$1p"; }
 printed_count() { sed -n 's/^         //p' "$T/err" | wc -l | tr -d ' '; }
 
-echo "--- an earlier head's key that this shell can't remove"
+section "an earlier head's key that this shell can't remove"
 for form in code envelope named; do
     fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
     KOTO_STUB_REFUSAL=$form start
@@ -183,7 +225,7 @@ check "it names both heads" said "recorded for [$OLD_HEAD], not $HEAD_NOW"
 check "it says which settings the first commands need" said "with the run's own session store settings"
 check "it never prints koto's own message, which can hold a store's settings" not grep -qF SECRET-BUCKET "$T/err" "$T/out"
 
-echo "--- the printed commands, run one at a time"
+section "the printed commands, run one at a time"
 fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
 start --base-ref main
 C1=$(printed 1); CX=$(printed 2); C2=$(printed 3); C3=$(printed 4)
@@ -203,7 +245,7 @@ bash -c "$C3" >"$T/out" 2>"$T/err"; RC=$?
 check "3 starts the suite" rc_is 0
 check "3 ran the map's command" ran
 
-echo "--- this host's copy is behind: the run's own store has the current head"
+section "this host's copy is behind: the run's own store has the current head"
 fresh; seed own "$HEAD_NOW"; seed host "$OLD_HEAD"
 start
 check "--start exits 2" rc_is 2
@@ -211,7 +253,7 @@ check "it says to stop when the record names this head" said "If its \"head\" is
 GOT=$(KOTO_STUB_OWN=1 bash -c "$(printed 1)" | jq -r .head)
 [ "$GOT" = "$HEAD_NOW" ] && pass "command 1 shows the current head, before anything is removed" || fail "command 1 printed head [$GOT]"
 
-echo "--- the run's own store no longer has the record"
+section "the run's own store no longer has the record"
 fresh; seed host "$OLD_HEAD"
 start
 check "this host's copy still has it: --start exits 2" rc_is 2
@@ -240,20 +282,27 @@ KOTO_STUB_OWN=1 bash -c "$C2" && pass "no record: command 2 still succeeds" || f
 bash -c "$C3" >"$T/out" 2>"$T/err"; RC=$?
 check "no record: command 3 starts the suite" rc_is 0
 
-echo "--- repeating the start"
+section "repeating the start"
 fresh; seed host "$OLD_HEAD"
 # The settings in front of a start are named as a kind, never by value.
 TMPDIR="$T/home" start --base-ref main
 check "it says to repeat with the same environment settings" said "with the same environment settings as before"
+check "it says to go back to the first shell for it" said "Go back to the shell this start ran in."
 check "it prints no value of them" not grep -qF "$T/home" "$T/err"
 case "$(printed 4)" in *" --base-ref main") pass "the base ref is repeated" ;; *) fail "the base ref is lost: [$(printed 4)]" ;; esac
 
-echo "--- koto's other refusals"
+section "koto's other refusals"
 fresh; seed host "$OLD_HEAD"
 KOTO_STUB_REFUSAL=conflict start
 check "conflict: --start exits 2" rc_is 2
 check "conflict: it is named" said "(session_conflict)"
 check "conflict: koto session resolve is never suggested" not grep -qE 'session resolve|resolve_command' "$T/err" "$T/out"
+KOTO_STUB_REFUSAL=owed_applied start
+check "owed_applied: --start exits 2" rc_is 2
+check "owed_applied: this host's copy no longer shows the key" test ! -e "$T/store/host/$KEY"
+check "owed_applied: no command is printed" test "$(printed_count)" = 0
+check "owed_applied: it says not to repeat the start, and why" said "Don't repeat the start: that store may still hold the record"
+fresh; seed host "$OLD_HEAD"
 KOTO_STUB_REFUSAL=owed start
 check "owed: --start exits 2" rc_is 2
 [ "$(printed 1)" = "koto session flush $S" ] && pass "owed: the first command pushes what is owed" || fail "owed: the first command is [$(printed 1)]"
@@ -279,15 +328,88 @@ check "no named error: koto's own words are passed on" said "the disk is on fire
 check "no named error: but not a session resolve command" not said "session resolve"
 check "no named error: the commands are printed too" test "$(printed_count)" = 4
 
-echo "--- the current head's key"
-fresh; seed own "$HEAD_NOW"; seed host "$HEAD_NOW"
+section "the current head's key, while its result stands"
+fresh; KOTO_STUB_OWN=1 start; ended
+seed own "$HEAD_NOW"; seed host "$HEAD_NOW"
 cp "$T/store/host/$KEY" "$T/before"
 start
 check "--start exits 0" rc_is 0
 check "the record is unchanged" cmp -s "$T/before" "$T/store/host/$KEY"
 check "no removal is tried" not grep -q '^context remove' "$T/store/calls"
+check "no suite started: the result is reused" none_started
 
-echo "--- no key"
+section "the current head's key, once a new run replaces its result"
+# spent: the current head's key in both stores, and no result it stands on.
+spent() { fresh; seed own "$HEAD_NOW"; seed host "$HEAD_NOW"; }
+spent
+start --base-ref main
+check "--start exits 2" rc_is 2
+check "no suite started" none_started
+check "no lock is left" no_lock
+check "the record is still there" test -f "$T/store/host/$KEY"
+check "it says whose record it is" said "recorded for this commit, $HEAD_NOW, for a result that a new run replaces: koto exited 3 (store_mismatch)"
+check "it says the record goes" said "so the record goes too"
+check "it never says to stop or to keep the record" not grep -qE 'stop|must stay' "$T/err"
+check "two commands are printed" test "$(printed_count)" = 2
+C1=$(printed 1); C2=$(printed 2)
+[ "$C1" = "koto context remove $S hosted_of_record" ] && pass "1 removes it, session name in full" || fail "1 is [$C1]"
+case "$C2" in *" --start --session $S --base-ref main") pass "2 repeats the start" ;; *) fail "2 is [$C2]" ;; esac
+KOTO_STUB_OWN=1 bash -c "$C1" && [ ! -e "$T/store/own/$KEY" ] && [ ! -e "$T/store/host/$KEY" ] \
+    && pass "1 clears both copies" || fail "1 left a copy of the record"
+bash -c "$C2" >"$T/out" 2>"$T/err"; RC=$?
+check "2 starts the suite" rc_is 0
+check "2 ran the map's command" ran
+
+# A re-run was asked for. The first start uses the request up and moves the old
+# result away before koto refuses, so the repeated one has to run on its own.
+fresh
+touch "$T/ran.fail"
+KOTO_STUB_OWN=1 start; ended
+seed own "$HEAD_NOW"; seed host "$HEAD_NOW"
+echo "a flake" > "$T/store/own/$S.verification_rerun_request"
+KOTO_STUB_OWN=1 KOTO_STUB_REFUSE_KEY=hosted_of_record start
+check "a re-run: --start exits 2" rc_is 2
+check "a re-run: the old result is archived" test -z "$(result_file)"
+check "a re-run: the request is used up" test ! -e "$T/store/own/$S.verification_rerun_request"
+check "a re-run: no suite started" none_started
+check "a re-run: no lock is left" no_lock
+rm -f "$T/ran.fail"
+C1=$(printed 1); C2=$(printed 2)
+KOTO_STUB_OWN=1 bash -c "$C1" || fail "a re-run: command 1 [$C1] failed"
+KOTO_STUB_OWN=1 bash -c "$C2" >"$T/out" 2>"$T/err"; RC=$?
+check "a re-run: the repeated start exits 0" rc_is 0
+check "a re-run: it runs the suite again" ran
+ended
+check "a re-run: the new result passed" holds "$(result_file)" '.status == "done" and ([.commands[].outcome] | length > 0 and all(. == "passed"))'
+check "a re-run: it is attempt 2" holds "$(dirname "$(result_file)")/run.json" '.attempt == 2'
+
+for form in owed_refused owed_applied; do
+    spent
+    KOTO_STUB_REFUSAL=$form start
+    check "$form: --start exits 2" rc_is 2
+    check "$form: no suite started" none_started
+    check "$form: no command is printed" test "$(printed_count)" = 0
+    check "$form: it says a flush can't clear it" said "A flush can't clear this"
+done
+spent
+KOTO_STUB_REFUSAL=owed start
+check "owed: --start exits 2" rc_is 2
+[ "$(printed 1)" = "koto session flush $S" ] && pass "owed: the first command pushes what is owed" || fail "owed: the first command is [$(printed 1)]"
+spent
+KOTO_STUB_REFUSAL=conflict start
+check "conflict: it asks for the owner first" said "first ask whoever owns the run"
+check "conflict: koto session resolve is never suggested" not grep -qE 'session resolve|resolve_command' "$T/err" "$T/out"
+# The first `exists` is the stale-key step's, which sees the key at this head.
+spent
+KOTO_STUB_FAIL=exists KOTO_STUB_FAIL_FROM=2 start
+check "exists fails: --start exits 2" rc_is 2
+check "exists fails: no suite started" none_started
+check "exists fails: no lock is left" no_lock
+check "exists fails: it says what isn't known" said "it isn't known whether"
+check "exists fails: nothing is removed" not grep -q '^context remove' "$T/store/calls"
+bash -c "$(printed 1)" && pass "exists fails: once koto answers, command 1 succeeds" || fail "exists fails: command 1 is [$(printed 1)]"
+
+section "no key"
 fresh
 start
 check "another store: --start exits 0" rc_is 0
@@ -295,6 +417,14 @@ check "another store: the suite runs" ran
 check "another store: a warning says what wasn't checked" said "WARNING: NOT CHECKED"
 check "another store: it names this head" said "$HEAD_NOW"
 check "another store: it says what a record there would mean" said "the run can stall at the record"
+check "another store: no result stood, so it says such a record goes too" said "This start replaces any result this commit had"
+[ "$(printed 3)" = "koto context remove $S hosted_of_record" ] && pass "another store: it prints that removal" \
+    || fail "another store: the third command is [$(printed 3)]"
+ended
+start
+check "another store, the result stands: --start exits 0" rc_is 0
+check "another store, the result stands: the warning is there" said "WARNING: NOT CHECKED"
+check "another store, the result stands: nothing says the record goes" not said "This start replaces any result"
 [ "$(printed 1)" = "koto context get $S hosted_of_record" ] && pass "another store: it prints the check to make" \
     || fail "another store: the printed check is [$(printed 1)]"
 # The run's own store may hold an earlier head's record just as well.
@@ -315,7 +445,7 @@ KOTO_STUB_OWN=1 start
 check "the run's own store: --start exits 0" rc_is 0
 check "the run's own store: no warning" not grep -q WARNING "$T/err"
 
-echo "--- a store that can't be read at all"
+section "a store that can't be read at all"
 for verb in exists get; do
     fresh; seed host "$OLD_HEAD"
     KOTO_STUB_FAIL=$verb start
