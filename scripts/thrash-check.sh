@@ -9,36 +9,60 @@
 #
 # The report is context-size.sh's output: the lines context_tokens,
 # boundaries, boundary_turns and window, plus hard_stop when the window is an
-# integer, each once, in any order. Empty lines are skipped.
+# integer, and turns and after_tokens, both or neither, each once, in any
+# order. Empty lines are skipped.
+#
+# Stopping a session helps only when a replacement would start with more room
+# than its own compactions leave it. The limit for that is 3/8 of the window
+# (105000 of 280000), or 105000 when the window isn't an integer. A compaction
+# that left more than the limit counts as near the window, and so does one with
+# no turn before the next (`noturn` in after_tokens).
 #
 # A session can't continue when:
-#   - three of its compaction boundaries fall within 30 assistant turns: some
-#     boundary_turns entry and the one two after it differ by 30 or less
-#     (reason: thrash, with those three turns);
+#   - its newest compaction is at most 30 turns old, and its last three fall
+#     within 30 assistant turns and all left it near the window, or its last
+#     five fall within 240 and all did (reason: thrash, with those three or
+#     five turns);
 #   - context_tokens is above hard_stop (reason: hard_stop, with both figures).
 # Both reasons print when both hold. With no hard_stop line only the first
 # applies.
 #
+# A session whose last three fall within 30 turns, the newest at most 30 turns
+# old, but that came back small from any of them goes on: its compaction works
+# and it refills fast, so the advice line tells it how to read less.
+#
+# A report with no turns and after_tokens lines comes from an older
+# context-size.sh. Its newest compaction counts as recent, and three within 30
+# turns gives the advice, never a stop, since nothing says what they left.
+#
 # Output, on stdout:
 #   status: continue                                    exit 0
+#   advice: three compactions within 30 turns (<turn> <turn> <turn>); ...
 #   status: cant_continue                               exit 1
-#   reason: thrash <turn> <turn> <turn>
+#   reason: thrash <turn> <turn> <turn> [<turn> <turn>]
 #   reason: hard_stop <context_tokens> <hard_stop>
+# The advice line prints only when it applies, and never beside a stop.
 #
 # It parses integers only: every figure is 0 or a positive whole number of at
-# most fifteen digits with no sign or leading zero, and boundary_turns is
-# `none` or such numbers separated by single spaces. A report line it can't
-# use is refused with its line number and cause, never its text.
+# most fifteen digits with no sign or leading zero, boundary_turns is `none`
+# or such numbers separated by single spaces, and after_tokens is the same for
+# the latest five boundaries at most, where any but the last can be `noturn`.
+# A report line it can't use is refused with its line number and cause, never
+# its text.
 #
 # Exit codes:
-#   0  the session can continue
+#   0  the session can continue, with or without advice
 #   1  the session can't continue, with each reason named
-#   2  the report is refused, with no status printed: an unreadable or
-#      missing file, a line not of the form `key: value`, an unknown or
-#      repeated key, a missing key, a figure that isn't an integer, a
-#      boundaries count that differs from the number of boundary_turns,
-#      turns out of order, a hard_stop with a window that isn't an integer
-#      or none with one that is, a report over 65,536 bytes or holding a NUL
+#   2  the report is refused, with no status printed. That is never a stop:
+#      this check knows nothing about the session. An older copy of it
+#      refuses a newer report this way (an unknown key). The causes: an
+#      unreadable or missing file, a line not of the form `key: value`, an
+#      unknown or repeated key, a missing key, a figure that isn't an integer,
+#      a boundaries count that differs from the number of boundary_turns,
+#      turns out of order, a hard_stop with a window that isn't an integer or
+#      none with one that is, turns without after_tokens or the reverse, a
+#      turns figure below the newest boundary, an after_tokens line with the
+#      wrong number of entries, a report over 65,536 bytes or holding a NUL
 #      byte, or an empty path argument
 #
 # bash 3.2.
@@ -49,10 +73,18 @@ export LC_ALL=C
 
 PROG=thrash-check.sh
 MAX_BYTES=65536
+# Three compactions within SPAN turns are a fast refill, and nothing counts
+# once the newest is more than SPAN turns old. LONG compactions within
+# LONG_SPAN turns are the longer stretch.
 SPAN=30
+LONG=5
+LONG_SPAN=240
+# The limit without an integer window: 3/8 of 280000.
+DEFAULT_LIMIT=105000
 
 refuse() {
     printf '%s: %s\n' "$PROG" "$1" >&2
+    printf '%s: no status: a refused report is not a stop\n' "$PROG" >&2
     exit 2
 }
 
@@ -93,10 +125,9 @@ if [ "$kept" -ne "$size" ]; then
 fi
 report=$(cat -- "$COPY") || refuse "the report copy could not be read"
 
-ctx="" nb="" turns="" window="" hard=""
-# The lines boundaries and boundary_turns sit on, for the two refusals made
-# after the loop.
-nb_line="" turns_line=""
+ctx="" nb="" turns="" window="" hard="" now="" after=""
+# The lines these keys sit on, for the refusals made after the loop.
+nb_line="" turns_line="" now_line="" after_line=""
 seen=" "
 n=0
 while IFS= read -r line || [ -n "$line" ]; do
@@ -108,7 +139,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     key=${BASH_REMATCH[1]}
     val=${BASH_REMATCH[2]}
     case "$key" in
-    context_tokens | boundaries | boundary_turns | window | hard_stop) ;;
+    context_tokens | boundaries | boundary_turns | window | hard_stop | turns | after_tokens) ;;
     *) refuse "line $n: unknown key" ;;
     esac
     case "$seen" in
@@ -142,6 +173,18 @@ while IFS= read -r line || [ -n "$line" ]; do
         is_int "$val" || refuse "line $n: hard_stop is not an integer"
         hard=$val
         ;;
+    turns)
+        is_int "$val" || refuse "line $n: turns is not an integer"
+        now=$val
+        now_line=$n
+        ;;
+    after_tokens)
+        if [ "$val" != "none" ] && [[ ! $val =~ ^((noturn|0|[1-9][0-9]{0,14})\ )*(0|[1-9][0-9]{0,14})$ ]]; then
+            refuse "line $n: after_tokens is not none or integers and noturn separated by single spaces, an integer last"
+        fi
+        after=$val
+        after_line=$n
+        ;;
     esac
 done <<<"$report"
 
@@ -156,6 +199,11 @@ if is_int "$window"; then
 elif [ -n "$hard" ]; then
     refuse "the report has a hard_stop line but the window is not an integer"
 fi
+if [ -n "$now" ] && [ -z "$after" ]; then
+    refuse "the report has a turns line but no after_tokens line"
+elif [ -z "$now" ] && [ -n "$after" ]; then
+    refuse "the report has an after_tokens line but no turns line"
+fi
 
 if [ "$turns" = "none" ]; then
     set --
@@ -165,20 +213,66 @@ else
 fi
 [ "$#" -eq "$nb" ] || refuse "lines $nb_line and $turns_line: the boundaries count differs from the number of boundary_turns"
 
-# t0 and t1 are the two turns before t, so each pass sees one run of three
-# boundaries in a row.
-thrash=""
-t0="" t1=""
+prev=""
 for t in "$@"; do
-    if [ -n "$t1" ] && [ "$t" -lt "$t1" ]; then
+    if [ -n "$prev" ] && [ "$t" -lt "$prev" ]; then
         refuse "line $turns_line: boundary_turns is out of order"
     fi
-    if [ -z "$thrash" ] && [ -n "$t0" ] && [ $((t - t0)) -le "$SPAN" ]; then
-        thrash="$t0 $t1 $t"
-    fi
-    t0=$t1
-    t1=$t
+    prev=$t
 done
+if [ -n "$now" ] && [ -n "$prev" ] && [ "$now" -lt "$prev" ]; then
+    refuse "line $now_line: turns is below the newest boundary"
+fi
+
+# The turns of the last three and the last LONG boundaries, when there are
+# that many and they fall within their span, and only while the newest is
+# recent. An older report has no turns line, so its newest counts as recent.
+fast="" long=""
+if [ -n "$prev" ] && { [ -z "$now" ] || [ $((now - prev)) -le "$SPAN" ]; }; then
+    if [ "$nb" -ge 3 ]; then
+        first=${*:nb-2:1}
+        [ $((prev - first)) -gt "$SPAN" ] || fast="${*:nb-2}"
+    fi
+    if [ "$nb" -ge "$LONG" ]; then
+        first=${*:nb-LONG+1:1}
+        [ $((prev - first)) -gt "$LONG_SPAN" ] || long="${*:nb-LONG+1}"
+    fi
+fi
+
+# How many of the latest compactions in a row, the newest first, left the
+# session near its window. An older report doesn't say, so none did.
+near=0
+if [ -n "$after" ]; then
+    limit=$DEFAULT_LIMIT
+    if is_int "$window"; then
+        limit=$((window * 3 / 8))
+    fi
+    if [ "$after" = "none" ]; then
+        set --
+    else
+        # shellcheck disable=SC2086
+        set -- $after
+    fi
+    want=$nb
+    [ "$want" -le "$LONG" ] || want=$LONG
+    [ "$#" -eq "$want" ] || refuse "line $after_line: after_tokens doesn't hold one entry for each of the latest $LONG boundaries at most"
+    for size in "$@"; do
+        if [ "$size" = "noturn" ] || [ "$size" -gt "$limit" ]; then
+            near=$((near + 1))
+        else
+            near=0
+        fi
+    done
+fi
+
+thrash="" advice=""
+if [ -n "$fast" ] && [ "$near" -ge 3 ]; then
+    thrash=$fast
+elif [ -n "$long" ] && [ "$near" -ge "$LONG" ]; then
+    thrash=$long
+elif [ -n "$fast" ]; then
+    advice=$fast
+fi
 
 over=""
 if [ -n "$hard" ] && [ "$ctx" -gt "$hard" ]; then
@@ -187,6 +281,7 @@ fi
 
 if [ -z "$thrash" ] && [ -z "$over" ]; then
     printf 'status: continue\n'
+    [ -z "$advice" ] || printf 'advice: three compactions within %s turns (%s); do large reads through local agents that return short answers. This ends once the latest three span more than %s turns or the newest is more than %s turns old.\n' "$SPAN" "$advice" "$SPAN" "$SPAN"
     exit 0
 fi
 printf 'status: cant_continue\n'

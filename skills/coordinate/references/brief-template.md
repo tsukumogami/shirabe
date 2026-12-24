@@ -544,7 +544,8 @@ for a surface, put the problem in your report to the coordinator above.
 <Worker briefs only, fixed text the renderer writes: the section wins over
 any context-size line in the brief; the worker compacts in place and runs
 `context-size.sh` piped to `thrash-check.sh` on its first turn, after each
-compaction and before each report, putting both outputs in the report; it
+compaction and before each report, putting both outputs in the report; an
+advice line, or a report the check refuses, isn't a stop; it
 hands over only on `cant_continue`, a lost instance, a block, authority that
 no longer covers the work, or a new shirabe release, through the closing
 step and `handoff-brief.sh write --event stop`, then reports

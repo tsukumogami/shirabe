@@ -293,8 +293,10 @@ A session compacts in place at every cut. It hands over only when it can't
 continue:
 
 - `thrash-check.sh` prints `cant_continue`: past the hard stop (above 1.25
-  times the window in force, 350000 under 280000), or thrashing (three
-  boundaries within 30 assistant turns);
+  times the window in force, 350000 under 280000), or thrashing (the last
+  three compactions within 30 assistant turns, or the last five within 240,
+  the newest at most 30 turns old, and each of them left it above 3/8 of the
+  window, 105000 under 280000);
 - its instance is lost or the work moves to another host;
 - it's blocked and parks;
 - its authority no longer covers the work;
@@ -304,7 +306,9 @@ continue:
 runs the check on its first turn, after each cut once the re-anchor steps
 are done (so always on a later turn than the cut, since the reader can return
 the pre-cut figure on the first turn after one), and before each report up.
-The report carries the reader's lines and the check's status lines.
+The report carries the reader's lines and the check's status lines. An
+`advice:` line under `status: continue`, or a report the check refuses, isn't
+a stop.
 
 The rule lives in shirabe's dispatch path, not in briefs. For coordinators,
 lane and successor alike, it goes in the Roles list of
@@ -608,9 +612,10 @@ says it can't continue.
   recorded; the first-read wording of the context reader corrected to say a
   figure taken on the turn of a cut can be the pre-cut one.
 - **shirabe `scripts/context-size.sh` and `scripts/thrash-check.sh`** (no
-  change). Print `window`, `hard_stop` (1.25 times the window) and the
-  boundaries; `thrash-check.sh` prints `cant_continue` past the hard stop or
-  on three boundaries within 30 assistant turns.
+  change here; #3054 later changed the thrash rule). Print `window`,
+  `hard_stop` (1.25 times the window), the boundaries and what the latest ones
+  left; `thrash-check.sh` prints `cant_continue` past the hard stop or on
+  thrash, as Decision 4 of `DESIGN-handoff-brief.md` defines it.
 
 ### Key Interfaces
 
@@ -671,7 +676,9 @@ and before each report:
   r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
   printf '%s\n' "$r"
   printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
-Put the reader's lines and the status lines in your report. If the reader
+Put the reader's lines and the status lines in your report. An advice line
+isn't a stop: do what it says and go on. Neither is a report the check
+refuses (exit 2, no status): say so in your report and go on. If the reader
 prints window: unset, say so in your first report: you have no hard stop and
 hand over only on thrash or a reason below. If it can't find or read your
 transcript (no match, several matches, or a refusal), say so and hand over

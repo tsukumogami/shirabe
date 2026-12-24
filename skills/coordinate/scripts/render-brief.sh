@@ -728,7 +728,9 @@ r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
 printf '%s\n' "$r"
 printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
 ```
-Put the reader's lines and the status lines in your report. If the reader
+Put the reader's lines and the status lines in your report. An advice line
+isn't a stop: do what it says and go on. Neither is a report the check
+refuses (exit 2, no status): say so in your report and go on. If the reader
 prints window: unset, say so in your first report: you have no hard stop and
 hand over only on thrash or a reason below. If it can't find or read your
 transcript (no match, several matches, or a refusal), say so and hand over

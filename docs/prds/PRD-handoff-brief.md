@@ -354,10 +354,13 @@ states them.
 - **R20. "Can't continue", and who detects it.** A session can't continue when
   any of these holds. The window sits too close to its post-compaction size,
   so compactions come with little progress between them: the session's
-  transcript shows three compaction boundaries within 30 assistant turns of
-  each other (v1's values; the design may tune them and must say why),
-  detected by the supervisor from the boundary count and turns the session's
-  own reader reports (R18), so no transcript is read across hosts. It passes
+  transcript shows its latest compaction boundaries close together, each one
+  leaving it more than a replacement would start with (the design holds the
+  values, three within 30 assistant turns or five within 240, and says why),
+  detected by the supervisor from the boundary count, turns and sizes the
+  session's own reader reports (R18), so no transcript is read across hosts.
+  A session whose compactions come fast but leave it small goes on, with
+  advice to read less into its own context. It passes
   its hard stop because no compaction fired (R13). Its instance is lost or it must
   move host: detected by the supervisor at reconcile. It is blocked on
   something it can't resolve: the session's own judgment, by parking as
@@ -640,9 +643,8 @@ first tasks, not left open:
   then need a restart.
 - Whether a message or wake that lands while a supervising session compacts
   waits where its rescan reads it (R19).
-- Whether R20's thrash values (three boundaries within 30 turns) separate
-  thrashing from a long, healthy unit; the design checks them against
-  transcripts on hand.
+- Whether R20's thrash values separate thrashing from a long, healthy unit;
+  the design checks them against transcripts on hand.
 - Where the brief keys sit in the koto session (a key prefix, or none); the
   earlier reason for a `handover/` prefix no longer holds.
 - Coordinators' and supervising sessions' post-compaction size as measured
