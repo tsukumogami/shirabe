@@ -15,7 +15,8 @@
 # since koto records only the runner's pid. It
 # reads the run's files and changes nothing, so it can be run again. Nothing
 # else wakes a coordinator when the run ends: koto's `retry_after_secs` is
-# only a number.
+# only a number. The wait serves this state only: the state's name here and
+# the commands read_alive looks for are this read's own.
 #
 # Reads only engine-written or gated values: the report text (the context key
 # worker_report, gated at take_report), how it arrived (report_source, written
@@ -82,13 +83,14 @@
 # such decision: the worker's next report is a new visit, which reads koto
 # again. A count that can't
 # be read is taken as spent, so it can't start the tries over for ever. On
-# that run a report that can't be read, a coordinator's escalation (it can't
-# be checked without the holding) and any other failure short of the seal are
-# `unreadable`.
+# that run a report that can't be read, one with a holding that carries a
+# coordinator's fixed line (it can't be checked without the holding) and any
+# other failure short of the seal are `unreadable`, with no such decision.
 #
-# Before any of that, the questions koto lists as open at this session and
+# On every other run the questions koto lists as open at this session and
 # raised by the reporting worker (see "questions held by identity" below) are
-# items whatever the text says, and a text line naming a question identity
+# items whatever the text says, and stand first in the list. A text line
+# naming a question identity
 # (`<session>/<decision id>`, state-schema.jq's re_identity, standing as a
 # word of its own, so a link to a CI run is not one) opens nothing. Every line
 # left out that way is counted: the verdict ends `dropped:<n>` when n > 0.
@@ -100,8 +102,10 @@
 #
 # Each item: {index, kind: question|escalation|withdrawal, text, source,
 # addressed, cite}, plus options and recommended for an escalation, n and
-# round for a coordinator's escalation or withdrawal, and identity and
-# options for a question held by identity. The source has no stamp;
+# round for a coordinator's escalation or withdrawal, identity and options
+# for a question held by identity, and unread (true) and options for the one
+# item that stands for koto's unread questions, whose source is `self` and
+# whose wording is final. The source has no stamp;
 # state-decision.sh --open-from-report adds it.
 #
 # Verdicts (sealed to this visit; each may end `dropped:<n>`, then
@@ -395,7 +399,7 @@ unread_item() {
             + ", was read without the questions koto holds for it, because \($tried)"
             + (if $part == "" then "" else ", the last one while reading \($part)" end)
             + ". Not read: the open questions koto lists at this run. Read them by hand with: koto decisions open --person owner --at \($s) --format v1"
-            + " -- an item whose raised_by is \($t) or ends in -\($t) is this worker'"'"'s"),
+            + " -- an item whose raised_by is \($t) or ends in -\($t) is this worker'"'"'s, and if \($t) is itself a coordinator, so is one whose latest pass-up in koto decisions history <identity> was made by its session, coordinate-...-\($t)-<stamp>"),
          options: ["none open -- the list, read by hand, holds no question of \($t)'"'"'s",
                    "open -- it holds one or more: each stays open in koto until it is settled or passed up there, or \($t) reports again and this run opens its entry"]}' \
         > "$T/kitems" || fail "cannot build the item for the questions that weren't read"

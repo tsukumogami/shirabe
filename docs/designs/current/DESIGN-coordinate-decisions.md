@@ -321,6 +321,9 @@ questions unread and adds one item marked `unread`, which opens as a `proposed` 
 `self`, naming the worker, the report, the part that wasn't read and the command that reads it.
 The question itself stays open in koto and in `wait_target`'s `unentered`. A text over the cap
 is `overflow` on that run too, with no such entry: the worker's next report reads koto again.
+A report with a holding that carries a coordinator's fixed line is `unreadable` on that run,
+also with no such entry, since the line can't be checked without the holding: it goes to
+`surface`.
 
 On `questions` the run goes to `decision_open`. There the coordinator words each question for
 the public record and runs `record-decision.sh --open-from-report --text-file <file>`, a JSON

@@ -580,6 +580,10 @@ eq "spent: a question in the text is kept beside it" "questions 2|Should it ship
     "$(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '[.[] | select(.unread != true) | .text] | join("|")')"
 case "$(list | jq -r '.[] | select(.unread) | .text')" in *"about pull request #12"*) ok "spent: the item names the report's pull request" ;;
     *) bad "spent: the item names the report's pull request" "$(list)" ;; esac
+# The normal read also takes a question that worker's own coordinate session
+# passed up, whoever raised it, so the reader by hand is told to look for one.
+case "$(list | jq -r '.[] | select(.unread) | .text')" in *"latest pass-up in koto decisions history <identity> was made by its session, coordinate-...-w1-<stamp>"*) ok "spent: the item tells how to know a passed-up question" ;;
+    *) bad "spent: the item tells how to know a passed-up question" "$(list)" ;; esac
 log_to "$S" report_questions wait; log_to "$S" report_facts report_questions; again
 eq "spent: a later visit reads koto again, and its failure stops the step" "2 1" "$RC $(owner_reads)"
 # The part the item names is the last run's own, never an earlier one's.
