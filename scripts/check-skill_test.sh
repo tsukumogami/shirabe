@@ -2047,9 +2047,11 @@ STOPS="$WORK/stops/scripts"
 mkdir -p "$STOPS"
 cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-mktemp-guards.sh" "$STOPS/"
 # placed_copy <name> <sed argument>...: $PLACED, a copy of check-skill.sh with
-# the sed edits made and two functions to call from them. stop_here TERMs the
-# script once, when slow_test.sh has started; stop_again does so once more. An
-# edit that changes nothing is a failed case: the place it names is gone.
+# the sed edits made and three functions to call from them. stop_here TERMs the
+# script once, when slow_test.sh has started; stop_again does so once more; both
+# reach the whole process group with STOP_TO=0. ps_after fails PS_FAILS times
+# before it is ps. An edit that changes nothing is a failed case: the place it
+# names is gone.
 placed_copy() {
     PLACED="$STOPS/$1.sh"
     shift
@@ -2057,23 +2059,27 @@ placed_copy() {
 stop_here() {
     [ -f "$MARKS/slow.started" ] && [ ! -f "$MARKS/stop.sent" ] || return 0
     : > "$MARKS/stop.sent"
-    kill -TERM $$
+    kill -TERM "${STOP_TO:-$$}"
 }
 stop_again() {
     [ ! -f "$MARKS/stop.again" ] || return 0
     : > "$MARKS/stop.again"
-    kill -TERM $$
+    kill -TERM "${STOP_TO:-$$}"
+}
+ps_after() {
+    echo x >> "$MARKS/ps.asked"
+    [ "$(grep -c x "$MARKS/ps.asked")" -gt "$PS_FAILS" ] && ps "$@"
 }
 EOF
     sed "$@" "$CHECK_SH" >> "$PLACED"
-    # The functions are the first 10 lines.
-    if sed -n '11,$p' "$PLACED" | cmp -s - "$CHECK_SH"; then
+    if sed "$@" "$CHECK_SH" | cmp -s - "$CHECK_SH"; then
         fail "a placed stop: check-skill.sh no longer has the line ${PLACED##*/} edits"
     fi
 }
-# stop_placed <line slow_test.sh prints at once, or "">: run $PLACED on the
-# summary tree until its own stop ends it. slow_test.sh prints a failure line
-# when it is stopped. Sets RC, the summary's lists, STOPS_SAID (how many times
+# stop_placed <line slow_test.sh prints at once, or ""> [deaf]: run $PLACED on
+# the summary tree until its own stop ends it, with STOP_TO in a process group
+# of its own. slow_test.sh prints a failure line when it is stopped, or, deaf, ignores TERM
+# with all it starts. Sets RC, the summary's lists, STOPS_SAID (how many times
 # the log says where the check stood), SLOW_FAILED (how many times it names
 # slow_test.sh as failed) and LEFT (slow_test.sh's processes still there). A
 # check still running after 20 seconds lost its stop: RC is `lost`.
@@ -2082,7 +2088,13 @@ stop_placed() {
     summary_tree 30
     printf '[ -z "%s" ] || echo "%s"\ntrap '\''echo "FAIL: case c: the process went away"; exit 1'\'' TERM\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' "$1" "$1" \
         > "$ROOT/skills/demo/scripts/slow_test.sh"
+    if [ "${2:-}" = deaf ]; then
+        sed -i.bak "s/^trap .* TERM\$/trap '' TERM/" "$ROOT/skills/demo/scripts/slow_test.sh"
+        rm -f "$ROOT/skills/demo/scripts/slow_test.sh.bak"
+    fi
+    [ -z "${STOP_TO:-}" ] || set -m
     CHECK_SH="$PLACED" start_summarized
+    set +m
     while kill -0 "$CHECKER" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
     if kill -0 "$CHECKER" 2>/dev/null; then
         kill -KILL "$CHECKER"
@@ -2148,6 +2160,38 @@ fi
 placed_copy twice -e "$AT_COUNT" -e 's/first=\$(our_processes)/first="$(stop_again)$(our_processes)"/'
 stop_placed ""
 stopped_once "a second stop while the first is handled changes nothing" 0
+sent_again() { # sent_again: the copy did reach its second stop
+    if [ -f "$MARKS/stop.again" ]; then pass "  ... and it was sent"; else fail "  ... and it was sent"; fi
+}
+sent_again
+
+# The same with both stops sent to the whole process group, as a repeated ^C or
+# a runner's kill is, and the second landing on the pipeline that lists what to
+# stop (awk has had time to start): it finishes all the same, so a suite that
+# ignores TERM is KILLed.
+placed_copy twice-group -e "$AT_COUNT" -e 's/ps -A -o [^|]*/{ sleep 0.2; stop_again; &; } /'
+export STOP_TO=0
+stop_placed "" deaf
+unset STOP_TO
+stopped_once "a second stop to the whole group while the list is read leaves no suite running" 0
+sent_again
+
+# A list that can't be read is empty, which is never "nothing to stop": it is
+# read again, and after three tries the log says that suites may still run.
+placed_copy unlisted -e "$AT_COUNT" -e 's/ps -A -o/ps_after -A -o/'
+export PS_FAILS=2
+stop_placed "" deaf
+stopped_once "a process list that fails twice is read again, and the suite is stopped" 0
+PS_FAILS=99
+stop_placed "" deaf
+unset PS_FAILS
+if [ "$RC" = 143 ] && [ "$STOPS_SAID" = 1 ] \
+    && grep -q '^check-skill: cannot list the processes to stop; suites may still be running$' "$WORK/summary.out"; then
+    pass "a process list that can't be read at all is said, and the check still ends"
+else
+    fail "a process list that can't be read at all: exit $RC, $STOPS_SAID stop reports"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
 
 # The count goes through a file. One that can't be written, or that ends before
 # its last line, is not "no suite is running": the check waits for the suites

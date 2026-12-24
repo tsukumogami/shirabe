@@ -418,8 +418,17 @@ our_processes() {
 }
 stop_suites() {
     local first p alive n=0
-    first=$(our_processes)
-    [ -n "$first" ] || return 0
+    # The list always holds the ps that made it, so an empty one is a failed
+    # read, never "nothing is running": read it again, three times at most.
+    while first=$(our_processes); [ -z "$first" ]; do
+        n=$((n + 1))
+        if [ "$n" -ge 3 ]; then
+            echo "check-skill: cannot list the processes to stop; suites may still be running" >&2
+            return 0
+        fi
+        sleep 0.1
+    done
+    n=0
     # shellcheck disable=SC2086 # a list of pids
     kill -TERM $first 2>/dev/null
     while [ "$n" -lt 20 ]; do
@@ -622,12 +631,12 @@ summary_tick() {
 # child would run all of this too: its TERM makes the suites print a last line,
 # which the main shell then reads as a failure from before the stop. There the
 # trap's own exit is all that's left to do. BASH_SUBSHELL tells the two apart
-# (3.2 has no BASHPID). A further signal does nothing: it could otherwise empty
-# the list of processes stop_suites reads, in the same way. `:` rather than
-# ignoring it, which the programs started here would inherit.
+# (3.2 has no BASHPID). Further signals are ignored, and so they are by every
+# program started here: a second one to the whole process group would otherwise
+# end the ps or awk that lists what to stop, and the suites would run on.
 on_stop() {
     [ "$BASH_SUBSHELL" = 0 ] || return 0
-    trap : TERM INT
+    trap '' TERM INT
     write_summary
     report_stopped
     report_failing
