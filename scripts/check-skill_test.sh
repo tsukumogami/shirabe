@@ -1776,7 +1776,7 @@ DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-del
 for c in \
     "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;deliver 34 handoff-execute-contract" \
     "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
-    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
+    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;brief 20 rejection-subject-read-by-scope;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract;prd 27 rejection-subject-read-by-scope" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
     "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request" \
     "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 45 run-and-anchor-children;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
@@ -1980,6 +1980,112 @@ if [ ! -f "$MARKS/summary.seen" ]; then
     pass "summary: a suite finds SHIRABE_SUITE_SUMMARY unset, and the summary left is the script's own"
 else
     fail "summary: a suite saw SHIRABE_SUITE_SUMMARY set"
+fi
+
+# Stopped by TERM while the running suite had already printed a failure: that
+# suite is failed, not running, in the summary and in the log, and its failure
+# line is in the log. The suite ignores TERM, so stopping it takes the script's
+# whole two-second wait, and the KILL here comes inside the second the
+# verification gate gives: both have to be written before the suites are
+# stopped.
+summary_tree 30
+printf 'trap "" TERM\necho "PASS: case a"\necho "FAIL: case b: expected 3, got 4"\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' \
+    > "$ROOT/skills/demo/scripts/slow_test.sh"
+start_summarized
+wait_slow_started
+kill -TERM "$CHECKER"
+sleep 0.9
+kill -KILL "$CHECKER" 2>/dev/null
+wait "$CHECKER" 2>/dev/null
+kill_slow
+read_summary "$SUMF"
+if [ "$SUM_ALL" = "$SUM_SELECTED" ] && [ "$SUM_DUP" = nodup ] \
+    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh,slow_test.sh self_skipped= running= not_started=later_test.sh" ]; then
+    pass "summary: a suite still running that had already failed is failed when the check is stopped"
+else
+    fail "summary: a running suite that had failed is lost: all [$SUM_ALL], $SUM_DUP, lists [$SUM_LISTS]"
+fi
+if grep -q '^FAIL: bash skills/demo/scripts/slow_test\.sh (' "$WORK/summary.out" \
+    && grep -q '^ .*FAIL: case b: expected 3, got 4' "$WORK/summary.out"; then
+    pass "a stopped check's log names the running suite that had failed, with its failure line"
+else
+    fail "a stopped check's log doesn't have the running suite's failure"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# What a suite prints once it has been told to stop. A suite that is itself a
+# runner reports the suites under it that had failed only then, so that report
+# counts. Any other failure line may be the stop's own doing, so it doesn't.
+stopping_suite() { # stopping_suite <line printed on TERM>
+    summary_tree 30
+    printf 'trap '\''echo "%s"; exit 1'\'' TERM\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' "$1" \
+        > "$ROOT/skills/demo/scripts/slow_test.sh"
+    start_summarized
+    wait_slow_started
+    kill -TERM "$CHECKER"
+    wait "$CHECKER" 2>/dev/null
+    kill_slow
+    read_summary "$SUMF"
+}
+stopping_suite "FAIL: inner_test.sh (still running; had failed before the stop)"
+if [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh,slow_test.sh self_skipped= running= not_started=later_test.sh" ] \
+    && grep -q '^ .*FAIL: inner_test\.sh (still running; had failed before the stop)$' "$WORK/summary.out"; then
+    pass "summary: a nested runner that reports a failure as it stops makes its suite failed"
+else
+    fail "summary: a nested runner's report is lost: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+stopping_suite "FAIL: case c: the process went away"
+if ! grep -q '^FAIL: bash skills/demo/scripts/slow_test\.sh' "$WORK/summary.out"; then
+    case "$SUM_LISTS" in
+        *" failed=fail_test.sh self_skipped= running=slow_test.sh "*) pass "summary: a failure line a suite prints only because it was stopped doesn't make it failed" ;;
+        *) fail "summary: a suite stopped with no failure before it: lists [$SUM_LISTS]" ;;
+    esac
+else
+    fail "a stopped check names a suite that had not failed"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# The checks that follow the suites aren't in the summary at that stop, so the
+# log says they never started.
+if grep -q '^check-skill: stopped before the checks that follow the suites; never started: eval shape, script cases, pipe readers, mktemp guards$' "$WORK/summary.out"; then
+    pass "a check stopped during its suites says the checks after them never started"
+else
+    fail "a check stopped during its suites is silent on the checks after them"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# Stopped after the suites, while the script cases run: a case that had failed
+# is in the log and the summary, and either way the summary says which check
+# was cut off and which never started.
+stopping_cases() { # stopping_cases <script of the case that runs first>
+    case_repo
+    rm -f "$SUMF"
+    set_case demo 2 run "scripts/cases/$1"
+    set_case caller 7 run scripts/cases/hang.sh
+    SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
+    local n=0
+    while [ ! -s "$ROOT/case.pid" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+    kill -TERM "$CHECKER"
+    wait "$CHECKER" 2>/dev/null
+    read_summary "$SUMF"
+}
+stopping_cases broken.sh
+if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+    && grep -q '^FAIL: script cases (still running; had failed before the stop)$' "$WORK/summary.out" \
+    && grep -q '^ .*FAIL: script case: demo 2 own-check: ' "$WORK/summary.out"; then
+    pass "a script case that had failed when the check is stopped is in the summary and the log"
+else
+    fail "a script case's failure is lost at a stop: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+stopping_cases ok.sh
+if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
+    && ! grep -q '^ *FAIL' "$WORK/summary.out"; then
+    pass "a stop while the script cases run, none failed, says what was cut off and what never started"
+else
+    fail "a stop while the script cases run, none failed: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
 fi
 
 # A run that finishes: nothing running or not started, the same total.

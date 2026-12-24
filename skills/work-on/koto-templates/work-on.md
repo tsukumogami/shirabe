@@ -72,7 +72,8 @@ variables:
   ARTIFACT_PREFIX:
     description: >
       Prefix for context keys and branch names. Set at koto init time:
-      issue_<N> for issue-backed, task_<slug> for free-form.
+      issue_<N> for issue-backed, task_<slug> for free-form. Not the session
+      name, which for issue-backed carries the repository (session-name.sh).
     required: true
   ISSUE_SOURCE:
     description: Source of issue data for plan-backed mode (github or plan_outline)
@@ -6091,7 +6092,9 @@ with the reason in `detail`. The run stops at `done_blocked`.
 
 A check that ran out of time locally, with nothing failed, may be settled by the
 hosted job its map row declares, run at this head on the pull request: the
-hosted-of-record route. `rerun`, `fix` and `hosted_of_record` are accepted here,
+hosted-of-record route. What was cut off or never started then rests on the hosted
+checks alone. Each timed-out record's `progress` names it or says it can't tell, and
+no failure found there doesn't mean nothing failed. `rerun`, `fix` and `hosted_of_record` are accepted here,
 at exit 5; of the three, only `rerun` is also accepted at exit 75, after you've
 archived the attempt yourself (see the end of the first item):
 

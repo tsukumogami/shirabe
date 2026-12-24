@@ -135,6 +135,25 @@ that is enforced by your editor and most of it is invisible on a modern Linux
 box: bash 5 accepts constructs bash 3.2 either rejects or, worse, accepts and
 handles differently.
 
+One such form is refused on every pull request, on Linux, by
+`scripts/check-bash32-quotes.sh --added`: a brace list in a string inside
+`"$(...)"`.
+
+```bash
+eq "claim" "$(pick "{\"a\":1,\"b\":2}")"     # bash 3.2 runs pick twice
+facts="{\"a\":1,\"b\":2}"
+eq "claim" "$(pick "$facts")"                # the fix: a variable first
+```
+
+bash 3.2 takes the inner string's opening quote for the end of the outer one, so
+the braces read as unquoted and it expands them at the comma: `pick` runs once
+per piece and never sees the object. Nothing is printed, so a test can pass on
+macOS without testing anything. An apostrophe in an earlier argument does the
+same to a single-quoted object after it. The comma (or a `{1..3}` range) is what
+breaks: escaped quotes with no brace list, such as `"$(pick "{\"a\":1}")"`, are
+read correctly, and so is any object outside a command substitution. The check
+reads only the lines a branch adds.
+
 Before pushing a change to any of them, run the suite that covers it on the
 floor:
 
@@ -172,12 +191,29 @@ runner. A new script in an existing suite goes on that suite's list, and the
 workflow's path filter names the list, so the change re-runs that suite's
 floor and no other.
 
+`work-on` and `scope` keep two lists each. `<suite>.list` holds only
+`skills/<suite>/scripts/*_test.sh`, which the skill gate's macOS legs already
+run on a ready pull request that changes the skill, so its own job stays off
+pull requests.
+`<suite>-shared.list` holds the rest, and its job runs on a ready pull
+request. A new script outside the skill goes on the shared list, and the
+workflow's path filter names the script and what it sources too; the lint
+fails one added to the first list.
+
 The macOS leg skips draft pull requests. A suite workflow's matrix takes its
 `os` from the one expression the lint holds, which drops `macos-latest` while
 the pull request is a draft, and its `pull_request` trigger lists
 `ready_for_review`, so marking the pull request ready runs the macOS leg on
 the same head. Copy both from an existing suite workflow; the lint fails a
 workflow that differs.
+
+`scripts/check-macos-suites.sh` fails a `*_test.sh` that no macOS job starts:
+one on no list a macOS job runs, not directly in `skills/<skill>/scripts/` (the
+skill gate runs those), and started by no script-graded eval case. Put the suite on a
+list, or, if it stays on Linux, add a row to `scripts/ci/macos-exemptions.tsv`
+with the reason. Remove the row in the change that puts the suite on macOS or
+deletes it. `scripts/check-macos-suites.sh --routes` prints how each suite gets
+there.
 
 Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found

@@ -1,0 +1,98 @@
+# macos-exemptions.tsv -- the test suites no macOS job starts, and why.
+#
+# scripts/check-macos-suites.sh requires every *_test.sh to reach macOS (its
+# header has the routes) or to have a row here. One row per suite, two
+# tab-separated fields, neither empty:
+#
+#   <suite>  <reason>
+#
+#   suite    its path from the repository root
+#   reason   one line, true of this suite: what keeps it off macOS. A suite
+#            that is only waiting for a place says so and names the issue that
+#            will give it one. Don't write that it can't run on macOS unless
+#            that's known.
+#
+# Remove a suite's row in the change that puts it on macOS or deletes it: the
+# check fails on a row whose suite now has a route or no longer exists.
+#
+# The rows naming shirabe#3015 wait for that issue to put the suite on macOS.
+# None of them says the suite would pass there.
+
+scripts/ablation/check-normal-runs-unchanged_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/ablation/check-public-content_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/ablation/run-evals-handoff_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/cancel-closed-pr-runs_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-bash-floor_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-bash32-quotes_test.sh	on bash32-quotes.list, which only the Linux docker floor runs, under bash 3.2; waits for a macOS floor list (shirabe#3015)
+scripts/check-ci-layout_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/check-cost-rows_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-decider-declarations_test.sh	on templates.list, which no macOS job runs yet; waits for one (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/check-directive-invocations_test.sh	on templates.list, which no macOS job runs yet; waits for one (shirabe#3015)
+scripts/check-disabled-cases_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-evals-exist_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-event-sender-names_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-former-filters_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/check-handoff_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-init-site-vars_test.sh	on templates.list, which no macOS job runs yet; waits for one (shirabe#3015)
+scripts/check-inline-evidence_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-koto-test-guard_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-macos-floor-legs_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/check-macos-floor-setup_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/check-macos-suites_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/check-mktemp-guards_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-no-fixture-design-leak_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-pipe-readers_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-rule-registry_1_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-rule-registry_2_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-rule-registry_3_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-rule-registry_4_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-setup-script-copy_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-status-words_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-suite-slices_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/check-template-compat_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-template-directives_test.sh	on templates.list, which no macOS job runs yet; waits for one (shirabe#3015); one case calls timeout, and passes without testing anything where that is missing
+scripts/check-template-interpolation_test.sh	on templates.list, which no macOS job runs yet; waits for one (shirabe#3015)
+scripts/check-template-waits_test.sh	waits for a macOS floor list (shirabe#3015); needs koto, and skips itself without it
+scripts/check-tick-launches_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/check-tsuku-install-token_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/check-whole-suite-skip_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/ci-gate-expression_test.sh	on template-consistency.list, which no macOS job runs yet; waits for one (shirabe#3015)
+scripts/ci/floor-koto_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/ci/scope-path-shape_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/ci/skill-paths_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/closing-step_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/context-size_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/coordination-gate-refs_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/emit-event_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/eval-workflows_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/handoff-brief_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/lib/case-disabled_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/lib/claim-state_test.sh	waits for shirabe#2981: three of its cases fail on macOS's bash 3.2; then for a macOS floor list (shirabe#3015)
+scripts/lib/koto-gates_test.sh	on template-consistency.list, which no macOS job runs yet; waits for one (shirabe#3015)
+scripts/lib/suite-slice_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/lifecycle-merge-gate-detect_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/lifecycle-posture-mode_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/macos-floor-verdict_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/macos-floor-watchdog_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/misbehavior-session_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/misbehavior-structure_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/misbehavior-writer_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/misbehavior_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/mktemp-failure_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/question-commands_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/release-eval-check_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/release-named-commit_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/release-workflow-inputs_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/retry-download_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/run-evals_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/run-suites_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/secret-shapes-consistency_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/skill-session-koto-contract_test.sh	waits for a macOS floor list (shirabe#3015); needs a macOS MinIO server first: scripts/ci/koto-contract.sh starts the linux-amd64 one
+scripts/suite-select_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
+scripts/template-waits_engine_test.sh	waits for a macOS floor list (shirabe#3015); needs koto, and skips itself without it
+scripts/thrash-check_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/unit-claim_test.sh	waits for shirabe#2981, which puts it on macOS together with claim-state_test.sh (also shirabe#3015)
+scripts/validate-docs-run_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/validate-template-mermaid_test.sh	on template-consistency.list, which no macOS job runs yet; waits for one (shirabe#3015)
+scripts/verified-once_test.sh	waits for a macOS floor list (shirabe#3015)
+skills/execute/scripts/held/held-retake_test.sh	waits for a macOS floor list (shirabe#3015)

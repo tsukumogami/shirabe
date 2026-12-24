@@ -1113,6 +1113,136 @@ fn a_session_neither_holding_nor_raising_is_told_who_the_commands_are_for() {
     assert!(msg.contains("otherwise leave it there"), "{msg}");
 }
 
+/// A question waiting on the anchor `anchor-h1`, `w2`'s ground on it, and the
+/// refusal `session`'s settle gets. koto names an anchor either way: as an
+/// anchor when it was raised to one, as a session when a dispatch link names it.
+fn refused_on_an_anchor(kind: &str, session: &str) -> (String, Value) {
+    let s = setup_with(
+        &format!("{kind}:anchor-h1"),
+        &entry("attempt", "w2", "000000000004"),
+    );
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = settle_in(&s, session).output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    assert_eq!(e["ground"], json!("changes-scope"), "{e}");
+    assert_eq!(e["recorded_by"], json!("w2:000000000004"), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    (e["message"].as_str().unwrap().to_string(), e)
+}
+
+#[test]
+fn a_session_that_took_over_an_anchor_is_told_to_act_as_the_anchor() {
+    // koto always takes a pass-up in the name of the anchor the question waits
+    // on, and only sometimes in the name of the run that took it over, so each
+    // command has to name the anchor.
+    for kind in ["anchor", "session"] {
+        let (msg, e) = refused_on_an_anchor(kind, "manager2");
+        assert!(
+            msg.contains(&format!(
+                "shirabe question pass-up {Q} --in anchor-h1 --ground changes-scope"
+            )),
+            "the refusal doesn't say how: {msg}"
+        );
+        assert!(msg.contains("a session that took over"), "{msg}");
+        assert!(
+            msg.contains("recorded with --in anchor-h1 --basis w2:000000000005"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains(&format!(
+                "shirabe question settle {Q} --in anchor-h1 --moot "
+            )),
+            "{msg}"
+        );
+        assert!(!msg.contains("--in manager2"), "{msg}");
+        assert!(e.get("moot_command").is_none(), "{e}");
+    }
+}
+
+#[test]
+fn an_unrelated_session_is_told_to_leave_a_question_that_waits_on_an_anchor() {
+    // It reads the same refusal, so that has to say who the commands are for
+    // before it gives them, and give none in the unrelated session's name.
+    for kind in ["anchor", "session"] {
+        let (msg, _) = refused_on_an_anchor(kind, "unrelated");
+        let leave = msg
+            .find(". Any other session leaves it there. ")
+            .unwrap_or_else(|| panic!("an unrelated session isn't told to leave it: {msg}"));
+        assert!(leave < msg.find("pass-up").unwrap(), "{msg}");
+        assert!(!msg.contains("--in unrelated"), "{msg}");
+    }
+}
+
+#[test]
+fn an_unrelated_session_is_handed_no_moot_close_without_its_condition() {
+    // koto takes the anchor's name from any caller, so a command that names
+    // the anchor never stands alone: no field carries it, and the message
+    // says who may run it in the sentence that gives it.
+    for kind in ["anchor", "session"] {
+        let (msg, e) = refused_on_an_anchor(kind, "unrelated");
+        for (field, value) in e.as_object().unwrap() {
+            assert!(
+                field == "message" || !value.to_string().contains("shirabe question"),
+                "{field} hands over a command: {e}"
+            );
+        }
+        let close = msg.split(". ").find(|s| s.contains("--moot")).unwrap();
+        assert!(
+            close.contains("a session that took over anchor-h1 or the run it drives"),
+            "{close}"
+        );
+    }
+}
+
+#[test]
+fn a_question_on_an_anchor_is_passed_up_by_the_anchor_and_left_by_its_raiser() {
+    for kind in ["anchor", "session"] {
+        let (msg, e) = refused_on_an_anchor(kind, "anchor-h1");
+        assert!(msg.contains("Pass it up"), "{msg}");
+        assert!(!msg.contains("leaves it there"), "{msg}");
+        let moot = e["moot_command"].as_str().unwrap();
+        assert!(
+            moot.starts_with(&format!(
+                "shirabe question settle {Q} --in anchor-h1 --moot "
+            )),
+            "{moot}"
+        );
+        assert!(msg.contains(moot), "{msg}");
+        let (msg, e) = refused_on_an_anchor(kind, "w2");
+        assert!(msg.contains("leave it there until it is answered"), "{msg}");
+        assert!(!msg.contains("pass-up"), "{msg}");
+        assert!(e.get("moot_command").is_none(), "{e}");
+    }
+}
+
+#[test]
+fn an_anchor_that_raised_the_question_it_holds_is_given_no_moot_close() {
+    // A moot close is refused for a raiser, so acting as this anchor can only
+    // pass the question up or withdraw it.
+    let s = setup("session:anchor-h1");
+    s.write(
+        "history/sid-w2_000000000005",
+        format!(
+            r#"{{"v":1,"identity":"{Q}","raiser":{{"name":"anchor-h1","id":"sid-w2"}},"question":{{"id":"000000000005","need":"decision","label":"cache"}},"addressee":{{"kind":"session","name":"anchor-h1","typed":true}},"open":true,"answer":null,"entries":[{}]}}"#,
+            entry("attempt", "w2", "000000000004")
+        ),
+    );
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = settle_in(&s, "manager2").output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    let msg = e["message"].as_str().unwrap();
+    assert!(e.get("moot_command").is_none(), "{e}");
+    assert!(!msg.contains("--moot"), "{msg}");
+    assert!(
+        msg.contains("--in anchor-h1 --ground changes-scope"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains(&format!("shirabe question withdraw {Q} --in anchor-h1")),
+        "{msg}"
+    );
+}
+
 #[test]
 fn a_history_with_no_session_id_or_no_entries_stops_the_settle() {
     let bare = r#"{"entry":"attempt","session":"w2","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}"#;
