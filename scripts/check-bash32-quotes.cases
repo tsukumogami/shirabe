@@ -87,3 +87,7 @@ refused	brace split over lines	show "$(show "{\"a\":1,<NL>\"b\":2}")"	1 <1 <{"a"
 refused	brace later sub	show "$(show "a")" "$(show "{a,b}")"	2 <1 <a>> <1 <{a,b}>>
 refused	brace after inner string	show "$(show "$X" "{a,b}")"	1 <2 <v> <{a,b}>>
 fine	brace escaped braces	show "$(show "\{a,b\}")"	1 <1 <\{a,b\}>>
+fine	a one-line function that assigns	f() { A="$(show "{a,b}")"; echo "$A"; }; f	1 <{a,b}>
+fine	a one-line function, function keyword	function f { A="$(show "{a,b}")"; echo "$A"; }; f	1 <{a,b}>
+fine	a one-line function that tests	f() { [[ "$(show "{a,b}")" = "1 <{a,b}>" ]] && echo same; }; f	same
+refused	a one-line function that passes it	f() { show "$(show "{a,b}")"; }; f	1 <1 <{a,b}>>

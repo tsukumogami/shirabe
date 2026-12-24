@@ -79,6 +79,11 @@ added base HEAD; expect "a deleted script is not read" "0:"
 printf '%s\n' 'show "$(pick "{\"a\":1,' '\"b\":3}")"' > "$R/moved.sh"
 g add -A && g commit -qm five
 added base HEAD; expect "an edit to the second line of a form names its first" '1:moved.sh:1: show "$(pick "{\"a\":1,'
+printf '%s\n' 'A="$(' 'pick "{\"a\":1,\"b\":4}"' ')"' > "$R/wrap.sh"
+g add -A && g commit -qm six && g branch six
+printf '%s\n' 'show "$(' 'pick "{\"a\":1,\"b\":4}"' ')"' > "$R/wrap.sh"
+g add -A && g commit -qm seven
+added six HEAD; expect "an added line that puts an old list in a substitution counts" '1:wrap.sh:2: pick "{\"a\":1,\"b\":4}"'
 g checkout -q -b later base && printf '%s\n' "$FORM" > "$R/main.sh" && g add -A && g commit -qm main
 g checkout -q -b side base && printf 'echo\n' > "$R/s.sh" && g add -A && g commit -qm side
 added later side; expect "what the base gained since is not the branch's" "0:"

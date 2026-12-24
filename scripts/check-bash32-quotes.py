@@ -70,6 +70,9 @@ class Reader:
             elif c == "(":
                 if cases and cases[-1][0] == "pattern" and cases[-1][1] == depth:
                     i += 1
+                elif not start and re.match(r"\([ \t]*\)", t[i:i + 9]):
+                    i = t.index(")", i) + 1     # f(), whose body follows
+                    start = True
                 elif start and self.at(i, "(("):
                     i = self.arithmetic(i + 2)
                 else:
@@ -119,6 +122,8 @@ class Reader:
                 elif start and w == "esac" and cases:
                     cases.pop()
                     start = False
+                elif start and w == "function":
+                    j += len(re.match(r"[ \t]*[^\s()]*", t[j:]).group())
                 elif start and w in OPENERS:
                     pass
                 elif start and ASSIGN.match(w):
@@ -283,7 +288,7 @@ class Reader:
         return None
 
     def split(self):
-        """Each brace pair bash 3.2 expands in a word and later ones don't."""
+        """(word, open, close) of each brace pair only bash 3.2 expands."""
         found = set()
         for first, end in self.words:
             i = first
@@ -295,7 +300,7 @@ class Reader:
                 j = self.gobble(i + 1, end, "}")
                 inner = self.t[i + 1:j] if j is not None else ""
                 if ("," in inner or SEQUENCE.match(inner)) and self.in_string(i, first):
-                    found.add((i, j))
+                    found.add((first, i, j))
                 i += 1
         return sorted(found)
 
@@ -305,9 +310,10 @@ class Reader:
 
 
 def sites(text):
-    """(first line, last line) of each brace list bash 3.2 splits, in order."""
-    return sorted({(text.count("\n", 0, a) + 1, text.count("\n", 0, b) + 1)
-                   for a, b in Reader(text).split()})
+    """Each brace list bash 3.2 splits, in order, as three line numbers: where
+    its word starts, where it opens and where it closes."""
+    return sorted({tuple(text.count("\n", 0, i) + 1 for i in site)
+                   for site in Reader(text).split()})
 
 
 def fail(message):
@@ -346,8 +352,10 @@ def added(base, head):
 
 def report(path, text, only=None):
     lines = text.split("\n")
-    hits = sorted({a for a, b in sites(text)
-                   if only is None or not only.isdisjoint(range(a, b + 1))})
+    # From the word's start: a line added there can be what put the list in a
+    # substitution.
+    hits = sorted({a for word, a, b in sites(text)
+                   if only is None or not only.isdisjoint(range(word, b + 1))})
     for a in hits:
         print("%s:%d: %s" % (path, a, lines[a - 1].strip()))
     return len(hits)

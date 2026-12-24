@@ -23,9 +23,10 @@
 #     facts="{\"a\":1,\"b\":2}"
 #     show "$(pick "$facts")"
 #
-# Not looked for: other bash 3.2 faults inside "$(...)", such as an odd quote in
-# a heredoc or a comment, or a case pattern without its opening parenthesis.
-# Those are syntax errors there, so the script says so itself.
+# Not looked for, so still found only by a run on bash 3.2: its other faults
+# inside "$(...)" (an odd quote in a heredoc or a comment, a case pattern
+# without its opening parenthesis), which are syntax errors there, and what
+# macOS lacks (mapfile, ${v,,}, declare -A, sed -i without a suffix).
 #
 # Usage:
 #   scripts/check-bash32-quotes.sh --added [<base> [<head>]]
