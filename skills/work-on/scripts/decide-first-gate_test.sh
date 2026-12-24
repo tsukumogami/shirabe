@@ -76,11 +76,22 @@
 #       by one it started; --resume; a run handed over before its question,
 #       and after it; a run opened after a /clear; a workflow's answer in a
 #       run another of its coordinator's workers continued; the anchor above
-#       the dispatching anchor, and above a dispatching workflow
+#       the dispatching anchor, and above a dispatching workflow; the new
+#       dispatcher of a worker koto moved, by a correction, an adoption or a
+#       run it took over, and the first one while it stands above it; a run's
+#       dispatcher after another anchor that holds the run, or the session
+#       that started its agent session, was moved, and the one a run names
+#       itself after the only anchor that holds it was; the anchor a
+#       coordinator had before a /clear, for a run it didn't work on; a run
+#       that continues one no anchor holds
 #     refused: the anchor that holds the run, or its parent run, or held the
-#       run either continues, also linked as its dispatcher; the anchor its
-#       agent session had before a /clear; a dispatcher whose agent session
-#       worked on the run; a step's parent run; the run itself and a session
+#       run either continues, also linked as its dispatcher, or the dispatcher
+#       of another that holds it, or, moved, above the run at any level; a
+#       session more than 20 levels up, and a level koto can't read (2);
+#       another workflow of its agent session that it doesn't name; the
+#       anchor its agent session had before a
+#       /clear; a dispatcher whose agent session worked on the run, also after
+#       a /clear; a step's parent run; the run itself and a session
 #       it continues (koto's own refusals); a run, or its dispatcher, tied to
 #       the anchor after the raise, or at a time that can't be read; a lineage
 #       whose dispatcher changed; an anchor past a dispatcher koto doesn't
@@ -1205,24 +1216,246 @@ defers adopt.late
 changed adopt anchor-late anchor-top anchor-boss
 passed_up anchor-top anchor-boss adopt.late
 judged "an anchor that adopted the worker after the raise" 1 adopt.late anchor-boss
-# After a /clear, the earlier anchor stays the run's own, whichever name sorts
-# first among the links of an anchor that was corrected too.
+# A session that takes a run over is moved under that run's dispatcher, which
+# koto records on its anchor with no link and no time.
+anchor taker --dispatched-by anchor-top
+KOTO_ANCHOR=anchor-own open taken
+KOTO_ANCHOR=anchor-taker open taken2 --continues taken --supersede
+[ "$(koto session origin anchor-taker | jq -r .origin.changed_by)" = continues ] || fail "anchor-taker wasn't moved by the takeover"
+KOTO_ANCHOR=anchor-taker open taker.next
+origin_is taker.next anchor-boss anchor
+defers taker.next
+answers anchor-boss taker.next "$Q"
+judged "the next run of a session that took one over, its dispatcher" 0 taker.next anchor-boss
+KOTO_ANCHOR=anchor-taker open taker.next.step --parent taker.next
+defers taker.next.step
+answers anchor-boss taker.next.step "$Q"
+judged "a step of that run, the same dispatcher" 0 taker.next.step anchor-boss
+KOTO_ANCHOR=anchor-taker open taker.other
+defers taker.other
+passed_to anchor-heir taker.other
+judged "such a run answered by a session that isn't its dispatcher" 1 taker.other anchor-heir
+# The takeover comes after the question: koto then names the new dispatcher for
+# the waiting run too. The first one, unless it stands above the new
+# one, stops counting, even for an answer it gave before the takeover, and the
+# question is raised again.
+anchor mover --dispatched-by anchor-rival
+KOTO_ANCHOR=anchor-mover open moved
+defers moved
+Q_MOVED=$Q
+KOTO_ANCHOR=anchor-mover open moved.old
+defers moved.old
+answers anchor-rival moved.old "$Q"
+prints "the first dispatcher's answer, before the takeover" moved.old "$Q" "anchor-rival:$ANS"
+KOTO_ANCHOR=anchor-own open taken3
+KOTO_ANCHOR=anchor-mover open taken4 --continues taken3 --supersede
+prints "that answer, after the takeover" moved.old "$Q" ""
+raise moved.old --content "$T/q.json" --attempt "$A" --state deferral_approval:1
+answers anchor-boss moved.old "$Q"
+prints "the question raised again, the new dispatcher" moved.old "$Q" "anchor-boss:$ANS"
+Q=$Q_MOVED
+origin_is moved anchor-boss anchor
+passed_up anchor-rival anchor-boss moved
+judged "a question raised before the takeover, the new dispatcher" 0 moved anchor-boss
+# Two agent sessions hold a run and one of them is moved: the run's dispatcher
+# hasn't changed, and the links of the moved one don't make it the run's own.
+# moved_to_rival <how> <anchor>: the anchor goes from anchor-boss to anchor-rival.
+moved_to_rival() {
+    if [ "$1" != takeover ]; then
+        changed "$1" "$2" anchor-boss anchor-rival
+        return
+    fi
+    KOTO_ANCHOR=anchor-mate open "$2.far"
+    KOTO_ANCHOR="$2" open "$2.far2" --continues "$2.far" --supersede
+    origin_is "$2" anchor-rival anchor
+}
+anchor mate --dispatched-by anchor-rival
 n=1
-for first in anchor-top anchor-rival; do
-    for id in a z; do
-        n=$((n + 1))
-        PROCESS="$(uname -n):$$:$n"
-        anchor "$id-$first" --dispatched-by anchor-boss --process "$PROCESS"
-        koto session anchor open --harness-session "$id-$first-now" --source clear --dispatched-by "$first" --process "$PROCESS" > "$T/anchor.out" 2>"$T/anchor.err" \
-            || fail "koto session anchor open after a clear: $(cat "$T/anchor.out" "$T/anchor.err")"
-        koto context exists "anchor-$id-$first-now" "koto/links/dispatched-by/anchor-$id-$first" > /dev/null || fail "anchor-$id-$first-now holds no link to anchor-$id-$first"
-        changed correct "anchor-$id-$first-now" "$first" anchor-boss
-        KOTO_ANCHOR="anchor-$id-$first-now" open "$id.$first" --dispatched-by "anchor-$id-$first"
-        defers "$id.$first"
-        answers "anchor-$id-$first" "$id.$first" "$Q"
-        judged "the anchor before a clear, the one after it corrected from $first ($id)" 1 "$id.$first" "anchor-$id-$first"
-    done
+for how in takeover correct adopt; do
+    n=$((n + 1))
+    PROCESS="$(uname -n):$$:$n"
+    anchor "pre-$how" --dispatched-by anchor-boss --process "$PROCESS"
+    koto session anchor open --harness-session "post-$how" --source clear --dispatched-by anchor-boss --process "$PROCESS" > "$T/anchor.out" 2>"$T/anchor.err" \
+        || fail "koto session anchor open after a clear: $(cat "$T/anchor.out" "$T/anchor.err")"
+    KOTO_ANCHOR="anchor-pre-$how" open "both.$how"
+    defers "both.$how"
+    Q_BOTH=$Q
+    KOTO_ANCHOR="anchor-pre-$how" open "both2.$how"
+    defers "both2.$how"
+    joins "both.$how" "anchor-post-$how"
+    joins "both2.$how" "anchor-post-$how"
+    moved_to_rival "$how" "anchor-post-$how"
+    origin_is "both.$how" anchor-boss anchor
+    answers anchor-boss "both.$how" "$Q_BOTH"
+    prints "the dispatcher of a run held from before and after a /clear, the later anchor moved ($how)" "both.$how" "$Q_BOTH" "anchor-boss:$ANS"
+    passed_to "anchor-pre-$how" "both2.$how"
+    prints "the anchor from before that /clear ($how)" "both2.$how" "$Q" ""
+    # A helper takes over a run of the session that started it, so both stand
+    # under anchor-boss; then that session is moved.
+    anchor "first-$how" --dispatched-by anchor-boss
+    anchor "helper-$how" --dispatched-by "anchor-first-$how"
+    KOTO_ANCHOR="anchor-first-$how" open "help.$how"
+    KOTO_ANCHOR="anchor-helper-$how" open "help2.$how" --continues "help.$how" --supersede
+    moved_to_rival "$how" "anchor-first-$how"
+    KOTO_ANCHOR="anchor-helper-$how" open "help3.$how"
+    origin_is "help3.$how" anchor-boss anchor
+    defers "help3.$how"
+    answers anchor-boss "help3.$how" "$Q"
+    judged "a helper's dispatcher, the session that started it moved ($how)" 0 "help3.$how" anchor-boss
+    # The run names its dispatcher itself, so moving the only anchor that holds
+    # it changes nothing for it.
+    anchor "sole-$how" --dispatched-by anchor-boss
+    KOTO_ANCHOR="anchor-sole-$how" open "named.$how" --dispatched-by anchor-boss
+    defers "named.$how"
+    moved_to_rival "$how" "anchor-sole-$how"
+    origin_is "named.$how" anchor-boss workflow
+    answers anchor-boss "named.$how" "$Q"
+    judged "the dispatcher a run names itself, the anchor that holds it moved ($how)" 0 "named.$how" anchor-boss
 done
+# A coordinator's agent session goes on after a /clear and works on the run of a
+# helper it started before: its earlier anchor, the helper's dispatcher, is the
+# run's own from then on, and stays the dispatcher of a run it didn't touch.
+n=$((n + 1))
+PROCESS="$(uname -n):$$:$n"
+anchor coord --dispatched-by anchor-boss --process "$PROCESS"
+anchor aide --dispatched-by anchor-coord
+for s in aide.kept aide.shared; do
+    KOTO_ANCHOR=anchor-aide open "$s"
+done
+koto session anchor open --harness-session coord-now --source clear --dispatched-by anchor-boss --process "$PROCESS" > "$T/anchor.out" 2>"$T/anchor.err" \
+    || fail "koto session anchor open after a clear: $(cat "$T/anchor.out" "$T/anchor.err")"
+defers aide.kept
+answers anchor-coord aide.kept "$Q"
+prints "a coordinator's anchor from before its /clear, a run it didn't work on" aide.kept "$Q" "anchor-coord:$ANS"
+defers aide.shared
+joins aide.shared anchor-coord-now
+answers anchor-coord aide.shared "$Q"
+prints "a coordinator's anchor from before its /clear, a run it worked on since" aide.shared "$Q" ""
+# step_up <by> <workflow> <raiser>: $Q, passed on to a workflow above.
+step_up() {
+    koto decisions readdress --in="$1" --to="session:$2" --by=session --reason "it decides" -- "$3" "${Q##*/}" > "$T/readdress.out" 2>&1 \
+        || fail "$1 passes $Q on: $(cat "$T/readdress.out")"
+}
+# The first dispatcher of a moved anchor stands two levels above the run's
+# present one, in two ways: above the anchor koto moved it to (faro), or above
+# the workflow the run names itself (farn). The question is passed up one level
+# at a time.
+anchor below --dispatched-by anchor-own
+open mid --dispatched-by anchor-top
+open low --dispatched-by mid
+for how in takeover correct adopt; do
+    for at in own rival; do
+        anchor "far-$at-$how" --dispatched-by anchor-top
+        if [ "$how" = takeover ]; then
+            case "$at" in own) by=anchor-below ;; *) by=anchor-mate ;; esac
+            KOTO_ANCHOR="$by" open "far.$at"
+            KOTO_ANCHOR="anchor-far-$at-$how" open "far2.$at" --continues "far.$at" --supersede
+            origin_is "anchor-far-$at-$how" "anchor-$at" anchor
+        else
+            changed "$how" "anchor-far-$at-$how" anchor-top "anchor-$at"
+        fi
+    done
+    KOTO_ANCHOR="anchor-far-own-$how" open "faro.$how"
+    defers "faro.$how"
+    passed_up anchor-own anchor-top "faro.$how"
+    judged "a moved anchor's first dispatcher, two levels above the new one ($how)" 0 "faro.$how" anchor-top
+    KOTO_ANCHOR="anchor-far-rival-$how" open "farn.$how" --dispatched-by low
+    defers "farn.$how"
+    step_up low mid "farn.$how"
+    passed_up mid anchor-top "farn.$how"
+    judged "a moved anchor's first dispatcher, two levels above the workflow the run names ($how)" 0 "farn.$how" anchor-top
+done
+# The moved anchor that holds the run stands above it itself, directly and two
+# levels up, by the anchors or by the dispatcher the run names. Its own answer
+# never counts.
+for how in takeover correct adopt; do
+    me="far-rival-$how"
+    anchor "one-$how" --dispatched-by "anchor-$me"
+    anchor "two-$how" --dispatched-by "anchor-one-$how"
+    KOTO_ANCHOR="anchor-one-$how" open "self1.$how"
+    defers "self1.$how"
+    joins "self1.$how" "anchor-$me"
+    origin_is "self1.$how" "anchor-$me" anchor
+    answers "anchor-$me" "self1.$how" "$Q"
+    judged "a run's own moved anchor, directly above it ($how)" 1 "self1.$how" "anchor-$me"
+    KOTO_ANCHOR="anchor-two-$how" open "self2.$how"
+    defers "self2.$how"
+    joins "self2.$how" "anchor-$me"
+    origin_is "self2.$how" "anchor-one-$how" anchor
+    passed_up "anchor-one-$how" "anchor-$me" "self2.$how"
+    judged "a run's own moved anchor, two levels above it ($how)" 1 "self2.$how" "anchor-$me"
+    KOTO_ANCHOR="anchor-$me" open "self3.$how" --dispatched-by "anchor-$me"
+    defers "self3.$how"
+    origin_is "self3.$how" "anchor-$me" workflow
+    answers "anchor-$me" "self3.$how" "$Q"
+    judged "a run's own moved anchor, named as its dispatcher ($how)" 1 "self3.$how" "anchor-$me"
+    open "via.$how" --dispatched-by "anchor-$me"
+    KOTO_ANCHOR="anchor-$me" open "self4.$how" --dispatched-by "via.$how"
+    defers "self4.$how"
+    passed_up "via.$how" "anchor-$me" "self4.$how"
+    judged "a run's own moved anchor, above the dispatcher the run names ($how)" 1 "self4.$how" "anchor-$me"
+done
+# The same with an anchor that was never moved.
+open via.own --dispatched-by anchor-own
+KOTO_ANCHOR=anchor-own open self4.own --dispatched-by via.own
+defers self4.own
+passed_up via.own anchor-own self4.own
+judged "a run's own anchor, above the dispatcher the run names" 1 self4.own anchor-own
+# Another workflow of the same agent session, which the run doesn't name.
+KOTO_ANCHOR=anchor-own open sibling
+KOTO_ANCHOR=anchor-own open self5
+defers self5
+passed_to sibling self5
+judged "another workflow of the run's own agent session, not named as its dispatcher" 1 self5 sibling
+# The walk up reads 20 levels. A session above those is refused.
+up=anchor-top
+i=1
+while [ "$i" -le 22 ]; do
+    open "long$i" --dispatched-by "$up"
+    up="long$i"
+    i=$((i + 1))
+done
+KOTO_ANCHOR=anchor-far-rival-correct open long.run --dispatched-by long22
+defers long.run
+i=22
+while [ "$i" -gt 1 ]; do
+    step_up "long$i" "long$((i - 1))" long.run
+    i=$((i - 1))
+done
+passed_up long1 anchor-top long.run
+judged "a session more than 20 levels above the run" 1 long.run anchor-top
+finding_says "a session more than 20 levels above the run" "no question raised for deferral_approval:1 has an answer"
+# A level koto can't read holds the gate, with the reason.
+mkdir -p "$T/deafkoto"
+cat > "$T/deafkoto/koto" <<EOF
+#!/bin/sh
+case "\$1 \$2 \$3" in
+    "session origin mid") exit 3 ;;
+    *) exec "$KOTO_BIN" "\$@" ;;
+esac
+EOF
+chmod +x "$T/deafkoto/koto"
+G=$(PATH="$T/deafkoto:$PATH" bash "$GATE" --approval farn.correct 2>"$T/gate.err")
+RC=$?
+expect "a level above the run that can't be read" 2
+grep -F "koto session origin mid failed" "$T/gate.err" > /dev/null && pass "the gate names the level it couldn't read" \
+    || fail "the gate doesn't name the level: $(cat "$T/gate.err")"
+# An anchor that holds the run stays the run's own, also as the dispatcher of
+# another that holds it.
+anchor under --dispatched-by anchor-own
+KOTO_ANCHOR=anchor-under open shared
+origin_is shared anchor-own anchor
+defers shared
+joins shared anchor-own
+answers anchor-own shared "$Q"
+prints "an anchor that holds the run and dispatched another that does" shared "$Q" ""
+
+# A run no anchor holds, continued by one that an anchor does.
+open bare
+KOTO_ANCHOR=anchor-own open bare.next --continues bare --supersede
+defers bare.next
+answers anchor-boss bare.next "$Q"
+judged "a run that continues one no anchor holds, its dispatcher" 0 bare.next anchor-boss
 
 # A coordinator is replaced and the runs it dispatched go on. koto still names
 # the replaced one as the run's dispatcher, though it passes the open question to

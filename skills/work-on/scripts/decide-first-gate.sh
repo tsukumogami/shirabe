@@ -105,9 +105,13 @@
 #     session's own koto session). The raiser's dispatched-by link must sit
 #     earlier in its log than the question's escalate entry; a raiser with no
 #     such link is tied to its dispatcher through the anchor that holds it,
-#     and that tie, like each one above, must be older than the raise. One
-#     set by `koto session anchor correct` counts whenever that was: koto
-#     gives it no time, and it says who started the session. A
+#     and that tie, like each one above, must be older than the raise. Two
+#     changes of that anchor's dispatcher count whenever they were made,
+#     since koto's origin gives them no time: `koto session anchor correct`,
+#     which says who started the session, and a takeover (`--continues`),
+#     which moves the session under the dispatcher of the run it took over. So
+#     an answer refused before a takeover can count after it.
+#     The walk up stops at a session whose own dispatcher was changed. A
 #     session that continues another keeps the ties that one had. Every
 #     session of the lineage newer than the raiser names that dispatcher, one
 #     the raiser was tied to by then as well (koto can name one coordinator
@@ -117,7 +121,17 @@
 #
 # An answer the run gave itself never counts: one from the run, a session it
 # continues, a run it is a batch child of, or an anchor that holds one of
-# these, the agent session's anchor from before a /clear included.
+# these, the agent session's anchor from before a /clear included. Nor does
+# one from a changed anchor's first dispatcher, unless it is still the run's
+# dispatcher or stands above it. One limit: koto has no command that
+# shows which anchor an agent session had before a /clear. That one counts when
+# it doesn't hold the run itself, stands above it, and the anchor after the
+# /clear was opened by hand with it as the dispatcher or was moved under
+# another dispatcher since. The other way round, a dispatcher the run names by
+# hand is taken for such an earlier anchor, and refused, when the anchor that
+# holds the run was moved and its first dispatcher had that one as its own
+# before a /clear, or when a dispatched-by link to it was added by hand to a
+# holding anchor koto never moved.
 #
 # The limit of that check: a dispatched-by link is a claim a session records
 # (`koto session link`), not a proof, and its dispatcher need not exist. The
@@ -156,7 +170,8 @@ set -uo pipefail
 LAP_CAP=3
 
 # Who can still answer, for a refusal: koto passes a replaced coordinator's open
-# questions to its successor, whose answer doesn't count.
+# questions to its successor, whose answer doesn't count. work-on-open.sh prints
+# the same words.
 WHO="a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's), but not a session that took that dispatcher over"
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
@@ -322,9 +337,10 @@ derive() {
     fi
 }
 
-# dispatcher_of <session> [<cause>]: the session koto's recorded origin names as
+# dispatcher_of <session> [<causes>]: the session koto's recorded origin names as
 # its dispatcher, or nothing (none recorded, or no such session); with a cause,
-# only one koto recorded by a change of that cause.
+# only one koto recorded by a change of one of those causes (separated by
+# spaces).
 dispatcher_of() {
     local out rc=0
     out=$(koto session origin "$1") || rc=$?
@@ -333,7 +349,7 @@ dispatcher_of() {
         2) return 0 ;;
         *) unreadable "koto session origin $1 failed with exit $rc" ;;
     esac
-    printf '%s\n' "$out" | jq -r --arg c "${2:-}" '.origin | select(.state == "dispatched" and ($c == "" or .changed_by == $c)) | .dispatcher // empty' \
+    printf '%s\n' "$out" | jq -r --arg c "${2:-}" '.origin | select(.state == "dispatched" and ($c == "" or (.changed_by // "" | IN($c | split(" ")[])))) | .dispatcher // empty' \
         || unreadable "could not read the origin of $1"
 }
 
@@ -362,7 +378,8 @@ peers() {
 # tied_before <session> <dispatcher> <time>: koto's record ties the session, or
 # one it continues, to the dispatcher before then: by its own dispatched-by
 # link, or through an anchor that already held it, by that one's dispatched-by
-# or adopted-by link, or a correction, which has no link and no time.
+# or adopted-by link, or by a correction or a takeover (`continues`), which
+# have no link to it and no time.
 tied_before() {
     local lin s held a up k
     lin=$(lineage "$1") || exit 2
@@ -375,7 +392,7 @@ tied_before() {
                 up=$(peers "$a" "$k") || exit 2
                 in_lines "$2" "$up" && linked_before "$a" "$k/$2" "$3" && return 0
             done
-            up=$(dispatcher_of "$a" correction) || exit 2
+            up=$(dispatcher_of "$a" "correction continues") || exit 2
             [ "$up" != "$2" ] || return 0
         done
     done
@@ -396,7 +413,9 @@ parent_of() {
 # the question counts, one per line (see --approval in the header): the
 # raiser's dispatcher, linked before the question was raised, then each
 # dispatcher above it linked before the raise; nothing when the raiser had no
-# dispatcher then, or a newer session of the lineage names another. A batch
+# dispatcher then, or a newer session of the lineage names another. A raiser
+# with no dispatched-by link to its dispatcher is read through `tied_before`:
+# on itself, or on its parent run for a step (`base`). A batch
 # child (an /execute step) has no dispatcher link of its own: its question is
 # read against its parent run's dispatcher, tied before the raise by timestamp,
 # since the two sessions' log positions don't compare. The anchor holding a
@@ -448,11 +467,13 @@ above_at_raise() {
 # itself, one per line: this session, the raiser and the runs it is a batch
 # child of, each with the sessions it continues, and every anchor that holds
 # one of them. An anchor opened after a /clear links to the agent session's
-# earlier one beside its dispatcher, so that one is the run's own too. A
-# changed anchor links to its first dispatcher the same way, which stays out
-# when it is the present one's dispatcher.
+# earlier one beside its dispatcher, so the links are followed and that one is
+# the run's own too; the anchor's own dispatcher is left out. A changed anchor
+# links to its first dispatcher as well, which may still be the run's, so its
+# links leave out every session above one of the sessions, or above an anchor
+# that holds one (`above`).
 own_sessions() {
-    local runs s p a b d next i=0
+    local runs s p a d links queue skip moved held="" above="" seen="" i=0
     runs=$(lineage) || exit 2
     s=$1
     while [ -n "$s" ] && [ "$i" -lt 20 ]; do
@@ -465,17 +486,37 @@ $p"
     printf '%s\n' "$runs"
     for s in $(printf '%s\n' "$runs" | sort -u); do
         p=$(peers "$s" held-by) || exit 2
-        for a in $p; do
-            i=0
-            while [ -n "$a" ] && [ "$i" -lt 20 ]; do
-                b=${a%%$'\n'*}
-                printf '%s\n' "$b"
-                d=$(dispatcher_of "$b") || exit 2
-                next=$(peers "$b" dispatched-by) || exit 2
-                [ -z "$d" ] || b=$(dispatcher_of "$d") || exit 2
-                a=$(printf '%s\n' "$a" | sed 1d; printf '%s\n' "$next" | grep -Fvx -e "$d" -e "$b")
-                i=$((i + 1))
-            done
+        held="$held$p
+"
+    done
+    # No blank lines: the walk below would take one for a name.
+    held=$(printf '%s' "$held" | sed '/^$/d' | sort -u)
+    for a in $held $runs; do
+        d=$a
+        i=0
+        while [ "$i" -lt 20 ]; do
+            d=$(dispatcher_of "$d") || exit 2
+            [ -n "$d" ] || break
+            above="$above$d
+"
+            i=$((i + 1))
+        done
+    done
+    queue=$held
+    while [ -n "$queue" ]; do
+        a=${queue%%$'\n'*}
+        queue=$(printf '%s\n' "$queue" | sed 1d)
+        in_lines "$a" "$seen" && continue
+        seen="$seen$a
+"
+        printf '%s\n' "$a"
+        skip=$(dispatcher_of "$a") || exit 2
+        moved=$(dispatcher_of "$a" "correction adopted continues") || exit 2
+        [ -z "$moved" ] || skip=$above
+        links=$(peers "$a" dispatched-by) || exit 2
+        for d in $links; do
+            in_lines "$d" "$skip" || queue="$queue${queue:+
+}$d"
         done
     done
 }

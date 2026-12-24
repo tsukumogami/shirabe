@@ -64,8 +64,9 @@ pk_raw_answer() {
 # it carries authority over the run, empty otherwise. The rule is /work-on's
 # decide-first-gate.sh --answer (a verified person's answer, a session answer
 # from the run's dispatcher linked before the raise, or a settle whose basis
-# holds a verified person's answer; never one from the run's own lineage,
-# and for a step's question never the run itself); it is called, not copied.
+# holds a verified person's answer; never one from the run's own lineage or
+# an anchor that holds it, and for a step's question never the run itself); it
+# is called, not copied.
 # Non-zero when the record can't be read.
 pk_answer() {
     local self
