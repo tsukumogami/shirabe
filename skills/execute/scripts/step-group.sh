@@ -93,7 +93,19 @@
 #           A step that waits on a held step is not ready.
 #           A worktrees group is recorded, with the checkout's HEAD when it
 #           was picked; a checkout group is not, so a run at limit 1 writes
-#           nothing.
+#           nothing to step_group.jsonl.
+#           koto opens these children itself, when it lists them, and sends no
+#           event for it. So once everything above is printed, `next` sends
+#           the unit-cost `session_opened` event for each child it hands out
+#           for the first time (docs/designs/DESIGN-fleet-cost-emit.md): the
+#           event marks the hand-out, not the creation, and a child that is
+#           skipped before it is handed out sends none. The context key
+#           child_opened/<child> in <session> records it, written before the
+#           event is sent, so a second `next`, a resumed run or a retried
+#           step sends nothing more; a crash between the two loses the event.
+#           A key that can't be read or written sends nothing. None of this
+#           changes the output or the exit code; a sender that hangs delays
+#           the return by no more than emit-event.sh's own bound.
 #   cut     for a step of the current worktrees group: makes (or finds again)
 #           the step's worktree and branch at the shared branch's head and
 #           sets the step's child to run in it with `koto session update
@@ -142,6 +154,8 @@
 #   STEP_GROUP_WORK_ON_SCRIPTS  the directory holding review-level.sh,
 #                               run-verification.sh and check-verification.sh;
 #                               default ../../work-on/scripts.
+#   STEP_GROUP_EMIT_EVENT       the event helper; default
+#                               ../../../scripts/emit-event.sh.
 #
 # Exit codes: 0 done, 1 refused (a bad id or value, a step that is not in the
 # group, a step koto lists no child for, a child that is not at done, a dirty
@@ -159,6 +173,7 @@ SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 # shellcheck source=step-child.sh
 . "$SCRIPT_DIR/step-child.sh" || exit 2
 WORK_ON="${STEP_GROUP_WORK_ON_SCRIPTS:-$SCRIPT_DIR/../../work-on/scripts}"
+EMIT_EVENT="${STEP_GROUP_EMIT_EVENT:-$SCRIPT_DIR/../../../scripts/emit-event.sh}"
 
 usage() { sed -n '/^# Usage:/,/^#   limit   prints/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
 die() { echo "step-group: $2" >&2; exit "$1"; }
@@ -363,6 +378,31 @@ say_unlisted() {
     done
 }
 
+# send_opened <session> <steps>: the session_opened event for each step's
+# child that hasn't had one (see `next` above). Called once everything is
+# printed; it prints nothing and always returns 0, so nothing here can use die
+# or append. The events go out side by side, so a group waits no longer for a
+# sender that hangs than one step does.
+send_opened() {
+    local s child key rc dir
+    dir=$(pwd -P) || return 0
+    for s in $2; do
+        child=$(sc_child "$CHILDREN" "$s" 2>/dev/null) || continue
+        [ -n "$child" ] || continue
+        key="child_opened/$child"
+        rc=0
+        koto context exists "$1" "$key" </dev/null >/dev/null 2>&1 || rc=$?
+        # 0 is a child already handed out; anything but 1 is a failed read.
+        [ "$rc" -eq 1 ] || continue
+        now | koto context add "$1" "$key" >/dev/null 2>&1 || continue
+        bash "$EMIT_EVENT" event --scope unit-cost --kind session_opened --koto-dir "$dir" \
+            "unit.koto_session=$child" unit.template=work-on unit.outcome=new \
+            unit.mode=plan_backed </dev/null >/dev/null 2>&1 &
+    done
+    wait
+    return 0
+}
+
 cmd_next() {
     local session=$1 limit=$2 tasks=$3
     local names n s st open=0 ready="" count=0 held="" unlisted="" dep ok cs
@@ -445,6 +485,7 @@ cmd_next() {
     fi
     for s in $held; do echo "held=$s"; done
     say_unlisted "$session" "$unlisted"
+    send_opened "$session" "$ready"
     return 0
 }
 

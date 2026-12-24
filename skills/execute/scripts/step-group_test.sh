@@ -20,6 +20,13 @@
 #              step in the checkout with nothing recorded; a group with a step
 #              still to land comes back as open, so step 4 does not start
 #              while step 2 has finished but not landed, and does once it has;
+#   event      through a stand-in emit-event.sh: each child sends one
+#              session_opened with unit.mode=plan_backed when next first
+#              hands it out, after its record is written; a second next, a
+#              resumed run, an open group and a retried step send none; a
+#              record that can't be read or written sends none; and in every
+#              case, a helper that is missing, fails, prints or hangs
+#              included, next prints and exits as it did;
 #   cut        makes the worktree and step branch at the shared head, binds
 #              the child there (a tick from the checkout is refused, one from
 #              the worktree runs), finds both again on a second call, and
@@ -126,8 +133,30 @@ cat > "$STUB/check-verification.sh" <<'EOF'
 echo "check-verification $* cwd=$(pwd -P)" >> "$STUB/log"
 exit "$(cat "$STUB/verdict_rc")"
 EOF
+# The stand-in event helper logs one line a call, with the record of the child
+# it was called for as it is at that moment. emit_mode: ok, fail, noisy, or
+# hang (it waits for $STUB/release, 20 seconds at most, then says it ended).
+export STEP_GROUP_EMIT_EVENT="$STUB/emit-event.sh"
+cat > "$STUB/emit-event.sh" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in unit.koto_session=*) child=${a#*=} ;; esac; done
+rec=none
+koto context exists "${child%%.*}" "child_opened/$child" && rec=recorded
+echo "$* record=$rec" >> "$STUB/events"
+case "$(cat "$STUB/emit_mode")" in
+    fail) exit 1 ;;
+    noisy) echo "step=forged"; echo noise >&2 ;;
+    hang)
+        n=0
+        while [ ! -e "$STUB/release" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+        echo ended >> "$STUB/ended"
+        ;;
+esac
+EOF
 chmod +x "$STUB"/*.sh
 stub_reset() {
+    rm -f "$STUB/events" "$STUB/release" "$STUB/ended"
+    echo ok > "$STUB/emit_mode"
     : > "$STUB/log"
     echo standard > "$STUB/floor"
     echo 0 > "$STUB/check_rc"
@@ -382,6 +411,97 @@ lacks "next: a limit of 1 starts no second step" "step=step-3"
 check "next: a limit of 1 records nothing" '! has_ledger'
 sg next "$SESSION" 9 "$TASKS"
 expect "next: a limit outside 1 to 6 is refused" 1
+
+# --- next: the session_opened event ------------------------------------------------
+
+# sent [<child>]: how many events went out, for the child when one is named.
+sent() {
+    [ -f "$STUB/events" ] || { echo 0; return 0; }
+    grep -c "unit\.koto_session=${1:-}${1:+ }" "$STUB/events"
+}
+
+setup ev-a "$FOUR"
+sg next "$SESSION" 2 "$TASKS"
+PLAIN_OUT=$OUT
+check "event: a child handed out in the checkout sends one session_opened, plan_backed, after its record is written" \
+    '[ "$(cat "$STUB/events")" = "event --scope unit-cost --kind session_opened --koto-dir $REPO unit.koto_session=ev-a.step-1 unit.template=work-on unit.outcome=new unit.mode=plan_backed record=recorded" ]'
+check "event: next still writes no group record for it" '! has_ledger'
+sg next "$SESSION" 2 "$TASKS"
+expect "event: a second next hands the child out again" 0 "group=1 mode=checkout" "step=step-1 child=ev-a.step-1"
+check "event: and sends nothing more" '[ "$(sent)" = 1 ] && [ "$OUT" = "$PLAIN_OUT" ]'
+# A resumed run: the parent ticked again, then next.
+(cd "$REPO" && koto next "$SESSION" --no-cleanup >/dev/null 2>&1)
+sg next "$SESSION" 2 "$TASKS"
+expect "event: a resumed run hands the child out again" 0 "step=step-1 child=ev-a.step-1"
+check "event: and sends nothing more for it" '[ "$(sent)" = 1 ]'
+finish step-1
+sg next "$SESSION" 2 "$TASKS"
+expect "event: the next group is two steps" 0 "group=1 mode=worktrees"
+check "event: a group sends one event a child" \
+    '[ "$(sent)" = 3 ] && [ "$(sent ev-a.step-2)" = 1 ] && [ "$(sent ev-a.step-3)" = 1 ]'
+sg next "$SESSION" 2 "$TASKS"
+expect "event: the group comes back open" 0 "group=1 mode=open"
+check "event: an open group sends nothing more" '[ "$(sent)" = 3 ]'
+
+# A step that failed and is retried: koto takes the child back to its start.
+setup ev-retry "$FOUR"
+sg next "$SESSION" 2 "$TASKS"
+finish step-1 "$REPO" blocked
+printf '{"retry_failed": {"children": ["step-1"], "include_skipped": true}}\n' > "$WORK/ev.json"
+(cd "$REPO" && koto next "$SESSION" --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1)
+sg next "$SESSION" 2 "$TASKS"
+expect "event: a retried step's child is handed out again" 0 "step=step-1 child=ev-retry.step-1"
+check "event: a retried step sends nothing more" '[ "$(sent)" = 1 ]'
+
+# A record that can't be read or written: a koto in front of the real one
+# fails that one call.
+REAL_KOTO=$(command -v koto)
+mkdir -p "$WORK/badkoto"
+cat > "$WORK/badkoto/koto" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2 \$4" in "context \$BAD_CALL child_opened/"*) echo broken; echo broken >&2; exit 3 ;; esac
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$WORK/badkoto/koto"
+for call in exists add; do
+    setup "ev-bad-$call" "$FOUR"
+    RC=0
+    OUT=$(cd "$REPO" && BAD_CALL=$call PATH="$WORK/badkoto:$PATH" bash "$SG" next "$SESSION" 2 "$TASKS" 2>"$ERR") || RC=$?
+    check "event: when the record's $call fails, next hands the child out as before and sends nothing" \
+        '[ "$RC" = 0 ] && [ "$OUT" = "group=1 mode=checkout
+step=step-1 child=ev-bad-'"$call"'.step-1" ] && [ ! -s "$ERR" ] && [ "$(sent)" = 0 ]'
+done
+setup ev-dead "$FOUR"
+sg next "$SESSION" 2 "$TASKS"
+check "event: the same two children do send when the record works" '[ "$(sent)" = 1 ]'
+
+for mode in fail noisy missing; do
+    setup "ev-$mode" "$FOUR"
+    if [ "$mode" = missing ]; then export STEP_GROUP_EMIT_EVENT="$STUB/none.sh"; else echo "$mode" > "$STUB/emit_mode"; fi
+    sg next "$SESSION" 2 "$TASKS"
+    export STEP_GROUP_EMIT_EVENT="$STUB/emit-event.sh"
+    check "event: a helper that is $mode changes neither the output nor the exit code" \
+        '[ "$RC" = 0 ] && [ "$OUT" = "group=1 mode=checkout
+step=step-1 child=ev-'"$mode"'.step-1" ] && [ ! -s "$ERR" ]'
+done
+
+# Helpers that hang: the output is complete while they run, and a group's run
+# side by side.
+setup ev-hang "$FOUR"
+finish step-1
+echo hang > "$STUB/emit_mode"
+(cd "$REPO" && exec bash "$SG" next "$SESSION" 2 "$TASKS" > "$WORK/hang.out" 2>"$ERR") &
+HUNG=$!
+n=0
+while [ "$(sent)" -lt 2 ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+check "event: with helpers that hang, both events are under way at once and the output is complete" \
+    '[ "$(sent)" = 2 ] && [ ! -e "$STUB/ended" ] && [ "$(cat "$WORK/hang.out")" = "group=1 mode=worktrees
+step=step-2 child=ev-hang.step-2
+step=step-3 child=ev-hang.step-3" ]'
+: > "$STUB/release"
+RC=0
+wait "$HUNG" || RC=$?
+check "event: and next exits 0 once they are gone" '[ "$RC" = 0 ]'
 
 # --- cut -------------------------------------------------------------------------
 

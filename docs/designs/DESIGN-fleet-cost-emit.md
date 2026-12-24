@@ -469,7 +469,16 @@ can't reach the caller's shell.
   telemetry, so nothing it adds can slow or fail the caller before the
   cutoff. `koto-open.sh` takes a repeatable `--event-field <key>=<value>`
   that a skill's opener uses to add fields; work-on's opener adds
-  `unit.mode` this way.
+  `unit.mode` this way, and so does `skills/execute/scripts/child-open.sh`,
+  the one open of a coordinated run's work-on child (`plan_backed`).
+- `skills/execute/scripts/step-group.sh next`: `session_opened` for a
+  single-pr run's work-on child, which koto opens itself when it lists the
+  plan's tasks. The event is sent when the child is first handed out, so for
+  these children it marks the hand-out, not the creation, and a child that is
+  skipped before that sends none. A key in the owning session records the
+  hand-out before the event is sent, so a repeated `next`, a resumed run or a
+  retried step sends no second one, and a crash between the two loses the
+  event rather than doubling it.
 - `skills/coordinate/scripts/land-merge.sh`, after the merge succeeds:
   `landed`.
 - `skills/coordinate/scripts/teardown-pass.sh`, where step 4a runs the
@@ -543,7 +552,7 @@ instead, and a reader counts distinct values of it:
 | Kind | Sent by, when | Count key | Fields |
 |---|---|---|---|
 | `dispatched` | `dispatch-worker.sh` confirm step, in the coordinator, once niwa's launch is confirmed | `unit.request` | request, requested_at, leg, topic, scope_slug, koto_session, koto_session_id, roadmap, milestone, entry_point, repo, mode, worker_session, worker_dispatch |
-| `session_opened` | `koto-open.sh` and work-on's plain init, in the opening session, at each open | `unit.koto_session_id` and `unit.outcome` (the name in place of the id when the id read failed) | koto_session, koto_session_id, parent_session, template, request, leg, topic, mode, outcome |
+| `session_opened` | `koto-open.sh` and work-on's plain init, in the opening session, at each open; `step-group.sh next`, in the owning session, when it first hands out a child koto opened | `unit.koto_session_id` and `unit.outcome` (the name in place of the id when the id read failed) | koto_session, koto_session_id, parent_session, template, request, leg, topic, mode, outcome |
 | `landed` | `land-merge.sh` after a merge, in the coordinator | `unit.request` and `unit.pr` | pr, topic, scope_slug, koto_session, koto_session_id, request |
 | `retired` | `teardown-pass.sh` before `niwa destroy`, in the coordinator | `unit.request`, the outcome of the event with the latest sender-stamped time winning | topic, request, koto_session, koto_session_id, worker_session, worker_dispatch, pr, outcome |
 
@@ -598,7 +607,7 @@ workflow records with those ids; its tokens are the runtime rows that carry W.
 | `topic`, `record` | `dispatched`: topic, scope_slug, roadmap, repo | Yes |
 | `milestone` | `dispatched`: milestone, roadmap | Mostly: fixed at dispatch, alphabet mapped |
 | `unit` (the full tag) | not sent | No: free text has no field shape |
-| `plan_shape` | `session_opened`: template (`execute` is `single-pr`, `execute-coordinated` is `coordinated`) and work-on's mode (`plan_backed` is `multi-pr`, else `issue`) | Mostly; see below |
+| `plan_shape` | `session_opened`: template (`execute` is `single-pr`, `execute-coordinated` is `coordinated`) and work-on's mode (`plan_backed` is `multi-pr`, else `issue`). The template of an `execute` session decides; work-on's mode counts only when the unit has none | Mostly; see below |
 | `dispatch` | the earliest `dispatched` event's time (the confirmed launch); `unit.requested_at` gives the wait between request and launch on its own | Close: today's took the earlier of the request and the job's start, so it can be a few seconds earlier |
 | `"niwa.dispatch.id"` | W | Yes |
 | `pulls` via holding | `landed`: pr, then `pr-heads.sh` for merge commit and time | Yes |
@@ -665,7 +674,7 @@ Lands any time; sends nothing before 2026-11-09T02:00Z.
   helper and its test holds `event-sink` or `EVENT_SINK` anywhere, which also
   catches a path or variable name assembled from parts.
 - The call sites: `dispatch-worker.sh`, `koto-open.sh` and work-on's plain
-  init, `land-merge.sh`, `teardown-pass.sh` (`retired` beside step 4a, which
+  init, `child-open.sh`, `step-group.sh next`, `land-merge.sh`, `teardown-pass.sh` (`retired` beside step 4a, which
   keeps running), each with a suite case asserting the helper's arguments
   through a stubbed helper.
 - Removals of what already does nothing, which depend on nothing above and
