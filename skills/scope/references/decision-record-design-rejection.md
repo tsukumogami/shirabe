@@ -79,4 +79,3 @@ chose to reject. The two REJECTED alternatives:
   boundary rejection does NOT roll back the PRD-boundary.
 - **Next steps.** Re-engage with a different technical approach
   (re-invoke `/scope`; the Accepted PRD is the anchor), or drop.
-
