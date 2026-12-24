@@ -873,8 +873,12 @@ stop is a reason to hand over, and a context-size line in your brief doesn't
 make one. It hands over only when it can't continue:
 
 - `thrash-check.sh` prints `cant_continue`: past the hard stop (above 1.25
-  times the window in force, 350000 under 280000), or thrashing (three
-  boundaries within 30 assistant turns);
+  times the window in force, 350000 under 280000), or thrashing (the last
+  three compactions within 30 assistant turns, or the last five within 240,
+  the newest at most 30 turns old, and each of them left it above 3/8 of the
+  window, 105000 under 280000);
+- the check refuses the report, and its `context_tokens` is above its
+  `hard_stop`;
 - its instance is lost or the work moves to another host;
 - it's blocked and parks;
 - its authority no longer covers the work;
@@ -891,8 +895,16 @@ reuses the one its fleet already holds.
 The session runs the check on its first turn, after each cut once the re-anchor steps
 are done (so always on a later turn than the cut, since the reader can return
 the pre-cut figure on the first turn after one), and before each report up.
-The report carries the reader's lines and the check's status lines. The
-check:
+The report carries the reader's lines and the check's status lines. An
+`advice:` line under `status: continue` isn't a stop: compactions come fast,
+but they aren't all known to leave the session near its window, so a
+replacement might gain no room. Do large
+reads through local agents that return short answers, and go on; the line
+goes away once the stretch is over. Exit 2 with no status isn't a stop
+either: the check refused the report, as an older `thrash-check.sh` does
+with a newer reader's `turns` and `after_tokens` lines. Go by the status
+lines the session sent, and compare `context_tokens` with `hard_stop` by
+hand when the report has both. The check:
 
 ```sh
 t=$(ls "$HOME"/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl)
