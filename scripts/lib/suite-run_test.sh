@@ -247,6 +247,40 @@ else
     [ -z "$pid" ] || kill -KILL "$pid" 2>/dev/null
 fi
 
+# A running suite that had already failed is failed, in the table and in the
+# output, which is all that is left of its log. An inner runner's suite counts
+# too, though the outer runner hears of it only as the inner one stops.
+cat > "$T/inner.list" <<EOF
+inner | pr | * | - | echo "not ok 3 - inner case"; touch "$MARKS/inner"; sleep 30
+EOF
+cat > "$LIST" <<EOF
+broken | pr | * | - | echo "ok 1"; echo "FAIL: case two"; touch "$MARKS/broken"; sleep 30
+nested | pr | * | - | bash "$RUNNER" --list "$T/inner.list"
+clean | pr | * | - | echo "0 failed"; touch "$MARKS/clean"; sleep 30
+EOF
+for name in broken nested clean; do
+    case "$name" in nested) mark=inner ;; *) mark=$name ;; esac
+    rm -f "$MARKS"/* "$T/stopped.md"
+    env GITHUB_STEP_SUMMARY="$T/stopped.md" bash "$RUNNER" --list "$LIST" --only "$name" >"$T/out" 2>&1 &
+    runner=$!
+    i=0
+    while [ ! -e "$MARKS/$mark" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    kill -TERM "$runner" 2>/dev/null
+    wait "$runner"
+    got=$(rows "$T/stopped.md" | awk -F'\t' -v n="$name" '$1 == n { print $2 }' | tail -1)
+    said=$(grep -c "^FAIL: $name (still running; had failed before the stop)\$" "$T/out")
+    case "$name" in
+        broken) want=failed; count=1; line='FAIL: case two' ;;
+        nested) want=failed; count=1; line='not ok 3 - inner case' ;;
+        clean) want="not run"; count=0; line="" ;;
+    esac
+    if [ "$got" = "$want" ] && [ "$said" = "$count" ] && { [ -z "$line" ] || grep -q "^ .*$line" "$T/out"; }; then
+        ok "stopped while $name was running: $want"
+    else
+        bad "stopped while $name was running: $want" "table: $got; $(cat "$T/out")"
+    fi
+done
+
 echo "== the summary table =="
 cat > "$LIST" <<EOF
 # a comment

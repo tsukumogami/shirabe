@@ -194,7 +194,8 @@ row launched no supervisor, so the state holds instead of trying again, and
 Exit 5 is the timed-out hold: a check timed out, none failed, and the route is open, so
 the run may run the suite again at the same head (`rerun`, with a reason), settle the
 timed-out checks on the hosted jobs their map rows declare (`hosted_of_record`, with a
-public reason), return to fix them, or stop. A `rerun` archives the timed-out attempt
+public reason), return to fix them, or stop. On the hosted route, what was cut off or
+never started locally rests on the hosted checks alone. A `rerun` archives the timed-out attempt
 into `verification_attempts` and starts a fresh suite, under the same cap of two
 archived attempts per head and merge-base as the failed route's re-run; over the cap
 the hold comes back and offers only the other three. The route
