@@ -304,7 +304,9 @@ shirabe question answer <identity>
 ```
 
 Allow that call 150 seconds, or 60 more than `SHIRABE_KOTO_READ_TIMEOUT` when
-that is set above 80: cut off early, it prints no retry.
+that is set above 80: cut off early, it prints no retry. Where
+`SHIRABE_KOTO_CALL_TIMEOUT` is set above 10, add five seconds to either for
+each second above it.
 
 A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. A reply the owner types in chat instead is their answer too, but
@@ -341,7 +343,8 @@ answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
 same session and in this same turn, since an answer can't be recorded once its
 turn ends. Allow the call the seconds the message names: 370 for a default
-retry, longer than a two-minute call, and never more than 590. If the retry
+retry, longer than a two-minute call, and never more than 590 unless
+`SHIRABE_KOTO_CALL_TIMEOUT` is set above 10. If the retry
 doesn't record it either, tell the person their answer couldn't be recorded,
 that the question stays open and that a later pass asks it again; don't put it to them
 again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't

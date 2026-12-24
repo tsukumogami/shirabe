@@ -1845,10 +1845,10 @@ fn a_message_that_says_to_give_koto_longer_also_says_how_long_that_takes() {
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 "), "{msg}");
-    // 80 for the combined read, then 4 and 6 now, 12 and 18 at the longer
-    // limit.
+    // 80 for the combined read, then 4 and 4 now, and 4 more for koto's own
+    // stops, which don't shrink with the limit. 12 and 18 at the longer one.
     assert!(
-        msg.contains("Allow the command 90 seconds with SHIRABE_KOTO_CALL_TIMEOUT still at 2, or 110 with SHIRABE_KOTO_CALL_TIMEOUT=6. "),
+        msg.contains("Allow the command 92 seconds with SHIRABE_KOTO_CALL_TIMEOUT still at 2, or 110 with SHIRABE_KOTO_CALL_TIMEOUT=6. "),
         "{msg}"
     );
 }

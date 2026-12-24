@@ -367,7 +367,7 @@ pub const DEADLINE_CODE: &str = "read_deadline";
 const DEADLINE_UNOFFERED_THROUGH: [u64; 3] = [0, 44, 1];
 /// How long past koto's own deadline the process is still let run, so
 /// koto's exit arrives before shirabe's stop.
-const DEADLINE_BACKSTOP: Duration = Duration::from_secs(2);
+pub const DEADLINE_BACKSTOP: Duration = Duration::from_secs(2);
 
 static OFFERED: OnceLock<bool> = OnceLock::new();
 

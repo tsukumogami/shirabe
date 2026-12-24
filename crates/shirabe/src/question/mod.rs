@@ -1001,6 +1001,9 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
     if let Some(i) = &a.identity {
         retry.push(i.clone());
     }
+    // A session this command opened and removed again can't take the retry,
+    // which opens its own.
+    let in_ = in_.filter(|_| !cause.extra.contains_key("anchor_removed"));
     if let Some(s) = &in_ {
         retry.extend(["--in".to_string(), s.clone()]);
     }
@@ -4766,12 +4769,14 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         retry.extend(["--read-timeout".to_string(), secs.to_string()]);
     }
     // The combined read, the other reads, the write and the read that confirms
-    // it, and one more call's time for koto's own stop at each deadline.
+    // it, and one more call's time, never less than the fixed seconds the
+    // combined read and one other get past a deadline koto keeps itself.
     // Summed from the limits in force, and again at the longer one the cause
     // says to set, since a retry given that takes longer too.
     let read = flag.or(set).unwrap_or(ANSWER_FLEET_READ_TIMEOUT.as_secs());
     let whole = |call: Duration| {
-        read + koto::in_proportion(READ_BUDGET, call).as_secs() + 3 * call.as_secs()
+        let past = call.max(2 * koto::DEADLINE_BACKSTOP);
+        read + (koto::in_proportion(READ_BUDGET, call) + 2 * call + past).as_secs()
     };
     let var = koto::CALL_TIMEOUT_VAR;
     let now = koto::call_timeout();
@@ -5384,7 +5389,11 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         Ok(r) => r,
         // Whether a stopped write landed isn't known, so nothing here says
         // the answer wasn't recorded.
-        Err(r) if r.timed_out() => return Err(discarded(Failure::koto(&r), &resolved)),
+        Err(r) if r.timed_out() => {
+            let mut f = discarded(Failure::koto(&r), &resolved);
+            f.message.push_str(". An answer can be recorded only in the turn it was given in, so do this before the turn ends");
+            return Err(f);
+        }
         Err(r) if typed.is_some() => {
             // koto read the turn from the record and refused it: nothing was
             // written, and nothing is kept, since a typed reply is in the

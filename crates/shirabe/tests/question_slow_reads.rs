@@ -965,6 +965,35 @@ fn an_answer_whose_write_stops_never_says_it_was_not_recorded() {
     assert!(m.contains("whether it landed isn't known"), "{m}");
     assert!(m.contains("koto decisions history <identity>"), "{m}");
     assert!(!m.contains("not recorded"), "{m}");
+    assert!(m.ends_with("so do this before the turn ends"), "{m}");
+}
+
+#[test]
+fn a_settle_stopped_in_a_session_it_opened_and_removed_never_names_it_in_the_retry() {
+    let s = Standin::new();
+    s.write("sleep", "decisions show\n");
+    let mut c = s.cmd(&[
+        "settle",
+        "--what",
+        "licence",
+        "--chosen",
+        "MIT",
+        "--owner-note",
+        "the owner said MIT",
+        "--basis",
+        "w1:000000000001",
+    ]);
+    c.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+    let (out, _) = limited(c, "1");
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert!(message(&out).contains("and it was removed"), "{e}");
+    assert_eq!(e["in"], Value::Null, "{e}");
+    assert_eq!(e["retry_from"], "harness_session", "{e}");
+    assert!(
+        !e["retry"].as_array().unwrap().contains(&json!("--in")),
+        "{e}"
+    );
 }
 
 #[test]
