@@ -35,6 +35,9 @@ with `field` and `check` present only when known.
 Every koto call but the combined read `pending` and `render --person owner`
 make is bounded at 10 seconds; that one has 25 by default, and
 `SHIRABE_KOTO_READ_TIMEOUT` changes it (see [When a read is slow](#when-a-read-is-slow)).
+`SHIRABE_KOTO_CALL_TIMEOUT` changes the 10 seconds
+([Giving koto longer](#giving-koto-longer)), and the times this guide gives
+for reads that share a limit grow with it.
 A call still running then has taken longer than shirabe waits and is
 stopped; the command exits 6 with a message naming the koto
 command and writes nothing further. There are four exceptions. `raise`: once
@@ -89,11 +92,94 @@ message names the whole command: running it by hand shows how long koto
 takes and anything it prints. Set
 `SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds from 1 to 3600 to
 give it longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
-combined read's cap; every other bound above stays as it is. Anything else
+combined read's cap; `SHIRABE_KOTO_CALL_TIMEOUT` changes the others. Anything else
 (zero, a negative number, a fraction, more than 3600, text, an empty value or
 one that isn't valid UTF-8) is refused with
 exit 2 and code `usage` before any koto read, rather than replaced by the
 default.
+
+### Giving koto longer
+
+`SHIRABE_KOTO_CALL_TIMEOUT` sets how long one koto call may take, in whole
+seconds from 1 to 3600. Without it, a call gets 10:
+
+```bash
+SHIRABE_KOTO_CALL_TIMEOUT=30 shirabe question recheck --in <session>
+```
+
+It applies to every subcommand: `raise`, `pending`, `render`, `answer`,
+`attempt`, `pass-up`, `settle`, `seen`, `precedent`, `withdraw`, `recheck`,
+`provisional`, `adopt` and `ruling`. A value it can't take (zero, a negative
+number, a fraction, more than 3600, text, an empty value or one that isn't
+valid UTF-8) is refused with exit 2 and code `usage`, naming the variable,
+before any koto call. It is never replaced by the default.
+
+The limits that several reads share keep their proportion to it, so raising
+one call's limit doesn't leave the shared one to stop the command at the same
+place:
+
+| Limit | At the default | At 30 |
+|-------|----------------|-------|
+| one koto call | 10 seconds | 30 |
+| the reads before `answer`'s and `settle`'s write, and `render --person owner`'s past the combined read | 20 | 60 |
+| `pending`'s reads past the combined read | 20 | 60 |
+| the walk that finds which dispatcher `raise` and `pass-up` address | 10 | 30 |
+| `recheck`'s read of what the open needs name | 10 | 30 |
+| koto's part of the `about` notes | 8 | 24 |
+| `ruling`'s read of the run's log | 20 | 60 |
+
+A command makes several calls, so it can take longer than the number you set:
+`answer` and `settle` take up to three times as long before they have written,
+and `answer` then reads the answer back.
+
+It has a variable of its own because `SHIRABE_KOTO_READ_TIMEOUT` is set for one
+slow read. On a machine with 90 there, sharing it would let each of
+`pending`'s many calls run for 90 seconds and its shared limit for 180.
+
+These stay as they are:
+
+- the combined read's cap, which has `SHIRABE_KOTO_READ_TIMEOUT`. When the
+  combined read is the one that stopped, raise that variable;
+- the 2 seconds a koto that takes its own deadline (below) gets to exit
+  after it;
+- the limits that aren't about koto: 2 seconds for each check a need names and
+  for each request to GitHub, and 10 for all of `recheck`'s requests about the
+  pull requests and issues its questions name.
+
+**What runs the command may have a limit of its own**, and the variable doesn't
+move it. A command cut off from outside prints no message, and a write it had
+started may have landed. These callers in shirabe stop a question command, or
+the step around it, on their own clock:
+
+| Caller | Limit |
+|--------|-------|
+| `need-check.sh`, running `recheck` | `NEED_RECHECK_SECONDS`, 8 seconds |
+| `need-check.sh`, running `need-raise.sh` | `NEED_RAISE_SECONDS`, 10 |
+| `progress-view.sh`, running `pending` | `PROGRESS_QUEUE_DEADLINE`, 8 |
+| `owed-answer.sh`, running a kept `answer` or `settle` again | `--retry-deadline`, 30; the coordinator's reconcile pass gives 10 |
+| a koto template's action or gate | its `timeout`, or koto's own default of about 30 when it names none |
+
+An agent's shell tool has a limit too. So raise the variable for a command you
+run by hand, and give whatever runs it at least as long. shirabe's own hooks run
+no question command and don't read the variable: the pre-action hook keeps its
+25 seconds whatever it says.
+
+**What to do when a call was stopped.** The message says which case it is:
+
+- **A read, with nothing written:** running the command again is safe. The
+  message names a longer value to set.
+- **A write:** whether it landed isn't known. Read the question's history
+  (`koto decisions history <identity>`) first, or, for a decision just
+  recorded, whose id you don't have, `koto decisions list --format v1
+  <session>`. Run the command again only when the record isn't there. A longer
+  limit doesn't change that: the first write may still have landed.
+- **A read after the command had written:** the same, history first.
+- **`raise`, once its `escalate` was recorded:** the message says whether the
+  `escalate` was withdrawn. If it was, no question is open and raising it again
+  is safe. If it couldn't be, the message gives the history to read and the
+  `withdraw` to run first.
+
+### What koto and the retry do
 
 **koto's own deadline.** koto takes a per-call read deadline,
 `--deadline-secs <n>`, on `decisions list`, `show`, `open` and `content read`
@@ -281,8 +367,8 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   exit 1, field `to`, nothing recorded, and a message naming the dead
   dispatchers it stepped past: give `--to`. It never falls back to
   `person:owner` then, since the chain had a dispatcher. The liveness reads
-  share a 10-second budget, and `koto session hierarchy` is read only for a
-  dispatcher no supersede fenced. A read that fails or runs out of time
+  together take no longer than one koto call may (10 seconds by default), and
+  `koto session hierarchy` is read only for a dispatcher no supersede fenced. A read that fails or runs out of time
   leaves that dispatcher taken as live, as its origin names it, so a koto
   that can't answer one (a malformed retention setting, say) doesn't stop the
   raise. An anchor dispatcher is taken as the origin names it. `pass-up`
@@ -558,7 +644,7 @@ parts couldn't be read and on which machines. What is open there is unknown,
 not none.
 
 Every other read is one the listing can do without, and they share one
-20-second deadline that starts once the session is resolved:
+deadline, 20 seconds by default, that starts once the session is resolved:
 
 | Part | Read |
 |------|------|
@@ -568,7 +654,7 @@ Every other read is one the listing can do without, and they share one
 | `answered` | `koto decisions list --kind=escalate <session>`, and each listed question's history |
 
 These run side by side, since koto's reads don't wait on each other. Each
-call is still held to its 10 seconds, or to the time left before the deadline
+call is still held to its own limit (10 seconds by default), or to the time left before the deadline
 when that's shorter; a call is not started once the deadline has passed.
 
 A part that isn't read never shows as an empty list. `listing` is `complete`
@@ -631,7 +717,7 @@ message as `pending`'s `tree_error`: the wall time against the cap, that the
 owner's answers can't be taken until the read succeeds, and how to widen the
 cap. `listed`, `incomplete`, `unread_questions`, `addressee_stopped` and
 `tree_unread` are null. The session's resolution, each listed question's own
-reads and the prompt headers are read under one 20-second budget, extended by
+reads and the prompt headers are read under one budget, 20 seconds by default, extended by
 the time the combined read took. When koto's read names parts of the tree it
 couldn't read, the rest is presented, and the output carries `listing` (`partial`),
 `unread` (naming `tree`), `tree_unread`, `tree_error` and `tree_unread_words`,
