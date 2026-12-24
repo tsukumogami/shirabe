@@ -495,7 +495,7 @@ resolve_own_session() {
 }
 
 # session_name_ref: the hash of this harness session's own name, the one a
-# session listing shows, which differs from the koto session it records in.
+# session listing shows, which can differ from the koto session it records in.
 # Claude Code keeps it as `name` in the job entry, $CLAUDE_JOB_DIR/state.json,
 # read only when the entry is this session's: a resumed session can hold an
 # entry with another id. Prints nothing when there is no such name.

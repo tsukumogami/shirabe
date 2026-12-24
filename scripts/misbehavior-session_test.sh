@@ -14,10 +14,10 @@
 # change and runs close --product --dry-run on it.
 #
 # A worker answers to two names, its session name and its workflow session's,
-# and the ask's ref may hash either. The cases before the self-ask ones check an
-# account by both, from a workflow session, from an anchor and from another
-# worker, and with no session name recorded. harness-worker stands in for the
-# worker and harness-other for another one.
+# and the ask's ref may hash either. The section "a worker known by two names"
+# checks an account by both: from a workflow session (harness-worker), from an
+# anchor (harness-answerer) and from another worker (harness-other), and with no
+# session name recorded.
 #
 # Nothing reaches the caller's koto store or a real GitHub repository: the
 # koto test guard moves HOME and clears every KOTO_* variable and
@@ -29,6 +29,8 @@
 
 set -uo pipefail
 . "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
+# `answer` reads a job entry from this directory, and must never read the caller's.
+unset CLAUDE_JOB_DIR
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$HERE/misbehavior.sh"
@@ -293,19 +295,20 @@ as "$WORKER" env -u CLAUDE_JOB_DIR "$SCRIPT" answer --finding "$FID" --ask "$ASK
 job job-stale harness-before-resume worker-one
 as "$WORKER" env CLAUDE_JOB_DIR="$T/job-stale" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
     --slots "$T/slots.json" >"$T/stale.txt" 2>"$T/stale.err"
-mkdir -p "$T/job-nofile" "$T/job-broken" "$T/job-noname" "$T/job-number" || exit 2
+mkdir -p "$T/job-nofile" "$T/job-broken" "$T/job-cut" "$T/job-noname" "$T/job-number" || exit 2
 printf '{"sessionId": "%s", "name": ' "$WORKER" >"$T/job-broken/state.json"
 printf '{"sessionId": "%s"}\n' "$WORKER" >"$T/job-noname/state.json"
+printf '{"sessionId": "%s", "name": "worker-one"}\n{' "$WORKER" >"$T/job-cut/state.json"
 printf '{"sessionId": "%s", "name": 7}\n' "$WORKER" >"$T/job-number/state.json"
 job job-empty "$WORKER" ""
-for c in nofile broken noname number empty; do
+for c in nofile broken cut noname number empty; do
     as "$WORKER" env CLAUDE_JOB_DIR="$T/job-$c" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
         --slots "$T/slots.json" >"$T/$c.txt" 2>"$T/$c.err"
 done
 job job-noharness "" worker-one
 as "$WORKER" env -u CLAUDE_CODE_SESSION_ID CLAUDE_JOB_DIR="$T/job-noharness" "$SCRIPT" answer --finding "$FID" \
     --ask "$ASK" --slots "$T/slots.json" --in issue_7 >"$T/noharness.txt" 2>"$T/noharness.err"
-for c in nojob stale nofile broken noname number empty noharness; do
+for c in nojob stale nofile broken cut noname number empty noharness; do
     if [ "$(wc -l <"$T/$c.err" | tr -d ' ')" = 1 ] && grep -qF "$NO_NAME" "$T/$c.err"; then
         ok "answer: $c: one stderr line says no session name is recorded"
     else
@@ -320,12 +323,12 @@ done
 # evidence_case <what> <evidence...>: record the account in the worker's
 # workflow session with that evidence, and check it against both names.
 evidence_case() {
-    local what=$1 id e
+    local what=$1 id e args=()
     shift
     sed -n 's/^account=//p' "$T/two.txt" | tr -d '\n' >"$T/ev.json"
-    set -- $(for e in "$@"; do printf -- '--evidence %s ' "$e"; done)
+    for e in "$@"; do args+=(--evidence "$e"); done
     id=$(as "$WORKER" koto decisions record issue_7 --kind judgment --outcome settled --by session \
-        --subject "what=source account $FID" "$@" --reason "$(cat "$T/ev.json")" | jq -r '.id // empty')
+        --subject "what=source account $FID" "${args[@]}" --reason "$(cat "$T/ev.json")" | jq -r '.id // empty')
     sed "s/^id=.*/id=$id/" "$T/two.txt" >"$T/ev.txt"
     expect_mark "check: $what: a ref from the session name is refused" "$REFUSED_REF" "$(checked_with "$T/ev.txt" "$REF_NAME")"
     expect_mark "check: $what: a ref from the workflow session is checked" "mark=checked" \
