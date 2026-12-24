@@ -146,9 +146,10 @@ fn pending_with_no_position_fails_naming_in() {
 const CAP_VAR: &str = "SHIRABE_KOTO_READ_TIMEOUT";
 
 /// The tree part's error when the combined read was stopped at a
-/// `cap`-second cap: koto_timeout, the wall time against the cap, the plain
-/// statement that answers wait on the read, and how to widen the cap.
-fn assert_stopped_at_cap(e: &Value, cap: u64) {
+/// `cap`-second cap: koto_timeout, the wall time against the cap, how to
+/// widen the cap, and, when this machine's store wasn't read either, the
+/// plain statement that answers wait on the read.
+fn assert_stopped_at_cap(e: &Value, cap: u64, store_read: bool) {
     assert_eq!(e["code"], json!("koto_timeout"), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains("koto decisions open"), "{msg}");
@@ -163,11 +164,15 @@ fn assert_stopped_at_cap(e: &Value, cap: u64) {
     // shirabe can't see why koto was slow, so it names no cause.
     assert!(msg.contains("shirabe can't tell why"), "{msg}");
     assert!(!msg.contains("aimed index"), "{msg}");
-    assert!(
+    assert!(msg.contains(CAP_VAR), "{msg}");
+    // With this machine's store read, some of the owner's answers can be
+    // taken all the same, so the message doesn't say they can't.
+    assert_eq!(
         msg.contains("the owner's answers can't be taken, until this read succeeds"),
+        !store_read,
         "{msg}"
     );
-    assert!(msg.contains(CAP_VAR), "{msg}");
+    assert_eq!(msg.contains("again. Every question"), store_read, "{msg}");
 }
 
 #[test]
@@ -196,7 +201,7 @@ fn pending_lists_the_rest_when_the_combined_read_stalls() {
     // Every `decisions open` stalls, this machine's store read with it.
     assert_eq!(p["unread"], json!(["tree", "store"]), "{p}");
     assert_eq!(p["store_error"]["code"], json!("koto_timeout"), "{p}");
-    assert_stopped_at_cap(&p["tree_error"], 2);
+    assert_stopped_at_cap(&p["tree_error"], 2, false);
     // What the two reads list is unknown, never empty.
     for part in [
         "groups",
@@ -236,7 +241,7 @@ fn render_person_owner_presents_nothing_and_says_why_when_the_combined_read_stal
     assert_eq!(r["listing"], json!("partial"), "{r}");
     assert_eq!(r["unread"], json!(["tree", "store"]), "{r}");
     assert_eq!(r["store_error"]["code"], json!("koto_timeout"), "{r}");
-    assert_stopped_at_cap(&r["tree_error"], 2);
+    assert_stopped_at_cap(&r["tree_error"], 2, false);
     assert_eq!(r["tree_unread_words"], r["tree_error"]["message"], "{r}");
     for part in ["listed", "incomplete", "unread_questions", "tree_unread"] {
         assert_eq!(r[part], Value::Null, "{part}: {r}");
@@ -551,7 +556,7 @@ fn store_questions_are_listed_when_the_tree_read_times_out() {
     assert_eq!(marks(&p, "needs"), [(need, true)], "{EXPECTED}: {p}");
     assert_eq!(p["listing"], json!("partial"), "{p}");
     assert_eq!(p["unread"], json!(["tree"]), "{p}");
-    assert_stopped_at_cap(&p["tree_error"], 2);
+    assert_stopped_at_cap(&p["tree_error"], 2, true);
     // What only the tree's read could say stays unknown, never empty.
     for part in ["tree_unread", "settled_on_intent"] {
         assert_eq!(p[part], Value::Null, "{part}: {p}");
@@ -681,7 +686,7 @@ fn render_presents_store_questions_and_answer_records_the_reply() {
     assert_eq!(r["listing"], json!("partial"), "{r}");
     assert_eq!(r["tree_unread"], Value::Null, "{r}");
     assert_eq!(r["tree_unread_words"], r["tree_error"]["message"], "{r}");
-    assert_stopped_at_cap(&r["tree_error"], 2);
+    assert_stopped_at_cap(&r["tree_error"], 2, true);
     let words = r["tree_unread_words"].as_str().unwrap();
     assert!(words.contains("store_only"), "{words}");
 

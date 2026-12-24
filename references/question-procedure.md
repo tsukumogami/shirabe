@@ -616,11 +616,15 @@ it couldn't read (`in`, `below`, `provisional`, `answered`, `unseen`) is null,
 named in `unread`, with its own `<part>_error` saying why. When the precedent
 read fails, `answered` and `unseen` are both null. Treat a null part as
 unknown, not as none, and read again before acting on an answer. When koto's
-combined read of the tree (what waits on the owner) runs past its cap, the
-listing is still partial rather than failed: `unread` names `tree`, the lists
-read from the tree (`questions`, `needs`, `held`, `groups` and the rest) are
-null, and `tree_error` says how long the read ran against its cap, that the
+combined read of the tree (what waits on the owner) is partial, is refused or
+runs past its cap, `pending` lists what this machine's store holds waiting on
+the owner as well, marked `store_only` when only that read found it. Those can
+be presented and answered; what is open on other machines stays unknown. When
+the read ran past its cap and the store can't be read either, the
+listing is still partial rather than failed: `unread` names `tree` and
+`store`, the lists read from them (`questions`, `needs`, `held`, `groups` and
+the rest) are null, and `tree_error` says how long the read ran against its cap, that the
 owner's answers can't be taken until it succeeds, and that
 `SHIRABE_KOTO_READ_TIMEOUT` widens the cap. Act on no question then: what
-waits is unknown, not none. Only koto refusing that read, or a failure of
-`--at` when it's given, fails the listing itself.
+waits is unknown, not none. Only koto refusing both reads, holding no such
+position, or a failure of `--at` when it's given, fails the listing itself.

@@ -51,8 +51,15 @@ position, the session's anchor when it has one, and `also_at` any further
 anchors read), across every machine koto reaches: a question raised on another
 machine is listed like one raised here.
 
-When `unread` names `tree` and `questions` is null, koto's combined read
-itself didn't come back, so nothing in the tree was read and `tree_unread`
+When `unread` names `tree`, this machine's own store was read as well, and a
+question or need only that read found has `store_only: true`: say beside it
+that it was found in this machine's store and may be outside this session's
+tree. It is presented and answered like any other. When `tree_unread` is null
+but `questions` isn't, the tree's read didn't come back at all: give the person
+`tree_error`'s message and go on with what is listed.
+
+When `unread` names `tree` and `questions` is null, neither koto's combined
+read nor the store's came back, so nothing was read and `tree_unread`
 is null too. Say first that the listing is partial, and give the person
 `tree_error`'s message as printed: it says how long the read ran against its
 cap, that their answers can't be taken until the read succeeds, and how to

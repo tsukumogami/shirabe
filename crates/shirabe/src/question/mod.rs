@@ -337,6 +337,8 @@ struct RaiseArgs {
     state: Option<String>,
     /// The decision's key, <unit>/<decision>. A key already open anywhere
     /// in the raiser's tree is refused unless --links-to names that question.
+    /// When part of the tree can't be read, this machine's open questions are
+    /// checked and `key_unchecked` says what wasn't.
     #[arg(long, value_name = "UNIT/DECISION")]
     key: Option<String>,
     /// The open question this one links to, by identity.
@@ -2220,7 +2222,10 @@ impl Reads {
     /// The tree part's message, saying what the store's read adds to it.
     fn tree_words(&self, words: String) -> String {
         match self.store {
-            Some(Ok(())) => format!("{words} {STORE_READ_WORDS}"),
+            Some(Ok(())) => {
+                let words = words.replace(&format!(" {}", koto::ANSWERS_WAIT), "");
+                format!("{}. {STORE_READ_WORDS}", words.trim_end_matches('.'))
+            }
             _ => words,
         }
     }

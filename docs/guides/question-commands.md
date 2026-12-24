@@ -337,6 +337,13 @@ keeps (the matched text is never printed); a
 `depends_on` naming no question, or one whose chain comes back round; a
 need option carrying a standing mark or a `rule`.
 
+`--key <unit>/<decision>` names the decision, and `raise` refuses a key already
+open in the raiser's tree unless `--links-to` names that question. The check
+reads koto's combined read, then this machine's open questions in the tree.
+When the combined read is partial or fails, a key open on this machine is still
+refused; otherwise the question is recorded, and `key_unchecked` says what
+wasn't read. When this machine's own read fails, nothing is recorded.
+
 The writes come in koto's order: the `escalate` first, then the content, then
 a read-back. When the content write fails, `raise` withdraws the `escalate` it
 just recorded, with a reason naming the failed write, and exits 4.
@@ -530,18 +537,32 @@ prints the same bytes whenever it runs.
 
 ### When a read fails
 
-When koto refuses the combined read at the position (`at`), the command
+When koto's combined read leaves any part of the tree unread, runs past its
+cap or is refused, `pending` and `render --person owner` also read this
+machine's store (`koto decisions open --person owner`, held to 10 seconds).
+Each question and need it holds waiting on the owner is listed once, with
+what the tree's read gave. One only the store's read found carries
+`store_only: true`: it may lie outside this session's tree, so `raiser_ended`
+is null on it, and so is `below` unless it was raised at the position itself.
+`listing` is still `partial`, and what is open on other machines is still
+unknown. A tree read whole makes no store read. When the store's read fails,
+`unread` also names `store`, and `store_error`, there only then, says why.
+
+When koto holds no session or anchor named by the position (`at`), or refuses
+the combined read there and the store can't be read either, the command
 fails (exit 4) and prints no listing. A read at a further anchor (`also_at`)
 that is refused or runs out of time leaves the listing `partial` instead, as
 the [pending](#shirabe-question-pending) section says. When the position's
-read runs past its cap (25 seconds unless
+read is refused or runs past its cap (25 seconds unless
 `SHIRABE_KOTO_READ_TIMEOUT` says otherwise), the command still exits 0 with
 what else it read: `listing` is `partial`, `unread` names `tree`, and
-`groups`, `questions`, `needs`, `held`, `settled_on_intent`, `incomplete` and
-`tree_unread` are all null, never empty, since what is open in the tree is
-unknown. `tree_error` carries `koto_timeout` and a message giving the wall
-time the read ran against its cap, saying plainly that the owner's answers
-can't be taken until the read succeeds, and naming
+`settled_on_intent` and `tree_unread` are null. When a read stopped at its cap
+is followed by a store read that fails, `groups`, `questions`, `needs`, `held`
+and `incomplete` are null too, never empty, since what is open is unknown.
+For a read stopped at its cap, `tree_error` carries `koto_timeout` and a
+message giving the wall time the read ran against its cap, saying plainly, when
+the store wasn't read either, that the owner's answers can't be taken until the
+read succeeds, and naming
 `SHIRABE_KOTO_READ_TIMEOUT` as the way to widen the cap. The command still
 fails when the session's resolution fails and there is no `--at`, since the
 position then comes from it, and when koto doesn't answer a listed
@@ -623,9 +644,12 @@ intent is never presented. With no position at all it fails (exit 1) naming
 `--in`, and with a koto older than 0.48.0 it exits 3 naming the version it
 needs, as `pending` does.
 
-The combined read is required, as for `pending`: koto refusing it fails the
-command. When it runs past its cap, nothing is presented and the command
-exits 0 with no prompts, `listing` `partial`, `unread` naming `tree`,
+What this machine's store holds is presented too when the combined read is
+partial or doesn't come back, under the same rules as `pending`
+([When a read fails](#when-a-read-fails)); such a question has `store_only` in
+`listed`, and `tree_unread_words` says so. When the combined read runs past its
+cap and the store can't be read either, nothing is presented and the command
+exits 0 with no prompts, `listing` `partial`, `unread` naming `tree` and `store`,
 `tree_error` carrying `koto_timeout`, and `tree_unread_words` giving the same
 message as `pending`'s `tree_error`: the wall time against the cap, that the
 owner's answers can't be taken until the read succeeds, and how to widen the

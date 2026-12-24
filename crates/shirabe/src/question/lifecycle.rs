@@ -116,7 +116,7 @@ pub fn open_with_key(raiser: &str, key: &str) -> Result<KeyCheck, Failure> {
         Err(r) => {
             not_seen = Some(format!(
                 "koto's combined read at {root} didn't come back: {}",
-                r.error
+                r.error.replace(&format!(" {}", koto::ANSWERS_WAIT), "")
             ));
         }
     }
