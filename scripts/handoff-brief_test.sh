@@ -814,7 +814,10 @@ CMD=$(sed -n 's/.*a directory made by \(.*\))$/\1/p' <<<"$OUT")
 ln -s "$B/systmp" "$B/tmplink"
 MADE=$(cd "$WT" && TMPDIR="$B/tmplink/" bash -c "$CMD" 2>&1)
 check "  names a command that makes one, run as printed" '[ -n "$CMD" ] && [ -d "$MADE" ]'
-check "  whose path holds the double slash" 'grep -qF "tmplink//koto-open-args." <<<"$MADE"'
+# Some mktemps join the two with one slash, so the path is spelled here.
+MADE="$B/tmplink//${MADE##*/}"
+check "  and its path, spelled with the double slash, names the same directory" \
+    '[ -d "$MADE" ] && grep -qF "tmplink//koto-open-args." <<<"$MADE"'
 printf 'LINKED-TMPDIR-MARKER-41c7\n' >"$MADE/brief.md"
 mk_session run-linked || exit 1
 OUT=$(WR_JOB="" WR_KS=run-linked wr --event end --reasoning "$MADE/brief.md" 2>&1); rc=$?

@@ -20,7 +20,8 @@
 # the remote branch's commit, and each --watch), Files (one line per named
 # file: its path under its scratch root, sha256, byte count, and inline:yes or
 # inline:no) and Standing rules (the --standing-rules file, or `None stated.`).
-# Pointers are read, never passed: the branch from git, the pull request from
+# The branch, the pull request and the pushed head are read, never passed: the
+# branch from git, the pull request from
 # `gh pr list --head <branch> --state open` (at a run's end with none open, the
 # one merged at HEAD), the pushed head from `git ls-remote <remote name>`.
 # Only run-close.sh passes write an --older text: the files that were already

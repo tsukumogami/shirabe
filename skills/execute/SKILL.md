@@ -1019,9 +1019,9 @@ against its chain shape:
    - **The run-end brief**, `brief/brief.md` in the run's own session, written
      at `run_brief` by `scripts/run-close.sh write`, after `closing_check` found
      nothing stray, uncommitted or unpushed in this checkout. Both come before
-     the merge or `ready_awaiting_merge`, or, when the pull request had merged
-     by then (as in a coordinated run whose `--merge` landed), before the confirm
-     read. A run that saw its merge never ends blocked on what is left: the
+     the merge or `ready_awaiting_merge`, or, when GitHub already reports the
+     pull request MERGED by then (as in a coordinated run whose `--merge`
+     landed), before the confirm read. A run that saw its merge never ends blocked on what is left: the
      result's `left` names it, and the directive has the brief name it too,
      written then with `handoff-brief.sh write`. `no_brief` says why when none
      could be written, or the one there couldn't be checked.
@@ -1030,10 +1030,10 @@ against its chain shape:
      not seen, it ends at `done_blocked` (`execute:closing`,
      `merge-not-observed`). `closing_check`
      deletes, commits and pushes nothing. No reviewer sees a commit made there,
-     so only a leftover that changes no behaviour is committed. On a run whose
-     pull request hasn't merged, one that does, or a commit the run was told
-     not to push, ends it at `done_blocked` (`execute:closing`) with that
-     reason. The closing check looks only at the checkout this run is in: not
+     so only a leftover that changes no behaviour is committed. While GitHub
+     doesn't report the pull request MERGED, a leftover that does change
+     behaviour, or a commit the run was told not to push, ends the run at
+     `done_blocked` (`execute:closing`) with that reason. The closing check looks only at the checkout this run is in: not
      at a node's worktree, nor at that of a step of a group. Landing a grouped
      step refuses uncommitted changes to tracked files there, and untracked
      files keep that worktree, with a warning.
