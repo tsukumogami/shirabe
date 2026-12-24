@@ -23,19 +23,23 @@
 #   - a request leg: the promoted result is a failure that says
 #     `outcome: unit-ended`.
 #
+# The script that writes the edges, scripts/add-unit-ended-edges.py, runs on a
+# small template with comments and a fallback, and once more on every template,
+# where it must change nothing.
+#
 # The controls are deliver.md with the edge taken out of two states, and with
 # edges a run could take by itself: the same checks have to name them.
 #
 # A template's runs go one after another and the five templates side by side.
 #
-# Needs koto and jq; skips itself (exit 87, scripts/lib/suite-skip.sh) without
-# them.
+# Needs koto, jq and python3; skips itself (exit 87, scripts/lib/suite-skip.sh)
+# without them.
 # Usage: bash scripts/unit-ended-edges_test.sh
 # Exit codes: 0 all pass; 1 a failure; 87 skipped.
 set -uo pipefail
 . "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
-for bin in koto jq; do
+for bin in koto jq python3; do
     command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin is not on PATH; the engine cases did not run"
 done
 
@@ -223,6 +227,101 @@ if ended "$T/out"; then
 else
     fail "held: the directed transition ends it all the same" "$(head -c 300 "$T/out")"
 fi
+
+# --- the script ---------------------------------------------------------------
+
+echo "== the script that writes them =="
+cat >"$T/small.md" <<'EOT'
+---
+name: small
+variables:
+  A:
+    default: ""
+states:
+  one:
+    transitions:
+      # to two when it holds
+      - target: two
+        when:
+          gates.g.exit_code: 0
+          # why g is 0
+        context_assignments:
+          k: v
+          # why k is v
+
+  # about two
+  two:
+    transitions:
+      - target: three
+        when:
+          x: 1
+      # the way out otherwise
+      - target: four
+  three:
+    transitions:
+      - target: four
+  four:
+    terminal: true
+---
+
+## one
+EOT
+python3 -I "$REPO/scripts/add-unit-ended-edges.py" "$T/small.md" >"$T/script.out" 2>&1
+cat >"$T/want.md" <<'EOT'
+  one:
+    transitions:
+      # to two when it holds
+      - target: two
+        when:
+          gates.g.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+          # why g is 0
+        context_assignments:
+          k: v
+          # why k is v
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+
+  # about two
+  two:
+    transitions:
+      - target: three
+        when:
+          x: 1
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+      # the way out otherwise
+      - target: four
+  three:
+    transitions:
+      - target: four
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+  four:
+EOT
+sed -n '/^  one:$/,/^  four:$/p' "$T/small.md" >"$T/got.md"
+eq "an edge keeps its comments, a fallback stays last and unconditional, a lone edge gets the condition" \
+    "" "$(diff "$T/want.md" "$T/got.md")"
+again=""
+for f in "$T/small.md" $TEMPLATES; do
+    case "$f" in /*) ;; *) f="$REPO/$f" ;; esac
+    cp "$f" "$T/again.md"
+    python3 -I "$REPO/scripts/add-unit-ended-edges.py" "$T/again.md" >/dev/null 2>&1
+    cmp -s "$f" "$T/again.md" || again="$again ${f##*/}"
+done
+eq "a rerun changes nothing, on that and on the five templates" "" "$again"
 
 # --- controls ----------------------------------------------------------------
 

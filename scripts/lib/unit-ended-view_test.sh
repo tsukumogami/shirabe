@@ -102,6 +102,67 @@ refused() {
 refused "text that isn't JSON fails and prints nothing" 'not json'
 refused "JSON with no states fails and prints nothing" '{"a":1}'
 
+echo "== the same view of a template's text =="
+# text <name> <transitions in> <transitions out>, both as the template has them.
+text() {
+    local want got
+    printf -- '---\nstates:\n  a:\n    transitions:\n%s\n---\n\n## a\n' "$2" >"$T/in.md"
+    want=$(printf -- '---\nstates:\n  a:\n    transitions:\n%s---\n\n## a\n' "$3")
+    got=$(unit_ended_view_source "$T/in.md")
+    if [ "$got" = "$want" ]; then pass "$1"; else fail "$1" "want [$want], got [$got]"; fi
+}
+E='      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true'
+UNSET='          vars.UNIT_ENDED:
+            is_set: false'
+B='      - target: b
+        when:
+'
+text "leaves out the generated edge, and the condition beside another" "$B          x: 1
+$UNSET
+$E" "$B          x: 1
+"
+text "and the when the condition leaves empty" "$B$UNSET
+        context_assignments:
+          k: v
+$E" "      - target: b
+        context_assignments:
+          k: v
+"
+for kept in "      - target: unit_ended" "$E
+          x: 1" "$E
+        context_assignments:
+          k: v" "$B          vars.UNIT_ENDED:
+            is_set: true" "$B          vars.UNIT_ENDED: x"; do
+    text "keeps [$(printf '%s' "$kept" | tr -s '\n ' ' ')]" "$kept" "$kept
+"
+done
+printf -- '---\nstates:\n---\n%s\n' "$E" >"$T/in.md"
+if unit_ended_view_source "$T/in.md" | cmp -s - "$T/in.md"; then pass "keeps the directives' text"; else fail "keeps the directives' text"; fi
+if out=$(unit_ended_view_source "$T/none.md" 2>/dev/null) || [ -n "$out" ]; then
+    fail "a file it can't read fails and prints nothing" "$out"
+else
+    pass "a file it can't read fails and prints nothing"
+fi
+# On the shipped templates, what's gone is only lines the script writes.
+for tpl in work-on/koto-templates/work-on scope/koto-templates/scope execute/koto-templates/execute \
+    execute/koto-templates/execute-coordinated deliver/koto-templates/deliver; do
+    f="$HERE/../../skills/$tpl.md"
+    unit_ended_view_source "$f" >"$T/view.md"
+    gone=$(diff "$f" "$T/view.md" | grep '^[<>]' | sort -u)
+    left=$(grep -cE '^ +- target: unit_ended$|^ +vars\.UNIT_ENDED:$' "$T/view.md")
+    want=$(printf '%s\n' "<         when:" "<       - target: unit_ended" "<             is_set: false" \
+        "<             is_set: true" "<           vars.UNIT_ENDED:" | sort)
+    extra=$(printf '%s\n' "$gone" | grep -vxF "$want")
+    if [ -z "$extra" ] && [ "$left" -eq 0 ] && [ -n "$gone" ]; then
+        pass "${tpl##*/}.md: every edge and condition is out, and nothing else"
+    else
+        fail "${tpl##*/}.md: every edge and condition is out, and nothing else" "$left left; also gone: $extra"
+    fi
+done
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

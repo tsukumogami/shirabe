@@ -71,6 +71,14 @@ def block_end(lines, start, depth, stop):
     return end
 
 
+def past_comments(lines, i, depth, stop):
+    """i moved past comments indented at least depth, which belong to the block
+    that ends there."""
+    while i < stop and lines[i].strip().startswith("#") and indent(lines[i]) >= depth:
+        i += 1
+    return i
+
+
 def do_state(name, body):
     """body: the lines of one state, its key line first."""
     if any(re.match(r"    terminal: true\b", l) for l in body):
@@ -109,9 +117,15 @@ def do_state(name, body):
         if not any("vars.UNIT_ENDED:" in l for l in body[w:e]):
             insert.append((e, UNSET))
     if not has_edge:
-        # The new edge goes last, above a fallback.
+        # The new edge goes last, above a fallback and the comment on it.
         falls = [a for a, b in others if when(a, b) is None] if conditional else []
-        insert.append((falls[0] if falls else end, EDGE))
+        if falls:
+            spot = falls[0]
+            while body[spot - 1].strip().startswith("#") and indent(body[spot - 1]) < 8:
+                spot -= 1
+        else:
+            spot = past_comments(body, end, 8, len(body))
+        insert.append((spot, EDGE))
     # Stable by index: an edge's own condition is listed before the new edge.
     out, last = [], 0
     for i, text in sorted(insert, key=lambda p: p[0]):

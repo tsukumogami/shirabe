@@ -13,9 +13,9 @@
 #
 # Cases: the tree ends deepest first; each run holds the decision before it's
 # moved; a run cut off after each write it makes ends what is left on a second
-# go; finished and cancelled runs stay as they are; exit 3 for a template with
-# no ending, exit 1 for koto's refusal and for a run outside the instance, both
-# with nothing changed; usage.
+# go; a grader left behind is cancelled; finished and cancelled runs stay as
+# they are; exit 3 for a template with no ending, exit 1 for koto's refusal and
+# for a run outside the instance, both with nothing changed; usage.
 #
 # Needs koto, git and jq; skips itself (exit 87, scripts/lib/suite-skip.sh)
 # without them.
@@ -170,6 +170,17 @@ eq "the brief session is closed, not refused" "0 closed brief-t1;ended scope-t1;
     "$RC $(printf '%s\n' "$OUT" | tr '\n' ';')"
 eq "the run above it is still going" "open_request" "$(koto status deliver-t1 2>/dev/null | jq -r .current_state)"
 
+echo "== a criteria grader left behind =="
+# scripts/doc-criteria.sh stopped partway leaves the child it opened going.
+fresh grader
+tree
+must koto init brief-t1-crit-rs-011-1 --template "$REPO/koto-templates/doc-criteria/brief-rs-011.md" --parent brief-t1 \
+    --var DOC=docs/briefs/BRIEF-t1.md --var COMMIT="$(git rev-parse HEAD)" --var PLUGIN_ROOT="$T/plugin"
+end --session scope-t1
+eq "it's cancelled, not refused" "0 cancelled brief-t1-crit-rs-011-1;closed brief-t1;ended scope-t1;unit-ended scope-t1;" \
+    "$RC $(printf '%s\n' "$OUT" | tr '\n' ';')"
+eq "and kept" "(cancelled)" "$(states | tr ' ' '\n' | sed -n 's/^brief-t1-crit-rs-011-1=//p')"
+
 echo "== runs already over =="
 fresh over
 tree
@@ -276,7 +287,7 @@ awk '
     held != "" { if ($0 ~ /^          /) print held; held = "" }
     $0 == "        when:" { held = $0; next }
     { print }' >"$T/old/scope.md"
-if grep -q 'UNIT_ENDED' "$T/old/scope.md"; then echo "FAIL: fixture: the old template still has the ending"; exit 1; fi
+if grep -qE 'UNIT_ENDED:|unit_ended:$|target: unit_ended$' "$T/old/scope.md"; then echo "FAIL: fixture: the old template still has the ending"; exit 1; fi
 SCOPE_FROM="$T/old/scope.md"
 tree
 SCOPE_FROM=$SCOPE

@@ -87,6 +87,7 @@
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 . "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 # verification's launcher is a koto background action: one tick starts it and
 # a later one reads it. The cases here ask where a tick leads, so koto next
 # settles a running action before it answers (the guard's header).
@@ -147,9 +148,10 @@ gate_command() {
 }
 
 # edges: one line per transition in the frontmatter,
-# `<state>|<target>|<when lines joined by ";">`.
+# `<state>|<target>|<when lines joined by ";">`, read without the edges to
+# unit_ended. It reads the text, since this part runs without koto.
 edges() {
-    awk '
+    unit_ended_view_source "$TEMPLATE" | awk '
         function flush() {
             if (tgt != "") print st "|" tgt "|" cond
             tgt = ""; cond = ""; inwhen = 0
@@ -164,7 +166,7 @@ edges() {
         tgt != "" && /^        [a-z_]+:/ { inwhen = 0; next }
         tgt != "" && inwhen && /^          [^#]/ { l = $0; sub(/^ +/, "", l); cond = cond l ";"; next }
         END { flush() }
-    ' "$TEMPLATE"
+    '
 }
 
 # --- 1. static -----------------------------------------------------------------------

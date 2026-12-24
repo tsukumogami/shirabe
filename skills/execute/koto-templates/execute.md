@@ -1594,13 +1594,13 @@ states:
         context_assignments:
           outcome: ready-awaiting-merge
           reason: "merge-state:DIRTY"
+          # No failure_reason: ci_monitor's gate-routed tick chains through
+          # this state, so the reason ci_monitor's edge wrote is the one that
+          # holds it.
       - target: unit_ended
         when:
           vars.UNIT_ENDED:
             is_set: true
-          # No failure_reason: ci_monitor's gate-routed tick chains through
-          # this state, so the reason ci_monitor's edge wrote is the one that
-          # holds it.
 
   plan_completion:
     # The run waits on CI on the shared pull request, recorded once home_pr is

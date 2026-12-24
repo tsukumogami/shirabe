@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# unit-ended-view.sh -- a compiled template as it reads without the edges to
-# unit_ended, for the suites that compare a state's edges.
+# unit-ended-view.sh -- a template as it reads without the edges to unit_ended,
+# for the suites that compare a state's edges.
 #
 # Sourced, never run. Test suites only.
 #
@@ -40,4 +40,34 @@ unit_ended_view() {
                           else . end))
             else . end)
     ' "$1"
+}
+
+# unit_ended_view_source <template.md>
+#
+# The same view of the template's own text, for a suite that reads the text
+# because it also runs where koto isn't. It leaves out the same two things,
+# only as the script writes them, and prints every other line as it stands.
+# Fails, printing nothing, on a file it can't read.
+unit_ended_view_source() {
+    [ -r "$1" ] || return 1
+    awk '
+        # ends(i): line i starts something other than this edge.
+        function ends(i) { return line[i] !~ /^        / }
+        function cond(i, v) {
+            return line[i] == "          vars.UNIT_ENDED:" && line[i + 1] == "            is_set: " v
+        }
+        { line[NR] = $0 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (line[i] == "---" && ++fences == 2) front_over = 1
+                if (!front_over) {
+                    if (line[i] == "      - target: unit_ended" && line[i + 1] == "        when:" \
+                        && cond(i + 2, "true") && ends(i + 4)) { i += 3; continue }
+                    if (line[i] == "        when:" && cond(i + 1, "false") \
+                        && line[i + 3] !~ /^          /) { i += 2; continue }
+                    if (cond(i, "false")) { i += 1; continue }
+                }
+                print line[i]
+            }
+        }' "$1"
 }

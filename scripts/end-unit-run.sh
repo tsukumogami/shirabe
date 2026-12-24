@@ -23,20 +23,23 @@
 #      since koto may give a child a suffix its parent didn't choose.
 #   2. Reads each one that is still going, and changes nothing until all of
 #      them can be ended: each is anchored in this instance, and each either
-#      has the ending or is a skill's own session (koto-templates/
-#      skill-session.md), which is closed instead.
+#      has the ending, is a skill's own session (koto-templates/
+#      skill-session.md), which is closed instead, or is a criteria grader
+#      (koto-templates/doc-criteria/) that a stopped step left waiting, which
+#      is cancelled, as scripts/doc-criteria.sh does with its own.
 #   3. Ends them, deepest first and <run> last. A skill's session is closed
-#      with `skill-session.sh close <name> abandoned`. A workflow run gets a
-#      recorded decision that names unit_ended, then
-#      `koto next <name> --no-cleanup --to unit_ended`. Each is run from the
-#      session's own checkout, which is where koto accepts it.
+#      with `skill-session.sh close <name> abandoned`, and a grader is
+#      cancelled with `koto cancel`. A workflow run gets a recorded decision
+#      that names unit_ended, then `koto next <name> --no-cleanup --to
+#      unit_ended`. Each is run from the session's own checkout, which is
+#      where koto accepts it.
 #
 # A run that has finished or was cancelled is left as it is, so after a cut at
 # any point the same command ends what is left. It removes no session, raises
 # no question, and touches no branch, pull request or file of the unit.
 #
-# Output: `closed <name>` or `ended <name>` for each session as it goes, then
-# one last line, which is the answer:
+# Output: `closed <name>`, `cancelled <name>` or `ended <name>` for each session
+# as it goes, then one last line, which is the answer:
 #
 #   exit 0   unit-ended <run>             every run is at an end state
 #   exit 3   cannot-end <name>: <why>     <name> has no such ending: it was
@@ -45,8 +48,8 @@
 #                                         Nothing was changed
 #   exit 1   cannot-end <name>: <why>     koto refused, in koto's words, or
 #                                         <name> isn't this instance's to end.
-#                                         Nothing was changed unless a
-#                                         `closed` or `ended` line says so
+#                                         Nothing was changed unless a line
+#                                         above it says so
 #   exit 64  (usage, on stderr)
 #
 # <name> is the run that stopped it, <run> itself or one below it.
@@ -169,6 +172,7 @@ while IFS= read -r name; do
     state=$(jq -r '.current_state // empty' "$W/out" 2>/dev/null)
     how=$(jq -r --arg s "$state" '
         if .name == "skill-session" then "close"
+        elif (.name | startswith("doc-criteria/")) then "cancel"
         elif any(.states[$s].transitions[]?; .target == "unit_ended") then "end"
         else "none" end' "$template" 2>"$W/err") \
         || cannot 1 "$name" "its compiled template can't be read"
@@ -195,6 +199,15 @@ while IFS=$'\t' read -r how name dir <&3; do
     if [ "$how" = close ]; then
         if (cd "$dir" && "${BASH:-bash}" "$HERE/skill-session.sh" close "$name" abandoned) >"$W/out" 2>"$W/err"; then
             printf 'closed %s\n' "$name"
+            continue
+        fi
+        over "$name" || cannot 1 "$name" "$(message)"
+        continue
+    fi
+
+    if [ "$how" = cancel ]; then
+        if (cd "$dir" && "$KOTO" cancel "$name") >"$W/out" 2>"$W/err"; then
+            printf 'cancelled %s\n' "$name"
             continue
         fi
         over "$name" || cannot 1 "$name" "$(message)"
