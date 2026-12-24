@@ -77,8 +77,15 @@ impl Doubt {
 
 /// The refusal for a pick the owner typed something after: what they typed,
 /// and the two ways on. `through` is the --unrelated-through given, and
-/// `retry` the command that names the last message.
-pub fn typed_since(identity: &str, since: &[Typed], through: Option<&str>, retry: &str) -> Failure {
+/// `retry` the command that names the last message, with the seconds to
+/// `allow` it.
+pub fn typed_since(
+    identity: &str,
+    since: &[Typed],
+    through: Option<&str>,
+    retry: &str,
+    allow: u64,
+) -> Failure {
     let judged = since
         .iter()
         .position(|m| Some(m.id.as_str()) == through)
@@ -91,7 +98,7 @@ pub fn typed_since(identity: &str, since: &[Typed], through: Option<&str>, retry
     let more = if judged > 0 { " more" } else { "" };
     Failure::refused(
         "turn",
-        format!("the prompt for {identity} was answered in an earlier turn, and the owner has typed{more} since, so nothing was recorded yet. Read every message in typed_since. If none has anything to do with the question, run `{retry}`, from the same harness session. If one touches it or leaves any doubt, don't: put the question to the owner again"),
+        format!("the prompt for {identity} was answered in an earlier turn, and the owner has typed{more} since, so nothing was recorded yet. Read every message in typed_since. If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds. If one touches it or leaves any doubt, don't: put the question to the owner again"),
     )
     .with("identity", json!(identity))
     .with("typed_since", json!(shown))

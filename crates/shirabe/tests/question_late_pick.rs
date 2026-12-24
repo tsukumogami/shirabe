@@ -126,16 +126,19 @@ fn record(s: &Standin, after: &[Value]) {
 }
 
 fn answer(s: &Standin, attended: &str, more: &[&str]) -> Output {
+    command(s, attended, more).output().unwrap()
+}
+
+fn command(s: &Standin, attended: &str, more: &[&str]) -> assert_cmd::Command {
     let mut args = vec!["answer", QUESTION, "--in", "manager"];
     args.extend(["--call", CALL, "--position", "1"]);
     args.extend_from_slice(more);
-    s.cmd(&args)
-        .env("KOTO_TEST_ACCOUNT_HOME", s.root.join("account"))
+    let mut c = s.cmd(&args);
+    c.env("KOTO_TEST_ACCOUNT_HOME", s.root.join("account"))
         .env("SHIRABE_PRE_ACTION_HOOK", "off")
         .env("CLAUDE_CODE_SESSION_ATTENDED", attended)
-        .env("CLAUDE_CODE_SESSION_ID", HID)
-        .output()
-        .unwrap()
+        .env("CLAUDE_CODE_SESSION_ID", HID);
+    c
 }
 
 fn answers(s: &Standin) -> Vec<String> {
@@ -279,6 +282,35 @@ fn the_flag_is_refused_again_when_more_was_typed() {
     // An id that names none of them clears none of them.
     let e = refused(&s, &answer(&s, "1", &["--unrelated-through", "other"]));
     assert_eq!(listed(&e), ids(&[("m3", true), ("m4", true)]));
+}
+
+#[test]
+fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
+    // Storing the later words is one more call after the pick is stored, and
+    // a retry cut off there wouldn't say the pick was stored.
+    let s = session(&[typed("P3", 3, "m3", "thanks")]);
+    let held = |e: &Value| {
+        let line = e["retry_command"].as_str().unwrap();
+        assert!(
+            line.ends_with("--unrelated-through m3 --read-timeout 530"),
+            "{e}"
+        );
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("590 seconds"), "{msg}");
+    };
+    let long = |more: &[&str]| {
+        let mut c = command(&s, "1", more);
+        c.env("SHIRABE_KOTO_READ_TIMEOUT", "3600");
+        c.output().unwrap()
+    };
+    held(&refused(&s, &long(&[])));
+    held(&refused(&s, &long(&["--read-timeout", "540"])));
+    // A read that stops before the write prints the other retry.
+    s.write("sleep", "decisions history\n");
+    let out = long(&["--unrelated-through", "m3"]);
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    held(&json(&out.stdout)["error"]);
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
 /// Refused with and without the flag, and nothing typed is printed.

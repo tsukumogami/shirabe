@@ -99,6 +99,46 @@ const ANSWER_FLEET_READ_TIMEOUT: Duration = Duration::from_secs(80);
 /// bound, `answer` then still ends inside ten minutes.
 const READ_TIMEOUT_MAX_SECS: u64 = 540;
 
+/// The longest --read-timeout a printed retry carries, in seconds. With
+/// --unrelated-through (`through`) the command makes one more koto call after
+/// the write, storing the later words, so its read gives that call's time up:
+/// a retry cut off there would have stored the pick without saying so.
+fn retry_read_max(through: bool) -> u64 {
+    if through {
+        READ_TIMEOUT_MAX_SECS - koto::CALL_TIMEOUT.as_secs()
+    } else {
+        READ_TIMEOUT_MAX_SECS
+    }
+}
+
+/// The --read-timeout a printed retry carries when the combined read isn't
+/// what stopped: the one given, or the longest a retry takes when the
+/// variable asks for more, so the whole retry stays inside ten minutes.
+fn retry_read_timeout(given: Option<u64>, through: bool) -> Option<u64> {
+    let max = retry_read_max(through);
+    given
+        .or(read_timeout_set().filter(|s| *s > max))
+        .map(|s| s.min(max))
+}
+
+/// SHIRABE_KOTO_READ_TIMEOUT in seconds, when it is set to a value it takes.
+fn read_timeout_set() -> Option<u64> {
+    let set = koto::fleet_read_timeout_set().ok().flatten();
+    set.map(|d| d.as_secs())
+}
+
+/// The seconds to allow a printed retry whose --read-timeout is `flag`: the
+/// combined read, the other reads, the write and the read that confirms it,
+/// and one more call's time for koto's own stop at each deadline. With
+/// --unrelated-through, storing the later words is one more call.
+fn retry_allowance(flag: Option<u64>, through: bool) -> u64 {
+    let calls = if through { 4 } else { 3 };
+    flag.or_else(read_timeout_set)
+        .unwrap_or(ANSWER_FLEET_READ_TIMEOUT.as_secs())
+        + READ_BUDGET.as_secs()
+        + calls * koto::CALL_TIMEOUT.as_secs()
+}
+
 /// An argument as one shell word: unchanged when it holds only characters a
 /// shell takes as they are, else in single quotes.
 fn shell_word(a: &str) -> String {
@@ -128,6 +168,14 @@ impl ReadTime {
         let had = had.as_secs();
         let retry = had.saturating_mul(4).min(READ_TIMEOUT_MAX_SECS);
         ReadTime { had, retry }
+    }
+
+    /// The same, with the retry's read held to `max` seconds.
+    fn within(self, max: u64) -> Self {
+        ReadTime {
+            retry: self.retry.min(max),
+            ..self
+        }
     }
 
     fn advice(&self) -> String {
@@ -4999,28 +5047,17 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         fields.insert("prompt".into(), json!(format!("{sid}/{c}/{p}")));
     }
     // A plain repeat would give the combined read the time that was too
-    // short, so the retry carries a longer one. When another read stopped it
-    // carries the time given, or the longest the flag takes when the variable
-    // asks for more, so the whole retry stays inside ten minutes.
-    let set = koto::fleet_read_timeout_set()
-        .ok()
-        .flatten()
-        .map(|d| d.as_secs());
-    let flag = match known.read_time {
-        Some(t) => Some(t.retry),
-        None => a.read_timeout.or(set
-            .filter(|s| *s > READ_TIMEOUT_MAX_SECS)
-            .map(|_| READ_TIMEOUT_MAX_SECS)),
-    };
+    // short, so the retry carries a longer one.
     let through = a.unrelated_through.as_deref();
+    let read_time = known
+        .read_time
+        .map(|t| t.within(retry_read_max(through.is_some())));
+    let flag = match read_time {
+        Some(t) => Some(t.retry),
+        None => retry_read_timeout(a.read_timeout, through.is_some()),
+    };
     let retry = answer_argv(a, known.call.as_ref(), through, flag);
-    // The combined read, the other reads, the write and the read that confirms
-    // it, and one more call's time for koto's own stop at each deadline. With
-    // --unrelated-through, storing the later words is one more call.
-    let calls = if through.is_some() { 4 } else { 3 };
-    let whole = flag.or(set).unwrap_or(ANSWER_FLEET_READ_TIMEOUT.as_secs())
-        + READ_BUDGET.as_secs()
-        + calls * koto::CALL_TIMEOUT.as_secs();
+    let whole = retry_allowance(flag, through.is_some());
     fields.insert("in".into(), json!(known.in_));
     let mut f = not_recorded(
         &format!("The owner's answer to {}", a.identity),
@@ -5028,7 +5065,7 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         cause,
         retry,
         "harness_session",
-        known.read_time,
+        read_time,
         fields,
     );
     // koto takes a typed reply only from the latest turn
@@ -5426,10 +5463,12 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
     })?;
     let through = a.unrelated_through.as_deref();
     if let Some(last) = since.last().filter(|m| through != Some(m.id.as_str())) {
-        let retry = answer_argv(a, known.call.as_ref(), Some(&last.id), a.read_timeout);
+        let flag = retry_read_timeout(a.read_timeout, true);
+        let retry = answer_argv(a, known.call.as_ref(), Some(&last.id), flag);
+        let allow = retry_allowance(flag, true);
         let line: Vec<String> = retry.iter().map(|w| shell_word(w)).collect();
         return Err(
-            late::typed_since(&a.identity, &since, through, &line.join(" "))
+            late::typed_since(&a.identity, &since, through, &line.join(" "), allow)
                 .with("retry", json!(retry)),
         );
     }
@@ -5859,6 +5898,18 @@ mod tests {
         assert_eq!(of(900).retry, 540);
         assert!(of(80).advice().contains("320 seconds instead of 80"));
         assert!(of(900).advice().contains("only if koto is quicker"));
+    }
+
+    #[test]
+    fn a_retry_that_stores_later_words_gives_their_call_the_reads_time() {
+        for through in [false, true] {
+            let max = retry_read_max(through);
+            assert_eq!(retry_allowance(Some(max), through), 590);
+            assert_eq!(retry_read_timeout(Some(540), through), Some(max));
+            assert_eq!(retry_read_timeout(Some(30), through), Some(30));
+        }
+        let t = ReadTime::longer(Duration::from_secs(320)).within(retry_read_max(true));
+        assert_eq!((t.had, t.retry), (320, 530));
     }
 
     #[test]

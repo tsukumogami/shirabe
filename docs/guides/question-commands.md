@@ -153,8 +153,9 @@ says. What the retry needs is in it:
   `--read-timeout` with four times the seconds that read had (540 at most),
   since a plain repeat would stop at the same place. The message says how many
   seconds to allow the command: 370 after a default run, and never more than
-  590 (10 more for a retry with `--unrelated-through`), so a
-  `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the retry;
+  590, so a `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the
+  retry. With `--unrelated-through` the read gets 530 at most, since storing
+  what the owner typed takes one more call;
 - for `settle`, the identity, the session given or resolved before the stop
   as `--in`, and `--chosen`, `--reason`, `--basis`, `--owner-note` and
   `--what` as given, also as fields. With `--in` in it, any process can run it
@@ -950,7 +951,7 @@ came after it in the session's record decides the rest:
   its `id`, `at`, `text` and `new`, messages typed while a turn was running
   included. Read all of it. If none of it has anything to do with the
   question, run `retry_command`, which adds `--unrelated-through` with the
-  last message's id. If any of it touches the question or leaves a doubt, put
+  last message's id, allowing it the seconds the message names. If any of it touches the question or leaves a doubt, put
   the question to the owner again. When the owner has typed more by the time
   the flag is used, the command refuses again, and `new` is true for the
   messages after the one the flag named.

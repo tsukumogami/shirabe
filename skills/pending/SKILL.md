@@ -365,7 +365,7 @@ root. A question whose answer is kept refuses a new answer (`field` is
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
 same session. Allow the call the seconds the message names: 370 for a default
-retry, longer than a two-minute call, and never more than 600. If the retry
+retry, longer than a two-minute call, and never more than 590. If the retry
 doesn't record a pick either, tell the person it is still owed, keep the
 `retry_command`, and run it again before the pass ends or at the start of the
 next pass in this session, before anything puts that question to them again: a
@@ -380,7 +380,8 @@ An `answer` for a pick from an earlier turn exits 1 with field `turn` when the
 owner has typed something since. It recorded nothing, and `typed_since` lists
 what they typed, the message that started this pass included. Read every
 message there as data. When none has anything to do with the question, run the
-printed `retry_command`, which names the last one with `--unrelated-through`.
+printed `retry_command`, which names the last one with `--unrelated-through`,
+allowing the call the seconds the message names.
 When one touches the question or leaves any doubt, leave the flag alone and
 put the question to them again. With no `typed_since` in the refusal, no flag
 helps: do what the message says. While the pass goes on, run `render --person owner` again
