@@ -817,7 +817,9 @@ own, `lists`, in `coord/teardown_retry/<instance>.json`, apart from niwa's count
 reads the list sets it back to zero, and nothing else does. So after the third, a `retire` that still can't read the
 list refuses at once, and adds no second entry or item. The one report item says that the
 unit's open pull requests can't be read, so its worker wasn't asked to close its run or
-stopped, gives the error GitHub's client printed, and says to submit `retire` once they can be read.
+stopped, gives the reason `up_unit_prs` leaves in `UP_WHY`, and says to submit `retire` once they can be read.
+When the reason is the row's own Pull request, Branch or Repo cell, waiting doesn't help, and the item
+says to correct that cell first.
 
 A unit that isn't ended passes through as it does today, with nothing asked
 and nothing cancelled, until the cancel step: with a run still going, that
@@ -970,10 +972,13 @@ row, `unknown` when it can't be determined. All of them are settled before the r
 first time a leg key can't be read, or holds something that isn't a leg key, the carry stops with
 exit 2 and no record. It notes the key in `coord/carry_unread.json`, outside the
 record, so the seed is still accepted later, and its message says to run the step again. If the rerun
-can't read that key either, the unit's answer is `unknown` and the carry goes on, so one bad key can't
-hold a rotation for good. That unit then doesn't land by itself: the reconcile
-report names it, as it does any unit whose PLAN can't be determined. A note that can't be written or
-read also ends in exit 2, since koto is then failing for more than one key. The write that seeds the new record stores the answers with the rows. Today
+can't read that key either, the carry goes on without it, so one bad key can't
+hold a rotation for good. Nobody can tell whose key it was. So a row keeps its answer only when it has a
+kept one, or when the key its return path names can be read. Every other row that needs a leg key gets
+`unknown`. Such a unit doesn't land by itself: the reconcile
+report names it, as it does any unit whose PLAN can't be determined. A listing of the keys that fails, or
+a note that can't be written or
+read, ends in exit 2 each time, since koto is then failing for more than one key. The write that seeds the new record stores the answers with the rows. Today
 that write drops whatever a row has beside it and can set one row's identity; for a seed it now takes one for
 each row. The answers can't wait for a write after it: main refuses to seed a record whose seed
 had finished, so a carry stopped in between could never be run again. A
@@ -1583,8 +1588,8 @@ skips that read. A read of GitHub that fails
 retires nothing. Main's refusal of a report row that links a pull request comes first and stays.
 Any other row goes by main's rules.
 
-After such an entry main abandons the request of a unit whose return path is a leg, and koto refuses that for a
-request already closed. More rows get an entry now, so `--retire` reads the request's state first and
+When it retires a row with such an entry, main first abandons the request of a unit whose return path is a
+leg, and the entry says how that went. koto refuses to abandon a request already closed. More rows get an entry now, so `--retire` reads the request's state first and
 abandons only an open one. A state that can't be read doesn't hold the row: the entry says the release wasn't checked
 and gives the command, as main does when an abandon fails. For an ended row with no off-path entry the reason given to koto is
 that the unit had ended and its teardown was confirmed. The entry of a unit that was removed outside the run
@@ -1665,7 +1670,8 @@ and otherwise names the first that doesn't:
   `sessions` list of the run's `record/meta`, which every start, resume,
   takeover, carry and import already adds its session to. A turn from a
   session not on the list is refused, and so is every turn when the list is
-  missing;
+  missing. Main only warns when it can't add a session, so the refusal says that the
+  session isn't listed and that the next start adds it;
 - it is later than the unit's latest dispatch, the same time the check on the
   decision itself uses;
 - it names the unit.

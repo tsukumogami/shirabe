@@ -169,7 +169,8 @@ yet: issue 12 does, by what is kept here.
   `unknown`; a leg key that can't be read, which stops the
   carry with exit 2 and no `record/meta`, is noted in `coord/carry_unread.json`, and whose rerun
   carries the path once the key reads; the same key still unreadable on the rerun, and a malformed one,
-  each carried with `unknown` on that rerun; a second key that fails first on the rerun, which stops it once more;
+  where that rerun gives `unknown` to every row that has no kept answer and whose return path names no readable
+  key, and the others keep theirs; a listing of the keys that fails, which stops it each time; a second key that fails first on the rerun, which stops it once more;
   a seed cut part way, whose rerun
   stores the answers; and a seed that finished, whose record holds the answers before any window is written.
   Then `pick-facts.sh` stores a found identity for a carried live worker, and the answer stays
@@ -544,7 +545,8 @@ can't, or when ten minutes are up.
   the `lists` field of `coord/teardown_retry/<instance>.json`. Cases: two failed reads, a good one
   and one more failed read give `close-waiting`; niwa's count in that file is unchanged; a `retire` after
   the third that still can't read refuses at once and adds no item; and the one item says
-  the list can't be read, gives the error, and says to submit `retire` once it can
+  the list can't be read, gives the reason in `UP_WHY`, and says to submit `retire` once it can. For a
+  row whose Pull request cell names another branch's pull request, it says to correct the cell first
 - [ ] For a unit sent out twice whose two workers are both alive, each is asked, one per
   visit, before `teardown` is reached, and the record holds an ask and an answer for each.
   What `teardown-locate.sh` prints for a unit sent out once is unchanged, so the handoff
@@ -589,7 +591,7 @@ can't, or when ten minutes are up.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/worker-run-close.sh` (new), `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/teardown-defect.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/wait-watch.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/teardown-pass_engine_test.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/references/brief-template.md`, `references/template-waits.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/worker-run-close.sh` (new), `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/teardown-defect.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/leg-origin_test.sh`, `skills/coordinate/scripts/wait-watch.sh`, `skills/coordinate/scripts/wait-watch_test.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/teardown-pass_engine_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/scripts/render-brief_test.sh`, `skills/coordinate/references/brief-template.md`, `references/template-waits.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 7: feat(coordinate): the teardown cancels what a stopped or gone worker left running
 

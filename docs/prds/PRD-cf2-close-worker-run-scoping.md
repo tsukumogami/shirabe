@@ -968,9 +968,10 @@ if it has one, is left open.
   reported by message and was replaced before the upgrade. The owner's word that a
   unit is over isn't carried either. If the unit wasn't closed on it before the
   rotation, the owner may have to say it again.
-- **A unit whose request can't be read at a rotation doesn't land by itself.** The
-  rotation tries twice, then goes on without knowing the unit's plan. The reconcile
-  report names the unit, and it closes when its worker is gone or on the owner's
+- **A request that can't be read at a rotation can keep units from landing by
+  themselves.** The rotation tries twice, then goes on without it. A unit whose plan
+  only that request could have told is carried without one. The reconcile
+  report names each such unit, and it closes when its worker is gone or on the owner's
   word.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
