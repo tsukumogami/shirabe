@@ -260,7 +260,7 @@ mv "$EMIT.off" "$EMIT"
 
 # --- real koto ----------------------------------------------------------------------------
 
-VARS=(--var ISSUE_SOURCE=plan_outline --var ISSUE_NUMBER=3 --var SHARED_BRANCH=impl/p-n1 --var PLUGIN_ROOT="$PLUGIN")
+VARS=(--var ISSUE_SOURCE=plan_outline --var ISSUE_NUMBER=3 --var SHARED_BRANCH=impl/p-n1)
 # real <child> <plan> [args]: child-open.sh with real koto, output as the step
 # agent reads it, both streams together.
 real() {
@@ -269,7 +269,7 @@ real() {
     reset_logs
     RC=0
     OUT=$("$BASH_BIN" "$CO" "$child" --template "$TEMPLATE" --var ARTIFACT_PREFIX=c "${VARS[@]}" \
-        --var PLAN_DOC="$plan" --dispatched-by execute-p "$@" 2>&1) || RC=$?
+        --var PLUGIN_ROOT="$PLUGIN" --var PLAN_DOC="$plan" --dispatched-by execute-p "$@" 2>&1) || RC=$?
 }
 # opened_as <child>: what koto recorded at the open, without the name.
 opened_as() {
@@ -279,7 +279,7 @@ opened_as() {
 }
 
 koto init c-plain --template "$TEMPLATE" --var ARTIFACT_PREFIX=c "${VARS[@]}" \
-    --var PLAN_DOC=/old/PLAN-x.md --dispatched-by execute-p > "$T/plain.out" 2>&1 \
+    --var PLUGIN_ROOT="$PLUGIN" --var PLAN_DOC=/old/PLAN-x.md --dispatched-by execute-p > "$T/plain.out" 2>&1 \
     || fail "the plain koto init failed: [$(cat "$T/plain.out")]"
 real c-new /old/PLAN-x.md
 check "a new child opens" "0|opened=new" "$RC|$OUT"
@@ -317,7 +317,7 @@ check "the attach set PLAN_DOC_MOVED" '/new/PLAN-x.md' \
 # A helper that hangs: the result is out and the child ticks before it ends.
 reset_logs
 EMIT_MODE=hang "$BASH_BIN" "$CO" c-slow --template "$TEMPLATE" --var ARTIFACT_PREFIX=c "${VARS[@]}" \
-    --var PLAN_DOC=/old/PLAN-x.md --dispatched-by execute-p > "$T/slow.out" 2>&1 &
+    --var PLUGIN_ROOT="$PLUGIN" --var PLAN_DOC=/old/PLAN-x.md --dispatched-by execute-p > "$T/slow.out" 2>&1 &
 SLOW=$!
 n=0
 while [ ! -s "$EMIT_LOG" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
