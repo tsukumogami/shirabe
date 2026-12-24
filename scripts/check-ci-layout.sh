@@ -220,7 +220,8 @@
 #     fails when it matches a directory's path, unless every tracked file
 #     under that directory is matched by some filter of the same list. A `!`
 #     filter counts: `!dir/held/**` says the directory is left out on purpose,
-#     so this rule needs no exemption row. Under `paths-ignore`, where a `!`
+#     so this rule needs no exemption row. A `!` filter isn't held to the rule
+#     itself, since stopping early there costs no start. Under `paths-ignore`, where a `!`
 #     can't be judged, name the files one by one instead.
 #
 # Usage: scripts/check-ci-layout.sh
@@ -898,16 +899,18 @@ def check_filter_matches(workflows, tree):
     for name, glob in tree["filter_exemptions"]:
         if (name, glob) not in unmatched:
             yield (EXEMPTIONS, "filter-matches",
-                   f"the row of {name} `{glob}` exempts nothing: the workflow has no such "
-                   "filter, or it matches a tracked file by now; remove the row")
+                   f"the row of {name} `{glob}` exempts nothing: a row is for a filter the "
+                   "workflow has, that can be judged and matches no tracked file; remove the row")
 
 
 def check_filter_directory(workflows, tree):
     for name, _raw, wf in workflows:
         for trigger, key, globs in path_filters(wf):
             for glob in globs:
+                # A `!` filter that stops at a directory loses nothing: files
+                # under it that no other filter matches weren't selected.
                 last = glob.rsplit("/", 1)[-1]
-                if re.search(r"(?<!\*)\*(?!\*)", last) is None:
+                if glob.startswith("!") or re.search(r"(?<!\*)\*(?!\*)", last) is None:
                     continue
                 for folder in sorted(matching(glob, tree["folders"])):
                     missed = tree["folders"][folder].difference(

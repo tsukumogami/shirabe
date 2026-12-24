@@ -1500,12 +1500,14 @@ PART_RC=$RC
 PART_OUT=$OUT
 filtered "$T/filter-held-covered" pull_request paths 'tools/held*' 'tools/held/**'
 COVERED_RC=$RC
+filtered "$T/filter-held-out-only" pull_request paths 'page.js' '!tools/held*'
+OUT_ONLY_RC=$RC
 filtered "$T/filter-held-left-out" pull_request paths 'tools/held*' '!tools/held/**'
 if [ "$PART_RC" -eq 1 ] && grep -qF 'no filter of the list matches tools/held/take.sh' <<<"$PART_OUT" \
-    && [ "$COVERED_RC" -eq 0 ] && [ "$RC" -eq 0 ]; then
+    && [ "$COVERED_RC" -eq 0 ] && [ "$OUT_ONLY_RC" -eq 0 ] && [ "$RC" -eq 0 ]; then
     pass "held* passes once a filter takes the directory in with ** or out with !, and not when one of its files is named"
 else
-    fail "covered directory (part rc=$PART_RC: $PART_OUT; ** rc=$COVERED_RC; ! rc=$RC: $OUT)"
+    fail "covered directory (part rc=$PART_RC: $PART_OUT; ** rc=$COVERED_RC; ! alone rc=$OUT_ONLY_RC; ! rc=$RC: $OUT)"
 fi
 
 filtered "$T/filter-exempt" pull_request paths 'tools/**' 'gone/a.sh'
