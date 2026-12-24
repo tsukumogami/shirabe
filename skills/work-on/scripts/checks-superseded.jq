@@ -6,7 +6,8 @@
 # while another entry of the same workflow and name is still pending or
 # started later. Nothing else is dropped.
 #
-# Why: `gh pr checks` lists every run at the head. Editing a pull request's
+# Why: a head can carry several runs of one check, and `gh pr checks` can list
+# more than one of them (it keeps one for each event). Editing a pull request's
 # title or body starts a new run of a workflow that listens for `edited`, at
 # the same head, and a concurrency group cancels the run it replaces. Those
 # cancelled runs say nothing about the change: the newest run is the check's

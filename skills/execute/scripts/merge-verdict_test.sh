@@ -84,6 +84,7 @@ case "$1 ${2:-}" in
             repos/*/*/rules/branches/*) key=rules ;;
             repos/*/*/pulls/*/files) key=files ;;
             repos/*/*/actions/runs\?*) key=runs ;;
+            repos/*/*/actions/runs/72/jobs\?*) key=jobs ;;
             repos/*/*/commits/*) key=commit ;;
             repos/*/*/branches/*) key=branch ;;
             repos/*/*) key=repo ;;
@@ -307,13 +308,14 @@ wf_run() { # <id> <workflow id> <event> <status> <conclusion|null> <created> [st
           created_at: $at, run_started_at: $st, head_sha: $h, run_attempt: 1}'
 }
 # matrix_case <name> <run>...: the cancelled check of run 71 beside the green
-# checks, and the runs GitHub lists at the head.
+# checks, the runs GitHub lists at the head, and the job of run 72.
 matrix_case() {
     new_case "$1"; shift
     fixture checks '[{"name":"build","workflow":"CI","bucket":"pass"},
         {"name":"gate","workflow":"Gate","bucket":"cancel","startedAt":"2026-12-23T06:33:31Z","link":"https://github.com/o/r/actions/runs/71/job/710"},
         {"name":"gate (ubuntu-latest)","workflow":"Gate","bucket":"pass","startedAt":"2026-12-23T06:33:20Z","link":"https://github.com/o/r/actions/runs/72/job/720"}]'
     fixture runs "$(printf '%s\n' "$@" | jq -sc '{total_count: length, workflow_runs: .}')"
+    fixture jobs '{"total_count":1,"jobs":[{"id":720,"name":"gate (ubuntu-latest)","status":"completed","conclusion":"success","run_attempt":1}]}'
 }
 OLD=$(wf_run 71 9 pull_request completed cancelled 2026-12-23T06:31:42Z)
 NEW=$(wf_run 72 9 pull_request completed success 2026-12-23T06:33:13Z)
@@ -349,39 +351,88 @@ expect "row 5 shirabe#2972: a newer run that was skipped answers nothing" "error
 matrix_case r5-matrix-then-skipped "$OLD" "$NEW" "$(wf_run 73 9 pull_request completed skipped 2026-12-23T06:40:00Z)"
 expect "row 5 shirabe#2972: a skipped run after the passing one doesn't hide it" "mergeable:squash:$HEAD"
 # GitHub reports a job that hit its timeout as cancelled, so a newer run
-# answers for a cancelled job only when the job passed there.
-# job_case <name> <cancelled check's name> [<name> <bucket>]...: that check of
-# run 71 beside the checks of run 72, which passed.
+# answers for a cancelled job only when the job passed there. The jobs come
+# from that run, since gh lists, for each name, only the check that started
+# last: here the cancelled one, which hides the newer run's job of its name.
+# job_case <name> <cancelled check's name> [<name> <conclusion>]...: that check
+# of run 71 beside run 72, which passed and has those jobs.
 job_case() {
     matrix_case "$1" "$OLD" "$NEW"
-    fixture checks "$(jq -nc --arg c "$2" '
-        def check($name; $bucket; $run; $at): {name: $name, workflow: "Gate", bucket: $bucket, startedAt: $at,
-            link: "https://github.com/o/r/actions/runs/\($run)/job/\($run)0"};
-        [{name: "build", workflow: "CI", bucket: "pass"}, check($c; "cancel"; 71; "2026-12-23T06:33:31Z")]
-        + [ $ARGS.positional | range(0; length; 2) as $i | check(.[$i]; .[$i + 1]; 72; "2026-12-23T06:33:20Z") ]' \
-        --args "${@:3}")"
+    fixture jobs "$(jq -nc '[ $ARGS.positional | range(0; length; 2) as $i
+        | {id: (720 + $i), name: .[$i], status: "completed", conclusion: .[$i + 1], run_attempt: 1} ]
+        | {total_count: length, jobs: .}' --args "${@:3}")"
+    fixture checks "$(jq -c --arg c "$2" '
+        [ {name: "build", workflow: "CI", bucket: "pass"},
+          {name: $c, workflow: "Gate", bucket: "cancel", startedAt: "2026-12-23T06:33:31Z", link: "https://github.com/o/r/actions/runs/71/job/710"},
+          (.jobs[] | select(.name != $c)
+           | {name, workflow: "Gate", startedAt: "2026-12-23T06:33:20Z", link: "https://github.com/o/r/actions/runs/72/job/\(.id)",
+              bucket: ({success: "pass", cancelled: "cancel", failure: "fail"}[.conclusion] // "skipping")}) ]' "$CASE/jobs.out")"
 }
-job_case r5-job-skipped "gate (linux)" gate skipping other pass
-expect "row 5 a newer passing run that skipped the cancelled job, under its plain name, answers nothing" "error:execute:ci"
-job_case r5-job-unlisted "gate (linux)" other pass
-expect "row 5 nor does one that doesn't list the cancelled job" "error:execute:ci"
-job_case r5-job-other-leg "gate (macos)" "gate (linux)" pass
-expect "row 5 nor one where only another leg of the job passed" "error:execute:ci"
-job_case r5-job-plain-skipped gate gate skipping other pass
-expect "row 5 nor one that skipped a job cancelled under its plain name" "error:execute:ci"
-job_case r5-job-plain-unlisted gate other pass "gateway (linux)" pass
-expect "row 5 nor one that lists only other jobs, a longer name among them" "error:execute:ci"
-job_case r5-job-namesake gate gate skipping "gate (release)" pass
-expect "row 5 a skipped job isn't answered by a passing job named like a leg of it" "error:execute:ci"
-job_case r5-job-leg-red gate "gate (linux)" pass "gate (macos)" cancel
-expect "row 5 a job cancelled before it expanded isn't answered while a leg of it is cancelled" "error:execute:ci"
-job_case r5-job-legs gate "gate (linux)" pass "gate (macos)" pass
+# jobs <jq filter>: edit the newer run's jobs, leaving the checks as they are.
+jobs() { fixture jobs "$(jq -c "$1" "$CASE/jobs.out")"; }
+job_case r5-job-legs gate "gate (linux)" success "gate (macos)" success other skipped
 expect "row 5 a job cancelled before it expanded is answered once every leg passed" "mergeable:squash:$HEAD"
-job_case r5-job-plain-passed gate gate pass
-expect "row 5 a job cancelled under its plain name is answered by its own pass, whatever the checks' start times" "mergeable:squash:$HEAD"
+if [ "$(calls 'api repos/o/r/actions/runs/72/jobs.filter=all&per_page=100 --paginate')" -eq 1 ] && [ "$(calls '/jobs')" -eq 1 ]; then
+    pass "row 5 ... from the newer run's jobs, every attempt, read once"
+else
+    fail "row 5 ... the jobs read: $(cat "$CASE/calls.log")"
+fi
+job_case r5-job-hidden-pass gate gate success
+expect "row 5 a job that passed in the newer run answers for its cancelled check, though gh hides the pass" "mergeable:squash:$HEAD"
+job_case r5-job-leg-hidden-pass "gate (linux)" "gate (linux)" success "gate (macos)" success
+expect "row 5 ... an expanded name too" "mergeable:squash:$HEAD"
+job_case r5-job-hidden-skip gate gate skipped "gate (release)" success
+expect "row 5 a skipped job gh hides isn't answered by a passing job named like a leg of it" "error:execute:ci"
+job_case r5-job-leg-hidden-skip "gate (linux)" "gate (linux)" skipped other success
+expect "row 5 an expanded job the newer run skipped isn't answered" "error:execute:ci"
+job_case r5-job-leg-skipped-plain "gate (linux)" gate skipped other success
+expect "row 5 nor one it skipped under the plain name" "error:execute:ci"
+job_case r5-job-leg-unlisted "gate (linux)" other success
+expect "row 5 nor one it doesn't list" "error:execute:ci"
+job_case r5-job-other-leg "gate (macos)" "gate (linux)" success
+expect "row 5 nor one of which only another leg passed" "error:execute:ci"
+job_case r5-job-plain-unlisted gate other success "gateway (linux)" success
+expect "row 5 a plain job isn't answered by other jobs, a longer name among them" "error:execute:ci"
+for c in skipped neutral; do
+    job_case "r5-job-leg-$c" gate "gate (linux)" success "gate (macos)" "$c"
+    expect "row 5 a job cancelled before it expanded isn't answered when a leg of it ended $c" "error:execute:ci"
+done
+job_case r5-job-unfinished gate gate success
+jobs '.jobs[0] |= (.status = "in_progress" | .conclusion = null)'
+expect "row 5 a job still going in a run that reads finished answers nothing" "error:execute:ci"
+job_case r5-job-attempts gate gate success
+jobs '.jobs = [(.jobs[0] | .conclusion = "failure"), (.jobs[0] | .id = 730 | .run_attempt = 2)] | .total_count = 2'
+expect "row 5 a job's highest attempt decides: passed" "mergeable:squash:$HEAD"
+job_case r5-job-attempts-red gate gate success
+jobs '.jobs = [.jobs[0], (.jobs[0] | .id = 730 | .run_attempt = 2 | .conclusion = "skipped")] | .total_count = 2'
+expect "row 5 a job's highest attempt decides: skipped" "error:execute:ci"
+job_case r5-job-attempts-plain gate "gate (linux)" success
+jobs '.jobs = [(.jobs[0] | .id = 730 | .run_attempt = 2), (.jobs[0] | .name = "gate" | .conclusion = "cancelled")] | .total_count = 2'
+expect "row 5 a plain job only an earlier attempt lists keeps the check cancelled" "error:execute:ci"
+job_case r5-job-pages gate "gate (linux)" success "gate (macos)" skipped
+jobs '.jobs[] as $j | .jobs = [$j]'
+expect "row 5 a skipped leg on the listing's second page is seen" "error:execute:ci"
+job_case r5-job-short gate gate success
+jobs '.total_count = 2'
+expect "row 5 a jobs listing short of its count settles nothing" "error:execute:ci"
+job_case r5-job-twice gate gate success
+jobs '.jobs += .jobs | .total_count = 2'
+expect "row 5 a job listed twice may hide another: settles nothing" "error:execute:ci"
+for f in id name status run_attempt; do
+    job_case "r5-job-no-$f" gate gate success other success
+    jobs ".jobs[1].$f = null"
+    expect "row 5 a job without its $f makes the listing settle nothing" "error:execute:ci"
+done
+job_case r5-job-unread gate gate success; failing jobs
+expect "row 5 jobs that can't be read settle nothing" "error:execute:ci"
+[ "$(calls '/jobs')" -eq 3 ] && pass "row 5 ... a 5xx is tried three times" || fail "row 5 ... a 5xx read $(calls '/jobs') times"
+job_case r5-job-limited gate gate success; failing jobs 'gh: API rate limit exceeded (HTTP 403)'
+expect "row 5 a rate-limited jobs read settles nothing" "error:execute:ci"
+[ "$(calls '/jobs')" -eq 1 ] && pass "row 5 ... and isn't tried again" || fail "row 5 ... a refusal read $(calls '/jobs') times"
 matrix_case r5-job-leg-running "$OLD" "$(wf_run 72 9 pull_request in_progress null "$(jq -nr 'now - 30 | todate')")"
 fixture checks "$(jq -c 'map(if .name == "gate" then .name = "gate (linux)" else . end)' "$CASE/checks.out")"
-expect "row 5 an expanded job is left to the name rule while the newer run is still going" "error:execute:ci"
+expect "row 5 an expanded job's cancelled check is pending while the newer run is still going" "pending:checks"
+[ "$(calls '/jobs')" -eq 0 ] && pass "row 5 ... and its jobs aren't read" || fail "row 5 ... its jobs are read"
 matrix_case r5-matrix-running "$OLD" "$(wf_run 72 9 pull_request in_progress null "$(jq -nr 'now - 30 | todate')")"
 expect "row 5 shirabe#2972: a newer run still going: pending, timed from its own start" "pending:checks"
 matrix_case r5-matrix-stuck "$OLD" "$(wf_run 72 9 pull_request in_progress null 2026-12-23T06:33:13Z)"

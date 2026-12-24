@@ -70,7 +70,9 @@
 # created_at and run_started_at where the run sets workflowId, event, createdAt
 # and startedAt; a run whose headSha is "@head" is on whatever head is asked
 # for; "runs_page_bad":
-# {"<sha>": <k>} answers that page with JSON outside the shape).
+# {"<sha>": <k>} answers that page with JSON outside the shape), and GET
+# repos/R/actions/runs/<id>/jobs?... (all of "run_jobs": {"<id>": [{id, name,
+# status, conclusion, run_attempt}]}, on one page).
 #
 # Also served, for the close-out and turn scripts: GET repos/R/issues/<n> (an
 # issue or pull request, 404 when absent), GET repos/R/commits/<sha> (the
@@ -416,6 +418,10 @@ case "$W1 $W2" in
                        | map_values($x[.]) | with_entries(select(.value != null)))] as $all
               | {total_count: ($all | length), workflow_runs: $all[(($pg - 1) * $per):($pg * $per)]} end' "$GH_DB")
         emit "$out"
+        ;;
+    "GET repos/"*/actions/runs/*/jobs\?*)
+        id=${path#*/actions/runs/}; id=${id%%/*}
+        emit "$(jq -c --arg id "$id" '(.run_jobs[$id] // []) | {total_count: length, jobs: .}' "$GH_DB")"
         ;;
     "GET repos/"*/actions/runs/*/attempts/*)
         r=${path#repos/}; r=${r%%/actions/*}

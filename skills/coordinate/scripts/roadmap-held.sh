@@ -91,10 +91,9 @@
 #              verdict: a check still running) exits 11
 #              (held=refresh-pending) instead, and the next close-out merges.
 #              A cancelled check is neither failing nor a refusal once a
-#              newer check of its name replaced it, or, under a plain name,
-#              once the newest later run of its workflow, for the same event,
-#              passed its job or is still going (work-on's
-#              checks-superseded.sh). A pull
+#              newer check of its name replaced it, or once the newest
+#              later run of its workflow, for the same event, passed its job
+#              or is still going (work-on's checks-superseded.sh). A pull
 #              request already merged with the
 #              roadmap Done on the default branch is a person's merge: it is
 #              marked merged and reads held=merged; merged with the roadmap
@@ -156,7 +155,8 @@
 # the held scripts, skills/execute/scripts/merge-exec.sh,
 # skills/work-on/scripts/pr-checks.sh and
 # skills/work-on/scripts/checks-superseded.sh (GET repos/R/actions/runs at the
-# head, only for a cancelled check no newer check of its name answers) call.
+# head, and the jobs of a later run that passed, only for a cancelled check no
+# newer check of its name answers) call.
 # hand-back calls none of them.
 #
 # Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
