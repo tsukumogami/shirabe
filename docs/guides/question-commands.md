@@ -1119,12 +1119,25 @@ costs one `koto decisions show`, eight at a time. When a ground turns up that
 wasn't recorded at or below the settling session, that session's own chain is
 walked once, and each session above it that recorded one costs up to three more
 reads, once: its
-`koto session chain`, `koto session hierarchy` and `koto context list`. An entry
-that can't be read stops the settle and is named, since it may hold a ground,
-and so does one koto answers for as `unreadable`, with no decision, or with a
-decision whose session id isn't the one the history lists: a finished session's
-name can pass to a new run, whose decisions count from the same first id. So does
-running out of the read budget: nothing is settled on the entries read by then.
+`koto session chain`, `koto session hierarchy` and `koto context list`.
+
+A finished session's name can pass to a new run, whose decisions count from the
+same first id: `koto init --replace-terminal` moves the old run to another name.
+The entry's name then shows the new run's decision, or none with that id. When
+that happens, `settle` finds the old run in `koto session list` by the session
+id the history holds, and reads the entry under the name koto gives it there.
+What it reads counts only when it has the entry's session id and decision id. A
+reserved ground on it refuses the settle as any other does, even when a session
+of that name stands above the settling one, since that is the new run. With no
+such ground the settle goes ahead. The list is read once, and only when an entry
+wasn't shown under its own name.
+
+An entry that can't be read stops the settle and is named, since it may hold a
+ground, and so does one koto answers for as `unreadable`, or with no decision.
+So does an entry of an old run that koto doesn't list (it was removed while the
+settle ran, or is on another machine), one whose run it lists twice, and one it
+doesn't show under the new name either; the refusal says which. So does running
+out of the read budget: nothing is settled on the entries read by then.
 
 The limits: only a ground koto lists for the question can be found.
 

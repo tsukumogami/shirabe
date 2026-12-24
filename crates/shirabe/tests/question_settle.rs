@@ -1478,6 +1478,27 @@ fn a_reused_name_whose_run_recorded_no_reserved_ground_is_settled() {
 }
 
 #[test]
+fn a_reused_name_is_looked_up_when_the_run_that_took_it_is_gone_too() {
+    // koto answers a read by a name nothing holds with no code.
+    for (reason, settles) in [("r", true), ("ground: outward-facing", false)] {
+        let s = reused("attempt", reason);
+        s.write(
+            "fail",
+            "decisions show lead 000000000004|koto_failed|no state file found for workflow 'lead'\n",
+        );
+        s.write("session-list.json", sessions(&[("lead_r1", "sid-lead")]));
+        let out = plain_settle(&s).output().unwrap();
+        if settles {
+            assert_eq!(out.status.code(), Some(0), "{:?}", json(&out.stdout));
+        } else {
+            let e = refused(&out, "ground")["error"].clone();
+            assert_eq!(e["ground"], json!("outward-facing"), "{e}");
+        }
+        assert_eq!(s.writes().len(), usize::from(settles), "{:?}", s.writes());
+    }
+}
+
+#[test]
 fn a_reused_name_whose_run_recorded_a_reserved_ground_refuses_the_settle() {
     for kind in ["attempt", "pass-up"] {
         for new_run_holds_the_id in [true, false] {
@@ -1577,7 +1598,7 @@ fn a_reused_name_whose_entry_cannot_be_read_refuses_the_settle_and_says_why() {
         (
             "the old run was removed",
             listed(&[("lead", "sid-lead-later")]),
-            "lists no run with the session id",
+            "lists no run with the session id sid-lead",
         ),
         (
             "the old run is only on another machine, so koto lists no id for it",
@@ -1591,7 +1612,7 @@ fn a_reused_name_whose_entry_cannot_be_read_refuses_the_settle_and_says_why() {
         (
             "two runs have the id",
             listed(&[("lead_r1", "sid-lead"), ("lead_r2", "sid-lead")]),
-            "lists 2 runs with the session id",
+            "lists 2 runs with the session id sid-lead",
         ),
         (
             "the name isn't one koto can be asked about",
@@ -1678,7 +1699,7 @@ fn an_entry_koto_will_not_show_keeps_its_refusal_when_the_lookup_finds_no_other_
     // gone: koto's refusal stands, with its code and exit.
     for (rows, says) in [
         (vec![("lead", "sid-lead")], ""),
-        (vec![], "lists no run with the session id"),
+        (vec![], "lists no run with the session id sid-lead"),
     ] {
         let s = reused("attempt", "r");
         s.write("fail", NOT_HELD);
