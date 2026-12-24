@@ -1,6 +1,6 @@
 # The later attempt failed, so it doesn't answer for the job attempt 1 never ran:
 # both are reported (shirabe#3103).
-# expect: unverified job-conclusion,job-not-run
+# expect: unverified job-conclusion job-not-run
 # check: ([.reasons[] | select(.job) | .job] | sort) == [1001, 1004]
 include "lib";
 def never(id; name): job(id; name; "cancelled"; null; []);
