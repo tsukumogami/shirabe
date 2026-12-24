@@ -1100,7 +1100,9 @@ withdrawn:
   doesn't always get that refusal: a settle gets past a ground that a session
   above it recorded, as described below, and can then be refused for something
   else. A question raised again without its ground can be settled by a
-  coordinator, though it was reserved for the owner.
+  coordinator, though it was reserved for the owner. When koto can't show an
+  entry, take it as reserved, as `settle` does, and raise the question again
+  with `--to person:owner`, whoever the rest of this list names.
 - Whether the anchor has stopped: `koto session hierarchy <anchor>` lists it
   under `members` as `alive` or `stopped`. `pending`'s `addressee_standing`
   alone doesn't settle it: it can read `live` for an anchor that has closed.
@@ -1130,13 +1132,27 @@ withdrawn:
   origin` names the stopped one is a worker it dispatched to drive that run, not
   a takeover. When a newer run does, that anchor can be the successor the stopped
   session dispatched itself, and it counts.
-- When no run passes that check, the raiser acts. `newest` alone doesn't show a
-  takeover: a run keeps it after it finishes or its session closes, and a run
-  the stopped session restarted itself has it too. `koto status` doesn't show one
-  either, since a run whose session closed still isn't terminal there.
+- Whether a `/coordinate` start carried one of those runs into a new one. `koto
+  session chain` doesn't report a carry, so for each newest run also read `koto
+  context get <newest run> coord/carried-by`, which fails when nothing carried
+  it. The run it names counts when `koto context get <that run>
+  coord/predecessor` names the first one back, and when that run and an anchor
+  that holds it both read `alive`, as above. If it was carried or taken over in
+  turn, follow it the same way. A carry isn't a takeover here: the raiser still
+  withdraws the question, and raises it again with `--to session:<new run>`.
+  Then it gives the session driving that run the new question's identity to
+  settle or pass up. The new run's `pending` lists what waits on it in its own
+  tree and the carried run's, and a raiser the stopped anchor dispatched is in
+  neither, so it shows neither the old question nor the new one.
+- When no resumed session is `alive` and no session took the work over, the
+  raiser acts. `newest` alone doesn't show a takeover: a run keeps it after it
+  finishes or its session closes, and a run the stopped session restarted itself
+  has it too. `koto status` doesn't show one either, since a run whose session
+  closed still isn't terminal there.
 - Whom `--to` names when no session still running resumed the anchor or took it
-  over: what dispatched the anchor, as `session:<name>` or `anchor:<name>` (`koto
-  session origin <anchor>`). It's `person:owner` when nothing did, or when the
+  over: the run a carry made, as above, when one counts. Otherwise it's what
+  dispatched the anchor, as `session:<name>` or `anchor:<name>` (`koto session
+  origin <anchor>`). It's `person:owner` when nothing did, or when the
   origin reads `unrecorded`, as `raise` itself takes it. The origin of an anchor
   that a resume opened can be `none` when the one before it was dispatched, so
   read that one's too.
@@ -1146,9 +1162,9 @@ withdrawn:
   doesn't count when every anchor that held it has stopped. If the dispatcher
   still runs, name it. If it has stopped, name the new anchor, as
   `anchor:<name>`, when a session still running resumed it, or the newest run, as
-  `session:<name>`, when one took it over. When neither holds, or koto doesn't
-  hold the dispatcher, check what dispatched it the same way, and so on up. Name
-  `person:owner` when nobody above still runs.
+  `session:<name>`, when one took it over or a carry made it. When neither holds,
+  or koto doesn't hold the dispatcher, check what dispatched it the same way, and
+  so on up. Name `person:owner` when nobody above still runs.
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to

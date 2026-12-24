@@ -409,17 +409,20 @@ took it over, nobody is left to act in its name, so the question's raiser
 acts, or a session that continues the raiser. It withdraws the question (step
 5) and, if an answer is still needed, raises it again on an undecided attempt
 of its own, with the same reserved `--ground` if an attempt or a pass-up
-recorded one, and with `--to`: `session:<name>` or `anchor:<name>` for what
+recorded one, and with `--to`. When a `/coordinate` start carried the anchor's
+run into a new one that still runs, that is `session:<new run>`, and the raiser
+gives that run's session the new identity, since its listing can leave the
+question out. Otherwise it's `session:<name>` or `anchor:<name>` for what
 dispatched the anchor (`koto session origin <anchor>`) when that still runs, or
 `person:owner` when nothing dispatched it or koto reads `unrecorded`. Left off,
 `--to` defaults to the raiser's dispatcher, which can be the stopped anchor
 again. `docs/guides/question-commands.md`, under `shirabe question settle`, has
 the commands that show the recorded ground, whether the anchor stopped, whether
-a session still running resumed it or took it over, and whom to name when the
-dispatcher has stopped too. Read them all before withdrawing. A session that
-resumed or took over, and is still running, acts, and then the raiser doesn't.
-Step 3 still says whose question it is. When the raiser is gone too,
-`/shirabe:pending`, step 2, says who else may close it.
+a session still running resumed it or took it over, whether its run was carried,
+and whom to name when the dispatcher has stopped too. Read them all before
+withdrawing. A session that resumed or took over, and is still running, acts,
+and then the raiser doesn't. Step 3 still says whose question it is. When the
+raiser is gone too, `/shirabe:pending`, step 2, says who else may close it.
 
 ### 5. Present it only while the person is there, or leave it waiting
 

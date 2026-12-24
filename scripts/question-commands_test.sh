@@ -1040,11 +1040,19 @@ if [ "$RC" -eq 0 ] && jq -e '.outcome == "withdrawn"' "$T/withdraw.out" >/dev/nu
 else
     fail "raft's withdrawal exited $RC: $(cat "$T/withdraw.out" "$T/withdraw.err")"
 fi
-raise raft "$T/g.json" --attempt "$(grounded raft changes-scope)"
+a=$(grounded raft changes-scope)
+raise raft "$T/g.json" --attempt "$a"
+AGAIN=$(jq -r '.identity' "$T/raise.out")
 if [ "$RC" -eq 0 ] && [ "$(jq -r '.recipient' "$T/raise.out")" = "session:anchor-qct3" ]; then
     pass "raised again with no --to, the question goes back to the stopped anchor"
 else
     fail "raft's second raise exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
+fi
+settled "$AGAIN" anchor-qct3
+if holds changes-scope "raft:$a"; then
+    pass "the question raised again keeps the ground its new attempt gave"
+else
+    fail "anchor-qct3's settle of the question raised again exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 fi
 raise raft "$T/g.json" --attempt "$(grounded raft changes-scope)" --to person:owner
 if [ "$RC" -eq 0 ] && [ "$(jq -r '.recipient' "$T/raise.out")" = "person:owner" ]; then

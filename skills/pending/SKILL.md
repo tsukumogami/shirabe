@@ -154,7 +154,7 @@ put it under `below`. Settle or pass up nothing else in `below`. A question
 there that this session raised, or whose raiser it continues, and that waits on
 a stopped anchor nobody still running resumed or took over is withdrawn, and
 raised again if it still needs an answer, as the procedure's step 4 says. The
-moot closes further down this step still apply. When `waiting_on` (not
+closes further down this step still apply. When `waiting_on` (not
 `waiting_on_now`, since koto checks the name it recorded) names an anchor (the
 name `at` or `also_at` gives, or one this session resumed or took over),
 `<session>` below is that anchor, given even where `--in` was left off for the
