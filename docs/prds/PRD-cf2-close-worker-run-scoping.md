@@ -401,7 +401,8 @@ outcome it serves.
   can cancel: a run with no copy in the archive (R6), or a list of koto runs that
   can't be read. The row is what lets the
   manager come back to a run that may still be going. When such a check
-  couldn't be made on three passes, the row is
+  couldn't be made on three passes, or was made and came back wrong, as when
+  the archive doesn't match its own list of files, the row is
   marked as kept, one item says what to fix, and the row leaves when the
   manager retires the unit after that.
 
@@ -426,8 +427,10 @@ outcome it serves.
   of it. What happens to that work later doesn't reopen the unit or hold
   its row in the record. A pull request opened from the unit's branch after the
   record was written,
-  which it therefore doesn't name, stops the manager before it cancels the
-  worker's run or asks for its instance to be removed.
+  which it therefore doesn't name, stops the manager before it asks the worker
+  to close its run, stops the worker, cancels the
+  run or asks for the instance to be removed. One report item names that pull
+  request, and says to merge or close it and then retire the unit.
 - **R21** (O1;
   [#2957](https://github.com/tsukumogami/shirabe/issues/2957)). When the
   worker is gone and the exit can't close the unit, because a read failed
@@ -446,7 +449,9 @@ outcome it serves.
   the merge: the unit stays open and its row keeps its phase, so its worker
   can still be sent the rest. The exception is a scoping sent out alone. Its
   worker has nothing more to do, so the row is recorded as landed and the
-  execution as a follow-up for the next pick.
+  execution as a follow-up for the next pick. All of this holds for a unit sent
+  out before the run was taken over, or before a standing discipline's record was
+  carried into its next rotation. The exceptions are under Known Limitations.
 - **R23** (O1;
   [#2958](https://github.com/tsukumogami/shirabe/issues/2958)). When the
   manager's own facts name the off-path route for a unit, the manager
@@ -455,12 +460,14 @@ outcome it serves.
   unit has more to come: a scoping, whose execution is still to be sent or
   recorded, a merge made before the unit was last sent out, its execution
   included, a plan that is still on the default branch, since a finished one
-  is deleted, or
+  is deleted, a plan that isn't there yet because an open pull request carries it, or
   one part of a coordinated plan whose coordination pull request hasn't
-  merged. The manager judges by the plan the unit was sent out with, and not by
+  merged. No merge finishes a unit that is itself a manager's run (`/coordinate`)
+  or a release (`/release`): its own result says when it is over. The manager judges by the plan the unit was sent out with, and not by
   whether the merged pull request holds it. When the only pull request of a unit is merged before its worker
-  finished, the plan is still there, and the unit stays open so that the worker
-  can build the rest.
+  finished, the plan is still there, and the unit stays open until the rest is
+  built or the plan is deleted. The record says once for each such merge that the plan
+  stayed.
 - **R24** (O2, O3, O4;
   [#2959](https://github.com/tsukumogami/shirabe/issues/2959)). When the
   owner of the run, in a turn they typed to the manager, names a unit and
@@ -759,6 +766,12 @@ if it has one, is left open.
 - [ ] AC24b (R20, R23). Test. With the worker gone and its merged pull
   request leaving more to come, the unit reads as ended, not landed, and the
   record and one item in the next report name what was still to come.
+- [ ] AC24c (R20a). Test. A unit has ended, and its worker then opens another
+  pull request from the unit's branch. With the worker alive, it isn't asked to
+  close its run and isn't stopped. With the worker stopped or gone, no run is
+  cancelled and no removal is asked for. Either way one report item names the
+  pull request and says to merge or close it and then retire the unit, and once
+  that is done the teardown finishes.
 - [ ] AC25 (R22, R23). The reviewer merges by hand a worker's pull request
   that leaves nothing more to come, and prompts the manager once. The manager's log shows an off-path event
   for the unit and no ordinary merge event before it, and the record and
@@ -768,7 +781,9 @@ if it has one, is left open.
   sent its execution, the first and the second pull request of a plan with
   three, a pull request merged before the work of its plan is done, and one part
   of a coordinated plan. The third pull request of the plan with three
-  records the unit as landed when the plan is gone from the default branch. So does the merge of a scoping sent out alone,
+  records the unit as landed when the plan is gone from the default branch. A unit sent out
+  before a rotation and merged after it gives the same answers, on an issue, on a plan
+  and under `/deliver`. So does the merge of a scoping sent out alone,
   with its execution as a follow-up. A row an earlier release left in that position keeps
   its phase when a manager with this change takes over.
 - [ ] AC26 (R24). The reviewer, as the owner of the run, types that a unit
@@ -900,12 +915,27 @@ if it has one, is left open.
 - **A finished plan nobody deleted keeps its unit open.** The last pull request
   of a plan with several often merges with the plan still on the default
   branch, and nothing tells it from the ones before. The unit lands once the
-  plan is deleted. Until then the reconcile report names it, and it can also be
+  plan is deleted. The record says once that the plan stayed, the reconcile report
+  names the unit until then, and it can also be
   closed when its worker is gone or on the owner's word.
-- **A plan file with an unusual name can end its unit early, once.** A manager
-  on an earlier release may have given a worker a plan with several pull
-  requests whose file isn't named `PLAN-*.md`. If that worker is still running
-  at the upgrade, its first merge records the unit as landed.
+- **A plan file with an unusual name or place can end its unit early, once.** A manager
+  on an earlier release may have given `/work-on` a plan whose file isn't named
+  `PLAN-*.md`, or `/execute` one that isn't at `docs/plans/PLAN-<slug>.md`. If that worker is
+  still running
+  at the upgrade, its first merge records the unit as landed. The worker may still be
+  building, and it is then asked to close its run, and stopped if it doesn't.
+- **A unit an earlier release carried over a rotation doesn't land by itself.**
+  That carry kept nothing that says which plan the unit has, so its merge can't be
+  judged. The unit stays open, the reconcile report names it, and it closes
+  when its worker is gone or on the owner's word.
+- **A merge on the day of dispatch may not land an `/execute` unit.** When no log
+  the manager can read holds the time of the dispatch, only the day is known, so a
+  merge made that same day before this run started doesn't count as finishing the unit. It is named
+  and closed the same way.
+- **A withdrawn ending can come back when a manager is replaced in the middle of
+  it.** The manager takes an ending back when GitHub changed while it was being
+  written. If another manager takes over between the two writes that takes, the unit
+  is closed again and its live worker is asked to close its run.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although

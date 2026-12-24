@@ -710,7 +710,7 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   removed worker whose run was recently active, and a unit with work left
   open.
 - `scripts/wait-watch.sh`: the times something falls due.
-- `scripts/coord-verdict.sh`: codes for `close_run`'s four words, for
+- `scripts/coord-verdict.sh`: codes for `close_run`'s five words, for
   `not-landed` and for `unit-waits`.
 - `scripts/leg-origin.sh`, `scripts/wait-target.sh`: reading a cancelled leg
   and a closed one, and skipping an ended unit's abandoned leg.
@@ -730,7 +730,10 @@ unit ends -> row phase landed/ended -> unit-due.sh: "retire <topic>"
   identity it replaces kept, and the PLAN a worker was given, for
   which `scripts/state-schema.jq` gains an identity shape.
   `scripts/state-write-core.sh`: an identity write that names no PLAN keeps
-  the one there.
+  the one there. `scripts/dispatch-common.sh`: the PLAN of a row of an earlier release, from its leg key.
+  `scripts/state-open.sh`: the PLAN settled for each row a rotation carries.
+  `scripts/lib/plan-word.sh` at the repository's root (new): `/work-on`'s test
+  of a word that names a PLAN, which `skills/work-on/scripts/work-on-open.sh` now reads from there.
 - `scripts/unit-prs.sh`: the test of whether a merge finishes the unit.
   `scripts/merge-confirm.sh`, `scripts/merged-facts.sh`,
   `scripts/reconcile-check.sh`, `scripts/off-path-facts.sh` and
@@ -794,10 +797,21 @@ the teardown states' own edges do. It seals one word:
 
 | Word | When | Next |
 |---|---|---|
+| `close-refused` | the unit has ended, the worker is alive, and an open pull request of the unit isn't named in its latest off-path entry | `teardown_defect`, as a refused seal goes |
 | `close-none` | no run is running, the worker isn't alive, or the unit isn't ended | `teardown` |
 | `close-owed` | worker alive, a run running, no message yet | stay for `sent` or `unreachable` |
 | `close-waiting` | message sent, under ten minutes ago | `record`, then `wait` |
 | `close-late` | ten minutes passed, or the worker can't close | `teardown` |
+
+`close-refused` is tested first, on every visit, so a live worker that has opened another pull
+request is neither asked to end its run nor stopped, and one opened after the ask still stops the
+stop. The list is the one the seal and the pass read ("Work left open, later on", below). A unit
+that landed on the listed path has no closing entry, so any open one refuses. The word is sealed
+with its cause, the pull request's number, and `teardown-defect.sh`, which gets no handoff verdict
+from here, takes the cause from it. When the list
+can't be read nothing is asked: the word is `close-waiting`, with no ask for `record` to look for,
+and it counts as a check the pass couldn't make, so the unit is named again ten minutes
+later and the third time ends as `close-refused`, with that cause.
 
 A unit that isn't ended passes through as it does today, with nothing asked
 and nothing cancelled, until the cancel step: with a run still going, that
@@ -834,6 +848,7 @@ sent. Prints a unit only when acting would change something:
 | worker gone, unit open, and the row isn't one of a failed or stranded dispatch, which has its own route | `off-path <topic>` | the last `Unit waits:` entry names the same facts |
 | pull request merged, that merge finishes the unit (below), and either it was made outside the merge step or the merge step confirmed it before it finished the unit | `off-path <topic>` | the phase already says it ended, or the last `Unit waits:` entry names the same facts |
 | unit open, no request leg, its run at `unit_ended` | `early <topic>` | the entry for that run is written |
+| unit open, its worker listed, the merged pair on the row, and its PLAN still on the default branch | `plan-stays <topic> <path>` | the `Plan stays:` entry for that merge is written |
 | `landed` or `ended` | `retire <topic>` | an ask or an attempt is less than ten minutes old, or a stopped worker still reads as running |
 | `kept` | `retire <topic>` | nothing in the next table has changed |
 
@@ -860,8 +875,10 @@ PLAN. This is every kind of unit against each merge it can see:
 | coordinated plan | one of its nodes | no | `executing` |
 | coordinated plan | the coordination pull request, which merges last | yes | `landed` |
 | `/coordinate` | any | no; its run says when it is over | unchanged |
-| any other entry point, which lands one document or release | its pull request | yes | `landed` |
-| any, in a run that took over | any | as above, since the plan and the dispatch are read from what the takeover carried | as above |
+| `/release` | any, a fix made on the way included | no; its leg's result says when it is over | unchanged |
+| any other entry point, which lands one document | its pull request | yes | `landed` |
+| any, in a run that took over | any | as above, since a takeover carries the identities and the leg keys, and the logs before it are read | as above |
+| any, carried over a discipline rotation | any | as above, by the PLAN the carry settled (below) and the day it was dispatched | as above |
 | sent out again | one made before the last dispatch | no | `executing` |
 | sent out again | the earlier worker's, made later | as above when the new row has its branch or links it; no reader ties it to the unit otherwise | as above, or unchanged |
 | closed off-path, then withdrawn | the one it was closed on | not asked again by the reconcile | the phase from before the closing |
@@ -890,7 +907,7 @@ unit for every worker, still running or not, except for these:
   neither looks in the logs of the runs
   before it, walked as `merged-facts.sh` walks them for a verified head, and
   takes the newest that has one. An earlier run whose log is gone ends the
-  walk. Any other failed read of a log is a failed read here.
+  walk, and so does a discipline rotation, which that walk doesn't cross. Any other failed read of a log is a failed read here.
   When none has either, the
   unit was dispatched before this run started, so a merge after that start is
   later than the dispatch. Only for an earlier merge does the day in the row's
@@ -903,24 +920,50 @@ unit for every worker, still running or not, except for these:
   carries it, or the merged one is a node of a coordinated plan whose
   coordination pull request, which holds the PLAN and merges last, hasn't
   merged;
-- a `/coordinate` unit, which no single merge finishes.
+- a `/coordinate` or a `/release` unit, which no merge finishes.
 
-**Where the unit's PLAN is.** `/deliver <topic>` always writes
-`docs/plans/PLAN-<topic>.md`. `/execute` is given the PLAN, and so is
-`/work-on` for a `multi-pr` one: a single word that ends in `.md` is taken as
-one, also by `dispatch_leg`, which today gives a leg to one not named
-`PLAN-*.md` that no worker would bind. For these two `dispatch-worker.sh` keeps the path as a sixth value of
-the worker's identity beside the row, which a takeover copies. It writes that
-value in the same write as the row when it dispatches or sends an execution, and
-names an empty one to clear it. A re-brief leaves it alone, and so do the other writes
+**Where the unit's PLAN is.** The dispatch settles it. For a `/deliver`, an
+`/execute` or a `/work-on` row `dispatch-worker.sh` keeps the answer as a sixth value of
+the worker's identity beside the row: the PLAN's path, or `none`. `/deliver <topic>` always writes
+`docs/plans/PLAN-<topic>.md`. `/execute` is given the PLAN. `/work-on` is given one for a
+`multi-pr` plan, and `none` is the answer for an issue or a task. The script writes the
+value in the same write as the row when it dispatches or sends an execution. A re-brief leaves it alone, and so do the other writes
 that replace an identity (the one that confirms the launch, a handover's and
-`pick-facts.sh`'s): an identity that doesn't name the value keeps the one there.
-The value is a path relative to the
-repository, with no `./`, no `..` and no leading `/`. The script turns a path inside the
-repository into that form and refuses to dispatch on any other, since a shape
-the record drops would read as no PLAN at all.
+`pick-facts.sh`'s): an identity that doesn't name the value keeps the one there. A takeover copies it.
 
-A row without that value has the key of its request leg in the manager's run
+What `/work-on` is given is a PLAN only by its own test, `plan_among` in
+`work-on-open.sh`: a word whose file name is `PLAN-*.md`, or a `.md` file whose
+frontmatter says `schema: plan/v1` or `plan/v2`. The test moves to a file both
+scripts read. `/work-on` refuses a leg when any word it is given passes, so
+`dispatch_leg` opens none then. The unit's PLAN is the argument only when that is
+the one word there is; a sentence that names a PLAN is a task. The worker
+starts from what is pushed, so the frontmatter of a relative path is read from the default
+branch of the row's repository, one GitHub read, only for a `.md` word with
+another name. A file that isn't there is no PLAN, which is also the answer for a
+URL. A read that fails refuses the dispatch.
+
+The value is a path relative to the
+repository, with no `./`, no `..` and no leading `/`. An absolute path is
+resolved against the checkout that holds the file (`git rev-parse
+--show-toplevel` from its directory), whose `origin` must be the row's repository.
+The script refuses to dispatch on any PLAN it can't bring into that form, a URL to a
+`PLAN-*.md` file included, and names the form to give. A shape
+the record drops would read as an answer never given.
+
+**A discipline rotation.** `state-open.sh --carry` starts a new record from the old run's.
+It takes every row, live workers included, but neither the identities nor
+the leg keys, and that stays so. What it adds is the one answer: for each `/deliver`, `/execute`
+and `/work-on` row it settles the PLAN from the old run, by the kept value or else by
+the leg key as below, with the old run's own identities, and keeps the path or `none` beside the new
+row. The write that seeds the new record drops whatever a row has beside it,
+so the answers are written after it and before the rotation's window, which is what
+says that a carry is done; a carry cut short settles them again. A leg key that can't be
+read stops the carry, as an old record that can't be read does, and the step is run again. A
+row with no answer there is carried without one. A unit that an earlier release
+already carried over a rotation has none either, and that isn't repaired: the
+reconcile report names it, and it closes when its worker is gone or a decision is cited.
+
+A row of an earlier release has no such value. It has the key of its request leg in the manager's run
 (`legs/<request>/<leg>`), which keeps the topic or the PLAN's slug the leg was
 opened with. It is the leg the row's return path names, or for a row that a
 re-brief moved to the message path the one it was moved off, which
@@ -935,12 +978,15 @@ again on a PLAN. For `/deliver` and `/execute`, one an earlier release sent out
 included, the path is `docs/plans/PLAN-<topic or slug>.md`, in the row's
 repository. For
 `/work-on` such a leg means an issue or a task. A takeover copies every leg
-key. A row with neither the value nor a leg is a
-failed read, and so is a `/deliver`
-one opened with a description in place of a topic slug. One case can't be told:
-a `multi-pr` PLAN not named `PLAN-*.md` that an earlier release sent `/work-on`
-has a leg like an issue's, so a unit running on one during the upgrade lands at
-its first merge.
+key. The lookup is a function beside `dc_rebriefed_leg` in `dispatch-common.sh`.
+A row with neither the value nor a leg can't have its PLAN determined, and nor can a `/deliver`
+one opened with a description in place of a topic slug. One case is read wrong:
+a PLAN an earlier release sent out under another name or from another
+folder. For `/work-on`, one not named `PLAN-*.md` has a leg like an issue's. For `/execute`
+the leg key holds only a slug, and the path made from it names no file, which reads
+as a PLAN that is gone. A unit running on one during the upgrade lands at
+its first merge, and its worker, which may still be building, is asked to close its run
+and stopped if it doesn't.
 
 **A PLAN that stays.** Someone can merge a pull request before its worker had
 finished. After a scoping merged early `/execute` builds on a new pull request.
@@ -949,6 +995,8 @@ a `multi-pr` plan often merges with the PLAN still there too: `/work-on` deletes
 it only when every issue of the plan is closed, and the last pull request closes the last issue by
 merging. So the unit stays open while its worker is listed. It lands once the
 PLAN is deleted, and `reconcile-report.sh` names the row and the PLAN until then.
+A reconcile runs only when a run opens, takes over or moves, so
+`unit-due.sh` says it too, once for each such merge.
 When the worker is gone, or a decision is cited, it closes as `ended` with the
 PLAN named as still to come. That can
 call finished work `ended`. The other way round, a worker still building would be asked to
@@ -957,7 +1005,9 @@ close its run.
 The phase is tested first, or the one it replaced (`phase_before`, below),
 then the time. After those, a row with no PLAN of its own needs nothing more
 read. For a row with one, a Verified head or not, the script reads the PLAN
-from the default branch.
+from the default branch, at the commit the merge was compared with
+(`base_commit` in GitHub's answer to that comparison). An answer from before the merge
+can't then read as a PLAN that is gone.
 `lib_link_merge_frees` doesn't decide this. It says when a slot may be
 freed, and says yes for a verified `/deliver` row whose plan still has pull
 requests waiting for a person. When the PLAN is there, more is to come.
@@ -968,8 +1018,15 @@ one from the template `execute-coordinated.md` says that the plan is coordinated
 one listing of the open pull requests of each of the run's repositories, with
 their bodies and files: one that carries the PLAN, or a coordination one that lists the
 merged one in its body, says that more is to come. Either place is enough. A row can link such a node when its
-Branch cell was empty at the worker's first report. A read that fails, a list
-that may be cut short included, makes the row unreadable, never finished. A
+Branch cell was empty at the worker's first report. A row that a rotation
+carried has no identity to find the worker's runs by until `pick-facts.sh` stores one
+it finds. Without one the listing alone
+decides, and that is no failed read: until a coordinated plan is finished, its coordination pull request
+is open and is in that list. The listing asks for 1,000 pull requests, and one that comes
+back that long may be cut short. GitHub gives at most 100 files with each, beside the true count
+(`changedFiles`); where the two differ, that pull request's files are read page by page, up to
+the 3,000 GitHub serves. A read that fails, or a list still short after
+that, makes the row unreadable, never finished. A
 missing file is an answer only when the branch itself could be read. While the
 unit waits, `merged-facts.sh` behaves as today. The unit is named once the
 PLAN is gone or the coordination pull request has merged, when its worker is
@@ -979,8 +1036,8 @@ A row that holds the merged pair has an empty pull request cell, and its
 branch cell can be empty too. The test then finds the merged pull request by
 the row's Verified head, in GitHub's list of pull requests for that commit. A
 match is a merged one whose own head is that commit, since the list can also
-hold a pull request stacked on it. No match, or more than one, is a failed
-read. GitHub documents that list for a commit that isn't on the default
+hold a pull request stacked on it. No match, or more than one, is an answer and not a
+failed read: the merge can't be told, so it never counts as finishing the unit. GitHub documents that list for a commit that isn't on the default
 branch, which is what a squash merge leaves, and doesn't say what it holds once the
 branch is deleted. No script here uses it today, so the first step of the work
 is to ask it about a real pull request that was squash-merged and whose branch
@@ -1004,13 +1061,15 @@ unreadable. It never changes whether the merge itself is confirmed, and the
 phase stays. The second line of the table names such a unit once the test says
 its merge finished it.
 
-Besides a unit whose PLAN stayed and one whose PLAN can't be determined, three finished ones can keep an open phase with nothing in that table to name
+Besides a unit whose PLAN stayed, one whose PLAN can't be determined and one whose
+last answer was unreadable, three finished ones can keep an open phase with nothing in that table to name
 them: one whose merge matches no pull request, or several, by its Verified
-head; an `/execute` one merged on its dispatch day before a takeover, with no
+head; an `/execute` one merged on its dispatch day before a takeover or a rotation, with no
 dispatch in any log; and one whose merge is older than a passed
 `dispatch_check` that sent nothing in the end. No work is lost, and the row
-holds no slot. `reconcile-report.sh` names each of the five on a line of its own, with
-the reason, and it closes when its worker is gone or a decision is cited.
+holds no slot. `reconcile-report.sh` names each of the six on a line of its own, with
+the reason. Each closes when its worker is gone or a decision is cited, but for the unreadable one,
+which waits until the read works.
 
 So the worker of a `scoping-ahead` unit can still be sent its execution, which
 `dispatch-worker.sh` does only at that phase. A live worker with more pull
@@ -1031,7 +1090,11 @@ names, so a claim that a gone worker's unit landed is judged as a claim.
 
 On `early` the script has written the same entry and report item as leg code
 6. It is a notice with no event to submit: the manager decides on a
-replacement as it does for a worker that went quiet. The manager may still submit `retire` itself for any row, for instance
+replacement as it does for a worker that went quiet. `plan-stays` is a notice too.
+The script has written `Plan stays: <unit>; #<n>; <path>`, so it says it once for each merge, with no
+report item. Between two pull requests of a `multi-pr` plan there is nothing to do. After the last,
+or when a `single-pr` plan merged partway, the manager sees to it that the PLAN goes or the rest is
+built. The manager may still submit `retire` itself for any row, for instance
 after fixing what a defect named.
 
 **What each teardown outcome leaves.** For a unit that has ended:
@@ -1043,6 +1106,7 @@ after fixing what a defect named.
 | niwa or the pass couldn't check, first and second time | phase unchanged | none | ten minutes later |
 | niwa or the pass couldn't check, third time | `kept` | one | niwa stops listing the instance |
 | niwa keeps the instance | `kept` | one | niwa stops listing the instance |
+| an open pull request that the unit's closing entry doesn't name, met before the ask, at the seal or in the pass | `kept` | one: the pull request's number, and to merge or close it and then submit `retire` | niwa stops listing the instance |
 | any other defect | `kept` | one | niwa stops listing the instance |
 | stop refused | `kept` | one | the worker goes from alive to not alive |
 | the manager answers `kept` at `teardown` | `kept` | one, with its reason | the worker goes from alive to not alive |
@@ -1072,7 +1136,8 @@ Every writer changes its own fields and keeps the rest; today
 `teardown-ask.sh` writes the file whole, and leaves it alone when a defect it
 already recorded comes back. Both the attempt here and the verdict in the
 defect file are written in that case too.
-`teardown-ask.sh` and `teardown-pass.sh` write the time of the attempt,
+`teardown-ask.sh`, `teardown-pass.sh` and `worker-run-close.sh` (for a list of pull requests it
+couldn't read) write the time of the attempt,
 `teardown-handoff.sh` the time of the stop when it seals a stopped worker, and
 `teardown-defect.sh` the attempt for a refused stop and for the manager's own
 `kept`, which reach neither of the first two. Whichever writes the attempt
@@ -1369,7 +1434,7 @@ read it as they read the phase.
 
 | Outcome | When |
 |---|---|
-| `unknown-topic`, `unreadable`, `bad-decision` | as today. `unreadable` also when niwa's listing can't be read, which today holds the run there, and when a branch whose state the outcome needs can't be. A row whose PLAN can't be determined isn't one of these, since no later read would settle it: its merge counts as one that doesn't finish the unit |
+| `unknown-topic`, `unreadable`, `bad-decision` | as today. `unreadable` also when niwa's listing can't be read, which today holds the run there, and when a branch whose state the outcome needs can't be. A row whose PLAN can't be determined isn't one of these, and nor is one whose merge matches no pull request, or several, by its Verified head, since no later read would settle either: the merge counts as one that doesn't finish the unit |
 | `not-landed` (new) | the event claims `landed`, and a pull request is open, none merged onto the default branch, or the one that merged doesn't finish the unit. Also without a claim in that last case, when the worker is listed and no decision is cited |
 | `open-pr` | a pull request is open, the worker is listed and no decision is cited |
 | `landed` | a pull request that finishes the unit merged onto the default branch. Another can still be open here, when the worker is gone or a decision is cited; it is stored as left open, and the decision with it |
@@ -1448,7 +1513,8 @@ keeps what isn't pushed.
 branch again. The last two compare the branch only when no pull request of the
 unit has merged. With one merged they list no open one, so a worker that opened
 another would lose its run. Both now list the unit's open pull requests in every
-case, and the pass does so before its first cancel. They find them as the exit
+case, and the pass does so before its first cancel. `close_run` makes the same check before
+either, while the worker still has its run. They find them as the exit
 does (`up_unit_prs`), by the linked cell and the row's branch, so one opened from another
 branch isn't seen. The repository they give it is the linked pull request's when the row
 has one, as the seal does today, which can differ from the row's own. Each of the three accepts what the unit's latest off-path entry
@@ -1634,7 +1700,8 @@ Deliverables:
   reconcile report, and
   `state-holding.sh` writing `landed`, `ended` and `worker-gone`
 - `lib_ended`, `lib_active`, and the phases of an earlier release's rows
-- the identity a replacement overwrites, kept
+- the identity a replacement overwrites, kept, and the unit's PLAN, through a re-brief,
+  a handover, a takeover and a rotation
 - a gone worker's unit ending with its work left open, and the later checks
   that accept it
 - off-path refusals routed through `record`, with `Unit waits:`
