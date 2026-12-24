@@ -48,8 +48,9 @@
 #                                  classified), in a ready verdict of either
 #                                  mode. There is no such line when there is
 #                                  no classification to name, or the look-up
-#                                  fails or isn't done in OUTCOME_SECS; the
-#                                  verdict is ready all the same
+#                                  fails, isn't done in OUTCOME_SECS or is
+#                                  skipped because the reads before it were
+#                                  slow; the verdict is ready all the same
 #
 # A unit that ends with no pull request (shirabe#1075): a report-only spike, a
 # worker stopped before it pushed anything, one whose open failed. When no
@@ -255,10 +256,14 @@ line() { printf '%s\n' "$*" >>"$T/lines"; }
 # outcome_line: the verdict's outcome line, or nothing. The look-up may walk
 # back through the runs this one continues, so it has OUTCOME_SECS in all and
 # runs as a process group whose output goes to a file: nothing it does, and
-# nothing it leaves running, holds up or refuses the seal.
+# nothing it leaves running, holds up or refuses the seal. After slow reads,
+# from OUTCOME_LATEST seconds into the script on, it isn't done at all: the
+# seal has to fit in the 30 seconds koto gives the action.
 OUTCOME_SECS=3
+OUTCOME_LATEST=20
 outcome_line() {
     local word
+    [ "$SECONDS" -lt "$OUTCOME_LATEST" ] || return 0
     dc_with_deadline "$OUTCOME_SECS" dc_tree bash "$DC_COORD_LOG" classified --session "$SESSION" --unit "$TOPIC" \
         </dev/null >"$T/outcome" 2>/dev/null || return 0
     word=$(cat "$T/outcome")

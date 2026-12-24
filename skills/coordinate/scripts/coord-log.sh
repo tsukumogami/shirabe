@@ -318,13 +318,17 @@
 #       capture (`holding <pr|none> <topic>`) of the latest report_facts visit
 #       before it. It counts only when the run left classify_report on it (a
 #       `transitioned` event; of several submitted on one visit, the last),
-#       and only after the latest `dispatch` evidence for TOPIC, so a unit
-#       dispatched again under a name never gets the earlier one's. A counted
+#       and only after TOPIC's latest dispatch, so a unit dispatched again
+#       under a name never gets the earlier one's. A dispatch is the
+#       DISPATCH_CHECK capture `ok <topic>`, which comes before the worker is
+#       launched, or `dispatch` evidence for TOPIC, whatever it says of the
+#       launch: one that then sent nothing leaves no answer either. A counted
 #       classification no topic can be matched to might be TOPIC's: unless a
 #       later one is known to be, there is no answer.
-#       When S's log holds neither a classification nor a dispatch of TOPIC,
-#       the run S took over is read the same way, as `predecessor` names it,
-#       and so on back, ending at a run already read. The walk has no time
+#       When S's log holds no classification of TOPIC, no dispatch of it and
+#       no classification that might be TOPIC's, the run S took over is read the same way, as `predecessor` names it,
+#       and so on back, ending at a run already read. A cancelled run S only
+#       carried (coord/predecessor) isn't read. The walk has no time
 #       limit of its own; the caller sets one. Exit 0 printed; 1 no answer;
 #       2 a log or a relation can't be read.
 #
@@ -1369,6 +1373,8 @@ classified)
                 | if $e.type == "variable_captured" and $p.key == "REPORT" then
                     .rep = ($p.value // "" | tostring | split(" ")
                         | if .[0] == "holding" and length >= 3 then .[2] else "" end)
+                elif $e.type == "variable_captured" and $p.key == "DISPATCH_CHECK" then
+                    if ($p.value // "" | tostring | split(" ")[:2]) == ["ok", $u] then .out = "" else . end
                 elif $e.type == "evidence_submitted" and $p.state == "dispatch" and ($p.fields.topic // "") == $u then
                     .out = ""
                 elif $e.type == "evidence_submitted" and $p.state == "classify_report" then

@@ -540,9 +540,11 @@ did to its instance. It is the classification the coordinator last acted on at
 through the runs that coordinator took over when its own log says nothing of
 the unit, and seals it in the teardown verdict as an `outcome` line. The field
 is absent when the unit has no such classification, when a later
-classification can't be matched to a unit, when the log can't be read or the
-look-up takes longer than three seconds, and when the verdict was sealed by a
-version without the line. The teardown goes on in each case.
+classification can't be matched to a unit, when the classification is only in
+a cancelled run whose record a restart carried, when a log can't be read or
+the look-up takes longer than three seconds, when slow reads before it leave
+the seal no time for it, and when the verdict was sealed by a version without
+the line. The teardown goes on in each case.
 
 Every event's time is the moment it is sent, which the sender stamps; no call
 site passes `--at`. A coordinator that restarts, a `land-merge.sh` run again on

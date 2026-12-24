@@ -595,6 +595,25 @@ report "$CS" beta needs_fix rebrief
 eq "classified: another unit's later report changes nothing" "0 done" "$(cl alpha)"
 eq "  ... and that unit has its own" "0 needs_fix" "$(cl beta)"
 eq "  ... and a topic that only starts like one has none" "1 " "$(cl alph)"
+# A result read from a request leg passes report_facts too, whose capture names
+# the leg's own unit; the `wait` evidence before it still names another.
+log_evidence "$CS" wait '{"event":"report","unit":"alpha"}'
+report "$CS" alpha done
+log_evidence "$CS" wait '{"event":"leg"}'
+log_to "$CS" wait resume_read
+log_to "$CS" resume_read leg_pick
+log_to "$CS" leg_pick wait_leg
+log_to "$CS" wait_leg take_report
+read_report "$CS" "holding none gamma"
+eq "classified: a leg's report in hand, not classified yet" "1 " "$(cl gamma)"
+# Its questions are settled first, so the run comes back by decision_next.
+log_to "$CS" report_questions decision_open
+log_to "$CS" decision_open decision_next
+log_to "$CS" decision_next classify_report
+log_evidence "$CS" classify_report '{"classification":"blocked"}'
+log_to "$CS" classify_report surface
+eq "  ... classified, it counts for the leg's unit" "0 blocked" "$(cl gamma)"
+eq "  ... and not for the unit whose message came before it" "0 done" "$(cl alpha)"
 sent "$CS" alpha
 eq "classified: a unit dispatched again has no classification yet" "1 " "$(cl alpha)"
 report "$CS" alpha blocked surface
@@ -635,8 +654,32 @@ sent "$CP" alpha
 eq "classified: a dispatch in a nearer run ends the walk" "1 " "$(cl alpha)"
 report "$CS" alpha done
 eq "classified: the run's own log comes first" "0 done" "$(cl alpha)"
+# The run before ended between launching alpha again and submitting `sent`, so
+# only dispatch_check's capture tells of the second alpha.
+fresh; cont "$CS" "$CP"
+report "$CP" alpha done
+log_capture "$CP" DISPATCH_CHECK "duplicate-topic alpha $SEALED"
+eq "classified: a dispatch check that refused the topic changes nothing" "0 done" "$(cl alpha)"
+log_capture "$CP" DISPATCH_CHECK "ok beta $SEALED"
+eq "  ... nor does one that let another unit through" "0 done" "$(cl alpha)"
+log_capture "$CP" DISPATCH_CHECK "ok alpha $SEALED"
+eq "classified: a unit let through to a dispatch nothing recorded has none" "1 " "$(cl alpha)"
+fresh; cont "$CS" "$CP"
+report "$CP" alpha done
+read_report "$CS" "unknown -"
+classify "$CS" blocked wait
+eq "classified: an unmatched classification ends the walk too" "1 " "$(cl alpha)"
 fresh; cont "$CS" "$CP"; cont "$CP" "$CS"
-eq "classified: a chain that loops ends with no answer" "1 " "$(cl alpha)"
+# In the background and stopped after 20 seconds, so a walk that never ends
+# fails here by name rather than hanging the suite.
+bash "$CL" classified --session "$CS" --unit alpha >"$T/loop.out" 2>/dev/null &
+LOOP=$!
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$LOOP" 2>/dev/null || break; sleep 1; done
+kill "$LOOP" 2>/dev/null
+wait "$LOOP" 2>/dev/null
+eq "classified: a chain that loops ends with no answer" "1 " "$? $(cat "$T/loop.out")"
+eq "classified: a relation that can't be read" "2 " "$(rm -rf "$KOTO_STORE/context/$CS"; export KOTO_READ_FAIL=$CS; cl alpha)"
+fresh; cont "$CS" "$CP"
 rm -rf "$KOTO_STORE/sessions/$CP"
 eq "classified: a taken-over run whose log can't be read" "2 " "$(cl alpha)"
 fresh; report "$CS" alpha done
