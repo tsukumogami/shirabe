@@ -726,6 +726,9 @@ eq "  ... which carries the pace as a flag when the variable sets it, so the lin
     "arm: bash $WWS --session $S --read-secs 60" "$(WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" | sed -n 2p)"
 eq "  ... and when the flag does, which wins over the variable" "arm: bash $WWS --session $S --read-secs 90" \
     "$(WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" --read-secs 90 | sed -n 2p)"
+eq "  ... a value that isn't whole seconds is the default, in the variable or on the flag" \
+    "arm: bash $WWS --session $S --read-secs 300|arm: bash $WWS --session $S --read-secs 300" \
+    "$(WAIT_WATCH_READ_SECS=5m PATH=$P bash "$WWS" --check --session "$S" | sed -n 2p)|$(WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" --read-secs 5m | sed -n 2p)"
 cat > "$WW/ps.txt" <<EOF
  4001     1 $ME    01:00 bash /plugins/a/skills/coordinate/scripts/wait-watch.sh --session $S --since w1:3:
  4002  4001 $ME    00:30 bash /plugins/a/skills/coordinate/scripts/wait-watch.sh --session $S --since w1:3:
@@ -780,6 +783,5 @@ echo "== usage =="
 bash "$WWS" > /dev/null 2>&1; eq "no --session is a usage error" 64 $?
 bash "$WWS" --session "$S" --since 'w1;x' > /dev/null 2>&1; eq "a --since outside the cursor alphabet is a usage error" 64 $?
 bash "$WWS" --session "$S" --bound-secs 0 > /dev/null 2>&1; eq "a zero bound is a usage error" 64 $?
-bash "$WWS" --session "$S" --read-secs 5m > /dev/null 2>&1; eq "a pace that isn't whole seconds is a usage error" 64 $?
 
 done_tests wait-watch_test

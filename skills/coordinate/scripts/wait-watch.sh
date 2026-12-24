@@ -173,7 +173,7 @@
 #
 # --read-secs sets the pace: the GitHub read interval, a whole number of
 # seconds. Without it WAIT_WATCH_READ_SECS in the environment does, and without
-# either it is 300. Nothing remembers it, so each arming needs it; --check
+# either, or when the one that counts isn't such a number, it is 300. Nothing remembers it, so each arming needs it; --check
 # given the same pace prints it on the `arm:` line, as the flag, so that the
 # line still starts with the script a permission list names.
 #
@@ -204,7 +204,7 @@ while [ $# -gt 0 ]; do
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --since) [ $# -ge 2 ] || usage; SINCE=$2; shift 2 ;;
         --bound-secs) [ $# -ge 2 ] || usage; BOUND=$2; shift 2 ;;
-        --read-secs) [ $# -ge 2 ] && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage; PACE_SET=$2; shift 2 ;;
+        --read-secs) [ $# -ge 2 ] || usage; PACE_SET=$2; shift 2 ;;
         --check) MODE=check; shift ;;
         --stop-extra) MODE=stop; shift ;;
         *) usage ;;
