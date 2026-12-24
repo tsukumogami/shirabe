@@ -81,9 +81,9 @@
 #   - What it recorded is one JSON comment in the issue's body. Only issues
 #     github-actions[bot] opened are read, and a closed one's record still
 #     counts, so a failure isn't filed again after someone closes the issue.
-#     With no failure to report, no issue is written and nothing is recorded:
+#     With no open issue and no new failure, nothing is written or recorded:
 #     the next pass reads the same failed and cancelled runs again, one call
-#     each. An open issue whose record can't be read is never closed.
+#     each and one more for each cancelled macOS job. An open issue whose record can't be read is never closed.
 #
 # Usage: scripts/macos-floor-watchdog.sh [--push-failures]
 #
@@ -109,7 +109,7 @@
 #        and the next pass reads it again
 #   1 -- an API call failed, a failure run's verdict among them; a refused
 #        re-run is not one
-#   2 -- the environment is incomplete
+#   2 -- the environment is incomplete, or an argument is unknown
 
 set -uo pipefail
 
@@ -125,8 +125,8 @@ MISSING_TITLE="CI: the macOS floor run is missing"
 STALE_HOURS=${STALE_HOURS:-36}
 PUSH_TITLE="CI: a macOS job failed on main"
 PUSH_HOURS=${PUSH_HOURS:-48}
-# How many of a workflow's newest completed runs are read, each pass, for a
-# pass of a job that has an entry. Each costs a call, and a pass follows every
+# How many of a workflow's newest completed runs are searched for a success of
+# a job that has an entry. Each costs a call, and the watchdog runs after every
 # push, so a few are enough.
 PUSH_NEWER_RUNS=5
 # How many judged run attempts the record keeps, newest first. That is far more
@@ -164,7 +164,8 @@ SERVER=${GITHUB_SERVER_URL:-https://github.com}
 # JSON object a line in $T/macos-<run id>. A run is read once a pass. A job a
 # re-run left alone is listed again under the new attempt, with a new id and
 # the times it really ran at, so the first record with those times is the job
-# itself, and `attempt` is the one it ran in.
+# itself, and `attempt` is the one it ran in. Jobs are told apart by name, so
+# two of one name in a workflow would count as one; none share a name today.
 # filter=all with the highest attempt kept, since GitHub answers filter=latest
 # with HTTP 502 often.
 macos_jobs() {
@@ -222,7 +223,8 @@ entry_lines() {
 # is left for the next one, so every failure is reported. The runs are the
 # workflow's push runs on main from the oldest entry's on: a re-run is the
 # entry's own run at a later attempt, and a newer commit's run was created
-# later.
+# later. The list grows with the oldest entry's age, a call for each hundred
+# runs, so an entry that can never pass is worth closing by hand.
 clear_passed() {
     local wid=$1 oldest id
     oldest=$(jq -r --argjson w "$wid" '[.[] | select(.wid == $w) | .created] | min' "$T/open")
@@ -263,7 +265,7 @@ clear_passed() {
 }
 
 push_failures() {
-    local since conclusion run key wid number created
+    local since conclusion run key wid number new_count
     since=$(jq -n -r --argjson s $((NOW - PUSH_HOURS * 3600)) '$s | todate')
     : >"$T/ended"
     for conclusion in failure cancelled; do
@@ -272,9 +274,8 @@ push_failures() {
             --jq '.workflow_runs[] | {run: .id, attempt: (.run_attempt // 1), sha: .head_sha, wid: .workflow_id, workflow: .name, created: .created_at}' \
             >>"$T/ended" || fail "could not list main's push runs that ended $conclusion"
     done
-    # The bot has opened a handful of issues, so the hundred updated last hold
-    # the open one and every closed one with a record that still matters.
-    gh api -X GET "repos/$R/issues" -f creator='github-actions[bot]' -f state=all -f sort=updated -f per_page=100 \
+    # The bot has opened a handful of issues, so this is one page.
+    gh api --paginate -X GET "repos/$R/issues" -f creator='github-actions[bot]' -f state=all -f per_page=100 \
         --jq '.[] | select(.pull_request == null) | {number, title, state, body}' >"$T/bot-issues" \
         || fail "could not list the issues github-actions[bot] opened"
     # seen: each run attempt already judged. open: the open issue's entries.
@@ -302,6 +303,9 @@ push_failures() {
         fi
         echo "$key" >>"$T/seen"
         jq -r --arg w "$(jq -r .workflow <<<"$run")" '"- `\($w)` / `\(.name)`: \(.url)"' "$T/no-result" >>"$T/apart"
+        # An entry: {run, attempt, sha, wid, workflow, created, job, url, how},
+        # created being the run's, and attempt the one the job ran in, which
+        # replaces the run's here. fresh marks this pass's, and isn't recorded.
         jq -c --argjson r "$run" --slurpfile j "$T/judged" \
             '. + [$j[] | $r + {job: .name, url, how, attempt, fresh: true}]' "$T/new" >"$T/new.next" \
             && mv "$T/new.next" "$T/new" || fail "could not record run ${key%:*}"
@@ -326,12 +330,12 @@ push_failures() {
     [ -s "$T/cleared" ] && { echo "Passed since:"; cat "$T/cleared"; }
     echo "macOS jobs of main's push runs: $(jq length "$T/new") new failure(s), $(jq '.open | length' "$T/after") open."
 
-    created=$(jq length "$T/new")
-    if [ -z "$number" ] && [ "$created" -eq 0 ]; then return 0; fi
+    new_count=$(jq length "$T/new")
+    if [ -z "$number" ] && [ "$new_count" -eq 0 ]; then return 0; fi
     if [ "$(jq .lost "$T/before")" = true ]; then
         echo "::warning::could not read the record in #$number's body"
         # Without its entries, nothing says they have all passed.
-        [ "$created" -gt 0 ] || return 0
+        [ "$new_count" -gt 0 ] || return 0
     fi
     {
         if [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
@@ -349,7 +353,7 @@ push_failures() {
         printf '<!-- macos-push-failures: %s -->\n' "$(jq -c . "$T/after" | sed 's/>/\\u003e/g')"
     } >"$T/body"
     {
-        if [ "$created" -gt 0 ]; then
+        if [ "$new_count" -gt 0 ]; then
             printf 'macOS jobs that failed on a push to `main`:\n\n'
             entry_lines <"$T/new"
         fi
@@ -371,7 +375,7 @@ push_failures() {
     fi
     # The comment first: if the update after it fails, the next pass comments
     # again, where the other order would lose the notification.
-    if [ "$created" -gt 0 ]; then
+    if [ "$new_count" -gt 0 ]; then
         gh api -X POST "repos/$R/issues/$number/comments" -F body=@"$T/comment" >/dev/null \
             || fail "could not comment on #$number"
     elif [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then

@@ -15,8 +15,8 @@
 # for real. The last two cases read macos-floor-watchdog.yml back.
 #
 # The --push-failures cases run several passes over one stub directory, each
-# reading the issue the pass before it wrote. One more case at the end reads
-# the workflow's two steps back.
+# reading the issue the pass before it wrote. The case after the
+# two named above reads the workflow's two steps back.
 #
 # Exit codes:
 #   0 -- all cases pass
