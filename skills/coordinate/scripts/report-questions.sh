@@ -155,7 +155,7 @@ MAX_ITEMS=10 MAX_LEN=400 MAX_TRIES=3
 # itself, or the open-questions read it started. A --hold is neither, and
 # passing over every line that says --hold passes over this awk too.
 read_alive() {
-    ps -A -ww -o args= 2>/dev/null | awk -v s="$SESSION" '
+    ps -A -ww -o args= | awk -v s="$SESSION" '
         /--hold/ { next }
         { i = index($0, s); if (!i || substr($0, i + length(s), 1) ~ /[A-Za-z0-9._-]/) next }
         /report-questions\.sh/ || /decisions open/ { found = 1 }
@@ -167,7 +167,7 @@ if [ "$HOLD" = 1 ]; then
     RUN=$(printf '%s' "$RUNS" | jq -r '.run')
     [ -n "$RUN" ] || { echo "no background run in this visit: tick"; exit 0; }
     RUN="$(printf '%s' "$RUNS" | jq -r '.dir')/runs/$RUN"
-    PID=$(jq -r '.runner_pid // empty' "$RUN/run.json" 2>/dev/null)
+    PID=$(jq -r '.runner_pid // empty' "$RUN/run.json")
     END=$((SECONDS + AT_MOST))
     while [ ! -f "$RUN/result.json" ]; do
         # A runner that is gone with no result is a lost run, and the tick says
