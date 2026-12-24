@@ -9,19 +9,26 @@
 # ccov_model) and answers two questions: for each command, given as the argv
 # a step must run, which jobs of a pull request against the default branch run
 # that argv, as a step's own or through a suite list the step runs (`jobs`);
-# and whether each declared twin's workflow and job are in the ref (`twins`).
+# and, for each declared twin, whether its workflow and job are in the ref,
+# whether the pull request starts the job, and by which names its checks
+# report (`twins`).
 # It is kept apart from run-verification.sh, and small, so it can move into
 # the coverage library as is.
 #
 # A job runs a command for a pull request when all of these hold:
-#   - its workflow is started by the pull request itself (`pull_request`, or
-#     `pull_request_target` without it; the reader's `pr_started`), and that
-#     trigger's filters admit this change: `types`, when present, lists both
+#   - its workflow is started by `pull_request`, and that trigger's filters
+#     admit this change (a workflow only `pull_request_target` starts is no
+#     twin: its run usually checks out the base branch, so its pass says
+#     nothing about the change): `types`, when present, lists both
 #     `opened` and `synchronize`, so every head of the pull request runs it;
 #     `branches` admits the default branch and `branches-ignore` does not;
 #     `paths` admits at least one changed path and `paths-ignore` leaves at
-#     least one out. Patterns are GitHub's: `**` crosses `/`, `*` does not,
-#     a leading `!` excludes, the last match deciding;
+#     least one out, over the whole change and not its last push, as GitHub
+#     compares a pull request. Patterns are GitHub's: `**` crosses `/`, `*`
+#     does not, `**/` also matches no directory (`**/*.md` admits README.md),
+#     a leading `!` excludes, the last match deciding. GitHub compares only
+#     the first 3,000 changed files with a path filter, so a longer change is
+#     read as not admitted;
 #   - the job has no `if`, or one that is exactly
 #     `github.event_name == 'pull_request'` (any other `if`, even one a pull
 #     request passes, such as `always()`, is read as no twin: a later reading
@@ -77,7 +84,7 @@
 # Usage, sourced (the functions) or run (the subcommands, the same arguments):
 #   ci-argv-jobs.sh model <repo root> <ref> <map file> <out dir>
 #   ci-argv-jobs.sh jobs <out dir> <targets json> <changed json> <default branch>
-#   ci-argv-jobs.sh twins <out dir> <twins json>
+#   ci-argv-jobs.sh twins <out dir> <twins json> <changed json> <default branch>
 #
 #   ciaj_model <repo root> <ref> <map file> <out dir>
 #       Writes <out dir>/wfs.jsonl (the ref's workflows, as
@@ -98,9 +105,10 @@
 #       one of the argvs: a placement records one job, the one its checks
 #       are waited on and re-read by, so argvs spread over several jobs
 #       place nothing. Returns 2 when jq fails.
-#   ciaj_twins <out dir> <twins json>
+#   ciaj_twins <out dir> <twins json> <changed json> <default branch>
 #       Prints one JSON array, an entry per declared twin {key, workflow,
-#       job}: the twin with `present` true or false. A twin is present when
+#       job}: the twin with `present`, `starts`, `why`, `never`, `checks` and
+#       `many` added. A twin is `present` when
 #       its workflow (a path from the root, `./` set aside) is one of the
 #       ref's workflows and one of its jobs is the job: its id or its `name`
 #       equal to it, or, for a job with a matrix, to the part before a
@@ -108,8 +116,24 @@
 #       to the part before ` / `, with its ` (<values>)` set aside when the
 #       calling job has a matrix. This is looser than the check names GitHub
 #       reports (a bare id or matrix job passes too): it only has to tell a
-#       twin that is gone from one that is there. A job whose `name` is an expression can't be
-#       read and counts as present. Returns 2 when jq fails.
+#       twin that is gone from one that is there. A job whose `name` is an
+#       expression can't be read and counts as present.
+#       `starts` is true when the pull request runs that job on this change:
+#       `pull_request` starts its workflow and admits the change, and the job's `if` and `needs` pass, by
+#       the rules above; the job a reusable workflow of this tree runs is held
+#       to the same `if` and `needs` rules there, and a called workflow that
+#       can't be read starts nothing. When a name may stand for several jobs,
+#       every one of them has to start. A job named by an expression alone is
+#       a doubt too: no check could be told to be another's. The runner's system and
+#       `continue-on-error` don't count: the map's author chose the job. `why`
+#       says what stops it, null when nothing does. `starts` is false on a
+#       doubt; `never` is true only when no event can start the workflow at
+#       the head of this pull request, so there is no check to wait for.
+#       `checks` is a regular
+#       expression over the names GitHub reports the twin's checks by: every
+#       leg of a matrix the twin names bare, the one leg it names with its
+#       values. `many` is true when that may be more than one check, so one
+#       that passed doesn't say the rest did. Returns 2 when jq fails.
 #
 # Bash 3.2: no associative arrays, no mapfile. Each function runs in a
 # subshell, so sourcing the coverage reader leaves the caller's shell as it
@@ -119,30 +143,98 @@ CIAJ_DIR=${BASH_SOURCE[0]%/*}
 [ "$CIAJ_DIR" != "${BASH_SOURCE[0]}" ] || CIAJ_DIR=.
 CIAJ_LIB="$CIAJ_DIR/../../../scripts/ci-coverage-lib.sh"
 
+# The one reading of a pull request's trigger filters, and of a job's `if` and
+# `needs`: the job lookup, the twin check and run-verification.sh's no-map
+# route all start with it, so a filter reads the same wherever it is asked.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
-CIAJ_JOBS_JQ='
-def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
+CIAJ_FILTER_JQ='
 def list: if type == "array" then map(tostring) elif type == "string" then [.] else [] end;
-def gh_re: "^" + (split("**")
-                  | map(gsub("(?<c>[.(){}|^$\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*"))
-                  | join(".*")) + "$";
+# One of GitHub`s filter patterns as a regular expression over the whole path
+# or branch: `*` stops at `/`, `**` does not, and `**/` at the start or after
+# a `/` also matches no directory at all, so `**/*.md` admits README.md and
+# `docs/**/*.md` admits docs/a.md. `?`, `+` and `[]` mean what they do in a
+# regular expression.
+def gh_re:
+  def one: gsub("(?<c>[.(){}|^$\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*");
+  split("**") as $s
+  | reduce range(1; $s | length) as $i ("^" + (($s[0] // "") | one);
+      if (($i == 1 and $s[0] == "") or ($s[$i - 1] | endswith("/"))) and ($s[$i] | startswith("/"))
+      then . + "(.*/)?" + ($s[$i][1:] | one)
+      else . + ".*" + ($s[$i] | one) end)
+  | . + "$";
 def admits($s): reduce .[] as $p (false;
     if ($p | startswith("!")) then (if ($s | test($p[1:] | gh_re)) then false else . end)
     else (if ($s | test($p | gh_re)) then true else . end) end);
-# The trigger a pull request starts the workflow by: pull_request, else
-# pull_request_target, as the reader reads it. {} when it carries no filter.
+# How many changed files GitHub compares with a path filter: a match after
+# them does not start the workflow. The order it lists them in is its own, so
+# a longer change can not be judged here.
+def path_filter_files: 3000;
+# The filters of the pull_request trigger, {} when it carries none. It is
+# asked only of a workflow by_pull_request holds for.
 def pr_on:
-  (.on // .["true"] // null) as $on
-  | if ($on | type) != "object" then {}
-    elif $on | has("pull_request") then ($on.pull_request // {} | if type == "object" then . else {} end)
-    else ($on.pull_request_target // {} | if type == "object" then . else {} end) end;
-def reaches($changed; $base):
+  (.on // .["true"] // null)
+  | if type == "object" then (.pull_request // {} | if type == "object" then . else {} end) else {} end;
+# Whether pull_request itself starts the workflow. The run of one that only
+# pull_request_target starts usually checks out the base branch, so no check
+# is ever left to it.
+def by_pull_request:
+  (.on // .["true"] // null)
+  | if type == "object" then has("pull_request") else (list | index(["pull_request"])) != null end;
+# The filter of a trigger, $f, that leaves this change out for certain, as words
+# to print, or null. Null too when there is only a doubt (a `types` filter, a
+# change past the files GitHub compares): filter_stops names those.
+def leaves_out($f; $changed; $base):
+    if ($f | has("branches")) and ($f.branches | list | admits($base) | not) then
+      "its workflow\u0027s `branches` filter leaves out `\($base)`"
+    elif ($f | has("branches-ignore")) and ($f["branches-ignore"] | list | admits($base)) then
+      "its workflow\u0027s `branches-ignore` filter lists `\($base)`"
+    elif ($changed | length) > path_filter_files then null
+    elif ($f | has("paths")) and (any($changed[]; . as $c | $f.paths | list | admits($c)) | not) then
+      "its workflow\u0027s `paths` filter matches no changed file"
+    elif ($f | has("paths-ignore")) and (any($changed[]; . as $c | $f["paths-ignore"] | list | admits($c) | not) | not) then
+      "its workflow\u0027s `paths-ignore` filter matches every changed file"
+    else null end;
+# Why the filters of the trigger keep this change from starting the workflow,
+# or may, as words to print, or null when they admit it.
+def filter_stops($changed; $base):
   pr_on as $f
-  | (($f | has("types") | not) or (($f.types | list) as $t | ($t | index(["opened"])) != null and ($t | index(["synchronize"])) != null))
-    and (($f | has("branches") | not) or ($f.branches | list | admits($base)))
-    and (($f | has("branches-ignore") | not) or ($f["branches-ignore"] | list | admits($base) | not))
-    and (($f | has("paths") | not) or any($changed[]; . as $c | $f.paths | list | admits($c)))
-    and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | list | admits($c) | not));
+  | if ($f | has("types")) and (($f.types | list) as $t | ($t | index(["opened"])) == null or ($t | index(["synchronize"])) == null) then
+      "its workflow\u0027s `types` filter does not list both `opened` and `synchronize`"
+    else leaves_out($f; $changed; $base)
+      // (if (($f | has("paths")) or ($f | has("paths-ignore"))) and ($changed | length) > path_filter_files then
+            "its workflow filters on paths, and GitHub compares only the first \(path_filter_files) of the \($changed | length) changed files"
+          else null end) end;
+# Whether no event can start the workflow at the head of this pull request:
+# each pull request trigger it has leaves the change out, and it has no trigger
+# besides, such as `push`, that could. One started by hand or on a
+# schedule is not counted, nor is a call, which reports under its caller.
+def never_starts($changed; $base):
+  (.on // .["true"] // null)
+  as $on | ($on | if type == "object" then keys else list end) as $events
+  | ($events | length) > 0
+    and ($events - ["pull_request", "pull_request_target", "workflow_dispatch", "workflow_call", "schedule"]) == []
+    and all($events[] | select(startswith("pull_request"));
+            . as $e | leaves_out(($on | if type == "object" then .[$e] else null end | if type == "object" then . else {} end);
+                                 $changed; $base) != null);
+def reaches($changed; $base): filter_stops($changed; $base) == null;
+# A job a pull request runs, by its if: none, or exactly
+# the comparison of github.event_name with the pull_request string (either
+# order, inside an expression or not), which only a run that pull_request
+# itself started passes.
+def job_pr_if: . == null or (type == "string" and test("^\\s*(\\$\\{\\{\\s*)?(github\\.event_name\\s*==\\s*\u0027pull_request\u0027|\u0027pull_request\u0027\\s*==\\s*github\\.event_name)\\s*(\\}\\}\\s*)?$"));
+# Every job the named one needs, followed through their own needs, is one a
+# pull request runs by its if: GitHub skips a job whose needed job was
+# skipped, so a need behind any other if keeps the job off the pull request.
+# A need the workflow does not define, or a cycle, is read the same way.
+def needs_run($doc; $name; $seen):
+  ($doc.jobs[$name].needs | list) | all(.[]; . as $n
+    | ($seen | index([$n])) == null and ($doc.jobs[$n] | type) == "object"
+      and ($doc.jobs[$n].if | job_pr_if) and needs_run($doc; $n; $seen + [$n]));
+'
+
+# shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
+CIAJ_JOBS_JQ="$CIAJ_FILTER_JQ"'
+def norm: if length > 0 then [(.[0] | ltrimstr("./"))] + .[1:] else . end;
 # The operating systems a pull request runs the job on, linux and/or macos:
 # an expression naming pull_request is read for its pull-request side;
 # anything else by the platforms the reader gives.
@@ -181,18 +273,6 @@ def signoff_if($dsteps; $file; $lenv):
                  and ([.run | splits("\\s+") | select(length > 0) | ltrimstr("./")] as $w
                       | $w == ["bash", "scripts/signoff-decide.sh", $file]
                         or $w == ["scripts/signoff-decide.sh", $file])));
-# A job a pull request runs, by its if: none, or exactly
-# the comparison of github.event_name with the pull_request string (either
-# order, inside an expression or not).
-def job_pr_if: . == null or (type == "string" and test("^\\s*(\\$\\{\\{\\s*)?(github\\.event_name\\s*==\\s*\u0027pull_request\u0027|\u0027pull_request\u0027\\s*==\\s*github\\.event_name)\\s*(\\}\\}\\s*)?$"));
-# Every job the named one needs, followed through their own needs, is one a
-# pull request runs by its if: GitHub skips a job whose needed job was
-# skipped, so a need behind any other if keeps the job off the pull request.
-# A need the workflow does not define, or a cycle, is read the same way.
-def needs_run($doc; $name; $seen):
-  ($doc.jobs[$name].needs | list) | all(.[]; . as $n
-    | ($seen | index([$n])) == null and ($doc.jobs[$n] | type) == "object"
-      and ($doc.jobs[$n].if | job_pr_if) and needs_run($doc; $n; $seen + [$n]));
 # A failure that fails the check: no continue-on-error, or one that is false.
 def fails_check: . == null or . == false;
 def step_argv:
@@ -228,7 +308,8 @@ def list_argvs($j; $runs; $changed):
 | [$model[0].jobs[]
    | . as $j
    | $docs[$j.workflow] as $doc
-   | select($j.pr_started == true and $j.uses == null and ($j.if | job_pr_if) and ($j.workdir | not))
+   | select($j.pr_started == true and ($doc | by_pull_request))
+   | select($j.uses == null and ($j.if | job_pr_if) and ($j.workdir | not))
    | select($doc | reaches($changed; $base))
    | select($doc.jobs[$j.job]["continue-on-error"] | fails_check)
    | select(needs_run($doc; $j.job; [$j.job]))
@@ -254,32 +335,100 @@ def list_argvs($j; $runs; $changed):
 '
 
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
-CIAJ_TWINS_JQ='
+CIAJ_TWINS_JQ="$CIAJ_FILTER_JQ"'
 def bare: ltrimstr("./");
-# The job a check of this workflow is named by: its id or its name, a
-# matrix job`s name with its values in parentheses, a reusable call`s with
+def entries: (.jobs? // {}) | if type == "object" then to_entries[] | select((.value | type) == "object") else empty end;
+def name_of: (.name // null) | if type == "string" and . != "" then . else null end;
+# A `name` with no text of its own: a check of any name could be this job`s.
+def nameless: name_of | . != null and ([splits("\\$\\{\\{.*?\\}\\}")] | join("") | test("\\S") | not);
+def has_matrix: (.strategy.matrix? // null) != null;
+# How a check of this workflow names the job (.key, .value): by its id or its
+# name, a matrix job`s with its values in parentheses, a reusable call`s with
 # the called job after ` / ` (and the caller`s values, when it has a matrix).
 # Looser than GitHub`s check names on purpose: a bare id or matrix job
-# passes, since a twin is only held when it is plainly gone.
-def is_job($b; $id; $name; $def):
-  $b == $id or $b == $name
-  or ((($def.strategy.matrix? // null) != null)
-      and (($b | capture("^(?<c>.*) \\(.*\\)$")? // null) as $m
-           | $m != null and ($m.c == $id or $m.c == $name)));
-def names_job($job):
-  .key as $id | .value as $def
-  | (($def.name // null) | if type == "string" then . else null end) as $name
-  | ($name != null and ($name | test("\\$\\{\\{")))
-    or is_job($job; $id; $name; $def)
-    or ((($def.uses? // null) | type) == "string"
-        and (($job | capture("^(?<b>.*?) / ")? // null) as $m
-             | $m != null and is_job($m.b; $id; $name; $def)));
+# passes, since a twin is only held when it is plainly gone. Gives
+# {id, vals, inner, sure}, `vals` the values and `inner` the called job when
+# the name carries them; a job whose own name is an expression can be read
+# only as a maybe (`sure` false), and any other job gives nothing.
+def reads($job):
+  .key as $id | .value as $def | ($def | name_of) as $n
+  | def base($b):
+      if $b == $id or $b == $n then {vals: null}
+      elif $def | has_matrix then
+        (($b | capture("^(?<c>.*) (?<v>\\(.*\\))$")? // null) as $m
+         | if $m != null and ($m.c == $id or $m.c == $n) then {vals: $m.v} else empty end)
+      else empty end;
+    ([(base($job) + {inner: null}),
+      (if (($def.uses? // null) | type) == "string"
+       then (($job | capture("^(?<b>.*?) / (?<i>.*)$")? // null) as $m
+             | if $m == null then empty else base($m.b) + {inner: $m.i} end)
+       else empty end)] | first // null) as $hit
+  | if $hit != null then $hit + {id: $id, sure: true}
+    elif $n != null and ($n | test("\\$\\{\\{")) then {id: $id, vals: null, inner: null, sure: false}
+    else empty end;
+# The jobs a name may stand for: those it surely names, else every maybe.
+def named($job):
+  [entries | reads($job)] | if any(.[]; .sure) then map(select(.sure)) else . end;
+# The workflow of this tree a job calls, or null: one of another repository
+# can not be read here.
+def called($docs):
+  (.uses // "") | if type == "string" and startswith("./") then $docs[bare] // null else null end;
+# Why a pull request that starts the workflow might still not run the job, as
+# words to print, or null when it runs. The job a reusable call runs is held
+# to the same rules in the called workflow, which reads the event of its
+# caller. $deep stops a call that comes back to itself; GitHub allows fewer
+# levels than that.
+def job_stops($docs; $doc; $m; $deep):
+  $doc.jobs[$m.id] as $j
+  | if ($j.if | job_pr_if | not) then "its job `\($m.id)` has an `if` that is not known to pass on a pull request"
+    elif (needs_run($doc; $m.id; [$m.id]) | not) then "a job that `\($m.id)` needs is not known to run on a pull request"
+    elif ($j.uses // null) == null then null
+    else ($j | called($docs)) as $c
+      | if $c == null or $deep > 10 then "the workflow its job `\($m.id)` calls can not be read"
+        else ($c | if $m.inner == null then [entries | {id: .key, inner: null}] else named($m.inner) end) as $in
+          | if ($in | length) == 0 then "the workflow its job `\($m.id)` calls has no such job"
+            else [$in[] as $i | job_stops($docs; $c; $i; $deep + 1) | select(. != null)] | .[0] end
+        end
+    end;
+# The names GitHub reports the checks of a twin by, as a regular expression
+# over the whole name: the job`s own `name`, or its id without one, an
+# expression in it standing for any text; then the values a matrix adds, those
+# the twin names or any; then the called job of a reusable call, the one the
+# twin names or every one. A maybe is reported by the very name the twin gives.
+def lit: gsub("(?<c>[.()\\[\\]{}|^$+*?\\\\])"; "\\\(.c)");
+def check_re($docs; $doc; $m; $job; $deep):
+  if ($m.sure | not) then $job | lit
+  else $doc.jobs[$m.id] as $j
+    | (($j | name_of) // $m.id | [splits("\\$\\{\\{.*?\\}\\}")] | map(lit) | join(".*"))
+      + (if $m.vals != null then " " + ($m.vals | lit) elif ($j | has_matrix) then "( \\(.*\\))?" else "" end)
+      + (if ($j.uses // null) == null then ""
+         elif $m.inner == null then " / .*"
+         else ($j | called($docs)) as $c
+           | (if $c == null or $deep > 10 then [] else ($c | named($m.inner)) end) as $in
+           | " / " + (if ($in | length) == 0 then $m.inner | lit
+                      else "(" + ([$in[] as $i | check_re($docs; $c; $i; $m.inner; $deep + 1)] | join("|")) + ")" end)
+         end)
+  end;
 ($wfs | map({key: (.workflow | bare), value: .doc}) | from_entries) as $docs
+| ([$model[0].jobs[] | select(.pr_started == true) | .workflow | bare] | unique) as $started
 | [$twins[]
    | . as $t
-   | ($docs[$t.workflow | bare] // null) as $doc
-   | $t + {present: ($doc != null and (($doc.jobs // {}) | type) == "object"
-                     and any($doc.jobs | to_entries[]; names_job($t.job)))}]
+   | ($t.workflow | bare) as $wf
+   | ($docs[$wf] // null) as $doc
+   | (if ($doc | type) == "object" then ($doc | named($t.job)) else [] end) as $found
+   | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, never: false, checks: null, many: null}
+           else (if ($started | index([$wf])) == null then "no pull request starts its workflow"
+                elif ($doc | by_pull_request | not) then
+                  "only `pull_request_target` starts its workflow, and such a run usually checks out the base branch, so its pass says nothing about this change"
+                else ($doc | filter_stops($changed; $base))
+                     // (first($found[] | select(.sure and ($doc.jobs[.id] | nameless))
+                               | "its job `\(.id)` is named by an expression alone, so its checks can not be told from the others") // null)
+                     // ([$found[] as $m | job_stops($docs; $doc; $m; 0) | select(. != null)] | .[0]) end) as $why
+             | {present: true, starts: ($why == null), why: $why, never: ($doc | never_starts($changed; $base)),
+                checks: ("^(" + ([$found[] as $m | check_re($docs; $doc; $m; $t.job; 0)] | join("|")) + ")$")}
+               # Open text and an alternative are the two ways check_re lets
+               # one name cover several checks.
+               | .many = (.checks | contains(".*") or contains("|")) end)]
 '
 
 ciaj_model() (
@@ -322,14 +471,17 @@ EOF
         || { echo "ci-argv-jobs: the coverage reader gave no jobs: $(jq -r '.error // "unreadable"' "$out/model.json")" >&2; exit 2; }
 )
 
+# Both take the changed list on stdin: Linux allows one argument 128 KiB, which
+# a change of a few thousand files is past.
 ciaj_jobs() (
-    jq -cn --slurpfile model "$1/model.json" --slurpfile wfs "$1/wfs.jsonl" \
-        --argjson targets "$2" --argjson changed "$3" --arg base "$4" "$CIAJ_JOBS_JQ" \
+    printf '%s\n' "$3" | jq -cn --slurpfile model "$1/model.json" --slurpfile wfs "$1/wfs.jsonl" \
+        --argjson targets "$2" --arg base "$4" 'input as $changed | '"$CIAJ_JOBS_JQ" \
         || { echo "ci-argv-jobs: the job lookup failed" >&2; exit 2; }
 )
 
 ciaj_twins() (
-    jq -cn --slurpfile wfs "$1/wfs.jsonl" --argjson twins "$2" "$CIAJ_TWINS_JQ" \
+    printf '%s\n' "$3" | jq -cn --slurpfile model "$1/model.json" --slurpfile wfs "$1/wfs.jsonl" \
+        --argjson twins "$2" --arg base "$4" 'input as $changed | '"$CIAJ_TWINS_JQ" \
         || { echo "ci-argv-jobs: the twin check failed" >&2; exit 2; }
 )
 
@@ -342,8 +494,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
                ciaj_model "$2" "$3" "$4" "$5"; exit $? ;;
         jobs) [ $# -eq 5 ] || { echo "usage: ci-argv-jobs.sh jobs <out dir> <targets json> <changed json> <default branch>" >&2; exit 2; }
               ciaj_jobs "$2" "$3" "$4" "$5"; exit $? ;;
-        twins) [ $# -eq 3 ] || { echo "usage: ci-argv-jobs.sh twins <out dir> <twins json>" >&2; exit 2; }
-               ciaj_twins "$2" "$3"; exit $? ;;
+        twins) [ $# -eq 5 ] || { echo "usage: ci-argv-jobs.sh twins <out dir> <twins json> <changed json> <default branch>" >&2; exit 2; }
+               ciaj_twins "$2" "$3" "$4" "$5"; exit $? ;;
         *) echo "usage: ci-argv-jobs.sh model|jobs|twins ..." >&2; exit 2 ;;
     esac
 fi

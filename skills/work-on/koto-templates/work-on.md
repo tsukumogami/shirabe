@@ -3036,7 +3036,7 @@ states:
           vars.VERIFICATION: auto
           gates.deferral_reason.exit_code: 3
         context_assignments:
-          verification_deferral: "no verification: the repository has no verification map, no pull-request workflow that reaches the change and no test entry point"
+          verification_deferral: "no verification: the repository has no verification map, no pull-request workflow known to reach the change and no test entry point"
       - target: pass_counting
         when:
           vars.VERIFICATION: auto
@@ -3995,8 +3995,8 @@ states:
       # `hosted-ci` (verification_plan resolved it to hosted CI and no twin has
       # gone since) checks the body for the reason verification_deferred
       # recorded (verification_deferral: the twins, no map, or a plan that
-      # could not decide); `none` (no map, no pull-request workflow that
-      # reaches the change, no test entry point) requires the body's
+      # could not decide); `none` (no map, no pull-request workflow known
+      # to reach the change, no test entry point) requires the body's
       # `No verification: <why>` line under either workflow-content setting
       # (check-pr-output.sh --no-verification-record); `local` passes as a
       # local run does; no answer is 2 and holds.
@@ -4268,7 +4268,11 @@ states:
       # green the checks are. pr-checks.sh's fallback is several REST reads in
       # a row, one pass of them took about 28 s on a loaded host, and the
       # not-green path can make up to three (the filter's read, then each
-      # fallback script's own). 180 s covers three at about twice that.
+      # fallback script's own). 180 s covers three at about twice that. With
+      # always_required in the map, ci-relevant.sh first fetches the default
+      # branch, reads its workflows and reads the runs and jobs at the head,
+      # usually a few seconds; GitHub errors tried again can take that past
+      # the limit, and the run then holds, never passes.
       # owned_ci_passing in execute.md carries the same limit.
       #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
       #
@@ -4325,16 +4329,24 @@ states:
         type: command
         command: 'koto context exists "{{SESSION_NAME}}" hosted_of_record; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --settled --session "{{SESSION_NAME}}"'
         timeout: 120
-      # Whether the hosted twins an auto run resolved with are still there.
+      # Whether the hosted twins an auto run resolved with are still there,
+      # and whether each reported at the head and passed.
       # Only an auto run that verification_plan resolved to hosted CI is
       # checked; any other run passes without starting the script past the
       # test. run-verification.sh --twins fetches the default branch and reads
-      # its current map: 0 every started command keeps a twin it resolved
-      # with; 1 one has none, which sends a green run back to local
+      # its current map, then the jobs at the pull request's head
+      # (twin-jobs.sh): 0 every started command keeps a twin it resolved
+      # with, and each job passed; 1 one has none, or nothing at the head has
+      # been able to report its job for ten minutes (a skipped or neutral job
+      # is no report), which sends a green run back to local
       # verification (the run never verified those commands anywhere else);
-      # 2 koto, the fetch or git could not answer, and the green path holds.
-      # A twin that fails is a failing check like any other: ci_passing
-      # holds the run here for a fix.
+      # 2 such a job is still to come, failed or is inside its ten minutes, HEAD
+      # isn't in the pull request (a commit not pushed yet, say), so no job
+      # has seen it, the pull request is ahead of HEAD, so no check that ran
+      # here saw its newer commits, or koto, the fetch, git or GitHub could
+      # not answer, and the green path holds. A twin that fails is a failing
+      # check like any other: ci_passing holds the run here for a fix.
+      #   test: skills/work-on/scripts/twins-reported_test.sh
       hosted_twins:
         type: command
         command: 'test "{{VERIFICATION}}" = auto || exit 0; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --twins --session "{{SESSION_NAME}}"'
@@ -4349,11 +4361,14 @@ states:
       #      not decide) and zero_checks is not recorded yet: back to
       #      verification_plan, writing zero_checks, which --plan reads to
       #      resolve local (the map's commands, or the repository's own test
-      #      entry point) or none, never hosted again, so the edge can't loop
-      #   5  the plan resolved none, or local after zero_checks or on an
-      #      inferred entry point: nothing hosted is coming, and the
+      #      entry point) or none, never hosted again, so the edge can't loop.
+      #      Also a plan as under 5 made for another head: what it decided
+      #      never saw this one, and the new plan records it
+      #   5  the plan resolved none, or local after zero_checks, on an
+      #      inferred entry point or because this change doesn't start the
+      #      job a map row names, at this head: nothing hosted is coming, and the
       #      verification the run had is the record, so on to
-      #      ci_pass_counting
+      #      ci_pass_counting. Not when it skipped a sign-off check here: 0
       #   0  anything else: checks exist, the window is still open, another
       #      resolution, or a read that failed (said on stderr). The gate
       #      turns every answer but 3 and 5 into 0, so the evidence edges
@@ -4385,10 +4400,11 @@ states:
           gates.hosted_settled.exit_code: 0
           gates.hosted_twins.exit_code: 0
       # Green CI on a run that resolved to hosted CI, but a twin it resolved
-      # with is gone from the default branch's map: the commands it covered
-      # ran nowhere, so the run verifies locally. The key it writes makes
-      # every later verification_plan resolve to local and turns
-      # hosted_twins and the deferral record gate off for the run.
+      # with is gone from the default branch's map, or its job never reported
+      # at the head: the commands it covered ran nowhere, so the run
+      # verifies locally. The key it writes makes every later
+      # verification_plan resolve to local and turns hosted_twins and the
+      # deferral record gate off for the run.
       - target: verification_ready
         when:
           gates.ci_passing.exit_code: 0
@@ -4397,7 +4413,7 @@ states:
           gates.hosted_settled.exit_code: 0
           gates.hosted_twins.exit_code: 1
         context_assignments:
-          verification_twin_gone: "a hosted twin this run resolved with is gone from the default branch's verification map or workflows; it verifies locally"
+          verification_twin_gone: "a hosted twin this run resolved with is gone from the default branch's verification map or workflows, or its job never reported at the head; it verifies locally"
       # Green CI with a hosted-of-record record that isn't settled goes to the
       # read. It returns here once the pull request is ready, so the legs that
       # run only on a ready pull request are waited for like any other check.
@@ -4430,7 +4446,9 @@ states:
       # verification_plan with zero_checks written, and verifies there: the
       # map's commands or the repository's own test entry point run here, or
       # nothing does and the pull request says so. The key is never removed,
-      # so the plan can't resolve hosted again and the edge fires once.
+      # so the plan can't resolve hosted again. One that verified here, or
+      # that nothing verified, at another head goes back the same way, once
+      # per head.
       - target: verification_plan
         when:
           gates.ci_passing.exit_code: 1
@@ -4438,9 +4456,11 @@ states:
           gates.zero_checks_route.exit_code: 3
         context_assignments:
           zero_checks: "the head got no hosted checks after the start window"
-      # One that verified here, or that nothing verifies, expects no hosted
+      # One that verified this head here, or whose plan at this head found
+      # nothing to verify it, expects no hosted
       # check: the verification it had is the record, and the run goes on as
-      # green CI would, through the leak gate.
+      # green CI would, through the leak gate. One that skipped a sign-off
+      # check here answers 0 and waits.
       - target: ci_pass_counting
         when:
           gates.ci_passing.exit_code: 1
@@ -5952,7 +5972,9 @@ run has `VERIFICATION=auto`, the default, and the `verification_route_plan` gate
   `verification_deferred` with the reason `hosted twins cover every selected
   command`, and the pull request's hosted CI is its build of record. A repository
   with no verification map, or one that selects nothing for the change, resolves
-  here too when a pull-request workflow at the merge-base reaches the change.
+  here too when a pull-request workflow at the merge-base reaches the change (one
+  only `pull_request_target` starts doesn't count, nor one whose trigger the plan
+  can't parse).
 - **Something runs here** (exit 1) otherwise: the run goes to `verification_ready`,
   and on your go to `verification`. When the plan resolves local, it runs the map's selection here. When it resolves
   hosted-ci with some commands placed `local_only`, it starts only those, and the
@@ -6714,12 +6736,12 @@ deferral in Part 2, under a `Verification` heading, with the three lines
 hosted CI is the build of record for this change.
 
 A run whose plan resolved none (`run-verification.sh --resolved` prints `none`
-for this session: no verification map, no pull-request workflow that reaches
-the change, no test entry point) verified nothing, and the body says
+for this session: no verification map, no pull-request workflow known to
+reach the change, no test entry point) verified nothing, and the body says
 so under either setting, on a line of its own in the Verification section:
 
 ```text
-No verification: the repository has no verification map, no pull-request workflow that reaches this change, and no test entry point.
+No verification: the repository has no verification map, no pull-request workflow known to reach this change, and no test entry point.
 ```
 
 Any wording after `No verification: ` will do if it says why. The
@@ -6853,10 +6875,27 @@ when it first found no checks at this head and, 10 minutes after that, routes
 the run. A run its plan sent to hosted CI goes back to `verification_plan` with
 `zero_checks` written, and verifies there: the map's commands, or the
 repository's own test entry point, run here, or nothing does and the pull
-request says so. A run that already verified here, or that nothing verifies,
-goes on to `ci_pass_counting`, since no hosted check is coming. Until then tick
-again; don't submit `failing_unresolvable` for a head with no checks. When the
-run comes back to `pr_creation` with its pull request open, edit that pull
+request says so. A run whose plan was made for another head goes back the same
+way, whether it verified here or nothing verified it, since nothing has checked
+this one. A run goes on to `ci_pass_counting` when its plan at this head found
+nothing to verify it, or when it verified this head here after that return,
+through an entry point or because the change doesn't start the job a map row
+names: no hosted check is coming. It doesn't go on when a sign-off check was
+skipped here, since nothing ran that check.
+
+Any other run waits here for its hosted checks: tick again. The wait ends when
+the pull request has had no checks for 10 minutes and the gate still answers 0.
+Count only reads you could make: each one in those 10 minutes has to answer
+`no checks reported`. A read that failed says nothing about the checks, so the
+10 minutes start again at the next one that answers. Then submit
+`ci_outcome: failing_unresolvable` with a rationale saying that no hosted check
+was reported on the head and since when, and what ran here. Say the checks
+passed here only when `verification_results.json` is for this head and every
+command in it passed. If one was skipped (`skipped-no-signoff`), didn't pass or
+didn't run, or there is no result for this head, name that instead. The run stops
+and the pull request stays open for a person to judge.
+
+When the run comes back to `pr_creation` with its pull request open, edit that pull
 request's body (`gh pr edit --body-file`) so its Verification section says what
 verified the change; never open a second one.
 
@@ -6886,7 +6925,11 @@ unreadable check, since a person who can see it, or a token that can read
 checks, is what settles it. Never strip or swap the token to read checks.
 
 While checks are still running the state holds on `ci_passing`; tick again once
-they finish. If the gate fails, fix what you can, push, and submit
+they finish. If the gate fails, fix what you can. Before you push, run again here
+every check the change now selects that no hosted job covers (the repository's test
+entry point, without a map or with one that selects nothing), whatever
+`verification_plan` resolved to: a check that ran here counts only for the commit it
+ran on, and no gate can tell that it didn't see the fix. Then push and submit
 `ci_outcome: failing_fixed`: the run comes back to this state, and the gates
 re-check CI on the new push.
 If unresolvable, submit `ci_outcome: failing_unresolvable` with rationale.
@@ -6912,13 +6955,23 @@ run with no record passes the gate without running anything.
 A run whose `verification_plan` resolved to hosted CI (`VERIFICATION=auto`) has one
 more gate on its green edge, `hosted_twins` (`run-verification.sh --twins`). It
 fetches the default branch and re-reads the twins the run resolved with from the
-current map. When each started command still has one, the green edge holds as
-usual. When one is gone, green CI no longer covers that command, and koto sends
-the run back to `verification` to verify locally, writing
-`verification_twin_gone` so the run stays local from then on. It comes back here
-through finalization and `pr_creation`: edit the body's Verification section so it
-no longer says hosted CI is the build of record. When the fetch or koto fails
-(exit 2) the green path holds; tick again. A failing twin is a failing check like
+current map, then reads each twin's job at the pull request's head. When each
+started command still has one and its job passed, the green edge opens as
+usual. When one is gone, or nothing at the head has been able to report its job
+for ten minutes (a skipped or neutral job doesn't count as a report), green CI
+doesn't cover that command, and koto sends the run back to `verification` to
+verify locally, writing `verification_twin_gone` so the run stays local from then
+on. It comes back here through finalization and `pr_creation`: edit the body's Verification section so it
+no longer says hosted CI is the build of record. While such a job is still to
+come, or when the fetch, koto or GitHub can't be read (exit 2), the green path
+holds; tick again. It holds too while your HEAD isn't in the pull request, since
+no job has seen that commit, and while the pull request has commits you don't,
+since no check that ran here saw them. stderr says which. Push your commit; or,
+when the pull request's branch moved without you (a push, a rebase or a
+force-push), move your branch to its head. Either way, and after a fix you push
+here too, a check that ran here counts only for the commit it ran on: before you
+tick, run again every check the change now selects that no hosted job covers,
+since the gate can't tell whether you did. A failing twin is a failing check like
 any other, fixed here with `ci_outcome: failing_fixed`.
 
 ## hosted_record
