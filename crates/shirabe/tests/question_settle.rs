@@ -1203,7 +1203,7 @@ fn a_refusal_on_an_anchor_says_the_raiser_acts_once_it_stopped_with_no_takeover(
     // the anchor is told that the raiser withdraws the question, and that a
     // question raised again needs --to: its default is that same anchor.
     let acts = format!(
-        "If anchor-h1 has stopped (koto status anchor-h1-closed then finds a session) and no session took it over, nobody there will answer it: its raiser w2, or a session that continues it, withdraws it (shirabe question withdraw {Q} --in w2 --reason <why>) and, if it still needs an answer, raises it again with --to naming the session that does its work now, else the one that dispatched it (koto session origin anchor-h1), else person:owner. "
+        "If anchor-h1 has stopped (koto status anchor-h1-closed then finds a session) and no session took it over, nobody there will answer it: its raiser w2, or a session that continues it, withdraws it (shirabe question withdraw {Q} --in w2 --reason <why>) and, if it still needs an answer, raises it again with --to naming the session that dispatched anchor-h1 (koto session origin anchor-h1), or person:owner when none did. "
     );
     for kind in ["anchor", "session"] {
         for session in ["w2", "manager2", "unrelated"] {

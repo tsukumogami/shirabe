@@ -61,7 +61,9 @@
 #     refused on that one's ground. A run that took over an anchor is told to
 #     pass the question up in the anchor's name, which koto takes. For a
 #     recipient typed as a session, koto refuses that run's own name, as it
-#     refuses the name of an unrelated run
+#     refuses the name of an unrelated run. When an anchor has stopped and
+#     nothing took it over, the raiser is told to withdraw the question, koto
+#     takes that, and raising it again without --to names the same anchor
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -995,6 +997,54 @@ if [ "$RC" -eq 0 ] && jq -e '.moot == true' "$T/settle.out" >/dev/null; then
     pass "koto takes the moot close the refusal names, in the anchor's name"
 else
     fail "the moot close in the anchor's name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# With no ground on it, koto decides whose name a settle may carry.
+content "$T/g.json" "store plain" "Which store, with no ground?"
+raise deck "$T/g.json" --attempt "$(attempt deck)"
+PLAIN=$(jq -r '.identity' "$T/raise.out")
+settled "$PLAIN" helm2
+if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/settle.out" >/dev/null; then
+    pass "koto refuses a settle in the name of the run that took the anchor over"
+else
+    fail "helm2's settle in its own name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+settled "$PLAIN" anchor-qct
+if [ "$RC" -eq 0 ]; then
+    pass "koto takes the same settle in the anchor's name"
+else
+    fail "the settle in the anchor's name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# An anchor that has stopped, with nothing that took it over.
+koto session anchor open --harness-session qct3 --source startup --observed-key k-qct3 >"$T/anchor.out" 2>&1 \
+    || fail "koto session anchor open: $(cat "$T/anchor.out")"
+start raft --dispatched-by anchor-qct3
+a=$(grounded raft changes-scope)
+content "$T/g.json" "store raft" "Which store, asked of an anchor that stops?"
+raise raft "$T/g.json" --attempt "$a"
+STOPPED=$(jq -r '.identity' "$T/raise.out")
+CLOSED=$(koto session anchor close --key k-qct3 --harness-session qct3 2>&1)
+settled "$STOPPED" raft
+if [ "$CLOSED" = "closed=1" ] && holds changes-scope "raft:$a" \
+    && jq -e --arg w "shirabe question withdraw $STOPPED --in raft --reason" \
+        '.error.message | contains("If anchor-qct3 has stopped (koto status anchor-qct3-closed then finds a session) and no session took it over") and contains($w)' "$T/settle.out" >/dev/null; then
+    pass "the raiser is told to withdraw a question whose anchor stopped with no takeover"
+else
+    fail "raft's settle after [$CLOSED] exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+"$SHIRABE" question withdraw "$STOPPED" --in raft --reason "its anchor stopped" >"$T/withdraw.out" 2>"$T/withdraw.err"
+RC=$?
+if [ "$RC" -eq 0 ] && jq -e '.outcome == "withdrawn"' "$T/withdraw.out" >/dev/null; then
+    pass "koto takes the raiser's withdrawal once the anchor has stopped"
+else
+    fail "raft's withdrawal exited $RC: $(cat "$T/withdraw.out" "$T/withdraw.err")"
+fi
+raise raft "$T/g.json" --attempt "$(attempt raft)"
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.recipient' "$T/raise.out")" = "session:anchor-qct3" ]; then
+    pass "raised again with no --to, the question goes back to the stopped anchor"
+else
+    fail "raft's second raise exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

@@ -708,8 +708,8 @@ PROCEDURE="$REPO/references/question-procedure.md"
 RETURN_REASON=$(sed -n 's/^ *--reason "\(A session returned .*\)"$/\1/p' "$PROCEDURE")
 case "$RETURN_REASON" in
     *$'\n'*|'') fail "the procedure holds one fixed reason for a returned question: [$RETURN_REASON]"; finish ;;
-    *"The owner gave no answer."*) pass "the procedure's one fixed reason says the owner gave no answer" ;;
-    *) fail "the procedure's fixed reason doesn't say the owner gave no answer: $RETURN_REASON" ;;
+    *"This withdrawal records no answer from the owner."*) pass "the procedure's one fixed reason says it records no answer from the owner" ;;
+    *) fail "the procedure's fixed reason doesn't say it records no answer from the owner: $RETURN_REASON" ;;
 esac
 grep -qF 'shirabe question withdraw <identity> --in <its own session> \' "$PROCEDURE" \
     && pass "the procedure's return is the raiser's own withdrawal" || fail "the procedure doesn't name the raiser's withdrawal"

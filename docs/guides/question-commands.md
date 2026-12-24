@@ -1069,14 +1069,33 @@ shirabe question pass-up <identity> --in <anchor> --ground <ground> --attempt <a
 ```
 
 In a session that reads as unattended, the attempt also needs `--undo` and
-`--undo-reason`. koto may list the anchor as `anchor:<name>` or as
-`session:anchor-<id>`.
+`--undo-reason`, and with `--undo cheap` a `--ground` too. koto may list the
+anchor as `anchor:<name>` or as `session:anchor-<id>`.
 
 The refusal says who may act, and puts the anchor in its pass-up and its moot
 close. Any other session leaves the question where it is. Nothing checks this,
 so the session has to. For the same reason the refusal carries no
 `moot_command` unless the caller is the anchor itself: the close is only in the
 message, with who may run it.
+
+When the anchor has stopped and no session took it over, nobody is left to act
+in its name, and the raiser acts instead. The raiser, or a session that
+continues it, withdraws the question. If it still needs an answer, the raiser
+records a new attempt and raises it again with `--to`. Without `--to` it would
+go back to the stopped anchor, which koto still gives as the raiser's
+dispatcher. The refusal says this to every caller but the anchor itself.
+
+koto shows what the raiser needs:
+
+- Whether the anchor has stopped: `koto status <anchor>-closed` finds a session
+  once it was closed. `pending`'s `addressee_standing` alone doesn't settle it.
+- Whether a session took it over: `koto session workflows --harness-session
+  <id>` lists the runs the anchor held, the id being the anchor's name without
+  `anchor-`, and `koto session chain <run>` lists the runs that continue one of
+  them, the newest marked `newest`. When another run does, it does the stopped
+  session's work now, and it acts on the question with `--in <anchor>`.
+- Whom `--to` names when none does: the session that dispatched the anchor
+  (`koto session origin <anchor>`), or `person:owner` when none did.
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to
@@ -1142,9 +1161,10 @@ under the new name either; the refusal says which. The question stays open: the
 session it waits on, or one that continues it, passes it up, and any other
 session leaves it there. Don't pass it up on `outside-scope`, which reserves
 nothing. For a question that waits on an anchor, the run that took the anchor
-over, or that it drives, passes it up with `--in <anchor>`. Running out of the
-read budget stops the settle too: nothing is settled on the entries read by
-then.
+over, or that it drives, passes it up with `--in <anchor>`, and when the anchor
+has stopped and no session took it over, the raiser withdraws it. Running out
+of the read budget stops the settle too: nothing is settled on the entries read
+by then.
 
 The limits: only a ground koto lists for the question can be found.
 

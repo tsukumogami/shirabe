@@ -229,12 +229,17 @@ answers it nor passes it up: it returns it. Until a command does this:
 
    ```bash
    shirabe question withdraw <identity> --in <its own session> \
-       --reason "A session returned this as the lane's own decision, and the manager decides it. The owner gave no answer."
+       --reason "A session returned this as the lane's own decision, and the manager decides it. This withdrawal records no answer from the owner."
    ```
 
 3. When a worker raised it, the manager tells the worker to withdraw it,
    records its own decision (`shirabe question attempt --result decided`) and
    sends that decision to the worker.
+
+When the session that raised the question is gone, a session that continues it
+withdraws it in its own name. When none does, the director still sends the
+message in step 1 of this list, and the question stays open until it can be
+closed as the end of step 5 of the procedure says.
 
 Only the six decisions are returned. A person's matter never is, even when the
 question is about a merge. When a reserved ground is true of it, or you're
@@ -265,14 +270,15 @@ one of these:
   ground.
 
 A manager whose `settle` is refused over such a ground tells the raiser to
-correct it. When the manager raised the question itself, it withdraws it as in
-step 1 and records its own decision (`shirabe question attempt --result
-decided`). If the decision is outside its own brief, it follows steps 2 and 3
-instead, raising the question again to its director.
+correct it. When the manager raised the question itself, it withdraws it as
+step 1 of the route below says and records its own decision (`shirabe question
+attempt --result decided`). If the decision is outside its own brief, it
+withdraws the question the same way, then takes steps 2 and 3 of that route
+instead of deciding, raising the question again to its director.
 
 In an unattended run, a choice outside the raiser's own brief that is cheap to
-undo can't take this route, since the attempt in step 2 would be refused. The
-raiser withdraws nothing and does as for a refused command, below.
+undo can't take this route, since the attempt in its step 2 would be refused.
+The raiser withdraws nothing and does as for a refused command, below.
 
 The route, all of it run by the raiser:
 
@@ -281,7 +287,7 @@ The route, all of it run by the raiser:
    costly` when that is true. The old attempt can't be used again, since it
    carries its ground. In an unattended run, a choice inside the
    raiser's own brief that is cheap to undo is decided provisionally instead
-   (step 1), and the route ends here.
+   (step 1 of the procedure), and the route ends here.
 3. Raise the question again to the manager on the new attempt. Give
    `outside-scope` as the content's `ground` when the decision really is
    outside the raiser's own brief.
@@ -307,8 +313,15 @@ A question stays open for now, and goes to no person, when all of these hold:
 
 - it is wholly inside the manager's lane;
 - `changes-scope` is its only reserved ground, and no other is true of it;
-- its raiser can't raise it again, or `settle` was refused because koto
-  records no takeover by this manager.
+- its raiser can't raise it again, or koto refused the manager's `settle`
+  because it records no takeover by this manager.
+
+The second refusal is koto's own: exit 4, saying the session isn't the
+question's addressee. It isn't the refusal over the ground (exit 1, field
+`ground`), which comes first and says nothing about a takeover. When the
+question waits on an anchor, a manager that took the anchor over runs `settle`
+with `--in <anchor>` before deciding that koto records no takeover, since koto
+can refuse the run's own name there even after one.
 
 A dispatched manager reports it to its director by message and records no
 undecided attempt at it. A manager no session dispatched sends it to nobody.
@@ -381,6 +394,25 @@ else. `--ground` is one of the four grounds above (`contradicts-answer`,
 the question is only outside the session's brief: that ground passes up only
 to a coordinator, since a question merely outside the brief is not the
 owner's.
+
+When the question waits on an anchor, `<session>` is that anchor in both
+commands: the attempt and the pass-up are made in the anchor's name, by the
+session that took the anchor over or the run it drives. Give `--in` the name
+the question is listed under, `waiting_on` in `shirabe question pending`
+without its `session:` or `anchor:`. koto takes that name in both forms, can
+refuse the run's own, and a pass-up takes only an attempt recorded by the
+session it names.
+
+When that anchor has stopped and no session took it over, nobody is left to
+act in its name, so the question's raiser acts, or a session that continues
+the raiser. It withdraws the question (step 5) and, if an answer is still
+needed, records a new attempt and raises it again with `--to`, naming the
+session that dispatched the anchor (`koto session origin <anchor>`), or
+`person:owner` when none did. Left off, `--to` defaults to the stopped anchor
+again. `docs/guides/question-commands.md`, under `shirabe question settle`, has
+the commands that show whether the anchor stopped and whether another run took
+its work over. Step 3 still says whose question it is. When the raiser is gone too,
+`/shirabe:pending`, step 2, says who else may close it.
 
 ### 5. Present it only while the person is there, or leave it waiting
 

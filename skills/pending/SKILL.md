@@ -159,8 +159,9 @@ shirabe question pass-up <identity> --in <session> --ground <ground> --attempt <
 
 When the person has ruled one of them moot, close it choosing no option,
 quoting their ruling as they gave it. This holds even where `settle` was
-refused for a ground that reserves the question for the owner, and that
-refusal's `moot_command` names it:
+refused for a ground that reserves the question for the owner. That refusal
+names the command, in `moot_command` or, when the question waits on an anchor
+and `--in` wasn't that anchor, only in its message:
 
 ```bash
 shirabe question settle <identity> --in <session> --moot --owner-note "<the person's ruling>" --reason <why>

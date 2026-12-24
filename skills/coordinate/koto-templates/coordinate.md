@@ -5119,7 +5119,9 @@ alternatives, each with its explanation.
   raiser's session and the question's id, as `koto decisions history
   <identity>` shows them; in an unattended run add `--undo costly
   --undo-reason <what undoing would take>`) and pass the `id` it prints as
-  `--attempt`. The worker's own attempt doesn't count for you. A need takes
+  `--attempt`. The worker's own attempt doesn't count for you. For a question
+  that waits on an anchor, both go in the anchor's name instead
+  (`references/question-procedure.md`, step 4). A need takes
   no attempt. An entry with no identity (a report line that named none, or
   your own raise) can't be passed up until you raise it yourself: write its
   content file, run `shirabe question raise --in {{SESSION_NAME}} --content

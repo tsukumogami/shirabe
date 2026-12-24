@@ -755,7 +755,7 @@ fn read_moved(due: &[Entry], shown: &[Result<Value, Refused>]) -> Vec<Moved> {
 /// another settle, even when what failed may pass: koto stops listing the
 /// entries of a run that was removed, so a second one could go past a ground.
 /// Only a read that ran out of time leaves it out, since it has its own retry.
-const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>. Any other session leaves it there";
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>; when that anchor has stopped and no session took it over, the raiser withdraws it. Any other session leaves it there";
 
 /// A ground that reserves `h`'s question for the owner: the `ground: <g>`
 /// part of the reason of an attempt tied to the question or of a pass-up of
@@ -1125,8 +1125,19 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             let leave = addressee.starts_with("person:") || (i.session == raiser && !waits_on_it);
             let anchor = anchor_in(&addressee).filter(|_| !waits_on_it);
             let acts_as = anchor.unwrap_or(i.session);
+            // A stopped anchor that nothing took over leaves no session to act
+            // in its name. koto still takes the raiser's withdrawal then. A
+            // question raised again needs --to, since the raiser's own
+            // dispatcher is that same anchor. An anchor that raised the
+            // question itself has no other session to name.
+            let stopped = match anchor_in(&addressee) {
+                Some(a) if !waits_on_it && a != raiser => format!(". If {a} has stopped (koto status {a}-closed then finds a session) and no session took it over, nobody there will answer it: its raiser {raiser}, or a session that continues it, withdraws it (shirabe question withdraw {identity} --in {raiser} --reason <why>) and, if it still needs an answer, raises it again with --to naming the session that dispatched {a} (koto session origin {a}), or person:owner when none did"),
+                _ => String::new(),
+            };
             let next = if leave {
-                format!("It already waits on {addressee}: leave it there until it is answered")
+                format!(
+                    "It already waits on {addressee}: leave it there until it is answered{stopped}"
+                )
             } else {
                 let holds = match anchor {
                     _ if waits_on_it => String::new(),
@@ -1143,7 +1154,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
                     }
                     None => "<its own undecided attempt>".to_string(),
                 };
-                format!("{holds}Pass it up (shirabe question pass-up {identity} --in {acts_as} --ground {ground} --attempt {attempt})")
+                format!("{holds}Pass it up (shirabe question pass-up {identity} --in {acts_as} --ground {ground} --attempt {attempt}){stopped}")
             };
             let moot = (!leave && acts_as != raiser).then(|| moot_command(identity, acts_as));
             let close = match (&moot, anchor) {
