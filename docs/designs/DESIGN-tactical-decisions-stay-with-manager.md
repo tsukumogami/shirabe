@@ -624,8 +624,11 @@ is refused without `asks`. One that asks for one of the six and states only a cr
 is refused, since a credential is requested on its own. A merge asked of a person is
 refused by `raise` without `checks`. `pass-up` accepts it, and it's shown as "checks not
 read". The prompt and the listings show the declared matter and what it states. An entry
-of `question pending` holds the declaration under one field, `declares`, since a need's
-entry already has an `asks` with another meaning.
+of `question pending` holds what the question's own content declares in one object,
+`declares`, since a need's entry already has an `asks` with another meaning. A pass-up
+that declares something different doesn't change `declares`: it's listed beside it in
+`passed_up_declares`, a list whose entries each name the session that passed the
+question up. The entry's `passed_up` stays the true or false it is today.
 
 `pass-up` takes `--asks`, `--matter`, `--states`, `--refusal`, `--checks` and
 `--stuck-ground`, because it can't edit stored content. It always writes them as one

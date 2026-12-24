@@ -1136,8 +1136,10 @@ known by.
   with none of them is accepted as before, and so is a `raise` with no `asks`: this issue
   refuses nothing that is accepted today, apart from a value outside the listed ones.
 - [ ] Once the content or any pass-up declares one of the six, a later `none` or a
-  missing `--asks` doesn't remove it. Where they declare different matters, the listing
-  shows each under `declares`.
+  missing `--asks` doesn't remove it. In the listing, `declares` stays one object that
+  holds what the question's own content declares. A pass-up with a different declaration
+  is added beside it in `passed_up_declares`, a list whose entries each name the session
+  that passed the question up. `passed_up` stays true or false as today.
 - [ ] `need-raise.sh` fills in a denied step's declaration from what `need-check.sh`
   already verified. The number of commands it takes to reach the person is the same as on
   `main` before the change. (AC19)
