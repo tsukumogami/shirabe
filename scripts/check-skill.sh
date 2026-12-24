@@ -13,11 +13,13 @@
 #   1. checks koto, python3 and git are on PATH, naming each one that is
 #      missing (exit 2);
 #   2. runs `shirabe validate` once over the skill's Markdown outside evals/
-#      and koto-templates/, with the branch's own shirabe where the tree can
-#      give one (SHIRABE_BIN, the tree's fresh target/release build, or a
-#      build of it) and the installed one otherwise, naming which (exit 2
-#      when there is none); a validator exit 4 (a file it left unchecked) is
-#      shown as a notice and doesn't fail the gate;
+#      and koto-templates/, naming the shirabe it used: SHIRABE_BIN, else, in a
+#      tree that is shirabe's source, the one the tree builds, wherever cargo
+#      puts it. When that build can't be had the run stops (exit 2); it never
+#      uses the installed release there. Any other tree uses the installed one
+#      (exit 2 when there is none). A validator exit 4 (a file it left
+#      unchecked) is shown as a notice and doesn't fail the gate. The step runs
+#      under the gh guard ("The gh guard" below);
 #   3. runs `koto template compile` on each koto-templates/*.md that is not a
 #      *.mermaid.md;
 #   4. runs each scripts/*_test.sh with `bash`, from the repository root, the
@@ -36,9 +38,7 @@
 #      keep on their hand-offs to it. Each failing case is its own failure,
 #      `script case: <skill> <id> <name>`, with the runner's reason under it.
 #      A runner that is missing or exits with anything but 0 or 1 (an
-#      evals.json it can't parse, or a tree whose shirabe build failed,
-#      which the runner refuses rather than run the installed one) fails the
-#      check closed;
+#      evals.json it can't parse, say) fails the check closed;
 #   7. runs scripts/check-pipe-readers.sh over the skill's directory, which
 #      refuses a printf, echo or cat piped into grep -q or head;
 #   8. runs scripts/check-mktemp-guards.sh over the skill's directory, which
@@ -189,6 +189,14 @@
 # suite with `bash`. Either way the suite starts through the suite runner
 # library's suite_run_direct, with SIGINT and SIGQUIT at their defaults.
 #
+# The gh guard (scripts/lib/suite-run.sh, "The gh guard"). Each suite, the
+# validate step and the script cases start with the GitHub tokens unset and a
+# `gh` first on PATH that records its arguments and refuses. A recorded call
+# fails that suite or step whatever its exit status, naming the call: a program
+# can take the refusal as "not signed in" and carry on. The validate step puts
+# the tree's scripts/lib/stand-in-gh in front, when the tree has one, since a
+# roadmap or plan can need a GitHub read.
+#
 # Environment:
 #   CHECK_SKILL_JOBS   How many of the skill's suites, and then of its script
 #                      cases, run at once, 1 to 99: one number for both. 1
@@ -329,6 +337,8 @@ unset GITHUB_STEP_SUMMARY
 # its own launcher (cost order, the JSON summary, the stop report).
 # shellcheck source=scripts/lib/suite-run.sh
 . "$SCRIPT_DIR/lib/suite-run.sh"
+# shellcheck source=scripts/lib/tree-shirabe.sh
+. "$SCRIPT_DIR/lib/tree-shirabe.sh"
 # The base --changed diffs against in a fix round (see the header). Taken here
 # and unset for the same reason: a suite that runs this script on a fixture
 # repository must diff against that repository's merge-base.
@@ -733,6 +743,14 @@ fail() {
 # Show the tail of a failed command's output, so the failure reads on its own.
 show_log() {
     sed -e 's/^/    /' "${1:-$LOG}" | tail -n 60
+}
+
+# fail_on_gh_calls <guard directory> <step>: fail the step when the gh guard
+# recorded a call, listing the calls.
+fail_on_gh_calls() {
+    [ -s "$1/calls" ] || return 0
+    suite_run_gh_calls "$1" | sed 's/^/    /'
+    fail "$2 reached the real gh (calls above); give it a stand-in (the gh guard, scripts/lib/suite-run.sh)"
 }
 
 # load1: the host's 1-minute load average (Linux /proc/loadavg, or macOS
@@ -1424,41 +1442,33 @@ if run_part suites && [ "${#suites[@]}" -gt 0 ]; then
     read_suite_runner
 fi
 
-# The shirabe that validates (shirabe#860): the branch's own wherever the
-# tree can give one, so a format newer than the installed release (a PLAN
-# schema, say) is judged by the code that ships with it rather than failing
-# on content that is correct. In order:
-#   1. SHIRABE_BIN, when set to an executable (CI builds the branch's);
-#   2. the tree's target/release/shirabe, when nothing under crates/ and no
-#      Cargo.toml or Cargo.lock is newer than it;
-#   3. a build of it (cargo build --release --locked -p shirabe), once, when
-#      the tree is shirabe's source and cargo is on PATH;
-#   4. the installed shirabe on PATH.
-# The run says which it used. A binary from 1 to 3 is also exported as
-# SHIRABE_BIN, which the suites that run shirabe read.
+# The shirabe that validates (shirabe#860): the branch's own in a tree that is
+# shirabe's source, so a format newer than the installed release (a PLAN
+# schema, say) is judged by the code that ships with it, and code that doesn't
+# compile isn't judged by the last release. In order:
+#   1. SHIRABE_BIN, when set to an executable;
+#   2. in a tree that is shirabe's source, the shirabe it builds, found where
+#      cargo put it (scripts/lib/tree-shirabe.sh). When it can't be had, the run
+#      stops (shirabe#3058);
+#   3. in any other tree, the installed shirabe on PATH.
+# The run says which it used. A binary from 1 or 2 is also exported as
+# SHIRABE_BIN, which the suites and the script cases that run shirabe read.
+# Returns 1 when the tree isn't shirabe's source.
 resolve_shirabe() {
-    local bin="target/release/shirabe" newer
     if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
         VALIDATOR=$SHIRABE_BIN VALIDATOR_FROM="SHIRABE_BIN"
         return 0
     fi
     [ -f crates/shirabe/Cargo.toml ] || return 1
-    if [ -x "$bin" ]; then
-        newer=$(find crates Cargo.toml Cargo.lock -newer "$bin" -type f 2>/dev/null)
-        if [ -z "$newer" ]; then
-            VALIDATOR="$ROOT/$bin" VALIDATOR_FROM="the tree's build"
-            return 0
-        fi
+    ! command -v cargo >/dev/null \
+        || echo "check-skill: building shirabe from the tree, unless its build is current (cargo build --release --locked -p shirabe)"
+    if ! tree_shirabe "$ROOT" 2>"$LOG"; then
+        show_log
+        echo "check-skill: no shirabe from this tree: $TREE_SHIRABE_WHY. This tree is shirabe's source, so the installed release is not used in its place; fix the build, or set SHIRABE_BIN to a build of this tree" >&2
+        exit 2
     fi
-    command -v cargo >/dev/null || return 1
-    echo "check-skill: building shirabe from the tree (cargo build --release --locked -p shirabe)"
-    if cargo build --release --locked -p shirabe >"$LOG" 2>&1 && [ -x "$bin" ]; then
-        VALIDATOR="$ROOT/$bin" VALIDATOR_FROM="a build of the tree"
-        return 0
-    fi
-    show_log
-    echo "check-skill: the build failed; falling back to the installed shirabe"
-    return 1
+    VALIDATOR=$TREE_SHIRABE_BIN VALIDATOR_FROM="a build of the tree"
+    [ "$TREE_SHIRABE_FRESH" = 0 ] || VALIDATOR_FROM="the tree's build"
 }
 VALIDATOR="" VALIDATOR_FROM=""
 if resolve_shirabe; then
@@ -1466,7 +1476,7 @@ if resolve_shirabe; then
 elif command -v shirabe >/dev/null; then
     VALIDATOR=$(command -v shirabe) VALIDATOR_FROM="the installed release"
 else
-    echo "check-skill: required tool(s) not on PATH: shirabe (and the tree builds none)" >&2
+    echo "check-skill: required tool(s) not on PATH: shirabe (and this tree isn't its source)" >&2
     exit 2
 fi
 echo "check-skill: validating with $VALIDATOR ($VALIDATOR_FROM)"
@@ -1492,7 +1502,11 @@ if [ ${#md_files[@]} -eq 0 ]; then
     echo "shirabe validate: no Markdown outside evals/ and koto-templates/"
 else
     validate_rc=0
-    "$VALIDATOR" validate "${md_files[@]}" >"$LOG" 2>&1 || validate_rc=$?
+    (
+        suite_run_gh_guard "$RUNS/validate.gh" || exit 1
+        [ ! -x "$ROOT/scripts/lib/stand-in-gh/gh" ] || PATH="$ROOT/scripts/lib/stand-in-gh:$PATH"
+        "$VALIDATOR" validate "${md_files[@]}"
+    ) >"$LOG" 2>&1 || validate_rc=$?
     case $validate_rc in
         0) echo "ok: shirabe validate (${#md_files[@]} files)" ;;
         4)
@@ -1504,6 +1518,7 @@ else
             fail "shirabe validate rejected the skill's Markdown (files named above under $SKILL_DIR)"
             ;;
     esac
+    fail_on_gh_calls "$RUNS/validate.gh" "shirabe validate"
 fi
 
 # 3. koto template compile on each template that is not a mermaid rendering.
@@ -1633,9 +1648,21 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     # and SIGQUIT ignored; suite_run_direct gives the suite both back, so it
     # starts as a direct run does (scripts/lib/suite-run.sh, "What a suite
     # starts with").
-    ( started=$SECONDS kind=""
-      suite_run_direct bash ${SUITE_RUNNER[@]+"${SUITE_RUNNER[@]}"} "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
-      rc=$?
+    # A suite that left a record in its gh guard failed, whatever it exited
+    # with, a skip included; its log then says so, so every report made from
+    # the log and the status names the calls.
+    ( started=$SECONDS kind="" rc=1
+      if suite_run_gh_guard "$RUNS/$i.gh" >"$RUNS/$i.log" 2>&1; then
+          suite_run_direct bash ${SUITE_RUNNER[@]+"${SUITE_RUNNER[@]}"} "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
+          rc=$?
+      fi
+      if [ -s "$RUNS/$i.gh/calls" ]; then
+          { echo
+            echo "FAIL: ${suites[$i]} exited $rc and reached the real gh; give it a stand-in (the gh guard, scripts/lib/suite-run.sh):"
+            suite_run_gh_calls "$RUNS/$i.gh" | sed 's/^/    /'
+          } >>"$RUNS/$i.log"
+          case "$rc" in 0|"$SUITE_SKIP_CODE") rc=1 ;; esac
+      fi
       took=$((SECONDS - started))
       echo "$took" > "$RUNS/$i.secs"
       [ "$rc" = 0 ] || [ "$rc" = "$SUITE_SKIP_CODE" ] || load1 > "$RUNS/$i.load"
@@ -1783,9 +1810,11 @@ if [ ! -f "$CASE_RUNNER" ]; then
     fail "script cases: no runner at $CASE_RUNNER"
 else
     CASES_AT=$SECONDS
-    python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 3>&1 >"$LOG" 2>&1 &
+    ( suite_run_gh_guard "$RUNS/cases.gh" || exit 2
+      exec python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 ) 3>&1 >"$LOG" 2>&1 &
     wait "$!"
     report_script_cases "$?"
+    fail_on_gh_calls "$RUNS/cases.gh" "a script case"
     echo "check-skill: script cases took $((SECONDS - CASES_AT)) s"
 fi
 

@@ -392,10 +392,15 @@ def resolve_shirabe():
       2. in a tree that is shirabe's source (crates/shirabe/Cargo.toml), its
          target/release/shirabe when nothing under crates/ and no Cargo.toml
          or Cargo.lock is newer than it;
-      3. else a build of it (cargo build --release --locked -p shirabe).
-    Unlike check-skill.sh, a source tree whose build can't be had (no cargo,
-    or a failed build) is refused, never run against the shirabe on PATH:
-    that fallback is the #2709 failure. A tree that isn't shirabe's source
+      3. else a build of it (cargo build --release --locked -p shirabe). The
+         old file is deleted first, so when the build goes elsewhere
+         (CARGO_TARGET_DIR, or a cargo config) nothing is left to be taken for
+         it, and the runner stops, naming SHIRABE_BIN as the way on. The shell
+         runners follow the path cargo reports instead
+         (scripts/lib/tree-shirabe.sh); a change to one belongs in the other.
+    A source tree whose build can't be had (no cargo, or a failed build) is
+    refused, never run against the shirabe on PATH: that fallback is the
+    #2709 failure. A tree that isn't shirabe's source
     (a copied fixture tree) gets no SHIRABE_BIN and its cases find shirabe on
     PATH. Says on stderr which shirabe it used. Returns the path, or None;
     raises ShirabeUnavailable for a refusal.
@@ -425,6 +430,13 @@ def resolve_shirabe():
                              % " ".join(SHIRABE_BUILD))
             sys.stderr.flush()
             try:
+                os.unlink(binary)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise ShirabeUnavailable("could not delete the old %s before building: %s"
+                                         % (label(binary), exc.strerror))
+            try:
                 proc = subprocess.run(SHIRABE_BUILD, cwd=ROOT, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 built, text = proc.returncode == 0, proc.stdout.decode("utf-8", "replace")
@@ -433,6 +445,12 @@ def resolve_shirabe():
             if not (built and os.access(binary, os.X_OK)):
                 for line in tail_lines(strip_controls(text), BUILD_LINES):
                     sys.stderr.write("    %s\n" % line)
+                if built:
+                    raise ShirabeUnavailable(
+                        "the build of shirabe from this tree left no "
+                        "target/release/shirabe, so cargo's build folder is somewhere else "
+                        "(CARGO_TARGET_DIR, or a cargo config); set SHIRABE_BIN to the "
+                        "binary it built")
                 raise ShirabeUnavailable(
                     "the build of shirabe from this tree failed or left no "
                     "target/release/shirabe; the cases would run another shirabe")
