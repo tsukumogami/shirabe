@@ -115,6 +115,14 @@ result both "done" "$LIMIT" "$FAILED" "$SKIP1"
 expect "a failure, a timeout and a skip" "$NONE_SPENT" eligible
 expect_exit "a failure, a timeout and a skip" 1
 
+# A command stopped at its limit after it had shown a failure is recorded
+# `failed` with timed_out still true: a failure, never a skip or a timeout.
+STOPPED=$(rec cut failed 143 timed_out)
+result stopped "done" "$PASSED" "$STOPPED" "$SKIP1"
+expect "a failure shown before a stop, and a skip" "$NONE_SPENT" eligible
+expect "a failure shown before a stop, and a skip, the cap spent" "$CAP_SPENT" over-cap
+expect_exit "a failure shown before a stop, and a skip" 1
+
 echo "--- nothing but skips kept the result from passing"
 result skips "done" "$PASSED" "$SKIP1" "$SKIP2"
 expect "a pass and two skips" "$NONE_SPENT" "ineligible skipped-no-signoff"
