@@ -12,9 +12,10 @@
 # the script with `bash -e`. This harness does the same thing: it pulls each
 # step out of the workflow with yq, substitutes the expressions it knows
 # (inputs, github.repository, github.token, secrets.token, step outputs, and
-# `secrets.token || github.token` spelled exactly so), and runs the result with `bash -e` in a scratch directory. gh, git and sleep
-# are stubbed on PATH so the scripts run to completion offline. An expression
-# the harness doesn't know makes the run VOID rather than guessing.
+# `secrets.token || github.token` spelled exactly so), and runs the result with
+# `bash -e` in a scratch directory. gh, git and sleep are stubbed on PATH so the
+# scripts run to completion offline. An expression the harness doesn't know
+# makes the run VOID rather than guessing.
 #
 # Every payload carries `touch <canary>`. If any step creates its canary, some
 # input text was executed and the row fails.

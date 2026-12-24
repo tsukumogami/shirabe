@@ -4,7 +4,8 @@
 #
 # How it runs the job. Each step is pulled out of the workflow with yq, its
 # ${{ }} expressions are rendered by plain text substitution (inputs.*,
-# github.repository, github.token, secrets.token, steps.<id>.outputs.<key>),
+# github.repository, github.token, secrets.token, `secrets.token ||
+# github.token` spelled exactly so, steps.<id>.outputs.<key>),
 # and the result runs with `bash -e` in a workspace clone, in order, stopping
 # at the first failing step as Actions does. `if:` conditions of the form
 # <expr> == <value> and <expr> != <value> are evaluated. The `uses: Checkout`
@@ -25,6 +26,10 @@
 #   8  dry-run on the moved path
 #   9  main moves between the tag step and the push: the push fails
 #   10 abbreviated sha: Validate inputs fails
+#   11 tip release with the caller's token secret passed
+#
+# Cases 1 and 11 also check the token gh is given: github.token without the
+# secret, the secret with it.
 #
 # Usage: bash scripts/release-named-commit_test.sh
 #
@@ -75,7 +80,9 @@ mkdir -p "$STUBS" "$EX"
 
 cat > "$STUBS/gh" <<'EOF'
 #!/usr/bin/env bash
-# Push permission true; no matching tags, no releases, no draft.
+# Push permission true; no matching tags, no releases, no draft. Each call's
+# token is recorded in $GH_TOKENS_SEEN.
+printf '%s\n' "${GH_TOKEN:-}" >> "$GH_TOKENS_SEEN"
 case "$1 $2" in
     "release list") echo '[]' ;;
     api\ *)
@@ -131,6 +138,7 @@ IN_REF=""
 IN_COMMIT=""
 IN_DRY=""
 IN_SUFFIX="-dev"
+SECRET_TOKEN=""  # value of the caller's token secret; empty when none is passed
 OUTS=""
 RESULT=""
 RENDERED=""
@@ -154,7 +162,9 @@ eval_expr() {
         job.workflow_sha) RESULT="0000000000000000000000000000000000000000" ;;
         github.repository) RESULT="$REPO" ;;
         github.token) RESULT="fake-github-token" ;;
-        secrets.token) RESULT="" ;;
+        secrets.token) RESULT="$SECRET_TOKEN" ;;
+        # An unset secret is the empty string, which || skips.
+        'secrets.token || github.token') RESULT="${SECRET_TOKEN:-fake-github-token}" ;;
         steps.*.outputs.*)
             id="${e#steps.}"; id="${id%%.*}"
             key="${e##*.outputs.}"
@@ -281,8 +291,10 @@ run_steps() {
         : > "$out"
         echo "=== $name ===" >> "$LOGF"
         rc=0
-        (cd "$WS" && env PATH="$STUBS:$PATH" GITHUB_OUTPUT="$out" \
-            GITHUB_REPOSITORY="$REPO" \
+        # The caller's own tokens are dropped, so a step sees only its env's.
+        (cd "$WS" && env -u GH_TOKEN -u GITHUB_TOKEN \
+            PATH="$STUBS:$PATH" GITHUB_OUTPUT="$out" \
+            GITHUB_REPOSITORY="$REPO" GH_TOKENS_SEEN="$CASE/gh-tokens" \
             ${envargs[@]+"${envargs[@]}"} \
             bash -e "$stepf") >> "$LOGF" 2>&1 || rc=$?
         STEPS_RUN=$((STEPS_RUN + 1))
@@ -452,6 +464,11 @@ meta_without_version() {
     og show "$1:meta.json" | jq -c 'del(.version)'
 }
 
+# gh_tokens: the distinct tokens gh was called with in this case.
+gh_tokens() {
+    sort -u "$CASE/gh-tokens"
+}
+
 refs_now() {
     git ls-remote "$ORIGIN"
 }
@@ -518,6 +535,7 @@ extract
 new_case 01
 start_job 1.1.0 v1.1.0 main "" false
 assert_tip_release
+expect "tokens gh was given" fake-github-token "$(gh_tokens)"
 finish "case 1: tip release, commit empty"
 
 # 2
@@ -647,6 +665,15 @@ expect "failing step" "Validate inputs" "$FAILED_STEP"
 expect "steps run" 1 "$STEPS_RUN"
 expect "origin refs" "$BEFORE" "$(refs_now)"
 finish "case 10: a short sha stops at Validate inputs"
+
+# 11
+new_case 11
+SECRET_TOKEN="fake-secret-token"
+start_job 1.1.0 v1.1.0 main "" false
+SECRET_TOKEN=""
+assert_tip_release
+expect "tokens gh was given" fake-secret-token "$(gh_tokens)"
+finish "case 11: tip release with the token secret passed"
 
 echo
 echo "$PASS passed, $FAIL failed"
