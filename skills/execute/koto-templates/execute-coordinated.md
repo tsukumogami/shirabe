@@ -48,7 +48,7 @@ version: "1.0"
 description: >
   Coordinated-PLAN envelope. Records the write set and the coordination home,
   runs the script-decided per-node loop, records the verdict the loop ended
-  on, confirms a coordination-PR merge by a live read, and ends in a
+  on, confirms a coordination-PR merge by a read of GitHub, and ends in a
   result-declaring terminal.
 initial_state: coord_setup
 
