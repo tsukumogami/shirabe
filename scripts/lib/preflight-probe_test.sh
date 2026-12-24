@@ -66,21 +66,48 @@ NC='\033[0m'
 pass() { printf "${GREEN}PASS${NC}: %s\n" "$*"; PASS_COUNT=$(( PASS_COUNT + 1 )); }
 fail() { printf "${RED}FAIL${NC}: %s\n" "$*"; FAIL_COUNT=$(( FAIL_COUNT + 1 )); }
 
-TMPS=()
-cleanup() {
-    local d
-    for d in ${TMPS[@]+"${TMPS[@]}"}; do
-        [ -n "$d" ] && rm -rf "$d"
+# The sleeps this suite starts, directly or through the code under test, run
+# through a link in this run's own directory, so their whole command line is
+# one no other process on the machine has. The link is named `sleep`, because a
+# system whose basic tools are one program picks the tool by that name.
+OWN_DIR=$(mktemp -d) || exit 1
+OWN_SLEEP="$OWN_DIR/sleep"
+ln -s "$(command -v sleep)" "$OWN_SLEEP" || exit 1
+
+# The two lengths: the hanging fixture's sleep and the watchdog case's budget.
+HANG_SECS=3733
+WATCHDOG_SECS=9.31337
+
+# own_sleeps <secs>: the ids of this run's sleeps of that length. The command
+# line is compared whole and as plain text, so neither a character in the path
+# nor this search's own processes can match.
+own_sleeps() {
+    ps -A -ww -o pid=,args= 2>/dev/null | OWN="$OWN_SLEEP $1" awk '{
+        pid = $1
+        sub(/^[ \t]*[0-9]+[ \t]+/, "")
+        if ($0 == ENVIRON["OWN"]) print pid
+    }'
+}
+# stop_own_sleeps <secs>: stop them, by process id. An id can be reused between
+# the search and the kill, so the command line is read again just before it.
+stop_own_sleeps() {
+    local p
+    for p in $(own_sleeps "$1"); do
+        [ "$(ps -ww -o args= -p "$p" 2>/dev/null)" = "$OWN_SLEEP $1" ] && kill -KILL "$p" 2>/dev/null
     done
+    return 0
+}
+
+cleanup() {
+    stop_own_sleeps "$HANG_SECS"
+    stop_own_sleeps "$WATCHDOG_SECS"
+    rm -rf "$OWN_DIR"
 }
 ktg_on_exit cleanup
 
-mktmp() {
-    local d
-    d=$(mktemp -d)
-    TMPS[${#TMPS[@]}]="$d"
-    printf '%s' "$d"
-}
+# mktmp: a new directory inside this run's own, which cleanup removes whole.
+# Callers run it in a command substitution, so it can't keep a list of its own.
+mktmp() { mktemp -d "$OWN_DIR/tmp.XXXXXX"; }
 
 # A millisecond clock. bash 3.2 has no EPOCHREALTIME and macOS `date` has no
 # %N, so python3 is used when it is there -- both CI legs have it -- and the
@@ -355,7 +382,7 @@ chmod +x "$FIX/fast"
 # TERM to the fixture alone leaves it holding the capture pipe.
 {
     printf '#!/bin/bash\n'
-    printf 'sleep 3733 &\n'
+    printf '%q %s &\n' "$OWN_SLEEP" "$HANG_SECS"
     printf 'wait\n'
 } >"$FIX/hang"
 chmod +x "$FIX/hang"
@@ -384,6 +411,21 @@ chmod +x "$FIX/noisy"
     printf 'printf "Options:\\n  -h, --help  Print help\\n"\n'
 } >"$FIX/reader"
 chmod +x "$FIX/reader"
+
+# The search the leftover cases rest on: it has to find a sleep the suite
+# started and nothing else, or "none left" would pass on a search that sees
+# nothing.
+"$OWN_SLEEP" "$HANG_SECS" &
+CONTROL=$!
+I=0
+while [ "$I" -lt 20 ] && [ -z "$(own_sleeps "$HANG_SECS")" ]; do
+    sleep 0.1
+    I=$(( I + 1 ))
+done
+assert_eq "the search for leftovers finds a sleep the suite started, by its id" "$CONTROL" "$(own_sleeps "$HANG_SECS")"
+stop_own_sleeps "$HANG_SECS"
+wait "$CONTROL" 2>/dev/null
+assert_eq "and nothing once that sleep is stopped" "" "$(own_sleeps "$HANG_SECS")"
 
 PROBE_KEYS=""
 PROBE_DATA=""
@@ -428,22 +470,14 @@ fi
 #
 # A probe that returns stops its watchdog, and the watchdog's sleep with it.
 # A TERM to the watchdog alone ended the subshell and left the sleep to run out
-# the budget under pid 1, one per probe. The budget here is a value nothing
-# else on the host sleeps for, so the count sees only this suite's sleeps, and
-# it is taken as soon as the probes return: a leftover sleep is still running
-# then, for the whole budget.
-count_budget_sleeps() {
-    ps -A -o args= 2>/dev/null | awk -v want="$PREFLIGHT_PROBE_SLEEP $1" '$0 == want { c++ } END { print c + 0 }'
-}
-reap_budget_sleeps() {
-    local p
-    for p in $(ps -A -o pid=,args= 2>/dev/null | awk -v want="$PREFLIGHT_PROBE_SLEEP $1" \
-        '{ pid = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 == want) print pid }'); do
-        kill -KILL "$p" 2>/dev/null
-    done
-}
+# the budget under pid 1, one per probe. The watchdog runs this run's own sleep
+# here, so the count sees only this suite's sleeps, and it is taken as soon as
+# the probes return: a leftover sleep is still running then, for the whole
+# budget.
 SAVED_BUDGET=$PREFLIGHT_PROBE_BUDGET
-PREFLIGHT_PROBE_BUDGET=9.31337
+SAVED_SLEEP=$PREFLIGHT_PROBE_SLEEP
+PREFLIGHT_PROBE_BUDGET=$WATCHDOG_SECS
+PREFLIGHT_PROBE_SLEEP=$OWN_SLEEP
 I=0
 while [ "$I" -lt 4 ]; do
     PROBE_KEYS=""
@@ -451,15 +485,17 @@ while [ "$I" -lt 4 ]; do
     preflight_probe_capture "$FIX/fast"
     I=$(( I + 1 ))
 done
-LEFT=$(count_budget_sleeps "$PREFLIGHT_PROBE_BUDGET")
+LEFT=$(own_sleeps "$WATCHDOG_SECS" | grep -c .)
 assert_eq "preflight_probe_leaves_no_sleep: the probes were usable" "ok" "$PREFLIGHT_PROBE_OUTCOME"
+assert_eq "preflight_probe_leaves_no_sleep: the probes kept this run's own sleep for their watchdogs" "$OWN_SLEEP" "$PREFLIGHT_PROBE_SLEEP"
 if [ "$LEFT" -eq 0 ]; then
     pass "preflight_probe_leaves_no_sleep: four bounded probes left no watchdog sleep running"
 else
     fail "preflight_probe_leaves_no_sleep: four bounded probes left $LEFT watchdog sleep(s) running for the whole budget"
 fi
-reap_budget_sleeps "$PREFLIGHT_PROBE_BUDGET"
+stop_own_sleeps "$WATCHDOG_SECS"
 PREFLIGHT_PROBE_BUDGET=$SAVED_BUDGET
+PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 
 # preflight_probe_kills_a_hung_binary
 PROBE_KEYS=""
@@ -476,14 +512,12 @@ if [ "$HANG" -le 3 ]; then
 else
     fail "preflight_probe_kills_a_hung_binary: took ${HANG}s against a 1s budget; a descendant is still holding the capture pipe"
 fi
-if command -v pgrep >/dev/null 2>&1; then
-    sleep 1
-    if pgrep -f "sleep 3733" >/dev/null 2>&1; then
-        fail "preflight_probe_kills_a_hung_binary: a child of the probe survived the run"
-        pkill -f "sleep 3733" >/dev/null 2>&1 || true
-    else
-        pass "preflight_probe_kills_a_hung_binary: no child of the probe survived the run"
-    fi
+sleep 1
+if [ -n "$(own_sleeps "$HANG_SECS")" ]; then
+    fail "preflight_probe_kills_a_hung_binary: a child of the probe survived the run"
+    stop_own_sleeps "$HANG_SECS"
+else
+    pass "preflight_probe_kills_a_hung_binary: no child of the probe survived the run"
 fi
 
 # The byte cap, and that hitting it is inconclusive rather than empty output
@@ -799,9 +833,7 @@ BLOCKS=$(grep -c "could not be checked" <"$CAPTURE" || true)
 assert_eq "a hung tool named by three records produces one block" "1" "$BLOCKS"
 assert_lacks "a hung tool never produces a missing-subcommand finding" \
     "$RUN_OUT" "does not have the subcommand"
-if command -v pkill >/dev/null 2>&1; then
-    pkill -f "sleep 3733" >/dev/null 2>&1 || true
-fi
+stop_own_sleeps "$HANG_SECS"
 
 # --- the koto floor /scope and /execute declare ------------------------------
 #

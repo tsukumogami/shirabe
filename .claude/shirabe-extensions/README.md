@@ -170,7 +170,14 @@ almost every chain reaches `scripts/testdata/test-lib.sh`, which most suites nam
 paths still select about 119 to 121 of the 127 suites. A plain script selects far fewer,
 the walking suites among them. Measured with the `cost` rows: the CPU seconds summed, and
 the shortest wall time those rows allow at four suites at a time (the sum over four, or the
-costliest suite when that's longer). A loaded host takes far longer than that.
+costliest suite when that's longer). A loaded host takes far longer than that. The table was
+taken at 127 suites; the skill has more now, so read it for the proportions.
+
+`check-skill.sh` picks how many suites run at once from the host: half the processors, at
+least 4 and at most 14, and no more than one per GiB of memory. Script cases follow the same
+rule with a minimum of 1 instead of 4, since each has its own 300-second limit. On a machine
+you share, set `CHECK_SKILL_JOBS` to lower both for a run you start yourself. A run that a
+koto gate starts doesn't see it: koto clears the environment for its gates and actions.
 
 | Changed path | Suites | CPU seconds | At 4 jobs |
 |--------------|--------|-------------|-----------|

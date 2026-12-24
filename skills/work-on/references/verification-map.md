@@ -87,9 +87,9 @@ Each value under `commands` is an object with these fields:
 | `network` | boolean | `false` | Whether the command reaches the network. A command that does must say so. |
 | `unattended` | boolean | `true` when `network` is `false`; none when `network` is `true` | Whether the command may be started with no person present. A command marked `network: true` must set `unattended` explicitly; a map that omits it there does not parse. A command marked `unattended: false` is never started by the gate on its own; the run stops for a person instead. |
 | `max_procs` | integer | `256` | The most processes the command's process group may hold at once. A command that grows past it is killed and counts as not passed. |
-| `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. See [Command records](#command-records). |
+| `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. When the command is stopped at `timeout_secs`, a failure line that matches is passed over, and any other makes it `failed`; a coverage unit stopped inside the local runner is judged without the form. See [Command records](#command-records). |
 | `signoff_only` | boolean | `false` | The command exists only so its coverage unit can be signed off on this machine: the hosted pull-request job already runs it, so a local run is worth its time only when it saves that hosted run. The runner reads it only for a command whose id is a unit of [`coverage`](#coverage), which the gate runs through `scripts/local-ci.sh`. When the runner reports such a unit not run here, for any reason about this host (a platform the unit's class doesn't cover, a tool off its pin, no container runtime), a command without the flag falls back to running in the working tree, and a `signoff_only` command is skipped instead: it runs nothing, its record's `outcome` is `skipped-no-signoff`, and the supervisor's log gets one line naming the runner's reason. A runner that is missing, refuses the call or leaves no readable record still falls back, flag or not, since then nobody knows whether this host could sign the unit off. See [Command records](#command-records). Placement reads the flag on every row: `--plan` keeps a `signoff_only` command `local_only` even when a pull-request job runs it (see [Placement](#placement)). |
-| `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: a run whose every started command has one verifies on hosted CI instead of here (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
+| `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: the command is left to that job when this change starts it, and runs here when it doesn't (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
 | `units` | array of strings | absent | The [`coverage`](#coverage) units this command runs, by `id`. Placement reads it: the command is placed as those units, on its declared twin, or else on a pull-request job that runs every one of the units' `run` argvs. Without it, a command whose `run` is exactly a unit's `run` is that unit. Every id must name a unit of `coverage`. |
 | `local_only` | boolean | `false` | `true` keeps the command on the host whatever hosted CI runs: placement puts it `local_only` before looking for a twin. For a command whose result a hosted job can't stand for. |
 
@@ -106,6 +106,16 @@ the map alone can't prove. A project that declares `hosted` keeps a test that pr
 against the workflow file and the job's own plan, over the diffs that select the command:
 the workflow exists, runs on pull requests, has the named job with nothing keeping it off
 pull requests, and the job's plan prints the `runs` line for a change the row selects.
+The plan itself checks part of that on every run: that the workflow and the job are there,
+that a pull request starts the workflow, that its `paths`, `branches` and `types` filters
+admit the change, and that no `if` or `needs` keeps the job off it (see
+[Placement](#placement)). So a row may name a job in a workflow with a `paths` filter, and
+the test needn't prove the filter covers every path the row selects, unless the map has
+`always_required`, which can leave a run waiting on such a job (see
+[Waiting only on relevant checks](#waiting-only-on-relevant-checks)). What the plan can't see
+is what the job does once it starts, so the project's own test still has to cover it: that
+the job runs the suites the row stands for, for each change that selects the row, and that a
+step's own `if`, a script's path check or a `continue-on-error` doesn't leave them out.
 shirabe's are `skills/work-on/scripts/verification-map-schema_test.sh` and
 `skills/work-on/scripts/verification-hosted-coverage_test.sh`.
 
@@ -637,7 +647,10 @@ Eligible means a failed command, a command stopped at its timeout or one that ti
 out inside itself, a stop at the run's total budget that left no command unstarted, or
 a failed command beside a timed-out one, with no runaway or not-started command. A
 runaway, a command that could not start, a budget stop that left commands unstarted, a
-pass and every other status are not.
+pass and every other status are not. A command skipped as `skipped-no-signoff` counts
+neither way: beside a failure or a timeout the result is as eligible as without it, and
+the fresh suite asks the local runner about it again. A result in which nothing failed or
+timed out and something was skipped is `ineligible skipped-no-signoff`.
 
 Archiving appends one line to the `verification_attempts` context key, a JSON Lines
 ledger, then moves `result.json` and `run.json` into `attempts/<n>/` next to that
@@ -703,7 +716,7 @@ Each ledger line becomes one re-run line in the PR body's Verification section (
 or `###` heading named Verification):
 
 ```text
-Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 The head is 7 or more of its hex characters. The ids are the attempt's `commands`
@@ -716,8 +729,10 @@ The next attempt's result, the line's last part, comes from the ledger line for 
 n+1 at the same head and merge-base. For the last archived attempt there, it comes from
 `verification_results.json` when its head and merge-base match and its logs are not the
 archived attempt's own. It reads `passed` when the status is `done` and every command
-exited 0, `timed out` when a command timed out, and `failed` otherwise. When neither
-source holds, the line needs only the ids and the reason.
+that wasn't skipped exited 0, `timed out` when a command timed out, and `failed`
+otherwise. After `passed`, the line names each command whose `outcome` in that result is
+`skipped-no-signoff`, as `` `<id>` skipped ``, so a check that didn't run never reads as
+one that passed. When neither source holds, the line needs only the ids and the reason.
 
 `check-pr-output.sh --rerun-record --session <session>` is the check, and
 `pr_creation`'s `verification_rerun_recorded` gate runs it. It reads the ledger first:
@@ -767,8 +782,8 @@ The carry is also off, and everything selected runs, when the session has no
 `SHIRABE_VERIFY_FULL=1` is in the launcher's environment, when koto isn't on `PATH`, or
 when the parent has no result at `base` or at a `done` head before it. The launcher says
 on stderr why. koto runs the launcher in a cleared environment, so the variable takes
-effect on a `--start` run by hand; a result already at the head stands until it is moved
-aside.
+effect on a `--start` run by hand; to run again a check whose result is already at the
+head, move that result aside.
 
 ### Command records
 
@@ -787,22 +802,54 @@ before it.
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1 or 13, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and its suite summary lists no finished-failed suite, or it wrote no summary. `timed_out` is `true`. |
+  | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
-  | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a finished-failed suite, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
+  | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
 
-  A failure line is one that, after optional leading space and a terminal colour code,
+  For `timed-out-inside`, a failure line is one that, after optional leading space and a terminal colour code,
   starts with `FAIL` or `not ok` followed by anything but a letter: the same lines
   `scripts/check-skill.sh` collects from a failed suite. A log with no failure line never
   reads as a timeout, whatever the form, so a row without `timeout_form` records every
   nonzero exit as `failed`, even one whose log prints a line that looks like a timeout.
+
+  A command stopped at its limit has no exit status to go by, so more lines count there:
+  the ones above, `go test`'s `--- FAIL:` (indented for a subtest) and its `-json` form,
+  `cargo test`'s `test <name> ... FAILED`, `test result: FAILED` and build errors, and the
+  `::error title=` line a suite runner prints for a failed suite. A line the row's
+  `timeout_form` matches is passed over. A test that passes while printing such a line as
+  data makes a stopped check `failed`: read the log it names.
+  The log is read once the command is gone, so a failure line it printed because it was
+  being stopped counts too. The suite runners leave out most such lines for the suites
+  they run, but one a suite prints before its runner first reads the log is counted. The supervisor can't tell them apart in a plain command's log, and counts them
+  rather than miss a real failure.
+
+  A coverage unit whose local runner was stopped is read from the runner's log. It is
+  `failed` when the runner had failed it, or was running it and its output already showed a
+  failure; otherwise it is `timed-out-limit`, and `local_ci.reason` says whether the runner
+  had passed it, was running it or never started it.
+  A finding of the runner's drift check, which it makes before any unit, fails every unit,
+  as it does in a run that ends with no unit failed. A unit whose definition the commit
+  changes is never started, and is recorded so.
+
+- `progress` — on a record whose `timed_out` is `true`: how far the check got, as `known`,
+  the lists `passed`, `failed`, `cut_off` and `not_started` (and `self_skipped` when the
+  summary has it), and a `note`. The lists come from the suite summary, or for a coverage
+  unit from the runner's log. Without either, `known` is `false` and the lists are `null`:
+  the record can't tell. Whichever it is, no failure found doesn't mean nothing failed. A
+  failure in what was cut off may never have reached the log. `go test` over several
+  packages is the common case: it prints a package's output only once the package ends, so
+  a row that should keep such failures runs `go test -json`, which prints each result as it
+  comes. `cargo test` prints a failed test's name as it fails.
 
 - `suites` — the suite summary the command left, or `null` when it left none (or left
   something that isn't one). The supervisor sets `SHIRABE_SUITE_SUMMARY` in each command's
   environment to `<head dir>/<index>-<id>.suites.json`, removing any file already there
   first, so a summary from an earlier run is never copied into a new record. A command that
   writes one writes a JSON object of four arrays of suite names, `passed`, `failed`,
-  `running` and `not_started`, each suite in exactly one. `scripts/check-skill.sh` writes
+  `running` and `not_started`, each suite in exactly one. A suite still running at a stop
+  whose output already has a failure line is in `failed`. When `scripts/check-skill.sh` is
+  stopped in one of the checks that follow its suites, those checks are listed too, by name
+  (`script cases`). `scripts/check-skill.sh` writes
   it, by the names `--changed --list` prints, when the suite set is known, at each launch,
   as each suite ends and when it is stopped by TERM, each time to a temporary file renamed
   into place, so a command killed outright still leaves the last whole summary. It unsets
@@ -814,7 +861,7 @@ before it.
   and `runaway` false, and `pgid`, `log` and `suites` null.
 
 The verdict reads `outcome`. A `carried` record counts as `passed`. A `skipped-no-signoff` record is neither a failure nor a pass: it adds no finding, and a fix round never carries it, since nothing tested the change. A `failed` record exits 1, a stop at the limit with a
-finished-failed suite included, since that suite says the change broke something. A
+failure before it included, since that failure says the change broke something. A
 `timed-out-limit` or `timed-out-inside` record exits 5 when the hosted-of-record route is
 open and 4 when it isn't. A record without `outcome` (a result written before outcomes
 existed) ranks by its flags, and the route stays closed for it.
@@ -832,7 +879,7 @@ for the current head. A settled result is also recorded in koto context as
 | 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one | `verification_go` there |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` | none |
-| 1 | a check failed (`outcome: failed`), including a stop at its limit with a finished-failed suite | `verification/command-failed` |
+| 1 | a check failed (`outcome: failed`), including a stop at its limit with a failure before it | `verification/command-failed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |
 | 3 | a map that does not parse | `verification/bad-map` |
 | 4 | a selected command is `unattended: false`; nothing was started | `verification/needs-person` |
@@ -878,7 +925,10 @@ commands after it are not started.
 ## The hosted-of-record route
 
 A check that timed out locally, with no check failed, may be settled by the hosted jobs its
-row declares in `hosted`, run at the same head on the pull request. At exit 5 the work-on
+row declares in `hosted`, run at the same head on the pull request. What was cut off or
+never started here then rests on those hosted checks alone: the local run says nothing
+about it, and no failure found in its log doesn't mean nothing failed (`progress`, above).
+At exit 5 the work-on
 run holds in `verification` and may run the suite again (`verification_status: rerun`,
 with a reason in `detail`; see **Re-running an attempt**), take the route
 (`verification_status: hosted_of_record`, with a reason in `detail`), go back to
@@ -908,6 +958,20 @@ refuses and the new head is verified afresh.
 
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.
+
+The run that took the route reads those jobs, once every five minutes, and nothing else
+should poll them. One
+read lists the head's runs once and each run's jobs once, however many recorded jobs share
+them, and leaves the key `hosted_read_wait` (`hosted_read_wait/<node>` for a node's record).
+A tick within four minutes of a read that found a job pending answers from that key, at the
+same head only; it never passes or fails a job. When GitHub refuses a call because a quota is
+used up, the next call waits until the time the reply names (`retry-after`, or
+`x-ratelimit-reset` when the hourly quota is gone), or, when it names none, 5 minutes, then
+10, 20 and 30 for each refusal in a row. The refusal is a wait, not a refused check, until the
+120 minutes are over: then the read exits 3 and says GitHub was still refusing. Once every
+job has settled, that limit runs from the first refusal in a row instead of `taken_at`, so a
+refusal late in a run doesn't end one whose jobs passed. Marking the
+pull request ready and `--settled` always read afresh, and refuse while such a wait is on.
 
 A child of `/execute` takes the route like any run, and still ends with `pr_status: shared`:
 the pull request it would have read is `/execute`'s. `/execute` writes its own record for the
@@ -965,19 +1029,48 @@ GitHub reports, which `job` should still be written as: it accepts a bare id or 
 too, since it only has to tell a twin that is gone from one that is there. When a declared
 twin isn't there, the plan holds (see **Resolution**) rather than placing the command on
 a job that doesn't exist or running it here: either would hide a map that names a job CI
-no longer has. Without the coverage reader (no mikefarah yq v4, or a workflow it can't
-read), only the workflow file is checked: a missing one holds the run the same way, and a
-present one keeps the command on its twin, the placement's reason saying its job wasn't
-checked. Nothing checks that job later: `--twins` at `ci_monitor` re-reads only the map
-row and the workflow file. When not even the workflow files can be listed, the command is
-placed `local_only`. Only a row's first `hosted` entry is checked, the one placement puts
-the command on, so a row whose first entry is gone holds even when a later one is there.
+no longer has.
+
+A declared twin that is there takes the command only when this change starts it. The plan
+reads the workflow's `on:` block as GitHub does for a pull request, over every file the
+change touches against its base, not the last push alone:
+
+- the workflow is started by `pull_request`, and a `types` filter lists both `opened` and
+  `synchronize`. A workflow only `pull_request_target` starts is never left a check: its run
+  usually checks out the base branch, so its pass says nothing about the change. One that both
+  start is judged by its `pull_request` filters alone;
+- `branches` or `branches-ignore` admits the default branch;
+- `paths` matches at least one changed file, or `paths-ignore` leaves at least one out. The
+  patterns are GitHub's: `*` stops at a `/`, `**` doesn't, `**/` also matches no directory
+  at all (`**/*.md` admits a root `README.md`), and a later `!` pattern takes back an
+  earlier match. GitHub compares only the first 3,000 changed files with a path filter, so
+  on a longer change a workflow with one counts as not started;
+- the job has no `if` other than `github.event_name == 'pull_request'`, and neither has any
+  job it `needs:`, followed through their own `needs:`. A job that calls a reusable workflow
+  of the repository is held to the same rules inside it;
+- a job the row names by its id has some text of its own in its `name`, if it has one. With
+  an expression alone there, its checks can't be told from the workflow's others; name the
+  check GitHub reports instead.
+
+When any of these fails, or can't be read (a called workflow of another repository, say),
+nothing on the pull request is known to run the command, so it is placed `local_only`. The
+placement's reason names the workflow, the job and what stops it, such as `its declared twin
+.github/workflows/tests.yml/suite can't be left the check on this change: its workflow's
+`paths` filter matches no changed file`, and its `declared` field keeps the job's name. A
+doubt always runs the command here: that costs time, where a job that never starts would
+cost the check. A `local_only: true` row runs here whatever the filters say.
+
+Without the coverage reader (no mikefarah yq v4, or a workflow it can't read), only the
+workflow file is checked: a missing one holds the run the same way, and a present one's
+command is placed `local_only`, as it is when not even the workflow files can be listed.
+Only a row's first `hosted` entry is checked, the one placement puts the command on, so a
+row whose first entry is gone holds even when a later one is there.
 
 An inferred twin is found through the coverage reader (`scripts/ci-coverage-lib.sh`), run
 over the whole tree at the head so that it reads the suite lists and scripts the
 workflows run, by `skills/work-on/scripts/ci-argv-jobs.sh`, which says in its header which
 jobs count. In
-short: the workflow is started by `pull_request` (or `pull_request_target`) with filters
+short: the workflow is started by `pull_request` with filters
 that admit the change on every push; the job has no `if` other than
 `github.event_name == 'pull_request'`, calls no reusable workflow, sets no working directory
 and runs on a Linux or macOS runner for a pull request; and the step has no `if` other
@@ -1006,7 +1099,8 @@ on the host, or with a workflow the reader can't read, no twin is inferred.
 in `verification_plan` as `placements`: `{"check", "place", "units", "job", "reason"}`,
 with `job` the `<workflow file>/<job>` the command runs on (`null` when local), and `twin`
 (`declared` or `inferred`) on a hosted or unit one, an inferred one also carrying `argvs`,
-the argvs `--twins` looks up again. A row whose `units` or `local_only` is
+the argvs `--twins` looks up again, and `declared`, the job its row names, on a `local_only`
+one that job wasn't given. A row whose `units` or `local_only` is
 malformed resolves the run `local`, naming the row.
 
 ### Resolution
@@ -1025,9 +1119,11 @@ malformed resolves the run `local`, naming the row.
 - **`hosted-ci`, with local-only commands** (exit 1): the same, but some commands are
   placed `local_only`. The run goes to verification, where `--start` starts only those;
   hosted CI runs the rest. The reason names the local-only checks, and `--resolved` reads
-  `local`, since the run verified here too;
+  `local`, since the run verified here too. That result covers only those commands: when the
+  run later has to verify everything here, `--start` runs the whole selection again;
 - to **`local`** otherwise: no started command placed on a hosted job (the reason reads
-  `no hosted twin, declared or inferred, for: <checks>`), a path in one of those classes
+  `no hosted twin, declared or inferred, for: <checks>`, a check whose row names a job
+  followed by why it isn't left to it), a path in one of those classes
   or under the top-level `scripts/`,
   a fix round with nothing left to start, a step on `/execute`'s shared branch, a dirty
   tree, no map or a bad one, a selection of nothing, an attended command, or anything the
@@ -1055,11 +1151,68 @@ in the default branch's workflows, which must still run every argv it was placed
 `local_only` command has no twin to lose. A twin that runs and fails is a failing
 check like any other.
 
+The same gate then asks whether each job the run left a check to reported at the pull
+request's head and passed (`skills/work-on/scripts/twin-jobs.sh`), since a green pull
+request says nothing about a job that never started. The newest run of the job's workflow at
+the head decides, at its current attempt, so marking a draft ready asks again. A job named
+bare passes when every leg of its matrix does, and one named with its values when that leg
+does. A skipped or neutral job ran nothing, so it isn't a pass. The run then:
+
+- goes on when every such job passed;
+- holds while a run of the workflow at the head is queued or in progress, however long that
+  takes: a job isn't listed until the jobs it needs are done;
+- holds when the job failed, timed out or was cancelled, for a fix or a re-run. The one
+  exception is a job cancelled because the pull request merged, which counts as passed here
+  as it does for the other checks;
+- holds for ten minutes (`SHIRABE_ZERO_CHECKS_WINDOW`, in seconds) once nothing at the head
+  can report the job any more, counted from the first read that finds it so and kept in
+  `verification_twins_seen`, and after that goes back to local verification the same way as
+  for a twin that is gone. A run of the workflow that turns up, or a new head, starts the
+  ten minutes over;
+- holds while the commit it verified isn't in the pull request, since no job has seen it:
+  push it, or fetch the pull request's branch when that has moved on;
+- holds while the pull request has commits this checkout doesn't, since no check that ran
+  here saw them: move the local branch to the pull request's head.
+
+A check that ran here counts only for the commit it ran on. Whenever the head is another
+commit, whoever added it, and after a rebase or a force-push too, run here again every check
+the change now selects that no hosted job covers. The gate compares the two heads; it can't
+tell whether those checks ran again. A run that left no check to a hosted job isn't read by
+this gate at all, so there nothing holds it for a later commit, whoever pushed it.
+
+Only runs that `pull_request` started count. One that `pull_request_target` started usually
+checks out the base branch, so its pass says nothing about the change, and it is neither a
+pass nor a reason to wait.
+
+A run opened before this check existed has it too, on the record it already has.
+
 ## Waiting only on relevant checks
 
 `ci_monitor` waits on every check of the pull request unless the map at the merge-base
 carries `always_required`. With it, the run waits only on the checks the change can reach:
 the `hosted` twins of the commands the change selects, plus the `always_required` list.
+Two kinds of twin are left out, since the run would wait on them for good: one that couldn't
+report at this head for its ten minutes (see [Resolution](#resolution)), and one whose
+command the plan ran here and that can't report at this head either. Both are asked again on
+every read, and one that turns up is waited on: a late run may still report the first, the
+plan runs a command here on a doubt too, and a fix pushed since may start the job. For the
+second:
+
+- a job whose workflow no event starts at this head is left out at once: the trigger's
+  filters leave the change out, the workflow has no other trigger, such as `push`, and the
+  default branch has the same workflow file, since GitHub reads it from the merge of the two;
+- any other is waited on until nothing at the head has been able to report it for ten
+  minutes, kept in `verification_relevant_seen`. A job skipped in a run that failed is still
+  waited on, since a job is skipped when one it needs failed.
+
+So a job that runs at the head is waited on, and its failure holds the run, wherever its
+command ran. Only a job the plan checked can be left out: the first `hosted` entry of a
+command it placed. A twin of a `local_only: true` or `signoff_only` row, a second `hosted`
+entry, and every twin of a run that resolved local before placing anything (one that edits
+a workflow, say) are waited on even when nothing starts them. Any row can be in that last
+case, so in a map with `always_required`, a row names only jobs that report on every change
+its paths select; one that doesn't can hold a run for good, though it never passes one. Each
+twin left out is said on stderr. An `always_required` entry is always waited on.
 An empty `always_required` array counts as present, so the run then waits on the twins alone.
 A map without the key waits on every check, as before the key existed, so a repository whose
 code scanning or secret scanning isn't on any list keeps waiting on it.

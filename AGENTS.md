@@ -122,6 +122,25 @@ that is enforced by your editor and most of it is invisible on a modern Linux
 box: bash 5 accepts constructs bash 3.2 either rejects or, worse, accepts and
 handles differently.
 
+One such form is refused on every pull request, on Linux, by
+`scripts/check-bash32-quotes.sh --added`: a brace list in a string inside
+`"$(...)"`.
+
+```bash
+eq "claim" "$(pick "{\"a\":1,\"b\":2}")"     # bash 3.2 runs pick twice
+facts="{\"a\":1,\"b\":2}"
+eq "claim" "$(pick "$facts")"                # the fix: a variable first
+```
+
+bash 3.2 takes the inner string's opening quote for the end of the outer one, so
+the braces read as unquoted and it expands them at the comma: `pick` runs once
+per piece and never sees the object. Nothing is printed, so a test can pass on
+macOS without testing anything. An apostrophe in an earlier argument does the
+same to a single-quoted object after it. The comma (or a `{1..3}` range) is what
+breaks: escaped quotes with no brace list, such as `"$(pick "{\"a\":1}")"`, are
+read correctly, and so is any object outside a command substitution. The check
+reads only the lines a branch adds.
+
 Before pushing a change to any of them, run the suite that covers it on the
 floor:
 
@@ -182,6 +201,20 @@ list, or, if it stays on Linux, add a row to `scripts/ci/macos-exemptions.tsv`
 with the reason. Remove the row in the change that puts the suite on macOS or
 deletes it. `scripts/check-macos-suites.sh --routes` prints how each suite gets
 there.
+
+`macos-floor.yml` runs every list a macOS job runs, daily and before a release,
+and a new list joins it with nothing to edit. Six lists are left out because of
+their macOS time, by name and with a reason, in `NOT_DAILY` in
+`scripts/check-macos-floor-setup.sh`: `shipped-scripts`, `ci-guards`,
+`script-lints`, `run-evals`, `handoff` and `slow-guards`. The check fails a row
+whose list doesn't exist, has no reason, is run by no macOS job that starts on
+a push to main when the list's files change, or is run by `macos-floor.yml`
+too. Adding a row takes a list out of what a release waits for.
+
+Four of those lists run on a ready pull request that changes their files. The
+other two, `run-evals` and `handoff`, are slow and run only on the push to main,
+so a break shows there as a failed run of `Check run-evals` or
+`Check hand-off checker` on that commit, and no pull request waits for it.
 
 Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found
@@ -257,6 +290,49 @@ Only `case_disabled` prints a `DISABLED` line: `check-whole-suite-skip.sh`
 refuses an echo, printf or heredoc that prints one by hand. Reviewers: read a
 change that adds, removes or edits a `case_disabled` call as a change to test
 policy, the same as a change to the case's assertions.
+
+## Tests and GitHub
+
+Tests don't depend on GitHub or on the caller's sign-in. A suite started through
+`scripts/run-suites.sh`, and a test program started by cargo, begins with the
+GitHub tokens unset and a `gh` that records its arguments and refuses. A
+recorded call fails the suite or the test program afterwards, even when every
+case passed, and the report names the call. `shirabe validate` runs
+`gh auth status` at its first GitHub read, which a plan or roadmap can need when
+the environment names a pull request, as it does in CI. A test that validates
+one can pass on your machine without a stand-in and fail there.
+
+- **A script suite** puts `scripts/lib/stand-in-gh` first on PATH, or a fake
+  of its own that gives the answers it needs.
+- **A Rust test** that starts the program sets its `PATH` to
+  `gh_support::stand_in_path()` (`crates/shirabe/tests/gh_support/mod.rs`).
+  One that calls the validator in its own process uses
+  `gh_support::reran_with_stand_in`.
+- **A test that needs the real `gh`** runs the one at the path in
+  `SHIRABE_TEST_REAL_GH` and says beside the call why it needs it. It signs in
+  with gh's stored sign-in, or with a token the person running it sets for that
+  one test under a name the test chooses.
+
+The guard is in `scripts/lib/suite-run.sh` and
+`scripts/lib/cargo-test-runner.sh`. These have no guard, so a call to the real
+`gh` there goes unreported:
+
+- A suite that `scripts/check-skill.sh` or `scripts/check-bash-floor.sh` starts
+  itself. A skill whose row in `scripts/ci/skill-paths.tsv` names
+  `scripts/run-suites.sh` as its runner is guarded under `check-skill.sh` too.
+- A suite or a test program you start directly. Use
+  `scripts/run-suites.sh <suite>` or `cargo test`.
+- `cargo test --manifest-path <path>` run from outside the checkout, where cargo
+  doesn't read `.cargo/config.toml`.
+- A `gh` that isn't found through the PATH the test was given: one named by its
+  full path, or found on a PATH the test sets itself, such as `/usr/bin:/bin`.
+
+`skills/coordinate/scripts/run-tests.sh` puts its own `gh` first. That one
+refuses but doesn't record, so a suite that ignores the refusal still passes.
+
+Run `scripts/lib/suite-run_test.sh`, the suite runner's own suite, directly with
+`bash` and not through `scripts/run-suites.sh`: its output says "command not
+found", which the runner reads as a failure.
 
 ## Suites That Ask the Owner
 

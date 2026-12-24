@@ -1,0 +1,4 @@
+# child-open.sh's wording for koto's refusals (scripts/koto-open.sh,
+# Rendering). One line only: any other refusal prints koto's own message.
+# The hand-off's moved-plan route reads the recorded= line.
+var_mismatch:PLAN_DOC	{error}\nrecorded={recorded}

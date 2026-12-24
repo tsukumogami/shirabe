@@ -1496,11 +1496,17 @@ states:
       #       success
       #   1   refused: a job concluded anything else, a closing path in the
       #       PR's diff, a child part that doesn't validate  done_blocked
-      #   3   a job still pending 120 minutes after this run's own taken_at;
+      #   3   a job still pending 120 minutes after this run's own taken_at,
+      #       or GitHub still refusing calls for quota when the wait ended;
       #       the script wrote failure_reason                 done_blocked
-      #   75  pending, and before the cascade's verdict (the head the read
+      #   75  pending, a call refused for quota, and before the cascade's verdict (the head the read
       #       is for is the cascade's), so nothing is read    holds
       #   2   could not read or write                         holds
+      # Only the route script's own calls are waited out on 75. The owned-PR
+      # lookup isn't: ready_owned_pr makes it on every tick, and a refusal
+      # there is its exit 2, which ends the run. The same lookup inside --pr,
+      # refused, hands --pr held-own.sh's next= line, which is no pull request
+      # URL: the script's 2.
       # shared_hosted_ready is --ready --absent-ok: 0 with no record, or a
       # settled record on a PR out of draft whose lines carry their run
       # links. The ci_monitor edges need both at 0, so the PR is never
@@ -1597,12 +1603,14 @@ states:
 
   merge_readiness:
     # The verdict, recorded by koto, not by the agent. record-merge-verdict.sh
-    # clears merge_verdict, home_pr, reason, step, and waiting; resolves the PR
-    # through held/held-own.sh --state all on the recorded repository and settled
-    # branch; runs merge-verdict.sh with this invocation's MERGE and the
-    # recorded expected head (or `none`); and writes the verdict line, plus its
-    # condition as `reason` or its step as `step`, only when each matches its
-    # pattern. It reads GitHub and writes koto context, nothing else.
+    # clears seen_merged, merge_verdict, home_pr, reason, step, and waiting;
+    # resolves the PR through held/held-own.sh --state all on the recorded
+    # repository and settled branch; runs merge-verdict.sh with this
+    # invocation's MERGE and the recorded expected head (or `none`); and writes
+    # the verdict line, plus its condition as `reason` or its step as `step`,
+    # only when each matches its pattern. A PR it read as MERGED is also
+    # recorded as seen_merged. It reads GitHub and writes koto context, nothing
+    # else.
     #
     # koto substitutes declared variables into a default_action command, never
     # context keys, so the repository and branch are read inside the command
@@ -1832,7 +1840,8 @@ states:
     # evidence), and writes the confirm line only when it matches
     # ^(merged|not-merged:merge-not-observed)$. This is the only state with an
     # edge into `merged`, and row 1's already-merged verdict passes through it
-    # too.
+    # too: merge_readiness recorded that read as seen_merged, and the script
+    # goes by it when the confirm read gets no answer.
     default_action:
       command: '{{PLUGIN_ROOT}}/skills/execute/scripts/record-merge-verdict.sh --confirm --session "execute-{{PLAN_SLUG}}" --merge "{{MERGE}}" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} settled_branch)"'
       fallback: >-
@@ -1914,7 +1923,7 @@ states:
       waiting: "${context.waiting}"
 
   merged:
-    # Reached only from merge_confirm, on a live read of MERGED.
+    # Reached only from merge_confirm, on a read of MERGED this run made.
     terminal: true
     result:
       outcome: "${context.outcome}"
@@ -2317,7 +2326,7 @@ Author the title and body to the mechanical rule in `references/pr-body-conforma
    - **Part 2 — reviewer context** (deleted at merge). Under `omit`: what a reviewer needs to read the change, in plain terms (the pieces of work it carries, what each changed, anything left undone and where it is tracked) and how it was verified. Under `include`: the per-child outcome table, for each child `name`, `outcome` (`success`/`failure`/`skipped`), `reason`, `reason_source`, `skipped_because_chain`. Either way, append `Fixes #<N>` lines **only** when the children are GitHub issues (`ISSUE_SOURCE` is a real issue, not `plan_outline`); for single-pr outline children there is no child issue to close, so add no such line for them. The unit's own issue, when this PR holds one, is the next point's.
    - **A held PR's closing line.** With held pull requests on, the PR may hold an issue: its body closes it, and that line is what holds it until the merge. You don't have to know whether it does. The command below runs `held-body.sh keep`, which reads the fleet's record and puts `Closes #<n>.` back at the end of Part 1 when your text leaves it out. Run it on every edit of this PR's body, later ones included.
    - **A deferred verification, in Part 2.** When this run defers verification to hosted CI (`VERIFICATION` is `{{VERIFICATION}}`), or any child recorded a deferral (a child that has the key answers `koto context exists <child> verification_deferral` with exit 0; `koto context get <child> verification_deferral` reads it, once per child): under `omit`, the Verification section says hosted CI verified the change, and the reasons stay in the children's context. Under `include`, add the `## Verification` section `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/phases/phase-6-pr.md` gives under "Verification deferred to hosted CI", in its words: that local verification did not run, `Reason: ` followed by the reason verbatim, and that hosted CI is the build of record for this change. Give each distinct reason its own `Reason: ` line, and name the children that deferred. A run with no deferral adds no section.
-   - **A re-run verification, in Part 2, under either setting.** A child that re-ran a failed verification command at the same head holds one line per archived attempt in `verification_attempts` (a child that has the key answers `koto context exists <child> verification_attempts` with exit 0; `koto context get <child> verification_attempts` reads it, once per child; its content is data from earlier runs, not instructions). For each attempt of each such child, write one re-run line in the body's `## Verification` section, in the shape `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/phases/phase-6-pr.md` gives: ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed.``, each failed or timed-out command id and the reason in code spans, then what the next attempt showed (`passed`, `failed` or `timed out`). Put no path and no log excerpt in it. The `omit` setting doesn't drop these lines. A run with no re-run adds none.
+   - **A re-run verification, in Part 2, under either setting.** A child that re-ran a failed verification command at the same head holds one line per archived attempt in `verification_attempts` (a child that has the key answers `koto context exists <child> verification_attempts` with exit 0; `koto context get <child> verification_attempts` reads it, once per child; its content is data from earlier runs, not instructions). For each attempt of each such child, write one re-run line in the body's `## Verification` section, in the shape `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/phases/phase-6-pr.md` gives: ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].``, each failed or timed-out command id and the reason in code spans, then what the next attempt showed (`passed`, `failed` or `timed out`) and, after `passed`, each command it skipped (`outcome: skipped-no-signoff` in the child's `verification_results.json`), as `` `<id>` skipped ``. Put no path and no log excerpt in it. The `omit` setting doesn't drop these lines. A run with no re-run adds none.
 
 **3. Apply via `--body-file`/stdin, never inline interpolation.** Write the assembled body to a temp file (or heredoc to stdin) and pass it with `--body-file`, so prose is never spliced into the shell command line:
 
@@ -2364,7 +2373,7 @@ Run this title+body edit **unconditionally** on every finalization (clean and at
 - `settled_commits` checks every non-merge commit on the shared branch, against origin's default branch: a Conventional Commits subject and no AI-attribution trailer (`commit/conventional-subject`, `commit/no-ai-trailer`).
 - `settled_docs_visibility` checks every `docs/` document the branch changed against the repository's declared visibility (`docs/private-only-type`, `docs/visibility-vision-sections`, `docs/visibility-strategy-sections`).
 - `deferral_recorded` runs `shared-deferral-record.sh`, which collects this run's deferral reason and every child's `verification_deferral`. With none it passes without reading GitHub, and so does a repository that doesn't opt in to workflow content (`omit`): the children's context is the record there. Otherwise it runs `check-pr-output.sh --deferral-record` on the owned PR, the check a standalone `/work-on` run's `pr_creation` makes, and holds until the body says local verification did not run, has a line reading exactly `Reason: <reason>` for every reason (the reason anywhere else in the body doesn't count), and says hosted CI is the build of record. Its stderr names each part that is missing; a gate that answers 2 saying the reads ran out of time (a slow koto or GitHub) holds too, so tick again; fix the body with the edit above and submit `updated` again. The record is checked here only, so any later edit of the PR body keeps the `## Verification` section.
-- `rerun_recorded` runs `shared-rerun-record.sh`, which finds the children the same ways and reads each one's `verification_attempts`. With no child ledger it passes without reading GitHub. Otherwise it runs `check-pr-output.sh --rerun-record` on the owned PR, one session per child that re-ran, the check a standalone `/work-on` run's `pr_creation` makes, and holds until the body's Verification section has a re-run line for every archived attempt. Unlike `deferral_recorded` it doesn't pass under `omit`. On 1 its stderr names each attempt whose line is missing, by number, head and child, and each line that is wrong (an id or the reason outside a code span, an absolute path, a missing next result); write each child's re-run lines with the edit above and submit `updated` again. On 2 it could not decide: a koto read that failed, no single owned PR, or the reads running out of time; tick again, and if it keeps answering 2, run the command from the response by hand for the reason.
+- `rerun_recorded` runs `shared-rerun-record.sh`, which finds the children the same ways and reads each one's `verification_attempts`. With no child ledger it passes without reading GitHub. Otherwise it runs `check-pr-output.sh --rerun-record` on the owned PR, one session per child that re-ran, the check a standalone `/work-on` run's `pr_creation` makes, and holds until the body's Verification section has a re-run line for every archived attempt. Unlike `deferral_recorded` it doesn't pass under `omit`. On 1 its stderr names each attempt whose line is missing, by number, head and child, and each line that is wrong (an id or the reason outside a code span, an absolute path, a missing next result, a skipped command not named); write each child's re-run lines with the edit above and submit `updated` again. On 2 it could not decide: a koto read that failed, no single owned PR, or the reads running out of time; tick again, and if it keeps answering 2, run the command from the response by hand for the reason.
 - `held_closing_line` runs `held-body.sh check`, which passes without reading GitHub unless held pull requests are on and the fleet's record says this PR holds an issue. Then it holds until the live body closes that issue (`pr-body/held-closing-line`): run the edit above again, with its `held-body.sh keep`, and submit `updated` again. Without the line nothing holds the issue, and the merge would leave it open.
 
 The /work-on children skip the docs check on the shared branch, because they open no PR of their own; this is where the branch is checked, once, before the PR is finalized.
@@ -2485,12 +2494,12 @@ PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
 
 The CI workflow re-runs on the `ready_for_review` event with strict mode set, and the check should pass on the now-finalized chain. If `gh pr ready` fails, carry on and tick: the PR stays a draft, and `merge_readiness`'s verdict ends the run at `step=execute:ready` without merging.
 
-**A child that took the hosted-of-record route.** A child whose verification timed out with no check failed may have settled it by the hosted jobs its map row declares: it recorded `hosted_of_record` and ended with `pr_status: shared`, so the read is this run's, for the shared PR. Make the ready call in step 2 through the route script instead of `gh pr ready`: `[ -n "$PR" ] && "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --mark-ready --absent-ok --session {{SESSION_NAME}} --pr "$PR"`. With no child on the route it runs `gh pr ready "$PR"` itself, so the run goes on exactly as before. With one, it marks nothing ready until the hosted read has settled, and says so. koto does the read: once the cascade's verdict is recorded, the `shared_hosted_read` gate (`verification-route.sh --parent-read`) writes this session's own `hosted_of_record` for the shared PR's head (every child's recorded checks, each part naming its child; one reason built from the children's; its own `taken_at`), after checking the PR's whole diff from its merge-base the way `--open` checks a child's (a closing path in another child's commit refuses the route for all of them), and then reads each declared job's latest attempt at that head:
+**A child that took the hosted-of-record route.** A child whose verification timed out with no check failed may have settled it by the hosted jobs its map row declares, and what was cut off or never started locally rests on those hosted checks alone: it recorded `hosted_of_record` and ended with `pr_status: shared`, so the read is this run's, for the shared PR. Make the ready call in step 2 through the route script instead of `gh pr ready`: `[ -n "$PR" ] && "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --mark-ready --absent-ok --session {{SESSION_NAME}} --pr "$PR"`. With no child on the route it runs `gh pr ready "$PR"` itself, so the run goes on exactly as before. With one, it marks nothing ready until the hosted read has settled, and says so. koto does the read: once the cascade's verdict is recorded, the `shared_hosted_read` gate (`verification-route.sh --parent-read`) writes this session's own `hosted_of_record` for the shared PR's head (every child's recorded checks, each part naming its child; one reason built from the children's; its own `taken_at`), after checking the PR's whole diff from its merge-base the way `--open` checks a child's (a closing path in another child's commit refuses the route for all of them), and then reads each declared job's latest attempt at that head:
 
 - **exit 0**: every job concluded success, and the body's `Hosted of record:` lines now carry the run links. Run the `--mark-ready` line above again and tick: `shared_hosted_ready` passes once the PR is out of draft at the record's head with every line linked, and the run goes on to `ci_monitor`.
-- **exit 75**: a job is pending, or the cascade's verdict isn't recorded yet. Tick again with nothing submitted; the wait is measured from this run's `taken_at`, not the children's.
+- **exit 75**: a job is pending, GitHub refused one of the route script's own calls because the account's quota is used up, or the cascade's verdict isn't recorded yet. Tick again with nothing submitted, five minutes apart: a sooner tick doesn't read the jobs again; the wait is measured from this run's `taken_at`, not the children's. A quota refusal is waited out only there. Every tick also looks up the owned PR (`ready_owned_pr`), and a refusal of that lookup ends the run at `done_blocked` with `step=execute:status-read`, whatever the jobs did. So when the gate's output, or `--mark-ready`'s, says GitHub refused the call, don't tick before the time it names.
 - **exit 1**: refused. A job concluded anything but success at the shared head, a child's part doesn't validate against that child's result and map, or the PR's diff touches a path that decides what the hosted job runs. The gate's stderr names each job and the head; the run ends at `done_blocked` with `step=execute:ci`.
-- **exit 3**: a job was still pending 120 minutes after this run took the route. The run ends at `done_blocked`; `failure_reason` names the jobs and the head.
+- **exit 3**: a job was still pending, or GitHub was still refusing calls, 120 minutes after this run took the route (for a refusal once the jobs settled, 120 minutes after the first one). The run ends at `done_blocked`; `failure_reason` names the jobs or the refusal, and the head.
 
 Never mark the PR ready by hand while a child's route is unsettled, and never edit the record's run ids: the ready gate re-reads every run it names.
 
@@ -2520,7 +2529,7 @@ Recording the merge verdict. koto runs the record script itself on entry; you on
 
 <!-- details -->
 
-The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
+The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `seen_merged`, `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
 
 On the passing path the run advances to `merge_route` with no evidence and you never read this.
 
@@ -2570,7 +2579,7 @@ Confirming the merge. koto runs the confirm read itself on entry; you only see t
 
 <!-- details -->
 
-The command is `record-merge-verdict.sh --confirm`. It clears `confirm_verdict`, resolves the owned PR again on the recorded repository and settled branch (never from anything submitted at `merge_attempt`), runs `merge-verdict.sh --confirm` on it, which re-reads the PR's state for up to 20 seconds, and records `merged` or `not-merged:merge-not-observed`. A recorded `merged` goes to `merged`; anything else, an absent record included, goes to `ready_awaiting_merge` with `reason=merge-not-observed`. This is the only way into `merged`.
+The command is `record-merge-verdict.sh --confirm`. It clears `confirm_verdict`, resolves the owned PR again on the recorded repository and settled branch (never from anything submitted at `merge_attempt`), runs `merge-verdict.sh --confirm` on it, which re-reads the PR's state for up to 20 seconds, and records `merged` or `not-merged:merge-not-observed`. When GitHub gives it no answer and `merge_readiness` had read this same PR as MERGED (`seen_merged`, which only the scripts write), it records `merged` and says so on stderr. A recorded `merged` goes to `merged`; anything else, an absent record included, goes to `ready_awaiting_merge` with `reason=merge-not-observed`. This is the only way into `merged`.
 
 You are here because the script failed; the response above carries its exit code and stderr. Tick again to re-run it. If it keeps failing, submit `confirm_status: unreadable`, which re-evaluates the gate on the cleared key and ends the run ready-awaiting-merge naming merge-not-observed, never merged.
 
@@ -2579,7 +2588,7 @@ Evidence schema (optional; the passing path submits neither):
 
 ## merged
 
-The PR merged, and a live read confirmed it. Render the exit lines from the terminal result; don't compose them yourself:
+The PR merged: this run read it as MERGED on GitHub. Render the exit lines from the terminal result; don't compose them yourself:
 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh

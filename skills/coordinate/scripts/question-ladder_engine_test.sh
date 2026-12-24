@@ -65,6 +65,18 @@
 #     newest run, which lists it; with that run cancelled too, to its
 #     dispatcher. The run that took over a worker's dispatcher lists the
 #     worker's question too
+#   returned: a manager's merge question waiting on director, a worker's
+#     passed up to the owner and a manager's raised straight to the owner are
+#     each withdrawn by their raiser with the fixed reason in
+#     references/question-procedure.md. Each leaves director's and the
+#     owner's listings, reads withdrawn with no answer text and gives the
+#     owner no precedent; director can't withdraw one itself. The run whose
+#     record holds all three settles each as withdrawn (decision-next.sh and
+#     state-decision.sh, in a template cut to those states) and goes on
+#   corrected: a worker's question raised on an untrue changes-scope ground,
+#     and a merge question on an untrue reserved-step, are refused at settle,
+#     withdrawn, raised again on an attempt with no reserved ground, and
+#     answered by the manager's settle
 #
 # Not here: a leg whose result payload names a question identity waiting
 # until koto shows that question closed. wait-target_test.sh proves its
@@ -685,5 +697,295 @@ fi
 raise w1 guard "Which store should the guard cache use?" || finish
 [ "$(addressee "$QID")" = session:manager ] && pass "a run whose dispatcher is live raises to it" \
     || fail "w1's question waits on $(addressee "$QID")"
+
+# --- a lane's own decision, returned -------------------------------------------
+#
+# references/question-procedure.md, "Returning one of the six decisions": the
+# session that raised the question withdraws it with the reason written there.
+# The reason is read from the procedure, so the text and this run can't part.
+
+PROCEDURE="$REPO/references/question-procedure.md"
+RETURN_REASON=$(sed -n 's/^ *--reason "\(A session returned .*\)"$/\1/p' "$PROCEDURE")
+case "$RETURN_REASON" in
+    *$'\n'*|'') fail "the procedure holds one fixed reason for a returned question: [$RETURN_REASON]"; finish ;;
+    *"The owner gave no answer."*) pass "the procedure's one fixed reason says the owner gave no answer" ;;
+    *) fail "the procedure's fixed reason doesn't say the owner gave no answer: $RETURN_REASON" ;;
+esac
+grep -qF 'shirabe question withdraw <identity> --in <its own session> \' "$PROCEDURE" \
+    && pass "the procedure's return is the raiser's own withdrawal" || fail "the procedure doesn't name the raiser's withdrawal"
+if tr '\n' ' ' < "$PROCEDURE" | grep -qE 'withdraw[^.]*--moot'; then fail "the procedure tells someone to run withdraw --moot"
+else pass "the procedure never says to run withdraw --moot"; fi
+
+# LANE: a manager under director whose run holds questions in its record, in a
+# template cut to the decision states it settles them in. lw is its worker.
+# state-decision.sh takes only a session made from its own plugin's template,
+# so the scripts run from a scratch plugin that ships the cut one.
+LP="$T/plugin"
+LS="$LP/skills/coordinate/scripts"
+mkdir -p "$LS" "$LP/skills/coordinate/koto-templates" "$LP/scripts/lib"
+cp "$HERE"/*.sh "$HERE"/*.jq "$LS/"
+cp -R "$HERE/../references" "$LP/skills/coordinate/"
+cp "$REPO/scripts/lib/claim-state.sh" "$LP/scripts/lib/"
+# The record's write asks GitHub one thing, whether the host is private. This
+# stand-in answers that and refuses anything else.
+mkdir -p "$T/lane-bin"
+cat > "$T/lane-bin/gh" <<'EOF'
+#!/bin/sh
+case "$*" in
+    "api --method GET repos/acme/widgets --jq .private") echo true ;;
+    *) echo "gh stand-in: not expected: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$T/lane-bin/gh"
+cat > "$LP/skills/coordinate/koto-templates/coordinate.md" <<'EOF'
+---
+name: coordinate
+version: "1.0"
+initial_state: hold
+variables:
+  PLUGIN_ROOT:
+    description: plugin root
+    required: true
+  SCOPE:
+    description: scope
+    default: roadmap
+  ROADMAP:
+    description: the roadmap's path
+    default: docs/roadmaps/ROADMAP-lane.md
+  DISCIPLINE:
+    description: discipline
+    default: ""
+  HOST_REPO:
+    description: host
+    default: acme/widgets
+states:
+  hold:
+    accepts:
+      go:
+        type: enum
+        values: [next]
+        required: true
+    transitions:
+      - target: decision_next
+        when:
+          go: next
+  decision_next:
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/decision-next.sh" --session "{{SESSION_NAME}}"'
+      capture_stdout_as: DECISION_NEXT
+      fallback: The read failed.
+    accepts:
+      go:
+        type: enum
+        values: [answer, work]
+        required: true
+    transitions:
+      - target: decision_answer
+        when:
+          go: answer
+      - target: hold
+        when:
+          go: work
+  decision_answer:
+    accepts:
+      go:
+        type: enum
+        values: [next, stop]
+        required: true
+    transitions:
+      - target: decision_next
+        when:
+          go: next
+      - target: end
+        when:
+          go: stop
+  end:
+    terminal: true
+---
+
+## hold
+
+Work goes on.
+
+## decision_next
+
+What the record owes.
+
+## decision_answer
+
+Record the answer.
+
+## end
+
+Done.
+EOF
+LANE=coordinate-roadmap-lane-20261223T080000Z
+koto init "$LANE" --template "$LP/skills/coordinate/koto-templates/coordinate.md" \
+    --dispatched-by director --var PLUGIN_ROOT="$LP" > /dev/null 2> "$T/init.err" \
+    || { fail "koto init lane: $(cat "$T/init.err")"; finish; }
+start lw --dispatched-by "$LANE"
+
+# undecided <session> <what> [args...]: AID, the id of an undecided attempt
+undecided() {
+    local s=$1 w=$2
+    shift 2
+    run undecided question attempt --in "$s" --what "$w" --result undecided "$@"
+    AID=$(jq -r '.id // empty' "$T/undecided.out")
+    [ "$RC" -eq 0 ] && [ -n "$AID" ] || { fail "an undecided attempt in $s exited $RC: $(cat "$T/undecided.out" "$T/undecided.err")"; return 1; }
+}
+# merge_content <file> <ground>: a merge question's content
+merge_content() {
+    jq -n --arg g "$2" '{context: "Pull request 12, unit plugin-api: its checks are green.",
+        problem: "The unit is finished and nothing else waits on it.",
+        question: "May pull request 12 merge now?",
+        options: [{label: "Merge it", reason: "It is finished and green."},
+                  {label: "Leave it open", reason: "Another unit could go first."}],
+        ground: $g, waiting: [], label: "merge-12"}' > "$1"
+}
+# raise_merge <session> [args...]: QID, a merge question raised in the session
+raise_merge() {
+    local s=$1
+    shift
+    QID=
+    undecided "$s" "whether pull request 12 merges" || return 1
+    merge_content "$T/c.json" "It takes a merge."
+    run mraise question raise --in "$s" --content "$T/c.json" --attempt "$AID" "$@"
+    QID=$(jq -r '.identity // empty' "$T/mraise.out")
+    [ "$RC" -eq 0 ] && [ -n "$QID" ] || { fail "the merge question in $s exited $RC: $(cat "$T/mraise.out" "$T/mraise.err")"; return 1; }
+}
+raise_merge "$LANE" || finish
+RQ1=$QID
+raise_merge lw || finish
+RQ2=$QID
+undecided "$LANE" "whether pull request 12 merges" --basis "lw:${RQ2##*/}" || finish
+run passup question pass-up "$RQ2" --in "$LANE" --ground reserved-step --attempt "$AID" --to person:owner
+[ "$RC" -eq 0 ] || { fail "lane's pass-up to the owner exited $RC: $(cat "$T/passup.out" "$T/passup.err")"; finish; }
+raise_merge "$LANE" --to person:owner || finish
+RQ3=$QID
+WAITS="$(addressee "$RQ1") $(addressee "$RQ2") $(addressee "$RQ3")"
+[ "$WAITS" = "session:director person:owner person:owner" ] \
+    && pass "a merge question waits on the director, one passed up on the owner, one raised straight to the owner" \
+    || fail "the three merge questions wait on: $WAITS"
+
+# listed <identity> -> how many of the director's and the owner's listings hold it
+listed() {
+    koto decisions open --person owner > "$T/open-owner.json" 2> "$T/open.err" || { fail "koto decisions open --person owner: $(cat "$T/open.err")"; return 1; }
+    pending director || return 1
+    jq -n --arg q "$1" --slurpfile d "$T/pending-director.json" --slurpfile o "$T/open-owner.json" \
+        '[any($d[0] | (.questions // [])[], (.held // [])[]; .identity == $q), any(($o[0].questions // [])[]; .identity == $q)] | map(select(.)) | length'
+}
+for q in "$RQ1:1" "$RQ2:2" "$RQ3:2"; do
+    N=$(listed "${q%:*}")
+    [ "$N" = "${q##*:}" ] || fail "before its return ${q%:*} is in $N of the two listings, not ${q##*:}"
+done
+
+# lane's record holds all three as escalated entries, as its run wrote them.
+jq -n -c '{scope: {kind: "roadmap", name: "lane"}, store: "session", written: "2026-12-23T09:00:00Z", pending: false}' \
+    | koto context add "$LANE" record/meta > /dev/null 2> "$T/ctx.err" || fail "lane's record/meta: $(cat "$T/ctx.err")"
+jq -n -c '{imported: true}' | koto context add "$LANE" coord/source.json > /dev/null 2> "$T/ctx.err" || fail "lane's coord/source.json: $(cat "$T/ctx.err")"
+jq -n -c --arg a "$RQ1" --arg b "$RQ2" --arg c "$RQ3" -L "$LS" 'include "state-schema";
+    def held($n; $id; $to): {decision: $n, round: "1", question: "May pull request 12 merge now?",
+        options: "Merge it -- it is finished and green\nLeave it open -- another unit could go first",
+        state: "escalated", source: "question \($id) [20260923T080000Z raise \($n)]", target: $to,
+        grounds: "reserved-step", asked: "2026-12-23T08:30Z", updated: "2026-12-23T08:30Z"};
+    {scope: {kind: "roadmap", name: "lane"}, holdings: [], deferrals: [], side_effects: [], reversals: [],
+     decisions: {next: 4, entries: [held("1"; $a; "coordinator director"), held("2"; $b; "a person"), held("3"; $c; "a person")]}}
+    | normalize_state([]) | .decisions' > "$T/lane-decisions.json" 2> "$T/ctx.err" || fail "lane's decisions: $(cat "$T/ctx.err")"
+koto context add "$LANE" record/decisions < "$T/lane-decisions.json" > /dev/null 2> "$T/ctx.err" || fail "lane's record/decisions: $(cat "$T/ctx.err")"
+owed() { bash "$LS/decision-next.sh" --session "$LANE" --owed pick 2> "$T/owed.err" || cat "$T/owed.err"; }
+O=$(owed)
+[ "$O" = none ] || fail "before the return, lane's record owes [$O], not none"
+
+# The raiser, and nobody else, withdraws.
+run foreign question withdraw "$RQ1" --in director --reason "$RETURN_REASON"
+history "$RQ1"
+if [ "$RC" -ne 0 ] && [ "$(jq -r '.open' "$T/history.json")" = true ]; then
+    pass "the director can't withdraw lane's question itself: it stays open"
+else
+    fail "the director's withdrawal of lane's question exited $RC"
+fi
+for q in "$LANE $RQ1 waiting-on-the-director" "lw $RQ2 passed-up-to-the-owner" "$LANE $RQ3 raised-to-the-owner"; do
+    read -r s id how <<< "$q"
+    run withdraw question withdraw "$id" --in "$s" --reason "$RETURN_REASON"
+    [ "$RC" -eq 0 ] || fail "$how: $s's withdrawal exited $RC: $(cat "$T/withdraw.out" "$T/withdraw.err")"
+    history "$id"
+    H=$(jq -r '"\(.open) \(.answer.outcome // "none") [\(.answer.text // "")]"' "$T/history.json")
+    [ "$H" = "false withdrawn []" ] && pass "$how: the raiser's withdrawal closes it as withdrawn, with no answer text" \
+        || fail "$how: koto shows it $H"
+    E=$(jq -r '.entry' "$T/withdraw.out")
+    koto decisions show "$s" "${E##*:}" > "$T/entry.json" 2> "$T/entry.err"
+    jq -e --arg r "$RETURN_REASON" 'any(.. | strings; . == $r)' "$T/entry.json" > /dev/null \
+        && pass "$how: koto stored the procedure's reason" || fail "$how: entry $E: $(cat "$T/entry.json" "$T/entry.err")"
+    N=$(listed "$id")
+    [ "$N" = 0 ] && pass "$how: it leaves the director's and the owner's listings" || fail "$how: still in $N of the two listings"
+done
+koto decisions precedent --person owner --chain "$LANE" --label merge-12 > "$T/precedent.json" 2> "$T/precedent.err" \
+    || fail "koto decisions precedent: $(cat "$T/precedent.err")"
+[ "$(jq '.answers | length' "$T/precedent.json")" = 0 ] && pass "no owner answer is recorded for any of the three" \
+    || fail "precedent for merge-12: $(cat "$T/precedent.json")"
+
+# The run that held them goes on: its record settles each as withdrawn and then
+# owes nothing.
+lane_tick() { koto next "$LANE" --no-cleanup --with-data "{\"go\":\"$1\"}" > "$T/lane.json" 2>&1 || fail "lane's tick $1: $(cat "$T/lane.json")"; }
+lane_tick next
+for n in 1 2 3; do
+    O=$(bash "$LS/coord-log.sh" capture --session "$LANE" --name DECISION_NEXT --state decision_next 2>&1)
+    case "$O" in "unrecorded-answer $n koto "*) ;; *) fail "lane's run at decision_next reads [$O], not unrecorded-answer $n koto" ;; esac
+    lane_tick answer
+    PATH="$T/lane-bin:$PATH" bash "$LS/state-decision.sh" --session "$LANE" --answer > "$T/sd.out" 2>&1 || fail "lane records entry $n's close: $(cat "$T/sd.out")"
+    lane_tick next
+done
+bash "$LS/state-decision.sh" --session "$LANE" --list > "$T/lane-list.json" 2> "$T/sd.out" || fail "lane's entries: $(cat "$T/sd.out")"
+S3=$(jq -r '[.entries[] | "\(.state):\(.outcome | sub(";.*"; ""))"] | join(" ")' "$T/lane-list.json")
+[ "$S3" = "settled:withdrawn settled:withdrawn settled:withdrawn" ] \
+    && pass "the run that held them settles each entry as withdrawn" || fail "lane's entries: $S3"
+O=$(owed)
+lane_tick work
+[ "$O" = none ] && [ "$(koto status "$LANE" | jq -r .current_state)" = hold ] \
+    && pass "  ... owes nothing more, and goes back to its work" || fail "lane owes [$O], at $(koto status "$LANE" | jq -r .current_state)"
+
+# --- a ground that isn't true ---------------------------------------------------
+#
+# The same file, "When the ground isn't true": the raiser withdraws the
+# question, records a new attempt with no reserved ground and raises it again
+# to its manager, whose settle then records a real answer.
+
+# corrected <case> <label> <ground> <content-ground> <chosen>: lw's question,
+# in $T/c.json, raised with an untrue reserved ground and then corrected.
+corrected() {
+    local how=$1 label=$2 ground=$3 truth=$4 chosen=$5 old
+    undecided lw "$how" --ground "$ground" || return 1
+    old=$AID
+    run graise question raise --in lw --content "$T/c.json" --attempt "$old"
+    QID=$(jq -r '.identity // empty' "$T/graise.out")
+    [ "$RC" -eq 0 ] && [ -n "$QID" ] || { fail "$how: the raise exited $RC: $(cat "$T/graise.out" "$T/graise.err")"; return 1; }
+    run settle question settle "$QID" --in "$LANE" --chosen "$chosen" --reason "the lane's own evidence covers it"
+    [ "$RC" -eq 1 ] && [ "$(jq -r '.error.field' "$T/settle.out")" = ground ] \
+        && pass "$how: lane's settle is refused for the recorded $ground" \
+        || fail "$how: lane's settle exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    run withdraw question withdraw "$QID" --in lw --reason "The ground was wrong: the answer changes nothing outside the lane. It is raised again without it."
+    history "$QID"
+    [ "$RC" -eq 0 ] && [ "$(jq -r '.answer.outcome' "$T/history.json")" = withdrawn ] \
+        && pass "$how: the raiser withdraws it, saying the ground was wrong" \
+        || fail "$how: the withdrawal exited $RC: $(cat "$T/withdraw.out" "$T/withdraw.err")"
+    undecided lw "$how" --undo costly --undo-reason "other work builds on the answer" || return 1
+    jq --arg g "$truth" '.ground = $g' "$T/c.json" > "$T/c2.json"
+    run graise question raise --in lw --content "$T/c2.json" --attempt "$AID"
+    QID=$(jq -r '.identity // empty' "$T/graise.out")
+    [ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = "session:$LANE" ] || { fail "$how: raised again it exited $RC and waits on $(addressee "$QID")"; return 1; }
+    run settle question settle "$QID" --in "$LANE" --chosen "$chosen" --reason "the lane's own evidence covers it"
+    history "$QID"
+    H=$(jq -r '"\(.open) \(.answer.session // "none") \(.answer.text // "")"' "$T/history.json")
+    [ "$RC" -eq 0 ] && [ "$H" = "false $LANE $chosen" ] \
+        && pass "$how: raised again with no reserved ground, lane's settle is the answer in effect" \
+        || fail "$how: lane's settle exited $RC, koto shows [$H]: $(cat "$T/settle.out" "$T/settle.err")"
+    koto decisions precedent --person owner --chain "$LANE" --label "$label" > "$T/precedent.json" 2> "$T/precedent.err" \
+        || fail "koto decisions precedent: $(cat "$T/precedent.err")"
+    [ "$(jq '.answers | length' "$T/precedent.json")" = 0 ] || fail "$how: an owner's answer is recorded: $(cat "$T/precedent.json")"
+}
+content "$T/c.json" lane-store "Which store should this unit's cache use?"
+corrected "a worker's changes-scope question" lane-store changes-scope outside-scope SQLite
+merge_content "$T/c.json" reserved-step
+corrected "a merge question that carried reserved-step" merge-12 reserved-step "It takes a merge the manager decides." "Merge it"
 
 finish

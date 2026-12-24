@@ -186,18 +186,24 @@ attempt write one line in the body's Verification section (a `##` or `###` headi
 named Verification), outside any code fence:
 
 ```text
-Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 - `<n>` is the line's `attempt` and `<head>` is 7 or more hex characters of its
   `head`.
 - Each command whose `exit_status` is non-zero or whose `timed_out` is true is
-  named by its `id`, in its own code span.
+  named by its `id`, in its own code span. A `null` `exit_status` without
+  `timed_out` is a command that was skipped, not one that failed.
 - `<reason>` is the line's `reason`, with backticks removed and runs of whitespace
   made one space, in one code span.
 - The last part says what the next attempt showed, `passed`, `failed` or
   `timed out`: the ledger's line for attempt n+1, or, for the last archived
-  attempt, the run's settled verification result at the same head.
+  attempt, the run's settled verification result at the same head. A command whose
+  `outcome` there is `skipped-no-signoff` is neither a pass nor a failure. When
+  every other command passed, the attempt `passed`, and the line names each skipped
+  one, `` `<id>` skipped ``, after it. Never write `` `<id>` passed `` for a command
+  that passed in neither attempt. The gate refuses it when it has the next attempt's
+  result on record; without one it can't tell, so check the line yourself.
 - No path and no log excerpt: the ledger's log paths stay in the session, and the
   body may be public. Write the reason in your own words when you submit it, since
   it reaches the body.
@@ -215,8 +221,10 @@ the shared PR is checked at the owning `/execute` session's `pr_finalization`, b
 
 A run whose local verification timed out, with no check failed, may have taken
 the hosted-of-record route at `verification`'s timed-out hold. It then has the
-koto key `hosted_of_record` for this head, and the pull request follows a
-different rule from the first push:
+koto key `hosted_of_record` for this head. What the local run cut off or never
+started rests on the hosted checks alone, so the Verification part never says the
+timed-out check passed locally. The pull request follows a different rule from the
+first push:
 
 - Open it as a draft, with the body passed by file:
   `gh pr create --draft --body-file <file>`. Never pass the body inline.
