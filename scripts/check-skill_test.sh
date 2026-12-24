@@ -2149,16 +2149,17 @@ stopped_once "a second stop while the first is handled changes nothing" 0
 
 # The count goes through a file. One that can't be written, or that ends before
 # its last line, is not "no suite is running": the check waits for the suites
-# it started, so it never runs more than its limit, and it ends.
+# it started. It counts before each launch, so a count that fails every time
+# runs the suites one by one, under a limit of two, and the check ends.
 bad_count() { # bad_count <copy> <what is wrong>
     new_tree
     mkdir -p "$ROOT/skills/demo/scripts"
     rm -rf "$MARKS"; mkdir -p "$MARKS"
     for s in a b c d e; do marked_suite "$ROOT/skills/demo/scripts/${s}_test.sh" 1; done
     CHECK_SH="$1" CHECK_SKILL_JOBS=2 run_check_bounded 60
-    if [ "$RC" = 0 ] && [ "$(max_seen)" = 2 ] && [ "$(wc -l < "$MARKS/seen" | tr -d ' ')" = 5 ] \
+    if [ "$RC" = 0 ] && [ "$(max_seen)" = 1 ] && [ "$(wc -l < "$MARKS/seen" | tr -d ' ')" = 5 ] \
         && out_has "check-skill: cannot count the running suites; waiting for those started to end"; then
-        pass "a count file that $2 never lets more suites run than the limit, and the check ends"
+        pass "a count file that $2 runs the suites one by one, and the check ends"
     else
         fail "a count file that $2: exit $RC, at most $(max_seen) together"
         printf '%s\n' "$OUT" | sed 's/^/    /'
