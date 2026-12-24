@@ -1308,7 +1308,7 @@ def tracked_files(root):
 
 
 def read_exemptions(root, table):
-    """The (workflow, filter) of each row of the table, when the tree has one."""
+    """The (workflow, filter or `-`) of each row of the table, when the tree has one."""
     path = os.path.join(root, *table.split("/"))
     rows = []
     if os.path.isfile(path):
@@ -1319,7 +1319,7 @@ def read_exemptions(root, table):
                 fields = line.split("\t")
                 if len(fields) != 3 or any(not f.strip() for f in fields):
                     refuse(f"{path}:{number}: not a row of 3 tab-separated fields "
-                           "(workflow, filter, reason)")
+                           "(workflow, path filter, reason)")
                 if (fields[0], fields[1]) in rows:
                     refuse(f"{path}:{number}: {fields[0]} `{fields[1]}` has a row already")
                 rows.append((fields[0], fields[1]))

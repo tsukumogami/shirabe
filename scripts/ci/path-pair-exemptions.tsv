@@ -5,7 +5,7 @@
 # One row per difference, 3 tab-separated fields:
 #
 #   workflow   the file's name under .github/workflows/
-#   path       the filter only one of the two lists has, as the workflow
+#   path       the path filter only one of the two lists has, as the workflow
 #              writes it, without its quotes; `-` when the difference isn't
 #              one path: a filter on the push alone, `paths` against
 #              `paths-ignore`, or a `!` filter in another place
