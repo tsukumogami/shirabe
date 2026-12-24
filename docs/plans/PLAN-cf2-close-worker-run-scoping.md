@@ -834,15 +834,15 @@ Issue 10 is its first caller. Nothing reads the turn a second time later.
   records nothing. The text is never cut short, with a case at the limit and one a byte over
 - [ ] It uses the typed-turn check `answer --typed` uses, not a second reader of
   the harness record
-- [ ] `docs/guides/question-commands.md` describes the command and its exit codes, and
-  `skills/coordinate/requires.tsv` declares it
+- [ ] `docs/guides/question-commands.md` describes the command and its exit codes.
+  `skills/coordinate/requires.tsv` doesn't change here: issue 10 adds the row with the first caller
 - [ ] No existing command accepts anything it refuses today
 
 **Dependencies**: None
 
 **Type**: code
 
-**Files**: `crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/ruling.rs` (new), `docs/guides/question-commands.md`, `skills/coordinate/requires.tsv`
+**Files**: `crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/ruling.rs` (new), `docs/guides/question-commands.md`
 
 ### Issue 10: feat(coordinate): a unit closes on the owner's word that it is over or handled outside
 
@@ -892,7 +892,10 @@ manager says exactly what is in the way. Covers
   one that points at another unit, and one recorded no later than the unit's latest dispatch.
   It judges all of these from the recorded decision, without reading the harness record. A manager's
   own judgment closes nothing as handled
-- [ ] With a `shirabe` that has no `ruling`, `unit-handled.sh` closes nothing and names
+- [ ] `skills/coordinate/requires.tsv` declares `shirabe question ruling` with `--in,--unit`,
+  as `always` like the skill's other question commands
+- [ ] With a `shirabe` that has no `ruling`, the preflight reports it when the skill loads and
+  the skill still runs. `unit-handled.sh` then closes nothing and names
   the version that has it
 - [ ] After the last merge of main the compatibility number is main's plus one, and a
   manager run opened on the latest release resumes at its waiting state
@@ -909,7 +912,7 @@ manager says exactly what is in the way. Covers
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-handled.sh` (new), `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/unit-handled.sh` (new), `skills/coordinate/requires.tsv`, `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 11: fix(coordinate): a teardown never discards what niwa holds
 
