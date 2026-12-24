@@ -2671,13 +2671,16 @@ mod tests {
         let doc = "---\nstatus: Draft\n---\n\n## Status\n\nDraft\n";
         let (root, _path) = write_doc_in_git_repo("docs/briefs/BRIEF-z.md", doc);
         // Write a sibling target outside the repo and reference it via `..`.
-        let outside = root.parent().unwrap().join("BRIEF-outside.md");
-        fs::write(&outside, doc).unwrap();
-        let escaping = format!(
-            "{}/docs/briefs/../../BRIEF-outside.md",
-            root.to_string_lossy()
+        // Named after the repo directory, so no other test or run shares it.
+        let name = format!(
+            "BRIEF-outside-{}.md",
+            root.file_name().unwrap().to_string_lossy()
         );
+        let outside = root.parent().unwrap().join(&name);
+        fs::write(&outside, doc).unwrap();
+        let escaping = format!("{}/docs/briefs/../../{name}", root.to_string_lossy());
         let err = run_transition(&escaping, "Accepted", &Flags::default()).expect_err("err");
+        let _ = fs::remove_file(&outside);
         assert_eq!(err.code, 1);
     }
 

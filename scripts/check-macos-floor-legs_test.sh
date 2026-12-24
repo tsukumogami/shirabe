@@ -775,6 +775,39 @@ else
     fail "two workflows (rc=$RC): $OUT"
 fi
 
+# A list with a -shared partner holds only what the skill gate runs. The
+# stand-in answers with a demo and demo-shared pair whose demo list is $1.
+paired() { # paired <demo's scripts, space-separated>
+    cat >"$T/paired-runner.sh" <<EOF
+#!/usr/bin/env bash
+case "\$1 \${2:-}" in
+    "--suites ") printf '%s\n' demo demo-shared ;;
+    "--scripts demo") printf '%s\n' $1 ;;
+    "--scripts demo-shared") echo scripts/demo-scan_test.sh ;;
+    *) exit 2 ;;
+esac
+EOF
+    chmod +x "$T/paired-runner.sh"
+    RC=0
+    OUT=$(CHECK_MACOS_FLOOR_RUNNER="$T/paired-runner.sh" "$LINT" "$FIXTURES/not-macos.yml" 2>&1) || RC=$?
+}
+paired "skills/demo/scripts/one_test.sh skills/demo/scripts/two_test.sh"
+if [ "$RC" -eq 0 ]; then
+    pass "a list with a -shared partner that holds only its skill's gate suites passes"
+else
+    fail "paired lists (rc=$RC): $OUT"
+fi
+paired "skills/demo/scripts/one_test.sh scripts/lib/a_test.sh skills/demo/scripts/deep/b_test.sh skills/other/scripts/c_test.sh skills/demo/scripts/scan.sh"
+if [ "$RC" -eq 1 ] && [ "$(count 'move it to scripts/bash-floor/demo-shared.list')" -eq 4 ] \
+    && has "scripts/bash-floor/demo.list: scripts/lib/a_test.sh:" \
+    && has "demo.list: skills/demo/scripts/deep/b_test.sh:" \
+    && has "demo.list: skills/other/scripts/c_test.sh:" \
+    && has "demo.list: skills/demo/scripts/scan.sh:"; then
+    pass "a script the skill gate doesn't run fails on a list with a -shared partner, naming the partner"
+else
+    fail "paired lists with strays (rc=$RC): $OUT"
+fi
+
 printf 'jobs: [unclosed\n' >"$T/broken.yml"
 lint "$T/broken.yml"
 if [ "$RC" -eq 2 ] && has "could not read"; then

@@ -3190,12 +3190,23 @@ states:
     # counted (tests_counted 1), and a fix held only on its green
     # (tests_counted 0, fix_green 1).
     gates:
+      # Both gates carry their own time limit (#3061). Without one they run
+      # under koto's 30 s command-gate default, and koto reads a command it
+      # killed as exit -1, which no edge below names, so the run can't pass
+      # here however its tests were judged. Both can count every edited test
+      # (fix_green only for a fix proved by observations), and 228 of them
+      # took about 26 s of processor time, so a busy machine outruns 30 s.
+      # tests_still_counted and ci_pass_counting's two gates carry the same
+      # limit.
+      #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
       fix_green:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/red-first.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=fix_green "{{PLUGIN_ROOT}}/skills/work-on/scripts/red-first.sh" check-green "{{SESSION_NAME}}"'
+        timeout: 180
       tests_counted:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"'
+        timeout: 180
     accepts:
       counting_status:
         type: enum
@@ -3807,9 +3818,11 @@ states:
       # holds; `precheck_status: recount` sends the run back to
       # pass_counting, which routes it back through the panels. Every pull
       # request edge needs 0.
+      # It carries pass_counting's time limit, for the same reason (#3061).
       tests_still_counted:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=tests_still_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"'
+        timeout: 180
       # The probe's value must not reach a commit message or patch on the
       # branch before it is pushed. probe.sh leak-pr exits 0 at once for a run
       # in no arm; otherwise it searches every commit message and patch on the
@@ -4600,12 +4613,15 @@ states:
     # (tests_counted 0, fix_green 1); the second names fix_green so it can't
     # overlap the counted edges below.
     gates:
+      # Both carry pass_counting's time limit, for the same reason (#3061).
       fix_green:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/red-first.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=fix_green "{{PLUGIN_ROOT}}/skills/work-on/scripts/red-first.sh" check-green "{{SESSION_NAME}}"'
+        timeout: 180
       tests_counted:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"'
+        timeout: 180
       # A routing gate (DESIGN-output-gates Decision 9): is this run the
       # root, or a child /execute materialized? session-role.sh reads koto's
       # own parent_workflow and prints `root` or `child`. Exit 0 is root and
@@ -6100,7 +6116,9 @@ with the reason in `detail`. The run stops at `done_blocked`.
 
 A check that ran out of time locally, with nothing failed, may be settled by the
 hosted job its map row declares, run at this head on the pull request: the
-hosted-of-record route. `rerun`, `fix` and `hosted_of_record` are accepted here,
+hosted-of-record route. What was cut off or never started then rests on the hosted
+checks alone. Each timed-out record's `progress` names it or says it can't tell, and
+no failure found there doesn't mean nothing failed. `rerun`, `fix` and `hosted_of_record` are accepted here,
 at exit 5; of the three, only `rerun` is also accepted at exit 75, after you've
 archived the attempt yourself (see the end of the first item):
 

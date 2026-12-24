@@ -262,6 +262,13 @@
       "tier": 2,
       "behaviour": "loop-back-resume",
       "release": true
+    },
+    {
+      "id": 18,
+      "name": "handoff-plan-verdict",
+      "grader": "script",
+      "handoff": "plan",
+      "run": "scripts/cases/review-plan-verdict-handoff.sh"
     }
   ]
 }

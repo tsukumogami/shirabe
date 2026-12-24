@@ -28,6 +28,8 @@
 #   context/<session>/<key> the bytes `context get -- <session> <key>`
 #                      prints (default: a refusal, as for a missing key);
 #                      `context list -- <session>` lists the keys written
+#   context-list/<session> the bytes `context list` prints instead, for a
+#                      reply that is not a list of keys
 #   chain/<name>       the JSON `session chain --json <name>` prints
 #                      (default: one stretch holding only <name>); a
 #                      `fail` line makes it fail
@@ -407,6 +409,7 @@ case "${1:-} ${2:-}" in
     "context list")
         # `context list -- <session>`: the keys under context/<session>/, a
         # JSON array of their names.
+        [ -f "$D/context-list/$3" ] && { cat "$D/context-list/$3"; exit 0; }
         keys=""
         if [ -d "$D/context/$3" ]; then
             keys=$(cd "$D/context/$3" && find . -type f | sed 's|^\./||; s|.*|"&"|' | sort | paste -s -d, -)
