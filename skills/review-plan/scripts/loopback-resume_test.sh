@@ -34,6 +34,22 @@
 #   8. for every loop target, the loop-back removes no key that the target
 #      phase reads and doesn't write, and /plan's Resume Logic then enters
 #      that phase
+#   9. for every loop target, the target phase's file names the loopback key,
+#      where the finding that sent the plan back is
+#  10. every sentence in plan's Phase 7 that removes work/review.md removes it
+#      last: a resume after any removal but the last enters Phase 7, where the
+#      check that the keys agree finishes the rest, and after the last it enters
+#      the phase the sentence says to go back to, if it names one. And no
+#      loop-back removes work/added_work.md
+#  11. an edge settled at a Phase 7 stop without missing work survives a
+#      loop-back to Phase 3 and one to Phase 1: it gets a row in
+#      work/added_work.md before the outline changes, the loop-back keeps that
+#      key, the rebuild passes through Phase 3, and Phase 3 reads the key and
+#      the row's mark. The row doesn't count as a round of missing work
+#  12. with the issues already filed, Phase 7 corrects outlines that differ from
+#      the graph and says so when the filed issues agree with the graph. When
+#      they don't, it changes nothing, stops and asks, and carries the answer
+#      out with the outlines last. The check that the keys agree leads there
 #
 # Check 8 takes its facts from the skills' text, so it relies on how they are
 # written, and fails rather than passes when it can't find one of these:
@@ -59,6 +75,18 @@
 #     other form fails the check, except the pending loop-back row, which
 #     check 6 reads. With no key left, the "else -> Start at Phase N" row
 #
+# Check 9 sees that the key is named, not what the phase does with it.
+#
+# Check 10 takes a sentence from its first "remove" to the next full stop with a space
+# after it, and the keys in the order the sentence names them. It doesn't see a
+# removal written any other way, or what the phase's check compares. For the
+# steps under "Adding missing work" it compares the order of the keys that the
+# first line of each numbered step names.
+#
+# Checks 11 and 12 read the wording of Phase 7's two passages, so a reworded
+# passage fails them until they are read again. Check 11 tries the example rows
+# against the words that count the rounds.
+#
 # Its limits: it matches line patterns and doesn't understand the text. A
 # condition written after "Resume at Phase N", text on a ``` line itself and a
 # second section for the same loop target, among others, aren't seen, so read a
@@ -80,12 +108,13 @@ REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd -P) || exit 2
 
 PLAN_SKILL="skills/plan/SKILL.md"
 PLAN_REVIEW="skills/plan/references/phases/phase-6-review.md"
+PLAN_CREATION="skills/plan/references/phases/phase-7-creation.md"
 PLAN_ANALYSIS="skills/plan/references/phases/phase-1-analysis.md"
 REVIEW_SKILL="skills/review-plan/SKILL.md"
 REVIEW_LOOPBACK="skills/review-plan/references/phases/phase-6-loop-back.md"
 REVIEW_SCHEMA="skills/review-plan/references/templates/review-result-schema.md"
 
-for f in "$PLAN_SKILL" "$PLAN_REVIEW" "$PLAN_ANALYSIS" "$REVIEW_SKILL" "$REVIEW_LOOPBACK" "$REVIEW_SCHEMA"; do
+for f in "$PLAN_SKILL" "$PLAN_REVIEW" "$PLAN_CREATION" "$PLAN_ANALYSIS" "$REVIEW_SKILL" "$REVIEW_LOOPBACK" "$REVIEW_SCHEMA"; do
     if [ ! -f "$REPO_ROOT/$f" ]; then
         echo "ERROR: missing $REPO_ROOT/$f" >&2
         exit 2
@@ -338,6 +367,14 @@ for target in $targets; do
         continue
     fi
     phase_file="$REPO_ROOT/skills/plan/$phase_file"
+
+    # --- 9. the target phase names the key that holds the finding ---
+    if grep -qF 'work/review_loopback.md' "$phase_file"; then
+        pass "$label: Phase $target's file names work/review_loopback.md"
+    else
+        fail "$label: ${phase_file##*/} doesn't mention \`work/review_loopback.md\`, which holds the finding"
+    fi
+
     lines=$(fenced_lines "$REVIEW_LOOPBACK" "^### loop_target: $target ")
     removed=$(plan_keys <<<"$lines")
     unread=$(grep -vE "^$KEY_RE( +\([^/.)]*\))?\$" <<<"$lines")
@@ -363,6 +400,12 @@ for target in $targets; do
         pass "$label leaves Phase $target every key it reads and doesn't write"
     fi
 
+    if has_line 'work/added_work.md' "$removed"; then
+        fail "$label removes work/added_work.md, the only record of work the source document doesn't name"
+    else
+        pass "$label keeps work/added_work.md"
+    fi
+
     # The plan under review holds every key in the table. The loop-back takes
     # its list away, and the first row whose key is left decides.
     entered=$start_phase
@@ -378,6 +421,182 @@ for target in $targets; do
         fail "$label: a resume enters Phase $entered, not Phase $target"
     fi
 done
+
+# --- 10. Phase 7's removals can be interrupted anywhere ---------------------
+
+# entered_without <removed keys>: the phase a resume enters when every other key
+# is there.
+entered_without() {
+    local phase key
+    while read -r phase key; do
+        if ! has_line "$key" "$1"; then
+            echo "$phase"
+            return
+        fi
+    done <<<"$resume_rows"
+    echo "$start_phase"
+}
+
+# One line per sentence that removes work/review.md, from its first "remove" on.
+removals=$(tr '\n' ' ' <"$REPO_ROOT/$PLAN_CREATION" | tr -s ' ' |
+    awk '{ gsub(/\. /, ".\n"); print }' |
+    awk 'match($0, /(^|[^A-Za-z])[Rr]emove[ ,]/) {
+        s = substr($0, RSTART); sub(/^[^A-Za-z]/, "", s); print s }' |
+    grep -F 'work/review.md')
+[ -n "$removals" ] || fail "$PLAN_CREATION: no sentence removes work/review.md"
+back=0
+while IFS= read -r sentence; do
+    [ -n "$sentence" ] || continue
+    keys=$(grep -oE "$KEY_RE" <<<"$sentence")
+    label="$PLAN_CREATION, \"$(cut -c1-60 <<<"$sentence")...\""
+    removed=""
+    wrong=""
+    while IFS= read -r key; do
+        removed="$removed$key
+"
+        entered=$(entered_without "$removed")
+        if ! has_line 'work/review.md' "$removed" && [ "$entered" != 7 ]; then
+            wrong="$wrong $key"
+        fi
+    done <<<"$keys"
+    if [ -n "$wrong" ] || [ "$(tail -n 1 <<<"$keys")" != 'work/review.md' ]; then
+        fail "$label: work/review.md isn't removed last, so an interruption misses Phase 7's check"
+    else
+        pass "$label: an interruption before the last removal resumes at Phase 7"
+    fi
+    goes=$(sed -nE 's/.*go back to Phase ([0-9]+).*/\1/p' <<<"$sentence")
+    [ -n "$goes" ] || continue
+    back=$((back + 1))
+    if [ "$entered" = "$goes" ]; then
+        pass "$label: then a resume enters Phase $goes"
+    else
+        fail "$label: then a resume enters Phase $entered, not Phase $goes"
+    fi
+done <<<"$removals"
+[ "$back" -gt 0 ] || fail "$PLAN_CREATION: no sentence that removes work/review.md names the phase to go back to"
+
+# The steps under "Adding missing work" are sentences of their own, so their
+# order is read from the numbered lines.
+order=$(sed -n '/^\*\*Adding missing work\.\*\*/,/^\*\*When the work/p' "$REPO_ROOT/$PLAN_CREATION" |
+    grep -E '^[0-9]+\. ' | grep -oE "$KEY_RE" |
+    tr '\n' ' ')
+if [ "$order" = 'work/added_work.md work/manifest.json work/dependencies.md work/decomposition.md work/review.md ' ]; then
+    pass "$PLAN_CREATION: missing work is recorded, the old keys go, the outline is added, and work/review.md goes last"
+else
+    fail "$PLAN_CREATION: the steps that add missing work touch the keys in another order: ${order:-none found}"
+fi
+
+# --- 11. a settled edge survives a new cut ----------------------------------
+
+# one_line <text>: the text on one line, with single spaces.
+one_line() {
+    tr '\n' ' ' <<<"$1" | tr -s ' '
+}
+
+# has_text <needle> <text>: the text contains the words.
+has_text() {
+    grep -qF -e "$1" <<<"$2"
+}
+
+label="$PLAN_CREATION, a stop without missing work"
+settled=$(sed -n '/^- \*\*There is none\*\*:/,/^\*\*Adding missing work/p' "$REPO_ROOT/$PLAN_CREATION")
+steps=$(grep -E '^  [0-9]+\. ' <<<"$settled" | grep -oE "$KEY_RE" | sed -n '1,2p' | tr '\n' ' ')
+edge_row=$(sed -nE 's/^ *(- Phase 7, edge: .*)/\1/p' <<<"$settled")
+if [ "$steps" = 'work/added_work.md work/decomposition.md ' ] && [ -n "$edge_row" ]; then
+    pass "$label records the edge in work/added_work.md before the outline"
+else
+    fail "$label doesn't record a settled edge in work/added_work.md first: steps touch [$steps], row [$edge_row]"
+fi
+
+# The limit reads "rows of `Phase 7, round 2` exist". A missing-work row of that
+# round has to match those words, and a settled edge's row must not.
+limit=$(sed -n '/^\*\*When the work can.t be added\.\*\*/,/^$/p' "$REPO_ROOT/$PLAN_CREATION" |
+    grep -oE '`Phase 7, round [0-9]+`' | tr -d '`')
+work_row=$(sed -nE 's/^ *(- Phase 7, round )1(: .*)/\12\2/p' "$REPO_ROOT/$PLAN_CREATION")
+if [ -z "$limit" ] || ! has_text "$limit" "$work_row"; then
+    fail "$label: the limit on rounds of missing work wasn't found: limit [$limit], row [$work_row]"
+elif [ -z "$edge_row" ] || has_text 'Phase 7, round' "$edge_row"; then
+    fail "$label: the row of a settled edge counts as a round of missing work: [$edge_row]"
+else
+    pass "$label uses up no round of missing work"
+fi
+
+phase3=$(sed -nE 's#.*Read: `(references/phases/phase-3-[^`]+)`.*#\1#p' "$REPO_ROOT/$PLAN_SKILL")
+reads=""
+if [ -n "$phase3" ] && [ -f "$REPO_ROOT/skills/plan/$phase3" ]; then
+    reads=$(one_line "$(sed -n '/^- Key `work\/added_work.md`/,/^$/p' "$REPO_ROOT/skills/plan/$phase3")")
+fi
+for target in 3 1; do
+    label="a settled edge and loop_target $target"
+    removed=$(plan_keys <<<"$(fenced_lines "$REVIEW_LOOPBACK" "^### loop_target: $target ")")
+    if [ -z "$removed" ]; then
+        fail "$label: found no keys the loop-back removes"
+    elif ! has_line 'work/decomposition.md' "$removed"; then
+        fail "$label: the loop-back keeps the outlines, so Phase 3 doesn't cut again"
+    elif has_line 'work/added_work.md' "$removed"; then
+        fail "$label: the loop-back removes the edge's row"
+    elif ! has_text 'A row marked `edge` gets the edge' "$reads"; then
+        fail "$label: Phase 3 doesn't give the new issues the edge of a row marked \`edge\`"
+    elif [ -z "$edge_row" ]; then
+        fail "$label: no row to survive"
+    else
+        pass "$label: the row stays, and Phase 3 cuts with it"
+    fi
+done
+
+# --- 12. issues filed from outlines that differ from the graph --------------
+label="$PLAN_CREATION, issues already filed"
+filed=$(sed -n '/^\*\*When the issues are already filed\.\*\*/,/^Read `plan_version`/p' "$REPO_ROOT/$PLAN_CREATION")
+route=$(one_line "$(sed -n '/^Remove in the order given/,/^$/p' "$REPO_ROOT/$PLAN_CREATION")")
+order=$(sed -n '/^- \*\*One of them/,/^  Then go on/p' <<<"$filed" | grep -E '^  [0-9]+\. ')
+if has_text 'go to "When the issues are already filed" below' "$route"; then
+    pass "$label: the check that the keys agree leads to the passage"
+else
+    fail "$label: the check that the keys agree doesn't lead to the passage: $route"
+fi
+if has_text '1. The filed issues' "$order" && has_text '2. Key `work/dependencies.md`' "$order" &&
+    has_text '3. The outlines, always last' "$order"; then
+    pass "$label: the author's answer reaches the filed issues, then the graph, and the outlines last"
+else
+    fail "$label: an interruption could leave outline and graph equal and the filed issue wrong: [$order]"
+fi
+# With two issues, one answered as the graph has it and one not, the second has
+# to be edited first: after the other edit alone, both filed issues would agree
+# with the graph, and a resume would correct the outline against the answer.
+edits=$(one_line "$(sed -n '/^  1\. The filed issues/,/^  2\. /p' <<<"$filed")")
+case "$edits" in
+    *'First the Downstream Dependencies'*'Then the Dependencies section of every issue whose answer differs from the graph'*'after those'*'of the rest'*)
+        pass "$label: the filed issues whose answer differs from the graph are edited before the rest" ;;
+    *) fail "$label: with two issues, an interruption could overrule one answer: $edits" ;;
+esac
+agree=$(one_line "$(sed -n '/^- \*\*Both are true\*\*/,/^- \*\*One of them/p' <<<"$filed" | sed '$d')")
+differ=$(one_line "$(sed -n '/^- \*\*One of them/,/^  Then go on/p' <<<"$filed")")
+filed=$(one_line "$filed")
+if ! has_text 'The graph holds when both of these are true' "$filed" ||
+    ! has_text 'It is newer than the outlines' "$filed" || ! has_text 'The filed issues agree with it' "$filed"; then
+    fail "$label: the graph isn't held to being newer and to agreeing with the filed issues"
+elif has_text 'set the `**Dependencies**` of those outlines to the graph' "$agree" &&
+    has_text 'Print a line for each' "$agree" && has_text 'outline corrected from' "$agree" &&
+    has_text 'none is filed again' "$agree"; then
+    pass "$label and agreeing with the graph: the outlines are corrected, and each correction is named"
+else
+    fail "$label and agreeing with the graph: the outlines aren't corrected and named: $agree"
+fi
+if has_text 'change nothing and stop' "$differ" && has_text 'ask the author' "$differ" &&
+    has_text 'the blockers its outline, the graph and the filed issue have' "$differ"; then
+    pass "$label and differing from the graph: nothing changes, and the stop names the difference"
+else
+    fail "$label and differing from the graph: no stop that names the difference: $differ"
+fi
+# A start without a mode flag may be unattended too, when CLAUDE.md says so.
+if has_text '**Under `--auto`** nobody is there to answer: end the run with that message, and ask and edit nothing' "$differ" &&
+    has_text 'start `/plan` again with `--interactive` and answer' "$differ" &&
+    has_text 'correcting the filed issues by hand is enough' "$differ" &&
+    has_text '**In an interactive run** ask the author' "$differ"; then
+    pass "$label and differing from the graph: an unattended run ends, and says how it goes on"
+else
+    fail "$label and differing from the graph: an unattended run could wait for an answer: $differ"
+fi
 
 echo ""
 echo "loopback-resume_test: $PASS_COUNT passed, $FAIL_COUNT failed"

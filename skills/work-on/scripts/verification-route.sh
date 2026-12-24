@@ -61,8 +61,10 @@
 #       call because a quota is used up, and 120 minutes have not passed since
 #       taken_at. 3 the same past 120 minutes: failure_reason is written to
 #       koto context naming the jobs, or the refusal, and the commit. 2 the
-#       key can't be read, or a write failed. The wait is measured from
-#       taken_at, so it is not charged to the 7,200 s run budget.
+#       key can't be read, a write failed, or the pull request merged and its
+#       runs can't be told from another's ("A merged pull request" below). The
+#       wait is measured from taken_at, so it is not charged to the 7,200 s run
+#       budget.
 #       The head's runs are listed once and each run's jobs once, however many
 #       recorded jobs share them. "The wait between reads" below says when a
 #       75 is answered with no call at all.
@@ -74,7 +76,8 @@
 #       no check's unit has a local sign-off at that commit. 1 any
 #       of that fails (a hand-filled key fails here, which sends the run to
 #       the read), or GitHub refused a call because a quota is used up. 2 the
-#       key or the pull request can't be read. Draft or not doesn't matter.
+#       key or the pull request can't be read, or --read's last case. Draft or
+#       not doesn't matter.
 #   --ready [--head <sha>]
 #       0 --settled holds for an existing key, the pull request is no longer a
 #       draft and every body line carries its run links; 1 otherwise (no key
@@ -133,6 +136,19 @@
 # the run's own at the record's head; a part that has them names a child's
 # stored result. run_id, conclusion and attempt are null until --read fills
 # them.
+#
+# A merged pull request. A run counts for the pull request its own
+# pull_requests list names. After a merge that also deletes the branch, GitHub
+# gives every run of the pull request an empty list, so once the pull request
+# reads merged, a run counts too when that list is there and empty, it is of
+# the pull request's branch and was created before the merge, beside what every
+# run must match (workflow, event, head commit, repository, head repository).
+# The run a merge itself starts is newer than the merge. A list naming another
+# pull request, or none at all, never counts. When another pull request, open or
+# closed, has the same head, branch and head repository, or the branch's pull
+# requests can't be listed, --read, --settled and --ready are 2, saying why: a 1
+# would send a merged change back to verification. The pull request is always
+# read before its runs, so a merge between the two reads costs one more read.
 #
 # The wait between reads. A read that ends in 75 leaves the key
 # hosted_read_wait (hosted_read_wait/<node> beside a node's record):
@@ -249,6 +265,23 @@ VR_WAIT=""
 VR_RUNS_FOR=""
 VR_RUNS_RC=1
 VR_RUNS_ERR=""
+# A merged pull request's {at, branch} (vr_pr_object), whether its runs were
+# found to be its alone, and whether they can't be told from another's.
+VR_MERGED=null
+VR_ALONE=0
+VR_HOLD=0
+
+# The jq rule for whose run it is, shared by the listing and the re-read of a
+# recorded run. named: its list names pull request $pr. emptied: the list is
+# empty, and $merged, the run's branch and its creation time say it is a run
+# of that merged pull request (see the header).
+VR_JQ_WHOSE='
+    def named($pr): any((.pull_requests // [])[]; .number == $pr);
+    def emptied($merged): $merged != null
+        and (.pull_requests | type) == "array" and (.pull_requests | length) == 0
+        and .head_branch == $merged.branch
+        and (.created_at | type) == "string" and .created_at < $merged.at;
+'
 
 # vr_root: the top of the work tree the git reads run in.
 vr_root() {
@@ -1048,14 +1081,15 @@ vr_refused_end() {
 }
 
 # vr_pr_object <session>: sets VR_PR (number, url, headRefOid, isDraft,
-# isCrossRepository, body), VR_PR_URL, VR_HOST, VR_REPO and VR_PR_NUMBER;
+# isCrossRepository, body, state, mergedAt, headRefName), VR_PR_URL, VR_HOST,
+# VR_REPO, VR_PR_NUMBER and VR_MERGED (null unless it reads merged);
 # returns 1 with VR_PR_ERR, and VR_QUOTA 1 when GitHub refused the read for
 # quota. The pull request is the one context's pr_url
 # names when it is set, else the checked-out branch's; the repository and
 # number come from the object's own URL, never from the branch name.
 vr_pr_object() {
     local url="" out rc num
-    VR_PR=""; VR_PR_URL=""; VR_HOST=""; VR_REPO=""; VR_PR_NUMBER=""; VR_PR_ERR=""; VR_QUOTA=0
+    VR_PR=""; VR_PR_URL=""; VR_HOST=""; VR_REPO=""; VR_PR_NUMBER=""; VR_PR_ERR=""; VR_QUOTA=0; VR_MERGED=null
     vr_pr_url_lib || { VR_PR_ERR="pr-url.sh is missing"; return 1; }
     # --pr names it: a parent run's shared or node pull request, which
     # neither pr_url nor the checked-out branch names.
@@ -1074,7 +1108,7 @@ vr_pr_object() {
         *) VR_PR_ERR="koto context exists $1 pr_url exited $rc"; return 1 ;;
     esac
     pr_url_parse "$url" || { VR_PR_ERR="[$url] is not a pull request URL"; return 1; }
-    vr_gh_pr view "$url" --json number,url,headRefOid,isDraft,isCrossRepository,body \
+    vr_gh_pr view "$url" --json number,url,headRefOid,isDraft,isCrossRepository,body,state,mergedAt,headRefName \
         || { VR_PR_ERR="gh pr view $url failed"; return 1; }
     out=$VR_BODY
     jq -e 'type == "object" and (.url | type) == "string" and (.number | type) == "number"
@@ -1087,6 +1121,9 @@ vr_pr_object() {
     num=${num%%[/?#]*}
     [ "$(jq -r .number <<<"$out")" = "$num" ] \
         || { VR_PR_ERR="gh pr view returned number $(jq -r .number <<<"$out") for $VR_PR_URL"; return 1; }
+    VR_MERGED=$(jq -c 'if .state == "MERGED" and (.mergedAt | type) == "string" and (.headRefName | type) == "string"
+        then {at: .mergedAt, branch: .headRefName} else null end' <<<"$out") \
+        || { VR_MERGED=null; VR_PR_ERR="gh pr view $url did not return the pull request's fields"; return 1; }
     VR_PR=$out
     VR_HOST=$PR_HOST
     VR_REPO="$PR_OWNER/$PR_REPO"
@@ -1105,7 +1142,8 @@ vr_max_pages() {
 # pull request <pr number> at <head>, from <repo> with a head repository equal
 # to it; `null` when there is none. The head's runs are listed once in this
 # process, a failed listing included, and every workflow is picked from that.
-# Returns 1 with VR_GH_ERR when they can't be read.
+# Returns 1 with VR_GH_ERR when they can't be read, and VR_HOLD 1 when they
+# can't be told from another pull request's.
 vr_runs() {
     VR_RUN=null; VR_GH_ERR=""
     if [ "$VR_RUNS_FOR" != "$1 $2 $4" ]; then
@@ -1122,7 +1160,8 @@ vr_runs() {
 # vr_runs_list <repo> <head> <pr number>: the listing behind vr_runs, one run
 # per line in $VR_TMP/runs.jsonl, with the fields the read uses. Pages until a
 # page holds fewer than 100 runs; returns 1 with VR_GH_ERR for a failed or
-# unreadable page, or when SHIRABE_ROUTE_MAX_PAGES pages were full.
+# unreadable page, or when SHIRABE_ROUTE_MAX_PAGES pages were full, and as
+# vr_merged_alone does when a run counts by its empty list.
 vr_runs_list() {
     local page=1 max count
     max=$(vr_max_pages)
@@ -1136,20 +1175,64 @@ vr_runs_list() {
             || { VR_GH_ERR="gh api could not read page $page of the runs at $2"; return 1; }
         count=$(jq -e 'if type == "object" and (.workflow_runs | type) == "array" then .workflow_runs | length else error("not a runs page") end' <<<"$VR_BODY") \
             || { VR_GH_ERR="page $page of the runs at $2 is not a runs listing"; return 1; }
-        jq -c --arg repo "$1" --arg head "$2" --argjson pr "$3" '
+        jq -c --arg repo "$1" --arg head "$2" --argjson pr "$3" --argjson merged "$VR_MERGED" "$VR_JQ_WHOSE"'
             ($repo | ascii_downcase) as $r
             | .workflow_runs[] | select(type == "object"
                 and .event == "pull_request"
                 and .head_sha == $head
                 and ((.repository.full_name // "") | ascii_downcase) == $r
                 and ((.head_repository.full_name // "") | ascii_downcase) == $r
-                and any((.pull_requests // [])[]; .number == $pr))
-            | {id, run_number, run_attempt, status, created_at, workflow: ((.path // "") | split("@")[0])}' \
+                and (named($pr) or emptied($merged)))
+            | {id, run_number, run_attempt, status, created_at, workflow: ((.path // "") | split("@")[0]), named: named($pr)}' \
             <<<"$VR_BODY" >> "$VR_TMP/runs.jsonl" \
             || { VR_GH_ERR="page $page of the runs at $2 could not be read"; return 1; }
         [ "$count" -lt 100 ] && break
         page=$((page + 1))
     done
+    if jq -se 'any(.[]; .named | not)' "$VR_TMP/runs.jsonl" >/dev/null; then
+        vr_merged_alone "$1" "$2" "$3" || return 1
+    fi
+}
+
+# vr_merged_alone <repo> <head> <pr number>: whether the merged pull request is
+# the only one, in any state, with its branch at <head>. Two of them share runs
+# with empty lists, which nothing tells apart. Returns 1 with VR_GH_ERR
+# otherwise: VR_QUOTA 1 when GitHub refused the listing for quota, else VR_HOLD
+# 1, for another pull request and for a listing that can't be read alike. A
+# commit's own list of pull requests leaves out the ones closed without
+# merging, so the branch's is read.
+vr_merged_alone() {
+    local page=1 max count other branch
+    [ "$VR_ALONE" -eq 0 ] || return 0
+    max=$(vr_max_pages)
+    VR_HOLD=1
+    branch=$(jq -r '.branch | @uri' <<<"$VR_MERGED") || { VR_GH_ERR="the merged pull request's branch could not be read"; return 1; }
+    while :; do
+        if [ "$page" -gt "$max" ]; then
+            VR_GH_ERR="more than $max full pages of pull requests for the merged pull request's branch"
+            return 1
+        fi
+        if ! vr_api "repos/$1/pulls?state=all&head=${1%%/*}:$branch&per_page=100&page=$page"; then
+            [ "$VR_QUOTA" -eq 0 ] || VR_HOLD=0
+            VR_GH_ERR="gh api could not read page $page of the pull requests of the merged pull request's branch"
+            return 1
+        fi
+        count=$(jq -e 'if type == "array" then length else error("not a pull requests page") end' <<<"$VR_BODY") \
+            || { VR_GH_ERR="page $page of the pull requests of the merged pull request's branch is not a listing"; return 1; }
+        other=$(jq -r --arg repo "$1" --arg head "$2" --argjson pr "$3" --argjson merged "$VR_MERGED" '
+            [.[] | select(type == "object" and .number != $pr and .head.sha == $head and .head.ref == $merged.branch
+                          and ((.head.repo.full_name // "") | ascii_downcase) == ($repo | ascii_downcase))
+                 | "#\(.number)"] | join(", ")' <<<"$VR_BODY") \
+            || { VR_GH_ERR="page $page of the pull requests of the merged pull request's branch could not be read"; return 1; }
+        if [ -n "$other" ]; then
+            VR_GH_ERR="pull request #$3 merged, its runs at $2 name no pull request, and $other has the same head and branch, so they can't be told apart"
+            return 1
+        fi
+        [ "$count" -lt 100 ] && break
+        page=$((page + 1))
+    done
+    VR_HOLD=0
+    VR_ALONE=1
 }
 
 # vr_job <repo> <run id> <attempt> <job name>: sets VR_JOBS to the array of
@@ -1448,6 +1531,7 @@ vr_cmd_read() {
             job=$(jq -r --argjson i "$i" --argjson j "$j" '.checks[$i].jobs[$j].job' <<<"$VR_REC")
             j=$((j + 1))
             if ! vr_runs "$VR_REPO" "$rhead" "$wf" "$VR_PR_NUMBER"; then
+                [ "$VR_HOLD" -eq 0 ] || { vr_say "hosted_record: holding, nothing read: $VR_GH_ERR"; return 2; }
                 [ "$VR_QUOTA" -eq 0 ] || { quota=1; break; }
                 vr_say "hosted_record: check $check, job $job, commit $rhead: refused, unreadable: $VR_GH_ERR"
                 refused=$((refused + 1)); continue
@@ -1625,7 +1709,8 @@ vr_settled_core() {
                 printf '%s\n' "$VR_BODY" > "$VR_TMP/run-$run.json" || return 2
             fi
             rjson=$(cat "$VR_TMP/run-$run.json") || return 2
-            if ! jq -e --arg wf "$wf" --arg head "$rhead" --arg repo "$VR_REPO" --argjson pr "$VR_PR_NUMBER" --argjson a "$attempt" '
+            if ! jq -e --arg wf "$wf" --arg head "$rhead" --arg repo "$VR_REPO" --argjson pr "$VR_PR_NUMBER" --argjson a "$attempt" \
+                --argjson merged "$VR_MERGED" "$VR_JQ_WHOSE"'
                     ($repo | ascii_downcase) as $r
                     | type == "object"
                     and ((.path // "") | split("@")[0]) == $wf
@@ -1633,10 +1718,16 @@ vr_settled_core() {
                     and .head_sha == $head
                     and ((.repository.full_name // "") | ascii_downcase) == $r
                     and ((.head_repository.full_name // "") | ascii_downcase) == $r
-                    and any((.pull_requests // [])[]; .number == $pr)
+                    and (named($pr) or emptied($merged))
                     and (.run_attempt // 1) == $a' <<<"$rjson" >/dev/null; then
                 vr_say "not settled: check $check, job $job: run $run is not $wf's latest attempt ($attempt) for this pull request at $rhead"
                 return 1
+            fi
+            if ! jq -e --argjson pr "$VR_PR_NUMBER" "$VR_JQ_WHOSE"'named($pr)' <<<"$rjson" >/dev/null \
+                && ! vr_merged_alone "$VR_REPO" "$rhead" "$VR_PR_NUMBER"; then
+                [ "$VR_HOLD" -eq 1 ] || { vr_settled_refused "$rhead"; return "$?"; }
+                vr_say "not settled, holding: $VR_GH_ERR"
+                return 2
             fi
             if ! vr_job "$VR_REPO" "$run" "$attempt" "$job"; then
                 [ "$VR_QUOTA" -eq 0 ] || { vr_settled_refused "$rhead"; return "$?"; }

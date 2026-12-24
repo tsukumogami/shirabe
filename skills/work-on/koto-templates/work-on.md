@@ -4322,9 +4322,10 @@ states:
       # concluded success; 1 anything else (an unread record, a hand-filled
       # one, a head that moved, a call GitHub refused because a quota is used
       # up), whether or not the pull request is still a draft, which sends a
-      # green run to hosted_record for the read; 2 the key can't be read, or
-      # the pull request can't for a reason other than quota, and the green
-      # path holds.
+      # green run to hosted_record for the read; 2 the key can't be read, the
+      # pull request can't for a reason other than quota, or it merged and its
+      # runs can't be told from another pull request's, and the green path
+      # holds.
       hosted_settled:
         type: command
         command: 'koto context exists "{{SESSION_NAME}}" hosted_of_record; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --settled --session "{{SESSION_NAME}}"'
@@ -4522,7 +4523,9 @@ states:
     #                                          done_blocked
     #                 75 a job is pending, queued or absent, or GitHub
     #                    refused a call for quota: waits
-    #                 2  the key can't be read or a write failed  holds
+    #                 2  the key can't be read, a write failed, or the
+    #                    pull request merged and its runs can't be told from
+    #                    another pull request's  holds
     #   hosted_ready  verification-route.sh --ready. 0 the record is settled,
     #                 the pull request is no longer a draft, and every body
     #                 line carries its run links; 1 otherwise; 2 can't read.
@@ -4570,8 +4573,8 @@ states:
           Absent on every settled path: koto routes on the read. Submit
           `blocked` only when the read can't settle: a job was still pending
           when the wait passed its deadline (exit 75, but never a 75 whose
-          message says GitHub refused the call), the key can't be read or written (2), or koto
-          could not run the read (-1).
+          message says GitHub refused the call), the read holds at 2 and ticking won't
+          change it, or koto could not run the read (-1).
       detail:
         type: string
         description: Why the hosted read could not settle.
@@ -6954,8 +6957,12 @@ re-read from the Actions API, is the declared workflow's run at the record's hea
 for this pull request, concluded success. Until then green CI goes to
 `hosted_record`, draft or not, so a pull request marked ready by hand still gets
 the read. A record whose run ids were filled by hand fails this gate the same
-way. When the record can't be read (exit 2) the green path holds; tick again. A
-run with no record passes the gate without running anything.
+way. When the record can't be read (exit 2) the green path holds; tick again.
+Exit 2 also covers a merged pull request whose runs can't be told from another
+pull request's, and the script says why. When the reason is another pull request
+with the same head and branch, ticking won't change it: report the reason to
+whoever started the run, and leave the run here. A run with no record passes the
+gate without running anything.
 
 A run whose `verification_plan` resolved to hosted CI (`VERIFICATION=auto`) has one
 more gate on its green edge, `hosted_twins` (`run-verification.sh --twins`). It
@@ -7020,8 +7027,13 @@ API, for this pull request's own runs only:
   `verification_ready`, and on your go to `verification`: at the same head the
   reused result holds at 5 again, and at a new head the run verifies afresh. After a
   sign-off refusal the route is refused again at that commit however often you take
-  it, so submit `fix` and commit a new head, or `blocked`.
-- **exit 2**: the record can't be read or written. The state holds; tick again.
+  it, so submit `fix` and commit a new head, or `blocked`. A merged pull request
+  takes no new head: submit `blocked`.
+- **exit 2**: the record can't be read or written, or the pull request merged and
+  its runs can't be told from another pull request's. The state holds; tick again.
+  In the second case stderr says why: another pull request has the same head and
+  branch, or the branch's pull requests couldn't be listed. The first of these won't
+  change by ticking: submit `blocked` with that reason.
 
 Only `--mark-ready` after a read that exited 0 marks the pull request ready. Don't
 run `gh pr ready` yourself, don't fill the record's run ids by hand, and don't

@@ -1033,6 +1033,13 @@ does it. Any
 commit after the route was taken voids it: the record's head no longer matches, the read
 refuses and the new head is verified afresh.
 
+Both reads count only this pull request's runs, by the pull request numbers GitHub lists on
+each run. After a merge that also deletes the branch, those lists are empty. So once the pull
+request reads merged, a run with an empty list counts too, when it is of the pull request's
+branch and was created before the merge. A list that names another pull request, or a missing
+one, never counts. If another pull request, open or closed, has the same head and branch, or
+the branch's pull requests can't be listed, the read exits 2, says why, and holds.
+
 A hosted job skips a unit that was signed off locally at that commit, and still ends green.
 A sign-off is posted when the unit passes and stays there when a later attempt fails, so a
 green job alone doesn't show that the unit ran. Before `--read` takes a job for a
@@ -1040,7 +1047,9 @@ green job alone doesn't show that the unit ran. Before `--read` takes a job for 
 statuses. If any successful `local-ci/<unit>@<platform>` status was ever posted there, the
 job doesn't count and the read refuses, naming the sign-off. A list that can't be read, for a
 reason other than quota, refuses too. The run then stays held, and a new head is the way on
-from a sign-off.
+from a sign-off. This holds for every run the reads count, a merged pull request's runs with
+an empty list included. A merged pull request takes no new head, so there the run ends
+`blocked`.
 
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.

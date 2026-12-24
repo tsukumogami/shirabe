@@ -285,7 +285,8 @@ def kind:
 # caller didn't see the runner stop, so not_started has to be shown: it is
 # `unknown` instead when the log ends inside a quote, which may hide the unit's
 # lines, or has the runner's record and no result line for the unit.
-# The END block is if/else because macOS's awk refuses the same rule as a nested `? :`.
+# The END block is if/else because macOS's awk refuses an unparenthesised `!=` in a
+# print expression, which a nested `? :` there had.
 unit_stood() {
     LC_ALL=C awk -v id="$1" -v ended="${3-}" '
         function ours(s) { if (s == id) return 1; sub(/@[^@]*$/, "", s); return s == id }

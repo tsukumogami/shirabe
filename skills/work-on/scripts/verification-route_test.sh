@@ -798,6 +798,142 @@ PRIMARY='{"message": "API rate limit exceeded for user ID 1."}'
 SECONDARY='{"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}'
 FORBIDDEN='{"message": "Resource not accessible by integration"}'
 
+# A merge that also deletes the branch leaves each run of the pull request with
+# an empty `pull_requests` list. The shapes below are what GitHub answered for
+# such a pull request, the run its own merge started included.
+echo "--- --read: a merged pull request whose runs name no pull request"
+RECORD=$(jq -c '.checks[].jobs[] |= (.run_id = null | .conclusion = null | .attempt = null)' <<<"$(key_of s-read)")
+TOPIC=topic/widgets
+MERGED_AT="2026-11-20T01:00:00Z"
+EMPTIED=$(jq -cn --arg b "$TOPIC" '{pull_requests: [], head_branch: $b}')
+branch_prs_path() { printf 'repos/acme/widgets/pulls?state=all&head=acme:topic%%2Fwidgets&per_page=100&page=%s' "$1"; }
+# branch_prs <page> <json array>: the pull requests listed for the branch.
+branch_prs() { printf '%s\n' "$2" > "$FAKE_GH/api/$(api_name "$(branch_prs_path "$1")").json"; }
+# branch_pr <number> [<json merged in>]: one of them, at the record's head.
+branch_pr() {
+    local x=${2:-}
+    [ -n "$x" ] || x='{}'
+    jq -cn --argjson n "$1" --arg h "$HEAD_SHA" --arg b "$TOPIC" --argjson x "$x" \
+        '{number: $n, state: "closed", head: ({sha: $h, ref: $b, repo: {full_name: "acme/widgets"}} + $x)}'
+}
+# pr_state <OPEN|CLOSED|MERGED>: the pull request, out of draft, in that state.
+pr_state() {
+    jq --arg s "$1" --arg at "$MERGED_AT" --arg b "$TOPIC" '.isDraft = false | .headRefName = $b | .state = $s
+        | .mergedAt = (if $s == "MERGED" then $at else null end)' "$FAKE_GH/pr.json" > "$WORKDIR/p" && cp "$WORKDIR/p" "$FAKE_GH/pr.json"
+}
+# merged_setup <run json> [<state>] [<pull request head>] [<job conclusion>]:
+# the pull request in <state> (default MERGED), the only one of its branch, and
+# one run at the record's head with one job.
+merged_setup() {
+    gh_reset s-read "${3:-$HEAD_SHA}"
+    pr_state "${2:-MERGED}"
+    branch_prs 1 "[$(branch_pr 12)]"
+    runs_page "$HEAD_SHA" 1 "[$1]"
+    jobs_at "$(jq -r .id <<<"$1")" 1 "[$(job_obj completed "${4:-success}")]"
+    run_file "$1"
+}
+GONE=$(run_obj 580 9 1 completed success "$EMPTIED")
+merged_setup "$GONE"
+read_at 30
+expect "--read: a merged pull request, each run with an empty \`pull_requests\` list, every job passed (0)" 0
+[ "$(key_of s-read | jq -c '.checks[0].jobs[0] | [.run_id, .conclusion, .attempt]')" = '[580,"success",1]' ] \
+    && pass "--read: fills the record from that run" || fail "--read: a merged pull request's record is $(key_of s-read)"
+route --settled --session s-read
+expect "--settled: that record, the run's list still empty (0)" 0
+route --ready --session s-read
+expect "--ready: that record on the merged pull request (0)" 0
+merged_setup "$GONE"
+read_at 600
+expect "--read: a first read ten hours after the route was taken settles the same way (0)" 0
+merged_setup "$(run_obj 581 9 1 completed failure "$EMPTIED")" MERGED "" failure
+read_at 30
+expect "--read: merged, empty lists, a job that failed (1)" 1 "concluded failure"
+merged_setup "$GONE" MERGED 1111111111111111111111111111111111111111
+read_at 30
+expect "--read: merged at another commit than the record's (1)" 1 "a new commit voids the route"
+for st in OPEN CLOSED; do
+    merged_setup "$GONE" "$st"
+    read_at 30
+    expect "--read: an empty list doesn't count while the pull request reads $st (75)" 75
+    set_key s-read "$(jq -c '.checks[0].jobs[0] |= (.run_id = 580 | .conclusion = "success" | .attempt = 1)' <<<"$RECORD")"
+    route --settled --session s-read
+    expect "--settled: nor in a record's run (1)" 1 "for this pull request"
+done
+
+# not_counted <label> <run json>: on the merged pull request that run is
+# ignored by the read, and a record filled with it isn't settled.
+not_counted() {
+    merged_setup "$2"
+    read_at 30
+    expect "--read: merged, $1 is ignored (75)" 75
+    set_key s-read "$(jq -c --argjson id "$(jq .id <<<"$2")" \
+        '.checks[0].jobs[0] |= (.run_id = $id | .conclusion = "success" | .attempt = 1)' <<<"$RECORD")"
+    route --settled --session s-read
+    expect "--settled: merged, a record naming $1 (1)" 1 "for this pull request"
+}
+not_counted "a run whose list names another pull request" "$(run_obj 582 9 1 completed success "$(jq -c '.pull_requests = [{number: 13}]' <<<"$EMPTIED")")"
+not_counted "a run with a null list" "$(run_obj 583 9 1 completed success "$(jq -c '.pull_requests = null' <<<"$EMPTIED")")"
+not_counted "a run with no list at all" "$(run_obj 584 9 1 completed success "$EMPTIED" | jq -c 'del(.pull_requests)')"
+not_counted "a run of another branch" "$(run_obj 585 9 1 completed success "$(jq -c '.head_branch = "topic/other"' <<<"$EMPTIED")")"
+not_counted "a run created after the merge" "$(run_obj 586 9 1 completed success "$(jq -c '.created_at = "2026-11-20T01:00:04Z"' <<<"$EMPTIED")")"
+not_counted "a run with no creation time" "$(run_obj 587 9 1 completed success "$(jq -c '.created_at = null' <<<"$EMPTIED")")"
+merged_setup "$GONE"
+runs_page "$HEAD_SHA" 1 "[$GONE, $(run_obj 588 10 1 completed failure "$(jq -c '.created_at = "2026-11-20T01:00:04Z"' <<<"$EMPTIED")")]"
+jobs_at 588 1 "[$(job_obj completed failure)]"
+read_at 30
+[ "$RC" -eq 0 ] && [ "$(key_of s-read | jq '.checks[0].jobs[0].run_id')" = 580 ] \
+    && pass "--read: merged, a newer run the merge started doesn't stand in for the one before it (0)" \
+    || fail "--read: merged, with a run the merge started: rc $RC, $(key_of s-read); $(cat "$ERR")"
+
+merged_setup "$GONE"
+pr_state OPEN
+read_at 30
+expect "--read: the pull request read as open and the lists already empty waits (75)" 75
+pr_state MERGED
+read_at 35
+expect "--read: the next read sees the merge and settles (0)" 0
+
+echo "--- two pull requests with one head and branch"
+# held_twice <label> <fragment>: --read, and --settled on a filled record, hold
+# (2), saying why, and the record is left as it was.
+held_twice() {
+    local before
+    before=$(key_of s-read)
+    read_at 30
+    expect "--read: $1 holds (2)" 2 "$2"
+    [ "$(key_of s-read)" = "$before" ] && ! grep -q '^pr edit' "$FAKE_GH/calls" \
+        && pass "--read: $1 writes nothing" || fail "--read: $1 wrote $(key_of s-read)"
+    set_key s-read "$(jq -c '.checks[0].jobs[0] |= (.run_id = 580 | .conclusion = "success" | .attempt = 1)' <<<"$RECORD")"
+    route --settled --session s-read
+    expect "--settled: $1 holds (2)" 2 "$2"
+}
+merged_setup "$GONE"
+branch_prs 1 "[$(branch_pr 12), $(branch_pr 11)]"
+held_twice "a second pull request at the same head and branch" "#11"
+merged_setup "$GONE"
+branch_prs 1 "$(jq -cn --argjson p "$(branch_pr 7 '{"sha": "3333333333333333333333333333333333333333"}')" '[range(100) | $p + {number: (100 + .)}]')"
+branch_prs 2 "[$(branch_pr 11)]"
+held_twice "one on the listing's second page" "#11"
+merged_setup "$GONE"
+touch "$FAKE_GH/api/$(api_name "$(branch_prs_path 1)").fail"
+held_twice "a listing that can't be read" "could not"
+merged_setup "$GONE"
+branch_prs 1 '{"message": "no list"}'
+held_twice "a listing that isn't one" "is not a listing"
+merged_setup "$GONE"
+branch_prs 1 "[$(branch_pr 12), $(branch_pr 10 '{"sha": "3333333333333333333333333333333333333333"}'), $(branch_pr 9 '{"repo": null}'), $(branch_pr 8 '{"repo": {"full_name": "fork/widgets"}}')]"
+read_at 30
+expect "--read: other pull requests of the branch, at another head or from another repository, don't hold it (0)" 0
+merged_setup "$GONE"
+refuse "$(branch_prs_path 1)" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 55 * 60))"
+read_at 30
+expect "--read: the branch's listing refused for quota is a wait (75)" 75 "GitHub refused the call"
+merged_setup "$(run_obj 589 9 1 completed success)"
+read_at 30
+[ "$RC" -eq 0 ] && ! grep -q 'pulls?state=all' "$FAKE_GH/calls" \
+    && pass "--read: merged, a run that still names the pull request needs no listing (0)" \
+    || fail "--read: merged, with the list still filled: rc $RC, calls $(cat "$FAKE_GH/calls")"
+
 echo "--- one read per run"
 RECORD=$(key_of s-read2)
 gh_reset s-read2
@@ -1675,6 +1811,53 @@ held_green
 refuse "$STATUSES" "403 Forbidden" "$FORBIDDEN"
 read_at 30 s-held
 expect "--read: statuses this token may not read refuse the job (1)" 1 "refused, unreadable: gh api could not read the statuses"
+
+# A merged pull request's run that counts by its empty list goes through the
+# sign-off check like any other: it settles when nothing was signed off at the
+# commit, and is refused when something was.
+held_merged() {
+    local run
+    held_green
+    pr_state MERGED
+    branch_prs 1 "[$(branch_pr 12 "{\"sha\": \"$HELD_SHA\"}")]"
+    run=$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 604 7 1 completed success "$EMPTIED")
+    runs_page "$HELD_SHA" 1 "[$run]"
+    jobs_at 604 1 "[$(job_obj completed success build-and-test)]"
+    run_file "$run"
+}
+held_merged
+statuses_page 1 "[$(status_of local-ci/other@linux success), $(status_of local-ci/unit@linux failure)]"
+read_at 30 s-held
+expect "--read: merged, an empty list and no sign-off: the held skip settles (0)" 0
+[ "$(key_of s-held | jq -c '.checks[0].jobs[0] | [.run_id, .conclusion]')" = '[604,"success"]' ] \
+    && pass "--read: merged, fills the held skip's run" || fail "--read: merged, filled $(key_of s-held)"
+route --settled --session s-held
+expect "--settled: merged, that record settles (0)" 0
+route --ready --session s-held
+expect "--ready: merged, that record is ready (0)" 0
+statuses_page 1 "$SIGNED"
+route --settled --session s-held
+expect "--settled: merged, a sign-off posted at the commit unsettles it (1)" 1 "a local sign-off was posted at $HELD_SHA (local-ci/unit@linux)"
+route --ready --session s-held
+expect "--ready: merged, nor is it ready (1)" 1 "a local sign-off was posted at $HELD_SHA (local-ci/unit@linux)"
+rm -f "$FAKE_GH"/api/*statuses*
+route --settled --session s-held
+expect "--settled: merged, statuses that can't be read settle nothing (1)" 1 "gh api could not read the statuses"
+held_merged
+statuses_page 1 "$SIGNED"
+read_at 30 s-held
+expect "--read: merged, an empty list and a sign-off: the green job doesn't count (1)" 1 \
+    "check unit, job build-and-test, commit $HELD_SHA: refused, a local sign-off was posted at this commit (local-ci/unit@linux)"
+[ "$(key_of s-held | jq -c '.checks[0].jobs[0].run_id')" = null ] && ! grep -q '^pr edit' "$FAKE_GH/calls" \
+    && pass "--read: merged, the signed-off unit's run is not recorded" || fail "--read: merged, recorded $(key_of s-held)"
+held_merged
+read_at 30 s-held
+expect "--read: merged, statuses that can't be read refuse the job (1)" 1 "refused, unreadable: gh api could not read the statuses"
+held_merged
+statuses_page 1 "$SIGNED"
+branch_prs 1 "[$(branch_pr 12 "{\"sha\": \"$HELD_SHA\"}"), $(branch_pr 11 "{\"sha\": \"$HELD_SHA\"}")]"
+read_at 30 s-held
+expect "--read: merged, a second pull request at the head holds, signed off or not (2)" 2 "#11"
 
 # A sign-off-only check that timed out in this attempt passes only on its green job.
 put_result s-unitto "[$UNIT_TO, $PLAN_OK]"
