@@ -377,6 +377,7 @@ sweep_record() {
     arch="$ARCHIVE_ROOT/$(date -u +%Y-%m-%d)-$topic-$job"
     mkdir -p "$arch" && chmod 700 "$arch" || { outcome "$f" "$did" "read failed"; return 0; }
     : >"$T/copies"
+    : >"$T/linkrec"
     ac_projects "$arch" "$T" "$CLAUDE_HOME" "$ip" \
         && ac_koto_copy "$arch" "$T" \
         || { outcome "$f" "$did" "read failed"; return 0; }

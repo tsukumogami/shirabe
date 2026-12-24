@@ -342,6 +342,40 @@ case "$1 $2 $3" in
 esac
 EOF
 cp "$HERE/teardown-questions.sh" "$P2/"
+# cp and rm as exported functions, which the pass's own bash takes over the
+# commands: the real command each time, then a change to the source tree at a
+# point a case picks. They are functions, not files on PATH, so `command`
+# never finds them again. After cp copies the file $ST/moves names, it logs
+# the copy and, while $ST/moves.left is above 0, counts it down and writes to
+# the source, so the copy no longer matches; after it copies the file
+# $ST/drops names, it removes that source. After rm removes an archived
+# session file whose name $ST/gone-on-rm gives, it removes the source given
+# beside it.
+cp() {
+    local f n
+    command cp "$@" || return
+    [ "$#" = 3 ] || return 0
+    if [ -f "$ST/moves" ] && read -r f <"$ST/moves" && [ "$2" = "$f" ]; then
+        echo copied >>"$ST/moves.log"
+        read -r n <"$ST/moves.left"
+        if [ "$n" -gt 0 ]; then
+            echo $((n - 1)) >"$ST/moves.left"
+            printf '{"verified_tick":%s}\n' "$n" >>"$f"
+        fi
+    fi
+    if [ -f "$ST/drops" ] && read -r f <"$ST/drops" && [ "$2" = "$f" ]; then command rm -f "$f"; fi
+    return 0
+}
+rm() {
+    local name src last
+    command rm "$@" || return
+    [ -f "$ST/gone-on-rm" ] || return 0
+    read -r name src <"$ST/gone-on-rm"
+    for last; do :; done
+    case "$last" in */koto/*/"$name") command rm -f "$src" ;; esac
+    return 0
+}
+export -f cp rm
 chmod +x "$P2"/*.sh "$B2"/*
 # The event helper's stand-in, where the repository keeps it relative to the
 # pass: each call's arguments, one per line and then `--`, appended to
@@ -1255,6 +1289,135 @@ eq_ "the archive holds what a pass held before trees were left out" \
     "MANIFEST|MANIFEST.sha256|README.md|RESULT|claude-projects|job|koto|teardown.json|unit-cost.json" "$(LC_ALL=C ls "$ARCHD" | tr '\n' '|' | sed 's/|$//')"
 confirm_archive
 [ "$CRC" = 0 ] && [ "$COUT" = teardown-confirmed ] && ok "and confirm passes it" || bad "and confirm passes it" "exit $CRC: $COUT ($CWHY)"
+
+# ---------------------------------------------------------------------------
+# A session file koto writes to while the pass copies (shirabe#2999): the pass
+# copies that session again, three tries in all, before it refuses.
+SESS="$T/ksess/issue_7"
+SYNC="$SESS/cloud-sync.json"
+# moving <file> <times>: the file changes after each of its first <times> copies.
+moving() { printf '%s\n' "$1" >"$ST/moves"; echo "$2" >"$ST/moves.left"; }
+ncopies() { grep -c . "$ST/moves.log" 2>/dev/null; }
+# manifest_ok <archive>: ok when every file line has its file's hash and size,
+# every file under koto/ has one line, and MANIFEST.sha256 holds the digest.
+manifest_ok() {
+    local h b p
+    [ -s "$1/MANIFEST" ] || { echo "no MANIFEST"; return; }
+    while read -r h b p; do
+        [ "$h" = link ] && continue
+        [ "$(sha256 <"$1/$p")" = "$h" ] && [ "$(wc -c <"$1/$p" | tr -d ' ')" = "$b" ] || { echo "bad $p"; return; }
+    done <"$1/MANIFEST"
+    (cd "$1" && find koto -type f) >"$T/koto.files"
+    while IFS= read -r p; do
+        [ "$(grep -c " $p\$" "$1/MANIFEST")" = 1 ] || { echo "not one line for $p"; return; }
+    done <"$T/koto.files"
+    [ "$(cat "$1/MANIFEST.sha256" 2>&1)" = "$(sha256 <"$1/MANIFEST")  MANIFEST" ] || { echo "a wrong digest"; return; }
+    echo ok
+}
+# nothing_removed: neither niwa destroy nor claude rm ran, and both are there.
+nothing_removed() {
+    [ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && [ -d "$IP" ] && [ -f "$TEARDOWN_CLAUDE_HOME/jobs/$JID/state.json" ] \
+        && ok "  ... and nothing is removed" || bad "  ... and nothing is removed" "$(cat "$ST/log")"
+}
+# done_whole <label>: the pass is done, and its archive matches and confirms.
+done_whole() {
+    [ "$RC" = 0 ] && [ "$RES" = done ] && ok "$1" || bad "$1" "exit $RC: $OUT $ERR"
+    eq_ "  ... every MANIFEST line matches its file, and every session file has one" ok "$(manifest_ok "$ARCHD")"
+    confirm_archive
+    [ "$CRC" = 0 ] && [ "$COUT" = teardown-confirmed ] && ok "  ... and confirm passes the archive" || bad "  ... and confirm passes the archive" "exit $CRC: $COUT ($CWHY)"
+}
+
+echo "== a session's sync file changes while the pass copies =="
+for times in 1 2; do
+    setup_run
+    printf '{"verified_tick":null}\n' >"$SYNC"
+    ln -s /nowhere "$SESS/a-link"
+    moving "$SYNC" "$times"
+    run_pass
+    done_whole "changed during $times of the copies, then quiet: the pass is done"
+    eq_ "  ... the session was copied until its files matched" "$((times + 1))" "$(ncopies)"
+    eq_ "  ... the archive holds the sync file as it ended" "$(sha256 <"$SYNC")" "$(sha256 <"$ARCHD/koto/issue_7/cloud-sync.json")"
+    eq_ "  ... the session's link is recorded once" 1 "$(grep -c '^link .* koto/issue_7/a-link$' "$ARCHD/MANIFEST")"
+done
+
+echo "== a file only the first copy found =="
+setup_run
+printf '{"verified_tick":null}\n' >"$SYNC"
+printf 'short-lived\n' >"$SESS/extra"
+moving "$SYNC" 1
+# It goes from the session just as the retry clears the first copy.
+printf 'extra %s\n' "$SESS/extra" >"$ST/gone-on-rm"
+run_pass
+done_whole "the pass is done"
+[ ! -e "$SESS/extra" ] && [ ! -e "$ARCHD/koto/issue_7/extra" ] && ok "  ... and the archive doesn't hold it" \
+    || bad "  ... and the archive doesn't hold it" "$(ls "$SESS" "$ARCHD/koto/issue_7")"
+
+echo "== a session file that keeps changing =="
+setup_run
+printf '{"verified_tick":null}\n' >"$SYNC"
+moving "$SYNC" 99
+run_pass
+eq_ "the pass refuses, naming the file" "1|teardown-pass: refused: koto/issue_7/cloud-sync.json doesn't match its source" "$RC|$LAST"
+eq_ "  ... after three copies" 3 "$(ncopies)"
+nothing_removed
+[ ! -e "$ARCHD/MANIFEST" ] && [ ! -e "$ARCHD/MANIFEST.sha256" ] && ok "  ... the archive has no MANIFEST to pass for whole" \
+    || bad "  ... the archive has no MANIFEST to pass for whole" "$(ls "$ARCHD")"
+rm -f "$ST/moves"
+run_pass
+done_whole "  ... a later pass, the file quiet, is done"
+[ -d "$ARCHD.partial-1" ] && ok "  ... and the unfinished archive is moved aside, not deleted" || bad "  ... and the unfinished archive is moved aside, not deleted" "$(ls "$T/archive")"
+
+echo "== a session file gone after its copy =="
+setup_run
+printf 'only copy\n' >"$SESS/extra"
+printf '%s\n' "$SESS/extra" >"$ST/drops"
+run_pass
+eq_ "the pass refuses, naming the file" "1|teardown-pass: refused: koto/issue_7/extra doesn't match its source" "$RC|$LAST"
+eq_ "  ... and the archive keeps the copy" "only copy" "$(cat "$ARCHD/koto/issue_7/extra" 2>&1)"
+nothing_removed
+# A short-lived file (a temporary one) holds the unit up for one pass only.
+run_pass
+done_whole "  ... the next pass is done"
+eq_ "  ... and the copy is still in the archive moved aside" "only copy" "$(cat "$ARCHD.partial-1/koto/issue_7/extra" 2>&1)"
+
+echo "== a changed file outside koto/ =="
+setup_run
+moving "$TR" 1
+run_pass
+eq_ "the pass refuses, naming the file" "1|teardown-pass: refused: claude-projects/$ENC/$SID.jsonl doesn't match its source" "$RC|$LAST"
+eq_ "  ... after one copy" 1 "$(ncopies)"
+nothing_removed
+
+echo "== a retry in an archive an earlier pass left =="
+# first_pass: a whole archive, its pass stopped at a destroy niwa refused,
+# holding a session file that has gone from the session since.
+first_pass() {
+    setup_run
+    printf '{"verified_tick":null}\n' >"$SYNC"
+    printf 'kept\n' >"$SESS/old"
+    echo short >"$ST/destroy-mode"
+    run_pass
+    [ "$(manifest_ok "$ARCHD")" = ok ] && [ -f "$ARCHD/koto/issue_7/old" ] || bad "the first pass left a whole archive" "exit $RC: $OUT $ERR"
+    rm -f "$ST/destroy-mode" "$SESS/old"
+    : >"$ST/log"
+}
+first_pass
+moving "$SYNC" 1
+run_pass
+done_whole "the pass is done"
+[ ! -e "$ARCHD.partial-1" ] && ok "  ... in the same archive" || bad "  ... in the same archive" "$(ls "$T/archive")"
+eq_ "  ... which keeps the file gone from the session since the first pass" kept "$(cat "$ARCHD/koto/issue_7/old" 2>&1)"
+first_pass
+moving "$SYNC" 99
+run_pass
+eq_ "one that refuses there names the file" "1|teardown-pass: refused: koto/issue_7/cloud-sync.json doesn't match its source" "$RC|$LAST"
+nothing_removed
+[ ! -e "$ARCHD/MANIFEST.sha256" ] && ok "  ... the archive's old digest is gone, so nothing takes it for whole" || bad "  ... the archive's old digest is gone, so nothing takes it for whole" "$(ls "$ARCHD")"
+eq_ "  ... the file only the archive holds is still there" kept "$(cat "$ARCHD/koto/issue_7/old" 2>&1)"
+rm -f "$ST/moves"
+run_pass
+done_whole "  ... a later pass writes the digest again and is done"
+eq_ "  ... and that file is in the archive moved aside" kept "$(cat "$ARCHD.partial-1/koto/issue_7/old" 2>&1)"
 
 # ---------------------------------------------------------------------------
 # A removed teardown with no handoff comment (shirabe#1529): the verdict says

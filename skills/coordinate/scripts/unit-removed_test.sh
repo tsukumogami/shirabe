@@ -262,6 +262,33 @@ jq -n -c --arg d "$DID" --arg s "$SID" --arg p "$IP" --arg at "$(date -u +%Y-%m-
 eq "a record whose unit is already recorded is deleted, already recorded, with no second entry" "$DID: already recorded|0|1" \
     "$(bash "$UR" sweep)|$(nrecords)|$(costs "$S" | jq length)"
 
+echo "== two units in one sweep: each MANIFEST lists its own links =="
+# The second unit is the first one's surviving state under another instance
+# path and session id, with no symbolic link of its own.
+seed
+IP2="$WS/inst-feat-y"
+SID2=1b2c3d4e-88bb
+ENC2=$(printf '%s' "$IP2" | sed 's/[^A-Za-z0-9]/-/g')
+cp -R "$HOME/.claude/projects/$ENC" "$HOME/.claude/projects/$ENC2"
+for f in $(cd "$HOME/.claude/projects/$ENC2" && find . -type f -name '*.jsonl'); do
+    sed "s|$IP|$IP2|g" "$HOME/.claude/projects/$ENC2/$f" >"$T/two.jsonl" && cat "$T/two.jsonl" >"$HOME/.claude/projects/$ENC2/$f"
+done
+mkdir -p "$HOME/.koto/sessions/deliver-y"
+cp "$HOME/.koto/sessions/deliver-x/request-leg.toml" "$HOME/.koto/sessions/deliver-y/"
+head -n 1 "$HOME/.koto/sessions/deliver-x/koto-deliver-x.state.jsonl" | jq -c --arg e "$IP2" '.execution_dir = $e' \
+    >"$HOME/.koto/sessions/deliver-y/koto-deliver-y.state.jsonl"
+ln -s /nowhere "$HOME/.claude/projects/$ENC/a-link"
+rm -rf "$R"
+mkdir -p "$R" && chmod 700 "$R"
+newrec "$DID" "$SID" "$IP"
+newrec dsp-feat-y.8 "$SID2" "$IP2"
+bash "$UR" sweep >"$T/two.out"
+A1=$(ls -d "$XDG_DATA_HOME/teardown-archive/"*-feat-x-0a1b2c3d 2>/dev/null)
+A2=$(ls -d "$XDG_DATA_HOME/teardown-archive/"*-feat-x-1b2c3d4e 2>/dev/null)
+eq "the first unit's MANIFEST lists its link" "claude-projects/$ENC/a-link" "$(sed -n 's/^link [^ ]* //p' "$A1/MANIFEST" 2>&1)"
+eq "  ... and the second's, swept after it, lists none" "yes|" "$([ -s "$A2/MANIFEST" ] && echo yes)|$(sed -n 's/^link [^ ]* //p' "$A2/MANIFEST" 2>&1)"
+eq "  ... each MANIFEST line of the second matching its file" ok "$(manifest_ok "$A2")"
+
 echo "== a request with no leg key: no coordinator =="
 seed
 koto context remove "$S" legs/r_dispatch_x/deliver
