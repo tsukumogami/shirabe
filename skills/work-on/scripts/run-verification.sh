@@ -107,11 +107,11 @@
 #          "log": "attempts/<n>/<index>-<name>.log", or null for any other
 #          path}]}
 #
-#       `exit` is the gate exit the result came through, worked out from its
+#       `exit` says whether a command failed in the result, worked out from its
 #       records the way check-verification.sh ranks them
 #       (verification-eligibility.sh's verification_gate_exit): 1 when a
 #       command failed, beside a timed-out one or not, and 5 for a timeout
-#       with nothing failed, held at the timed-out hold.
+#       with nothing failed, whatever was skipped beside it.
 #   --hold --session <s> [--at-most <secs>] [--base-ref <ref>]
 #       Wait while a supervisor of this head is running, then exit 0. Without
 #       --at-most this is the action's form, and it waits
@@ -1244,8 +1244,8 @@ archive_attempt() {
     if [ "$mode" = normal ]; then
         k=$((at + 1))
         status=$(jq -r .status "$RESULT")
-        # The gate exit the result came through: 1 beside any failed command, 5
-        # for a timed-out check with nothing failed, held at the timed-out hold.
+        # 1 beside any failed command, 5 for a timed-out check with nothing
+        # failed (verification_gate_exit).
         gexit=$(verification_gate_exit "$RESULT") \
             || { archive_refuse "could not build the ledger line"; return 1; }
         # Command ids get the reason's cleaning. A log path is kept only in the

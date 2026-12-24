@@ -3,8 +3,8 @@
 # the same head?
 # Part of the work-on skill
 #
-# Sourced, not run. run-verification.sh and check-verification.sh both load it
-# by a path built from their own directory, so the launcher that archives an
+# Sourced, not run. run-verification.sh, check-verification.sh and
+# verification-route.sh load it by a path built from their own directory, so the launcher that archives an
 # attempt and the gate that reports on it count re-runs the same way. It
 # defines:
 #
@@ -27,15 +27,19 @@
 #   verification_eligibility <result-file> <ledger-file>
 #                 prints exactly one line, below
 #   verification_gate_exit <result-file>
-#                 prints the gate exit an eligible result came through: 1 when
-#                 any command failed, 5 when none failed (the timed-out hold:
-#                 a command timed out, whatever was skipped beside it). Returns
-#                 1, printing nothing, when jq can't read the file
+#                 prints whether any command failed in an eligible result, as
+#                 the gate exit that stands for it: 1 when one did, 5 when none
+#                 did and one timed out. The verdict itself can differ on a 5: a
+#                 skip held after a failure routes to 1 with the route closed.
+#                 Returns 1, printing nothing, when jq can't read the file
 #   verification_held_skips <result-file> <ledger-file>
 #                 the checks this result skipped (skipped-no-signoff) that an
 #                 earlier attempt at the same head and merge-base ran without
 #                 passing, below. Sets VE_HELD and returns 0, or sets VE_WHY
 #                 and returns 1 when the history can't be read
+#   unit_stood, drift_found
+#                 how one unit, and the drift check, ended in a local runner's
+#                 log; each function's own comment has its arguments
 #
 # verification_held_skips compares each skipped check with the earlier
 # attempts, newest first, passing over the ones that ran nothing for it either

@@ -4085,6 +4085,10 @@ mixed_case "both rows declare a hosted job" 5 '.commands.sig.hosted = $h | .comm
 finding_says "both rows declare a hosted job" verification/command-failed "command sig" "attempt 1"
 finding_says "both rows declare a hosted job" verification/timed-out "cov"
 mixed_case "only the timed-out row declares one" 1 '.commands.cov.hosted = $h'
+# The timed-out check makes this result eligible for a re-run, so the message
+# may refuse one only for an attempt in which nothing timed out either.
+err_has "only the timed-out row declares one" "sig, which did not pass when last run"
+err_has "only the timed-out row declares one" "in which nothing failed or timed out."
 mixed_case "only the held row declares one" 4 '.commands.sig.hosted = $h'
 rm -f "$KOTO_STUB_STORE/sessions.json"
 unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS

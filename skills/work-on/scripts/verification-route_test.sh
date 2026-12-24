@@ -1462,8 +1462,9 @@ UNIT_OK=$(cmd_rec unit passed)
 
 # archived <session> <commands json>...: the attempts before the stored result,
 # oldest first: each one's result beside it and its line in the ledger, in the
-# shapes run-verification.sh --archive writes. --archive itself refuses a
-# result with a skipped check, so a history holding one is only written here.
+# shapes run-verification.sh --archive writes. --archive itself takes a result
+# with a skipped check only when another check failed or timed out, so a
+# history holding a skip alone is only written here.
 archived() {
     local s=$1 res n=0 c d
     shift

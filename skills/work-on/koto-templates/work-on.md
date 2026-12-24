@@ -5675,9 +5675,9 @@ back too when this attempt skipped a check that failed when it last ran at this
 head and merge-base. The finding names that attempt; its line in the
 `verification_attempts` key below gives the `folder` `<n>` its logs are in, under
 `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification/{{SESSION_NAME}}/<head>/attempts/<n>/`.
-Read the failed check's log there. Don't submit
-`verification_rerun`: nothing failed in this attempt, so the launcher drops the
-request, after another lap through the panels. Commit a fix, or submit
+Read the failed check's log there. When nothing
+failed or timed out in this attempt, don't submit `verification_rerun`: the
+launcher drops the request, after another lap through the panels. Commit a fix, or submit
 `implementation_status: blocked` with the reason in `rationale`.
 
 Earlier attempts are listed with
@@ -6072,7 +6072,7 @@ The first tick after the suite ends reads the verdict:
   is closed. The run returns to `implementation`
   to fix the failure, and koto clears the panel results and `summary.md` as it
   enters there, so the panels judge the fixed code. A skip is never a pass for a
-  check that failed: stderr names the check and the attempt. When nothing failed in
+  check that failed: stderr names the check and the attempt. When nothing failed or timed out in
   this attempt a re-run request is refused, so the ways out are a fix or
   `implementation_status: blocked`.
 - **exit 3**: no verification map at the merge-base, a map that does not parse, or

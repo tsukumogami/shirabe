@@ -652,7 +652,7 @@ attempt's logs. Each line holds:
 | `folder` | the attempt folder number n its logs and archived files use |
 | `head` | the head the attempt ran at |
 | `merge_base` | the merge-base the attempt was computed against |
-| `exit` | the gate exit the result came through: 1 when a command failed, 5 for a timeout with nothing failed, held at the timed-out hold |
+| `exit` | whether a command failed in that attempt: 1 when one did, 5 for a timeout with nothing failed, whatever was skipped beside it |
 | `status` | the result's status |
 | `reason` | the reason submitted with the request, cleaned and capped at 500 characters |
 | `archived_at` | when the attempt was archived |
@@ -897,7 +897,9 @@ started, with no drift finding. A runner that went on to its end and wrote its r
 line for the check there.
 Anything else, a missing note or log included, is a history that can't be read, and the verdict
 holds at exit 2. A restart that skips nothing, or only what the stopped attempt also skipped or
-never started, isn't held.
+never started, isn't held. A failure such an attempt shows holds a later skip even when an
+attempt in between ran the check and passed: these attempts aren't ranked by order against
+the stored results, and the verdict takes the stricter reading on purpose.
 
 One limit: the comparison sees only what is in the head's verification directory. Deleting an
 attempt's whole folder, when it has no line in the ledger, removes the only sign of it. The
@@ -1011,7 +1013,7 @@ refuses and the new head is verified afresh.
 A hosted job skips a unit that was signed off locally at that commit, and still ends green.
 A sign-off is posted when the unit passes and stays there when a later attempt fails, so a
 green job alone doesn't show that the unit ran. Before `--read` takes a job for a
-`signoff_only` check, and each time `--settled` re-reads it, the script lists the commit's
+`signoff_only` check or one whose id is a coverage unit, and each time `--settled` re-reads it, the script lists the commit's
 statuses. If any successful `local-ci/<unit>@<platform>` status was ever posted there, the
 job doesn't count and the read refuses, naming the sign-off. A list that can't be read, for a
 reason other than quota, refuses too. The run then stays held, and a new head is the way on
@@ -1023,7 +1025,7 @@ the run's 115-minute budget, which only bounds the local commands.
 The run that took the route reads those jobs, once every five minutes, and nothing else
 should poll them. One
 read lists the head's runs once and each run's jobs once, however many recorded jobs share
-them, and the commit's statuses once when a `signoff_only` check is recorded. It leaves the
+them, and the commit's statuses once when such a check is recorded. It leaves the
 key `hosted_read_wait` (`hosted_read_wait/<node>` for a node's record).
 A tick within four minutes of a read that found a job pending answers from that key, at the
 same head only; it never passes or fails a job. When GitHub refuses a call because a quota is

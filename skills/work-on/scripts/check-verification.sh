@@ -154,7 +154,7 @@
 # The re-run ledger, `verification_attempts`, is read through --session only
 # when the result could route to 1 or to 5. To 1: a failed command is present
 # and verification/command-failed is at `block`. To 5: the only causes at
-# `block` are timeouts and the hosted-of-record route is open, which is why
+# `block` are timeouts and held skips and the hosted-of-record route is open, which is why
 # the route's open check runs before anything is recorded. A pass and exits 3
 # and 4 (a timed-out check with the route closed included) never read it, so a
 # koto failure can't change them, unless the result skipped a check (below). A failed read holds the gate (exit 2) before anything is
@@ -304,11 +304,12 @@ cv_held_names() {
 }
 
 # cv_held_message: exit 1's line for held skips when nothing failed in this
-# attempt. A result with no failure isn't eligible for a re-run, so none is
-# offered.
+# attempt. A check may still have timed out beside them, and such a result is
+# eligible for a re-run, so the line refuses one only when nothing did.
 cv_held_message() {
-    echo "check-verification: this attempt skipped $(cv_held_names), which failed when last run at this head and" \
-        "merge-base, so the skip is no pass. A re-run request is refused for an attempt in which nothing failed." \
+    echo "check-verification: this attempt skipped $(cv_held_names), which did not pass when last run at this head and" \
+        "merge-base, so the skip is no pass. A re-run request is refused for an attempt in which nothing failed" \
+        "or timed out." \
         "The ways out are a real fix, committed as a new head, or implementation_status: blocked with the reason" \
         "in rationale." >&2
 }
