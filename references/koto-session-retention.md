@@ -110,12 +110,14 @@ cannot tell whether the evidence it is about to submit ends the run.
 
 **A tick does not stop at the state it routes to.** koto keeps auto-advancing,
 and a state halts the chain only if it declares **at least one conditional
-transition that the tick doesn't already meet**. A state whose transitions are
-all unconditional fires straight through. So does one whose only condition is
-that `UNIT_ENDED` is unset, which the edges of the five worker templates carry
-and every ordinary run meets: `/execute`'s `escalate` still chains to
-`done_blocked`. Declaring `accepts` halts nothing — a state can require evidence and
-still be chained past without the agent ever seeing its directive.
+transition and none of its conditions holds yet**. A state whose transitions are
+all unconditional fires straight through, and one with a condition that already
+holds takes that edge. In the five worker templates, an edge that asks only for
+`UNIT_ENDED` to be unset is such an edge, since every ordinary run meets it:
+`/execute`'s `escalate` has that edge to `done_blocked` and one to `unit_ended`,
+and still chains to `done_blocked`. Declaring `accepts` halts nothing — a state
+can require evidence and still be chained past without the agent ever seeing its
+directive.
 
 Measured on two templates identical but for the middle state's transitions,
 each ticked once from two states upstream:

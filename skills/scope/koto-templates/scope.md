@@ -43,7 +43,7 @@ description: >
 
   Every terminal declares a `result:` map, and every edge into one assigns
   `outcome` (and `step` on the error edges) as a literal through
-  `context_assignments`. A value that comes from the repository -- the PLAN's
+  `context_assignments`, but for `unit_ended`, whose result is fixed. A value that comes from the repository -- the PLAN's
   path and mode, the next command, the owned PR -- is written to context by a
   record script run as a default action and read by the map as
   `${context.<key>}`, because an assignment cannot read context and a command

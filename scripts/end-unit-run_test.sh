@@ -367,6 +367,17 @@ stand_in unclosed '    "next brief-t1 "*) echo "{\"error\":{\"message\":\"no clo
 OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
 eq "a skill's session koto won't close stops it in koto's words" "1 cannot-end brief-t1: no closing today" \
     "$? $(printf '%s\n' "$OUT" | tail -n 1)"
+fresh unwritten
+deliver_run deliver-t1
+REQ=$(koto request create --with-data '{"legs":[{"name":"decision","role":"decision","template":"skill-session.md","inputs":{}}]}' \
+    --requested-by deliver-t1 --coordinator-of-record deliver-t1 2>/dev/null | jq -r '.request_id // empty')
+must bash "$SKILL_SESSION" open decision t1 --koto-leg="$REQ:decision"
+must koto session link decision-t1 --dispatched-by deliver-t1
+stand_in unwritten '    "context add decision-t1 result/outcome") exit 1 ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "so does one whose outcome can't be written, saying so" \
+    "1 cannot-end decision-t1: skill-session: could not write result/outcome into decision-t1" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 end --session no-such-run
 eq "a run koto doesn't know" "1 cannot-end no-such-run: session 'no-such-run' does not exist" "$RC $LAST"
 

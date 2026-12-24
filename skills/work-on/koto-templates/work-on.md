@@ -5571,7 +5571,7 @@ states:
   cascade_run:
     # Runs the document-chain cascade and records what it actually did.
     #
-    # The three conditional transitions below are load-bearing beyond their
+    # The conditions on the transitions below are load-bearing beyond their
     # routing. koto's advance loop chains through a state with an edge that
     # needs nothing more from the agent, even when the state declares required
     # evidence -- the guard is keyed on the transitions, not on having an
@@ -5581,8 +5581,8 @@ states:
     # worked counter-example: required evidence, one edge that asks only for
     # UNIT_ENDED to be unset, chained straight through.
     #
-    # So collapsing these three edges into one that asks for no evidence -- a
-    # tempting simplification, since two of them share a target -- would let a
+    # So collapsing these edges into one that asks for no evidence -- a
+    # tempting simplification, since most of them share a target -- would let a
     # tick run the cascade and land on a terminal in the same invocation, with
     # the agent never seeing this state's directive. Neither the `accepts:`
     # block nor the condition on UNIT_ENDED would save it.

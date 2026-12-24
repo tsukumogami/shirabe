@@ -253,13 +253,16 @@ while IFS=$'\t' read -r how name dir <&3; do
         fi
         over "$name" && continue
         why=$(message)
-        # skill-session.sh says that koto refused its tick, not what koto said,
-        # so the same tick is asked for once more.
+        # When koto refuses its tick, skill-session.sh doesn't say why, so the
+        # same tick is asked for once more.
         if grep -q '^failed=koto_error' "$W/out"; then
             printf '{"close":"abandoned"}' >"$W/close.json"
             (cd "$dir" && "$KOTO" next "$name" --no-cleanup --with-data "@$W/close.json") >"$W/out" 2>"$W/err"
             over "$name" && { printf 'closed %s\n' "$name"; continue; }
-            why=$(message)
+            # Nothing said means koto took the tick and the session stayed: what
+            # stopped the close came before it, and skill-session.sh named it.
+            again=$(message)
+            [ "$again" = "koto gave no reason" ] || why=$again
         fi
         cannot 1 "$name" "$why"
     fi
