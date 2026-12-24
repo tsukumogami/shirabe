@@ -836,24 +836,28 @@ push() {
     mv "$CASE/push.next" "$CASE/push"
 }
 
-# job <run id> <name> <conclusion> [linux|norunner|attempt=<n>|note=<text>]...:
+# job <run id> <name> <conclusion> [linux|norunner|attempt=<n>|ran=<n>|note=<text>]...:
 # one job of a run, macOS and on a runner unless told otherwise. Its id is the
 # run's followed by its place in the run, and note= is an annotation on it.
+# ran= is the attempt it really ran in, when a re-run left it alone: GitHub
+# lists it again under the new attempt, with a new id and its old times.
 job() {
-    local run=$1 name=$2 conclusion=$3 label=macos-latest runner="GitHub Actions 3" attempt=1 note="" kv id; shift 3
+    local run=$1 name=$2 conclusion=$3 label=macos-latest runner="GitHub Actions 3" attempt=1 ran="" note="" kv id; shift 3
     for kv in "$@"; do
         case "$kv" in
             linux) label=ubuntu-latest ;;
             norunner) runner="" ;;
             attempt=*) attempt=${kv#attempt=} ;;
+            ran=*) ran=${kv#ran=} ;;
             note=*) note=${kv#note=} ;;
         esac
     done
     touch "$CASE/jobs-$run"
     id="$run$(($(wc -l <"$CASE/jobs-$run") + 1))"
     jq -n -c --argjson id "$id" --arg n "$name" --arg c "$conclusion" --arg l "$label" --arg r "$runner" \
-        --argjson a "$attempt" --arg run "$run" \
+        --argjson a "$attempt" --arg run "$run" --arg at "2026-01-01T0${ran:-$attempt}:00:00Z" \
         '{id: $id, name: $n, conclusion: $c, status: "completed", labels: [$l], runner_name: $r, run_attempt: $a,
+          started_at: $at, completed_at: $at,
           html_url: "https://github.com/owner/repo/actions/runs/\($run)/job/\($id)"}' >>"$CASE/jobs-$run"
     : >"$CASE/notes-$id"
     if [ -n "$note" ]; then jq -n -c --arg m "$note" '{message: $m}' >"$CASE/notes-$id"; fi
@@ -959,10 +963,58 @@ pass_over
 keep
 push 101 5 7 running 2
 pass_over
-if [ "$RC" -eq 0 ] && none created commented closed && has "0 new failure(s), 1 open"; then
+if [ "$RC" -eq 0 ] && quiet && has "0 new failure(s), 1 open"; then
     pass "push failures: an entry stays while its re-run is still going"
 else
     fail "push failures, re-run going (rc=$RC): $OUT"
+fi
+
+# Someone re-runs only the Linux job, twice, with a pass while each re-run goes.
+fresh
+push 101 5 7 failure
+job 101 linux-suite failure linux
+job 101 suite failure
+pass_over
+keep
+again=""
+for n in 2 3; do
+    push 101 5 7 running "$n"
+    pass_over
+    { [ "$RC" -eq 0 ] && none created commented closed; } || again="$again going-$n"
+    [ -f "$CASE/patched" ] && keep
+    push 101 5 7 failure "$n"
+    job 101 linux-suite failure linux attempt="$n"
+    job 101 suite failure attempt="$n" ran=1
+    pass_over
+    { [ "$RC" -eq 0 ] && none created commented closed && has "0 new failure(s), 1 open"; } || again="$again ended-$n"
+    [ -f "$CASE/patched" ] && keep
+done
+if [ -z "$again" ]; then
+    pass "push failures: a failure the re-runs left alone isn't reported again"
+else
+    fail "push failures, re-run of another job (again:$again): $OUT"
+fi
+jq -c '.state = "closed"' "$CASE/issues" >"$CASE/issues.next"
+mv "$CASE/issues.next" "$CASE/issues"
+push 101 5 7 failure 4
+job 101 suite failure attempt=4 ran=1
+pass_over
+if [ "$RC" -eq 0 ] && quiet; then
+    pass "push failures: nor filed again when the issue was closed by hand"
+else
+    fail "push failures, re-run of another job, closed (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure 2
+job 101 suite failure
+job 101 suite failure attempt=2 ran=1
+pass_over
+if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 1 ] && grep -qF "job/1011) at" "$CASE/created" \
+    && grep -qF "attempt 1" "$CASE/created"; then
+    pass "push failures: a first read after such a re-run reports the failure, with the attempt it ran in"
+else
+    fail "push failures, first read after a re-run (rc=$RC): $OUT"
 fi
 
 fresh
@@ -1005,7 +1057,7 @@ job 101 suite failure
 pass_over
 keep
 pass_over WATCHDOG_NOW=$((NOW + 40 * 86400))
-if [ "$RC" -eq 0 ] && none closed commented created && has "0 new failure(s), 1 open" && [ "$(entries patched)" = 1 ]; then
+if [ "$RC" -eq 0 ] && quiet && has "0 new failure(s), 1 open"; then
     pass "push failures: 40 days later, with no newer run, the entry is still there: age alone never removes it"
 else
     fail "push failures, age (rc=$RC): $OUT"
@@ -1161,6 +1213,40 @@ if [ "$RC" -eq 0 ] && quiet && ! posted && has "Dry run: would write" && has '/ 
     pass "push failures: a dry run prints the issue and writes nothing"
 else
     fail "push failures, dry run (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 suite timed_out
+push 102 47 8 failure
+job 102 inside failure
+push 103 49 8 failure
+job 103 outside failure
+pass_over
+if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 2 ] && grep -qF '/ `suite` [hit its time limit]' "$CASE/created" \
+    && grep -qF '/ `inside` [failed]' "$CASE/created"; then
+    pass "push failures: timed_out is a failure, and a first pass looks back 48 hours"
+else
+    fail "push failures, look-back (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 60 7 failure
+job 101 suite failure
+jq -n -c '{number: 50, title: "CI: a macOS job failed on main", state: "open", body: "edited by hand"}' >"$CASE/issues"
+pass_over
+if [ "$RC" -eq 0 ] && quiet && has "::warning::could not read the record in #50's body"; then
+    pass "push failures: an open issue whose record is gone is left open, with a warning"
+else
+    fail "push failures, record gone (rc=$RC): $OUT"
+fi
+push 102 5 7 failure
+job 102 suite failure
+pass_over
+if [ "$RC" -eq 0 ] && did commented && none created closed && [ "$(entries patched)" = 1 ]; then
+    pass "push failures: and the next failure is commented there and writes the record again"
+else
+    fail "push failures, record rewritten (rc=$RC): $OUT"
 fi
 
 for call in push-list issues create; do

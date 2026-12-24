@@ -57,7 +57,12 @@
 #
 #   - It lists main's push runs of the last PUSH_HOURS hours that ended
 #     failure or cancelled, and reads the jobs of each run attempt it hasn't
-#     recorded yet. A run is read once it has ended, not while it runs.
+#     recorded yet. A run is read once it has ended, not while it runs. The
+#     window bounds how many runs a pass reads. It goes by when a run was
+#     created, so a run that ends, or is re-run, later than that isn't found.
+#   - A re-run copies each job it leaves alone into the new attempt. A copy
+#     counts as the attempt it ran in, so a failure is reported once however
+#     often the run's other jobs are re-run.
 #   - A macOS job failed when it ended failure on a runner, or hit its time
 #     limit. GitHub ends a job that hit its limit as cancelled, and so its
 #     run; only the job's annotation, "The job has exceeded the maximum
@@ -69,10 +74,16 @@
 #     comments on the open one.
 #   - An entry comes off when the job passed on a re-run of that run, or in a
 #     push run of the same workflow at a newer commit. Age alone never takes
-#     one off. The issue is closed when no entry is left.
+#     one off. The issue is closed when no entry is left. A pass reads only
+#     the workflow's PUSH_NEWER_RUNS newest runs for this, so a job that passed
+#     and was then left out of that many runs before the next pass keeps its
+#     entry until it passes again.
 #   - What it recorded is one JSON comment in the issue's body. Only issues
 #     github-actions[bot] opened are read, and a closed one's record still
 #     counts, so a failure isn't filed again after someone closes the issue.
+#     With no failure to report, no issue is written and nothing is recorded:
+#     the next pass reads the same failed and cancelled runs again, one call
+#     each. An open issue whose record can't be read is never closed.
 #
 # Usage: scripts/macos-floor-watchdog.sh [--push-failures]
 #
@@ -115,8 +126,12 @@ STALE_HOURS=${STALE_HOURS:-36}
 PUSH_TITLE="CI: a macOS job failed on main"
 PUSH_HOURS=${PUSH_HOURS:-48}
 # How many of a workflow's newest completed runs are read, each pass, for a
-# pass of a job that has an entry.
+# pass of a job that has an entry. Each costs a call, and a pass follows every
+# push, so a few are enough.
 PUSH_NEWER_RUNS=5
+# How many judged run attempts the record keeps, newest first. That is far more
+# than PUSH_HOURS holds, and about 10 kB of an issue body's 65 kB.
+PUSH_SEEN=500
 DRY_RUN=${WATCHDOG_DRY_RUN:-0}
 NOW=${WATCHDOG_NOW:-$(date -u +%s)}
 
@@ -146,36 +161,44 @@ SERVER=${GITHUB_SERVER_URL:-https://github.com}
 # --- --push-failures ---------------------------------------------------------
 
 # macos_jobs <run id>: the run's macOS jobs, each at its latest attempt, one
-# JSON object a line in $T/macos-<run id>. A run is read once a pass.
+# JSON object a line in $T/macos-<run id>. A run is read once a pass. A job a
+# re-run left alone is listed again under the new attempt, with a new id and
+# the times it really ran at, so the first record with those times is the job
+# itself, and `attempt` is the one it ran in.
 # filter=all with the highest attempt kept, since GitHub answers filter=latest
 # with HTTP 502 often.
 macos_jobs() {
     [ -f "$T/macos-$1" ] && return 0
     gh api --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
         --jq '.jobs[]' >"$T/run-jobs" || return 1
-    jq -c -s 'group_by(.name)[] | max_by(.run_attempt // 1)
+    jq -c -s 'group_by(.name)[] | max_by(.run_attempt // 1) as $last
+              | map(select(.started_at == $last.started_at and .completed_at == $last.completed_at))
+              | min_by(.run_attempt // 1)
               | select(any(.labels[]?; ascii_downcase | startswith("macos")))
-              | {id, name, conclusion, runner: (.runner_name // ""), url: .html_url}' \
+              | {id, name, conclusion, attempt: (.run_attempt // 1), runner: (.runner_name // ""), url: .html_url}' \
         "$T/run-jobs" >"$T/macos-$1.part" && mv "$T/macos-$1.part" "$T/macos-$1"
 }
 
-# judge_run <run id>: the run's macOS jobs that failed, in $T/judged as
-# {name, url, how}, and the ones that ended without a result, in $T/no-result
-# as {name, url}. A cancelled job costs one more read, for its annotations.
+# judge_run <run id> <attempt>: the run's macOS jobs that failed, in $T/judged
+# as {name, url, how, attempt}, and the ones that ended without a result, in
+# $T/no-result as {name, url}. A job that ran in an earlier attempt already
+# judged is left out. A cancelled job costs one more read, for its annotations.
 judge_run() {
-    local job
+    local job ran
     : >"$T/judged"
     : >"$T/no-result"
     macos_jobs "$1" || return 1
     while IFS= read -r job; do
+        ran=$(jq -r .attempt <<<"$job")
+        [ "$ran" != "$2" ] && grep -qxF -- "$1:$ran" "$T/seen" && continue
         case "$(jq -r '"\(.conclusion):\(if .runner == "" then "none" else "ran" end)"' <<<"$job")" in
-            failure:ran) jq -c '{name, url, how: "failed"}' <<<"$job" >>"$T/judged" ;;
-            timed_out:*) jq -c '{name, url, how: "hit its time limit"}' <<<"$job" >>"$T/judged" ;;
+            failure:ran) jq -c '{name, url, attempt, how: "failed"}' <<<"$job" >>"$T/judged" ;;
+            timed_out:*) jq -c '{name, url, attempt, how: "hit its time limit"}' <<<"$job" >>"$T/judged" ;;
             cancelled:ran)
                 gh api --paginate -X GET "repos/$R/check-runs/$(jq -r .id <<<"$job")/annotations" \
                     -f per_page=100 --jq '.[].message' >"$T/notes" || return 1
                 if grep -qF "exceeded the maximum execution time" "$T/notes"; then
-                    jq -c '{name, url, how: "hit its time limit"}' <<<"$job" >>"$T/judged"
+                    jq -c '{name, url, attempt, how: "hit its time limit"}' <<<"$job" >>"$T/judged"
                 else
                     jq -c '{name, url}' <<<"$job" >>"$T/no-result"
                 fi ;;
@@ -251,11 +274,13 @@ push_failures() {
         --jq '.[] | select(.pull_request == null) | {number, title, state, body}' >"$T/bot-issues" \
         || fail "could not list the issues github-actions[bot] opened"
     # seen: each run attempt already judged. open: the open issue's entries.
+    # lost: there is an open issue and its record can't be read.
     jq -c -s --arg t "$PUSH_TITLE" '
-        def record: ((.body // "") | try (capture("<!-- macos-push-failures: (?<r>\\{.*\\}) -->").r | fromjson) catch null) // {};
+        def record: ((.body // "") | try (capture("<!-- macos-push-failures: (?<r>\\{.*\\}) -->").r | fromjson) catch null) // null;
         [.[] | select(.title == $t)] as $i
         | ([$i[] | select(.state == "open")] | min_by(.number)) as $o
-        | {number: $o.number, seen: ([$i[] | record.seen // [] | .[]] | unique), open: (if $o then ($o | record.open // []) else [] end)}' \
+        | {number: $o.number, lost: ($o != null and ($o | record) == null),
+           seen: ([$i[] | record.seen // [] | .[]] | unique), open: (if $o then ($o | record.open // []) else [] end)}' \
         "$T/bot-issues" >"$T/before" || fail "could not read the issues github-actions[bot] opened"
     number=$(jq -r '.number // empty' "$T/before")
     jq -c '.open' "$T/before" >"$T/open"
@@ -267,14 +292,14 @@ push_failures() {
     while IFS= read -r run; do
         key=$(jq -r '"\(.run):\(.attempt)"' <<<"$run")
         grep -qxF -- "$key" "$T/seen" && continue
-        if ! judge_run "${key%:*}" </dev/null; then
+        if ! judge_run "${key%:*}" "${key#*:}" </dev/null; then
             echo "::warning::could not read the jobs of run ${key%:*}; the next pass reads them again"
             continue
         fi
         echo "$key" >>"$T/seen"
         jq -r --arg w "$(jq -r .workflow <<<"$run")" '"- `\($w)` / `\(.name)`: \(.url)"' "$T/no-result" >>"$T/apart"
         jq -c --argjson r "$run" --slurpfile j "$T/judged" \
-            '. + [$j[] | $r + {job: .name, url, how, fresh: true}]' "$T/new" >"$T/new.next" \
+            '. + [$j[] | $r + {job: .name, url, how, attempt, fresh: true}]' "$T/new" >"$T/new.next" \
             && mv "$T/new.next" "$T/new" || fail "could not record run ${key%:*}"
     done < <(jq -c . "$T/ended")
 
@@ -286,9 +311,10 @@ push_failures() {
         clear_passed "$wid"
     done
 
-    # A run older than the window can't be listed again, so its key goes.
-    jq -c --slurpfile ended "$T/ended" --rawfile seen "$T/seen" '
-        {seen: ([$ended[] | "\(.run):\(.attempt)"] as $e | $seen | split("\n") | map(select(. as $k | $e | index($k))) | unique),
+    # A run being re-run isn't listed as ended, so what isn't listed is kept:
+    # its other failures are still known when the re-run ends.
+    jq -c --argjson n "$PUSH_SEEN" --rawfile seen "$T/seen" '
+        {seen: ($seen | split("\n") | map(select(. != "")) | unique_by(split(":") | map(tonumber)) | .[-$n:]),
          open: map(del(.fresh))}' "$T/open" >"$T/after" || fail "could not write the record"
 
     jq -c '.[]' "$T/new" | while IFS= read -r run; do echo "New: $(jq -c '[.]' <<<"$run" | entry_lines)"; done
@@ -298,6 +324,11 @@ push_failures() {
 
     created=$(jq length "$T/new")
     if [ -z "$number" ] && [ "$created" -eq 0 ]; then return 0; fi
+    if [ "$(jq .lost "$T/before")" = true ]; then
+        echo "::warning::could not read the record in #$number's body"
+        # Without its entries, nothing says they have all passed.
+        [ "$created" -gt 0 ] || return 0
+    fi
     {
         if [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
             printf 'Every macOS job listed here has passed since.\n\n'
