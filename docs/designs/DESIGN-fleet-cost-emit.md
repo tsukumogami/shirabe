@@ -203,7 +203,8 @@ Key assumptions:
 One scope, `unit-cost`, with four kinds. Each is a one-time fact sent from a
 script that already runs at the moment the fact becomes known: `dispatched`
 when the coordinator confirms a worker launched, `session_opened` each time a
-shirabe skill opens a koto session, `landed` when the coordinator merges a
+shirabe skill opens a koto session (or, for a child koto opens itself, first
+hands it out), `landed` when the coordinator merges a
 unit's pull request, and `retired` when the teardown pass removes the unit.
 A unit normally sends one `dispatched`, one `retired`, one `landed` per merged
 pull request and one `session_opened` each time a koto session is opened,
@@ -480,7 +481,8 @@ can't reach the caller's shell.
   retried step sends no second one, and a crash between the two loses the
   event rather than doubling it. Only the owning session runs `next`, one
   call at a time, so there is no lock: two calls at the same moment could
-  each send, and the count key below makes them one.
+  each send, and the count key below makes them one, unless just one of them
+  failed to read the session id.
 - `skills/coordinate/scripts/land-merge.sh`, after the merge succeeds:
   `landed`.
 - `skills/coordinate/scripts/teardown-pass.sh`, where step 4a runs the

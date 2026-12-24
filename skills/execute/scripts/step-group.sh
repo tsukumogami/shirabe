@@ -106,8 +106,9 @@
 #           Only the owning session runs `next`, one call at a time, so the
 #           read and the write take no lock: two calls at the same moment
 #           could each send, and a reader counts one, by the child's
-#           session id.
-#           A key that can't be read or written sends nothing. None of this
+#           session id (two, if just one of the sends failed to read it).
+#           A key that can't be read or written sends nothing, and the next
+#           `next` that hands the child out tries again. None of this
 #           changes the output or the exit code; a sender that hangs delays
 #           the return by no more than emit-event.sh's own bound.
 #   cut     for a step of the current worktrees group: makes (or finds again)
@@ -438,9 +439,12 @@ cmd_next() {
             echo "step=$s${CHILD:+ child=$CHILD} state=$st"
             # A step that has landed or stopped needs nothing more of its child.
             case "$st" in landed|stopped) continue ;; esac
-            [ -n "$CHILD" ] || unlisted="$unlisted $s"
+            if [ -n "$CHILD" ]; then ready="$ready $s"; else unlisted="$unlisted $s"; fi
         done
         say_unlisted "$session" "$unlisted"
+        # The group is recorded before its events go out, so a `next` that
+        # stopped in between comes back here with events still to send.
+        send_opened "$session" "$ready"
         return 0
     fi
 

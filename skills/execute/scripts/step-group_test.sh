@@ -471,6 +471,18 @@ for call in exists add; do
         '[ "$RC" = 0 ] && [ "$OUT" = "group=1 mode=checkout
 step=step-1 child=ev-bad-'"$call"'.step-1" ] && [ ! -s "$ERR" ] && [ "$(sent)" = 0 ]'
 done
+# A group is recorded before its events: when the events don't go out with it,
+# the next `next`, which finds the group open, sends them.
+setup ev-late "$FOUR"
+finish step-1
+(cd "$REPO" && BAD_CALL=add PATH="$WORK/badkoto:$PATH" bash "$SG" next "$SESSION" 2 "$TASKS" >/dev/null 2>&1)
+check "event: a group whose records couldn't be written is recorded and sends nothing" 'has_ledger && [ "$(sent)" = 0 ]'
+sg next "$SESSION" 2 "$TASKS"
+expect "event: the group comes back open after that" 0 "group=1 mode=open"
+check "event: and sends each child's event then" \
+    '[ "$(sent)" = 2 ] && [ "$(sent ev-late.step-2)" = 1 ] && [ "$(sent ev-late.step-3)" = 1 ]'
+sg next "$SESSION" 2 "$TASKS"
+check "event: and only once" '[ "$(sent)" = 2 ]'
 setup ev-dead "$FOUR"
 sg next "$SESSION" 2 "$TASKS"
 check "event: the same two children do send when the record works" '[ "$(sent)" = 1 ]'
