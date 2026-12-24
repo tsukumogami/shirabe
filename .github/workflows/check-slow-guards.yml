@@ -1,0 +1,51 @@
+name: Check slow guards
+
+# The suites of two slow checks, about 7 minutes. Their own files seldom change.
+# This workflow runs them on the bash 3.2 floor, on macOS. On Linux they run
+# from the lists in scripts/ci/. macos-floor.yml leaves this
+# list out on purpose (NOT_DAILY in scripts/check-macos-floor-setup.sh) and doesn't run them.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/check-macos-suites.sh'
+      - 'scripts/check-macos-suites_test.sh'
+      - 'scripts/check-template-directives.sh'
+      - 'scripts/check-template-directives_test.sh'
+      - 'scripts/lib/allowlist.sh'
+      - 'scripts/bash-floor/slow-guards.list'
+      - '.github/workflows/check-slow-guards.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-slow-guards:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up the suites' tools
+        uses: ./.github/actions/setup-suites
+        with:
+          koto: 'true'
+
+      # The image's own yq, whatever version it is; pinning one for macOS is
+      # shirabe#3122. The log says which one the suites passed with.
+      - name: Print the image's yq version
+        run: |
+          version=$(yq --version)
+          echo "$version"
+          case "$version" in
+            *mikefarah/yq*" v4."*) ;;
+            *) echo "::error::the suites need mikefarah yq v4"; exit 1 ;;
+          esac
+
+      - name: Run the suites on the bash 3.2 floor (macOS, system bash)
+        run: scripts/check-bash-floor.sh --backend system slow-guards

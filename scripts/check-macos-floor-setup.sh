@@ -93,6 +93,25 @@
 # other workflow's macOS job may run it, since that job's setup would then be
 # the one to compare against.
 #
+# Some lists are left out of macos-floor.yml on purpose, because running them
+# every day costs more macOS time than it is worth (NOT_DAILY below, one row a
+# list with its reason). Left out is the exception: a list with a macOS job and
+# no row runs in macos-floor.yml like any other. A row counts only while some
+# job outside macos-floor.yml really runs the list, which is a job that
+#   - has `runs-on: macos-latest`, no matrix, no `needs`, no
+#     `continue-on-error`, and no `if` but the ready-pull-request or push-only
+#     condition of check-macos-floor-legs.sh;
+#   - calls the floor runner on the list in a step with no `if`, with none of
+#     the variables set that divide a suite's run;
+#   - sits in a workflow that starts on a push to main, whose paths cover the
+#     list, the workflow and every script the list names.
+# A row fails the check when its list doesn't exist, when it gives no reason,
+# when no job runs the list so, when macos-floor.yml runs the list too (as a
+# folded, floor-only or own suite, or by name), and when it is repeated. A list
+# whose row fails, and which some macOS job still names, goes back into
+# --suites until the row is fixed, so a broken row costs macOS time and never a
+# suite's macOS run.
+#
 # The same parse gives macos-floor.yml its suites (--suites), so the suites it
 # runs and the suites this checks can't disagree, and gives
 # cancel-closed-pr-macos-runs.yml the workflows whose runs it cancels when a
@@ -104,6 +123,11 @@
 #   scripts/check-macos-floor-setup.sh --suites   print the floor suites as a
 #                                                 JSON array (what
 #                                                 macos-floor.yml runs)
+#   scripts/check-macos-floor-setup.sh --all-suites
+#                                                 print those and the lists left
+#                                                 out of macos-floor.yml, as a
+#                                                 JSON array: every list a macOS
+#                                                 job runs
 #   scripts/check-macos-floor-setup.sh --workflows
 #                                                 print the file names of the
 #                                                 workflows that run them, as a
@@ -122,12 +146,18 @@
 #   CHECK_MACOS_FLOOR_SETUP_NET_SUITES
 #                                 macos-floor.yml's own suites, space-separated,
 #                                 in place of the recorded ones (the tests)
+#   CHECK_MACOS_FLOOR_SETUP_NOT_DAILY
+#                                 the lists left out of macos-floor.yml, one
+#                                 `<list><TAB><reason>` a line, in place of the
+#                                 recorded ones (the tests)
+#   CHECK_MACOS_FLOOR_SETUP_LISTS the directory of floor lists (the tests);
+#                                 default scripts/bash-floor
 #
 # Requires mikefarah yq v4 (to read the YAML) and python3.
 #
 # Exit codes:
-#   0 -- the setups match and every suite runs in one job (or, with --suites
-#        or --workflows, the list was printed)
+#   0 -- the setups match and every suite runs in one job (or, with --suites,
+#        --all-suites or --workflows, the list was printed)
 #   1 -- one or more mismatches, each printed with the suite and the steps
 #   2 -- a workflow or the setup-suites action could not be read, no floor
 #        suite was found, or a prerequisite is missing
@@ -143,8 +173,9 @@ MODE=check
 case "${1:-}" in
     "") ;;
     --suites) MODE=suites ;;
+    --all-suites) MODE=all-suites ;;
     --workflows) MODE=workflows ;;
-    *) echo "usage: check-macos-floor-setup.sh [--suites|--workflows]" >&2; exit 2 ;;
+    *) echo "usage: check-macos-floor-setup.sh [--suites|--all-suites|--workflows]" >&2; exit 2 ;;
 esac
 
 command -v yq >/dev/null 2>&1 || { echo "check-macos-floor-setup: yq (mikefarah v4) is required" >&2; exit 2; }
@@ -173,7 +204,7 @@ if [ "$MODE" = check ]; then
     fi
 fi
 
-python3 - "$MODE" "$T/json" "$T/action.json" "$REPO_ROOT/scripts/bash-floor" <<'PY'
+python3 - "$MODE" "$T/json" "$T/action.json" "${CHECK_MACOS_FLOOR_SETUP_LISTS:-$REPO_ROOT/scripts/bash-floor}" <<'PY'
 import json, os, re, sys
 
 mode, json_dir, action_file, lists_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
@@ -197,8 +228,30 @@ NET_SUITES = ("hooks", "smoke")
 override = os.environ.get("CHECK_MACOS_FLOOR_SETUP_NET_SUITES")
 if override is not None:
     NET_SUITES = tuple(override.split())
-# check-macos-floor-legs.sh's FLOOR_ONLY_MATRIX and FLOOR_ONLY_IF; a change to
-# either belongs in both files.
+# The lists a macOS job runs that NET leaves out, each with its reason. The rules
+# are in the header, under "Some lists are left out". Adding a row takes a list
+# out of the daily run and out of what a release waits for.
+NOT_DAILY = (
+    ("shipped-scripts", "runs on ready pull requests and on main when its own files change; "
+                        "daily would add about 160 macOS minutes a week"),
+    ("ci-guards", "runs on ready pull requests and on main when its own files change; "
+                  "daily would add about 100 macOS minutes a week"),
+    ("script-lints", "runs on ready pull requests and on main when its own files change; "
+                     "daily would add about 60 macOS minutes a week"),
+    ("run-evals", "runs on main when its own files change; at 14 minutes a run, "
+                  "daily would add about 280 macOS minutes a week"),
+    ("handoff", "runs on main when its own files change; at 19 minutes a run, "
+                "daily would add about 365 macOS minutes a week"),
+    ("slow-guards", "runs on main when its own files change; at 7 minutes a run, "
+                    "daily would add about 130 macOS minutes a week"),
+)
+override = os.environ.get("CHECK_MACOS_FLOOR_SETUP_NOT_DAILY")
+if override is not None:
+    NOT_DAILY = tuple((line.split("\t", 1) + [""])[:2] for line in override.splitlines() if line)
+# check-macos-floor-legs.sh's READY_PR_IF, PUSH_ONLY_IF, FLOOR_ONLY_MATRIX and
+# FLOOR_ONLY_IF; a change to one belongs in both files.
+READY_PR_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft == false"
+PUSH_ONLY_IF = "github.event_name != 'pull_request'"
 FLOOR_ONLY_MATRIX = (
     "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push')"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
@@ -308,6 +361,8 @@ suites = {}
 floor_workflows = set()
 # Every job a suite runs in, with whether it is in the floor-only shape.
 suite_jobs = {}
+# Every floor call of a suite: the workflow's name, the job's name and the step.
+floor_calls = {}
 problems = []
 for wf_name, wf in workflows.items():
     if wf_name == NET:
@@ -347,6 +402,7 @@ for wf_name, wf in workflows.items():
                 suites.setdefault(suite, entry)
                 floor_workflows.add(wf_name)
                 suite_jobs.setdefault(suite, []).append((entry["where"], floor_only_shape(job)))
+                floor_calls.setdefault(suite, []).append((wf_name, job_name, step))
 
 for suite in NET_SUITES:
     if suite in suites:
@@ -365,6 +421,106 @@ if not suites:
     print("check-macos-floor-setup: no workflow runs a macOS floor suite", file=sys.stderr)
     sys.exit(2)
 
+
+# -- the lists macos-floor.yml leaves out --------------------------------------
+
+def path_matches(pattern, path):
+    """A workflow's paths pattern against a path: `*` within one directory,
+    `**` across them. Any other special character is refused by the caller."""
+    parts = re.split(r"(\*\*|\*)", pattern)
+    return re.fullmatch("".join({"**": ".*", "*": "[^/]*"}.get(p, re.escape(p))
+                                for p in parts), path) is not None
+
+
+def list_scripts(suite):
+    """The scripts a floor list names, without its directive lines, read as
+    check-macos-suites.sh reads them."""
+    with open(os.path.join(lists_dir, f"{suite}.list")) as fh:
+        found = [line.strip() for line in fh]
+    return [l for l in found if l and not l.startswith("#")
+            and not re.match(r"(?:workflow|needs|cost|slice):", l)]
+
+
+def why_not_run(suite, wf_name, job_name, step):
+    """What keeps this floor call from being a real run of the list after a
+    change to it lands on main, or None."""
+    wf = workflows[wf_name]
+    job = wf["jobs"][job_name]
+    if job.get("runs-on") != "macos-latest" or job.get("strategy"):
+        return "the job isn't on a plain runs-on: macos-latest with no matrix"
+    if job.get("if") not in (None, READY_PR_IF, PUSH_ONLY_IF):
+        return f"the job's condition {job['if']!r} can keep it from starting on a push to main"
+    if job.get("needs"):
+        return "the job needs another, whose skip or failure would skip it"
+    if job.get("continue-on-error"):
+        return "the job continues on error, so its failure shows nowhere"
+    if "if" in step:
+        return "the floor step has a condition"
+    for key in SPLIT_VARS:
+        if key in env_of(wf, job, step):
+            return f"{key} is set, so the job runs only a part of the list"
+    on = wf.get("on")
+    push = on.get("push") if isinstance(on, dict) else None
+    if not isinstance(push, dict) or "main" not in (push.get("branches") or []):
+        return "its workflow names no push to main"
+    if "paths-ignore" in push:
+        return "its workflow's push has paths-ignore, which this check doesn't read"
+    paths = push.get("paths")
+    if paths is None:
+        return None
+    odd = [p for p in paths if re.search(r"[!?+\[\]]", str(p))]
+    if odd:
+        return f"its workflow's push paths hold {odd[0]!r}, which this check doesn't read"
+    wanted = [f"scripts/bash-floor/{suite}.list", f".github/workflows/{wf_name}"]
+    for path in wanted + list_scripts(suite):
+        if not any(path_matches(str(p), path) for p in paths):
+            return f"its workflow's push paths don't cover {path}"
+    return None
+
+
+net_wf = workflows.get(NET) or {}
+net_named = set()
+for job in (net_wf.get("jobs") or {}).values():
+    for step in (job.get("steps") or []) if isinstance(job, dict) else []:
+        if isinstance(step, dict):
+            net_named |= set(floor_suites(step) or [])
+net_runs = net_named | set(NET_SUITES) | set(FLOOR_ONLY_SUITES)
+net_runs |= set(str((net_wf.get("env") or {}).get("FLOOR_FOLDED_SUITES") or "").split())
+
+left_out = set()
+rows_seen = set()
+for suite, reason in NOT_DAILY:
+    row = f"is recorded as left out of {NET} (NOT_DAILY)"
+    faults = []
+    if suite in rows_seen:
+        faults.append(f"{row} twice")
+    rows_seen.add(suite)
+    if not reason.strip():
+        faults.append(f"{row} with no reason")
+    if suite in net_runs:
+        faults.append(f"{row}, but {NET} runs it: it is folded, floor-only, {NET}'s own or "
+                      "named there; take out the row or that")
+    if not os.path.isfile(os.path.join(lists_dir, f"{suite}.list")):
+        faults.append(f"{row}, but scripts/bash-floor/{suite}.list doesn't exist")
+    elif suite not in floor_calls:
+        faults.append(f"{row}, but no other workflow's macOS job runs it, so nothing runs it on macOS")
+    else:
+        whys = [(wf_name, job_name, why_not_run(suite, wf_name, job_name, step))
+                for wf_name, job_name, step in floor_calls[suite]]
+        if all(why for _, _, why in whys):
+            faults.append(f"{row}, but no job really runs it: " + "; ".join(
+                f"{wf_name} job {job_name}: {why}" for wf_name, job_name, why in whys))
+    problems.extend((suite, fault) for fault in faults)
+    if faults:
+        left_out.discard(suite)
+    else:
+        left_out.add(suite)
+all_suites = sorted(suites)
+suites = {name: entry for name, entry in suites.items() if name not in left_out}
+
+if mode == "all-suites":
+    print(json.dumps(all_suites))
+    sys.exit(0)
 if mode == "suites":
     print(json.dumps(sorted(suites)))
     sys.exit(0)
@@ -685,5 +841,6 @@ for suite, why in problems:
 if problems:
     sys.exit(1)
 print(f"check-macos-floor-setup: {NET} gives all {len(suites)} floor suites their own setup, "
-      f"{len(alone)} in a job each and {len(folded)} in the folded job")
+      f"{len(alone)} in a job each and {len(folded)} in the folded job"
+      + (f"; left out, each run by its own job: {', '.join(sorted(left_out))}" if left_out else ""))
 PY
