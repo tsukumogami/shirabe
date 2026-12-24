@@ -981,6 +981,11 @@ cmd_write() {
         fi
         remote=$("${G[@]}" config --get "branch.$branch.remote") || remote=""
         merge=$("${G[@]}" config --get "branch.$branch.merge") || merge=""
+        # Pushed without -u, a branch made from origin/main keeps main as its
+        # upstream: the remote branch of its own name is the one it pushed.
+        if "${G[@]}" show-ref --verify --quiet "refs/remotes/$remote/$branch"; then
+            merge="refs/heads/$branch"
+        fi
         if [[ "$remote" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [[ "$merge" =~ ^refs/heads/ ]] \
             && "${G[@]}" config --get "remote.$remote.url" >/dev/null; then
             out=$(GIT_TERMINAL_PROMPT=0 "${G[@]}" ls-remote "$remote" "$merge" 2>"$PRIV/git.err") \

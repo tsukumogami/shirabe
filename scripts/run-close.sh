@@ -27,8 +27,9 @@
 # <from-session>, which records what is there now.
 #
 # enter records, in closing_head, the head the remote branch has as the run
-# reaches its end, as this checkout last saw it (the upstream's commit, `none`
-# without one, or HEAD when a remote branch already holds it). It stands in for
+# reaches its end, as this checkout last saw it: the upstream's commit, or
+# `none` without an upstream; and HEAD in place of either when it was pushed
+# somewhere else, as check reads that below. It stands in for
 # the head CI passed on. It keeps a value already there, so ticking again
 # changes nothing; an empty value, which the route back to CI writes, is
 # recorded afresh.
@@ -45,13 +46,16 @@
 # doesn't stop it. The baseline holds paths, not contents, so a change this run
 # made to such a file isn't seen: write says so, and has the brief name the
 # first 20 and count the rest. no-upstream and detached stop it only when HEAD is on no
-# remote branch and moved since the run opened. With nothing in the way, a
+# remote branch and moved since the run opened. A commit the upstream doesn't
+# have isn't unpushed when the remote branch of this branch's own name has it,
+# or, with no remote branch of that name, any other: the upstream can be the
+# branch this one was made from. With nothing in the way, a
 # head other than closing_head is head-moved: CI may not have passed on it. A
 # head the run opened on is never head-moved, since the run committed nothing.
 #
-# A pull request merged at HEAD settles no-upstream and head-moved: a merge
-# often deletes the branch, and a squash leaves HEAD on no remote branch. gh is
-# asked only when one of the two would stop the run, and a read that fails
+# A pull request merged at HEAD settles no-upstream, unpushed and head-moved: a
+# merge often deletes the branch, and a squash leaves HEAD on no remote branch. gh
+# is asked only when one of the three would stop the run, and a read that fails
 # leaves the run stopped.
 #
 # write runs the same check, then `handoff-brief.sh write --event end` for the
@@ -188,6 +192,19 @@ on_remote() {
     [ -n "$(g branch -r --contains HEAD 2>/dev/null)" ]
 }
 
+# pushed <commit>: the remote branch of this branch's own name holds the
+# commit, or, when no remote has one of that name, some remote branch does. A
+# branch made from origin/main and pushed without -u keeps origin/main as its
+# upstream, so @{u} says nothing about where its commits are.
+pushed() {
+    local branch where=refs/remotes
+    branch=$(g symbolic-ref --quiet --short HEAD) || branch=""
+    if [ -n "$branch" ] && [ -n "$(g for-each-ref "refs/remotes/*/$branch")" ]; then
+        where="refs/remotes/*/$branch"
+    fi
+    [ -n "$(g for-each-ref --contains "$1" "$where")" ]
+}
+
 # merged_here: a pull request from this branch was merged at HEAD. Asked once;
 # MERGED holds the head of each pull request merged from the branch.
 MERGED=""
@@ -229,7 +246,7 @@ only_here() {
 FOUND=""
 OLDER=""
 closed() {
-    local base l at route unmoved=0
+    local base l at route oid unmoved=0
     FOUND="" OLDER=""
     leftovers
     base=$(get "$BASELINE_KEY") || fault "could not read $BASELINE_KEY in session [$SESSION]"
@@ -252,6 +269,11 @@ closed() {
                     fi
                     case "$l" in
                         no-upstream:*|detached:*) on_remote && continue ;;
+                        unpushed:*)
+                            oid="${l#unpushed: }"
+                            pushed "${oid%% *}" && continue
+                            merged_here && continue
+                            ;;
                     esac
                     case "$l" in
                         no-upstream:*)
@@ -354,6 +376,8 @@ case "$MODE" in
         [ -z "$at" ] || exit 0
         if ! at=$(g rev-parse --verify --quiet '@{u}'); then
             if on_remote; then at=$HEAD; else at=none; fi
+        elif ! g merge-base --is-ancestor HEAD "$at" && pushed "$HEAD"; then
+            at=$HEAD
         fi
         put "$HEAD_KEY" "$at"
         ;;

@@ -553,7 +553,10 @@ straight to `done`.
 
 The check blocks on what `closing-step.sh` names, and on a tracked file with a
 change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
-doesn't look at. It deletes, commits and pushes nothing. What was in the
+doesn't look at. A commit `closing-step.sh` calls unpushed doesn't block when the
+remote branch of the same name has it, or, with none of that name, any remote
+branch: a branch made from `origin/main` and pushed without `-u` still has
+`origin/main` as its upstream. The check deletes, commits and pushes nothing. What was in the
 worktree when the run opened is recorded then, named at the end and not blocked
 on. The record holds paths, not contents, so a change the run made to such a file
 isn't seen: `run-close.sh write` says so, and the brief names the first 20 of them,
@@ -575,7 +578,7 @@ request merged at HEAD; an `/execute` run that has seen its merge goes on.
 No reviewer sees a commit made at the check, so only a leftover that changes no
 behaviour is committed there. One that does change behaviour ends the run as
 blocked, except on an `/execute` run that has seen its merge. A pull request
-merged at HEAD settles a missing upstream and a moved head, so a branch the
+merged at HEAD settles a missing upstream, an unpushed commit and a moved head, so a branch the
 merge deleted doesn't stop the run; a stray file or an uncommitted change still
 does.
 
@@ -681,7 +684,9 @@ head are read, not passed. The branch is `git branch --show-current`
 first number from `gh pr list --head <branch> --state open`. With none open,
 an `end` brief names the one merged at local HEAD. It's `none` when gh runs
 and finds neither. The pushed head is the commit `git ls-remote` reports
-for the branch's upstream, looked up by remote name and never by URL. When
+for the remote branch of the same name, when this checkout has seen one on the
+upstream's remote, and else for the branch's upstream. It's looked up by remote
+name and never by URL. When
 local HEAD is ahead of it, the brief still shows the remote's commit. The
 Files section reads `None named.` with no `--file`, and Standing rules reads
 `None stated.` with no `--standing-rules`. `written_at` is taken before any

@@ -24,6 +24,10 @@
 #               (coordinated: to a new verdict), and so does one pushed after
 #               the check passed; the second lap records the head afresh. An
 #               already_complete run has no head to hold to
+#   without -u  a branch whose upstream is still origin/main, pushed by name:
+#               its pushed commits don't stop the run and the brief names its
+#               own pushed head; a commit that is only here stops it, is the
+#               only one named, and takes one lap through CI once pushed
 #   no push     a run told not to push ends at done_blocked with that reason,
 #               and the directive says it doesn't push; no brief
 #   no brief    a brief that can't be written ends the run at done_blocked
@@ -49,7 +53,8 @@
 #               as a terminal the coordinated run goes on from; a session with
 #               no koto parent to be read and no log is never taken for a child
 #   the script  usage and environment faults exit 2; a branch with no upstream
-#               passes when a remote branch holds HEAD
+#               passes when a remote branch holds HEAD; a commit on another
+#               remote branch, but not on the branch's own, stops
 #
 # Usage: bash scripts/run-close_test.sh
 # Exit codes: 0 all pass, 1 a failure, 87 koto or jq absent.
@@ -388,6 +393,47 @@ tick "$GO"
 (cd "$REPO" && git push -q) 2>/dev/null
 tick
 eq "already-complete: with no pull request, a pushed head isn't sent to CI" result_report "$AT"
+
+# --- pushed without -u ---------------------------------------------------------------------
+
+# A branch made from origin/main keeps origin/main as its upstream when it is
+# pushed by name without -u, so @{u} never holds its commits.
+echo "--- pushed without -u"
+for e in work-on awaiting coordinated; do
+    new_repo
+    (cd "$REPO" && git checkout -q -b feature/y --track origin/main && git commit -q --allow-empty -m "feat: y" \
+        && git push -q origin HEAD:feature/y) >/dev/null 2>&1
+    eq "$e: the upstream is still main" origin/main "$(cd "$REPO" && git rev-parse --abbrev-ref '@{u}')"
+    H=$(cd "$REPO" && git rev-parse HEAD)
+    ending "$e"
+    tick "$GO"
+    eq "$e: pushed commits don't stop it" "$WANTS" "$AT"
+    write
+    has "$e: the brief names the branch's own pushed head" "pushed_head: $H" "$(ctx brief/brief.md)"
+    tick_data
+    eq "$e: and it ends" "$END" "$AT"
+
+    ending "$e"
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: only here")
+    tick "$GO"
+    eq "$e: a commit that is only here stops it" "$CHECK" "$AT"
+    has "$e: naming it" "fix: only here" "$(said)"
+    hasnt "$e: and not the pushed one" "feat: y" "$(said)"
+    (cd "$REPO" && git push -q origin HEAD:feature/y) 2>/dev/null
+    tick
+    has "$e: pushed the same way, it doesn't slip past CI" "head-moved: " "$(said)"
+    tick '{"closing_status":"pushed"}'
+    tick '{"go":"again"}'
+    eq "$e: and the second lap passes" "$WANTS" "$AT"
+
+    ending "$e"
+    (cd "$REPO" && git push -q origin --delete feature/y) >/dev/null 2>&1
+    tick "$GO"
+    eq "$e: with its remote branch gone and no merge, it stops" "$CHECK" "$AT"
+    (cd "$REPO" && git rev-parse HEAD >"$WORKDIR/gh-merged")
+    tick
+    eq "$e: merged at HEAD, it goes on" "$WANTS" "$AT"
+done
 
 # --- told not to push ----------------------------------------------------------------------
 
@@ -961,6 +1007,12 @@ write
 put closing_brief_head 0123456789012345678901234567890123456789
 OUT=$(cd "$REPO" && "$RC" brief "$S"); eq "one written at another head doesn't" 1 $?
 has "saying why" "write it again" "$OUT"
+new_repo
+open workon
+(cd "$REPO" && git commit -q --allow-empty -m "fix: elsewhere" && git push -q origin HEAD:feature/other) 2>/dev/null
+OUT=$(cd "$REPO" && "$RC" check "$S"); eq "a commit pushed to another branch, not to the branch's own, stops" 1 $?
+has "naming the commit" "fix: elsewhere" "$OUT"
+new_repo
 (cd "$REPO" && git branch -q --unset-upstream)
 (cd "$REPO" && "$RC" check "$S") >/dev/null; eq "no upstream passes when a remote branch holds HEAD" 0 $?
 (cd "$REPO" && git commit -q --allow-empty -m "fix: local")
