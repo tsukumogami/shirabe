@@ -15,7 +15,8 @@ name: Main job watch
 # still going or whose listed jobs all finished before the run did (a job that
 # `needs:` others is listed late), and stops green once none is left. A run
 # with no macOS leg concludes on its own, and it never waits on a queued macOS
-# leg. The
+# leg: a macOS job that fails after this has stopped is reported by
+# macos-floor-watchdog.yml, on an issue (shirabe#3124). The
 # rules and the exit codes are in the script's header, and its harness pins
 # them. /release's CI check runs the same script on the commit it releases
 # from.
