@@ -241,6 +241,11 @@ Every one of these turns a broken check into a green one.
   such a skill and shows the line. The evals-exist check still doesn't count
   such a skill as covered (R12). The scheduled eval runner is already
   retired and isn't changed.
+- *Changed later (shirabe#3003), for R10 and R12 and the criteria that rest on
+  them: an uncovered skill no longer passes with a warning. It fails
+  `run-evals.sh`, the skill gate and `check-evals-exist.sh` unless its
+  `evals.json` declares a `script_case_exemption` the runner accepts. The
+  release check still only lists it. `AGENTS.md` has the rule.*
 - **R10. An all-skills run warns about its uncovered skills.** A `--all` run
   prints a warning naming each skill that ran no case, on a line of its
   own, and the summary JSON the runner writes with `--summary-out` marks

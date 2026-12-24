@@ -29,7 +29,8 @@ passing=()
 uncovered=()
 no_case=()
 
-# check_coverage <skill>: file the runner's line under uncovered or no_case.
+# check_coverage <skill>: file the runner's line under uncovered or no_case (a
+# script_case_exemption; `exempt` holds the skills a model can't invoke).
 # Anything but its 0 or 1, a runner that is missing among them, fails too.
 check_coverage() {
   local line rc=0
