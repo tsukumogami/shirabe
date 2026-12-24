@@ -11,9 +11,11 @@
 #
 # Used by scripts/check-skill.sh, scripts/skill-gate.sh and
 # scripts/check-bash-floor.sh. scripts/lib/script-cases.py is Python and is
-# copied alone into fixture trees, so its resolve_shirabe keeps the same rule in
-# its own code: a change to one belongs in the other. SHIRABE_BIN, which every
-# caller reads first, is the caller's to handle.
+# copied alone into fixture trees, so its resolve_shirabe has code of its own. It
+# never uses the installed release either, but it judges an existing build by
+# file times, and looks only at target/release/shirabe: when cargo builds
+# elsewhere it stops and asks for SHIRABE_BIN. That variable, which every caller
+# reads first, is the caller's to handle.
 #
 # Both functions set, and print nothing on stdout:
 #   TREE_SHIRABE_BIN    the binary's absolute path, empty when there is none

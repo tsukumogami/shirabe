@@ -299,10 +299,12 @@ and `skills/coordinate/scripts/run-tests.sh`) starts a suite with the GitHub
 tokens unset and a `gh` that records its arguments and refuses, and so does cargo
 a test program. A recorded call fails the suite or the test program afterwards,
 even when every case passed, and the report names the call. `check-skill.sh` runs
-its validate step and its script cases the same way. `shirabe validate` runs
-`gh auth status` at its first GitHub read, which a plan or roadmap can need when
-the environment names a pull request, as it does in CI. A test that validates
-one can pass on your machine without a stand-in and fail there.
+its script cases the same way, and its validate step with
+`scripts/lib/stand-in-gh` in front, whose answers aren't recorded.
+`shirabe validate` runs `gh auth status` at its first GitHub read, which a plan
+or roadmap can need when the environment names a pull request, as it does in CI.
+A test that validates one can pass on your machine without a stand-in and fail
+there.
 
 - **A script suite** puts `scripts/lib/stand-in-gh` first on PATH, or a fake
   of its own that gives the answers it needs.
@@ -320,6 +322,8 @@ The guard is in `scripts/lib/suite-run.sh` and
 
 - A suite or a test program you start directly. Use
   `scripts/run-suites.sh <suite>` or `cargo test`.
+- A script case that `scripts/run-evals.sh` or `scripts/skill-gate.sh` starts.
+  The case doesn't get the GitHub tokens, but nothing records its `gh` calls.
 - `cargo test --manifest-path <path>` run from outside the checkout, where cargo
   doesn't read `.cargo/config.toml`.
 - A `gh` that isn't found through the PATH the test was given: one named by its
