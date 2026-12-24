@@ -53,15 +53,37 @@ position, the session's anchor when it has one, and `also_at` any further
 anchors read), across every machine koto reaches: a question raised on another
 machine is listed like one raised here.
 
+When `unread` names `tree`, this machine's own store was read as well, and a
+question or need only that read found has `store_only: true`: say beside it
+that it was found in this machine's store and may be outside this session's
+tree. It is presented like any other. `answer` can refuse its reply (exit 1,
+field `key`, step 4) because the tree couldn't be read: say the reply isn't
+recorded and why, and that `koto owner trust` on this machine lets it be
+recorded without that read. A pick is kept to run again and a typed reply is
+asked for again in a later pass, as step 4 says; don't put either to the person
+again in this one. When `unread` names `store` too, that read failed: give
+`store_error`'s message, and say the store may hold more.
+
 When `unread` names `tree` and `questions` is null, koto's combined read
 itself didn't come back, so nothing in the tree was read and `tree_unread`
 is null too. Say first that the listing is partial, and give the person
 `tree_error`'s message as printed: it says how long the read ran against its
-cap, that their answers can't be taken until the read succeeds, and how to
-widen the cap. Print no question headings, since what waits is unknown, not
-none. Print `provisional`, `answered` and `unseen` as below, then end the
-pass: `render --person owner` reads the same tree and would stop the same
-way.
+cap or why koto refused it, and how to widen the cap. What waits in the tree
+is unknown, not none, so print none of the headings below for it. Then:
+
+- **`store` holds lists.** Under **Waiting on the owner, in this machine's
+  store**, print `store.questions`, then `store.needs`, then `store.met`,
+  `store.held`, `store.kept` and `store.incomplete` when they hold any, each
+  as its list is described below. When `store.unread_questions` holds any, say
+  how many more are open in the store but couldn't be read just now. Only when
+  all of these are empty, say nothing was found in this machine's store and the
+  rest is unknown. Print `provisional`, `answered` and `unseen` as below too,
+  then go on with the pass from the store's lists: `render --person owner`
+  presents them under its own `store`.
+- **`store` is null.** That read failed as well, and `tree_error` says the
+  person's answers can't be taken until a read succeeds. Print `provisional`,
+  `answered` and `unseen` as below, then end the pass:
+  `render --person owner` reads the same and would stop the same way.
 
 When `listing` is `partial`, say so first, in plain words, before any part:
 the listing is incomplete, and it names each part in `unread` with the
@@ -289,7 +311,10 @@ answer koto refused: they are never prompted again. When its
 session sent up, naming each part in `unread`, and present what it printed
 all the same. When `unread` lists `tree`, give the person
 `tree_unread_words` as printed: how many parts of the tree couldn't be read
-and on which machines, so what waits there is unknown. `listed` names every
+and on which machines, so what waits there is unknown. When `store` holds a
+presentation, the tree itself wasn't read: the top-level `prompts` are empty,
+and everything said here of the prompts and lists applies to the ones under
+`store`. `listed` names every
 question the read found, with its machine, age and raiser; a question settled
 on the owner's intent is listed there but never prompted. When `unread` lists `questions`, tell the person in plain
 words how many questions waiting on them couldn't be read just now (from
@@ -369,11 +394,11 @@ another machine when this machine has no enrolled owner key, since nothing
 there could verify it: tell the person which machine raised it, as the
 message names it, and that they can answer on that machine or enrol this one
 with `koto owner trust`. Nothing was recorded and the question stays waiting.
-A question raised on this machine needs no key. The same refusal comes when
-koto's reads can't say which machine raised the question (part of the tree
-went unread, say): tell the person their answer isn't recorded. For a pick,
-keep the command you ran and run it again as an owed one, above; for a typed
-reply, a later pass asks the question again.
+A question koto's combined read lists as raised on this machine needs no key.
+The same refusal comes when koto's reads can't say which machine raised the
+question (part of the tree went unread, say): tell the person their answer
+isn't recorded. For a pick, keep the command you ran and run it again as an
+owed one, above; for a typed reply, a later pass asks the question again.
 
 Then, while the pass goes on, take each entry under `needs` in turn: check
 it is still open and not already met, as above, render its own prompt, whose

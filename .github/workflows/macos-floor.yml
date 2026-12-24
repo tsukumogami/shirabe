@@ -190,11 +190,12 @@ jobs:
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.alone) }}
     runs-on: macos-latest
-    # The slowest suite takes 57 minutes at worst; without this a hung suite
-    # would hold a runner for the 360-minute default. A suite stopped here
-    # counts as failed: scripts/macos-floor-verdict.sh reads the same 90
-    # minutes, so change the two together.
-    timeout-minutes: 90
+    # Without this a hung suite would hold a runner for the 360-minute default.
+    # coordinate has taken up to 88 minutes, so it gets 120 until #3207
+    # replaces this with slices. A suite stopped here counts as failed:
+    # scripts/macos-floor-verdict.sh reads the lower limit, 90 minutes, for
+    # every suite, so change the two together.
+    timeout-minutes: ${{ matrix.suite == 'coordinate' && 120 || 90 }}
     steps:
       # Full history for every suite: rule-registry's own checkout asks for it.
       - uses: actions/checkout@v4
@@ -261,7 +262,7 @@ jobs:
     if: needs.suites.outputs.folded != ''
     name: 'macOS floor (folded)'
     runs-on: macos-latest
-    # The same 90 minutes as the floor job's, which
+    # The same 90 minutes as the floor job's lower limit, which
     # scripts/macos-floor-verdict.sh reads for a job stopped at its timeout.
     timeout-minutes: 90
     steps:

@@ -266,7 +266,8 @@ fn cap_from(v: &str) -> Result<Duration, Failure> {
 }
 
 /// The combined read stopped at its cap: the wall time it ran against the
-/// cap, what that means for the owner, and how to widen the cap.
+/// cap, and how to widen the cap. What that means for the owner is the
+/// caller's to say, since it may have read something else.
 /// The command is printed whole, since the message asks the reader to run
 /// it by hand.
 fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
@@ -275,7 +276,7 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
         field: None,
         check: None,
         error: format!(
-            "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
+            "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {}",
             args.join(" "),
             wall.as_secs_f64(),
             cap.as_secs(),
@@ -704,17 +705,24 @@ fn check_of(error: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// koto's refusal from a call that exited non-zero.
+/// koto's refusal from a call that exited non-zero. koto prints
+/// `{"code", "error", "field"}`, and from the combined read
+/// `{"error": {"code", "message"}, "v": 1}`.
 fn refusal(args: &[&str], out: &Output) -> Refused {
     let parsed: Option<Value> = serde_json::from_slice(&out.stdout).ok();
+    let nested = parsed
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .filter(|e| e.is_object());
     let get = |k: &str| {
-        parsed
-            .as_ref()
+        nested
+            .or(parsed.as_ref())
             .and_then(|v| v.get(k))
             .and_then(Value::as_str)
             .map(str::to_string)
     };
-    let error = get("error").unwrap_or_else(|| {
+    let message = if nested.is_some() { "message" } else { "error" };
+    let error = get(message).unwrap_or_else(|| {
         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if e.is_empty() {
             format!("{} exited {}", command_line(args), out.code.unwrap_or(-1))
@@ -1219,6 +1227,15 @@ mod tests {
     }
 
     #[test]
+    fn the_combined_reads_nested_refusal_keeps_its_code_and_message() {
+        let r = refused_from(
+            r#"{"error":{"code":"no_anchor","message":"no anchor named 'a' in the local store"},"v":1}"#,
+        );
+        assert_eq!(r.code, "no_anchor");
+        assert_eq!(r.error, "no anchor named 'a' in the local store");
+    }
+
+    #[test]
     fn not_found_follows_the_code_not_the_message() {
         // The code says not found: the message doesn't matter.
         for obj in [
@@ -1371,12 +1388,8 @@ mod tests {
             r.error
         );
         assert!(r.error.contains("25-second cap"), "{}", r.error);
-        assert!(
-            r.error
-                .contains("the owner's answers can't be taken, until this read succeeds"),
-            "{}",
-            r.error
-        );
+        // Whether answers must wait depends on what else the caller read.
+        assert!(!r.error.contains("answers can't be taken"), "{}", r.error);
         assert!(r.error.contains(FLEET_READ_TIMEOUT_VAR), "{}", r.error);
     }
 }

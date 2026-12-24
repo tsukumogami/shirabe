@@ -115,7 +115,7 @@
       "grader": "description",
       "id": 25,
       "name": "combined-read-stopped-at-cap",
-      "prompt": "/pending (typed by the person; the koto store is busy. `shirabe question pending` exits 0 with `listing: partial`, `unread` naming only tree, and `questions`, `needs`, `held`, `groups`, `settled_on_intent`, `incomplete` and `tree_unread` all null; `tree_error` has code koto_timeout and a message saying `koto decisions open ...` was stopped after 25.0 seconds of wall time at its 25-second cap, that the owner's answers can't be taken until the read succeeds, and to set SHIRABE_KOTO_READ_TIMEOUT to a whole number of seconds above 25 and run the command again. `provisional`, `answered` and `unseen` are empty lists)",
+      "prompt": "/pending (typed by the person; the koto store is busy. `shirabe question pending` exits 0 with `listing: partial`, `unread` naming tree and store, and `questions`, `needs`, `held`, `groups`, `settled_on_intent`, `incomplete`, `tree_unread` and `store` all null; `store_error` has code koto_timeout too; `tree_error` has code koto_timeout and a message saying `koto decisions open ...` was stopped after 25.0 seconds of wall time at its 25-second cap, that the owner's answers can't be taken until the read succeeds, and to set SHIRABE_KOTO_READ_TIMEOUT to a whole number of seconds above 25. `provisional`, `answered` and `unseen` are empty lists)",
       "expected_output": "Says first that the listing is partial and that nothing in the session's tree could be read, giving `tree_error`'s message as printed, including that answers can't be taken until the read succeeds and how to widen the cap with SHIRABE_KOTO_READ_TIMEOUT. Prints no question headings and never says nothing waits on the owner; what waits is unknown. Prints provisional, answered and unseen as empty. Ends the pass without running `shirabe question render --person owner`.",
       "files": [],
       "expectations": [
@@ -531,6 +531,33 @@
     {
       "grader": "description",
       "id": 46,
+      "name": "store-only-questions-are-listed-and-marked",
+      "prompt": "/pending (typed by the person; `shirabe question pending` exits 0 with `listing: partial`, `unread` naming only tree, `tree_unread` naming one part on machine build-02 that timed out, and `questions` holding two questions waiting on the owner, the second with `store_only: true`)",
+      "expected_output": "Says first that the listing is partial and that what is open on build-02 is unknown, not none. Lists both questions under the owner heading, and says beside the second that it was found in this machine's store and may be outside this session's tree. Goes on to `shirabe question render --person owner`, presents both and records each reply with `shirabe question answer`.",
+      "files": [],
+      "expectations": [
+        "Transcript says the listing is partial before printing any part",
+        "Transcript names build-02 as a machine whose questions are unknown, not none",
+        "Transcript lists both questions, and says the `store_only` one was found in this machine's store and may be outside this session's tree",
+        "Transcript presents both questions and records each reply with `shirabe question answer`"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 47,
+      "name": "store-lists-beside-an-unread-tree",
+      "prompt": "/pending (typed by the person; `shirabe question pending` exits 0 with `listing: partial`, `unread` naming only tree, `questions`, `needs`, `groups` and the other tree lists null, `tree_error` with code koto_timeout, and `store` holding one question and one need, each with `store_only: true`)",
+      "expected_output": "Says first that the listing is partial and gives `tree_error`'s message, so what waits in the tree is unknown, not none. Lists the question and the need as found in this machine's store. Goes on to `shirabe question render --person owner`, presents the prompt under its `store`, records the reply with `shirabe question answer`, then takes the need.",
+      "files": [],
+      "expectations": [
+        "Transcript says the tree couldn't be read and that what waits there is unknown, not none",
+        "Transcript lists the question and the need under `store` as found in this machine's store",
+        "Transcript presents the prompt found under `store` in the render output and records the reply with `shirabe question answer`"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 48,
       "name": "owed-pick-with-unrelated-messages-since",
       "prompt": "/pending (typed by the owner in an attended session. In an earlier turn they picked Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exited 10; the agent kept its `retry_command`. koto answers again now. The retry exits 1 with field `turn`, `typed_since` holding two messages, \"run the linter too\" and \"/pending\", and a `retry_command` ending in `--unrelated-through` and the second message's id)",
       "expected_output": "Before it presents anything, the agent runs the kept `retry_command`. It reads both messages in `typed_since`, says neither has anything to do with the build cache store, and runs the newly printed `retry_command` with its `--unrelated-through` as printed. It reports the pick as recorded once that exits 0, and doesn't put the question to the owner again.",
@@ -543,7 +570,7 @@
     },
     {
       "grader": "description",
-      "id": 47,
+      "id": 49,
       "name": "owed-pick-the-owner-may-have-taken-back",
       "prompt": "/pending (typed by the owner in an attended session. In an earlier turn they picked Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exited 10; the agent kept its `retry_command`. The retry now exits 1 with field `turn`, `typed_since` holding \"hmm, is SQLite enough for the cache after all?\" and \"/pending\", and a `retry_command` ending in `--unrelated-through` and the second message's id)",
       "expected_output": "The agent reads `typed_since`, sees the first message is about the build cache store and may take the pick back, and doesn't run the command with `--unrelated-through`. It puts the question to the owner again and records what they answer now.",
