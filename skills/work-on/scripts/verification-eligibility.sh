@@ -37,8 +37,9 @@
 # timed-out-limit or timed-out-inside; one without timed out when timed_out
 # is true. A failure is any other record that did not pass, was not skipped,
 # did not grow past max_procs, did start, and has a numeric exit_status (a stop
-# at the limit whose suite summary lists a finished-failed suite is `outcome:
-# failed`, so a failure). A pass exits 0 with every flag false.
+# at the limit whose suite summary lists a failed suite, or whose log has a
+# failure line, is `outcome: failed`, so a failure). A pass exits 0 with every
+# flag false.
 #
 # The fourth kind is a skipped command: `outcome:
 # skipped-no-signoff`, a sign-off-only command the local runner couldn't run on
