@@ -14,9 +14,10 @@
 # change and runs close --product --dry-run on it.
 #
 # A worker answers to two names, its session name and its workflow session's,
-# and the ask's ref may hash either: the cases in between check an account by
-# both, from a workflow session, from an anchor and from another worker, and
-# with no session name recorded.
+# and the ask's ref may hash either. The cases before the self-ask ones check an
+# account by both, from a workflow session, from an anchor and from another
+# worker, and with no session name recorded. harness-worker stands in for the
+# worker and harness-other for another one.
 #
 # Nothing reaches the caller's koto store or a real GitHub repository: the
 # koto test guard moves HOME and clears every KOTO_* variable and
@@ -177,9 +178,9 @@ esac
 
 # ---- a worker known by two names: its session name and its workflow session ------
 #
-# The ask's ref may be the hash of either. The worker's session name comes from
-# its own job entry, so each case writes one: a state.json with the session's id
-# and name.
+# The ask's ref may be the hash of either. `answer` takes the session name from
+# the worker's own job entry, a state.json with the session's id and name, so a
+# case that records a name writes one first.
 
 WORKER=harness-worker
 cat >"$T/unit.md" <<'EOF'
@@ -246,7 +247,8 @@ else
     ok "answer: the block holds neither the session name nor its hash"
 fi
 
-# The hash typed into the block around the recorded account changes nothing.
+# A name's hash typed into the block can't get the account checked: the block is
+# refused as malformed.
 sed "s/^id=.*/&\\
 name=$REF_NAME/" "$T/block.txt" >"$T/typed.txt"
 expect_mark "check: a name typed into the block is refused as malformed" \
@@ -282,14 +284,28 @@ as "$OTHER" env CLAUDE_JOB_DIR="$T/job-other" "$SCRIPT" answer --finding "$FID" 
 expect_mark "check: another worker's account in worker-one's workflow session is refused by worker-one's name" \
     "$REFUSED_REF" "$(checked_with "$T/into.txt" "$REF_NAME")"
 
-# No session name to record: no job entry, and a job entry of another session.
-# answer says so, and the marks are those of an account recorded without one.
+# No session name to record: no job entry, one of another session, one that
+# can't be read or holds no usable name, and no harness session to match it to.
+# answer still records the account and says so, and the marks are those of an
+# account recorded without a name.
 as "$WORKER" env -u CLAUDE_JOB_DIR "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
     --slots "$T/slots.json" >"$T/nojob.txt" 2>"$T/nojob.err"
 job job-stale harness-before-resume worker-one
 as "$WORKER" env CLAUDE_JOB_DIR="$T/job-stale" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
     --slots "$T/slots.json" >"$T/stale.txt" 2>"$T/stale.err"
-for c in nojob stale; do
+mkdir -p "$T/job-nofile" "$T/job-broken" "$T/job-noname" "$T/job-number" || exit 2
+printf '{"sessionId": "%s", "name": ' "$WORKER" >"$T/job-broken/state.json"
+printf '{"sessionId": "%s"}\n' "$WORKER" >"$T/job-noname/state.json"
+printf '{"sessionId": "%s", "name": 7}\n' "$WORKER" >"$T/job-number/state.json"
+job job-empty "$WORKER" ""
+for c in nofile broken noname number empty; do
+    as "$WORKER" env CLAUDE_JOB_DIR="$T/job-$c" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
+        --slots "$T/slots.json" >"$T/$c.txt" 2>"$T/$c.err"
+done
+job job-noharness "" worker-one
+as "$WORKER" env -u CLAUDE_CODE_SESSION_ID CLAUDE_JOB_DIR="$T/job-noharness" "$SCRIPT" answer --finding "$FID" \
+    --ask "$ASK" --slots "$T/slots.json" --in issue_7 >"$T/noharness.txt" 2>"$T/noharness.err"
+for c in nojob stale nofile broken noname number empty noharness; do
     if [ "$(wc -l <"$T/$c.err" | tr -d ' ')" = 1 ] && grep -qF "$NO_NAME" "$T/$c.err"; then
         ok "answer: $c: one stderr line says no session name is recorded"
     else

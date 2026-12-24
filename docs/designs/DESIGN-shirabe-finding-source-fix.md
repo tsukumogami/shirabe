@@ -624,8 +624,8 @@ person's answer for a local close, never the issue's own `closed_at`.
   <owner/repo>#<n>`, or `answer <decision id>`; `finding-facts.sh` dispatches
   on the tag), `finding_topic` (the misbehaving worker's topic, empty when
   the subject is this coordinator) and `finding_ref` (the hash of the
-  misbehaving session's name, which `check` compares with the account's
-  decider and the session name recorded with it; for a told-by step up,
+  misbehaving session's name, which has to match the account's decider or
+  the session name recorded with it; for a told-by step up,
   `check` compares with the `to_ref` of the ask the block answers
   instead). Every write state's edge back to
   `finding_facts` clears `finding_input`, so an entry is acted on once.
