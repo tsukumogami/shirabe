@@ -34,9 +34,18 @@
 #   control     a fixture workflow that interpolates the tag into its script:
 #               the harness must see its canary fire. If it doesn't, the harness
 #               can't detect anything and the suite is VOID.
-#   static      no `run:` text may contain an inputs.*, steps.* or
-#               github.event.* expression. A planted fixture proves the check
-#               flags each of the three.
+#   static      no `run:` text may contain an expression that uses inputs,
+#               steps, secrets, github.event or github.token, wherever in the
+#               expression it stands. A planted fixture proves the check flags
+#               each of them.
+#   token-source
+#               no token field (env GH_TOKEN or GITHUB_TOKEN, or an action's
+#               `token` input) may read a step output. A planted fixture proves
+#               the check flags all three fields.
+#   token-value every token field holds the caller's secret when one is passed
+#               and github.token when none is, except the required-checks step,
+#               which always uses github.token. The fields are listed below, so
+#               adding or dropping one means updating that list.
 #   output-injection
 #               one string input at a time carries a newline and `injected=1`,
 #               sequential: no step may end up with an `injected` output.
@@ -144,7 +153,7 @@ read_file() {
 }
 
 # extract <workflow> <dest>: writes the single job's steps as
-# <dest>/steps/<i>/{name,id,if,run,env-keys,env/<key>} and the workflow_call
+# <dest>/steps/<i>/{name,id,if,run,with-token,env-keys,env/<key>} and the workflow_call
 # inputs as <dest>/inputs (name type default, one per line).
 extract() {
     local wf="$1" dest="$2" jobs job n i k
@@ -162,6 +171,7 @@ extract() {
         if [ "$(yq -r ".jobs.\"$job\".steps[$i] | has(\"run\")" "$wf")" = true ]; then
             yq -r ".jobs.\"$job\".steps[$i].run" "$wf" > "$dest/steps/$i/run"
         fi
+        yq -r ".jobs.\"$job\".steps[$i].with.token // \"\"" "$wf" > "$dest/steps/$i/with-token"
         yq -r ".jobs.\"$job\".steps[$i].env // {} | keys | .[]" "$wf" > "$dest/steps/$i/env-keys"
         while IFS= read -r k; do
             [ -n "$k" ] || continue
@@ -181,6 +191,7 @@ IN=""       # directory of input values, one file per input name
 OUTS=""     # directory of step outputs, <id>/<key>
 RESULT=""
 UNKNOWN=""
+SECRET_TOKEN=""  # value of the caller's token secret; empty when none is passed
 
 # eval_expr <inner>: sets RESULT to the expression's value. Returns 1 and sets
 # UNKNOWN for anything the harness doesn't model.
@@ -193,7 +204,8 @@ eval_expr() {
             read_file RESULT "$IN/$key" ;;
         github.repository) RESULT="example-org/example-repo" ;;
         github.token) RESULT="fake-github-token" ;;
-        secrets.token) RESULT="" ;;
+        secrets.token) RESULT="$SECRET_TOKEN" ;;
+        'secrets.token || github.token') RESULT="${SECRET_TOKEN:-fake-github-token}" ;;
         # The repository and commit the reusable workflow was called at, from
         # which the required-checks gate fetches its two scripts.
         job.workflow_repository) RESULT="example-org/shirabe" ;;
@@ -414,16 +426,81 @@ else
 fi
 
 # static_hits <extracted-dir>: sets HITS to the names of run steps whose text
-# contains an inputs.*, steps.* or github.event.* expression.
+# contains an expression using inputs, steps, secrets, github.event or
+# github.token, at any position in the expression.
 static_hits() {
     local d
     HITS=""
     for d in "$1"/steps/*; do
         [ -f "$d/run" ] || continue
-        if grep -qE '\$\{\{[[:space:]]*(inputs|steps|github\.event)\.' "$d/run"; then
+        if grep -qE '\$\{\{(([^}]|\}[^}])*[^A-Za-z0-9_.-])?(inputs|steps|secrets|github\.event|github\.token)([^A-Za-z0-9_-]|$)' "$d/run"; then
             HITS="$HITS '$(cat "$d/name")'"
         fi
     done
+}
+
+# token_fields <extracted-dir>: prints the path of every token field that is
+# set, in step order.
+token_fields() {
+    local n i f
+    n=$(cat "$1/step-count")
+    i=0
+    while [ "$i" -lt "$n" ]; do
+        for f in env/GH_TOKEN env/GITHUB_TOKEN with-token; do
+            if grep -q . "$1/steps/$i/$f" 2>/dev/null; then echo "$1/steps/$i/$f"; fi
+        done
+        i=$((i + 1))
+    done
+}
+
+# token_source_hits <extracted-dir>: sets HITS to the names of steps with a
+# token field that reads a step output.
+token_source_hits() {
+    local f d
+    HITS=""
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        if grep -qE '(^|[^A-Za-z0-9_.-])steps[^A-Za-z0-9_-]' "$f"; then
+            d="${f%/with-token}"; d="${d%/env/*}"
+            HITS="$HITS '$(cat "$d/name")'"
+        fi
+    done <<< "$(token_fields "$1")"
+}
+
+# token_values <extracted-dir>: sets VALUES to one `<step>: <value>` line per
+# token field, rendered with the current SECRET_TOKEN and step outputs.
+# Returns 1 when a field can't be rendered.
+token_values() {
+    local f d
+    VALUES=""
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        d="${f%/with-token}"; d="${d%/env/*}"
+        render "$(cat "$f")" || return 1
+        VALUES="$VALUES$(cat "$d/name"): $RENDERED
+"
+    done <<< "$(token_fields "$1")"
+}
+
+# expected_token_values <workflow> <value>: what token_values should find when
+# <value> is the token the workflow is to use.
+expected_token_values() {
+    case "$1" in
+        release.yml)
+            printf '%s: %s\n' \
+                'Validate token permissions' "$2" \
+                'Validate no existing tag' "$2" \
+                'Validate draft release exists' "$2" \
+                'Checkout' "$2" \
+                'Check required checks on the release commit' fake-github-token \
+                'Create annotated tag' "$2" ;;
+        finalize-release.yml)
+            printf '%s: %s\n' \
+                'Wait for release and assets' "$2" \
+                'Promote draft to published' "$2" \
+                'Checkout for post-release hook' "$2" \
+                'Run post-release hook' "$2" ;;
+    esac
 }
 
 # Control: the static check must flag each kind of expression it looks for.
@@ -441,16 +518,46 @@ jobs:
         run: echo "${{ steps.x.outputs.y }}"
       - name: planted github.event
         run: echo "${{ github.event.pull_request.title }}"
+      - name: planted secrets
+        run: echo "${{ secrets.token }}"
+      - name: planted github.token
+        run: echo "${{ github.token }}"
+      - name: planted later operand
+        run: echo "${{ format('{0}', job.status) || secrets.token }}"
       - name: clean
-        run: echo "$TAG"
+        run: echo "$TAG ${{ github.event_name }} secrets.token"
+      - name: token env GH_TOKEN
+        env:
+          GH_TOKEN: ${{ steps.x.outputs.y }}
+        run: gh api user
+      - name: token env GITHUB_TOKEN
+        env:
+          GITHUB_TOKEN: ${{ steps.x.outputs.y || github.token }}
+        run: gh api user
+      - name: token input
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.x.outputs.y }}
+      - name: token direct
+        env:
+          GH_TOKEN: ${{ secrets.token || github.token }}
+          OTHER: ${{ steps.x.outputs.y }}
+        run: gh api user
 EOF
 mkdir -p "$WORK/ex-static-control"
 extract "$STATIC_CONTROL" "$WORK/ex-static-control" >/dev/null || { void "static control: extraction failed"; exit 2; }
 static_hits "$WORK/ex-static-control"
-if [ "$HITS" = " 'planted inputs' 'planted steps' 'planted github.event'" ]; then
-    pass "static control: flags planted inputs.*, steps.* and github.event.* and nothing else"
+if [ "$HITS" = " 'planted inputs' 'planted steps' 'planted github.event' 'planted secrets' 'planted github.token' 'planted later operand'" ]; then
+    pass "static control: flags planted inputs, steps, github.event, secrets and github.token and nothing else"
 else
-    void "static control: expected the three planted steps, got:$HITS"
+    void "static control: expected the six planted steps, got:$HITS"
+    exit 2
+fi
+token_source_hits "$WORK/ex-static-control"
+if [ "$HITS" = " 'token env GH_TOKEN' 'token env GITHUB_TOKEN' 'token input'" ]; then
+    pass "token-source control: flags a step output in each kind of token field and nothing else"
+else
+    void "token-source control: expected the three planted steps, got:$HITS"
     exit 2
 fi
 
@@ -465,13 +572,42 @@ for wf in release.yml finalize-release.yml; do
     mkdir -p "$ex"
     if ! msg=$(extract "$path" "$ex"); then void "$wf: $msg"; continue; fi
 
-    # static: no inputs.*, steps.* or github.event.* expression in run text.
+    # static: no caller data, step output or token expanded into run text.
     static_hits "$ex"
     if [ -z "$HITS" ]; then
-        pass "$wf static: no inputs.*, steps.* or github.event.* expression in any run: block"
+        pass "$wf static: no inputs, steps, secrets, github.event or github.token expression in any run: block"
     else
         fail "$wf static: expressions expanded into run: text in step(s)$HITS"
     fi
+
+    # token-source: each step takes its token directly, not from a step output.
+    token_source_hits "$ex"
+    if [ -z "$HITS" ]; then
+        pass "$wf token-source: no token field reads a step output"
+    else
+        fail "$wf token-source: a step output is used as the token in step(s)$HITS"
+    fi
+
+    # token-value: the steps run first, so a token that did come from a step
+    # output is compared by the value it would have.
+    for secret in fake-secret-token ""; do
+        label="with a token secret"
+        [ -n "$secret" ] || label="without a token secret"
+        SECRET_TOKEN="$secret"
+        rc=0
+        set_inputs "$ex" "" false || rc=$?
+        [ "$rc" != 0 ] || run_workflow "$ex" every-step "$CANARIES" || rc=$?
+        [ "$rc" != 0 ] || token_values "$ex" || rc=$?
+        SECRET_TOKEN=""
+        if [ "$rc" != 0 ]; then void "$wf token-value $label: ${UNKNOWN:-harness could not run it}"; continue; fi
+        if [ "$VALUES" = "$(expected_token_values "$wf" "${secret:-fake-github-token}")
+" ]; then
+            pass "$wf token-value $label: every token field gets the expected token"
+        else
+            fail "$wf token-value $label: token fields differ from the expected list; got:"
+            printf '%s' "$VALUES" | sed 's/^/        /'
+        fi
+    done
 
     # clean: valid inputs run to completion.
     for dry in false true; do
