@@ -1238,6 +1238,8 @@ submit `brief_status: blocked` with `brief_detail` saying why. koto then reads t
 request again. That doesn't block a run whose merge was seen, before or at that read: the
 reason goes in its result. When the merge was called and that read doesn't confirm it, the
 run ends at `done_blocked` with `step=execute:closing` and `reason=merge-not-observed`.
+If the brief is written and koto still holds here because its gate failed or timed out,
+submit the same, and say in `brief_detail` that the brief is there and couldn't be checked.
 
 Once the brief is written, tick with no evidence: the run goes on to the ending its verdict chose. On any verdict but `merged`, submit `brief_status: blocked` with `brief_detail` only when the brief can't be written; the run then ends at `done_blocked` with `step=execute:closing`.
 

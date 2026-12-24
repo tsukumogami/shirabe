@@ -2899,6 +2899,8 @@ Say only that commits the merged pull request doesn't hold exist and where they 
 never that they landed. When no brief can be written, or none that would be true,
 submit `brief_status: blocked` with `brief_detail` saying why. That doesn't block a merged
 run: it goes on to its last read of the pull request, with that reason in its result.
+If the brief is written and koto still holds here because its gate failed or timed out,
+submit the same, and say in `brief_detail` that the brief is there and couldn't be checked.
 
 Once the brief is written, tick with no evidence: the run goes on to the ending its verdict chose. On any verdict but `merged`, submit `brief_status: blocked` with `brief_detail` only when the brief can't be written; the run then ends at `done_blocked` with `step=execute:closing`.
 

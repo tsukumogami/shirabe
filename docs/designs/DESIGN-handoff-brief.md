@@ -650,7 +650,8 @@ record, and whoever takes it up starts from that. A brief written before the
 block stays, unless the run went back to `closing_check`, which drops it. A run that
 waits or pauses isn't over: the same session or its successor goes on from
 koto's record. A child run's parent writes the brief, for the checkout the
-parent runs in. `references/handoff-brief.md` lists these endings.
+parent runs in. `references/handoff-brief.md` lists these endings. /deliver's
+own session has neither step: the /execute run it starts does both.
 
 #### Chosen: a separate closing-step script and four fixed sections
 

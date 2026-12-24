@@ -552,7 +552,9 @@ on. A run that carries on another's work takes that run's record instead: a fix
 round, a run that continues a waiting one, and an `/execute` run that replaces a
 finished one. So a file that appeared since the earlier run opened stops it. When
 the earlier run has no record, a replacing `/execute` run records what is there
-as it opens, and for the other two every leftover counts. A run that was opened
+as it opens, and for the other two every leftover counts. A `/work-on` run opened
+fresh after an earlier one on the same issue takes no record from it, so what the
+earlier run left counts as there before. A run that was opened
 before this existed keeps its own template and ends as it did. When HEAD isn't
 the head the remote branch had as the run reached its end, the run goes back to
 its CI state rather than end on an unchecked commit.
@@ -573,7 +575,8 @@ brief for that. `run-close.sh write` refuses while
 something is left, so there the brief is written with `handoff-brief.sh write`. It
 names the merged pull request only when it was merged at HEAD. When no brief can
 be written, as with GitHub down or the worktree gone, the result's `no_brief`
-says why.
+says why. It is also set when a brief is there and its gate couldn't check it,
+and then says that.
 
 On a coordinated run a merge can be called and not seen to land. With nothing
 left, that run writes its brief and reads the pull request once more: it ends as

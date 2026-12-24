@@ -502,11 +502,12 @@ unique string the test plants.
 - [ ] Checked now on the closing step alone: it blocks on a stray file, naming
   it, and on an unpushed commit; once both are resolved it passes, the
   worktree still exists at the pushed head, and the session's working
-  directory is outside it. In a /work-on and an /execute run, red CI reaches
-  neither step. A brief is written only after the closing step passes, and
-  none is written while that step is blocked, with one exception: an /execute
-  run that has seen its pull request merged isn't blocked by something left
-  and deletes nothing. It ends as R9 says, its result names what is left, and
+  directory is outside it. A /work-on or /execute run reaches neither step
+  while a check it waits on is red, with one exception: an /execute run whose
+  pull request has already merged reaches both, whatever its checks say. A brief
+  is written only after the closing step passes, and none is written while that
+  step is blocked, with one exception: an /execute run that has seen its pull
+  request merged isn't blocked by something left and deletes nothing. It ends as R9 says, its result names what is left, and
   its directive asks for the same in its brief. A brief refused at a run's end
   (empty reasoning) writes no brief key and no keep record, and leaves the run
   short of done, except an /execute run that has seen its pull request merged:

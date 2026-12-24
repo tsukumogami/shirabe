@@ -7287,7 +7287,8 @@ secrets. Then, from the worktree:
 
 It adds the run, the branch, the pull request and the pushed head itself. If it refuses,
 it names the cause: fix the text and run it again. A GitHub read that failed is worth
-one more try after a wait.
+one more try after a wait. A child run writes no brief, since its parent does: there the
+command says so and writes nothing.
 
 Then state the run's result. These fields become the result koto promotes onto a
 caller's leg, so a coordinator reads them from koto's record. Write the JSON to

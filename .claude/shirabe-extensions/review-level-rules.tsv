@@ -5,7 +5,8 @@
 # says what it may hold.
 #
 # The engine class: the scripts koto templates run. They keep the full panel,
-# and a script a template starts running gets its line here.
+# and a script a template starts running gets its line here, one it runs
+# through another script (closing-step.sh, through run-close.sh) included.
 
 class	engine	**/*-open.sh
 class	engine	scripts/fleet-id.sh

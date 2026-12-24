@@ -55,15 +55,16 @@
 # brief is the second gate: the end brief is there and was written at HEAD,
 # and check still passes.
 #
-# A child run (session-role.sh) passes check and brief at once: its parent
-# checks the checkout the parent runs in, and writes the brief. A child in a
-# worktree of its own, a coordinated node's or a grouped step's, is checked by
-# nobody. A run whose
+# A child run (session-role.sh) passes check and brief at once, and write
+# writes nothing for it: its parent checks the checkout the parent runs in, and
+# writes the brief. A child in a worktree of its own, a coordinated node's or a
+# grouped step's, is checked by nobody. A run whose
 # result_route is already_complete opened no pull request, so no head of its
 # has a CI result to hold it to.
 #
 # Exit codes:
-#   0  baseline, enter, write: done. check: closed. brief: written, at HEAD
+#   0  baseline, enter, write: done. check: closed. brief: written, at HEAD.
+#      check, write, brief: a child run, for which nothing is done
 #   1  check, write: something is in the way, named. brief: not written, or
 #      written at another head. write: the brief was refused
 #   2  could not tell: git, koto or jq failed, or a usage error
@@ -329,6 +330,10 @@ case "$MODE" in
         exit "$rc"
         ;;
     write)
+        if is_child; then
+            echo "brief=not-ours (a child run: its parent writes the brief, so none was written here)"
+            exit 0
+        fi
         closed
         rc=$?
         if [ "$rc" -ne 0 ]; then

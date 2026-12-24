@@ -1192,7 +1192,8 @@ there before the run is named but doesn't stop it. No reviewer sees a commit mad
 here, so commit only a leftover that changes no behaviour; code, a test, a script or
 configuration ends the run as blocked. A commit pushed to clear the
 check goes back through `ci_monitor` (`closing_status: pushed`). A pull request
-GitHub reports `MERGED` at this head ends normally, its branch deleted or not. A run that was told
+GitHub reports `MERGED` at this head settles where the commits went, its branch
+deleted or not; a stray file or an uncommitted change still stops the run. A run that was told
 not to push, or that can't settle something, submits `closing_status: blocked` with
 the reason and ends at `done_blocked`; it doesn't push to get past the check.
 `result_report` then holds until the brief is written, with

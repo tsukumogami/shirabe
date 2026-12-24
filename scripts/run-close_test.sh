@@ -36,7 +36,9 @@
 #               down, the worktree gone, or a check that timed out. What was
 #               left is named in the brief and the result, and still there
 #   timeout     a closing gate that timed out has a way out in every template
-#   children    a child passes both gates; a role that can't be read holds
+#   children    a child passes both gates, and one whose issue was already
+#               complete ends with no brief beside another run's file; a role
+#               that can't be read holds
 #   the script  usage and environment faults exit 2; a branch with no upstream
 #               passes when a remote branch holds HEAD
 #
@@ -773,6 +775,26 @@ echo x >"$REPO/other.txt"
 OUT=$(cd "$REPO" && "$RC" check "$S"); eq "a child passes the check" 0 $?
 has "saying whose worktree it is" "its parent checks only the checkout the parent runs in" "$OUT"
 (cd "$REPO" && "$RC" brief "$S") >/dev/null; eq "a child passes the brief gate" 0 $?
+# The two endings a child reaches through the closing states: its issue was
+# already complete, or its own verdict stopped it. Another run's file is still
+# in the shared checkout.
+put result_route already_complete
+tick "$GO"
+eq "a child whose issue was already complete isn't stopped" result_report "$AT"
+write
+eq "its brief command succeeds beside another run's file" 0 "$WRC"
+has "saying the parent writes it" "its parent writes the brief" "$OUT"
+eq "and writes none" no "$(brief)"
+tick '{"outcome":"already_complete","step":"analysis","reason":"It was there."}'
+eq "and the child ends without one" done_already_complete "$AT"
+C=$S
+open exit "$P"
+put failure_reason "plan_validation exit: a duplicate"
+tick "$GO"
+eq "a child stopped by its verdict ends in the same tick" validation_exit "$AT"
+eq "with no brief" no "$(brief)"
+S=$C
+eq "the other run's file is still there" x "$(cat "$REPO/other.txt")"
 (cd "$REPO" && "$RC" check no-such-run) >/dev/null 2>&1; eq "a role that can't be read holds" 2 $?
 
 # --- the script -----------------------------------------------------------------------------------------

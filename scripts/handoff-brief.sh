@@ -355,7 +355,9 @@ add_root() {
 # `skill-session.sh scratch` makes, is a place for the reasoning and rules
 # files, as the job directory is: a run outside a job has no other. It counts
 # only in that exact shape: koto-open-args.<6 characters> directly under
-# $TMPDIR or /tmp, a real directory, the caller's own, mode 0700.
+# $TMPDIR or /tmp, a real directory, the caller's own, mode 0700. The shape
+# doesn't say which run made it, so another run's directory of the same user
+# is taken too.
 add_run_scratch() {
     local d="${1%/*}" up mode t
     case "$1" in /*) ;; *) return 0 ;; esac
