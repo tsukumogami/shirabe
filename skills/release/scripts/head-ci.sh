@@ -207,7 +207,7 @@ why_cancelled() {
     case "$why" in
         limit|called-off) return 0 ;;
     esac
-    echo "head-ci: $2 was cancelled for a reason this script doesn't know: ${why#unknown }" >&2
+    echo "head-ci: $2 was cancelled for a reason this script doesn't know, so it has to run again: ${why#unknown }" >&2
     return 1
 }
 

@@ -356,6 +356,18 @@ for text in "$NEWER_RUN" "$BY_FORCE" "$FAIL_FAST"; do
     expect_out "cancelled: validate / Tests (not counted)" "and it is listed, not counted"
 done
 
+newcase
+runs_file "$FIX/runs.json" "$(run 66 'validate' in_progress null)"
+jobs_file "$FIX/jobs-66.json" \
+    "$(cjob 661 'build (darwin)' macos-latest)" \
+    "$(job 'build (linux)' completed failure ubuntu-latest)"
+notes "$FIX/notes-661.json" failure "$FAIL_FAST" failure "$GENERIC"
+hc $R "$SHA"
+expect_rc 1 "the matrix job whose failure cancelled its sibling still counts"
+expect_out "failed: validate / build (linux) (failure)" "the failed matrix job is named"
+expect_out "cancelled: validate / build (darwin) (not counted)" "its cancelled sibling is not counted"
+expect_out "1 failed, 0 pending" "the summary counts the failure once"
+
 one_cancelled
 hc $R "$SHA"
 expect_rc 0 "a cancelled job with no annotation, as when a job it needs was cancelled"
@@ -372,7 +384,7 @@ for text in "The job ran longer than its limit of 45m0s" "$GENERIC" "$NO_RUNNER"
     notes "$FIX/notes-622.json" failure "$text"
     hc $R "$SHA"
     expect_rc 2 "a cancelled job with only '$text'"
-    case "$ERR" in *"validate / Tests"*"$text"*) pass "the job and the text are named on stderr" ;; *) fail "stderr: $ERR" ;; esac
+    case "$ERR" in *"validate / Tests"*"has to run again"*"$text"*) pass "stderr names the job, says it has to run again and quotes the text" ;; *) fail "stderr: $ERR" ;; esac
     [ -z "$OUT" ] && pass "and no report is printed" || fail "a report was printed: $OUT"
 done
 
