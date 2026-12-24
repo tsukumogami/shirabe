@@ -3,12 +3,15 @@
 //! koto is found on `PATH` and held to shirabe's koto minimum before any other
 //! call. A koto refusal is passed through with its code, field and the check
 //! it names, never reworded into success. Every call is bounded by
-//! `CALL_TIMEOUT`: one that runs past it is stopped and reported with
-//! `TIMEOUT_CODE`.
+//! [`call_timeout`], ten seconds unless `SHIRABE_KOTO_CALL_TIMEOUT` says
+//! otherwise: one that runs past it is stopped and reported with
+//! `TIMEOUT_CODE`, and the message says whether anything was written and what
+//! to do next. The combined read alone has a cap of its own.
 
 use std::cell::Cell;
 use std::io::{ErrorKind, Read};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -134,7 +137,7 @@ pub fn check_typed_answer() -> Result<(), Failure> {
 /// How long the combined read may run by default. koto bounds the read
 /// itself at 20 seconds and names whatever it didn't reach in `unread`,
 /// exiting 0, so shirabe waits past koto's own bound rather than cutting it
-/// short at [`CALL_TIMEOUT`]. On a large store koto can still wait well past
+/// short at [`call_timeout`]. On a large store koto can still wait well past
 /// it, so [`FLEET_READ_TIMEOUT_VAR`] widens it. A read still running after
 /// the cap is stopped, and the listing marks the tree unread.
 pub const FLEET_READ_TIMEOUT: Duration = Duration::from_secs(25);
@@ -142,7 +145,7 @@ pub const FLEET_READ_TIMEOUT: Duration = Duration::from_secs(25);
 /// koto's combined read, `decisions open --person <person> --at <position>
 /// --format v1`: the open questions in the position's tree across machines,
 /// with every part it couldn't read. Held to `cap` (from
-/// [`fleet_read_timeout`]) rather than [`CALL_TIMEOUT`], and never given the read-deadline flag, since koto
+/// [`fleet_read_timeout`]) rather than [`call_timeout`], and never given the read-deadline flag, since koto
 /// keeps its own deadlines for this read.
 pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, Refused> {
     let person_arg = format!("--person={person}");
@@ -166,6 +169,7 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
         code: "koto_output".into(),
         field: None,
         check: None,
+        stopped: None,
         error: format!("{} printed something that is not JSON", command_line(&args)),
     })?;
     if !v.get("items").is_some_and(Value::is_array) || !v.get("unread").is_some_and(Value::is_array)
@@ -174,6 +178,7 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
             code: "koto_output".into(),
             field: None,
             check: None,
+            stopped: None,
             error: format!(
                 "{} printed no `items` and `unread` lists; this koto doesn't give the combined read",
                 command_line(&args)
@@ -186,7 +191,8 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
 /// The variable that sets the combined read's cap, in whole seconds.
 pub const FLEET_READ_TIMEOUT_VAR: &str = "SHIRABE_KOTO_READ_TIMEOUT";
 
-/// The widest cap [`FLEET_READ_TIMEOUT_VAR`] may set, in seconds: an hour.
+/// The most [`FLEET_READ_TIMEOUT_VAR`] or [`CALL_TIMEOUT_VAR`] may set, in
+/// seconds: an hour.
 /// It keeps a deadline computed from the cap well inside what `Instant` can
 /// hold, so no value can make the read's own bound overflow.
 pub const FLEET_READ_TIMEOUT_MAX_SECS: u64 = 3600;
@@ -205,9 +211,14 @@ pub fn fleet_read_timeout() -> Result<Duration, Failure> {
 }
 
 fn bad_cap(shown: &str) -> Failure {
+    bad_secs(FLEET_READ_TIMEOUT_VAR, FLEET_READ_TIMEOUT, shown)
+}
+
+/// The refusal of a value `var` can't take, naming it.
+fn bad_secs(var: &str, default: Duration, shown: &str) -> Failure {
     Failure::usage(format!(
-        "{FLEET_READ_TIMEOUT_VAR} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS} (the default is {})",
-        FLEET_READ_TIMEOUT.as_secs()
+        "{var} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS} (the default is {})",
+        default.as_secs()
     ))
 }
 
@@ -215,11 +226,16 @@ fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
     let Some(v) = value else {
         return Ok(FLEET_READ_TIMEOUT);
     };
+    secs_from(FLEET_READ_TIMEOUT_VAR, FLEET_READ_TIMEOUT, v)
+}
+
+/// The one check on a value either variable is given.
+fn secs_from(var: &str, default: Duration, v: &str) -> Result<Duration, Failure> {
     match v.trim().parse::<u64>() {
         Ok(secs) if (1..=FLEET_READ_TIMEOUT_MAX_SECS).contains(&secs) => {
             Ok(Duration::from_secs(secs))
         }
-        _ => Err(bad_cap(&format!("{v:?}"))),
+        _ => Err(bad_secs(var, default, &format!("{v:?}"))),
     }
 }
 
@@ -232,6 +248,7 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
         code: TIMEOUT_CODE.into(),
         field: None,
         check: None,
+        stopped: None,
         error: format!(
             "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
             args.join(" "),
@@ -242,10 +259,52 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
     }
 }
 
-/// The longest any one koto call may take. koto's calls here are local reads
-/// and small writes, so a call still running after this has taken longer
-/// than shirabe waits, and is stopped rather than waited on.
-pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest any one koto call may take when [`CALL_TIMEOUT_VAR`] isn't
+/// set. koto's calls here are local reads and small writes, so a call still
+/// running after this has taken longer than shirabe waits, and is stopped
+/// rather than waited on. [`call_timeout`] is the limit in force.
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The variable that sets how long one koto call may take, in whole seconds,
+/// and with it every limit several reads share ([`scaled`]). It is apart from
+/// [`FLEET_READ_TIMEOUT_VAR`] because that one is set for a single slow read:
+/// a host with 90 there would otherwise let each of `pending`'s many calls
+/// run 90 seconds, and its shared limit 180.
+pub const CALL_TIMEOUT_VAR: &str = "SHIRABE_KOTO_CALL_TIMEOUT";
+
+/// The limit [`set_call_timeout`] read, for the life of the process.
+static CALL_LIMIT: OnceLock<Duration> = OnceLock::new();
+
+/// Read [`CALL_TIMEOUT_VAR`], before the command's first koto call. A value
+/// it can't take is refused, never replaced by the default.
+pub fn set_call_timeout() -> Result<(), Failure> {
+    let limit = match std::env::var(CALL_TIMEOUT_VAR) {
+        Ok(v) => secs_from(CALL_TIMEOUT_VAR, CALL_TIMEOUT, &v)?,
+        Err(std::env::VarError::NotPresent) => CALL_TIMEOUT,
+        Err(std::env::VarError::NotUnicode(v)) => {
+            return Err(bad_secs(CALL_TIMEOUT_VAR, CALL_TIMEOUT, &format!("{v:?}")))
+        }
+    };
+    CALL_LIMIT.get_or_init(|| limit);
+    Ok(())
+}
+
+/// How long any one koto call may take in this process.
+pub fn call_timeout() -> Duration {
+    CALL_LIMIT.get().copied().unwrap_or(CALL_TIMEOUT)
+}
+
+/// A limit that `default` gives several koto reads together, in proportion
+/// to [`call_timeout`]: raising the limit of one call alone would leave the
+/// shared one to end the command at the same place.
+pub fn scaled(default: Duration) -> Duration {
+    in_proportion(default, call_timeout())
+}
+
+fn in_proportion(default: Duration, call: Duration) -> Duration {
+    // At most an hour of seconds over ten, so neither step can overflow.
+    default * call.as_secs() as u32 / CALL_TIMEOUT.as_secs() as u32
+}
 
 // koto's own per-call read deadline (tsukumogami/koto#855). koto takes it as
 // a flag on `decisions list`, `show`, `open` and `content read`. A read it
@@ -316,7 +375,7 @@ const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 
 thread_local! {
     /// The deadline every koto call on this thread is held to, as well as
-    /// `CALL_TIMEOUT`, while [`by`] runs.
+    /// [`call_timeout`], while [`by`] runs.
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
@@ -330,7 +389,7 @@ impl Drop for Restore {
 }
 
 /// Run `f` with every koto call it makes on this thread held to `deadline`:
-/// each call is bounded by the lesser of `CALL_TIMEOUT` and the time left,
+/// each call is bounded by the lesser of [`call_timeout`] and the time left,
 /// and one that would start with no time left is not started. A call stopped
 /// or not started for time carries `TIMEOUT_CODE`. Threads `f` spawns are
 /// not held to it; each sets its own.
@@ -392,7 +451,7 @@ thread_local! {
 
 /// Run the write `f` free of any deadline [`by`] set, so a budget for the
 /// reads before a write never cuts the write short: each call in it keeps
-/// `CALL_TIMEOUT`. Marks the write as started, so a caller can tell a
+/// [`call_timeout`]. Marks the write as started, so a caller can tell a
 /// timeout before the write (nothing written) from one in it (unknown).
 pub fn write<T>(f: impl FnOnce() -> T) -> T {
     WRITE_STARTED.with(|w| w.set(true));
@@ -415,17 +474,17 @@ enum ExecError {
     NoTime,
 }
 
-/// The bound for a call starting now: `CALL_TIMEOUT`, or less when a
+/// The bound for a call starting now: [`call_timeout`], or less when a
 /// deadline set by [`by`] is nearer; `None` when that deadline has passed.
 fn bound_now() -> Option<Duration> {
     match DEADLINE.with(Cell::get) {
-        None => Some(CALL_TIMEOUT),
+        None => Some(call_timeout()),
         Some(d) => {
             let left = d.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 None
             } else {
-                Some(left.min(CALL_TIMEOUT))
+                Some(left.min(call_timeout()))
             }
         }
     }
@@ -455,6 +514,20 @@ fn drain<R: Read + Send + 'static>(r: R) -> mpsc::Receiver<Vec<u8>> {
 /// call whose stdout carries [`DEADLINE_CODE`], whatever the exit) reads as
 /// a timeout. shirabe's own stop is a kill at the bound, never an exit.
 fn exec(args: &[&str], input: Option<&[u8]>) -> Result<Output, ExecError> {
+    let r = exec_bounded(args, input);
+    // A write koto refused changed nothing; one that was stopped may have.
+    if kind_of(args) == Kind::Write
+        && matches!(
+            &r,
+            Ok(Output { ok: true, .. }) | Err(ExecError::TimedOut(_))
+        )
+    {
+        WROTE.store(true, Ordering::SeqCst);
+    }
+    r
+}
+
+fn exec_bounded(args: &[&str], input: Option<&[u8]>) -> Result<Output, ExecError> {
     bound_now().ok_or(ExecError::NoTime)?;
     let words = takes_deadline(args).filter(|_| deadline_offered());
     // Taken after the ask, which may have spent some of the budget.
@@ -549,10 +622,96 @@ fn command_line(args: &[&str]) -> String {
     format!("koto {}{more}", shown.join(" "))
 }
 
+/// Set once this process ran a koto write that landed or may have: a read
+/// stopped after it can't say that nothing was written.
+static WROTE: AtomicBool = AtomicBool::new(false);
+
+/// What repeating a stopped koto call can do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    /// Changes nothing.
+    Read,
+    /// Records something, but a second one is the first again.
+    Repeatable,
+    /// May have landed, and a second one may record the same thing twice.
+    Write,
+}
+
+/// Every read these commands make is listed; anything else is taken as a
+/// write, so a call added later is never called safe to repeat by default.
+fn kind_of(args: &[&str]) -> Kind {
+    if args.contains(&"--help") {
+        return Kind::Read;
+    }
+    match args {
+        ["version" | "status", ..]
+        | ["owner", "trust", ..]
+        | ["context", "get" | "list", ..]
+        | ["session", "list" | "origin" | "chain" | "hierarchy", ..]
+        | ["decisions", "content", "read", ..]
+        | ["decisions", "list" | "show" | "open" | "attempts" | "history" | "precedent" | "chain", ..] => {
+            Kind::Read
+        }
+        ["session", "anchor", "open", ..] | ["session", "link" | "cleanup", ..] => Kind::Repeatable,
+        _ => Kind::Write,
+    }
+}
+
+/// How to give koto longer: a value to set, not only the variable's name.
+pub fn give_longer() -> String {
+    longer_than(call_timeout().as_secs())
+}
+
+fn longer_than(now: u64) -> String {
+    if now >= FLEET_READ_TIMEOUT_MAX_SECS {
+        return format!("{CALL_TIMEOUT_VAR} is already {now}, the most it takes");
+    }
+    format!(
+        "To give koto longer, set {CALL_TIMEOUT_VAR}={} (it is {now} seconds now, and the limits several reads share grow with it)",
+        (now * 3).min(FLEET_READ_TIMEOUT_MAX_SECS)
+    )
+}
+
+/// What to do after `args`, a call of `kind`, was stopped. `wrote` says an earlier call of this
+/// command wrote, or may have. A stopped write is never answered with the
+/// longer limit alone: the record is read first.
+fn next_step(kind: Kind, args: &[&str], wrote: bool) -> String {
+    match kind {
+        Kind::Read if wrote => format!(
+            "This read wrote nothing, but the command had already written to koto: read the question's history (`koto decisions history <identity>`) before running it again. {}",
+            give_longer()
+        ),
+        Kind::Read => format!(
+            "It was a read and nothing was written, so running the command again is safe. {}",
+            give_longer()
+        ),
+        Kind::Repeatable => format!(
+            "Whether it landed isn't known, but koto takes the same call again without recording anything twice, so running the command again is safe. {}",
+            give_longer()
+        ),
+        Kind::Write => format!(
+            "It was a write, and whether it landed isn't known: read {} first, and run the command again only if the record isn't there. {}",
+            where_it_shows(args),
+            give_longer()
+        ),
+    }
+}
+
+/// Where a write shows once it landed. `decisions record` prints the id it
+/// gives, so a stopped one has none to look up: the session's list has it.
+fn where_it_shows(args: &[&str]) -> String {
+    match args {
+        ["decisions", "record", .., session] => {
+            format!("the session's decisions (`koto decisions list --format v1 {session}`) and the question's history (`koto decisions history <identity>`), if it has one,")
+        }
+        _ => "the question's history (`koto decisions history <identity>`)".into(),
+    }
+}
+
 fn timed_out(args: &[&str], bound: Duration) -> Refused {
-    let error = if bound >= CALL_TIMEOUT {
+    let what = if bound >= call_timeout() {
         format!(
-            "`{}` did not finish within {} seconds and was stopped (koto took longer than shirabe waits); nothing further was written",
+            "`{}` did not finish within {} seconds and was stopped (koto took longer than shirabe waits)",
             command_line(args),
             bound.as_secs()
         )
@@ -563,23 +722,29 @@ fn timed_out(args: &[&str], bound: Duration) -> Refused {
             bound.as_secs_f64()
         )
     };
-    Refused {
-        code: TIMEOUT_CODE.into(),
-        field: None,
-        check: None,
-        error,
-    }
+    let next = next_step(kind_of(args), args, WROTE.load(Ordering::SeqCst));
+    stopped(what, &next)
 }
 
 fn no_time(args: &[&str]) -> Refused {
+    // Never started, so it wrote nothing whatever it was.
+    let next = next_step(Kind::Read, args, WROTE.load(Ordering::SeqCst));
+    stopped(
+        format!(
+            "`{}` was not started: the deadline these reads share had passed",
+            command_line(args)
+        ),
+        &next,
+    )
+}
+
+fn stopped(what: String, next: &str) -> Refused {
     Refused {
         code: TIMEOUT_CODE.into(),
         field: None,
         check: None,
-        error: format!(
-            "`{}` was not started: the deadline these reads share had passed",
-            command_line(args)
-        ),
+        error: format!("{what}. {next}"),
+        stopped: Some(what),
     }
 }
 
@@ -587,7 +752,7 @@ fn no_time(args: &[&str]) -> Refused {
 /// `code` of its own (or couldn't be run at all).
 pub const NO_CODE: &str = "koto_failed";
 
-/// The code a koto call that ran past `CALL_TIMEOUT` carries.
+/// The code a koto call that ran past its limit carries.
 pub const TIMEOUT_CODE: &str = "koto_timeout";
 
 fn not_run(args: &[&str], e: ExecError) -> Refused {
@@ -598,12 +763,14 @@ fn not_run(args: &[&str], e: ExecError) -> Refused {
             code: "koto_failed".into(),
             field: None,
             check: None,
+            stopped: None,
             error: "koto could not be run: no `koto` on PATH".into(),
         },
         ExecError::Spawn(e) => Refused {
             code: "koto_failed".into(),
             field: None,
             check: None,
+            stopped: None,
             error: format!("koto could not be run: {e}"),
         },
     }
@@ -615,6 +782,9 @@ pub struct Refused {
     pub code: String,
     pub field: Option<String>,
     pub check: Option<String>,
+    /// For a call stopped at a limit, what stopped, without the advice
+    /// `error` adds: a caller that already undid the write gives its own.
+    pub stopped: Option<String>,
     pub error: String,
 }
 
@@ -671,6 +841,7 @@ fn refusal(args: &[&str], out: &Output) -> Refused {
         code: get("code").unwrap_or_else(|| NO_CODE.into()),
         field: get("field"),
         check: check_of(&error),
+        stopped: None,
         error,
     }
 }
@@ -691,6 +862,7 @@ pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> 
         code: "koto_output".into(),
         field: None,
         check: None,
+        stopped: None,
         error: format!("{} printed something that is not JSON", command_line(args)),
     })
 }
@@ -716,6 +888,7 @@ pub fn session_ids() -> Result<Vec<(String, String)>, Refused> {
             code: "koto_output".into(),
             field: None,
             check: None,
+            stopped: None,
             error: format!(
                 "{} printed something that is not a list",
                 command_line(&list)
@@ -972,6 +1145,7 @@ pub fn context_text(session: &str, key: &str) -> Result<Option<String>, Refused>
             code: "koto_output".into(),
             field: None,
             check: None,
+            stopped: None,
             error: format!("{} printed no list of keys", command_line(&list)),
         });
     };
@@ -1091,6 +1265,7 @@ pub fn prompt_header(raiser: &str, id: &str) -> Result<String, Refused> {
             code: "no_packet".into(),
             field: None,
             check: None,
+            stopped: None,
             error: format!(
                 "koto shows no prompt_header for {raiser}:{id}: the question carries no packet"
             ),
@@ -1251,7 +1426,6 @@ mod tests {
             "{}",
             r.error
         );
-        // The full bound covers writes too, so its message names no read.
         let r = timed_out(&["decisions", "list"], CALL_TIMEOUT);
         assert!(r.error.contains("within 10 seconds"), "{}", r.error);
         assert!(
@@ -1259,7 +1433,91 @@ mod tests {
             "{}",
             r.error
         );
-        assert!(!r.error.contains("read"), "{}", r.error);
+    }
+
+    #[test]
+    fn a_stopped_read_and_a_stopped_write_say_what_to_do_next() {
+        let of = |args: &[&str], wrote| next_step(kind_of(args), args, wrote);
+        let longer = "set SHIRABE_KOTO_CALL_TIMEOUT=30";
+
+        let read = of(&["decisions", "list", "--", "s"], false);
+        assert!(read.contains("nothing was written"), "{read}");
+        assert!(read.contains("again is safe"), "{read}");
+        assert!(read.contains(longer), "{read}");
+
+        // A write: the record is read before the command is run again, and
+        // before the longer limit is named.
+        for (args, shown) in [
+            (
+                &["decisions", "record", "--kind=judgment", "--", "s"][..],
+                "koto decisions list --format v1 s",
+            ),
+            (
+                &["decisions", "answer", "--in=s", "--", "r", "1"][..],
+                "koto decisions history <identity>",
+            ),
+        ] {
+            let write = of(args, false);
+            assert!(write.contains("whether it landed isn't known"), "{write}");
+            assert!(write.contains(shown), "{write}");
+            assert!(!write.contains("safe"), "{write}");
+            assert!(
+                write.find("first").unwrap() < write.find(longer).unwrap(),
+                "{write}"
+            );
+        }
+
+        // A read after this command's own write is no longer safe to repeat.
+        let after = of(&["decisions", "show", "--", "s", "1"], true);
+        assert!(after.contains("already written"), "{after}");
+        assert!(after.contains("decisions history"), "{after}");
+        assert!(!after.contains("safe"), "{after}");
+
+        let link = of(&["session", "link", "--adopted-by=a", "b"], false);
+        assert!(link.contains("again is safe"), "{link}");
+        assert!(!link.contains("nothing was written"), "{link}");
+    }
+
+    #[test]
+    fn a_call_not_known_to_be_a_read_is_taken_as_a_write() {
+        for write in [
+            &["decisions", "moot", "--", "s", "1"][..],
+            &["decisions", "content", "write", "--file=f", "--", "s", "1"],
+            &["decisions", "settle-on-intent"],
+            &["decisions", "readdress"],
+            &["decisions", "reverse"],
+            &["something", "new"],
+        ] {
+            assert_eq!(kind_of(write), Kind::Write, "{write:?}");
+        }
+        for read in [
+            &["version"][..],
+            &["decisions", "answer", "--help"],
+            &["decisions", "content", "read", "--", "s/1"],
+            &["owner", "trust", "--list"],
+        ] {
+            assert_eq!(kind_of(read), Kind::Read, "{read:?}");
+        }
+    }
+
+    #[test]
+    fn the_longer_value_named_is_one_the_variable_takes() {
+        assert!(longer_than(10).contains("CALL_TIMEOUT=30 (it is 10 seconds now"));
+        assert!(longer_than(2000).contains("CALL_TIMEOUT=3600 "));
+        let most = longer_than(3600);
+        assert!(most.contains("already 3600, the most"), "{most}");
+        assert!(!most.contains("set SHIRABE"), "{most}");
+    }
+
+    #[test]
+    fn shared_limits_keep_their_proportion_to_one_calls() {
+        let secs = Duration::from_secs;
+        assert_eq!(in_proportion(secs(20), CALL_TIMEOUT), secs(20));
+        assert_eq!(in_proportion(secs(20), secs(30)), secs(60));
+        assert_eq!(in_proportion(secs(20), secs(3600)), secs(7200));
+        assert_eq!(in_proportion(secs(8), secs(1)), Duration::from_millis(800));
+        // Nothing in a test process sets the limit.
+        assert_eq!(call_timeout(), CALL_TIMEOUT);
     }
 
     #[test]

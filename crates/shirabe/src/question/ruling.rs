@@ -35,8 +35,9 @@ const MAX_REASON_BYTES: usize = 4 * 1024;
 /// koto's limit on a pointer id (128), less `unit:`.
 const MAX_TOPIC_BYTES: usize = 123;
 /// How long the read of the session's koto log may take. Twice what one koto
-/// call gets, for a long-lived session's log; past it there is no time to
-/// compare with, and the command refuses rather than hangs.
+/// call gets, for a long-lived session's log, and [`koto::scaled`] with it;
+/// past it there is no time to compare with, and the command refuses rather
+/// than hangs.
 const LOG_WAIT: Duration = Duration::from_secs(20);
 
 /// Record the owner's latest typed turn as their decision on `unit`, in
@@ -131,6 +132,29 @@ fn not_typed(why: NoTypedTurn, unit: &str) -> Failure {
     )
 }
 
+/// The refusal when the run's log couldn't be read in `wait`, or at all.
+fn log_unread(e: LogUnread, session_name: &str, unit: &str, wait: Duration) -> Failure {
+    let (why, next) = match e {
+        LogUnread::TooLarge => (
+            format!(
+                "is over the {} MiB shirabe reads",
+                LOG_READ_CAP / (1024 * 1024)
+            ),
+            String::new(),
+        ),
+        LogUnread::TimedOut => (
+            format!("wasn't read within {} seconds", wait.as_secs()),
+            format!(". {}", koto::give_longer()),
+        ),
+        LogUnread::Unreadable => ("is missing or can't be read".to_string(), String::new()),
+    };
+    no_ruling(
+        "not_after_dispatch",
+        "log-unread",
+        format!("the log of {session_name}, which says when {unit} was dispatched, {why}, so no decision on {unit} is recorded{next}"),
+    )
+}
+
 /// Refuse a turn typed at `typed_at` unless that is later than `unit`'s
 /// latest dispatch. A time that can't be read on either side refuses too.
 fn after_dispatch(typed_at: Option<i64>, session_name: &str, unit: &str) -> Result<(), Failure> {
@@ -143,23 +167,9 @@ fn after_dispatch(typed_at: Option<i64>, session_name: &str, unit: &str) -> Resu
     };
     let typed_at =
         typed_at.ok_or_else(|| no_time("the turn the owner typed carries no time".to_string()))?;
-    let dispatched = read_dispatched(session_name, unit, LOG_WAIT).map_err(|e| {
-        let why = match e {
-            LogUnread::TooLarge => format!(
-                "is over the {} MiB shirabe reads",
-                LOG_READ_CAP / (1024 * 1024)
-            ),
-            LogUnread::TimedOut => {
-                format!("wasn't read within {} seconds", LOG_WAIT.as_secs())
-            }
-            LogUnread::Unreadable => "is missing or can't be read".to_string(),
-        };
-        no_ruling(
-            "not_after_dispatch",
-            "log-unread",
-            format!("the log of {session_name}, which says when {unit} was dispatched, {why}, so no decision on {unit} is recorded"),
-        )
-    })?;
+    let wait = koto::scaled(LOG_WAIT);
+    let dispatched = read_dispatched(session_name, unit, wait)
+        .map_err(|e| log_unread(e, session_name, unit, wait))?;
     let (time, what) = match &dispatched {
         Dispatched::At(t) => (t, format!("{unit} was last dispatched")),
         Dispatched::BeforeStart(t) => (
@@ -817,5 +827,17 @@ mod tests {
         };
         let rows = [row, other];
         assert_eq!(named(url, &rows, &rows[0]), Err(NotNamed::Another));
+    }
+
+    #[test]
+    fn a_log_not_read_in_time_names_the_setting_that_gives_it_longer() {
+        let m = |e| log_unread(e, "manager", "alpha", Duration::from_secs(20)).message;
+        let late = m(LogUnread::TimedOut);
+        assert!(late.contains("wasn't read within 20 seconds"), "{late}");
+        assert!(late.contains("set SHIRABE_KOTO_CALL_TIMEOUT=30"), "{late}");
+        // More time reads neither of these.
+        for e in [LogUnread::TooLarge, LogUnread::Unreadable] {
+            assert!(!m(e).contains("SHIRABE_KOTO"), "{e:?}: {}", m(e));
+        }
     }
 }

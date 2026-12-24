@@ -81,7 +81,8 @@ pub const EXIT_NOT_RECORDED: u8 = 10;
 /// together, session resolution included, and `render --person owner`'s
 /// reads past the open list. The same number `pending` states for its own
 /// reads, so a person waiting hears one bound. Each read is also held to
-/// `koto::CALL_TIMEOUT`, and the write is never held to it.
+/// `koto::call_timeout`, and the write is never held to it. Like every shared
+/// limit here it is used through `koto::scaled`.
 const READ_BUDGET: Duration = Duration::from_secs(20);
 
 /// An argument as one shell word: unchanged when it holds only characters a
@@ -665,7 +666,17 @@ fn emit(v: &Value) {
 }
 
 pub fn run(args: QuestionArgs) -> ExitCode {
-    let (name, result) = match args.command {
+    // Before any koto call, so a value the limit can't take stops every
+    // command the same way, with nothing read or written.
+    let (name, result) = match koto::set_call_timeout() {
+        Ok(()) => dispatch(args.command),
+        Err(f) => ("", Err(f)),
+    };
+    report(name, result)
+}
+
+fn dispatch(command: QuestionCommands) -> (&'static str, Result<Value, Failure>) {
+    match command {
         QuestionCommands::Raise(a) => {
             ("raise", with_in(&a.in_, || raise_pre(&a), |s| raise(&a, s)))
         }
@@ -737,7 +748,10 @@ pub fn run(args: QuestionArgs) -> ExitCode {
         QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
         QuestionCommands::Adopt(a) => ("adopt", lifecycle::adopt(&a.session, &a.under)),
         QuestionCommands::Ruling(a) => ("ruling", ruling::run(&a.in_, &a.unit)),
-    };
+    }
+}
+
+fn report(name: &str, result: Result<Value, Failure>) -> ExitCode {
     match result {
         // `ruling` answers with one plain line, `<session> <id>`.
         Ok(Value::String(line)) if name == "ruling" => {
@@ -749,7 +763,11 @@ pub fn run(args: QuestionArgs) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(f) => {
-            eprintln!("shirabe question {name}: {}", f.message);
+            eprintln!(
+                "{}: {}",
+                format!("shirabe question {name}").trim_end(),
+                f.message
+            );
             let mut err = Map::new();
             err.insert("exit".into(), json!(f.exit));
             err.insert("code".into(), json!(f.code));
@@ -867,7 +885,7 @@ fn settle_cmd(a: &SettleArgs) -> Result<Value, Failure> {
         })
     };
     koto::take_write_started();
-    let deadline = Instant::now() + READ_BUDGET;
+    let deadline = Instant::now() + koto::scaled(READ_BUDGET);
     let result = koto::by(deadline, || {
         if a.identity.is_some() {
             with_existing(
@@ -1048,11 +1066,6 @@ fn state_ok(s: &str) -> bool {
 /// dispatcher. It bounds a cycle in a damaged record.
 const MAX_ORIGIN_HOPS: usize = 32;
 
-/// How long [`default_recipient`]'s liveness reads (`koto session chain`,
-/// `koto session hierarchy`) may take in all. A read that fails or runs out
-/// of it leaves the dispatcher taken as live, as koto's origin names it.
-const WALK_BUDGET: Duration = koto::CALL_TIMEOUT;
-
 /// What a refused default recipient tells the caller to give instead.
 #[derive(Clone, Copy)]
 enum Instead {
@@ -1147,7 +1160,8 @@ fn incomplete(what: &str, name: &str) -> Failure {
 /// carry written before the coordinate opener kept routes apart) or when it
 /// holds no link at all.
 ///
-/// Liveness reads share [`WALK_BUDGET`]; one that fails or times out leaves
+/// Liveness reads (`koto session chain`, `koto session hierarchy`) take no
+/// longer in all than one koto call may; one that fails or times out leaves
 /// that dispatcher taken as live. Only a walk that stepped past a dead
 /// dispatcher and then finds no live one (the chain ends with no origin, an
 /// unrecorded one, comes back on itself, or runs past [`MAX_ORIGIN_HOPS`])
@@ -1170,7 +1184,7 @@ fn dispatcher_walk(
     instead: Instead,
 ) -> Result<(String, bool), Failure> {
     let strict = first.is_some();
-    let deadline = Instant::now() + WALK_BUDGET;
+    let deadline = Instant::now() + koto::call_timeout();
     let mut at = session.to_string();
     // Every session whose origin the walk has read, so a cycle ends it.
     let mut seen: Vec<String> = Vec::new();
@@ -1787,6 +1801,41 @@ impl Drop for TempFile {
     }
 }
 
+/// `raise`'s failure once its escalate `id` was recorded and a later call
+/// failed, with what became of the escalate. A withdrawn one leaves nothing
+/// open, so after a timeout the question can be raised again; one that may
+/// still be open has its history read first.
+fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bool) -> Failure {
+    let mut f = Failure::koto(r)
+        .with("withdrawn", json!(withdrawn))
+        .with("id", json!(id));
+    let what = r.stopped.as_ref().unwrap_or(&f.message);
+    let done = if withdrawn {
+        "withdrawn"
+    } else {
+        "left in place and could not be withdrawn"
+    };
+    let next = match (&r.stopped, withdrawn) {
+        (None, _) => String::new(),
+        (Some(_), true) => format!(
+            ", so no question is open and running the command again is safe. {}",
+            koto::give_longer()
+        ),
+        (Some(_), false) => {
+            let sid = rec
+                .pointer("/decision/session/id")
+                .and_then(Value::as_str)
+                .unwrap_or("<session id>");
+            format!(
+                ": read its history (`koto decisions history {sid}/{id}`) first, and while it is open withdraw it (`shirabe question withdraw {sid}/{id} --in {in_} --reason <why>`) before raising the question again. {}",
+                koto::give_longer()
+            )
+        }
+    };
+    f.message = format!("{what}; the escalate {id} was {done}{next}");
+    f
+}
+
 fn withdraw(session: &str, id: &str, reason: &str) -> bool {
     let in_arg = format!("--in={session}");
     let reason_arg = format!("--reason={reason}");
@@ -1997,19 +2046,7 @@ fn record_question_with(
                     r.code
                 ),
             );
-            let mut f = Failure::koto(&r)
-                .with("withdrawn", json!(withdrawn))
-                .with("id", json!(id));
-            f.message = format!(
-                "{}; the escalate {id} was {}",
-                f.message,
-                if withdrawn {
-                    "withdrawn"
-                } else {
-                    "left in place and could not be withdrawn"
-                }
-            );
-            return Err(f);
+            return Err(cleaned_up(&r, &rec, in_, &id, withdrawn));
         }
     };
     let identity = written
@@ -2028,19 +2065,7 @@ fn record_question_with(
                 &id,
                 "reading the stored content back timed out, so the question was withdrawn",
             );
-            let mut f = Failure::koto(r)
-                .with("withdrawn", json!(withdrawn))
-                .with("id", json!(id));
-            f.message = format!(
-                "{}; the escalate {id} was {}",
-                f.message,
-                if withdrawn {
-                    "withdrawn"
-                } else {
-                    "left in place and could not be withdrawn"
-                }
-            );
-            return Err(f);
+            return Err(cleaned_up(r, &rec, in_, &id, withdrawn));
         }
     }
     if back.as_deref().ok() != Some(stored.as_slice()) {
@@ -2152,8 +2177,8 @@ struct Pending {
 /// How long the reads past the required ones may take together: the
 /// position, what is open below it, the provisional read, and the reads
 /// behind `answered` and `unseen`. Each of them is also held to
-/// `koto::CALL_TIMEOUT`. The required reads come first, each held to
-/// `koto::CALL_TIMEOUT` alone, so a listing takes the required reads plus at
+/// `koto::call_timeout`. The required reads come first, each held to
+/// `koto::call_timeout` alone, so a listing takes the required reads plus at
 /// most this.
 const LISTING_BUDGET: Duration = Duration::from_secs(20);
 
@@ -3258,7 +3283,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
 
     // The optional reads share one deadline: a part that is not read is
     // null with its own error, never an empty list.
-    let mut deadline = Instant::now() + LISTING_BUDGET;
+    let mut deadline = Instant::now() + koto::scaled(LISTING_BUDGET);
     // Without --in, the session resolved for the harness session.
     // --at is the position whatever --in names, so then no anchor is looked
     // up for it.
@@ -3781,7 +3806,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // presented and `listing` says the presentation is partial. A
         // combined read stopped at its cap presents nothing and says why in
         // `tree_error` and `tree_unread_words`. A read, so it opens nothing.
-        let mut deadline = Instant::now() + READ_BUDGET;
+        let mut deadline = Instant::now() + koto::scaled(READ_BUDGET);
         let listing = koto::by(deadline, || session::for_listing(a.in_.as_deref()))?;
         let here = listing.resolved.as_ref().map(|r| r.name.clone());
         let anchor = listing.resolved.and_then(|r| r.anchor);
@@ -4081,7 +4106,7 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
         identity: identity.to_string(),
         session: Some(item.session),
     };
-    prompt["about"] = about::notes(&[ask], Instant::now() + about::NOTE_BUDGET)
+    prompt["about"] = about::notes(&[ask], Instant::now() + about::note_budget())
         .remove(identity)
         .unwrap_or(Value::Null);
     Ok(prompt)
@@ -4298,7 +4323,7 @@ fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
 /// the asks the list is null, with the reason in the second value; an ask
 /// whose own read failed is counted there rather than passed over.
 fn recheck_asks(one: Option<&str>, in_: &str) -> (Value, Value) {
-    let deadline = Instant::now() + about::NOTE_BUDGET;
+    let deadline = Instant::now() + koto::scaled(about::NOTE_BUDGET);
     let recorded = match koto::by(deadline, || about::recorded(in_)) {
         Ok(v) => v,
         Err(r) => return (Value::Null, json!(untrusted::text(&r.error))),
@@ -4571,7 +4596,7 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
         call: a.call.clone().zip(a.position.map(|p| p as usize)),
         in_: a.in_.clone(),
     };
-    let deadline = Instant::now() + READ_BUDGET;
+    let deadline = Instant::now() + koto::scaled(READ_BUDGET);
     let ready = match koto::by(deadline, || answer_reads(a, &mut known)) {
         Ok(r) => r,
         Err(f) if f.exit == EXIT_KOTO_TIMEOUT => return Err(answer_owed(a, &known, &f)),
@@ -5162,6 +5187,9 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let rec = koto::run_input(&args, words);
     let rec = match rec {
         Ok(r) => r,
+        // Whether a stopped write landed isn't known, so nothing here says
+        // the answer wasn't recorded.
+        Err(r) if r.timed_out() => return Err(discarded(Failure::koto(&r), &resolved)),
         Err(r) if typed.is_some() => {
             // koto read the turn from the record and refused it: nothing was
             // written, and nothing is kept, since a typed reply is in the
