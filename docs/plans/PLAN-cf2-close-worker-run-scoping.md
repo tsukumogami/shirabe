@@ -825,8 +825,11 @@ Issue 10 is its first caller. Nothing reads the turn a second time later.
   that number. The decision holds the owner as decider, the pointer `unit:<topic>`, the
   typed text and the turn
 - [ ] It exits 9 and records nothing for a message another session sent, a wake-up, the
-  session's opening turn, a turn that names no unit or another one, and a number two rows
-  share. Each refusal says which it was
+  session's opening turn, a turn that names no unit or another one, a number two rows
+  share, and a turn no later than the unit's latest dispatch. Each refusal says which it was
+- [ ] The dispatch time is the one the off-path check uses today: the latest `dispatch`
+  evidence naming the unit in the log of the manager's run, which `--in` names, or that run's own
+  start for a carried unit, which has none there. When neither gives a time, the command exits 9, says so and records nothing
 - [ ] It uses the typed-turn check `answer --typed` uses, not a second reader of
   the harness record
 - [ ] `docs/guides/question-commands.md` describes the command and its exit codes, and
@@ -872,8 +875,9 @@ manager says exactly what is in the way. Covers
 - [ ] With no instruction, a unit whose worker is listed still doesn't close over an open
   pull request or unmerged work. When a read fails the unit stays open whoever asked, and
   the reply names the read
-- [ ] The reply to a closure names the unit and quotes the words it acted on, taken from
-  the reason the cited decision holds
+- [ ] The reply to a closure names the unit and quotes the words it acted on in full.
+  `unit-handled.sh` reads them from the reason of the cited decision itself, not from the
+  shortened copy in the facts `unit-prs.sh` writes, with a case for an instruction longer than that copy
 - [ ] When the dispatching session asks, the reply holds one `koto decisions record`
   command with the unit filled in. After that session runs it, one more prompt closes the
   unit and the record names that session

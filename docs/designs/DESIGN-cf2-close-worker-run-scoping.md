@@ -566,7 +566,8 @@ too.
 For the owner's instruction, `shirabe question` gains a verb, `ruling`. It
 uses the check `answer --typed` uses, that the session's latest turn is one
 the owner typed. It also requires that turn to name the unit, by its topic
-or by the number of its issue or pull request. It then records the judgment
+or by the number of its issue or pull request, and to be later than the
+unit's latest dispatch. It then records the judgment
 with the owner as decider and the turn as evidence.
 
 The off-path check today takes a decision from any session outside the
@@ -1003,8 +1004,8 @@ attempt is then on file. `--retire` asks for no entry of a row that has ended (b
 The owner's word about a unit stays in the old run too. If the unit wasn't closed on it before the rotation,
 a decision recorded there doesn't close it in the new one. The new run's log holds no
 dispatch of the unit, so the check on the decision's time uses the new run's start
-instead, as it does today, and the decision is older than that. The owner says it again, unless that turn is
-still the latest of the session that drives the new run and `ruling` can record it there. A unit already
+instead, as it does today, and the decision is older than that. `ruling` uses the same time and refuses
+the old turn too, so the owner says it again. A unit already
 closed needs nothing.
 
 A row of an earlier release has no such value. It has the key of its request leg in the manager's run
@@ -1662,7 +1663,12 @@ its record entry is first written, so one already delivered isn't sent again.
 exit 9 unless the session's latest turn is one the owner typed after the
 opening turn, and that turn
 names the unit, as a whole word: its topic, the URL of its issue or pull
-request, or `#<n>` when that number matches one row only. Each refusal says
+request, or `#<n>` when that number matches one row only. The turn also has to
+be later than the unit's latest dispatch, so the turn that asked for the work
+can't close it. That time comes from where the off-path check takes it today:
+the latest `dispatch` evidence naming the unit in the log of the manager's run, which `--in` names, or that
+run's own start for a carried unit, which has none there. When neither gives
+a time, `ruling` refuses. Each refusal says
 which of these failed. One turn can close the units it names and no other. When it
 names none, the manager's reply says how to name it. Otherwise it records a
 settled judgment with `--by person:owner`, `--surface terminal`,
@@ -1690,8 +1696,9 @@ closes nothing. An instruction that a unit landed needs no citation: the
 manager submits the off-path event with `claim: landed`, and GitHub decides.
 `reply` reads `coord/off_path_facts.json` and prints the
 answer the manager gives whoever asked. For a unit closed as handled it says
-so, naming the unit, what was left open, and quoting the words it acted on, taken from the reason the cited
-decision holds, which `ruling` fills with the typed text. For a unit that turned out to have landed
+so, naming the unit, what was left open, and quoting the words it acted on. It reads those from the reason of the cited
+decision itself, which `ruling` fills with the typed text, and quotes them in full. The facts
+`unit-prs.sh` writes hold a shortened copy, which the reply doesn't use. For a unit that turned out to have landed
 it says that, and names what is left open. For a refusal it
 appends `Instruction waits: <unit>; from <owner or session>; <what is
 missing>` and prints each missing thing with what to do about it. For
@@ -1900,12 +1907,12 @@ record. A result that claims work keeps the hold.
 **Mistaking someone's message for the owner's word.** `ruling` takes only a
 turn the owner typed after the session's opening turn, so a dispatch
 brief, a wake-up or another session's message never passes. The turn has to
-name the unit, so a "yes" typed about something else closes nothing. A
-decision that names a person and carries no typed turn is refused. A
+name the unit, so a "yes" typed about something else closes nothing. It also
+has to be later than the unit's latest dispatch, so the turn that asked for
+the work is never taken for one that ends it. A decision that names a person and carries no typed turn is refused. A
 session's own decision counts only from the dispatcher or the run that took
 over from it. Whether the words ask for a closure ("handled elsewhere") or not ("don't close it
-yet") is the manager's reading, and no script can settle it. That includes
-the turn that asked for the work, when it is still the latest one. The entry
+yet") is the manager's reading, and no script can settle it. The entry
 quotes the words, and the reply quotes them back with the unit it closed, so
 the owner sees a wrong reading at once. A unit closed by mistake keeps
 everything it has on GitHub, the report names what was left open, and a live
@@ -1915,7 +1922,8 @@ instance, which the pass never overrides.
 
 **Text from outside in the record and reports.** niwa's reasons, hook
 messages, koto's errors and the owner's words are quoted. They pass through
-the existing cleaning helpers (control characters removed, length cut),
+the existing cleaning helpers (control characters removed, length cut, except
+that the reply to a closure keeps the owner's words whole),
 travel in files or standard input and never on a command line, and are
 printed as data. A report item or an instruction may repeat a path or a
 branch name from the instance. Reports go only to the escalation target. A
