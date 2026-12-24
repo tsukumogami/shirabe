@@ -2,14 +2,14 @@
 name: scope
 version: "1.0"
 description: >
-  Tactical-chain orchestrator for /scope. Forty-four states across five phases:
+  Tactical-chain orchestrator for /scope. Forty-five states across five phases:
   setup (intake, the branch check, resume routing and its five ladder
   prompts, setup), discovery and the chain proposal, four hop states, the
   shared fold state, the check_exit marker a document gate's named exit
   passes through, and the hop selector a resume enters the chain through,
   decide_first and the waiting_record state behind it, six exit states,
   three publish states, three cleanup states, the two intent shortcuts and
-  the record state behind one of them, and nine terminals, each declaring
+  the record state behind one of them, and ten terminals, each declaring
   its result. Each hop delivers its own directive on
   entry and carries a command gate that decides completion from the artifact
   tree through skills/scope/scripts/hop-complete.sh; the full-run exit re-runs
@@ -35,8 +35,9 @@ description: >
   `hop_select` route on non-overridable gates alone, because where a run
   resumes is read from the tree, never asserted. `branch_check` advances on
   its gate alone on the passing path and asks for evidence only when the gate
-  fails. `check_exit` has one unconditional transition on purpose: it is a
-  marker the run passes through on the way to `exit_abandonment`.
+  fails. `check_exit` has one transition that waits on nothing on purpose: it
+  is a marker the run passes through on the way to `exit_abandonment`. Its
+  condition, UNIT_ENDED unset, always holds.
 
   Every terminal declares a `result:` map, and every edge into one assigns
   `outcome` (and `step` on the error edges) as a literal through
@@ -1605,8 +1606,8 @@ states:
 
   check_exit:
     # phase: 2
-    # The marker state of a document gate's named exit. Its one transition is
-    # unconditional, so koto passes through it on entry: the state_entered
+    # The marker state of a document gate's named exit. Its one way on asks
+    # only that UNIT_ENDED is unset, so koto passes through it on entry: the state_entered
     # record it leaves is what tells a check exit apart from a bail, and the
     # run ends at the abandonment exit with its committed documents kept.
     transitions:

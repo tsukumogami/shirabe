@@ -15,6 +15,7 @@ skills/deliver/koto-templates/deliver.md	open_request	not-waiting
 skills/deliver/koto-templates/deliver.md	scope_absent	not-waiting			
 skills/deliver/koto-templates/deliver.md	scope_run	marked	[{"kind":"session","sessions":["scope-{{TOPIC}}"]}]		
 skills/deliver/koto-templates/deliver.md	scoped_check	not-waiting			
+skills/deliver/koto-templates/deliver.md	unit_ended	not-waiting			
 skills/execute/koto-templates/execute.md	ci_monitor	not-waiting			
 skills/execute/koto-templates/execute.md	claim_check	not-waiting			
 skills/execute/koto-templates/execute.md	decide_first	not-waiting			
@@ -39,6 +40,7 @@ skills/execute/koto-templates/execute.md	pr_finalization	not-waiting
 skills/execute/koto-templates/execute.md	ready_awaiting_merge	listed		terminal	
 skills/execute/koto-templates/execute.md	settled_branch_record	not-waiting			
 skills/execute/koto-templates/execute.md	spawn_and_await	marked	[{"kind":"session","children":true}]		
+skills/execute/koto-templates/execute.md	unit_ended	not-waiting			
 skills/execute/koto-templates/execute.md	waiting_record	not-waiting			
 skills/execute/koto-templates/execute.md	worktree_discipline_check	not-waiting			
 skills/execute/koto-templates/execute.md	worktree_sync	not-waiting			
@@ -52,6 +54,7 @@ skills/execute/koto-templates/execute-coordinated.md	done_error	not-waiting
 skills/execute/koto-templates/execute-coordinated.md	merged	not-waiting			
 skills/execute/koto-templates/execute-coordinated.md	paused_awaiting_merges	listed		terminal	
 skills/execute/koto-templates/execute-coordinated.md	ready_awaiting_merge	listed		terminal	
+skills/execute/koto-templates/execute-coordinated.md	unit_ended	not-waiting			
 skills/work-on/koto-templates/work-on.md	analysis	not-waiting			
 skills/work-on/koto-templates/work-on.md	cascade_entry	not-waiting			
 skills/work-on/koto-templates/work-on.md	cascade_run	not-waiting			
@@ -106,6 +109,7 @@ skills/work-on/koto-templates/work-on.md	staleness_check	not-waiting
 skills/work-on/koto-templates/work-on.md	take_issue	not-waiting			
 skills/work-on/koto-templates/work-on.md	take_issue_write	not-waiting			
 skills/work-on/koto-templates/work-on.md	task_validation	not-waiting			
+skills/work-on/koto-templates/work-on.md	unit_ended	not-waiting			
 skills/work-on/koto-templates/work-on.md	validation_exit	not-waiting			
 skills/work-on/koto-templates/work-on.md	verification	not-waiting			
 skills/work-on/koto-templates/work-on.md	verification_deferred	not-waiting			
@@ -156,6 +160,7 @@ skills/scope/koto-templates/scope.md	resume_malformed	marked	[{"kind":"next-inst
 skills/scope/koto-templates/scope.md	resume_route	not-waiting			
 skills/scope/koto-templates/scope.md	resume_stale	marked	[{"kind":"next-instruction"}]		
 skills/scope/koto-templates/scope.md	setup	not-waiting			
+skills/scope/koto-templates/scope.md	unit_ended	not-waiting			
 skills/scope/koto-templates/scope.md	waiting_record	not-waiting			
 koto-templates/skill-session.md	abandoned	not-waiting			
 koto-templates/skill-session.md	done	not-waiting			

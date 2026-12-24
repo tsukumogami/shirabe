@@ -7,8 +7,8 @@
 # Do not restore a carve-out for a tick that looks non-terminal. An earlier
 # version of this note had one, reasoning that spawn_and_await routes only to
 # pr_finalization or escalate. A tick does not stop at the state it routes to:
-# escalate declares required evidence and still exits unconditionally to
-# done_blocked, so needs_attention chains straight there. koto keeps
+# escalate declares required evidence and still exits without it, since its
+# edge to done_blocked asks only that UNIT_ENDED is unset, so needs_attention chains straight there. koto keeps
 # done_blocked, a failure terminal, without the flag, but the same chaining can
 # land a tick on a success terminal that it would dispose of.
 #
@@ -680,8 +680,9 @@ states:
             is_set: true
 
   escalate_upstream_drift:
-    # The accepts block is vestigial: koto today chains through a state whose
-    # transitions are all unconditional (tsukumogami/koto#202), so nothing here
+    # The accepts block is vestigial: koto today chains through a state with an
+    # edge no evidence is needed for (tsukumogami/koto#202), and the edge to
+    # done_blocked asks only that UNIT_ENDED is unset, so nothing here
     # is ever submitted. If that changes, this state would stop for evidence
     # it no longer uses; drop the block then, or first
     # (scripts/check-template-directives.allow).
@@ -1571,8 +1572,9 @@ states:
             is_set: true
 
   escalate_dirty_merge_state:
-    # The accepts block is vestigial: koto today chains through a state whose
-    # transitions are all unconditional (tsukumogami/koto#202), so nothing here
+    # The accepts block is vestigial: koto today chains through a state with an
+    # edge no evidence is needed for (tsukumogami/koto#202), and the edge to
+    # done_blocked asks only that UNIT_ENDED is unset, so nothing here
     # is ever submitted. If that changes, this state would stop for evidence
     # it no longer uses; drop the block then, or first
     # (scripts/check-template-directives.allow).
@@ -2113,8 +2115,9 @@ states:
             is_set: true
 
   escalate:
-    # The accepts block is vestigial: koto today chains through a state whose
-    # transitions are all unconditional (tsukumogami/koto#202), so nothing here
+    # The accepts block is vestigial: koto today chains through a state with an
+    # edge no evidence is needed for (tsukumogami/koto#202), and the edge to
+    # done_blocked asks only that UNIT_ENDED is unset, so nothing here
     # is ever submitted. If that changes, this state would stop for evidence
     # it no longer uses; drop the block then, or first
     # (scripts/check-template-directives.allow).
