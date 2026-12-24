@@ -418,7 +418,14 @@
 #   Interrupted by SIGINT or SIGTERM, it stops the running unit and
 #   everything the unit started, removes the throwaway directory, gives its
 #   slot back, writes no record, and exits with the shell's status for the
-#   signal, 130 or 143.
+#   signal, 130 or 143. First it says on stderr which unit it stopped, and
+#   whether that unit's output already showed a failure, with the lines.
+#
+# What run-verification.sh reads from a stopped run's log:
+#   The `local-ci: running <unit>` line, the unit's result line, the two
+#   `local-ci: stopped while running <unit>: ...` lines, the drift check's
+#   finding line, and the `--- <unit>: ...` lines around quoted output, which
+#   it passes over. Its unit_stood and drift_found change with them.
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
@@ -624,10 +631,55 @@ cleanup() {
     fi
     lci_slot_release
 }
+# The unit running now and its log, empty between units, and whether
+# report_cut_off has said the unit had failed. One unit runs at a time; a
+# runner that started several would have to keep these for each of them.
+CUT_OFF_UNIT=""
+CUT_OFF_LOG=""
+CUT_OFF_FAILED=0
+# report_cut_off [late]: when the running unit's output has a failure line, say
+# so and print the lines, once. With `late`, once the unit has had its TERM,
+# only a suite runner's own report of a suite that `had failed before the stop`
+# counts (scripts/lib/suite-run.sh): any other failure line that came since may
+# be the stop's own doing. The unit's log goes with the throwaway directory
+# and a stopped run writes no record, so this report is all that is left of
+# it; run-verification.sh reads the `stopped while running` line.
+report_cut_off() {
+    local lines
+    [ -n "$CUT_OFF_UNIT" ] && [ "$CUT_OFF_FAILED" -eq 0 ] || return 0
+    if [ "${1:-}" = late ]; then
+        LC_ALL=C grep -qaE "$VL_FAILED_BEFORE_STOP_RE" "$CUT_OFF_LOG" 2>/dev/null || return 0
+    fi
+    lines=$(vl_failure_lines "$CUT_OFF_LOG")
+    [ -n "$lines" ] || return 0
+    CUT_OFF_FAILED=1
+    {
+        echo "local-ci: stopped while running $CUT_OFF_UNIT: its output already shows a failure"
+        echo "--- $CUT_OFF_UNIT: its failure lines"
+        printf '%s\n' "$lines"
+        echo "--- $CUT_OFF_UNIT: end of output"
+    } >&2
+}
+report_cut_off_late() { report_cut_off late; }
+# quote_tail <unit> <what> <log>: the last lines of a unit's log, between the
+# two lines run-verification.sh passes over. A unit stopped mid-line leaves no
+# final newline, and the end line has to start its own line.
+quote_tail() {
+    echo "--- $1: the last $FAILED_LOG_LINES lines $2"
+    tail -n "$FAILED_LOG_LINES" "$3"
+    if [ -s "$3" ] && [ "$(tail -c 1 "$3" | wc -l)" -eq 0 ]; then echo; fi
+    echo "--- $1: end of output"
+}
 interrupted() {
     # The unit has its own process group, so the signal that reached this
-    # shell never reached it.
-    verification_exec_stop
+    # shell never reached it. Its log is read before the unit is stopped and
+    # again as it stops, since a suite runner prints its running suites'
+    # failures only then.
+    report_cut_off
+    if [ -n "$CUT_OFF_UNIT" ] && [ "$CUT_OFF_FAILED" -eq 0 ]; then
+        echo "local-ci: stopped while running $CUT_OFF_UNIT: its output shows no failure so far" >&2
+    fi
+    verification_exec_stop report_cut_off_late
     container_stop
     echo "local-ci: interrupted" >&2
     exit "$1"
@@ -1684,16 +1736,15 @@ run_unit() {
         CONTAINER=""
         SETUP_STATE="its setup failed, so the unit was not started: $setup_shown ($reason)"
         not_run "$shown" "$class" "$SETUP_STATE"
-        {
-            echo "--- $shown: the last $FAILED_LOG_LINES lines its setup printed"
-            tail -n "$FAILED_LOG_LINES" "$setup_log"
-            echo "--- $shown: end of output"
-        } >&2
+        quote_tail "$shown" "its setup printed" "$setup_log" >&2
         return
     done
     SETUP_STATE=ok
 
     echo "local-ci: running $shown" >&2
+    CUT_OFF_UNIT=$shown CUT_OFF_LOG=$log
+    # The unit stays the one running until its result line is out, so a stop in
+    # between still reports a failure its output shows.
     unit_exec "$limit" "$maxp" "$log" "$image" "${cmd[@]}" "${argv[@]}"
     CONTAINER=""
     if [ "$VL_TIMED_OUT" = true ]; then
@@ -1705,15 +1756,13 @@ run_unit() {
     else
         PASSED=$((PASSED + 1))
         unit_line "$shown" "$class" passed "$VL_DURATION_SECS" ""
+        CUT_OFF_UNIT=""
         return
     fi
     FAILED=$((FAILED + 1))
     unit_line "$shown" "$class" failed "$VL_DURATION_SECS" "$reason"
-    {
-        echo "--- $shown: the last $FAILED_LOG_LINES lines of its output"
-        tail -n "$FAILED_LOG_LINES" "$log"
-        echo "--- $shown: end of output"
-    } >&2
+    CUT_OFF_UNIT=""
+    quote_tail "$shown" "of its output" "$log" >&2
 }
 
 # not_covered <shown id> <class> <reason>

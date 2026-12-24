@@ -1210,7 +1210,7 @@ mod tests {
         let turn = call_turn_in(&path, "c");
         let _ = std::fs::remove_file(&path);
         assert_eq!(turn.origin, question_guard::Origin::Unknown);
-        let missing = std::env::temp_dir().join("shirabe-turns-missing.jsonl");
+        let missing = path.with_extension("missing");
         for turn in [turn, call_turn_in(&missing, "c"), latest_turn_in(&missing)] {
             assert!(!person_can_answer(
                 &turn,
