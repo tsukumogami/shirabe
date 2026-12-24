@@ -17,8 +17,10 @@
 #          written by verification-route.sh --record) whose head is not this
 #          HEAD is removed (`koto context remove`), so a record left from an
 #          earlier head never changes what a run at this head does. A key at
-#          this head is kept. koto failing is exit 2; koto not on PATH skips
-#          the step, since no key can exist without koto to hold it.
+#          this head is kept while the result it was written for stands, and
+#          removed when a new run replaces that result. koto failing is exit 2;
+#          koto not on PATH skips the step, since no key can exist without koto
+#          to hold it.
 #       1. Resolve HEAD and the merge-base of HEAD and the default branch. With
 #          koto on PATH, take the head's lock and, holding it, read the context
 #          key `verification_rerun_request` (its text is the reason for a
@@ -109,11 +111,11 @@
 #          "log": "attempts/<n>/<index>-<name>.log", or null for any other
 #          path}]}
 #
-#       `exit` is the gate exit the result came through, worked out from its
+#       `exit` says whether a command failed in the result, worked out from its
 #       records the way check-verification.sh ranks them
 #       (verification-eligibility.sh's verification_gate_exit): 1 when a
 #       command failed, beside a timed-out one or not, and 5 for a timeout
-#       with nothing failed, held at the timed-out hold.
+#       with nothing failed, whatever was skipped beside it.
 #   --hold --session <s> [--at-most <secs>] [--base-ref <ref>]
 #       Wait while a supervisor of this head is running, then exit 0. Without
 #       --at-most this is the action's form, and it waits
@@ -292,7 +294,8 @@
 #       local with `zero_checks` recorded, an `entry_point`, or a placement
 #       with a `declared` twin it wasn't left to (3 instead when that plan was
 #       made for another head: what it decided never saw this one; 0 when the
-#       result at this head skipped a sign-off check, which then ran nowhere;
+#       result at this head has a check that was skipped or timed out, which
+#       then passed nowhere;
 #       3 when a local plan has no result at this head); anything
 #       else exits 0 unread, a run whose map keeps its checks here among them. It reads the pull request for the branch
 #       (`gh pr list --head`) and its checks (pr-checks.sh --json bucket).
@@ -482,7 +485,7 @@
 #       told to be                                         the run goes on
 #     the same, but the plan was made for another head     back, to plan again
 #     the same, but there is no result at this head        back, to run here
-#     the same, but a sign-off check was skipped here      the run waits
+#     the same, but a check was skipped or timed out here  the run waits
 #     any other local plan: the map keeps the checks here,
 #     no row names a job, a path class, a twin gone        the run waits
 #   A map that doesn't parse ends the run at verification, so it never asks.
@@ -494,7 +497,8 @@
 # one folder per attempt, attempts/<n>/, numbered from 1, holding that
 # attempt's command logs (<index>-<id>.log, mode 0600, the id with every
 # character outside [A-Za-z0-9._-] replaced) and, once archived, its
-# result.json and run.json. A run.json from before attempt folders, with no
+# result.json and run.json, and units.json, the note of what the local runner
+# answered (below). A run.json from before attempt folders, with no
 # "attempt", keeps its command logs in the head directory itself. result.json
 # is written atomically:
 #
@@ -507,6 +511,18 @@
 #
 # `carried_from` ({session, head}) is on a carried record only. `local_ci` is
 # on a coverage unit's record only (below).
+#
+# The note, attempts/<n>/units.json, outlives a supervisor that is killed, or
+# whose result is moved aside, so a later attempt that skips a check can tell
+# whether this one ran it (verification-eligibility.sh's
+# verification_held_skips reads it for a folder with no result.json). It is
+# {"head", "merge_base", "state", "commands": [the coverage units' records]},
+# `state` one of: waiting, written by --start, when nothing has run; running,
+# from before the runner's call until it has answered; answered. While it says
+# running, local-ci.log beside it is what the runner had said so far. A unit
+# with no record in an answered note went to the working tree, was carried, was
+# placed on a hosted job, or was never reached, so the note doesn't say how it
+# ended.
 #
 # The plan log. The koto session ends and takes verification_plan with it, so
 # each record --plan writes is also appended, as one JSON line, to a file per
@@ -1314,8 +1330,8 @@ archive_attempt() {
     if [ "$mode" = normal ]; then
         k=$((at + 1))
         status=$(jq -r .status "$RESULT")
-        # The gate exit the result came through: 1 beside any failed command, 5
-        # for a timed-out check with nothing failed, held at the timed-out hold.
+        # 1 beside any failed command, 5 for a timed-out check with nothing
+        # failed (verification_gate_exit).
         gexit=$(verification_gate_exit "$RESULT") \
             || { archive_refuse "could not build the ledger line"; return 1; }
         # Command ids get the reason's cleaning. A log path is kept only in the
@@ -1507,61 +1523,6 @@ progress_of() {
           end'
 }
 
-# unit_stood <id>: how a coverage unit stood when the local runner was stopped,
-# from LCI_LOG: failed, cut_off, unread (cut off, with no word from the runner
-# on its output), passed or not_started. The runner prints
-# `local-ci: running <unit>` as it starts a unit, the unit's result line as it
-# ends, and when it is stopped `local-ci: stopped while running <unit>: ...`,
-# where <unit> is the id, with @<platform> for a per-platform one. The output
-# of a unit it quotes, between `--- <unit>: ...` lines, is passed over, so
-# nothing a unit prints reads as a result; its last line is looked for at the
-# end of a line, since output with no final newline runs into it. A
-# per-platform unit with a leg that was not run hasn't passed.
-unit_stood() {
-    LC_ALL=C awk -v id="$1" '
-        function ours(s) { if (s == id) return 1; sub(/@[^@]*$/, "", s); return s == id }
-        quoted != "" {
-            if (length($0) >= length(quoted) && substr($0, length($0) - length(quoted) + 1) == quoted) quoted = ""
-            next
-        }
-        /^--- .*: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/ {
-            quoted = $0
-            sub(/: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/, "", quoted)
-            quoted = quoted ": end of output"
-            next
-        }
-        /^local-ci: running / { if (ours(substr($0, 19))) running = 1; next }
-        /^local-ci: stopped while running .*: its output already shows a failure$/ {
-            s = substr($0, 33)
-            sub(/: its output already shows a failure$/, "", s)
-            if (ours(s)) failed = 1
-            next
-        }
-        /^local-ci: stopped while running .*: its output shows no failure so far$/ { told = 1; next }
-        $1 == "unit" && ours($2) {
-            running = 0
-            if ($4 == "failed") failed = 1
-            if ($4 == "passed") passed = 1
-            if ($4 == "not-run") missed = 1
-        }
-        END {
-            print failed ? "failed" : running ? (told ? "cut_off" : "unread") \
-                : passed && !missed ? "passed" : "not_started"
-        }' "$LCI_LOG"
-}
-
-# drift_found: 0 when the runner's drift check, which it makes before it starts
-# any unit, had a finding. It fails every unit of a run that ends with no unit
-# failed (exit 17), so it fails every unit of a stopped one, whose other units
-# nobody saw end. A unit whose definition the commit changes (exit 16) isn't
-# read here: the runner never starts it, and its record says so.
-drift_found() {
-    LC_ALL=C awk '
-        /^local-ci: running / { exit }
-        /^local-ci: drift check: [0-9]+ finding\(s\): / { found = 1; exit }
-        END { exit !found }' "$LCI_LOG"
-}
-
 # unit_record <index> <outcome> <exit status> <local_ci json> [<progress json>]:
 # one coverage unit's record, from the runner's run (see the header), written to
 # <dir>/.unit-<index>.json for the loop to take in order. Reads RUN, the
@@ -1577,13 +1538,28 @@ unit_record() {
            + (if $progress == null then {} else {progress: $progress} end)' > "$SUP_DIR/.unit-$1.json"
 }
 
+# unit_note <state>: replace this attempt's note (units.json, see the header)
+# with <state> and the unit records there are now. A note that can't be written
+# is removed, since an older one would claim less than has run.
+unit_note() {
+    local f tmp
+    [ "$SUP_NOTE" ] || return 0
+    tmp="$SUP_NOTE.new"
+    (umask 077 && for f in "$SUP_DIR"/.unit-*.json; do
+        [ ! -f "$f" ] || cat "$f"
+    done | jq -cs --arg head "$HEAD_SHA" --arg mb "$MB" --arg state "$1" \
+        '{head: $head, merge_base: $mb, state: $state, commands: .}' > "$tmp") \
+        && mv -f "$tmp" "$SUP_NOTE" && return 0
+    echo "run-verification: could not write $SUP_NOTE" >&2
+    rm -f "$tmp" "$SUP_NOTE"
+}
+
 # run_units <logdir>: run every coverage unit of run.json (an invocation with
 # `unit: true` and no `carried`) through the local runner, in one call, and
 # leave each unit's record, or its fallback reason in .unit-<index>.fallback,
 # for the loop (see the header). Uses the supervisor's sup_start and budget.
 run_units() {
     local logdir=$1 idx i id runner rc rec lcirec unit outcome reason left maxp mp args ustatus stood
-    rm -f "$SUP_DIR"/.unit-*
     idx=$(jq -r '.invocations | to_entries[] | select(.value.unit == true and .value.carried == null) | .key' "$RUN")
     [ -n "$idx" ] || return 0
     runner=${SHIRABE_LOCAL_CI_RUNNER:-$LIB_DIR/../../../scripts/local-ci.sh}
@@ -1630,7 +1606,7 @@ EOF
         if [ "$VL_TIMED_OUT" = true ]; then
             while IFS= read -r i; do
                 id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
-                stood=$(unit_stood "$id")
+                stood=$(unit_stood "$id" "$LCI_LOG")
                 outcome=timed-out-limit
                 case "$stood" in
                     failed) outcome=failed; reason="its log shows this unit had failed" ;;
@@ -1641,7 +1617,7 @@ EOF
                         stood=cut_off ;;
                     *) reason="it had not started this unit, or not all of it" ;;
                 esac
-                if [ "$stood" != failed ] && drift_found; then
+                if [ "$stood" != failed ] && drift_found "$LCI_LOG"; then
                     outcome=failed
                     reason="its drift check found the hosted workflows and the map disagree, and $reason"
                 fi
@@ -1756,16 +1732,28 @@ supervise() {
     SUP_DIR=$dir
     SUP_ENTRIES="$dir/.entries"
     SUP_WRITTEN=0
+    SUP_NOTE=""
     : > "$SUP_ENTRIES"
+    # What a killed supervisor left is an earlier attempt's, never this one's.
+    rm -f "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
 
     # Whatever stops the supervisor, a result gets written, so the verdict
     # never waits on a supervisor that is gone.
     finish() {
+        local f
         [ "$SUP_WRITTEN" -eq 1 ] && return 0
+        # A coverage unit the runner answered for keeps its record, though the
+        # loop hadn't reached it: a failure left out would be lost. A record
+        # cut short by the signal is left out, and the note then says running.
+        for f in "$SUP_DIR"/.unit-*.json; do
+            [ -f "$f" ] && jq -c --slurpfile have "$SUP_ENTRIES" \
+                '(.check // .id) as $c | select(any($have[]; (.check // .id) == $c) | not)' "$f" >> "$SUP_ENTRIES.units"
+        done
+        [ ! -f "$SUP_ENTRIES.units" ] || cat "$SUP_ENTRIES.units" >> "$SUP_ENTRIES"
         write_result "$RESULT" "$(jq -cs --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" --arg fin "$(now_iso)" \
             '{schema: $schema, head: $head, merge_base: $mb, status: "supervisor-error",
               detail: "the supervisor stopped before every command ran", finished_at: $fin, commands: .}' "$SUP_ENTRIES")"
-        rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_DIR"/.unit-*
+        rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
     }
     trap finish EXIT
     # A signal that stops the supervisor stops the running command too. The
@@ -1794,6 +1782,7 @@ supervise() {
             if [ ! -d "$logdir" ]; then
                 (umask 077 && mkdir -p "$logdir") || { echo "could not create $logdir" >&2; exit 1; }
             fi
+            SUP_NOTE="$logdir/units.json"
             ;;
     esac
     budget=$(jq -r ".budget_secs // $BUDGET_SECS" "$RUN")
@@ -1825,7 +1814,9 @@ supervise() {
     fi
     # The coverage units, all in one call of the local runner, before the
     # commands that run here.
+    unit_note running
     run_units "$logdir"
+    unit_note answered
     n=$(jq '.invocations | length' "$RUN")
     i=0
     while [ "$i" -lt "$n" ]; do
@@ -3055,11 +3046,13 @@ if [ "$MODE" = --zero-checks ]; then
         [ "$PLANNED" = "$HEAD_SHA" ] || ROUTE=3
         # A local plan is the record only with a result to show for it.
         [ "$RES" = none ] || [ -f "$RESULT" ] || ROUTE=3
-        # A sign-off check this host couldn't run was skipped, and with no
-        # hosted checks nothing else ran it either.
+        # A check that was skipped here (a sign-off this host couldn't make)
+        # or timed out and was left to its hosted job: with no hosted checks
+        # nothing else ran it either. Exit 0 also leaves ci_monitor's evidence
+        # edges open, the only way out for a hosted record that can't settle.
         if [ "$ROUTE" -eq 5 ] && [ -f "$RESULT" ] \
-            && ! jq -e 'all(.commands[]?; .outcome != "skipped-no-signoff")' "$RESULT" >/dev/null; then
-            echo "run-verification: a sign-off check was skipped on this host and $HEAD_SHA has no hosted checks, so nothing ran it (or $RESULT can't be read); the run waits" >&2
+            && ! jq -e 'all(.commands[]?; .outcome == "passed" or .outcome == "carried")' "$RESULT" >/dev/null; then
+            echo "run-verification: a check was skipped or didn't pass on this host and $HEAD_SHA has no hosted checks, so nothing passed it (or $RESULT can't be read); the run waits" >&2
             exit 0
         fi
     fi
@@ -3588,6 +3581,25 @@ drop_stale_record() {
 }
 drop_stale_record
 
+# drop_spent_record: a hosted_of_record key at this head was written for the
+# result this start replaces. It can never be valid for the new one (its
+# taken_at is before that finishes), so once the new run passes, ci_monitor
+# would send it back here for good. A new result that needs the route takes it
+# again. 1 when koto fails.
+drop_spent_record() {
+    local rc
+    command -v koto >/dev/null 2>&1 || return 0
+    koto context exists "$SESSION" hosted_of_record
+    rc=$?
+    case "$rc" in
+        0) ;;
+        1) return 0 ;;
+        *) return 1 ;;
+    esac
+    koto context remove "$SESSION" hosted_of_record || return 1
+    echo "run-verification: removed the hosted_of_record key: the result it was recorded for at $HEAD_SHA is replaced by a new run. If the pull request was opened as a draft for it, mark it ready once that run passes" >&2
+}
+
 (umask 077 && mkdir -p "$HEAD_DIR") || die "could not create $HEAD_DIR"
 touch "$HEAD_DIR"
 prune
@@ -3793,6 +3805,8 @@ if [ -f "$RESULT" ] && result_stands; then
     start_settled
 fi
 
+drop_spent_record || { held_abort; die "could not remove the hosted_of_record key of $SESSION"; }
+
 # This run's attempt folder: the next free number, created here under the
 # lock, so two starts can't share one.
 if [ -L "$HEAD_DIR/attempts" ]; then
@@ -3801,6 +3815,11 @@ fi
 ATTEMPT=$(next_attempt)
 (umask 077 && mkdir -p "$HEAD_DIR/attempts" && mkdir "$HEAD_DIR/attempts/$ATTEMPT") \
     || { held_abort; die "could not create $HEAD_DIR/attempts/$ATTEMPT"; }
+
+# Until the supervisor's first command, the note says nothing has run.
+(umask 077 && jq -cn --arg head "$HEAD_SHA" --arg mb "$MB" \
+    '{head: $head, merge_base: $mb, state: "waiting", commands: []}' > "$HEAD_DIR/attempts/$ATTEMPT/units.json") \
+    || { held_abort; die "could not write $HEAD_DIR/attempts/$ATTEMPT/units.json"; }
 
 # The invocations are the selection's after step 5b, a fix round's carried
 # records included.

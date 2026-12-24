@@ -46,7 +46,7 @@
 #     after zero_checks, from the repository's own entry point, or with a row
 #     whose named job it couldn't be left to (3 instead when that plan was made
 #     for another head, or a local one has no result at this head; 0 when a
-#     sign-off check was skipped here), and 0 otherwise.
+#     check was skipped or timed out here), and 0 otherwise.
 #
 # Usage: verification-nomap_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -669,7 +669,7 @@ eq "a named job, its check passed here: exit 5" 5 "$RC"
 stored here-left-out skipped-no-signoff
 mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "a named job, a sign-off check skipped here: exit 0, it waits" 0 "$RC"
-has "a skipped sign-off check: stderr says nothing ran it" "a sign-off check was skipped on this host" "$ERR"
+has "a skipped sign-off check: stderr says nothing passed it" "a check was skipped or didn't pass on this host" "$ERR"
 change src/f.txt
 mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
@@ -686,6 +686,17 @@ eq "after zero_checks, a sign-off check that passed here: exit 5" 5 "$RC"
 stored here-signoff skipped-no-signoff
 mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "after zero_checks, a sign-off check skipped here: exit 0, it waits" 0 "$RC"
+# Timed out here and left to its hosted job, which never came: exit 5 would
+# leave ci_monitor no edge, since the hosted record can't settle.
+for out in timed-out-limit timed-out-inside; do
+    stored here-signoff "$out"
+    mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+    eq "after zero_checks, a check that ended $out here: exit 0, it waits" 0 "$RC"
+    has "after zero_checks, $out: stderr says nothing passed it" "nothing passed it" "$ERR"
+done
+stored here-signoff carried
+mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "after zero_checks, a carried check: exit 5" 5 "$RC"
 here_repo here-gone "$JOB"
 echo gone > "$KOTO_STUB_STORE/here-gone/verification_twin_gone"
 plan here-gone
