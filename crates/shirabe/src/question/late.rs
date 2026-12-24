@@ -17,16 +17,19 @@
 //! | An entry with no `type` | doubt: `Record` |
 //! | An assistant entry showing the same question again, unless a permission rule stopped the prompt | doubt: `AskedAgain` |
 //! | Any other assistant entry | passes |
-//! | A compaction's summary | passes |
+//! | A compaction's summary | passes; the words the owner gave to focus it are shown |
 //! | A row a hook wrote | passes |
 //! | A tool call turned down with words | shown |
-//! | A turned-down call whose words are missing | doubt: `Origin` |
+//! | One that says it holds a person's words, and not which | doubt: `Origin` |
+//! | A tool call the owner approved when asked, with its result: the record doesn't say whether they added words | shown |
+//! | An edit the owner changed before accepting it, or a plan they approved or that carries their feedback | shown |
+//! | Text beside a tool's result | shown |
 //! | The answers to another prompt: options picked | passes |
-//! | The answers to another prompt: words the owner typed, or answers the record doesn't break down | shown |
+//! | The answers to another prompt: words the owner typed instead of or beside a pick, or answers the record doesn't break down | shown |
 //! | A prompt whose labels all say another session, a notice, a scheduled wake-up, the system or an auto-continuation | passes |
 //! | A prompt whose labels all say a person | shown |
 //! | A prompt with any other label, or labels that disagree | doubt: `Origin` |
-//! | Tool results only, no label | passes |
+//! | Any other tool result, no label | passes |
 //! | No label, written by the harness: `isMeta`, `rowSource: harness`, or the interruption marker | passes |
 //! | No label, a `/` or `!` command the owner ran, or its output | shown |
 //! | No label, anything else | doubt: `Origin` |
@@ -34,7 +37,7 @@
 //! | One from another session, a notice, a hook or an auto-continuation | passes |
 //! | One with no sender or another | doubt: `Origin` |
 //! | `system`/`local_command`: a command and its output | shown |
-//! | `system`/`informational` about a `UserPromptSubmit` hook, which can hold a prompt it blocked | shown |
+//! | `system`/`informational` about a hook on the owner's prompt, which can hold a prompt it blocked | shown |
 //! | Any other type in [`LISTED`], [`LISTED_SYSTEM`] or [`LISTED_ATTACHMENTS`] | passes |
 //! | A type in none of them | shown, with its type |
 //!
@@ -67,6 +70,9 @@ use crate::question_guard::{
     parse_timestamp, NOT_TYPED_ORIGIN_KINDS, NOT_TYPED_TURN_ORIGINS, QUESTION_TOOL,
     TYPED_PROMPT_SOURCES,
 };
+
+/// The tool that puts a plan to the owner.
+const PLAN_TOOL: &str = "ExitPlanMode";
 
 /// The longest record line read (koto's own bound).
 const MAX_LINE: u64 = 16 << 20;
@@ -516,6 +522,13 @@ struct Since {
     adrift: bool,
 }
 
+/// A tool call that puts a prompt to the owner.
+enum Call {
+    /// The questions it asked.
+    Question(Vec<Value>),
+    Plan,
+}
+
 /// What one user entry is, by the table at the top.
 enum Row {
     Passes,
@@ -544,6 +557,53 @@ fn picks(answer: &str, labels: &[&str]) -> bool {
     })
 }
 
+/// The words the owner typed into a question prompt, from its `result`:
+/// answers that aren't options `asked` offered, notes beside a pick, and
+/// anything else the result holds. `None` when it doesn't break the answers
+/// down.
+fn answer_words(result: &Value, asked: &[Value]) -> Option<Vec<String>> {
+    let answers = result.get("answers")?.as_object()?;
+    let mut words = Vec::new();
+    for (question, answer) in answers {
+        let labels: Vec<&str> = asked
+            .iter()
+            .filter(|q| is(q, "question", question))
+            .filter_map(|q| q.get("options").and_then(Value::as_array))
+            .flatten()
+            .filter_map(|o| o.get("label").and_then(Value::as_str))
+            .collect();
+        let said = answer.as_str();
+        if !said.is_some_and(|a| a.is_empty() || picks(a, &labels)) {
+            let said = said.map_or_else(|| answer.to_string(), str::to_string);
+            words.push(format!("To \"{question}\": {said}"));
+        }
+    }
+    for (k, v) in result.as_object()? {
+        let mut said = Vec::new();
+        match (k.as_str(), v) {
+            ("questions" | "answers", _) => {}
+            ("annotations", Value::Object(notes)) => {
+                for note in notes.values() {
+                    match note {
+                        // A preview is the option's own text.
+                        Value::Object(n) => n
+                            .iter()
+                            .filter(|(k, _)| *k != "preview")
+                            .for_each(|(_, v)| strings(v, &mut said)),
+                        v => strings(v, &mut said),
+                    }
+                }
+            }
+            _ => strings(v, &mut said),
+        }
+        let said = said.join("\n");
+        if !said.trim().is_empty() {
+            words.push(format!("Beside the answers: {said}"));
+        }
+    }
+    Some(words)
+}
+
 fn row(e: &Value) -> Row {
     if hook_row(e) {
         return Row::Passes;
@@ -557,7 +617,8 @@ fn row(e: &Value) -> Row {
         let kind = |o: &Value| o.get("kind").and_then(Value::as_str).map(str::to_string);
         let person = turn.is_none_or(|t| t.as_str() == Some("human"))
             && origin.is_none_or(|o| kind(o).as_deref() == Some("human"))
-            && source.is_none_or(typed_source)
+            // The desktop app sends what a person types there as `sdk`.
+            && source.is_none_or(|s| typed_source(s) || s.as_str() == Some("sdk"))
             && e.get("isMeta") != Some(&Value::Bool(true));
         let program = turn.is_none_or(|t| {
             t.as_str()
@@ -571,7 +632,7 @@ fn row(e: &Value) -> Row {
         };
     }
     let items = parts(e);
-    if !items.is_empty() && items.iter().all(|p| is(p, "type", "tool_result")) {
+    if items.iter().any(|p| is(p, "type", "tool_result")) {
         return Row::Result;
     }
     let text = e.pointer("/message/content").and_then(whole_text);
@@ -603,16 +664,37 @@ impl Since {
         &mut self.turns[i]
     }
 
+    /// Adds what the agent has to read. One entry is one message, whatever
+    /// parts of it hold words, since the flag names an entry.
+    fn show(&mut self, m: Message) {
+        match self.messages.last_mut() {
+            Some(last) if last.id.is_some() && last.id == m.id => {
+                last.text = last
+                    .text
+                    .take()
+                    .zip(m.text)
+                    .map(|(a, b)| format!("{a}\n{b}"));
+            }
+            _ => self.messages.push(m),
+        }
+    }
+
     fn user_entry(&mut self, e: &Value) {
         let turn = turn_of(e);
         self.refusal_words(e);
+        // A plan the owner approved, and what they wrote with it.
+        let mut plan = Vec::new();
+        for k in ["planContent", "planFeedback"] {
+            strings(&e[k], &mut plan);
+        }
+        if !plan.is_empty() {
+            self.show(Message::of(e, Some(&json!(plan.join("\n")))));
+        }
         let row = row(e);
         self.adrift |= turn.is_none() && (labelled(e) || matches!(row, Row::Typed | Row::Doubtful));
         match row {
             Row::Passes | Row::Result => {}
-            Row::Shown | Row::Typed => self
-                .messages
-                .push(Message::of(e, e.pointer("/message/content"))),
+            Row::Shown | Row::Typed => self.show(Message::of(e, e.pointer("/message/content"))),
             Row::Doubtful => self.unplaced = true,
         }
         if let Some(t) = turn {
@@ -627,9 +709,9 @@ impl Since {
     /// records it with the call's result, which carries no label. The words
     /// are the owner's whoever started the turn.
     fn refusal_words(&mut self, e: &Value) {
-        match e.get("userFeedback").filter(|w| !w.is_null()) {
-            Some(Value::String(s)) if s.trim().is_empty() => {}
-            Some(words) => self.messages.push(Message::of(e, Some(words))),
+        let words = e.get("userFeedback").filter(|w| !w.is_null());
+        match words.filter(|w| w.as_str().is_none_or(|s| !s.trim().is_empty())) {
+            Some(words) => self.show(Message::of(e, Some(words))),
             None => self.unplaced |= e.get("holdsPersonsWords") == Some(&Value::Bool(true)),
         }
     }
@@ -644,9 +726,9 @@ impl Since {
                 t => (t, LISTED_ATTACHMENTS.contains(&t)),
             },
             "system" => match sub("/subtype") {
-                "local_command" => return self.messages.push(Message::of(e, e.get("content"))),
-                "informational" if sub("/content").contains("UserPromptSubmit") => {
-                    return self.messages.push(Message::of(e, e.get("content")))
+                "local_command" => return self.show(Message::of(e, e.get("content"))),
+                "informational" if sub("/content").contains("UserPrompt") => {
+                    return self.show(Message::of(e, e.get("content")))
                 }
                 t => (t, LISTED_SYSTEM.contains(&t)),
             },
@@ -654,24 +736,35 @@ impl Since {
         };
         if !listed {
             let kind = format!("{kind} {sub}").trim_end().to_string();
-            self.messages.push(Message::unlisted(e, kind, from));
+            self.show(Message::unlisted(e, kind, from));
         }
     }
 
-    /// The answers `e` holds to a question prompt, `calls` being what each
-    /// prompt asked. An option picked isn't typing. Words the owner typed
-    /// instead of picking, or beside a pick, are.
-    fn replies(&mut self, e: &Value, calls: &HashMap<String, Vec<Value>>) {
-        for p in parts(e).iter().filter(|p| is(p, "type", "tool_result")) {
+    /// What the owner may have typed into a prompt that `e` holds the result
+    /// of: another question's, a permission prompt or a plan's. `calls` is
+    /// what the question and plan prompts were.
+    fn replies(&mut self, e: &Value, calls: &HashMap<String, Call>) {
+        let results = |p: &&Value| is(p, "type", "tool_result");
+        if !parts(e).iter().any(|p| results(&p)) {
+            return;
+        }
+        let beside: Vec<Value> = parts(e).iter().filter(|p| !results(p)).cloned().collect();
+        if !beside.is_empty() {
+            self.show(Message::of(e, Some(&json!(beside))));
+        }
+        for p in parts(e).iter().filter(results) {
             let id = p
                 .get("tool_use_id")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
             let asked = match calls.get(id) {
-                Some(asked) => asked.as_slice(),
+                Some(Call::Question(asked)) => asked.as_slice(),
                 // A prompt the record lost: nothing says what was offered.
                 None if e.pointer("/toolUseResult/answers").is_some() => &[],
-                None => continue,
+                plan => {
+                    self.approval(e, p, plan.is_some());
+                    continue;
+                }
             };
             if p.get("is_error") == Some(&Value::Bool(true)) {
                 // No answer. What they typed turning it down is read apart,
@@ -681,48 +774,42 @@ impl Since {
                 }
                 continue;
             }
-            let Some(answers) = e
-                .pointer("/toolUseResult/answers")
-                .and_then(Value::as_object)
-            else {
-                self.messages.push(Message::of(e, p.get("content")));
-                continue;
-            };
-            let mut words = Vec::new();
-            for (question, answer) in answers {
-                let labels: Vec<&str> = asked
-                    .iter()
-                    .filter(|q| is(q, "question", question))
-                    .filter_map(|q| q.get("options").and_then(Value::as_array))
-                    .flatten()
-                    .filter_map(|o| o.get("label").and_then(Value::as_str))
-                    .collect();
-                let said = answer.as_str();
-                if !said.is_some_and(|a| a.is_empty() || picks(a, &labels)) {
-                    let said = said.map_or_else(|| answer.to_string(), str::to_string);
-                    words.push(format!("To \"{question}\": {said}"));
-                }
-            }
-            let notes = e
-                .pointer("/toolUseResult/annotations")
-                .and_then(Value::as_object);
-            for (question, note) in notes.into_iter().flatten() {
-                let mut said = Vec::new();
-                for (k, v) in note.as_object().into_iter().flatten() {
-                    // A preview is the option's own text.
-                    if k != "preview" {
-                        strings(v, &mut said);
-                    }
-                }
-                if !said.is_empty() {
-                    words.push(format!("Beside \"{question}\": {}", said.join("\n")));
-                }
-            }
-            if !words.is_empty() {
-                self.messages
-                    .push(Message::of(e, Some(&json!(words.join("\n")))));
+            match answer_words(&e["toolUseResult"], asked) {
+                Some(words) if words.is_empty() => {}
+                Some(words) => self.show(Message::of(e, Some(&json!(words.join("\n"))))),
+                None => self.show(Message::of(e, p.get("content"))),
             }
         }
+    }
+
+    /// The result `p` of a tool call, when the owner decided on the call and
+    /// may have typed words with that or changed what it did. The harness
+    /// has them approve with words, and doesn't say in the record whether
+    /// they did.
+    fn approval(&mut self, e: &Value, p: &Value, plan: bool) {
+        let modified = e.pointer("/toolUseResult/userModified") == Some(&Value::Bool(true));
+        let decided = |k: &str, want: &str| is(&e["permissionDecision"], k, want);
+        let refused = p.get("is_error") == Some(&Value::Bool(true));
+        // `user_permanent` is also every later call a standing approval lets
+        // through, which nobody was asked about.
+        let approved = decided("source", "user_temporary") && decided("decision", "accept");
+        if !(approved || modified || (plan && !refused)) {
+            return;
+        }
+        let mut text = vec!["The owner approved this tool call, perhaps with words or changes of their own. Its result:"];
+        let content = p.get("content").filter(|c| !c.is_null());
+        let whole = content.and_then(whole_text);
+        match (&whole, content) {
+            (Some(t), _) => text.push(t),
+            (None, Some(Value::Array(a))) if !a.is_empty() => {
+                return self.show(Message::of(e, None));
+            }
+            _ => text.push("(none)"),
+        }
+        if modified {
+            strings(&e["toolUseResult"], &mut text);
+        }
+        self.show(Message::of(e, Some(&json!(text.join("\n")))));
     }
 
     /// A message sent while a turn ran: it starts no turn of its own.
@@ -737,7 +824,7 @@ impl Since {
             .iter()
             .any(|v| v.get("isMeta") == Some(&Value::Bool(true)));
         match kind {
-            Some("human") if !meta => self.messages.push(Message::of(e, a.get("prompt"))),
+            Some("human") if !meta => self.show(Message::of(e, a.get("prompt"))),
             Some(k) if program_kind(k) => {}
             None if origin.is_none() && is(a, "commandMode", "task-notification") => {}
             _ => self.unplaced = true,
@@ -827,8 +914,8 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
     // The pick's turn, the offset past it and its time.
     let mut pick: Option<(String, u64, Option<i64>)> = None;
     let mut since = Since::default();
-    // Every question-tool call seen and what it asked.
-    let mut calls: HashMap<String, Vec<Value>> = HashMap::new();
+    // The calls seen that put a prompt to the owner.
+    let mut calls: HashMap<String, Call> = HashMap::new();
     let unread = loop {
         line.clear();
         let n = match (&mut reader)
@@ -853,15 +940,21 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
         match e.get("type").and_then(Value::as_str) {
             Some("assistant") => {
                 for p in parts(&e) {
-                    if !is(p, "type", "tool_use") || !is(p, "name", QUESTION_TOOL) {
+                    if !is(p, "type", "tool_use") {
+                        continue;
+                    }
+                    let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
+                    if is(p, "name", PLAN_TOOL) {
+                        calls.insert(id.to_string(), Call::Plan);
+                    }
+                    if !is(p, "name", QUESTION_TOOL) {
                         continue;
                     }
                     let shown = p
                         .pointer("/input/questions")
                         .and_then(Value::as_array)
                         .map_or(&[][..], Vec::as_slice);
-                    let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
-                    calls.insert(id.to_string(), shown.to_vec());
+                    calls.insert(id.to_string(), Call::Question(shown.to_vec()));
                     if id == call {
                         called = true;
                         asked = position
@@ -893,7 +986,12 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
                 }
             }
             None if pick.is_none() => {}
-            Some("user") => {}
+            Some("user") => {
+                let focus = e.pointer("/summarizeMetadata/userContext");
+                if let Some(words) = focus.filter(|w| pick.is_some() && !w.is_null()) {
+                    since.show(Message::of(&e, Some(words)));
+                }
+            }
             Some(t) if pick.is_some() => since.other_entry(&e, t, from),
             Some(_) => {}
             None => break true,
@@ -1159,6 +1257,9 @@ mod tests {
             typed("P2", "u", json!("words")),
             said(json!({"origin": {"kind": "human"}, "promptSource": "typed"})),
             said(json!({"promptSource": "queued"})),
+            said(
+                json!({"turnOrigin": "human", "origin": {"kind": "human"}, "promptSource": "sdk"}),
+            ),
             said(json!({"rowSource": "local"})),
             user(json!({}), json!("<bash-input>echo no</bash-input>")),
             user(json!({}), json!("<command-name>/btw</command-name> no")),
@@ -1166,6 +1267,8 @@ mod tests {
             json!({"type": "system", "subtype": "local_command", "uuid": "u", "content": "/btw no"}),
             json!({"type": "system", "subtype": "informational", "uuid": "u",
                    "content": "UserPromptSubmit operation blocked by hook: no, use SQLite"}),
+            json!({"type": "system", "subtype": "informational", "uuid": "u",
+                   "content": "UserPromptExpansion operation blocked by hook: /btw no"}),
             json!({"type": "new-one", "uuid": "u"}),
             json!({"type": "system", "subtype": "new-one", "uuid": "u"}),
             json!({"type": "attachment", "uuid": "u", "attachment": {"type": "new-one"}}),
@@ -1297,13 +1400,97 @@ mod tests {
         assert!(noted(json!({"preview": "a picture of Redis"})).is_empty());
         assert_eq!(
             noted(json!({"notes": "and SQLite for the store"})),
-            ["Beside \"Which cache?\": and SQLite for the store"]
+            ["Beside the answers: and SQLite for the store"]
+        );
+        assert_eq!(
+            noted(json!("and SQLite")),
+            ["Beside the answers: and SQLite"]
+        );
+        // Words typed instead of answering at all.
+        assert_eq!(
+            after(json!({"toolUseResult": {"answers": {}, "response": "no, use SQLite"}})),
+            ["Beside the answers: no, use SQLite"]
         );
         // A prompt the record lost: nothing says what was offered.
         let [_, lost] = other_prompt(json!({"toolUseResult": {"answers": {"Q": "Redis"}}}));
         assert_eq!(since(&[notice("P2"), lost]), ids(&["r"]));
         // Answers the record doesn't break down may hold typed words.
         assert_eq!(after(json!({})), ["the answers"]);
+    }
+
+    #[test]
+    fn a_tool_call_the_owner_decided_on_is_shown() {
+        let result = |over: Value| {
+            let mut e = json!({"type": "user", "turnPromptId": "P1", "uuid": "r",
+                   "message": {"content": [{"type": "tool_result", "tool_use_id": "x",
+                                            "content": "done"}]}});
+            for (k, v) in over.as_object().unwrap() {
+                e[k] = v.clone();
+            }
+            e
+        };
+        let by = |source: &str, decision: &str| {
+            result(json!({"permissionDecision": {"source": source, "decision": decision}}))
+        };
+        let shown = |e: Value| {
+            let r = Record::new(&lines(&[e, notice("P2")]));
+            let got = read(&r.0, "c", 1).unwrap().since;
+            got.map(|m| m.into_iter().map(|t| (t.id, t.text)).collect::<Vec<_>>())
+        };
+        let words = |e: Value| {
+            let got = shown(e).unwrap();
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert_eq!(got[0].0, "r");
+            got[0].1.clone()
+        };
+        assert!(words(by("user_temporary", "accept")).ends_with("done"));
+        // One with no output can still be shown.
+        let mut silent = by("user_temporary", "accept");
+        silent["message"]["content"][0]["content"] = json!("");
+        assert!(words(silent).ends_with("(none)"));
+        for e in [
+            by("config", "accept"),
+            by("hook", "accept"),
+            by("user_permanent", "accept"),
+            by("user_reject", "reject"),
+            result(json!({"toolUseResult": {"userModified": false, "newString": "x"}})),
+        ] {
+            assert_eq!(shown(e.clone()), Ok(vec![]), "{e}");
+        }
+        let edit = result(json!({"toolUseResult": {"userModified": true, "newString": "SQLite"}}));
+        assert!(words(edit).contains("SQLite"));
+        // Text beside a result, and feedback in the same entry: one message.
+        let mut both = result(json!({"userFeedback": "no, SQLite"}));
+        both["message"]["content"][1] = json!({"type": "text", "text": "and quickly"});
+        let both_said = words(both);
+        assert!(both_said.contains("no, SQLite") && both_said.contains("and quickly"));
+        // A marker that says there are words, with none given.
+        let hidden = result(json!({"userFeedback": "", "holdsPersonsWords": true}));
+        assert_eq!(shown(hidden), Err(Doubt::Origin));
+    }
+
+    #[test]
+    fn what_the_owner_wrote_with_a_plan_or_a_summary_is_shown() {
+        let plan = json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "p", "name": PLAN_TOOL, "input": {}}]}});
+        let mut approved = picked("P1", "p");
+        approved["uuid"] = json!("a");
+        approved["message"]["content"][0]["content"] = json!("The plan as the user edited it");
+        assert_eq!(
+            since(&[plan.clone(), approved.clone(), notice("P2")]),
+            ids(&["a"])
+        );
+        // Turned down without a word.
+        approved["message"]["content"][0]["is_error"] = json!(true);
+        assert_eq!(since(&[plan, approved, notice("P2")]), ids(&[]));
+        let mut carried = notice("P2");
+        carried["uuid"] = json!("n");
+        carried["planFeedback"] = json!("use SQLite");
+        assert_eq!(since(&[carried]), ids(&["n"]));
+        let summary = json!({"type": "user", "isCompactSummary": true, "uuid": "s",
+                             "summarizeMetadata": {"userContext": "keep the SQLite part"},
+                             "message": {"content": "words"}});
+        assert_eq!(since(&[summary]), ids(&["s"]));
     }
 
     #[test]
@@ -1392,13 +1579,15 @@ mod tests {
             since(&[ask("d", "Store", "Which store?")]),
             Err(Doubt::AskedAgain)
         );
+        let mut answered = picked("P2", "d");
+        answered["toolUseResult"] = json!({"answers": {}});
         // Another question, even with the same words, and its pick: no
         // typing either.
         assert_eq!(
             since(&[
                 notice("P2"),
                 ask("d", "#ba987654321", "Which store?"),
-                picked("P2", "d"),
+                answered,
             ]),
             ids(&[])
         );

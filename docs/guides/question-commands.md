@@ -950,17 +950,19 @@ came after it in the session's record decides the rest:
   with `field: turn`. `typed_since` lists what they typed, in order, each with
   its `id`, `at`, `text` and `new`. Messages typed while a turn was running are
   included, and so are words typed when turning down a tool call or into
-  another question's prompt instead of picking an option, and the `/` and `!`
-  commands they ran, with the output. A prompt niwa sent is labelled as the
-  owner's, so it is listed too. An entry of a type the command doesn't know, as
-  a new version of the harness may write, is listed too, with its `type` and
-  whatever text it holds. Read all of it. If none of it has anything to do with
-  the question, run `retry_command`, which adds `--unrelated-through` with the
-  last message's id, allowing it the seconds the message names. If any of it
-  touches the question or leaves a doubt, put the question to the owner again.
-  When the owner has typed more by the time the flag is used, the command
-  refuses again, and `new` is true for the messages after the one the flag
-  named.
+  another question's prompt instead of picking an option, a plan or an edit
+  they changed or commented on, and the `/` and `!` commands they ran, with the
+  output. A tool call they approved when asked is listed with its result, since
+  the record doesn't say whether they added words. A prompt niwa sent is
+  labelled as the owner's, so it is listed too. An entry of a type the command
+  doesn't know, as a new version of the harness may write, is listed too, with
+  its `type` and whatever text it holds. Read all of it. If none of it has
+  anything to do with the question, run `retry_command`, which adds
+  `--unrelated-through` with the last message's id, allowing it the seconds the
+  message names. If any of it touches the question or leaves a doubt, put the
+  question to the owner again. When the owner has typed more by the time the
+  flag is used, the command refuses again, and `new` is true for the messages
+  after the one the flag named.
 - **A later prompt put the same question:** refused, answered or not. Only the
   later prompt's answer counts.
 - **The record leaves a doubt:** refused, and no flag changes that. It doesn't
@@ -981,9 +983,12 @@ session the driver koto records for that koto session. koto then refuses an
 answer recorded there from another harness session until that one's next
 committed event, such as a tick that moves the workflow.
 
-So a pick is recorded without the flag only when every entry after it says it
-isn't the owner's. The table at the top of `crates/shirabe/src/question/late.rs`
+So a pick is recorded without the flag only when the command can tell of every
+entry after it that the owner didn't write it. The table at the top of `crates/shirabe/src/question/late.rs`
 says what each kind of entry does.
+
+What the owner typed in the same prompt as the pick, for another of its
+questions or as a note, isn't listed: they sent it with the pick, not after it.
 
 Two limits (tsukumogami/shirabe#3214). While the pick's own turn is still the
 latest, a message typed after the pick isn't shown before the pick is recorded.
