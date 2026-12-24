@@ -392,6 +392,11 @@ fn a_settle_stopped_looking_for_a_moved_run_is_owed_and_its_retry_records_it() {
         assert_eq!(out.status.code(), Some(10), "{stalled}: {j}");
         assert!(took < UNDER_THE_STALL, "{stalled}: settle took {took:?}");
         assert_eq!(j["error"]["code"], json!("not_recorded"), "{stalled}: {j}");
+        // The retry is what to do, not a pass-up.
+        assert!(
+            !j.to_string().contains("The question stays open"),
+            "{stalled}: {j}"
+        );
         assert!(s.writes().is_empty(), "{stalled}: {:?}", s.writes());
         s.write("sleep", "");
         run_retry(&s, &j, None).success();

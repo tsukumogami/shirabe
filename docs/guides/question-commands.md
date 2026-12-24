@@ -1139,9 +1139,11 @@ ground, and so does one koto answers for as `unreadable`, or with no decision.
 So does an entry of an old run that koto doesn't list (it may have been removed,
 or be on another machine), one whose run it lists twice, and one it doesn't show
 under the new name either; the refusal says which. The question stays open: the
-session it waits on passes it up, and any other session leaves it there. Running
-out of the read budget stops the settle too: nothing is settled on the entries
-read by then.
+session it waits on passes it up, and any other session leaves it there. Don't
+pass it up on `outside-scope`, which reserves nothing. For a question that waits
+on an anchor, the run that took the anchor over, or that it drives, passes it up
+with `--in <anchor>`. Running out of the read budget stops the settle too:
+nothing is settled on the entries read by then.
 
 The limits: only a ground koto lists for the question can be found.
 

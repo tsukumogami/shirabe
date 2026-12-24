@@ -467,6 +467,8 @@ fn a_reserved_ground_recorded_below_refuses_the_settle_and_says_pass_it_up() {
     let j = refused(&out, "ground");
     assert_eq!(j["error"]["ground"], json!("changes-scope"));
     assert_eq!(j["error"]["recorded_by"], json!("w2:000000000004"));
+    // Only an entry whose run was moved is read under another name.
+    assert!(j["error"].get("readable_as").is_none(), "{j}");
     let msg = j["error"]["message"].as_str().unwrap();
     assert!(msg.contains("shirabe question pass-up"), "{msg}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
@@ -1260,6 +1262,7 @@ fn a_history_with_no_session_id_or_no_entries_stops_the_settle() {
         let out = plain_settle(&s).output().unwrap();
         let msg = refused(&out, "ground")["error"]["message"].to_string();
         assert!(msg.contains("no list of entries"), "{entries}: {msg}");
+        assert!(msg.contains(UNREAD_NEXT), "{entries}: {msg}");
         assert!(s.writes().is_empty(), "{:?}", s.writes());
     }
 }
@@ -1404,6 +1407,7 @@ fn an_entry_that_cannot_be_read_for_a_ground_stops_the_settle_and_is_named() {
     let out = plain_settle(&s).assert().code(1).get_output().clone();
     let msg = refused(&out, "ground")["error"]["message"].to_string();
     assert!(msg.contains("-sibling"), "{msg}");
+    assert!(msg.contains(UNREAD_NEXT), "{msg}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
@@ -1455,7 +1459,7 @@ const NOT_HELD: &str =
     "decisions show lead 000000000004|decision_not_found|'lead' holds no decision 000000000004\n";
 
 /// How a refusal over an entry koto can't show ends.
-const UNREAD_NEXT: &str = "The question stays open: the session it waits on passes it up (shirabe question pass-up), and any other session leaves it there";
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>. Any other session leaves it there";
 
 fn listings(s: &Standin) -> usize {
     s.log()

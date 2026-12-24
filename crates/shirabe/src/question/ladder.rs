@@ -751,10 +751,11 @@ fn read_moved(due: &[Entry], shown: &[Result<Value, Refused>]) -> Vec<Moved> {
     })
 }
 
-/// What a refusal over an entry koto can't show says to do. It doesn't offer
-/// another settle: koto stops listing the entries of a run that was removed,
-/// so a second one could go past a ground.
-const UNREAD_NEXT: &str = "The question stays open: the session it waits on passes it up (shirabe question pass-up), and any other session leaves it there";
+/// What a refusal over an entry koto can't show says to do. It never offers
+/// another settle, even when what failed may pass: koto stops listing the
+/// entries of a run that was removed, so a second one could go past a ground.
+/// Only a read that ran out of time leaves it out, since it has its own retry.
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>. Any other session leaves it there";
 
 /// A ground that reserves `h`'s question for the owner: the `ground: <g>`
 /// part of the reason of an attempt tied to the question or of a pass-up of
@@ -794,7 +795,7 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
     if !h.raw.get("entries").is_some_and(Value::is_array) {
         return Err(Failure::refused(
             "ground",
-            format!("koto printed the question's history with no list of entries: one may hold a ground that reserves the question for the owner, so {session} does not settle it"),
+            format!("koto printed the question's history with no list of entries: one may hold a ground that reserves the question for the owner, so {session} does not settle it. {UNREAD_NEXT}"),
         ));
     }
     let chains = on_question_chains(h, session)?;
@@ -817,7 +818,7 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
         if !name_ok(es) || !decision_id_ok(id) {
             return Err(Failure::refused(
                 "ground",
-                format!("the question's history holds an entry koto can't be asked about, session {es:?} id {id:?}: it may hold a ground that reserves the question for the owner, so {session} does not settle it"),
+                format!("the question's history holds an entry koto can't be asked about, session {es:?} id {id:?}: it may hold a ground that reserves the question for the owner, so {session} does not settle it. {UNREAD_NEXT}"),
             ));
         }
         due.push((es, of("session_id"), id));
