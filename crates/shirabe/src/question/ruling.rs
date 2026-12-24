@@ -688,18 +688,21 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
 /// Whether the name between `before` and `after` is in brackets that touch a
 /// word, and so is part of it, as in `feat(lib,app)` and `{lib,app}.md`. A
 /// bracket that follows a word and never closes holds all that comes after it.
+/// The `-` in `:-(` is a face's nose and no word.
 fn in_a_words_brackets(before: &str, after: &str) -> bool {
     let mut open = Vec::new();
-    let mut last = ' ';
-    for c in before.chars() {
+    for (i, c) in before.char_indices() {
         match c {
-            '(' | '[' | '{' => open.push(joins_word(last) || last == '/'),
+            '(' | '[' | '{' => {
+                let prior = &before[..i];
+                let face = prior.ends_with(":-") || prior.ends_with(";-");
+                open.push(!face && prior.ends_with(|c| joins_word(c) || c == '/'));
+            }
             ')' | ']' | '}' => {
                 open.pop();
             }
             _ => {}
         }
-        last = c;
     }
     let mut inner = 0;
     for (i, c) in after.char_indices() {
