@@ -79,6 +79,10 @@
 # and how long ago the last good read was; the refused read is no result for
 # any pull request.
 #
+# The two caps are there because GitHub's quota is hourly: a time further off
+# than two hours is taken for a wrong one, and half an hour is often enough to
+# find a new hour's quota soon after it opens.
+#
 # Either kind, lasting to the bound, ends the wait with cause=bound.
 #
 # What one arming leaves the next. The time of the last good read, the
@@ -90,7 +94,8 @@
 # once, so another pull request's finish isn't held back. A file that is
 # missing, can't be read or names a time that can't be right is passed over,
 # which costs one early read; one that can't be written is a message on
-# standard error.
+# standard error. The longer interval after a 5xx or a network failure isn't
+# kept: the next watcher starts from the paced one.
 #
 # A refusal of the token (HTTP 401, 404, a 403
 # that is no used-up quota, any other 4xx) won't clear by waiting, so it is

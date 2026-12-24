@@ -649,11 +649,12 @@ reads GitHub for every pull request a holding in flight links, on the REST
 routes `scripts/checks-read.sh` reads (the pull request, its head's check
 runs and its head's combined status), the same read `checks_facts` makes.
 That is three requests a pull request, read once every five minutes for up
-to ten pull requests and five minutes more per further ten: never more than
-360 requests an hour. `WAIT_WATCH_READ_SECS` sets another pace. Only GitHub
-waits for it; a ring is heard at once. One session reads each pull request's
-checks at a time: its worker while it brings the checks to green, and for the
-run this one watcher, never a second poll of yours. A merge rests on neither:
+to ten pull requests and five minutes more per further ten: at most 360
+requests an hour, plus one early read after each checks line, since the next
+watcher reads at once. `WAIT_WATCH_READ_SECS` sets another pace. Only GitHub
+waits for it; a ring is heard at once. Two sessions read a pull request's
+checks: its worker, at `/work-on`'s own pace, while it brings them to green,
+and this one watcher for the run, never a second poll of yours. A merge rests on neither:
 `merge-exec.sh` reads the checks again at the exact head it merges. When GitHub's quota
 is used up the watcher waits until the time the reply names, or longer after
 each refusal that names none, and says on stderr how old its last good read

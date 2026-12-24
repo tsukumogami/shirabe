@@ -201,7 +201,8 @@ on it, and a watcher at the pace above spends up to 360 requests an hour of
 it on checks that mostly haven't changed. The watcher now reads every five
 minutes for up to ten pull requests and five minutes more per further ten;
 `WAIT_WATCH_READ_SECS` sets another pace, and the 360 an hour still holds at
-any setting of a minute or more. Only the GitHub read is slower. A ring, a
+any setting of a minute or more, but for one early read after each checks
+line. Only the GitHub read is slower. A ring, a
 takeover, a hand-over's deadline and the bound come from koto and the clock,
 so they still end the wait at once. The pace now holds across armings too:
 the time of the last good read is kept in a small file under the host's
@@ -384,8 +385,9 @@ every visit that tells it when it forgot.
   query over the tracked pull requests and a compare against
   `wait/checks_seen`; on a new finish, print the checks line and exit 0;
   on the deadline, print the bound line and exit 0. A GitHub read failure
-  or rate limit never exits: it doubles the read interval, up to fifteen
-  minutes, as Decision 2 says. Only a koto failure other than the
+  or rate limit never exits: a failure doubles the read interval, up to
+  fifteen minutes, and a used-up quota is waited out, as Decision 2's last
+  revision says. Only a koto failure other than the
   superseded refusal, or an output line that fails its pattern, exits
   non-zero with the reason on stderr, which wakes the manager.
   `--bound-secs` exists for tests and defaults to 7200.
@@ -595,7 +597,8 @@ file, the time of its last read, is the host's own.
 ### Mitigations
 
 The watcher's re-read of holdings every ten minutes bounds the time a newly
-dispatched worker's pull request goes unwatched, and `checks_facts`
+dispatched worker's pull request goes unwatched, plus one read interval
+when other pull requests are already tracked, and `checks_facts`
 re-reads GitHub before it routes, so a stale watcher line can't send a
 manager to land a head that changed.
 
