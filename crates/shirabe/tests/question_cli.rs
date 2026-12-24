@@ -326,7 +326,7 @@ fn answer_with_a_non_default_config_dir_says_the_answer_cannot_be_verified() {
 /// typed since.
 #[test]
 fn a_named_call_with_no_record_to_place_it_is_refused() {
-    let refused = |s: &Standin, sid: &str, config: Option<&str>, check: &str| {
+    let refused = |s: &Standin, sid: &str, config: Option<&str>, check: &str, why: &str| {
         let mut c = answer_cmd(s);
         c.env("CLAUDE_CODE_SESSION_ID", sid);
         if let Some(dir) = config {
@@ -337,14 +337,26 @@ fn a_named_call_with_no_record_to_place_it_is_refused() {
         assert_eq!(j["error"]["code"], json!("prompt_unverified"), "{j}");
         assert_eq!(j["error"]["check"], json!(check), "{j}");
         let msg = j["error"]["message"].as_str().unwrap();
-        assert!(msg.contains("still open"), "{msg}");
+        assert!(msg.contains("still open") && msg.contains(why), "{msg}");
         assert!(s.writes().is_empty(), "{:?}", s.writes());
     };
     let s = Standin::new();
     s.serve("solo", "000000000001", &stored_of(&good()), "");
-    refused(&s, "harness-1", Some("/nonexistent"), "record");
-    refused(&s, "", None, "call");
-    refused(&s, "no-such-harness-session-for-test", None, "record");
+    refused(
+        &s,
+        "harness-1",
+        Some("/nonexistent"),
+        "record",
+        "CLAUDE_CONFIG_DIR is set",
+    );
+    refused(&s, "", None, "call", "No harness session id");
+    refused(
+        &s,
+        "no-such-harness-session-for-test",
+        None,
+        "record",
+        "No record of this harness session",
+    );
 }
 
 #[test]
