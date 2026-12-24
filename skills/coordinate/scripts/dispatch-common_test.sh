@@ -462,7 +462,8 @@ for v in "disp 1" "disp;1" "-disp" ""; do
 done
 OUT=$(dc_leg_field "$LK" bound_child 2>&1); RC=$?
 eq  "leg field: a field it doesn't know is refused: exit 2" 2 "$RC"
-eq  "  ... and stderr names it" "dispatch-common: dc_leg_field: bound_child is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id, origin_answer)" "$OUT"
+eq  "  ... and stderr names it" "dispatch-common: dc_leg_field: bound_child is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id, origin_answer, replaced_id)" "$OUT"
+eq  "leg field: a replaced session's id reads back" 0a1b2c3d "$(dc_leg_field "$(dc_leg_field "$LK" replaced_id 0a1b2c3d 2>/dev/null)" replaced_id 2>/dev/null)"
 dc_leg_field "$LK" child x >/dev/null 2>&1 && dc_leg_field "$LK" rebriefd x >/dev/null 2>&1
 eq  "leg field: a misspelled field is refused on write too" 2 "$?"
 dc_leg_field '["not","an","object"]' child >/dev/null 2>&1

@@ -1086,7 +1086,10 @@ has "moved leg: the first line says why cancelling comes first" "$(grep '^This l
 # /execute's steps can (replace_held_live), and writes the refusal on the new
 # leg, so the children are cancelled before the invocation, never after it.
 has "moved leg: the old run's own children are cancelled with it" \
-    "$(grep 'koto cancel' <<<"$MD")" "Then cancel each run still going among the \`children\` it prints, which are your old run's own, and repeat this for each child you cancel"
+    "$(grep 'koto cancel' <<<"$MD")" "list its own runs with \`koto workflows --children <your old run>\`, cancel each one, and do the same for each of those, at every level"
+has "moved leg: ... also when the old run had already ended" "$MD" "Then, even if it had already ended,"
+has "moved leg: ... with nothing wrong when one can't be cancelled any more" "$MD" "koto refuses to cancel a run that has ended, which is fine"
+lacks "moved leg: /work-on's brief names no children" "$ML" "--children"
 has "moved leg: ... and why" "$MD" "a refusal uses up this leg"
 has "moved leg: a cancelled run's work isn't lost" "$MD" "A cancelled run's unpushed work stays in its checkout."
 has "moved leg: a refused invocation goes to the coordinator" "$MD" "If it is refused, cancel nothing else: stop and tell your coordinator"

@@ -117,8 +117,9 @@ anything on the new leg, then run the invocation and finish on this leg; run
 again too when the old run has already ended (its result didn't arrive, and a
 message doesn't stand in for it); and keep the same branch and pull request.
 For the entry points that reopen a session by name, they also say to cancel
-the old run's own running children, and theirs, before the invocation (`koto
-cancel` prints only the direct ones). While one is going at any level,
+the old run's own children, and theirs, before the invocation, also when the old
+run had already ended: `koto workflows --children <run>` lists a run's direct
+ones, ended or not, so the worker repeats it for each. While one is going at any level,
 koto refuses the open (`replace_held_live`) and writes the refusal on the new
 leg, which uses it up; a worker refused anyway stops and tells its coordinator.
 An input's own value is deleted.

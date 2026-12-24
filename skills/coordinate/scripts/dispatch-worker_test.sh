@@ -2446,6 +2446,56 @@ unset RECORD_WRITE_MODE
 run --releg --live >/dev/null 2>&1; eq "live: ... the same command finishes it" 0 "$?"
 eq  "live: ... the holding is on a leg of its own" "leg req_3:scope" "$(row return_path)"
 
+# A leg that replaced a superseded session's: the holding still keeps that
+# session's id, so --live would hand it a leg on which its own result is
+# confirmed. The new key says so (replaced_id), and so does every later one
+# opened while the holding keeps that id.
+replaced_id() { jq -r '.replaced_id // ""' "$ST/ctx/legs/$1/scope" 2>/dev/null; }
+live; printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c '.legs.scope += {bound_child: "scope-x", bound_superseded: true}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+run --releg >/dev/null 2>&1; eq "replaced: --releg replaces a superseded leg: exit 0" 0 "$?"
+eq  "replaced: the new key names the session the holding still keeps" "$LHID" "$(replaced_id req_2)"
+eq  "replaced: ... and holds no identity" "" "$(jq -r '.harness_id // ""' "$ST/ctx/legs/req_2/scope")"
+spent open ""; : >"$ST/calls.log"
+live_refused "a leg that replaced a superseded session" 9 "finish with the replaced session on the leg it has, or dispatch a new worker"
+rm -f "$ST/on_abandon.json"
+spent resolved refused
+run --releg >/dev/null 2>&1; eq "replaced: a second --releg: exit 0" 0 "$?"
+eq  "replaced: ... on a third leg" "leg req_3:scope" "$(row return_path)"
+eq  "replaced: ... whose key names it too" "$LHID" "$(replaced_id req_3)"
+spent open ""; : >"$ST/calls.log"
+live_refused "the leg after that one" 9 "dispatch a new worker"
+# A new dispatch of the topic: a new holding, which keeps the new worker's id.
+rm -f "$ST/rows/plugin-api.json"; printf '[]\n' >"$ST/sessions.json"; sealed plugin-api
+NIWA_HID=0f1e2d3c4b5a6978 run >/dev/null 2>&1; eq "replaced: a new dispatch: exit 0" 0 "$?"
+eq  "replaced: ... on a fourth leg" "leg req_4:scope" "$(row return_path)"
+eq  "replaced: ... whose key names no replaced session" "" "$(replaced_id req_4)"
+jq -c --arg d "$LDID" '.identity = {session_id: "0f1e2d3c4b5a6978", dispatch_id: $d}' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+spent abandoned ""; mv "$ST/request_get.json" "$ST/on_abandon.json"; spent open ""
+run --releg --live >/dev/null 2>&1; eq "replaced: ... and --live replaces the new worker's leg" 0 "$?"
+eq  "replaced: ... with one that keeps the new worker's identity" "0f1e2d3c4b5a6978 " \
+    "$(jq -r '.harness_id // ""' "$ST/ctx/legs/req_5/scope") $(replaced_id req_5)"
+
+# The holding was handed to another session since: its id isn't the key's.
+live
+jq -c '.replaced_id = "0f1e2d3c4b5a6978" | del(.harness_id)' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+run --releg --live >/dev/null 2>&1; eq "replaced: a holding that keeps another session by now: exit 0" 0 "$?"
+eq  "replaced: ... and the mark ends there" "" "$(replaced_id req_2)"
+
+# A key that can't be read may have said so: it counts as if it did.
+live; printf '{' >"$ST/ctx/legs/req_1/scope"
+live_refused "a leg key that can't be read" 9 "can't be read"
+live; jq -c '.replaced_id = 7' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+live_refused "a leg key whose replaced_id can't be read" 9 "can't be read"
+live; printf 'plugin-api' >"$ST/ctx/report_topic"; printf '{' >"$ST/ctx/legs/req_1/scope"
+spent resolved refused
+run --releg >/dev/null 2>&1; eq "replaced: --releg over a key that can't be read: exit 0" 0 "$?"
+eq  "replaced: ... marks the new key" "$LHID" "$(replaced_id req_2)"
+# A leg spent in the ordinary way marks nothing.
+live; printf 'plugin-api' >"$ST/ctx/report_topic"; spent resolved refused
+run --releg >/dev/null 2>&1
+eq  "replaced: an ordinary --releg marks nothing" "leg req_2:scope " "$(row return_path) $(replaced_id req_2)"
+
 live
 run --live >/dev/null 2>&1; eq "live: --live without --releg: usage" 2 "$?"
 run --rebrief --live >/dev/null 2>&1; eq "live: --live with --rebrief: usage" 2 "$?"
@@ -2563,6 +2613,21 @@ log_pick send_execution plugin-api
 run >/dev/null 2>&1
 eq  "send_execution: the worker's ids are carried to the execution's leg" "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d disp.w7.0002" \
     "$(jq -r '"\(.harness_id) \(.dispatch_id)"' "$ST/ctx/legs/req_2/execute")"
+# A leg that replaced a superseded session's says so to the execution's leg,
+# also when a re-brief moved the holding to the message path in between, whose
+# row names no leg (shirabe#3091).
+for via in leg message; do
+    reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.phase = "scoping-ahead"')"
+    run >/dev/null 2>&1
+    jq -c '.identity = {session_id: "a1b2c3d4e5f60718"}' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+    jq -c '.replaced_id = "a1b2c3d4e5f60718"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+    if [ "$via" = message ]; then jq -c '.return_path = "message"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"; fi
+    printf '%s' "$INPUT_EXEC" >"$ST/ctx/brief_input.json"
+    log_pick send_execution plugin-api
+    run >/dev/null 2>&1
+    eq  "send_execution: from the $via path, a replaced session's id stays marked" "leg req_2:execute a1b2c3d4e5f60718" \
+        "$(row return_path) $(jq -r '.replaced_id // ""' "$ST/ctx/legs/req_2/execute")"
+done
 fi
 
 if section "work-on" "send_execution to the message path"; then
@@ -3311,6 +3376,12 @@ eq  "imported: no launch, no brief" "0 none" "$(grep -c '^niwa dispatch' "$ST/ca
 : >"$ST/calls.log"
 run --releg-imported plugin-api >/dev/null 2>&1; eq "imported: a re-run after it finished exits 0" 0 "$?"
 eq  "  ... and attaches nothing again" 0 "$(attaches)"
+# The mark of a leg that replaced a superseded session's moves with the
+# worker too (shirabe#3091).
+imp_setup
+jq -c '.replaced_id = "a1b2c3d4e5f60718"' "$ST/ctx/legs/req_9/deliver" >"$T/k" && mv "$T/k" "$ST/ctx/legs/req_9/deliver"
+run --releg-imported plugin-api >/dev/null 2>&1
+eq  "imported: a replaced session's id stays marked" "open a1b2c3d4e5f60718" "$(lkey req_1 deliver | jq -r '"\(.state) \(.replaced_id // "")"')"
 
 # Killed after the request opened but before the key named it: the re-run
 # abandons that stray request and opens its own.

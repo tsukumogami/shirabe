@@ -1015,7 +1015,10 @@ keeps no id, and the run closes as before.
 A parent whose nested coordinator was superseded by a session nobody
 dispatched sees the leg `superseded` (koto's `bound_superseded`, which every
 koto at shirabe's floor reports): `--releg` closes the request with the
-rationale `superseded` and opens a new leg whose key holds no identity. A new dispatch that `continues`
+rationale `superseded` and opens a new leg whose key holds no identity, so its
+result waits for the owner at `origin_hold`. `--releg --live` refuses that leg
+and every later one, until a new dispatch: finish with the replaced session on
+the leg it has, or dispatch a new worker. A new dispatch that `continues`
 a stranded holding closes that holding's open leg the same way before its
 own leg opens, so a result the stranded worker promotes later never passes
 the wait.
@@ -1035,8 +1038,9 @@ didn't arrive, and the brief tells it to run again and report on the new leg,
 on the same branch and pull request. Exit 9 means nothing was replaced, and
 the message says why; when a result is on the old leg, go back to the wait and
 read it. After exit 2 or 8, run the same command again: it finishes a run that
-stopped part way. This covers a fresh run of the holding's own unit only,
-not a follow-up on another issue, which `--releg --live` refuses.
+stopped part way. This covers a fresh run of the holding's own unit only, not a
+follow-up on another issue: `--releg --live` refuses a brief input that names
+another unit than the holding's.
 
 Don't open a leg by hand with `koto request create`. Its key keeps no identity,
 so its result is confirmed only when the holding is `dispatched` on that leg

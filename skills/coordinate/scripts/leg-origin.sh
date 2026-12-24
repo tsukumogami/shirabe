@@ -29,7 +29,9 @@
 # Such a key is told by its missing `templates`, which dispatch-worker.sh
 # writes on every key it makes. A key it made without an id stays unchecked:
 # --releg leaves the id out of a superseded leg's replacement on purpose, and
-# the holding may still keep the replaced session's.
+# the holding may still keep the replaced session's. A leg opened by hand has
+# no such sign: when its worker's id never reached the holding, it is compared
+# with the one the holding still keeps, which may be an earlier session's.
 #
 # On a leg bound on the worker's behalf (no `attach: self`) the binder is the
 # coordinator, so bound_by is never compared there; only the promoter is.
@@ -138,7 +140,7 @@ say() {
 }
 
 if [ -z "$KEPT" ]; then
-    say "origin=unchecked" 3 "origin unchecked: neither the leg key nor a holding on this leg keeps the launched worker's identity"
+    say "origin=unchecked" 3 "origin unchecked: no launched worker's identity is kept that this leg's result can be compared with"
 fi
 
 # The compared stamps: promoted_by always, bound_by on a self-attached leg.

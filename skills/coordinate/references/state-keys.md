@@ -1317,6 +1317,15 @@ dispatch to a new worker writes that worker's own. Neither id goes into the
 brief, the holding's row or the record document, and no niwa caller key, nor a
 hash of one, is ever written to a leg key.
 
+`replaced_id` marks a leg that came after a superseded one. Plain `--releg`
+gives the replacement of a superseded leg no identity, but the holding still
+keeps the replaced session's id, so the new key holds that id as
+`replaced_id`, and every later leg of the holding takes it over. While it
+equals the id the holding keeps, `--releg --live` refuses the leg with exit 9,
+since it would write that id into a new key and the replaced session's result
+would be confirmed. A leg key that can't be read counts as marked. A new
+dispatch or a handover changes the id the holding keeps, which ends the mark.
+
 `wait_leg` compares them with koto's stamps on the leg before a promoted
 result lands (`leg-origin.sh`, shirabe#2682): `promoted_by`, and on a leg the
 worker attached itself `bound_by`, must carry the kept `harness_id`, and koto

@@ -382,7 +382,8 @@
 # stays on koto's record and the unit goes out on a new leg. The other two are
 # legs a nested coordinator answers (shirabe#2681): one koto reads
 # `bound_superseded`, whose request is abandoned with the rationale
-# `superseded` and whose new leg's key holds no identity, and one whose
+# `superseded` and whose new leg's key holds no identity, only the replaced
+# session's id as `replaced_id` while the holding still keeps it, and one whose
 # promoted result is `outcome: handed_over` naming a valid successor topic and
 # harness id, whose new leg's key holds the successor's id and which prints
 # `successor=<topic>` before `brief=`. A refused result is re-legged as
@@ -394,9 +395,11 @@
 # and can't be changed, say. The topic is the brief input's. Before anything is
 # written, each of these refuses with exit 9: the input's unit isn't the
 # holding's; the holding keeps no identity for its worker; the old leg's key
-# names another worker or session; the old leg holds a result, whoever wrote
-# it, is superseded or missing, or shares its request with another open leg;
-# the worker doesn't read live (find_worker). Then the
+# names another worker or session; the leg, or an earlier one of this holding,
+# replaced a superseded session's, which the holding still keeps, or a leg key
+# that would say so can't be read (replaced_mark); the old leg holds a result,
+# whoever wrote it, is superseded or missing, or shares its request with
+# another open leg; the worker doesn't read live (find_worker). Then the
 # old request is abandoned by its id, which also ends a leg opened by hand, and
 # read again: a result that got in first is kept, with no new leg opened. The
 # rest is --releg's, except that the new key takes the worker's identity from
@@ -1717,6 +1720,9 @@ dispatch_leg() {
     printf '%s\n' "$leg"
 }
 
+# LEG_REPLACED, set by rebind alone, is the replaced session's id the new leg
+# key names as replaced_id (replaced_mark). A new worker's dispatch sets none.
+LEG_REPLACED=""
 open_leg() {
     local entry=$1 pos=$2 why=$3 leg templates pinned inputs pair var src val left old data dispatcher out req
     leg=$(dispatch_leg "$entry" "$pos") || die 2 "no entry-point row for $entry"
@@ -1792,9 +1798,10 @@ EOF
     # the topic from one this leg superseded (board-lib.sh bl_rebriefed_round).
     local newkey
     newkey=$(jq -nc --arg r "$req" --arg l "$leg" --arg t "$TOPIC" \
-        --arg tp "$templates" --argjson in "$inputs" --arg u "$unit" \
+        --arg tp "$templates" --argjson in "$inputs" --arg u "$unit" --arg ri "$LEG_REPLACED" \
         '{request: $r, leg: $l, topic: $t, state: "open", templates: ($tp | split(",")), inputs: $in}
-         + (if $u == "" then {} else {unit: $u} end)') &&
+         + (if $u == "" then {} else {unit: $u} end)
+         + (if $ri == "" then {} else {replaced_id: $ri} end)') &&
         newkey=$(dc_leg_field "$newkey" opened "$(date -u +%Y-%m-%dT%H:%M:%SZ)") &&
         dc_leg_put "$SESSION" "$req" "$leg" "$newkey" ||
         die 2 "could not write the leg key for $TOPIC's leg $RETURN_PATH"
@@ -1963,6 +1970,52 @@ carry_identity() {
     [ "$n" = 1 ] && dc_leg_put "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}" "$nkey" && return 0
     printf '%s: could not carry the worker identity to the leg key for %s\n' "$PROG" "$RETURN_PATH" >&2
 }
+
+# replaced_mark <holding's session id> <return path>: whether the leg the
+# holding is on came after one whose session was superseded, while the
+# holding still keeps that session's id (shirabe#3091). Returns 0 when it did,
+# 1 when it didn't, 2 when a leg key that would say so can't be read, which a
+# caller treats as 0. A leg key this script wrote answers for itself, since
+# every later one takes its replaced_id. On the message path, or on a leg
+# opened by hand (no key, or one with no `templates`), any leg key of the
+# topic may say so. The id is compared, so a new dispatch or a handover, which
+# changes the one the holding keeps, ends the mark.
+replaced_mark() {
+    local id=$1 rp=$2 keys k req leg key v
+    case "$rp" in
+        message | '') ;;
+        *)
+            key=$(dc_leg_get "$SESSION" "${rp%%:*}" "${rp#*:}")
+            case "$?" in
+                0)
+                    if jq -e 'has("templates")' <<<"$key" >/dev/null; then
+                        [ "$(jq -r '.topic // "" | strings' <<<"$key")" = "$TOPIC" ] || return 2
+                        v=$(dc_leg_field "$key" replaced_id 2>/dev/null) || return 2
+                        [ "$v" = "$id" ] && return 0
+                        return 1
+                    fi ;;
+                1) ;;
+                *) return 2 ;;
+            esac ;;
+    esac
+    keys=$("$KOTO" context list "$SESSION" --prefix legs/ </dev/null) &&
+        keys=$(jq -r '.[]? | strings | select(test("^legs/[^/]+/[^/]+$"))' <<<"$keys") || return 2
+    while IFS= read -r k; do
+        [ -n "$k" ] || continue
+        req=${k#legs/}
+        leg=${req#*/}
+        req=${req%%/*}
+        grep -Eq "$RE_REQ" <<<"$req" && grep -Eq "$DC_RE_LEG" <<<"$leg" || continue
+        key=$(dc_leg_get "$SESSION" "$req" "$leg") || return 2
+        [ "$(jq -r '.topic // "" | strings' <<<"$key")" = "$TOPIC" ] || continue
+        v=$(dc_leg_field "$key" replaced_id 2>/dev/null) || return 2
+        [ "$v" = "$id" ] && return 0
+    done <<EOF
+$keys
+EOF
+    return 1
+}
+
 # rebind <input> <why> <row-jq> <need-leg>: never returns. Open the worker's new
 # return path for the input's entry point, render its brief with it, and
 # rewrite the holding through <row-jq> (given $rp, $ep, $mode, $d). Prints
@@ -1975,7 +2028,7 @@ carry_identity() {
 # id (a handed_over leg: the successor's).
 LEG_IDENTITY=""
 rebind() {
-    local input=$1 why=$2 rowjq=$3 needleg=$4 ep pos mode brief name
+    local input=$1 why=$2 rowjq=$3 needleg=$4 ep pos mode brief name kept
     ep=$(jq -r '.entry_point // "" | strings' "$input")
     pos=$(jq -r '.entry_args[0] // "" | strings' "$input")
     mode=$(dc_mode "$input")
@@ -1989,6 +2042,18 @@ rebind() {
         1) exit 1 ;;
         *) die 2 "rendering the brief failed" ;;
     esac
+    # Read before the leg opens, since its key takes the mark in its one
+    # write. releg_live refused a marked leg already.
+    kept=$(jq -r '.identity | objects | .session_id // "" | strings' <<<"$ROW") || kept=""
+    if [[ $kept =~ $DC_RE_HARNESS_ID ]]; then
+        case "$LEG_IDENTITY" in
+            none) LEG_REPLACED=$kept ;;
+            holding) ;;
+            *)
+                replaced_mark "$kept" "$(dc_rp_from_row "$(jq -r '.return_path // "" | strings' <<<"$ROW")")"
+                [ "$?" = 1 ] || LEG_REPLACED=$kept ;;
+        esac
+    fi
     open_leg "$ep" "$pos" "$why"
     case "$LEG_IDENTITY" in
         '') carry_identity "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")" ;;
@@ -2329,7 +2394,7 @@ EOF
 
     # 3. The new leg's key, naming where it came from. The same worker moves,
     # so its identity comes with it (shirabe#2678): each id the old key
-    # holds, when it still matches its pattern.
+    # holds, when it still matches its pattern, and its replaced_id as it is.
     HID=$(dc_leg_field "$KEY" harness_id) || HID=""
     [[ $HID =~ $DC_RE_HARNESS_ID ]] || HID=""
     DID=$(dc_leg_field "$KEY" dispatch_id) || DID=""
@@ -2337,6 +2402,7 @@ EOF
     NEWKEY=$(jq -c --arg n "$NEW" --arg f "$REQ" --argjson in "$INPUTS" --arg t "$TEMPLATES" --arg h "$HID" --arg d "$DID" \
         '{request: $n, leg, topic, state: "open", templates: ($t | split(",")), inputs: $in, from: $f}
          + (if has("unit") then {unit} else {} end)
+         + (if has("replaced_id") then {replaced_id} else {} end)
          + (if $h == "" then {} else {harness_id: $h} end) + (if $d == "" then {} else {dispatch_id: $d} end)' <<<"$KEY") &&
         NEWKEY=$(dc_leg_field "$NEWKEY" child "$CHILD") &&
         NEWKEY=$(dc_leg_field "$NEWKEY" opened "$(date -u +%Y-%m-%dT%H:%M:%SZ)") &&
@@ -2384,12 +2450,18 @@ releg_live() {
         0)
             [ "$(jq -r '.topic // "" | strings' <<<"$okey")" = "$TOPIC" ] ||
                 die 9 "the leg key for $OLD_RP names another worker than $TOPIC"
-            kid=$(dc_leg_field "$okey" harness_id) || die 2 "cannot read the leg key for $OLD_RP"
+            kid=$(dc_leg_field "$okey" harness_id) || die 9 "the leg key for $OLD_RP can't be read: its leg isn't replaced"
             if [[ $kid =~ $DC_RE_HARNESS_ID ]] && [ "$kid" != "$LIVE_ID" ]; then
                 die 9 "the leg key for $OLD_RP and the holding for $TOPIC disagree on which session the worker is"
             fi ;;
+    esac
+    # The holding's id may be a superseded session's, which a plain --releg
+    # left there: on a new leg that session's own result would be confirmed.
+    replaced_mark "$LIVE_ID" "$OLD_RP"
+    case "$?" in
+        0) die 9 "the leg $OLD_RP of $TOPIC came after a session that was superseded, which the holding still keeps, so a result on a new leg could be confirmed as that session's. Nothing is replaced: finish with the replaced session on the leg it has, or dispatch a new worker" ;;
         1) ;;
-        *) die 2 "cannot read the leg key for $OLD_RP" ;;
+        *) die 9 "a leg key can't be read, so the leg $OLD_RP of $TOPIC counts as one that came after a superseded session. Nothing is replaced: finish with the replaced session on the leg it has, or dispatch a new worker" ;;
     esac
     request_view "$OLD_REQ"
     case "$?" in

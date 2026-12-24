@@ -961,6 +961,33 @@ tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"leg"}'
 eq  "live, child running: the fresh run's result lands" report_facts "$(at)"
 
+# The same when the old run ended by itself: koto cancels it no more and
+# prints no children, but `koto workflows --children` still lists them, at
+# each level, and lists a cancelled run's too. That is what the brief names.
+REQ28=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w28"}' \
+    --requested-by coord --coordinator-of-record coordinate-w28 | jq -r .request_id)
+live_row w28 "$REQ28"
+(cd "$T" && koto init scope-w28 --template "$T/tpl/scope.md" --var TOPIC=w28 --koto-leg "$REQ28:scope" >/dev/null 2>"$T/child.err" &&
+    koto init scope-w28.step --parent scope-w28 --template "$T/tpl/scope.md" --var TOPIC=w28 >/dev/null 2>"$T/child.err" &&
+    koto init scope-w28.step.sub --parent scope-w28.step --template "$T/tpl/scope.md" --var TOPIC=w28 >/dev/null 2>"$T/child.err") ||
+    fail "live, old run ended: the first run, its child and that one's child start" "$(cat "$T/child.err")"
+start
+releg_live w28
+(cd "$T" && koto next scope-w28 --no-cleanup --with-data '{"finish":"go"}' >/dev/null 2>&1)
+eq  "live, old run ended: koto cancels it no more and names no children" "" \
+    "$(cd "$T" && koto cancel scope-w28 2>/dev/null | jq -r '.children[]?.name')"
+eq  "live, old run ended: koto still lists its child" scope-w28.step \
+    "$(cd "$T" && koto workflows --children scope-w28 | jq -r '.[].name')"
+(cd "$T" && koto cancel scope-w28.step >/dev/null 2>"$T/child.err") ||
+    fail "live, old run ended: its child is cancelled" "$(cat "$T/child.err")"
+eq  "live, old run ended: ... and a cancelled one's child" scope-w28.step.sub \
+    "$(cd "$T" && koto workflows --children scope-w28.step | jq -r '.[].name')"
+(cd "$T" && koto cancel scope-w28.step.sub >/dev/null 2>"$T/child.err" &&
+    koto init scope-w28 --template "$T/tpl/scope.md" --var TOPIC=w28 --attach-live --replace-terminal --koto-leg "$NEWREQ:scope" >/dev/null 2>"$T/child.err") ||
+    fail "live, old run ended: with both cancelled, the fresh run binds the new leg" "$(cat "$T/child.err")"
+eq  "live, old run ended: ... which it holds open" "open scope-w28" \
+    "$(koto request get "$NEWREQ" | jq -r '(.request // .) | .legs.scope | "\(.disposition) \(.bound_child)"')"
+
 REQ22=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w22"}' \
     --requested-by coord --coordinator-of-record coordinate-w22 | jq -r .request_id)
 live_row w22 "$REQ22"
@@ -1450,6 +1477,21 @@ else
     (cd "$T" && koto next coordinate-w52-late --with-data '{"finish":"end"}' >/dev/null 2>&1)
     eq  "superseded: the replaced session's result is on the new leg" "resolved $WID" "$(leg_view "$NEWREQ" '"\(.disposition) \(.promoted_by.harness_id)"')"
     eq  "superseded: ... and its origin is unchecked" origin=unchecked "$(cd "$W" && bash "$S/leg-origin.sh" "$SESS" "$NEWREQ:coordinate" 2>/dev/null)"
+    # Nor does a later leg hand it a confirmed result. The owner refuses that
+    # one, a second --releg opens another leg, and --releg --live, which would
+    # write the replaced session's id into a third leg's key, is refused with
+    # nothing replaced: the replaced session reads live here.
+    put "legs/$NEWREQ/coordinate" "$(ctx "legs/$NEWREQ/coordinate" | jq -c '.origin_answer = "refuse"')"
+    ( cd "$W" && bash "$S/dispatch-worker.sh" --session "$SESS" --releg >"$T/releg.out" 2>"$T/releg.err" )
+    eq  "superseded: a refused result's leg is replaced again (exit 0)" 0 "$?"
+    THIRD=$(sed -n 's/^leg=\(.*\):coordinate$/\1/p' "$T/releg.out")
+    [ -n "$THIRD" ] && [ "$THIRD" != "$NEWREQ" ] && pass "superseded: ... on a third leg" || fail "superseded: ... on a third leg" "$(cat "$T/releg.out" "$T/releg.err")"
+    printf '[{"name":"x","path":"/p","session_name":"w52-0123abcd","dispatch_id":"disp-w52"}]\n' >"$ST/sessions.json"
+    ( cd "$W" && bash "$S/dispatch-worker.sh" --session "$SESS" --releg --live >"$T/releg.out" 2>"$T/releg.err" )
+    eq  "superseded: --releg --live on it is refused (exit 9)" 9 "$?"
+    grep -q "or dispatch a new worker" "$T/releg.err" && pass "superseded: ... saying what to do instead" || fail "superseded: ... saying what to do instead" "$(cat "$T/releg.err")"
+    eq  "superseded: ... the third leg is still open and the holding on it" "open leg $THIRD:coordinate" \
+        "$(leg_view "$THIRD" .disposition) $(jq -r '.[] | select(.worker == "w52") | .return_path' "$ST/rows.json")"
 fi
 
 # 4. A unit whose worker stopped answering is dispatched again, whatever its

@@ -263,7 +263,11 @@
 #   ever written to a leg key. origin_answer (accept or refuse) is the
 #   owner's answer to a leg result origin-hold.sh held because its origin
 #   wasn't confirmed (shirabe#2682); dispatch-worker.sh --releg replaces a
-#   leg holding a promoted result only when it reads refuse.
+#   leg holding a promoted result only when it reads refuse. replaced_id is
+#   the harness id of a superseded session whose leg this one replaced, when
+#   the holding still keeps that id (shirabe#3091): dispatch-worker.sh writes
+#   it, carries it to every later leg of the holding, and refuses --releg
+#   --live while the two are the same. No reader takes it for the worker's.
 #   templates and
 #   inputs are the leg's declaration at dispatch. state is one of:
 #     open           dispatched on this leg; no result read yet
@@ -918,12 +922,12 @@ dc_leg_put() {
 }
 
 # The leg key fields dc_leg_field reads and writes, each a string.
-DC_LEG_FIELDS="child rebriefed opened harness_id dispatch_id origin_answer"
+DC_LEG_FIELDS="child rebriefed opened harness_id dispatch_id origin_answer replaced_id"
 dc_leg_field() {
     case "$2" in
-        child | rebriefed | opened | harness_id | dispatch_id | origin_answer) ;;
+        child | rebriefed | opened | harness_id | dispatch_id | origin_answer | replaced_id) ;;
         *)
-            printf 'dispatch-common: dc_leg_field: %s is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id, origin_answer)\n' "$2" >&2
+            printf 'dispatch-common: dc_leg_field: %s is not a leg key field (child, rebriefed, opened, harness_id, dispatch_id, origin_answer, replaced_id)\n' "$2" >&2
             return 2
             ;;
     esac
