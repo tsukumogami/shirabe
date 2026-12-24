@@ -118,6 +118,11 @@ CT_COORD_STATE=MERGED
 ct_write_db
 run_verdict "$PLANDIR" --merge true
 check "the coordination PR is MERGED" merged "" "" "" ""
+if grep -qx 'seen=merged' <<<"$OUT"; then
+    pass "a coordination PR read as MERGED says so (seen=merged)"
+else
+    fail "a coordination PR read as MERGED printed no seen=merged"
+fi
 
 both_merged coord-not-observed
 ct_record_cascade pushed "$CT_HEAD"
@@ -126,6 +131,11 @@ ct_write_db
 run_verdict "$GONEDIR" --merge true --attempts "coordination:merge-not-observed"
 check "the coordination merge was called and not observed (the confirm read decides)" \
     merged "$COORD_URL:human" "" "" ""
+if grep -q '^seen=' <<<"$OUT"; then
+    fail "a coordination merge that was only called is reported as seen"
+else
+    pass "a coordination merge that was only called is not reported as seen"
+fi
 
 # --- ready ------------------------------------------------------------------------
 
