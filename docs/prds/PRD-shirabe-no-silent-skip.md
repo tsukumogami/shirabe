@@ -27,6 +27,16 @@ Done
 
 Absorbed [BRIEF-shirabe-no-silent-skip](docs/briefs/BRIEF-shirabe-no-silent-skip.md); carried in Absorbed Brief.
 
+*Changed later (shirabe#3003): an uncovered skill no longer passes with a
+warning. It fails `run-evals.sh` (for one skill, a `--scenario` selection or
+`--all`), the manual eval workflow, the skill gate and `check-evals-exist.sh`.
+A skill whose `evals.json` declares a `script_case_exemption` the runner
+accepts is exempt, not uncovered, and passes. The release check still only
+lists uncovered skills. `AGENTS.md` has the rule. The rest of this document is
+as first agreed: wherever it says an uncovered skill warns or exits 0, in the
+goals, R9, R10, R12, their acceptance criteria, the limitations and the
+decisions, this note replaces it.*
+
 ## Absorbed Brief
 
 The feature exists because a green run of shirabe's tests can mean "checked
@@ -241,11 +251,6 @@ Every one of these turns a broken check into a green one.
   such a skill and shows the line. The evals-exist check still doesn't count
   such a skill as covered (R12). The scheduled eval runner is already
   retired and isn't changed.
-- *Changed later (shirabe#3003), for R10 and R12 and the criteria that rest on
-  them: an uncovered skill no longer passes with a warning. It fails
-  `run-evals.sh`, the skill gate and `check-evals-exist.sh` unless its
-  `evals.json` declares a `script_case_exemption` the runner accepts. The
-  release check still only lists it. `AGENTS.md` has the rule.*
 - **R10. An all-skills run warns about its uncovered skills.** A `--all` run
   prints a warning naming each skill that ran no case, on a line of its
   own, and the summary JSON the runner writes with `--summary-out` marks
