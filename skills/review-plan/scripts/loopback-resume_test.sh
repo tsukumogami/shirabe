@@ -74,6 +74,7 @@
 #       check 8 looks up and does not find is a failed check instead)
 
 set -u
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd -P) || exit 2
@@ -284,8 +285,9 @@ has_line() {
 }
 
 # fenced_lines <file> <section start>: the non-blank lines in the ``` blocks of
-# the section, up to the next heading of level 3 or above. A ~~~ fence line is
-# returned too, wherever it is, so that a removal list using one fails.
+# the section, up to the next heading of level 3 or above or line starting with
+# ---. A ~~~ fence line is returned too, wherever it is, so that a removal list
+# using one fails.
 fenced_lines() {
     section "$REPO_ROOT/$1" "$2" '^(##?#? |---)' |
         sed 's/^[0-9]*://' |
