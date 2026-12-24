@@ -1418,19 +1418,20 @@ else
     fail "dead filter (rc=$RC): $OUT"
 fi
 
-filtered "$T/filter-ignore" push paths-ignore 'gone/**' 'tools/held*'
+filtered "$T/filter-ignore" push paths-ignore 'gone/**' 'tools/held*' '!README.md'
 if [ "$RC" -eq 1 ] && has 'gate.yml: filter-matches: the push `paths-ignore` filter `gone/**` matches no tracked file' \
-    && has 'gate.yml: filter-directory: the push `paths-ignore` filter `tools/held*`' && [ "$(count ': filter-')" -eq 2 ]; then
-    pass "both rules read paths-ignore, and any trigger"
+    && has 'gate.yml: filter-directory: the push `paths-ignore` filter `tools/held*`' && has "filter \`!README.md\` can't be judged" \
+    && [ "$(count ': filter-')" -eq 3 ]; then
+    pass "both rules read paths-ignore, and any trigger; a ! there can't be judged"
 else
     fail "paths-ignore (rc=$RC): $OUT"
 fi
 
 # GitHub's syntax: each of these matches a file only when it is read right.
 filtered "$T/filter-syntax" pull_request paths '**/README.md' 'docs/**/*.md' '*.jsx?' 'pag+e.js' \
-    'page.[a-j]s' '**.js' 'README\.md'
+    'page.[a-j]s' '**.js'
 if [ "$RC" -eq 0 ]; then
-    pass "**/ matches no directory too, ? and + repeat the character before them, [] is a set and \\ escapes"
+    pass "**/ matches no directory too, ? and + repeat the character before them, and [] is a set"
 else
     fail "filter syntax (rc=$RC): $OUT"
 fi
@@ -1440,6 +1441,15 @@ if [ "$RC" -eq 1 ] && [ "$(count ': filter-matches: ')" -eq 4 ]; then
     pass "a * that would have to cross / and a ? read as any character match nothing"
 else
     fail "filters that match nothing by GitHub's rules (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-unread" pull_request paths 'tools/**' '[!p]age.js' 'page***' '**?' 'page.[z-a]s' 'page.[js]+' 'README\.md'
+exemption "$T/filter-unread" gate.yml '**?'
+tree_guard "$T/filter-unread"
+if [ "$RC" -eq 1 ] && has "filter \`[!p]age.js\` can't be judged" && [ "$(count "\` can't be judged: ")" -eq 6 ]; then
+    pass "a filter written in a way GitHub doesn't document fails, with a row or without"
+else
+    fail "filters that can't be judged (rc=$RC): $OUT"
 fi
 
 filtered "$T/filter-negated" pull_request paths 'docs/guides/a.md' 'tools/**' '!docs/**' '!gone/**'

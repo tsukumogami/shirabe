@@ -199,10 +199,13 @@
 #     workflow matches a tracked file. One that matches nothing starts
 #     nothing, and no check goes red to say so. Filters are read by GitHub's
 #     rules: `*` stops at `/` and `**` doesn't, `**/` may match no directory
-#     at all, `?` and `+` repeat the character before them, `[]` is one
-#     character of a set, `\` takes the next character as it is, and a
-#     filter with a leading `!` takes files out again. A filter whose every
-#     file a later `!` filter takes out fails too. "Tracked" is git's
+#     at all, `?` is none or one and `+` one or more of the plain character
+#     before it, `[]` is one letter or digit of a set, and a filter with a
+#     leading `!` takes files out again. Those are the forms GitHub's "Filter
+#     pattern cheat sheet" states for paths. A filter that uses the characters
+#     any other way (a backslash, `[!a]`, `[ab]+`, `*?`, a `!` under
+#     `paths-ignore`) fails, since what it matches would be a guess. A filter
+#     whose every file a later `!` filter takes out fails too. "Tracked" is git's
 #     index, so `git add` a new file before running this; a tree with no
 #     `.git` (the suite's) is read from disk.
 #
@@ -658,45 +661,45 @@ def check_recorded_job(workflows, tree):
                + ", so nothing answers for what the job ran")
 
 
+# One piece of a path filter: `**/` at the start of a part, a star, a set, or
+# a plain character that `?` or `+` may repeat.
+FILTER_PIECE = re.compile(
+    r"(?P<dirs>(?<![^/])\*\*/)|(?P<star>\*\*?)(?!\*)|"
+    r"(?P<set>\[(?:[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9]|[A-Za-z0-9])+\])|"
+    r"(?P<plain>[^][*?+\\])(?P<repeat>[?+]?)")
+
+
 def filter_regex(glob):
     """A workflow path filter, without its leading `!`, as a compiled regular
-    expression for a whole path. The header has GitHub's rules."""
-    atoms = []
-    i = 0
-    while i < len(glob):
-        char = glob[i]
-        if glob.startswith("**/", i) and (i == 0 or glob[i - 1] == "/"):
-            atoms.append("(?:.*/)?")
-            i += 3
-        elif glob.startswith("**", i):
-            atoms.append(".*")
-            i += 2
-        elif char == "*":
-            atoms.append("[^/]*")
-            i += 1
-        elif char in "?+" and atoms:
-            atoms[-1] = f"(?:{atoms[-1]}){char}"
-            i += 1
-        elif char == "[" and glob.find("]", i + 2) != -1:
-            end = glob.index("]", i + 2)
-            atoms.append("[" + re.escape(glob[i + 1:end]).replace("\\-", "-") + "]")
-            i = end + 1
+    expression for a whole path; the header has GitHub's rules. None for a
+    filter made of anything else, whose meaning would be a guess."""
+    pattern = ""
+    end = 0
+    for piece in FILTER_PIECE.finditer(glob):
+        if piece.start() != end:
+            return None
+        end = piece.end()
+        if piece["dirs"]:
+            pattern += "(?:.*/)?"
+        elif piece["star"]:
+            pattern += ".*" if piece["star"] == "**" else "[^/]*"
+        elif piece["set"]:
+            pattern += piece["set"]
         else:
-            if char == "\\" and i + 1 < len(glob):
-                i += 1
-            atoms.append(re.escape(glob[i]))
-            i += 1
+            pattern += re.escape(piece["plain"]) + piece["repeat"]
     try:
-        return re.compile("".join(atoms), re.S)
-    except re.error as err:
-        refuse(f"the path filter {glob} can't be read: {err}")
+        return re.compile(pattern, re.S) if end == len(glob) else None
+    except re.error:  # a range that runs backwards, such as [z-a]
+        return None
 
 
 def filter_covers(workflow_glob, recorded):
     """A workflow path filter's glob matches at least what the recorded glob
     names."""
-    return (workflow_glob == recorded
-            or filter_regex(workflow_glob).fullmatch(recorded) is not None)
+    if workflow_glob == recorded:
+        return True
+    regex = filter_regex(workflow_glob)
+    return regex is not None and regex.fullmatch(recorded) is not None
 
 
 def trigger_paths(wf, trigger):
@@ -830,12 +833,17 @@ def path_filters(wf):
                     globs if isinstance(globs, list) else [globs])]
 
 
+def matching(glob, paths):
+    """The paths a filter matches, whether it takes them in or, with a leading
+    `!`, out. A filter that can't be read matches none."""
+    regex = filter_regex(glob[1:] if glob.startswith("!") else glob)
+    return {path for path in paths if regex.fullmatch(path)} if regex else set()
+
+
 def filter_files(tree, glob):
-    """The tracked files a filter matches, whether it takes them in or, with a
-    leading `!`, out."""
+    """The tracked files a filter matches."""
     if glob not in tree["matched"]:
-        fullmatch = filter_regex(glob[1:] if glob.startswith("!") else glob).fullmatch
-        tree["matched"][glob] = {path for path in tree["files"] if fullmatch(path)}
+        tree["matched"][glob] = matching(glob, tree["files"])
     return tree["matched"][glob]
 
 
@@ -854,7 +862,16 @@ def check_filter_matches(workflows, tree):
             faults = []
             for glob in reversed(globs):
                 files = filter_files(tree, glob)
-                if not files:
+                if key == "paths-ignore" and glob.startswith("!"):
+                    faults.append(
+                        f"{where} `{glob}` can't be judged: GitHub's documentation doesn't say "
+                        "what a leading `!` does under `paths-ignore`; use a `paths` list")
+                elif filter_regex(glob[1:] if glob.startswith("!") else glob) is None:
+                    faults.append(
+                        f"{where} `{glob}` can't be judged: it uses `*`, `?`, `+`, `[]` or "
+                        "`\\` in a way GitHub's documentation doesn't describe for paths; "
+                        "write it with the forms the header of scripts/check-ci-layout.sh lists")
+                elif not files:
                     unmatched.add((name, glob))
                     if (name, glob) not in exempt:
                         faults.append(
@@ -882,12 +899,10 @@ def check_filter_directory(workflows, tree):
     for name, _raw, wf in workflows:
         for trigger, key, globs in path_filters(wf):
             for glob in globs:
-                # An escaped star is a plain character, and `**` crosses `/`.
-                last = re.sub(r"\\.", "", glob.rsplit("/", 1)[-1])
+                last = glob.rsplit("/", 1)[-1]
                 if re.search(r"(?<!\*)\*(?!\*)", last) is None:
                     continue
-                fullmatch = filter_regex(glob[1:] if glob.startswith("!") else glob).fullmatch
-                for folder in sorted(filter(fullmatch, tree["folders"])):
+                for folder in sorted(matching(glob, tree["folders"])):
                     missed = tree["folders"][folder].difference(
                         *(filter_files(tree, g) for g in globs))
                     if missed:
