@@ -875,11 +875,12 @@ def check_filter_matches(workflows, tree):
                         "write it with the forms the header of scripts/check-ci-layout.sh lists")
                 elif not files:
                     unmatched.add((name, glob))
+                    effect = ("ignores no change" if key == "paths-ignore" else
+                              "takes nothing out" if glob.startswith("!") else "starts nothing")
                     if (name, glob) not in exempt:
                         faults.append(
-                            f"{where} `{glob}` matches no tracked file, so it "
-                            f"{'ignores no change' if key == 'paths-ignore' else 'starts nothing'}"
-                            "; correct the path or remove the filter, or, "
+                            f"{where} `{glob}` matches no tracked file, so it {effect}; "
+                            "correct the path or remove the filter, or, "
                             f"if it has to name a file that isn't here, add a row to {EXEMPTIONS}")
                 elif glob.startswith("!"):
                     taken_out |= files - decided

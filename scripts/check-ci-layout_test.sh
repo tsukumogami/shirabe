@@ -1464,7 +1464,7 @@ NEGATED_RC=$RC
 NEGATED_OUT=$OUT
 filtered "$T/filter-negated-back" pull_request paths 'docs/**' '!docs/guides/**' 'docs/guides/a.md'
 if [ "$NEGATED_RC" -eq 1 ] && grep -qF 'filter `docs/guides/a.md` matches only files that a later `!` filter takes out again' <<<"$NEGATED_OUT" \
-    && grep -qF 'filter `!gone/**` matches no tracked file' <<<"$NEGATED_OUT" \
+    && grep -qF 'filter `!gone/**` matches no tracked file, so it takes nothing out' <<<"$NEGATED_OUT" \
     && [ "$(grep -c ': filter-' <<<"$NEGATED_OUT")" -eq 2 ] && [ "$RC" -eq 0 ]; then
     pass "a filter whose files a later ! takes out fails, and so does a dead ! filter; one that takes a file in again passes"
 else
