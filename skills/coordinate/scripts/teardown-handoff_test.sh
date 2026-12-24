@@ -270,10 +270,12 @@ blocked"; do
     printf '%s\n' "$w" >"$ST/classified"
     no_outcome "a look-up answering [$(printf '%s' "$w" | tr '\n' '/')]"
 done
-for c in 1 2 64 127; do
+# coord-log.sh seals the verdict too, so it can't be missing altogether: 64 is
+# one too old to know the look-up, 127 a look-up whose own tools are missing.
+for c in "1 with no answer" "2 on a log it can't read" "64 not knowing the look-up" "127 with a tool missing"; do
     fixture
     echo done >"$ST/classified"
-    echo "$c" >"$ST/classified-rc"
+    echo "${c%% *}" >"$ST/classified-rc"
     no_outcome "a look-up that exits $c"
 done
 fixture
