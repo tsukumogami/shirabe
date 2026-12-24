@@ -4313,6 +4313,14 @@ sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
 worker_row | jq -sc . >"$ST/at.json"
 OUT=$(srun 2>/dev/null); eq "successor, first listed at the last read: confirmed" "0 session=$SUCC_S" "$? $OUT"
 sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
+worker_row | jq -sc 'map(del(.session_name))' >"$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, listed with no session name: exits 6" 6 "$?"
+lacks "successor, listed with no session name: the row stays dispatching" "$(calls)" "--successor dispatch-failed"
+lacks "successor, listed with no session name: never dispatched" "$(calls)" "--successor dispatched "
+sreset
+worker_row | jq -sc 'map(.state = "half-removed")' >"$ST/sessions.json"
+OUT=$(srun 2>/dev/null); eq "successor, a half-removed row that keeps its session name: launched beside it" "0 session=$SUCC_S" "$? $OUT"
+sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
 { left_row being-made; left_row being-made; } | jq -sc . >"$ST/at.json"
 srun >/dev/null 2>"$T/err"; eq "successor, two rows at the last read: exits 6" 6 "$?"
 lacks "successor, two rows at the last read: never dispatch-failed" "$(calls)" "--successor dispatch-failed"

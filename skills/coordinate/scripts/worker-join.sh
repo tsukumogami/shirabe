@@ -54,8 +54,9 @@
 #
 #   wj_liveness <holding-json> [<claimed-json>]
 #       Prints {liveness, reason, row}: live (reason listed, row the paired
-#       listing row), gone (reason not-listed, row null) or unknown (row
-#       null). A holding whose dispatch status is `dispatching` is unknown
+#       listing row), gone (reason not-listed, or half-made or half-removed
+#       with a fourth key, `left`, below; row null) or unknown (row null). A
+#       holding whose dispatch status is `dispatching` is unknown
 #       with reason dispatching before any read. A listing that isn't good
 #       makes it unknown with the listing's outcome as the reason. With a
 #       kept identity (the holding's `identity`, cleaned by state-schema.jq
@@ -478,7 +479,9 @@ wj_answer() {
 # the second half, and saves the first.
 #
 # WJ_LEFT_JQ is true for a row of an instance niwa didn't finish making or
-# removing: it holds no worker, whatever pairs with it.
+# removing: it holds no worker, whatever pairs with it. dispatch-common.sh
+# dc_find_session, which may be loaded without this file, names the same two
+# states.
 WJ_LEFT_JQ='(.state == "half-made" or .state == "half-removed")'
 WJ_ANSWER_JQ='map(select('"$WJ_LEFT_JQ"')) as $left | map(select('"$WJ_LEFT_JQ"' | not))
     | if length == 0 and ($left | length) > 0 then {liveness: "gone", reason: $left[0].state, row: null, left: $left}

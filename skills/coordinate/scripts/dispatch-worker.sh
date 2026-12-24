@@ -575,7 +575,8 @@
 #      instance for it
 #   6  the launch outcome is unknown; the row stays dispatching (for a
 #      --successor re-run of the row's own topic, niwa list can't be read
-#      to settle it, and the row stays as it was)
+#      to settle it or niwa is still making its instance, and the row stays
+#      as it was)
 #   7  another run holds this topic's lock
 #   8  the record refused the write (no open record, or a directed transition
 #      in the run log): the run must restart before it writes again
@@ -624,8 +625,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
 # 480: a launch, the instance's setup included, takes four to five minutes on
-# a busy machine. A stop at 480, niwa's rollback and the listing read that
-# settles the row still fit the ten minutes a caller's shell may allow.
+# a busy machine. A stop at 480, niwa's rollback (10 s) and the listing read
+# that settles the row (at most 60 s; a successor makes two, seconds each on
+# a listing that answers) still fit the ten minutes a caller's shell may allow.
 DEADLINE="${DISPATCH_DEADLINE_SECS:-480}"
 RE_REQ="$DC_RE_REQ"
 # The repository's one event helper, found from this script's own directory;
@@ -1706,7 +1708,14 @@ if [ "$SUCCESSOR" = 1 ]; then
             NAME=$(find_worker)
             case "$?" in
                 1) ;;
-                0) successor_confirm "$NAME" ;;
+                0)
+                    # dc_successor_settle finds a successor by its session
+                    # name alone, so one confirmed without a name would read
+                    # stranded at the next settle.
+                    jq -e '.session_name | type == "string"' "$WORK/listed.json" >/dev/null ||
+                        die 6 "$(launch_ended) and niwa lists an instance for the successor $TOPIC with no session name; it stays dispatching"
+                    successor_confirm "$NAME"
+                    ;;
                 3) die 6 "$(launch_ended) and two or more listed sessions pair with the successor $TOPIC (ambiguous), which stays dispatching" ;;
                 4) die 6 "$(launch_ended) and niwa is still making an instance for the successor $TOPIC, which stays dispatching" ;;
                 *) die 6 "$(launch_ended) and niwa list can't be read; the successor $TOPIC stays dispatching" ;;

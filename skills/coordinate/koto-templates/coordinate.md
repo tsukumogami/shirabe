@@ -4579,7 +4579,8 @@ script), 4 still dispatching (run the script again to settle it), 3
 dispatch-failed (submit `failed`; the unit is dispatched again under a new
 topic, but after the script's exit 11 never with a wider grant), 2 the record
 couldn't be read. The script's own exit codes are in its
-header; 5 means a live session already uses the topic, 8 the record refused the
+header; 5 means a live session already uses the topic or niwa is still making
+an instance for it, 8 the record refused the
 write. A dispatch-failed row this state no longer acts on, such as one a
 takeover carried into this run, counts against the cap until it goes: retire
 it with `state-holding.sh --topic <topic> --retire`, which removes it only
