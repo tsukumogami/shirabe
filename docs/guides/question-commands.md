@@ -1287,10 +1287,11 @@ It records only when all of this holds:
    and closing punctuation may touch it too: `alpha: done`, `(alpha)` and
    `**close alpha**` name `alpha`. Joined to anything else it's part of another
    name: `alpha#72`, `alpha@v1`, `acme/alpha`, `alpha.md`, `-alpha`, `alpha*`.
-   So is one in brackets that touch a word or a `/`, as in `feat(beta,alpha)`
-   and `{beta,alpha}.md`. A bracket that opens against a word and never closes
-   runs to the end of the turn. A URL that names the unit starts with
-   `https://github.com/`.
+   So is one inside a URL or a path, or in brackets that touch a word or a `/`,
+   as in `feat(beta,alpha)` and `{beta,alpha}.md`. A bracket that opens against
+   a word and never closes runs to the end of the turn. A comma between two
+   digits doesn't separate them, so write `#12, #13` and not `#12,13`. A URL
+   that names the unit starts with `https://github.com/`.
 3. The turn was typed after the unit's latest dispatch, so the message that
    asked for the work isn't taken for the word on what became of it. That time
    is the latest evidence at the session's `dispatch` state naming the topic. A
