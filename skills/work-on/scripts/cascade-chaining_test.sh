@@ -8,13 +8,12 @@
 # keeps advancing while the next transition can be chosen without evidence
 # (engine/advance.rs). The guard that stops it is having at least one
 # CONDITIONAL transition — NOT having an `accepts:` block. execute.md's
-# `escalate` is the worked counter-example: required evidence, and one edge that
-# asks only for UNIT_ENDED to be unset, which always holds, so a tick chains
-# straight through it.
+# `escalate` is the worked counter-example: required evidence, one unconditional
+# edge, chained straight through.
 #
 # So a state-by-state reading cannot tell you whether `cascade_run` is safe.
-# Collapsing the three edges it routes on into one unconditional transition is a
-# tempting simplification — two of them share a target — and it would let a tick run the
+# Collapsing its three edges into one unconditional transition is a tempting
+# simplification — two of them share a target — and it would let a tick run the
 # cascade and land on a terminal in the same invocation, with the agent never
 # seeing the directive. The `accepts:` block would still be there, and a
 # reviewer asking "does this state still require evidence?" would see nothing
