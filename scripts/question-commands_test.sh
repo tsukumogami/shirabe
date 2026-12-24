@@ -46,7 +46,8 @@
 #     Skipped, saying so, under a koto whose decisions answer has no --typed
 #   what the owner typed about a unit the session holds (ruling) is recorded
 #     as their settled decision on it, with the text and the turn; the same
-#     turn about a unit dispatched after it is refused (exit 9)
+#     turn is refused (exit 9) for a unit carried into a run that started
+#     after it
 #   every answer case installs harness records under a stand-in account home
 #     (KOTO_TEST_ACCOUNT_HOME, read only by debug builds of koto and
 #     shirabe); with release builds, under the real one only on a

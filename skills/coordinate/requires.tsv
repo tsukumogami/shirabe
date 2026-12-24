@@ -79,9 +79,6 @@ shirabe	question render	--in	always
 shirabe	question answer	--in	always
 shirabe	question settle	--in,--chosen,--reason,--basis,--owner-note,--moot	always
 shirabe	question seen	--in	always
-# The owner's typed word on one unit, recorded as their decision on it. No
-# script or directive runs it yet.
-shirabe	question ruling	--in,--unit	always
 # The scripts read a question's state, content and attempts from koto
 # (state-decision.sh, decision-next.sh, decision-render.sh,
 # report-questions.sh, wait-target.sh, dispatch-worker.sh), an answer's

@@ -5,16 +5,16 @@
 //! session's message, or an instruction about another unit, for the owner's
 //! word on this one. So the latest turn has to pass the test `answer --typed`
 //! uses ([`session::owner_typed_turn`]) and has to name the unit as a whole
-//! word: its topic, the URL of its issue or pull request, or `#<n>` when that
-//! number stands for one thing in the whole record. It also has to be typed
-//! after the unit's latest dispatch, or the message that asked for the work
-//! would count as a word on what became of it. Anything else is refused with
-//! exit 9, saying which case it was, and nothing is recorded.
+//! word: its topic, or the URL, `<owner>/<repo>#<n>` or `#<n>` of an issue or
+//! pull request no other unit in the record has. It also has to be typed after
+//! the unit's latest dispatch, or the message that asked for the work would
+//! count as a word on what became of it. Anything else is refused with exit 9,
+//! saying which case it was, and nothing is recorded.
 //!
 //! The units come from the manager's own record: the Holdings rows
 //! (`record/holdings`), and for a row whose Unit cell gives no issue number,
 //! the pick (`coord/pick.json`). An issue neither settles is unknown, never
-//! absent, and an unknown one refuses every `#<n>`, since it might be the
+//! absent, and an unknown one refuses every bare `#<n>`, since it might be the
 //! number typed.
 
 use std::sync::OnceLock;
@@ -22,7 +22,8 @@ use std::time::Duration;
 
 use regex::Regex;
 use serde_json::{json, Value};
-use shirabe::koto_store::{read_dispatched, Dispatched};
+use shirabe::dashboard::visibility::holding_link;
+use shirabe::koto_store::{read_dispatched, Dispatched, LogUnread, LOG_READ_CAP};
 
 use crate::question_guard::parse_timestamp;
 
@@ -52,7 +53,7 @@ pub fn run(session_name: &str, unit: &str) -> Result<Value, Failure> {
     koto::check_version()?;
     let rows = rows(session_name, unit)?;
     let own = own_row(&rows, unit)?;
-    named(&typed.text, &rows, own).map_err(|n| n.failure(unit))?;
+    named(&typed.text, &rows, own).map_err(|n| n.failure(&rows, own))?;
     after_dispatch(typed.at, session_name, unit)?;
     // Before the secret check, so text that is over the limit is always
     // refused for its size.
@@ -142,16 +143,31 @@ fn after_dispatch(typed_at: Option<i64>, session_name: &str, unit: &str) -> Resu
     };
     let typed_at =
         typed_at.ok_or_else(|| no_time("the turn the owner typed carries no time".to_string()))?;
-    let dispatched = read_dispatched(session_name, unit, LOG_WAIT);
+    let dispatched = read_dispatched(session_name, unit, LOG_WAIT).map_err(|e| {
+        let why = match e {
+            LogUnread::TooLarge => format!(
+                "is over the {} MiB shirabe reads",
+                LOG_READ_CAP / (1024 * 1024)
+            ),
+            LogUnread::TimedOut => {
+                format!("wasn't read within {} seconds", LOG_WAIT.as_secs())
+            }
+            LogUnread::Unreadable => "is missing or can't be read".to_string(),
+        };
+        no_ruling(
+            "not_after_dispatch",
+            "log-unread",
+            format!("the log of {session_name}, which says when {unit} was dispatched, {why}, so no decision on {unit} is recorded"),
+        )
+    })?;
     let (time, what) = match &dispatched {
-        Some(Dispatched::At(t)) => (Some(t), format!("{unit} was last dispatched")),
-        Some(Dispatched::BeforeStart(t)) => (
-            Some(t),
+        Dispatched::At(t) => (t, format!("{unit} was last dispatched")),
+        Dispatched::BeforeStart(t) => (
+            t,
             format!("the run {session_name} started, whose log holds no dispatch of {unit}"),
         ),
-        None => (None, String::new()),
     };
-    let time = time.and_then(|t| parse_timestamp(t)).ok_or_else(|| {
+    let time = parse_timestamp(time).ok_or_else(|| {
         no_time(format!(
             "the log of {session_name} gives no time {unit} was dispatched"
         ))
@@ -194,6 +210,14 @@ impl Ref {
                 .as_deref()
                 .is_some_and(|r| r.eq_ignore_ascii_case(repo))
     }
+
+    /// Whether both are the same issue or pull request.
+    fn same(&self, other: &Ref) -> bool {
+        match (&self.repo, &other.repo) {
+            (_, Some(repo)) => self.is(repo, other.number),
+            (repo, None) => repo.is_none() && self.number == other.number,
+        }
+    }
 }
 
 /// What the record says of a row's issue or pull request.
@@ -206,19 +230,28 @@ enum Known {
     Unknown,
 }
 
-impl Known {
-    fn is(&self, repo: &str, number: u64) -> bool {
-        matches!(self, Known::Is(r) if r.is(repo, number))
-    }
-    fn has_number(&self, number: u64) -> bool {
-        matches!(self, Known::Is(r) if r.number == number)
-    }
-}
-
+/// One row of the Holdings table: a unit.
 struct Row {
     topic: String,
     issue: Known,
     pull: Known,
+}
+
+impl Row {
+    /// Each issue and pull request of this row that `name` stands for.
+    fn held<'a>(&'a self, name: &'a Name) -> impl Iterator<Item = &'a Ref> {
+        [(&self.issue, Kind::Issue), (&self.pull, Kind::Pull)]
+            .into_iter()
+            .filter(|(_, kind)| name.kind.is_none_or(|k| k == *kind))
+            .filter_map(|(known, _)| match known {
+                Known::Is(r) => Some(r),
+                Known::Absent | Known::Unknown => None,
+            })
+            .filter(|r| match &name.repo {
+                Some(repo) => r.is(repo, name.number),
+                None => r.number == name.number,
+            })
+    }
 }
 
 fn rows(session_name: &str, unit: &str) -> Result<Vec<Row>, Failure> {
@@ -322,8 +355,9 @@ fn issue_of(cell: &str, pick: &Value) -> Known {
     }
 }
 
-/// A tag's key: `Feature <n>` and `Milestone <n>` name the same unit, as the
-/// coordinate scripts match them.
+/// A tag's key: `Feature <n>` and `Milestone <n>` name the same unit, as
+/// `JQ_TAG_KEY` (`state-common.sh`) and `ms_tag_key` (`milestone.sh`) in
+/// `skills/coordinate/scripts/` match them.
 fn tag_key(tag: &str) -> String {
     tag.strip_prefix("Feature ")
         .or_else(|| tag.strip_prefix("Milestone "))
@@ -331,25 +365,28 @@ fn tag_key(tag: &str) -> String {
         .map_or_else(|| tag.to_string(), |n| format!("ms:{n}"))
 }
 
-/// A row's pull request: the cell `[#<n>](<its URL>)`, or empty for none yet.
+/// A row's pull request: the cell `[#<n>](<its URL>)`, or empty when it has
+/// none yet or its merge is confirmed.
 fn pull_of(cell: Option<&Value>) -> Known {
     static RE: OnceLock<Regex> = OnceLock::new();
     let s = match cell {
         None | Some(Value::Null) => return Known::Absent,
-        Some(Value::String(s)) if s.is_empty() => return Known::Absent,
-        Some(Value::String(s)) => s,
+        Some(Value::String(s)) => s.trim(),
         Some(_) => return Known::Unknown,
     };
-    let parsed = re(
-        &RE,
-        r"^\[#([1-9][0-9]*)\]\(https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)\)$",
-    )
-    .captures(s)
-    .filter(|c| c[1] == c[3])
-    .and_then(|c| {
-        Some(Ref {
-            repo: Some(c[2].to_string()),
-            number: c[1].parse().ok()?,
+    if s.is_empty() {
+        return Known::Absent;
+    }
+    let parsed = holding_link(s).and_then(|url| {
+        let c = re(
+            &RE,
+            r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)$",
+        )
+        .captures(&url)?;
+        // A cell whose label and link differ settles neither.
+        s.starts_with(&format!("[#{}]", &c[2])).then_some(Ref {
+            repo: Some(c[1].to_string()),
+            number: c[2].parse().ok()?,
         })
     });
     parsed.map_or(Known::Unknown, Known::Is)
@@ -361,22 +398,23 @@ fn pull_of(cell: Option<&Value>) -> Known {
 /// Why the text doesn't name the unit.
 #[derive(Debug, PartialEq, Eq)]
 enum NotNamed {
-    /// `#<n>` stands for more than one issue or pull request in the record.
-    Shared(u64),
+    /// This name stands for more than one unit.
+    Shared(Name),
     /// Some row's issue or pull request is unknown, so it could be `#<n>`.
     Unsettled(u64),
-    /// An issue's URL, and this unit's issue is unknown.
+    /// A name that says its repository, and this unit's issue is unknown.
     IssueUnsettled,
     Another,
     Nothing,
 }
 
 impl NotNamed {
-    fn failure(&self, unit: &str) -> Failure {
+    fn failure(&self, rows: &[Row], own: &Row) -> Failure {
+        let unit = &own.topic;
         let (case, why) = match self {
-            NotNamed::Shared(n) => (
-                "number-shared",
-                format!("#{n} is the number of more than one issue or pull request in the session's record"),
+            NotNamed::Shared(name) => (
+                if name.url { "url-shared" } else { "number-shared" },
+                shared_by(name, rows),
             ),
             NotNamed::Unsettled(n) => (
                 "number-unsettled",
@@ -384,7 +422,7 @@ impl NotNamed {
             ),
             NotNamed::IssueUnsettled => (
                 "issue-unsettled",
-                format!("the turn names an issue by its URL and the record doesn't settle which issue {unit} has"),
+                format!("the turn names an issue by its repository and number, and the record doesn't settle which issue {unit} has"),
             ),
             NotNamed::Another => (
                 "names-another-unit",
@@ -395,83 +433,140 @@ impl NotNamed {
                 "the turn the owner typed names no unit the session's record holds".to_string(),
             ),
         };
-        // An issue's URL is no way out when the record doesn't settle issues.
-        let url = match self {
-            NotNamed::Unsettled(_) | NotNamed::IssueUnsettled => "pull request",
-            _ => "pull request or issue",
+        // Advise a URL only when it would be accepted, and only the topic when
+        // the name given was shared.
+        let names_it = |known: &Known, kind| match known {
+            Known::Is(r) if r.repo.is_some() => {
+                let name = Name {
+                    repo: r.repo.clone(),
+                    number: r.number,
+                    kind: Some(kind),
+                    url: true,
+                };
+                holders(&name, rows).len() == 1
+            }
+            _ => false,
+        };
+        let shared = matches!(self, NotNamed::Shared(_));
+        let url = match (
+            names_it(&own.pull, Kind::Pull),
+            names_it(&own.issue, Kind::Issue),
+        ) {
+            _ if shared => "",
+            (true, true) => ", or by the URL of its pull request or issue",
+            (true, false) => ", or by the URL of its pull request",
+            (false, true) => ", or by the URL of its issue",
+            (false, false) => "",
         };
         no_ruling(
             "unit_not_named",
             case,
-            format!("{why}, so no decision on {unit} is recorded: ask the owner to name it by its topic, `{unit}`, or by the URL of its {url}"),
+            format!("{why}, so no decision on {unit} is recorded: ask the owner to name it by its topic, `{unit}`{url}"),
         )
     }
 }
 
-/// Whether `text` names the unit `own` among `rows`. One turn may name
-/// several units; it counts for each of them.
+/// How `name` comes to stand for several of `rows`: they share one issue or
+/// pull request, or different ones have its number.
+fn shared_by(name: &Name, rows: &[Row]) -> String {
+    let units = holders(name, rows).len();
+    let held: Vec<&Ref> = rows.iter().flat_map(|r| r.held(name)).collect();
+    if held.iter().any(|r| !r.same(held[0])) {
+        return format!(
+            "{name} is the number of different issues or pull requests, of {units} units"
+        );
+    }
+    let pull = rows
+        .iter()
+        .any(|r| matches!(&r.pull, Known::Is(p) if p.same(held[0])));
+    let what = if pull { "pull request" } else { "issue" };
+    format!("{name} is one {what} that {units} units share")
+}
+
+/// The rows `name` stands for.
+fn holders<'a>(name: &Name, rows: &'a [Row]) -> Vec<&'a Row> {
+    rows.iter()
+        .filter(|r| r.held(name).next().is_some())
+        .collect()
+}
+
+/// Whether `text` names the unit `own` among `rows`: by its topic, or by an
+/// issue or pull request no other row has. One turn may name several units;
+/// it counts for each of them.
 fn named(text: &str, rows: &[Row], own: &Row) -> Result<(), NotNamed> {
     let m = mentions(text);
-    let by_topic = |r: &Row| has_word(&m.words, &r.topic);
-    let by_url = |r: &Row| {
-        m.urls.iter().any(|u| {
-            let known = if u.pull { &r.pull } else { &r.issue };
-            known.is(&u.repo, u.number)
-        })
-    };
-    if by_topic(own) || by_url(own) {
+    if has_word(&m.words, &own.topic) {
         return Ok(());
     }
     let unsettled = rows
         .iter()
         .any(|r| r.issue == Known::Unknown || r.pull == Known::Unknown);
-    let mut another = rows.iter().any(|r| by_topic(r) || by_url(r));
-    let mut refused = None;
-    for &n in &m.numbers {
-        let count =
-            |r: &Row| usize::from(r.issue.has_number(n)) + usize::from(r.pull.has_number(n));
-        match rows.iter().map(count).sum::<usize>() {
-            0 | 1 if unsettled => {
-                refused.get_or_insert(NotNamed::Unsettled(n));
-            }
-            0 => {}
-            1 if count(own) == 1 => return Ok(()),
-            1 => another = true,
-            _ => {
-                refused.get_or_insert(NotNamed::Shared(n));
-            }
-        }
-    }
-    if let Some(r) = refused {
-        return Err(r);
-    }
     let own_issue_unknown = match &own.issue {
         Known::Unknown => true,
         Known::Is(r) => r.repo.is_none(),
         Known::Absent => false,
     };
-    // An issue URL that is another row's can't be this unit's.
-    let stray_issue = |u: &Url| !u.pull && !rows.iter().any(|r| r.issue.is(&u.repo, u.number));
-    if own_issue_unknown && m.urls.iter().any(stray_issue) {
-        return Err(NotNamed::IssueUnsettled);
+    let mut another = rows.iter().any(|r| has_word(&m.words, &r.topic));
+    let mut refused = None;
+    for name in m.names {
+        let bare = name.repo.is_none();
+        match holders(&name, rows)[..] {
+            [] | [_] if bare && unsettled => {
+                refused.get_or_insert(NotNamed::Unsettled(name.number));
+            }
+            [] if !bare && name.kind != Some(Kind::Pull) && own_issue_unknown => {
+                refused.get_or_insert(NotNamed::IssueUnsettled);
+            }
+            [] => {}
+            [row] if row.topic == own.topic => return Ok(()),
+            [_] => another = true,
+            _ => {
+                refused.get_or_insert(NotNamed::Shared(name));
+            }
+        }
     }
-    Err(if another {
+    Err(refused.unwrap_or(if another {
         NotNamed::Another
     } else {
         NotNamed::Nothing
-    })
+    }))
 }
 
-struct Url {
-    repo: String,
-    pull: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Issue,
+    Pull,
+}
+
+/// An issue or a pull request as the text names it.
+#[derive(Debug, PartialEq, Eq)]
+struct Name {
+    /// `None` for a bare `#<n>`.
+    repo: Option<String>,
     number: u64,
+    /// `None` when the form doesn't say which it is.
+    kind: Option<Kind>,
+    /// Whether it was given as a URL.
+    url: bool,
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (repo, number) = (self.repo.as_deref().unwrap_or_default(), self.number);
+        if !self.url {
+            return write!(f, "{repo}#{number}");
+        }
+        let path = match self.kind {
+            Some(Kind::Pull) => "pull",
+            _ => "issues",
+        };
+        write!(f, "https://github.com/{repo}/{path}/{number}")
+    }
 }
 
 struct Mentions {
-    urls: Vec<Url>,
-    /// Each bare `#<n>`.
-    numbers: Vec<u64>,
+    /// Each issue's or pull request's URL, `<owner>/<repo>#<n>` and `#<n>`.
+    names: Vec<Name>,
     /// The text with every URL blanked, so no part of one reads as a word.
     words: String,
 }
@@ -485,7 +580,7 @@ fn mentions(text: &str) -> Mentions {
         &GITHUB,
         r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(issues|pull)/([1-9][0-9]*)",
     );
-    let urls = link
+    let mut names: Vec<Name> = link
         .find_iter(text)
         .filter_map(|l| {
             let c = github.captures(l.as_str())?;
@@ -493,27 +588,37 @@ fn mentions(text: &str) -> Mentions {
             if !ends_word(&l.as_str()[c[0].len()..]) {
                 return None;
             }
-            Some(Url {
-                repo: c[1].to_string(),
-                pull: &c[2] == "pull",
+            Some(Name {
+                repo: Some(c[1].to_string()),
                 number: c[3].parse().ok()?,
+                kind: Some(if &c[2] == "pull" {
+                    Kind::Pull
+                } else {
+                    Kind::Issue
+                }),
+                url: true,
             })
         })
         .collect();
     let words = link.replace_all(text, " ").into_owned();
-    let numbers = re(&NUMBER, r"#([1-9][0-9]*)")
-        .captures_iter(&words)
-        .filter(|c| {
-            let m = c.get(0).expect("the whole match");
-            stands_alone(&words, m.start(), m.end())
-        })
-        .filter_map(|c| c[1].parse().ok())
-        .collect();
-    Mentions {
-        urls,
-        numbers,
-        words,
-    }
+    let numbers = re(&NUMBER, r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([1-9][0-9]*)");
+    names.extend(
+        numbers
+            .captures_iter(&words)
+            .filter(|c| {
+                let m = c.get(0).expect("the whole match");
+                stands_alone(&words, m.start(), m.end())
+            })
+            .filter_map(|c| {
+                Some(Name {
+                    repo: c.get(1).map(|m| m.as_str().to_string()),
+                    number: c[2].parse().ok()?,
+                    kind: None,
+                    url: false,
+                })
+            }),
+    );
+    Mentions { names, words }
 }
 
 /// Whether `word` stands alone somewhere in `text`.

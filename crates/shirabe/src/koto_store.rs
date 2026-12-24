@@ -24,8 +24,8 @@ use koto_session_reader::source::{
     read_session_events, sessions_dir, LocalDirSource, SessionSource,
 };
 
-/// The largest log the hooks read. A log larger than this isn't read at all,
-/// so a hook's read stays bounded in memory and in time.
+/// The largest log the hooks and `question ruling` read. A log larger than
+/// this isn't read at all, so a read stays bounded in memory and in time.
 pub const LOG_READ_CAP: u64 = 64 * 1024 * 1024;
 
 /// What a run's event log says, as far as the compaction hooks need it.
@@ -67,6 +67,17 @@ pub fn read_run_log(ks: &str, timeout: Duration) -> Option<RunLog> {
     read_in(&dir, ks, timeout)
 }
 
+/// Why a session's log wasn't read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogUnread {
+    /// Over [`LOG_READ_CAP`].
+    TooLarge,
+    /// The read didn't finish in the time it was given.
+    TimedOut,
+    /// Anything else: missing, malformed, not a regular file.
+    Unreadable,
+}
+
 /// When a coordinate run last dispatched a unit, as its log tells it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dispatched {
@@ -82,13 +93,9 @@ pub enum Dispatched {
 /// When the coordinate run `ks` last dispatched the unit `topic`, read as
 /// `up_decision` in `skills/coordinate/scripts/unit-prs.sh` reads it, so the
 /// two agree on which words came after a dispatch. The times are as the log
-/// writes them, unchecked. `None` when the log can't be read, as
-/// [`read_run_log`] says.
-pub fn read_dispatched(ks: &str, topic: &str, timeout: Duration) -> Option<Dispatched> {
-    if timeout.is_zero() {
-        return None;
-    }
-    let dir = sessions_dir(None).ok()?;
+/// writes them, unchecked. The log is read under [`read_run_log`]'s rules.
+pub fn read_dispatched(ks: &str, topic: &str, timeout: Duration) -> Result<Dispatched, LogUnread> {
+    let dir = sessions_dir(None).map_err(|_| LogUnread::Unreadable)?;
     let topic = topic.to_string();
     read_log_in(&dir, ks, timeout, move |header, events| {
         dispatched_of(header, events, &topic)
@@ -109,7 +116,7 @@ fn dispatched_of(header: StateFileHeader, events: Vec<Event>, topic: &str) -> Di
 
 /// [`read_run_log`] in the sessions directory `sessions_dir`.
 fn read_in(sessions_dir: &Path, ks: &str, timeout: Duration) -> Option<RunLog> {
-    read_log_in(sessions_dir, ks, timeout, run_log_of)
+    read_log_in(sessions_dir, ks, timeout, run_log_of).ok()
 }
 
 /// What `of` makes of the log of `ks` in the sessions directory
@@ -123,17 +130,18 @@ fn read_log_in<T: Send + 'static>(
     ks: &str,
     timeout: Duration,
     of: impl FnOnce(StateFileHeader, Vec<Event>) -> T + Send + 'static,
-) -> Option<T> {
-    if timeout.is_zero() || validate_session_id(ks).is_err() {
-        return None;
+) -> Result<T, LogUnread> {
+    if timeout.is_zero() {
+        return Err(LogUnread::TimedOut);
     }
-    let source = LocalDirSource::new(sessions_dir).ok()?;
+    validate_session_id(ks).map_err(|_| LogUnread::Unreadable)?;
+    let source = LocalDirSource::new(sessions_dir).map_err(|_| LogUnread::Unreadable)?;
     let path = source.session_dir(ks).join(state_file_name(ks));
     // Only the size is decided here; the reader refuses a link, a
     // non-regular file and a FIFO itself.
-    let meta = std::fs::symlink_metadata(&path).ok()?;
+    let meta = std::fs::symlink_metadata(&path).map_err(|_| LogUnread::Unreadable)?;
     if meta.len() > LOG_READ_CAP {
-        return None;
+        return Err(LogUnread::TooLarge);
     }
     let ks = ks.to_string();
     let (tx, rx) = mpsc::channel();
@@ -143,7 +151,12 @@ fn read_log_in<T: Send + 'static>(
             .map(|(header, events)| of(header, events));
         let _ = tx.send(read);
     });
-    rx.recv_timeout(timeout).ok().flatten()
+    match rx.recv_timeout(timeout) {
+        Ok(read) => read.ok_or(LogUnread::Unreadable),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(LogUnread::TimedOut),
+        // The reading thread died without an answer.
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(LogUnread::Unreadable),
+    }
 }
 
 fn run_log_of(header: StateFileHeader, events: Vec<Event>) -> RunLog {
@@ -1412,6 +1425,15 @@ mod tests {
         fn read(&self) -> Option<RunLog> {
             read_in(&self.0, KS, WAIT)
         }
+    }
+
+    #[test]
+    fn a_log_read_out_of_time_says_so() {
+        let store = Store::new();
+        store.write_log(&good_log());
+        let read = |wait| read_log_in(&store.0, KS, wait, |header, _| header.created_at);
+        assert_eq!(read(Duration::ZERO), Err(LogUnread::TimedOut));
+        assert_eq!(read(WAIT), Ok("2026-06-01T10:00:00.000Z".to_string()));
     }
 
     fn event(seq: u64, ty: &str, payload: serde_json::Value) -> String {

@@ -323,7 +323,9 @@ fn a_turn_that_names_no_unit_is_refused() {
         "alpha-2 is over",
         "see docs/alpha",
         "alpha.md",
-        "acme/app#12",
+        "acme/lib#12",
+        "x/acme/app#12",
+        "acme/app#120",
         "#120",
         "#1",
         "12",
@@ -376,24 +378,97 @@ fn a_number_never_counts_as_a_topic_made_of_digits() {
 }
 
 #[test]
-fn a_number_two_rows_share_is_refused() {
-    // The same number as an issue of another repository, as another row's
-    // pull request, and twice in this unit's own row.
+fn a_number_two_units_share_is_refused() {
+    // The same number as an issue of another repository, and as another
+    // unit's pull request.
     let mut lib_issue = default_rows();
     lib_issue[2]["unit"] = json!("acme/lib#12");
     let mut other_pr = default_rows();
     other_pr[1]["pull_request"] = json!("[#12](https://github.com/acme/lib/pull/12)");
-    let mut own_row = default_rows();
-    own_row[0]["pull_request"] = json!("[#12](https://github.com/acme/lib/pull/12)");
-    for rows in [lib_issue, other_pr, own_row] {
+    for rows in [lib_issue, other_pr] {
         let c = Case::new("#12 is over");
         c.rows(&rows);
         let m = c.refused(&c.rule(), "number-shared");
-        assert!(m.contains("#12"), "{m}");
-        // Its topic still names it.
-        c.record(&[turn("later", 2, c.at, "#12 is over, that is alpha")]);
+        assert!(m.contains("#12") && m.contains("2 units"), "{m}");
+        assert!(!m.contains("share"), "they are two things: {m}");
+        assert!(m.contains("`alpha`") && !m.contains("URL"), "{m}");
+        // Its topic still names it, and so does the full name of its issue.
+        for text in ["#12 is over, that is alpha", "acme/app#12 is over"] {
+            let c = Case::new(text);
+            c.rows(&rows);
+            c.recorded(&c.rule());
+        }
+    }
+}
+
+#[test]
+fn a_number_only_this_unit_has_is_its_name_even_twice() {
+    // Its issue, and its own pull request in another repository.
+    let mut rows = default_rows();
+    rows[0]["pull_request"] = json!("[#12](https://github.com/acme/lib/pull/12)");
+    let c = Case::new("#12 is over");
+    c.rows(&rows);
+    c.recorded(&c.rule());
+}
+
+#[test]
+fn an_issue_several_units_share_names_none_of_them() {
+    let mut rows = default_rows();
+    rows[1]["unit"] = json!("Feature 1: the first");
+    for (text, check) in [
+        ("#12 is over", "number-shared"),
+        ("acme/app#12 is over", "number-shared"),
+        (
+            "https://github.com/acme/app/issues/12 is over",
+            "url-shared",
+        ),
+    ] {
+        for unit in ["alpha", "beta"] {
+            let c = Case::new(text);
+            c.rows(&rows);
+            let m = c.refused(&c.run(&["--in", "manager", "--unit", unit], &[]), check);
+            assert!(m.contains("one issue that 2 units share"), "{m}");
+            assert!(m.contains(&format!("`{unit}`")), "{m}");
+            assert!(!m.contains("by the URL"), "{m}");
+        }
+    }
+    // What only one of them has still names it.
+    for text in [
+        "alpha is over",
+        "https://github.com/acme/app/pull/40 is over",
+        "acme/app#40 is over",
+        "acme/app#12: https://github.com/acme/app/pull/40 is over",
+    ] {
+        let c = Case::new(text);
+        c.rows(&rows);
         c.recorded(&c.rule());
     }
+    // A pull request two units share, likewise.
+    let mut rows = default_rows();
+    rows[1]["pull_request"] = rows[0]["pull_request"].clone();
+    let c = Case::new("https://github.com/acme/app/pull/40");
+    c.rows(&rows);
+    let m = c.refused(&c.rule(), "url-shared");
+    assert!(m.contains("one pull request that 2 units share"), "{m}");
+}
+
+#[test]
+fn a_refusal_advises_only_a_url_that_would_name_the_unit() {
+    let advice = |rows: &Value| {
+        let c = Case::new("yes, close it");
+        c.rows(rows);
+        c.refused(&c.rule(), "names-no-unit")
+    };
+    let m = advice(&default_rows());
+    assert!(m.contains("the URL of its pull request or issue"), "{m}");
+    // A merge empties the pull request's cell.
+    let mut merged = default_rows();
+    merged[0]["pull_request"] = json!("");
+    let m = advice(&merged);
+    assert!(m.ends_with("the URL of its issue"), "{m}");
+    merged[1]["unit"] = json!("Feature 1: the first");
+    let m = advice(&merged);
+    assert!(m.ends_with("by its topic, `alpha`"), "{m}");
 }
 
 #[test]
@@ -540,10 +615,15 @@ fn a_turn_or_dispatch_with_no_time_is_refused() {
     c.log(start, &[c.sent("alpha", 100), undated]);
     c.refused(&c.rule(), "no-time");
     c.log_text("{\n");
-    c.refused(&c.rule(), "no-time");
+    let m = c.refused(&c.rule(), "log-unread");
+    assert!(m.contains("can't be read"), "{m}");
+    // One over the size the store's reader takes, holding no bytes on disk.
+    let big = std::fs::File::create(c.log_path()).unwrap();
+    big.set_len(64 * 1024 * 1024 + 1).unwrap();
+    let m = c.refused(&c.rule(), "log-unread");
+    assert!(m.contains("64 MiB"), "{m}");
     std::fs::remove_file(c.log_path()).unwrap();
-    let m = c.refused(&c.rule(), "no-time");
-    assert!(m.contains("dispatched"), "{m}");
+    c.refused(&c.rule(), "log-unread");
 
     let c = Case::new("alpha is over");
     for t in [json!(null), json!("yesterday")] {

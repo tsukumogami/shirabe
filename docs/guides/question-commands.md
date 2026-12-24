@@ -1270,7 +1270,7 @@ types while the turn is still running is neither matched nor recorded, so when
 one changes the word on a unit, ask for it again in a new turn.
 
 The command checks that the owner named the unit, not what they said about it.
-"Alpha isn't done" is recorded as readily as "alpha is done", so a reader of
+"alpha isn't done" is recorded as readily as "alpha is done", so a reader of
 the decision reads its reason.
 
 It records only when all of this holds:
@@ -1278,10 +1278,12 @@ It records only when all of this holds:
 1. The harness session's latest turn is one the owner typed after the opening
    turn, by the test `answer --typed` uses, on the record `answer --typed`
    reads.
-2. The turn names the unit as a whole word: its topic, the URL of its issue or
-   pull request, or `#<n>`. One turn may name several units, and counts for
-   each. `<owner>/<repo>#<n>` isn't read as a name: the three forms above are
-   the ones a decision is matched on, and the URL already says the repository.
+2. The turn names the unit as a whole word: its topic, or the URL,
+   `<owner>/<repo>#<n>` or `#<n>` of its issue or pull request. One turn may
+   name several units, and counts for each. A topic is matched in the case the
+   table writes it, so `Alpha` doesn't name `alpha`. A `-`, `.`, `_`, `/` or
+   `#` directly before a topic joins it into another word, so `-alpha` doesn't
+   name `alpha` and `- alpha` does.
 3. The turn was typed after the unit's latest dispatch, so the message that
    asked for the work isn't taken for the word on what became of it. That time
    is the latest evidence at the session's `dispatch` state naming the topic. A
@@ -1290,15 +1292,22 @@ It records only when all of this holds:
    unit whose first dispatch isn't recorded yet reads the same way, so run the
    command only once the dispatch is recorded.
 
-`#<n>` counts only when that number stands for one issue or pull request in
-the whole Holdings table, so the same number in two repositories is refused. A
-row's issue is the one its Unit cell gives (`#<n>` or `<owner>/<repo>#<n>`),
+An issue or pull request names a unit only when no other row of the Holdings
+table has it. When several units share an issue, its URL and its number are
+refused for all of them, since only the topic says which one is meant. A bare
+`#<n>` is also refused when it is the number of different things in two rows,
+such as issues of two repositories. A number that one row alone has names that
+unit, even when it is both its issue's and its pull request's.
+
+A row's issue is the one its Unit cell gives (`#<n>` or `<owner>/<repo>#<n>`),
 or else the `issue` of that unit in the session's `coord/pick.json`. When some
 row's issue or pull request can't be established that way, a missing or
-unreadable `coord/pick.json` included, every `#<n>` is refused, since the
-number could be that row's too. An issue's URL has to match owner, repository
-and number, and is refused when this unit's own issue can't be established. The
-topic and the pull request's URL don't depend on that file.
+unreadable `coord/pick.json` included, every bare `#<n>` is refused, since the
+number could be that row's too. An issue's URL or `<owner>/<repo>#<n>` has to
+match owner, repository and number, and is refused when this unit's own issue
+can't be established. The topic and the pull request's URL don't depend on
+that file. A pull request's cell is emptied once its merge is confirmed, and
+from then on its URL and number no longer name the unit.
 
 Refusals with exit 9, by `code` and `check`:
 
@@ -1312,13 +1321,15 @@ Refusals with exit 9, by `code` and `check`:
 | `no_person_turn` | `record` | the harness record or the turn's text can't be read |
 | `unit_not_named` | `names-no-unit` | the turn names no unit the session holds |
 | `unit_not_named` | `names-another-unit` | the turn names another unit and not this one |
-| `unit_not_named` | `number-shared` | `#<n>` stands for more than one issue or pull request |
+| `unit_not_named` | `number-shared` | the number given is an issue or pull request several units share, or different ones of theirs |
+| `unit_not_named` | `url-shared` | the URL given is of an issue or pull request several units share |
 | `unit_not_named` | `number-unsettled` | `#<n>`, and some row's issue or pull request can't be established |
-| `unit_not_named` | `issue-unsettled` | an issue's URL, and this unit's issue can't be established |
+| `unit_not_named` | `issue-unsettled` | an issue's URL or `<owner>/<repo>#<n>`, and this unit's issue can't be established |
 | `unit_not_named` | `no-holding` | the session holds no unit with that topic |
 | `unit_not_named` | `holdings` | the Holdings table can't be read, or lists the topic twice |
 | `not_after_dispatch` | `before-dispatch` | the turn isn't later than the unit's latest dispatch |
-| `not_after_dispatch` | `no-time` | the turn's time or the dispatch's can't be read |
+| `not_after_dispatch` | `log-unread` | the session's log, which holds the dispatch's time, is missing, unreadable, over 64 MiB or too slow to read |
+| `not_after_dispatch` | `no-time` | the log or the turn is read and its time can't be |
 | `text_too_long` | `text-too-long` | the typed text is over the 4096 bytes koto takes as a reason; it's never cut short |
 
 Exit 1 when `--in` isn't a session name or `--unit` a topic, and, with field

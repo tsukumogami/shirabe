@@ -605,6 +605,10 @@ out byte-identical across runs and sessions and after the raising session has
 ended; and
 `question answer` records the owner's answer by handing koto the pointer to
 the prompt the owner answered. It never takes the answer as text.
+`question ruling` records what the owner just typed about one unit a
+coordinate session holds as their decision on that unit, and refuses a turn
+the owner didn't type, one that doesn't name the unit, and one from before the
+unit was last dispatched.
 `question attempt` records what came of an attempt to decide, `decided`,
 `undecided` or `provisional`. It takes `provisional` only from a session that
 declares itself unattended and calls the choice cheap to undo; it checks that
