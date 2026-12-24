@@ -22,14 +22,14 @@
 #   origin=confirmed
 #       otherwise.
 #
-# The kept id is the leg key's. A key that keeps none, as one opened by hand
-# keeps none, takes the id kept beside the holding of the topic the key names
-# (state-holding.sh's `identity`; shirabe#3091), and only while that holding
-# is `dispatched` on this very leg, so another leg's or an earlier worker's
-# id is never compared here. A key's own id is never replaced by it. An
-# identity write that failed at a launch can leave an earlier worker's id
-# beside the holding, and it would confirm a result only if that earlier
-# worker reported on the new worker's leg.
+# The kept id is the leg key's. The key of a leg opened by hand keeps none,
+# and takes the id kept beside the holding of the topic the key names
+# (state-holding.sh's `identity`; shirabe#3091), only while that holding is
+# `dispatched` on this very leg, so another leg's id is never compared here.
+# Such a key is told by its missing `templates`, which dispatch-worker.sh
+# writes on every key it makes. A key it made without an id stays unchecked:
+# --releg leaves the id out of a superseded leg's replacement on purpose, and
+# the holding may still keep the replaced session's.
 #
 # On a leg bound on the worker's behalf (no `attach: self`) the binder is the
 # coordinator, so bound_by is never compared there; only the promoter is.
@@ -47,7 +47,7 @@
 #   0  one origin= line printed, whatever the status
 #   2  koto or the leg key can't be read (no key, a key that isn't a JSON
 #      object, a request koto doesn't hold or can't read, a leg the request
-#      doesn't have), a key with no identity whose holding can't be read, or
+#      doesn't have), a hand-opened leg whose holding can't be read, or
 #      malformed arguments. Never read as unchecked.
 #
 # With --gate (coordinate.md's wait_leg runs it this way, since koto gives a
@@ -98,11 +98,14 @@ esac
 KEPT=$(dc_leg_field "$KEY" harness_id) || { printf '%s: the leg key for %s:%s could not be read\n' "$PROG" "$REQ" "$LEG" >&2; exit 2; }
 [[ $KEPT =~ $DC_RE_HARNESS_ID ]] || KEPT=""
 
-# holding_identity: KEPT from the holding of the topic the key names, when it
-# is dispatched on this leg and keeps a session id. 0 taken or nothing to
-# take, 2 the holding can't be read.
+# holding_identity: for a hand-opened leg (no `templates` in its key), KEPT
+# from the holding of the topic the key names, when it is dispatched on this
+# leg and keeps a session id. 0 taken or nothing to take, 2 the key or the
+# holding can't be read.
 holding_identity() {
-    local topic row rp id
+    local made topic row rp id
+    made=$(jq -r 'has("templates")' <<<"$KEY") || return 2
+    [ "$made" = false ] || return 0
     topic=$(jq -r '.topic // "" | strings' <<<"$KEY") || return 2
     [[ $topic =~ $DC_RE_TOPIC ]] || return 0
     row=$(dc_record_read "$SESSION" "$topic")

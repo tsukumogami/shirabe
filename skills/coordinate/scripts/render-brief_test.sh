@@ -1081,6 +1081,21 @@ eq  "moved leg: ten lines at most" yes \
 MD=$(bash "$S" --input "$(variant moved-deliver '.moved_leg = true')" --return-path req_2:deliver --stdout)
 has "moved leg: another entry point's brief says it too" "$MD" "This leg replaces the one you were on"
 lacks "moved leg: ... with no session name to change" "$MD" "under a new session name"
+has "moved leg: the first line says why cancelling comes first" "$(grep '^This leg replaces' <<<"$MD")" "It is already open, so cancelling your old run can't put anything on it: cancel first"
+# koto refuses to replace a cancelled run whose children still run, as
+# /execute's steps can (replace_held_live), and writes the refusal on the new
+# leg, so the children are cancelled before the invocation, never after it.
+has "moved leg: the old run's own children are cancelled with it" \
+    "$(grep 'koto cancel' <<<"$MD")" "Then cancel each run still going among the \`children\` it prints, which are your old run's own, and repeat this for each child you cancel"
+has "moved leg: ... and why" "$MD" "a refusal uses up this leg"
+has "moved leg: a cancelled run's work isn't lost" "$MD" "A cancelled run's unpushed work stays in its checkout."
+has "moved leg: a refused invocation goes to the coordinator" "$MD" "If it is refused, cancel nothing else: stop and tell your coordinator"
+eq  "moved leg: ten lines at most for another entry point too" yes \
+    "$(printf '%s\n' "$MD" | awk '/^This leg replaces/ { on = 1 } on && /^$/ { exit } on { n++ } END { print (n > 0 && n <= 10) ? "yes" : "no " n }')"
+# The openers of the other entry points reattach a live run of the same name,
+# so a run cancelled after the invocation would spend the new leg.
+eq  "moved leg: the old run is cancelled before the invocation runs" "cancel run" \
+    "$(printf '%s\n' "$MD" | awk '/^This leg replaces/ { on = 1 } on && /koto cancel/ { printf "cancel " } on && /Then run the invocation above/ { printf "run"; exit }')"
 MM=$(bash "$S" --input "$(variant moved-msg "$WO"' | .moved_leg = true')" --stdout)
 lacks "moved leg: on the message path it renders nothing" "$MM" "This leg replaces"
 lacks "moved leg: absent, the leg brief doesn't say it" "$FN" "This leg replaces"

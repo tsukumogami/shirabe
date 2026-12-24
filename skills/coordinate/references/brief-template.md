@@ -112,9 +112,15 @@ An input's own value is deleted.
 
 `moved_leg` is never given by hand either. `dispatch-worker.sh --releg --live`
 sets it to `true` when it replaces a live worker's open leg. On a leg it adds a
-few lines after the invocation: finish on this leg, cancel the old run, run
-again when the old run has already ended (its result didn't arrive, and a
-message doesn't stand in for it), and keep the same branch and pull request.
+few lines after the invocation: cancel the old run first, which can't put
+anything on the new leg, then run the invocation and finish on this leg; run
+again too when the old run has already ended (its result didn't arrive, and a
+message doesn't stand in for it); and keep the same branch and pull request.
+For the entry points that reopen a session by name, they also say to cancel
+the old run's own running children, and theirs, before the invocation (`koto
+cancel` prints only the direct ones). While one is going at any level,
+koto refuses the open (`replace_held_live`) and writes the refusal on the new
+leg, which uses it up; a worker refused anyway stops and tells its coordinator.
 An input's own value is deleted.
 
 `report_only` is the coordinator's, on a re-brief only: `true` when the

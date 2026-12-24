@@ -2019,8 +2019,8 @@ rebind() {
 
 # keep_holding_identity: the ids the holding keeps for its worker into the
 # leg key open_leg just opened. They are never printed. A failure is
-# reported, never fatal: leg-origin.sh reads the holding for a key that keeps
-# no id.
+# reported, never fatal: the leg's result then reads origin unchecked, and
+# waits for the owner.
 keep_holding_identity() {
     local key did
     did=$(jq -r '.identity | objects | .dispatch_id // "" | strings' <<<"$ROW") || did=""

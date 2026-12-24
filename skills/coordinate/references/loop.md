@@ -1027,12 +1027,16 @@ topic and unit, and run `dispatch-worker.sh --session <run> --releg --live`. It
 closes the open leg, opens a new one whose key keeps the worker's identity from
 the holding, and prints `brief=`, `leg=` and `session=`; message that session
 the brief. The order is the new leg first, then the old
-run: don't have the worker cancel its run before the brief reaches it. A worker
+run: don't have the worker cancel its run before the brief reaches it. The brief
+has it cancel the old run and only then start the new one, since some skills
+reopen a live run of the same name onto the new leg. A worker
 whose run ends at that moment sees `leg_abandoned` on its last tick, its result
 didn't arrive, and the brief tells it to run again and report on the new leg,
 on the same branch and pull request. Exit 9 means nothing was replaced, and
 the message says why; when a result is on the old leg, go back to the wait and
-read it.
+read it. After exit 2 or 8, run the same command again: it finishes a run that
+stopped part way. This covers a fresh run of the holding's own unit only,
+not a follow-up on another issue, which `--releg --live` refuses.
 
 Don't open a leg by hand with `koto request create`. Its key keeps no identity,
 so its result is confirmed only when the holding is `dispatched` on that leg

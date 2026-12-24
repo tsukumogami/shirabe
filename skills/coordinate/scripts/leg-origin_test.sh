@@ -12,11 +12,13 @@
 # ids; a promoter or self-attach binder stamp reading unknown
 # (stamp_unknown); no promoter stamp, or no binder stamp on a self-attached
 # leg (stamp_missing); a key with no identity or an off-pattern one
-# (unchecked, whatever koto stamped); a key with no identity whose holding
+# (unchecked, whatever koto stamped); a hand-opened leg's key, with no
+# identity, whose holding
 # keeps the worker's (shirabe#3091): confirmed for that worker's result,
 # id_differs for another session's, stamp_missing without stamps, and
 # unchecked for every holding that isn't taken (none, another leg's, not
-# dispatched, no valid id, a key naming no topic); a key's own id is never
+# dispatched, no valid id, a key naming no topic) and for a key
+# dispatch-worker.sh wrote without an id; a key's own id is never
 # replaced by the holding's; exit 2 for a holding that can't be read, a
 # missing key, a key that
 # isn't an object, a request koto can't read or doesn't hold, a leg the
@@ -248,6 +250,14 @@ case_of "hand-opened leg: koto stamped nothing" "origin=not_confirmed reason=sta
 reset; key "not an id;"; holding "$W"; leg "$SELF_W"
 case_of "an off-pattern kept id counts as none, so the holding's is read" origin=confirmed 0
 
+# dispatch-worker.sh wrote this key and kept no id in it: a superseded leg's
+# replacement, or an identity write that never landed.
+reset; holding "$W"; leg "$SELF_W"
+jq -cn '{request:"req_a",leg:"work-on",state:"open",topic:"alpha",templates:["work-on.md"],inputs:{},opened:"2026-12-01T00:00:00Z"}' \
+    >"$ST/ctx/legs/req_a/work-on"
+case_of "a key dispatch-worker.sh left without an id" origin=unchecked 3
+eq "a key dispatch-worker.sh left without an id: the holding isn't read" "" "$(cat "$ST/holding.log" 2>/dev/null)"
+
 reset; key "$O"; holding "$W"; leg "$SELF_W"
 case_of "the key's own id stands over the holding's" "origin=not_confirmed reason=id_differs" 4
 eq "the key's own id: the holding isn't read" "" "$(cat "$ST/holding.log" 2>/dev/null)"
@@ -300,6 +310,16 @@ unreadable "koto can't list the session's keys"
 reset; key "$W"; jq -cn '{request:"req_a",leg:"work-on",state:"open",harness_id:7}' >"$ST/ctx/legs/req_a/work-on"
 leg "{\"promoted_by\":$(stamp $W)}"
 unreadable "a kept id that isn't a string"
+
+# None of these is taken for a hand-opened leg, whose holding would confirm.
+reset; holding "$W"; leg "$SELF_W"
+unreadable "no leg key, beside a holding that keeps the worker's id"
+
+reset; holding "$W"; leg "$SELF_W"; printf '{"request":"req_a","topic":"alpha",' >"$ST/ctx/legs/req_a/work-on"
+unreadable "a truncated leg key, beside a holding that keeps the worker's id"
+
+reset; key; holding "$W"; leg "$SELF_W"; touch "$ST/list.fail"
+unreadable "koto can't list the keys, beside a holding that keeps the worker's id"
 
 reset; key; touch "$ST/rows.fail"
 leg "{\"promoted_by\":$(stamp $W)}"

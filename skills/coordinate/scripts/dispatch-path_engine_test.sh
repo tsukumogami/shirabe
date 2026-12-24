@@ -909,6 +909,58 @@ tick --with-data '{"event":"leg"}'
 eq  "live: the worker's result on the new leg lands, no question asked" report_facts "$(at)"
 eq  "live: ... confirmed as its own" origin=confirmed "$(cd "$W" && bash "$S/leg-origin.sh" "$SESS" "$NEWREQ:scope" 2>/dev/null)"
 
+# The brief's order, with the old run still going and the one session name
+# /scope's opener uses: cancel the old run, then open on the new leg.
+REQ26=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w26"}' \
+    --requested-by coord --coordinator-of-record coordinate-w26 | jq -r .request_id)
+live_row w26 "$REQ26"
+(cd "$T" && koto init scope-w26 --template "$T/tpl/scope.md" --var TOPIC=w26 --koto-leg "$REQ26:scope" >/dev/null 2>"$T/child.err") ||
+    fail "live, same name: the worker's first run binds its leg" "$(cat "$T/child.err")"
+start
+releg_live w26
+(cd "$T" && koto cancel scope-w26 >/dev/null 2>"$T/child.err") ||
+    fail "live, same name: the old run is cancelled" "$(cat "$T/child.err")"
+eq  "live, same name: the cancelled run puts nothing on the new leg" open "$(koto request get "$NEWREQ" | jq -r '(.request // .) | .legs.scope.disposition')"
+(cd "$T" && koto init scope-w26 --template "$T/tpl/scope.md" --var TOPIC=w26 --attach-live --replace-terminal --koto-leg "$NEWREQ:scope" >/dev/null 2>"$T/child.err") ||
+    fail "live, same name: the fresh run binds the new leg" "$(cat "$T/child.err")"
+(cd "$T" && koto next scope-w26 --with-data '{"finish":"go"}' >/dev/null 2>&1)
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "live, same name: the fresh run's result lands, no question asked" report_facts "$(at)"
+eq  "live, same name: ... confirmed as the worker's own" origin=confirmed "$(cd "$W" && bash "$S/leg-origin.sh" "$SESS" "$NEWREQ:scope" 2>/dev/null)"
+
+# The same, with a child of the old run still going, as /execute's steps can
+# be, and a child of that one. koto refuses the replace while either is going
+# and writes the refusal on the leg it was given (a spare one here), so the
+# brief has both cancelled first. Each cancel prints only the direct children,
+# so the brief says to repeat it.
+REQ27=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w27"}' \
+    --requested-by coord --coordinator-of-record coordinate-w27 | jq -r .request_id)
+SPARE27=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w27"}' \
+    --requested-by coord --coordinator-of-record coordinate-w27-spare | jq -r .request_id)
+live_row w27 "$REQ27"
+(cd "$T" && koto init scope-w27 --template "$T/tpl/scope.md" --var TOPIC=w27 --koto-leg "$REQ27:scope" >/dev/null 2>"$T/child.err" &&
+    koto init scope-w27.step --parent scope-w27 --template "$T/tpl/scope.md" --var TOPIC=w27 >/dev/null 2>"$T/child.err" &&
+    koto init scope-w27.step.sub --parent scope-w27.step --template "$T/tpl/scope.md" --var TOPIC=w27 >/dev/null 2>"$T/child.err") ||
+    fail "live, child running: the first run, its child and that one's child start" "$(cat "$T/child.err")"
+start
+releg_live w27
+eq  "live, child running: cancelling the old run prints its direct child only" scope-w27.step \
+    "$(cd "$T" && koto cancel scope-w27 2>/dev/null | jq -r '.children[].name')"
+eq  "live, child running: ... and cancelling that one prints the next" scope-w27.step.sub \
+    "$(cd "$T" && koto cancel scope-w27.step 2>/dev/null | jq -r '.children[].name')"
+eq  "live, child running: koto refuses the replace over a run two levels down" "replace_held_live scope-w27.step.sub" \
+    "$(cd "$T" && koto init scope-w27 --template "$T/tpl/scope.md" --var TOPIC=w27 --attach-live --replace-terminal --koto-leg "$SPARE27:scope" 2>/dev/null | jq -r '"\(.code) \(.live | join(","))"')"
+eq  "live, child running: ... and the refusal uses up the leg it named" "resolved refused" \
+    "$(koto request get "$SPARE27" | jq -r '(.request // .) | .legs.scope | "\(.disposition) \(.result_source)"')"
+(cd "$T" && koto cancel scope-w27.step.sub >/dev/null 2>"$T/child.err" &&
+    koto init scope-w27 --template "$T/tpl/scope.md" --var TOPIC=w27 --attach-live --replace-terminal --koto-leg "$NEWREQ:scope" >/dev/null 2>"$T/child.err") ||
+    fail "live, child running: with both cancelled too, the fresh run binds the new leg" "$(cat "$T/child.err")"
+(cd "$T" && koto next scope-w27 --with-data '{"finish":"go"}' >/dev/null 2>&1)
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "live, child running: the fresh run's result lands" report_facts "$(at)"
+
 REQ22=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w22"}' \
     --requested-by coord --coordinator-of-record coordinate-w22 | jq -r .request_id)
 live_row w22 "$REQ22"
@@ -1373,7 +1425,7 @@ eq  "handover: the successor binds its own new leg" 0 "$?"
 # says so on the leg, the parent closes the request as superseded and opens
 # a new leg whose key holds no identity.
 REQ52=$(coord_req w52)
-rows "[$(coord_row w52 "$REQ52")]"
+rows "[$(coord_row w52 "$REQ52" | jq -c --arg h "$WID" '.identity = {session_id: $h, dispatch_id: "disp-w52"}')]"
 nested coordinate-w52 "$REQ52"
 (cd "$T" && koto init coordinate-w52-x --template "$T/tpl/coordinate.md" --continues coordinate-w52 --supersede >/dev/null 2>&1)
 if [ "$(leg_view "$REQ52" '.bound_superseded')" = null ]; then
@@ -1391,6 +1443,13 @@ else
     NEWREQ=${NEWRP#leg }; NEWREQ=${NEWREQ%%:*}
     [ "$NEWREQ" != "$REQ52" ] && pass "superseded: the unit is on a new leg" || fail "superseded: the unit is on a new leg" "$NEWRP $(cat "$T/releg.err")"
     eq  "superseded: the new leg's key holds no identity" "" "$(ctx "legs/$NEWREQ/coordinate" | jq -r '(.harness_id // "") + (.dispatch_id // "")')"
+    # The holding still keeps the replaced session's id, on the new leg. A
+    # result that session writes there is the owner's to judge (shirabe#3091).
+    eq  "superseded: the holding still keeps the replaced session's id" "$WID" "$(jq -r '.[] | select(.worker == "w52") | .identity.session_id' "$ST/rows.json")"
+    nested coordinate-w52-late "$NEWREQ"
+    (cd "$T" && koto next coordinate-w52-late --with-data '{"finish":"end"}' >/dev/null 2>&1)
+    eq  "superseded: the replaced session's result is on the new leg" "resolved $WID" "$(leg_view "$NEWREQ" '"\(.disposition) \(.promoted_by.harness_id)"')"
+    eq  "superseded: ... and its origin is unchecked" origin=unchecked "$(cd "$W" && bash "$S/leg-origin.sh" "$SESS" "$NEWREQ:coordinate" 2>/dev/null)"
 fi
 
 # 4. A unit whose worker stopped answering is dispatched again, whatever its
