@@ -9,21 +9,25 @@
 #
 #   1. checks-superseded.jq, by name: a cancelled check goes when another
 #      check of its workflow and name is pending or started later.
-#   2. By run, only for a cancelled check rule 1 left that links to an Actions
-#      run. A run cancelled before its matrix expanded lists the job under its
-#      plain name (`gate`), and the run that replaced it lists the expanded
-#      one (`gate (ubuntu-latest)`), so no name matches (shirabe#2972). The
-#      runs at the head are read once:
+#   2. By run, only for a cancelled check rule 1 left that has a plain name
+#      and links to an Actions run. A run cancelled before its matrix expanded
+#      lists the job under its plain name (`gate`), and the run that replaced
+#      it lists the expanded one (`gate (ubuntu-latest)`), so no name matches
+#      (shirabe#2972). The runs at the head are read once:
 #        gh api repos/<repo>/actions/runs?head_sha=<head>&per_page=100 --paginate
 #      and the newest later run of the same workflow and event that wasn't
-#      skipped decides. It finished success: the cancelled check is dropped.
-#      It is still going: the check reads pending, timed from that run's
-#      start. Anything else: it stays.
+#      skipped decides. It finished success, and it lists the job, as `gate`
+#      or `gate (...)`, with every check of those names passed: the cancelled
+#      check is dropped. It is still going: the check reads pending, timed
+#      from that run's start. Anything else: it stays.
 #
 # The event has to match because a workflow can run other jobs, or the same
-# ones on other code, for another event. A passing run answers whole: when it
-# skipped the job the cancelled run was on, that check goes too, as it does by
-# name.
+# ones on other code, for another event. A run that passed isn't enough:
+# GitHub reports a job that hit its timeout as cancelled, so a cancelled job
+# may be one that hung, and a run that skipped it, or doesn't list it, says
+# nothing about it. Every check of the job's names has to have passed because
+# `build` and `build (release)` can be two jobs. A name that already ends in
+# `(...)` is a job that expanded, so it may have run: rule 1 alone judges it.
 #
 # Runs are ordered by created_at, then id, as pr-checks.sh and coordinate's
 # board-verdict.sh order them. A check's own startedAt can't stand in: a
@@ -31,7 +35,7 @@
 # cancelled run that was re-run after the newer run started, or in the same
 # second, has no settled order, so its check stays. The board differs twice:
 # it reads each run's own jobs, so a later completed run that wasn't skipped
-# replaces a cancelled one, where this needs that run to have passed; and it
+# replaces a cancelled one, where this needs the job to have passed there; and it
 # never looks at run_started_at, so it has no such unsettled re-run.
 #
 # Only a `cancel` entry is ever changed. When the runs can't be read, are
@@ -63,14 +67,17 @@ while [ $# -gt 0 ]; do
 done
 [[ $REPO =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && $HEAD =~ ^[0-9a-f]{40}$ ]] || usage
 
-CHECKS=$(jq -c -f "$HERE/checks-superseded.jq") || exit 1
+INPUT=$(cat)
+CHECKS=$(jq -c -f "$HERE/checks-superseded.jq" <<<"$INPUT") || exit 1
 [ -n "$CHECKS" ] || exit 1
 
 # The id of the run of $repo a check links to, or null.
 RUN_ID='def run_id: [ (.link // "") | strings
     | capture("^https?://[^/]+/(?<repo>[^/]+/[^/]+)/actions/runs/(?<id>[0-9]+)(/|$)")
     | select((.repo | ascii_downcase) == ($repo | ascii_downcase)) | .id | tonumber ][0];'
-if ! jq -e --arg repo "$REPO" "$RUN_ID"' any(.[]; .bucket == "cancel" and run_id != null)' >/dev/null <<<"$CHECKS"; then
+# A cancelled check the run rule may judge: a plain name, linked to a run.
+OPEN='def open: .bucket == "cancel" and run_id != null and ((.name // "") | . != "" and (endswith(")") | not));'
+if ! jq -e --arg repo "$REPO" "$RUN_ID$OPEN"' any(.[]; open)' >/dev/null <<<"$CHECKS"; then
     printf '%s\n' "$CHECKS"
     exit 0
 fi
@@ -79,6 +86,7 @@ keep() { echo "$PROG: $*; a cancelled check stays as it is" >&2; printf '%s\n' "
 
 TMPD=$(mktemp -d) || keep "no temporary directory"
 trap 'rm -rf "$TMPD"' EXIT
+printf '%s\n' "$INPUT" >"$TMPD/input" || keep "no temporary file"
 TRY=1
 until gh api "repos/$REPO/actions/runs?head_sha=$HEAD&per_page=100" --paginate \
     </dev/null >"$TMPD/raw" 2>"$TMPD/err"; do
@@ -98,10 +106,16 @@ jq -sc --arg h "$HEAD" '
       else [ $all[] | select(.head_sha == $h) ] end' "$TMPD/raw" >"$TMPD/runs" 2>"$TMPD/err" \
     || keep "the runs at $HEAD could not be read: $(head -n 1 "$TMPD/err")"
 
-jq -c --arg repo "$REPO" --slurpfile runs "$TMPD/runs" "$RUN_ID"'
-    # What the newest later run says of a cancelled check of run $id:
+jq -c --arg repo "$REPO" --slurpfile runs "$TMPD/runs" --slurpfile input "$TMPD/input" "$RUN_ID$OPEN"'
+    # Whether run $id lists job $name, plain or expanded, and all of it passed.
+    # Read from the input, so no check rule 1 dropped goes unseen.
+    def job_passed($id; $name):
+        [ $input[0][] | select(run_id == $id)
+          | select((.name // "") | . == $name or (startswith($name + " (") and endswith(")"))) ]
+        | length > 0 and all(.[]; .bucket == "pass");
+    # What the newest later run says of a cancelled check $name of run $id:
     # "passed", {pending: <its start>} or "none".
-    def answer($id):
+    def answer($id; $name):
         [ $runs[0][] | select(.id == $id and .status == "completed") ][0] as $r
         | if $r == null then "none" else
             ([ $runs[0][]
@@ -112,12 +126,11 @@ jq -c --arg repo "$REPO" --slurpfile runs "$TMPD/runs" "$RUN_ID"'
             | if $n == null or $n.run_started_at < $r.run_started_at
                  or ($n.run_started_at == $r.run_started_at and $r.run_attempt != 1) then "none"
               elif $n.status != "completed" then {pending: $n.run_started_at}
-              elif $n.conclusion == "success" then "passed"
+              elif $n.conclusion == "success" and job_passed($n.id; $name) then "passed"
               else "none" end
           end;
-    map(if .bucket != "cancel" then .
-        else run_id as $id
-          | (if $id == null then "none" else answer($id) end) as $a
+    map(if open | not then .
+        else answer(run_id; .name) as $a
           | if $a == "passed" then empty
             elif $a == "none" then .
             else .bucket = "pending" | .startedAt = $a.pending end

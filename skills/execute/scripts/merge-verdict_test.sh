@@ -348,11 +348,40 @@ matrix_case r5-matrix-skipped "$OLD" "$(wf_run 73 9 pull_request completed skipp
 expect "row 5 shirabe#2972: a newer run that was skipped answers nothing" "error:execute:ci"
 matrix_case r5-matrix-then-skipped "$OLD" "$NEW" "$(wf_run 73 9 pull_request completed skipped 2026-12-23T06:40:00Z)"
 expect "row 5 shirabe#2972: a skipped run after the passing one doesn't hide it" "mergeable:squash:$HEAD"
-matrix_case r5-matrix-job-skipped "$OLD" "$NEW"
-fixture checks '[{"name":"build","workflow":"CI","bucket":"pass"},
-    {"name":"gate (ubuntu-latest)","workflow":"Gate","bucket":"cancel","startedAt":"2026-12-23T06:33:31Z","link":"https://github.com/o/r/actions/runs/71/job/710"},
-    {"name":"gate","workflow":"Gate","bucket":"skipping","startedAt":"2026-12-23T06:33:20Z","link":"https://github.com/o/r/actions/runs/72/job/720"}]'
-expect "row 5 shirabe#2972: a newer passing run that skipped the cancelled job still answers for it" "mergeable:squash:$HEAD"
+# GitHub reports a job that hit its timeout as cancelled, so a newer run
+# answers for a cancelled job only when the job passed there.
+# job_case <name> <cancelled check's name> [<name> <bucket>]...: that check of
+# run 71 beside the checks of run 72, which passed.
+job_case() {
+    matrix_case "$1" "$OLD" "$NEW"
+    fixture checks "$(jq -nc --arg c "$2" '
+        def check($name; $bucket; $run; $at): {name: $name, workflow: "Gate", bucket: $bucket, startedAt: $at,
+            link: "https://github.com/o/r/actions/runs/\($run)/job/\($run)0"};
+        [{name: "build", workflow: "CI", bucket: "pass"}, check($c; "cancel"; 71; "2026-12-23T06:33:31Z")]
+        + [ $ARGS.positional | range(0; length; 2) as $i | check(.[$i]; .[$i + 1]; 72; "2026-12-23T06:33:20Z") ]' \
+        --args "${@:3}")"
+}
+job_case r5-job-skipped "gate (linux)" gate skipping other pass
+expect "row 5 a newer passing run that skipped the cancelled job, under its plain name, answers nothing" "error:execute:ci"
+job_case r5-job-unlisted "gate (linux)" other pass
+expect "row 5 nor does one that doesn't list the cancelled job" "error:execute:ci"
+job_case r5-job-other-leg "gate (macos)" "gate (linux)" pass
+expect "row 5 nor one where only another leg of the job passed" "error:execute:ci"
+job_case r5-job-plain-skipped gate gate skipping other pass
+expect "row 5 nor one that skipped a job cancelled under its plain name" "error:execute:ci"
+job_case r5-job-plain-unlisted gate other pass "gateway (linux)" pass
+expect "row 5 nor one that lists only other jobs, a longer name among them" "error:execute:ci"
+job_case r5-job-namesake gate gate skipping "gate (release)" pass
+expect "row 5 a skipped job isn't answered by a passing job named like a leg of it" "error:execute:ci"
+job_case r5-job-leg-red gate "gate (linux)" pass "gate (macos)" cancel
+expect "row 5 a job cancelled before it expanded isn't answered while a leg of it is cancelled" "error:execute:ci"
+job_case r5-job-legs gate "gate (linux)" pass "gate (macos)" pass
+expect "row 5 a job cancelled before it expanded is answered once every leg passed" "mergeable:squash:$HEAD"
+job_case r5-job-plain-passed gate gate pass
+expect "row 5 a job cancelled under its plain name is answered by its own pass, whatever the checks' start times" "mergeable:squash:$HEAD"
+matrix_case r5-job-leg-running "$OLD" "$(wf_run 72 9 pull_request in_progress null "$(jq -nr 'now - 30 | todate')")"
+fixture checks "$(jq -c 'map(if .name == "gate" then .name = "gate (linux)" else . end)' "$CASE/checks.out")"
+expect "row 5 an expanded job is left to the name rule while the newer run is still going" "error:execute:ci"
 matrix_case r5-matrix-running "$OLD" "$(wf_run 72 9 pull_request in_progress null "$(jq -nr 'now - 30 | todate')")"
 expect "row 5 shirabe#2972: a newer run still going: pending, timed from its own start" "pending:checks"
 matrix_case r5-matrix-stuck "$OLD" "$(wf_run 72 9 pull_request in_progress null 2026-12-23T06:33:13Z)"

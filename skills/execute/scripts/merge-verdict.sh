@@ -71,10 +71,12 @@
 #   3  isDraft                                       error:execute:ready
 #   4  mergeStateStatus DIRTY                        awaiting:merge-state:DIRTY
 #   5  a check in the fail, cancel or unreadable     error:execute:ci
-#      bucket (a cancelled run is dropped once the
-#      newest later run of its workflow, for the
-#      same event, passed, and reads pending while
-#      that run is still going: work-on's
+#      bucket (a cancelled check is dropped once a
+#      newer check of its name replaced it, or
+#      the newest later run of its workflow, for
+#      the same event, passed its job; one under
+#      a plain name reads pending while that run
+#      is still going: work-on's
 #      checks-superseded.sh)
 #   6  a check pending (any bucket but pass,         pending:checks, or
 #      skipping, fail, cancel, unreadable), a check  error:execute:ci-timeout
@@ -457,9 +459,9 @@ while :; do
     if is_json_array "$CHECKS_OUT"; then
         jq -e 'all(type == "object")' >/dev/null <<<"$CHECKS_OUT" \
             || status_read "the PR's checks are not a list of objects"
-        # A cancelled run a newer run replaced (an edit to the pull request's
-        # body starts one at the same head) is not the check's answer:
-        # checks-superseded.sh drops it, so the newest run decides.
+        # A cancelled check whose job a newer run answers (an edit to the pull
+        # request's body starts one at the same head) is not the check's
+        # answer: checks-superseded.sh drops it, so the newest run decides.
         CHECKS=$("$SUPERSEDED" --repo "$REPO" --head "$HEAD_OID" <<<"$CHECKS_OUT" 2>"$TMPD/err") \
             || status_read "the PR's checks could not be reduced to each check's newest run"
         relay_stderr
