@@ -202,7 +202,7 @@ it on checks that mostly haven't changed. The watcher now reads every five
 minutes for up to ten pull requests and five minutes more per further ten;
 `WAIT_WATCH_READ_SECS` sets another pace, and the 360 an hour still holds at
 any setting of a minute or more, but for one early read after each checks
-line. Only the GitHub read is slower. A ring, a
+or checks-error line. Only the GitHub read is slower. A ring, a
 takeover, a hand-over's deadline and the bound come from koto and the clock,
 so they still end the wait at once. The pace now holds across armings too:
 the time of the last good read is kept in a small file under the host's

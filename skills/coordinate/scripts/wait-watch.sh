@@ -83,7 +83,8 @@
 # than two hours is taken for a wrong one, and half an hour is often enough to
 # find a new hour's quota soon after it opens.
 #
-# Either kind, lasting to the bound, ends the wait with cause=bound.
+# Either kind of failed read, lasting to the bound, ends the wait with
+# cause=bound.
 #
 # What one arming leaves the next. The time of the last good read, the
 # refusals in a row and the time nothing is read before are kept in

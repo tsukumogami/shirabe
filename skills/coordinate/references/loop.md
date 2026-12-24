@@ -650,8 +650,8 @@ routes `scripts/checks-read.sh` reads (the pull request, its head's check
 runs and its head's combined status), the same read `checks_facts` makes.
 That is three requests a pull request, read once every five minutes for up
 to ten pull requests and five minutes more per further ten: at most 360
-requests an hour, plus one early read after each checks line, since the next
-watcher reads at once. `WAIT_WATCH_READ_SECS` sets another pace. Only GitHub
+requests an hour, plus one early read after each checks or checks-error line,
+since the next watcher reads at once. `WAIT_WATCH_READ_SECS` sets another pace. Only GitHub
 waits for it; a ring is heard at once. Two sessions read a pull request's
 checks: its worker, at `/work-on`'s own pace, while it brings them to green,
 and this one watcher for the run, never a second poll of yours. A merge rests on neither:
