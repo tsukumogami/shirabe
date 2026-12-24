@@ -921,6 +921,12 @@ leg, since one leg answers one session.
   match a line of the relevant set, listing one not reported yet as pending;
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
+- `scripts/checks-superseded.sh --repo <r> --head <sha>`: filters a
+  `pr-checks.sh` list on stdin, dropping each cancelled check a newer run
+  answers for: by name, then, for a matrix job cancelled before it expanded,
+  by the newest later run of the same workflow at the head. Whatever it can't
+  settle stays cancelled. `/execute`'s merge-verdict.sh and `/coordinate`'s
+  roadmap-held.sh read through it, and `merge-verdict_test.sh` holds its cases.
 - `scripts/ci-relevant.sh --session <s> [--ci-wait <all|>] [<pr>]` — run by
   koto, never by the agent, as `ci_passing`'s first read (see **Waiting Only on
   Relevant Checks**). It reads the relevant set with `run-verification.sh

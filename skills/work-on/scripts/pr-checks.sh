@@ -73,7 +73,8 @@
 #    drops only behind a later run that finished success. A skipped later
 #    run supersedes nothing. A run for another head is never read, a re-run's earlier
 #    attempts are listed but only each job name's latest one counts (two
-#    jobs of one name in that attempt both count), and a run of another workflow or on another
+#    jobs of one name in that attempt both count) and a job an earlier attempt
+#    never ran doesn't once the latest one passed, and a run of another workflow or on another
 #    event never hides one. A run without a workflow id, event or creation
 #    time can't be keyed, so it fails the read, as it does on the board.
 #
@@ -336,7 +337,12 @@ read_api_retry() {
 
 # Each run's jobs: every attempt (filter=all; GitHub's latest-attempt filter
 # answers HTTP 502 often), counted against total_count over every entry, then
-# each job name keeps only its entries from its highest run_attempt.
+# each job name keeps only its entries from its highest run_attempt. A run
+# cancelled before its matrix expanded lists the job under its plain name, and
+# its re-run only under the expanded ones, so a job an earlier attempt never
+# ran (red with no step) is dropped once the latest attempt passed
+# (shirabe#3103). board-verdict.sh in coordinate has the rule in full; keep
+# the two in step.
 echo '[]' >"$TMP/jobs.json"
 for id in $(jq -r '.[].id' "$TMP/runs.json"); do
     read_api_retry "$TMP/jobs-$id.raw" "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" --paginate
@@ -347,7 +353,15 @@ for id in $(jq -r '.[].id' "$TMP/runs.json"); do
           elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or (.name | type) != "string"
                            or ((.run_attempt // 1) | type) != "number") then error("a job outside its pattern")
           else (reduce $all[] as $j ({}; .[$j.name] = ([(.[$j.name] // 0), ($j.run_attempt // 1)] | max))) as $top
-            | $acc[0] + [ $all[] | select((.run_attempt // 1) == $top[.name]) | . + {run: $r} ] end' "$TMP/jobs-$id.raw" >"$TMP/jobs.next" 2>"$TMP/jobs.jqerr" \
+            | ($r.status == "completed" and $r.conclusion == "success"
+               and ([ $all[] | .run_attempt // 1 ] | max) == $r.run_attempt
+               and any($all[]; (.run_attempt // 1) == $r.run_attempt and .status == "completed"
+                               and .conclusion == "success")) as $passed
+            | $acc[0] + [ $all[] | select((.run_attempt // 1) == $top[.name])
+                | select(($passed and (.run_attempt // 1) < $r.run_attempt and .status == "completed"
+                          and ((.conclusion // "") | IN("failure", "cancelled", "timed_out"))
+                          and ((.steps // []) | length) == 0) | not)
+                | . + {run: $r} ] end' "$TMP/jobs-$id.raw" >"$TMP/jobs.next" 2>"$TMP/jobs.jqerr" \
         || no "the jobs of run $id could not be read: $(head -n 1 "$TMP/jobs.jqerr")"
     mv "$TMP/jobs.next" "$TMP/jobs.json"
 done

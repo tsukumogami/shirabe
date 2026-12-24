@@ -72,8 +72,9 @@
 #   4  mergeStateStatus DIRTY                        awaiting:merge-state:DIRTY
 #   5  a check in the fail, cancel or unreadable     error:execute:ci
 #      bucket (a cancelled run a newer run of the
-#      same workflow and check replaced is dropped
-#      first: work-on's checks-superseded.jq)
+#      same workflow replaced is dropped, or reads
+#      pending while that run is still going:
+#      work-on's checks-superseded.sh)
 #   6  a check pending (any bucket but pass,         pending:checks, or
 #      skipping, fail, cancel, unreadable), a check  error:execute:ci-timeout
 #      the base's rules require not yet reported     once a pending check
@@ -139,7 +140,11 @@
 #   only where GitHub refuses the check read lists the Actions jobs and the
 #   commit's statuses instead (its header has the reads), with a required
 #   check neither answers in the bucket `unreadable`, counted pending here:
-#     gh pr checks <pr> --repo <repo> --json name,bucket,startedAt,workflow
+#     gh pr checks <pr> --repo <repo> --json name,bucket,startedAt,workflow,link
+#   Runs at the head, only when a cancelled check is left that no newer check of
+#   its name answers and that links to a run (work-on's checks-superseded.sh; a
+#   read that fails keeps the check cancelled):
+#     gh api repos/<repo>/actions/runs?head_sha=<headRefOid>&per_page=100 --paginate
 #   Base protection, only with --merge true (after row 5):
 #     gh api repos/<repo>/branches/<baseRefName>
 #     gh api repos/<repo>/rules/branches/<baseRefName> --paginate
@@ -157,7 +162,7 @@ set -uo pipefail
 
 PROG=merge-verdict
 PR_CHECKS="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../work-on/scripts/pr-checks.sh"
-SUPERSEDED="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../work-on/scripts/checks-superseded.jq"
+SUPERSEDED="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../work-on/scripts/checks-superseded.sh"
 
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 RE_PR='^[1-9][0-9]*$'
@@ -446,16 +451,17 @@ AGE=$(jq -n --arg d "$HEAD_DATE" '(now - ($d | fromdateiso8601)) | floor') \
 CHECKS=""
 ATTEMPT=1
 while :; do
-    CHECKS_OUT=$("$PR_CHECKS" "$PR" --repo "$REPO" --json name,bucket,startedAt,workflow </dev/null 2>"$TMPD/err")
+    CHECKS_OUT=$("$PR_CHECKS" "$PR" --repo "$REPO" --json name,bucket,startedAt,workflow,link </dev/null 2>"$TMPD/err")
     RC=$?
     if is_json_array "$CHECKS_OUT"; then
         jq -e 'all(type == "object")' >/dev/null <<<"$CHECKS_OUT" \
             || status_read "the PR's checks are not a list of objects"
-        # A cancelled run a newer run of its check replaced (an edit to the
-        # pull request's body starts one at the same head) is not the check's
-        # answer: checks-superseded.jq drops it, so the newest run decides.
-        CHECKS=$(jq -c -f "$SUPERSEDED" <<<"$CHECKS_OUT") \
+        # A cancelled run a newer run replaced (an edit to the pull request's
+        # body starts one at the same head) is not the check's answer:
+        # checks-superseded.sh drops it, so the newest run decides.
+        CHECKS=$("$SUPERSEDED" --repo "$REPO" --head "$HEAD_OID" <<<"$CHECKS_OUT" 2>"$TMPD/err") \
             || status_read "the PR's checks could not be reduced to each check's newest run"
+        relay_stderr
         break
     fi
     if [ "$RC" -ne 0 ] && grep -q 'no checks reported' "$TMPD/err"; then

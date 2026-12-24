@@ -90,8 +90,8 @@
 #              is failing on it. A refusal that is only a wait (a pending
 #              verdict: a check still running) exits 11
 #              (held=refresh-pending) instead, and the next close-out merges.
-#              A cancelled run a newer run of its check replaced is neither
-#              failing nor a refusal (work-on's checks-superseded.jq). A pull request already merged with the
+#              A cancelled run a newer run of its workflow replaced is neither
+#              failing nor a refusal (work-on's checks-superseded.sh). A pull request already merged with the
 #              roadmap Done on the default branch is a person's merge: it is
 #              marked merged and reads held=merged; merged with the roadmap
 #              not Done is 7. check's reads can decline it (3).
@@ -170,7 +170,7 @@ POSTURE=${ROADMAP_HELD_POSTURE_BIN:-"$HERE/posture-read.sh"}
 MERGE_EXEC="$HERE/../../execute/scripts/merge-exec.sh"
 HELD_BODY="$HERE/../../execute/scripts/held/held-body.sh"
 PR_CHECKS="$HERE/../../work-on/scripts/pr-checks.sh"
-SUPERSEDED="$HERE/../../work-on/scripts/checks-superseded.jq"
+SUPERSEDED="$HERE/../../work-on/scripts/checks-superseded.sh"
 WAIT=${ROADMAP_HELD_WAIT_SECONDS:-60}
 POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
@@ -611,10 +611,10 @@ describe_pr() {
 # on it is named first, since no person can merge past a required one.
 ready_waiting() {
     local failing
-    # A cancelled run a newer run of its check replaced isn't failing, as in
-    # the merge verdict: checks-superseded.jq drops it first.
-    bash "$PR_CHECKS" "$PRN" --repo "$REPO" --json name,bucket,startedAt,workflow \
-        2> /dev/null < /dev/null | jq -c -f "$SUPERSEDED" \
+    # A cancelled run a newer run replaced isn't failing, as in the merge
+    # verdict: checks-superseded.sh drops it first.
+    bash "$PR_CHECKS" "$PRN" --repo "$REPO" --json name,bucket,startedAt,workflow,link \
+        2> /dev/null < /dev/null | bash "$SUPERSEDED" --repo "$REPO" --head "$PR_HEAD" 2> /dev/null \
         | jq -r '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | .[]' \
         > "$T/checks"
     lib_scrub < "$T/checks" | awk 'NR <= 10 { print "failing=" substr($0, 1, 120) }' >> "$T/out"

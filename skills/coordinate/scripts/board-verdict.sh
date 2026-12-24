@@ -24,7 +24,8 @@
 #      completed run that isn't skipped or startup_failure. The count must
 #      equal total_count over every entry, every attempt's; then each job
 #      name keeps only its entries from that name's highest run_attempt
-#      (default 1), in GitHub's order, which is what the latest-attempt
+#      (default 1), in GitHub's order, less a job an earlier attempt never
+#      ran once the latest one passed (below), which is what the latest-attempt
 #      filter lists (GitHub answers that filter with HTTP 502 often, and any
 #      listing now and then, shirabe#2524). A listing that fails with a 5xx
 #      is tried again after each wait of GH_RETRY_DELAYS (2, 5 and 10 s by
@@ -117,6 +118,15 @@
 # whose only failures are such jobs isn't a run-conclusion, and a required
 # check that is only such a job is required-not-run. A job with steps that
 # failed is still job-conclusion, cancelled included.
+# A job that never ran in an earlier attempt isn't counted once the run's
+# latest attempt passed (shirabe#3103). A run cancelled before its matrix
+# expanded lists the job under its plain name, and the re-run only under the
+# expanded ones, so no later entry has that name. The run must have finished
+# success, the listing must reach the run's own attempt, and a job of that
+# attempt must have run and passed; short of any of them the job still counts.
+# A job that ran in an earlier attempt always counts, since a re-run of the
+# failed jobs only doesn't list it, and so does a job the latest attempt never
+# ran. pr-checks.sh in work-on makes the same cut; keep the two in step.
 # A job that ran needs a step that succeeded (job-no-succeeded-step), with one
 # exception: a job that concluded success and for which GitHub lists no steps
 # at all (shirabe#2528). GitHub says it passed and shows nothing against it,
@@ -659,15 +669,22 @@ for id in $IDS; do
         continue
     fi
     [ -f "$TMPD/jobs-$id.raw" ] || { reason read-failed "jobs of run $id: no listing"; emit; }
-    if ! jq -sc '
+    if ! jq -sc --argjson id "$id" --slurpfile r "$TMPD/runs.json" "$NOT_RUN_DEF"'
         if length == 0 then error("empty") else . end
         | (.[0].total_count) as $t | [ .[].jobs[]? ] as $all
+        | ([ $r[0][] | select(.id == $id) ][0]) as $run
         | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) jobs of \($t)")
           elif any($all[]; (.id | type) != "number" or (.status | type) != "string" or ((.run_attempt // 1) | type) != "number") then error("a job outside its pattern")
           else
             # each name keeps its entries from its highest attempt, in order
             (reduce $all[] as $j ({}; ($j.name // "" | tostring) as $n | .[$n] = ([(.[$n] // 0), ($j.run_attempt // 1)] | max))) as $top
+            # the latest attempt passed, so a job an earlier one never ran is settled
+            | ($run.status == "completed" and $run.conclusion == "success"
+               and ([ $all[] | .run_attempt // 1 ] | max) == $run.run_attempt
+               and any($all[]; (.run_attempt // 1) == $run.run_attempt and .status == "completed"
+                               and .conclusion == "success")) as $passed
             | [ $all[] | select((.run_attempt // 1) == $top[.name // "" | tostring])
+                | select(($passed and not_run and (.run_attempt // 1) < $run.run_attempt) | not)
                 | {id, name: (.name // "" | tostring), status, conclusion, runner_name, steps: [ (.steps // [])[] | {conclusion} ]} ] end' \
         "$TMPD/jobs-$id.raw" > "$TMPD/jobs-$id.json" 2>"$TMPD/jobs.jqerr"; then
         reason read-failed "jobs of run $id: $(sed 's/^jq: error.*): //' "$TMPD/jobs.jqerr" | head -1)"; emit
