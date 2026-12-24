@@ -348,6 +348,11 @@ matrix_case r5-matrix-skipped "$OLD" "$(wf_run 73 9 pull_request completed skipp
 expect "row 5 shirabe#2972: a newer run that was skipped answers nothing" "error:execute:ci"
 matrix_case r5-matrix-then-skipped "$OLD" "$NEW" "$(wf_run 73 9 pull_request completed skipped 2026-12-23T06:40:00Z)"
 expect "row 5 shirabe#2972: a skipped run after the passing one doesn't hide it" "mergeable:squash:$HEAD"
+matrix_case r5-matrix-job-skipped "$OLD" "$NEW"
+fixture checks '[{"name":"build","workflow":"CI","bucket":"pass"},
+    {"name":"gate (ubuntu-latest)","workflow":"Gate","bucket":"cancel","startedAt":"2026-12-23T06:33:31Z","link":"https://github.com/o/r/actions/runs/71/job/710"},
+    {"name":"gate","workflow":"Gate","bucket":"skipping","startedAt":"2026-12-23T06:33:20Z","link":"https://github.com/o/r/actions/runs/72/job/720"}]'
+expect "row 5 shirabe#2972: a newer passing run that skipped the cancelled job still answers for it" "mergeable:squash:$HEAD"
 matrix_case r5-matrix-running "$OLD" "$(wf_run 72 9 pull_request in_progress null "$(jq -nr 'now - 30 | todate')")"
 expect "row 5 shirabe#2972: a newer run still going: pending, timed from its own start" "pending:checks"
 matrix_case r5-matrix-stuck "$OLD" "$(wf_run 72 9 pull_request in_progress null 2026-12-23T06:33:13Z)"
