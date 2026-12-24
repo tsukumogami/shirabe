@@ -20,6 +20,8 @@
 
 set -uo pipefail
 . "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
+# `answer` reads a job entry from this directory, and must never read the caller's.
+unset CLAUDE_JOB_DIR
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$HERE/misbehavior.sh"

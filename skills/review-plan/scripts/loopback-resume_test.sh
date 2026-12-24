@@ -31,6 +31,38 @@
 #      phase rebuilding the plan under it
 #   7. review-plan Phase 6's opening says the loop-back sets the counter to
 #      the verdict's round, not that it increments it
+#   8. for every loop target, the loop-back removes no key that the target
+#      phase reads and doesn't write, and /plan's Resume Logic then enters
+#      that phase
+#
+# Check 8 takes its facts from the skills' text, so it relies on how they are
+# written, and fails rather than passes when it can't find one of these:
+#   - the loop targets: every "→ loop_target: N" line of
+#     review-result-schema.md, each with a "### loop_target: N " section in
+#     phase-6-loop-back.md
+#   - the keys a loop-back removes: every line inside that section's ``` blocks,
+#     one key a line with at most a note in parentheses after it, the note
+#     without a ".", "/" or ")" of its own. Any other line, or a ~~~ fence,
+#     fails the check. A removal written outside a block isn't seen
+#   - the phase files: the "Read: `references/phases/phase-N-...`" lines of
+#     plan's SKILL.md
+#   - the keys a phase reads: every work/<name>.md or .json its file names,
+#     whatever the reason. A key the phase reads only through another file or a
+#     script isn't seen, so name each key in the phase file
+#   - the keys a phase writes: those the key table in plan's SKILL.md gives to
+#     "Phase N" and the phase file itself adds (koto context add, or ingest for
+#     the issue bodies). Both are needed, because a phase may also update a key
+#     that another phase writes. A row that names a key and one of Phases 1 to 5
+#     in any other form fails the check
+#   - the phase a resume enters: the "if key work/... exists -> Resume at Phase
+#     N" rows of plan's Resume Logic, in order. A row that names a key in any
+#     other form fails the check, except the pending loop-back row, which
+#     check 6 reads. With no key left, the "else -> Start at Phase N" row
+#
+# Its limits: it matches line patterns and doesn't understand the text. A
+# condition written after "Resume at Phase N", text on a ``` line itself and a
+# second section for the same loop target, among others, aren't seen, so read a
+# change to these passages as well as running this suite.
 #
 # Usage (from the repository root, as check-skill.sh runs it):
 #   bash skills/review-plan/scripts/loopback-resume_test.sh
@@ -38,7 +70,8 @@
 # Exit codes:
 #   0 - all checks passed
 #   1 - one or more checks failed
-#   2 - the suite could not run (a file it reads is missing)
+#   2 - the suite could not run (a file it names below is missing; a phase file
+#       check 8 looks up and does not find is a failed check instead)
 
 set -u
 
@@ -50,8 +83,9 @@ PLAN_REVIEW="skills/plan/references/phases/phase-6-review.md"
 PLAN_ANALYSIS="skills/plan/references/phases/phase-1-analysis.md"
 REVIEW_SKILL="skills/review-plan/SKILL.md"
 REVIEW_LOOPBACK="skills/review-plan/references/phases/phase-6-loop-back.md"
+REVIEW_SCHEMA="skills/review-plan/references/templates/review-result-schema.md"
 
-for f in "$PLAN_SKILL" "$PLAN_REVIEW" "$PLAN_ANALYSIS" "$REVIEW_SKILL" "$REVIEW_LOOPBACK"; do
+for f in "$PLAN_SKILL" "$PLAN_REVIEW" "$PLAN_ANALYSIS" "$REVIEW_SKILL" "$REVIEW_LOOPBACK" "$REVIEW_SCHEMA"; do
     if [ ! -f "$REPO_ROOT/$f" ]; then
         echo "ERROR: missing $REPO_ROOT/$f" >&2
         exit 2
@@ -233,6 +267,117 @@ if require_section "$label" "$text"; then
         pass "$label does not say the loop-back increments the counter"
     fi
 fi
+
+# --- 8. a loop-back leaves its target phase what it reads -------------------
+
+# plan_keys: the work/ keys named on stdin, one per line, every issue body key
+# written as work/issue_<id>_body.md.
+KEY_RE='work/[A-Za-z0-9_<>-]+\.(md|json)'
+plan_keys() {
+    grep -oE "$KEY_RE" |
+        sed 's#^work/issue_.*_body\.md$#work/issue_<id>_body.md#' | sort -u
+}
+
+# has_line <line> <text>: the text has exactly this line.
+has_line() {
+    grep -qxF -e "$1" <<<"$2"
+}
+
+# fenced_lines <file> <section start>: the non-blank lines in the ``` blocks of
+# the section, up to the next heading of level 3 or above or line starting with
+# ---. A ~~~ fence line is returned too, wherever it is, so that a removal list
+# using one fails.
+fenced_lines() {
+    section "$REPO_ROOT/$1" "$2" '^(##?#? |---)' |
+        sed 's/^[0-9]*://' |
+        awk '/^[ \t]*```/ { on = !on; next } (on && NF) || /^[ \t]*~~~/'
+}
+
+# written_keys <phase> <phase file>: the keys the key table gives the phase and
+# the phase file adds.
+written_keys() {
+    local key
+    while IFS= read -r key; do
+        if grep -qF "context add plan-<topic> $key" "$2" ||
+            { [ "$key" = 'work/issue_<id>_body.md' ] && grep -qF 'ingest plan-<topic> work ' "$2"; }; then
+            printf '%s\n' "$key"
+        fi
+    done <<<"$(sed -n "s/^$1 //p" <<<"$key_table")"
+}
+
+# "<phase> <key>" per key that Phases 1 to 5 write, from plan's key table
+KEY_ROW_RE='^\| `(work/[^`]+)` \| Phase ([1-5]) \|.*'
+key_table=$(sed -nE "s#$KEY_ROW_RE#\\2 \\1#p" "$REPO_ROOT/$PLAN_SKILL")
+key_rows_unread=$(awk -F'|' '/^[ \t]*\|/ && $2 ~ /work\// && $3 ~ /[Pp]hase.*[1-5]/' "$REPO_ROOT/$PLAN_SKILL" |
+    grep -vE "$KEY_ROW_RE")
+# "<phase> <key>" per key row of plan's Resume Logic, in order
+RESUME_ROW_RE='^if key (work/[^ ]+) exists +-> Resume at Phase ([0-9]+).*'
+resume_lines=$(fenced_lines "$PLAN_SKILL" '^### Resume Logic')
+resume_rows=$(sed -nE "s#$RESUME_ROW_RE#\\2 \\1#p" <<<"$resume_lines")
+resume_rows_unread=$(grep -F 'work/' <<<"$resume_lines" | grep -vE "$RESUME_ROW_RE" |
+    grep -vxF 'if keys work/review_loopback.md and work/analysis.md exist')
+start_phase=$(sed -nE 's/^else +-> Start at Phase ([0-9]+).*/\1/p' <<<"$resume_lines")
+targets=$(sed -nE 's/.*→ loop_target: *//p' "$REPO_ROOT/$REVIEW_SCHEMA" | sort -u)
+sections=$(sed -nE 's/^### loop_target: ([0-9]+) .*/\1/p' "$REPO_ROOT/$REVIEW_LOOPBACK" | sort -u)
+
+[ -n "$key_table" ] || fail "$PLAN_SKILL: no key table rows found"
+[ -n "$resume_rows" ] || fail "$PLAN_SKILL: no Resume Logic key rows found"
+[ -z "$key_rows_unread" ] || fail "$PLAN_SKILL: a key table row wasn't read: $key_rows_unread"
+[ -z "$resume_rows_unread" ] || fail "$PLAN_SKILL: a Resume Logic row wasn't read: $resume_rows_unread"
+[ -n "$start_phase" ] || fail "$PLAN_SKILL: no Resume Logic else row found"
+[ -n "$targets" ] || fail "$REVIEW_SCHEMA: no loop targets found"
+if [ "$targets" != "$sections" ]; then
+    fail "loop targets differ: schema [$(tr '\n' ' ' <<<"$targets")], sections in $REVIEW_LOOPBACK [$(tr '\n' ' ' <<<"$sections")]"
+fi
+
+for target in $targets; do
+    label="loop_target $target"
+    phase_file=$(sed -nE "s#.*Read: \`(references/phases/phase-$target-[^\`]+)\`.*#\1#p" "$REPO_ROOT/$PLAN_SKILL")
+    if [ -z "$phase_file" ] || [ ! -f "$REPO_ROOT/skills/plan/$phase_file" ]; then
+        fail "$label: Phase $target's file not found ($PLAN_SKILL names '$phase_file')"
+        continue
+    fi
+    phase_file="$REPO_ROOT/skills/plan/$phase_file"
+    lines=$(fenced_lines "$REVIEW_LOOPBACK" "^### loop_target: $target ")
+    removed=$(plan_keys <<<"$lines")
+    unread=$(grep -vE "^$KEY_RE( +\([^/.)]*\))?\$" <<<"$lines")
+    named=$(plan_keys <"$phase_file")
+    written=$(written_keys "$target" "$phase_file")
+    [ -n "$removed" ] || fail "$label: found no keys the loop-back removes"
+    [ -z "$unread" ] || fail "$label: a removal line wasn't read: $unread"
+    [ -n "$named" ] || fail "$label: found no keys Phase $target reads"
+    [ -n "$written" ] || fail "$label: found no keys Phase $target writes"
+    if [ -z "$removed" ] || [ -z "$named" ] || [ -z "$written" ]; then
+        continue
+    fi
+
+    missing=""
+    while IFS= read -r key; do
+        if has_line "$key" "$named" && ! has_line "$key" "$written"; then
+            missing="$missing $key"
+        fi
+    done <<<"$removed"
+    if [ -n "$missing" ]; then
+        fail "$label removes what Phase $target reads and doesn't write:$missing"
+    else
+        pass "$label leaves Phase $target every key it reads and doesn't write"
+    fi
+
+    # The plan under review holds every key in the table. The loop-back takes
+    # its list away, and the first row whose key is left decides.
+    entered=$start_phase
+    while read -r phase key; do
+        if grep -qE "^[1-5] $key\$" <<<"$key_table" && ! has_line "$key" "$removed"; then
+            entered=$phase
+            break
+        fi
+    done <<<"$resume_rows"
+    if [ "$entered" = "$target" ]; then
+        pass "$label: a resume enters Phase $target"
+    else
+        fail "$label: a resume enters Phase $entered, not Phase $target"
+    fi
+done
 
 echo ""
 echo "loopback-resume_test: $PASS_COUNT passed, $FAIL_COUNT failed"
