@@ -94,12 +94,16 @@ r=$("${CLAUDE_PLUGIN_ROOT}/scripts/context-size.sh" "$t")
 printf '%s\n' "$r"
 printf '%s\n' "$r" | "${CLAUDE_PLUGIN_ROOT}/scripts/thrash-check.sh"
 ```
-Put the reader's lines and the status lines in your report. If the reader
+Put the reader's lines and the status lines in your report. An advice line
+isn't a stop: do what it says and go on. Neither is a report the check
+refuses (exit 2, no status): say so in your report, compare context_tokens
+with hard_stop yourself, and go on unless it is above. If the reader
 prints window: unset, say so in your first report: you have no hard stop and
 hand over only on thrash or a reason below. If it can't find or read your
 transcript (no match, several matches, or a refusal), say so and hand over
 only for a reason below.
-Hand over only when the check prints cant_continue, or when your instance is
+Hand over only when the check prints cant_continue, when context_tokens is
+above hard_stop, or when your instance is
 lost, you're blocked, your authority no longer covers the work, or a new
 shirabe release needs a fresh session. To hand over, follow the closing step
 in ${CLAUDE_PLUGIN_ROOT}/references/handoff-brief.md (closing-step.sh, then

@@ -28,7 +28,7 @@
 # The match drops a trailing run of `.`, `!`, `?`, `,`, `;` and `:` (R44),
 # and the split takes fences, headings and table lines as R45 says.
 # For the brief intake: brief_candidates on
-# the testdata/brief-golden briefs (17, 20 and 20 sentences, the ones
+# the testdata/brief-golden briefs (19, 22 and 22 sentences, the ones
 # testdata/standing-rules/brief-kept.json lists) and its section rule; the
 # opt-in `## Standing rules` mode (near-miss headings and a fenced one fall
 # back, a CRLF one switches, only the four rule sections count, an empty one
@@ -575,7 +575,7 @@ echo "== a brief's rule sentences and the intake's plan =="
 # cands <file>: the brief's candidates, as JSON.
 cands() { jq -R -s -c -L "$HERE" 'include "state-schema"; brief_candidates' "$1"; }
 GOLD="$HERE/testdata/brief-golden"
-eq "brief_candidates keeps 17, 20 and 20 sentences of the golden briefs" "17 20 20" \
+eq "brief_candidates keeps 19, 22 and 22 sentences of the golden briefs" "19 22 22" \
     "$(for f in min leg base; do cands "$GOLD/$f.txt" | jq length; done | tr '\n' ' ' | sed 's/ $//')"
 for f in min leg base; do
     eq "  ... $f.txt's, in order, the ones testdata/standing-rules/brief-kept.json lists" \
@@ -584,7 +584,7 @@ done
 eq "  ... min.txt's first and last" "None beyond what the documents you read record.|Never dispatch your own continuation." \
     "$(cands "$GOLD/min.txt" | jq -r '"\(.[0])|\(.[-1])"')"
 eq "  ... none of them a heading" 0 "$(for f in min leg base; do cands "$GOLD/$f.txt"; done | jq -s '[.[][] | select(test("^#"))] | length')"
-eq "  ... and read whole, the splitter gives 73, 83 and 85" "73 83 85" \
+eq "  ... and read whole, the splitter gives 75, 85 and 87" "75 85 87" \
     "$(for f in min leg base; do jq -R -s -L "$HERE" 'include "state-schema"; file_sentences | length' "$GOLD/$f.txt"; done | tr '\n' ' ' | sed 's/ $//')"
 printf '# Brief: x\n\n## Goal\n\nGoal text.\n\n### Inside\n\nStill the goal.\n\n# Top\n\nA top rule.\n\n## Goal of the lane\n\nNot the goal section.\n\n## Out of scope\n\n- Leave the docs.\n- leave the docs\n\n## Keep-alive\n\nPing.\n' > "$T/brief.md"
 eq "a ### heading starts no section, a # heading ends one, a heading is matched whole, and a sentence comes once" \

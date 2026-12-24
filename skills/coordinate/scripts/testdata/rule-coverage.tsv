@@ -316,3 +316,49 @@ S75	skills/coordinate/SKILL.md	-	- **Manager**: a coordinator running one lane
 S76	skills/coordinate/SKILL.md	-	- **Director**: a coordinator that dispatches managers
 S77	skills/coordinate/SKILL.md	-	**Workspace manager**: the tool that dispatches
 S78	skills/coordinate/SKILL.md	-	- **Coordinator**: this skill's session, in either role
+S79	skills/coordinate/SKILL.md	-	Decide review, merge, close, leave open, order
+S80	skills/coordinate/SKILL.md	-	Bring your director only a decision that
+S81	skills/coordinate/SKILL.md	-	Return a lane's own decision to its manager
+S82	skills/coordinate/references/loop.md	-	You never approve a verdict pull request you wrote
+S83	references/question-procedure.md	-	Six decisions belong to the lane's manager.
+S84	references/question-procedure.md	-	A failing check is fixed, never asked about.
+S85	references/question-procedure.md	-	A worker names the unit its question is about
+S86	references/question-procedure.md	-	answers it nor passes it up: it returns it.
+S87	references/question-procedure.md	-	raiser corrects the ground only when the question is wholly
+S88	references/question-procedure.md	-	A question stays open for now, and goes to no person
+S89	skills/coordinate/SKILL.md	-	Still send up a step you can't
+S90	references/question-procedure.md	-	It lifts no limit a brief or a parent set
+S91	references/question-procedure.md	-	no reserved ground is true of it, recorded or not
+S92	references/question-procedure.md	-	it is wholly inside the manager's lane;
+S93	references/question-procedure.md	-	is its only reserved ground, and no other is true of it
+S94	references/question-procedure.md	-	A dispatched manager reports it to its director by message
+S95	references/question-procedure.md	-	A manager no session dispatched sends it to nobody.
+S96	references/question-procedure.md	-	The next two lists are a person's matters
+S97	references/question-procedure.md	-	- a credential or an access;
+S98	references/question-procedure.md	-	- a denied step: one that a live `niwa authority check`
+S99	references/question-procedure.md	-	- reversing an answer the owner gave
+S100	references/question-procedure.md	-	- an outward-facing action, or one that can't be taken back
+S101	references/question-procedure.md	-	- scope outside the lane;
+S102	references/question-procedure.md	-	- the review of a manager's own work;
+S103	references/question-procedure.md	-	- a result that can't be tied to its worker.
+S104	references/question-procedure.md	-	that the workspace's gate table marks
+S105	references/question-procedure.md	-	or any of them while that table can't be read
+S106	references/question-procedure.md	-	is only for an answer that changes something
+S107	references/question-procedure.md	-	isn't true of a merge or a close the manager's grant covers
+S108	references/question-procedure.md	-	unless a refusal only a person can lift stands against it
+S109	references/question-procedure.md	-	Nobody picks a ground, or drops one, to get past a check.
+S110	references/question-procedure.md	-	unsure whether it is a person's matter, don't return it.
+S111	references/question-procedure.md	-	or you're unsure whether it does or
+S112	references/question-procedure.md	-	(step 3 of the procedure) wins.
+S113	references/question-procedure.md	-	but only when the ground is untrue
+S114	references/question-procedure.md	-	This step never wins over a gate-table denial
+S115	skills/coordinate/references/loop.md	-	or the table unreadable) is handed to a person
+S116	skills/coordinate/references/loop.md	-	What the grant covers is read fresh at each merge, close and
+S117	references/question-procedure.md	-	has today: one waiting on you is passed up (step 4)
+S118	references/question-procedure.md	-	never started, for billing or access say: only
+S119	references/question-procedure.md	-	When the manager raised the question itself, it withdraws it
+S120	references/question-procedure.md	-	raiser withdraws nothing and does as for a refused command
+S121	skills/coordinate/references/loop.md	-	past its bound falls back to the settings reading for that
+S122	skills/coordinate/references/loop.md	-	failed read, or a named authority a bound read doesn't show
+S123	references/question-procedure.md	-	- spending money: buying something, or starting a paid plan
+S124	references/question-procedure.md	-	failed is always fixed, whatever the cause.
