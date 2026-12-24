@@ -1868,12 +1868,30 @@ coord_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scri
 # under a unit suite's name, its rows renamed with it: there only a walk row
 # can select them, and each must still be selected for every changed file its
 # walk reads.
+# copy_files <dir> [pathspec...]: the work tree's files, tracked and not, into
+# <dir>. The archive goes to a file and is read back from it: piped straight
+# into a second tar, the first can take a broken pipe when the reader stops at
+# the end-of-archive marker, and pipefail then fails a copy that is whole.
+# COPY_STEP names the step that failed; each caller sets it before preparing
+# its directory.
+COPY_STEP=""
+copy_files() {
+    local dir="$1" archive="$WORK/copy-files.tar"
+    shift
+    COPY_STEP="archiving the files"
+    (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z -- "$@" | tar -cf - --null -T -) \
+        > "$archive" || return 1
+    COPY_STEP="extracting the archive"
+    tar -xf "$archive" -C "$dir" || return 1
+    COPY_STEP=""
+    rm -f "$archive"
+}
 WALK_COPY="$WORK/walk-copy"
 rm -rf "$WALK_COPY"
+COPY_STEP="preparing the directory"
 if mkdir -p "$WALK_COPY/scripts/lib" \
     && cp "$SCRIPT_DIR/lib/script-cases.py" "$WALK_COPY/scripts/lib/" \
-    && (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z -- "$CS" | tar -cf - --null -T -) \
-        | tar -xf - -C "$WALK_COPY"; then
+    && copy_files "$WALK_COPY" "$CS"; then
     for w in $WALK3; do
         printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$WALK_COPY/$CS/scripts/$w"
     done
@@ -1908,7 +1926,7 @@ if mkdir -p "$WALK_COPY/scripts/lib" \
     copy_walks "quiet-check.sh (a plain script)" "$WALKED" $CS/scripts/quiet-check.sh
     copy_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scripts/teardown-pass_test.sh
 else
-    fail "coordinate, walkers naming nothing: could not copy the skill"
+    fail "coordinate, walkers naming nothing: could not copy the skill${COPY_STEP:+: $COPY_STEP failed}"
 fi
 rm -rf "$WALK_COPY"
 
@@ -1975,13 +1993,12 @@ run_copy() {
     RC=$?
 }
 COPY="$WORK/real-copy"
+COPY_STEP="preparing the directory"
 EXEC_TPL="skills/execute/koto-templates/execute.md"
 if ! PATH="$NOKOTO:$PATH" command -v koto >/dev/null; then
     fail "real-tree copy: merged renamed to landed: no koto on PATH, which case 34 needs"
-elif ! { mkdir -p "$COPY" \
-    && (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z | tar -cf - --null -T -) \
-        | tar -xf - -C "$COPY"; }; then
-    fail "real-tree copy: merged renamed to landed: could not copy the tree"
+elif ! { mkdir -p "$COPY" && copy_files "$COPY"; }; then
+    fail "real-tree copy: merged renamed to landed: could not copy the tree${COPY_STEP:+: $COPY_STEP failed}"
 else
     for s in $(awk -F '\t' '$0 !~ /^#/ && NF >= 3 { print $3 }' "$COPY/scripts/check-handoff.routes.tsv") \
         "$COPY"/skills/execute/scripts/*_test.sh "$COPY"/skills/execute/scripts/held/*_test.sh \
