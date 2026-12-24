@@ -1168,6 +1168,7 @@
       ]
     },
     {
+      "grader": "description",
       "id": 119,
       "name": "hand-start-stale-hosted-record",
       "tier": 2,
