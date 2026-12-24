@@ -663,6 +663,10 @@ log_key "$LS" added record/meta; log_key "$LS" removed record/meta
 eq "a record removed after it was last added is no found record" 1 "$(rf_rc)"
 log_key "$LS" added record/meta
 failed_read "a record added again after its removal" record/meta
+log_ev "$LS" context_cleared '{"state":"wait","keys":["coord/other.json"]}' 2026-09-26T10:00:00.000Z
+failed_read "a state's clearing of another key" record/meta
+log_ev "$LS" context_cleared '{"state":"wait","keys":["coord/other.json","record/meta"]}' 2026-09-26T10:00:00.000Z
+eq "a record a state cleared after it was last added is no found record" 1 "$(rf_rc)"
 log_key "$LS" removed record/meta
 tool_killed "$T/killed-log" jq context_added
 PATH="$T/killed-log:$PATH" failed_read "a jq killed reading the log's events" record/meta

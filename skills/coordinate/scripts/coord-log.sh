@@ -758,7 +758,7 @@ cmd_capture() {
 # when it doesn't. A listing that failed ends the process with 2, naming the
 # key: `koto context exists` can't say so, since it exits 1 for a missing key
 # and for a store it couldn't read, and `koto context get` exits 3 for both
-# (state-read.sh's rs_key reads presence the same way).
+# (state-read.sh's rs_key asks the listing too).
 listed() {
     local keys
     keys=$("$KOTO" context list "$SESSION" --prefix "$1" </dev/null) || die "cannot read whether $SESSION holds $1: koto context list failed"
@@ -771,11 +771,13 @@ listed() {
 }
 
 # logged <key>: 0 when the last thing the run's log ($LOG) says of the key is
-# that it was added, 1 when that is a removal or the log never names it. A log
-# that can't be read ends the process with 2.
+# that it was added, 1 when that is a removal, by itself or among the keys a
+# state clears on entry, or the log never names it. A log that can't be read
+# ends the process with 2.
 logged() {
     local last
-    last=$(jq -nr --arg k "$1" 'reduce (inputs | select((.type == "context_added" or .type == "context_removed") and .payload.key == $k)) as $e ("none"; $e.type)' "$LOG") \
+    last=$(jq -nr --arg k "$1" 'reduce (inputs | select(((.type == "context_added" or .type == "context_removed") and .payload.key == $k)
+            or (.type == "context_cleared" and any(.payload.keys[]; . == $k)))) as $e ("none"; $e.type)' "$LOG") \
         || die "cannot read whether $SESSION holds $1: its log can't be read"
     [ "$last" = context_added ]
 }
