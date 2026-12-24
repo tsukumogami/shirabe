@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   In a session another program hosts, shirabe and koto can't tell a message a
   person sent from one a program sent, and shirabe can't tell that the program is
@@ -26,7 +26,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
