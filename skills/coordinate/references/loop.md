@@ -1054,11 +1054,10 @@ didn't arrive, and the brief tells it to run again and report on the new leg,
 on the same branch and pull request.
 
 Exit 9 means no leg was replaced, and the message says why; when a result is on
-the old leg, go back to the wait and read it. After exit 8, or an exit 2 whose
-message names a failed koto call or says to run it again, run the same command
-again: it finishes a run that stopped part way. Any other exit 2, and exit 1 (a
-brief the renderer refuses), comes back the same until you fix what the message
-names. This covers a fresh run of the holding's own unit only, not a follow-up
+the old leg, go back to the wait and read it. After exit 2 or 8, run the same
+command again once: it finishes a run that stopped part way. If the same message
+comes back, fix what it names first, as after exit 1 (a brief the renderer
+refuses). This covers a fresh run of the holding's own unit only, not a follow-up
 on another issue: `--releg --live` refuses a brief input that names another
 unit than the holding's.
 
