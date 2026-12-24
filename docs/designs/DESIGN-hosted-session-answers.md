@@ -17,7 +17,9 @@ rationale: |
   to write, find and clean up. A record keyed by message uuid is specified as the
   fallback if a measurement shows the field is lost. The variable is needed apart from
   it, because an agent often has to ask before the person has sent anything.
-upstream: docs/prds/PRD-hosted-session-answers.md
+absorbed:
+  - docs/briefs/BRIEF-hosted-session-answers.md
+  - docs/prds/PRD-hosted-session-answers.md
 user_visible_surface: true
 decision_provenance: inline-resolved
 ---
@@ -27,6 +29,38 @@ decision_provenance: inline-resolved
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-hosted-session-answers](docs/briefs/BRIEF-hosted-session-answers.md); carried in Absorbed Brief.
+Absorbed [PRD-hosted-session-answers](docs/prds/PRD-hosted-session-answers.md); carried in Absorbed PRD.
+
+## Absorbed Brief
+
+Someone who works through a host sits in front of the conversation, yet the agent
+may be refused when it asks them something, and a reply they type counts for
+nobody. They should be asked, answer, and have it count, as in a terminal. When
+nobody is there, the agent should learn that quickly and leave the question waiting.
+
+## Absorbed PRD
+
+[Issue 3178](https://github.com/tsukumogami/shirabe/issues/3178) holds the
+requirements, and the decision drivers below restate them. The work is done when all
+of these hold in a hosted session:
+
+- A stated message that replies to a question named in the message before it is
+  recorded as the person's typed reply, whether the session reads as attended or
+  not. Both tools refuse it without the statement, when it is the session's first,
+  and when it is too old or no longer the latest.
+- The main conversation can ask in the first turn, in a later one, and in a turn a
+  background notice started. A subagent can't. The host refuses the question when
+  nobody has the conversation open.
+- An option picked, and a text typed, on the host's card are recorded as the
+  person's answer. A question skipped, left blank, dismissed, answered in chat,
+  closed after a wait or refused by the host records nothing and leaves nothing kept.
+- Tests for sessions no program hosts pass unchanged, apart from questions that ended
+  without an answer.
+
+Out of scope: proving who typed, how a host's card looks, making a message sent
+during a turn count, and a narrower rule for picks made in a terminal.
 
 ## Context and Problem Statement
 
