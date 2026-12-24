@@ -457,7 +457,8 @@ can still answer it: `live`; `stopped`, an anchor that has closed (koto holds
 its `<anchor>-closed` record) or a koto session at a terminal state; or
 `missing`, a name koto holds nothing for. A question whose addressee is
 `stopped` or `missing` has nobody left to answer it where it waits, so pass it
-up or withdraw it rather than wait. It is null for a person addressee, and
+up or withdraw it rather than wait. For a stopped anchor, `shirabe question
+settle` below says who does that and what to check first. It is null for a person addressee, and
 when its read did not finish: each addressee is read once (`koto session
 origin`, then the closed record or `koto status`), under the deadline the
 optional reads share, and a failed read leaves only that question's standing
@@ -1082,20 +1083,25 @@ When the anchor has stopped and no session took it over, nobody is left to act
 in its name, and the raiser acts instead. The raiser, or a session that
 continues it, withdraws the question. If it still needs an answer, the raiser
 raises it again, on an undecided attempt of its own, with `--to`. Without
-`--to` it would go back to the stopped anchor, which koto still gives as the
-raiser's dispatcher. The refusal says this to every caller but the anchor
-itself.
+`--to` it goes to the raiser's dispatcher, which is the stopped anchor again
+unless the question was passed up to it. The refusal says this to every caller
+but the anchor itself, and to none when the anchor raised the question.
 
 koto shows what the raiser needs:
 
 - Whether the anchor has stopped: `koto session hierarchy <anchor>` lists it
   under `members` as `alive` or `stopped`. `pending`'s `addressee_standing`
   alone doesn't settle it.
+- Whether its session resumed: koto then opens a new anchor, the same name with
+  `-s2`, `-s3` and so on, and `koto session hierarchy <anchor>` lists it too.
+  When one is `alive`, that session acts on the question with `--in <anchor>`,
+  and the raiser leaves it there.
 - Whether a session took it over: `koto session workflows --harness-session
   <id>` lists the runs the anchor held, the id being the anchor's name without
-  `anchor-`, and `koto session chain <run>` lists the runs that continue one of
-  them, the newest marked `newest`. When another run does, it does the stopped
-  session's work now, and it acts on the question with `--in <anchor>`.
+  `anchor-` and without a trailing `-s<n>`, and `koto session chain <run>` lists
+  the runs that continue one of them, the newest marked `newest`. When another
+  run does, it does the stopped session's work now, and it acts on the question
+  with `--in <anchor>`.
 - Whom `--to` names when none does: the session that dispatched the anchor
   (`koto session origin <anchor>`), or `person:owner` when none did.
 

@@ -5096,7 +5096,8 @@ alternatives, each with its explanation.
 - `settle`: the call is yours to make. `--settle --outcome <outcome> --reason
   <reason>`. An entry held by a question (Source `question <identity>`) is
   answered in koto first, with `shirabe question settle <identity> --in
-  {{SESSION_NAME}} --chosen <outcome> --reason <reason>`. When koto shows an
+  {{SESSION_NAME}} --chosen <outcome> --reason <reason>`, or with `--in
+  <anchor>` when it waits on an anchor. When koto shows an
   answer the owner already gave that covers it (`koto decisions precedent
   --person owner --chain {{SESSION_NAME}} --label <its label>`), add `--basis
   <session>:<answer id>` naming that answer: no prompt is needed for it. A

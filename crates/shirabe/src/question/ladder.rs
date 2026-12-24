@@ -1127,9 +1127,11 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             let acts_as = anchor.unwrap_or(i.session);
             // A stopped anchor that nothing took over leaves no session to act
             // in its name. koto still takes the raiser's withdrawal then. A
-            // question raised again needs --to, since the raiser's own
-            // dispatcher is that same anchor. An anchor that raised the
-            // question itself has no other session to name.
+            // question raised again needs --to: it defaults to the raiser's
+            // dispatcher, which is that same anchor unless the question was
+            // passed up to it. When the anchor raised the question itself,
+            // the session that would withdraw it is the one that stopped, so
+            // nothing is added.
             let stopped = match anchor_in(&addressee) {
                 Some(a) if !waits_on_it && a != raiser => format!(". If {a} has stopped and no session took it over (docs/guides/question-commands.md, under settle, says how to check both), nobody there will answer it: its raiser {raiser} withdraws it (shirabe question withdraw {identity} --in {raiser} --reason <why>), or a session that continues {raiser} does with its own name, and, if it still needs an answer, raises it again on an undecided attempt with --to naming the session that dispatched {a} (koto session origin {a}), or person:owner when none did"),
                 _ => String::new(),

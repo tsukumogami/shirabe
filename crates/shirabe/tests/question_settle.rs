@@ -1201,7 +1201,7 @@ fn an_unrelated_session_is_handed_no_moot_close_without_its_condition() {
 fn a_refusal_on_an_anchor_says_the_raiser_acts_once_it_stopped_with_no_takeover() {
     // Nobody is left to act in a stopped anchor's name, so every caller but
     // the anchor is told that the raiser withdraws the question, and that a
-    // question raised again needs --to: its default is that same anchor.
+    // question raised again names its recipient with --to.
     let acts = format!(
         "If anchor-h1 has stopped and no session took it over (docs/guides/question-commands.md, under settle, says how to check both), nobody there will answer it: its raiser w2 withdraws it (shirabe question withdraw {Q} --in w2 --reason <why>), or a session that continues w2 does with its own name, and, if it still needs an answer, raises it again on an undecided attempt with --to naming the session that dispatched anchor-h1 (koto session origin anchor-h1), or person:owner when none did. "
     );
@@ -1257,6 +1257,8 @@ fn an_anchor_that_raised_the_question_it_holds_is_given_no_moot_close() {
     let msg = e["message"].as_str().unwrap();
     assert!(e.get("moot_command").is_none(), "{e}");
     assert!(!msg.contains("--moot"), "{msg}");
+    // Nor is anyone told that a stopped anchor withdraws its own question.
+    assert!(!msg.contains("has stopped"), "{msg}");
     assert!(
         msg.contains("--in anchor-h1 --ground changes-scope"),
         "{msg}"

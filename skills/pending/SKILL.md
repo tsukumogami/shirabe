@@ -99,7 +99,9 @@ settled, since the record stays. Flag any question whose `other_person` is
 true: it waits on a person other than `owner`. Flag any question whose
 `addressee_standing` is `stopped` or `missing` too: the session or anchor it
 waits on has stopped or doesn't exist, so nobody there will answer it, and
-it is passed up or withdrawn rather than waited on.
+it is passed up or withdrawn rather than waited on. For a stopped anchor,
+`references/question-procedure.md`, step 4, says who does that and what to
+check first.
 
 When `about` isn't null, the question or need names a pull request or issue:
 print `about.note` beside it as it stands. It says whether that has merged,
