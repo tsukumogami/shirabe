@@ -17,9 +17,9 @@
 # --ready), and prints exactly one line. It writes nothing to GitHub, the PLAN
 # or the run record. The one thing it can write is a node's saved wait in the
 # session, `hosted_read_wait/<node>`, which --ready saves when GitHub refuses
-# it a call and removes once its reads are answered (cc_hosted_record). The
-# agent performs that action and runs the script again, until it prints
-# `done:<outcome>`, `pause`, or `error:<step>`.
+# it a call and removes once its reads are answered, unless the call refused
+# was a write (cc_hosted_record). The agent performs that action and runs the
+# script again, until it prints `done:<outcome>`, `pause`, or `error:<step>`.
 #
 # Usage:
 #   coordinated-next.sh --session <koto-session> --plan <path> --slug <slug>
@@ -89,8 +89,10 @@
 #                             open node PR whose work items took the
 #                             hosted-of-record route and whose hosted jobs
 #                             of record refused, or stayed pending past 120
-#                             minutes, at the node's head (execute:ci; stderr
-#                             names each job and the head), or a verdict error
+#                             minutes, or GitHub was still refusing the read
+#                             when that wait ended, at the node's head
+#                             (execute:ci; stderr names each job or the
+#                             refusal, and the head), or a verdict error
 #   done:merged               the coordination PR is MERGED
 #   merge:<node>              a node PR whose verdict is mergeable at the head
 #                             the run record holds (only with --merge true);
