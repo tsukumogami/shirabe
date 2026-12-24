@@ -358,8 +358,7 @@ Key Interfaces first: it has the syntax of `question return` and `question notic
   took over. The question's history is unchanged. The refusal says to ask the manager to
   withdraw its own question, or to have its worker withdraw one the worker raised.
   `decision_verdict` doesn't offer `return` to that director and names that message
-  instead. One shared check decides who is above the manager, for the command and for
-  reading a return back. (AC8)
+  instead. (AC8)
 - [ ] A manager that withdraws its own question after such a message, from its
   dispatcher's address or any other, has its entry settled as withdrawn, decides the
   matter and records its decision. For a worker's question whose raiser has ended, the
@@ -370,10 +369,9 @@ Key Interfaces first: it has the syntax of `question return` and `question notic
 - [ ] The close's reason starts with "Returned to its lane by a session: <decision> is
   the decision of <manager>. The owner gave no answer." With the note "the owner
   answered: merge it", that text comes after it under `Note from <session>:`, and the
-  owner's answer is empty. A run reads a moot as a return only when its reason starts
-  with that sentence and `closed_by` is a session above the manager. A moot with the
-  same sentence from the raiser, or from the manager under either name, or one where the
-  manager's names can't be read, settles the entry as withdrawn. (AC9)
+  owner's answer is empty. A run reads a moot as a return when its reason starts with
+  that sentence, whoever closed the question. A moot whose reason starts any other way,
+  or has the sentence only in a later part, settles the entry as withdrawn. (AC9)
 - [ ] For a question waiting on the owner, a return, a withdrawal, a moot and a carry
   each leave the owner's answer empty and name the acting session. A verified owner
   answer recorded after each is the one in effect, and the raiser and the manager each

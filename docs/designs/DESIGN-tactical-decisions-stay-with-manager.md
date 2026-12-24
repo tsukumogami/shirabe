@@ -127,8 +127,7 @@ Key assumptions:
 closes the question with koto's moot. The command writes the first sentence of the
 reason itself: that a session returned the question, which of the six decisions it is,
 which manager decides it, and that the owner gave no answer. A note follows, marked as
-the returning session's words. Coordinate runs recognise a return by that sentence, on a
-close made by a session above the manager.
+the returning session's words. Coordinate runs recognise a return by that sentence.
 
 It adds one rule koto doesn't have. The caller must sit above the lane's manager on the
 raiser's dispatcher chain, so a manager can't return its own worker's question: that one
@@ -546,8 +545,7 @@ chain, refuses the return. No flag sets a refusal aside.
 
 **Who is above the manager.** A session above the manager on the raiser's dispatcher
 chain, as koto's record gives it, and no other. It's the chain `withdraw --moot` walks
-today. One shared check answers this for the return and for reading a return back. A
-message, or a session's word that it took over, counts for nothing.
+today. A message, or a session's word that it took over, counts for nothing.
 
 What counts is how koto recorded the dispatcher, and this is read first. When it
 recorded an anchor, a new run under that anchor may return a question by giving the
@@ -586,10 +584,11 @@ Returned to its lane by a session: <decision> is the decision of <manager>. The 
 ```
 
 A note follows under `Note from <session>:`. Coordinate runs read a moot as a return
-only when its reason starts with that sentence and `closed_by` is a session above the
-manager, and not the manager under its other name. Only a close koto counted shows
-there. Any other moot settles the entry as withdrawn, and so does one where the
-manager's names can't be read.
+when its reason starts with that sentence, whoever closed the question. They take the
+reason from `closed_by`, where only a close koto counted shows. The return command
+refuses every caller that isn't above the manager, and the run doesn't test that again,
+because these checks prevent mistakes, not bad faith. Any other moot settles the entry
+as withdrawn.
 
 **Notice.** The command also records, in the returning session's context key
 `record/owed-notices`, a notice owed to the next session down the chain. When the raiser
@@ -1048,11 +1047,11 @@ there without those conditions, as today.
 **A close is read as the owner's answer.** `answer` stays null, and the sentence about
 the owner is written by the command, before the session's note. A note that imitates the
 sentence sits after `Note from <session>:`, and readers match only the start of the
-reason. A session could run `withdraw --moot` with a reason that starts the same way. A
-run takes it for a return only when the closing session is above the manager, so neither
-the raiser nor the manager can forge one. A director could, and the record would name
-it. Free text can't add a `declares:` part or a ground, since the commands always write
-that part first and escape the separator. A verified answer that comes later stands.
+reason. A session could run `withdraw --moot` with a reason that starts the same way, and
+a run would take that for a return. The record still names the session that closed the
+question and shows no answer from the owner. Free text can't add a `declares:` part or a
+ground, since the commands always write that part first and escape the separator. A
+verified answer that comes later stands.
 
 **A false declaration.** An asker can say `none`, or claim an outward-facing action that
 isn't one. The check doesn't judge truth. A person sees what was declared and what it
