@@ -377,7 +377,7 @@ run_cover() {
 }
 run_for() {
   RC=0
-  OUT=$(cd "$T" && python3 "$COVER/scripts/lib/script-cases.py" --for "$1" 2>&1) || RC=$?
+  OUT=$(cd "$T" && python3 "$COVER/scripts/lib/script-cases.py" --for "$@" 2>&1) || RC=$?
 }
 
 maker "$REASON"
@@ -487,6 +487,74 @@ refused_exemption "a template's request-leg gate" "request-leg"
 maker "$REASON"
 printf 'maker\tdone\tskills/maker/scripts/a_test.sh\n' > "$COVER/scripts/check-handoff.routes.tsv"
 refused_exemption "a row in check-handoff.routes.tsv" "check-handoff.routes.tsv"
+
+# --for runs its cases side by side, and prints the coverage line itself, after
+# the last of them. maker has no script case and no exemption; two other skills
+# keep three passing cases on their hand-offs to it. With `together` in the
+# tree the first case ends only once the other two have, so the run passes only
+# if several jobs really overlap.
+maker "$REASON"
+printf '{"evals": [%s]}\n' "$DESCRIBED" > "$COVER/skills/maker/evals/evals.json"
+mkdir -p "$COVER/skills/early/evals" "$COVER/skills/later/evals"
+echo "# early" > "$COVER/skills/early/SKILL.md"
+echo "# later" > "$COVER/skills/later/SKILL.md"
+printf '%s\n' '{"evals": [' \
+  '{"id": 1, "name": "ends-last", "grader": "script", "handoff": "maker", "run": "scripts/cases/last.sh"},' \
+  '{"id": 2, "name": "second", "grader": "script", "handoff": "maker", "run": "scripts/cases/mark.sh second"}]}' \
+  > "$COVER/skills/early/evals/evals.json"
+printf '%s\n' '{"evals": [' \
+  '{"id": 1, "name": "third", "grader": "script", "handoff": "maker", "run": "scripts/cases/mark.sh third"}]}' \
+  > "$COVER/skills/later/evals/evals.json"
+cat > "$COVER/scripts/cases/last.sh" <<'EOF'
+#!/bin/sh
+[ -e together ] || exit 0
+n=0
+until [ -e ended-second ] && [ -e ended-third ]; do
+  n=$((n + 1))
+  [ "$n" -le 300 ] || { echo "the other cases never ran beside this one"; exit 1; }
+  sleep 0.1
+done
+EOF
+printf '#!/bin/sh\n: > "ended-$1"\n' > "$COVER/scripts/cases/mark.sh"
+chmod +x "$COVER/scripts/cases/last.sh" "$COVER/scripts/cases/mark.sh"
+git_in "$COVER" add -A
+for jobs in 1 4; do
+  rm -f "$COVER/together" "$COVER/ended-second" "$COVER/ended-third"
+  [ "$jobs" -eq 1 ] || : > "$COVER/together"
+  run_for maker --jobs "$jobs"
+  # The last two lines, so the coverage line follows every case's own.
+  ENDING=$(tail -n 2 <<<"$OUT")
+  case "$ENDING" in
+    "UNCOVERED maker: no script case and no exemption"*"
+script cases: 3 of 3 passed") ended=1 ;;
+    *) ended=0 ;;
+  esac
+  if [ "$RC" -eq 1 ] && [ "$ended" -eq 1 ] && has "PASS 1 ends-last" && has "PASS 2 second" && has "PASS 1 third" \
+    && [ "$(grep -c '^UNCOVERED ' <<<"$OUT")" -eq 1 ]; then
+    pass "coverage: --for --jobs $jobs fails an uncovered skill whose three hand-off cases passed, naming it after the last of them"
+  else
+    fail "coverage --for --jobs $jobs beside passing cases (rc=$RC): $OUT"
+  fi
+  if [ "$jobs" -eq 1 ]; then
+    ONE_JOB=$OUT
+  elif [ "$OUT" = "$ONE_JOB" ]; then
+    pass "coverage: --for prints the same lines at one job and at $jobs"
+  else
+    fail "coverage: --jobs $jobs printed: $OUT -- and one job: $ONE_JOB"
+  fi
+done
+# The control: the same cases, with maker covered by one of its own.
+printf '%s\n' '{"evals": [{"id": 1, "name": "own", "grader": "script", "handoff": "done", "run": "scripts/cases/pass.sh"}]}' \
+  > "$COVER/skills/maker/evals/evals.json"
+for jobs in 1 4; do
+  rm -f "$COVER/together" "$COVER/ended-second" "$COVER/ended-third"
+  run_for maker --jobs "$jobs"
+  if [ "$RC" -eq 0 ] && has "script cases: 4 of 4 passed" && ! has "UNCOVERED"; then
+    pass "coverage: --for --jobs $jobs passes the same cases once the skill has one of its own"
+  else
+    fail "coverage --for --jobs $jobs, covered (rc=$RC): $OUT"
+  fi
+done
 
 # The real skills: each one that hands work over is given an exemption in place
 # of its script cases and must be refused it for the hand-off, and each declared

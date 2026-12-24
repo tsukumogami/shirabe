@@ -621,7 +621,7 @@ fi
 mutate_file "the check-evals entry removed" "$LIST" check_list "has no check-evals entry" \
     '/^check-evals | /d'
 mutate_file "check-evals narrowed to one skill" "$LIST" check_list "paths do not include skills/**" \
-    's#^check-evals | pr | skills/\*\* |#check-evals | pr | skills/plan/** |#'
+    's#^\(check-evals | pr | \)skills/\*\*#\1skills/plan/**#'
 mutate_file "check-evals moved off pull requests" "$LIST" check_list "entry check-evals is not listed for pr" \
     's#^check-evals | pr |#check-evals | push |#'
 mutate_file "check-evals running another script" "$LIST" check_list "does not run scripts/check-evals-exist.sh" \

@@ -1440,6 +1440,22 @@ else
     pass "  ... and no graded case's run is executed"
 fi
 
+# demo loses its own case: caller's still passes, so only the coverage check
+# can fail the gate, at one case at a time and at several.
+for jobs in 1 4; do
+    case_repo
+    write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "expectations": ["e"]}]}'
+    CHECK_SKILL_JOBS=$jobs run_check
+    expect "an uncovered skill fails the check beside a passing hand-off case, at CHECK_SKILL_JOBS=$jobs" 1 \
+        "script cases at once: up to $jobs " \
+        "FAIL: script cases: demo is uncovered: no script case and no exemption"
+    if out_has "script case: caller"; then
+        fail "  ... but blames the case that passed"
+    else
+        pass "  ... and blames no case that passed"
+    fi
+done
+
 case_repo
 set_case caller 7 run scripts/cases/broken.sh
 run_check
