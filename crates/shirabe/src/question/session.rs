@@ -434,11 +434,14 @@ fn own_record() -> Option<PathBuf> {
     question_guard::checked_record_path(path.to_str()?, Some(&dir))
 }
 
-/// The id of the latest turn in a record: the `turnPromptId` (or, without
-/// one, `promptId`) of its last user entry outside a subagent's sidechain
-/// and outside a compaction summary.
-pub fn latest_turn<R: BufRead>(mut reader: R) -> Option<String> {
-    let mut latest = None;
+/// Give `each` every user entry of a record outside a subagent's sidechain
+/// and outside a compaction summary, with the id of the turn it belongs to
+/// (its `turnPromptId` or, without one, `promptId`), until it returns true.
+/// `None` when the record can't be read to that point.
+fn user_entries<R: BufRead>(
+    mut reader: R,
+    mut each: impl FnMut(Option<&str>, &Value) -> bool,
+) -> Option<()> {
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -447,7 +450,7 @@ pub fn latest_turn<R: BufRead>(mut reader: R) -> Option<String> {
             .read_until(b'\n', &mut line)
             .ok()?;
         if n == 0 {
-            break;
+            return Some(());
         }
         if n as u64 > MAX_LINE && line.last() != Some(&b'\n') {
             // An over-long line: skip the rest of it.
@@ -468,10 +471,22 @@ pub fn latest_turn<R: BufRead>(mut reader: R) -> Option<String> {
             .get("turnPromptId")
             .and_then(Value::as_str)
             .or_else(|| e.get("promptId").and_then(Value::as_str));
+        if each(pid, &e) {
+            return Some(());
+        }
+    }
+}
+
+/// The id of the latest turn in a record: the turn of its last user entry
+/// ([`user_entries`]) that names one.
+pub fn latest_turn<R: BufRead>(reader: R) -> Option<String> {
+    let mut latest = None;
+    user_entries(reader, |pid, _| {
         if let Some(p) = pid.filter(|p| !p.is_empty()) {
             latest = Some(p.to_string());
         }
-    }
+        false
+    })?;
     latest
 }
 
@@ -689,16 +704,13 @@ fn owner_typed_record() -> Result<PathBuf, &'static str> {
     let Some(path) = record else {
         return Err("no harness record of this session can be read to show a turn the owner typed");
     };
-    owner_typed_in(path)
-}
-
-/// `path` when its latest turn is one the owner typed ([`owner_typed`]).
-fn owner_typed_in(path: PathBuf) -> Result<PathBuf, &'static str> {
     if !owner_typed(&latest_turn_in(&path)) {
-        return Err("the latest turn of this session is not one the owner typed");
+        return Err(NOT_OWNER_TYPED);
     }
     Ok(path)
 }
+
+const NOT_OWNER_TYPED: &str = "the latest turn of this session is not one the owner typed";
 
 /// The record koto checks a typed reply against: this harness session's one
 /// record under the account's home ([`answer::single_record`]). `None` with
@@ -721,82 +733,130 @@ fn typed_record() -> Option<PathBuf> {
 pub struct TypedTurn {
     pub turn: String,
     pub text: String,
+    /// When `text` was typed, in milliseconds since the epoch; `None` when
+    /// its entry carries no time that can be read. A message queued into the
+    /// turn later doesn't move it.
+    pub at: Option<i64>,
+}
+
+/// Why this session's latest turn gives no [`TypedTurn`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoTypedTurn {
+    Unattended,
+    NoRecord,
+    /// The turn holds a message another session sent.
+    Peer,
+    /// A schedule started the turn, or niwa's ledger says a program sent it.
+    WakeUp,
+    /// The turn is labelled as typed and is the session's opening one.
+    Opening,
+    /// Any other turn the record doesn't show the owner typed.
+    Other,
+    /// The owner typed the turn and its text can't be read.
+    NoText,
+}
+
+impl NoTypedTurn {
+    /// The reason in words; which kind of turn it was isn't told apart.
+    pub fn why(self) -> &'static str {
+        match self {
+            NoTypedTurn::Unattended => {
+                "this session runs unattended, so no turn in it is a reply the owner typed"
+            }
+            NoTypedTurn::NoRecord => "this session's record can't be read where koto reads it (one record for this harness session under the account's home, with CLAUDE_CONFIG_DIR unset)",
+            NoTypedTurn::Peer
+            | NoTypedTurn::WakeUp
+            | NoTypedTurn::Opening
+            | NoTypedTurn::Other => NOT_OWNER_TYPED,
+            NoTypedTurn::NoText => {
+                "the text of the latest turn the owner typed can't be read from this session's record"
+            }
+        }
+    }
 }
 
 /// [`TypedTurn`] for this session's latest turn, or why there is none.
-pub fn owner_typed_turn() -> Result<TypedTurn, &'static str> {
+pub fn owner_typed_turn() -> Result<TypedTurn, NoTypedTurn> {
     if run_mode() == RunMode::Unattended {
-        return Err("this session runs unattended, so no turn in it is a reply the owner typed");
+        return Err(NoTypedTurn::Unattended);
     }
-    let path = typed_record().ok_or(
-        "this session's record can't be read where koto reads it (one record for this harness session under the account's home, with CLAUDE_CONFIG_DIR unset)",
-    )?;
-    let path = owner_typed_in(path)?;
-    let unread =
-        "the text of the latest turn the owner typed can't be read from this session's record";
-    let turn = File::open(&path)
-        .ok()
-        .and_then(|f| latest_turn(BufReader::with_capacity(1 << 16, f)))
-        .ok_or(unread)?;
-    let text = File::open(&path)
-        .ok()
-        .and_then(|f| typed_text(BufReader::with_capacity(1 << 16, f), &turn))
-        .ok_or(unread)?;
-    Ok(TypedTurn { turn, text })
+    let path = typed_record().ok_or(NoTypedTurn::NoRecord)?;
+    let open = || {
+        File::open(&path)
+            .ok()
+            .map(|f| BufReader::with_capacity(1 << 16, f))
+    };
+    let turn = open().and_then(latest_turn).ok_or(NoTypedTurn::Other)?;
+    let read = turn_in(&path, &turn);
+    if !owner_typed(&read) {
+        return Err(open().map_or(NoTypedTurn::Other, |r| not_owner_typed(r, &turn, &read)));
+    }
+    let (text, at) = open()
+        .and_then(|r| typed_entry(r, &turn))
+        .ok_or(NoTypedTurn::NoText)?;
+    Ok(TypedTurn { turn, text, at })
+}
+
+/// Which kind of turn `turn` is, once [`owner_typed`] has refused what the
+/// guard `read` of it. This only names the refusal; it decides nothing.
+fn not_owner_typed<R: BufRead>(reader: R, turn: &str, read: &question_guard::Turn) -> NoTypedTurn {
+    use question_guard::Origin;
+    let (mut peer, mut scheduled, mut labels, mut typed) = (false, false, 0, 0);
+    let whole = user_entries(reader, |pid, e| {
+        if pid == Some(turn) {
+            let by = e.get("turnOrigin").and_then(Value::as_str);
+            let kind = e.pointer("/origin/kind").and_then(Value::as_str);
+            peer |= by == Some("peer") || kind == Some("peer");
+            scheduled |= by == Some("scheduled");
+            if let Some(origin) = question_guard::classify_entry(e) {
+                labels += 1;
+                typed += usize::from(origin == Origin::TypedLabel);
+            }
+        }
+        false
+    });
+    // Every label says typed and the guard still reads it as not typed: niwa's
+    // ledger claims the turn for a program.
+    let claimed =
+        whole.is_some() && labels > 0 && labels == typed && read.origin == Origin::NotTyped;
+    if peer {
+        NoTypedTurn::Peer
+    } else if scheduled || claimed {
+        NoTypedTurn::WakeUp
+    } else if read.origin == Origin::TypedLabel && read.opening {
+        NoTypedTurn::Opening
+    } else {
+        NoTypedTurn::Other
+    }
 }
 
 /// The text of the first entry of turn `turn` that is labelled as typed, as
 /// koto reads it: `message.content` when it is a string, else the `text` of
-/// each text item joined by newlines. Entries in a subagent's sidechain and
-/// compaction summaries are passed over. An entry is labelled as typed as
-/// koto and the guard read it ([`typed_label`]).
-pub fn typed_text<R: BufRead>(mut reader: R, turn: &str) -> Option<String> {
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let n = (&mut reader)
-            .take(MAX_LINE + 1)
-            .read_until(b'\n', &mut line)
-            .ok()?;
-        if n == 0 {
-            return None;
-        }
-        if n as u64 > MAX_LINE && line.last() != Some(&b'\n') {
-            let mut sink = Vec::new();
-            reader.read_until(b'\n', &mut sink).ok()?;
-            continue;
-        }
-        let Ok(e) = serde_json::from_slice::<Value>(&line) else {
-            continue;
-        };
-        if e.get("type").and_then(Value::as_str) != Some("user")
-            || e.get("isSidechain") == Some(&Value::Bool(true))
-            || e.get("isCompactSummary") == Some(&Value::Bool(true))
-        {
-            continue;
-        }
-        let pid = e
-            .get("turnPromptId")
-            .and_then(Value::as_str)
-            .or_else(|| e.get("promptId").and_then(Value::as_str));
-        if pid != Some(turn) || !typed_label(&e) {
-            continue;
-        }
-        match e.get("message").and_then(|m| m.get("content")) {
-            Some(Value::String(s)) => return Some(s.clone()),
-            Some(Value::Array(items)) => {
-                let texts: Vec<&str> = items
-                    .iter()
-                    .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
-                    .filter_map(|i| i.get("text").and_then(Value::as_str))
-                    .collect();
-                if !texts.is_empty() {
-                    return Some(texts.join("\n"));
+/// each text item joined by newlines. Entries [`user_entries`] leaves out are
+/// passed over. An entry is labelled as typed as koto and the guard read it
+/// ([`typed_label`]). With it, that same entry's time.
+fn typed_entry<R: BufRead>(reader: R, turn: &str) -> Option<(String, Option<i64>)> {
+    let mut found = None;
+    user_entries(reader, |pid, e| {
+        if pid == Some(turn) && typed_label(e) {
+            let text = match e.get("message").and_then(|m| m.get("content")) {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(Value::Array(items)) => {
+                    let texts: Vec<&str> = items
+                        .iter()
+                        .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
+                        .filter_map(|i| i.get("text").and_then(Value::as_str))
+                        .collect();
+                    (!texts.is_empty()).then(|| texts.join("\n"))
                 }
-            }
-            _ => {}
+                _ => None,
+            };
+            let at = e.get("timestamp").and_then(Value::as_str);
+            found = text.map(|t| (t, at.and_then(question_guard::parse_timestamp)));
         }
-    }
+        found.is_some()
+    })?;
+    found
 }
 
 /// The prompt sources a record shows on text a person entered: typed, typed
@@ -851,6 +911,10 @@ pub fn require_person_turn() -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn typed_text(record: &[u8], turn: &str) -> Option<String> {
+        typed_entry(record, turn).map(|(text, _)| text)
+    }
 
     #[test]
     fn anchors_and_successors() {
@@ -1210,7 +1274,7 @@ mod tests {
         let turn = call_turn_in(&path, "c");
         let _ = std::fs::remove_file(&path);
         assert_eq!(turn.origin, question_guard::Origin::Unknown);
-        let missing = std::env::temp_dir().join("shirabe-turns-missing.jsonl");
+        let missing = path.with_extension("missing");
         for turn in [turn, call_turn_in(&missing, "c"), latest_turn_in(&missing)] {
             assert!(!person_can_answer(
                 &turn,

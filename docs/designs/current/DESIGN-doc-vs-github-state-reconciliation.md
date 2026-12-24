@@ -602,7 +602,8 @@ three env vars in priority order:
 The token fallback chain (PRD R4: `GITHUB_TOKEN` first, `gh auth status`
 second, neither = self-disable) is not implemented inside
 `detect_pr_context`; it lives inside `GhSubprocessClient`. The client
-runs `gh auth status` once at construction; if it exits 0, the token
+runs `gh auth status` at the first read in the process and remembers
+the answer for every later client; if it exits 0, the token
 is available (either via env var or via gh-config) and the client
 proceeds; if it exits non-zero, the client returns
 `Err(ClientError::Auth)` on every `fetch_*` call and `check_fc09`
@@ -704,9 +705,9 @@ discipline follows Decision 5.
   FC09 dispatch in the `Plan` and `Roadmap` arms of `validate_file`.
   The dispatch constructs a `GhSubprocessClient` once at function
   entry and calls `detect_pr_context()` once; both are passed by
-  reference to `check_fc09`. A construction failure (e.g., `gh
-  auth status` returns non-zero) results in the client returning
-  `Err(ClientError::Auth)` on its first use; `check_fc09` converts
+  reference to `check_fc09`. When `gh auth status`, run at the first
+  read, returns non-zero, the client returns
+  `Err(ClientError::Auth)` from every read; `check_fc09` converts
   that to the missing-credentials skip notice.
 
 - **`crates/shirabe-validate/src/lib.rs` (modified).** Adds
@@ -742,7 +743,7 @@ pub enum ClientError {
 pub struct GhSubprocessClient {
     timeout: std::time::Duration,
     gh_bin:  String,
-    auth_ok: bool,
+    signed_in: &'static OnceLock<bool>,
 }
 
 impl GhSubprocessClient {
@@ -789,9 +790,9 @@ pub fn is_notice(err: &ValidationError) -> bool {
 gate, FC01-FC04, and then dispatches to the format-specific arm. In
 the `Plan` and `Roadmap` arms, the existing order (FC05, FC06, FC07)
 is extended with FC09. The dispatch constructs the production client
-once and the PR-context once; the per-doc cost is one `gh auth status`
-call (inside `GhSubprocessClient::new`) and one env-var read (inside
-`detect_pr_context`).
+once and the PR-context once, which starts no `gh`; the per-doc cost
+is one env-var read (inside `detect_pr_context`). `gh auth status` runs
+at most once per process, at the first read.
 
 `check_fc09` then:
 
@@ -925,9 +926,9 @@ Decision 3. Unit-test:
   non-zero).
 - The mock's behavior across all six pinned cases (Decision 3).
 
-The subprocess unit tests gate on the presence of `gh` on `$PATH`;
-absent `gh`, they skip with a `cargo test` warning, not a failure
-(the workspace CI installs `gh`, so they run there).
+The crate's unit tests never start a real `gh`.
+`crates/shirabe/tests/validate_sign_in.rs` runs the binary with a
+stand-in first on `$PATH` and counts the calls one run makes.
 
 ### Step 3: Add `check_fc09` and wire it into `validate_file`
 
@@ -939,7 +940,8 @@ the PR body with a `LazyLock<Regex>` matching
 `(?i)(?:closes|fixes|resolves)\s+(?:([^\s/]+)/([^\s#]+))?#(\d+)`.
 Wire FC09 into the `Plan` and `Roadmap` arms of `validate_file`. The
 dispatch constructs `GhSubprocessClient::new()` once per
-`validate_file` call (so the auth probe runs once per doc).
+`validate_file` call; the auth probe waits for the first read and runs
+at most once per process.
 
 Integration-test the dispatch with at least one plan and one roadmap
 fixture per sub-check defect, using `MockIssueStateClient` in every
@@ -1146,9 +1148,8 @@ in-crate debugging and unit tests.
 The token is consumed by `gh` itself. The validator process never
 reads `GITHUB_TOKEN` and never invokes `gh auth token` (which would
 expose the token to FC09's address space). The `gh auth status`
-probe at `GhSubprocessClient::new()` reads only the exit code; the
-probe's stderr is captured but not interpreted beyond the
-auth-success classification. The `gh api` calls themselves consume
+probe at the first read uses only the exit code and discards the
+probe's output. The `gh api` calls themselves consume
 the token transparently. No notice body, no log message, no panic
 backtrace mentions the token value.
 

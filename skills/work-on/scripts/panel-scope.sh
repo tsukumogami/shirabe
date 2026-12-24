@@ -968,9 +968,13 @@ obs_content() {
 # decision in the panel's history names it) and the ledger holds as recorded
 # for the panel, and its judged_at is a 40-hex commit that is an ancestor of
 # HEAD. One such judgment is enough, whichever seat or re-verifier made it.
+#
+# Two git calls answer for every commit the panel judged at, and one awk pass
+# for every test, so the programs started don't grow with either. A call that
+# fails refuses (65, or 2 under --due-items): it says nothing about whether a
+# judgment counts.
 due_items() {
-    local panel="$1" lf="$2" out="$3" tab p c j ok
-    tab=$(printf '\t')
+    local panel="$1" lf="$2" out="$3"
     : > "$out"
     jq -r --arg p "$panel" '
         . as $l
@@ -986,15 +990,37 @@ due_items() {
                  and (($l.runs // {})[$r].panel // "") == $p)
         | "\(.item)\t\(.content)\t\(.judged_at)"' "$lf" > "$WORK/judged" 2>/dev/null \
         || refuse 65 "could not read the judgments in $LEDGER"
-    while IFS="$tab" read -r p c; do
-        [ -n "$p" ] || continue
-        ok=""
-        P="$p" C="$c" awk -F '\t' '$1 == ENVIRON["P"] && $2 == ENVIRON["C"] { print $3 }' "$WORK/judged" > "$WORK/judged.at"
-        while IFS= read -r j; do
-            if git merge-base --is-ancestor "$j" HEAD 2>/dev/null; then ok=1; break; fi
-        done < "$WORK/judged.at"
-        [ -n "$ok" ] || printf '%s\t%s\n' "$p" "$c" >> "$out"
-    done < "$WORK/tc_items"
+    # The distinct commits judged at, then the commit each one names, in the
+    # same order: `<id>^{commit} missing` for one that no longer exists.
+    LC_ALL=C awk -F '\t' 'length($3) == 40 && $3 !~ /[^0-9a-f]/ && !($3 in seen) { seen[$3]; print $3 }' \
+        "$WORK/judged" > "$WORK/judged.at" \
+        || refuse 65 "could not list the commits the panel's judgments were made at"
+    sed 's/$/^{commit}/' "$WORK/judged.at" | git cat-file --batch-check='%(objectname)' > "$WORK/judged.commit" 2>/dev/null \
+        || refuse 65 "git could not look up the commits the panel's judgments were made at"
+    # Of those that exist, the ones HEAD doesn't reach: rev-list prints what
+    # they reach and HEAD doesn't, so a commit absent from it is an ancestor.
+    { LC_ALL=C awk '!/ missing$/' "$WORK/judged.commit" && printf '^%s\n' "$HEAD"; } > "$WORK/judged.revs" \
+        || refuse 65 "could not list the commits the panel's judgments were made at"
+    git rev-list --stdin < "$WORK/judged.revs" > "$WORK/judged.off" 2>/dev/null \
+        || refuse 65 "git could not tell which commits the panel's judgments were made at are in HEAD's history"
+    # The items with no judgment that counts. An item row is read as bash's
+    # `read` splits it: leading tabs dropped, then the path and the content.
+    LC_ALL=C awk -F '\t' '
+        FILENAME == ARGV[1] { off[$0]; next }
+        FILENAME == ARGV[2] { commit[FNR] = $0; answers = FNR; next }
+        FILENAME == ARGV[3] {
+            asked = FNR
+            if (commit[FNR] == $0 "^{commit} missing") next
+            if (commit[FNR] !~ /^[0-9a-f]+$/) { bad = 1; exit }
+            if (!(commit[FNR] in off)) counts[$0]
+            next
+        }
+        FILENAME == ARGV[4] { if ($3 in counts) judged[$1 "\t" $2]; next }
+        { sub(/^\t+/, "") }
+        $1 != "" && !(($1 "\t" $2) in judged) { print $1 "\t" $2 }
+        END { exit (bad || asked != answers) }' \
+        "$WORK/judged.off" "$WORK/judged.commit" "$WORK/judged.at" "$WORK/judged" "$WORK/tc_items" > "$out" \
+        || refuse 65 "could not match the panel's judgments to the edited tests"
 }
 
 # ---------------------------------------------------------------- --due-items

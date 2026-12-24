@@ -45,6 +45,8 @@ set -uo pipefail
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+# No case here needs GitHub: a stand-in gh answers as one with no sign-in.
+export PATH="$REPO_ROOT/scripts/lib/stand-in-gh:$PATH"
 CHECK="$SCRIPT_DIR/step-detail-check.sh"
 TESTDATA="$SCRIPT_DIR/testdata"
 TEMPLATE="$REPO_ROOT/skills/work-on/koto-templates/work-on.md"

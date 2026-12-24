@@ -995,6 +995,8 @@ boundaries: 2
 boundary_turns: 361 742
 window: 280000
 hard_stop: 350000
+turns: 760
+after_tokens: 61204 58990
 ```
 
 - `context_tokens` is the input total (`input_tokens` plus
@@ -1011,6 +1013,13 @@ hard_stop: 350000
   Code won't use it.
 - `hard_stop` is 1.25 times the window, rounded down, and is printed only
   when the window is an integer.
+- `turns` is the assistant turns so far.
+- `after_tokens` is what each of the latest five compactions at most left: the
+  input total of the first assistant turn after it, in the order of
+  `boundary_turns`. It is `noturn` for one that another compaction followed
+  before any turn, and the whole line is `none` when there is no boundary. A
+  message that began before the boundary carries the size from before it, so
+  its figure stands only until a new message comes.
 
 An assistant turn is one message id. Claude Code writes a record per content
 block, so records sharing an id count as one turn, and the figure comes from
@@ -1030,25 +1039,61 @@ boundary), and 2 when `jq` isn't on `PATH` or fails.
 
 `scripts/thrash-check.sh [<report-file>]` reads that report, on stdin or from
 a file, and never a transcript, so a supervisor on another host runs it on
-what the session sent. It reports `status: cant_continue` and exits 1 when
-three boundaries fall within 30 assistant turns (a `boundary_turns` entry and
-the one two after it differ by 30 or less: `reason: thrash` with the three
-turns), or when `context_tokens` is above `hard_stop` (`reason: hard_stop`
-with both figures); both reasons print when both hold. Otherwise it prints
-`status: continue` and exits 0. It parses integers only. It refuses a report
+what the session sent. It has three answers:
+
+- `status: cant_continue`, exit 1, on either of two reasons, both printed when
+  both hold. `reason: hard_stop` with both figures: `context_tokens` is above
+  `hard_stop`. `reason: thrash` with the turns: the last three compactions fall
+  within 30 assistant turns, or the last five within 240, and every one of
+  them left the session above 3/8 of its window (105,000 of 280,000, and
+  105,000 when the window isn't an integer). A `noturn` counts as above.
+- `status: continue` and an `advice:` line, exit 0: the last three fall within
+  30 turns, but not all of them are known to have left the session above that
+  limit. A replacement isn't known to gain room, so the session does its large
+  reads through local agents that return short answers, and goes on.
+- `status: continue` alone, exit 0, otherwise.
+
+Compactions count only while the newest is at most 30 turns old, so the advice
+and a thrash stop both end once the stretch is over. The advice is a line and
+not a status of its own, so a caller that knows only the two statuses, or reads
+the exit code, goes on as it should. The check keeps nothing between runs: a
+session that ignores the advice keeps getting it, and is not stopped while its
+compactions leave it small.
+
+**Exit 2 is not a stop.** It means the check refused the report and knows
+nothing about the session, and it prints no status. The two scripts can come
+from different releases when a supervisor runs the check on what a session
+sent:
+
+- A report without `turns` and `after_tokens` comes from an older reader. The
+  check takes it: its newest compaction counts as recent, and three within 30
+  turns gives the advice, never a stop, since nothing says what they left. The
+  hard stop still applies.
+- An older check doesn't know those two lines and refuses the report with exit
+  2. Go by the status lines the session sent with it. Don't drop the two lines
+  to get an answer: that check stops a session on pace alone.
+
+A refusal leaves the hard stop unchecked too, so when the report has a
+`hard_stop` line, compare `context_tokens` with it by hand.
+
+It parses integers only. It refuses a report
 with exit 2 and no status, naming the cause but never a line's text (and the
 line number, for a cause found on one line, or the `boundaries` and
 `boundary_turns` lines when the count differs), when a line isn't of the form
 `key: value`, a key is unknown, repeated or missing, a figure isn't a plain
 whole number of at most fifteen digits, the `boundaries` count differs from
 the turns listed, the turns are out of order, a `hard_stop` line doesn't
-match whether the window is an integer, or the report is over 65,536 bytes
-or holds a NUL byte. The size and the NUL test are taken on the bytes
+match whether the window is an integer, only one of `turns` and
+`after_tokens` is there, `turns` is below the newest boundary, `after_tokens`
+doesn't hold one entry for each of the latest five boundaries at most, or the
+report is over 65,536 bytes or holds a NUL byte. The size and the NUL test are taken on the bytes
 received, before any line is read.
 
-The values are the design's: three within 30 sits far from both the one
-thrashing session on hand, which put three boundaries within 2 turns, and
-the tightest healthy three-boundary span, 284 turns. The hard stop is 1.25
+The values are the design's (`docs/designs/DESIGN-handoff-brief.md`, Decision
+4): three within 30, and five within 240, both sit far from the tightest
+healthy three-boundary span, 284 turns, and 3/8 of the window is just above
+the 103,851 tokens one replacement session stood at by its first report. The
+hard stop is 1.25
 times the window, and every role runs the same window and stop: 350K over
 280K (`docs/designs/DESIGN-compaction-default-dispatch.md`). Compaction fires
 below the window, not at it: the measured cuts at 280K sit at about 88% to

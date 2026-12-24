@@ -144,6 +144,7 @@ class	engine	skills/work-on/scripts/run-verification.sh
 class	engine	skills/work-on/scripts/session-role.sh
 class	engine	skills/work-on/scripts/step-detail-check.sh
 class	engine	skills/work-on/scripts/test-change.sh
+class	engine	skills/work-on/scripts/twin-jobs.sh
 class	engine	skills/work-on/scripts/verification-route.sh
 class	engine	scripts/emit-event.sh
 class	engine	scripts/unit-claim.sh

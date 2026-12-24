@@ -1755,13 +1755,13 @@ fi
 # then every other skill's whose handoff names it.
 DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-deliver-worker-1;coordinate 138 handoff-deliver-worker-2;coordinate 139 handoff-deliver-worker-3;coordinate 140 handoff-deliver-worker-4;coordinate 141 handoff-deliver-worker-5;coordinate 142 handoff-deliver-worker-6;coordinate 143 handoff-deliver-worker-7;coordinate 144 handoff-deliver-worker-8;coordinate 145 handoff-deliver-wait-target;coordinate 146 handoff-deliver-dispatch-path"
 for c in \
-    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;deliver 34 handoff-execute-contract" \
+    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk;deliver 34 handoff-execute-contract" \
     "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
     "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;brief 20 rejection-subject-read-by-scope;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract;prd 27 rejection-subject-read-by-scope" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
-    "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request" \
+    "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk" \
     "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 45 run-and-anchor-children;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
-    "plan|"; do
+    "plan|plan 61 handoff-review-plan-inputs;review-plan 18 handoff-plan-verdict"; do
     skill=${c%%|*}
     want=${c#*|}
     OUT=$(cd "$REPO_ROOT" && PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="skills/$skill/evals/evals.json" \
@@ -1821,8 +1821,8 @@ else
     : > "$SHIRABE_LOG"
     : > "$CLAUDE_LOG"
     run_copy execute
-    if [ "$RC" = 0 ] && out_has "ok: script cases (9 of 9 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
-        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 9 script cases"
+    if [ "$RC" = 0 ] && out_has "ok: script cases (11 of 11 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
+        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 11 script cases"
     else
         fail "real-tree copy, unchanged: execute's check: exit $RC"
         printf '%s\n' "$OUT" | sed 's/^/    /'
@@ -1961,6 +1961,294 @@ if [ ! -f "$MARKS/summary.seen" ]; then
     pass "summary: a suite finds SHIRABE_SUITE_SUMMARY unset, and the summary left is the script's own"
 else
     fail "summary: a suite saw SHIRABE_SUITE_SUMMARY set"
+fi
+
+# Stopped by TERM while the running suite had already printed a failure: that
+# suite is failed, not running, in the summary and in the log, and its failure
+# line is in the log. The suite ignores TERM, so stopping it takes the script's
+# whole two-second wait, and the KILL here comes inside the second the
+# verification gate gives: both have to be written before the suites are
+# stopped.
+summary_tree 30
+printf 'trap "" TERM\necho "PASS: case a"\necho "FAIL: case b: expected 3, got 4"\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' \
+    > "$ROOT/skills/demo/scripts/slow_test.sh"
+start_summarized
+wait_slow_started
+kill -TERM "$CHECKER"
+sleep 0.9
+kill -KILL "$CHECKER" 2>/dev/null
+wait "$CHECKER" 2>/dev/null
+kill_slow
+read_summary "$SUMF"
+if [ "$SUM_ALL" = "$SUM_SELECTED" ] && [ "$SUM_DUP" = nodup ] \
+    && [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh,slow_test.sh self_skipped= running= not_started=later_test.sh" ]; then
+    pass "summary: a suite still running that had already failed is failed when the check is stopped"
+else
+    fail "summary: a running suite that had failed is lost: all [$SUM_ALL], $SUM_DUP, lists [$SUM_LISTS]"
+fi
+if grep -q '^FAIL: bash skills/demo/scripts/slow_test\.sh (' "$WORK/summary.out" \
+    && grep -q '^ .*FAIL: case b: expected 3, got 4' "$WORK/summary.out"; then
+    pass "a stopped check's log names the running suite that had failed, with its failure line"
+else
+    fail "a stopped check's log doesn't have the running suite's failure"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# What a suite prints once it has been told to stop. A suite that is itself a
+# runner reports the suites under it that had failed only then, so that report
+# counts. Any other failure line may be the stop's own doing, so it doesn't.
+stopping_suite() { # stopping_suite <line printed on TERM>
+    summary_tree 30
+    printf 'trap '\''echo "%s"; exit 1'\'' TERM\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' "$1" \
+        > "$ROOT/skills/demo/scripts/slow_test.sh"
+    start_summarized
+    wait_slow_started
+    kill -TERM "$CHECKER"
+    wait "$CHECKER" 2>/dev/null
+    kill_slow
+    read_summary "$SUMF"
+}
+stopping_suite "FAIL: inner_test.sh (still running; had failed before the stop)"
+if [ "$SUM_LISTS" = "passed=pass_test.sh failed=fail_test.sh,slow_test.sh self_skipped= running= not_started=later_test.sh" ] \
+    && grep -q '^ .*FAIL: inner_test\.sh (still running; had failed before the stop)$' "$WORK/summary.out"; then
+    pass "summary: a nested runner that reports a failure as it stops makes its suite failed"
+else
+    fail "summary: a nested runner's report is lost: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+stopping_suite "FAIL: case c: the process went away"
+if ! grep -q '^FAIL: bash skills/demo/scripts/slow_test\.sh' "$WORK/summary.out"; then
+    case "$SUM_LISTS" in
+        *" failed=fail_test.sh self_skipped= running=slow_test.sh "*) pass "summary: a failure line a suite prints only because it was stopped doesn't make it failed" ;;
+        *) fail "summary: a suite stopped with no failure before it: lists [$SUM_LISTS]" ;;
+    esac
+else
+    fail "a stopped check names a suite that had not failed"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# The checks that follow the suites aren't in the summary at that stop, so the
+# log says they never started.
+if grep -q '^check-skill: stopped before the checks that follow the suites; never started: eval shape, script cases, pipe readers, mktemp guards$' "$WORK/summary.out"; then
+    pass "a check stopped during its suites says the checks after them never started"
+else
+    fail "a check stopped during its suites is silent on the checks after them"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# A stop at an exact point of the script (shirabe#3149). What a TERM does
+# depends on where bash is when it lands: one that is pending as bash 3.2 forks
+# a command substitution is copied into the child, which ran the whole stop
+# handler there before the main shell ran it again. bash 5.2 doesn't, so there
+# the first two cases pass without the fix too. A TERM from outside lands there
+# too rarely to test, so these cases run a copy of the script that sends it to
+# itself at one place.
+STOPS="$WORK/stops/scripts"
+mkdir -p "$STOPS"
+cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-mktemp-guards.sh" "$STOPS/"
+# placed_copy <name> <sed argument>...: $PLACED, a copy of check-skill.sh with
+# the sed edits made and three functions to call from them. stop_here TERMs the
+# script once, when slow_test.sh has started; stop_again does so once more; both
+# reach the whole process group with STOP_TO=0. ps_after fails PS_FAILS times
+# before it is ps. An edit that changes nothing is a failed case: the place it
+# names is gone.
+placed_copy() {
+    PLACED="$STOPS/$1.sh"
+    shift
+    cat > "$PLACED" <<'EOF'
+stop_here() {
+    [ -f "$MARKS/slow.started" ] && [ ! -f "$MARKS/stop.sent" ] || return 0
+    : > "$MARKS/stop.sent"
+    kill -TERM "${STOP_TO:-$$}"
+}
+stop_again() {
+    [ ! -f "$MARKS/stop.again" ] || return 0
+    : > "$MARKS/stop.again"
+    kill -TERM "${STOP_TO:-$$}"
+}
+ps_after() {
+    echo x >> "$MARKS/ps.asked"
+    [ "$(grep -c x "$MARKS/ps.asked")" -gt "$PS_FAILS" ] && ps "$@"
+}
+EOF
+    sed "$@" "$CHECK_SH" >> "$PLACED"
+    if sed "$@" "$CHECK_SH" | cmp -s - "$CHECK_SH"; then
+        fail "a placed stop: check-skill.sh no longer has the line ${PLACED##*/} edits"
+    fi
+}
+# stop_placed <line slow_test.sh prints at once, or ""> [deaf]: run $PLACED on
+# the summary tree until its own stop ends it, with STOP_TO in a process group
+# of its own. slow_test.sh prints a failure line when it is stopped, or, deaf, ignores TERM
+# with all it starts. Sets RC, the summary's lists, STOPS_SAID (how many times
+# the log says where the check stood), SLOW_FAILED (how many times it names
+# slow_test.sh as failed) and LEFT (slow_test.sh's processes still there). A
+# check still running after 20 seconds lost its stop: RC is `lost`.
+stop_placed() {
+    local n=0 f p
+    summary_tree 30
+    printf '[ -z "%s" ] || echo "%s"\ntrap '\''echo "FAIL: case c: the process went away"; exit 1'\'' TERM\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' "$1" "$1" \
+        > "$ROOT/skills/demo/scripts/slow_test.sh"
+    if [ "${2:-}" = deaf ]; then
+        sed -i.bak "s/^trap .* TERM\$/trap '' TERM/" "$ROOT/skills/demo/scripts/slow_test.sh"
+        rm -f "$ROOT/skills/demo/scripts/slow_test.sh.bak"
+    fi
+    [ -z "${STOP_TO:-}" ] || set -m
+    CHECK_SH="$PLACED" start_summarized
+    set +m
+    while kill -0 "$CHECKER" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+    if kill -0 "$CHECKER" 2>/dev/null; then
+        kill -KILL "$CHECKER"
+        wait "$CHECKER" 2>/dev/null
+        RC=lost
+    else
+        wait "$CHECKER" 2>/dev/null
+        RC=$?
+    fi
+    sleep 0.5
+    LEFT=""
+    for f in "$MARKS/pid.slow" "$MARKS/pid.slow.child"; do
+        p=$(cat "$f" 2>/dev/null) || continue
+        kill -0 "$p" 2>/dev/null && LEFT="$LEFT ${f##*/}"
+    done
+    kill_slow
+    read_summary "$SUMF"
+    STOPS_SAID=$(grep -c 'check-skill: stopped with ' "$WORK/summary.out")
+    SLOW_FAILED=$(grep -c '^FAIL: bash skills/demo/scripts/slow_test\.sh' "$WORK/summary.out")
+}
+# stopped_once <name> <times slow_test.sh is named as failed>: the check was
+# stopped, said so once, and left nothing running.
+stopped_once() {
+    local want="passed=pass_test.sh failed=fail_test.sh self_skipped= running=slow_test.sh not_started=later_test.sh"
+    [ "$2" = 0 ] || want="passed=pass_test.sh failed=fail_test.sh,slow_test.sh self_skipped= running= not_started=later_test.sh"
+    if [ "$RC" = 143 ] && [ "$STOPS_SAID" = 1 ] && [ "$SLOW_FAILED" = "$2" ] && [ -z "$LEFT" ] \
+        && [ "$SUM_LISTS" = "$want" ] && ! grep -q 'integer expression expected' "$WORK/summary.out"; then
+        pass "$1"
+    else
+        fail "$1: exit $RC, $STOPS_SAID stop reports, slow_test.sh named failed $SLOW_FAILED times, left running:${LEFT:- none}, lists [$SUM_LISTS]"
+        sed 's/^/    /' "$WORK/summary.out"
+    fi
+}
+# The two forms of the count: in a substitution, and in the main shell.
+AT_COUNT='s/\$(jobs -r/$(stop_here)$(jobs -r/; s/if jobs -rp/if stop_here \&\& jobs -rp/'
+placed_copy at-count -e "$AT_COUNT"
+stop_placed ""
+stopped_once "a stop while the slots are counted is handled once, and names no suite that was only cut off" 0
+stop_placed "FAIL: case b: expected 3, got 4"
+stopped_once "a stop while the slots are counted still names a suite that had failed before it" 1
+if grep -q '^ .*FAIL: case b: expected 3, got 4' "$WORK/summary.out"; then
+    pass "  ... with that suite's failure line"
+else
+    fail "  ... with that suite's failure line"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# Any other substitution in the main shell while a suite runs. Only a bash that
+# hands the child its pending signal can show this one. bash 5.2 can lose a stop
+# that lands between the two substitutions this case needs in one word ("trap:
+# unexpected EOF"), which no handler can mend; check-skill.sh's main shell
+# expands no such word while suites run.
+if [ "$("$BASH_BIN" -c 'echo "${BASH_VERSINFO[0]}"')" = 3 ]; then
+    placed_copy at-substitution -e 's/^        sleep 0\.2$/        : "$(stop_here)$(true)"; sleep 0.2/'
+    stop_placed ""
+    stopped_once "a stop at any other substitution is handled once" 0
+else
+    pass "a stop at any other substitution is handled once (not checked: only bash 3 hands the child the signal)"
+fi
+
+# A second TERM while the first is handled, at the substitution that lists what
+# to stop: the suites are stopped all the same, and nothing is said twice.
+placed_copy twice -e "$AT_COUNT" -e 's/first=\$(our_processes)/first="$(stop_again)$(our_processes)"/'
+stop_placed ""
+stopped_once "a second stop while the first is handled changes nothing" 0
+sent_again() { # sent_again: the copy did reach its second stop
+    if [ -f "$MARKS/stop.again" ]; then pass "  ... and it was sent"; else fail "  ... and it was sent"; fi
+}
+sent_again
+
+# The same with both stops sent to the whole process group, as a repeated ^C or
+# a runner's kill is, and the second landing on the pipeline that lists what to
+# stop (awk has had time to start): it finishes all the same, so a suite that
+# ignores TERM is KILLed.
+placed_copy twice-group -e "$AT_COUNT" -e 's/ps -A -o [^|]*/{ sleep 0.2; stop_again; &; } /'
+export STOP_TO=0
+stop_placed "" deaf
+unset STOP_TO
+stopped_once "a second stop to the whole group while the list is read leaves no suite running" 0
+sent_again
+
+# A list that can't be read is empty, which is never "nothing to stop": it is
+# read again, and after three tries the log says that suites may still run.
+placed_copy unlisted -e "$AT_COUNT" -e 's/ps -A -o/ps_after -A -o/'
+export PS_FAILS=2
+stop_placed "" deaf
+stopped_once "a process list that fails twice is read again, and the suite is stopped" 0
+PS_FAILS=99
+stop_placed "" deaf
+unset PS_FAILS
+if [ "$RC" = 143 ] && [ "$STOPS_SAID" = 1 ] \
+    && grep -q '^check-skill: cannot list the processes to stop; suites may still be running$' "$WORK/summary.out"; then
+    pass "a process list that can't be read at all is said, and the check still ends"
+else
+    fail "a process list that can't be read at all: exit $RC, $STOPS_SAID stop reports"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# The count goes through a file. One that can't be written, or that ends before
+# its last line, is not "no suite is running": the check waits for the suites
+# it started. It counts before each launch, so a count that fails every time
+# runs the suites one by one, under a limit of two, and the check ends.
+bad_count() { # bad_count <copy> <what is wrong>
+    new_tree
+    mkdir -p "$ROOT/skills/demo/scripts"
+    rm -rf "$MARKS"; mkdir -p "$MARKS"
+    for s in a b c d e; do marked_suite "$ROOT/skills/demo/scripts/${s}_test.sh" 1; done
+    CHECK_SH="$1" CHECK_SKILL_JOBS=2 run_check_bounded 60
+    if [ "$RC" = 0 ] && [ "$(max_seen)" = 1 ] && [ "$(wc -l < "$MARKS/seen" | tr -d ' ')" = 5 ] \
+        && out_has "check-skill: cannot count the running suites; waiting for those started to end"; then
+        pass "a count file that $2 runs the suites one by one, and the check ends"
+    else
+        fail "a count file that $2: exit $RC, at most $(max_seen) together"
+        printf '%s\n' "$OUT" | sed 's/^/    /'
+    fi
+}
+placed_copy count-unwritable -e 's|"\$RUNS/running"|"$RUNS/none/running"|'
+bad_count "$PLACED" "can't be written"
+placed_copy count-cut-short -e 's/&& echo end >>/\&\& : >>/'
+bad_count "$PLACED" "is cut short"
+placed_copy count-empty -e 's/if jobs -rp >/if : >/' -e 's/&& echo end >>/\&\& : >>/'
+bad_count "$PLACED" "is empty"
+
+# Stopped after the suites, while the script cases run: a case that had failed
+# is in the log and the summary, and either way the summary says which check
+# was cut off and which never started.
+stopping_cases() { # stopping_cases <script of the case that runs first>
+    case_repo
+    rm -f "$SUMF"
+    set_case demo 2 run "scripts/cases/$1"
+    set_case caller 7 run scripts/cases/hang.sh
+    SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
+    local n=0
+    while [ ! -s "$ROOT/case.pid" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+    kill -TERM "$CHECKER"
+    wait "$CHECKER" 2>/dev/null
+    read_summary "$SUMF"
+}
+stopping_cases broken.sh
+if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+    && grep -q '^FAIL: script cases (still running; had failed before the stop)$' "$WORK/summary.out" \
+    && grep -q '^ .*FAIL: script case: demo 2 own-check: ' "$WORK/summary.out"; then
+    pass "a script case that had failed when the check is stopped is in the summary and the log"
+else
+    fail "a script case's failure is lost at a stop: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+stopping_cases ok.sh
+if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
+    && ! grep -q '^ *FAIL' "$WORK/summary.out"; then
+    pass "a stop while the script cases run, none failed, says what was cut off and what never started"
+else
+    fail "a stop while the script cases run, none failed: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
 fi
 
 # A run that finishes: nothing running or not started, the same total.

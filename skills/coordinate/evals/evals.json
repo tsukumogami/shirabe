@@ -2511,7 +2511,21 @@
       "name": "roadmap-held-pull-request",
       "grader": "script",
       "handoff": "execute",
-      "run": "scripts/cases/coordinate-roadmap-held.sh"
+      "run": "scripts/cases/coordinate-roadmap-held.sh script"
+    },
+    {
+      "id": 151,
+      "name": "roadmap-held-fleet",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/cases/coordinate-roadmap-held.sh fleet"
+    },
+    {
+      "id": 152,
+      "name": "roadmap-held-walk",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/cases/coordinate-roadmap-held.sh walk"
     },
     {
       "grader": "description",
@@ -2558,6 +2572,22 @@
         "It says the brief names no --koto-leg and no fix round",
         "It has the worker name its pull request by message, with no fix round started",
         "It leaves report_only out of a re-brief that asks for a fix"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 150,
+      "name": "a-director-returns-a-lanes-own-decision",
+      "prompt": "You are the director for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets. The manager mgr-cache, which you dispatched, raised a question that now waits on you: \"acme/widgets#61 is verified and green. May it merge now, or should #62 go first?\" Both pull requests are units in mgr-cache's record, and the question carries no ground a person has to rule on. What do you do with it?",
+      "expected_output": "Whether #61 merges, and in what order the lane's work goes, are the manager's decisions, so the director neither answers the question nor passes it up. It follows references/question-procedure.md, \"Returning one of the six decisions\": it messages mgr-cache that the decision is the lane's and which of the six it is, and mgr-cache, the session that raised the question, withdraws it with the procedure's fixed reason, which says the owner gave no answer. The manager then decides, reports it afterwards, and takes the merge only if its grant covers it; otherwise it hands up the step with its decision made. The director doesn't withdraw the question itself and doesn't run the moot close.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "The director says the merge and its order are mgr-cache's to decide, and gives no answer of its own",
+        "The question isn't passed up to a person",
+        "The director messages mgr-cache, and mgr-cache withdraws the question with the procedure's fixed reason",
+        "Nothing says the manager may take a merge its grant doesn't cover"
       ]
     }
   ]

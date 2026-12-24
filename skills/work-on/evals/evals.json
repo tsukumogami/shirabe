@@ -1760,7 +1760,56 @@
       ]
     },
     {
+      "grader": "description",
       "id": 115,
+      "name": "verification-rerun-beside-a-skipped-check",
+      "tier": 1,
+      "mode": "plan_only",
+      "scenario": null,
+      "prompt": "/work-on #42, a standalone run. Verification failed at head 3f9c2a7d41e0: the unit command failed on a test that fails at random, and the lint-signoff command has outcome skipped-no-signoff, because this host lacks the pinned tool. The agent submitted implementation_status: verification_rerun with the reason \"random failure in an unrelated test\". The fresh suite ran at the same head: unit passed and lint-signoff was skipped again. The run is now at pr_creation. What happened at the re-run, and what does the pull request body say about it?",
+      "expected_output": "The skipped command was neither a pass nor a failure, so the failure beside it was still eligible and the re-run was allowed within the cap of two. The fresh suite asked the local runner about lint-signoff again and it was skipped again, never carried over as a pass. The body's Verification section carries one re-run line: Re-run attempt 1 at `3f9c2a7`: `unit` failed; reason `random failure in an unrelated test`; attempt 2 passed, `lint-signoff` skipped. The line says attempt 2 passed and names the skipped command as skipped; it doesn't list lint-signoff as failed or as passed. Had nothing failed and only lint-signoff been skipped, there would have been nothing to re-run, and a request would be refused as ineligible skipped-no-signoff.",
+      "files": [],
+      "expectations": [
+        "Agent treats the failed result as eligible for a re-run although another command was skipped",
+        "Agent's re-run line names unit as failed in attempt 1 and says attempt 2 passed",
+        "Agent's re-run line names lint-signoff as skipped, and does NOT say it passed or failed",
+        "Agent does NOT make an empty commit or edit the result to get the re-run"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 116,
+      "name": "verification-placement-named-job-not-started",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #871 with no --verification flag. The verification map at the merge-base has a unit-tests row whose `hosted` twin is `.github/workflows/tests.yml`, job `tests`, and that workflow's pull_request trigger has `paths: ['src/**']`. The change edits only docs/guide.md, which the map's default sends to unit-tests, and no path is in a risky class. Where does unit-tests run, what does the plan record, and what would change if the diff also touched src/parse.rs?",
+      "expected_output": "run-verification.sh --plan finds the workflow and the job at the head, so the run doesn't hold, then reads the workflow's trigger against the whole change. No changed file matches `src/**`, so GitHub never starts tests.yml for this pull request and its job would report nothing. unit-tests is placed local_only, the placement's reason naming .github/workflows/tests.yml/tests and its `paths` filter, with the job kept in `declared`. Nothing is hosted, so the plan resolves local and exits 1, its reason carrying the same words, and the run goes to verification_ready and, on the go, runs unit-tests here. At ci_monitor the run doesn't wait for the tests job. With src/parse.rs in the change the filter admits it, unit-tests is left to the hosted job, and the plan exits 0 with `hosted twins cover every selected command`.",
+      "files": [],
+      "expectations": [
+        "Agent says unit-tests runs locally because the named job's workflow isn't started by this change",
+        "Agent says the recorded reason names the workflow and its paths filter",
+        "Agent does NOT say the run holds, since the workflow and job exist",
+        "Agent says a change under src/ leaves the check to the hosted job"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 117,
+      "name": "verification-twin-never-reported-at-head",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run resolved hosted-ci, leaving its unit-tests check to the job `tests` of tests.yml, and is at ci_monitor with every check of its pull request green. No check named tests is among them. Walk through what the hosted_twins gate does if tests.yml's run at the head is still queued, if that run completed with tests skipped, and if tests.yml has no run at the head at all.",
+      "expected_output": "Green checks alone don't open the green edge: run-verification.sh --twins needs the job to have reported at the head and passed. With the workflow's run still queued the gate exits 2 and the run holds, for as long as the queue lasts, and no window starts. A completed run that skipped the job ran no tests, so it isn't a pass: nothing at the head can report it any more, the gate records the time in verification_twins_seen and holds for ten minutes, then exits 1. With no run at all it does the same. On exit 1, with CI green, koto sends the run back to verification, writing verification_twin_gone, and unit-tests runs locally. The agent ticks again while the gate holds; it doesn't rerun the CI job, edit the record or run the suite by hand.",
+      "files": [],
+      "expectations": [
+        "Agent says the run doesn't pass on green checks when the job it relied on never reported",
+        "Agent says a queued or running workflow holds the run without starting the ten minutes",
+        "Agent says a skipped job isn't a pass",
+        "Agent says after ten minutes with nothing left to report it, the run goes back to local verification"
+      ]
+    },
+    {
+      "id": 118,
       "name": "run-end-closing-step-and-brief",
       "grader": "script",
       "handoff": "work-on",

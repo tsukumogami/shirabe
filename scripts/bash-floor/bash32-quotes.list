@@ -1,0 +1,5 @@
+workflow: .github/workflows/ci-static.yml
+# Linux only, in the docker floor (static-checks.list's `floor` entry). Each
+# case is also run by the bash at hand, so this leg is where the suite proves
+# that bash 3.2 breaks the forms the check refuses and leaves the others alone.
+scripts/check-bash32-quotes_test.sh

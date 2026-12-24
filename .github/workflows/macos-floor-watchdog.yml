@@ -1,6 +1,7 @@
 name: macOS floor watchdog
 
-# macos-floor.yml runs every macOS floor suite on main once a day, from a
+# macos-floor.yml runs the macOS floor suites (all but the lists in NOT_DAILY in
+# scripts/check-macos-floor-setup.sh) on main once a day, from a
 # schedule, and a red run files an issue. A run that never happens files
 # nothing, and GitHub's scheduler fires late and can drop a fire under load:
 # this repository's scheduled runs have started from 49 minutes to over seven
