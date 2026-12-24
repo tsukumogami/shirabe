@@ -275,9 +275,9 @@ cost	off-path-facts_test.sh	25
 # covered refusals (11.0 user plus 18.7 system, and 7.7 user plus 14.0
 # system CPU seconds), rounded up. wait-watch_test.sh was measured again once
 # it covered the five-minute pace, a used-up quota, a cut-short answer and a
-# pull request linked mid-wait (52.1 user plus 83.6 system, on a loaded host).
+# pull request linked mid-wait (53.4 user plus 86.4 system, on a loaded host).
 cost	checks-route_engine_test.sh	30
-cost	wait-watch_test.sh	136
+cost	wait-watch_test.sh	140
 # leg-origin_test.sh and origin-hold_test.sh were each measured alone in one
 # run (1.3 user plus 2.4 system, and 3.3 user plus 6.1 system CPU seconds),
 # rounded.
