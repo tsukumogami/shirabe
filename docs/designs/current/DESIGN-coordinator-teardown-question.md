@@ -201,7 +201,8 @@ instance still counts as could-not-check.
 How long an instance has waited is measured, not counted: `teardown-waiting.sh` keeps the time of the first unreached
 answer in `coord/teardown_waiting.json`, and an answer of removed or held, or a retiring that rests on a confirmed
 teardown, drops it. Any other answer leaves it running, one saying the instance is gone among them, since the next
-teardown confirms that. Retiring a stranded row leaves it too: nobody checked or removed that instance. After 24 hours
+teardown confirms that. Retiring a stranded row leaves it too: nobody checked or removed that instance, and no later
+teardown will, so the coordinator clears it by name once the instance is checked or gone. After 24 hours
 the progress view and the reconcile report name the instance, as a notice that points at no cleanup. A run that takes
 over keeps the time. If the write that starts the time is lost, the next unreached answer starts it and nothing else
 changes. If the drop at retiring fails, the coordinator says so and the notice stays until someone clears it.

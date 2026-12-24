@@ -1274,7 +1274,8 @@ and niwa didn't reach, the unit's topic, the time of the first such answer
 (`since`, in epoch seconds) and the check niwa named as out of time.
 `teardown-waiting.sh` is its only writer: `teardown-ask.sh` notes and clears an
 entry, and `state-holding.sh --retire` clears the unit's, except a stranded
-one's, whose instance nobody checked or removed. The progress view and
+one's, whose instance nobody checked or removed: the coordinator clears that
+one by name once it is checked or gone (`loop.md`). The progress view and
 `reconcile-report-get.sh --md` name an instance once it has waited 24 hours: a
 notice, never a defect. A takeover and a carry copy the key on.
 

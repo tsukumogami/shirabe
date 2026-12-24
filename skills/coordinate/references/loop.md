@@ -419,7 +419,11 @@ prints (SKILL.md, "Reporting"), from
 <session>=<step>`.
 Any `Not checked yet:` line it prints above the table goes in the report with
 it, as printed: niwa hasn't checked that instance for more than 24 hours. It's
-a notice, not a defect, and asks for no cleanup.
+a notice, not a defect, and asks for no cleanup. It ends by itself once a
+teardown finds the instance removed or held. A stranded unit whose row is
+retired gets no further teardown, so once its instance has been checked or is
+gone from `niwa list`, end the line yourself:
+`scripts/teardown-waiting.sh clear --session <session> --instance <instance>`.
 
 ## The Shape of an Escalation
 

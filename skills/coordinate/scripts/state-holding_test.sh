@@ -261,6 +261,8 @@ koto context add "$SR" coord/teardown_waiting.json --from-file "$T/waiting"
 : >"$KOTO_STORE/calls"
 hw --topic alpha --retire >/dev/null 2>"$T/err"; eq "--retire removes a stranded row" 0 $?
 eq "  ... and keeps the wait of its instance, which nobody checked or removed" 1790000000 "$(koto context get "$SR" coord/teardown_waiting.json | jq -r '.["ws+alpha"].since')"
+KOTO=koto bash "$HERE/teardown-waiting.sh" clear --session "$SR" --instance ws+alpha 2>"$T/err"; eq "  ... until the coordinator clears it by the instance's name" 0 $?
+eq "  ... which leaves nobody waiting" '{}' "$(koto context get "$SR" coord/teardown_waiting.json | jq -c .)"
 eq "  ... and only it" "beta gamma" "$(live | jq -r '.holdings | map(.worker) | join(" ")')"
 eq "  ... and abandons no request (shirabe#1833)" "" "$(grep 'request abandon-request' "$KOTO_STORE/calls")"
 hw --strand >/dev/null 2>&1; eq "--strand without --topic is a usage error" 64 $?

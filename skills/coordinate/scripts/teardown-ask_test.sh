@@ -520,7 +520,7 @@ echo unreached-gate >"$STUB/qmode"
 asked_at 7200
 eq "at 24 hours nothing is overdue" "" "$(overdue_at 86400)"
 eq "past it one line names the instance, the wait and what ran out of time" \
-    "Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; the line stays until niwa checks it." "$(overdue_at 111700)"
+    "Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. The wait itself is not a defect." "$(overdue_at 111700)"
 case "$(overdue_at 111700)" in *remov*|*cleanup*|*force*|*discard*) bad "  ... and suggests no removal" "$(overdue_at 111700)" ;; *) ok "  ... and suggests no removal" ;; esac
 echo garbage >"$STUB/qmode"
 asked_at 7300
@@ -539,7 +539,7 @@ koto context add "$SR" coord/teardown_waiting.json --from-file "$T/two.json"
 retire; rc=$?
 eq "retiring the unit's row drops its wait and no other" "0 [] tsuku+w6" "$rc [$(rows)] $(wait_of 'keys | join(" ")')"
 eq "a wait with no reason says so" \
-    "Not checked yet: tsuku+w6, waiting 25h; no reason given. This is not a defect; the line stays until niwa checks it." "$(overdue_at 90000)"
+    "Not checked yet: tsuku+w6, waiting 25h; no reason given. The wait itself is not a defect." "$(overdue_at 90000)"
 
 # A start in the future: the clock was ahead when the wait began.
 bash "$PLUGIN/teardown-waiting.sh" clear --session "$SR" --topic w6

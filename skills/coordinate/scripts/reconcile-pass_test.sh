@@ -1284,7 +1284,7 @@ grep -q '^coordinate-report ' "$CASE/log" && bad "  ... (no coordinate-report.sh
 cp "$HERE/teardown-waiting.sh" "$SC/"
 echo '{"tsuku+w5":{"topic":"w5","since":1790000000,"out_of_time":"gate"}}' > "$CASE/ctx/coord%teardown_waiting.json"
 eq "--md names an instance unchecked past the limit, under a blank line" \
-    "$(printf '%s\n\n%s' "$MD" 'Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; the line stays until niwa checks it.')" \
+    "$(printf '%s\n\n%s' "$MD" 'Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. The wait itself is not a defect.')" \
     "$(TEARDOWN_WAITING_NOW=1790111600 get --md)"
 eq "  ... at 24 hours it is the report alone" "$MD" "$(TEARDOWN_WAITING_NOW=1790086400 get --md)"
 echo '{}' > "$CASE/ctx/coord%teardown_waiting.json"

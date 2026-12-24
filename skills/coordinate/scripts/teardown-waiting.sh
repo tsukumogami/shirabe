@@ -8,7 +8,8 @@
 # happens, so the wait is shown instead: the session's context key
 # coord/teardown_waiting.json holds, per instance, {topic, since, out_of_time}.
 # `since` is epoch seconds, set by the first such answer and kept by later
-# ones; `out_of_time` is niwa's newest word for what ran out, "" for none.
+# ones, unless it lies in the future, which moves back to now; `out_of_time`
+# is niwa's newest word for what ran out, "" for none.
 #
 # Usage:
 #   teardown-waiting.sh note --session <s> --instance <n> [--topic <t>]
@@ -17,7 +18,9 @@
 #       Without --topic, `clear --topic` (a retired row) can't find the entry.
 #   teardown-waiting.sh clear --session <s> (--instance <n> | --topic <t>)
 #       It was checked, or its teardown was confirmed: drop its entry.
-#       Nothing is written when there is none.
+#       Nothing is written when there is none. A stranded unit's row is
+#       retired with nobody having checked its instance, so the coordinator
+#       runs this by hand once that instance is checked or gone.
 #   teardown-waiting.sh overdue --session <s>
 #       One line per instance waiting longer than the limit, nothing for none.
 #
@@ -76,7 +79,8 @@ case $? in
     0)
         "$KOTO" context get "$SESSION" "$KEY" </dev/null >"$T/raw" 2>"$T/err" || fail "cannot read $KEY"
         # -e fails on an empty value too, which jq would otherwise pass over.
-        if ! jq -ce 'objects' "$T/raw" >"$T/was" 2>"$T/err"; then
+        # Some jq versions exit 0 on it even so, hence the size check.
+        if ! jq -ce 'objects' "$T/raw" >"$T/was" 2>"$T/err" || [ ! -s "$T/was" ]; then
             [ -s "$T/err" ] || echo 'it holds no object' >"$T/err"
             [ "$MODE" = note ] || fail "cannot use $KEY"
             echo "$PROG: $KEY held no object, so the waits it kept are lost and start over" >&2
@@ -103,7 +107,7 @@ case "$MODE" in
             to_entries[] | select((.value | type) == "object" and (.value.since | type) == "number")
             | ($now - .value.since) as $wait | select($wait > $limit)
             | ((.value.out_of_time // "") | clean) as $w
-            | "Not checked yet: \(.key | clean), waiting \($wait / 3600 | floor)h; \(if $w == "" then "no reason given" else "\($w) ran out of time" end). This is not a defect; the line stays until niwa checks it."' \
+            | "Not checked yet: \(.key | clean), waiting \($wait / 3600 | floor)h; \(if $w == "" then "no reason given" else "\($w) ran out of time" end). The wait itself is not a defect."' \
             "$T/was" 2>"$T/err" || fail "cannot read $KEY"
         exit 0 ;;
 esac
