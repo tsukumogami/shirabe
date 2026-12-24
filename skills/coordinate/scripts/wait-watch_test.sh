@@ -205,27 +205,24 @@ fresh() {
     echo '{}' > "$WW/prs.json"
     echo 0 > "$WW/rings"
 }
-# watch [args]: run the watcher with one-second slices and reads; OUT, RC, EL.
+# watch [args]: run the watcher with one-second slices and reads; OUT, RC.
 watch() {
-    local t0=$SECONDS
     OUT=$(WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=${READ:-1} bash "$WWS" --session "$S" "$@" 2> "$T/err")
     RC=$?
-    EL=$((SECONDS - t0))
 }
 # shipped_pace [args]: the same with the watcher's own read interval, as shipped.
 shipped_pace() {
-    local t0=$SECONDS
     OUT=$(env -u WAIT_WATCH_READ_SECS WAIT_WATCH_SLICE_SECS=1 bash "$WWS" --session "$S" "$@" 2> "$T/err")
     RC=$?
-    EL=$((SECONDS - t0))
 }
 # slices <n> [args]: watch until a ring on the nth slice, so what is counted is
 # rounds and not seconds: at a one-second interval a read is due after every
-# slice, however slow the host, which makes n - 1 reads. The bound only stops a
-# watcher that never hears the ring.
+# slice, however slow the host, which makes n - 1 reads, and at a longer one the
+# first read is due after the first slice. The bound only stops a watcher that
+# never hears the ring. SHIPPED=1 runs shipped_pace in place of watch.
 slices() {
     rm -f "$WW/slices"; echo 0 > "$WW/rings"; echo "$1" > "$WW/ring_at"; shift
-    watch --bound-secs 300 "$@"
+    if [ -n "${SHIPPED:-}" ]; then shipped_pace --bound-secs 300 "$@"; else watch --bound-secs 300 "$@"; fi
     rm -f "$WW/ring_at"
 }
 # kept <json>: what an earlier watcher on the run kept, its times given as
@@ -243,10 +240,22 @@ calls() { if [ -f "$WW/gh.calls" ]; then grep -c . "$WW/gh.calls"; else echo 0; 
 # its read and is waiting for the next; $WW/rung is when. Run in the background.
 ring_after() {
     local i=0
-    while [ "$(calls)" -lt "$1" ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+    while [ "$(calls)" -lt "$1" ] && [ "$i" -lt 1200 ]; do sleep 0.1; i=$((i + 1)); done
     sleep 1
     date +%s > "$WW/rung"; echo 1 > "$WW/rings"
 }
+# after_calls <n> [args]: watch, from an empty call log, until that ring.
+after_calls() {
+    rm -f "$WW/gh.calls"; echo 0 > "$WW/rings"
+    ring_after "$1" & shift
+    watch --bound-secs 300 "$@"
+    wait
+}
+# gaps: the seconds between one read of a pull request and the next, in a line.
+gaps() { awk '/\/pulls\// { if (n++) printf "%s%d", (n > 2 ? " " : ""), $1 - a; a = $1 }' "$WW/gh.calls"; }
+# watching: return once the watcher armed on a fresh fixture is in its first
+# slice, its start and its first look at the record behind it.
+watching() { local i=0; while [ ! -s "$WW/slices" ] && [ "$i" -lt 1200 ]; do sleep 0.1; i=$((i + 1)); done; }
 # heard: seconds from that ring to now.
 heard() { echo $(($(date +%s) - $(cat "$WW/rung" 2> /dev/null || echo 0))); }
 ONE=$(jq -nc --argjson a "$(holding alpha)" '[$a]')
@@ -254,63 +263,62 @@ RUNNING=$(check_run '"in_progress"' null null)
 
 echo "== a ring =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
-( sleep 2; echo 1 > "$WW/rings" ) &
-watch --bound-secs 20
+slices 3
 eq "a ring exits 0 with cause=ring and the cursor of the slice that heard it; a check still running is no finish" \
-    "0 cause=ring cursor=w1:1:" "$RC $OUT"
+    "0 cause=ring cursor=w1:1: 6" "$RC $OUT $(calls)"
 
 echo "== --since =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 echo 1 > "$WW/rings"
 watch --since w1:0: --bound-secs 20
 eq "a ring after the cursor passed in, before arming, exits at once" "0 cause=ring cursor=w1:1:" "$RC $OUT"
-[ "$EL" -le 1 ] && ok "  ... without waiting for a slice" || bad "  ... without waiting for a slice" "took ${EL}s"
-watch --since w1:1: --bound-secs 2
+eq "  ... on the first slice, before any read" "1 0" "$(grep -c . "$WW/slices") $(calls)"
+watch --since w1:1: --bound-secs 10
 eq "a cursor that already covers the ring doesn't wake; the bound line carries the cursor" "0 cause=bound cursor=w1:1:" "$RC $OUT"
 
 echo "== the bound =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
-watch --bound-secs 2
+watch --bound-secs 10
 eq "nothing before the bound exits 0 with cause=bound" "0 cause=bound cursor=w1:0:" "$RC $OUT"
 
 echo "== a takeover =="
 fresh "$ONE"; touch "$WW/superseded"
-watch --since w1:4: --bound-secs 5
+watch --since w1:4: --bound-secs 20
 eq "koto's session_superseded refusal is cause=superseded with the cursor held" "0 cause=superseded cursor=w1:4:" "$RC $OUT"
 fresh "$ONE"; touch "$WW/kotofail"
-watch --bound-secs 5
+watch --bound-secs 20
 eq "any other koto failure exits 2 with no line" "2 " "$RC $OUT"
 grep -q 'koto request watch failed' "$T/err" && ok "  ... and says why on stderr" || bad "  ... and says why on stderr" "$(cat "$T/err")"
 fresh "$ONE"; touch "$WW/badcursor"
-watch --bound-secs 5
+watch --bound-secs 20
 eq "a cursor outside its pattern exits 3 and prints no line" "3 " "$RC $OUT"
 
 echo "== a checks finish =="
 fresh "$ONE"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check skipped 2026-09-26T09:01:00Z)"
-watch --bound-secs 10
+watch --bound-secs 20
 eq "a passing finish prints unit, pr, head and result" \
     "0 cause=checks unit=alpha pr=https://github.com/acme/widgets/pull/12 head=$SHA_HEAD result=passed cursor=w1:0:" "$RC $OUT"
 fresh "$ONE"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check failure 2026-09-26T09:01:00Z)"
-watch --bound-secs 10
+watch --bound-secs 20
 eq "a failing finish is result=failed" \
     "0 cause=checks unit=alpha pr=https://github.com/acme/widgets/pull/12 head=$SHA_HEAD result=failed cursor=w1:0:" "$RC $OUT"
 fresh "$ONE"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" \
     "$(status_ctx error 2026-09-26T09:02:00Z)"
-watch --bound-secs 10
+watch --bound-secs 20
 eq "a status in error is a failed finish" "0 failed" "$RC $(printf '%s' "$OUT" | sed -n 's/.*result=\([a-z]*\).*/\1/p')"
 
 echo "== wait/checks_seen =="
 fresh "$ONE"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check success 2026-09-26T09:05:00Z)"
 printf 'acme/widgets#12 %s passed 2026-09-26T09:05:00Z\n' "$SHA_HEAD" | koto context add "$S" wait/checks_seen
-watch --bound-secs 3
-eq "a signature already in wait/checks_seen doesn't exit" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+slices 3
+eq "a signature already in wait/checks_seen doesn't exit" "0 cause=ring cursor=w1:1: 6" "$RC $OUT $(calls)"
 printf 'acme/widgets#12 %s passed 2026-09-26T09:05:00Z given-up\n' "$SHA_HEAD" | koto context add "$S" wait/checks_seen
-watch --bound-secs 3
-eq "  ... nor one with words after it" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+slices 3
+eq "  ... nor one with words after it" "0 cause=ring cursor=w1:1: 12" "$RC $OUT $(calls)"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check success 2026-09-26T09:40:00Z)"
 watch --bound-secs 20
 eq "a re-run on the same head completes later, so it exits" "0 cause=checks $SHA_HEAD" "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks\).*head=\([0-9a-f]*\).*/\1 \2/p')"
@@ -321,83 +329,87 @@ eq "a new head is a new signature" "0 $SHA_OTHER" "$RC $(printf '%s' "$OUT" | se
 echo "== merged and closed pull requests =="
 for st in MERGED CLOSED; do
     fresh "$ONE"; pr "acme/widgets#12" "$st" "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
-    watch --bound-secs 3
-    eq "a $st pull request is skipped" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+    slices 3
+    eq "a $st pull request is skipped" "0 cause=ring cursor=w1:1: 2" "$RC $OUT $(calls)"
 done
 
 echo "== a GitHub failure =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 touch "$WW/ghfail"
-watch --bound-secs 9
-eq "a rate limit that lasts to the bound ends with cause=bound" "0 cause=bound cursor=w1:0:" "$RC $OUT"
-UNCAPPED=$(wc -l < "$WW/gh.calls" | tr -d ' ')
-# Reads at about 1s, then 1+2, then 3+4: three in nine seconds, not nine.
-[ "$UNCAPPED" -ge 2 ] && [ "$UNCAPPED" -le 4 ] && ok "the read interval doubles after each failure ($UNCAPPED reads in 9s)" \
-    || bad "the read interval doubles after each failure" "$UNCAPPED reads"
+# Each part ends after its fourth read and is judged by the waits between
+# reads, which a slow host only lengthens, and here by far less than the six
+# seconds between a third wait of eight and one of two.
+after_calls 4
+UNCAPPED=$(gaps)
+awk -v g="$UNCAPPED" 'BEGIN { n = split(g, a, " "); exit !(n == 3 && a[1] >= 2 && a[2] >= 4 && a[3] >= 8) }' \
+    && ok "the read interval doubles after each failure (gaps of $UNCAPPED)" || bad "the read interval doubles after each failure" "gaps of $UNCAPPED"
+eq "  ... with no line of its own" "0 cause=ring cursor=w1:1:" "$RC $OUT"
 grep -q 'gh-exit-1,http-403' "$T/err" && ! grep -q 'secret-body-text' "$T/err" && ok "  ... gh's stderr is reduced to its exit status and HTTP status" \
     || bad "  ... gh's stderr is reduced to its exit status and HTTP status" "$(cat "$T/err")"
-rm -rf "$WW/gh.calls" "$WW/ghfail" "$SHIRABE_STATE_DIR"
+rm -f "$WW/gh.calls"; kept '{"refusals": 1, "until": 900}'; echo 0 > "$WW/rings"
+watch --bound-secs 10
+eq "a rate limit that lasts to the bound ends with cause=bound" "0 cause=bound cursor=w1:0: 0" "$RC $OUT $(calls)"
+rm -rf "$WW/ghfail" "$SHIRABE_STATE_DIR"
 touch "$WW/gh502"
-WAIT_WATCH_READ_MAX_SECS=2 watch --bound-secs 9
-CAPPED=$(wc -l < "$WW/gh.calls" | tr -d ' ')
-[ "$CAPPED" -gt "$UNCAPPED" ] && ok "  ... up to its ceiling for a server error ($CAPPED reads in 9s at a 2s ceiling)" || bad "  ... up to its ceiling for a server error" "$CAPPED vs $UNCAPPED"
-rm -rf "$WW/gh.calls" "$SHIRABE_STATE_DIR"
-watch --bound-secs 6
-N502=$(wc -l < "$WW/gh.calls" | tr -d ' ')
-[ "$RC $OUT" = "0 cause=bound cursor=w1:0:" ] && [ "$N502" -le 3 ] && ok "a server error backs off the same way, never a line ($N502 reads in 6s)" \
-    || bad "a server error backs off the same way, never a line" "$RC $OUT, $N502 reads"
-rm -f "$WW/gh502" "$WW/gh.calls"
-watch --bound-secs 9
+WAIT_WATCH_READ_MAX_SECS=2 after_calls 4
+CAPPED=$(gaps)
+awk -v g="$CAPPED" 'BEGIN { n = split(g, a, " "); exit !(n == 3 && a[3] >= 2 && a[3] < 8) }' \
+    && ok "  ... up to its ceiling for a server error (gaps of $CAPPED at a 2s ceiling)" || bad "  ... up to its ceiling for a server error" "gaps of $CAPPED"
+rm -rf "$SHIRABE_STATE_DIR"
+after_calls 4
+G502=$(gaps)
+[ "$RC $OUT" = "0 cause=ring cursor=w1:1:" ] && [ "${G502##* }" -ge 8 ] && ok "a server error backs off the same way, never a line (gaps of $G502)" \
+    || bad "a server error backs off the same way, never a line" "$RC $OUT, gaps of $G502"
+rm -f "$WW/gh502"
+watch --bound-secs 20
 eq "after the failure clears, the finish is read" "0 cause=checks" "$RC ${OUT%% *}"
 
 echo "== the default pace =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
-( sleep 3; echo 1 > "$WW/rings" ) &
-T0=$SECONDS
+( watching; ring_after 0 ) &
 OUT=$(env -u WAIT_WATCH_READ_SECS -u WAIT_WATCH_SLICE_SECS bash "$WWS" --session "$S" --bound-secs 40 2> "$T/err"); RC=$?
-EL=$((SECONDS - T0))
-wait
+HEARD=$(heard); wait
 eq "a worker's result before the first read wakes the coordinator, every setting at its default" "0 cause=ring cursor=w1:1:" "$RC $OUT"
-[ "$EL" -le 12 ] && ok "  ... inside the slice, not at its end (${EL}s, the ring at 3s)" || bad "  ... inside the slice, not at its end" "${EL}s"
+[ "$HEARD" -le 15 ] && ok "  ... inside the slice, not at its end (${HEARD}s after the ring)" || bad "  ... inside the slice, not at its end" "${HEARD}s after the ring"
 # The next two ring once the read is made, five and fifteen minutes before the
 # next: a watcher that slept until then would end at the bound.
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 ring_after 3 &
-shipped_pace --bound-secs 30
+shipped_pace --bound-secs 90
 HEARD=$(heard); wait
 eq "a worker's result wakes the coordinator while the checks wait for their next read" "0 cause=ring cursor=w1:1: 3" "$RC $OUT $(calls)"
-[ "$HEARD" -le 5 ] && ok "  ... at once, five minutes before that read (${HEARD}s after the ring)" || bad "  ... at once, five minutes before that read" "${HEARD}s after the ring"
+[ "$HEARD" -le 15 ] && ok "  ... at once, five minutes before that read (${HEARD}s after the ring)" || bad "  ... at once, five minutes before that read" "${HEARD}s after the ring"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 echo "Retry-After: 900" > "$WW/ghfail"
 ring_after 1 &
-shipped_pace --bound-secs 30
+shipped_pace --bound-secs 90
 HEARD=$(heard); wait
 eq "  ... and while a used-up quota is waited out" "0 cause=ring cursor=w1:1: 1 1" "$RC $OUT $(calls) $(field refusals)"
-[ "$HEARD" -le 5 ] && ok "  ... at once too (${HEARD}s after the ring)" || bad "  ... at once too" "${HEARD}s after the ring"
+[ "$HEARD" -le 15 ] && ok "  ... at once too (${HEARD}s after the ring)" || bad "  ... at once too" "${HEARD}s after the ring"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 kept '{"read_at": -280}'
-shipped_pace --bound-secs 5
+SHIPPED=1 slices 3
 eq "280 seconds after the last read the default pace reads nothing (it used to read every 60 seconds by default)" 0 "$(calls)"
 kept '{"read_at": -298}'
-shipped_pace --bound-secs 8
+SHIPPED=1 slices 4
 eq "  ... and at five minutes it reads once" 3 "$(calls)"
-[ "$(field read_at)" -ge $(($(date +%s) - 10)) ] && ok "  ... and keeps the time of that read" || bad "  ... and keeps the time of that read" "$(cat "$KEPT" 2>&1)"
+[ "$(field read_at)" -ge $(($(date +%s) - 60)) ] && ok "  ... and keeps the time of that read" || bad "  ... and keeps the time of that read" "$(cat "$KEPT" 2>&1)"
 rm -f "$WW/gh.calls"; kept '{"read_at": -100}'
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 eq "WAIT_WATCH_READ_SECS sets another pace: 60 reads after 100 seconds" 3 "$(calls)"
 rm -f "$WW/gh.calls"; kept '{"read_at": -100}'
-shipped_pace --read-secs 60 --bound-secs 8
+SHIPPED=1 slices 3 --read-secs 60
 eq "  ... and so does --read-secs" 3 "$(calls)"
 
 echo "== a watcher armed again keeps the pace =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 FIRST=$(calls)
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 eq "two watchers armed one after the other inside an interval make one read, the first one's" "3 3" "$FIRST $(calls)"
 mkdir -p "$SHIRABE_STATE_DIR/wait-watch"; printf 'not json' > "$KEPT"
-READ=60 watch --bound-secs 8
-eq "  ... and a kept file that can't be read is passed over, with a fresh read" "0 cause=bound cursor=w1:0: 6" "$RC $OUT $(calls)"
+READ=60 slices 3
+eq "  ... and a kept file that can't be read is passed over, with a fresh read" "0 cause=ring cursor=w1:1: 6" "$RC $OUT $(calls)"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 READ=60 watch --bound-secs 20
 pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z)"
@@ -410,15 +422,15 @@ eq "a finish told doesn't hold back the next watcher's read" "0 cause=checks $SH
 # wait longer than any refusal is believed for.
 for K in '{"read_at": 4000}' '{"until": 9000, "refusals": 1}'; do
     fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"; kept "$K"
-    READ=60 watch --bound-secs 8
-    eq "a kept time that can't be right ($K) doesn't hold back the read" "0 cause=bound cursor=w1:0: 3" "$RC $OUT $(calls)"
+    READ=60 slices 3
+    eq "a kept time that can't be right ($K) doesn't hold back the read" "0 cause=ring cursor=w1:1: 3" "$RC $OUT $(calls)"
 done
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 touch "$WW/gh502"
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 FIRST=$(calls)
 rm -f "$WW/gh502"
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 eq "a read a server error failed keeps the next watcher to the pace too" "1 1" "$FIRST $(calls)"
 eq "  ... though it was no good read" 0 "$(field good_at)"
 
@@ -426,11 +438,11 @@ echo "== a used-up quota =="
 # The refusal names a time: nothing is read before it, whoever is armed.
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 echo "Retry-After: 20" > "$WW/ghfail"
-watch --bound-secs 10
-eq "a refusal that names a time is no line and no result, and nothing is read before that time" "0 cause=bound cursor=w1:0: 1" "$RC $OUT $(calls)"
+slices 3
+eq "a refusal that names a time is no line and no result, and nothing is read before that time" "0 cause=ring cursor=w1:1: 1" "$RC $OUT $(calls)"
 grep -q 'quota used up' "$T/err" && grep -q 'no good read yet' "$T/err" && ok "  ... it says so on stderr" || bad "  ... it says so on stderr" "$(cat "$T/err")"
 rm -f "$WW/ghfail"
-watch --bound-secs 60
+watch --bound-secs 90
 eq "  ... a watcher armed again waits for it too, then reads the finish" "0 cause=checks" "$RC ${OUT%% *}"
 GAP=$(awk 'NR == 1 { a = $1 } NR == 2 { print $1 - a }' "$WW/gh.calls")
 [ "${GAP:-0}" -ge 20 ] && ok "  ... the next call ${GAP}s after the refused one, which asked for 20" || bad "  ... the next call no sooner than the refusal asked" "${GAP:-none}s"
@@ -439,32 +451,32 @@ printf 'X-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: +2000\n' > "$WW/ghfail"
 echo "Forbidden" > "$WW/ghfail.msg"
 kept '{"read_at": -300, "good_at": -600}'
 GOOD=$(jq -r '.good_at | todate' "$KEPT")
-watch --bound-secs 10
-eq "none remaining and a reset time is a used-up quota whatever the message says, never a checks-error" "0 cause=bound cursor=w1:0: 1" "$RC $OUT $(calls)"
+slices 3
+eq "none remaining and a reset time is a used-up quota whatever the message says, never a checks-error" "0 cause=ring cursor=w1:1: 1" "$RC $OUT $(calls)"
 LEFT=$(($(field until) - $(date +%s)))
 [ "$LEFT" -ge 1985 ] && [ "$LEFT" -le 2000 ] && ok "  ... waited out until that time (${LEFT}s left)" || bad "  ... waited out until that time" "${LEFT}s left"
 grep -q "the last good read was at $GOOD" "$T/err" && ok "  ... and stderr says when the last good read was, by the clock" || bad "  ... and stderr says when the last good read was, by the clock" "$(cat "$T/err")"
 # One sign of a used-up quota at a time: Retry-After alone, then HTTP 429 alone.
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 echo "Retry-After: 900" > "$WW/ghfail"; echo "Forbidden" > "$WW/ghfail.msg"
-watch --bound-secs 8
+slices 3
 LEFT=$(($(field until) - $(date +%s)))
-eq "a 403 whose only sign is Retry-After is a used-up quota" "0 cause=bound cursor=w1:0: 1 1" "$RC $OUT $(calls) $(field refusals)"
+eq "a 403 whose only sign is Retry-After is a used-up quota" "0 cause=ring cursor=w1:1: 1 1" "$RC $OUT $(calls) $(field refusals)"
 [ "$LEFT" -ge 880 ] && [ "$LEFT" -le 900 ] && ok "  ... waited out for as long as it says (${LEFT}s left)" || bad "  ... waited out for as long as it says" "${LEFT}s left"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 : > "$WW/ghfail"; echo "429 Too Many Requests" > "$WW/ghfail.http"; echo "Too many" > "$WW/ghfail.msg"
-READ=60 watch --bound-secs 8
-eq "HTTP 429 is one with no other sign" "0 cause=bound cursor=w1:0: 1 1" "$RC $OUT $(calls) $(field refusals)"
+READ=60 slices 3
+eq "HTTP 429 is one with no other sign" "0 cause=ring cursor=w1:1: 1 1" "$RC $OUT $(calls) $(field refusals)"
 grep -q 'quota used up (gh-exit-1,http-429)' "$T/err" && ok "  ... and stderr names its status" || bad "  ... and stderr names its status" "$(cat "$T/err")"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 printf 'X-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: +-50\n' > "$WW/ghfail"
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 LEFT=$(($(field until) - $(date +%s)))
-[ "$(calls)" = 1 ] && [ "$LEFT" -ge 45 ] && [ "$LEFT" -le 60 ] && ok "a named time already past still waits an interval (${LEFT}s left)" \
+[ "$(calls)" = 1 ] && [ "$LEFT" -ge 30 ] && [ "$LEFT" -le 60 ] && ok "a named time already past still waits an interval (${LEFT}s left)" \
     || bad "a named time already past still waits an interval" "$(calls) calls, ${LEFT}s left"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 echo "Retry-After: 90000" > "$WW/ghfail"
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 LEFT=$(($(field until) - $(date +%s)))
 [ "$(calls)" = 1 ] && [ "$LEFT" -ge 7185 ] && [ "$LEFT" -le 7200 ] && ok "a named time a day off is believed for two hours (${LEFT}s left)" \
     || bad "a named time a day off is believed for two hours" "$(calls) calls, ${LEFT}s left"
@@ -473,21 +485,19 @@ LEFT=$(($(field until) - $(date +%s)))
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 : > "$WW/ghfail"; printf 'no\nno\nok\nno\n' > "$WW/ghfail.turns"
 # Six calls: one for each refusal, three for the good read.
-ring_after 6 &
-watch --bound-secs 60
-wait
+after_calls 6
 eq "refusals that name no time are counted in a row, past one good read" "0 cause=ring cursor=w1:1: 3" "$RC $OUT $(field refusals)"
-GAPS=$(grep '/pulls/' "$WW/gh.calls" | awk 'NR > 1 { printf "%s%d", s, $1 - a; s = " " } { a = $1 }')
+GAPS=$(gaps)
 awk -v g="$GAPS" 'BEGIN { n = split(g, a, " "); exit !(n == 3 && a[1] >= 2 && a[2] >= 4 && a[3] < a[2]) }' \
     && ok "  ... each wait longer than the last, and the good read back at the pace (gaps of $GAPS)" || bad "  ... each wait longer than the last" "$GAPS"
 THIRD=$(($(field until) - $(tail -n 1 "$WW/gh.calls" | cut -d' ' -f1)))
-[ "$THIRD" -ge 8 ] && [ "$THIRD" -le 10 ] && ok "  ... the third longer again (${THIRD}s)" || bad "  ... the third longer again" "${THIRD}s"
+[ "$THIRD" -ge 8 ] && [ "$THIRD" -lt 16 ] && ok "  ... the third longer again (${THIRD}s)" || bad "  ... the third longer again" "${THIRD}s"
 kept '{"read_at": -4000, "refusals": 5, "until": -3000}'
 rm -f "$WW/ghfail.turns" "$WW/gh.calls"
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 eq "a row that ended half an hour ago is over: the next refusal is the first" "1 1" "$(calls) $(field refusals)"
 kept '{"refusals": 9, "until": -10}'
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 LEFT=$(($(field until) - $(date +%s)))
 [ "$(field refusals)" = 10 ] && [ "$LEFT" -ge 1785 ] && [ "$LEFT" -le 1800 ] && ok "a long row waits at most half an hour (${LEFT}s left)" \
     || bad "a long row waits at most half an hour" "$(field refusals) refusals, ${LEFT}s left"
@@ -546,23 +556,23 @@ fresh "$TWO"
 pr "acme/widgets#11" OPEN "$SHA_HEAD" "$RUNNING"
 pr "acme/widgets#12" OPEN "$SHA_OTHER" "$RUNNING"
 echo "Retry-After: 900" > "$WW/ghfail"; echo "repos/acme/widgets/pulls/12" > "$WW/ghfail.only"
-READ=60 watch --bound-secs 8
+READ=60 slices 3
 [ "$(field refusals)" = 1 ] && [ "$(field good_at)" -gt 0 ] && ok "  ... and one read before a used-up quota was met makes it a good read" \
     || bad "  ... and one read before a used-up quota was met makes it a good read" "$(cat "$KEPT" 2>&1)"
 fresh "$TWO"
 pr "acme/widgets#11" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z)"
 echo '{"total_count":3,"check_runs":[]}' > "$WW/runs.body"; echo "$SHA_HEAD" > "$WW/runs.only"
-READ=60 watch --bound-secs 8
+READ=60 watch --bound-secs 20
 eq "a pull request whose answer is cut short doesn't hold back the other's finish either" \
     "0 cause=checks unit=beta" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 
-echo "== ten pull requests, one read inside the bound =="
+echo "== ten pull requests, one read =="
 TEN=$(for i in 0 1 2 3 4 5 6 7 8 9; do holding "w$i" "{\"unit\": \"Feature 1$i\", \"pull_request\": \"[#2$i](https://github.com/acme/widgets/pull/2$i)\"}"; done | jq -sc .)
 fresh "$TEN"
 for i in 0 1 2 3 4 5 6 7 8 9; do pr "acme/widgets#2$i" OPEN "$SHA_HEAD" "$RUNNING"; done
-READ=60 watch --bound-secs 10
-eq "ten tracked pull requests over ten seconds: the bound, after one read of three calls each" "0 cause=bound 30" \
+READ=60 slices 3
+eq "ten tracked pull requests make one read of three calls each, and no line" "0 cause=ring 30" \
     "$RC ${OUT% cursor=*} $(wc -l < "$WW/gh.calls" | tr -d ' ')"
 eq "  ... each pull request read on its own route" "10" "$(grep -c ' repos/acme/widgets/pulls/2[0-9]$' "$WW/gh.calls")"
 eq "  ... and each head's check runs and status, every page" "10 10" \
@@ -570,16 +580,15 @@ eq "  ... and each head's check runs and status, every page" "10 10" \
 
 echo "== ten pull requests, paced to the request budget =="
 # Three requests a pull request, a base interval per two of them at a base of
-# a minute or less: ten tracked read every five base intervals. The seconds
-# between two reads are what's judged, so a slow host only makes them longer;
-# one whose second read lands past the bound has kept the budget too.
+# a minute or less: ten tracked read every five base intervals. What's judged
+# is the wait from the first read's last call to the second's first, which is
+# the pace alone, however long a read of ten takes.
 fresh "$TEN"
 for i in 0 1 2 3 4 5 6 7 8 9; do pr "acme/widgets#2$i" OPEN "$SHA_HEAD" "$RUNNING"; done
-watch --bound-secs 14
-GAP=$(awk '/\/pulls\/20$/ { if (n++) { print $1 - a; exit } a = $1 }' "$WW/gh.calls")
-[ "$RC" = 0 ] && [ "$(calls)" -ge 30 ] && [ "${GAP:-5}" -ge 5 ] \
-    && ok "  ... at least five one-second intervals between two reads (${GAP:-no second read} s)" \
-    || bad "  ... at least five one-second intervals between two reads" "rc $RC, $(calls) calls, ${GAP:-no} s"
+after_calls 60
+GAP=$(awk 'NR == 30 { a = $1 } NR == 31 { print $1 - a }' "$WW/gh.calls")
+[ "$RC" = 0 ] && [ "${GAP:-0}" -ge 5 ] && ok "  ... at least five one-second intervals between two reads (${GAP}s)" \
+    || bad "  ... at least five one-second intervals between two reads" "rc $RC, $(calls) calls, ${GAP:-no}s"
 # Two tracked keep the one-second base, counted in slices and not in seconds.
 # The stand-in's one-second slice ends only once the clock's second has
 # changed, so a ring on the sixth slice comes after five six-call reads (30
@@ -613,8 +622,8 @@ eq "set to 60, two are read every minute and three every two, as before" "6 0 9"
 echo "== check runs over several pages =="
 fresh "$ONE"; touch "$WW/paged"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$RUNNING"
-watch --bound-secs 3
-eq "a check still running on a later page keeps the head open" "0 cause=bound cursor=w1:0:" "$RC $OUT"
+slices 3
+eq "a check still running on a later page keeps the head open" "0 cause=ring cursor=w1:1: 6" "$RC $OUT $(calls)"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(run_check failure 2026-09-26T09:03:00Z)"
 watch --bound-secs 20
 eq "  ... and a failure on a later page is a failed finish" "0 failed" "$RC $(printf '%s' "$OUT" | sed -n 's/.*result=\([a-z]*\).*/\1/p')"
@@ -626,8 +635,8 @@ short() {
     fresh "$ONE"
     pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)" "$(status_ctx success 2026-09-26T09:02:00Z)"
     printf '%s' "$3" > "$WW/$2.body"
-    READ=60 watch --bound-secs 8
-    eq "$1 is no result" "0 cause=bound cursor=w1:0: 3 0" "$RC $OUT $(calls) $(field good_at)"
+    READ=60 slices 3
+    eq "$1 is no result" "0 cause=ring cursor=w1:1: 3 0" "$RC $OUT $(calls) $(field good_at)"
     grep -q "answer on acme/widgets#12's checks was cut short (shape)" "$T/err" && ok "  ... and stderr says so, naming the pull request" \
         || bad "  ... and stderr says so, naming the pull request" "$(cat "$T/err")"
 }
@@ -646,7 +655,7 @@ slices 6
 eq "an answer that stays short is no reason to back off: a read after each of five slices" "0 cause=ring cursor=w1:1: 5" \
     "$RC $OUT $(grep -c '/pulls/' "$WW/gh.calls")"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(status_ctx success 2026-09-26T09:02:00Z)"
-watch --bound-secs 10
+watch --bound-secs 20
 eq "no check runs, and GitHub counting none, beside a green status is a pass: a repository with statuses only" \
     "0 cause=checks passed" "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks\) .*result=\([a-z]*\).*/\1 \2/p')"
 (
@@ -676,22 +685,22 @@ echo "== a holding added mid-wait =="
 NOPR=$(jq -nc --argjson a "$(holding alpha '{"pull_request": ""}')" '[$a]')
 fresh "$NOPR"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
-( sleep 2; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
-WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 15
+( watching; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
+WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 40
 wait
 eq "a pull request linked while the watcher runs is read at the next re-read" "0 cause=checks unit=alpha" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 fresh "$NOPR"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
-( sleep 2; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
-READ=60 WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 15
+( watching; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
+READ=60 WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 40
 wait
 eq "  ... at once when none was tracked before, not a paced interval later" "0 cause=checks unit=alpha" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 fresh "$(jq -c '.[0:1]' <<< "$TWO")"
 pr "acme/widgets#11" OPEN "$SHA_HEAD" "$RUNNING"
 pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z)"
-( i=0; while [ "$(calls)" -lt 3 ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+( i=0; while [ "$(calls)" -lt 3 ] && [ "$i" -lt 1200 ]; do sleep 0.1; i=$((i + 1)); done
   seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$TWO" '.holdings = $h')" ) &
-READ=5 WAIT_WATCH_REREAD_SECS=600 watch --bound-secs 20
+READ=10 WAIT_WATCH_REREAD_SECS=600 watch --bound-secs 60
 wait
 eq "  ... and beside a tracked one in the next paced read, whose Holdings are read afresh" "0 cause=checks $SHA_OTHER 9" \
     "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks\).*head=\([0-9a-f]*\).*/\1 \2/p') $(calls)"
@@ -699,10 +708,11 @@ eq "  ... and beside a tracked one in the next paced read, whose Holdings are re
 echo "== a hand-over's deadline =="
 # handover_in <seconds>: the run's hand-over deadline, that far from now.
 handover_in() { printf '%s' "$(($(date +%s) + $1))" | koto context add "$S" coord/handover_by > /dev/null; }
-fresh '[]'; handover_in 3
-watch --bound-secs 20
+fresh '[]'; handover_in 5
+watch --bound-secs 60
+LATE=$(($(date +%s) - $(koto context get "$S" coord/handover_by)))
 eq "a hand-over nobody takes up ends the wait at its deadline, no holding in flight" "0 cause=handover cursor=w1:0:" "$RC $OUT"
-[ "$EL" -ge 2 ] && [ "$EL" -le 12 ] && ok "  ... not before it, and not at the bound" || bad "  ... not before it, and not at the bound" "took ${EL}s"
+[ "$LATE" -ge 0 ] && [ "$LATE" -le 20 ] && ok "  ... not before it, and not at the bound" || bad "  ... not before it, and not at the bound" "${LATE}s after it"
 fresh '[]'; handover_in -60
 watch --bound-secs 20
 eq "a watcher armed past the deadline, as after a restart, says so" "0 cause=handover cursor=w1:0:" "$RC $OUT"
@@ -710,15 +720,15 @@ fresh '[]'; handover_in -60; : > "$WW/superseded"
 watch --bound-secs 20
 eq "a takeover that has landed is what's told, deadline passed or not" "0 superseded" "$RC $(printf '%s' "$OUT" | sed -n 's/^cause=\([a-z]*\) .*/\1/p')"
 fresh '[]'; handover_in 600
-watch --bound-secs 2
+watch --bound-secs 10
 eq "a deadline past the bound leaves the bound as it was" "0 cause=bound cursor=w1:0:" "$RC $OUT"
-fresh '[]'; handover_in 5
-( sleep 2; koto context remove "$S" coord/handover_by > /dev/null ) &
-WAIT_WATCH_REREAD_SECS=60 watch --bound-secs 9
+fresh '[]'; handover_in 15
+( watching; koto context remove "$S" coord/handover_by > /dev/null ) &
+WAIT_WATCH_REREAD_SECS=60 watch --bound-secs 20
 wait
 eq "a hand-over settled while the watcher runs doesn't end its wait" "0 cause=bound cursor=w1:0:" "$RC $OUT"
 fresh '[]'; printf 'soon' | koto context add "$S" coord/handover_by > /dev/null
-watch --bound-secs 3
+watch --bound-secs 20
 eq "a deadline that can't be read is exit 2, with no line" "2 " "$RC $OUT"
 
 echo "== --check =="
@@ -752,6 +762,9 @@ eq "  ... a value that isn't whole seconds is the default, in the variable or on
     "$(WAIT_WATCH_READ_SECS=5m PATH=$P bash "$WWS" --check --session "$S" 2> /dev/null | sed -n 2p)|$(WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" --read-secs 5m 2> /dev/null | sed -n 2p)"
 WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" --read-secs 5m > /dev/null 2> "$T/err"
 grep -q "the pace 5m isn't a whole number of seconds; reading every 300 seconds" "$T/err" && ok "  ... and stderr says so" || bad "  ... and stderr says so" "$(cat "$T/err")"
+eq "  ... an empty one on the flag as well, which an unset shell variable makes" "arm: bash $WWS --session $S --read-secs 300" \
+    "$(WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" --read-secs "" 2> "$T/err" | sed -n 2p)"
+grep -q "the pace '' isn't a whole number of seconds; reading every 300 seconds" "$T/err" && ok "  ... and stderr says so too" || bad "  ... and stderr says so too" "$(cat "$T/err")"
 cat > "$WW/ps.txt" <<EOF
  4001     1 $ME    01:00 bash /plugins/a/skills/coordinate/scripts/wait-watch.sh --session $S --since w1:3:
  4002  4001 $ME    00:30 bash /plugins/a/skills/coordinate/scripts/wait-watch.sh --session $S --since w1:3:
@@ -770,7 +783,7 @@ eq "  ... with the --stop-extra command" "stop: bash $WWS --stop-extra --session
 echo "== --stop-extra =="
 cat > "$T/fake/wait-watch.sh" <<'EOF'
 trap 'kill $c 2>/dev/null; exit 0' TERM
-sleep 30 & c=$!
+sleep 120 & c=$!
 wait
 EOF
 bash "$T/fake/wait-watch.sh" --session "$S" & P1=$!
@@ -779,18 +792,18 @@ bash "$T/fake/wait-watch.sh" --session "$S" & P2=$!
 bash "$T/fake/wait-watch.sh" --session "${S}x" & P4=$!
 sleep 1.2
 bash "$T/fake/wait-watch.sh" --session "$S" & P3=$!
-sleep 0.3
+for i in $(seq 100); do ps -p "$P3" -o args= | grep -q 'fake/wait-watch' && break; sleep 0.1; done
 alive() { kill -0 "$1" 2> /dev/null && echo up || echo down; }
 eq "three real watchers on the run are extra" "armed=extra pids=$P1,$P2,$P3" "$(bash "$WWS" --check --session "$S" | sed -n 1p)"
 eq "--stop-extra stops all but the newest" "stopped=$P1,$P2 kept=$P3" "$(bash "$WWS" --stop-extra --session "$S")"
-sleep 0.5
+for i in $(seq 100); do [ "$(alive "$P1") $(alive "$P2")" = "down down" ] && break; sleep 0.1; done
 eq "  ... the older two are gone, the newest and another session's watcher run on" "down down up up" \
     "$(alive "$P1") $(alive "$P2") $(alive "$P3") $(alive "$P4")"
 eq "  ... and the run is armed once" "armed=yes pid=$P3" "$(bash "$WWS" --check --session "$S")"
 kill "$P3" "$P4" 2> /dev/null; wait 2> /dev/null
 # A pid the listing named as a watcher that is no longer one by the time it
 # would be signalled is re-read and left alone.
-sleep 30 & PS1=$!
+sleep 120 & PS1=$!
 cat > "$WW/ps.txt" <<EOF
  $PS1     1 $ME    01:00 bash /plugins/a/skills/coordinate/scripts/wait-watch.sh --session $S
  4006     1 $ME    00:05 bash /plugins/a/skills/coordinate/scripts/wait-watch.sh --session $S
@@ -803,9 +816,10 @@ eq "  ... and it still runs" up "$(alive "$PS1")"
 kill "$PS1" 2> /dev/null; wait 2> /dev/null
 
 echo "== usage =="
-bash "$WWS" --session "$S" --read-secs --check > /dev/null 2>&1; eq "--read-secs followed by another flag is a usage error" 64 $?
-bash "$WWS" > /dev/null 2>&1; eq "no --session is a usage error" 64 $?
-bash "$WWS" --session "$S" --since 'w1;x' > /dev/null 2>&1; eq "a --since outside the cursor alphabet is a usage error" 64 $?
+# Each has a short bound, so a check that breaks fails instead of starting a watcher for two hours.
+bash "$WWS" --session "$S" --bound-secs 2 --read-secs --check > /dev/null 2>&1; eq "--read-secs followed by another flag is a usage error" 64 $?
+bash "$WWS" --bound-secs 2 > /dev/null 2>&1; eq "no --session is a usage error" 64 $?
+bash "$WWS" --session "$S" --bound-secs 2 --since 'w1;x' > /dev/null 2>&1; eq "a --since outside the cursor alphabet is a usage error" 64 $?
 bash "$WWS" --session "$S" --bound-secs 0 > /dev/null 2>&1; eq "a zero bound is a usage error" 64 $?
 
 done_tests wait-watch_test

@@ -208,7 +208,7 @@ while [ $# -gt 0 ]; do
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --since) [ $# -ge 2 ] || usage; SINCE=$2; shift 2 ;;
         --bound-secs) [ $# -ge 2 ] || usage; BOUND=$2; shift 2 ;;
-        --read-secs) [ $# -ge 2 ] && [[ $2 != --* ]] || usage; PACE_SET=$2; shift 2 ;;
+        --read-secs) [ $# -ge 2 ] && [[ $2 != --* ]] || usage; PACE_SET=${2:-"''"}; shift 2 ;;
         --check) MODE=check; shift ;;
         --stop-extra) MODE=stop; shift ;;
         *) usage ;;
