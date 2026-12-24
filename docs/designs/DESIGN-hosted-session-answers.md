@@ -1,20 +1,32 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   In a session another program hosts, shirabe and koto can't tell a message a
   person sent from one a program sent, and shirabe can't tell that the program is
   able to show the person a question. So a hosted person's typed reply is refused,
   and a question can be refused while they are there.
+decision: |
+  The host states on each message a person sent that a person sent it, with Claude
+  Code's own `origin: {"kind": "human"}`, and koto and shirabe accept a delivered
+  message only with that statement. A launch variable naming the session tells
+  shirabe's guard that the host can show a question. A question that ended without an
+  answer is refused by the host, and neither recorded nor kept by the tools.
+rationale: |
+  The field exists for this and travels with the message, so there is no second file
+  to write, find and clean up. A record keyed by message uuid is specified as the
+  fallback if a measurement shows the field is lost. The variable is needed apart from
+  it, because an agent often has to ask before the person has sent anything.
 upstream: docs/prds/PRD-hosted-session-answers.md
 user_visible_surface: true
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Answers in a session another program hosts
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
