@@ -35,19 +35,23 @@
 #
 # A job passed when it is completed with success at the highest attempt its
 # name has, over every attempt of the run, as pr-checks.sh and board-verdict.sh
-# read them. Two limits, both towards refusing: a job only an earlier attempt
+# read them. Three limits, all towards refusing: a job only an earlier attempt
 # lists (`gate`, cancelled before a re-run expanded it) keeps the check
 # cancelled, and so does a job whose expanded names don't start with its plain
-# one (a matrix job with a `name:` of its own, a reusable workflow's jobs).
+# one (a matrix job with a `name:` of its own, a reusable workflow's jobs), and
+# so does a cancelled run that was re-run after the newer one was created.
 #
 # Runs are ordered by created_at, then id, as pr-checks.sh and coordinate's
 # board-verdict.sh order them. A check's own startedAt can't stand in: a
 # cancelled check can start after the run that replaced it was created. A
-# cancelled run that was re-run after the newer run started, or in the same
-# second, has no settled order, so its check stays. The board differs twice: a
-# later completed run that wasn't skipped replaces a cancelled one there, where
-# this needs the job to have passed in it; and it never looks at
-# run_started_at, so it has no such unsettled re-run.
+# cancelled run that was re-run after the newer run was created, or in the same
+# second, has no settled order, so its check stays, even when the newer run is
+# re-run later still: a re-run of some jobs keeps the others' earlier passes,
+# and a pass from before the cancelled job started says nothing about it. Every
+# job of a run is later than its creation, so that is the time compared. The
+# board differs twice: a later completed run that wasn't skipped replaces a
+# cancelled one there, where this needs the job to have passed in it; and it
+# never looks at run_started_at, so it has no such unsettled re-run.
 #
 # Only a `cancel` entry is ever changed. When the runs or the jobs can't be
 # read, are short of their count, list one twice (another may be missing) or
@@ -127,8 +131,8 @@ ANSWER='def answer($id):
                     and [.created_at, .id] > [$r.created_at, $r.id]
                     and .conclusion != "skipped") ]
          | max_by([.created_at, .id])) as $n
-        | if $n == null or $n.run_started_at < $r.run_started_at
-             or ($n.run_started_at == $r.run_started_at and $r.run_attempt != 1) then {}
+        | if $n == null or $n.created_at < $r.run_started_at
+             or ($n.created_at == $r.run_started_at and $r.run_attempt != 1) then {}
           elif $n.status != "completed" then {pending: $n.run_started_at}
           elif $n.conclusion == "success" then {read: $n.id}
           else {} end

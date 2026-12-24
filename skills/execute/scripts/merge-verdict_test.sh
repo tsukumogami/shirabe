@@ -453,6 +453,21 @@ for a in 1 2; do
         2) expect "row 5 shirabe#2972: a cancelled re-run started in the newer run's second: order unsettled, still fails" "error:execute:ci" ;;
     esac
 done
+# Both runs re-run: run 72's second attempt starts after run 71's, but only
+# another job ran in it, and gate's pass is from before 71's cancelled re-run.
+RERUN=$(wf_run 71 9 pull_request completed cancelled 2026-12-23T06:31:42Z 2026-12-23T06:50:00Z | jq -c '.run_attempt = 2')
+NEW_RERUN=$(wf_run 72 9 pull_request completed success 2026-12-23T06:33:13Z 2026-12-23T07:30:00Z | jq -c '.run_attempt = 2')
+job_case r5-job-old-pass gate gate success lint failure
+fixture checks "$(jq -c 'map(if .name == "lint" then .bucket = "pass" | .startedAt = "2026-12-23T07:30:05Z" else . end)' "$CASE/checks.out")"
+jobs '.jobs += [.jobs[1] | .id = 740 | .run_attempt = 2 | .conclusion = "success"] | .total_count = 3'
+fixture runs "$(printf '%s\n' "$RERUN" "$NEW_RERUN" | jq -sc '{total_count: length, workflow_runs: .}')"
+expect "row 5 a pass older than the cancelled re-run answers nothing, though the newer run was re-run since" "error:execute:ci"
+matrix_case r5-matrix-both-rerun-tie "$(jq -c '.run_started_at = "2026-12-23T06:33:13Z"' <<<"$RERUN")" "$NEW_RERUN"
+expect "row 5 ... nor when the cancelled re-run started in the second the newer run was created" "error:execute:ci"
+matrix_case r5-matrix-both-rerun-going "$RERUN" "$(jq -c '.status = "in_progress" | .conclusion = null | .run_started_at = (now - 30 | todate)' <<<"$NEW_RERUN")"
+expect "row 5 ... nor while the newer run's re-run is still going" "error:execute:ci"
+matrix_case r5-matrix-after-rerun "$RERUN" "$(wf_run 72 9 pull_request completed success 2026-12-23T06:51:00Z)"
+expect "row 5 a run created after the cancelled re-run started answers for it" "mergeable:squash:$HEAD"
 matrix_case r5-matrix-unlisted "$NEW"
 expect "row 5 shirabe#2972: a cancelled run GitHub doesn't list still fails" "error:execute:ci"
 for f in event created_at workflow_id status head_sha; do
