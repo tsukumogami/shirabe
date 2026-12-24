@@ -63,7 +63,15 @@ refuse() {
         named) echo '{"error":"store_mismatch: words that may change","command":"context remove"}' >&2 ;;
         other) printf '%s\n' 'the disk is on fire' 'try koto session resolve s --keep local' >&2; exit 1 ;;
         conflict) echo '{"error":"run resolve_command to choose","code":"session_conflict","applied":false,"resolve_command":"koto session resolve s --keep <local|remote>"}' ;;
-        owed) echo '{"error":"kept here","code":"push_owed","applied":true,"push_command":"koto session flush s"}' ;;
+        # The two shapes koto 0.61.1 builds for push_owed (push_object in its
+        # src/cli/write_contract.rs, with other text in `error`): a push that
+        # can still go through, and one the store refused for good.
+        owed) echo '{"error":"kept here","code":"push_owed","reason":"unreachable","applied":true,"session":"s","state":"x","owed":[{"object":"state_log"}],"push_command":"koto session flush s"}' ;;
+        owed_refused) echo '{"error":"kept here","code":"push_owed","reason":"refused","applied":false,"session":"s","state":"x","owed":[{"object":"template"}],"push_command":null}' ;;
+        # One of the two fields alone, and neither.
+        owed_reason) echo '{"error":"kept here","code":"push_owed","reason":"refused"}' ;;
+        owed_null) echo '{"error":"kept here","code":"push_owed","push_command":null}' ;;
+        owed_bare) echo '{"error":"kept here","code":"push_owed"}' ;;
     esac
     exit 3
 }
@@ -250,6 +258,21 @@ KOTO_STUB_REFUSAL=owed start
 check "owed: --start exits 2" rc_is 2
 [ "$(printed 1)" = "koto session flush $S" ] && pass "owed: the first command pushes what is owed" || fail "owed: the first command is [$(printed 1)]"
 check "owed: it doesn't claim the key is already removed" not said "The key is removed on this host"
+KOTO_STUB_REFUSAL=owed_bare start
+check "owed, no fields: --start exits 2" rc_is 2
+[ "$(printed 1)" = "koto session flush $S" ] && pass "owed, no fields: the first command is still the push" \
+    || fail "owed, no fields: the first command is [$(printed 1)]"
+for form in owed_refused owed_reason owed_null; do
+    KOTO_STUB_REFUSAL=$form start
+    check "$form: --start exits 2" rc_is 2
+    check "$form: no suite started" none_started
+    check "$form: the key is still there" test -f "$T/store/host/$KEY"
+    check "$form: it is named" said "(push_owed)"
+    check "$form: no command is printed, since none can clear it" test "$(printed_count)" = 0
+    check "$form: it says a flush can't clear it" said "A flush can't clear this"
+    check "$form: it says who decides" said "whoever owns the run"
+    check "$form: no session resolve or replace" not grep -qE 'session (resolve|replace)' "$T/err" "$T/out"
+done
 KOTO_STUB_REFUSAL=other start
 check "no named error: --start exits 2" rc_is 2
 check "no named error: koto's own words are passed on" said "the disk is on fire"

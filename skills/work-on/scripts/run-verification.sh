@@ -3586,6 +3586,17 @@ koto_error_name() {
           | strings | select(test("^[a-z][a-z0-9_]*$")) ] | .[0] // empty' 2>/dev/null
 }
 
+# koto_push_refused <koto's output>: koto says the store refused the push for
+# good, so a flush can't clear it: its `push_owed` answer has the reason
+# `refused`, or a `push_command` that is null. An older koto's answer without
+# those fields doesn't count.
+koto_push_refused() {
+    printf '%s' "$1" | jq -Rrse '
+        [ (fromjson? // empty), (split("\n")[] | fromjson? // empty)
+          | select(type == "object" and .code == "push_owed")
+          | .reason == "refused" or (has("push_command") and .push_command == null) ] | any' >/dev/null 2>&1
+}
+
 # say_steps <line>...: the lines on stderr. One that begins with `$ ` is a
 # command, printed alone on its line so it can be run as it stands.
 say_steps() {
@@ -3611,6 +3622,11 @@ stale_record_refused() {
     name=$(koto_error_name "$3")
     [ -n "$name" ] || [ -z "$3" ] || grep -v 'session resolve' <<<"$3" >&2
     echo "run-verification: could not remove the hosted_of_record key of $SESSION, recorded for [$1], not $HEAD_SHA: koto exited $2${name:+ ($name)}. No suite was started. Next:" >&2
+    if [ "$name" = push_owed ] && koto_push_refused "$3"; then
+        say_steps "A flush can't clear this: the run's store refused a change this host still holds, and repeating the start ends here again." \
+            "Leave the session as it is and ask whoever owns the run how it goes on. koto's release notes say to continue in a new session."
+        exit 2
+    fi
     if [ "$name" = push_owed ]; then
         say_steps "1. This host holds a change to the session that the run's store doesn't have yet. $own, push it:" \
             "\$ koto session flush $SESSION" \
