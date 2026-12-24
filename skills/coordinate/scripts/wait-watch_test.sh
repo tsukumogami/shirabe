@@ -338,7 +338,8 @@ fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09
 touch "$WW/ghfail"
 # Each part ends after its fourth read and is judged by the waits between
 # reads, which a slow host only lengthens, and here by far less than the six
-# seconds between a third wait of eight and one of two.
+# seconds between a third wait of eight and one of two. At the ceiling a fifth
+# read may come before the ring; the third gap is judged either way.
 after_calls 4
 UNCAPPED=$(gaps)
 awk -v g="$UNCAPPED" 'BEGIN { n = split(g, a, " "); exit !(n == 3 && a[1] >= 2 && a[2] >= 4 && a[3] >= 8) }' \
@@ -353,7 +354,7 @@ rm -rf "$WW/ghfail" "$SHIRABE_STATE_DIR"
 touch "$WW/gh502"
 WAIT_WATCH_READ_MAX_SECS=2 after_calls 4
 CAPPED=$(gaps)
-awk -v g="$CAPPED" 'BEGIN { n = split(g, a, " "); exit !(n == 3 && a[3] >= 2 && a[3] < 8) }' \
+awk -v g="$CAPPED" 'BEGIN { n = split(g, a, " "); exit !(n >= 3 && a[3] >= 2 && a[3] < 8) }' \
     && ok "  ... up to its ceiling for a server error (gaps of $CAPPED at a 2s ceiling)" || bad "  ... up to its ceiling for a server error" "gaps of $CAPPED"
 rm -rf "$SHIRABE_STATE_DIR"
 after_calls 4
@@ -682,17 +683,19 @@ echo "== the route's values held to their patterns =="
 eq "a repository with a dot component or a number that isn't one is refused before any call" "2 2 pattern 0" "$(cat "$T/pat")"
 
 echo "== a holding added mid-wait =="
+# The re-read comes ten seconds after the start, so the record, taken away and
+# put back from the first slice on, is whole again by then.
 NOPR=$(jq -nc --argjson a "$(holding alpha '{"pull_request": ""}')" '[$a]')
 fresh "$NOPR"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 ( watching; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
-WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 40
+WAIT_WATCH_REREAD_SECS=10 watch --bound-secs 60
 wait
 eq "a pull request linked while the watcher runs is read at the next re-read" "0 cause=checks unit=alpha" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 fresh "$NOPR"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 ( watching; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
-READ=60 WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 40
+READ=60 WAIT_WATCH_REREAD_SECS=10 watch --bound-secs 60
 wait
 eq "  ... at once when none was tracked before, not a paced interval later" "0 cause=checks unit=alpha" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 fresh "$(jq -c '.[0:1]' <<< "$TWO")"
