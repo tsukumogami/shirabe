@@ -375,7 +375,14 @@ rm() {
     case "$last" in */koto/*/"$name") command rm -f "$src" ;; esac
     return 0
 }
-export -f cp rm
+# awk, the same way: the call that filters the archive's lists by the directory
+# $ST/awk-fails names writes nothing and fails.
+awk() {
+    local d
+    if [ -f "$ST/awk-fails" ] && read -r d <"$ST/awk-fails" && [ "${AC_DIR:-}" = "$d" ]; then return 2; fi
+    command awk "$@"
+}
+export -f cp rm awk
 chmod +x "$P2"/*.sh "$B2"/*
 # The event helper's stand-in, where the repository keeps it relative to the
 # pass: each call's arguments, one per line and then `--`, appended to
@@ -1387,6 +1394,16 @@ run_pass
 eq_ "the pass refuses, naming the file" "1|teardown-pass: refused: claude-projects/$ENC/$SID.jsonl doesn't match its source" "$RC|$LAST"
 eq_ "  ... after one copy" 1 "$(ncopies)"
 nothing_removed
+
+echo "== a list of copies that can't be built =="
+for dir in koto/ koto/issue_7/; do
+    setup_run
+    printf '%s\n' "$dir" >"$ST/awk-fails"
+    run_pass
+    eq_ "the pass refuses when the list for $dir fails" "1|teardown-pass: refused: cannot list the copies" "$RC|$LAST"
+    nothing_removed
+    [ ! -e "$ARCHD/MANIFEST.sha256" ] && ok "  ... and no digest vouches for the archive" || bad "  ... and no digest vouches for the archive" "$(ls "$ARCHD")"
+done
 
 echo "== a retry in an archive an earlier pass left =="
 # first_pass: a whole archive, its pass stopped at a destroy niwa refused,

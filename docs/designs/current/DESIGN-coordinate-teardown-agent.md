@@ -329,11 +329,12 @@ out of the coordinator's context.
 > (tsukumogami/shirabe#2999). A difference in a koto session now has the pass
 > copy that session again and compare all of it, three copies in all, before
 > it refuses. Every file the last try copied is removed first; a file only an
-> earlier pass's archive holds stays. A file that differs anywhere else, or a
-> session file gone from its source since its copy, is still refused at once.
-> The archive's `MANIFEST.sha256` goes before the comparison and is written
-> again once every copy has matched, so a refused archive never passes for a
-> whole one: the next pass moves it aside and builds a fresh one.
+> earlier pass's archive holds stays. A file that differs anywhere else is
+> still refused at once. So is a session file found gone from its source when
+> the retry starts, because the archive may hold the only copy. The archive's
+> `MANIFEST.sha256` goes before the comparison and is written again once every
+> copy has matched, so an archive refused there never passes for a whole one:
+> the next pass moves it aside and builds a fresh one.
 
 Exit 0 is `done`; 1 is `refused`, before anything was removed; 2 is
 `incomplete`, naming the step that failed; 3 is `live`, 4 is `kept` and 5 is

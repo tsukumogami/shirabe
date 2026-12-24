@@ -253,11 +253,12 @@ ac_not_under() { AC_DIR="$1/" awk 'index($0, ENVIRON["AC_DIR"]) != 1' "$2"; }
 # can't be hashed.
 ac_match() {
     local rel src h
-    : >"$3"
+    : >"$3" || { AC_WHY="cannot write the MANIFEST"; return 1; }
     while IFS='	' read -r rel src; do
         h=$(ac_sha256 <"$1/$rel") || { AC_WHY="cannot hash $rel"; return 1; }
         [ "$(ac_sha256 <"$src")" = "$h" ] || { AC_WHY="$rel doesn't match its source"; return 2; }
-        printf '%s %s %s\n' "$h" "$(wc -c <"$1/$rel" | tr -d ' ')" "$rel" >>"$3"
+        printf '%s %s %s\n' "$h" "$(wc -c <"$1/$rel" | tr -d ' ')" "$rel" >>"$3" \
+            || { AC_WHY="cannot write the MANIFEST"; return 1; }
     done <"$2"
 }
 
@@ -282,16 +283,18 @@ ac_koto_again() {
     ac_copy_tree "$1" "$2" "$3" "$to"
 }
 
+# Every list and write below is checked: a list cut short would match, and the
+# digest would then vouch for a MANIFEST that leaves files out.
 ac_manifest() {
     local rel src h d try
     rm -f "$1/MANIFEST.sha256" || { AC_WHY="cannot replace the MANIFEST's digest"; return 1; }
-    ac_not_under koto "$2/copies" >"$2/one"
+    ac_not_under koto "$2/copies" >"$2/one" || { AC_WHY="cannot list the copies"; return 1; }
     ac_match "$1" "$2/one" "$1/MANIFEST.new" || return 1
     while IFS= read -r d; do
         [ -n "$d" ] || continue
         try=1
         while :; do
-            ac_under "koto/$(basename "$d")" "$2/copies" >"$2/one"
+            ac_under "koto/$(basename "$d")" "$2/copies" >"$2/one" || { AC_WHY="cannot list the copies"; return 1; }
             ac_match "$1" "$2/one" "$2/matched"
             case $? in
                 0) break ;;
@@ -301,16 +304,17 @@ ac_manifest() {
             try=$((try + 1))
             ac_koto_again "$1" "$2" "$d" || return 1
         done
-        cat "$2/matched" >>"$1/MANIFEST.new"
+        cat "$2/matched" >>"$1/MANIFEST.new" || { AC_WHY="cannot write the MANIFEST"; return 1; }
     done <"$2/koto.dirs"
     # A symbolic link is recorded as `link <sha256 of its text> <path>`, never
     # read through: no file is hashed or copied for it.
     if [ -s "$2/linkrec" ]; then
         while IFS='	' read -r rel src; do
-            printf 'link %s %s\n' "$(printf '%s' "$src" | ac_sha256)" "$rel" >>"$1/MANIFEST.new"
+            printf 'link %s %s\n' "$(printf '%s' "$src" | ac_sha256)" "$rel" >>"$1/MANIFEST.new" \
+                || { AC_WHY="cannot write the MANIFEST"; return 1; }
         done <"$2/linkrec"
     fi
-    mv "$1/MANIFEST.new" "$1/MANIFEST"
+    mv "$1/MANIFEST.new" "$1/MANIFEST" || { AC_WHY="cannot write the MANIFEST"; return 1; }
     # Its digest, recorded once every copy matched: the pass's confirm reads
     # it in place of hashing the archive again.
     h=$(ac_sha256 <"$1/MANIFEST") && printf '%s  MANIFEST\n' "$h" >"$1/MANIFEST.sha256" \
