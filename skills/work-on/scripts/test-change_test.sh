@@ -73,6 +73,17 @@
 #              directory, and record prints the relocate head; a bound
 #              checkout of another repository, or a failed listing, exits 2
 #              and writes nothing
+#   unusual names and changes
+#              a renamed, a deleted and a binary test and one with a space,
+#              quotes, glob characters and a non-ASCII letter in its name:
+#              status holds each by name, and judgments of them count
+#   the programs status starts
+#              as many for 228 edited tests as for 20, with three panels
+#              recorded, when every test is judged and when every one is due
+#   a failing git call
+#              each git call of classify and status failing in turn leaves the
+#              answer whole or undecided; a judgment at a commit off HEAD's
+#              history, or at one that doesn't exist, leaves its test due
 #
 # Usage: bash skills/work-on/scripts/test-change_test.sh
 set -uo pipefail
@@ -992,6 +1003,210 @@ eq "the write was not repeated after the stale read" 1 "$(adds)"
 flaky garble 0 note "$S" --file tests/greet_test.sh --reason "garbled"
 eq "a read-back that runs and differs exits 66" 66 "$RC"
 has "it says the ledger didn't read back as written" "didn't read back as written" "$(cat "$W/err")"
+
+# --- unusual names and changes, through status ---------------------------------------------
+# A renamed, a deleted and a binary test, and one whose name holds a space,
+# quotes, glob characters and a letter outside ASCII: status holds each under
+# its own name, and a judgment of each counts it.
+echo "--- unusual names and changes, through status"
+S=odd
+ODD="tests/it's \"odd\" [a*]é_test.sh"
+git checkout -q main
+git checkout -q -B b-odd
+printf 'one\ntwo\nthree\nfour\n' > "$ODD"
+printf 'one\ntwo\nthree\nfour\nfive\n' > "tests/old name_test.sh"
+printf 'gone\n' > "tests/gone name_test.sh"
+printf 'b\000one' > "tests/bin name_test.sh"
+git add -A && git commit -q -m "test: unusual names"
+rm -rf "${STORE:?}/$S"
+mkdir -p "$STORE/$S"
+git rev-parse HEAD > "$STORE/$S/impl_base"
+cp "$RULES" "$STORE/$S/review_level_rules.tsv"
+run init "$S"
+eq "unusual names: init" 0 "$RC"
+printf 'one\ntwo\nthree\nFOUR\n' > "$ODD"
+git mv "tests/old name_test.sh" "tests/new name_test.sh"
+printf 'one\ntwo\nthree\nfour\nFIVE\n' > "tests/new name_test.sh"
+git rm -q "tests/gone name_test.sh"
+printf 'b\000two' > "tests/bin name_test.sh"
+git add -A && git commit -q -m "test: change each"
+run status "$S"
+eq "unusual names: status holds them" 1 "$RC"
+for t in "$ODD" "tests/new name_test.sh" "tests/gone name_test.sh" "tests/bin name_test.sh"; do
+    has "unusual names: [$t] is held under its own name" "held: $t due: no panel has judged it" "$OUT"
+done
+eq "unusual names: nothing else is held" 4 "$(printf '%s\n' "$OUT" | grep -c '^held: ')"
+judge "$S" "$R" "$ODD"
+judge "$S" "$R" "tests/new name_test.sh"
+judge "$S" "$R" "tests/gone name_test.sh" deleted
+run status "$S"
+eq "unusual names: with one left unjudged status holds" 1 "$RC"
+eq "unusual names: one is held" 1 "$(printf '%s\n' "$OUT" | grep -c '^held: ')"
+has "unusual names: it is the unjudged one" "held: tests/bin name_test.sh due for scrutiny" "$OUT"
+judge "$S" "$R" "tests/bin name_test.sh"
+run status "$S"
+eq "unusual names: every one judged, status counts" 0 "$RC"
+
+# --- the programs status starts ----------------------------------------------------------
+echo "--- the programs status starts don't grow with the tests edited"
+# One stand-in per program the scripts could run, each logging its name and
+# running the real one. The count is of programs, never of seconds, so a busy
+# host can't change it. A stand-in uses the shell's own echo and the real
+# program's full path, never a bare name, which could be a stand-in again. The
+# koto one drops the stand-ins from PATH: what the suite's own koto runs (some
+# programs per session it lists) isn't status's doing.
+COUNT_BIN="$W/countbin"
+mkdir -p "$COUNT_BIN"
+export PROGRAMS_LOG="$W/programs" PLAIN_PATH="$PATH"
+for prog in awk basename bash cat chmod cksum cmp comm cp cut date diff dirname env expr find git grep \
+    head hostname id join jq koto ln ls mkdir mktemp mv nl od paste printf ps readlink rm rmdir sed seq \
+    sh sha256sum shasum sleep sort stat tail tee test touch tr uname uniq wc xargs; do
+    real=$(PATH="$BIN:$PATH" type -P "$prog") || continue
+    plain=""
+    [ "$prog" != koto ] || plain='PATH="$PLAIN_PATH" '
+    printf '#!/bin/sh\necho %s >> "$PROGRAMS_LOG"\n%sexec "%s" "$@"\n' "$prog" "$plain" "$real" > "$COUNT_BIN/$prog"
+    chmod +x "$COUNT_BIN/$prog"
+done
+# counted_run <args>: run test-change.sh with every program it starts logged;
+# STARTED is how many there were.
+STARTED=0
+counted_run() {
+    : > "$PROGRAMS_LOG"
+    OUT=$(cd "$R" && PATH="$COUNT_BIN:$BIN:$PATH" bash "$SCRIPT" "$@" 2>"$W/err")
+    RC=$?
+    STARTED=$(wc -l < "$PROGRAMS_LOG" | tr -d ' ')
+}
+# many <session> <n>: a unit that edits <n> tests in a first commit, all of
+# them also in its red's record at another blob, with three panels that each
+# judged every test at that commit.
+many() {
+    local s="$1" n="$2" i
+    git checkout -q main
+    git checkout -q -B "b-$s"
+    mkdir -p tests/many
+    i=0
+    while [ "$i" -lt "$n" ]; do
+        i=$((i + 1))
+        printf 'case %s\nsecond\n' "$i" > "tests/many/t${i}_test.sh"
+    done
+    git add -A && git commit -q -m "test: $n tests"
+    rm -rf "${STORE:?}/$s"
+    mkdir -p "$STORE/$s"
+    git rev-parse HEAD > "$STORE/$s/impl_base"
+    cp "$RULES" "$STORE/$s/review_level_rules.tsv"
+    run init "$s"
+    [ "$RC" = 0 ] || bad "$s: init" "exit $RC: $OUT $(cat "$W/err")"
+    edit_many "$n" once
+    git ls-tree -r HEAD tests/many | tr '\t' ' ' | jq -R 'split(" ") | {item: .[3], content: .[2]}' \
+        | jq -s --arg h "$(git rev-parse HEAD)" '
+            . as $t
+            | reduce ("scrutiny", "review", "qa") as $p ({};
+                .seats["\($p)/seat"] = {verdict: "pass", run: "run-\($p)"}
+                | .history = ((.history // []) + [{panel: $p, decisions: [{seat: "seat", run: "run-\($p)", decision: "full"}]}])
+                | .runs["run-\($p)"] = {recorded: true, panel: $p}
+                | .judgments[$p] = [$t[] | . + {judgment: "corrects", by: "seat", run: "run-\($p)", judged_at: $h}])' \
+        > "$STORE/$s/verdict_ledger.json"
+    git ls-tree -r HEAD tests/many | tr '\t' ' ' \
+        | jq -R 'split(" ") | {path: .[3], blob: "0000000000000000000000000000000000000000"}' \
+        | jq -s '{red: {tests: ., harness: []}}' > "$STORE/$s/red_first.json"
+}
+# edit_many <n> <word>: every test's second line replaced, committed.
+edit_many() {
+    local i=0
+    while [ "$i" -lt "$1" ]; do
+        i=$((i + 1))
+        printf 'case %s\n%s\n' "$i" "$2" > "tests/many/t${i}_test.sh"
+    done
+    git commit -q -am "test: edit $1 tests $2"
+}
+for n in 20 228; do
+    many "many$n" "$n"
+    counted_run status "many$n"
+    eq "$n edited tests, three panels judged each: status exits 0" 0 "$RC"
+    eval "JUDGED_$n=$STARTED"
+    edit_many "$n" twice
+    counted_run status "many$n"
+    eq "$n tests edited again: status exits 1" 1 "$RC"
+    eq "$n tests edited again: each is held for the three panels" "$((n * 3))" "$(printf '%s\n' "$OUT" | grep -c '^held: tests/many/.* due for ')"
+    eval "DUE_$n=$STARTED"
+done
+[ "$JUDGED_20" -gt 0 ] && ok "the programs were counted ($JUDGED_20 with every test judged, $DUE_20 with every test due)" \
+    || bad "the programs were counted" "none logged"
+eq "every test judged: 228 edited tests start as many programs as 20" "$JUDGED_20" "$JUDGED_228"
+eq "every test due: 228 edited tests start as many programs as 20" "$DUE_20" "$DUE_228"
+
+# --- a git call that fails ---------------------------------------------------------------
+echo "--- a git call that fails never counts, drops or relabels a test"
+# A git stand-in that fails its GIT_FAIL_AT-th call, for each call in turn.
+# Whichever call it is, the answer is the full one, one that holds at least as
+# much, or no answer (exit 2 or 66). The stand-in counts the log's lines with
+# the shell's own read, so it starts nothing but the real git.
+FAIL_BIN="$W/failbin"
+mkdir -p "$FAIL_BIN"
+export GIT_CALLS="$W/gitcalls"
+REAL_GIT=$(type -P git)
+cat > "$FAIL_BIN/git" <<SHIM
+#!/bin/sh
+echo "\$*" >> "\$GIT_CALLS"
+n=0
+while read -r _; do n=\$((n + 1)); done < "\$GIT_CALLS"
+[ "\$n" != "\$GIT_FAIL_AT" ] || exit 128
+exec "$REAL_GIT" "\$@"
+SHIM
+chmod +x "$FAIL_BIN/git"
+# failing_run <k> <args>: run test-change.sh with its k-th git call failing.
+failing_run() {
+    local k="$1"
+    shift
+    : > "$GIT_CALLS"
+    OUT=$(cd "$R" && GIT_FAIL_AT="$k" PATH="$FAIL_BIN:$BIN:$PATH" bash "$SCRIPT" "$@" 2>"$W/err")
+    RC=$?
+}
+# every_git_call <name> <args>: the sweep, against the answer with no failure.
+every_git_call() {
+    local name="$1" k=0 total good good_rc line wrong="" undecided=0
+    shift
+    failing_run 0 "$@"
+    good=$OUT good_rc=$RC
+    total=$(wc -l < "$GIT_CALLS" | tr -d ' ')
+    while [ "$k" -lt "$total" ]; do
+        k=$((k + 1))
+        failing_run "$k" "$@"
+        case "$RC" in
+            2|66) undecided=$((undecided + 1)); continue ;;
+            "$good_rc") ;;
+            *) wrong="$wrong; call $k ($(sed -n "${k}p" "$GIT_CALLS")) exits $RC"; continue ;;
+        esac
+        while IFS= read -r line; do
+            grep -qxF -- "$line" <<< "$OUT" \
+                || wrong="$wrong; call $k ($(sed -n "${k}p" "$GIT_CALLS")) lost [$line]"
+        done <<< "$(printf '%s\n' "$good" | grep -v '^::koto-finding::')"
+    done
+    [ "$total" -gt 0 ] && [ "$undecided" -gt 0 ] || wrong="$wrong; $total calls, $undecided undecided"
+    [ -z "$wrong" ] && ok "$name: none of its $total git calls, failing, changes the answer" \
+        || bad "$name: a failing git call" "${wrong#; }"
+}
+S=gitfail
+start "$S"
+git checkout -q -B gitfail-side
+git commit -q --allow-empty -m "chore: a commit off the branch"
+SIDE=$(git rev-parse HEAD)
+git checkout -q "b-$S"
+sed -i.bak 's/Hello, World!/Hello, World/' tests/greet_test.sh && rm -f tests/greet_test.sh.bak
+git rm -q tests/other_test.sh
+printf '#!/bin/sh\n[ 1 -eq 1 ]\n' > tests/new_test.sh
+git add -A && git commit -q -m "test: edit, delete and add"
+every_git_call "classify" classify "$S"
+judge "$S" "$R" tests/greet_test.sh
+judge "$S" "$R" tests/other_test.sh deleted
+every_git_call "status, every test judged" status "$S"
+jq --arg s "$SIDE" '.judgments.scrutiny[0].judged_at = $s | .judgments.scrutiny[1].judged_at = "0123456789012345678901234567890123456789"' \
+    "$STORE/$S/verdict_ledger.json" > "$W/side.ledger" && mv "$W/side.ledger" "$STORE/$S/verdict_ledger.json"
+run status "$S"
+eq "judged at a commit off HEAD's history, and at one that doesn't exist: status exits 1" 1 "$RC"
+has "a judgment off HEAD's history leaves the test due" "held: tests/greet_test.sh due for scrutiny" "$OUT"
+has "a judgment at a commit that doesn't exist leaves the test due" "held: tests/other_test.sh due for scrutiny" "$OUT"
+every_git_call "status, two tests due" status "$S"
 
 echo
 echo "test-change: $PASS passed, $FAIL failed"

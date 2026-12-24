@@ -705,6 +705,30 @@ pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
     }
 }
 
+/// The name and session id of every session `koto session list` prints one
+/// for. A session held only on another machine is listed with no id, so it
+/// is left out.
+pub fn session_ids() -> Result<Vec<(String, String)>, Refused> {
+    let list = ["session", "list"];
+    let rows = run(&list)?;
+    let Some(rows) = rows.as_array() else {
+        return Err(Refused {
+            code: "koto_output".into(),
+            field: None,
+            check: None,
+            error: format!(
+                "{} printed something that is not a list",
+                command_line(&list)
+            ),
+        });
+    };
+    let of = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
+    Ok(rows
+        .iter()
+        .filter_map(|row| Some((of(row, "id")?, of(row, "session_id")?)))
+        .collect())
+}
+
 /// The runs before and after `session` in its succession chain (`koto
 /// session chain --json`), nearest last in the first list and nearest first
 /// in the second. `Ok(None)` only when this koto has no `session chain`
