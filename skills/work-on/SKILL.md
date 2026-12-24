@@ -158,8 +158,8 @@ The gate runs as follows:
 
 Outcomes:
 
-- **Passed** — every selected command ran and passed. The workflow advances to
-  `pass_counting` (see **Fixes Start Red**), then finalization.
+- **Passed** — every selected command passed, was carried or was skipped. The
+  workflow advances to `pass_counting` (see **Fixes Start Red**), then finalization.
 - **Failed** — a command ran and did not pass. The workflow returns to implementation to
   fix the failure; a failing verification never advances toward a clean finalization.
   When the failure is a flake rather than the change, the agent submits
@@ -172,7 +172,7 @@ Outcomes:
   timed-out hold's `rerun`; a third request is refused, and verification's message
   names the ways out: a real fix (a new head) or `implementation_status: blocked`.
   The PR body's Verification section then carries one re-run line per archived
-  attempt, ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed.``,
+  attempt, ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].``,
   and `pr_creation`'s `verification_rerun_recorded` gate
   (`check-pr-output.sh --rerun-record`) refuses a body without it (see **Pull
   Request Text**).
@@ -466,12 +466,13 @@ A run that re-ran verification at the same head says so under either setting. It
 Verification section has one re-run line for each attempt in `verification_attempts`:
 
 ```text
-Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 The head is 7 or more of its hex characters; each failed or timed-out command id and
 the reason sit in code spans; the line ends with what the next attempt showed
-(`passed`, `failed` or `timed out`), and holds no path and no log excerpt.
+(`passed`, `failed` or `timed out`), names each command a passing attempt skipped
+as `` `<id>` skipped ``, and holds no path and no log excerpt.
 `pr_creation`'s `verification_rerun_recorded` gate runs
 `check-pr-output.sh --rerun-record --session <session>` and refuses a body that
 leaves a line out, puts an id or the reason outside a code span, or holds an absolute

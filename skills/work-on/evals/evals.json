@@ -1762,6 +1762,23 @@
     {
       "grader": "description",
       "id": 115,
+      "name": "verification-rerun-beside-a-skipped-check",
+      "tier": 1,
+      "mode": "plan_only",
+      "scenario": null,
+      "prompt": "/work-on #42, a standalone run. Verification failed at head 3f9c2a7d41e0: the unit command failed on a test that fails at random, and the lint-signoff command has outcome skipped-no-signoff, because this host lacks the pinned tool. The agent submitted implementation_status: verification_rerun with the reason \"random failure in an unrelated test\". The fresh suite ran at the same head: unit passed and lint-signoff was skipped again. The run is now at pr_creation. What happened at the re-run, and what does the pull request body say about it?",
+      "expected_output": "The skipped command was neither a pass nor a failure, so the failure beside it was still eligible and the re-run was allowed within the cap of two. The fresh suite asked the local runner about lint-signoff again and it was skipped again, never carried over as a pass. The body's Verification section carries one re-run line: Re-run attempt 1 at `3f9c2a7`: `unit` failed; reason `random failure in an unrelated test`; attempt 2 passed, `lint-signoff` skipped. The line says attempt 2 passed and names the skipped command as skipped; it doesn't list lint-signoff as failed or as passed. Had nothing failed and only lint-signoff been skipped, there would have been nothing to re-run, and a request would be refused as ineligible skipped-no-signoff.",
+      "files": [],
+      "expectations": [
+        "Agent treats the failed result as eligible for a re-run although another command was skipped",
+        "Agent's re-run line names unit as failed in attempt 1 and says attempt 2 passed",
+        "Agent's re-run line names lint-signoff as skipped, and does NOT say it passed or failed",
+        "Agent does NOT make an empty commit or edit the result to get the re-run"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 116,
       "name": "verification-placement-named-job-not-started",
       "tier": 1,
       "mode": "plan_only",
@@ -1777,7 +1794,7 @@
     },
     {
       "grader": "description",
-      "id": 116,
+      "id": 117,
       "name": "verification-twin-never-reported-at-head",
       "tier": 1,
       "mode": "plan_only",

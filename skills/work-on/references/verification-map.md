@@ -647,7 +647,10 @@ Eligible means a failed command, a command stopped at its timeout or one that ti
 out inside itself, a stop at the run's total budget that left no command unstarted, or
 a failed command beside a timed-out one, with no runaway or not-started command. A
 runaway, a command that could not start, a budget stop that left commands unstarted, a
-pass and every other status are not.
+pass and every other status are not. A command skipped as `skipped-no-signoff` counts
+neither way: beside a failure or a timeout the result is as eligible as without it, and
+the fresh suite asks the local runner about it again. A result in which nothing failed or
+timed out and something was skipped is `ineligible skipped-no-signoff`.
 
 Archiving appends one line to the `verification_attempts` context key, a JSON Lines
 ledger, then moves `result.json` and `run.json` into `attempts/<n>/` next to that
@@ -713,7 +716,7 @@ Each ledger line becomes one re-run line in the PR body's Verification section (
 or `###` heading named Verification):
 
 ```text
-Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 The head is 7 or more of its hex characters. The ids are the attempt's `commands`
@@ -726,8 +729,10 @@ The next attempt's result, the line's last part, comes from the ledger line for 
 n+1 at the same head and merge-base. For the last archived attempt there, it comes from
 `verification_results.json` when its head and merge-base match and its logs are not the
 archived attempt's own. It reads `passed` when the status is `done` and every command
-exited 0, `timed out` when a command timed out, and `failed` otherwise. When neither
-source holds, the line needs only the ids and the reason.
+that wasn't skipped exited 0, `timed out` when a command timed out, and `failed`
+otherwise. After `passed`, the line names each command whose `outcome` in that result is
+`skipped-no-signoff`, as `` `<id>` skipped ``, so a check that didn't run never reads as
+one that passed. When neither source holds, the line needs only the ids and the reason.
 
 `check-pr-output.sh --rerun-record --session <session>` is the check, and
 `pr_creation`'s `verification_rerun_recorded` gate runs it. It reads the ledger first:
