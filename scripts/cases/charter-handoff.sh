@@ -29,7 +29,9 @@
 #             and nothing after the clear. What /charter passes must be what
 #             /vision takes as given, with no argument /vision doesn't name.
 #             Both must keep the VISION at one path, and /charter's `has-work`
-#             must find the work /vision's own scope write leaves.
+#             must find the work /vision's own scope write leaves. Three of
+#             these are stated in a sentence, not a command, so the sentence is
+#             matched: reword one and its pattern here changes with it.
 #
 # Only the text that states the command is read, never every mention of a key
 # or flag, so prose that names one doesn't stand in for the command.
@@ -142,7 +144,7 @@ run() {
                 # A list of children: this case's child must be one of them.
                 case "|${word//[<>]/}|" in
                     *"|$CHILD|"*) word=$CHILD ;;
-                    *) die "$word offers neither $CHILD nor fresh-chain|revise, in: $1" ;;
+                    *) die "$word offers neither $CHILD nor $RATIONALES, in: $1" ;;
                 esac
                 ;;
             *"<topic>"*) word=${word//<topic>/$TOPIC} ;;
@@ -270,6 +272,7 @@ check_strategy_arguments() {
 # ------------------------------------------------------------------- /vision
 
 DISPATCH_SHAPES=references/fixes/sub-agent-dispatch.md
+VISION_SCOPE=skills/vision/references/phases/phase-1-scope.md
 
 # phrase <file> <start regex> <end regex> <sed regex>: the one group of the
 # regex in that section's prose, whose lines are joined first.
@@ -303,6 +306,10 @@ check_note_fields() {
     only "the prompt suppression the note records" "$CHARTER_RESUME" \
         "$(section "$CHARTER_RESUME" '^## Status-Aware Re-Entry Suppression' '^## ' | spans | grep -E '^[a-z_]+: (true|false)$')"
     suppress=$ONLY
+    only "the prompt suppression a child reads" "$DISPATCH_SHAPES" \
+        "$(sed -n 's/^\([a-z_]*: [a-z]*\) *# skip the re-entry prompt$/\1/p' "$ROOT/$DISPATCH_SHAPES")"
+    [ "$ONLY" = "$suppress" ] && ok "/charter and /vision's dispatch reference agree on $suppress" \
+        || bad "/charter sets $suppress ($CHARTER_RESUME), and /vision's dispatch reference reads $ONLY ($DISPATCH_SHAPES)"
     for field in "${suppress%%:*}=${suppress##*: }" "rationale=$RATIONALE"; do
         grep -qxF "$field" <<<"$note" && grep -qxF "${field%%=*}" <<<"$reads" \
             && ok "/vision reads $field, as /charter sets it" \
@@ -310,25 +317,52 @@ check_note_fields() {
     done
 }
 
+# check_resume_row: /vision looks for the note before any row that could ask
+# about an existing VISION, with the command NOTE_READ holds.
+check_resume_row() {
+    only "the first row of its Resume Logic" "$CHILD_SKILL" \
+        "$(section "$CHILD_SKILL" '^### Resume Logic' '^### ' | awk '/^```/ { fence = !fence; next } fence { print; exit }')"
+    [ "${ONLY%% prints *}" = "${NOTE_READ#*\" }" ] && ok "/vision's Resume Logic starts with [${ONLY%% prints *}]" \
+        || bad "/vision's Resume Logic ($CHILD_SKILL) should start with [${NOTE_READ#*\" }], and starts with [$ONLY]"
+}
+
+# invocations: every /vision command line in /charter's files, in a code span
+# or a fenced block. A bare `/vision` is only the skill's name.
+invocations() {
+    local file
+    for file in "$ROOT"/skills/charter/SKILL.md "$ROOT"/skills/charter/references/phases/*.md; do
+        spans <"$file" | grep '^/vision '
+        awk '/^[ \t]*```/ { fence = !fence; next } fence && $1 == "/vision" { $1 = $1; print }' "$file"
+    done
+}
+
 # check_topic_argument: the topic is the whole of what /charter passes.
 check_topic_argument() {
-    local takes given args arg
-    only "the topic it takes as given" "$CHILD_SKILL" \
+    local takes given args arg called call
+    only "the topic it takes as given (\"the author's topic: a ... used as given\")" "$CHILD_SKILL" \
         "$(phrase "$CHILD_SKILL" '^### Input Modes' '^### ' "the author's topic: a \([a-z]*\) used as given")"
     takes=$ONLY
-    only "what the /vision invocation passes" "$CHAIN" \
+    only "what the /vision invocation passes (\"The invocation passes ONLY the ...\")" "$CHAIN" \
         "$(phrase "$CHAIN" '^## /vision Invocation Rule' '^## ' 'The invocation passes ONLY the \([a-z -]*\)\.')"
     given=$ONLY
-    only "what a resumed /vision gets" "$CHARTER_RESUME" \
+    only "what a resumed /vision gets (\"passing the ... and letting\")" "$CHARTER_RESUME" \
         "$(phrase "$CHARTER_RESUME" '^## Row [0-9.]* .*/vision' '^## ' 'passing the \([a-z -]*\) and letting')"
     [ "$ONLY" = "$given" ] && [ "${given##* }" = "$takes" ] \
         && ok "/charter passes /vision the $given alone, and /vision takes a $takes as given" \
         || bad "/charter passes the $given ($CHAIN) or the $ONLY ($CHARTER_RESUME), and /vision takes a $takes as given ($CHILD_SKILL)"
+    # A command line anywhere in /charter's files passes the topic alone too.
+    called=$(invocations | sort -u)
+    while IFS= read -r call; do
+        case "$(sed -E 's/ --[a-z-]+([ =]<[^>]*>)?//g' <<<"$call")" in
+            ""|"/vision <topic>") ;;
+            *) bad "/charter's [$call] passes /vision more or other than <topic>" ;;
+        esac
+    done <<<"$called"
     # An argument added beside the sentence above, as a flag or in a /vision
     # line, has to be one /vision's own file names.
     args=$({ section "$CHAIN" '^## /vision Invocation Rule' '^## '
              section "$CHARTER_RESUME" '^## Row [0-9.]* .*/vision' '^## '; } \
-        | spans | grep -E '^(/vision |--)' | grep -oE -- '--[a-z-]+' | sort -u)
+        | spans | grep '^--' | cat - <(printf '%s\n' "$called") | grep -oE -- '--[a-z-]+' | sort -u)
     for arg in $args; do
         spans <"$ROOT/$CHILD_SKILL" | grep -E -- "(^| )$arg([ =]|\$)" >/dev/null \
             || bad "/charter passes /vision $arg, which $CHILD_SKILL doesn't name"
@@ -360,6 +394,10 @@ check_has_work() {
     only "the command that writes a key" "$CHILD_SKILL" \
         "$(spans <"$ROOT/$CHILD_SKILL" | grep '^koto context add .* <key>$')"
     write=${ONLY/<key>/$key}
+    only "the command that writes its key" "$VISION_SCOPE" \
+        "$(spans <"$ROOT/$VISION_SCOPE" | grep '^koto context add ')"
+    [ "$ONLY" = "$write" ] && ok "/vision's Phase 1 runs [$write]" \
+        || bad "/vision's Phase 1 runs [$ONLY] ($VISION_SCOPE), and its key table gives [$write] ($CHILD_SKILL)"
     run "$has"
     [ "$RC" -eq 1 ] || bad "/charter's [$has] ($CHARTER_RESUME) should exit 1 before /vision has work: $(why)"
     run "$write" <<<"written by the case"
@@ -380,6 +418,7 @@ expect_adopted() {
 check_vision_arguments() {
     local open
     check_note_fields
+    check_resume_row
     # Every other rationale /charter offers has to come through too.
     while [ "$RATIONALE" != "${RATIONALES##*|}" ]; do
         RATIONALE=${RATIONALES#*"$RATIONALE|"}; RATIONALE=${RATIONALE%%|*}
