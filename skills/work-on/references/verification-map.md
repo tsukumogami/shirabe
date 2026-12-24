@@ -898,13 +898,11 @@ for the current head. A settled result is also recorded in koto context as
 | 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one | `verification_go` there |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` with no earlier attempt that last ran it without passing | none |
-| 1 | a check failed (`outcome: failed`), including a stop at its limit with a failure before it | `verification/command-failed` |
-| 1 | a skipped check failed when last run at this head and merge-base, and the hosted-of-record route is closed | `verification/command-failed` |
+| 1 | a check failed (`outcome: failed`), including a stop at its limit with a failure before it; or a skipped check failed when last run at this head and merge-base, and the hosted-of-record route is closed | `verification/command-failed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |
 | 3 | a map that does not parse | `verification/bad-map` |
 | 4 | a selected command is `unattended: false`; nothing was started | `verification/needs-person` |
-| 4 | a command ran past its `timeout_secs` and was killed, or timed out inside itself, and the hosted-of-record route is closed | `verification/timed-out` |
-| 4 | a skipped check timed out when last run at this head and merge-base, and the hosted-of-record route is closed | `verification/timed-out` |
+| 4 | a command ran past its `timeout_secs` and was killed, or timed out inside itself, now or when last run at this head and merge-base before this attempt skipped it, and the hosted-of-record route is closed | `verification/timed-out` |
 | 4 | a command's process group grew past `max_procs` and was killed | `verification/runaway` |
 | 4 | a command's `run[0]` is not an executable program | `verification/not-started` |
 | 4 | tracked files had uncommitted changes | `verification/dirty-tree` |
