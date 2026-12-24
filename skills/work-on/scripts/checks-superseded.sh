@@ -28,13 +28,14 @@
 # Runs are ordered by created_at, then id, as pr-checks.sh and coordinate's
 # board-verdict.sh order them. A check's own startedAt can't stand in: a
 # cancelled check can start after the run that replaced it was created. A
-# cancelled run that was re-run after the newer run started has no settled
-# order, so its check stays.
+# cancelled run that was re-run after the newer run started, or in the same
+# second, has no settled order, so its check stays.
 #
 # Only a `cancel` entry is ever changed. When the runs can't be read, are
-# short of their count, or lack a field the rule needs, or the check's run
-# isn't among them, the cancelled check stays, with a line on stderr for a
-# failed read: the caller then refuses, as it would for a real failure.
+# short of their count, list a run twice (another may be missing) or lack a
+# field the rule needs, or the check's run isn't among them or is another
+# repository's, the cancelled check stays, with a line on stderr for a failed
+# read: the caller then refuses, as it would for a real failure.
 #
 # Exit codes: 0 the list is on stdout; 1 the input isn't a list of checks;
 # 2 usage.
@@ -61,9 +62,11 @@ done
 CHECKS=$(jq -c -f "$HERE/checks-superseded.jq") || exit 1
 [ -n "$CHECKS" ] || exit 1
 
-# The id of the run a check links to, or null.
-RUN_ID='def run_id: [ (.link // "") | strings | capture("/actions/runs/(?<id>[0-9]+)(/|$)") | .id | tonumber ][0];'
-if ! jq -e "$RUN_ID"' any(.[]; .bucket == "cancel" and run_id != null)' >/dev/null <<<"$CHECKS"; then
+# The id of the run of $repo a check links to, or null.
+RUN_ID='def run_id: [ (.link // "") | strings
+    | capture("^https?://[^/]+/(?<repo>[^/]+/[^/]+)/actions/runs/(?<id>[0-9]+)(/|$)")
+    | select((.repo | ascii_downcase) == ($repo | ascii_downcase)) | .id | tonumber ][0];'
+if ! jq -e --arg repo "$REPO" "$RUN_ID"' any(.[]; .bucket == "cancel" and run_id != null)' >/dev/null <<<"$CHECKS"; then
     printf '%s\n' "$CHECKS"
     exit 0
 fi
@@ -83,12 +86,13 @@ jq -sc --arg h "$HEAD" '
     (.[0].total_count) as $t | [ .[].workflow_runs[]? ] as $all
     | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) runs of \($t)")
       elif any($all[]; (.id | type) != "number" or (.workflow_id | type) != "number"
-                       or any(.status, .event, .created_at, .run_started_at; type != "string"))
+                       or any(.status, .event, .created_at, .run_started_at, .head_sha; type != "string"))
       then error("a run outside its pattern")
+      elif ($all | map(.id) | unique | length) != $t then error("a run listed twice")
       else [ $all[] | select(.head_sha == $h) ] end' "$TMPD/raw" >"$TMPD/runs" 2>"$TMPD/err" \
     || keep "the runs at $HEAD could not be read: $(head -n 1 "$TMPD/err")"
 
-jq -c --slurpfile runs "$TMPD/runs" "$RUN_ID"'
+jq -c --arg repo "$REPO" --slurpfile runs "$TMPD/runs" "$RUN_ID"'
     # What the newest later run says of a cancelled check of run $id:
     # "passed", {pending: <its start>} or "none".
     def answer($id):
@@ -99,7 +103,8 @@ jq -c --slurpfile runs "$TMPD/runs" "$RUN_ID"'
                         and [.created_at, .id] > [$r.created_at, $r.id]
                         and .conclusion != "skipped") ]
              | max_by([.created_at, .id])) as $n
-            | if $n == null or $n.run_started_at < $r.run_started_at then "none"
+            | if $n == null or $n.run_started_at < $r.run_started_at
+                 or ($n.run_started_at == $r.run_started_at and $r.run_attempt != 1) then "none"
               elif $n.status != "completed" then {pending: $n.run_started_at}
               elif $n.conclusion == "success" then "passed"
               else "none" end

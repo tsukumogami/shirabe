@@ -354,10 +354,24 @@ matrix_case r5-matrix-head "$OLD" "$(wf_run 72 9 pull_request completed success 
 expect "row 5 shirabe#2972: a newer run at another head answers nothing" "error:execute:ci"
 matrix_case r5-matrix-rerun "$(wf_run 71 9 pull_request completed cancelled 2026-12-23T06:31:42Z 2026-12-23T13:19:13Z)" "$NEW"
 expect "row 5 shirabe#2972: a cancelled run re-run after the newer one started: order unsettled, still fails" "error:execute:ci"
+for a in 1 2; do
+    matrix_case "r5-matrix-tie-$a" "$(jq -c --argjson a "$a" '.run_attempt = $a' <<<"$(wf_run 71 9 pull_request completed cancelled 2026-12-23T06:31:42Z 2026-12-23T06:33:13Z)")" "$NEW"
+    case "$a" in
+        1) expect "row 5 shirabe#2972: two first attempts started in one second: the later run answers" "mergeable:squash:$HEAD" ;;
+        2) expect "row 5 shirabe#2972: a cancelled re-run started in the newer run's second: order unsettled, still fails" "error:execute:ci" ;;
+    esac
+done
 matrix_case r5-matrix-unlisted "$NEW"
 expect "row 5 shirabe#2972: a cancelled run GitHub doesn't list still fails" "error:execute:ci"
 matrix_case r5-matrix-no-event "$OLD" "$(jq -c 'del(.event)' <<<"$NEW")"
 expect "row 5 shirabe#2972: a run without its event can't be keyed: still fails" "error:execute:ci"
+matrix_case r5-matrix-no-head "$OLD" "$NEW" "$(wf_run 73 9 pull_request completed failure 2026-12-23T06:40:00Z | jq -c '.head_sha = null')"
+expect "row 5 shirabe#2972: a newest run without its head isn't passed over: still fails" "error:execute:ci"
+matrix_case r5-matrix-twice "$OLD" "$NEW" "$NEW"
+expect "row 5 shirabe#2972: a run listed twice may hide another: still fails" "error:execute:ci"
+matrix_case r5-matrix-other-repo "$OLD" "$NEW"
+fixture checks "$(jq -c 'map(if .name == "gate" then .link |= sub("/o/r/"; "/o/other/") else . end)' "$CASE/checks.out")"
+expect "row 5 shirabe#2972: a cancelled check linking another repository's run still fails" "error:execute:ci"
 matrix_case r5-matrix-short "$OLD" "$NEW"
 fixture runs "$(jq -c '.total_count = 3' "$CASE/runs.out")"
 expect "row 5 shirabe#2972: a runs listing short of its count settles nothing" "error:execute:ci"
