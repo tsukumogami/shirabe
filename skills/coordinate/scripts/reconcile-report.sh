@@ -695,8 +695,6 @@ def changes_of($written):
   + (if $in.grant_first_notice == true then {grant_first_notice: $grant_first_line} else {} end)
   # What a takeover set aside and nobody has settled.
   + ([$in.set_aside[]? | strings] | if length == 0 then {} else {set_aside: .} end)
-  # The inferred rule rows no person has reviewed, each until a confirm,
-  # change or retire marks it. None, no key, so the report reads as before.
   # The parent, as the start read found it. None, no key.
   + ($in.parent // null
      | if type == "object" and (.line | type) == "string" and .line != ""
@@ -706,6 +704,8 @@ def changes_of($written):
   + ([$in.parent_words[]? | select(type == "object" and (.standing | type) == "string" and (.standing | test("^s[1-9][0-9]*$")))
       | {standing, on: (.on // "" | tostring), what: (.what // "" | tostring), source: (.source // "" | tostring), set: (.set // "" | tostring)}]
      | if length == 0 then {} else {parent_words: .} end)
+  # The inferred rule rows no person has reviewed, each until a confirm,
+  # change or retire marks it. None, no key, so the report reads as before.
   + ([$in.inferred_review[]? | select(type == "object" and (.standing | type) == "string" and (.standing | test("^s[1-9][0-9]*$")))
       | {standing, what: (.what // "" | tostring), rule_kind: (.rule_kind // "standing" | tostring)}]
      | if length == 0 then {} else {inferred_review: .} end)
