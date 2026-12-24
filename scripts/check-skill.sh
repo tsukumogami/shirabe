@@ -191,13 +191,14 @@
 #
 # Environment:
 #   CHECK_SKILL_JOBS   How many of the skill's suites, and then of its script
-#                      cases, run at once, 1 to 99. 1 runs them one after
-#                      another. Anything else is a usage error (exit 2). Unset
-#                      or empty, the host decides (default_jobs): half its
-#                      processors, no fewer than 4 and no more than 14, and
-#                      then no more than one per GiB of memory available
-#                      (on macOS, of all its memory). The
-#                      run says the number and what it came from.
+#                      cases, run at once, 1 to 99: one number for both. 1
+#                      runs them one after another. Anything else is a usage
+#                      error (exit 2). Unset or empty, the host decides
+#                      (default_jobs): half its processors, no fewer than 4
+#                      for suites and 1 for script cases, no more than 14, and
+#                      then no more than one per GiB of memory available (on
+#                      macOS, of all its memory). The run says both numbers
+#                      and what they came from.
 #   CHECK_SKILL_MEMINFO
 #                      TEST-ONLY. A file to read in place of /proc/meminfo.
 #   CHECK_SKILL_ROOT   TEST-ONLY. Replaces the repository root, so
@@ -389,17 +390,22 @@ if [ ! -d "$SKILL_DIR" ]; then
     exit 2
 fi
 
-# default_jobs: how many suites run at once when CHECK_SKILL_JOBS doesn't say.
-# Sets JOBS and JOBS_FROM. A suite keeps about one processor busy, so half the
+# default_jobs: how many suites, and how many script cases, run at once when
+# CHECK_SKILL_JOBS doesn't say. Sets JOBS (suites), CASE_JOBS (script cases)
+# and JOBS_FROM. A suite keeps about one processor busy, so half the
 # processors leaves the other half to whatever else the host runs; the floor of
 # 4 is what every host ran before this was computed, CI's small runners
-# included. The ceiling of 14 leaves room under the verification gate, which
-# stops a check at 256 processes: with 16 at once, coordinate's suites peaked at
-# 168. Memory only lowers the number: a suite needs far less than 1 GiB, and a
-# host with less than that per job is one that would swap. A figure that can't
-# be read limits nothing.
+# included. Script cases have no such floor: they ran one at a time before, and
+# each has a time limit of its own (300 s in script-cases.py). Four at once on
+# a runner with 3 processors took two of coordinate's cases, 203 s and 232 s
+# alone, past it. The ceiling of 14 leaves room under the verification gate,
+# which stops a check at 256 processes: with 16 at once, coordinate's suites
+# peaked at 168. Memory only lowers the numbers: a suite needs far less than
+# 1 GiB, and a host with less than that per job is one that would swap. With no
+# readable processor count each number is its floor, and memory that can't be
+# read lowers nothing.
 default_jobs() {
-    local cpus mib info="${CHECK_SKILL_MEMINFO:-/proc/meminfo}"
+    local cpus mib most info="${CHECK_SKILL_MEMINFO:-/proc/meminfo}"
     cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
     case "$cpus" in ''|*[!0-9]*) cpus=0 ;; esac
     if [ -r "$info" ]; then
@@ -410,18 +416,23 @@ default_jobs() {
         mib=$(sysctl -n hw.memsize 2>/dev/null | awk '{ print int($1 / 1048576) }')
     fi
     case "$mib" in ''|*[!0-9]*) mib=0 ;; esac
+    most=14
+    if [ "$mib" -gt 0 ] && [ "$most" -gt $((mib / 1024)) ]; then
+        most=$((mib / 1024))
+        [ "$most" -ge 1 ] || most=1
+    fi
     JOBS=$((cpus / 2))
     [ "$JOBS" -ge 4 ] || JOBS=4
-    [ "$JOBS" -le 14 ] || JOBS=14
-    if [ "$mib" -gt 0 ] && [ "$JOBS" -gt $((mib / 1024)) ]; then
-        JOBS=$((mib / 1024))
-        [ "$JOBS" -ge 1 ] || JOBS=1
-    fi
+    [ "$JOBS" -le "$most" ] || JOBS=$most
+    CASE_JOBS=$((cpus / 2))
+    [ "$CASE_JOBS" -ge 1 ] || CASE_JOBS=1
+    [ "$CASE_JOBS" -le "$most" ] || CASE_JOBS=$most
     [ "$cpus" -gt 0 ] || cpus=unknown
     [ "$mib" -gt 0 ] || mib=unknown
     JOBS_FROM="processors: $cpus, MiB of memory: $mib"
 }
 JOBS="${CHECK_SKILL_JOBS:-}"
+CASE_JOBS=$JOBS
 JOBS_FROM="CHECK_SKILL_JOBS"
 [ -n "$JOBS" ] || default_jobs
 if ! grep -Eq '^[1-9][0-9]?$' <<<"$JOBS" \
@@ -1355,7 +1366,7 @@ SUMMARY_READY=1
 write_summary
 
 echo "check-skill: $SKILL_DIR"
-echo "check-skill: up to $JOBS at once ($JOBS_FROM)"
+echo "check-skill: suites at once: up to $JOBS, script cases at once: up to $CASE_JOBS ($JOBS_FROM)"
 
 # The runner the skill's suites start through, from the skill's row of
 # scripts/ci/skill-paths.tsv (see "The suite runner" in the header): empty
@@ -1678,7 +1689,7 @@ fi
 #    foreground command has ended: a TERM to this script has to reach
 #    stop_suites, which stops the runner, while a case is still running. The
 #    runner kills every running case's process group when it is signalled.
-#    Up to $JOBS cases run at once, each in a scratch directory of its own.
+#    Up to $CASE_JOBS cases run at once, each in a scratch directory of its own.
 #    Descriptor 3 carries each case's time as it ends to this script's own
 #    output, since $LOG is read only once every case is done.
 #
@@ -1732,7 +1743,7 @@ if [ ! -f "$CASE_RUNNER" ]; then
     fail "script cases: no runner at $CASE_RUNNER"
 else
     CASES_AT=$SECONDS
-    python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$JOBS" --times-fd 3 3>&1 >"$LOG" 2>&1 &
+    python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 3>&1 >"$LOG" 2>&1 &
     wait "$!"
     report_script_cases "$?"
     echo "check-skill: script cases took $((SECONDS - CASES_AT)) s"

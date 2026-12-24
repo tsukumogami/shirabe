@@ -539,8 +539,9 @@ for bad in 0 abc 100 "2 3" -1; do
 done
 
 # With CHECK_SKILL_JOBS unset the host decides: half its processors, from 4 to
-# 14, then no more than one per GiB of memory available. A fake nproc and a
-# fake meminfo stand in for hosts of other sizes.
+# 14 for suites and from 1 to 14 for script cases, then no more than one per GiB
+# of memory available. A fake nproc and a fake meminfo stand in for hosts of
+# other sizes.
 HOSTBIN="$WORK/hostbin"
 mkdir -p "$HOSTBIN"
 printf '#!/bin/sh\necho "$FAKE_CPUS"\n' > "$HOSTBIN/nproc"
@@ -548,25 +549,28 @@ chmod +x "$HOSTBIN/nproc"
 new_tree
 mkdir -p "$ROOT/skills/demo/scripts"
 printf 'exit 0\n' > "$ROOT/skills/demo/scripts/a_test.sh"
-# <processors> <MiB available> <jobs> <what it shows>
-while read -r cpus mib want why; do
+# <processors> <MiB available> <suites> <script cases> <what it shows>
+while read -r cpus mib want cases why; do
     printf 'MemTotal: 999999999 kB\nMemAvailable: %s kB\n' $((mib * 1024)) > "$WORK/meminfo"
     FAKE_CPUS="$cpus" CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
-    expect "$cpus processors and $mib MiB available run $want at once: $why" 0 \
-        "check-skill: up to $want at once (processors: $cpus, MiB of memory: $mib)"
+    expect "$cpus processors and $mib MiB available run $want suites and $cases script cases at once: $why" 0 \
+        "check-skill: suites at once: up to $want, script cases at once: up to $cases (processors: $cpus, MiB of memory: $mib)"
 done <<'EOF'
-32 120000 14 the ceiling
-12 30000 6 half the processors
-4 15000 4 the floor, as on a CI runner
-32 6200 6 memory lowers it
-4 2100 2 memory lowers it below the floor
-32 300 1 never none
+32 120000 14 14 the ceiling
+12 30000 6 6 half the processors
+4 15000 4 2 the floor holds for suites alone, as on a Linux CI runner
+3 7168 4 1 the floor holds for suites alone, as on a macOS CI runner
+1 15000 4 1 one processor still runs a case
+32 6200 6 6 memory lowers both
+4 2100 2 2 memory lowers suites below their floor
+32 300 1 1 never none
 EOF
 FAKE_CPUS=junk CHECK_SKILL_MEMINFO=/dev/null run_check "$HOSTBIN:$STUBS:$PATH"
-expect "a host whose figures can't be read runs the floor" 0 \
-    "check-skill: up to 4 at once (processors: unknown, MiB of memory: unknown)"
+expect "a host whose figures can't be read runs the floors" 0 \
+    "check-skill: suites at once: up to 4, script cases at once: up to 1 (processors: unknown, MiB of memory: unknown)"
 CHECK_SKILL_JOBS=3 run_check
-expect "CHECK_SKILL_JOBS wins over the host" 0 "check-skill: up to 3 at once (CHECK_SKILL_JOBS)"
+expect "CHECK_SKILL_JOBS wins over the host for both" 0 \
+    "check-skill: suites at once: up to 3, script cases at once: up to 3 (CHECK_SKILL_JOBS)"
 
 # An exported CHECK_SKILL_JOBS must not reach this suite's cases. This runs the
 # lines above SCRIPT_DIR, the ones that clear the environment, with it exported.
@@ -1565,7 +1569,7 @@ for c in \
     expect "script-cases.py $args is a usage error" 2 "${c#*|}"
 done
 
-# The cases run at once, up to the check's job count. meet.sh passes only when
+# The cases run at once, up to the check's number for them. meet.sh passes only when
 # two copies of it are running: each leaves a mark and waits for the other's.
 case_repo
 cat > "$ROOT/scripts/cases/meet.sh" <<'EOF'
@@ -1594,6 +1598,15 @@ rm -f "$ROOT"/met.*
 CHECK_SKILL_JOBS=1 run_check
 expect "one script case runs at a time under CHECK_SKILL_JOBS=1" 1 \
     "FAIL: script case: demo 2 own-check" "a ran alone"
+# With it unset the cases take their own number, not the suites' floor of 4.
+printf 'MemAvailable: 15728640 kB\n' > "$WORK/meminfo"
+rm -f "$ROOT"/met.*
+FAKE_CPUS=3 CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
+expect "a host with 3 processors runs one script case at a time" 1 \
+    "FAIL: script case: demo 2 own-check" "a ran alone"
+rm -f "$ROOT"/met.*
+FAKE_CPUS=4 CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
+expect "a host with 4 processors runs two script cases at once" 0 "ok: script cases (2 of 2 passed)"
 
 # However the cases finish, their results print in the listed order.
 rm -f "$ROOT"/met.*

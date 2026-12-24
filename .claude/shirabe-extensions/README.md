@@ -174,9 +174,10 @@ costliest suite when that's longer). A loaded host takes far longer than that. T
 taken at 127 suites; the skill has more now, so read it for the proportions.
 
 `check-skill.sh` picks how many suites run at once from the host: half the processors, at
-least 4 and at most 14, and no more than one per GiB of memory. On a machine you share, set
-`CHECK_SKILL_JOBS` to lower that for a run you start yourself. A run that a koto gate starts
-doesn't see it: koto clears the environment for its gates and actions.
+least 4 and at most 14, and no more than one per GiB of memory. Script cases follow the same
+rule with a minimum of 1 instead of 4, since each has its own 300-second limit. On a machine
+you share, set `CHECK_SKILL_JOBS` to lower both for a run you start yourself. A run that a
+koto gate starts doesn't see it: koto clears the environment for its gates and actions.
 
 | Changed path | Suites | CPU seconds | At 4 jobs |
 |--------------|--------|-------------|-----------|
