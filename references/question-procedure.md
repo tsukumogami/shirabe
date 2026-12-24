@@ -411,7 +411,7 @@ acts, or a session that continues the raiser. It withdraws the question (step
 of its own, with the same reserved `--ground` if it had one, and with `--to`:
 `session:<name>` or `anchor:<name>` for what dispatched the anchor (`koto
 session origin <anchor>`) when that still runs, or `person:owner` when nothing
-dispatched it. Left off, `--to` defaults to the raiser's dispatcher, which can
+dispatched it or koto reads `unrecorded`. Left off, `--to` defaults to the raiser's dispatcher, which can
 be the stopped anchor again. `docs/guides/question-commands.md`, under `shirabe
 question settle`, has the commands that show whether the anchor stopped,
 whether a session still running resumed it or took it over, and whom to name

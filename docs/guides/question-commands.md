@@ -1083,11 +1083,10 @@ When the anchor has stopped, with no session still running that resumed it or
 took it over, nobody is left to act in its name, and the raiser acts instead.
 The raiser, or a session that continues it, withdraws the question. If it
 still needs an answer, the raiser raises it again, on an undecided attempt of
-its own, with the same reserved `--ground` if it had one, and with `--to`.
-Without `--to` it goes to the raiser's dispatcher, which is often the stopped
-anchor again. The refusal
-says this to every caller but the anchor itself, and to none when the anchor
-raised the question.
+its own, with the same reserved `--ground` if it had one, on an attempt or a
+pass-up, and with `--to`. Without `--to` it goes to the raiser's dispatcher,
+which is often the stopped anchor again. The refusal says this to every caller
+but the anchor itself, and to none when the anchor raised the question.
 
 koto shows what the raiser needs:
 
@@ -1102,29 +1101,37 @@ koto shows what the raiser needs:
   `<anchor>` as the dispatcher of those, and never of a resumed one. koto
   links a new name only when it recognises the session, so one it couldn't
   link isn't listed. When a resumed one is `alive`, its session acts on the
-  question with `--in <anchor>`, and the raiser leaves it there.
+  question with `--in` naming the stopped anchor, and the raiser leaves it
+  there.
 - Whether a session took it over and still runs: `koto session workflows
   --harness-session <id>` lists the runs the anchor held, the id being the
-  anchor's name without `anchor-` and without a trailing `-s<n>`. For each,
-  `koto session chain <run>` marks the newest run that continues it `newest`,
-  which is the run itself when none does. Then read `koto session hierarchy
-  <newest run>`. When it lists that run as `alive`, and also lists as `alive` an
-  anchor that the run's "its held-by link names" lines name, that anchor's
-  session does the stopped one's work now, and it acts on the question with
-  `--in` naming the stopped anchor. When no run passes that check, nobody took
-  the work over, or whoever did has stopped too, and the raiser acts. `newest` alone doesn't show a takeover: a
-  run keeps it after it finishes or its session closes, and a run the stopped
-  session restarted itself has it too. `koto status` doesn't show one either,
-  since a run whose session closed still isn't terminal there.
+  anchor's name without `anchor-` and without a trailing `-s<n>`. Take the runs
+  the stopped session drove as its own work, not one it opened for another
+  session or ticked in one, and skip any marked `removed`. For each, `koto
+  session chain <run>` marks the newest run that continues it `newest`, which is
+  the run itself when none does, and `koto session hierarchy <newest run>` shows
+  who drives that one: the anchors its "its held-by link names" lines name. When
+  the run and one of those anchors both read `alive`, that anchor's session took
+  the work over, and it acts on the question with `--in` naming the stopped
+  anchor. When such an anchor has stopped, check whether its own session resumed,
+  as above, before you count it out. An anchor whose `koto session origin` names
+  the stopped one is a worker it dispatched, and never took it over.
+- When no run passes that check, the raiser acts. `newest` alone doesn't show a
+  takeover: a run keeps it after it finishes or its session closes, and a run
+  the stopped session restarted itself has it too. `koto status` doesn't show one
+  either, since a run whose session closed still isn't terminal there.
 - Whom `--to` names when no session still running resumed the anchor or took it
   over: what dispatched the anchor, as `session:<name>` or `anchor:<name>` (`koto
   session origin <anchor>`). It's `person:owner` when nothing did, or when the
   origin reads `unrecorded`, as `raise` itself takes it. The origin of an anchor
   that a resume opened can be `none` when the one before it was dispatched, so
-  read that one's too. `raise` takes a dispatcher that has stopped, so check it
-  the same way first. If a session still running resumed it or took it over, name
-  that one; if none did, go on to what dispatched it, and to `person:owner` when
-  nobody above still runs.
+  read that one's too.
+- Whether that dispatcher still runs, checked before the question is withdrawn,
+  since `raise` takes one that has stopped and refuses one koto doesn't hold. An
+  anchor is checked as above; a run counts only while an anchor that holds it is
+  `alive` too. If its session resumed, name the new anchor, as `anchor:<name>`; if
+  one took it over, name the newest run, as `session:<name>`. Otherwise go on to
+  what dispatched it, and to `person:owner` when nobody above still runs.
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to

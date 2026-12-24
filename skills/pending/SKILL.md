@@ -150,7 +150,11 @@ says when), the list is the whole of it.
 For each question listed under `passed_up`, the procedure's steps 3 and 4
 decide between the two records. A question that waits on an anchor this session
 resumed or took over is this session's to act on too, though the listing can
-put it under `below`; leave the rest of `below` where it is. When `waiting_on`
+put it under `below`. Settle or pass up nothing else in `below`. A question
+there that this session raised, or whose raiser it continues, and that waits on
+a stopped anchor nobody still running resumed or took over is withdrawn, and
+raised again if it still needs an answer, as the procedure's step 4 says. The
+moot closes further down this step still apply. When `waiting_on`
 names an anchor (the name `at` or `also_at` gives, or one this session resumed
 or took over), `<session>` below is that anchor, given even where `--in` was
 left off for the listing: koto can refuse the run's name, since the question
