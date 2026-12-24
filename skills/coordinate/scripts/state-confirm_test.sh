@@ -1069,12 +1069,12 @@ for run in op_run mv_run; do
     # logged before the step confirms nothing, though its stamp says later.
     $run; ent 1 "$ENT" 2026-09-02T08:00:00.000Z
     eq "$run: a matching entry logged before the step but stamped after it: waiting, not read" "waiting:" "$(reads)"
-    # koto's log unreadable is never "no entry": the write times failing to
-    # read is a failed read, and a broken log a conflict before that.
+    # koto's log unreadable is never "no entry", nor "no found record": the
+    # write times failing to read is a failed read, and so is a broken log.
     $run; ent 1 "$ENT" "$AT"
     eq "$run: the entries' write times can't be read: a failed read, no entry read" "exit 2:" "$(C=$NOKB/skills/coordinate/scripts/state-confirm.sh reads)"
     printf '{"seq":\n' >> "$KOTO_STORE/sessions/$S/koto-$S.state.jsonl"
-    eq "$run: a broken log: conflict, no entry read" "conflict:" "$(reads)"
+    eq "$run: a broken log: a failed read, no entry read" "exit 2:" "$(reads)"
 done
 # The milestone's directive writes the entry before it submits `recorded`, so
 # both the log's time and the stamp are compared with the moment the step
