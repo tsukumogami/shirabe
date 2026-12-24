@@ -134,6 +134,27 @@ rule_rows() {
     done
 }
 
+# Each script the entry names has its suite run by a row of the five, so a
+# script added without one, or a row that drops a suite, is caught.
+FIVE_ROWS=$(for id in $FIVE; do grep "^$id |" "$REPO/$LIST"; done)
+rule_tested() {
+    local f suite n=0
+    while IFS= read -r f; do
+        case "$f" in
+            scripts/macos-floor-report.sh) suite=scripts/macos-floor-verdict_test.sh ;; # runs both scripts
+            *_test.sh) suite=$f ;;
+            *.sh) suite=${f%.sh}_test.sh ;;
+            *) continue ;;
+        esac
+        n=$((n + 1))
+        case "$FIVE_ROWS " in
+            *"bash $suite "* | *"bash $suite"$'\n'*) ;;
+            *) echo "none of the five runs $suite, for $f"; return 1 ;;
+        esac
+    done < <(entry_globs "$1")
+    [ "$n" -gt 0 ] || { echo "the entry names no script"; return 1; }
+}
+
 holds() { # holds <label> <rule>
     local why
     if why=$("$2" "$MAP"); then pass "$1"; else fail "$1" "$why"; fi
@@ -143,6 +164,7 @@ holds "a change limited to the entry selects exactly the five checks" rule_five
 holds "one file outside the entry adds the whole default list" rule_outside
 holds "the files left out on purpose get the default list" rule_left_out
 holds "each of the five runs its row of $LIST" rule_rows
+holds "each script in the entry has its suite run by one of the five" rule_tested
 
 # The same rules on altered maps have to fail.
 jq . "$MAP" >"$T/committed.json" || exit 2
@@ -154,13 +176,14 @@ breaks() { # breaks <label> <rule> <jq edit>
     fi
     if why=$("$2" "$T/altered.json"); then fail "$1" "the rule still holds"; else pass "$1 ($why)"; fi
 }
-CI='(.entries[] | select(.commands | index("check-ci-layout")))'
-breaks "a path that matches nothing is caught" rule_globs_match "$CI.paths += [\"scripts/gone.sh\"]"
-breaks "cargo-test in the entry is caught" rule_five "$CI.commands += [\"cargo-test\"]"
-breaks "a check missing from the entry is caught" rule_five "$CI.commands -= [\"check-suite-slices\"]"
-breaks "an entry that swallows an outside file is caught" rule_outside "$CI.paths += [\"*.md\"]"
+ENTRY='(.entries[] | select(.commands | index("check-ci-layout")))'
+breaks "a path that matches nothing is caught" rule_globs_match "$ENTRY.paths += [\"scripts/gone.sh\"]"
+breaks "cargo-test in the entry is caught" rule_five "$ENTRY.commands += [\"cargo-test\"]"
+breaks "a check missing from the entry is caught" rule_five "$ENTRY.commands -= [\"check-suite-slices\"]"
+breaks "an entry that swallows an outside file is caught" rule_outside "$ENTRY.paths += [\"*.md\"]"
 breaks "a default list that lost a check is caught" rule_outside '.default -= ["cargo-test"]'
-breaks "an entry widened to scripts/** is caught" rule_left_out "$CI.paths += [\"scripts/**\"]"
+breaks "an entry widened to scripts/** is caught" rule_left_out "$ENTRY.paths += [\"scripts/**\"]"
+breaks "a script whose suite none of the five runs is caught" rule_tested "$ENTRY.paths += [\"scripts/signoff-check.sh\"]"
 breaks "a check pointed at another row is caught" rule_rows '.commands["check-ci-layout"].run[4] = "signoff"'
 
 echo

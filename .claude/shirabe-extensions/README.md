@@ -86,8 +86,9 @@ and **fails closed** (never reads as "verified").
 
   The entry names its scripts one by one. Add a file only when at least one of the five
   checks tests it. Leave out:
-  - a script that skills or the release check rely on, where a wrong guess costs more than
-    a few minutes (`check-ci-coverage.sh`, `ci-coverage-lib.sh`, `macos-floor-verdict.sh`,
+  - a script that skills or the release check rely on, even though the default list doesn't
+    run its suite either: a mistake there breaks runs, so it gets the wider list
+    (`check-ci-coverage.sh`, `ci-coverage-lib.sh`, `macos-floor-verdict.sh`,
     `release-floor-check.sh`, `signoff-read.sh`, `pr-workflow-content.sh`).
     `check-macos-floor-setup.sh` is the one exception: a work-on script calls it, but
     `check-macos-floor-legs` runs its suite and no default check runs it or its caller;
@@ -98,8 +99,10 @@ and **fails closed** (never reads as "verified").
 
   `check-macos-suites` isn't among the five because it takes more than five minutes. So a
   workflow or `scripts/bash-floor/` edit that stops a suite from reaching macOS may show up
-  only in hosted CI, which runs that check. The five need mikefarah yq v4 and python3. `scripts/ci/map-entry_test.sh`
-  holds the entry: what it selects, and that every path in it still matches a tracked file.
+  only in hosted CI, which runs that check. The five need mikefarah yq v4 and python3.
+  `scripts/ci/map-entry_test.sh` holds the entry: what it selects, that every path in it
+  still matches a tracked file, and that one of the five runs the suite of each script it
+  names.
 
 - **Default** (no entry matches) — every one of `cargo test --workspace -- --skip host_shell_`
   and `cargo test --workspace -- host_shell_` (each with a 1200-second deadline; the second
