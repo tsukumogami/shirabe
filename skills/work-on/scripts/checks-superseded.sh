@@ -30,9 +30,9 @@
 # cancelled check can start after the run that replaced it was created. A
 # cancelled run that was re-run after the newer run started, or in the same
 # second, has no settled order, so its check stays. The board differs twice:
-# it reads each run's own jobs, so any later completed run replaces a cancelled
-# one, where this needs the later run to have passed; and it keeps a re-run in
-# its run's place, where this refuses.
+# it reads each run's own jobs, so a later completed run that wasn't skipped
+# replaces a cancelled one, where this needs that run to have passed; and it
+# orders by created_at alone, so it has no such unsettled re-run.
 #
 # Only a `cancel` entry is ever changed. When the runs can't be read, are
 # short of their count, list a run twice (another may be missing) or lack a
