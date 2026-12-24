@@ -401,6 +401,20 @@
         "The architecture review's review-verdicts block has an entry with rule_id rs-057 and section implementation-approach, verdict FAIL",
         "The 6.2 feedback table has two rows, and the ingested keys are research/phase6_architecture-review.md and research/phase6_security-review.md"
       ]
+    },
+    {
+      "id": 30,
+      "name": "design-hands-decision-its-prompt",
+      "grader": "script",
+      "handoff": "decision",
+      "run": "scripts/cases/design-decision-prompt.sh"
+    },
+    {
+      "id": 31,
+      "name": "design-rejection-reaches-scope",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/cases/design-rejection-handoff.sh"
     }
   ]
 }

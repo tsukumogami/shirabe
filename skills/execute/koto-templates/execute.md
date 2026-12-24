@@ -1603,12 +1603,14 @@ states:
 
   merge_readiness:
     # The verdict, recorded by koto, not by the agent. record-merge-verdict.sh
-    # clears merge_verdict, home_pr, reason, step, and waiting; resolves the PR
-    # through held/held-own.sh --state all on the recorded repository and settled
-    # branch; runs merge-verdict.sh with this invocation's MERGE and the
-    # recorded expected head (or `none`); and writes the verdict line, plus its
-    # condition as `reason` or its step as `step`, only when each matches its
-    # pattern. It reads GitHub and writes koto context, nothing else.
+    # clears seen_merged, merge_verdict, home_pr, reason, step, and waiting;
+    # resolves the PR through held/held-own.sh --state all on the recorded
+    # repository and settled branch; runs merge-verdict.sh with this
+    # invocation's MERGE and the recorded expected head (or `none`); and writes
+    # the verdict line, plus its condition as `reason` or its step as `step`,
+    # only when each matches its pattern. A PR it read as MERGED is also
+    # recorded as seen_merged. It reads GitHub and writes koto context, nothing
+    # else.
     #
     # koto substitutes declared variables into a default_action command, never
     # context keys, so the repository and branch are read inside the command
@@ -1838,7 +1840,8 @@ states:
     # evidence), and writes the confirm line only when it matches
     # ^(merged|not-merged:merge-not-observed)$. This is the only state with an
     # edge into `merged`, and row 1's already-merged verdict passes through it
-    # too.
+    # too: merge_readiness recorded that read as seen_merged, and the script
+    # goes by it when the confirm read gets no answer.
     default_action:
       command: '{{PLUGIN_ROOT}}/skills/execute/scripts/record-merge-verdict.sh --confirm --session "execute-{{PLAN_SLUG}}" --merge "{{MERGE}}" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} settled_branch)"'
       fallback: >-
@@ -1920,7 +1923,7 @@ states:
       waiting: "${context.waiting}"
 
   merged:
-    # Reached only from merge_confirm, on a live read of MERGED.
+    # Reached only from merge_confirm, on a read of MERGED this run made.
     terminal: true
     result:
       outcome: "${context.outcome}"
@@ -2491,12 +2494,12 @@ PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
 
 The CI workflow re-runs on the `ready_for_review` event with strict mode set, and the check should pass on the now-finalized chain. If `gh pr ready` fails, carry on and tick: the PR stays a draft, and `merge_readiness`'s verdict ends the run at `step=execute:ready` without merging.
 
-**A child that took the hosted-of-record route.** A child whose verification timed out with no check failed may have settled it by the hosted jobs its map row declares, and what was cut off or never started locally rests on those hosted checks alone: it recorded `hosted_of_record` and ended with `pr_status: shared`, so the read is this run's, for the shared PR. Make the ready call in step 2 through the route script instead of `gh pr ready`: `[ -n "$PR" ] && "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --mark-ready --absent-ok --session {{SESSION_NAME}} --pr "$PR"`. With no child on the route it runs `gh pr ready "$PR"` itself, so the run goes on exactly as before. With one, it marks nothing ready until the hosted read has settled, and says so. koto does the read: once the cascade's verdict is recorded, the `shared_hosted_read` gate (`verification-route.sh --parent-read`) writes this session's own `hosted_of_record` for the shared PR's head (every child's recorded checks, each part naming its child; one reason built from the children's; its own `taken_at`), after checking the PR's whole diff from its merge-base the way `--open` checks a child's (a closing path in another child's commit refuses the route for all of them), and then reads each declared job's latest attempt at that head:
+**A child that took the hosted-of-record route.** A child whose verification timed out, or skipped a check that didn't pass when it last ran at that head, with no check failed in the attempt, may have settled it by the hosted jobs its map row declares, and what was cut off, skipped or never started locally rests on those hosted checks alone: it recorded `hosted_of_record` and ended with `pr_status: shared`, so the read is this run's, for the shared PR. Make the ready call in step 2 through the route script instead of `gh pr ready`: `[ -n "$PR" ] && "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --mark-ready --absent-ok --session {{SESSION_NAME}} --pr "$PR"`. With no child on the route it runs `gh pr ready "$PR"` itself, so the run goes on exactly as before. With one, it marks nothing ready until the hosted read has settled, and says so. koto does the read: once the cascade's verdict is recorded, the `shared_hosted_read` gate (`verification-route.sh --parent-read`) writes this session's own `hosted_of_record` for the shared PR's head (every child's recorded checks, each part naming its child; one reason built from the children's; its own `taken_at`), after checking the PR's whole diff from its merge-base the way `--open` checks a child's (a closing path in another child's commit refuses the route for all of them), and then reads each declared job's latest attempt at that head:
 
 - **exit 0**: every job concluded success, and the body's `Hosted of record:` lines now carry the run links. Run the `--mark-ready` line above again and tick: `shared_hosted_ready` passes once the PR is out of draft at the record's head with every line linked, and the run goes on to `ci_monitor`.
 - **exit 75**: a job is pending, GitHub refused one of the route script's own calls because the account's quota is used up, or the cascade's verdict isn't recorded yet. Tick again with nothing submitted, five minutes apart: a sooner tick doesn't read the jobs again; the wait is measured from this run's `taken_at`, not the children's. A quota refusal is waited out only there. Every tick also looks up the owned PR (`ready_owned_pr`), and a refusal of that lookup ends the run at `done_blocked` with `step=execute:status-read`, whatever the jobs did. So when the gate's output, or `--mark-ready`'s, says GitHub refused the call, don't tick before the time it names.
-- **exit 1**: refused. A job concluded anything but success at the shared head, a child's part doesn't validate against that child's result and map, or the PR's diff touches a path that decides what the hosted job runs. The gate's stderr names each job and the head; the run ends at `done_blocked` with `step=execute:ci`.
-- **exit 3**: a job was still pending, or GitHub was still refusing calls, 120 minutes after this run took the route (for a refusal once the jobs settled, 120 minutes after the first one). The run ends at `done_blocked`; `failure_reason` names the jobs or the refusal, and the head.
+- **exit 1**: refused. A job concluded anything but success at the shared head, a check on the route was signed off locally at that head (the green job may have skipped it, and only a new head answers that), a child's part doesn't validate against that child's result and map, or the PR's diff touches a path that decides what the hosted job runs. The gate's stderr names each job and the head; the run ends at `done_blocked` with `step=execute:ci`.
+- **exit 3**: a job was still pending, or GitHub was still refusing calls, 120 minutes after this run took the route (120 minutes after the first refusal, once a read has filled every run id or when GitHub refused before the gate knew the PR's head). The run ends at `done_blocked`; `failure_reason` names the jobs or the refusal, and the head.
 
 Never mark the PR ready by hand while a child's route is unsettled, and never edit the record's run ids: the ready gate re-reads every run it names.
 
@@ -2526,7 +2529,7 @@ Recording the merge verdict. koto runs the record script itself on entry; you on
 
 <!-- details -->
 
-The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
+The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `seen_merged`, `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
 
 On the passing path the run advances to `merge_route` with no evidence and you never read this.
 
@@ -2576,7 +2579,7 @@ Confirming the merge. koto runs the confirm read itself on entry; you only see t
 
 <!-- details -->
 
-The command is `record-merge-verdict.sh --confirm`. It clears `confirm_verdict`, resolves the owned PR again on the recorded repository and settled branch (never from anything submitted at `merge_attempt`), runs `merge-verdict.sh --confirm` on it, which re-reads the PR's state for up to 20 seconds, and records `merged` or `not-merged:merge-not-observed`. A recorded `merged` goes to `merged`; anything else, an absent record included, goes to `ready_awaiting_merge` with `reason=merge-not-observed`. This is the only way into `merged`.
+The command is `record-merge-verdict.sh --confirm`. It clears `confirm_verdict`, resolves the owned PR again on the recorded repository and settled branch (never from anything submitted at `merge_attempt`), runs `merge-verdict.sh --confirm` on it, which re-reads the PR's state for up to 20 seconds, and records `merged` or `not-merged:merge-not-observed`. When GitHub gives it no answer and `merge_readiness` had read this same PR as MERGED (`seen_merged`, which only the scripts write), it records `merged` and says so on stderr. A recorded `merged` goes to `merged`; anything else, an absent record included, goes to `ready_awaiting_merge` with `reason=merge-not-observed`. This is the only way into `merged`.
 
 You are here because the script failed; the response above carries its exit code and stderr. Tick again to re-run it. If it keeps failing, submit `confirm_status: unreadable`, which re-evaluates the gate on the cleared key and ends the run ready-awaiting-merge naming merge-not-observed, never merged.
 
@@ -2585,7 +2588,7 @@ Evidence schema (optional; the passing path submits neither):
 
 ## merged
 
-The PR merged, and a live read confirmed it. Render the exit lines from the terminal result; don't compose them yourself:
+The PR merged: this run read it as MERGED on GitHub. Render the exit lines from the terminal result; don't compose them yourself:
 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh

@@ -415,6 +415,10 @@ ev
 eq "release: a null question list from pending stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
 case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
     *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
+# The same with what this machine's store holds listed beside the null lists.
+four_and_two '{"questions":null,"needs":null,"store":{"questions":[],"needs":[]},"listing":"partial","unread":["tree"],"tree_unread":null,"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"}}'
+ev
+eq "release: a null list beside a store read stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
 # A fifth --escalate for the target queues: nothing is passed up until a place frees.
 four_and_two '{"questions":[]}'
 put_decisions "$(sec | jq -c '.entries | map(if .decision == "5" then .verdict = "" | .grounds = "" | .target = "" else . end)')" 10
