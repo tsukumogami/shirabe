@@ -1662,7 +1662,8 @@ NOT_MAIN=""
 for push in "
     tags: ['v*']" "
     branches: ['release/**']" "
-    branches: ['**', '!main']"; do
+    branches: ['**', '!main']" "
+    branches-ignore: [main]"; do
     paired "$T/pair-elsewhere" "$(paths paths README.md)" "$push$(paths paths page.js)"
     [ "$RC" -eq 0 ] || NOT_MAIN="$NOT_MAIN$push: $OUT"
 done

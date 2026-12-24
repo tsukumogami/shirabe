@@ -959,15 +959,15 @@ def pushes_main(wf):
     config = on["push"] if isinstance(on, dict) else None
     if not isinstance(config, dict):
         return True
-    if "branches" not in config:
-        return "branches-ignore" in config or not {"tags", "tags-ignore"} & set(config)
-    branches = config["branches"]
-    reached = False
+    key = next((key for key in ("branches", "branches-ignore") if key in config), None)
+    if key is None:
+        return not {"tags", "tags-ignore"} & set(config)
+    named = False
     # The last pattern that matches decides, as it does for paths.
-    for glob in branches if isinstance(branches, list) else [branches]:
+    for glob in config[key] if isinstance(config[key], list) else [config[key]]:
         if matching(str(glob), {"main"}):
-            reached = not str(glob).startswith("!")
-    return reached
+            named = not str(glob).startswith("!")
+    return named == (key == "branches")
 
 
 def filter_runs(globs):
@@ -1002,7 +1002,7 @@ def pair_faults(event, pull, push):
         if (filter_runs([g for g in pull[key] if g in both])
                 != filter_runs([g for g in push[key] if g in both])):
             yield "-", (f"the {event} and push `{key}` lists have a `!` filter in a different "
-                        "place, so they don't match the same files")
+                        "place, so they may not match the same files")
 
 
 def check_filter_pairs(workflows, tree):

@@ -9,6 +9,8 @@
 #              writes it, without its quotes; `-` when the difference isn't
 #              one path: a filter on the push alone, `paths` against
 #              `paths-ignore`, or a `!` filter in another place
+#              A `-` row covers every such difference of its workflow, so its
+#              reason has to hold for all of them
 #   reason     why the two have to differ
 #
 # Remove the row when the lists match again: a row nothing needs fails.
