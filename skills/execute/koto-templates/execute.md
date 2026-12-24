@@ -2859,7 +2859,7 @@ behaviour: don't commit it here, stop as below and name it.
 
 Push with `{{PLUGIN_ROOT}}/skills/execute/scripts/push-and-record.sh {{SESSION_NAME}}`, which records the pushed commit as the run's expected head; after a bare `git push` the merge step would refuse (`head-moved`).
 
-Then tick with no evidence, and the check runs again. A line `there before this run` is only for your information.
+Then tick with no evidence, and the check runs again. A line `there before this run` stops nothing, but nothing checks whether this run changed that file too: if it did, say so in the brief.
 
 `head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run watches CI on it and reads a new verdict.
 
@@ -2897,8 +2897,9 @@ it names the cause: fix the text and run it again. A GitHub read that failed is 
 one more try after a wait.
 
 When `koto context get {{SESSION_NAME}} merge_verdict` prints `merged` and something was left in
-the checkout, `run-close.sh write` refuses. Name each thing left in `reasoning.md`, then
-write the brief directly, from the worktree:
+the checkout, `run-close.sh write` refuses, and prints what is left and each file that was
+`there before this run`. Name each thing left in `reasoning.md`, and each of those files (with
+many, the first 20 and how many more) as one this run may have changed too, then write the brief directly, from the worktree:
 
 ```bash
 KOTO_SESSION={{SESSION_NAME}} {{PLUGIN_ROOT}}/scripts/handoff-brief.sh write --event end --reasoning <scratch>/reasoning.md

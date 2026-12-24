@@ -6,24 +6,24 @@
 # execute-coordinated.md run under a real koto with the real run-close.sh,
 # closing-step.sh, handoff-brief.sh and session-role.sh, in a real repository
 # with a real (bare) remote. The states around them are stubs, and gh is a
-# stand-in that answers `pr list` with one number.
+# stand-in that answers `pr list` with one pull request: its number, or the
+# head it was merged at.
 #
 # Cases:
 #   routes      in each template, every edge that ends a finished run enters the
 #               closing state, and the ones that don't are the ones the design
 #               lists; the gates can't be overridden
 #   each ending work-on (pr_ready, already_complete), exit_closing, execute
-#               (mergeable, awaiting) and coordinated (ready): a stray file, an
-#               uncommitted change and an unpushed commit each hold the run and
-#               are named; no brief is written meanwhile; once cleared the run
-#               asks for the brief, and once it's written the run reaches its
-#               own ending; the brief names the run, the branch and the pull
-#               request
-#   the head    a commit pushed to clear the check, or pushed after the check
-#               passed, sends the run back to CI (coordinated: to a new
-#               verdict); an unpushed commit found on arrival does too; the
-#               second lap records the head afresh; an already_complete run
-#               has no head to hold to
+#               (mergeable, awaiting) and coordinated (ready): a stray file and
+#               an uncommitted change hold the run and are named; no brief is
+#               written meanwhile; once cleared the run asks for the brief, and
+#               once it's written the run reaches its own ending; the brief
+#               names the run, the branch and the pull request
+#   the head    for work-on, awaiting and coordinated: an unpushed commit holds
+#               the run and is named; once pushed it sends the run back to CI
+#               (coordinated: to a new verdict), and so does one pushed after
+#               the check passed; the second lap records the head afresh. An
+#               already_complete run has no head to hold to
 #   no push     a run told not to push ends at done_blocked with that reason,
 #               and the directive says it doesn't push; no brief
 #   no brief    a brief that can't be written ends the run at done_blocked
@@ -174,7 +174,8 @@ targets() { awk '/^      - target:/ { print $3 }' <<<"$1" | sort -u; }
 
 # build <file> <template> <entry> <state>...: a template whose start waits for
 # `go`, then enters <entry>; the named states are the shipped ones and every
-# other target is a stub that stops.
+# other target is a stub: the way back to CI waits for `go`, the confirm read
+# goes on to merged, and the rest stop.
 build() {
     local out="$1" tpl="$2" entry="$3" s t blocks=""
     shift 3
@@ -261,7 +262,7 @@ write() { OUT=$(cd "$REPO" && "$RC" write "$S" "$WORKDIR/job/tmp/reasoning.md" 2
 brief() { if k context exists "$S" brief/brief.md >/dev/null 2>&1; then echo yes; else echo no; fi; }
 said() { printf '%s' "$R" | jq -r '[.blocking_conditions[]?.failure.findings[]?.message] | join("\n")' 2>/dev/null; }
 
-# The six endings: name, fixture, the state that checks, the state that wants
+# The endings: name, fixture, the state that checks, the state that wants
 # the brief, the evidence the brief state needs, and where the run ends.
 MERGEABLE="mergeable:squash:0123456789012345678901234567890123456789"
 # result <field>: a field of the finished run's result.
@@ -459,7 +460,21 @@ eq "files from before the run don't stop it" result_report "$AT"
 OUT=$(cd "$REPO" && "$RC" check "$S")
 has "the stray one is named" "there before this run: stray: old.txt" "$OUT"
 has "the edited one is named" "there before this run: uncommitted: app.sh" "$OUT"
+MAYBE="2 untracked or changed when this run opened and still so; this run may have changed them too, and nothing compared them"
+write
+eq "the brief is written with them there" 0 "$WRC"
+has "write says this run may have changed them" "$MAYBE" "$OUT"
+B=$(ctx brief/brief.md)
+has "so does the brief" "older: $MAYBE" "$B"
+has "naming the stray one" "older: stray: old.txt" "$B"
+has "and the edited one" "older: uncommitted: app.sh" "$B"
+B=$("$PLUGIN/scripts/handoff-brief.sh" read --session "$S" 2>&1)
+has "read shows them" "older: stray: old.txt" "$B"
+hasnt "and flags none of them" "[flag] older" "$B"
 echo y >"$REPO/new.txt"
+write
+eq "with something in the way, write refuses" 1 "$WRC"
+has "and still says it of the older files" "$MAYBE" "$OUT"
 tick "$DATA"
 eq "a later file sends it back" closing_check "$AT"
 eq "naming only that one" "stray: new.txt" "$(said)"
@@ -473,6 +488,18 @@ P=$S
 open workon
 (cd "$REPO" && "$RC" baseline "$S" "$P"); WRC=$?
 eq "a predecessor with none leaves none" "0:" "$WRC:$(ctx closing_baseline)"
+# Enough old files that naming them all would pass the brief's size limit.
+new_repo
+LONG=$(printf '%0200d' 0)
+(cd "$REPO" && for ((i = 0; i < 1500; i++)); do : >"old-$i-$LONG"; done)
+ending work-on
+(cd "$REPO" && "$RC" baseline "$S")
+tick "$GO"
+write
+eq "1500 old files don't get the brief refused" 0 "$WRC"
+B=$(ctx brief/brief.md)
+eq "it names 20 of them" 20 "$(grep -c '^older: stray: old-' <<<"$B")"
+has "and counts the rest" "older: and 1480 more" "$B"
 
 # --- already merged -----------------------------------------------------------------------------------
 
@@ -611,7 +638,7 @@ for e in merged coord-merged; do
     eq "$e: saying why" "closing_check: could not tell: gh is down|run_brief: gh is down" "$(result left)|$(result no_brief)"
     rm "$WORKDIR/gh-down"
 
-    # A clean checkout whose brief read fails: exit 1, nothing named before.
+    # A clean checkout whose brief can't be written, with GitHub down.
     new_repo
     ending "$e"
     tick "$GO"

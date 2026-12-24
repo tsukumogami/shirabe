@@ -23,6 +23,9 @@
 # Pointers are read, never passed: the branch from git, the pull request from
 # `gh pr list --head <branch> --state open` (at a run's end with none open, the
 # one merged at HEAD), the pushed head from `git ls-remote <remote name>`.
+# Only run-close.sh passes write an --older text: the files that were already
+# untracked or changed when the run opened. Each line goes under Pointers as an
+# `older: ` line.
 # write refuses a brief whose named files total
 # over 2,097,152 bytes (the record cap), by-reference files included, or whose
 # rendered brief/brief.md is over the inline size.
@@ -337,6 +340,22 @@ scan_file() {
 
 # --- named paths -----------------------------------------------------------------
 
+# plain_path <path> -- sets PLAIN to the path made absolute, with repeated
+# slashes squeezed. Roots and named paths both go through it, so they match
+# whoever wrote them: a $TMPDIR ending in a slash, macOS's default, puts `//`
+# in every path made from it.
+PLAIN=""
+plain_path() {
+    PLAIN="$1"
+    case "$PLAIN" in /*) ;; *) PLAIN="$PWD/$PLAIN" ;; esac
+    while :; do
+        case "$PLAIN" in
+            *//*) PLAIN="${PLAIN//\/\//\/}" ;;
+            *) break ;;
+        esac
+    done
+}
+
 # Scratch roots, each with its logical and physical spelling and its kind:
 # scratch (the job's scratch directory), job (the job directory, for the
 # reasoning and rules files only) and instance (--instance).
@@ -347,7 +366,9 @@ add_root() {
     local p
     [ -d "$1" ] || return 0
     p=$(cd "$1" && pwd -P) || return 0
-    ROOT_L+=("$1")
+    plain_path "$1"
+    [ "$PLAIN" = / ] || PLAIN="${PLAIN%/}"
+    ROOT_L+=("$PLAIN")
     ROOT_P+=("$p")
     ROOT_K+=("$2")
 }
@@ -360,8 +381,10 @@ add_root() {
 # doesn't say which run made it, so another run's directory of the same user
 # is taken too.
 add_run_scratch() {
-    local d="${1%/*}" up mode t
+    local d up mode t
     case "$1" in /*) ;; *) return 0 ;; esac
+    plain_path "$1"
+    d="${PLAIN%/*}"
     [[ "${d##*/}" =~ ^koto-open-args\.[A-Za-z0-9]{6}$ ]] || return 0
     [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 0
     mode=$(stat -c '%a' -- "$d" 2>/dev/null || stat -f '%Lp' -- "$d" 2>/dev/null)
@@ -394,16 +417,8 @@ check_path() {
     if has_bad_chars "$p"; then
         refuse "$what [$(shown "$p")]: the path holds a tab, a control or a format character"
     fi
-    case "$p" in
-        /*) ;;
-        *) p="$PWD/$p" ;;
-    esac
-    while :; do
-        case "$p" in
-            *//*) p="${p//\/\//\/}" ;;
-            *) break ;;
-        esac
-    done
+    plain_path "$p"
+    p="$PLAIN"
     case "/$p/" in
         */../*|*/./*) refuse "$what [$p]: the path holds a . or .. component" ;;
     esac
@@ -433,7 +448,7 @@ check_path() {
         root="$rp"
         break
     done
-    [ -n "$kind" ] || refuse "$what [$p]: outside scratch (the job's scratch directory, loose files at --instance or, for the reasoning and rules, a directory made by scripts/skill-session.sh scratch)"
+    [ -n "$kind" ] || refuse "$what [$p]: outside scratch (the job's scratch directory, loose files at --instance or, for the reasoning and rules, a directory made by $(printf '%q' "$HERE/skill-session.sh") scratch)"
     # Every component under the root, the last included, must not be a link.
     pre="$root"
     rest="$rel"
@@ -808,7 +823,7 @@ store_keys() {
 # --- write -----------------------------------------------------------------------
 
 cmd_write() {
-    local reasoning="" rules="" event="" instance="" keep="" f w label cmd opened=0
+    local reasoning="" rules="" event="" instance="" keep="" older="" f w label cmd opened=0
     local branch=none pr=none head=none remote merge out prs line i written_at sha bytes copy src_sha
     local size total=0 byref=0 protects
     local files=() watches=()
@@ -822,6 +837,7 @@ cmd_write() {
             --event)          [ "$#" -ge 2 ] || refuse "--event needs end, park or stop"; event="$2"; shift ;;
             --instance)       [ "$#" -ge 2 ] || refuse "--instance needs a directory"; instance="$2"; shift ;;
             --keep-record)    [ "$#" -ge 2 ] || refuse "--keep-record needs a path"; keep="$2"; shift ;;
+            --older)          [ "$#" -ge 2 ] || refuse "--older needs a list"; older="$2"; shift ;;
             -h|--help)        usage; exit 0 ;;
             *) refuse "unknown argument: $(shown "$1")" ;;
         esac
@@ -995,6 +1011,7 @@ EOF
                 printf 'watch: %s = %s\n' "${w%%=*}" "${w#*=}"
             done
         fi
+        [ -z "$older" ] || LC_ALL=C sed 's/^/older: /' <<<"$older"
         printf '## Files\n'
         if [ "${#F_SHA[@]}" -eq 0 ]; then
             printf 'None named.\n'
@@ -1169,7 +1186,7 @@ cmd_resume() {
 mark() {
     LC_ALL=C od -An -v -tx1 | LC_ALL=C awk -v flag="$1" '
         function emit(s) {
-            if (flag == 1 && s ~ /^(#|written_at:|event:|koto_session:|watch:|branch:)/) printf "[flag] "
+            if (flag == 1 && s ~ /^(#|written_at:|event:|koto_session:|watch:|branch:|older:)/) printf "[flag] "
             print s
         }
         BEGIN {
@@ -1331,7 +1348,7 @@ EOF
         for line in "${pointers[@]}"; do
             case "$line" in
                 'watch: '*) printf 'watch, printed as text and not run: %s\n' "$(printf '%s' "${line#watch: }" | mark 0)" ;;
-                'koto_session: '*|'branch: '*) printf '%s\n' "$(printf '%s' "$line" | mark 0)" ;;
+                'koto_session: '*|'branch: '*|'older: '*) printf '%s\n' "$(printf '%s' "$line" | mark 0)" ;;
                 *) printf '[flag] %s\n' "$(printf '%s' "$line" | mark 0)" ;;
             esac
         done

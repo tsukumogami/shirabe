@@ -789,7 +789,7 @@ refusedp "a file outside scratch" "outside scratch" "$B/elsewhere/x.txt"
 refusedp "a transcript" "transcript" "$SCR/session.jsonl"
 chmod 600 "$SCR/unreadable.txt"
 
-echo "== the run's scratch directory holds the reasoning, and nothing else =="
+echo "== the run's scratch directory is for the reasoning and rules files, not --file =="
 # A koto run's scratch (skill-session.sh scratch) counts only as that script
 # makes it: koto-open-args.<6 characters>, directly under the temp root, a
 # real directory, mode 0700.
@@ -807,8 +807,31 @@ refused1 "reasoning through a symlink to the run's scratch" --reasoning "$B/syst
 chmod 755 "$RUNSCR"
 refused1 "reasoning in a scratch directory others can read" --reasoning "$RUNSCR/brief.md"
 check "  says it is outside scratch" 'grep -q "outside scratch" <<<"$OUT"'
-check "  names the command that makes an accepted one" 'grep -q "scripts/skill-session.sh scratch" <<<"$OUT"'
 chmod 700 "$RUNSCR"
+# The refusal's command, run as it is printed, from a $TMPDIR as macOS sets it:
+# through a link, with a slash at its end.
+CMD=$(sed -n 's/.*a directory made by \(.*\))$/\1/p' <<<"$OUT")
+ln -s "$B/systmp" "$B/tmplink"
+MADE=$(cd "$WT" && TMPDIR="$B/tmplink/" bash -c "$CMD" 2>&1)
+check "  names a command that makes one, run as printed" '[ -n "$CMD" ] && [ -d "$MADE" ]'
+check "  whose path holds the double slash" 'grep -qF "tmplink//koto-open-args." <<<"$MADE"'
+printf 'LINKED-TMPDIR-MARKER-41c7\n' >"$MADE/brief.md"
+mk_session run-linked || exit 1
+OUT=$(WR_JOB="" WR_KS=run-linked wr --event end --reasoning "$MADE/brief.md" 2>&1); rc=$?
+check "a scratch path through a linked \$TMPDIR ending in a slash is accepted" \
+    '[ "$rc" -eq 0 ] && kk context get run-linked brief/brief.md | grep -q LINKED-TMPDIR-MARKER-41c7'
+mk_session run-linked2 || exit 1
+OUT=$(WR_JOB="" WR_KS=run-linked2 wr --event end --reasoning "$MADE//brief.md" 2>&1); rc=$?
+check "and with a double slash before the file's name" '[ "$rc" -eq 0 ]'
+# The other roots, spelled the same way.
+ln -s "$JOB" "$B/joblink"
+mk_session run-joblink || exit 1
+OUT=$(WR_JOB="$B//joblink" WR_KS=run-joblink wr --event end --reasoning "$B//joblink/tmp/reasoning.md" 2>&1); rc=$?
+check "so is one under a job directory spelled with a double slash" '[ "$rc" -eq 0 ]'
+ln -s "$INST" "$B/instlink"
+mk_session run-instlink || exit 1
+OUT=$(WR_JOB="" WR_KS=run-instlink wr --event end --reasoning "$B/instlink/loose/fg.md" --instance "$B/instlink/" 2>&1); rc=$?
+check "and one under an --instance ending in a slash" '[ "$rc" -eq 0 ]'
 OUT=$(WR_KS=run-refuse wr --event end --reasoning "$RUNSCR/brief.md" --file "$RUNSCR/brief.md" 2>&1); rc=$?
 check "a file to carry from the run's scratch is refused" \
     '[ "$rc" -eq 1 ] && no_brief_keys run-refuse && grep -q -- "--file .*outside scratch" <<<"$OUT"'

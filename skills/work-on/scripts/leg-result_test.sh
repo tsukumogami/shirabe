@@ -193,7 +193,7 @@ EOF
 # fakes.
 # run-close.sh passes: scripts/run-close_test.sh drives the closing step and the
 # brief through the shipped states with the real one. Asked is-child, it says
-# no, since these are root runs.
+# no.
 mkdir -p "$FAKE_ROOT/scripts"
 printf '#!/usr/bin/env bash\n[ "${1:-}" != is-child ]\n' > "$FAKE_ROOT/scripts/run-close.sh"
 chmod +x "$FAKE_ROOT/scripts/run-close.sh"

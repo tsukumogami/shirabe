@@ -788,9 +788,10 @@ fi
 
 # Hold a run at coord_merge_confirm: held first at coord_verdict (home_repo
 # gone, so the verdict's record script exits 64), then walked along the
-# declared edge into closing_check. The checkout is closed and its brief written
-# (finish), so a tick goes on to coord_merge_confirm, whose confirm read exits
-# 64 for the same reason and stops the tick there.
+# declared edge into closing_check. The checkout is closed (finish), so a tick
+# goes on to run_brief; with the brief written there (write_brief) the next one
+# reaches coord_merge_confirm, whose confirm read exits 64 for the same reason
+# and stops the tick there.
 #
 # The walk takes the edge through its real input. verdict_merged is
 # overridable: false, and from koto 0.14 (koto#257) a directed hop across it is

@@ -42,7 +42,9 @@
 #                         no-upstream is followed by an unpushed line per
 #                         commit that is only here
 # A leftover the baseline names is printed as `there before this run` and
-# doesn't stop it. no-upstream and detached stop it only when HEAD is on no
+# doesn't stop it. The baseline holds paths, not contents, so a change this run
+# made to such a file isn't seen: write says so, and has the brief name the
+# first 20 and count the rest. no-upstream and detached stop it only when HEAD is on no
 # remote branch and moved since the run opened. With nothing in the way, a
 # head other than closing_head is head-moved: CI may not have passed on it. A
 # head the run opened on is never head-moved, since the run committed nothing.
@@ -221,12 +223,14 @@ only_here() {
     done <<<"$out"
 }
 
-# closed: run the check. Sets FOUND to what is in the way, prints what the
-# baseline excuses, and returns 0, 1 or 3 (see the header).
+# closed: run the check. Sets FOUND to what is in the way and OLDER to the
+# files the baseline excuses, prints what it excuses, and returns 0, 1 or 3
+# (see the header).
 FOUND=""
+OLDER=""
 closed() {
     local base l at route unmoved=0
-    FOUND=""
+    FOUND="" OLDER=""
     leftovers
     base=$(get "$BASELINE_KEY") || fault "could not read $BASELINE_KEY in session [$SESSION]"
     if grep -qxF -- "head: $HEAD" <<<"$base"; then unmoved=1; fi
@@ -237,6 +241,7 @@ closed() {
                 stray:*|uncommitted:*)
                     if grep -qxF -- "$l" <<<"$base"; then
                         printf 'there before this run: %s\n' "$l"
+                        OLDER="$OLDER$l$NL"
                         continue
                     fi
                     ;;
@@ -370,12 +375,21 @@ case "$MODE" in
         fi
         closed
         rc=$?
+        if [ -n "$OLDER" ]; then
+            n=$(LC_ALL=C grep -c . <<<"$OLDER")
+            note="$n untracked or changed when this run opened and still so; this run may have changed them too, and nothing compared them"
+            printf '%s\n' "$note"
+            # At most 20 names, so a long list can't get the brief refused for its size.
+            OLDER="$note$NL$(LC_ALL=C sed -n '1,20p' <<<"$OLDER")"
+            [ "$n" -le 20 ] || OLDER="$OLDER${NL}and $((n - 20)) more"
+        fi
         if [ "$rc" -ne 0 ]; then
             echo "$PROG: the worktree isn't closed, so no brief was written" >&2
             report 0
             exit 1
         fi
-        KOTO_SESSION="$SESSION" "$HERE/handoff-brief.sh" write --reasoning "$3" --event end || exit $?
+        KOTO_SESSION="$SESSION" "$HERE/handoff-brief.sh" write --reasoning "$3" --event end \
+            ${OLDER:+--older "$OLDER"} || exit $?
         put "$BRIEF_HEAD_KEY" "$HEAD"
         ;;
     brief)

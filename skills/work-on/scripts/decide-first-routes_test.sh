@@ -658,8 +658,8 @@ while [ "$i" -lt "$n" ]; do
     expect_state "$label: an attempt for :1 does not let :2 leave" decide_first
     attempt "$S" --result decided --chosen "stop here" --state "$origin:2"
     tick "$S" '{"decide_outcome":"decided","decided_next":"stop"}'
-    # A root run's stop at validation_exit passes the closing step first, and this
-    # suite's checkout has no upstream, so the run holds there
+    # A root run's stop at validation_exit passes the closing step first, which
+    # holds the run until it has a run-end brief; no case here writes one
     # (scripts/run-close_test.sh drives it on).
     [ "$old" != validation_exit ] || old=exit_closing
     expect_state "$label: decided and stop takes the old exit" "$old"

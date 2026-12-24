@@ -887,7 +887,8 @@ expect_payload "ready_awaiting_merge once the stray file is gone" execute-payloa
 
 # A run opened before the template had the closing step keeps the states it
 # was opened with, and calls today's scripts from them. It reaches both
-# endings with nothing recorded for a closing step, the stray file included.
+# endings without a closing step, the stray file still there; the first of the
+# two runs has nothing recorded for one either.
 NOW_TPL="$TPL"
 TPL="$WORKDIR/before-closing/skills/execute/koto-templates/execute.md"
 mkdir -p "$(dirname "$TPL")"

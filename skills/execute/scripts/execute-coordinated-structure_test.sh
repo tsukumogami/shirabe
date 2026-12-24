@@ -10,7 +10,7 @@
 # It asserts, on the shipped template:
 #
 #   the states are exactly coord_setup (initial), coord_loop, coord_verdict,
-#     coord_merge_confirm, merged, ready_awaiting_merge,
+#     closing_check, run_brief, coord_merge_confirm, merged, ready_awaiting_merge,
 #     paused_awaiting_merges, done_blocked, and done_error; no done_refused
 #   coord_setup and coord_loop are agent-run (no default_action); coord_loop's
 #     edges key only on the agent's loop_exit, never on a gate or merge state
@@ -24,8 +24,9 @@
 #     declared overridable: false
 #   no edge out of coord_verdict assigns reason, and only its absent-or-
 #     unmatched edge assigns step, the literal execute:status-read
-#   coord_merge_confirm's not-merged edge assigns the literal reason
-#     merge-not-observed
+#   every coord_merge_confirm edge whose read didn't see the merge assigns the
+#     literal reason merge-not-observed, except the one to merged that an
+#     earlier read which saw it opens
 #   every edge into a terminal assigns a literal outcome; step and reason are
 #     assigned only as literals; no assignment reads ${context. or
 #     ${gates.<g>.<path>} (there is no command gate whose output could hold a

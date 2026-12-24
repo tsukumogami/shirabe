@@ -7325,7 +7325,8 @@ a document. Code, a test, a script, a skill, a template or configuration changes
 behaviour: don't commit it here, stop as below and name it.
 
 Then tick with no evidence, and the check runs again. A line `there before this run`
-is only for your information.
+stops nothing, but nothing checks whether this run changed that file too: if it did, say
+so in the brief.
 
 `head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so CI may not have passed on it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back.
 Submit `closing_status: pushed`, and the run watches CI on it.

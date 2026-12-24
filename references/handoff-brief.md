@@ -555,8 +555,10 @@ The check blocks on what `closing-step.sh` names, and on a tracked file with a
 change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
 doesn't look at. It deletes, commits and pushes nothing. What was in the
 worktree when the run opened is recorded then, named at the end and not blocked
-on. A run that carries on another's work takes that run's record instead: a fix
-round, a run that continues a waiting one, and an `/execute` run that replaces a
+on. The record holds paths, not contents, so a change the run made to such a file
+isn't seen: `run-close.sh write` says so, and the brief names the first 20 of them,
+counts the rest, and says this run may have changed them too. A run that carries
+on another's work takes that run's record instead: a fix round, a run that continues a waiting one, and an `/execute` run that replaces a
 finished one. So a file that appeared since the earlier run opened stops it. When
 the earlier run has no record, a replacing `/execute` run records what is there
 as it opens, and for the other two every leftover counts. A `/work-on` run opened
@@ -586,9 +588,9 @@ as `merged`. When its last read of the pull request fails, it ends at
 commits and pushes nothing. Anything else stays where it is: the result's `left`
 names it, and the directive has the brief name it too, though no gate reads the
 brief for that. `run-close.sh write` refuses while
-something is left, so there the brief is written with `handoff-brief.sh write`. It
-names the merged pull request only when it was merged at HEAD. When no brief can
-be written, as with GitHub down or the worktree gone, the result's `no_brief`
+something is left, so there the brief is written with `handoff-brief.sh write`, and
+the directive has the reasoning name the files from before the run. The brief names
+the merged pull request only when it was merged at HEAD. When no brief can be written, as with GitHub down or the worktree gone, the result's `no_brief`
 says why. It is also set when a brief is there and its gate couldn't check it,
 and then says that.
 
@@ -662,6 +664,8 @@ event: end
 koto_session: <name>
 branch: <name>   pull_request: <number|none>   pushed_head: <sha|none>
 watch: <label> = <re-arm command>
+older: <n> untracked or changed when this run opened and still so; this run may have changed them too, and nothing compared them
+older: stray: <path>
 ## Files
 scratch:<path under the job's scratch directory><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|no
 instance:<path under --instance><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|no
@@ -669,7 +673,8 @@ instance:<path under --instance><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|n
 None stated.
 ```
 
-Pointers are read, not passed. The branch is `git branch --show-current`
+The `older:` lines are there only when `run-close.sh write` found such files.
+The other pointers are read, not passed. The branch is `git branch --show-current`
 (`none` outside a repository or on a detached HEAD). The pull request is the
 first number from `gh pr list --head <branch> --state open`. With none open,
 an `end` brief names the one merged at local HEAD. It's `none` when gh runs
