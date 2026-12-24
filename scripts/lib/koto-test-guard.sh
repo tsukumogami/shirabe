@@ -41,11 +41,13 @@
 #     the new HOME, so a caller can still hide either directory by setting
 #     its variable empty.
 #     The guard points a suite at nothing else in the caller's home. A cargo
-#     the suite runs reads the caller's cargo config and credentials
-#     there and writes its crate cache there, `cargo install` would write to
-#     its bin, and a rustup asked for a missing toolchain installs it in the
-#     caller's .rustup. A suite that writes a cargo config or installs with
-#     cargo sets CARGO_HOME to a directory of its own first;
+#     the suite runs reads the caller's cargo config and credentials there
+#     and writes its crate cache there, and `cargo install` would write to
+#     its bin. A rustup asked for a missing toolchain installs it in the
+#     caller's .rustup, and one that sets a default, updates or removes a
+#     toolchain changes the caller's own. A suite that does any of these on
+#     purpose, or writes a cargo config, sets the variable to a directory of
+#     its own first;
 #   - when koto is on PATH, `koto session dir`, run from the suite's current
 #     directory so a .koto/config.toml there counts, printed a path under
 #     KOTO_TEST_GUARD_DIR. With no koto on PATH there is nothing to ask, and

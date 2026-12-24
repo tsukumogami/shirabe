@@ -35,10 +35,10 @@
 # and keep a value the caller set, an empty one included; with no HOME the
 # suite runs and neither is set; nothing else in a suite's environment names
 # the caller's home; and a stand-in cargo, which looks for its toolchain and
-# crates where rustup and cargo do and fetches nothing, finds the caller's; a suite that sets its own EXIT trap leaves the guard's
-# directory behind, which is why the check refuses one; and
-# deliver-open_test.sh, the suite
-# that pushed sessions to a real bucket, stops before its first case when koto
+# crates where rustup and cargo do and fetches nothing, finds the caller's; a
+# suite that sets its own EXIT trap leaves the guard's directory behind, which
+# is why the check refuses one; and deliver-open_test.sh, the suite that
+# pushed sessions to a real bucket, stops before its first case when koto
 # resolves its store anywhere else.
 #
 # Usage: bash scripts/check-koto-test-guard_test.sh
