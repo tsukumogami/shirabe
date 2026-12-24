@@ -40,8 +40,8 @@
 #   - the loop targets: the "→ loop_target: N" lines of
 #     review-result-schema.md, each with a "### loop_target: N " section in
 #     phase-6-loop-back.md
-#   - the keys a loop-back removes: the first fenced block of that section, one
-#     key at the start of each line
+#   - the keys a loop-back removes: every line inside that section's fenced
+#     blocks. A line that names no key fails the check
 #   - the phase files: the "Read: `references/phases/phase-N-...`" lines of
 #     plan's SKILL.md
 #   - the keys a phase reads: every work/<name>.md or .json its file names,
@@ -262,8 +262,9 @@ fi
 
 # plan_keys: the work/ keys named on stdin, one per line, every issue body key
 # written as work/issue_<id>_body.md.
+KEY_RE='work/[A-Za-z0-9_<>-]+\.(md|json)'
 plan_keys() {
-    grep -oE 'work/[A-Za-z0-9_<>-]+\.(md|json)' |
+    grep -oE "$KEY_RE" |
         sed 's#^work/issue_.*_body\.md$#work/issue_<id>_body.md#' | sort -u
 }
 
@@ -272,11 +273,12 @@ has_line() {
     grep -qxF -e "$1" <<<"$2"
 }
 
-# removed_keys <target>: the first fenced block of the target's section.
-removed_keys() {
+# removal_lines <target>: the non-blank lines in the fenced blocks of the
+# target's section.
+removal_lines() {
     section "$REPO_ROOT/$REVIEW_LOOPBACK" "^### loop_target: $1 " '^(##+ |---)' |
         sed 's/^[0-9]*://' |
-        awk '/^```/ { if (on) exit; on = 1; next } on { print $1 }' | plan_keys
+        awk '/^[ \t]*```/ { on = !on; next } on && NF'
 }
 
 # written_keys <phase> <phase file>: the keys the key table gives the phase and
@@ -314,10 +316,13 @@ for target in $targets; do
         continue
     fi
     phase_file="$REPO_ROOT/skills/plan/$phase_file"
-    removed=$(removed_keys "$target")
+    lines=$(removal_lines "$target")
+    removed=$(plan_keys <<<"$lines")
+    unread=$(grep -vE "$KEY_RE" <<<"$lines")
     named=$(plan_keys <"$phase_file")
     written=$(written_keys "$target" "$phase_file")
     [ -n "$removed" ] || fail "$label: found no keys the loop-back removes"
+    [ -z "$unread" ] || fail "$label: a removal line names no key: $unread"
     [ -n "$named" ] || fail "$label: found no keys Phase $target reads"
     [ -n "$written" ] || fail "$label: found no keys Phase $target writes"
     if [ -z "$removed" ] || [ -z "$named" ] || [ -z "$written" ]; then
