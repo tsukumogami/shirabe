@@ -32,7 +32,8 @@
 #                           done_blocked with step=execute:closing and
 #                           reason=merge-not-observed; landed by then: on to
 #                           run_brief and merged, the file named in left, and
-#                           a failed read after that doesn't undo it. No brief and still OPEN: done_blocked too
+#                           a failed read after that, or one that says OPEN,
+#                           doesn't undo it. No brief and still OPEN: done_blocked too
 #   done_error             coord_setup blocked: outcome=error,
 #                           step=execute:coord_setup; a typed setup stop
 #                           (store-mismatch) assigns its code as the reason
@@ -623,6 +624,24 @@ write_brief execute-uagain --no-cleanup
 at uagain coord_merge_confirm "the read after the brief fails: the run holds"
 tick execute-uagain --with-data '{"confirm_status":"unreadable"}' --no-cleanup
 expect_terminal uagain merged outcome=merged "left=closing_check: stray: leftover.txt"
+
+# A merge doesn't come undone, so a stale OPEN after it is no better than a
+# failed read.
+ct_case unseen-left-merged-then-open
+unseen_run ustale
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+tick execute-ustale --with-data "$LEFTOVER" --no-cleanup
+at ustale run_brief "the confirm read saw the merge, before one that says OPEN"
+jq '(.prs[] | select(.number == 10) | .state) = "OPEN"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+READS=$(ct_calls | grep -Ec '^pr view 10 .*--json state$')
+write_brief execute-ustale --no-cleanup
+expect_terminal ustale merged outcome=merged "left=closing_check: stray: leftover.txt"
+if [ "$(ct_calls | grep -Ec '^pr view 10 .*--json state$')" -gt "$READS" ]; then
+    pass "ustale: the read after the brief was made, and answered OPEN"
+else
+    fail "ustale: no read after the brief: $(ct_calls | grep 'pr view 10')"
+fi
 
 ct_case unseen-left-unreadable
 unseen_run uread

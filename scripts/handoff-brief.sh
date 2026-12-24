@@ -23,7 +23,7 @@
 # The branch, the pull request and the pushed head are read, never passed: the
 # branch from git, the pull request from
 # `gh pr list --head <branch> --state open` (at a run's end with none open, the
-# one merged at HEAD), the pushed head from `git ls-remote <remote name>`.
+# one merged with HEAD in it), the pushed head from `git ls-remote <remote name>`.
 # Only run-close.sh passes write an --older text: the files that were already
 # untracked or changed when the run opened. Each line goes under Pointers as an
 # `older: ` line.
@@ -828,7 +828,7 @@ store_keys() {
 
 cmd_write() {
     local reasoning="" rules="" event="" instance="" keep="" older="" f w label cmd opened=0
-    local branch=none pr=none head=none remote merge out prs line i written_at sha bytes copy src_sha
+    local branch=none pr=none head=none remote merge out prs num oid line i written_at sha bytes copy src_sha
     local size total=0 byref=0 protects
     local files=() watches=()
     local F_REL=() F_KIND=() F_SHA=() F_BYTES=() F_COPY=() F_PHYS=() F_INLINE=()
@@ -968,11 +968,30 @@ cmd_write() {
         command -v gh >/dev/null 2>&1 || fault "gh is not on PATH"
         prs=$(gh pr list --head "$branch" --state open --json number --jq '.[].number' 2>"$PRIV/gh.err") \
             || fault "gh pr list --head $branch failed: $(shown "$(cat "$PRIV/gh.err")")"
-        # An end brief can come after the merge: then the one merged at HEAD.
+        # An end brief can come after the merge: then the one whose merged head
+        # holds HEAD, the one merged at HEAD first. A head this clone doesn't
+        # have can't be compared, so that one isn't named, and nothing is fetched.
         if [ -z "$prs" ] && [ "$event" = end ] && line=$("${G[@]}" rev-parse --verify --quiet HEAD); then
-            prs=$(gh pr list --head "$branch" --state merged --json number,headRefOid \
-                --jq ".[] | select(.headRefOid == \"$line\") | .number" 2>"$PRIV/gh.err") \
+            out=$(gh pr list --head "$branch" --state merged --json number,headRefOid \
+                --jq '.[] | "\(.number) \(.headRefOid)"' 2>"$PRIV/gh.err") \
                 || fault "gh pr list --head $branch failed: $(shown "$(cat "$PRIV/gh.err")")"
+            while read -r num oid; do
+                [[ "$oid" =~ ^[0-9a-f]+$ ]] || continue
+                if [ "$oid" = "$line" ]; then
+                    prs="$num"
+                    break
+                fi
+                [ -z "$prs" ] || continue
+                GIT_NO_LAZY_FETCH=1 "${G[@]}" cat-file -e "$oid^{commit}" 2>/dev/null || continue
+                "${G[@]}" merge-base --is-ancestor "$line" "$oid"
+                case $? in
+                    0) prs="$num" ;;
+                    1) ;;
+                    *) fault "git could not compare HEAD with the merged head $oid" ;;
+                esac
+            done <<EOF
+$out
+EOF
         fi
         line="${prs%%$'\n'*}"
         if [ -n "$line" ]; then

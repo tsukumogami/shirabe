@@ -40,6 +40,12 @@
 #               merged at another head, GitHub down, the worktree gone, or a
 #               check that timed out. What was left is named in the result, and
 #               in the brief when there is one, and still there
+#   merged      merged at a commit on top of HEAD, its branch deleted, for a
+#   ahead       branch with its own upstream and one pushed without -u: the run
+#               ends normally. When the clone lacks the merged head it stops and
+#               names the fetch that settles it. An uncommitted change, a commit
+#               made after the merge, a rewritten branch, and a merged pull
+#               request of another branch still stop it
 #   timeout     a closing gate that timed out has a way out in every template
 #   children    a child passes both gates, and one whose issue was already
 #               complete ends with no brief beside another run's file; one
@@ -104,9 +110,13 @@ B="${0%/*}/.."
 [ -f "$B/gh-down" ] && { echo "gh: down" >&2; exit 1; }
 [ -f "$B/gh-slow" ] && sleep 4
 # gh-merged holds the head pull request 7 was merged at; without it, 7 is open.
+# gh-merged-from holds the branch it came from, when that isn't the asked one.
 if [ -f "$B/gh-merged" ]; then
+    if [ -f "$B/gh-merged-from" ]; then
+        case "$*" in *"--head $(cat "$B/gh-merged-from") "*) ;; *) exit 0 ;; esac
+    fi
     case "$*" in
-        *"--state merged"*"$(cat "$B/gh-merged")"*) echo 7 ;;
+        *"--state merged"*"--json number,headRefOid "*) echo "7 $(cat "$B/gh-merged")" ;;
         *"--state merged"*"--jq .[].headRefOid") cat "$B/gh-merged" ;;
     esac
     exit 0
@@ -119,7 +129,7 @@ printf 'Built the thing. The next step is its review.\n' >"$WORKDIR/job/tmp/reas
 
 REPO="$WORKDIR/repo"
 new_repo() {
-    rm -rf "$REPO" "$WORKDIR/remote.git" "$WORKDIR/gh-merged"
+    rm -rf "$REPO" "$WORKDIR/remote.git" "$WORKDIR/gh-merged" "$WORKDIR/gh-merged-from"
     git init -q --bare "$WORKDIR/remote.git"
     git init -q "$REPO"
     (cd "$REPO" && printf 'v1\n' >app.sh && git add app.sh && git commit -q -m "feat: start" \
@@ -598,9 +608,137 @@ for e in work-on not-worth-doing awaiting coordinated; do
     : >"$WORKDIR/gh-down"
     tick "$GO"
     eq "$e: with GitHub down it can't tell, and stops" "$CHECK" "$AT"
+    has "$e: saying that GitHub couldn't be asked" "(may have landed: GitHub couldn't be asked" "$(said)"
     rm "$WORKDIR/gh-down"
     tick
     eq "$e: and goes on once GitHub answers" "$WANTS" "$AT"
+done
+
+# --- merged at a head ahead of HEAD ---------------------------------------------------------------
+
+echo "--- merged ahead of HEAD"
+# merged_ahead: pull request 7 is merged at a commit on top of HEAD that this
+# clone doesn't have, as GitHub's "Update branch" makes, and its branch is
+# deleted. GitHub keeps such a head under refs/pull and serves it by its id, and
+# so does this remote.
+merged_ahead() {
+    local h b
+    h=$(cd "$REPO" && git rev-parse HEAD)
+    b=$(cd "$REPO" && git symbolic-ref --short HEAD)
+    (cd "$WORKDIR/remote.git" && git config uploadpack.allowReachableSHA1InWant true \
+        && git update-ref refs/pull/7/head "$(git commit-tree -p "$h" -m "Merge branch 'main'" "$h^{tree}")" \
+        && git rev-parse refs/pull/7/head) >"$WORKDIR/gh-merged"
+    (cd "$REPO" && git push -q origin --delete "$b") >/dev/null 2>&1
+}
+fetch_merged() { (cd "$REPO" && git fetch -q origin "$(cat "$WORKDIR/gh-merged")") 2>/dev/null; }
+# no_u: the run's branch is feature/y, pushed by name, with origin/main upstream.
+no_u() {
+    (cd "$REPO" && git checkout -q -b feature/y --track origin/main && git commit -q --allow-empty -m "feat: y" \
+        && git push -q origin HEAD:feature/y) >/dev/null 2>&1
+}
+# ends_landed <label>: nothing stops the run, and its brief names the merge.
+ends_landed() {
+    eq "$1: everything landed, so nothing stops it" "$WANTS|" "$AT|$(said | grep -E '^(unpushed|no-upstream|head-moved)')"
+    write
+    tick_data
+    eq "$1: and the run ends normally" "0 $END" "$WRC $AT"
+    has "$1: its brief names the merged pull request" "pull_request: 7 " "$(ctx brief/brief.md)"
+}
+for e in work-on not-worth-doing awaiting coordinated; do
+    for v in upstream no-u; do
+        new_repo
+        [ "$v" = upstream ] || no_u
+        ending "$e"
+        merged_ahead
+        fetch_merged
+        tick "$GO"
+        ends_landed "$e, $v"
+
+        # The clone doesn't have the merged head: the line names the command
+        # that gets it, and that command is what is run here.
+        new_repo
+        [ "$v" = upstream ] || no_u
+        ending "$e"
+        merged_ahead
+        tick "$GO"
+        eq "$e, $v: a merged head not in the clone stops it" "$CHECK" "$AT"
+        T=$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")' | tr '\n' ' ')
+        has "$e, $v: the directive says to find out first, and not to push" \
+            'run the `git fetch` it names, or wait until GitHub answers, and tick again with no evidence. Do that before you push' "$T"
+        has "$e, $v: saying the commit may have landed" "(may have landed: this clone doesn't have the merged head" "$(said)"
+        M=$(cat "$WORKDIR/gh-merged")
+        eq "$e, $v: the check fetched nothing itself" no \
+            "$(if (cd "$REPO" && git cat-file -e "$M") 2>/dev/null; then echo yes; else echo no; fi)"
+        W=$(said | grep -o 'git fetch origin [0-9a-f]*' | head -1)
+        eq "$e, $v: and naming the way out" "git fetch origin $M" "$W"
+        # shellcheck disable=SC2086 # the printed command, split into its words
+        [ -z "$W" ] || (cd "$REPO" && $W) >/dev/null 2>&1
+        tick
+        ends_landed "$e, $v, fetched"
+    done
+
+    # What still stops it, the merged head in the clone.
+    new_repo
+    ending "$e"
+    merged_ahead
+    fetch_merged
+    echo v2 >>"$REPO/app.sh"
+    tick "$GO"
+    eq "$e: merged ahead, an uncommitted change still stops it" "$CHECK" "$AT"
+    has "$e: named" "uncommitted: app.sh" "$(said)"
+    hasnt "$e: with no word on the branch" "no-upstream" "$(said)"
+
+    for v in upstream no-u; do
+        new_repo
+        [ "$v" = upstream ] || no_u
+        ending "$e"
+        merged_ahead
+        fetch_merged
+        L=$(cd "$REPO" && git rev-parse HEAD)
+        (cd "$REPO" && git commit -q --allow-empty -m "fix: after the merge")
+        tick "$GO"
+        eq "$e, $v: merged ahead, a commit made after the merge stops it" "$CHECK" "$AT"
+        has "$e, $v: naming it" "unpushed: $(cd "$REPO" && git log -1 --format='%H %s')" "$(said)"
+        hasnt "$e, $v: and not the one that landed" "$L" "$(said)"
+    done
+
+    new_repo
+    ending "$e"
+    merged_ahead
+    fetch_merged
+    (cd "$REPO" && git commit -q --amend --allow-empty -m "feat: x, rewritten")
+    tick "$GO"
+    eq "$e: a rewritten branch the merged head doesn't hold stops it" "$CHECK" "$AT"
+    has "$e: naming the rewritten commit" "unpushed: $(cd "$REPO" && git log -1 --format='%H %s')" "$(said)"
+
+    new_repo
+    ending "$e"
+    merged_ahead
+    fetch_merged
+    echo other >"$WORKDIR/gh-merged-from"
+    tick "$GO"
+    eq "$e: another branch's merged pull request that holds HEAD doesn't count" "$CHECK" "$AT"
+    has "$e: and the commit is named" "unpushed: $(cd "$REPO" && git log -1 --format='%H %s')" "$(said)"
+done
+# A head that moved here and then landed: pushed after the run got to its end,
+# and merged with a commit on top.
+for e in work-on awaiting coordinated; do
+    new_repo
+    ending "$e"
+    echo x >"$REPO/notes.txt"
+    tick "$GO"
+    rm "$REPO/notes.txt"
+    (cd "$REPO" && git commit -q --allow-empty -m "docs: late" && git push -q) 2>/dev/null
+    H=$(cd "$REPO" && git rev-parse HEAD)
+    tick
+    has "$e: a head that moved is named" "head-moved: HEAD is $H" "$(said)"
+    merged_ahead
+    (cd "$REPO" && git update-ref refs/remotes/origin/feature/x "$H")
+    tick
+    has "$e: merged at a head not in the clone, it names the way out too" "git fetch origin $(cat "$WORKDIR/gh-merged")" "$(said)"
+    fetch_merged
+    tick
+    eq "$e: with the merged head here, the moved head stops nothing" "$WANTS" "$AT"
 done
 
 # --- merged before the run reached its end --------------------------------------------------------
@@ -759,7 +897,7 @@ for e in merged coord-merged; do
     printf '%s\n' 0123456789012345678901234567890123456789 >"$WORKDIR/gh-merged"
     tick "$GO"
     has "$e: a merged head not in the clone: the commits are named as maybe landed" \
-        "(may have landed: this clone doesn't have the merged head 0123456789012345678901234567890123456789)" "$(said)"
+        "(may have landed: this clone doesn't have the merged head; run git fetch origin 0123456789012345678901234567890123456789" "$(said)"
 
     # GitHub hangs until the gate times out.
     new_repo

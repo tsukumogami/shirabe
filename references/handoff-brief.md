@@ -573,14 +573,18 @@ template and ends as it did. When HEAD isn't the head the remote branch had as
 the run reached its end, the run goes back to read CI again (a coordinated run:
 to read a new verdict) rather than end on an unchecked commit. A run whose issue
 was already complete has no CI result to go back for, nor has one whose pull
-request merged at HEAD; an `/execute` run that has seen its merge goes on.
+request merged with HEAD in it; an `/execute` run that has seen its merge goes on.
 
 No reviewer sees a commit made at the check, so only a leftover that changes no
 behaviour is committed there. One that does change behaviour ends the run as
 blocked, except on an `/execute` run that has seen its merge. A pull request
-merged at HEAD settles a missing upstream, an unpushed commit and a moved head, so a branch the
-merge deleted doesn't stop the run; a stray file or an uncommitted change still
-does.
+merged from the run's branch settles a missing upstream, an unpushed commit and a moved head for
+every commit its merged head holds, so a branch the merge deleted doesn't stop the
+run, also when "Update branch" on GitHub put a commit on top of HEAD first. A stray
+file, an uncommitted change, a commit made after the merge or a rewritten one still
+does. When GitHub can't be asked, or the checkout doesn't have the merged head, the
+run stops and the line says the commit may have landed and how to find out: tick
+again, or the `git fetch` that brings the head, which `run-close.sh` doesn't run itself.
 
 A pull request can be merged before `/execute` reaches its end, as on a
 coordinated run whose `--merge` landed: its loop merges the coordination pull
@@ -594,7 +598,7 @@ names it, and the directive has the brief name it too, though no gate reads the
 brief for that. `run-close.sh write` refuses while
 something is left, so there the brief is written with `handoff-brief.sh write`, and
 the directive has the reasoning name the files from before the run. The brief names
-the merged pull request only when it was merged at HEAD. When no brief can be written, as with GitHub down or the worktree gone, the result's `no_brief`
+the merged pull request only when its merged head holds HEAD. When no brief can be written, as with GitHub down or the worktree gone, the result's `no_brief`
 says why. It is also set when a brief is there and its gate couldn't check it,
 and then says that.
 
@@ -682,8 +686,9 @@ the `watch:` lines come from `--watch`. The branch, the pull request and the pus
 head are read, not passed. The branch is `git branch --show-current`
 (`none` outside a repository or on a detached HEAD). The pull request is the
 first number from `gh pr list --head <branch> --state open`. With none open,
-an `end` brief names the one merged at local HEAD. It's `none` when gh runs
-and finds neither. The pushed head is the commit `git ls-remote` reports
+an `end` brief names the one merged at local HEAD, or else one whose merged head has
+local HEAD in its history, when this checkout has that head. It's `none` when gh runs
+and finds none of these. The pushed head is the commit `git ls-remote` reports
 for the remote branch of the same name, when this checkout has seen one on the
 upstream's remote, and else for the branch's upstream. It's looked up by remote
 name and never by URL. When

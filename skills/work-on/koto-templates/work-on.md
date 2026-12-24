@@ -5546,7 +5546,10 @@ Evidence schema:
 The task stops here by its own verdict. Before it ends, the worktree has to be closed
 and the run-end brief written.
 
-When `worktree_closed` fails, it names each thing in the way. Clear what is this run's:
+When `worktree_closed` fails, it names each thing in the way. A line that says
+`may have landed` also says how to find out: run the `git fetch` it names, or wait until
+GitHub answers, and tick again with no evidence. Do that before you push anything or
+submit `closing_status`. Clear what is this run's:
 
 - `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
   the job's scratch directory. If it's this run's work and changes no behaviour,
@@ -7458,6 +7461,10 @@ the commit in local history: fix its cause and run the same command again.
 
 The run's work is done and the closing check didn't pass. The gate names each thing in
 the way, or says what it couldn't tell. Nothing is deleted for you.
+
+A line that says `may have landed` also says how to find out: run the `git fetch` it
+names, or wait until GitHub answers, and tick again with no evidence. Do that before you
+push anything or submit `closing_status`.
 
 First run `gh pr view --json state --jq .state`. When it prints `MERGED`, commit nothing
 and push nothing: a commit made or pushed now is in no pull request, and a push can bring

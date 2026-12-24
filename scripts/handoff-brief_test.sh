@@ -485,8 +485,10 @@ EOF
 fi
 cat >"$B/bin-g/gh" <<'EOF'
 #!/usr/bin/env bash
-# A gh stand-in: `pr list` prints $GH_STUB_PRS and exits $GH_STUB_RC.
+# A gh stand-in: `pr list` prints $GH_STUB_PRS and exits $GH_STUB_RC. Asked for
+# merged ones it prints $GH_STUB_MERGED, one `<number> <merged head>` a line.
 printf '%s\n' "$*" >>"$GH_STUB_LOG"
+case "$*" in *"--state merged"*) [ -z "${GH_STUB_MERGED-}" ] || printf '%s\n' "$GH_STUB_MERGED"; exit "${GH_STUB_RC:-0}" ;; esac
 [ -n "${GH_STUB_PRS-}" ] && printf '%s\n' "$GH_STUB_PRS"
 exit "${GH_STUB_RC:-0}"
 EOF
@@ -547,7 +549,7 @@ bpath() { printf '%s' "$B/bin-kg:$B/tools"; }
 wr() {
     (cd "$WT" && PATH="${WR_PATH:-$(bpath)}" TMPDIR="$B/systmp" KOTO_STUB_STORE="$B/kstore" \
         GH_STUB_LOG="$B/gh.log" GH_STUB_PRS="${STUB_PRS-}" GH_STUB_RC="${STUB_RC:-0}" \
-        KOTO_STUB_FAIL_KEY="${FAIL_KEY-}" KOTO_STUB_RO_AFTER="${RO_AFTER-}" KOTO_STUB_EXISTS_RC="${EXISTS_RC-}" \
+        GH_STUB_MERGED="${STUB_MERGED-}" KOTO_STUB_FAIL_KEY="${FAIL_KEY-}" KOTO_STUB_RO_AFTER="${RO_AFTER-}" KOTO_STUB_EXISTS_RC="${EXISTS_RC-}" \
         CLAUDE_JOB_DIR="${WR_JOB-$JOB}" CLAUDE_CODE_SESSION_ID="${WR_SID-}" KOTO_SESSION="${WR_KS-}" \
         HANDOFF_KEEP_RECORD="${WR_REC-}" bash "$SCRIPT" "${WR_SUB:-write}" "$@")
 }
@@ -678,8 +680,26 @@ check "pull_request: none" 'grep -q "   pull_request: none   " <<<"$BRIEF"'
 check "Files: None named." 'grep -qx "None named." <<<"$BRIEF"'
 R6=$(rd --session run-nopr 2>&1)
 check "read shows pull_request: none" 'grep -qF "pull_request: none" <<<"$R6"'
-check "an end brief then asked for one merged at HEAD" \
-    'grep -- "--state merged" "$B/gh.log" | grep -qF "$LOCAL_HEAD"'
+check "an end brief then asked for the ones merged from the branch" \
+    'grep -qF -- "pr list --head work/brief --state merged" "$B/gh.log"'
+
+echo "== with none open, the pull request whose merged head holds HEAD =="
+AHEAD=$(git -C "$WT" commit-tree -p "$LOCAL_HEAD" -m "Merge branch 'main'" "$LOCAL_HEAD^{tree}")
+ABSENT=0123456789012345678901234567890123456789
+# merged_pr <session> <merged heads> -- the pull request the end brief names.
+merged_pr() {
+    mk_session "$1" || exit 1
+    OUT=$(STUB_MERGED="$2" WR_KS="$1" wr --event end --reasoning "$SCR/reasoning.md" 2>&1) || echo "write failed: $OUT"
+    kk context get "$1" brief/brief.md | sed -n 's/.*   pull_request: \([^ ]*\) .*/\1/p'
+}
+check "merged at HEAD: named" '[ "$(merged_pr run-merged-at "11 $LOCAL_HEAD")" = 11 ]'
+check "merged at a commit on top of HEAD: named" '[ "$(merged_pr run-merged-ahead "12 $AHEAD")" = 12 ]'
+check "merged before HEAD's commit: none" '[ "$(merged_pr run-merged-before "13 $PUSHED")" = none ]'
+check "merged at a head this clone doesn't have: none" '[ "$(merged_pr run-merged-absent "14 $ABSENT")" = none ]'
+check "of several, the one merged at HEAD" \
+    '[ "$(merged_pr run-merged-several "14 $ABSENT
+12 $AHEAD
+11 $LOCAL_HEAD")" = 11 ]'
 
 echo "== files at write time, an empty file, and the standing rules =="
 mk_session run-files || exit 1

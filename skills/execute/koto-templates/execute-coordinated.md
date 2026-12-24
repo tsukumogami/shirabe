@@ -1180,6 +1180,10 @@ You are here because the script failed; the response above carries its exit code
 
 The run is about to end and the closing check didn't pass. The gate names each thing in the way, or says what it couldn't tell. Nothing is deleted for you.
 
+A line that says `may have landed` also says how to find out: run the `git fetch` it
+names, or wait until GitHub answers, and tick again with no evidence. Do that before you
+push anything or submit `closing_status`, on any verdict.
+
 First run `koto context get {{SESSION_NAME}} coord_verdict`. When it prints `merged`, commit nothing and push nothing, and go to the paragraph on a merged pull request below. Otherwise clear what is this run's:
 
 - `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to

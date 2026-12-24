@@ -53,10 +53,13 @@
 # head other than closing_head is head-moved: CI may not have passed on it. A
 # head the run opened on is never head-moved, since the run committed nothing.
 #
-# A pull request merged at HEAD settles no-upstream, unpushed and head-moved: a
-# merge often deletes the branch, and a squash leaves HEAD on no remote branch. gh
-# is asked only when one of the three would stop the run, and a read that fails
-# leaves the run stopped.
+# A pull request merged from this branch settles no-upstream, unpushed and
+# head-moved for each commit its head holds: a merge often deletes the branch,
+# and a squash leaves HEAD on no remote branch. The merged head can be ahead of
+# HEAD, as after "Update branch" on GitHub. gh is asked only when one of the three
+# would stop the run. When gh fails, or this clone doesn't have the merged head,
+# the run stays stopped and the line says so and names the way out: tick again,
+# or the `git fetch` that brings the head. This script fetches nothing.
 #
 # write runs the same check, then `handoff-brief.sh write --event end` for the
 # session, and records the head the brief was written at in
@@ -205,38 +208,62 @@ pushed() {
     [ -n "$(g for-each-ref --contains "$1" "$where")" ]
 }
 
-# merged_here: a pull request from this branch was merged at HEAD. Asked once;
-# MERGED holds the head of each pull request merged from the branch.
-MERGED=""
+# ask_merged: ask GitHub, once, for the pull requests merged from this branch.
+# MERGED gets the head of each one this clone has. MAYBE gets the words that go
+# after a commit when the answer can't be had or compared: gh failed, or a
+# merged head isn't in this clone. They name the way out; nothing is fetched
+# here, not even by git itself in a partial clone.
+MERGED=()
+MAYBE=""
 ASKED=0
-merged_here() {
-    local branch
-    if [ "$ASKED" -eq 0 ]; then
-        ASKED=1
-        branch=$(g symbolic-ref --quiet --short HEAD) || return 1
-        MERGED=$(gh pr list --head "$branch" --state merged --json headRefOid --jq '.[].headRefOid') || MERGED=""
+ask_merged() {
+    local branch heads oid remote missing=""
+    [ "$ASKED" -eq 0 ] || return 0
+    ASKED=1
+    branch=$(g symbolic-ref --quiet --short HEAD) || return 0
+    if ! heads=$(gh pr list --head "$branch" --state merged --json headRefOid --jq '.[].headRefOid'); then
+        MAYBE=" (may have landed: GitHub couldn't be asked; tick again once it answers)"
+        return 0
     fi
-    grep -qxF -- "$HEAD" <<<"$MERGED"
+    while IFS= read -r oid; do
+        [[ "$oid" =~ ^[0-9a-f]+$ ]] || continue
+        if GIT_NO_LAZY_FETCH=1 g cat-file -e "$oid^{commit}" 2>/dev/null; then
+            MERGED+=("$oid")
+        else
+            missing="$missing $oid"
+        fi
+    done <<<"$heads"
+    [ -n "$missing" ] || return 0
+    remote=$(g config --get "branch.$branch.remote") || remote=origin
+    [[ "$remote" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || remote=origin
+    MAYBE=" (may have landed: this clone doesn't have the merged head; run git fetch $remote$missing, then tick again)"
+}
+
+# landed <commit>: a pull request merged from this branch held the commit: its
+# head is the commit, or has it in its history, as after "Update branch" on
+# GitHub. False also when that can't be told; MAYBE then says why.
+landed() {
+    local oid
+    ask_merged
+    for oid in ${MERGED[@]+"${MERGED[@]}"}; do
+        g merge-base --is-ancestor "$1" "$oid"
+        case $? in
+            0) return 0 ;;
+            1) ;;
+            *) fault "git could not compare $1 with the merged head $oid" ;;
+        esac
+    done
+    return 1
 }
 
 # only_here: one `unpushed:` line per commit that no remote branch has and no
-# merged pull request held. With no upstream, closing-step.sh names none. A
-# merged head this clone doesn't have can't be compared, so each line says so.
-# Call merged_here first: it fills MERGED, which this only reads.
+# merged pull request held. With no upstream, closing-step.sh names none.
+# Call ask_merged first: this runs in a subshell and only reads what it set.
 only_here() {
-    local oid out l note=""
-    local not=(--remotes)
-    while IFS= read -r oid; do
-        [[ "$oid" =~ ^[0-9a-f]+$ ]] || continue
-        if g cat-file -e "$oid^{commit}" 2>/dev/null; then
-            not+=("$oid")
-        else
-            note=" (may have landed: this clone doesn't have the merged head $oid)"
-        fi
-    done <<<"$MERGED"
-    out=$(g log --format='%H %s' HEAD --not "${not[@]}") || fault "git log failed in [$TOP]"
+    local out l
+    out=$(g log --format='%H %s' HEAD --not --remotes ${MERGED[@]+"${MERGED[@]}"}) || fault "git log failed in [$TOP]"
     while IFS= read -r l; do
-        [ -z "$l" ] || printf 'unpushed: %s%s\n' "$(clean "$l")" "$note"
+        [ -z "$l" ] || printf 'unpushed: %s%s\n' "$(clean "$l")" "$MAYBE"
     done <<<"$out"
 }
 
@@ -272,12 +299,13 @@ closed() {
                         unpushed:*)
                             oid="${l#unpushed: }"
                             pushed "${oid%% *}" && continue
-                            merged_here && continue
+                            landed "${oid%% *}" && continue
+                            l="$l$MAYBE"
                             ;;
                     esac
                     case "$l" in
                         no-upstream:*)
-                            merged_here && continue
+                            landed "$HEAD" && continue
                             l="$l$NL$(only_here)" || exit 2
                             ;;
                     esac
@@ -292,8 +320,8 @@ EOF
     route=$(get result_route) || fault "could not read result_route in session [$SESSION]"
     [ "$route" != already_complete ] || return 0
     at=$(get "$HEAD_KEY") || fault "could not read $HEAD_KEY in session [$SESSION]"
-    if [ -n "$at" ] && [ "$at" != "$HEAD" ] && [ "$unmoved" -eq 0 ] && ! merged_here; then
-        FOUND="head-moved: HEAD is $HEAD, and the run reached its end on $at$NL"
+    if [ -n "$at" ] && [ "$at" != "$HEAD" ] && [ "$unmoved" -eq 0 ] && ! landed "$HEAD"; then
+        FOUND="head-moved: HEAD is $HEAD, and the run reached its end on $at$MAYBE$NL"
         return 3
     fi
     return 0
