@@ -898,6 +898,166 @@ db '.prs += [range(1000) | {repo: "acme/widgets", number: (2000 + .), title: "w"
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "a list of a thousand may be cut short: stale" "true" "$(hf lnk .stale)"
 
+echo "== roadmap: a merged-outside holding already told (shirabe#3007) =="
+# Its entry is written once, and coord/merged_told.json keeps the visits after
+# from reading the entries to know it. told_run <entries before>: a fresh run
+# with Feature 2's pull request merged outside, on a record of so many entries.
+MT_HOLDINGS=$(jq -nc --argjson a "$(rh mout 'Feature 2' feat/mout "$(link 61)")" '[$a]')
+MT_ENTRY="Holding mout (unit Feature 2): Pull request $(link 61) merged on GitHub outside the run; the cell is unchanged and the unit goes to the off-path exit."
+MT_KEY() { cat "$KOTO_STORE/context/$S/coord/merged_told.json" 2>/dev/null; }
+MT_TOLD=$(jq -nc --arg p "$(link 61)" '[{unit: "Feature 2", pull_request: $p}]')
+mt_entry() { # mt_entry <n> <text>: entry n of $S, as state-entry.sh stores it
+    jq -nc --argjson n "$1" --arg t "$2" '{n: $n, stamp: "2026-09-26T08:00Z", kind: "entry", text: $t}' \
+        | koto context add "$S" "record/entries/$(printf %06d "$1")"
+}
+told_run() {
+    local i
+    seed "$(record_json roadmap plugin-system | jq -c --argjson h "${2:-$MT_HOLDINGS}" '.holdings = $h')"
+    pr_on 61 MERGED feat/mout; pr_on 62 MERGED feat/mout2
+    db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+    session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+    only_live "$S"
+    i=0
+    while [ "$i" -lt "$1" ]; do i=$((i + 1)); mt_entry "$i" "Note $i."; done
+}
+# visit [args...]: one visit of $S; its koto calls go to $T/mt.calls.
+visit() {
+    : > "$KOTO_STORE/calls"
+    OUT=$(bash "$PF" --session "$S" "$@" 2>"$T/err"); RC=$?
+    cp "$KOTO_STORE/calls" "$T/mt.calls"
+}
+told() { entries_like "merged on GitHub outside the run"; }
+entries_like() { bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq --arg x "$1" '[.[] | select(.text | contains($x))] | length'; }
+entry_reads() { grep -c "^context get $S record/entries/" "$T/mt.calls"; }
+entry_lists() { grep -c '^context list .*record/entries/' "$T/mt.calls"; }
+adds() { sed -n "s|^context add $S \([^ ]*\).*|\1|p" "$T/mt.calls" | tr '\n' ' ' | sed 's/ $//'; }
+told_run 30
+visit
+eq "told: the first visit writes the entry, then the key that points at it" "0 1 $MT_TOLD" "$RC $(told) $(MT_KEY)"
+eq "  ... in that order, before the facts" "record/entries/000031 coord/merged_told.json coord/pick_slice.json coord/pick.json" "$(adds)"
+UNCUT=$(facts | jq -cS .)
+visit
+eq "told: the next visit reads and lists no entry" "0 0 0" "$RC $(entry_reads) $(entry_lists)"
+eq "  ... writes only the facts, the slice being as it was" "coord/pick.json" "$(adds)"
+eq "  ... and tells the merge no second time" 1 "$(told)"
+eq "  ... with the unit still routed off-path" '"off-path"' "$(hf mout .route)"
+
+# no_second <label>: the visit after a cut one is as an uncut one: the unit is
+# still held, so nothing offers it again, and a dispatch of it is refused.
+no_second() {
+    eq "$1: the merge is told once, and the key holds it" "1 $MT_TOLD" "$(told) $(MT_KEY)"
+    eq "$1: the facts are an uncut visit's, the unit still held" "$UNCUT mout" \
+        "$(facts | jq -cS .) $(facts | jq -r '.units[] | select(.unit == "Feature 2") | .holding.worker? // .holding')"
+    eq "$1: the run holds the unit once" 1 "$(bash "$HERE/state-holding.sh" --session "$S" --list 2>/dev/null | jq '[.[] | select(.unit == "Feature 2")] | length')"
+    log_to "$S" pick_facts pick
+    log_evidence "$S" pick '{"choice": "dispatch", "unit": "mout"}'
+    log_to "$S" pick dispatch_check
+    bash "$HERE/deferral-check.sh" --session "$S" > "$T/dc.out" 2>/dev/null
+    eq "$1: a second dispatch of it is refused" "duplicate-topic mout" "$(sed 's/ sealed:.*//' "$T/dc.out")"
+}
+# stopped <before|after> <key>: a visit killed as it writes that key, just
+# before the write or just after it, as koto's limit or a lost host stops one.
+STUB=$(command -v koto)
+cat > "$T/stop-koto" <<STOP
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-} \${4:-}" = "context add \$STOP_KEY" ]; then
+    [ "\$STOP_WHEN" = before ] || "$STUB" "\$@"
+    kill -9 "\$(cat "$T/visit.pid")"
+    exit 1
+fi
+exec "$STUB" "\$@"
+STOP
+chmod +x "$T/stop-koto"
+stopped() {
+    { (export STOP_WHEN=$1 STOP_KEY=$2 KOTO_BIN="$T/stop-koto"
+       exec bash -c 'echo $$ > "$1"; exec bash "$2" --session "$3"' - "$T/visit.pid" "$PF" "$S") > "$T/cut.out"; } 2>/dev/null
+    eq "stopped $1 $2: the visit was killed with no verdict" "137 " "$? $(cat "$T/cut.out")"
+}
+# cut <when> <key> <entries told> <key's content>: that visit, what it left,
+# and the visit after it.
+cut() {
+    told_run 3
+    stopped "$1" "$2"
+    eq "stopped $1 $2: what it leaves" "$3 $4" "$(told) $(MT_KEY)"
+    visit
+    no_second "after a stop $1 $2"
+}
+cut before record/entries/000004 0 ""
+cut after record/entries/000004 1 ""
+cut before coord/merged_told.json 1 ""
+cut after coord/merged_told.json 1 "$MT_TOLD"
+told_run 3
+KOTO_FAIL_ADD=record/entries/000004 visit
+eq "an entry that can't be written gets no key, and the visit goes on" "0 0 " "$RC $(told) $(MT_KEY)"
+KOTO_FAIL_ADD=coord/merged_told.json visit
+eq "a key that can't be written leaves the entry alone, and the visit goes on" "0 1 " "$RC $(told) $(MT_KEY)"
+visit
+[ "$(entry_reads)" -gt 0 ] && ok "  ... and the next visit reads the entries again" || bad "  ... and the next visit reads the entries again" "$(cat "$T/mt.calls")"
+no_second "after a key that couldn't be written"
+told_run 3
+KOTO_FAIL_ADD=coord/pick.json visit
+eq "cut after both, before the facts: the run fails with no verdict" "2 " "$RC $OUT"
+visit
+eq "  ... and the next writes only what was left" "coord/pick.json" "$(adds)"
+no_second "cut after both"
+
+# A key that can't be used sends the visit to the entries, and is put right.
+for bad_key in '{' '{}' '[1]' ''; do
+    told_run 3; visit
+    printf '%s' "$bad_key" > "$KOTO_STORE/context/$S/coord/merged_told.json"
+    visit
+    eq "a key reading [$bad_key]: the entries answer, and the key is mended" "0 1 $MT_TOLD" "$RC $(told) $(MT_KEY)"
+done
+# A record from before the key, its entry written for the unit's earlier worker.
+told_run 3; mt_entry 4 "${MT_ENTRY/Holding mout /Holding earlier }"
+visit
+eq "an entry from before the key gets no second one" "1 $MT_TOLD" "$(told) $(MT_KEY)"
+# Entries that can't be read: whether it was told isn't known, so nothing is.
+told_run 3; printf 'not json' > "$KOTO_STORE/context/$S/record/entries/000002"
+visit
+eq "entries that can't be read: neither an entry nor a key is written" "0 coord/pick_slice.json coord/pick.json" "$RC $(adds)"
+grep -q 'entries could not be listed' "$T/err" && ok "  ... and stderr says so" || bad "  ... and stderr says so" "$(cat "$T/err")"
+# Two units: a pair is one unit's and one pull request's.
+told_run 3 "$(jq -nc --argjson a "$(rh mout 'Feature 2' feat/mout "$(link 61)")" --argjson b "$(rh mout2 'Feature 4' feat/mout2 "$(link 62)")" '[$a, $b]')"
+printf '%s' "$MT_TOLD" | koto context add "$S" coord/merged_told.json
+mt_entry 4 "$MT_ENTRY"
+visit
+eq "a second unit's merge is told beside one the key holds" "2 1 2" "$(told) $(entries_like "(unit Feature 4)") $(MT_KEY | jq length)"
+visit
+eq "  ... and then neither costs a read of the entries" "0 0" "$(entry_reads) $(entry_lists)"
+
+echo "== roadmap: runs that ended badly (shirabe#3041) =="
+# bad_pick [stderr]: a background run of the state that ended badly, as koto logs it.
+bad_pick() { log_ev "$S" default_action_executed "$(jq -nc --arg e "${1-pick-facts: reading pull-requests-and-workers}" '{state: "pick_facts", exit_code: -1, stderr: $e, stdout: ""}')"; }
+told_run 3
+bad_pick; bad_pick
+visit --give-up
+eq "after two bad runs the third still reads" "0 pick" "$RC ${OUT% sealed:*}"
+bad_pick
+: > "$GH_DB.calls"
+visit --give-up
+eq "after three the next says the pick is unread, and where the last one stopped" "0 pick-unread 3 pull-requests-and-workers" "$RC ${OUT% sealed:*}"
+tok_shape "  ... in koto's capture alphabet" "$OUT"
+eq "  ... writing no key and asking GitHub nothing" " 0" "$(adds) $(wc -l < "$GH_DB.calls" | tr -d ' ')"
+bash "$HERE/coord-verdict.sh" --session "$S" --state pick_facts --capture "$OUT" >/dev/null 2>&1
+eq "  ... and it routes on its own code" 35 $?
+visit
+eq "without --give-up, as an older template runs it, every run reads" "0 pick" "$RC ${OUT% sealed:*}"
+bad_pick "background run r3 was lost"
+visit --give-up
+eq "a last run that named no part reads unnamed" "0 pick-unread 4 unnamed" "$RC ${OUT% sealed:*}"
+log_to "$S" pick_facts pick_unread; log_to "$S" pick_unread wait; log_to "$S" wait resume_read; log_to "$S" resume_read pick_facts
+visit --give-up
+eq "a later visit counts from none and reads again" "0 pick" "$RC ${OUT% sealed:*}"
+log_ev "$S" default_action_executed '"not an object"'
+visit --give-up
+eq "a count that can't be read is taken as spent" "0 pick-unread uncounted unnamed" "$RC ${OUT% sealed:*}"
+told_run 3
+eq "hold: with no background run in this visit it returns at once" "0 no background run in this visit: tick" \
+    "$(bash "$PF" --hold --session "$S" 2>/dev/null > "$T/hold"; echo "$? $(cat "$T/hold")")"
+bash "$PF" --hold >/dev/null 2>&1; eq "hold: without a session it is usage" 64 $?
+bash "$PF" --hold --session "$S" --at-most soon >/dev/null 2>&1; eq "hold: with a bound that is no number too" 64 $?
+
 echo "== discipline =="
 # dseed [end]: the labelled issues, and the rotation's record and window,
 # 2026-09-22 to END (2026-09-29 by default), in its record/rotation.
