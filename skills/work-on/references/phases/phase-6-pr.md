@@ -256,10 +256,16 @@ with
 `"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/verification-route.sh" --mark-ready --session <session>`,
 which re-reads
 the pull request's head and runs `gh pr ready` only when it is still the
-record's. Don't run `gh pr ready` by hand, and don't fill the record yourself:
+record's. While the record exists, don't run `gh pr ready` by hand, and never fill the
+record yourself:
 `ci_monitor`'s `hosted_settled` gate re-reads every run and sends a record it
 can't confirm back to the read. Any commit after the route was taken voids it,
 and the run verifies the new head afresh.
+
+A later run at the same head that replaces the result (a re-run, or a twin that is
+gone) removes the record, and `hosted_record` isn't reached. When that run passes and
+the pull request is still a draft opened for the route, take the `Hosted of record:`
+lines and their reason out of its body and mark it ready with `gh pr ready`.
 
 ### A repository with no hosted CI
 

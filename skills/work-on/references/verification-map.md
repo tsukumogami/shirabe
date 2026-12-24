@@ -1027,8 +1027,9 @@ check, written by `--lines` from the record. `--read` then reads each job's late
 the record's head and fills the run ids when every one concluded success; the pull request is
 marked ready only after that read, and `--settled` re-reads every filled run before the run
 goes on. `run-verification.sh --start` removes a key from an earlier head, and a key at this
-head once a new run replaces the result it was recorded for. After the second, a pull request
-opened as a draft for the route is marked ready once that run passes. Any
+head once a new run replaces the result it was recorded for. After the second, nothing marks
+a pull request ready that was opened as a draft for the route: once that run passes, the agent
+does it. Any
 commit after the route was taken voids it: the record's head no longer matches, the read
 refuses and the new head is verified afresh.
 

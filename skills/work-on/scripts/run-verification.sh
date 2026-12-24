@@ -294,7 +294,8 @@
 #       local with `zero_checks` recorded, an `entry_point`, or a placement
 #       with a `declared` twin it wasn't left to (3 instead when that plan was
 #       made for another head: what it decided never saw this one; 0 when the
-#       result at this head skipped a sign-off check, which then ran nowhere;
+#       result at this head has a check that was skipped or timed out, which
+#       then passed nowhere;
 #       3 when a local plan has no result at this head); anything
 #       else exits 0 unread, a run whose map keeps its checks here among them. It reads the pull request for the branch
 #       (`gh pr list --head`) and its checks (pr-checks.sh --json bucket).
@@ -484,7 +485,7 @@
 #       told to be                                         the run goes on
 #     the same, but the plan was made for another head     back, to plan again
 #     the same, but there is no result at this head        back, to run here
-#     the same, but a sign-off check was skipped here      the run waits
+#     the same, but a check was skipped or timed out here  the run waits
 #     any other local plan: the map keeps the checks here,
 #     no row names a job, a path class, a twin gone        the run waits
 #   A map that doesn't parse ends the run at verification, so it never asks.
@@ -3045,11 +3046,13 @@ if [ "$MODE" = --zero-checks ]; then
         [ "$PLANNED" = "$HEAD_SHA" ] || ROUTE=3
         # A local plan is the record only with a result to show for it.
         [ "$RES" = none ] || [ -f "$RESULT" ] || ROUTE=3
-        # A sign-off check this host couldn't run was skipped, and with no
-        # hosted checks nothing else ran it either.
+        # A check that was skipped here (a sign-off this host couldn't make)
+        # or timed out and was left to its hosted job: with no hosted checks
+        # nothing else ran it either. Exit 0 also leaves ci_monitor's evidence
+        # edges open, the only way out for a hosted record that can't settle.
         if [ "$ROUTE" -eq 5 ] && [ -f "$RESULT" ] \
-            && ! jq -e 'all(.commands[]?; .outcome != "skipped-no-signoff")' "$RESULT" >/dev/null; then
-            echo "run-verification: a sign-off check was skipped on this host and $HEAD_SHA has no hosted checks, so nothing ran it (or $RESULT can't be read); the run waits" >&2
+            && ! jq -e 'all(.commands[]?; .outcome == "passed" or .outcome == "carried")' "$RESULT" >/dev/null; then
+            echo "run-verification: a check was skipped or didn't pass on this host and $HEAD_SHA has no hosted checks, so nothing passed it (or $RESULT can't be read); the run waits" >&2
             exit 0
         fi
     fi

@@ -1574,13 +1574,25 @@ RC=$?
 rm -f "$SK"
 seed_key "$(git rev-parse HEAD)"
 mv "$(result_of s-stalekey)" "$WORKDIR/stalekey.json"
+# The stale-key step reads the key first, with one `exists` and one `get`: a
+# failure on its third use is the later step's own `exists`.
 for how in exists remove; do
-    KOTO_STUB_FAIL=$how "$START" --start --session s-stalekey >"$WORKDIR/start.out" 2>&1
+    rm -f "$KOTO_STUB_STORE/keycalls"
+    if [ "$how" = exists ]; then
+        KOTO_STUB_FAIL_KEY=hosted_of_record KOTO_STUB_FAIL_AFTER=2 \
+            "$START" --start --session s-stalekey >"$WORKDIR/start.out" 2>&1
+    else
+        KOTO_STUB_FAIL=remove "$START" --start --session s-stalekey >"$WORKDIR/start.out" 2>&1
+    fi
     RC=$?
+    grep -qF "could not remove the hosted_of_record key" "$WORKDIR/start.out" \
+        && pass "spent key: koto failing on $how is said" \
+        || fail "spent key: koto failing on $how said [$(cat "$WORKDIR/start.out")]"
     [ "$RC" -eq 2 ] && [ -e "$SK" ] && [ ! -e "$(result_of s-stalekey)" ] && [ ! -L "$(dirname "$(result_of s-stalekey)")/lock" ] \
         && pass "spent key: koto failing on $how is exit 2, and nothing is started" \
         || fail "spent key: koto failing on $how: --start exited $RC: $(cat "$WORKDIR/start.out")"
 done
+rm -f "$KOTO_STUB_STORE/keycalls"
 start s-stalekey
 [ ! -e "$SK" ] && pass "spent key: --start removes the key at this head when it replaces the result" \
     || fail "spent key: the key outlived the result it was recorded for"

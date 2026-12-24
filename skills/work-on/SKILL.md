@@ -276,7 +276,8 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   because the change doesn't start the job a map row names, goes on past
   `ci_monitor` with no checks, unless the head has moved since it was planned:
   then it goes back and is planned, and verified, at the new head. It waits instead
-  when a sign-off check was skipped here, since nothing ran that check.
+  when a check was skipped here, or timed out and was left to its hosted job, since
+  nothing passed that check.
 - **`local`, the opt-out.** `--verification=local` always runs the gate described
   above, here, and never asks where.
 - **`hosted-ci`, an explicit deferral.** Some hosts must not run a repository's

@@ -4368,7 +4368,8 @@ states:
       #      inferred entry point or because this change doesn't start the
       #      job a map row names, at this head: nothing hosted is coming, and the
       #      verification the run had is the record, so on to
-      #      ci_pass_counting. Not when it skipped a sign-off check here: 0
+      #      ci_pass_counting. Not when a check was skipped or timed out
+      #      here: 0
       #   0  anything else: checks exist, the window is still open, another
       #      resolution, or a read that failed (said on stderr). The gate
       #      turns every answer but 3 and 5 into 0, so the evidence edges
@@ -4459,8 +4460,8 @@ states:
       # One that verified this head here, or whose plan at this head found
       # nothing to verify it, expects no hosted
       # check: the verification it had is the record, and the run goes on as
-      # green CI would, through the leak gate. One that skipped a sign-off
-      # check here answers 0 and waits.
+      # green CI would, through the leak gate. One that skipped a check, or
+      # had one time out, here answers 0 and waits.
       - target: ci_pass_counting
         when:
           gates.ci_passing.exit_code: 1
@@ -6765,7 +6766,8 @@ check id, head and job names. The pull request stays a draft until
 record passes the gate without running anything. If this run opened its pull
 request as a draft for the route and a later run here replaced that result, the
 record is gone and `hosted_record` won't be reached: mark the pull request ready
-with `gh pr ready`.
+yourself with `gh pr ready`, and take the `Hosted of record:` lines and their reason
+out of its body.
 
 `pr_status: created` also needs the `verification_deferral_recorded` gate to
 pass. It runs `check-pr-output.sh --deferral-record --reason <reason>`. Under
@@ -6883,8 +6885,8 @@ way, whether it verified here or nothing verified it, since nothing has checked
 this one. A run goes on to `ci_pass_counting` when its plan at this head found
 nothing to verify it, or when it verified this head here after that return,
 through an entry point or because the change doesn't start the job a map row
-names: no hosted check is coming. It doesn't go on when a sign-off check was
-skipped here, since nothing ran that check.
+names: no hosted check is coming. It doesn't go on when a check was skipped here,
+or timed out and was left to its hosted job, since nothing passed that check.
 
 Any other run waits here for its hosted checks: tick again. The wait ends when
 the pull request has had no checks for 10 minutes and the gate still answers 0.
