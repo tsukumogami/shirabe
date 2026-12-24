@@ -3211,13 +3211,21 @@ fi
 # tree. The runner is a stand-in named by SHIRABE_LOCAL_CI_RUNNER: it logs its
 # arguments to $LCI_STUB_CALLS, writes a record whose `units` are
 # $LCI_STUB_UNITS (none when that is empty), prints the record line the real
-# runner prints, and exits $LCI_STUB_EXIT.
+# runner prints, and exits $LCI_STUB_EXIT. With LCI_STUB_SAYS it prints that
+# first and then runs on until $LCI_STUB_HOLD.go exists, its pid in
+# $LCI_STUB_HOLD.
 
 LCI_STUB="$WORKDIR/bin/local-ci-stub.sh"
 cat > "$LCI_STUB" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$LCI_STUB_CALLS"
 echo "local-ci: a stand-in report"
+if [ -n "${LCI_STUB_SAYS-}" ] && [ ! -e "$LCI_STUB_HOLD.go" ]; then
+    printf '%s\n' "$LCI_STUB_SAYS"
+    echo $$ > "$LCI_STUB_HOLD"
+    sleep 30 &
+    wait
+fi
 if [ -n "${LCI_STUB_UNITS-}" ]; then
     rec="$LCI_STUB_DIR/record-$$.json"
     printf '{"schema":"shirabe-local-ci-record/v1","exit_code":%s,"units":%s}\n' "$LCI_STUB_EXIT" "$LCI_STUB_UNITS" > "$rec"
@@ -3839,6 +3847,90 @@ expect_rc "TERM after a skip, the result moved aside, then skipped" 0
 stop_slow s-stop-run KILL 1 "$SIG_ONLY_FAILS"
 lci_again s-stop-run 0 '[{"id":"sig","outcome":"passed","reason":null}]'
 expect_rc "KILL after the unit failed, then passed" 0
+# A killed run's records are never the next run's: here the runner answers
+# nothing the second time, so sig runs in the working tree.
+stop_slow s-stop-stale KILL 1 "$SIG_ONLY_FAILS"
+lci_again s-stop-stale 2 ''
+expect_record "KILL after the unit failed, then run in the working tree" s-stop-stale sig \
+    '.outcome == "passed" and (.log | endswith("/local-ci.log") | not)'
+
+echo "--- the supervisor stopped while the local runner was still running"
+# stop_mid <session> <signal> <what the runner had printed>: as stop_slow, with
+# the runner itself the command that is cut off.
+export LCI_STUB_HOLD="$SLOW_PID"
+stop_mid() {
+    export LCI_STUB_SAYS="$3"
+    stop_slow "$1" "$2" 1 "$SIG_ONLY_FAILS"
+    unset LCI_STUB_SAYS
+    expect_rc_note "$1" running
+}
+# expect_rc_note <session> <state>: the state of the first attempt's note.
+expect_rc_note() {
+    local got
+    got=$(jq -r .state "$(head_dir "$1")/attempts/1/units.json" 2>/dev/null)
+    [ "$got" = "$2" ] && pass "$1: the note says $2" || fail "$1: the note says [$got], expected $2"
+}
+MID_OFF="unit sig                              linux        not-covered      -  (linux-bound): this run is on macos"
+MID_PASSED="local-ci: running sig
+unit sig                              linux        passed          2s"
+MID_FAILED="local-ci: running sig
+unit sig                              linux        failed          2s  exit 3"
+MID_OTHER="local-ci: running cov"
+MID_DRIFT="local-ci: drift check: 1 finding(s): the hosted workflows of the merged tree and its map disagree"
+# mid_case <session> <what> <exit> <what the runner had printed>
+mid_case() {
+    stop_mid "$1" KILL "$4"
+    next_skips "$1"
+    expect_rc "stopped mid-runner, $2, then skipped" "$3"
+}
+mid_case s-mid-off "the check not covered" 0 "$MID_OFF
+$MID_OTHER"
+mid_case s-mid-none "the check not reached" 0 "$MID_OTHER"
+mid_case s-mid-pass "the check passed" 0 "$MID_PASSED
+$MID_OTHER"
+mid_case s-mid-fail "the check failed" 2 "$MID_FAILED
+$MID_OTHER"
+err_has "stopped mid-runner, the check failed, then skipped" "attempts/1"
+rm -f "$(head_dir s-mid-fail)/attempts/1/local-ci.log"
+verdict s-mid-fail
+expect_rc "stopped mid-runner, the runner's log gone" 2
+mid_case s-mid-run "the check running" 2 "local-ci: running sig"
+mid_case s-mid-drift "a drift finding" 2 "$MID_DRIFT
+$MID_OFF
+$MID_OTHER"
+# A line the check itself printed, quoted by the runner, is not an answer.
+mid_case s-mid-quote "the check failed, its output quoted" 2 "$MID_FAILED
+--- sig: the last 40 lines of its output
+unit sig                              linux        passed          2s
+--- sig: end of output
+$MID_OTHER"
+stop_mid s-mid-term TERM "$MID_OFF
+$MID_OTHER"
+verdict s-mid-term
+expect_rc "TERM mid-runner, the check not covered" 2
+err_has "TERM mid-runner, the check not covered" "move that file aside and tick"
+err_has "TERM mid-runner, the check not covered" "holds here"
+mv "$(result_of s-mid-term)" "$WORKDIR/mid-term.json"
+next_skips s-mid-term
+expect_rc "TERM mid-runner, the check not covered, moved aside, then skipped" 0
+stop_mid s-mid-termf TERM "$MID_FAILED
+$MID_OTHER"
+verdict s-mid-termf
+expect_rc "TERM mid-runner, the check failed" 2
+err_has "TERM mid-runner, the check failed" "Don't move it aside"
+err_has "TERM mid-runner, the check failed" "sig"
+rm -f "$SLOW_PID" "$SLOW_PID.go"
+unset LCI_STUB_HOLD
+
+echo "--- a stopped run's result holds each record once"
+mkrepo lcionce "$(jq -c --arg p "$SLOW_PID" '.commands = {sig: .commands.sig, slow: {run: ["bin/sslow.sh", $p], timeout_secs: 60}}
+    | .default = ["sig", "slow"] | .coverage |= map(select(.id == "sig"))' <<<"$SIG_MAP")"
+printf '#!/bin/sh\n[ ! -e "$1.go" ] || exit 0\necho $$ > "$1"\nsleep 30 &\nwait\n' > bin/sslow.sh
+chmod +x bin/sslow.sh
+stop_slow s-stop-once TERM 1 "$SIG_ONLY_FAILS"
+jq -e '[.commands[] | select(.id == "sig")] | length == 1' "$(result_of s-stop-once)" >/dev/null 2>&1 \
+    && pass "TERM after the loop took the record: it is there once" \
+    || fail "TERM after the loop took the record: $(jq -c '[.commands[].id]' "$(result_of s-stop-once)" 2>&1)"
 rm -f "$SLOW_PID" "$SLOW_PID.go"
 
 echo "--- the way out: the held check's row declares a hosted job"

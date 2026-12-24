@@ -440,9 +440,11 @@
 # verification_held_skips reads it for a folder with no result.json). It is
 # {"head", "merge_base", "state", "commands": [the coverage units' records]},
 # `state` one of: waiting, written by --start, when nothing has run; running,
-# from before the runner's call until it has answered; answered. A unit with
-# no record in an answered note went to the working tree instead, so the note
-# doesn't say how it ended.
+# from before the runner's call until it has answered; answered. While it says
+# running, local-ci.log beside it is what the runner had said so far. A unit
+# with no record in an answered note went to the working tree, was carried, was
+# placed on a hosted job, or was never reached, so the note doesn't say how it
+# ended.
 #
 # The plan log. The koto session ends and takes verification_plan with it, so
 # each record --plan writes is also appended, as one JSON line, to a file per
@@ -1435,61 +1437,6 @@ progress_of() {
           end'
 }
 
-# unit_stood <id>: how a coverage unit stood when the local runner was stopped,
-# from LCI_LOG: failed, cut_off, unread (cut off, with no word from the runner
-# on its output), passed or not_started. The runner prints
-# `local-ci: running <unit>` as it starts a unit, the unit's result line as it
-# ends, and when it is stopped `local-ci: stopped while running <unit>: ...`,
-# where <unit> is the id, with @<platform> for a per-platform one. The output
-# of a unit it quotes, between `--- <unit>: ...` lines, is passed over, so
-# nothing a unit prints reads as a result; its last line is looked for at the
-# end of a line, since output with no final newline runs into it. A
-# per-platform unit with a leg that was not run hasn't passed.
-unit_stood() {
-    LC_ALL=C awk -v id="$1" '
-        function ours(s) { if (s == id) return 1; sub(/@[^@]*$/, "", s); return s == id }
-        quoted != "" {
-            if (length($0) >= length(quoted) && substr($0, length($0) - length(quoted) + 1) == quoted) quoted = ""
-            next
-        }
-        /^--- .*: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/ {
-            quoted = $0
-            sub(/: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/, "", quoted)
-            quoted = quoted ": end of output"
-            next
-        }
-        /^local-ci: running / { if (ours(substr($0, 19))) running = 1; next }
-        /^local-ci: stopped while running .*: its output already shows a failure$/ {
-            s = substr($0, 33)
-            sub(/: its output already shows a failure$/, "", s)
-            if (ours(s)) failed = 1
-            next
-        }
-        /^local-ci: stopped while running .*: its output shows no failure so far$/ { told = 1; next }
-        $1 == "unit" && ours($2) {
-            running = 0
-            if ($4 == "failed") failed = 1
-            if ($4 == "passed") passed = 1
-            if ($4 == "not-run") missed = 1
-        }
-        END {
-            print failed ? "failed" : running ? (told ? "cut_off" : "unread") \
-                : passed && !missed ? "passed" : "not_started"
-        }' "$LCI_LOG"
-}
-
-# drift_found: 0 when the runner's drift check, which it makes before it starts
-# any unit, had a finding. It fails every unit of a run that ends with no unit
-# failed (exit 17), so it fails every unit of a stopped one, whose other units
-# nobody saw end. A unit whose definition the commit changes (exit 16) isn't
-# read here: the runner never starts it, and its record says so.
-drift_found() {
-    LC_ALL=C awk '
-        /^local-ci: running / { exit }
-        /^local-ci: drift check: [0-9]+ finding\(s\): / { found = 1; exit }
-        END { exit !found }' "$LCI_LOG"
-}
-
 # unit_record <index> <outcome> <exit status> <local_ci json> [<progress json>]:
 # one coverage unit's record, from the runner's run (see the header), written to
 # <dir>/.unit-<index>.json for the loop to take in order. Reads RUN, the
@@ -1573,7 +1520,7 @@ EOF
         if [ "$VL_TIMED_OUT" = true ]; then
             while IFS= read -r i; do
                 id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
-                stood=$(unit_stood "$id")
+                stood=$(unit_stood "$id" "$LCI_LOG")
                 outcome=timed-out-limit
                 case "$stood" in
                     failed) outcome=failed; reason="its log shows this unit had failed" ;;
@@ -1584,7 +1531,7 @@ EOF
                         stood=cut_off ;;
                     *) reason="it had not started this unit, or not all of it" ;;
                 esac
-                if [ "$stood" != failed ] && drift_found; then
+                if [ "$stood" != failed ] && drift_found "$LCI_LOG"; then
                     outcome=failed
                     reason="its drift check found the hosted workflows and the map disagree, and $reason"
                 fi

@@ -161,8 +161,8 @@
 # recorded; a missing key is an empty ledger and lists no earlier attempt. A
 # result with a skipped check reads it too, whatever its route, through
 # verification-route.sh's vr_held; a failed read there leaves the script unsure,
-# as above. On
-# exits 1 and 5 with ledger lines at the result's head and merge-base, stderr
+# as above. On exit 5, and on exit 1 when a command failed in this attempt,
+# with ledger lines at the result's head and merge-base, stderr
 # gives this attempt's number (those lines plus one) and its log folder, then
 # each earlier attempt oldest first, with its failed or timed-out command ids
 # and its reason, cleaned and marked as data from earlier runs.
@@ -455,8 +455,18 @@ if [ "$(jq -r .status "$RESULT")" = supervisor-error ]; then
     CV_LOST=$(jq -r --argjson inv "${CV_RUN:-null}" "$VE_CLEAN_JQ"'[.commands[]? | objects
         | select(.outcome == "failed" or .timed_out == true or ((.exit_status // 0) != 0))
         | (.check // .id) as $c
-        | select($inv == null or any($inv[]; (.check // .id) == $c and .signoff_only == true))
+        | select($inv == null or any($inv[]; (.check // .id) == $c and .unit == true and .signoff_only == true))
         | $c | clean] | join(", ")' "$RESULT") || undecided "could not read the result $RESULT"
+    # Stopped while the local runner ran, the result has no record of a unit
+    # the runner had already failed; its log does.
+    CV_ATTEMPT="$(dirname "$RESULT")/attempts/$(jq -r '.attempt // empty' "$(dirname "$RESULT")/run.json" 2>/dev/null)"
+    if [ -f "$CV_ATTEMPT/local-ci.log" ] \
+        && [ "$(jq -r '.state? // empty' "$CV_ATTEMPT/units.json" 2>/dev/null)" = running ]; then
+        while IFS= read -r CV_ID; do
+            [ "$(unit_stood "$CV_ID" "$CV_ATTEMPT/local-ci.log")" = failed ] || continue
+            CV_LOST="${CV_LOST:+$CV_LOST, }$(jq -rn --arg i "$CV_ID" "$VE_CLEAN_JQ"'$i | clean')"
+        done < <(jq -r '.[] | select(.unit == true and .signoff_only == true and .carried == null) | .id' <<<"${CV_RUN:-[]}")
+    fi
     if [ -n "$CV_LOST" ]; then
         undecided "the verification run for $HEAD_SHA stopped before every command ran" \
             "($(jq -r '.commands | length' "$RESULT") finished), and $CV_LOST did not pass." \
@@ -467,7 +477,8 @@ if [ "$(jq -r .status "$RESULT")" = supervisor-error ]; then
     undecided "the verification run for $HEAD_SHA stopped before every command ran" \
         "($(jq -r '.commands | length' "$RESULT") finished), so there is no verdict to route on." \
         "The result is $RESULT. To run the suite again, move that file aside and tick;" \
-        "to stop the run, submit verification_status: blocked with the reason in detail."
+        "to stop the run, submit verification_status: blocked with the reason in detail." \
+        "If the next attempt skips a sign-off-only check that this one had started, the run holds here again."
 fi
 # Nor is a run that started no command because a build-output removal outlasted
 # its budget (see the header): the same hold, naming the record.

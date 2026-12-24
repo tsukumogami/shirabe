@@ -254,6 +254,61 @@ def kind:
     else "unknown" end;
 '
 
+# unit_stood <id> <log>: how a coverage unit stood when the local runner was stopped,
+# from the runner's log: failed, cut_off, unread (cut off, with no word from the runner
+# on its output), passed or not_started. The runner prints
+# `local-ci: running <unit>` as it starts a unit, the unit's result line as it
+# ends, and when it is stopped `local-ci: stopped while running <unit>: ...`,
+# where <unit> is the id, with @<platform> for a per-platform one. The output
+# of a unit it quotes, between `--- <unit>: ...` lines, is passed over, so
+# nothing a unit prints reads as a result; its last line is looked for at the
+# end of a line, since output with no final newline runs into it. A
+# per-platform unit with a leg that was not run hasn't passed.
+unit_stood() {
+    LC_ALL=C awk -v id="$1" '
+        function ours(s) { if (s == id) return 1; sub(/@[^@]*$/, "", s); return s == id }
+        quoted != "" {
+            if (length($0) >= length(quoted) && substr($0, length($0) - length(quoted) + 1) == quoted) quoted = ""
+            next
+        }
+        /^--- .*: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/ {
+            quoted = $0
+            sub(/: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/, "", quoted)
+            quoted = quoted ": end of output"
+            next
+        }
+        /^local-ci: running / { if (ours(substr($0, 19))) running = 1; next }
+        /^local-ci: stopped while running .*: its output already shows a failure$/ {
+            s = substr($0, 33)
+            sub(/: its output already shows a failure$/, "", s)
+            if (ours(s)) failed = 1
+            next
+        }
+        /^local-ci: stopped while running .*: its output shows no failure so far$/ { told = 1; next }
+        $1 == "unit" && ours($2) {
+            running = 0
+            if ($4 == "failed") failed = 1
+            if ($4 == "passed") passed = 1
+            if ($4 == "not-run") missed = 1
+        }
+        END {
+            print failed ? "failed" : running ? (told ? "cut_off" : "unread") \
+                : passed && !missed ? "passed" : "not_started"
+        }' "$2"
+}
+
+# drift_found <log>: 0 when the runner's drift check, which it makes before it starts
+# any unit, had a finding. It fails every unit of a run that ends with no unit
+# failed (exit 17), so it fails every unit of a stopped one, whose other units
+# nobody saw end. A unit whose definition the commit changes (exit 16) isn't
+# read here: the runner never starts it, and its record says so.
+drift_found() {
+    LC_ALL=C awk '
+        /^local-ci: running / { exit }
+        /^local-ci: drift check: [0-9]+ finding\(s\): / { found = 1; exit }
+        END { exit !found }' "$1"
+}
+
 # shellcheck disable=SC2034 # both are read by the scripts that source this one
 VE_HELD="[]"
 VE_WHY=""
@@ -318,14 +373,31 @@ verification_held_skips() {
         n=${f##*/}
         case "$n" in ''|*[!0-9]*) continue ;; esac
         [ -d "$f" ] && [ ! -e "$f/result.json" ] && [ "$n" != "$cur" ] || continue
-        [ -f "$f/units.json" ] && jq -es --arg head "$head" --arg mb "$mb" --argjson skips "$skips" \
+        at_pair=$([ ! -f "$f/units.json" ] || jq -rs --arg head "$head" --arg mb "$mb" --argjson skips "$skips" \
             "$VE_RECORD_JQ$VE_KIND_JQ"'
-            length == 1 and (.[0]
-            | (.head | type) == "string" and (.merge_base | type) == "string"
-              and (.head != $head or .merge_base != $mb or .state == "waiting"
-                   or (.state == "answered" and (.commands as $c | all($skips[]; . as $s
-                       | [$c[] | select(.id == $s.id) | kind] | length > 0 and all(.[]; . == "none" or . == "passed"))))))' \
-            "$f/units.json" >/dev/null && continue
+            if length != 1 or (.[0] | (.head | type) != "string" or (.merge_base | type) != "string") then "open"
+            else .[0]
+                | if .head != $head or .merge_base != $mb or .state == "waiting" then "clear"
+                  elif .state == "running" then "running"
+                  elif .state == "answered" and (.commands as $c | all($skips[]; . as $s
+                       | [$c[] | select(.id == $s.id) | kind] | length > 0 and all(.[]; . == "none" or . == "passed"))) then "clear"
+                  else "open" end
+            end' "$f/units.json")
+        # Stopped before the runner had answered: its log says how far it got.
+        # It names a unit before it starts it, so one the log doesn't name as
+        # started never ran. One that ends with the runner's record is of a
+        # runner that had finished, whose answers were never noted: open.
+        if [ "$at_pair" = running ] && [ -f "$f/local-ci.log" ] && [ -r "$f/local-ci.log" ] \
+            && ! drift_found "$f/local-ci.log" && ! grep -q '^local-ci: record ' "$f/local-ci.log"; then
+            at_pair=clear
+            while IFS= read -r n; do
+                case "$(unit_stood "$n" "$f/local-ci.log")" in
+                    passed|not_started) ;;
+                    *) at_pair=open ;;
+                esac
+            done < <(jq -r '.[].id' <<<"$skips")
+        fi
+        [ "$at_pair" != clear ] || continue
         VE_WHY="an earlier attempt was stopped or its result moved, and what it left in $f doesn't show that it skipped or passed $names, which this attempt skipped"
         return 1
     done

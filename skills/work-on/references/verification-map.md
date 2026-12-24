@@ -686,8 +686,8 @@ dropped, since the result it names is no longer the current one. A ledger read t
 for any reason other than a missing key isn't an empty ledger: `--start` keeps the
 request and re-runs nothing, and the gate holds at exit 2 without recording the result.
 
-On exits 1 and 5, when the ledger holds lines at the result's head and merge-base, the
-gate's message gives this attempt's number and log folder and lists each earlier
+On exit 5, and on exit 1 when a command failed in this attempt, when the ledger holds lines at
+the result's head and merge-base, the gate's message gives this attempt's number and log folder and lists each earlier
 attempt, oldest first, with its failed or timed-out command ids and its reason, marked
 as data from earlier runs. On exit 1, when the cap is spent, it also names the two ways
 out; a failed command beside a timed-out one gets that line as a plain failure does. On
@@ -696,8 +696,8 @@ isn't spent, and says a re-run after a whole-budget stop can take up to two more
 once it is spent it says so and offers only the other three. A ledger that doesn't parse
 keeps the exit and says the earlier attempts can't be listed, so no re-run is offered.
 The gate reads the ledger only for a result with a failed command at the `block` stage,
-or one whose only `block`-stage causes are timeouts with the hosted-of-record route
-open, so every other exit (a closed-route timeout at 4 included) is unchanged.
+one whose only `block`-stage causes are timeouts with the hosted-of-record route
+open, or one that skipped a check, so every other exit (a closed-route timeout at 4 included) is unchanged.
 
 Each ledger line becomes one re-run line in the PR body's Verification section (a `##`
 or `###` heading named Verification):
@@ -886,12 +886,16 @@ An attempt can end with no stored result: its supervisor was killed, or someone 
 result aside. The supervisor leaves a note for that case, `attempts/<n>/units.json`, saying
 how each check the local runner answered for ended. When a later attempt skips a check, each
 attempt with no result needs a note that shows the check was skipped or passed there, or that
-nothing had run yet; anything else, a missing note included, is a history that can't be read,
-and the verdict holds at exit 2. A restart that skips nothing, or only what the stopped
-attempt also skipped, isn't held.
+nothing had run yet. When the attempt was stopped while the local runner was still running,
+the runner's log beside the note decides: it has to show the check passed, not run or never
+started, with no drift finding and no sign that the runner had finished. Anything else, a missing note or log included, is a history that
+can't be read, and the verdict holds at exit 2. A restart that skips nothing, or only what the
+stopped attempt also skipped or never started, isn't held.
 
 One limit: the comparison sees only what is in the head's verification directory. Deleting an
-attempt's whole folder, when it has no line in the ledger, removes the only sign of it.
+attempt's whole folder, when it has no line in the ledger, removes the only sign of it. The
+launcher does that itself to old heads: it keeps the ten newest, so going back to an older one
+starts with no memory of a stopped attempt there.
 
 ## Verdicts
 

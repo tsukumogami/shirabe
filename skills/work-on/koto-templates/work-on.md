@@ -5662,8 +5662,10 @@ rerun.
 
 The current attempt can also show no failure at all: verification sends the run
 back too when this attempt skipped a check that failed when it last ran at this
-head and merge-base. Read the log of the attempt that failed, under
-`attempts/<n>/` in the head's verification directory. Don't submit
+head and merge-base. The finding names that attempt; its line in the
+`verification_attempts` key below gives the `folder` `<n>` its logs are in, under
+`${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification/{{SESSION_NAME}}/<head>/attempts/<n>/`.
+Read the failed check's log there. Don't submit
 `verification_rerun`: nothing failed in this attempt, so the launcher drops the
 request, after another lap through the panels. Commit a fix, or submit
 `implementation_status: blocked` with the reason in `rationale`.
@@ -6931,7 +6933,7 @@ API, for this pull request's own runs only:
 - **exit 1**: the read refused: a job concluded anything but success (cancelled,
   failure, skipped, timed out, neutral, action required, stale), the response was
   unreadable, the job name matched zero or two jobs, the pull request's head is no
-  longer the record's (a commit after the route voids it), a sign-off-only check was
+  longer the record's (a commit after the route voids it), a check on the route was
   signed off locally at that commit, so the green job may have skipped it, or the
   record is invalid. stderr names each refusing job and the commit. The run returns to
   `verification_ready`, and on your go to `verification`: at the same head the
