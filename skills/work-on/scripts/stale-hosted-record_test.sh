@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# stale-hosted-record_test.sh -- run-verification.sh --start and a
+# hosted_of_record key it can't remove, or can't be sure about.
+#
+# A suite started by hand runs in a shell without the run's session store
+# settings, so koto there reads this host's copy of the session and refuses to
+# write it. The koto on PATH here is a stand-in with both copies as folders:
+# store/own is the run's own store and store/host is this host's copy.
+# KOTO_STUB_OWN=1 is the shell that has the run's settings; without it a read
+# answers from this host's copy and a removal is refused. No real koto runs
+# and no session store outside the scratch directory is touched.
+#
+# The commands --start prints are run as printed, one at a time.
+#
+# Usage: stale-hosted-record_test.sh
+# Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
+
+set -u
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+unset SHIRABE_VERIFICATION_TEST_PAUSE SHIRABE_VERIFY_FULL SHIRABE_VERIFY_BASE
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+START="$SCRIPT_DIR/run-verification.sh"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+
+for tool in git jq; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "$tool is required to run this suite" >&2; exit 2; }
+done
+[ -x "$START" ] || { echo "run-verification.sh is missing or not executable" >&2; exit 2; }
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/stale-hosted-record.XXXXXX") || exit 2
+T=$(cd "$T" && pwd -P)
+ktg_on_exit 'rm -rf "$T"'
+
+export HOME="$T/home"
+export XDG_STATE_HOME="$T/state"
+export GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME" "$T/bin" "$T/store/own" "$T/store/host" "$T/repo"
+git config --global user.email t@example.com
+git config --global user.name t
+git config --global init.defaultBranch main
+
+# KOTO_STUB_REFUSAL picks how a refused removal answers: `code` a top-level
+# code, `envelope` a code inside an error object, `named` the name only as the
+# message's prefix, `other` a message with no name in it, `conflict` and
+# `owed` koto's two other refusals. KOTO_STUB_FAIL=<context verb> makes that
+# read exit 3 with a named error. KOTO_STUB_STATUS=fail makes `status` exit 2.
+cat > "$T/bin/koto" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$KOTO_STUB_STORE/calls"
+if [ "${KOTO_STUB_OWN-}" = 1 ]; then copy=own; else copy=host; fi
+refuse() {
+    case "${KOTO_STUB_REFUSAL-code}" in
+        code) echo '{"error":"words that may change: bucket SECRET-BUCKET","code":"store_mismatch","applied":false}' ;;
+        envelope) echo '{"error":{"code":"store_mismatch","message":"words that may change"}}' ;;
+        named) echo '{"error":"store_mismatch: words that may change","command":"context remove"}' >&2 ;;
+        other) echo 'the disk is on fire' >&2; exit 1 ;;
+        conflict) echo '{"error":"run resolve_command to choose","code":"session_conflict","applied":false,"resolve_command":"koto session resolve s --keep <local|remote>"}' ;;
+        owed) echo '{"error":"kept here","code":"push_owed","applied":true,"push_command":"koto session flush s"}' ;;
+    esac
+    exit 3
+}
+[ -n "${KOTO_STUB_FAIL-}" ] && [ "${2-}" = "$KOTO_STUB_FAIL" ] && {
+    echo '{"error":"no bucket is set","code":"cloud_bucket_unset","applied":false}'; exit 3; }
+case "$1 ${2-}" in
+    "context exists") [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] ;;
+    "context get") [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] || exit 1; cat "$KOTO_STUB_STORE/$copy/$3.$4" ;;
+    "context remove")
+        [ "$copy" = own ] || refuse
+        rm -f "$KOTO_STUB_STORE/own/$3.$4" "$KOTO_STUB_STORE/host/$3.$4" ;;
+    "context add") cat > /dev/null ;;
+    "status "*)
+        [ "${KOTO_STUB_STATUS-}" = fail ] && { echo '{"error":"not found"}'; exit 2; }
+        if [ "$copy" = own ]; then echo '{"name":"s"}'
+        else echo '{"name":"s","store":{"local_only":true,"recorded":{"kind":"cloud"},"resolved":{"kind":"local"}}}'; fi ;;
+    *) exit 9 ;;
+esac
+EOF
+chmod +x "$T/bin/koto"
+export KOTO_STUB_STORE="$T/store"
+export PATH="$T/bin:$PATH"
+
+# A repository whose map runs one command, which records that it ran.
+cd "$T/repo" || exit 2
+git init -q -b main .
+mkdir -p .claude/shirabe-extensions
+printf '#!/bin/sh\necho ran >> "$1"\n' > ran.sh
+chmod +x ran.sh
+jq -cn --arg f "$T/ran" '{schema: "shirabe-verification-map/v1", commands: {ok: {run: ["./ran.sh", $f]}}, entries: [], default: ["ok"]}' \
+    > .claude/shirabe-extensions/verification-map.json
+echo base > top.txt
+git add -A && git commit -q -m init
+git checkout -q -b work
+OLD_HEAD=$(git rev-parse HEAD)
+
+S=s-hand
+KEY="$S.hosted_of_record"
+
+# fresh: a new commit, so no result for the head is on disk; both stores empty.
+fresh() {
+    echo "change $RANDOM" >> top.txt
+    git commit -q -a -m change
+    HEAD_NOW=$(git rev-parse HEAD)
+    rm -f "$T/ran" "$T/store/own/$KEY" "$T/store/host/$KEY" "$T/store/calls"
+}
+# seed <own|host> <head>
+seed() {
+    jq -cn --arg h "$2" '{head: $h, taken_at: "2026-01-01T00:00:00Z", reason: "x", checks: []}' > "$T/store/$1/$KEY"
+}
+# start [<args>...]: --start by hand. Sets RC; stdout in out, stderr in err.
+start() {
+    "$START" --start --session "$S" "$@" >"$T/out" 2>"$T/err"
+    RC=$?
+}
+ran() {
+    local n=0
+    while [ "$n" -lt 100 ]; do
+        [ -s "$T/ran" ] && return 0
+        sleep 0.1
+        n=$((n + 1))
+    done
+    return 1
+}
+said() { grep -qF -- "$1" "$T/err"; }
+show() { cat "$T/out" "$T/err"; }
+# check <description> <command>...
+check() {
+    local d=$1; shift
+    if "$@"; then pass "$d"; else fail "$d: exit $RC: $(show)"; fi
+}
+not() { ! "$@"; }
+rc_is() { [ "$RC" -eq "$1" ]; }
+# printed <n>: the nth command --start printed, exactly as it stands.
+printed() { sed -n 's/^         //p' "$T/err" | sed -n "$1p"; }
+printed_count() { sed -n 's/^         //p' "$T/err" | wc -l | tr -d ' '; }
+
+echo "--- an earlier head's key that this shell can't remove"
+for form in code envelope named; do
+    fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
+    KOTO_STUB_REFUSAL=$form start
+    check "$form: --start exits 2" rc_is 2
+    check "$form: no suite started" not test -e "$T/ran"
+    check "$form: the refusal is named, with its exit code" said "exited 3 (store_mismatch)"
+    check "$form: the key is still there" test -f "$T/store/host/$KEY"
+    check "$form: three commands are printed" test "$(printed_count)" = 3
+done
+check "it names both heads" said "recorded for [$OLD_HEAD], not $HEAD_NOW"
+check "it says which settings the first commands need" said "with the run's own session store settings"
+check "it never prints koto's own message, which can hold a store's settings" not grep -qF SECRET-BUCKET "$T/err" "$T/out"
+
+echo "--- the printed commands, run one at a time"
+fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
+start --base-ref main
+C1=$(printed 1); C2=$(printed 2); C3=$(printed 3)
+[ "$C1" = "koto context get $S hosted_of_record" ] && pass "1 reads the record, session name in full" || fail "1 is [$C1]"
+[ "$C2" = "koto context remove $S hosted_of_record" ] && pass "2 removes it, session name in full" || fail "2 is [$C2]"
+case "$C1$C2$C3" in
+    *'$'*|*';'*|*'&'*|*'|'*|*'<'*) fail "a printed command holds a variable, a chain or a placeholder: $C1 / $C2 / $C3" ;;
+    *) pass "no printed command holds a variable, a chain or a placeholder" ;;
+esac
+GOT=$(KOTO_STUB_OWN=1 bash -c "$C1" | jq -r .head)
+[ "$GOT" = "$OLD_HEAD" ] && pass "1 prints the recorded head" || fail "1 printed head [$GOT]"
+KOTO_STUB_OWN=1 bash -c "$C2" && [ ! -e "$T/store/own/$KEY" ] && pass "2 removes the record from the run's own store" \
+    || fail "2 left the record in the run's own store"
+bash -c "$C3" >"$T/out" 2>"$T/err"; RC=$?
+check "3 starts the suite" rc_is 0
+check "3 ran the map's command" ran
+
+echo "--- this host's copy is behind: the run's own store has the current head"
+fresh; seed own "$HEAD_NOW"; seed host "$OLD_HEAD"
+start
+check "--start exits 2" rc_is 2
+check "it says to stop when the record names this head" said "If its \"head\" is $HEAD_NOW, stop"
+GOT=$(KOTO_STUB_OWN=1 bash -c "$(printed 1)" | jq -r .head)
+[ "$GOT" = "$HEAD_NOW" ] && pass "command 1 shows the current head, before anything is removed" || fail "command 1 printed head [$GOT]"
+
+echo "--- koto's other refusals"
+fresh; seed host "$OLD_HEAD"
+KOTO_STUB_REFUSAL=conflict start
+check "conflict: --start exits 2" rc_is 2
+check "conflict: it is named" said "(session_conflict)"
+check "conflict: koto session resolve is never suggested" not grep -qE 'session resolve|resolve_command' "$T/err" "$T/out"
+KOTO_STUB_REFUSAL=owed start
+check "owed: --start exits 2" rc_is 2
+[ "$(printed 1)" = "koto session flush $S" ] && pass "owed: the first command pushes what is owed" || fail "owed: the first command is [$(printed 1)]"
+KOTO_STUB_REFUSAL=other start
+check "no named error: --start exits 2" rc_is 2
+check "no named error: koto's own words are passed on" said "the disk is on fire"
+check "no named error: the commands are printed too" test "$(printed_count)" = 3
+
+echo "--- the current head's key"
+fresh; seed own "$HEAD_NOW"; seed host "$HEAD_NOW"
+cp "$T/store/host/$KEY" "$T/before"
+start
+check "--start exits 0" rc_is 0
+check "the record is unchanged" cmp -s "$T/before" "$T/store/host/$KEY"
+check "no removal is tried" not grep -q '^context remove' "$T/store/calls"
+
+echo "--- no key"
+fresh
+start
+check "another store: --start exits 0" rc_is 0
+check "another store: the suite runs" ran
+check "another store: a warning says what wasn't checked" said "WARNING: NOT CHECKED"
+check "another store: it names this head" said "$HEAD_NOW"
+check "another store: it says what a record there would mean" said "the run can stall at the record"
+[ "$(printed 1)" = "koto context get $S hosted_of_record" ] && pass "another store: it prints the check to make" \
+    || fail "another store: the printed check is [$(printed 1)]"
+fresh
+KOTO_STUB_STATUS=fail start
+check "koto can't say which store: --start exits 0" rc_is 0
+check "koto can't say which store: the same warning" said "WARNING: NOT CHECKED"
+fresh
+KOTO_STUB_OWN=1 start
+check "the run's own store: --start exits 0" rc_is 0
+check "the run's own store: no warning" not grep -q WARNING "$T/err"
+
+echo "--- a store that can't be read at all"
+for verb in exists get; do
+    fresh; seed host "$OLD_HEAD"
+    KOTO_STUB_FAIL=$verb start
+    check "$verb fails: --start exits 2" rc_is 2
+    check "$verb fails: no suite started" not test -e "$T/ran"
+    check "$verb fails: the error is named" said "exited 3 (cloud_bucket_unset)"
+    check "$verb fails: it says what isn't known" said "it isn't known whether"
+    check "$verb fails: nothing is removed" not grep -q '^context remove' "$T/store/calls"
+    bash -c "$(printed 1)" >/dev/null 2>&1; r=$?
+    [ "$r" -eq 0 ] && pass "$verb fails: once koto answers, command 1 succeeds" || fail "$verb fails: command 1 [$(printed 1)] exited $r"
+done
+
+echo
+echo "stale-hosted-record_test: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]
