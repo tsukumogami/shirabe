@@ -42,6 +42,12 @@ Read:
 - Key `work/analysis.md` - Components/features and scope (includes `input_type`)
 - Key `work/milestones.md` - Milestone groupings
 - The original source document
+- Key `work/review_loopback.md`, when it exists - The findings of the review that
+  sent the plan back. For every input type and plan version, read the `description`
+  of each Category D finding that is a structural deferral (an integration check
+  tied to none of the issues it validates, or classed too low for the only one the
+  plan has) and cut the issues so that it no longer holds: give the check its
+  dependencies, or raise its complexity hint
 
 Parse the `Input Type` field from the analysis artifact to determine which branch to follow.
 

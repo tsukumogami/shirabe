@@ -143,11 +143,24 @@ them, so a body may still name other issues. Work on the text about to be filed 
 written into the PLAN; this step writes no body key.
 
 **Match by id.** `<<ISSUE:3>>` in a body, `Issue 3` or `Step 3`, and a bare `3` in
-the graph's table all mean the manifest entry whose `issue_id` is 3. **STOP** when
-a body or the graph names a blocker or a dependent that is no entry in the manifest
-or can't be read as an id (`Blocked by the auth work`): quote it, name the issue,
-and file and write nothing. Don't drop the entry. It may be a real blocker that has
-to go into the graph first.
+the graph's table all mean the manifest entry whose `issue_id` is 3. **STOP** on
+an entry that can't be matched: a blocker with no id (`Blocked by the auth work`),
+or a blocker or dependent whose id is no entry in the manifest. Quote it, name the
+issue, and file and write nothing. Don't drop the entry. It may be a real blocker
+that has to go into the graph first. Text about dependents that gives no id is not
+an entry: leave it as it is.
+
+Say how to go on, too, since a resume comes back to this step:
+
+- **It isn't a blocker in this plan**: take it out of the section in key
+  `work/issue_<id>_body.md`, and run this phase again.
+- **It is one**: name it by its id in that key and in the issue's outline in
+  `work/decomposition.md`, then remove `work/review.md` and `work/dependencies.md`,
+  so that Phases 5 and 6 run again with the edge.
+
+Read only the sections that will be filed or written. In a PLAN that carries
+outlines the downstream section is not written, so nothing in it stops the phase or
+is reported.
 
 Then, for each issue:
 
@@ -157,9 +170,9 @@ Then, for each issue:
 2. **Downstream Dependencies**, in a body that has the section: name exactly the
    issues in the `Blocks` column. Keep the text about a dependent that stays. Take
    out a dependent the graph doesn't have, and its line when the line names no
-   other. For one the section doesn't name, add `- Required by <<ISSUE:5>>: <its
-   title>`. A line about every refinement issue names them all. With no dependents
-   left, write `None`.
+   other. For one the section doesn't name by id, add `- Required by <<ISSUE:5>>:
+   <its title>`. A line about every refinement issue names them all. With no
+   dependents and no other text left, write `None`.
 3. **Say what was dropped.** For every blocker or dependent the body named and the
    graph doesn't have, print a line, and repeat the lines in the 7.7 report:
 
@@ -167,6 +180,8 @@ Then, for each issue:
    Issue 3: dropped "blocked by 2" (not in the plan's graph)
    Issue 2: dropped "required by 3" (not in the plan's graph)
    ```
+
+   In a step plan the lines say `Step` in place of `Issue`.
 
 A section that already matches the graph stays as it is, so running this step twice
 changes nothing. Acceptance criteria are not touched, including one that ends

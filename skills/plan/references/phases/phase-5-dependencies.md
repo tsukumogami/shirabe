@@ -61,9 +61,9 @@ For each issue, ask:
 
 Review the dependencies declared in Phase 3 and verify they are still accurate after seeing the full issue bodies from Phase 4.
 
-On a loop-back, start from the dependencies in the outlines, which step 5.5b
-corrected in the last round. A body's own Dependencies section may be older than
-they are.
+On a loop-back to Phase 4 or 5, start from the dependencies in the outlines, which
+step 5.5b corrected in the last round. A body's own Dependencies section may be
+older than they are.
 
 ### 5.1a Answer the Review's Findings (every input type)
 
@@ -75,14 +75,16 @@ this step.
 
 1. Read the rows under "Review Answers" in key `work/decomposition.md`, if that
    section exists. They say which edges earlier rounds changed, and why. Don't
-   undo one unless a finding of this round says what is wrong with it.
+   undo one unless a finding of this round says what is wrong with it. Rows of
+   this round were written by an interrupted run: an edge they say was changed is
+   already in the outlines, so keep it and keep the row.
 2. Settle each Category D finding in one of three ways:
    - **The finding is right**: add, drop or change the edge it is about.
    - **The graph is right as it is**: keep it, and be able to say why the
      finding doesn't hold.
    - **It isn't about an edge** (the only integration check is classed `simple`,
-     say): Phase 3 or 4 handled it when it ran again. Say what the issues do
-     about it now, or that they still don't.
+     say): Phase 3 reads such a finding when it cuts the issues again. Say what
+     the issues do about it now, or that they still don't.
 3. Keep the outcome of each one for step 5.5b, which writes it down. No finding
    goes without an answer.
 
@@ -158,10 +160,11 @@ the key, under a `## Review Answers` heading that comes after every other sectio
 
 - Round 1, issue 3: "criteria use the store that issue 2 builds, no dependency declared". Changed: issue 3 is now blocked by 2.
 - Round 1, issue 5: "could run beside issue 4 although both write the schema". Graph kept: issue 4 only reads the schema.
+- Round 1, issue 6: "the only integration check is classed simple". Not about an edge: issue 6 is now classed testable.
 ```
 
 Keep the rows of earlier rounds. If rows for this round are already there, an
-interrupted run wrote them: replace them. Write rows only, with no heading below
+interrupted run wrote them: end with one row per finding, not two. Write rows only, with no heading below
 `## Review Answers`, since `### Issue <N>` headings are what the outlines are
 counted by.
 

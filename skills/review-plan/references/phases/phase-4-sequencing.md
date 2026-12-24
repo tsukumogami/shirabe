@@ -73,7 +73,8 @@ graph does is not a finding by itself.
 It can still point to one. When a body names a blocker the graph doesn't have, ask
 whether the issue could be built correctly without that blocker done first. If it
 couldn't, the graph lacks a real edge: raise a dependency ordering error on the
-graph, naming both issues. If it could, raise nothing. Without this check the edge
+graph, naming both issues, or quoting a blocker that is no issue of the plan. If it
+could, raise nothing. Without this check the edge
 would be dropped in Phase 7 with nobody having judged it.
 
 **Distinguish from structural deferral**: a structural deferral is about QA priority
@@ -91,6 +92,8 @@ for both kinds of finding above.
 - **The graph was kept**: read the reason. Raise the finding again only if the
   reason is wrong, and say in the `description` what it gets wrong. Repeating the
   finding without that sends the plan round again with nothing new to act on.
+- **It isn't about an edge**: check that the issues now do what the row says. If
+  they don't, or the row says they still don't, raise the finding again.
 
 A finding no row covers is raised as usual.
 
