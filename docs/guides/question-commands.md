@@ -172,7 +172,12 @@ no question command and don't read the variable: the pre-action hook keeps its
   (`koto decisions history <identity>`) first, or, for a decision just
   recorded, whose id you don't have, `koto decisions list --format v1
   <session>`. Run the command again only when the record isn't there. A longer
-  limit doesn't change that: the first write may still have landed.
+  limit doesn't change that: the first write may still have landed. A
+  `raise`, or a `provisional --review`, stopped while recording its `escalate`
+  is the one case where a record that's there isn't enough: that question has no
+  content and can't be put to anyone, so withdraw it, then raise it again. When
+  the command had opened its own session and that session turns out to hold
+  nothing, the message says it was removed and that running again is safe.
 - **A read after the command had written:** the same, history first.
 - **`raise`, once its `escalate` was recorded:** the message says whether the
   `escalate` was withdrawn. If it was, no question is open and raising it again
@@ -217,7 +222,9 @@ read stopped inside the walk of the question's chains (see `settle` below):
 the error then carries `walk`, with `stopped_on` (the session whose origin was
 being read), `walked` (the origins read), `left` (the chains still to walk)
 and `chains`, and the message says a retry walks the same chains and is
-unlikely to finish until the chain changes. Any other stop is `true`.
+unlikely to finish unless koto gets longer (see
+[Giving koto longer](#giving-koto-longer)) or the chain changes. Any other stop
+is `true`.
 
 A write that itself runs past its bound still exits 6: whether it landed isn't
 known, so it's never called owed. Read the question's history before trying

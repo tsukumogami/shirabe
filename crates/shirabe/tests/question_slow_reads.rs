@@ -572,7 +572,7 @@ fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
         "{msg}"
     );
     assert!(
-        msg.contains("unlikely to finish unless the chain changes"),
+        msg.contains("unlikely to finish unless koto gets longer or the chain changes"),
         "{msg}"
     );
     assert!(e["retry_command"].is_string(), "{j}");
@@ -965,6 +965,61 @@ fn an_answer_whose_write_stops_never_says_it_was_not_recorded() {
     assert!(m.contains("whether it landed isn't known"), "{m}");
     assert!(m.contains("koto decisions history <identity>"), "{m}");
     assert!(!m.contains("not recorded"), "{m}");
+}
+
+#[test]
+fn an_answer_whose_read_back_stops_is_not_told_to_run_again() {
+    let s = answer_store();
+    s.write("sleep", "decisions show\n");
+    let (out, _) = limited(answer_cmd(&s), "1");
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    let m = message(&out);
+    assert!(m.contains("within 1 seconds"), "{m}");
+    assert!(m.contains("do not answer again"), "{m}");
+    assert!(!m.contains("running"), "{m}");
+    assert!(!m.contains(CALL_TIMEOUT), "{m}");
+}
+
+#[test]
+fn a_raise_stopped_on_its_escalate_says_to_withdraw_one_that_landed() {
+    let s = Standin::new();
+    let mut c = raise_cmd(&s);
+    s.write("sleep", "decisions record\n");
+    c.env(CALL_TIMEOUT, "1");
+    let out = c.output().unwrap();
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let m = message(&out);
+    let at = |what: &str| m.find(what).unwrap_or_else(|| panic!("no {what:?} in {m}"));
+    // Read, then withdraw what is there, then the longer limit.
+    let read = at("koto decisions list --format v1 --kind escalate solo");
+    let withdraw =
+        at("shirabe question withdraw <session id>/<decision id> --in solo --reason <why>");
+    assert!(read < withdraw && withdraw < at(CALL_TIMEOUT), "{m}");
+    assert!(!m.contains("safe"), "{m}");
+}
+
+#[test]
+fn a_write_stopped_in_a_session_it_opened_says_when_that_session_is_gone() {
+    let s = Standin::new();
+    s.write("sleep", "decisions record\n");
+    let args: Vec<&str> = ATTEMPT
+        .iter()
+        .copied()
+        .filter(|a| !["--in", "solo"].contains(a))
+        .collect();
+    let mut c = s.cmd(&args);
+    c.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+    let (out, _) = limited(c, "1");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let j = json(&out.stdout);
+    let gone = j["error"]["anchor_removed"].as_str().unwrap();
+    let m = message(&out);
+    assert!(
+        m.ends_with(&format!(
+            "The session this command opened, {gone}, was read since: it held no decision, so nothing was recorded, and it was removed. Running the command again is safe"
+        )),
+        "{m}"
+    );
 }
 
 #[test]

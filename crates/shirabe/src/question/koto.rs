@@ -690,8 +690,9 @@ fn next_step(kind: Kind, args: &[&str], wrote: bool) -> String {
             give_longer()
         ),
         Kind::Write => format!(
-            "It was a write, and whether it landed isn't known: read {} first, and run the command again only if the record isn't there. {}",
+            "It was a write, and whether it landed isn't known: read {} first, and run the command again only if the record isn't there. {}{}",
             where_it_shows(args),
+            if_it_landed(args),
             give_longer()
         ),
     }
@@ -701,10 +702,27 @@ fn next_step(kind: Kind, args: &[&str], wrote: bool) -> String {
 /// gives, so a stopped one has none to look up: the session's list has it.
 fn where_it_shows(args: &[&str]) -> String {
     match args {
+        // The content is stored by a later call, so the question alone is no
+        // use to anyone, and raising beside it would leave two.
+        ["decisions", "record", "--kind=escalate", .., session] => {
+            format!("the session's questions (`koto decisions list --format v1 --kind escalate {session}`)")
+        }
         ["decisions", "record", .., session] => {
             format!("the session's decisions (`koto decisions list --format v1 {session}`) and the question's history (`koto decisions history <identity>`), if it has one,")
         }
         _ => "the question's history (`koto decisions history <identity>`)".into(),
+    }
+}
+
+/// What to do with a record that did land, when leaving it there is wrong:
+/// a question whose raise stopped here has no content and can't be put to
+/// anyone, so it is withdrawn before it is raised again.
+fn if_it_landed(args: &[&str]) -> String {
+    match args {
+        ["decisions", "record", "--kind=escalate", .., session] => format!(
+            "If the question is there, it has no content and can't be put to anyone: withdraw it (`shirabe question withdraw <session id>/<decision id> --in {session} --reason <why>`), then raise it again. "
+        ),
+        _ => String::new(),
     }
 }
 

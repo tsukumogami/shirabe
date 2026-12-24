@@ -813,10 +813,17 @@ fn with_in(
 
 /// A write that failed in an anchor it opened: remove the anchor when it
 /// holds nothing ([`session::discard_unused`]) and say so on the failure as
-/// `anchor_removed`, naming it. A failure in any other session is returned
-/// unchanged.
-fn discarded(f: Failure, r: &session::Resolved) -> Failure {
+/// `anchor_removed`, naming it. After a stopped call the message says so too,
+/// since its advice may be to read that session. A failure in any other
+/// session is returned unchanged.
+fn discarded(mut f: Failure, r: &session::Resolved) -> Failure {
     if session::discard_unused(r) {
+        if f.exit == EXIT_KOTO_TIMEOUT {
+            f.message.push_str(&format!(
+                ". The session this command opened, {}, was read since: it held no decision, so nothing was recorded, and it was removed. Running the command again is safe",
+                r.name
+            ));
+        }
         f.with("anchor_removed", json!(r.name))
     } else {
         f
@@ -948,8 +955,9 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
         Some(i) => format!("The settle of {i}"),
         None => "The relayed claim".to_string(),
     };
-    // A stop inside the addressee walk is not a slow koto: the retry walks
-    // the same chains and stops the same way while they are unchanged.
+    // A stop inside the addressee walk: the retry as printed walks the same
+    // chains in the same time, so it stops the same way unless koto gets
+    // longer or the chains change.
     let walk = cause.extra.get("walk").cloned();
     if let Some(w) = &walk {
         fields.insert("walk".into(), w.clone());
@@ -957,7 +965,7 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
     fields.insert("retry_likely_to_help".into(), json!(walk.is_none()));
     let mut f = not_recorded(&what, a.identity.as_deref(), cause, retry, from, fields);
     if walk.is_some() {
-        f.message.push_str(" The stop was in the addressee walk, so the retry walks the same chains and is unlikely to finish unless the chain changes.");
+        f.message.push_str(" The stop was in the addressee walk, so the retry walks the same chains and is unlikely to finish unless koto gets longer or the chain changes.");
     }
     f
 }
@@ -5269,10 +5277,12 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let shown = match koto::run(&["decisions", "show", "--", &session, &entry]) {
         Ok(s) => s,
         Err(r) => {
+            // What stopped, without the advice on running the command again.
+            let why = r.stopped.as_ref().unwrap_or(&r.error);
             return Err(Failure::new(
                 EXIT_UNCONFIRMED,
                 "answer_unconfirmed",
-                format!("koto recorded the owner's answer as entry {session}:{entry}, but reading it back failed ({}: {}); do not answer again: read it with `koto decisions show {session} {entry}`", r.code, r.error),
+                format!("koto recorded the owner's answer as entry {session}:{entry}, but reading it back failed ({}: {why}); do not answer again: read it with `koto decisions show {session} {entry}`", r.code),
             )
             .with("identity", json!(a.identity))
             .with("entry", json!(format!("{session}:{entry}")))
