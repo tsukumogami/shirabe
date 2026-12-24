@@ -254,6 +254,7 @@ fn answer_help_holds_no_option_for_text() {
             "--in",
             "--call",
             "--position",
+            "--unrelated-through",
             "--relayed",
             "--typed",
             "--option",

@@ -18,16 +18,16 @@
 //! | An assistant entry showing the same question again, unless a permission rule stopped the prompt | doubt: `AskedAgain` |
 //! | Any other assistant entry | passes |
 //! | A compaction's summary | passes; the words the owner gave to focus it are shown |
-//! | A row a hook wrote | passes; it never says who started its turn |
 //! | A tool call turned down with words | shown |
 //! | One that says it holds a person's words, and not which | doubt: `Origin` |
+//! | This command's own refusal, on a call the owner approved when asked, both its streams whole and nothing added | passes |
 //! | A tool call the owner approved when asked, with its result: the record doesn't say whether they added words. A result that isn't all text, is too long or has the shape of a secret is left out, and the entry says so | shown |
-//! | The same for this command's own refusal, both its streams whole and nothing added | passes |
 //! | A call a standing approval let through (`user_permanent`), which nobody was asked about | passes |
 //! | An edit the owner changed before accepting it, or a plan they approved or that carries their feedback | shown |
 //! | Text beside a tool's result | shown |
 //! | The answers to another prompt: options picked | passes |
 //! | The answers to another prompt: words the owner typed instead of or beside a pick, or answers the record doesn't break down | shown |
+//! | A row a hook wrote | passes; it never says who started its turn |
 //! | A prompt whose labels all say another session, a notice, a scheduled wake-up, the system or an auto-continuation | passes |
 //! | A prompt whose labels all say a person | shown |
 //! | A prompt with any other label, or labels that disagree | doubt: `Origin` |

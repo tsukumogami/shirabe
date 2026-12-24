@@ -866,7 +866,7 @@ Refusals:
 
 - exit 3 first, whatever else is wrong, when koto is missing or below the
   minimum; a pre-release of the minimum (`0.42.0-rc1`) doesn't meet it;
-- exit 1 before any other koto call in an unattended run
+- exit 9 before any other koto call in an unattended run
   (`KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0`) whose
   harness record it can't read (no `CLAUDE_CODE_SESSION_ID`, or
   `CLAUDE_CONFIG_DIR` set). It reads those two environment variables only: it

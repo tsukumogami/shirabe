@@ -522,7 +522,9 @@ fn one_flag_passes_every_tool_call_the_owner_approved() {
     // It is this run's own output, joined the way the harness recorded a
     // failed run of this command: the status, standard error, standard output.
     let refusal = recorded(&out);
-    after.push(approved("d", &refusal));
+    let mut failed = approved("d", &refusal);
+    failed["message"]["content"][0]["is_error"] = json!(true);
+    after.push(failed);
     record(&s, &after);
     stored(&s, &answer(&s, "1", &["--unrelated-through", "picked-c"]));
 }

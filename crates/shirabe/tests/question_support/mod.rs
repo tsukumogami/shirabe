@@ -67,7 +67,7 @@ impl Standin {
 
     /// Harness session `sid`'s record, where `answer` reads it: the owner
     /// typed, was asked in call `toolu_1` and picked, all in its latest turn.
-    /// The fields are ones the harness writes.
+    /// Fewer fields than the harness writes, and no question text.
     pub fn picked_in(&self, sid: &str) {
         let rows = [
             serde_json::json!({"type": "user", "isSidechain": false, "uuid": "m1",
