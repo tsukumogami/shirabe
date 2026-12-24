@@ -79,7 +79,9 @@ case "$1 ${2:-}" in
     "pr checks") key=checks ;;
     "pr merge") key=merge ;;
     "api "*)
-        case "$2" in
+        path=$2
+        [ "$path" = --method ] && path=$4
+        case "$path" in
             graphql) key=ready ;;
             repos/*/*/rules/branches/*) key=rules ;;
             repos/*/*/pulls/*/files) key=files ;;
@@ -370,6 +372,10 @@ job_case() {
 }
 # jobs <jq filter>: edit the newer run's jobs, leaving the checks as they are.
 jobs() { fixture jobs "$(jq -c "$1" "$CASE/jobs.out")"; }
+# newer_attempt <n>: the attempt the runs listing gives the newer run.
+newer_attempt() {
+    fixture runs "$(jq -c --argjson a "$1" '.workflow_runs |= map(if .id == 72 then .run_attempt = $a else . end)' "$CASE/runs.out")"
+}
 job_case r5-job-legs gate "gate (linux)" success "gate (macos)" success other skipped
 expect "row 5 a job cancelled before it expanded is answered once every leg passed" "mergeable:squash:$HEAD"
 if [ "$(calls 'api repos/o/r/actions/runs/72/jobs.filter=all&per_page=100 --paginate')" -eq 1 ] && [ "$(calls '/jobs')" -eq 1 ]; then
@@ -400,15 +406,22 @@ done
 job_case r5-job-unfinished gate gate success
 jobs '.jobs[0] |= (.status = "in_progress" | .conclusion = null)'
 expect "row 5 a job still going in a run that reads finished answers nothing" "error:execute:ci"
-job_case r5-job-attempts gate gate success
+job_case r5-job-attempts gate gate success; newer_attempt 2
 jobs '.jobs = [(.jobs[0] | .conclusion = "failure"), (.jobs[0] | .id = 730 | .run_attempt = 2)] | .total_count = 2'
 expect "row 5 a job's highest attempt decides: passed" "mergeable:squash:$HEAD"
-job_case r5-job-attempts-red gate gate success
+job_case r5-job-attempts-red gate gate success; newer_attempt 2
 jobs '.jobs = [.jobs[0], (.jobs[0] | .id = 730 | .run_attempt = 2 | .conclusion = "skipped")] | .total_count = 2'
 expect "row 5 a job's highest attempt decides: skipped" "error:execute:ci"
-job_case r5-job-attempts-plain gate "gate (linux)" success
+job_case r5-job-attempts-plain gate "gate (linux)" success; newer_attempt 2
 jobs '.jobs = [(.jobs[0] | .id = 730 | .run_attempt = 2), (.jobs[0] | .name = "gate" | .conclusion = "cancelled")] | .total_count = 2'
 expect "row 5 a plain job only an earlier attempt lists keeps the check cancelled" "error:execute:ci"
+for a in 2 null; do
+    job_case "r5-job-behind-$a" gate gate success; newer_attempt "$a"
+    expect "row 5 a jobs listing that ends at attempt 1 of a run at attempt $a settles nothing" "error:execute:ci"
+done
+job_case r5-job-ahead gate gate success other success
+jobs '.jobs[1].run_attempt = 2'
+expect "row 5 a jobs listing ahead of the run's attempt settles nothing" "error:execute:ci"
 job_case r5-job-pages gate "gate (linux)" success "gate (macos)" skipped
 jobs '.jobs[] as $j | .jobs = [$j]'
 expect "row 5 a skipped leg on the listing's second page is seen" "error:execute:ci"
@@ -463,11 +476,30 @@ jobs '.jobs += [.jobs[1] | .id = 740 | .run_attempt = 2 | .conclusion = "success
 fixture runs "$(printf '%s\n' "$RERUN" "$NEW_RERUN" | jq -sc '{total_count: length, workflow_runs: .}')"
 expect "row 5 a pass older than the cancelled re-run answers nothing, though the newer run was re-run since" "error:execute:ci"
 matrix_case r5-matrix-both-rerun-tie "$(jq -c '.run_started_at = "2026-12-23T06:33:13Z"' <<<"$RERUN")" "$NEW_RERUN"
+jobs '.jobs[0].run_attempt = 2'
 expect "row 5 ... nor when the cancelled re-run started in the second the newer run was created" "error:execute:ci"
 matrix_case r5-matrix-both-rerun-going "$RERUN" "$(jq -c '.status = "in_progress" | .conclusion = null | .run_started_at = (now - 30 | todate)' <<<"$NEW_RERUN")"
 expect "row 5 ... nor while the newer run's re-run is still going" "error:execute:ci"
 matrix_case r5-matrix-after-rerun "$RERUN" "$(wf_run 72 9 pull_request completed success 2026-12-23T06:51:00Z)"
 expect "row 5 a run created after the cancelled re-run started answers for it" "mergeable:squash:$HEAD"
+# Where GitHub refuses the check read, pr-checks.sh builds the list from the
+# runs' jobs. lint failed in attempt 1, never started in attempt 2, and attempt
+# 3 passed without listing it (shirabe#3103).
+refused_case() { # <name> <attempt 1's conclusion> <its steps>
+    new_case "$1"; failing checks 'GraphQL: Resource not accessible by personal access token (repository.pullRequest)'
+    view '.url = "https://github.com/o/r/pull/7" | .headRefName = "fix/x"'
+    fixture commit '{"total_count":0,"state":"pending","statuses":[]}'
+    fixture runs "$(wf_run 72 9 pull_request completed success 2026-12-23T06:33:13Z | jq -c '.run_attempt = 3 | .name = "CI" | {total_count: 1, workflow_runs: [.]}')"
+    fixture jobs "$(jq -nc --arg c "$2" --argjson s "$3" '
+        def job($id; $n; $a; $c; $s): {id: $id, name: $n, status: "completed", conclusion: $c, run_attempt: $a, steps: $s,
+            started_at: "2026-12-23T06:33:20Z", html_url: "https://github.com/o/r/actions/runs/72/job/\($id)"};
+        [job(720; "lint"; 1; $c; $s), job(721; "lint"; 2; "cancelled"; []),
+         job(722; "build"; 3; "success"; [{name: "step", conclusion: "success"}])] | {total_count: length, jobs: .}')"
+}
+refused_case r5-refused-never cancelled '[]'
+expect "row 5 shirabe#3103: check read refused: a job no attempt ever ran is settled by the passing one" "mergeable:squash:$HEAD"
+refused_case r5-refused-failed failure '[{"name":"step","conclusion":"failure"}]'
+expect "row 5 shirabe#3103: check read refused: a job that failed, then never ran, still counts" "error:execute:ci"
 matrix_case r5-matrix-unlisted "$NEW"
 expect "row 5 shirabe#2972: a cancelled run GitHub doesn't list still fails" "error:execute:ci"
 for f in event created_at workflow_id status head_sha; do

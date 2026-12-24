@@ -773,6 +773,14 @@ expect_list "shirabe#3103: refused: a job that never ran in the latest attempt s
     'any(.[]; .name == "deploy" and .bucket == "cancel") and all(.[]; .name != "gate")'
 
 fixture; refuse
+run_ 100 CI completed success
+job_ 100 1001 lint completed failure; never 100 1005 lint; job_ 100 1011 "gate (ubuntu-latest)" completed success
+attempt 100 3 1005
+jq -c 'if .id == 1011 then .run_attempt = 3 else . end' "$FIX/jobs-100.list" > "$FIX/jobs.new" && mv "$FIX/jobs.new" "$FIX/jobs-100.list"
+pc 7 --json name,bucket
+expect_list "shirabe#3103: refused: a job that failed, then never ran, still counts" 'any(.[]; .name == "lint" and .bucket == "cancel")'
+
+fixture; refuse
 run_ 100 CI completed failure
 never 100 1001 gate; job_ 100 1011 "gate (ubuntu-latest)" completed failure
 job_ 100 1012 "build (ubuntu-latest)" completed success

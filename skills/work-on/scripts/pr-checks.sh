@@ -339,14 +339,16 @@ read_api_retry() {
 # answers HTTP 502 often), counted against total_count over every entry, then
 # each job name keeps only its entries from its highest run_attempt. A run
 # cancelled before its matrix expanded lists the job under its plain name, and
-# its re-run only under the expanded ones, so a job an earlier attempt never
-# ran (red with no step) is dropped once the latest attempt passed
-# (shirabe#3103). board-verdict.sh in coordinate has the rule in full; keep
-# the two in step.
+# its re-run only under the expanded ones, so a job no attempt ever ran (red
+# with no step wherever it is listed) and the latest doesn't list is dropped
+# once the latest passed (shirabe#3103). board-verdict.sh in coordinate has the
+# rule in full; keep the two in step.
 echo '[]' >"$TMP/jobs.json"
 for id in $(jq -r '.[].id' "$TMP/runs.json"); do
     read_api_retry "$TMP/jobs-$id.raw" "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" --paginate
     jq -sc --argjson id "$id" --slurpfile runs "$TMP/runs.json" --slurpfile acc "$TMP/jobs.json" '
+        def not_run: .status == "completed" and ((.conclusion // "") | IN("failure", "cancelled", "timed_out"))
+            and ((.steps // []) | length) == 0;
         (.[0].total_count) as $t | [ .[].jobs[]? ] as $all
         | ($runs[0][] | select(.id == $id)) as $r
         | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) jobs of \($t)")
@@ -358,9 +360,9 @@ for id in $(jq -r '.[].id' "$TMP/runs.json"); do
                and any($all[]; (.run_attempt // 1) == $r.run_attempt and .status == "completed"
                                and .conclusion == "success")) as $passed
             | $acc[0] + [ $all[] | select((.run_attempt // 1) == $top[.name])
-                | select(($passed and (.run_attempt // 1) < $r.run_attempt and .status == "completed"
-                          and ((.conclusion // "") | IN("failure", "cancelled", "timed_out"))
-                          and ((.steps // []) | length) == 0) | not)
+                | .name as $n
+                | select(($passed and not_run and (.run_attempt // 1) < $r.run_attempt
+                          and all($all[] | select(.name == $n); not_run)) | not)
                 | . + {run: $r} ] end' "$TMP/jobs-$id.raw" >"$TMP/jobs.next" 2>"$TMP/jobs.jqerr" \
         || no "the jobs of run $id could not be read: $(head -n 1 "$TMP/jobs.jqerr")"
     mv "$TMP/jobs.next" "$TMP/jobs.json"

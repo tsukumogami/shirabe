@@ -126,7 +126,9 @@
 # attempt must have run and passed; short of any of them the job still counts.
 # A job that ran in an earlier attempt always counts, since a re-run of the
 # failed jobs only doesn't list it, and so does a job the latest attempt never
-# ran. pr-checks.sh in work-on makes the same cut; keep the two in step.
+# ran. That holds when an attempt in between never ran it: a name is left out
+# only if no attempt lists it as anything but never run. pr-checks.sh in
+# work-on makes the same cut; keep the two in step.
 # A job that ran needs a step that succeeded (job-no-succeeded-step), with one
 # exception: a job that concluded success and for which GitHub lists no steps
 # at all (shirabe#2528). GitHub says it passed and shows nothing against it,
@@ -684,7 +686,9 @@ for id in $IDS; do
                and any($all[]; (.run_attempt // 1) == $run.run_attempt and .status == "completed"
                                and .conclusion == "success")) as $passed
             | [ $all[] | select((.run_attempt // 1) == $top[.name // "" | tostring])
-                | select(($passed and not_run and (.run_attempt // 1) < $run.run_attempt) | not)
+                | (.name // "" | tostring) as $n
+                | select(($passed and not_run and (.run_attempt // 1) < $run.run_attempt
+                          and all($all[] | select((.name // "" | tostring) == $n); not_run)) | not)
                 | {id, name: (.name // "" | tostring), status, conclusion, runner_name, steps: [ (.steps // [])[] | {conclusion} ]} ] end' \
         "$TMPD/jobs-$id.raw" > "$TMPD/jobs-$id.json" 2>"$TMPD/jobs.jqerr"; then
         reason read-failed "jobs of run $id: $(sed 's/^jq: error.*): //' "$TMPD/jobs.jqerr" | head -1)"; emit

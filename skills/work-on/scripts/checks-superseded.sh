@@ -28,10 +28,11 @@
 # GitHub reports a job that hit its timeout as cancelled, so a cancelled job
 # may be one that hung, and a run that skipped it, or doesn't list it, says
 # nothing about it. Every job of those names has to have passed because
-# `build` and `build (release)` can be two jobs. The check list can't show
-# that: for each name, workflow and event, `gh pr checks` lists only the entry
-# that started last, so a cancelled check can hide the newer run's job of its
-# name, passed or skipped.
+# `build` and `build (release)` can be two jobs, so a `gate (...)` can also
+# answer for a cancelled `gate` that the newer run no longer lists. The check
+# list can't show all this: for each name, workflow and event, `gh pr checks`
+# lists only the entry that started last, so a cancelled check can hide the
+# newer run's job of its name, passed or skipped.
 #
 # A job passed when it is completed with success at the highest attempt its
 # name has, over every attempt of the run, as pr-checks.sh and board-verdict.sh
@@ -55,7 +56,8 @@
 #
 # Only a `cancel` entry is ever changed. When the runs or the jobs can't be
 # read, are short of their count, list one twice (another may be missing) or
-# lack a field the rule needs, or the check's run isn't among them or is another
+# lack a field the rule needs, the jobs' last attempt isn't the run's (one of
+# the two reads is behind), or the check's run isn't among them or is another
 # repository's, the cancelled check stays, with a line on stderr for a failed
 # read: the caller then refuses, as it would for a real failure. Only a 5xx is
 # tried again (three tries); a refused or rate-limited read is not.
@@ -146,13 +148,15 @@ IDS=$(jq -r --arg repo "$REPO" --slurpfile runs "$TMPD/runs" "$RUN_ID$ANSWER"'
 : >"$TMPD/jobs" || keep "no temporary file"
 for id in $IDS; do
     read_pages "the jobs of run $id" "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100"
-    jq -sc --argjson id "$id" '
+    jq -sc --argjson id "$id" --slurpfile runs "$TMPD/runs" '
         (.[0].total_count) as $t | [ .[].jobs[]? ] as $all
+        | ([ $runs[0][] | select(.id == $id) ][0].run_attempt) as $latest
         | if ($t | type) != "number" or ($all | length) != $t then error("\($all | length) jobs of \($t)")
           elif any($all[]; (.id | type) != "number" or (.run_attempt | type) != "number"
                            or any(.status, .name; type != "string"))
           then error("a job outside its pattern")
           elif ($all | map(.id) | unique | length) != $t then error("a job listed twice")
+          elif ($all | map(.run_attempt) | max) != $latest then error("its last attempt is not the run\u0027s")
           else $all | group_by(.name)[] | (map(.run_attempt) | max) as $top
             | .[] | select(.run_attempt == $top)
             | {run: $id, name, passed: (.status == "completed" and .conclusion == "success")} end' \
