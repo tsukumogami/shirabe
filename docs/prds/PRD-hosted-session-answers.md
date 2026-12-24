@@ -9,7 +9,8 @@ problem: |
 goals: |
   In a hosted session a person can be asked, answer, and type a reply that
   counts, and nothing they didn't say is recorded as theirs by accident.
-upstream: docs/briefs/BRIEF-hosted-session-answers.md
+absorbed:
+  - docs/briefs/BRIEF-hosted-session-answers.md
 source_issue: 3178
 ---
 
@@ -18,6 +19,17 @@ source_issue: 3178
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-hosted-session-answers](docs/briefs/BRIEF-hosted-session-answers.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+Someone who works through a host sits in front of the conversation, yet the agent
+may be refused when it asks them something, and a reply they type counts for
+nobody. They should be asked, answer, and have it count, as in a terminal. When
+nobody is there, the agent should learn that quickly and leave the question
+waiting. Loosening the rule alone would be worse, because programs send messages
+into the same sessions and one could be recorded as the person's decision.
 
 ## Problem Statement
 
