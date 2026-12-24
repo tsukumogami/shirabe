@@ -1094,11 +1094,12 @@ withdrawn:
 
 - Whether a ground was recorded: `koto decisions history <identity>` lists the
   question's entries, and `koto decisions show <session> <id>`, run for each
-  `attempt` and `pass-up` among them, prints a reserved ground in the entry's
-  `reason`, as `ground: <ground>`. A refusal on the ground names it too, but the
-  raiser doesn't always get that refusal: a settle gets past a ground that a
-  session above it recorded, as described below, and can then be refused for
-  something else. A question raised again without its ground can be settled by a
+  `attempt` whose `status` is `in-effect` and each `pass-up` not marked
+  `"counted": false`, prints a reserved ground in the entry's `reason`, as
+  `ground: <ground>`. A refusal on the ground names it too, but the raiser
+  doesn't always get that refusal: a settle gets past a ground that a session
+  above it recorded, as described below, and can then be refused for something
+  else. A question raised again without its ground can be settled by a
   coordinator, though it was reserved for the owner.
 - Whether the anchor has stopped: `koto session hierarchy <anchor>` lists it
   under `members` as `alive` or `stopped`. `pending`'s `addressee_standing`
@@ -1139,8 +1140,8 @@ withdrawn:
   origin reads `unrecorded`, as `raise` itself takes it. The origin of an anchor
   that a resume opened can be `none` when the one before it was dispatched, so
   read that one's too.
-- Whether that dispatcher still runs, since `raise` takes one that has stopped,
-  and refuses one koto doesn't hold when the question is already withdrawn. An
+- Whether that dispatcher still runs. `raise` takes one that has stopped, and
+  its refusal of one koto doesn't hold comes too late, after the withdrawal. An
   anchor is checked as above. A run reads `alive` after its session closed, so it
   doesn't count when every anchor that held it has stopped. If the dispatcher
   still runs, name it. If it has stopped, name the new anchor, as
