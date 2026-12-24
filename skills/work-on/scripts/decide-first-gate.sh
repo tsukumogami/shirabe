@@ -119,7 +119,8 @@
 # and a deciding attempt in this session cites that answer. 1 otherwise, with
 # a finding; 2 when the record cannot be read.
 #
-# An answer the run gave itself never counts: one from the run, a session it
+# An answer the run gave itself doesn't count, but for the cases named below as
+# accepted or as links made by hand: one from the run, a session it
 # continues, a run it is a batch child of, or an anchor that holds one of
 # these, the agent session's anchor from before a /clear included. Nor does
 # one from a changed anchor's first dispatcher, unless it is still the run's
@@ -147,22 +148,43 @@
 #     so that it stands above the present dispatcher. For a coordinator that
 #     took over its own worker's run after a /clear, that is the session that
 #     dispatched the coordinator: its anchor links to that one and to its
-#     earlier anchor, and koto doesn't say which is which.
+#     earlier anchor, and no koto command says which is which. A takeover
+#     before a /clear has the same effect on the coordinator's later runs.
 # --approval then says "no question raised for <arrival> has an answer from a
 # verified person, or from the dispatcher ...", and decide_first and a resumed
 # run say the answer "carries no authority over this run". What to do: raise the
 # question again and have a verified person answer it, or the run's present
-# dispatcher when that isn't the run's own agent session.
+# dispatcher when that isn't the run's own agent session, or a session above
+# that one. When there is none of these, no answer to this run can count. Then a
+# dispatcher starts a new worker on a fresh run, without --continues, and
+# answers that one, and the refused run stays unapproved and is closed, not
+# carried on; the refusal says so.
+#
+# Two answers a run gives itself are accepted, and shouldn't be. The gate before
+# it counted anchors refused both, with every other answer from an anchor. In
+# each, a coordinator started a worker that holds a run, and the answer comes
+# from the coordinator's anchor from before its first /clear:
+#   - after two /clears, with a second worker started between them, it takes over
+#     that worker's run and then the first one's, and the question is about the
+#     second worker's run;
+#   - after a /clear it takes over a run from another part of the tree, does
+#     another /clear and takes over its first worker's run, which the question
+#     is about.
+# In both, that earlier anchor stands above one of the run's anchors, and koto's
+# links don't show that it is the same agent session's. tsukumogami/koto#1208
+# asks koto to show it, and #3154 is this gate's part once it does. The test
+# file has a row for each that records it as accepted and fails once it isn't.
 #
 # Two more are refused, both of a dispatcher the run names by hand: when the
 # anchor that holds the run was moved and its first dispatcher had that one as
 # its own before a /clear, and when a dispatched-by link to it was added by hand
 # to a holding anchor koto never moved.
 #
-# An agent session's earlier anchor still counts in one case: it doesn't hold
-# the run, stands above it, and the anchor after the /clear was opened by hand
-# with it as the dispatcher, or was put by hand (a correction or an adoption)
-# under a dispatcher that stands below it.
+# An agent session's earlier anchor also counts after a link made by hand: it
+# doesn't hold the run, stands above it, and the anchor after the /clear was opened
+# by hand with it as the dispatcher, or was put by hand (a correction or an
+# adoption) under a dispatcher that stands below it. A workflow of the run's own
+# agent session counts too when the run names it as its dispatcher (#3140).
 #
 # Every walk, up the dispatchers or batch parents or back over the runs a run
 # continues, reads LEVEL_CAP levels. A session above those is refused as one
@@ -191,7 +213,7 @@
 # verified person's answer, a session answer from the raiser's dispatcher
 # linked before the raise, or a settle whose basis holds a verified person's
 # answer), and nothing otherwise; it exits 0 either way, and 2 when the record
-# cannot be read. An answer the run gave itself never counts (see --approval).
+# cannot be read. For an answer the run gave itself, see --approval.
 # <session> is the run the answer has to carry authority over: the raiser, or
 # for a step's question /execute's run, the step's batch parent. A batch
 # child has no dispatcher link of its own, so its question counts its parent's
@@ -208,7 +230,7 @@ LEVEL_CAP=20
 # Who can still answer, for a refusal: koto passes a replaced coordinator's open
 # questions to its successor, whose answer doesn't count. work-on-open.sh prints
 # the same words.
-WHO="a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's) or a session above that one, unless it is the run's own agent session, but not a session that took that dispatcher over"
+WHO="a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's) or a session above that one, unless it is the run's own agent session, but not a session that took that dispatcher over; when none of these can, a dispatcher starts a new worker on a fresh run, without --continues, and answers that one, and this run stays unapproved and is closed, not carried on"
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 ROOT_SELF=$(cd "$SELF_DIR/../../.." && pwd -P) || exit 2

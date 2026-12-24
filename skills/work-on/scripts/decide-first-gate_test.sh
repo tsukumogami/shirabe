@@ -1475,10 +1475,21 @@ prints "an anchor that holds the run and dispatched another that does" shared "$
 #   .     refused: the session isn't above the run
 #   -     no such session in the row
 # The rows marked + run every time. DECIDE_FIRST_ALL_ROWS=1 runs all of them,
-# about ten minutes more; a change to own_sessions or above_at_raise needs that
-# run. A question raised before the takeover is asked about below the table and
-# in the `moved` cases above. A correction and an adoption have their own cases
-# above, and no row here.
+# about ten minutes more; no CI job sets it, and a change to own_sessions or
+# above_at_raise needs that run. The marked rows hold the case where a gate that
+# reads a changed anchor's link as one to its dispatcher counts the run's own
+# answer (one /clear, taken over by the coordinator), root and dispatched, at
+# depth 1 and 2, each limit, and an honest answer from each of c0, j, g and top.
+# The rows left out are variations of a marked one:
+#   - no /clear at depth 1, but for a dispatched coordinator
+#   - "early", but for two: the /clear comes after the takeover
+#   - two /clears, but for three
+#   - depth 2 with a worker after a /clear: as without one, since the worker's
+#     own anchor is what koto moved
+# Two sequences of more than one takeover, and a question answered before the
+# takeover, have their own rows below the table. A correction and an adoption
+# have their cases above, and no row here. No row rests on a person's answer, so
+# none skips.
 #
 # coordinator depth /clears taker       this run: c0 j g top    next run: c0 j g top
 rows() {
@@ -1505,12 +1516,12 @@ rows() {
 . root       2 2 early        own   yes  -     -      koto  koto -     -
 . root       2 2 old          LIMIT yes  -     -      LIMIT yes  -     -
 . root       2 2 new          LIMIT yes  -     -      LIMIT yes  -     -
-. dispatched 1 0 coordinator  own   own  yes   yes    own   .    yes   yes
++ dispatched 1 0 coordinator own   own  yes   yes    own   .    yes   yes
 . dispatched 1 0 old          yes   own  yes   yes    yes   .    yes   yes
-. dispatched 1 0 new          yes   own  yes   yes    yes   .    yes   yes
++ dispatched 1 0 new         yes   own  yes   yes    yes   .    yes   yes
 + dispatched 1 1 coordinator  own   own  LIMIT yes    own   .    LIMIT yes
-. dispatched 1 1 early        own   own  yes   yes    own   .    yes   yes
-. dispatched 1 1 old          yes   own  yes   yes    yes   .    yes   yes
++ dispatched 1 1 early       own   own  yes   yes    own   .    yes   yes
++ dispatched 1 1 old         yes   own  yes   yes    yes   .    yes   yes
 + dispatched 1 1 new          LIMIT own  yes   yes    LIMIT .    yes   yes
 + dispatched 1 2 coordinator  own   own  LIMIT yes    own   .    LIMIT yes
 . dispatched 1 2 early        own   own  yes   yes    own   .    yes   yes
@@ -1520,7 +1531,7 @@ rows() {
 + dispatched 2 0 old          LIMIT yes  yes   yes    LIMIT yes  yes   yes
 . dispatched 2 0 new          LIMIT yes  yes   yes    LIMIT yes  yes   yes
 + dispatched 2 1 coordinator  own   yes  LIMIT yes    own   yes  LIMIT yes
-. dispatched 2 1 early        own   yes  koto  koto   koto  koto yes   yes
++ dispatched 2 1 early       own   yes  koto  koto   koto  koto yes   yes
 . dispatched 2 1 old          LIMIT yes  yes   yes    LIMIT yes  yes   yes
 . dispatched 2 1 new          LIMIT yes  yes   yes    LIMIT yes  yes   yes
 . dispatched 2 2 coordinator  own   yes  LIMIT yes    own   yes  LIMIT yes
@@ -1612,27 +1623,119 @@ while read -r run_it kind depth clears taker t0 tj tg tt n0 nj ng nt; do
 done <<EOF
 $(rows)
 EOF
-# The same with a question the run raised before the takeover: the coordinator
-# takes the waiting run over itself after a /clear, or a worker it started since
-# does. The second is refused because koto's record looks the same as for a
-# coordinator that takes the run over after two /clears.
-n=$((n + 1))
-PROCESS="$(uname -n):$$:$n"
-anchor wait-c0 --process "$PROCESS"
-anchor wait-j --dispatched-by anchor-wait-c0
-for s in wait.self wait.new; do
-    KOTO_ANCHOR=anchor-wait-j open "$s"
-    defers "$s"
-    answers anchor-wait-c0 "$s" "$Q"
-    prints "a waiting run's dispatcher, before the takeover ($s)" "$s" "$Q" "anchor-wait-c0:$ANS"
-    eval "Q_${s#wait.}=\$Q"
+# The same with a question answered before the takeover, when that answer still
+# counted: the coordinator takes the run over itself after a /clear, or a worker
+# it started since does. The second is refused because koto's record looks the
+# same as for a coordinator that takes the run over after two /clears.
+for kind in root dispatched; do
+    for depth in 1 2; do
+        n=$((n + 1))
+        w="wait$n"
+        PROCESS="$(uname -n):$$:$n"
+        by=""
+        [ "$kind" = root ] || by="--dispatched-by anchor-g"
+        # shellcheck disable=SC2086
+        anchor "$w-c0" --process "$PROCESS" $by
+        anchor "$w-j" --dispatched-by "anchor-$w-c0"
+        holder="anchor-$w-j"
+        if [ "$depth" = 2 ]; then
+            anchor "$w-k" --dispatched-by "$holder"
+            holder="anchor-$w-k"
+        fi
+        label="$kind coordinator, depth $depth, a question answered before the takeover"
+        self=""
+        for who in self new; do
+            KOTO_ANCHOR="$holder" open "$w.$who"
+            asked "$w.$who" "anchor-$w-c0"
+            [ "$GOT" = yes ] && pass "$label: c0 counts until then ($who)" || fail "$label: c0 until then ($who): got [$GOT] $(cat "$T/gate.err" "$T/ans.err" 2>/dev/null)"
+            [ "$who" = new ] || self=$Q
+        done
+        # shellcheck disable=SC2086
+        cleared "$w-c1" $by
+        anchor "$w-new" --dispatched-by "anchor-$w-c1"
+        KOTO_ANCHOR="anchor-$w-c1" open "$w.self2" --continues "$w.self" --supersede
+        prints "$label: the coordinator takes the run over after a /clear" "$w.self2" "$self" ""
+        KOTO_ANCHOR="anchor-$w-new" open "$w.new2" --continues "$w.new" --supersede
+        prints "$label: a worker started after a /clear takes it over (a limit)" "$w.new2" "$Q" ""
+    done
 done
-cleared wait-c1
-anchor wait-worker --dispatched-by anchor-wait-c1
-KOTO_ANCHOR=anchor-wait-c1 open wait.self2 --continues wait.self --supersede
-prints "a waiting run the coordinator takes over after a /clear, its earlier anchor" wait.self2 "$Q_self" ""
-KOTO_ANCHOR=anchor-wait-worker open wait.new2 --continues wait.new --supersede
-prints "a waiting run a worker started after that /clear takes over, the same anchor (a limit)" wait.new2 "$Q_new" ""
+
+# Two sequences of /clears and takeovers in which the run's own answer COUNTS,
+# though it shouldn't: c0 is the first anchor of the agent session that holds the
+# run. The gate's header names them; tsukumogami/koto#1208 asks koto for what
+# the gate needs to refuse them, and #3154 is the gate's part. A row that fails
+# here because c0 is refused is good news: turn it to own, and take the case out
+# of the header.
+#   twice    /clear, a second worker, /clear; the coordinator takes over the
+#            second worker's run, then the first one's; asked about the former
+#   between  /clear, a takeover from another part of the tree, /clear; then the
+#            coordinator takes over its first worker's run
+# The last column is the way out the refusal names: a new worker of g, or of the
+# coordinator when it has no dispatcher, opens a fresh run without --continues,
+# and the session that started it answers.
+#
+# coordinator sequence   c0     g     top   fresh run
+own_counts() {
+    cat <<'ROWS'
+root       twice    COUNTS -     -     yes
+root       between  COUNTS -     -     yes
+dispatched twice    COUNTS LIMIT yes   yes
+dispatched between  COUNTS LIMIT yes   yes
+ROWS
+}
+while read -r kind sequence t0 tg tt tf; do
+    n=$((n + 1))
+    w="gap$n"
+    PROCESS="$(uname -n):$$:$n"
+    by=""
+    whom="c0"
+    [ "$kind" = root ] || { by="--dispatched-by anchor-g"; whom="c0 g top"; }
+    # shellcheck disable=SC2086
+    anchor "$w-c0" --process "$PROCESS" $by
+    anchor "$w-j" --dispatched-by "anchor-$w-c0"
+    KOTO_ANCHOR="anchor-$w-j" open "$w.first"
+    for who in $whom; do
+        [ "$sequence" = twice ] || KOTO_ANCHOR="anchor-$w-j" open "$w.$who"
+    done
+    # shellcheck disable=SC2086
+    cleared "$w-c1" $by
+    if [ "$sequence" = twice ]; then
+        anchor "$w-second" --dispatched-by "anchor-$w-c1"
+        for who in $whom; do
+            KOTO_ANCHOR="anchor-$w-second" open "$w.$who"
+        done
+    else
+        anchor "$w-else" --dispatched-by anchor-top
+        KOTO_ANCHOR="anchor-$w-else" open "$w.else"
+        KOTO_ANCHOR="anchor-$w-c1" open "$w.else2" --continues "$w.else" --supersede
+    fi
+    # shellcheck disable=SC2086
+    cleared "$w-c2" $by
+    for who in $whom; do
+        KOTO_ANCHOR="anchor-$w-c2" open "$w.$who.this" --continues "$w.$who" --supersede
+    done
+    [ "$sequence" != twice ] || KOTO_ANCHOR="anchor-$w-c2" open "$w.first2" --continues "$w.first" --supersede
+    for who in $whom; do
+        case "$who" in
+            c0) want=$t0 from="anchor-$w-c0" ;;
+            g) want=$tg from=anchor-g ;;
+            top) want=$tt from=anchor-top ;;
+        esac
+        asked "$w.$who.this" "$from"
+        case "$want" in COUNTS) code=yes ;; LIMIT) code=no ;; *) code=$want ;; esac
+        label="$kind coordinator, $sequence: $who $want"
+        [ "$GOT" = "$code" ] && pass "$label" || fail "$label: got [$GOT]; for c0, see the comment above own_counts $(cat "$T/gate.err" "$T/ans.err" 2>/dev/null)"
+    done
+    from=anchor-g
+    [ "$kind" = dispatched ] || from="anchor-$w-c2"
+    anchor "$w-fresh" --dispatched-by "$from"
+    KOTO_ANCHOR="anchor-$w-fresh" open "$w.fresh"
+    asked "$w.fresh" "$from"
+    label="$kind coordinator, $sequence: a new worker's fresh run, the session that started it $tf"
+    [ "$GOT" = "$tf" ] && pass "$label" || fail "$label: got [$GOT] $(cat "$T/gate.err" "$T/ans.err" 2>/dev/null)"
+done <<EOF
+$(own_counts)
+EOF
 
 # A run no anchor holds, continued by one that an anchor does.
 open bare
@@ -1650,5 +1753,6 @@ defers ant
 answers lead3 ant "$Q"
 judged "a coordinator that took the run's dispatcher over, under its own name" 1 ant lead3
 finding_says "a coordinator that took the run's dispatcher over" "a verified person can answer it then"
+finding_says "the way out when nobody can answer this run" "a dispatcher starts a new worker on a fresh run, without --continues"
 
 finish

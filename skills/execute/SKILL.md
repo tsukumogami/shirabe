@@ -934,7 +934,8 @@ verified person's answer. The dispatcher may be a workflow or an anchor, and the
 run must have been tied to it before the question was raised, except where a
 correction or a takeover changed it later. The run's own answer never counts,
 nor does one given in an anchor that holds the run or that its agent session had
-before a `/clear`, nor an unrelated session's; `park.sh` asks /work-on's
+before a `/clear`, nor an unrelated session's. The script's header names the
+exceptions (#3154 has two). `park.sh` asks /work-on's
 `decide-first-gate.sh --answer` for that rule rather than keeping a copy.
 Leaving a parked step's child alone until then is an instruction to the
 agent, not something koto enforces: nothing stops a tick of that child. What
