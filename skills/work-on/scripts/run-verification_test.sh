@@ -3478,6 +3478,57 @@ expect_rc "sig no runner" 0
 expect_record "sig no runner" s-sig-none sig '.outcome == "passed" and (.local_ci.fallback | type) == "string"'
 [ -s "$WORKDIR/sig.rec" ] && pass "sig no runner: a missing runner still falls back for a sign-off-only command" \
     || fail "sig no runner: the sign-off-only command did not run"
+echo "--- coverage units: a re-run beside a skipped sign-off-only command"
+# A skipped command is neither a pass nor a failure, so it doesn't keep a
+# failure beside it from being run again, and the fresh suite asks the runner
+# about it again: it is skipped again, never carried over as a pass. A result
+# where nothing failed and something was skipped has nothing to run again.
+lci_case s-sig-only 13 '[{"id":"sig","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"},{"id":"cov","outcome":"passed","reason":null}]'
+expect_archive_refused "a result whose only command that did not pass was skipped" s-sig-only "flaky" "ineligible skipped-no-signoff"
+SIG_MODE="$WORKDIR/sigrr.mode"
+mkrepo sigrr "$(jq -cn --arg s "$WORKDIR/sig.rec" --arg m "$SIG_MODE" --arg f "$WORKDIR/sigrr.rec" '{
+    schema: "shirabe-verification-map/v1",
+    commands: {sig: {run: ["bin/rec.sh", $s, "sig"], signoff_only: true}, flaky: {run: ["bin/flaky.sh", $m, $f]}},
+    entries: [], default: ["sig", "flaky"],
+    coverage: [{id: "sig", run: ["bin/rec.sh", $s, "sig"], class: "linux-bound"}]}')"
+printf '#!/bin/sh\necho flaky >> "$2"\n[ "$(cat "$1")" = pass ]\n' > bin/flaky.sh
+chmod +x bin/flaky.sh
+echo fail > "$SIG_MODE"
+lci_case s-sig-rerun 13 '[{"id":"sig","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"}]'
+expect_rc "sig rerun: the first attempt" 1
+sig_skipped "sig rerun: the first attempt" s-sig-rerun "pinned 1.7"
+HD=$(head_dir s-sig-rerun)
+SIG_HEAD=$(git rev-parse HEAD)
+SIG_REQ="$KOTO_STUB_STORE/s-sig-rerun/verification_rerun_request"
+SIG_LEDGER="$KOTO_STUB_STORE/s-sig-rerun/verification_attempts"
+mkdir -p "$KOTO_STUB_STORE/s-sig-rerun"
+printf 'flaky once\n' > "$SIG_REQ"
+echo pass > "$SIG_MODE"
+SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB "$START" --start --session s-sig-rerun >"$WORKDIR/rr.out" 2>"$WORKDIR/rr.err"
+RC=$?
+if [ "$RC" -eq 0 ] && [ ! -e "$SIG_REQ" ] && [ -f "$HD/attempts/1/result.json" ] \
+    && jq -se 'length == 1 and .[0].attempt == 1
+        and ([.[0].commands[] | select(.id == "sig")] | length == 1 and .[0].exit_status == null)' "$SIG_LEDGER" >/dev/null 2>&1; then
+    pass "sig rerun: the request archives the failed attempt, the skipped command recorded with no exit status"
+else
+    fail "sig rerun: --start exit $RC, stderr $(cat "$WORKDIR/rr.err"), ledger $(cat "$SIG_LEDGER" 2>&1), head dir $(ls -R "$HD" 2>&1 | tr '\n' ' ')"
+fi
+settle s-sig-rerun
+expect_rc "sig rerun: the second attempt" 0
+expect_record "sig rerun: the second attempt" s-sig-rerun flaky '.outcome == "passed" and .exit_status == 0'
+expect_record "sig rerun: the second attempt" s-sig-rerun sig '.outcome == "skipped-no-signoff" and .exit_status == null and .not_started == false'
+[ ! -e "$WORKDIR/sig.rec" ] && pass "sig rerun: the sign-off-only command ran in the working tree in neither attempt" \
+    || fail "sig rerun: the sign-off-only command ran in the working tree"
+# Both attempts at a head append to one supervisor log.
+[ "$(grep -c 'sig skipped: sign-off only' "$HD/supervisor.log" 2>/dev/null)" = 2 ] \
+    && pass "sig rerun: the log has one skip line for each attempt" \
+    || fail "sig rerun: the skip lines after two attempts: $(head -c 600 "$HD/supervisor.log" 2>&1)"
+[ "$(git rev-parse HEAD)" = "$SIG_HEAD" ] && [ "$(grep -c . "$WORKDIR/sigrr.rec")" = 2 ] && [ "$(grep -c . "$LCI_STUB_CALLS")" = 2 ] \
+    && pass "sig rerun: the failed command and the runner each ran twice at one head" \
+    || fail "sig rerun: the command ran $(grep -c . "$WORKDIR/sigrr.rec") times, the runner $(grep -c . "$LCI_STUB_CALLS")"
+
+# The cases below use the sign-off map again.
+cd "$WORKDIR/r-lcisig" || exit 2
 
 # --- a check skipped now that an earlier attempt failed ---------------------------------
 #

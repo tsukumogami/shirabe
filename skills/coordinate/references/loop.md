@@ -248,6 +248,10 @@ request; record the result on the pull request, so the next reader sees what
 was checked. A pull request that doesn't fit goes back to its worker with the
 reason.
 
+You never approve a verdict pull request you wrote. When a director dispatched
+you, that director approves it, not the owner. Otherwise the person who
+started you does.
+
 Merge what passes, with CI green, when your grant covers the merge. Tear down
 each finished worker once it has reported and its pull request is merged or
 closed, through the teardown states.
@@ -530,8 +534,9 @@ then the oldest, then the identity, and the rest wait queued. A prompt opens
 only in a turn the owner started, four questions at most per prompt;
 otherwise they wait on the record and you keep coordinating. An entry
 carrying contradicts-answer, changes-scope, outward-facing or reserved-step
-is never settled or answered by the coordinator itself; it is passed up. A
-ground nobody recorded can't be enforced. A restarted coordinator can't pass
+is never settled or answered by the coordinator itself; it is passed up,
+unless `references/question-procedure.md`, step 3, returns it, corrects its
+ground or keeps it open. A ground nobody recorded can't be enforced. A restarted coordinator can't pass
 up a question on its predecessor's attempt; record one in the new session
 with `shirabe question attempt --in <session> --what '<the question>'
 --result undecided --basis <session>:<id>`. A report line holding a
