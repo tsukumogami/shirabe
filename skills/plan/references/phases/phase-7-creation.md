@@ -160,8 +160,9 @@ recorded in `docs/decisions/DECISION-contradiction-plan-issue-filing-under-auto-
 The mode sections below say when to run this step. The plan's edges are the ones in
 key `work/dependencies.md`: that is what the review judged. Phase 4 wrote each
 body's `## Dependencies` and `## Downstream Dependencies` before Phase 5 settled
-them, so a body may still name other issues. Work on the text about to be filed or
-written into the PLAN; this step writes no body key.
+them, so a body may still name other issues. Set the sections in the text about to be
+filed or written into the PLAN, not in the body keys. Only settling an entry that can't
+be matched, below, edits a body key.
 
 **Match by id.** `<<ISSUE:3>>` in a body, `Issue 3` or `Step 3`, and a bare `3` in
 the graph's table all mean the manifest entry whose `issue_id` is 3. **STOP** on
@@ -174,7 +175,10 @@ an entry: leave it as it is, a line about all refinement issues included.
 Look through every section first, name all such entries at once, and decide what each
 one is before changing any key. A change to the plan sends it through review again,
 which may write the bodies anew, and an entry still open in a body would go with them.
-A resume comes back to this step, so say how to go on, too. An entry is one of these:
+Ask the author what each entry is, and wait for the answer. Under `--auto`, decide from
+the source document and the outlines, and record a decision block per entry in the run's
+decisions file. A run that ends before all of them are decided has changed nothing, and
+a resume comes back to this step. An entry is one of these:
 
 - **Not real**: the edge doesn't hold. In a step plan that includes work the step's own
   body already covers.
@@ -195,9 +199,12 @@ Then take the one case that fits the whole stop:
      outline of the issue that is blocked: this issue for a blocker, the dependent for a
      dependent. Correct a row under "Review Answers" that says otherwise. Put a note on
      work outside the plan into the outline's Goal.
-  2. In the bodies, take out each entry that isn't real, write the id of each issue that
-     is meant, and move work outside the plan to `## Context`, or to the Goal when the
-     PLAN carries outlines or steps, which have no Context.
+  2. In the body keys (`work/issue_<id>_body.md`), take out each entry that isn't real,
+     write the id of each issue that is meant, and move work outside the plan to
+     `## Context`, or to the Goal when the PLAN carries outlines or steps, which have no
+     Context. Read each key with `skill-session.sh get`, edit the copy, and store it with
+     `skill-session.sh put`: this phase reads the bodies from the keys, so an edit to a
+     copy alone would be lost, and the phase would stop on the same entry again.
   3. When an edge was added, remove `work/dependencies.md` and then `work/review.md`, so
      that Phases 5 and 6 run again with it. Otherwise run this phase again.
 
