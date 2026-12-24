@@ -464,6 +464,16 @@ limit_case fails "a runner taken from a repository variable" '${{ vars.RUNNER }}
 limit_case fails "a runner taken from a variable in brackets" "\${{ vars['RUNNER'] }}"
 limit_case fails "a runner group with no labels" '{group: big}'
 limit_case fails "a runner group with no labels in a matrix" '${{ matrix.r }}' "" 'r: [{group: big}]'
+# These name Linux too, so only the reading of the value itself can fail them:
+# the fallback or the group's name says nothing about the runner a job gets.
+limit_case fails "a job output with a Linux fallback" "\${{ needs.plan.outputs.os || 'ubuntu-latest' }}"
+limit_case fails "a repository variable with a Linux fallback" "\${{ vars.RUNNER || 'ubuntu-latest' }}"
+limit_case fails "a variable in brackets with a Linux fallback" "\${{ vars['RUNNER'] || 'ubuntu-latest' }}"
+limit_case fails "a dispatch payload with a Linux fallback" "\${{ github.event.client_payload.os || 'ubuntu-latest' }}"
+limit_case fails "an input in brackets with a Linux fallback" "\${{ inputs['os'] || 'ubuntu-latest' }}"
+limit_case fails "a matrix from a job output with a Linux fallback" '${{ matrix.os }}' "" \
+    "os: \${{ fromJSON(needs.plan.outputs.os || '[\"ubuntu-latest\"]') }}"
+limit_case fails "a runner group with no labels whose name says Linux" '{group: linux-big}'
 limit_case fails "a label list that names no system" '[self-hosted, arm64]'
 limit_case passes "a label list that names Linux" '[self-hosted, linux, arm64]'
 limit_case passes "a runner group with a Linux label" '{group: big, labels: ubuntu-latest}'
