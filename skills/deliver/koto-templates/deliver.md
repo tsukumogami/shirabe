@@ -464,7 +464,8 @@ states:
           startable: "${gates.scope_leg.payload.startable}"
           next: "${gates.scope_leg.payload.next}"
       # The child was ended because its unit is over (unit_ended). /deliver has
-      # no result to go on from, so it stops as on an outcome it doesn't know.
+      # no result to go on from, so it stops as on an outcome it doesn't know,
+      # and clears the keys that ending's result lacks.
       - target: done_error
         when:
           gates.scope_leg.disposition: resolved
@@ -478,13 +479,13 @@ states:
           step: "deliver:child-outcome"
           failure_reason: "/deliver stopped: deliver:child-outcome"
           scope_outcome: "${gates.scope_leg.payload.outcome}"
-          plan_path: "${gates.scope_leg.payload.plan_path}"
-          plan_execution_mode: "${gates.scope_leg.payload.plan_execution_mode}"
-          pr: "${gates.scope_leg.payload.pr}"
-          scope_intent: "${gates.scope_leg.payload.intent}"
-          pr_state: "${gates.scope_leg.payload.pr_state}"
-          startable: "${gates.scope_leg.payload.startable}"
-          next: "${gates.scope_leg.payload.next}"
+          plan_path: ""
+          plan_execution_mode: ""
+          pr: ""
+          scope_intent: ""
+          pr_state: ""
+          startable: ""
+          next: ""
       # koto refused /scope's arguments or its attach and recorded it on the
       # leg: var-mismatch:INTENT_FLAG is a live run with another intent.
       - target: done_error
@@ -997,7 +998,8 @@ states:
           reason: "${gates.exec_leg.payload.reason}"
           next: ""
       # The child was ended because its unit is over (unit_ended). /deliver has
-      # no result to go on from, so it stops as on an outcome it doesn't know.
+      # no result to go on from, so it stops as on an outcome it doesn't know,
+      # and clears the keys that ending's result lacks.
       - target: done_error
         when:
           gates.exec_leg.disposition: resolved
@@ -1010,10 +1012,10 @@ states:
           outcome: error
           step: "deliver:child-outcome"
           failure_reason: "/deliver stopped: deliver:child-outcome"
-          pr: "${gates.exec_leg.payload.pr}"
-          repos: "${gates.exec_leg.payload.repos}"
-          resume: "${gates.exec_leg.payload.resume}"
-          waiting: "${gates.exec_leg.payload.waiting}"
+          pr: ""
+          repos: ""
+          resume: ""
+          waiting: ""
           reason: "${gates.exec_leg.payload.reason}"
           next: ""
       # koto refused /execute's arguments or its attach (another template,
