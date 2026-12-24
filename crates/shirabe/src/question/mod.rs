@@ -26,7 +26,10 @@
 //!      and `answer` records no pick, wherever the question guard would deny
 //!      a prompt (no person typed in the session recently enough, or a turn
 //!      that can't be placed in an unattended session); code
-//!      `no_person_turn` from every command
+//!      `no_person_turn` from every command. `ruling` exits 9 when the
+//!      latest turn isn't one the owner typed, doesn't name the unit or
+//!      isn't later than the unit's latest dispatch, its
+//!      `check` naming the case
 //!
 //! `--in` may be left off any subcommand: the command then records in, or
 //! reads from, the session it resolves for the harness session running it
@@ -43,6 +46,7 @@ pub mod lifecycle;
 pub mod needcheck;
 pub mod provisional;
 pub mod render;
+pub mod ruling;
 pub mod session;
 pub mod untrusted;
 
@@ -203,6 +207,22 @@ enum QuestionCommands {
     /// listing shows the adopted session's owner questions. Only in a turn
     /// the owner typed; anywhere else it exits 9 and links nothing.
     Adopt(AdoptArgs),
+    /// Record what the owner just typed about one unit as their settled
+    /// decision on it, and print `<session> <id>`. Only when the latest turn
+    /// is one the owner typed after the unit's latest dispatch and names the
+    /// unit; anywhere else it exits 9 and records nothing.
+    Ruling(RulingArgs),
+}
+
+#[derive(Args)]
+struct RulingArgs {
+    /// The coordinate session whose record holds the unit; the decision is
+    /// recorded there.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: String,
+    /// The unit's topic, as the record's Holdings table names it.
+    #[arg(long, value_name = "TOPIC")]
+    unit: String,
 }
 
 #[derive(Args)]
@@ -714,8 +734,14 @@ pub fn run(args: QuestionArgs) -> ExitCode {
         ),
         QuestionCommands::Provisional(a) => ("provisional", provisional_cmd(&a)),
         QuestionCommands::Adopt(a) => ("adopt", lifecycle::adopt(&a.session, &a.under)),
+        QuestionCommands::Ruling(a) => ("ruling", ruling::run(&a.in_, &a.unit)),
     };
     match result {
+        // `ruling` answers with one plain line, `<session> <id>`.
+        Ok(Value::String(line)) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
         Ok(v) => {
             emit(&v);
             ExitCode::SUCCESS
@@ -4741,7 +4767,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
             Ok(t) => Some(t),
             Err(why) => {
                 return Err(session::no_person_failure(
-                    why,
+                    why.why(),
                     &format!(
                         "no typed reply is recorded as the owner's and {} stays open",
                         a.identity

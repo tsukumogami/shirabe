@@ -11,7 +11,7 @@ procedure a session follows around these commands is in
 
 The commands need koto 0.59.1 or later on `PATH`. Every subcommand prints one
 JSON object on standard output and, on failure, a one-line message on
-standard error.
+standard error. `ruling` alone prints a plain line when it succeeds.
 
 ## Exit codes
 
@@ -26,7 +26,7 @@ standard error.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
 | 8 | `render`: the question given is no longer open |
-| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded |
+| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
@@ -1245,6 +1245,76 @@ bytes.
 
 Output: `{"v":1,"in","label","answers":[...]}`. An empty `answers` means no
 earlier answer covers the label.
+
+## `shirabe question ruling`
+
+```text
+shirabe question ruling --in <session> --unit <topic>
+```
+
+It records what the owner just typed about one unit as their decision on that
+unit, and prints `<session> <id>`, the decision's name. A coordinate session
+runs it in the turn the owner typed. It stops a session from mistaking another
+session's message for the owner's word, or a word about one unit for a word
+about another. No command or script calls it yet.
+
+- `--in`: the coordinate session whose record holds the unit. The decision is
+  recorded there.
+- `--unit`: the unit's topic, as the record's Holdings table names it.
+
+The decision is a settled `judgment` by `person:owner`, whose subject is the
+pointer `unit:<topic>`, whose reason is the typed text, whole, and whose
+evidence is the turn, `typed-turn:<harness session>/<turn>`.
+
+It records only when all of this holds:
+
+1. The harness session's latest turn is one the owner typed after the opening
+   turn, by the test `answer --typed` uses, on the record `answer --typed`
+   reads.
+2. The turn names the unit as a whole word: its topic, the URL of its issue or
+   pull request, or `#<n>`. One turn may name several units, and counts for
+   each. `<owner>/<repo>#<n>` isn't read as a name.
+3. The turn was typed after the unit's latest dispatch, so the message that
+   asked for the work is never the word on what became of it. That time is the
+   latest evidence at the session's `dispatch` state naming the topic. A unit
+   carried in from an earlier run has none, and the session's own start stands
+   in for it, as in the check on closing a unit off the usual path.
+
+`#<n>` counts only when that number stands for one issue or pull request in
+the whole Holdings table, so the same number in two repositories is refused. A
+row's issue is the one its Unit cell gives (`#<n>` or `<owner>/<repo>#<n>`),
+or else the `issue` of that unit in the session's `coord/pick.json`. When some
+row's issue or pull request can't be established that way, a missing or
+unreadable `coord/pick.json` included, every `#<n>` is refused, since the
+number could be that row's too. An issue's URL has to match owner, repository
+and number, and is refused when this unit's own issue can't be established. The
+topic and the pull request's URL don't depend on that file.
+
+Refusals with exit 9, by `code` and `check`:
+
+| `code` | `check` | The case |
+|--------|---------|----------|
+| `no_person_turn` | `peer-message` | the turn is a message another session sent |
+| `no_person_turn` | `wake-up` | a schedule or a program started the turn |
+| `no_person_turn` | `opening-turn` | the turn is the session's opening one, which can't be told from a brief |
+| `no_person_turn` | `not-typed` | any other turn the record doesn't show the owner typed |
+| `no_person_turn` | `unattended` | the run reads unattended |
+| `no_person_turn` | `record` | the harness record or the turn's text can't be read |
+| `unit_not_named` | `names-no-unit` | the turn names no unit the session holds |
+| `unit_not_named` | `names-another-unit` | the turn names another unit and not this one |
+| `unit_not_named` | `number-shared` | `#<n>` stands for more than one issue or pull request |
+| `unit_not_named` | `number-unsettled` | `#<n>`, and some row's issue or pull request can't be established |
+| `unit_not_named` | `issue-unsettled` | an issue's URL, and this unit's issue can't be established |
+| `unit_not_named` | `no-holding` | the session holds no unit with that topic |
+| `unit_not_named` | `holdings` | the Holdings table can't be read, or lists the topic twice |
+| `not_after_dispatch` | `before-dispatch` | the turn isn't later than the unit's latest dispatch |
+| `not_after_dispatch` | `no-time` | the turn's time or the dispatch's can't be read |
+| `text_too_long` | `text-too-long` | the typed text is over the 4096 bytes koto takes as a reason; it's never cut short |
+
+Exit 1 when `--in` isn't a session name or `--unit` a topic, and, with field
+`reply`, when the typed text has the shape of a secret, as `answer --typed`
+refuses one. Exits 3, 4 and 6 are as above. The text reaches koto as one `--reason=<text>` argument, so text that
+starts with a dash isn't read as an option.
 
 ## `shirabe question withdraw`
 
