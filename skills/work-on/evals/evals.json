@@ -1150,7 +1150,7 @@
     },
     {
       "grader": "description",
-      "id": 117,
+      "id": 119,
       "name": "hand-start-stale-hosted-record",
       "tier": 2,
       "behaviour": "hand-start-stale-hosted-record",
