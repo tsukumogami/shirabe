@@ -215,6 +215,8 @@ case "$1 $2" in
     "context add")
         case "$4" in legs/*) [ "${KOTO_LEG_PUT_FAIL:-}" = 1 ] && exit 1 ;; esac
         [ -n "${KOTO_ADD_FAIL_KEY:-}" ] && [ "$4" = "$KOTO_ADD_FAIL_KEY" ] && exit 1
+        # The first write of this key lands and every later one fails.
+        [ -n "${KOTO_READD_FAIL_KEY:-}" ] && [ "$4" = "$KOTO_READD_FAIL_KEY" ] && [ -f "$ST/ctx/$4" ] && exit 1
         mkdir -p "$(dirname "$ST/ctx/$4")"
         if [ "${5-}" = --from-file ]; then cat "$6" >"$ST/ctx/$4"; else cat >"$ST/ctx/$4"; fi
         ;;
@@ -2353,6 +2355,12 @@ live; jq -c 'del(.harness_id)' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k"
 live_refused "a leg key this script left without an id" 9 "no identity is kept with the leg"
 live; jq -c '.harness_id = "not an id"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
 live_refused "a leg key whose id is malformed" 9 "no identity is kept with the leg"
+# On a leg that is closed no result can come, so the refusal names the command
+# that still gives the worker a leg, and that command does.
+live; rm -rf "$ST/ctx/legs"; spent abandoned ""
+live_refused "a leg opened by hand, abandoned" 9 "this leg is closed, so put plugin-api in report_topic and run --releg without --live"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+run --releg >/dev/null 2>&1; eq "live: a leg opened by hand, abandoned: ... and that command replaces it, exit 0" 0 "$?"
 
 live '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"'
 run --releg --live >/dev/null 2>&1; eq "live: a holding that links a pull request is re-legged" 0 "$?"
@@ -2433,6 +2441,8 @@ live; printf '1' >"$ST/request_get.rc"
 live_refused "a request koto can't read" 2 "cannot read request"
 live; jq -c 'del(.goal)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
 live_refused "a brief the renderer refuses" 1 "goal"
+live '.entry_point = "charter"'
+live_refused "an entry point that takes no request leg" 9 "takes no request leg"
 
 # A result that lands between the read and the abandon stays the worker's.
 live; spent resolved promoted; mv "$ST/request_get.json" "$ST/on_abandon.json"; spent open ""
@@ -2465,6 +2475,15 @@ has "live: ... the leg no holding names is released" "$(calls)" "koto request ab
 unset RECORD_WRITE_MODE
 run --releg --live >/dev/null 2>&1; eq "live: ... the same command finishes it" 0 "$?"
 eq  "live: ... the holding is on a leg of its own" "leg req_3:scope" "$(row return_path)"
+live; export KOTO_READD_FAIL_KEY=legs/req_2/scope
+ERR=$(run --releg --live 2>&1 >/dev/null); eq "live: the identity can't be written to the new key: exit 2" 2 "$?"
+has "live: ... says the holding stays and to run it again" "$ERR" "stays on its old leg, so run this again"
+eq  "live: ... the holding still names the old leg" "leg req_1:scope" "$(row return_path)"
+has "live: ... the new leg is released" "$(calls)" "koto request abandon-request req_2"
+eq  "live: ... the old key still holds the identity" "$LHID" "$(jq -r .harness_id "$ST/ctx/legs/req_1/scope")"
+unset KOTO_READD_FAIL_KEY
+run --releg --live >/dev/null 2>&1; eq "live: ... the same command finishes it" 0 "$?"
+eq  "live: ... on a leg whose key holds the identity" "leg req_3:scope $LHID" "$(row return_path) $(jq -r .harness_id "$ST/ctx/legs/req_3/scope")"
 
 # A leg that replaced a superseded session's: the holding still keeps that
 # session's id, so --live would hand it a leg on which its own result is

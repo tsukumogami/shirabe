@@ -214,7 +214,9 @@ case_of "an empty kept id counts as none" origin=unchecked 3
 echo "== only the leg's own key counts, never the holding's identity (shirabe#3091) =="
 # The holding still keeps $W, and $W wrote the result. $W may be a session
 # that was superseded on an earlier leg, req_z, and the key of req_a can't
-# rule that out, so every one of these is unchecked.
+# rule that out, so every one of these is unchecked. leg-origin.sh reads
+# neither the holding nor req_z: these cases are here to fail if it ever takes
+# the identity from one of them.
 holding_keeps_w() {
     jq -cn --arg h "$W" '{worker:"alpha",dispatch_status:"dispatched",return_path:"leg req_a:work-on",
         identity:{session_id:$h,dispatch_id:"disp-7"}}' >"$ST/holding.json"

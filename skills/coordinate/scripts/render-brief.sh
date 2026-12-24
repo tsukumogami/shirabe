@@ -211,11 +211,16 @@
 #                                 never by hand: true on the brief that gives
 #                                 a live worker a new leg in place of its open
 #                                 one (shirabe#3091). On a leg return path it
-#                                 renders a few lines, after the invocation:
-#                                 report on this leg, also when the old run
-#                                 has just ended, and keep the branch and the
-#                                 pull request. On the message path it renders
-#                                 nothing. Refused unless true.
+#                                 renders a few lines, after the invocation,
+#                                 in the order the worker follows: cancel the
+#                                 old run (and, except for work-on, its own
+#                                 runs at every level, since koto refuses the
+#                                 new run while one is going and the refusal
+#                                 uses up the leg), then run the invocation as
+#                                 a new run, stopping if it is refused; report
+#                                 here even if the old run had ended; keep the
+#                                 branch and the pull request. On the message
+#                                 path it renders nothing. Refused unless true.
 #   unseen_answers      coordinate only, optional: the owner answers in
 #                                 effect at or below the run that no decision
 #                                 in it cites yet, as state-handover.sh's

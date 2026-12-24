@@ -652,6 +652,9 @@ either, the bound, or a takeover koto refused. The harness's
 notice that a background command exited is your turn: nothing else gives
 you one while no person types.
 
+**A worker that needs a fresh run.** While its leg is still open, don't open
+another by hand: "A Fresh Run for a Live Worker", below, has the command.
+
 **The resume read.** Every event that leaves `wait` passes through
 `resume_read` before its handler. It reads niwa's answer once
 (`authority-refresh.sh --session`) and records what changed in the baseline
@@ -1021,34 +1024,6 @@ a stranded holding closes that holding's open leg the same way before its
 own leg opens, so a result the stranded worker promotes later never passes
 the wait.
 
-A live worker sometimes needs a fresh run of the same unit while its leg is
-still open: a setting its run was opened with is wrong and can't be changed,
-say. Put its brief input in context as `brief_input.json`, with the holding's
-topic and unit, and run `dispatch-worker.sh --session <run> --releg --live`. It
-closes the open leg, opens a new one whose key keeps the worker's identity from
-the old leg's, and prints `brief=`, `leg=` and `session=`; message that session
-the brief. The order is the new leg first, then the old
-run: don't have the worker cancel its run before the brief reaches it. The brief
-has it cancel the old run and only then start the new one, since some skills
-reopen a live run of the same name onto the new leg. A worker
-whose run ends at that moment sees `leg_abandoned` on its last tick, its result
-didn't arrive, and the brief tells it to run again and report on the new leg,
-on the same branch and pull request. Exit 9 means nothing was replaced, and
-the message says why; when a result is on the old leg, go back to the wait and
-read it. After exit 2 or 8, run the same command again: it finishes a run that
-stopped part way. This covers a fresh run of the holding's own unit only, not a
-follow-up on another issue: `--releg --live` refuses a brief input that names
-another unit than the holding's.
-
-A result is confirmed only against the identity in its leg's own key, never
-against the holding's. So don't open a leg by hand with `koto request create`:
-its key keeps no identity, and its result always reads "origin unchecked" and
-waits for the owner at `origin_hold`. No command changes that once the worker is
-on such a leg, and `--releg --live` refuses it, as it does a leg that replaced a
-superseded session's and any leg while the holding keeps no identity to check
-the key's against. Run `--releg --live` while the worker is still on the leg
-its dispatch opened.
-
 Message each worker you hold whose brief carries a context-size line that
 size lines in their briefs no longer apply: it compacts in place and hands
 over only for a reason above.
@@ -1061,6 +1036,40 @@ submit `move: redispatch` at `failure`. The redispatch input's `read_first`
 names `"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <the
 worker's koto session>`, so the next worker starts from the stopped one's
 brief.
+
+## A Fresh Run for a Live Worker
+
+A live worker sometimes needs a fresh run of the same unit while its leg is
+still open: a setting its run was opened with is wrong and can't be changed,
+say. Put its brief input in context as `brief_input.json`, with the holding's
+topic and unit, and run `dispatch-worker.sh --session <run> --releg --live`. It
+closes the open leg, opens a new one whose key keeps the worker's identity from
+the old leg's, and prints `brief=`, `leg=` and `session=`; message that session
+the brief. The order is the new leg first, then the old
+run: don't have the worker cancel its run before the brief reaches it. The brief
+has it cancel the old run and only then start the new one, since some skills
+reopen a live run of the same name onto the new leg. A worker
+whose run ends at that moment sees `leg_abandoned` on its last tick, its result
+didn't arrive, and the brief tells it to run again and report on the new leg,
+on the same branch and pull request.
+
+Exit 9 means no leg was replaced, and the message says why; when a result is on
+the old leg, go back to the wait and read it. After exit 8, or an exit 2 whose
+message names a failed koto call or says to run it again, run the same command
+again: it finishes a run that stopped part way. Any other exit 2, and exit 1 (a
+brief the renderer refuses), comes back the same until you fix what the message
+names. This covers a fresh run of the holding's own unit only, not a follow-up
+on another issue: `--releg --live` refuses a brief input that names another
+unit than the holding's.
+
+A result is confirmed only against the identity in its leg's own key, never
+against the holding's. So don't open a leg by hand with `koto request create`:
+its key keeps no identity, and its result always reads "origin unchecked" and
+waits for the owner at `origin_hold`. No command changes that once the worker is
+on such a leg, and `--releg --live` refuses it, as it does a leg that replaced a
+superseded session's and any leg while the holding keeps no identity to check
+the key's against. Run `--releg --live` while the worker is still on the leg
+its dispatch opened.
 
 ## More Worked Examples
 

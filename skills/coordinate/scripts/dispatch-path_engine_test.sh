@@ -936,8 +936,8 @@ eq  "live, same name: ... confirmed as the worker's own" origin=confirmed "$(cd 
 # The same, with a child of the old run still going, as /execute's steps can
 # be, and a child of that one. koto refuses the replace while either is going
 # and writes the refusal on the leg it was given (a spare one here), so the
-# brief has both cancelled first. Each cancel prints only the direct children,
-# so the brief says to repeat it.
+# brief has both cancelled first. A cancel prints only the direct children, so
+# its output alone doesn't show the worker every run still going.
 REQ27=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w27"}' \
     --requested-by coord --coordinator-of-record coordinate-w27 | jq -r .request_id)
 SPARE27=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w27"}' \
