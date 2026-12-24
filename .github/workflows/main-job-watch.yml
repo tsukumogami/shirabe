@@ -26,7 +26,8 @@ name: Main job watch
 # call for the runs, one per run not yet green and one for the statuses, plus
 # one call per cancelled job over the whole watch, against the job token's
 # per-repository limit of 1,000 an hour. At its deadline it stops with a
-# warning rather than failing, since no job failed.
+# warning rather than failing, since no job failed, unless its last read was
+# refused.
 #
 # Chosen over the alternatives #2366 named because it changes no existing
 # workflow: fail-fast on push would break the sliced suites' required
@@ -76,7 +77,8 @@ jobs:
           persist-credentials: false
 
       # Exit 3 is the deadline with nothing failed yet: a warning, not a red
-      # run, since no job failed. Any later failure still shows in its own run.
+      # run, since no job failed. Any later failure still shows in its own run,
+      # except a job stopped at its time limit, whose run reads cancelled.
       - name: Watch every push run at this commit for a failed job
         if: github.event_name == 'push'
         env:
