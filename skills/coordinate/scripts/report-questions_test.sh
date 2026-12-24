@@ -562,7 +562,9 @@ eq "reads: it takes koto's open questions and nothing of the record" "1 0" "$(ow
 run "holding none w1" "Should it ship?" "$WORKER"
 again
 [ "$(record_reads)" -gt 0 ] && ok "reads: a question in the text brings the record's reads back" || bad "reads: a question in the text brings the record's reads back" "$(cat "$T/q.calls")"
-: > "$KOTO_STORE/decisions/open-fail"
+# koto's combined read fails, as open_pre's fixtures are laid down anew each run.
+fail_pre() { open_pre; : > "$KOTO_STORE/decisions/open-fail"; }
+PRE=fail_pre
 run "holding none w1" "The loader is in review." "$WORKER"
 eq "failed read: it stops the step, with no verdict" "2 " "$RC $OUT"
 failed_run 2; failed_run -1; again
@@ -586,7 +588,7 @@ eq "spent: a coordinator's escalation, which can't be checked unread, goes to th
 run "unknown w1" "The loader is in review."
 failed_run; failed_run; failed_run; again
 eq "spent: a report with no holding opens the item too" "0 questions 1" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
-rm -f "$KOTO_STORE/decisions/open-fail"
+PRE=open_pre
 # A count that can't be read, on a log that can still be sealed against.
 run "holding none w1" "The loader is in review." "$WORKER"
 log_ev "$S" default_action_executed '"not an object"'

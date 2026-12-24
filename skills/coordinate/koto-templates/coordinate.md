@@ -78,6 +78,8 @@ version: "1.0"
 #   coord/questions.json        report_questions on `questions`: the extracted
 #                               questions, sealed; state-decision.sh
 #                               --open-from-report reads it only through the seal
+#                               (an item marked `unread` says koto's questions
+#                               for the report couldn't be read)
 #   coord/decision_message.txt  the render states: the message to send, sealed;
 #                               state-decision.sh --sent checks it
 #   coord/decision_question.json  escalate: the same escalation as a question

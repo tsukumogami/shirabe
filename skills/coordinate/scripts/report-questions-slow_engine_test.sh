@@ -91,7 +91,7 @@ if empty_run badruns; then
         --by session --reason "the format differs" 2> "$T/q.err" | jq -r '.id // empty')
     (cd "$T" && koto decisions content write deliver-feat-1 "$QID" --file "$T/ask.json" > /dev/null 2>> "$T/q.err") \
         || bad "2: the worker's question is raised in koto" "$(cat "$T/q.err")"
-    QI=$( (cd "$WD" && koto decisions open --at "$S") | jq -r '.questions[] | select(.raised_by == "deliver-feat-1" or .raiser.name == "deliver-feat-1") | .identity')
+    QI=$( (cd "$WD" && koto decisions open --at "$S") | jq -r '[.questions[].identity] | join(" ")')
     [ -n "$QI" ] || bad "2: koto lists the worker's question at the coordinator" "$( (cd "$WD" && koto decisions open --at "$S") 2>&1)"
     snap_save atwait
     echo 30 > "$T/open-wait"

@@ -313,3 +313,6 @@ cost	authority-resume_engine_test.sh	47
 # every engine suite that drives a run through land. Re-weighting its cost row
 # only moves which suite lands beside it.
 own-slice	coordinate-takeover-load_engine_test.sh
+# report-questions-slow_engine_test.sh was measured alone in one run (19 user
+# plus 30 system CPU seconds), rounded up.
+cost	report-questions-slow_engine_test.sh	50

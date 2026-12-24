@@ -311,6 +311,16 @@ bytes to a visit, and prints `questions`, `none`, `overflow` or `unreadable`. A 
 it with `coord-log.sh check --key`, so the list a later write reads is the one the check
 produced, not a copy the coordinator edited.
 
+koto runs the script in the background with a limit of 300 seconds, because its own read of the
+open questions (`koto decisions open`) may take 120 and a foreground action is stopped at 30
+(shirabe#2270). So a report takes one tick to start the read and one after it ends. The
+holding's row and the Decisions section are read only when the text holds something that needs
+them or koto lists a question waiting on this run. A run that fails, times out or is lost seals
+nothing and starts again on the next tick. After three in one visit the next run leaves koto's
+questions unread and adds one item marked `unread`, which opens as a `proposed` entry, Source
+`self`, naming the worker, the report, the part that wasn't read and the command that reads it.
+The question itself stays open in koto and in `wait_target`'s `unentered`.
+
 On `questions` the run goes to `decision_open`. There the coordinator words each question for
 the public record and runs `record-decision.sh --open-from-report --text-file <file>`, a JSON
 map from each extracted item's index to `{question, options}` in the coordinator's words. The

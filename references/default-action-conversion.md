@@ -217,6 +217,7 @@ Read one of these next to your own state; they are the worked examples.
 | `analysis` | `skills/work-on/koto-templates/work-on.md` | A write-once record on a state that still asks for judgment; the action's failure is recoverable by submitting the state's own evidence |
 | `changed_paths_record` | `skills/work-on/koto-templates/work-on.md` | A write gated by `context-exists` on its key, whose failure path removes a stale key so the gate can't pass on an earlier lap |
 | `verification` | `skills/work-on/koto-templates/work-on.md` | A launcher that starts a bounded, detached run and returns at once, with a `poll:` gate waiting on the result it leaves on disk; for work longer than one command's 30 seconds |
+| `report_questions` | `skills/coordinate/koto-templates/coordinate.md` | A read koto runs in the background (`background: true` with a `timeout_secs`), since one of koto's own reads in it may take longer than a foreground action's 30 seconds; the captured verdict is gated on the tick after the run ends, and the directive says how to wait for that |
 
 The states below convert with `/deliver`, `/execute`'s merge step, and
 `/scope`'s intake and intent shortcuts. Each one's action **writes no GitHub
