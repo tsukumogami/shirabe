@@ -9,13 +9,24 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/workflows/run-evals.yml'
+      - 'scripts/ablation/ablation.py'
+      - 'scripts/ablation/cases/*.json'
+      - 'scripts/ablation/records.py'
       - 'scripts/ablation/run-evals-handoff_test.sh'
+      - 'scripts/check-handoff.results.tsv'
+      - 'scripts/check-handoff.routes.tsv'
+      - 'scripts/check-handoff.sh'
+      - 'scripts/lib/check-evals-shape.py'
+      - 'scripts/lib/check-handoff.py'
+      - 'scripts/lib/koto-test-guard.sh'
       - 'scripts/lib/script-cases.py'
+      - 'scripts/lib/suite-skip.sh'
       - 'scripts/run-evals.sh'
       - 'scripts/run-evals/fixtures/**'
       - 'scripts/run-evals_test.sh'
       - 'scripts/bash-floor/run-evals.list'
-      - '.github/workflows/check-run-evals.yml'
+      - '.github/workflows/check-run-evals-macos.yml'
 
 permissions:
   contents: read

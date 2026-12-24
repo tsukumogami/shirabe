@@ -9,8 +9,16 @@ on:
   push:
     branches: [main]
     paths:
+      - 'scripts/check-handoff.results.tsv'
+      - 'scripts/check-handoff.routes.tsv'
       - 'scripts/check-handoff.sh'
       - 'scripts/check-handoff_test.sh'
+      - 'scripts/lib/check-handoff.py'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/suite-skip.sh'
+      - 'skills/deliver/scripts/deliver-execute-leg.sh'
+      - 'skills/deliver/scripts/deliver-open-request.sh'
+      - 'skills/execute/scripts/assert-child-template_test.sh'
       - 'scripts/bash-floor/handoff.list'
       - '.github/workflows/check-handoff.yml'
 

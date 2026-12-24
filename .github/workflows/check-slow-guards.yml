@@ -11,9 +11,12 @@ on:
     paths:
       - 'scripts/check-macos-suites.sh'
       - 'scripts/check-macos-suites_test.sh'
+      - 'scripts/check-template-directives.allow'
       - 'scripts/check-template-directives.sh'
       - 'scripts/check-template-directives_test.sh'
       - 'scripts/lib/allowlist.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/suite-skip.sh'
       - 'scripts/bash-floor/slow-guards.list'
       - '.github/workflows/check-slow-guards.yml'
 
