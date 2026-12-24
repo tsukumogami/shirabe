@@ -84,6 +84,11 @@
 # successor, --releg, a worker holding, a bad value and a seeded holding of
 # the run's own roadmap, and an address over 80 characters at render; and
 # /deliver and /work-on re-briefs render as before.
+# --releg --live (shirabe#3091): a live worker's open leg replaced on the
+# topic the brief input names, the new key keeping the identity its holding
+# has; every refusal writes nothing; a result that beats the abandon is kept;
+# a run stopped part way is finished by the same command; plain --releg is
+# unchanged.
 # A --rebrief of a waiting unit (a recorded leg payload whose `question`
 # names a question, testdata/waiting-leg/): while koto's history reads it
 # open, exit 9 with nothing written; once closed, the unit runs again on a
@@ -257,6 +262,9 @@ case "$1 $2" in
         ;;
     "request abandon-request")
         echo "koto request abandon-request $3" >>"$ST/calls.log"
+        # What koto's record of the request reads from here on, when a case
+        # gives it (a result that landed first, say).
+        [ -f "$ST/on_abandon.json" ] && cp "$ST/on_abandon.json" "$ST/request_get.json"
         if [ "${KOTO_ABANDON_FAIL:-}" = 1 ]; then exit 1; fi
         ;;
     "request list")
@@ -2274,6 +2282,180 @@ jq -c '.entry_point = "charter"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/
 spent resolved explicit; : >"$ST/calls.log"
 run --releg >/dev/null 2>&1; eq "releg: an entry point that takes no leg has none to replace: exit 9" 9 "$?"
 eq  "releg: and nothing written" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+fi
+
+# --- --releg --live: a new leg for a live worker whose leg is still open ------------------------------------
+
+# shirabe#3091. The plugin-api worker is live on req_1:scope, open, and its
+# holding keeps its identity. report_topic names another worker throughout,
+# since nothing this worker sent put its own topic there. live [<jq edit of
+# the row>] sets that up; the shared request view turns abandoned when a
+# request is abandoned (on_abandon.json).
+LHID=a1b2c3d4e5f60718
+LDID=disp-live-1
+live() {
+    reset "$INPUT_SCOPE"
+    export NIWA_HID=$LHID NIWA_DID=$LDID
+    run >/dev/null 2>&1
+    printf 'plugin-docs' >"$ST/ctx/report_topic"
+    jq -c --arg h "$LHID" --arg d "$LDID" '.identity = {session_id: $h, dispatch_id: $d}' "$ST/rows/plugin-api.json" |
+        jq -c "${1:-.}" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+    spent abandoned ""; mv "$ST/request_get.json" "$ST/on_abandon.json"
+    spent open ""
+    : >"$ST/calls.log"
+}
+WROTE='record write|record identity|koto request create|abandon'
+# live_refused <title> <exit> <stderr text>: --releg --live refuses, and the
+# record, the requests and the leg keys are as they were.
+live_refused() {
+    local err rc before
+    before=$(cat "$ST/rows/plugin-api.json" "$ST/ctx/legs/req_1/scope" 2>/dev/null)
+    err=$(run --releg --live 2>&1 >/dev/null); rc=$?
+    eq  "live: $1: exit $2" "$2" "$rc"
+    has "live: $1: says why" "$err" "$3"
+    eq  "live: $1: nothing written, opened or abandoned" "" "$(grep -E "$WROTE" "$ST/calls.log")"
+    eq  "live: $1: the holding and the old key are unchanged" "$before" \
+        "$(cat "$ST/rows/plugin-api.json" "$ST/ctx/legs/req_1/scope" 2>/dev/null)"
+    lacks "live: $1: no id in the message" "$err" "$LHID"
+}
+if section "scope" "--releg --live: a live worker's open leg is replaced"; then
+live
+OUT=$(run --releg --live 2>"$ST/err"); RC=$?
+eq  "live: an open leg of a live worker is replaced, exit 0" 0 "$RC"
+has "live: prints the brief" "$OUT" "brief=$W/.niwa/dispatch-briefs/plugin-api.md"
+has "live: prints the new leg" "$OUT" "leg=req_2:scope"
+has "live: prints the worker's session to message" "$OUT" "session=$NIWA_NAME"
+lacks "live: no id on stdout" "$OUT" "$LHID"
+eq  "live: the holding is on the new leg" "leg req_2:scope" "$(row return_path)"
+eq  "live: the holding stays dispatched" dispatched "$(row dispatch_status)"
+eq  "live: nothing is launched" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+eq  "live: the old request is abandoned before the new one opens" "abandon-request req_1|create" \
+    "$(grep -oE 'abandon-request req_1|request create' "$ST/calls.log" | sed 's/^request //' | tr '\n' '|' | sed 's/|$//')"
+eq  "live: the new key keeps the worker's identity" "$LHID $LDID plugin-api open" \
+    "$(jq -r '"\(.harness_id) \(.dispatch_id) \(.topic) \(.state)"' "$ST/ctx/legs/req_2/scope")"
+eq  "live: the old key reads replaced" replaced "$(jq -r .state "$ST/ctx/legs/req_1/scope")"
+eq  "live: the holding's kept identity isn't rewritten" "" "$(grep 'record identity' "$ST/calls.log")"
+BRIEF=$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")
+has "live: the brief names the new leg" "$BRIEF" "--koto-leg=req_2:scope"
+has "live: the brief says this leg replaces the worker's old one" "$BRIEF" "This leg replaces the one you were on"
+lacks "live: no id in the brief" "$BRIEF" "$LHID"
+
+# A leg opened by hand: no key, and filed under another coordinator name, so
+# only the id in the holding reaches it.
+live; rm -rf "$ST/ctx/legs"
+run --releg --live >/dev/null 2>&1; eq "live: a leg opened by hand, with no key, is replaced" 0 "$?"
+has "live: by hand: its request is abandoned by id" "$(calls)" "koto request abandon-request req_1"
+eq  "live: by hand: the new key has the identity from the holding" "$LHID" "$(jq -r .harness_id "$ST/ctx/legs/req_2/scope")"
+
+live '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"'
+run --releg --live >/dev/null 2>&1; eq "live: a holding that links a pull request is re-legged" 0 "$?"
+eq  "live: linked: the Pull request cell is unchanged" "[#9](https://github.com/acme/widgets/pull/9)" "$(row pull_request)"
+
+live
+jq -c '.legs.scope.bound_child = "scope-plugin-api"' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+run --releg --live >/dev/null 2>&1; eq "live: a leg the worker's run is bound to is replaced" 0 "$?"
+
+# The topic is the brief input's, and nothing else's.
+live
+OUT=$(run --releg --live 2>/dev/null)
+has "live: another worker's topic in report_topic is not read" "$OUT" "dispatch-briefs/plugin-api.md"
+live; rm -f "$ST/ctx/report_topic"
+run --releg --live >/dev/null 2>&1; eq "live: no report_topic at all" 0 "$?"
+live
+run --releg >/dev/null 2>&1; eq "releg: without --live another worker's report_topic still refuses" 2 "$?"
+live; printf 'plugin-api' >"$ST/ctx/report_topic"
+run --releg >/dev/null 2>&1; eq "releg: without --live an open leg still refuses: exit 9" 9 "$?"
+eq  "releg: ... nothing written" "" "$(grep -E "$WROTE" "$ST/calls.log")"
+live; jq -c '.topic = "plugin-docs"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+live_refused "a brief input for a topic with no holding" 2 "no holding for plugin-docs"
+live; jq -c '.unit = "Feature 1: the manifest"' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+live_refused "a brief input for another unit" 9 "names another unit"
+live '.dispatch_status = "stranded"'
+live_refused "a holding that isn't dispatched" 2 "not dispatched"
+live '.return_path = "message"'
+live_refused "a holding that reports by message" 9 "reports by message"
+
+# The identity: the holding's, and no other.
+live 'del(.identity.session_id)'
+live_refused "a holding that keeps no session id" 9 "keeps no identity"
+live '.identity.session_id = "not an id"'
+live_refused "a holding whose session id is malformed" 9 "keeps no identity"
+live
+jq -c '.harness_id = "0f1e2d3c4b5a6978"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+live_refused "a leg key that names another session than the holding" 9 "disagree"
+live
+jq -c '.topic = "plugin-docs"' "$ST/ctx/legs/req_1/scope" >"$ST/k" && mv "$ST/k" "$ST/ctx/legs/req_1/scope"
+live_refused "a leg key of another worker" 9 "another worker"
+
+# The worker has to read live.
+live; printf '[]\n' >"$ST/sessions.json"
+live_refused "a worker that is gone" 9 "is gone"
+live; export NIWA_LIST_FAIL=1
+live_refused "a listing that can't be read" 9 "could not be read"
+unset NIWA_LIST_FAIL
+live; jq -c '. + [.[0] + {name: "y", session_name: "plugin_api-99999999"}]' "$ST/sessions.json" >"$ST/r" && mv "$ST/r" "$ST/sessions.json"
+live_refused "two sessions that pair with the holding" 9 "more than one worker"
+
+# The leg: any result, whoever wrote it, is kept.
+for src in promoted explicit refused; do
+    live; spent resolved "$src"
+    live_refused "a leg that holds a result ($src)" 9 "holds a result"
+done
+live
+jq -c '.legs.scope += {bound_child: "scope-x", bound_superseded: true}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+live_refused "a superseded leg" 9 "without --live"
+live; rm -f "$ST/request_get.json"
+live_refused "a leg koto doesn't have" 9 "without --live"
+live
+jq -c '.legs.other = {name: "other", disposition: "open", bound_child: null, result: null, result_source: null}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+live_refused "a request with another leg still open" 9 "another open leg"
+live; printf '1' >"$ST/request_get.rc"
+live_refused "a request koto can't read" 2 "cannot read request"
+live; jq -c 'del(.goal)' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+live_refused "a brief the renderer refuses" 1 "goal"
+
+# A result that lands between the read and the abandon stays the worker's.
+live; spent resolved promoted; mv "$ST/request_get.json" "$ST/on_abandon.json"; spent open ""
+ERR=$(run --releg --live 2>&1 >/dev/null); RC=$?
+eq  "live: a result that beat the abandon: exit 9" 9 "$RC"
+has "live: ... says the result stays" "$ERR" "arrived first"
+eq  "live: ... no new leg opened, the holding untouched" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+eq  "live: ... the holding still names the old leg" "leg req_1:scope" "$(row return_path)"
+live; spent resolved promoted; mv "$ST/request_get.json" "$ST/on_abandon.json"; spent open ""
+export KOTO_ABANDON_FAIL=1
+run --releg --live >/dev/null 2>&1; eq "live: koto refuses the abandon because a result landed: exit 9" 9 "$?"
+eq  "live: ... no new leg opened" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+live; rm -f "$ST/on_abandon.json"; export KOTO_ABANDON_FAIL=1
+run --releg --live >/dev/null 2>&1; eq "live: a failed abandon on a leg still open: exit 2" 2 "$?"
+eq  "live: ... no new leg opened" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+live; rm -f "$ST/on_abandon.json"
+run --releg --live >/dev/null 2>&1; eq "live: a leg still open after the abandon: exit 2" 2 "$?"
+eq  "live: ... no new leg opened" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+
+# A run stopped part way is finished by the same command.
+live; export KOTO_CREATE_FAIL=1
+run --releg --live >/dev/null 2>&1; eq "live: stopped after the abandon: exit 2" 2 "$?"
+eq  "live: ... the holding still names the old leg" "leg req_1:scope" "$(row return_path)"
+unset KOTO_CREATE_FAIL
+run --releg --live >/dev/null 2>&1; eq "live: ... the same command finishes it" 0 "$?"
+eq  "live: ... the holding is on the new leg" "leg req_2:scope" "$(row return_path)"
+live; export RECORD_WRITE_MODE=refuse
+run --releg --live >/dev/null 2>&1; eq "live: stopped at the holding's write: exit 8" 8 "$?"
+has "live: ... the leg no holding names is released" "$(calls)" "koto request abandon-request req_2"
+unset RECORD_WRITE_MODE
+run --releg --live >/dev/null 2>&1; eq "live: ... the same command finishes it" 0 "$?"
+eq  "live: ... the holding is on a leg of its own" "leg req_3:scope" "$(row return_path)"
+
+live
+run --live >/dev/null 2>&1; eq "live: --live without --releg: usage" 2 "$?"
+run --rebrief --live >/dev/null 2>&1; eq "live: --live with --rebrief: usage" 2 "$?"
+eq  "live: usage writes nothing" "" "$(grep -E "$WROTE" "$ST/calls.log")"
+# Plain --releg renders no word of it, whatever the input says.
+reset "$(jq -c '.moved_leg = true' <<<"$INPUT_SCOPE")"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+lacks "releg: a dispatch drops the input's own moved_leg" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "This leg replaces"
+spent resolved refused
+run --releg >/dev/null 2>&1
+lacks "releg: a plain re-leg's brief doesn't say the leg moved" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "This leg replaces"
 fi
 
 # --- --rebrief of a waiting unit ----------------------------------------------------------------------------

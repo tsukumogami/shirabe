@@ -1062,6 +1062,29 @@ has "fix round: absent, the leg brief renders" "$FN" "--koto-leg=req_2:work-on"
 lacks "fix round: and names no fix round" "$FN" "fix-round.sh"
 refused "fix round: only true" "$(variant fixround-false "$WO"' | .fix_round = false')" 'fix_round: true or absent, never'
 refused "fix round: only on a work-on brief" "$(variant fixround-deliver '.fix_round = true')" 'fix_round: only on a work-on brief, not on deliver'
+# The brief dispatch-worker.sh --releg --live renders (shirabe#3091): the new
+# leg replaces the worker's old one, and a run that ended isn't its report.
+ML=$(bash "$S" --input "$(variant moved "$WO"' | .moved_leg = true')" --return-path req_2:work-on --stdout)
+has "moved leg: says this leg replaces the old one" "$ML" "This leg replaces the one you were on"
+has "moved leg: a run that ended before it reported here" "$ML" "If your run has already ended"
+has "moved leg: names what koto shows" "$ML" "\`leg_abandoned\`"
+has "moved leg: its result didn't arrive" "$ML" "its result did not arrive"
+has "moved leg: a message doesn't stand in" "$ML" "A message doesn't stand in for it"
+has "moved leg: report on the new leg" "$ML" "finish on \`req_2:work-on\`"
+has "moved leg: /work-on needs a new session name" "$ML" "under a new session name"
+has "moved leg: keep the branch and the pull request" "$ML" "Keep what you have: the same branch and the same pull request."
+has "moved leg: don't start over" "$ML" "Don't start the unit over, and don't open a second pull request."
+eq  "moved leg: the text follows the invocation" 'This leg replaces the one you were on' \
+    "$(printf '%s\n' "$ML" | awk '/^Run `\/shirabe:work-on/ { getline; getline; print substr($0, 1, 37); exit }')"
+eq  "moved leg: ten lines at most" yes \
+    "$(printf '%s\n' "$ML" | awk '/^This leg replaces/ { on = 1 } on && /second pull request/ { print (n + 1 <= 10 ? "yes" : "no"); exit } on { n++ }')"
+MD=$(bash "$S" --input "$(variant moved-deliver '.moved_leg = true')" --return-path req_2:deliver --stdout)
+has "moved leg: another entry point's brief says it too" "$MD" "This leg replaces the one you were on"
+lacks "moved leg: ... with no session name to change" "$MD" "under a new session name"
+MM=$(bash "$S" --input "$(variant moved-msg "$WO"' | .moved_leg = true')" --stdout)
+lacks "moved leg: on the message path it renders nothing" "$MM" "This leg replaces"
+lacks "moved leg: absent, the leg brief doesn't say it" "$FN" "This leg replaces"
+refused "moved leg: only true" "$(variant moved-false "$WO"' | .moved_leg = false')" 'moved_leg: true or absent, never'
 UA='[{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "Pin v2.1.0.\nKeep main out.", "label": "loader-pin"}]'
 UB=$(bash "$S" --input "$(variant unseen "$COORD"' | .role = "manager" | .unseen_answers = '"$UA")" --stdout)
 has "unseen: its own section" "$UB" "## Owner answers not yet marked seen"

@@ -20,6 +20,9 @@
 # again; a leg cancelled before its worker reported is replaced for the same
 # holding by dispatch-worker.sh --releg, leg_spent's `replaced` goes to
 # record, and the worker's later result arrives on the new leg (shirabe#506);
+# a live worker's open leg is replaced by --releg --live, and the result of
+# its fresh run is confirmed there while another session's is held, as on a
+# leg opened by hand whose holding keeps the worker's identity (shirabe#3091);
 # a /work-on worker that reported on its leg is re-briefed for a fix by
 # dispatch-worker.sh --rebrief onto a new leg, the shipped fix-round.sh binds
 # a round of its finished run to that leg, the round's result arrives through
@@ -857,6 +860,94 @@ eq  "releg: the next wait reads the new leg" "$NEWREQ" "$(ctx wait_target | jq -
 tick --with-data '{"watch":"rescan"}'
 eq  "releg: the worker's later result arrives on the new leg" report_facts "$(at)"
 eq  "releg: the report is w20's" w20 "$(ctx report_topic)"
+fi
+
+# --- a live worker's open leg, replaced; and a leg opened by hand -----------------------------------
+#
+# shirabe#3091. w21's worker is live and bound to its leg, and needs a fresh
+# run. dispatch-worker.sh --releg --live, for real, abandons the open request
+# and opens a new leg whose key keeps the worker's identity from the holding.
+# The old run then ends and its result lands nowhere; the worker's fresh run
+# binds the new leg and its result is confirmed as its own, with no question
+# for the owner. Another session's result on such a leg still stops at
+# origin_hold. The same pair on a leg opened by hand, whose key keeps no
+# identity: the holding's stands in for it.
+live_row() { # live_row <topic> <request>: a dispatched /scope holding that keeps WID's identity
+    rows "[{\"worker\":\"$1\",\"unit\":\"Feature 9\",\"entry_point\":\"scope\",\"mode\":\"--auto --intent=continue\",\"phase\":\"scoping-ahead\",
+           \"dispatch_status\":\"dispatched\",\"return_path\":\"leg $2:scope\",\"repo\":\"acme/widgets\",\"branch\":\"\",
+           \"verified_head\":\"\",\"dispatched\":\"2026-09-26\",\"pull_request\":\"\",
+           \"identity\":{\"session_id\":\"$WID\",\"dispatch_id\":\"disp-$1\"}}]"
+    printf '[{"name":"x","path":"/p","session_name":"%s-0123abcd","dispatch_id":"disp-%s"}]\n' "$1" "$1" >"$ST/sessions.json"
+}
+releg_live() { # releg_live <topic>: sets NEWREQ from a real --releg --live
+    sed "s/\"w20\"/\"$1\"/g" "$T/brief-w20.json" >"$T/brief-$1.json"
+    koto context add "$SESS" brief_input.json --from-file "$T/brief-$1.json" >/dev/null
+    ( cd "$W" && bash "$S/dispatch-worker.sh" --session "$SESS" --releg --live >"$T/releg.out" 2>"$T/releg.err" )
+    eq  "live [$1]: dispatch-worker.sh --releg --live opens a new leg (exit 0)" 0 "$?"
+    NEWREQ=$(sed -n 's/^leg=\(.*\):scope$/\1/p' "$T/releg.out")
+    [ -n "$NEWREQ" ] || fail "live [$1]: the new leg is printed" "$(cat "$T/releg.out" "$T/releg.err")"
+}
+if section "scope" "a live worker's open leg, replaced (shirabe#3091)"; then
+REQ21=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w21"}' \
+    --requested-by coord --coordinator-of-record coordinate-w21 | jq -r .request_id)
+live_row w21 "$REQ21"
+(cd "$T" && koto init scope-w21 --template "$T/tpl/scope.md" --var TOPIC=w21 --koto-leg "$REQ21:scope" >/dev/null 2>"$T/child.err") ||
+    fail "live: the worker's first run binds its leg" "$(cat "$T/child.err")"
+start
+put report_topic w99
+releg_live w21
+eq  "live: the old leg is abandoned" abandoned "$(koto request get "$REQ21" | jq -r '(.request // .) | .legs.scope.disposition')"
+eq  "live: the holding is on the new leg" "leg $NEWREQ:scope" "$(jq -r '.[] | select(.worker == "w21") | .return_path' "$ST/rows.json")"
+# The old run ends after its leg went.
+(cd "$T" && koto next scope-w21 --with-data '{"finish":"go"}' >/dev/null 2>&1)
+eq  "live: a result after the abandon doesn't land" abandoned "$(koto request get "$REQ21" | jq -r '(.request // .) | .legs.scope.disposition')"
+(cd "$T" && koto init scope-w21-b --template "$T/tpl/scope.md" --var TOPIC=w21 --koto-leg "$NEWREQ:scope" >/dev/null 2>"$T/child.err") ||
+    fail "live: the worker's fresh run binds the new leg" "$(cat "$T/child.err")"
+(cd "$T" && koto next scope-w21-b --with-data '{"finish":"go"}' >/dev/null 2>&1)
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "live: the worker's result on the new leg lands, no question asked" report_facts "$(at)"
+eq  "live: ... confirmed as its own" origin=confirmed "$(cd "$W" && bash "$S/leg-origin.sh" "$SESS" "$NEWREQ:scope" 2>/dev/null)"
+
+REQ22=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w22"}' \
+    --requested-by coord --coordinator-of-record coordinate-w22 | jq -r .request_id)
+live_row w22 "$REQ22"
+start
+releg_live w22
+foreign "$NEWREQ" w22
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "live: another session's result on the new leg stops at origin_hold" origin_hold "$(at)"
+eq  "live: ... not confirmed" "not_confirmed id_differs" "$(ctx origin_hold | jq -r '"\(.status) \(.reason)"')"
+
+# A leg opened by hand: koto request create and the return path, no key.
+REQ23=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w23"}' \
+    --requested-by coord --coordinator-of-record coord-by-hand | jq -r .request_id)
+live_row w23 "$REQ23"
+(cd "$T" && koto init scope-w23 --template "$T/tpl/scope.md" --var TOPIC=w23 --koto-leg "$REQ23:scope" >/dev/null 2>&1 &&
+    koto next scope-w23 --with-data '{"finish":"go"}' >/dev/null 2>&1)
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "by hand: the worker's own result lands, no question asked" report_facts "$(at)"
+
+REQ24=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w24"}' \
+    --requested-by coord --coordinator-of-record coord-by-hand | jq -r .request_id)
+live_row w24 "$REQ24"
+foreign "$REQ24" w24
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg"}'
+eq  "by hand: another session's result stops at origin_hold" origin_hold "$(at)"
+eq  "by hand: ... not confirmed" "not_confirmed id_differs" "$(ctx origin_hold | jq -r '"\(.status) \(.reason)"')"
+
+# A leg opened by hand and still open is replaced too, by its id.
+REQ25=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w25"}' \
+    --requested-by coord --coordinator-of-record coord-by-hand | jq -r .request_id)
+live_row w25 "$REQ25"
+start
+releg_live w25
+eq  "by hand: --releg --live abandons its request" abandoned "$(koto request get "$REQ25" | jq -r '(.request // .) | .legs.scope.disposition')"
 fi
 
 # --- a /work-on worker re-briefed for a fix, onto a fix round on a new leg ---------------------
