@@ -81,7 +81,7 @@
 #                 sets VL_SCOPE to 1 when this host can start a transient
 #                 user scope, 0 otherwise. A caller that wants the scope runs
 #                 it once; without it VL_SCOPE stays 0.
-#   verification_exec_stop
+#   verification_exec_stop [<function>]
 #                 stops the group verification_exec is running, with the same
 #                 TERM, then KILL, as a command past its limit; nothing when
 #                 none is running. It reads the group from this shell's
@@ -90,7 +90,14 @@
 #                 substitution. For a caller's signal trap: the command has
 #                 its own process group, so a signal sent to the caller never
 #                 reaches it, and a caller that exits without this leaves the
-#                 command and everything it started running.
+#                 command and everything it started running. With a function,
+#                 it calls it every tenth of a second between the two signals,
+#                 so the caller can read what the command writes on its way
+#                 out, and the KILL follows after 0.6 seconds, not a second.
+#   vl_failure_lines <log>
+#                 prints the first 20 lines of <log> that say a test failed
+#                 (VL_FAILURE_RE, below), for a command stopped before it
+#                 could exit.
 #   verification_exec_resolve <root> <program>
 #                 prints the file <program> names, the way a map row's first
 #                 word is read: an absolute path as it is, a path with a slash
@@ -228,6 +235,31 @@ verification_map_single() {
         '{schema: "shirabe-verification-map/v1", commands: {($id): {run: $argv}}, entries: [], default: [$id]}'
 }
 
+# --- the failure lines of a command stopped partway -------------------------------
+
+# An extended regular expression for the lines that say a test failed, for a
+# command that was stopped and so has no exit status to go by: a shell
+# suite's `FAIL` and `not ok`; go test's `--- FAIL:`, indented for a subtest,
+# and its -json form; cargo test's `test <name> ... FAILED`, its result line
+# and its build errors; and the `::error title=` line a suite runner prints
+# for a failed suite. SUITE_RUN_FAILURE_RE in scripts/lib/suite-run.sh is the
+# same pattern for the suite runners, which don't load this library;
+# verification-lib_test.sh fails when the two differ.
+VL_FAILURE_RE='^[[:space:]]*('$'\033''\[[0-9;]*m)*(FAIL|not ok)([^A-Za-z]|$)'
+VL_FAILURE_RE=$VL_FAILURE_RE'|^[[:space:]]*--- FAIL: |^\{.*"Action":"fail"|^\{.*"Output":"[[:space:]]*--- FAIL: '
+VL_FAILURE_RE=$VL_FAILURE_RE'|^test .+ \.\.\. ('$'\033''\[[0-9;]*m)*FAILED|^test result: ('$'\033''\[[0-9;]*m)*FAILED'
+VL_FAILURE_RE=$VL_FAILURE_RE'|^error: test failed|^error: could not compile|^::error title='
+
+# A suite runner's own report, as it is stopped, of a suite that had failed
+# (check-skill.sh and scripts/lib/suite-run.sh print it). A copy of
+# SUITE_RUN_FAILED_BEFORE_STOP_RE, held equal by the same test.
+VL_FAILED_BEFORE_STOP_RE='^[[:space:]]*FAIL: .*; had failed before the stop\)$'
+
+# vl_failure_lines <log>: the log's failure lines, the first 20.
+vl_failure_lines() {
+    LC_ALL=C grep -aE "$VL_FAILURE_RE" "$1" 2>/dev/null | head -n 20
+}
+
 # --- execution: one argument array, its own process group, a deadline -----------
 
 # The running command's process group, empty between commands.
@@ -258,8 +290,17 @@ verification_exec_probe_scope() {
 }
 
 verification_exec_stop() {
+    local n=0
     [ -n "$VL_PGID" ] || return 0
-    vl_kill_group TERM "$VL_PGID"; sleep 1; vl_kill_group KILL "$VL_PGID"
+    vl_kill_group TERM "$VL_PGID"
+    if [ -n "${1:-}" ]; then
+        # Under the second the supervisor gives its caller, so the KILL below
+        # still goes out when the caller is itself being stopped.
+        while [ "$n" -lt 6 ]; do sleep 0.1; "$1"; n=$((n + 1)); done
+    else
+        sleep 1
+    fi
+    vl_kill_group KILL "$VL_PGID"
     VL_PGID=""
 }
 
