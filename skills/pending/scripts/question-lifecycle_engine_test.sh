@@ -130,9 +130,10 @@ fi
 # server's listen queue keeps that rare, and this wait is the backstop. The
 # limit is for a heavily loaded machine: at load averages of 30 to 60 a
 # listing of the 50-anchor tree took 4 to 10 seconds, so 60 is at least five
-# reads, and it is longer than the 45 one listing takes when it runs to every
-# cap (25 for the combined read, FLEET_READ_TIMEOUT, and 20 for the questions'
-# own reads, LISTING_BUDGET). It can't be much longer: an eval case gets 300
+# reads, and it is longer than the 55 one listing takes when it runs to every
+# cap (25 for the combined read, FLEET_READ_TIMEOUT, 10 for this machine's
+# store when that leaves anything unread, CALL_TIMEOUT, and 20 for the
+# questions' own reads, LISTING_BUDGET). It can't be much longer: an eval case gets 300
 # seconds in all, and the suite took up to about 205 of them under that load.
 # For the same reason only one listing waits the limit out. The suite has
 # failed by then, so the listings after it are read once each.

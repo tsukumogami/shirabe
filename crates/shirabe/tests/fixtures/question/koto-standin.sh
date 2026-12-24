@@ -9,7 +9,10 @@
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
-#                      prints a koto-shaped refusal and exits 2
+#                      prints a koto-shaped refusal and exits 2; the combined
+#                      read (`decisions open --at ... --format v1`) prints
+#                      koto's nested shape instead, without the field, and
+#                      exits 1
 #   fail-exit          the exit every refusal the stand-in prints gives
 #                      instead of 2 (koto itself refuses with 4)
 #   origin/<session>   the JSON `session origin <session>` prints
@@ -202,7 +205,17 @@ if [ -f "$D/fail" ]; then
                 ;;
         esac
         case "$*" in
-            "$prefix"*) refuse "$code" "$error" "$field" ;;
+            "$prefix"*)
+                # The combined read's refusal, in the shape koto prints it.
+                case "$*" in
+                    "decisions open --person owner --at "*)
+                        printf '{"error":{"code":"%s","message":"%s"},"v":1}\n' "$code" "$error"
+                        if [ -f "$D/fail-exit" ]; then exit "$(cat "$D/fail-exit")"; fi
+                        exit 1
+                        ;;
+                esac
+                refuse "$code" "$error" "$field"
+                ;;
         esac
     done < "$D/fail"
 fi

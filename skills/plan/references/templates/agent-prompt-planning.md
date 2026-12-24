@@ -24,6 +24,7 @@ Roadmap: `{{DESIGN_DOC_PATH}}`
 
 **Internal ID**: {{ISSUE_ID}}
 **Title**: {{ISSUE_TITLE}}
+**Goal**: {{ISSUE_GOAL}}
 **Dependencies**: {{ISSUE_DEPENDENCIES}}
 **Feature**: This issue plans the following feature from the roadmap:
 
@@ -32,6 +33,8 @@ Roadmap: `{{DESIGN_DOC_PATH}}`
 ```
 
 **needs_label**: {{NEEDS_LABEL}}
+
+If the goal notes work outside the plan, keep the note as a sentence of its own in the Goal section, in every execution mode, and never list that work under Dependencies.
 
 ### Downstream Dependents
 
@@ -134,7 +137,7 @@ Dependencies: <issue IDs or "none">
 
 The file must include these sections in order:
 
-1. **Goal** -- One sentence stating what artifact this issue produces
+1. **Goal** -- One sentence stating what artifact this issue produces, plus any note on work outside the plan
 2. **Context** -- Why this feature needs this type of artifact. Must include:
    - `Roadmap: \`<path>\`` with the parent roadmap path (from `{{DESIGN_DOC_PATH}}` above)
    - `Feature: <feature-name>` identifying which roadmap feature this issue plans
