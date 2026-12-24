@@ -62,6 +62,7 @@
 # Usage: bash skills/coordinate/scripts/state-stored-set_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
@@ -1314,9 +1315,9 @@ echo "== --successor: the pending successor's Run row =="
 # The row a successor dispatch writes (dispatch-worker.sh --successor): its
 # value grammar, the moves each status takes from the row as read, the entry
 # naming the brief and the role, the clear, and --run successor refused.
-DAY=$(date -u +%Y-%m-%d)
+DAY=$SHIRABE_TEST_DAY
 PRED=coordinate-roadmap-plugin-system-20260925T070000Z
-succ_of() { live | jq -c '[(.run // [])[] | select(.key == "successor") | {value, set_by}]'; }
+succ_of() { live | jq -c '[(.run // [])[] | select(.key == "successor") | {value, set_by}]' | day_fold; }
 seed "$(printf '%s' "$TWO" | jq -c '.run = [{key: "role", value: "manager", set_by: "the human", set: "2026-09-26T08:00Z"}]')"
 SNAP=$(session_snapshot "$SR")
 bash "$RS" "${W[@]}" --run successor "dispatching plugin-system-successor-1 $DAY" --by "$PRED" >/dev/null 2>"$T/err"
@@ -1338,9 +1339,9 @@ eq "dispatching with no row is written" 0 $?
 eq "  ... one row, its value and Set by" "[{\"value\":\"dispatching plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$(succ_of)"
 eq "  ... told as an entry naming the topic, the brief and the role" \
     "Run successor dispatching plugin-system-successor-1 $DAY set by $PRED: the brief .niwa/dispatch-briefs/plugin-system-successor-1.md, role manager." \
-    "$(entries | jq -r '.[-1].text')"
+    "$(entries | jq -r '.[-1].text' | day_fold)"
 bash "$RS" "${RM[@]}" --list > "$T/list" 2>"$T/err"
-eq "  ... and --list reads it back" "0 dispatching plugin-system-successor-1 $DAY" "$? $(jq -r '.run[] | select(.key == "successor") | .value' "$T/list")"
+eq "  ... and --list reads it back" "0 dispatching plugin-system-successor-1 $DAY" "$? $(jq -r '.run[] | select(.key == "successor") | .value' "$T/list" | day_fold)"
 SNAP=$(session_snapshot "$SR")
 bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-2 --by "$PRED" >/dev/null 2>"$T/err"
 eq "a second dispatching while one is pending is refused" 65 $?
@@ -1353,10 +1354,10 @@ bash "$RS" "${W[@]}" --successor dispatched plugin-system-successor-1 --by "$PRE
 eq "dispatched from dispatching of the same topic is written" "0 [{\"value\":\"dispatched plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$? $(succ_of)"
 eq "  ... its entry naming the brief and the role" \
     "Run successor dispatched plugin-system-successor-1 $DAY set by $PRED: the brief .niwa/dispatch-briefs/plugin-system-successor-1.md, role manager." \
-    "$(entries | jq -r '.[-1].text')"
+    "$(entries | jq -r '.[-1].text' | day_fold)"
 bash "$RS" "${W[@]}" --successor stranded plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
 eq "stranded from dispatched is written" "0 [{\"value\":\"stranded plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$? $(succ_of)"
-eq "  ... its entry naming the row" "Run successor stranded plugin-system-successor-1 $DAY set by $PRED." "$(entries | jq -r '.[-1].text')"
+eq "  ... its entry naming the row" "Run successor stranded plugin-system-successor-1 $DAY set by $PRED." "$(entries | jq -r '.[-1].text' | day_fold)"
 bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
 eq "a new attempt under the stranded row's topic is refused" 65 $?
 bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-2 --by "$PRED" >/dev/null 2>"$T/err"
@@ -1367,7 +1368,7 @@ bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-3 --by "$PR
 eq "a dispatch-failed row takes a new attempt under a new topic" 0 $?
 bash "$RS" "${W[@]}" --successor clear --by "the successor" >/dev/null 2>"$T/err"
 eq "clear removes the row" "0 []" "$? $(succ_of)"
-eq "  ... told as an entry" "Run successor dispatching plugin-system-successor-3 $DAY cleared by the successor." "$(entries | jq -r '.[-1].text')"
+eq "  ... told as an entry" "Run successor dispatching plugin-system-successor-3 $DAY cleared by the successor." "$(entries | jq -r '.[-1].text' | day_fold)"
 SNAP=$(session_snapshot "$SR")
 OUT=$(bash "$RS" "${W[@]}" --successor clear --by "the successor" 2>"$T/err")
 eq "clear with no row exits 0, printing nothing" "0 " "$? $OUT"

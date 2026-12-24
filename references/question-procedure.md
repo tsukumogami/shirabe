@@ -68,9 +68,8 @@ other session, person or published artifact has seen. Every other choice is
   `--undo costly` and the reason, raise the question (step 4) and continue with
   work that does not depend on the answer.
 - A cheap choice that one of the grounds in step 3 still keeps from the
-  session (it would contradict an answer, change the scope, be outward-facing
-  or cannot be undone, or take a reserved step) is raised as a costly one is,
-  with `--undo cheap --ground <ground>` on the attempt.
+  session is raised as a costly one is, with `--undo cheap --ground <ground>`
+  on the attempt.
 - **An attended run decides nothing provisionally.** It asks the person, while
   the person is there to answer (step 5), or leaves the question waiting.
 
@@ -117,8 +116,9 @@ reusing it binds nobody else.
 step 3, in an attempt or a pass-up: that question is the owner's. The session
 it waits on passes it up (step 4). A question that already waits on a person
 stays there, and a raiser whose question waits on another session leaves it to
-that session. It doesn't matter which session recorded the ground, so a
-coordinator that took over from another is refused as the old one was. Only a
+that session. Step 3 says when such a question is returned, has its ground
+corrected, or stays open instead. It doesn't matter which session recorded the
+ground, so a coordinator that took over from another is refused as the old one was. Only a
 recorded ground is found. A ground nobody wrote down doesn't stop the settle.
 A ground recorded only above the settling session doesn't stop it either, but
 only when koto shows that the session that recorded it is above and still
@@ -146,12 +146,177 @@ which withdraws its own question instead (step 5).
 
 ### 3. Sort the question by who it belongs to
 
+**Six decisions belong to the lane's manager.** A lane is the units in one
+manager's record, with the repositories, branches and files those units name.
+Inside it the manager decides whether a pull request or an issue is reviewed,
+merged, closed or left open, in what order the work goes, and who does a piece
+of it, running a check included. The manager asks nobody first and reports the
+decision afterwards. Deciding a step isn't taking it: a merge or a close needs
+the same authority as before, and a manager without it hands up the step with
+its decision made.
+
+**A question about one of the six leaves the lane only for a person's
+matter.** The next two lists are a person's matters, and there are no others.
+These go to a person:
+
+- a credential or an access;
+- a denied step: one that a live `niwa authority check` shows neither this
+  session nor any coordinator that dispatched it, at any level, may take, or
+  one refused in a way only a person can lift;
+- reversing an answer the owner gave that is still in effect;
+- spending money: buying something, or starting a paid plan or service the work
+  doesn't already use. Hosted checks and agent sessions the lane already runs
+  don't count;
+- an outward-facing action, or one that can't be taken back, other than the
+  merge or close itself.
+
+These go first to the manager's director: the coordinator that dispatched the
+manager, or the person who started it when no session did:
+
+- scope outside the lane;
+- the review of a manager's own work;
+- a result that can't be tied to its worker. Only a person accepts one; the
+  director refuses it or passes it up.
+
+Only a person can lift these refusals:
+
+- a GitHub rule that asks for a person's review or approval;
+- a merge, close, release or teardown that the workspace's gate table marks
+  refused, or any of them while that table can't be read, whoever dispatched
+  the session;
+- a refusal by the gate or the harness, when the session it refused was
+  started by a person and not by another session.
+
+Any other refusal goes to the dispatcher of the session it refused. These
+limits are for the six decisions; every other question keeps the grounds below.
+
+**A failing check is fixed, never asked about.** One that ran and
+failed is always fixed, whatever the cause. The one exception is a check that
+never started, for billing or access say: only the account's holder can clear
+it.
+
+**A worker names the unit its question is about**, in the question's
+`context`, so its manager can tell whether the answer stays in the lane. In an
+unattended run it decides a choice that is cheap to undo provisionally and
+raises nothing (step 1), unless a ground below is true of it.
+
+Two grounds are narrower than they sound:
+
+- `changes-scope`, in a lane, is only for an answer that changes something
+  outside the manager's lane. A change to a worker's brief that stays inside
+  the lane isn't one.
+- `reserved-step` isn't true of a merge or a close the manager's grant covers,
+  unless a refusal only a person can lift stands against it. shirabe#2979 has
+  a case where the name misleads.
+
 A session settles a question itself when its evidence, an answer the owner
 already gave, or the scope it was given covers it. It goes elsewhere only when
 settling it would contradict an answer the owner gave, change the scope of the
 work, take an action that is outward-facing, spends money or cannot be undone,
 or take a step reserved to the owner. Those are the grounds; the one relied on
 goes into the question's `ground`.
+
+#### Returning one of the six decisions
+
+A director that receives a question about one of the six decisions neither
+answers it nor passes it up: it returns it. Until a command does this:
+
+1. The director sends the manager whose lane it is a message, through the
+   manager's own director when that is another session. The message says the
+   decision is the lane's, and which of the six it is.
+2. The session that raised the question withdraws it, wherever it waits, the
+   owner's list included, always with this reason:
+
+   ```bash
+   shirabe question withdraw <identity> --in <its own session> \
+       --reason "A session returned this as the lane's own decision, and the manager decides it. The owner gave no answer."
+   ```
+
+3. When a worker raised it, the manager tells the worker to withdraw it,
+   records its own decision (`shirabe question attempt --result decided`) and
+   sends that decision to the worker.
+
+Only the six decisions are returned. A person's matter never is, even when the
+question is about a merge. When a reserved ground is true of it, or you're
+unsure whether it is a person's matter, don't return it. It keeps the route it
+has today: one waiting on you is passed up (step 4) unless it's yours to handle
+first, and one already waiting on a person stays there.
+
+Where another of shirabe's own texts still sends one of the six up or has a
+session wait for its answer (the loop or state-key reference, the command
+guide, a workflow directive, a resumed run's guidance), the whole of this step
+(step 3 of the procedure) wins. It also wins over `settle`'s refusal, which
+says to pass the question up, but only when the ground is untrue: when it's
+true, the refusal is right. This step never wins over a gate-table denial,
+which stays a person's. It changes who decides, never who may take the step.
+It lifts no limit a brief or a parent set: a brief line that narrows a grant or
+makes a merge wait still holds, in a brief already sent too.
+
+#### When the ground isn't true
+
+`settle` refuses a question that carries a reserved ground, true or not. The
+raiser corrects the ground only when the question is wholly inside the
+manager's lane, no reserved ground is true of it, recorded or not, and it is
+one of these:
+
+- a question that carries `changes-scope`, though its answer changes nothing
+  outside the lane;
+- a question about one of the six decisions that carries another reserved
+  ground.
+
+A manager whose `settle` is refused over such a ground tells the raiser to
+correct it. When the manager raised the question itself, it withdraws it as in
+step 1 and records its own decision (`shirabe question attempt --result
+decided`). If the decision is outside its own brief, it follows steps 2 and 3
+instead, raising the question again to its director.
+
+In an unattended run, a choice outside the raiser's own brief that is cheap to
+undo can't take this route, since the attempt in step 2 would be refused. The
+raiser withdraws nothing and does as for a refused command, below.
+
+The route, all of it run by the raiser:
+
+1. Withdraw the question, with a reason that says the ground was wrong.
+2. Record a new `undecided` attempt with no `--ground`, and with `--undo
+   costly` when that is true. The old attempt can't be used again, since it
+   carries its ground. In an unattended run, a choice inside the
+   raiser's own brief that is cheap to undo is decided provisionally instead
+   (step 1), and the route ends here.
+3. Raise the question again to the manager on the new attempt. Give
+   `outside-scope` as the content's `ground` when the decision really is
+   outside the raiser's own brief.
+
+The manager's `settle` then records a real answer.
+
+Nobody picks a ground, or drops one, to get past a check. Stop, and leave the
+question open, when:
+
+- the matter reaches outside the lane, or you're unsure whether it does or
+  whether a reserved ground is true: a worker tells its manager, which takes it
+  to its director;
+- a command of the route is refused: a worker tells its manager, which takes
+  the refusal to its director unless the next section keeps the question open.
+  Nobody tries another way.
+
+A question of which a reserved ground is true stays with the person it's for,
+even when the ground recorded on it is a different, untrue one.
+
+#### When a scope question stays open
+
+A question stays open for now, and goes to no person, when all of these hold:
+
+- it is wholly inside the manager's lane;
+- `changes-scope` is its only reserved ground, and no other is true of it;
+- its raiser can't raise it again, or `settle` was refused because koto
+  records no takeover by this manager.
+
+A dispatched manager reports it to its director by message and records no
+undecided attempt at it. A manager no session dispatched sends it to nobody.
+Either way the manager records its decision, which stands, and sends it to the
+worker if the worker is still running, so the open question holds up no decision.
+Every other question keeps the route it has today. One whose untrue ground is
+any other than `changes-scope`, and whose raiser can't raise it again, goes to
+the manager's director.
 
 ### 4. Raise it, or pass one up
 
