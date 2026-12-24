@@ -293,10 +293,10 @@ esac
 
 real c-new /old/PLAN-x.md
 check "a second open without --attach-live is refused and sends nothing" "refused|0" \
-    "$([ "$RC" -ne 0 ] && printf '%s' "$OUT" | grep -q '^refused=' && echo refused)|$(events)"
+    "$([ "$RC" -ne 0 ] && grep -q '^refused=' <<<"$OUT" && echo refused)|$(events)"
 real c-new /old/PLAN-x.md --attach-live
 check "a second open with --attach-live attaches and sends one event" "0|opened=attached|1|1" \
-    "$RC|$(printf '%s\n' "$OUT" | head -1)|$(events)|$(grep -c 'unit\.outcome=attached unit\.mode=plan_backed' "$EMIT_LOG")"
+    "$RC|${OUT%%$'\n'*}|$(events)|$(grep -c 'unit\.outcome=attached unit\.mode=plan_backed' "$EMIT_LOG")"
 
 # The moved plan: koto's own refusal, then the attach the hand-off tells the
 # agent to make with the path it printed.
@@ -310,7 +310,7 @@ esac
 RECORDED=$(printf '%s\n' "$OUT" | sed -n 's/^recorded=//p')
 real c-new "$RECORDED" --var PLAN_DOC_MOVED=/new/PLAN-x.md --attach-live
 check "the open with the recorded plan and PLAN_DOC_MOVED attaches and sends one event" "0|opened=attached|1" \
-    "$RC|$(printf '%s\n' "$OUT" | head -1)|$(events)"
+    "$RC|${OUT%%$'\n'*}|$(events)"
 check "the attach set PLAN_DOC_MOVED" '/new/PLAN-x.md' \
     "$(printf '%s\n' "$OUT" | sed -n 's/^rebound=//p' | jq -r '.PLAN_DOC_MOVED')"
 
