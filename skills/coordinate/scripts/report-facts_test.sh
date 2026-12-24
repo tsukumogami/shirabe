@@ -100,8 +100,7 @@ own_err() {
 }
 SKIP_MSG="report-facts: alpha's pushed head $SHA_HEAD wasn't kept: no time was left for the write"
 slow_named() { grep -qxF "$SLOW_MSG" "$1"; }
-own_lines() { own_err "$1" | wc -l | tr -d ' '; }
-slow_ok() { slow_named "$1" && [ "$(own_lines "$1")" = 1 ]; }
+slow_ok() { [ "$(own_err "$1")" = "$SLOW_MSG" ]; }
 skip_ok() { [ "$(own_err "$1")" = "$SKIP_MSG" ]; }
 
 echo "== found =="
@@ -396,7 +395,7 @@ log_to "$S" report_facts wait
 eq "  ... record/holdings is unchanged" "$BEFORE" "$(cat "$KOTO_STORE/context/$S/record/holdings")"
 slow_named "$T/err" && ok "  ... and stderr names the head the stopped write didn't keep" \
     || bad "  ... and stderr names the head the stopped write didn't keep" "$(cat "$T/err")"
-eq "  ... with nothing else on stderr" 1 "$(own_lines "$T/err")"
+slow_ok "$T/err" && ok "  ... with nothing else on stderr" || bad "  ... with nothing else on stderr" "$(cat "$T/err")"
 [ -s "$KOTO_STORE/add-delay.pid" ] && ok "  ... the slow write started" || bad "  ... the slow write started" "no pid recorded"
 slow_running && bad "  ... no write is left running" "pid $(cat "$KOTO_STORE/add-delay.pid")" || ok "  ... no write is left running"
 report '{"event":"report","unit":"alpha"}'
@@ -466,14 +465,14 @@ for try in 1 2 3; do
 done
 eq "no time left for the write: the same verdict and exit code" "holding 12 alpha 0" "${OUT% sealed:*} $RC"
 eq "  ... no write tried and no head kept" "0 none" "$(holdings_adds) $(kept alpha)"
-eq "  ... and stderr names the head" "$SKIP_MSG" "$(own_err "$T/err")"
+skip_ok "$T/err" && ok "  ... and stderr names the head" || bad "  ... and stderr names the head" "$(cat "$T/err")"
 REPORT_FACTS_DEADLINE=soon report '{"event":"report","unit":"alpha"}'
 eq "a deadline that isn't whole seconds is a usage error" 64 "$RC"
 
 echo "== a line of bash's own on stderr (shirabe#2587) =="
-# The line as a loaded macOS runner printed it, and as bash prints it for a
-# script run by its path. Each check has to pass with it there, and still fail
-# on what the script itself got wrong.
+# The line as the issue quotes it, and as bash prints it for a script run by
+# its path. The two checks above have to pass with it there, and still fail on
+# what the script itself got wrong.
 BASH_LINE="report-facts.sh: child setpgid (85741 to 85741): Operation not permitted"
 with_bash_line() { # with_bash_line <check> <label> <the script's message>
     fed passes "$1" "$2: bash's line before the message" "$BASH_LINE" "$3"
