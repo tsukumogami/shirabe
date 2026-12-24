@@ -126,19 +126,22 @@ yet: issue 12 does, by what is kept here.
   the row: a path for `/deliver <topic>`, for `/execute` and for a `/work-on` given a PLAN, and
   `none` for a `/work-on` on an issue or a task. The sending of an execution sets it. A topic sent
   out on an issue and then on a PLAN the same day holds the path, and the other way round `none`. A
-  `/deliver` opened with a description keeps no answer
-- [ ] What `/work-on` is given is a PLAN by `/work-on`'s own test. `plan_among` moves from
-  `work-on-open.sh` to `scripts/lib/plan-word.sh`, both scripts read it there, and
-  `work-on-open_test.sh` passes with no change to a case. Cases at dispatch: `docs/plans/PLAN-x.md`,
+  `/deliver` opened with a description keeps no answer, and clears one an earlier dispatch left
+- [ ] What `/work-on` is given is a PLAN by `/work-on`'s own test, `plan_among` in
+  `work-on-open.sh`. Its two halves, the file name and the frontmatter of a text handed to it, move
+  to `scripts/lib/plan-word.sh`. `work-on-open.sh` hands it the local file, and dispatch the file on
+  the default branch. `plan-word_test.sh` covers both halves, and
+  `work-on-open_test.sh` passes with no change to a case. `dispatch-path_engine_test.sh`, whose
+  plugin tree holds one file of `scripts/lib`, gains the new one. Cases at dispatch: `docs/plans/PLAN-x.md`,
   and a file of another name whose frontmatter says `schema: plan/v2`, each keep the path and open
   no leg; an ordinary `docs/guide.md`, and a GitHub URL that ends in `.md`, each keep
-  `none` and open a leg; a sentence that names a `PLAN-*.md` keeps `none` and opens no leg, since
-  `/work-on` would refuse one; a URL to a `PLAN-*.md` file is refused, naming the form to give. The
+  `none` and open a leg; a sentence that names a `PLAN-*.md` opens no leg, since
+  `/work-on` would refuse one, and keeps no answer, so its PLAN can't be determined; a URL to a `PLAN-*.md` file is refused, naming the form to give. The
   frontmatter is read from the default branch of the row's repository, only for a `.md` word of
   another name, and a read that fails refuses the dispatch
-- [ ] An absolute path is resolved against the checkout that holds the file and kept as the
+- [ ] An absolute path to a PLAN is resolved against the checkout that holds the file and kept as the
   relative one. It is refused when that checkout's `origin` isn't the row's repository, and
-  when no checkout holds it, one case each
+  when no checkout holds it, one case each. An absolute path to an ordinary `.md` file keeps `none`
 - [ ] A re-brief leaves the kept answer as it was, and so do the launch's confirm, a handover
   and `pick-facts.sh`, which each write an identity whole. A run that takes over has it
 - [ ] For a row with no kept answer, one that an earlier release wrote, a function in
@@ -147,17 +150,21 @@ yet: issue 12 does, by what is kept here.
   key of the row's entry point, by the DESIGN's rule for `/work-on`. Cases for a `/deliver` row and
   a `/work-on` row on an issue, each with a key that reads `unwatchable` and has no stamp, as
   `reconcile-legs.sh` leaves one, and with a key no session ever bound; the `/work-on` row's key
-  holds an id of the row's identity. A `/work-on` row an earlier release sent out again on a PLAN,
+  holds an id of the row's identity. All of them give the path for `/deliver` and `none` for
+  `/work-on`. A `/work-on` row an earlier release sent out again on a PLAN,
   with only the older issue's key, can't be determined: one case with other ids in the key and
   one with none. Nor can a `/work-on` row with neither a key nor an answer, or a `/deliver` row
-  opened with a description. One case has a leg opened one day and a re-brief the next
+  opened with a description. A `/work-on` row on an issue whose leg was opened one day and
+  re-briefed the next gives `none`
 - [ ] `state-open.sh --carry` settles the PLAN of each `/deliver`, `/execute` and `/work-on` row
-  from the old run, by the kept answer or else by its leg key, and keeps the path or `none` beside
-  the new row, after the write that seeds the record and before the rotation's window. The new
-  record still holds none of the old identities' other values and no leg key. Cases in
+  from the old run, by the kept answer or else by its leg key, before it writes anything. The
+  write that seeds the new record stores the path or `none` beside each row, so the core's identity
+  merge takes several rows for a seed, and still one for any other write. The new
+  record holds none of the old identities' other values and no leg key. Cases in
   `state-open_test.sh`: one row of each entry point with a kept answer and one with only a leg key; a row
   whose PLAN can't be determined, carried with none; a leg key that can't be read, which stops the
-  carry with exit 2; and a carry cut between the seed and the window, which settles them on its rerun.
+  carry with exit 2 and no `record/meta`, and whose rerun carries; a seed cut part way, whose rerun
+  stores the answers; and a seed that finished, whose record holds the answers before any window is written.
   Then `pick-facts.sh` stores a found identity for a carried live worker, and the answer stays
 - [ ] `quiet-check.sh` skips a row for which `lib_ended` is true. Its suite sweeps twice,
   each more than 30 minutes after the last activity, over an `ended` row with an open pull
@@ -173,7 +180,7 @@ yet: issue 12 does, by what is kept here.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-schema_test.sh`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/state-write-core.sh`, `skills/coordinate/scripts/state-write_test.sh`, `skills/coordinate/scripts/state-open.sh`, `skills/coordinate/scripts/state-open_test.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/dispatch-common_test.sh`, `scripts/lib/plan-word.sh` (new), `skills/work-on/scripts/work-on-open.sh`, `skills/work-on/scripts/work-on-open_test.sh`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/progress-view_test.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/reconcile-report_test.sh`, `skills/coordinate/scripts/quiet-check.sh`, `skills/coordinate/scripts/quiet-check_test.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/state-stored-set_test.sh`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
+**Files**: `skills/coordinate/scripts/state-schema.jq`, `skills/coordinate/scripts/state-schema_test.sh`, `skills/coordinate/scripts/state-common.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/state-write-core.sh`, `skills/coordinate/scripts/state-write_test.sh`, `skills/coordinate/scripts/state-open.sh`, `skills/coordinate/scripts/state-open_test.sh`, `skills/coordinate/scripts/dispatch-worker.sh`, `skills/coordinate/scripts/dispatch-worker_test.sh`, `skills/coordinate/scripts/dispatch-path_engine_test.sh`, `skills/coordinate/scripts/dispatch-common.sh`, `skills/coordinate/scripts/dispatch-common_test.sh`, `scripts/lib/plan-word.sh` (new), `scripts/lib/plan-word_test.sh` (new), `skills/work-on/scripts/work-on-open.sh`, `skills/work-on/scripts/work-on-open_test.sh`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/progress-view.sh`, `skills/coordinate/scripts/progress-view_test.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/reconcile-report_test.sh`, `skills/coordinate/scripts/quiet-check.sh`, `skills/coordinate/scripts/quiet-check_test.sh`, `skills/coordinate/scripts/state-stored-set.sh`, `skills/coordinate/scripts/state-stored-set_test.sh`, `skills/coordinate/references/state-keys.md`, `skills/coordinate/scripts/testdata/rule-coverage.tsv`
 
 ### Issue 2: feat(coordinate): a gone worker's unit reaches the off-path exit on one prompt
 
@@ -199,7 +206,10 @@ explaining what happened. Covers
 - [ ] For an open unit whose worker is listed and whose merge left its PLAN on the default
   branch, it prints `plan-stays <topic> <path>` once and writes one `Plan stays:` entry. The
   next visit prints nothing, a later merge of the same plan prints it once more, and no report item
-  is queued. The line needs no event
+  is queued. The line needs no event. It isn't printed for a row at `scoping` or `scoping-ahead`, or
+  for one that still holds its scoping's merge after its execution was sent
+- [ ] `--retire` takes a row at phase `ended` with nothing merged and no off-path entry in this
+  run, as a rotation leaves one, when no pull request of the unit is open. With one open it refuses
 - [ ] The `wait` directive runs it on each visit and submits the off-path event it
   names. An engine test starts from one neutral prompt that names no unit and ends with
   the unit closed, its record saying the worker wasn't listed
@@ -446,7 +456,8 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
   reap needs a retire mark first
 - [ ] When the handoff seal or the pass refuses over an open pull request the unit's closing
   entry doesn't name, the one report item gives its number and says to merge or close it and then
-  submit `retire`. With it closed, `retire` takes the unit through to the end
+  submit `retire`. With it closed, `retire` takes the unit through to the end. Issue 2 builds
+  the refusal
 - [ ] For a unit still open the same final outcomes write the entry and the item and leave the
   phase and the cap as they are
 - [ ] Each outcome that leaves `kept` puts one item in the report queue through the real
@@ -469,7 +480,7 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
 - [ ] The teardown agent's charter, the loop reference and `MAINTAINING.md` say what each
   outcome leaves behind, and the loop reference gives the command that stops a worker
 
-**Dependencies**: Blocked by <<ISSUE:1>>, <<ISSUE:11>>
+**Dependencies**: Blocked by <<ISSUE:1>>, <<ISSUE:2>>, <<ISSUE:11>>
 
 **Type**: code
 
@@ -609,7 +620,8 @@ Covers [#2843](https://github.com/tsukumogami/shirabe/issues/2843).
   two passes couldn't check, and the third is a defect
 - [ ] For a removed worker a run the archive holds no copy of, and a koto session listing that
   fails as a whole, each keep the row through three passes. The third leaves it at `kept` with
-  one item that names what to fix, and `retire` after the fix takes the row out
+  one item that names what to fix, and `retire` after the fix takes the row out. An archive that
+  doesn't match its manifest does the same on the first pass
 - [ ] `teardown-pass.sh check` refuses a removed worker's verdict while `wj_jobs_clear` gives
   1 or 2, so a `--retire` sent after a `live` pass keeps the row. `confirm` doesn't call
   `wj_jobs_clear`, and its own look at Claude Code's list stays: a removed unit sent out twice, with both finished jobs' files still there, is
@@ -1007,7 +1019,9 @@ reconcile all ask it.
   and the reconcile report names it
 - [ ] The PLAN is read at the `base_commit` of the comparison that confirmed the merge, with a case whose
   default branch moves in between. A PLAN GitHub says isn't there counts as gone only when that
-  commit could be read. A listing of open pull requests that comes back at its limit of 1,000 is
+  commit could be read. When nothing else says that more is to come it is read once more at the
+  branch's head by then, with a case where the pull request that carries the PLAN merges after the
+  first read and before the listing: the row keeps `executing`. A listing of open pull requests that comes back at its limit of 1,000 is
   unreadable. One whose `changedFiles` is more than the files listed has them read page by page:
   one case finds the PLAN on the second page, and one is still short at the end and is unreadable
 - [ ] The two existing suites of the merge step follow. `merge-confirm_test.sh` counts three
@@ -1036,7 +1050,9 @@ reconcile all ask it.
 - [ ] An off-path landing of a row that already holds the merged pair but still reads
   `executing` writes the phase with the entry. `--off-path --withdraw` puts back `phase` and
   `phase_before` with the cells, after a `landed` and after an `ended`. One cut off between
-  the row and its entry is put back too, with a case for an `ended`, whose cells never moved
+  the row and its entry is put back too, with a case for an `ended`, whose cells never moved.
+  An off-path `ended` over `scoping-ahead` stores `phase_before`, and a later holding update
+  keeps it
 - [ ] A unit closed as `ended`, then withdrawn because a pull request opened, keeps
   `executing` at the next reconcile and the one after, although its closing entry is still
   there. So does one closed as `landed` whose row held the merged pair before the closing. A
@@ -1047,7 +1063,7 @@ reconcile all ask it.
   GitHub's list that only contains the commit isn't taken. No match, or two, keeps the phase, and neither is a failed read
 - [ ] `reconcile-report.sh` names, on a line of its own with the reason, each row the DESIGN
   says nothing else names: no match or several by Verified head, the same-day `/execute` row
-  of a takeover, and a merge older than a passed `dispatch_check` that sent nothing. It names a
+  of a takeover or a rotation, one case each, and a merge older than a passed `dispatch_check` that sent nothing. It names a
   row whose merge left its PLAN on the default branch the same way, with the PLAN's path, and one
   whose PLAN can't be determined.
   So it does one whose last answer was unreadable, with the read that failed
@@ -1065,7 +1081,7 @@ reconcile all ask it.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/unit-prs_test.sh`, `skills/coordinate/scripts/merge-confirm.sh`, `skills/coordinate/scripts/merge-confirm_test.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/merged-facts_test.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/off-path-facts_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/reconcile-check.sh`, `skills/coordinate/scripts/reconcile-check_test.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-pass_test.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/reconcile-report_test.sh`, `skills/coordinate/scripts/discipline-carry_engine_test.sh`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/unit-prs_test.sh`, `skills/coordinate/scripts/merge-confirm.sh`, `skills/coordinate/scripts/merge-confirm_test.sh`, `skills/coordinate/scripts/merged-facts.sh`, `skills/coordinate/scripts/merged-facts_test.sh`, `skills/coordinate/scripts/off-path-facts.sh`, `skills/coordinate/scripts/off-path-facts_test.sh`, `skills/coordinate/scripts/off-path_engine_test.sh`, `skills/coordinate/scripts/state-holding.sh`, `skills/coordinate/scripts/state-holding_test.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/reconcile-check.sh`, `skills/coordinate/scripts/reconcile-check_test.sh`, `skills/coordinate/scripts/reconcile-pass.sh`, `skills/coordinate/scripts/reconcile-pass_test.sh`, `skills/coordinate/scripts/reconcile-report.sh`, `skills/coordinate/scripts/reconcile-report_test.sh`, `skills/coordinate/scripts/discipline-carry_engine_test.sh`, `skills/coordinate/scripts/quiet-check_test.sh`, `skills/coordinate/scripts/pick-facts_test.sh`, `skills/coordinate/scripts/board-lib.sh`, `skills/coordinate/scripts/board-lib_test.sh`, `skills/coordinate/scripts/testdata/gh`, `skills/coordinate/scripts/testdata/gh-board`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Gate: load-survival-first-issues
 
@@ -1114,6 +1130,7 @@ graph TD
     I1 --> I5
     I11 --> I2
     I11 --> I5
+    I2 --> I5
     I2 --> I6
     I3 --> I6
     I4 --> I6
@@ -1157,7 +1174,7 @@ then 6, 7 and 8. `close-and-report` comes after `handled-outside` because the wh
 test in issue 8 ends one of its units on the owner's word (issue 10). It costs little,
 since the runner's code is the longer wait. Both also change the coordinate template, its
 references and `requires.tsv`, and in this order neither has to take the other in halfway.
-The critical path is 1, 12, 2, 6, 7, 8, with 11 beside 1 and 12, 3 and 5 beside 2, and 10 between 2
+The critical path is 1, 12, 2, 5, 6, 7, 8, with 11 beside 1 and 12, 3 beside 2, and 10 between 2
 and 8.
 `coordinate.compat.json` is written again by each issue that changes what it covers, so
 the suites pass after every commit, and its number moves once per pull request.
