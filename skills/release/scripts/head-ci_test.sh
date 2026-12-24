@@ -655,6 +655,25 @@ jobs_file "$FIX/jobs-281.json" "$(cjob 2811 't' ubuntu-latest)"
 notes "$FIX/notes-2811.json" failure "$BY_PERSON"
 hc $R $W --deadline 60 "$SHA"
 expect_rc 0 "watch: a job a person cancelled"
+[ "$(notes_reads 2811)" = 1 ] && pass "watch: and it is read once" || fail "watch: annotation reads $(notes_reads 2811), want 1"
+
+# GitHub may list the job as cancelled before its annotations appear, so an
+# answer without one is asked for again while the watch settles.
+newcase
+runs_file "$FIX/runs.json" "$(run 282 'validate' completed cancelled)"
+jobs_file "$FIX/jobs-282.json" "$(cjob 2821 't' ubuntu-latest)"
+echo '[]' >"$FIX/notes-2821.1.json"
+notes "$FIX/notes-2821.json" failure "$AT_LIMIT"
+hc $R --watch --interval 1 --settle 1 --deadline 60 "$SHA"
+expect_rc 1 "watch: a time limit that shows only at the second read"
+expect_out "failed: validate / t (hit its time limit)" "watch: the late reason is named"
+
+newcase
+runs_file "$FIX/runs.json" "$(run 283 'validate' completed cancelled)"
+jobs_file "$FIX/jobs-283.json" "$(cjob 2831 't' ubuntu-latest)"
+hc $R --watch --interval 1 --settle 1 --deadline 60 "$SHA"
+expect_rc 0 "watch: a cancelled job that never gets an annotation"
+[ "$(cat "$FIX/.reads")" -ge 2 ] && [ "$(notes_reads 2831)" = "$(cat "$FIX/.reads")" ] && pass "watch: it is read again on every poll" || fail "watch: annotation reads $(notes_reads 2831), want $(cat "$FIX/.reads")"
 
 newcase
 runs_file "$FIX/runs.json" "$(run 291 'validate' completed cancelled)"

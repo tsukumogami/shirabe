@@ -30,9 +30,10 @@
 #      2, 5 and 10 seconds before the read counts as failed.
 #   3. repos/R/check-runs/<job id>/annotations, paginated, for every job
 #      that completed cancelled, with the same retries. --watch reads each
-#      such job's annotations once, not on every poll. A re-run lists the
-#      jobs it leaves alone again under new ids, so the id is the one from
-#      the attempt the job ran in. The token needs checks: read.
+#      such job's annotations until they give a reason, then not again. A
+#      re-run lists the jobs it leaves alone again under new ids, so the id
+#      is the one from the attempt the job ran in. The token needs checks:
+#      read.
 #   4. repos/R/commits/<sha>/status, the latest status of each context.
 #
 # What counts:
@@ -57,7 +58,8 @@
 #     configuration was canceled because "<job>" failed" (another job of its
 #     matrix failed, and counts by itself): not counted.
 #   - no annotation of level failure (a job it needs was cancelled): not
-#     counted.
+#     counted. Should GitHub list a job before its annotations, --watch finds
+#     them at its next read; a one-shot read, which asks once, would miss them.
 #   - any other failure annotation, "The operation was canceled." alone
 #     included, or annotations that can't be read: exit 2, naming the job on
 #     stderr, unless something else failed. So if GitHub rewords the first
@@ -182,12 +184,13 @@ case "$TMPD" in */head-ci.*) ;; *) echo "head-ci: mktemp gave '$TMPD'" >&2; exit
 trap 'rm -rf "$TMPD"' EXIT
 
 # why_cancelled <job id> <name> -- why GitHub ended this job as cancelled, in
-# $TMPD/why.<job id>: `limit`, `called-off`, or `unknown <texts>`. A file
-# already there is kept, so --watch reads a job's annotations once. Returns 1,
-# naming the job on stderr, when the reason isn't known.
+# $TMPD/why.<job id>: `limit`, `called-off`, `no-reason` (no failure annotation,
+# not counted either) or `unknown <texts>`. An answer already there is kept, so
+# --watch doesn't ask again, except `no-reason`: the annotations may still be on
+# their way. Returns 1, naming the job on stderr, when the reason isn't known.
 why_cancelled() {
     local why
-    if [ ! -f "$TMPD/why.$1" ]; then
+    if [ ! -f "$TMPD/why.$1" ] || [ "$(cat "$TMPD/why.$1")" = no-reason ]; then
         if ! gh_retry "$TMPD/notes.raw" "$TMPD/err" api --method GET \
                 "repos/$REPO/check-runs/$1/annotations?per_page=100" --paginate; then
             echo "head-ci: $2 was cancelled, and reading its annotations failed: $(head -c 300 "$TMPD/err")" >&2
@@ -199,7 +202,7 @@ why_cancelled() {
                 | if any(.[]; .text | contains("exceeded the maximum execution time")) then "limit"
                   elif any(.[]; .text | test("^(Canceling since a higher priority waiting request|The run was canceled (forcefully )?by |The strategy configuration was canceled because )")) then "called-off"
                   else map(select(.level == "failure") | .text | gsub("[[:space:][:cntrl:]]+"; " "))
-                    | if length == 0 then "called-off" else "unknown " + (join(" | ") | .[0:300]) end
+                    | if length == 0 then "no-reason" else "unknown " + (join(" | ") | .[0:300]) end
                   end' "$TMPD/notes.raw" >"$TMPD/why.next" 2>"$TMPD/err"; then
             echo "head-ci: $2 was cancelled, and its annotations did not parse" >&2
             return 1
@@ -208,7 +211,7 @@ why_cancelled() {
     fi
     why=$(cat "$TMPD/why.$1")
     case "$why" in
-        limit|called-off) return 0 ;;
+        limit|called-off|no-reason) return 0 ;;
     esac
     echo "head-ci: $2 was cancelled for a reason this script doesn't know, so it has to run again: ${why#unknown }" >&2
     return 1

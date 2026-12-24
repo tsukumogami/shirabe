@@ -24,10 +24,11 @@ name: Main job watch
 # three minutes, for as long as the commit's slowest Linux leg in a run that
 # has a macOS leg, plus one quiet read. That's twenty polls an hour, each one
 # call for the runs, one per run not yet green and one for the statuses, plus
-# one call per cancelled job over the whole watch, against the job token's
-# per-repository limit of 1,000 an hour. At its deadline it stops with a
-# warning rather than failing, since no job failed, unless its last read
-# failed or found a job cancelled for a reason the script doesn't know.
+# one call per cancelled job over the whole watch (one per poll while GitHub
+# gives no reason for it), against the job token's per-repository limit of
+# 1,000 an hour. At its deadline it stops with a warning rather than failing,
+# since no job failed, unless its last read failed or found a job cancelled for
+# a reason the script doesn't know.
 #
 # Chosen over the alternatives #2366 named because it changes no existing
 # workflow: fail-fast on push would break the sliced suites' required
