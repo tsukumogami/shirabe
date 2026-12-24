@@ -124,8 +124,6 @@ CASES_ALL=1
 [ "${SKILL_GATE_PART:-}" = suites ] && CASES_ALL=0
 
 cd "$REPO_ROOT" || exit 2
-# shellcheck source=scripts/lib/tree-shirabe.sh
-. "$SCRIPT_DIR/lib/tree-shirabe.sh" || exit 2
 
 BASE="${SKILL_GATE_BASE:-}"
 
@@ -338,6 +336,13 @@ fi
 # the script cases then fail without running, since they would run another
 # shirabe.
 TREE_SHIRABE=""
+# load_tree_shirabe: read the helper only where a build is wanted, so --list,
+# which builds nothing, works on a copy of this file without it, as the
+# verification map's suites run it.
+load_tree_shirabe() {
+    # shellcheck source=scripts/lib/tree-shirabe.sh
+    . "$SCRIPT_DIR/lib/tree-shirabe.sh" || exit 2
+}
 resolve_tree_shirabe() {
     if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
         TREE_SHIRABE=$SHIRABE_BIN
@@ -346,6 +351,7 @@ resolve_tree_shirabe() {
     [ -f crates/shirabe/Cargo.toml ] || return 1
     ! command -v cargo >/dev/null \
         || echo "skill-gate: building shirabe from the tree, unless its build is current (cargo build --release --locked -p shirabe)"
+    load_tree_shirabe
     if tree_shirabe "$REPO_ROOT"; then
         TREE_SHIRABE=$TREE_SHIRABE_BIN
         return 0
@@ -362,6 +368,7 @@ resolve_tree_shirabe() {
 # to another target directory, and without cargo the run ends.
 put_shirabe_on_path() {
     echo "skill-gate: no shirabe on PATH; building it from the tree (cargo build --release --locked -p shirabe)"
+    load_tree_shirabe
     if ! tree_shirabe_build "$REPO_ROOT"; then
         echo "skill-gate: no build of shirabe ($TREE_SHIRABE_WHY), so the suites that need it can't run" >&2
         exit 2

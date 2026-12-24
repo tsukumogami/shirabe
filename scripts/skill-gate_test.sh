@@ -330,6 +330,15 @@ else
     fail "--list prints the checks in run order and runs nothing" "rc=$RC record=$(record) output: $OUT"
 fi
 
+mv "$REPO/scripts/lib/tree-shirabe.sh" "$T/tree-shirabe.held" || exit 1
+run_gate --list
+if [ "$RC" = 0 ] && [ "$OUT" = "$want" ]; then
+    pass "--list builds nothing, so it works without scripts/lib/tree-shirabe.sh"
+else
+    fail "--list builds nothing, so it works without scripts/lib/tree-shirabe.sh" "rc=$RC output: $OUT"
+fi
+mv "$T/tree-shirabe.held" "$REPO/scripts/lib/tree-shirabe.sh" || exit 1
+
 for args in "--bogus" "--list --list" "alpha"; do
     # Word splitting is the point: each entry is an argument list.
     # shellcheck disable=SC2086
