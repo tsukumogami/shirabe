@@ -193,6 +193,11 @@
 # and, when the newest read failed, `Authority: latest read failed at <time>
 # (<how>)`. A baseline that can't be read, or that isn't there, prints none.
 #
+# Below that, one line per instance a teardown has waited on for more than 24
+# hours because niwa hasn't checked it (teardown-waiting.sh, which reads the
+# run's own coord/teardown_waiting.json): a notice, not a defect. When that
+# can't be read, stderr says so and the table is printed without it.
+#
 # The decision rows come from the facts' `decisions`, the record's unsettled
 # entries that pick-facts.sh adds, and from koto's view of each one's
 # question, read when the table is rendered (shirabe#2333), since the facts
@@ -286,7 +291,7 @@ cat "$IN" > "$F" 2> /dev/null || refuse "the input can't be read"
 # The facts' date and staleness, from the run's own log (header). DATED is
 # the line printed above the table; STALE is 1 when the record moved past
 # the facts.
-DATED='' STALE=0 AUTH=''
+DATED='' STALE=0 AUTH='' UNCHECKED=''
 if [ -n "$SESSION" ]; then
     PH=$("$KOTO" context history "$SESSION" coord/pick.json </dev/null) || refuse "koto can't read $SESSION's coord/pick.json history"
     MH=$("$KOTO" context history "$SESSION" record/meta </dev/null) || refuse "koto can't read $SESSION's record/meta history"
@@ -326,6 +331,7 @@ if [ -n "$SESSION" ]; then
           (if $a and $a.level then "Authority: level \($a.level | plain) since \(when($a.level_since; $a.level_since_at_or_before))" else empty end),
           (if .latest.lookup == "failed" then "Authority: latest read failed at \(when(.latest.read_at; false)) (\(.latest.how // "no reason given" | plain))" else empty end)
     ' 2>/dev/null) || AUTH=
+    UNCHECKED=$(KOTO="$KOTO" bash "$HERE/teardown-waiting.sh" overdue --session "$SESSION" </dev/null) || UNCHECKED=
 else
     echo "$PROG: the table is undated: pass --session <session> to date its pick facts" >&2
 fi
@@ -474,7 +480,7 @@ while read -r qi qsub; do
     jq -c --argjson i "$qi" --argjson k "$QF" '.decisions[$i].koto = $k' "$F" > "$T" && cat "$T" > "$F" \
         || refuse "koto's read of decision entry $((qi + 1))'s question could not be attached"
 done <<< "$QREADS"
-OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson backing "$BACKING" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg rt "$REPORTS_TO" --arg dated "$DATED" --arg auth "$AUTH" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
+OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjson backing "$BACKING" --argjson called "$CALLED" --argjson next "$NEXT" --arg disp "$DISPATCHER" --arg rt "$REPORTS_TO" --arg dated "$DATED" --arg auth "$AUTH" --arg unchecked "$UNCHECKED" --argjson stale "$( [ "$STALE" = 1 ] && echo true || echo false)" '
     include "state-schema";
     def cell: tostring | gsub("\n"; " ") | gsub("\\|"; "\\|");
     # The dispatcher is an instance name, whose suffix reads like a hash: it
@@ -590,9 +596,10 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     | (.orphans // [] | if type == "array" then . else [] end) as $orphans
     | (if $dated != "" then $dated else empty end),
       (if $auth != "" then ($auth | split("\n")[]) else empty end),
+      (if $unchecked != "" then ($unchecked | split("\n")[]) else empty end),
       (if ($pz | length) > 0 then "Paused: " + ([$pz[] | pause_clause] | join("; ")) else empty end),
       (if ($held | length) > 0 then "Held elsewhere: " + ([$held[] | held_clause($login; $host)] | join("; ")) else empty end),
-      (if $dated != "" or $auth != "" or ($pz | length) > 0 or ($held | length) > 0 then "" else empty end),
+      (if $dated != "" or $auth != "" or $unchecked != "" or ($pz | length) > 0 or ($held | length) > 0 then "" else empty end),
       "| Kind | Unit | Session | PR | Status | Next or needs |",
       "|---|---|---|---|---|---|",
       ($mo | to_entries[] | .key as $i | .value as $w | [$ready[] | select(.worker == $w)][0]

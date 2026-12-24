@@ -3,7 +3,7 @@
 # the answer read back (docs/designs/current/DESIGN-coordinator-teardown-question.md).
 #
 # Usage:
-#   teardown-ask.sh --session <s> --instance <name> [--after-acts]
+#   teardown-ask.sh --session <s> --instance <name> [--topic <t>] [--after-acts]
 #       First asks niwa's removal question, `niwa reap --verdict-only --json --
 #       <name>`, once at the workspace root. Each niwa call gets its own
 #       TEARDOWN_ASK_SECS deadline. The answer is niwa's `niwa.verdicts/v1`
@@ -23,6 +23,19 @@
 #       `removed` goes on to the cleanup below, which stays a second guard.
 #       The forced ask (--discard-unpushed) is the deliberate discard of work
 #       the question would hold, so it doesn't ask the question.
+#
+#       A unit with `reached: false` is not checked yet: niwa ran out of time
+#       before it looked, which says nothing about the instance. It is
+#       could-not-check with the reason `not-reached`, and niwa's own
+#       `out_of_time` (the check that ran out, cleaned and capped) is stored
+#       and printed; with none, the line says no reason was given. With
+#       `gone: true` beside it the instance was removed after niwa listed it,
+#       and the reason is `already-gone`: the next teardown finds no instance
+#       and closes the unit. Neither runs a cleanup, neither adds to or resets
+#       the count below, and neither is ever a defect. How long an instance has
+#       waited is kept by teardown-waiting.sh, under --topic's name, until an
+#       answer that reached it. A unit that doesn't say whether it was reached
+#       is an answer that can't be read.
 #
 #       A held question answer stores the items the pass's acts read (the same
 #       `losses` list a cleanup refusal gives), one per held check's
@@ -66,9 +79,10 @@
 #
 #       --pass-id <id> names the pass the ask belongs to. A could-not-check
 #       answer adds to the unit's count in the record (coord/teardown_retry/
-#       <unit>.json) once per pass id, so two in one pass count once; any other
-#       answer resets the count; the third consecutive one is a defect (exit
-#       12, one entry). Without --pass-id every ask is a pass of its own.
+#       <unit>.json) once per pass id, so two in one pass count once; a removed
+#       or held answer resets the count; the third consecutive one is a defect
+#       (exit 12, one entry). An instance niwa didn't reach leaves the count as
+#       it was. Without --pass-id every ask is a pass of its own.
 #
 #       A defect is one `Teardown defect:` entry per unit and cause, keyed
 #       `<unit>|<cause>` (coord/teardown_defect/<unit>.json holds the key and a
@@ -133,8 +147,8 @@ grep -Eq '^[A-Za-z0-9][A-Za-z0-9._+-]*$' <<<"$INSTANCE" || usage
 if [ "$DISCARD" = 1 ]; then
     [ -n "$DISPATCH" ] && [ -n "$IPATH" ] && [ -n "$TOPIC" ] || usage
     case "$IPATH" in /*) ;; *) usage ;; esac
-    dc_valid_topic "$TOPIC" || usage
 fi
+[ -z "$TOPIC" ] || dc_valid_topic "$TOPIC" || usage
 [ -n "$PASSID" ] || PASSID="$$-$(date +%s)-$RANDOM"
 SAN=$(printf '%s' "$INSTANCE" | LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
 
@@ -221,8 +235,9 @@ ask() { (cd "$ROOT" && "$NIWA" cleanup --json --workspace "$ROOT" ${FLAG[@]+"${F
 # directory, the root.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 question() { (cd "$ROOT" && "$NIWA" reap --verdict-only --json -- "$INSTANCE" </dev/null >"$T/qout" 2>"$T/qerr"); }
-# qanswer: one object from niwa's document, {answer, why, checks}. Every
-# string it keeps loses its control characters and is capped.
+# qanswer: one object from niwa's document, {answer, why, checks}, with
+# `reached` when niwa said so and a `reason` when it is false. Every string it
+# keeps loses its control characters and is capped.
 qanswer() {
     jq -c --arg n "$INSTANCE" --argjson rc "$1" '
         def clean: tostring | gsub("[[:cntrl:]]"; "") | .[0:300];
@@ -244,7 +259,13 @@ qanswer() {
         elif (.units[0] | type) != "object" then cnc("niwa printed a unit this pass does not read")
         else .units[0] as $u
             | if $u.instance != $n then cnc("niwa answered for another instance")
-            elif $u.reached != true then cnc("niwa did not reach the instance")
+            elif $u.reached == false and $u.gone == true then
+                cnc("niwa found the instance already gone; a later teardown closes the unit") + {reason: "already-gone", reached: false}
+            elif $u.reached == false then
+                ($u.out_of_time | if type == "string" then clean else "" end) as $w
+                | cnc("not checked yet: niwa did not reach the instance: \(if $w == "" then "no reason given" else "\($w) ran out of time" end)")
+                    + {reason: "not-reached", reached: false} + (if $w == "" then {} else {out_of_time: $w} end)
+            elif $u.reached != true then cnc("niwa did not say whether it reached the instance")
             elif ((.judgment | type) != "array") or (.judgment | any(type != "string")) or ((fams - .judgment | length) != 0) then cnc("niwa names no judgment of all five families (an older niwa)")
             elif (($u.removal_answer // "") | IN("removed", "held", "could-not-check") | not) then cnc("niwa printed an answer word this pass does not read")
             elif (($u.checks // []) | type) != "array" then cnc("niwa printed checks this pass does not read")
@@ -252,9 +273,9 @@ qanswer() {
             else ($u.checks // []) as $c
                 | if $u.removal_answer == "removed" then
                     (if ($c | length) > 0 then cnc("niwa said removed beside named checks")
-                    else {answer: "removed", why: "niwa answered removable", checks: []} end)
+                    else {answer: "removed", why: "niwa answered removable", checks: [], reached: true} end)
                 elif $u.removal_answer == "held" and (($c | any(.answer == "held")) | not) then cnc("niwa said held and names no held check")
-                else {answer: $u.removal_answer, why: "niwa kept the instance: \($c | length) check(s) named", checks: ($c | shown),
+                else {answer: $u.removal_answer, why: "niwa kept the instance: \($c | length) check(s) named", checks: ($c | shown), reached: true,
                     truncated: ((($c | length) > 50) or ($c | any(bad_paths or bad_items or bad_sessions)))} end
             end
         end' "$T/qout" 2>/dev/null
@@ -274,8 +295,8 @@ if [ "$DISCARD" = 0 ]; then
     if [ "$(jq -r '.answer' "$T/qverdict")" != removed ]; then
         QSTOP=1
         # The held items the acts (teardown-act.sh) and the accounting read,
-        # from niwa's structured fields only; see the header. "removal-question"
-        # is shirabe's own word for where the answer came from, not niwa's.
+        # from niwa's structured fields only; see the header. "removal-question",
+        # "not-reached" and "already-gone" are shirabe's own words, not niwa's.
         jq -c --arg i "$INSTANCE" '
             def detail: if (.evidence // "") != "" then .evidence else "\(.answer): \(.paths | join(", "))" end;
             def items:
@@ -283,10 +304,12 @@ if [ "$DISCARD" = 0 ]; then
                 | if ($c.items | length) > 0 then ($c.items | map({repo, kind, detail: $d} + (if .branch != "" then {branch} else {} end)))
                   elif ($c.sessions | length) > 0 then ($c.sessions | map({repo: "", kind: "session", session: ., detail: $d}))
                   else [{repo: "", kind: $c.check, detail: $d}] end;
-            {answer: .answer, why: .why, instance: $i, schema: "niwa.verdicts/v1", reason: "removal-question",
+            {answer: .answer, why: .why, instance: $i, schema: "niwa.verdicts/v1", reason: (.reason // "removal-question"),
              losses: (if .answer == "held" then ((.checks | map(select(.answer == "held") | items) | add // [])
                  + (if (.truncated // false) then [{repo: "", kind: "truncated", detail: "niwa named more than this pass keeps, so the list is incomplete"}] else [] end)) else [] end),
-             checks: .checks}' "$T/qverdict" >"$T/answer.json"
+             checks: .checks}
+            + (if .reached == false then {reached: false} else {} end)
+            + (if .out_of_time then {out_of_time} else {} end)' "$T/qverdict" >"$T/answer.json"
         ANSWER=$(jq -r '.answer' "$T/answer.json")
         WHY=$(jq -r '.why' "$T/answer.json")
         jq -r '.checks[] | "  check \(.check): \(.answer): \(.paths | join(", "))"' "$T/answer.json" | while IFS= read -r line; do say "$line"; done
@@ -364,9 +387,33 @@ if [ "$ANSWER" = held ]; then
         || say "no record entry for the held answer: $(tail -n 1 "$T/held.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)" >&2
 fi
 
+# waiting <note|clear> [...]: the instance's entry among those niwa hasn't
+# checked yet. A write that fails only loses the time it has waited.
+waiting() {
+    local mode=$1; shift
+    KOTO="$KOTO" bash "$HERE/teardown-waiting.sh" "$mode" --session "$SESSION" --instance "$INSTANCE" "$@" </dev/null 2>"$T/wait.err" \
+        || say "the wait was not recorded: $(tail -n 1 "$T/wait.err" | clean 200)" >&2
+}
+# What the question said about reaching the instance. One it didn't reach ends
+# the ask here, before the counts and the defects: nothing was learned about
+# the instance, so neither is touched.
+if [ "$DISCARD" = 0 ]; then
+    case "$(jq -r '.reason // (if .reached == true then "reached" else "" end)' "$T/qverdict")" in
+        not-reached)
+            waiting note --topic "$TOPIC" --out-of-time "$(jq -r '.out_of_time // ""' "$T/qverdict")"
+            say "$ANSWER: $WHY"
+            exit 11 ;;
+        already-gone)
+            waiting clear
+            say "$ANSWER: $WHY"
+            exit 11 ;;
+        reached) waiting clear ;;
+    esac
+fi
+
 # The counts and the defects. A defect already on the record for this very
 # answer ends the ask there with nothing appended; a could-not-check adds to
-# the unit's count once per pass and any other answer resets it.
+# the unit's count once per pass and a removed or held answer resets it.
 if [ "$ANSWER" != removed ] && [ "$DISCARD" = 0 ] && [ "$AFTER" = 0 ] \
     && DROW=$("$KOTO" context get "$SESSION" "coord/teardown_defect/$SAN.json" 2>/dev/null) \
     && [ "$(jq -r '.fingerprint // ""' <<<"$DROW" 2>/dev/null)" = "$(fingerprint "$T/answer.json")" ]; then

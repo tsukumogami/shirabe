@@ -447,6 +447,8 @@ cat > "$T/bin/koto" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_DIR/calls"
 if [ "$1 $2 $3 $4" = "context get run-a coord/authority_read.json" ]; then cat "$STUB_DIR/auth.json" 2>/dev/null; exit; fi
+if [ "$1 $2 $3 $4" = "context exists run-a coord/teardown_waiting.json" ]; then [ -f "$STUB_DIR/waiting.json" ]; exit; fi
+if [ "$1 $2 $3 $4" = "context get run-a coord/teardown_waiting.json" ]; then cat "$STUB_DIR/waiting.json"; exit; fi
 [ "$1 $2" = "context history" ] || exit 9
 [ "$3" = run-a ] || exit 1
 case "$4" in
@@ -481,8 +483,8 @@ FOUT=$(sv); RC=$?
 if grep -qF 'may be stale' <<<"$FOUT"; then bad "fresh facts carry no stale mark" "$FOUT"; else ok "fresh facts carry no stale mark"; fi
 [ "$(tail -n +3 <<<"$FOUT")" = "$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$F" 2>/dev/null)" ] \
     && ok "fresh facts render the same rows as without --session" || bad "fresh facts render the same rows" "$FOUT"
-[ "$(sort "$T/hist/calls")" = "$(printf 'context get run-a coord/authority_read.json\ncontext history run-a coord/pick.json\ncontext history run-a record/meta')" ] \
-    && ok "the reads are two context histories and the authority baseline, all of the run's own session" || bad "the reads" "$(cat "$T/hist/calls")"
+[ "$(sort "$T/hist/calls")" = "$(printf 'context exists run-a coord/teardown_waiting.json\ncontext get run-a coord/authority_read.json\ncontext history run-a coord/pick.json\ncontext history run-a record/meta')" ] \
+    && ok "the reads are two context histories, the authority baseline and the waits for niwa's check, all of the run's own session" || bad "the reads" "$(cat "$T/hist/calls")"
 
 # Held at escalate: decision_raise wrote the record after the facts, and the
 # record kept changing while the escalation's render failed; pick_facts never
@@ -527,6 +529,20 @@ grep -qF 'latest read failed' <<<"$(sv)" && bad "a latest read that didn't fail 
 echo 'not json' > "$T/hist/auth.json"
 [ "$(sv | sed -n 2p)" = "" ] && ok "a baseline that can't be read prints no Authority line" || bad "an unreadable baseline" "$(sv)"
 rm -f "$T/hist/auth.json"
+
+# An instance niwa hasn't checked for more than 24 hours (shirabe#3017): one
+# notice line below the dated line, gone once its entry is.
+BEFORE=$(sv)
+waiting_at() { TEARDOWN_WAITING_NOW=$((1790000000 + $1)) sv; }
+echo '{"tsuku+w5":{"topic":"w5","since":1790000000,"out_of_time":"gate"},"tsuku+w6":{"topic":"w6","since":1790090000,"out_of_time":""}}' > "$T/hist/waiting.json"
+WOUT=$(waiting_at 111600)
+[ "$(printf '%s\n' "$WOUT" | sed -n 2,3p)" = "$(printf '%s\n' \
+    'Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; a later teardown asks again.' '')" ] \
+    && ok "an instance unchecked past the limit is named below the dated line, and one inside it isn't" || bad "the Not checked yet line" "$WOUT"
+[ "$(waiting_at 86400)" = "$BEFORE" ] && ok "  ... at 24 hours there is no line yet" || bad "  ... at 24 hours there is no line yet" "$(waiting_at 86400)"
+echo '{}' > "$T/hist/waiting.json"
+[ "$(waiting_at 111600)" = "$BEFORE" ] && ok "  ... and none once it was checked or removed" || bad "  ... and none once it was checked or removed" "$(waiting_at 111600)"
+rm -f "$T/hist/waiting.json"
 
 # The input must be the newest coord/pick.json the session wrote.
 hist "$T/hist/pick.hist" "100|2026-11-29T22:10:31.512Z|$SUM|pick_facts" "200|2026-11-30T10:00:00.000Z|ffff|pick_facts"

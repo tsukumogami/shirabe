@@ -1279,6 +1279,16 @@ get --relay "$CASE/no-such-relay.md" 2> /dev/null; eq "  ... and a relay file th
 get --check; check "--check reads no record line" $?
 get > /dev/null; check "  ... nor does the JSON mode" $?
 grep -q '^coordinate-report ' "$CASE/log" && bad "  ... (no coordinate-report.sh call in either)" "$(cat "$CASE/log")" || ok "  ... (no coordinate-report.sh call in either)"
+# An instance niwa hasn't checked for more than 24 hours (shirabe#3017) is
+# named after the report, and the report itself is unchanged.
+cp "$HERE/teardown-waiting.sh" "$SC/"
+echo '{"tsuku+w5":{"topic":"w5","since":1790000000,"out_of_time":"gate"}}' > "$CASE/ctx/coord%teardown_waiting.json"
+eq "--md names an instance unchecked past the limit, under a blank line" \
+    "$(printf '%s\n\n%s' "$MD" 'Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; a later teardown asks again.')" \
+    "$(TEARDOWN_WAITING_NOW=1790111600 get --md)"
+eq "  ... at 24 hours it is the report alone" "$MD" "$(TEARDOWN_WAITING_NOW=1790086400 get --md)"
+echo '{}' > "$CASE/ctx/coord%teardown_waiting.json"
+eq "  ... and again once it was checked or removed" "$MD" "$(TEARDOWN_WAITING_NOW=1790111600 get --md)"
 echo 4 > "$CASE/record-line.rc"
 MD=$(get --md); rc=$?
 eq "with no role row --md exits 4 and prints nothing" "4 " "$rc $MD"

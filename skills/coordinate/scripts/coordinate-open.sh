@@ -1790,11 +1790,13 @@ takeover() {
         # the cut ledger, so the successor never sends a cut the predecessor
         # sent; a predecessor holding none gives a successor with none.
         # coord/set-aside.json is what an earlier takeover couldn't read and
-        # nobody has settled yet (set-aside.sh).
+        # nobody has settled yet (set-aside.sh), and
+        # coord/teardown_waiting.json since when an instance waits for niwa to
+        # check it (teardown-waiting.sh).
         set -- init "$succ" --template "$TEMPLATE" --vars-file "$d/vars.json" --continues "$pred" --supersede \
             --expect-state "$state" --carry record/ --carry legs/ --carry taken_legs --carry leg_children \
             --carry brief_input.json --carry wait_target --carry leg_consumed --carry telemetry/ \
-            --carry coord/set-aside.json
+            --carry coord/set-aside.json --carry coord/teardown_waiting.json
         case "${SHIRABE_KOTO_LEGACY_ENVIRONMENT:-}" in ''|0|false) ;; *) set -- "$@" --legacy-environment ;; esac
         out=$("$KOTO" "$@" < /dev/null 2> "$T_ERR")
         rc=$?

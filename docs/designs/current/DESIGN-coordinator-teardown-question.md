@@ -81,8 +81,8 @@ a coordinator's workers sit.
 
 The coordinator reads three fields and nothing else: `schema` (`niwa.cleanup/v1` or `niwa.refusal/v1`),
 `removal_answer`, and the item lists (`losses` and `checks`). Unparseable output, an unknown schema or an unknown
-answer word is treated as could-not-check (R2). The one place niwa's words are shown is the defect entry, as quoted
-data.
+answer word is treated as could-not-check (R2). niwa's words are shown in the defect entry, as quoted data, and in the
+line for an instance it didn't reach, which names the check that ran out of time, cleaned and capped.
 
 The caller rule was measured before the command was made final. cleanup checks the caller's place before any
 target-specific check, and a dispatched session that named its own running session got `session-running`, not
@@ -188,6 +188,19 @@ unit's row and that lineage agree, which is the `Dispatched by this coordinator`
 Could-not-check goes to `record` with the unit left live and a retry count in the record, and a later pass asks again.
 Two answers in one pass count once, any other answer resets the count, and the third consecutive one is a defect.
 
+An instance niwa says it didn't reach is kept apart from one it couldn't read. The verdict-only ask before the cleanup
+answers `reached: false`, with `out_of_time` naming the check that used up niwa's time, or `gone: true` when the
+instance is no longer there. `teardown-ask.sh` stores the reason `not-reached` or `already-gone`, exits 11, and touches
+no count and no defect, so any number in a row leaves the unit and its row as they were. It runs no cleanup on such an
+instance. Its line says no reason was given when niwa names none. An answer that doesn't say whether niwa reached the
+instance still counts as could-not-check.
+
+How long an instance has waited is measured, not counted: `teardown-waiting.sh` keeps the time of the first unreached
+answer in `coord/teardown_waiting.json`, and an answer that reaches the instance, one saying it is gone, or the retiring
+of its unit drops it. An unreadable answer leaves it running. After 24 hours the progress view and the reconcile report
+name the instance, as a notice that points at no cleanup. A run that takes over keeps the time. If a write is lost, the
+24 hours start again and nothing else changes.
+
 A defect is written once per unit and cause: the entry carries a stable key of unit and niwa's reason, and a later pass
 that finds the same defect already recorded appends nothing and does not re-ask a unit whose defect row stands unless
 niwa's reason changed. Retired-unit reruns therefore end instead of looping. A defect is an `entry` of kind `teardown-defect` through the helper `unit-cost.sh` uses, naming the unit, niwa's last
@@ -206,6 +219,9 @@ owner is never the answer to a removal question, and a surface route would be th
 
 **Retry could-not-check without a limit**: Rejected because an unreachable remote would then hold a unit forever with
 nothing in the record. Three consecutive passes is long enough for a transient fetch failure.
+
+**Count an unreached instance like a failed check, or up to a higher number**: Rejected because the count measures how
+often the coordinator asked, not whether anything is wrong. A busy host reaches any number.
 
 **Push by retasking the worker**: Rejected because the worker is stopped by then, and resuming a session to push one
 commit costs a session start and is no more certain than pushing the branch directly.
@@ -271,7 +287,8 @@ exit codes. Removed confirms and records the unit done. Held moves to an act sta
 its merged pull request, pushes a branch, or stops its own worker, then asks once more; if the unit is still held and
 the coordinator can cite a merged pull request, a handoff comment or a cancellation, it discards with
 `--discard-unpushed` after recording why, otherwise it records a defect. Could-not-check leaves the unit live and asks
-again on later passes, and the third consecutive one is a defect. No exit reaches a person: the surface and
+again on later passes, and the third consecutive one is a defect, unless niwa never reached the instance, which is a
+wait that the report names after 24 hours. No exit reaches a person: the surface and
 handed-over edges, the reserved teardown need and the teardown posture are deleted.
 
 A hand-removed session seals `job -` and still removes, because niwa reports the entry already gone. A report-only unit
@@ -295,6 +312,8 @@ now relies on niwa's refusal schema, which is documented and versioned, and on o
   stdin from `/dev/null` and a deadline, parses the JSON with `jq`, writes `coord/teardown_answer.json` and a record
   entry, and exits 0, 10, 11 or 12 from the answer and the counts in the record. It takes `--discard-unpushed` only with
   a judgment entry already recorded and the lineage test passing.
+- `teardown-waiting.sh`: keeps since when each instance has waited for niwa's check, and prints a line for each one past
+  24 hours.
 - `teardown-act.sh`: for each held item in the answer, prints the one action it calls for and, with `--do`, runs the
   release, push or stop through a fixed command form. It never builds a command from niwa's text; item fields come
   from the structured document and pass the same plain-name checks.

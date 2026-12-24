@@ -31,6 +31,13 @@
 #   - a held answer's losses are only its held checks; checks and paths are
 #     capped at 50 and 20;
 #   - the forced ask (--discard-unpushed) never asks the removal question;
+#   - an instance niwa didn't reach: what ran out of time is stored and
+#     printed, five in a row record no defect and run no cleanup, and the
+#     unreadable answers' count is neither added to nor reset;
+#   - how long it has waited (teardown-waiting.sh): the clock's start, the 24
+#     hours, the notice, and what stops it;
+#   - an instance niwa found already gone: never a defect, and the next
+#     teardown closes the unit;
 #   - a name that could be read as a flag is a usage error and niwa isn't run.
 #
 # Usage: bash skills/coordinate/scripts/teardown-ask_test.sh
@@ -522,12 +529,12 @@ echo cnc >"$STUB/qmode"
 asked_at 7400
 eq "an answer that reached the instance stops it" "{}" "$(wait_of tojson)"
 eq "  ... and nothing is overdue any more" "" "$(overdue_at 111700)"
-echo unreached-gate >"$STUB/qmode"
+echo removed >"$STUB/qmode"
 asked_at 7500
-jq -c '. + {"tsuku+w6": {topic: "w6", since: 1790000000, out_of_time: ""}}' "$WAITING" >"$T/two.json"
+jq -nc '{"tsuku+w5": {topic: "w5", since: 1790000000, out_of_time: "gate"}, "tsuku+w6": {topic: "w6", since: 1790000000, out_of_time: ""}}' >"$T/two.json"
 koto context add "$SR" coord/teardown_waiting.json --from-file "$T/two.json"
-retire
-eq "retiring the unit's row drops its wait and no other" "tsuku+w6" "$(wait_of 'keys | join(" ")')"
+retire; rc=$?
+eq "retiring the unit's row drops its wait and no other" "0 [] tsuku+w6" "$rc [$(rows)] $(wait_of 'keys | join(" ")')"
 eq "a wait with no reason says so" \
     "Not checked yet: tsuku+w6, waiting 25h; no reason given. This is not a defect; a later teardown asks again." "$(overdue_at 90000)"
 

@@ -737,8 +737,9 @@ core_koto_why() {
 
 # core_carry <from> <to> [<carrier>] [<chain>]: copy a record, its state and its
 # account, from run <from> into the new run <to> on this host: every record/
-# and legs/ key (PRD R12; Decision 6), and what an earlier takeover set aside
-# (coord/set-aside.json), but two. record/meta is written fresh
+# and legs/ key (PRD R12; Decision 6), what an earlier takeover set aside
+# (coord/set-aside.json) and since when instances wait for niwa's check
+# (coord/teardown_waiting.json), but two. record/meta is written fresh
 # (below), with <chain>'s `sessions` and `lineage` (a JSON object, the run
 # chain the opener reads from the source) when given, so the chain lands in
 # that one write. And given <carrier>, the name of the Claude session carrying it,
@@ -793,9 +794,10 @@ core_carry() {
         0) rm -rf "$d"; echo "$PROG: refused: session $to already holds a record" >&2; exit 65 ;;
         *) rm -rf "$d"; lib_die2 "cannot read session $to's record/meta" ;;
     esac
-    rs_list "$from" record/ "$d/rk" && rs_list "$from" legs/ "$d/lk" && rs_list "$from" coord/set-aside.json "$d/ak" || { rm -rf "$d"; lib_die2 "cannot list session $from's keys"; }
+    rs_list "$from" record/ "$d/rk" && rs_list "$from" legs/ "$d/lk" && rs_list "$from" coord/set-aside.json "$d/ak" \
+        && rs_list "$from" coord/teardown_waiting.json "$d/wk" || { rm -rf "$d"; lib_die2 "cannot list session $from's keys"; }
     secs=" $(for p in $RS_SECTIONS; do printf 'record/%s ' "${p#*:}"; done)"
-    jq -r '.[]' "$d/rk" "$d/lk" "$d/ak" > "$d/keys" || { rm -rf "$d"; lib_die2 "jq failed"; }
+    jq -r '.[]' "$d/rk" "$d/lk" "$d/ak" "$d/wk" > "$d/keys" || { rm -rf "$d"; lib_die2 "jq failed"; }
     # standing_used for the new run, from the entries the carry reads anyway:
     # each one's leading Standing id is collected as it is checked. Key n's
     # value is kept in $d/v.n until the writes below.

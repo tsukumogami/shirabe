@@ -45,6 +45,11 @@
 # first. The sealed report and its seal hold no record line: --check and the
 # JSON mode never read it.
 #
+# After the report, --md prints one line per instance a teardown has waited on
+# for more than 24 hours because niwa hasn't checked it (teardown-waiting.sh,
+# read live): a notice, not a defect. When that can't be read, stderr says so
+# and the report is printed without it. --relay doesn't ask for these lines.
+#
 # directed_transitions lists every `koto next --to` in the run, as
 # "<seq> <from>-><to>": a directed transition passes any gate, so a reader is
 # told rather than trusting the route.
@@ -131,6 +136,8 @@ case "$MODE" in
         esac
         if [ "$MODE" = md ]; then
             "$BASH" "$HERE/reconcile-report.sh" md --record-line "$RL" < "$T/report.json" || fail 2 "the report could not be rendered"
+            UNCHECKED=$("$BASH" "$HERE/teardown-waiting.sh" overdue --session "$SESSION") || UNCHECKED=
+            [ -z "$UNCHECKED" ] || printf '%s\n' "$UNCHECKED"
             exit 0
         fi
         "$BASH" "$HERE/reconcile-report.sh" md --record-line "$RL" < "$T/report.json" > "$T/sealed.md" || fail 2 "the report could not be rendered"

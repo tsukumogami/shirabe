@@ -204,7 +204,9 @@
 #       is confirmed against both listings, and RESULT says done. Could-not-
 #       check (11) ends the pass `incomplete at ask`, exit 5, the unit left
 #       live and asked again on a later pass; a defect (12) ends it `incomplete
-#       at ask`, exit 2, with its entry already on the record.
+#       at ask`, exit 2, with its entry already on the record. An instance
+#       niwa hasn't checked yet, or found already gone, is a could-not-check
+#       that never becomes a defect, however many passes in a row it answers.
 #       Before the first ask, unit-files.sh adds the files the unit's pull
 #       requests carry to coord/unit_files/<topic>, the list an act that has to
 #       commit uncommitted work reads.
@@ -808,7 +810,7 @@ PASSID="$(date +%s)-$$-$RANDOM"
 # could-not-check answers in it count once.
 ask_niwa() {
     say "asking niwa to clean up $INAME"
-    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" --pass-id "$PASSID" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
+    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" --topic "$TOPIC" --pass-id "$PASSID" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
     ARC=$?
     ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
     ASKLINE=${ASKLINE#teardown-ask: }
@@ -1033,7 +1035,7 @@ account_and_discard() {
     bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/acct.entry" </dev/null >"$T/acct.out" 2>"$T/acct.err" \
         || incomplete "the accounting could not be written to the record: $(tail -n 1 "$T/acct.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
     say "every held item of $INAME is accounted for; asking niwa with --discard-unpushed"
-    ask_niwa --discard-unpushed --dispatch "${DISPATCH:--}" --path "$IPATH" --topic "$TOPIC" --archive "${ARCH:-/nonexistent}"
+    ask_niwa --discard-unpushed --dispatch "${DISPATCH:--}" --path "$IPATH" --archive "${ARCH:-/nonexistent}"
 }
 
 # cleanup_ask: the ask of --cleanup, and the answer decides. Each ask is the

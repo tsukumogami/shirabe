@@ -118,7 +118,12 @@ person about an instance the coordinator dispatched and can settle itself.
   in the record until the answer is removed.
 - **R5.** On could-not-check, the coordinator treats the instance as not known to hold work, takes no remedy, and
   asks again on a later pass. Two answers in one pass count as one. After three could-not-check answers for one
-  instance on three consecutive passes, R7 applies; an answer of another kind resets the count.
+  instance on three consecutive passes, R7 applies; an answer of another kind resets the count. An instance niwa says
+  it didn't reach (its time ran out first, or the instance was already gone) is not one of those answers: nothing is
+  known to be wrong, so it neither adds to the count nor resets it, and however many come in a row none is a defect.
+  The coordinator says it wasn't checked, with the check niwa names as out of time, or that niwa gave no reason. It
+  never answers one with a cleanup, forced or not. An instance unchecked for more than 24 hours is named in the
+  coordinator's report until niwa reaches it or its unit is retired.
 - **R6.** When an instance it dispatched is still held after R4's actions, the coordinator may remove it by
   discarding unpushed work, but only when it can account for every held item niwa names: the item's pull request
   merged with the same content, or the item is scratch the worker made. The accounting names each item and its
@@ -170,7 +175,8 @@ person about an instance the coordinator dispatched and can settle itself.
   held by a stash, another command's use or a gate's refusal leads to the second ask and then a defect;
   could-not-check leads to no remedy and a later ask, two answers in one pass count once, and an answer of another
   kind resets the count; a still-held instance after its actions, and the third consecutive could-not-check answer,
-  each lead to one defect in the unit's record; an unknown answer word leads to could-not-check.
+  each lead to one defect in the unit's record; an unknown answer word leads to could-not-check. Three or more answers
+  in a row that niwa didn't reach the instance lead to no defect, leave the unit and its row, and run no cleanup.
 - [ ] **AC5.** In every case of AC4, the run reaches no state that waits on a person, and no question or owner
   request exists afterward.
 - [ ] **AC6.** A report-only unit with no branch and a handoff comment in its repository retires. The same unit is
@@ -216,5 +222,8 @@ person about an instance the coordinator dispatched and can settle itself.
 - **Three could-not-check answers end the retries.** One failed fetch is usually transient and three on separate
   passes are not. Alternative: retry without limit. Rejected, since an unreachable remote would then hold a unit for
   good with nothing in the record.
+- **An instance niwa didn't reach is a wait, not a defect.** On a busy host niwa can run out of time before it gets to
+  an instance, several passes running, and nothing is wrong with the unit. Counting those as failed checks wrote
+  defects that named no fault. The wait still can't go unseen: past 24 hours the report names the instance.
 - **The two open teardown issues are folded in.** Both touch the states and scripts this redesign rewrites, so
   fixing them separately would rewrite the same code twice.

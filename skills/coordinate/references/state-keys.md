@@ -1262,6 +1262,14 @@ items still there, every takeover and carry copies the key on, and the
 coordinator settles each from GitHub and the host and drops it with
 `set-aside.sh --settle`, its one other writer.
 
+`coord/teardown_waiting.json` holds, for each instance a teardown asked about
+and niwa didn't reach, the unit's topic, the time of the first such answer
+(`since`, in epoch seconds) and the check niwa named as out of time.
+`teardown-waiting.sh` is its only writer: `teardown-ask.sh` notes and clears an
+entry, and `state-holding.sh --retire` clears the unit's. The progress view and
+`reconcile-report-get.sh --md` name an instance once it has waited 24 hours: a
+notice, never a defect. A takeover and a carry copy the key on.
+
 Two more things live only in the session. `record/host` holds host facts, never
 sent to GitHub: where the crash set's files are
 (`rules:<label>`, `briefs:<label>` and `friction`, each an absolute path) and,
