@@ -78,6 +78,27 @@ and **fails closed** (never reads as "verified").
   maintainer confirms it. `scripts/run-evals.sh <skill>` runs a skill's script cases on an
   author's host.
 
+- **Workflows and CI files -> five checks**: `check-ci-layout`, `check-ci-coverage`,
+  `check-macos-floor-legs`, `check-suite-slices` and `release-required-checks`, each run as
+  its row of `scripts/ci/static-checks.list`. They read every workflow, and they run the
+  suites of the CI scripts the entry names. The default list tests none of that. A change
+  that also touches a file outside the entries still adds the whole default list.
+
+  The entry names its scripts one by one. Add a file only when at least one of the five
+  checks tests it. Leave out:
+  - a script that skills or the release check rely on, where a wrong guess costs more than
+    a few minutes (`check-ci-coverage.sh`, `ci-coverage-lib.sh`, `macos-floor-verdict.sh`,
+    `release-floor-check.sh`, `signoff-read.sh`, `pr-workflow-content.sh`);
+  - a file the default list's own checks run through (`build-and-test.list`,
+    `run-suites.sh`, and `scripts/lib/suite-run.sh` with what it sources);
+  - a file whose own suite none of the five runs (`retry-download.sh`, `skill-paths.tsv`,
+    `check-bash-floor.sh`).
+
+  `check-macos-suites` isn't among the five because it takes more than five minutes. So a
+  suite dropped from a `scripts/bash-floor/` list may show up only in hosted CI, which runs
+  that check. The five need mikefarah yq v4 and python3. `scripts/ci/map-entry_test.sh`
+  holds the entry: what it selects, and that every path in it still matches a tracked file.
+
 - **Default** (no entry matches) — every one of `cargo test --workspace -- --skip host_shell_`
   and `cargo test --workspace -- host_shell_` (each with a 1200-second deadline; the second
   runs the tests that depend on the host's shell, the first everything else),
