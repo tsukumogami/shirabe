@@ -5053,7 +5053,9 @@ tick once it ends.
 A read that fails or runs past its 300 seconds is never `none`: the next tick
 starts it again. After three in this visit the run stops reading koto's
 questions and opens a decision saying they are unread, beside any question the
-report's text asks. The questions themselves stay open in koto.
+report's text asks. The questions themselves stay open in koto. When the text
+is over the cap below, that run opens no decision: the report goes back to its
+worker, and the worker's next report reads koto's questions again.
 
 More than ten questions in the text, or a worker's question over 400
 characters, sends the report back to its worker to record and raise them as

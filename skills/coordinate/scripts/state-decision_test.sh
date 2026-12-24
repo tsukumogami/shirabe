@@ -701,6 +701,15 @@ eq "--open-from-report: a wording for the unread item is refused" 65 "$RC"
 words '{}'
 eq "--open-from-report: the unread item opens a proposed entry in its own words, Source self" \
     "proposed|self [$RUN report $RSEQ.1]|Does worker w1 have a question open at this run?" "$(f 1 state)|$(f 1 source)|$(f 1 question)"
+# Beside a question of the report's own, which the coordinator words.
+setup "[]" 1
+listed "[$UITEM,{\"index\":2,\"kind\":\"question\",\"text\":\"ship it?\",\"source\":\"worker w1\",\"addressed\":false,\"cite\":null}]"
+words '{}'
+eq "--open-from-report: beside the unread item, the text's question still needs its wording" 65 "$RC"
+words '{"2":{"question":"Ship now?","options":["ship -- a","hold -- b"]}}'
+eq "--open-from-report: the unread item and a worded question open together, each with its own source" \
+    "0 2|self [$RUN report $RSEQ.1]|Does worker w1 have a question open at this run?|worker w1 [$RUN report $RSEQ.2]|Ship now?" \
+    "$RC $(sec | jq -r '.entries | length')|$(f 1 source)|$(f 1 question)|$(f 2 source)|$(f 2 question)"
 
 # A withdrawal naming a question identity reaches the entry held by it.
 setup "[$(E 1 escalated "$HELD_ESC")]" 2

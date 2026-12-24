@@ -9,7 +9,10 @@
 #
 # --hold waits for the run koto started in the background: it returns when
 # that run has ended, at once when it already has or when none was started,
-# and after SECS (310, ten more than the run's own limit) at the latest. It
+# and after SECS (310, ten more than the run's own limit) at the latest. When
+# koto's runner is gone but the read it started lives on (koto says
+# `orphaned`), it waits for that read too, which it finds in the process list,
+# since koto records only the runner's pid. It
 # reads the run's files and changes nothing, so it can be run again. Nothing
 # else wakes a coordinator when the run ends: koto's `retry_after_secs` is
 # only a number.
@@ -70,10 +73,14 @@
 # an earlier report's don't count) the next run reads neither koto's questions
 # nor the holding. It seals the questions in the text, with no citation, and
 # one item more, `unread: true`, saying that what koto holds for this report
-# isn't known, which part the last try stopped at, and how to read it by hand.
+# isn't known, which part the last try stopped at (left out when that try
+# named none), and how to read it by hand.
 # state-decision.sh --open-from-report opens that item as it is worded here,
 # so it waits as a decision of the coordinator's; the question itself stays
-# open in koto and listed by wait-target.sh as `unentered`. A count that can't
+# open in koto and listed by wait-target.sh as `unentered`. When the text is
+# over the cap that run is `overflow` as any other, stores no list and opens no
+# such decision: the worker's next report is a new visit, which reads koto
+# again. A count that can't
 # be read is taken as spent, so it can't start the tries over for ever. On
 # that run a report that can't be read, a coordinator's escalation (it can't
 # be checked without the holding) and any other failure short of the seal are
@@ -140,6 +147,16 @@ SCOPE= NAME= REPO=
 . "$HERE/phrasing-lib.sh"
 MAX_ITEMS=10 MAX_LEN=400 MAX_TRIES=3
 
+# read_alive: whether a process of this session's read still runs: the script
+# itself, or the open-questions read it started. A --hold is neither, and
+# passing over every line that says --hold passes over this awk too.
+read_alive() {
+    ps -A -ww -o args= 2>/dev/null | awk -v s="$SESSION" '
+        /--hold/ { next }
+        { i = index($0, s); if (!i || substr($0, i + length(s), 1) ~ /[A-Za-z0-9._-]/) next }
+        /report-questions\.sh/ || /decisions open/ { found = 1 }
+        END { exit !found }'
+}
 if [ "$HOLD" = 1 ]; then
     RUNS=$(bash "$HERE/coord-log.sh" action-runs --session "$SESSION" --state report_questions) \
         || { echo "this visit's runs can't be read, so there is nothing to wait on: tick"; exit 0; }
@@ -149,8 +166,10 @@ if [ "$HOLD" = 1 ]; then
     PID=$(jq -r '.runner_pid // empty' "$RUN/run.json" 2>/dev/null)
     END=$((SECONDS + AT_MOST))
     while [ ! -f "$RUN/result.json" ]; do
-        # A runner that is gone with no result is a lost run: the tick says so.
-        { [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; } || { [ -f "$RUN/result.json" ] || echo "the run's runner is gone: tick"; exit 0; }
+        # A runner that is gone with no result is a lost run, and the tick says
+        # so, but only once nothing it started is left.
+        { [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; } || read_alive \
+            || { [ -f "$RUN/result.json" ] || echo "the run's runner is gone: tick"; exit 0; }
         [ "$SECONDS" -lt "$END" ] || { echo "still running after $AT_MOST seconds: tick"; exit 0; }
         sleep 1
     done
@@ -184,7 +203,8 @@ if RUNS=$(bash "$HERE/coord-log.sh" action-runs --session "$SESSION" --state rep
         && TRIES=$(printf '%s' "$RUNS" | jq -er '.failed | numbers') \
         && ENTRY=$(printf '%s' "$RUNS" | jq -er '.entry') && ENTERED=$(printf '%s' "$RUNS" | jq -er '.entered'); then
     [ "$TRIES" -lt "$MAX_TRIES" ] || SPENT=1
-    # The last part a failed run named before it ended (reading, below).
+    # The part the last failed run named before it ended (reading, below);
+    # empty when that run named none, whatever an earlier one said.
     STOPPED=$(printf '%s' "$RUNS" | jq -r '.stderr' | sed -n "s/^$PROG: reading //p" | tail -1)
 else
     echo "$PROG: this visit's failed runs can't be counted, so they are taken as spent" >&2

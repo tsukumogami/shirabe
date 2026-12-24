@@ -197,7 +197,8 @@ open_run() {
 # report_questions reads in the background, so the tick that enters it answers
 # `running` and a later one goes on. These suites ask where a submission
 # leads, so the guard's settled `koto next` ticks on until the read has ended,
-# for two minutes at most; it stays in the subshell, since `command -v koto`
+# for 1,200 ticks at most, which is two minutes of pauses and the ticks' own
+# time on top; it stays in the subshell, since `command -v koto`
 # is read elsewhere (scripts/lib/koto-test-guard.sh, ktg_settle_background).
 tick() { # tick [koto next args...]: one advance of $S from $WD; stdout is koto's JSON
     (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err")

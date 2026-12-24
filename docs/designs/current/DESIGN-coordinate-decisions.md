@@ -319,7 +319,8 @@ them or koto lists a question waiting on this run. A run that fails, times out o
 nothing and starts again on the next tick. After three in one visit the next run leaves koto's
 questions unread and adds one item marked `unread`, which opens as a `proposed` entry, Source
 `self`, naming the worker, the report, the part that wasn't read and the command that reads it.
-The question itself stays open in koto and in `wait_target`'s `unentered`.
+The question itself stays open in koto and in `wait_target`'s `unentered`. A text over the cap
+is `overflow` on that run too, with no such entry: the worker's next report reads koto again.
 
 On `questions` the run goes to `decision_open`. There the coordinator words each question for
 the public record and runs `record-decision.sh --open-from-report --text-file <file>`, a JSON

@@ -8,8 +8,8 @@
 # koto ends an ordinary default action at 30 seconds and gives no field to
 # change that, while `koto decisions open` allows itself 120. So case 1 holds
 # the read just past 30 seconds, the least that shows the fault: it is the one
-# slow case here. Case 3 runs a copy of the template whose limit is cut to a
-# few seconds.
+# slow case here. Case 3 runs a copy of the template whose limit is cut to 12
+# seconds, which still leaves its last run time to do its whole work.
 #
 # Needs koto, jq and git; skips itself (exit 87) without them.
 # Usage: bash skills/coordinate/scripts/report-questions-slow_engine_test.sh
@@ -19,7 +19,8 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 
-# koto with its open-questions read held back or failing: every other call goes
+# koto with its open-questions read held back or failing, or stopped short just
+# after it stores the question list: every other call goes
 # straight to the real one. What to do is in files, since a command koto runs
 # doesn't see a variable exported here. $T/bg.env records which koto variables
 # the command itself was given.
@@ -32,6 +33,12 @@ case "\$*" in
         echo x >> "$T/open.calls"
         [ ! -f "$T/open-wait" ] || sleep "\$(cat "$T/open-wait")"
         [ ! -f "$T/open-fail" ] || { echo '{"error":{"code":"read_deadline","message":"the read ran past its deadline"}}' >&2; exit 4; } ;;
+    "context add "*" coord/questions.json "*)
+        if [ -f "$T/store-wait" ]; then
+            "$REAL_KOTO" "\$@"
+            : > "$T/stored"
+            exec sleep "\$(cat "$T/store-wait")"
+        fi ;;
 esac
 exec "$REAL_KOTO" "\$@"
 STAND_IN
@@ -49,12 +56,25 @@ why() { printf '%s' "$OUT" | jq -c '{state, directive, blocking_conditions}' 2>/
 # settle [koto next args...]: tick, then hold and tick until the action is no
 # longer running, as the directive says to. TICKS counts the ticks.
 settle() {
-    local end=$((SECONDS + 90))
+    local end=$((SECONDS + 240))
     raw "$@"; TICKS=1
-    while [ "$(action)" = running ] && [ "$SECONDS" -lt "$end" ]; do
-        hold --at-most 60 > "$T/hold.out" 2>&1
+    while case "$(action)" in running | orphaned) [ "$SECONDS" -lt "$end" ] ;; *) false ;; esac; do
+        hold --at-most 180 > "$T/hold.out" 2>&1
         raw; TICKS=$((TICKS + 1))
     done
+}
+# until_file <file>: wait until it has been written, a minute at most.
+until_file() {
+    local n=0
+    while [ ! -e "$1" ] && [ "$n" -lt 300 ]; do sleep 0.2; n=$((n + 1)); done
+    [ -e "$1" ] || bad "the run gets as far as writing ${1##*/}" "$(why)"
+}
+# kill_command: kill the command of the run under way, and not its runner.
+kill_command() {
+    local rpid cpid
+    rpid=$(jq -r '.runner_pid' "$(runs | jq -r '"\(.dir)/runs/\(.run)"')/run.json")
+    cpid=$(ps -A -o pid= -o ppid= | awk -v p="$rpid" '$2 == p { print $1; exit }')
+    kill -9 "$cpid"
 }
 sealed() { (cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name QUESTIONS --state report_questions); }
 runs() { (cd "$WD" && bash "$PS/coord-log.sh" action-runs --session "$S" --state report_questions); }
@@ -94,7 +114,8 @@ if empty_run badruns; then
     QI=$( (cd "$WD" && koto decisions open --at "$S") | jq -r '[.questions[].identity] | join(" ")')
     [ -n "$QI" ] || bad "2: koto lists the worker's question at the coordinator" "$( (cd "$WD" && koto decisions open --at "$S") 2>&1)"
     snap_save atwait
-    echo 30 > "$T/open-wait"
+    echo 120 > "$T/open-wait"
+    rm -f "$T/open.calls"
     raw --with-data "$REPORT"
     eq "2: the tick that starts the read answers running" "report_questions running" "$(state) $(action)"
     case "$(why)" in *330000*--hold*) ok "2: the directive names the one-call wait and the timeout to give it" ;;
@@ -102,31 +123,32 @@ if empty_run badruns; then
     hold --at-most 1 > "$T/hold.out" 2>&1
     eq "2: the wait gives up at its bound while the read runs" "0 still running after 1 seconds: tick" "$? $(cat "$T/hold.out")"
     # The runner this test started, by the pid koto recorded for it, and every
-    # process under it: a host that went away takes them all.
+    # process under it, listed once the read is under way. First the runner
+    # alone goes, then the rest, as when a host goes away.
+    until_file "$T/open.calls"
     RPID=$(jq -r '.runner_pid' "$(runs | jq -r '"\(.dir)/runs/\(.run)"')/run.json")
     KIDS=$(ps -A -o pid= -o ppid= | awk -v p="$RPID" '{ kid[$2] = kid[$2] " " $1 }
         END { q[1] = p; n = 1
               for (i = 1; i <= n; i++) { m = split(kid[q[i]], r, " "); for (j = 1; j <= m; j++) { q[++n] = r[j]; print r[j] } } }')
     kill -9 "$RPID"
+    raw
+    eq "2: with the runner gone and its read alive, the tick says so" "report_questions orphaned" "$(state) $(action)"
+    hold --at-most 2 > "$T/hold.out" 2>&1
+    eq "2: and the wait still waits" "0 still running after 2 seconds: tick" "$? $(cat "$T/hold.out")"
     # shellcheck disable=SC2086 # one pid a word
     [ -z "$KIDS" ] || kill -9 $KIDS 2>/dev/null
     hold > "$T/hold.out" 2>&1
-    eq "2: the wait returns at once when the runner is gone" "0 the run's runner is gone: tick" "$? $(cat "$T/hold.out")"
+    eq "2: the wait returns once nothing of the run is left" "0 the run's runner is gone: tick" "$? $(cat "$T/hold.out")"
     raw
     case "$(state) $(why)" in "report_questions "*"was lost: its runner is gone"*) ok "2: koto reports that run as lost" ;;
         *) bad "2: koto reports that run as lost" "$(why)" ;; esac
     eq "2: the lost run counts" 1 "$(runs | jq -r '.failed')"
 
     # The command alone killed: the runner outlives it and reports its end.
+    rm -f "$T/open.calls"
     raw
-    RPID=$(jq -r '.runner_pid' "$(runs | jq -r '"\(.dir)/runs/\(.run)"')/run.json")
-    CPID=
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-        CPID=$(ps -A -o pid= -o ppid= | awk -v p="$RPID" '$2 == p { print $1; exit }')
-        [ -z "$CPID" ] || break
-        sleep 0.2
-    done
-    kill -9 "$CPID"
+    until_file "$T/open.calls"
+    kill_command
     settle
     if [ "$(state)" = report_questions ] && [ -n "$(action)" ] && [ "$(action)" != running ]; then ok "2: a killed command holds the state, reported as $(action)"
     else bad "2: a killed command holds the state" "$(why)"; fi
@@ -171,9 +193,19 @@ if empty_run badruns; then
     # A later report's tries are its own.
     if snap_load atwait; then
         : > "$T/open-fail"
-        raw --with-data "$REPORT"; settle; settle
-        FIRST=$(runs | jq -r '.failed')
+        settle --with-data "$REPORT"
         rm -f "$T/open-fail"
+        # The second ends with the list stored and not yet sealed.
+        echo 120 > "$T/store-wait"
+        raw
+        until_file "$T/stored"
+        kill_command
+        settle
+        eq "2: a run killed with its list stored but not sealed holds the state" "report_questions 1" \
+            "$(state) $(koto context get "$S" coord/questions.json | jq length)"
+        if sealed > /dev/null 2>&1; then bad "2: and no verdict is sealed for that list" "$(sealed)"; else ok "2: and no verdict is sealed for that list"; fi
+        FIRST=$(runs | jq -r '.failed')
+        rm -f "$T/store-wait"
         settle
         eq "2: two bad runs, then a good one: the report goes to decision_open with one question" "2 decision_open questions 1" \
             "$FIRST $(state) $(sealed | cut -d' ' -f1-2)"
@@ -198,7 +230,7 @@ else
 fi
 
 echo "== 3. a read that runs past the action's limit =="
-# The template's 300 seconds, cut to 4 in a plugin directory of this suite's
+# The template's 300 seconds, cut to 12 in a plugin directory of this suite's
 # own: $PR is a link to the repository, so the skill is copied, never edited.
 mkdir -p "$T/short/skills"
 for f in "$REPO_ROOT"/* "$REPO_ROOT"/.claude-plugin; do
@@ -208,11 +240,11 @@ for f in "$REPO_ROOT"/skills/*; do
     [ "${f##*/}" = coordinate ] || ln -s "$f" "$T/short/skills/${f##*/}"
 done
 cp -R "$REPO_ROOT/skills/coordinate" "$T/short/skills/coordinate"
-sed 's/^      timeout_secs: 300$/      timeout_secs: 4/' "$TPL" > "$T/short/skills/coordinate/koto-templates/coordinate.md"
+sed 's/^      timeout_secs: 300$/      timeout_secs: 12/' "$TPL" > "$T/short/skills/coordinate/koto-templates/coordinate.md"
 PR="$T/short" PS="$T/short/skills/coordinate/scripts" TPL="$T/short/skills/coordinate/koto-templates/coordinate.md"
-eq "3: one limit was cut" 1 "$(grep -c '^      timeout_secs: 4$' "$TPL")"
+eq "3: one limit was cut" 1 "$(grep -c '^      timeout_secs: 12$' "$TPL")"
 if empty_run timedout; then
-    echo 20 > "$T/open-wait"
+    echo 120 > "$T/open-wait"
     raw --with-data "$REPORT"
     for n in 1 2 3; do bad_run "3: run $n" timed_out; done
     eq "3: the three timed-out runs count" 3 "$(runs | jq -r '.failed')"

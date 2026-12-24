@@ -567,7 +567,9 @@ act report_facts 2 "another state's"
 log_ev "$AR" background_started '{"state":"report_questions","run_id":"r2"}'
 act report_questions 137 "second"
 act report_questions 0 ""
-eq "action-runs: a loss and a signal count, a good run and another state's don't" "2|r2|first second" "$(ar | jq -r '"\(.failed)|\(.run)|\(.stderr | split("\n") | map(select(. != "")) | join(" "))"')"
+eq "action-runs: a loss and a signal count, a good run and another state's don't; stderr is the last one's" "2|r2|second" "$(ar | jq -r '"\(.failed)|\(.run)|\(.stderr)"')"
+act report_questions -1 ""
+eq "action-runs: a last failed run that wrote nothing leaves stderr empty" "3|" "$(ar | jq -r '"\(.failed)|\(.stderr)"')"
 [ -d "$(ar | jq -r '.dir')" ] && ok "action-runs: dir is the session's directory" || bad "action-runs: dir is the session's directory" "$(ar)"
 log_to "$AR" report_questions wait; log_to "$AR" report_facts report_questions
 eq "action-runs: a new entry starts again" "0|" "$(ar | jq -r '"\(.failed)|\(.run)"')"

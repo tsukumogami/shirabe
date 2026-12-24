@@ -250,8 +250,8 @@
 #       koto writes one for every run that ended badly (a non-zero exit, a
 #       signal, its time limit, a runner that is gone with no result, a runner
 #       that couldn't start) on the tick that reports it, so before the next
-#       run starts; a run still going isn't in it. stderr is what those runs
-#       wrote there, oldest first. run is the latest background run's id, ""
+#       run starts; a run still going isn't in it. stderr is what the last of
+#       those runs wrote there. run is the latest background run's id, ""
 #       when none started, and dir the session's directory, whose runs/<run>/
 #       holds that run's files. Exit 0; 2 no readable log or no entry into ST.
 #   coord-log.sh count --session S
@@ -1132,7 +1132,7 @@ action-runs)
                 {entry: $e.seq, entered: $e.timestamp, failed: 0, stderr: "", run: "", dir: $dir}
             elif . == null or $e.payload.state != $s then .
             elif $e.type == "default_action_executed" and $e.payload.exit_code != 0 then
-                .failed += 1 | .stderr += "\($e.payload.stderr // "")\n"
+                .failed += 1 | .stderr = ($e.payload.stderr // "")
             elif $e.type == "background_started" then .run = ($e.payload.run_id // "")
             else . end) // empty' "$LOG") || die "cannot read $LOG"
     [ -n "$OUT" ] || die "the log has no entry into $STATE"
