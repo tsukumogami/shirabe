@@ -9,6 +9,10 @@
 # refusal found at the last key (a malformed name, a value that isn't JSON, a
 # record/posted value that isn't a comment URL) or a failed read writing
 # nothing into the new run, since every key is checked before any is written.
+# The JSON check reads every value with one jq: a carry starts jq as often for
+# a long record as for a short one, names the first key at fault wherever it
+# sits, and takes for JSON what `jq -e .` takes on the value alone, so a value
+# split over two keys never passes.
 # On a koto with `session flush` (a wrapper in front of the stand-in, which
 # has none) every add into the new run carries KOTO_WRITE_WINDOW set to it and
 # no other call does, one flush of the new run follows the last add, and
@@ -237,6 +241,72 @@ big_record
 chmod 000 "$KOTO_STORE/context/$SRC/legs/req-$LEGS/work-on/result.json"
 refused "a key that can't be read fails the carry" 2 "cannot read legs/req-$LEGS/work-on/result.json"
 chmod 600 "$KOTO_STORE/context/$SRC/legs/req-$LEGS/work-on/result.json"
+
+echo "== what counts as JSON, and which key is named (shirabe#3022) =="
+# One jq reads every value, so each case is one that reading files as a single
+# stream could get wrong. A small record: 12 entries, 2 posted, 3 legs/ keys.
+small_record() { ENTRIES=12 POSTED=2 LEGS=3 big_record; }
+# plant <key> <printf format>: write a value into the source run.
+plant() {
+    mkdir -p "$(dirname "$KOTO_STORE/context/$SRC/$1")"
+    # shellcheck disable=SC2059
+    printf "$2" > "$KOTO_STORE/context/$SRC/$1"
+}
+small_record; plant record/archive/000001 '{"n": '
+refused "a value cut short in the first key read is refused" 65 "refused: record/archive/000001 isn't JSON"
+small_record; plant record/entries/000006 '{"n": '
+refused "  ... in a middle key" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant legs/zz/last '{"n": '
+refused "  ... in the last key" 65 "refused: legs/zz/last isn't JSON"
+for v in '' null false '{} null' 'tru'; do
+    small_record; plant record/entries/000006 "$v"
+    refused "a value of [$v] is refused" 65 "refused: record/entries/000006 isn't JSON"
+done
+small_record; plant legs/zz/last ''
+refused "an empty last value is refused" 65 "refused: legs/zz/last isn't JSON"
+small_record; plant record/entries/000006 '[1,'; plant record/entries/000007 '2]'
+refused "a value split over two keys is refused at the first of them" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '[1,'; plant record/entries/000007 ',2]'
+refused "  ... split so that a string between them would complete it" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '"a'; plant record/entries/000007 'b"'
+refused "  ... split inside a string" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '{'; plant record/entries/000009 'null'
+refused "of two values that aren't JSON the first is named" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '{'; plant 'legs/zz/bad name' '{}'
+refused "a value that isn't JSON is named before a later key's malformed name" 65 "refused: record/entries/000006 isn't JSON"
+# The ones that pass: `jq -e .` judges a file by its last value, and skips a
+# byte order mark at its start.
+small_record
+plant record/entries/000004 '1'; plant record/entries/000005 '2'
+plant record/entries/000006 'null {"n":6,"text":"s8 (answer): x"}\n{"n":6,"text":"s31 (answer): y"}'
+plant record/entries/000007 '\357\273\277{"n":7,"text":"s29 (answer): z"}'
+plant legs/zz/last '{"text":"s99 is no entry"}'
+carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "several values in one key, the last not null, and a byte order mark are carried" 0 $?
+eq "  ... each with the source's bytes" "" "$(same_bytes)"
+eq "  ... and standing_used the highest id an entry names, no other key's" 31 \
+    "$(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
+
+echo "== a carry starts jq a fixed number of times (shirabe#3022) =="
+# A jq in front of the real one that logs each start. It calls the real one by
+# its full path and nothing else, so it can't start itself.
+REAL_JQ=$(command -v jq)
+mkdir -p "$T/cjq"
+cat > "$T/cjq/jq" <<EOF
+#!/bin/bash
+printf 'x\n' >> "$T/jq-starts"
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$T/cjq/jq"
+jq_starts() { # jq_starts: how often one carry starts jq
+    : > "$T/jq-starts"
+    ( PATH="$T/cjq:$PATH"; carry "$SRC" "$DST" ) > /dev/null 2>"$T/err" || { echo "exit $?"; return; }
+    wc -l < "$T/jq-starts" | tr -d ' '
+}
+small_record; FEW=$(jq_starts)
+ENTRIES=60 POSTED=2 LEGS=20 big_record; MANY=$(jq_starts)
+eq "the count reads jq's starts" 1 "$(case "$FEW" in ''|0|*[!0-9]*) ;; *) echo 1 ;; esac)"
+eq "a carry of 60 entries and 20 legs/ keys starts jq as often as one of 12 and 3" "$FEW" "$MANY"
 
 echo "== a write that fails part way =="
 big_record
