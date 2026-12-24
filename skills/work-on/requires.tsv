@@ -211,11 +211,10 @@ koto	decider answer	--gate,--criterion,--answer	always
 # open and who answered it, `session hierarchy --json` for the sessions the run
 # continues, `session origin` for the dispatcher a session names, and
 # `context history` for the transition writes of decide_origin the arrivals
-# are counted from and for when a dispatched-by link was recorded, which
-# decides whether a dispatcher's answer approves a deferral. `context list
-# --prefix` lists a session's held-by and dispatched-by links, and `session dir`
-# finds an anchor's log, which names the anchor it continues. These are
-# `always`: entry's gate runs on every run, so every run's preflight needs them, and each is in koto 0.48.0, within the
+# are counted from and for when a link was recorded, which decides whether a
+# dispatcher's answer approves a deferral, and `context list --prefix` for a
+# session's held-by and dispatched-by links. These are `always`: entry's gate runs on every run, so
+# every run's preflight needs them, and each is in koto 0.48.0, within the
 # minimum scripts/assert-koto-floor.sh holds. The `shirabe question` subcommands are
 # the ones the directive has the agent run, `always` for the same reason; the
 # shirabe this plugin ships carries them, and the gate refuses an older one by

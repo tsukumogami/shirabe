@@ -931,15 +931,9 @@ child goes back to its first state with its context kept, and from there to
 authority over the run counts: a verified person's answer, a session answer
 from the run's dispatcher linked before the question was raised, or a settle
 resting on a verified person's answer. The dispatcher may be a workflow or an
-anchor. The run's own answer never counts, and neither does an unrelated
-session's. A step's deferral, a question raised for `deferral_approval`, isn't
-answered by the run's own agent session in any session: pass it up to the run's
-dispatcher or a person. `park.sh` asks /work-on's `decide-first-gate.sh
---answer` for that rule rather than keeping a copy. koto keeps an answered
-question closed, so after an answer that doesn't count the child raises it
-again: `koto rewind <child>` from `done_waiting`, tick it to `decide_first`,
-raise the question again there, submit `raised`, and
-`park.sh mark <run> --child <child>` parks the step on the new one.
+anchor. The run's own answer never counts, nor does one given in an anchor that
+holds the run, nor an unrelated session's; `park.sh` asks /work-on's
+`decide-first-gate.sh --answer` for that rule rather than keeping a copy.
 Leaving a parked step's child alone until then is an instruction to the
 agent, not something koto enforces: nothing stops a tick of that child. What
 is enforced is that the batch doesn't finish while a step's key stands.

@@ -30,14 +30,11 @@
 #       decide-first-gate.sh --answer) and a decision in the run, or in the
 #       step's child run, names that answer in its basis. Exit 1, with the key
 #       kept, before that, and when the answer carries no authority: the
-#       run's own, or a session's that is not the run's dispatcher linked
-#       before the raise, or, for a step's deferral, the run's own agent
-#       session's. The run that asked then raises the question again: a child
-#       after `koto rewind` from done_waiting, and `mark --child` parks the
-#       step on the new one; this run at decide_first, and `mark --own` does.
-#       A question withdrawn with no answer clears at once and prints
-#       `withdrawn`: the withdrawal and its reason are the decision, and the
-#       step runs as the PLAN states it.
+#       run's own, one given in an anchor that holds the run, or a session's
+#       that is not the run's dispatcher linked before the raise. A question
+#       withdrawn with no answer clears at once and prints `withdrawn`: the
+#       withdrawal and its reason are the decision, and the step runs as the
+#       PLAN states it.
 #   park.sh list <run>
 #       One line per parked step: `<step> <identity> open`,
 #       `<step> <identity> answered <session>:<id>` for an answer with
@@ -200,7 +197,7 @@ clear)
     answer=$(pk_answer "$RUN" "$q") || unreadable "could not read the answer to $q"
     raw=$(pk_raw_answer "$h") || unreadable "could not read the history of $q"
     if [ -z "$answer" ] && [ -n "$raw" ]; then
-        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until the run that asked raises the question again: this run at decide_first, where park.sh mark --own parks it, or a child, where park.sh mark --child parks the step on the new one (first take the child back from done_waiting with koto rewind)"
+        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until the question is raised again: a verified person can answer it then, or the run's dispatcher as koto records it, but not a session that took that dispatcher over"
     fi
     if [ -z "$answer" ]; then
         # Withdrawn with no answer: the withdrawal, recorded with its reason,

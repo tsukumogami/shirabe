@@ -65,8 +65,7 @@ pk_raw_answer() {
 # decide-first-gate.sh --answer (a verified person's answer, a session answer
 # from the run's dispatcher linked before the raise, or a settle whose basis
 # holds a verified person's answer; never one from the run's own lineage,
-# for a step's question never the run itself, and for a step's deferral never
-# the run's own agent session); it is called, not copied.
+# and for a step's question never the run itself); it is called, not copied.
 # Non-zero when the record can't be read.
 pk_answer() {
     local self

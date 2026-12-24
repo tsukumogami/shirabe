@@ -88,9 +88,8 @@ gh	-	-	mode:intent
 # waiting_record run /work-on's decide-first-gate.sh, which reads `koto
 # decisions attempts --in`, `history`, `list --format` and `show` for the
 # attempts and the answers they cite, and `koto session origin` and `session
-# hierarchy --json` for the sessions the run answers to and continues,
-# `context history` for when a link was recorded, `context list --prefix` for a
-# session's links and `session dir` for an anchor's log; the
+# hierarchy --json` for the sessions the run answers to and continues, and
+# `context list --prefix` for a session's links; the
 # directive names the shirabe question commands. scope-open.sh continues a
 # waiting run: it reads the question's `koto decisions history` and takes the
 # session back with `koto rewind --rationale`.

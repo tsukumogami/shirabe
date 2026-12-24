@@ -208,9 +208,9 @@ cost: skills/work-on/scripts/verification-route_test.sh 33
 cost: skills/work-on/scripts/offload-canary_test.sh 29
 cost: skills/work-on/scripts/closing-keyword-gate_test.sh 25
 cost: skills/work-on/scripts/clean-build-output_test.sh 25
-cost: skills/work-on/scripts/decide-first-gate_test.sh 25
 cost: skills/work-on/scripts/scrutiny-decider-routes_test.sh 24
 cost: skills/work-on/scripts/record-changed-paths_test.sh 23
+cost: skills/work-on/scripts/decide-first-gate_test.sh 22
 cost: skills/work-on/scripts/has-commits_test.sh 19
 cost: skills/work-on/scripts/check-branch-output_test.sh 19
 cost: skills/work-on/scripts/panel-retry-budget_test.sh 18
