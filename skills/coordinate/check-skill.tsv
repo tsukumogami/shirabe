@@ -55,7 +55,8 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 # ratio, so they stay on the same scale as the rest. Five later suites are
 # costed differently: coordinate-outcome_engine_test.sh measured alone on an
 # idle host, coordinate-open-carry-window_engine_test.sh and
-# state-carry_test.sh each measured alone in one run on main at 214a06cb, and
+# state-carry_test.sh each measured alone in one run on main at 214a06cb (the
+# latter's row then scaled by its measured after/before ratio for #3022), and
 # coordinate-takeover-load_engine_test.sh at the cost of its skip, which is
 # all it does where CI is unset. With CI set it runs in full, for minutes, and
 # its own-slice row below, not its cost, decides which gate slice runs it;
@@ -74,9 +75,9 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 cost	driver-check_engine_test.sh	527
 cost	alignment_engine_test.sh	433
 cost	coordinate_1_engine_test.sh	271
-cost	state-carry_test.sh	262
 cost	coordinate_2_engine_test.sh	255
 cost	coordinate_3_engine_test.sh	237
+cost	state-carry_test.sh	218
 cost	coordinate_4_engine_test.sh	200
 cost	decision-next_test.sh	196
 cost	deferral-check_test.sh	195
