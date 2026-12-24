@@ -2682,8 +2682,9 @@ states:
     #                     spent and reuses the stored result, so the verdict
     #                     holds at 5 again.
     #   hosted_of_record  the hosted-of-record route (verification-route.sh):
-    #                     settle the timed-out checks on the hosted jobs their
-    #                     map rows declare, run at this head on the pull
+    #                     settle the timed-out checks, and those skipped after
+    #                     an attempt that ran them without passing, on the
+    #                     hosted jobs their map rows declare, run at this head on the pull
     #                     request. Taken only while verification_route (--open)
     #                     exits 0 and route_reason_given finds a reason in
     #                     detail; the reason goes to context as
@@ -6088,7 +6089,10 @@ The first tick after the suite ends reads the verdict:
 - **exit 2**: the result could not be read, or the supervisor stopped before every
   command ran (a memory guard or a person killed it, or it could not run). The state
   holds, and nothing is recorded. A stopped supervisor is not a failure of the change,
-  so don't read it as one: the message on stderr names the result file. To run the
+  so don't read it as one: the message on stderr names the result file. Read that
+  file first. If it already holds a command that failed or timed out, don't move it:
+  moving it leaves no record of that command, and a later attempt that skips it would
+  pass. Commit a fix as a new head, or submit `blocked`. Otherwise, to run the
   suite again, take the host's turn, then move that file aside and tick; the
   launcher starts a fresh run. To
   stop instead, submit `verification_status: blocked` with the reason in `detail`.
@@ -6129,7 +6133,8 @@ hosted-of-record route. What was cut off or never started then rests on the host
 checks alone. Each timed-out record's `progress` names it or says it can't tell, and
 no failure found there doesn't mean nothing failed. A check this attempt skipped, after
 an earlier attempt at this head and merge-base ran it without passing, holds here too:
-the skip shows nothing, so it needs its hosted job, a fix, or a stop. `rerun`, `fix` and `hosted_of_record` are accepted here,
+the skip shows nothing, so it needs its hosted job, a fix, or a stop. When nothing timed
+out in this attempt, a re-run is refused and the gate's message doesn't offer it. `rerun`, `fix` and `hosted_of_record` are accepted here,
 at exit 5; of the three, only `rerun` is also accepted at exit 75, after you've
 archived the attempt yourself (see the end of the first item):
 

@@ -213,11 +213,13 @@ the shared PR is checked at the owning `/execute` session's `pr_finalization`, b
 
 ### Verification settled on hosted CI (the hosted-of-record route)
 
-A run whose local verification timed out, with no check failed, may have taken
+A run whose local verification timed out, or skipped a check that hadn't passed when
+last run at the same head and merge-base, with no check failed, may have taken
 the hosted-of-record route at `verification`'s timed-out hold. It then has the
 koto key `hosted_of_record` for this head. What the local run cut off or never
 started rests on the hosted checks alone, so the Verification part never says the
-timed-out check passed locally. The pull request follows a different rule from the
+check passed locally; for a skipped one it says that the check failed or timed out here,
+was then skipped, and rests on its hosted job. The pull request follows a different rule from the
 first push:
 
 - Open it as a draft, with the body passed by file:

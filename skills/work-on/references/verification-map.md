@@ -883,7 +883,9 @@ change, so the verdict holds at exit 2, unless another command already refuses t
 with 1, 3 or 4.
 
 One limit: moving a stored result aside by hand, instead of letting `run-verification.sh`
-archive it, leaves no line in the ledger, so nothing it held is compared.
+archive it, leaves no line in the ledger, so nothing it held is compared. Before moving a
+stopped supervisor's result, read it: one that already holds a failed or timed-out command
+needs a fix or `blocked`, not a move.
 
 ## Verdicts
 

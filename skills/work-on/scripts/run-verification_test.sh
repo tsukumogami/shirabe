@@ -3563,6 +3563,7 @@ sig_skipped "failed, then skipped" s-skh "pinned 1.7"
 not_a_pass "failed, then skipped"
 expect_rc "failed, then skipped, no hosted job declared" 1
 finding_says "failed, then skipped" verification/command-failed "command sig" "attempt 1"
+err_has "failed, then skipped" "a real fix, committed as a new head, or implementation_status: blocked"
 
 echo "--- which earlier attempt decides"
 # history_case <label> <exit> <outcome>...: the verdict on s-skh's skipped
@@ -3679,6 +3680,8 @@ for odd in '"odd"' null 5 '["passed"]'; do
     not_a_pass "an outcome of $odd"
     expect_rc "an outcome of $odd" 2
     err_has "an outcome of $odd" "command cov"
+    err_has "an outcome of $odd" "a real fix (a new head)"
+    err_has "an outcome of $odd" "verification_status: blocked with the reason in detail"
     [ ! -e "$KOTO_STUB_STORE/s-skh/verification_results.json" ] && pass "an outcome of $odd: nothing was recorded" \
         || fail "an outcome of $odd: the result was recorded"
 done
@@ -3723,6 +3726,27 @@ jq '.commands |= map(if .id == "other" then .outcome = "odd" else . end)' "$(res
 cp "$WORKDIR/skw-odd.json" "$(result_of s-skw)"
 verdict s-skw
 expect_rc "hosted: an unknown outcome beside a timeout with the route open" 2
+
+echo "--- a held skip beside a timeout of this attempt"
+# mixed_case <label> <exit> <map edit>: sig failed in attempt 1 and is skipped
+# now, and cov times out now, under the map that edit makes.
+MIXED=0
+mixed_case() {
+    MIXED=$((MIXED + 1))
+    mkrepo "lcimixed$MIXED" "$(jq -c --argjson h "$HOSTED" "$3" <<<"$SIG_MAP")"
+    root_sessions "s-mix$MIXED"
+    lci_case "s-mix$MIXED" 13 "$SIG_OFF"
+    jq '.commands |= map(if .id == "cov" then .outcome = "timed-out-limit" | .timed_out = true | .exit_status = 143 else . end)' \
+        "$(result_of "s-mix$MIXED")" > "$WORKDIR/mixed.json" && cp "$WORKDIR/mixed.json" "$(result_of "s-mix$MIXED")"
+    write_history "s-mix$MIXED" failed
+    verdict "s-mix$MIXED"
+    expect_rc "$1" "$2"
+}
+mixed_case "both rows declare a hosted job" 5 '.commands.sig.hosted = $h | .commands.cov.hosted = $h'
+finding_says "both rows declare a hosted job" verification/command-failed "command sig" "attempt 1"
+finding_says "both rows declare a hosted job" verification/timed-out "cov"
+mixed_case "only the timed-out row declares one" 1 '.commands.cov.hosted = $h'
+mixed_case "only the held row declares one" 4 '.commands.sig.hosted = $h'
 rm -f "$KOTO_STUB_STORE/sessions.json"
 unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS
 
