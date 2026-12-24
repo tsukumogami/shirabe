@@ -89,6 +89,14 @@ report() { # report <fields-json>: the coordinator ticks wait with a report
     log_to "$S" report_facts wait
 }
 facts() { cat "$KOTO_STORE/context/$S/coord/report.json"; }
+# The two checks that read everything the script wrote to stderr. The other
+# checks on stderr look for their own message, whatever else is there.
+own_err() { cat "$1"; }
+SKIP_MSG="report-facts: alpha's pushed head $SHA_HEAD wasn't kept: no time was left for the write"
+slow_named() { grep -qxF "$SLOW_MSG" "$1"; }
+own_lines() { own_err "$1" | wc -l | tr -d ' '; }
+slow_ok() { slow_named "$1" && [ "$(own_lines "$1")" = 1 ]; }
+skip_ok() { [ "$(own_err "$1")" = "$SKIP_MSG" ]; }
 
 echo "== found =="
 report '{"event":"report","unit":"alpha"}'
@@ -357,6 +365,7 @@ eq "  ... progress the same" "progress 12 alpha 0" "${OUT% sealed:*} $(holdings_
 # one. A case that reaches its slow call after other reads, which a loaded host
 # can take 3 s over, gets LATE_DEADLINE (shirabe#1705, shirabe#1872).
 MARGIN=5 FIRST_DEADLINE=3 LATE_DEADLINE=10
+SLOW_MSG="report-facts: alpha's pushed head $SHA_HEAD wasn't kept: the write took longer than the $LATE_DEADLINE s the action allows; it's tried again on the holding's next visit"
 seed
 BEFORE=$(cat "$KOTO_STORE/context/$S/record/holdings")
 rm -f "$KOTO_STORE/context/$S/coord/report.json"
@@ -379,10 +388,9 @@ bash "$CL" check --session "$S" --state report_facts --sealed "$OUT" --any-visit
 log_to "$S" report_facts wait
 [ -s "$KOTO_STORE/context/$S/coord/report.json" ] && ok "  ... coord/report.json is written" || bad "  ... coord/report.json is written"
 eq "  ... record/holdings is unchanged" "$BEFORE" "$(cat "$KOTO_STORE/context/$S/record/holdings")"
-grep -qF "alpha's pushed head $SHA_HEAD wasn't kept: the write took longer than the $LATE_DEADLINE s the action allows; it's tried again on the holding's next visit" "$T/err" \
-    && ok "  ... and stderr names the head the stopped write didn't keep" \
+slow_named "$T/err" && ok "  ... and stderr names the head the stopped write didn't keep" \
     || bad "  ... and stderr names the head the stopped write didn't keep" "$(cat "$T/err")"
-eq "  ... with nothing else on stderr" 1 "$(wc -l < "$T/err" | tr -d ' ')"
+eq "  ... with nothing else on stderr" 1 "$(own_lines "$T/err")"
 [ -s "$KOTO_STORE/add-delay.pid" ] && ok "  ... the slow write started" || bad "  ... the slow write started" "no pid recorded"
 slow_running && bad "  ... no write is left running" "pid $(cat "$KOTO_STORE/add-delay.pid")" || ok "  ... no write is left running"
 report '{"event":"report","unit":"alpha"}'
@@ -452,9 +460,33 @@ for try in 1 2 3; do
 done
 eq "no time left for the write: the same verdict and exit code" "holding 12 alpha 0" "${OUT% sealed:*} $RC"
 eq "  ... no write tried and no head kept" "0 none" "$(holdings_adds) $(kept alpha)"
-eq "  ... and stderr names the head" "report-facts: alpha's pushed head $SHA_HEAD wasn't kept: no time was left for the write" "$(cat "$T/err")"
+eq "  ... and stderr names the head" "$SKIP_MSG" "$(own_err "$T/err")"
 REPORT_FACTS_DEADLINE=soon report '{"event":"report","unit":"alpha"}'
 eq "a deadline that isn't whole seconds is a usage error" 64 "$RC"
+
+echo "== a line of bash's own on stderr (shirabe#2587) =="
+# The line as a loaded macOS runner printed it, and as bash prints it for a
+# script run by its path. Each check has to pass with it there, and still fail
+# on what the script itself got wrong.
+BASH_LINE="report-facts.sh: child setpgid (85741 to 85741): Operation not permitted"
+with_bash_line() { # with_bash_line <check> <label> <the script's message>
+    fed passes "$1" "$2: bash's line before the message" "$BASH_LINE" "$3"
+    fed passes "$1" "$2: bash's line after the message" "$3" "$BASH_LINE"
+    fed passes "$1" "$2: bash's line with the script's path" "$HERE/$BASH_LINE" "$3"
+    fed fails "$1" "$2: a second message of the script's" "$BASH_LINE" "$3" "report-facts: something else"
+    fed fails "$1" "$2: another message in its place" "$BASH_LINE" "report-facts: something else"
+    fed fails "$1" "$2: no message" "$BASH_LINE"
+    fed fails "$1" "$2: a line only close to bash's" "$3" "report-facts.sh: child setpgid (85741 to 85742): Operation not permitted"
+}
+fed() { # fed <passes|fails> <check> <label> <stderr line...>
+    local want=$1 check=$2 label=$3 got=fails
+    shift 3
+    printf '%s\n' "$@" > "$T/fed"
+    "$check" "$T/fed" && got=passes
+    [ "$got" = "$want" ] && ok "$label: $want" || bad "$label: $want" "$(cat "$T/fed")"
+}
+with_bash_line slow_ok "a slow write" "$SLOW_MSG"
+with_bash_line skip_ok "no time left for the write" "$SKIP_MSG"
 
 echo "== the reads and the coord/report.json add bounded by the deadline (shirabe#1531) =="
 # Every backend call before the verdict is stopped at the deadline, so the
