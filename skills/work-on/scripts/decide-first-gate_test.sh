@@ -969,6 +969,7 @@ KOTO_ANCHOR=anchor-stepper open anp.ag2 --parent anp
 defers anp.ag2
 answers anchor-own anp.ag2 "$Q"
 judged "such a step answered by the anchor that holds its parent run" 1 anp.ag2 anchor-own
+finding_says "such a step answered by the anchor that holds its parent run" "for a step, its parent run's"
 
 # A run continued in the same agent session, resumed on the answer.
 KOTO_ANCHOR=anchor-heir open anr
@@ -1175,6 +1176,22 @@ for how in correct adopt; do
     defers "$how.up"
     passed_up anchor-boss anchor-top "$how.up"
     judged "a worker's first dispatcher, above the new one ($how)" 0 "$how.up" anchor-top
+    KOTO_ANCHOR="anchor-$how" open "$how.run"
+    KOTO_ANCHOR="anchor-$how" open "$how.run.step" --parent "$how.run"
+    defers "$how.run.step"
+    answers anchor-boss "$how.run.step" "$Q"
+    judged "a step of such a worker's run, the new dispatcher ($how)" 0 "$how.run.step" anchor-boss
+    KOTO_ANCHOR="anchor-$how" open "$how.old"
+    defers "$how.old"
+    answers anchor-boss "$how.old" "$Q"
+    KOTO_ANCHOR=anchor-heir open "$how.next" --continues "$how.old" --supersede
+    origin_is "$how.next" anchor-boss anchor
+    prints "such a worker's run handed over after its question, the new dispatcher ($how)" "$how.next" "$Q" "anchor-boss:$ANS"
+    KOTO_ANCHOR="anchor-$how" open "$how.past"
+    KOTO_ANCHOR=anchor-heir open "$how.heir" --continues "$how.past" --supersede
+    defers "$how.heir"
+    answers anchor-boss "$how.heir" "$Q"
+    judged "such a worker's run handed over before its question, the new dispatcher ($how)" 0 "$how.heir" anchor-boss
     anchor "$how-aside" --dispatched-by anchor-rival
     changed "$how" "anchor-$how-aside" anchor-rival anchor-boss
     KOTO_ANCHOR="anchor-$how-aside" open "$how.aside"

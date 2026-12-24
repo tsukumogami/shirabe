@@ -110,7 +110,8 @@
 #     gives it no time, and it says who started the session. A
 #     session that continues another keeps the ties that one had. Every
 #     session of the lineage newer than the raiser names that dispatcher, one
-#     the raiser was tied to by then as well, or none.
+#     the raiser was tied to by then as well (koto can name one coordinator
+#     two ways, by its workflow and by its anchor), or none.
 # and a deciding attempt in this session cites that answer. 1 otherwise, with
 # a finding; 2 when the record cannot be read.
 #
@@ -156,7 +157,7 @@ LAP_CAP=3
 
 # Who can still answer, for a refusal: koto passes a replaced coordinator's open
 # questions to its successor, whose answer doesn't count.
-WHO="a verified person can answer it then, or the run's dispatcher as koto records it, but not a session that took that dispatcher over"
+WHO="a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's), but not a session that took that dispatcher over"
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 ROOT_SELF=$(cd "$SELF_DIR/../../.." && pwd -P) || exit 2
