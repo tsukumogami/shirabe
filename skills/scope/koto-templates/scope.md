@@ -2767,8 +2767,8 @@ pass it; dropping it here discards the roadmap the chain was told to consume.
 
 The whole invocation is `/brief {{TOPIC}}`, or
 `/brief {{TOPIC}} --upstream <that path>` when there is a roadmap. The path
-comes straight after `--upstream`, as one argument, and the invocation has no
-`--`: `/brief` rejects the flag when the next token starts with `--`.
+comes straight after `--upstream`, quoted as one argument, and the invocation
+has no `--`: `/brief` rejects the flag when the next token starts with `--`.
 
 The `brief_complete` gate runs after the child returns and before the artifact
 is committed, so its result is independent of git state and a failed gate never
@@ -3022,8 +3022,9 @@ The whole invocation depends on this run's intent, described below:
   without `--upstream <that path>` when there is no roadmap, and without the
   coordination flag when there is none to forward.
 
-The roadmap's path comes straight after `--upstream`, as one argument: `/plan`
-takes the next token as the path, so a `--` there leaves the flag without one.
+The roadmap's path comes straight after `--upstream`, quoted as one argument:
+`/plan` takes the next token as the path, so a `--` there leaves the flag
+without one.
 In the form that has a `--`, only the artifact path follows it.
 
 **Forward the run's intent and the caller's coordination flag.** This run's

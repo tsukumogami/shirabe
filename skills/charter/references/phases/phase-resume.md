@@ -779,7 +779,7 @@ discipline. The recorded value is canonicalized to an absolute
 path, rejected if it resolves outside the working tree, and quoted
 and passed after `--` in any command the ladder emits (`git
 ls-files -- <path>`). In the `/strategy` invocation it feeds, it
-comes straight after `--upstream`, as one argument, with no `--`. A
+comes straight after `--upstream`, quoted as one argument, with no `--`. A
 session key is data that an edit can change between sessions, so
 the value read back is treated as untrusted input exactly as the
 flag's original value was.
