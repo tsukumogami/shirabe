@@ -667,11 +667,9 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
     let before = text[..start].rsplit(separates).next().unwrap_or("");
     let rest = &text[end..];
     let after = rest.split(separates).next().unwrap_or("");
-    // A `*` is emphasis only with another on the far side of the name, though
-    // not always against it, as in `**close app**`. Alone, it's a pattern's.
-    let paired = text[..start].contains('*') && rest.contains('*');
-    let opens = |c: char| OPENS.contains(c) || (c == '*' && paired);
-    let closes = |c: char| CLOSES.contains(c) || (c == '*' && paired);
+    let emphasised = in_emphasis(text, start, end);
+    let opens = |c: char| OPENS.contains(c) || (c == '*' && emphasised);
+    let closes = |c: char| CLOSES.contains(c) || (c == '*' && emphasised);
     // `app's` and `**app**'s.` are still the unit's name.
     let after = after.trim_end_matches(closes);
     let after = after
@@ -681,6 +679,48 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
     before.chars().all(opens)
         && after.chars().all(closes)
         && !splits_a_number(&text[..start], name, rest)
+        && !in_a_words_brackets(&text[..start])
+}
+
+/// Whether `text[start..end]` is inside `*` emphasis, as in `**close app**`:
+/// the nearest `*` before it opens one and the nearest after it closes one. A
+/// pattern's `*`, as in `app*` or `*.md`, does neither for what follows it.
+fn in_emphasis(text: &str, start: usize, end: usize) -> bool {
+    let word = |c: char| c.is_alphanumeric() || LINKED.contains(c);
+    let opens = {
+        let upto = text[..start].rfind('*').map(|i| i + 1);
+        upto.is_some_and(|i| {
+            let before = text[..i].trim_end_matches('*');
+            !before.ends_with(char::is_alphanumeric)
+                && text[i..].starts_with(|c| word(c) || OPENS.contains(c) || c == '#')
+        })
+    };
+    let closes = text[end..].find('*').is_some_and(|i| {
+        let i = end + i;
+        text[..i].ends_with(|c| word(c) || CLOSES.contains(c))
+            && !text[i..]
+                .trim_start_matches('*')
+                .starts_with(char::is_alphanumeric)
+    });
+    opens && closes
+}
+
+/// Whether `before` leaves open a bracket that touches a word, so what follows
+/// is part of that word, as in `feat(lib,app)` or `src/{lib,app}`.
+fn in_a_words_brackets(before: &str) -> bool {
+    let mut open = Vec::new();
+    let mut last = ' ';
+    for c in before.chars() {
+        match c {
+            '(' | '[' | '{' => open.push(joins_word(last) || last == '/'),
+            ')' | ']' | '}' => {
+                open.pop();
+            }
+            _ => {}
+        }
+        last = c;
+    }
+    open.contains(&true)
 }
 
 /// Whether a comma beside `name` is one inside a number, as in `71,000`.
