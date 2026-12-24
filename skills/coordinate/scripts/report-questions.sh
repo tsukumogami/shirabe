@@ -89,10 +89,10 @@
 #
 # On every other run the questions koto lists as open at this session and
 # raised by the reporting worker (see "questions held by identity" below) are
-# items whatever the text says, and stand first in the list. The exceptions
-# are a re-sent escalation and a withdrawal that matches no entry, each `none`
-# at once: a question koto lists then stays open there, and in wait-target.sh's
-# `unentered`. A text line naming a question identity
+# items whatever the text says, and stand first in the list. A run that ends
+# before it stores a list, on a re-sent escalation's `none` for one, opens none
+# of them: they stay open in koto, and in wait-target.sh's `unentered`. A text
+# line naming a question identity
 # (`<session>/<decision id>`, state-schema.jq's re_identity, standing as a
 # word of its own, so a link to a CI run is not one) opens nothing. Every line
 # left out that way is counted: the verdict ends `dropped:<n>` when n > 0.

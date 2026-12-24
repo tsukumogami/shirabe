@@ -14,7 +14,9 @@ version: "1.0"
 # describes (pick_facts writes two: the facts and the decider's slice of them);
 # directives, deciders and the progress table read them, and no gate reads a
 # check's detail key except as a decider input (pick_slice_input,
-# report_input) or the facts a decider's slice is cut from (pick_input). The
+# report_input), as the facts a decider's slice is cut from (pick_input), or
+# to print why a tick is held (coord/record_confirm.json, which
+# record_verdict and verified_confirm_verdict print and don't route on). The
 # dispatch path's keys, listed after these, are different: some are read by
 # its gates, each named there with what backs it.
 #   coord/record_find.json      record_find: the verdict, the record's
@@ -1549,7 +1551,8 @@ states:
       # questions that slow a run is cut off, and three such runs end in the
       # `unread` decision. When this number changes, change AT_MOST and the
       # header's 300 and 310 in report-questions.sh, the 300, 310 and 330000 in
-      # the state's directive, and the design's 300.
+      # the state's directive, the design's 300, the 330000 in evals.json, and
+      # the 300 and 330000 in report-questions-slow_engine_test.sh.
       background: true
       timeout_secs: 300
       fallback: >-
@@ -5062,9 +5065,9 @@ report's text asks. The questions themselves stay open in koto. When the text
 is over the cap below, that run opens no decision: the report goes back to its
 worker, and the worker's next report reads koto's questions again. Nor does it
 open one for a report with a holding that carries a line only a coordinator
-sends (an escalation's, a withdrawal's, an answer's or a digest), whoever sent
-it, since that run can't check it: that report goes to `surface` as
-`unreadable`, so read koto's open questions by hand there.
+sends (an escalation's first line, its answer line or its digest, or a
+withdrawal's), whoever sent it, since that run can't check it: that report goes
+to `surface` as `unreadable`, so read koto's open questions by hand there.
 
 More than ten questions in the text, or a worker's question over 400
 characters, sends the report back to its worker to record and raise them as
