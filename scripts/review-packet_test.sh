@@ -1014,6 +1014,56 @@ grep -qF 'This review is of head <head>' <<<"$PREAMBLE_FLAT" \
     && pass "the seat preamble: check the head: line and stop on a mismatch" \
     || fail "the seat preamble has no head check: $PREAMBLE"
 
+# The preamble's command for running koto as a test, run as written, and its
+# form for koto's own repository. <command> becomes a stand-in koto that
+# prints the KOTO_* and CLAUDE_CODE_SESSION_ID variables it was given, and
+# koto's own script a stand-in that removes KOTO_SESSIONS_BASE, as the real
+# one does. Everything inherited here is a dummy.
+KOTO_CMD=$(awk '/^  t=\$\(mktemp -d\)$/ { on = 1 } on; on && /<command>/ { exit }' <<<"$PREAMBLE")
+# The form for koto's repository: the script in place of everything before
+# KOTO_SESSION_BACKEND=local.
+KOTO_REPO_CMD="t=\$(mktemp -d)
+scripts/without-session-env.sh env KOTO_SESSION_BACKEND=local${KOTO_CMD#*KOTO_SESSION_BACKEND=local}"
+ISO=$(mktemp -d) || exit 1
+mkdir -p "$ISO/scripts" "$ISO/bin"
+cat > "$ISO/koto-env" <<'EOF'
+#!/usr/bin/env bash
+env | grep -E '^(KOTO_|CLAUDE_CODE_SESSION_ID)' | LC_ALL=C sort
+EOF
+cat > "$ISO/scripts/without-session-env.sh" <<'EOF'
+#!/usr/bin/env bash
+exec env $(env | sed -n 's/^\(KOTO_[A-Za-z0-9_]*\)=.*/-u \1/p') -u CLAUDE_CODE_SESSION_ID "$@"
+EOF
+# BSD mktemp ignores TMPDIR, so the folder the command makes is pinned here.
+printf '#!/usr/bin/env bash\necho /stand-in/tmp\n' > "$ISO/bin/mktemp"
+chmod +x "$ISO/koto-env" "$ISO/scripts/without-session-env.sh" "$ISO/bin/mktemp"
+iso_run() { # iso_run <command text>: the variables the stand-in koto saw
+    (cd "$ISO" && env $(env | sed -n 's/^\(KOTO_[A-Za-z0-9_]*\)=.*/-u \1/p') \
+        KOTO_SESSION_BACKEND=cloud KOTO_SESSION_CLOUD_BUCKET=x KOTO_SESSION_MADE_UP=x \
+        KOTO_SESSIONS_BASE=/stand-in/caller KOTO_ANCHOR=x KOTO_DISPATCHER_ANCHOR=x \
+        KOTO_AUTHORITY=x KOTO_WORKFLOWS_DIR=x KOTO_TICK_SESSION=x KOTO_WORKFLOWS_HOST_SESSION=x \
+        KOTO_DECIDER=x KOTO_DECIDER_API_KEY=x KOTO_DECIDER_ENDPOINT=x CLAUDE_CODE_SESSION_ID=x \
+        PATH="$ISO/bin:$PATH" bash -c "${1/<command>/./koto-env}")
+}
+WANT='KOTO_HOME=/stand-in/tmp/home
+KOTO_SESSIONS_BASE=/stand-in/tmp/sessions
+KOTO_SESSION_BACKEND=local'
+got=$(iso_run "$KOTO_CMD")
+[ "$got" = "$WANT" ] \
+    && pass "the seat preamble: its koto command drops every inherited setting and uses temporary folders" \
+    || fail "the seat preamble's koto command left: $got"
+got=$(iso_run "$KOTO_REPO_CMD")
+[ "$got" = "$WANT" ] \
+    && pass "the seat preamble: its command for koto's repository sets the folders after the script" \
+    || fail "the seat preamble's command for koto's repository left: $got"
+rm -rf "$ISO"
+grep -qF "temporary HOME or KOTO_HOME alone isn't enough" <<<"$PREAMBLE_FLAT" \
+    && grep -qF '`scripts/without-session-env.sh env` replaces everything before KOTO_SESSION_BACKEND=local' <<<"$PREAMBLE_FLAT" \
+    && grep -qF "Never print these variables' values" <<<"$PREAMBLE_FLAT" \
+    && grep -qF 'stop, remove nothing, and say so at once' <<<"$PREAMBLE_FLAT" \
+    && pass "the seat preamble: a home isn't enough, no values, and what to do on a miss" \
+    || fail "the seat preamble lost part of its koto rule: $PREAMBLE"
+
 # Each /work-on panel can mark a seat recheck, so each panel's commissioning
 # line also gives the recheck packet command, under the panel name
 # panel-scope.sh uses for that panel.
