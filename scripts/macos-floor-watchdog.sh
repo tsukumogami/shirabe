@@ -48,7 +48,33 @@
 # re-running, dispatching or touching an issue; the pull request check runs
 # it that way.
 #
-# Usage: scripts/macos-floor-watchdog.sh
+# With --push-failures it does something else, and none of the above: it keeps
+# one issue, "CI: a macOS job failed on main", of the macOS jobs that failed in
+# a push run on main and haven't passed since. main-job-watch.yml reports a
+# failed Linux job early and stops without waiting for the macOS jobs, so one
+# that fails after that would be a red run nobody is told about
+# (shirabe#3124). The workflow runs it as a step of its own:
+#
+#   - It lists main's push runs of the last PUSH_HOURS hours that ended
+#     failure or cancelled, and reads the jobs of each run attempt it hasn't
+#     recorded yet. A run is read once it has ended, not while it runs.
+#   - A macOS job failed when it ended failure on a runner, or hit its time
+#     limit. GitHub ends a job that hit its limit as cancelled, and so its
+#     run; only the job's annotation, "The job has exceeded the maximum
+#     execution time", tells it from a job someone cancelled. Any other
+#     cancelled job, and a job that never got a runner, is not a failure: it
+#     is named apart from them and never opens the issue.
+#   - The issue has one entry per workflow and job, for its latest failure:
+#     commit, workflow, job and link. A new failure files the issue or
+#     comments on the open one.
+#   - An entry comes off when the job passed on a re-run of that run, or in a
+#     push run of the same workflow at a newer commit. Age alone never takes
+#     one off. The issue is closed when no entry is left.
+#   - What it recorded is one JSON comment in the issue's body. Only issues
+#     github-actions[bot] opened are read, and a closed one's record still
+#     counts, so a failure isn't filed again after someone closes the issue.
+#
+# Usage: scripts/macos-floor-watchdog.sh [--push-failures]
 #
 # Environment:
 #   GITHUB_REPOSITORY   owner/repo (the runner sets it)
@@ -58,6 +84,8 @@
 #   STALE_HOURS         hours since the last completed run before a day
 #                       counts as missed; default 36 (a day, plus the latest
 #                       start seen from GitHub's scheduler, plus the run)
+#   PUSH_HOURS          --push-failures: how far back a push run may have
+#                       been created and still be found; default 48
 #   WATCHDOG_DRY_RUN    1 to decide and print without writing; default 0
 #   WATCHDOG_NOW        the current time in epoch seconds (the tests)
 #
@@ -65,7 +93,9 @@
 # this script.
 #
 # Exit codes:
-#   0 -- the floor is current, or the gap was flagged
+#   0 -- the floor is current, or the gap was flagged; with --push-failures,
+#        the issue is up to date. A run whose jobs can't be read is a warning,
+#        and the next pass reads it again
 #   1 -- an API call failed, a failure run's verdict among them; a refused
 #        re-run is not one
 #   2 -- the environment is incomplete
@@ -82,11 +112,23 @@ FLOOR_WORKFLOW=macos-floor.yml
 FLOOR_TITLE="macOS floor on main"
 MISSING_TITLE="CI: the macOS floor run is missing"
 STALE_HOURS=${STALE_HOURS:-36}
+PUSH_TITLE="CI: a macOS job failed on main"
+PUSH_HOURS=${PUSH_HOURS:-48}
+# How many of a workflow's newest completed runs are read, each pass, for a
+# pass of a job that has an entry.
+PUSH_NEWER_RUNS=5
 DRY_RUN=${WATCHDOG_DRY_RUN:-0}
 NOW=${WATCHDOG_NOW:-$(date -u +%s)}
 
+MODE=floor
+case "$#:${1:-}" in
+    0:) ;;
+    1:--push-failures) MODE=push ;;
+    *) die "usage: macos-floor-watchdog.sh [--push-failures]" ;;
+esac
 [ -n "${GITHUB_REPOSITORY:-}" ] || die "GITHUB_REPOSITORY is not set"
 case "$STALE_HOURS" in ''|*[!0-9]*) die "STALE_HOURS is not a number: $STALE_HOURS" ;; esac
+case "$PUSH_HOURS" in ''|*[!0-9]*) die "PUSH_HOURS is not a number: $PUSH_HOURS" ;; esac
 case "$NOW" in ''|*[!0-9]*) die "WATCHDOG_NOW is not a number: $NOW" ;; esac
 case "$DRY_RUN" in 0|1) ;; *) die "WATCHDOG_DRY_RUN is not 0 or 1: $DRY_RUN" ;; esac
 command -v gh >/dev/null 2>&1 || die "gh is required"
@@ -100,6 +142,224 @@ trap 'rm -rf "$T"' EXIT
 
 R=$GITHUB_REPOSITORY
 SERVER=${GITHUB_SERVER_URL:-https://github.com}
+
+# --- --push-failures ---------------------------------------------------------
+
+# macos_jobs <run id>: the run's macOS jobs, each at its latest attempt, one
+# JSON object a line in $T/macos-<run id>. A run is read once a pass.
+# filter=all with the highest attempt kept, since GitHub answers filter=latest
+# with HTTP 502 often.
+macos_jobs() {
+    [ -f "$T/macos-$1" ] && return 0
+    gh api --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
+        --jq '.jobs[]' >"$T/run-jobs" || return 1
+    jq -c -s 'group_by(.name)[] | max_by(.run_attempt // 1)
+              | select(any(.labels[]?; ascii_downcase | startswith("macos")))
+              | {id, name, conclusion, runner: (.runner_name // ""), url: .html_url}' \
+        "$T/run-jobs" >"$T/macos-$1.part" && mv "$T/macos-$1.part" "$T/macos-$1"
+}
+
+# judge_run <run id>: the run's macOS jobs that failed, in $T/judged as
+# {name, url, how}, and the ones that ended without a result, in $T/no-result
+# as {name, url}. A cancelled job costs one more read, for its annotations.
+judge_run() {
+    local job
+    : >"$T/judged"
+    : >"$T/no-result"
+    macos_jobs "$1" || return 1
+    while IFS= read -r job; do
+        case "$(jq -r '"\(.conclusion):\(if .runner == "" then "none" else "ran" end)"' <<<"$job")" in
+            failure:ran) jq -c '{name, url, how: "failed"}' <<<"$job" >>"$T/judged" ;;
+            timed_out:*) jq -c '{name, url, how: "hit its time limit"}' <<<"$job" >>"$T/judged" ;;
+            cancelled:ran)
+                gh api --paginate -X GET "repos/$R/check-runs/$(jq -r .id <<<"$job")/annotations" \
+                    -f per_page=100 --jq '.[].message' >"$T/notes" || return 1
+                if grep -qF "exceeded the maximum execution time" "$T/notes"; then
+                    jq -c '{name, url, how: "hit its time limit"}' <<<"$job" >>"$T/judged"
+                else
+                    jq -c '{name, url}' <<<"$job" >>"$T/no-result"
+                fi ;;
+            cancelled:none|failure:none) jq -c '{name, url}' <<<"$job" >>"$T/no-result" ;;
+        esac
+    done <"$T/macos-$1"
+}
+
+# entry_lines: a Markdown line for each entry in the JSON array on stdin.
+entry_lines() {
+    jq -r --arg repo "$SERVER/$R" '.[]
+        | "- `\(.workflow)` / `\(.job)` [\(.how)](\(.url)) at commit [`\(.sha[0:9])`](\($repo)/commit/\(.sha)), attempt \(.attempt)"'
+}
+
+# clear_passed <workflow id>: drop from $T/open the workflow's entries whose
+# job has passed since, and add each to $T/cleared. An entry this pass added
+# is left for the next one, so every failure is reported. The runs are the
+# workflow's push runs on main from the oldest entry's on: a re-run is the
+# entry's own run at a later attempt, and a newer commit's run was created
+# later.
+clear_passed() {
+    local wid=$1 oldest id
+    oldest=$(jq -r --argjson w "$wid" '[.[] | select(.wid == $w) | .created] | min' "$T/open")
+    if ! gh api --paginate -X GET "repos/$R/actions/workflows/$wid/runs" -f branch=main -f event=push \
+            -f created=">=$oldest" -f per_page=100 \
+            --jq '.workflow_runs[] | {id, attempt: (.run_attempt // 1), status, conclusion, created: .created_at, sha: .head_sha}' \
+            >"$T/since"; then
+        echo "::warning::could not list the runs of workflow $wid; its entries stay as they are"
+        return 0
+    fi
+    jq -r -s --argjson w "$wid" --argjson n "$PUSH_NEWER_RUNS" --slurpfile open "$T/open" '
+        ([$open[0][] | select(.wid == $w)]) as $e
+        | [.[] | select(.status == "completed" and .conclusion != "skipped")] | sort_by(.created) | reverse
+        | ([.[] | . as $r | select(any($e[]; .run == $r.id and .attempt < $r.attempt))]
+           + [.[] | . as $r | select(any($e[]; .created < $r.created))][0:$n])
+        | reduce .[].id as $i ([]; if index($i) then . else . + [$i] end) | .[]' "$T/since" >"$T/candidates" \
+        || fail "could not read the runs of workflow $wid"
+    while IFS= read -r id; do
+        if ! macos_jobs "$id" </dev/null; then
+            echo "::warning::could not read the jobs of run $id; the next pass reads them again"
+            continue
+        fi
+        jq -c -n --argjson w "$wid" --argjson id "$id" --slurpfile open "$T/open" --slurpfile since "$T/since" \
+            --slurpfile jobs "$T/macos-$id" '
+            ([$since[] | select(.id == $id)][0]) as $r
+            | [$jobs[] | select(.conclusion == "success") | .name] as $passed
+            | $open[0] | map(. as $e | . + {by: (
+                if $e.fresh or $e.wid != $w or ($passed | index($e.job)) == null then null
+                elif $e.run == $r.id and $e.attempt < $r.attempt then "a re-run"
+                elif $e.created < $r.created then "commit `\($r.sha[0:9])`"
+                else null end)})
+            | {open: map(select(.by == null) | del(.by)), cleared: map(select(.by != null))}' >"$T/split" \
+            || fail "could not read the jobs of run $id"
+        jq -r '.cleared[] | "- `\(.workflow)` / `\(.job)` passed on \(.by)"' "$T/split" >>"$T/cleared"
+        jq -c '.open' "$T/split" >"$T/open"
+        jq -e --argjson w "$wid" 'any(.[]; .wid == $w and (.fresh | not))' "$T/open" >/dev/null || break
+    done <"$T/candidates"
+}
+
+push_failures() {
+    local since conclusion run key wid number created
+    since=$(jq -n -r --argjson s $((NOW - PUSH_HOURS * 3600)) '$s | todate')
+    : >"$T/ended"
+    for conclusion in failure cancelled; do
+        gh api --paginate -X GET "repos/$R/actions/runs" -f branch=main -f event=push \
+            -f status="$conclusion" -f created=">=$since" -f per_page=100 \
+            --jq '.workflow_runs[] | {run: .id, attempt: (.run_attempt // 1), sha: .head_sha, wid: .workflow_id, workflow: .name, created: .created_at}' \
+            >>"$T/ended" || fail "could not list main's push runs that ended $conclusion"
+    done
+    # The bot has opened a handful of issues, so the hundred updated last hold
+    # the open one and every closed one with a record that still matters.
+    gh api -X GET "repos/$R/issues" -f creator='github-actions[bot]' -f state=all -f sort=updated -f per_page=100 \
+        --jq '.[] | select(.pull_request == null) | {number, title, state, body}' >"$T/bot-issues" \
+        || fail "could not list the issues github-actions[bot] opened"
+    # seen: each run attempt already judged. open: the open issue's entries.
+    jq -c -s --arg t "$PUSH_TITLE" '
+        def record: ((.body // "") | try (capture("<!-- macos-push-failures: (?<r>\\{.*\\}) -->").r | fromjson) catch null) // {};
+        [.[] | select(.title == $t)] as $i
+        | ([$i[] | select(.state == "open")] | min_by(.number)) as $o
+        | {number: $o.number, seen: ([$i[] | record.seen // [] | .[]] | unique), open: (if $o then ($o | record.open // []) else [] end)}' \
+        "$T/bot-issues" >"$T/before" || fail "could not read the issues github-actions[bot] opened"
+    number=$(jq -r '.number // empty' "$T/before")
+    jq -c '.open' "$T/before" >"$T/open"
+    jq -r '.seen[]' "$T/before" >"$T/seen"
+
+    : >"$T/apart"
+    : >"$T/cleared"
+    echo '[]' >"$T/new"
+    while IFS= read -r run; do
+        key=$(jq -r '"\(.run):\(.attempt)"' <<<"$run")
+        grep -qxF -- "$key" "$T/seen" && continue
+        if ! judge_run "${key%:*}" </dev/null; then
+            echo "::warning::could not read the jobs of run ${key%:*}; the next pass reads them again"
+            continue
+        fi
+        echo "$key" >>"$T/seen"
+        jq -r --arg w "$(jq -r .workflow <<<"$run")" '"- `\($w)` / `\(.name)`: \(.url)"' "$T/no-result" >>"$T/apart"
+        jq -c --argjson r "$run" --slurpfile j "$T/judged" \
+            '. + [$j[] | $r + {job: .name, url, how, fresh: true}]' "$T/new" >"$T/new.next" \
+            && mv "$T/new.next" "$T/new" || fail "could not record run ${key%:*}"
+    done < <(jq -c . "$T/ended")
+
+    # One entry per workflow and job, the failure at the newest commit; of one
+    # run, the later attempt.
+    jq -c --slurpfile new "$T/new" '. + $new[0] | group_by([.wid, .job]) | map(max_by([.created, .run, .attempt]))' \
+        "$T/open" >"$T/open.next" && mv "$T/open.next" "$T/open" || fail "could not merge the entries"
+    for wid in $(jq -r 'map(select(.fresh | not) | .wid) | unique | .[]' "$T/open"); do
+        clear_passed "$wid"
+    done
+
+    # A run older than the window can't be listed again, so its key goes.
+    jq -c --slurpfile ended "$T/ended" --rawfile seen "$T/seen" '
+        {seen: ([$ended[] | "\(.run):\(.attempt)"] as $e | $seen | split("\n") | map(select(. as $k | $e | index($k))) | unique),
+         open: map(del(.fresh))}' "$T/open" >"$T/after" || fail "could not write the record"
+
+    jq -c '.[]' "$T/new" | while IFS= read -r run; do echo "New: $(jq -c '[.]' <<<"$run" | entry_lines)"; done
+    [ -s "$T/apart" ] && { echo "Cancelled, or never given a runner; not failures:"; cat "$T/apart"; }
+    [ -s "$T/cleared" ] && { echo "Passed since:"; cat "$T/cleared"; }
+    echo "macOS jobs of main's push runs: $(jq length "$T/new") new failure(s), $(jq '.open | length' "$T/after") open."
+
+    created=$(jq length "$T/new")
+    if [ -z "$number" ] && [ "$created" -eq 0 ]; then return 0; fi
+    {
+        if [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
+            printf 'Every macOS job listed here has passed since.\n\n'
+        else
+            printf 'These macOS jobs failed on a push to `main` and have not passed since:\n\n'
+            jq -c '.open' "$T/after" | entry_lines
+            printf '\nAn entry comes off when its job passes on a re-run, or in a push run of the same workflow at a newer commit. '
+            printf 'Age alone never takes one off. This issue closes itself when no entry is left.\n\n'
+            printf 'Close it by hand if a listed job was renamed or removed: its entry can never pass. '
+            printf 'What is listed now is not reported again, and a new failure opens a new issue.\n\n'
+        fi
+        printf '`macos-floor-watchdog.yml` updates this after each push to `main` and every four hours.\n\n'
+        # > is escaped, so no job name can end the comment.
+        printf '<!-- macos-push-failures: %s -->\n' "$(jq -c . "$T/after" | sed 's/>/\\u003e/g')"
+    } >"$T/body"
+    {
+        if [ "$created" -gt 0 ]; then
+            printf 'macOS jobs that failed on a push to `main`:\n\n'
+            entry_lines <"$T/new"
+        fi
+        if [ -s "$T/apart" ]; then
+            printf '\nCancelled, or never given a runner, and not counted as failures:\n\n'
+            cat "$T/apart"
+        fi
+    } >"$T/comment"
+
+    if [ "$DRY_RUN" = 1 ]; then
+        echo "Dry run: would write ${number:+#$number }\"$PUSH_TITLE\":"
+        cat "$T/body"
+        return 0
+    fi
+    if [ -z "$number" ]; then
+        gh api -X POST "repos/$R/issues" -f title="$PUSH_TITLE" -F body=@"$T/body" --jq '.html_url' \
+            || fail "could not file \"$PUSH_TITLE\""
+        return 0
+    fi
+    # The comment first: if the update after it fails, the next pass comments
+    # again, where the other order would lose the notification.
+    if [ "$created" -gt 0 ]; then
+        gh api -X POST "repos/$R/issues/$number/comments" -F body=@"$T/comment" >/dev/null \
+            || fail "could not comment on #$number"
+    elif [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
+        { cat "$T/cleared"; printf '\nNo entry is left. Closing; a new failure opens a new issue.\n'; } >"$T/comment"
+        gh api -X POST "repos/$R/issues/$number/comments" -F body=@"$T/comment" >/dev/null \
+            || fail "could not comment on #$number"
+        gh api -X PATCH "repos/$R/issues/$number" -F body=@"$T/body" -f state=closed -f state_reason=completed >/dev/null \
+            || fail "could not close #$number"
+        echo "Closed #$number."
+        return 0
+    fi
+    if [ "$(jq -c '{seen, open}' "$T/before")" != "$(jq -c '{seen, open}' "$T/after")" ]; then
+        gh api -X PATCH "repos/$R/issues/$number" -F body=@"$T/body" >/dev/null || fail "could not update #$number"
+        echo "Updated #$number."
+    fi
+}
+
+if [ "$MODE" = push ]; then
+    push_failures
+    exit 0
+fi
+
+# --- The daily floor run -----------------------------------------------------
 
 # The newest 100 floor runs on main: a daily run and the release dispatches
 # are a few a day, so the last completed one is well inside them. A run's

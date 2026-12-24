@@ -14,6 +14,10 @@
 # jobs and attempt to scripts/macos-floor-verdict.sh, which the watchdog runs
 # for real. The last two cases read macos-floor-watchdog.yml back.
 #
+# The --push-failures cases run several passes over one stub directory, each
+# reading the issue the pass before it wrote. One more case at the end reads
+# the workflow's two steps back.
+#
 # Exit codes:
 #   0 -- all cases pass
 #   1 -- one or more cases failed
@@ -46,11 +50,17 @@ printf '%s\n' "$*" >>"$STUB_DIR/calls"
 jqf=""
 body=""
 filter=""
+status=""
+since=""
 prev=""
 for a in "$@"; do
     [ "$prev" = "--jq" ] && jqf=$a
     [ "$prev" = "-f" ] && case "$a" in filter=*) filter=${a#filter=} ;; esac
     case "$a" in body=@*) body=${a#body=@} ;; esac
+    case "$a" in
+        status=*) status=${a#status=} ;;
+        "created=>="*) since=${a#created=>=} ;;
+    esac
     prev=$a
 done
 rid="" # the run a call names, in repos/<owner>/<repo>/actions/runs/<id>[/...]
@@ -82,12 +92,27 @@ case "$*" in
     *"/actions/runs/"*)
         fails run
         jq -n --argjson a "$(cat "$STUB_DIR/attempt-$rid")" '{run_attempt: $a}' | out ;;
+    *"/actions/runs -f "*)
+        # --push-failures: main's push runs by how they ended. $STUB_DIR/push
+        # holds every push run, and the created filter is applied as GitHub's.
+        fails push-list
+        jq -s --arg s "$status" --arg c "$since" \
+            '{workflow_runs: map(select(.conclusion == $s and .created_at >= $c))}' "$STUB_DIR/push" | out ;;
+    *"/check-runs/"*"/annotations"*)
+        fails annotations
+        jid=$*; jid=${jid#*/check-runs/}; jid=${jid%%/*}
+        jq -s '.' "$STUB_DIR/notes-$jid" | out ;;
     *"/actions/workflows/macos-floor.yml/runs"*)
         fails list
         jq -s '{workflow_runs: .}' "$STUB_DIR/runs" | out ;;
     *"/actions/workflows/macos-floor.yml/dispatches"*)
         fails dispatch
         echo dispatched >>"$STUB_DIR/dispatched" ;;
+    *"/actions/workflows/"*"/runs "*)
+        fails workflow-runs
+        wid=$*; wid=${wid#*/actions/workflows/}; wid=${wid%%/*}
+        jq -s --argjson w "$wid" --arg c "$since" \
+            '{workflow_runs: map(select(.workflow_id == $w and .created_at >= $c))}' "$STUB_DIR/push" | out ;;
     *"-X GET repos/"*"/issues "*)
         fails issues
         jq -s '.' "$STUB_DIR/issues" | out ;;
@@ -97,6 +122,11 @@ case "$*" in
     *"/issues/"*"/comments"*)
         fails comments
         jq -s '.' "$STUB_DIR/comments" | out ;;
+    *"-X PATCH repos/"*"/issues/"*" body=@"*)
+        # --push-failures rewrites the issue's body, closing it or not.
+        fails close
+        cat "$body" >"$STUB_DIR/patched"
+        case "$*" in *state=closed*) echo "$*" >>"$STUB_DIR/closed" ;; esac ;;
     *"-X PATCH repos/"*"/issues/"*)
         fails close
         echo "$*" >>"$STUB_DIR/closed" ;;
@@ -788,6 +818,405 @@ else
     fail "failure run, nothing failed or lost (rc=$RC): $OUT"
 fi
 
+# --- --push-failures: the macOS jobs of main's push runs ----------------------
+
+# push <id> <created hours ago> <workflow id> <conclusion> [attempt]: one push
+# run on main as the API lists it, replacing the run of that id. The commit is
+# the id padded to 40 characters. A conclusion of `running` is a run not ended.
+push() {
+    local rec
+    rec=$(jq -n -c --argjson id "$1" --arg at "$(iso "$2")" --argjson w "$3" --arg c "$4" --argjson a "${5:-1}" \
+        '{id: $id, run_attempt: $a, head_sha: ("c" * (40 - ($id | tostring | length)) + ($id | tostring)),
+          workflow_id: $w, name: "Workflow \($w)", created_at: $at,
+          status: (if $c == "running" then "in_progress" else "completed" end),
+          conclusion: (if $c == "running" then null else $c end)}')
+    touch "$CASE/push"
+    jq -c --argjson id "$1" 'select(.id != $id)' "$CASE/push" >"$CASE/push.next"
+    printf '%s\n' "$rec" >>"$CASE/push.next"
+    mv "$CASE/push.next" "$CASE/push"
+}
+
+# job <run id> <name> <conclusion> [linux|norunner|attempt=<n>|note=<text>]...:
+# one job of a run, macOS and on a runner unless told otherwise. Its id is the
+# run's followed by its place in the run, and note= is an annotation on it.
+job() {
+    local run=$1 name=$2 conclusion=$3 label=macos-latest runner="GitHub Actions 3" attempt=1 note="" kv id; shift 3
+    for kv in "$@"; do
+        case "$kv" in
+            linux) label=ubuntu-latest ;;
+            norunner) runner="" ;;
+            attempt=*) attempt=${kv#attempt=} ;;
+            note=*) note=${kv#note=} ;;
+        esac
+    done
+    touch "$CASE/jobs-$run"
+    id="$run$(($(wc -l <"$CASE/jobs-$run") + 1))"
+    jq -n -c --argjson id "$id" --arg n "$name" --arg c "$conclusion" --arg l "$label" --arg r "$runner" \
+        --argjson a "$attempt" --arg run "$run" \
+        '{id: $id, name: $n, conclusion: $c, status: "completed", labels: [$l], runner_name: $r, run_attempt: $a,
+          html_url: "https://github.com/owner/repo/actions/runs/\($run)/job/\($id)"}' >>"$CASE/jobs-$run"
+    : >"$CASE/notes-$id"
+    if [ -n "$note" ]; then jq -n -c --arg m "$note" '{message: $m}' >"$CASE/notes-$id"; fi
+}
+
+pass_over() { # pass_over [VAR=value...]: one --push-failures pass over $CASE
+    rm -f "$CASE/created" "$CASE/commented" "$CASE/patched" "$CASE/closed" "$CASE/calls"
+    RC=0
+    OUT=$(env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo \
+        WATCHDOG_NOW=$NOW "$@" bash "$SCRIPT" --push-failures 2>&1) || RC=$?
+}
+keep() { # keep [open|closed]: the issue the last pass wrote, as the next lists it
+    local f="$CASE/patched"
+    [ -f "$CASE/created" ] && f="$CASE/created"
+    jq -n -c --rawfile b "$f" --arg s "${1:-open}" \
+        '{number: 50, title: "CI: a macOS job failed on main", state: $s, body: $b}' >"$CASE/issues"
+}
+entries() { # entries <file>: how many entries the issue text lists
+    grep -c '^- ' "$CASE/$1"
+}
+quiet() { none created commented patched closed; }
+
+TIMED_OUT="note=The job has exceeded the maximum execution time of 40m0s"
+CANCELLED="note=The run was canceled by @someone."
+
+fresh
+push 101 5 7 failure
+job 101 linux-suite success linux
+job 101 "suite (macos-latest)" failure
+pass_over
+if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 1 ] \
+    && grep -qF '`Workflow 7` / `suite (macos-latest)` [failed](https://github.com/owner/repo/actions/runs/101/job/1012)' "$CASE/created" \
+    && grep -qF "https://github.com/owner/repo/commit/$(printf 'c%.0s' $(seq 37))101)" "$CASE/created"; then
+    pass "push failures: a macOS job that failed after every Linux job passed files the issue, with commit, workflow, job and link"
+else
+    fail "push failures, late failure (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 only-macos failure
+pass_over
+if [ "$RC" -eq 0 ] && did created && grep -qF '`Workflow 7` / `only-macos`' "$CASE/created"; then
+    pass "push failures: a workflow with only macOS jobs is reported the same way"
+else
+    fail "push failures, macOS-only workflow (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 linux-suite failure linux
+job 101 "suite (macos-latest)" success
+pass_over
+if [ "$RC" -eq 0 ] && quiet && has "0 new failure(s), 0 open"; then
+    pass "push failures: a failed Linux job is left to main-job-watch"
+else
+    fail "push failures, Linux failure (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 suite failure
+pass_over
+keep
+pass_over
+if [ "$RC" -eq 0 ] && quiet && has "0 new failure(s), 1 open" && ! grep -q "/actions/runs/101/jobs" "$CASE/calls"; then
+    pass "push failures: the next pass neither reports a recorded failure again nor reads its jobs again"
+else
+    fail "push failures, reported once (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 suite failure
+job 101 other failure
+pass_over
+keep
+push 101 5 7 failure 2
+job 101 suite success attempt=2
+job 101 other failure attempt=2
+pass_over
+if [ "$RC" -eq 0 ] && did patched && none closed && [ "$(entries patched)" = 1 ] \
+    && grep -qF '/ `other` [failed]' "$CASE/patched" && grep -qF "attempt 2" "$CASE/patched" \
+    && has '`suite` passed on a re-run'; then
+    pass "push failures: a job a re-run turned green comes off, and one that failed again stays"
+else
+    fail "push failures, partial re-run (rc=$RC): $OUT"
+fi
+keep
+push 101 5 7 success 3
+job 101 other success attempt=3
+pass_over
+if [ "$RC" -eq 0 ] && did closed && did commented && [ "$(entries patched)" = 0 ]; then
+    pass "push failures: the issue closes once a re-run has turned every job green"
+else
+    fail "push failures, re-run passes (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 suite failure
+pass_over
+keep
+push 101 5 7 running 2
+pass_over
+if [ "$RC" -eq 0 ] && none created commented closed && has "0 new failure(s), 1 open"; then
+    pass "push failures: an entry stays while its re-run is still going"
+else
+    fail "push failures, re-run going (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 suite failure
+pass_over
+keep
+push 102 6 7 success
+job 102 suite success
+pass_over
+if [ "$RC" -eq 0 ] && did closed && has '`suite` passed on commit `ccccccccc`'; then
+    pass "push failures: an entry comes off when the job passes at a newer commit, with no re-run"
+else
+    fail "push failures, newer commit (rc=$RC): $OUT"
+fi
+
+fresh
+push 100 12 7 success
+job 100 suite success
+push 101 9 7 failure
+job 101 suite failure
+push 102 6 7 success
+job 102 suite skipped
+push 103 5 7 success
+job 103 other success
+push 104 4 8 success
+job 104 suite success
+pass_over
+keep
+pass_over
+if [ "$RC" -eq 0 ] && quiet && has "1 open"; then
+    pass "push failures: an older commit, a skipped job, a run without the job and another workflow's job of that name don't clear an entry"
+else
+    fail "push failures, not a pass (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 suite failure
+pass_over
+keep
+pass_over WATCHDOG_NOW=$((NOW + 40 * 86400))
+if [ "$RC" -eq 0 ] && none closed commented created && has "0 new failure(s), 1 open" && [ "$(entries patched)" = 1 ]; then
+    pass "push failures: 40 days later, with no newer run, the entry is still there: age alone never removes it"
+else
+    fail "push failures, age (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 suite failure
+pass_over
+keep
+push 102 6 7 failure
+job 102 suite failure
+pass_over
+if [ "$RC" -eq 0 ] && did commented && none created closed && [ "$(entries patched)" = 1 ] \
+    && grep -qF "runs/102" "$CASE/patched" && grep -qF "runs/102" "$CASE/commented" \
+    && ! grep -qF "runs/101" "$CASE/commented"; then
+    pass "push failures: a new failure comments on the open issue, and the job's one entry names the latest"
+else
+    fail "push failures, second failure (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 suite failure
+push 102 6 7 success
+job 102 suite success
+pass_over
+if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 1 ]; then
+    pass "push failures: a failure found after a newer commit already passed is still reported once"
+else
+    fail "push failures, already passed (rc=$RC): $OUT"
+fi
+keep
+pass_over
+if [ "$RC" -eq 0 ] && did closed; then
+    pass "push failures: and the next pass clears it"
+else
+    fail "push failures, cleared next pass (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 first failure
+push 102 6 7 failure
+job 102 second failure
+pass_over
+keep
+push 101 9 7 success 2
+job 101 first success attempt=2
+job 101 second success attempt=2
+pass_over
+if [ "$RC" -eq 0 ] && none closed && [ "$(entries patched)" = 1 ] && grep -qF '/ `second` [failed]' "$CASE/patched"; then
+    pass "push failures: a re-run of an older commit doesn't clear a job that failed at a newer one"
+else
+    fail "push failures, older re-run (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 first failure
+pass_over
+keep
+push 102 6 7 cancelled
+job 102 late failure
+push 103 3 7 success
+job 103 first success
+job 103 late success
+pass_over
+if [ "$RC" -eq 0 ] && did commented && none closed && [ "$(entries patched)" = 1 ] \
+    && grep -qF '/ `late` [failed]' "$CASE/patched" && has '`first` passed on commit'; then
+    pass "push failures: a new failure stays listed for the pass that reports it, beside an entry that comes off"
+else
+    fail "push failures, new beside cleared (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 cancelled
+job 101 suite cancelled "$CANCELLED"
+job 101 queued cancelled norunner
+pass_over
+if [ "$RC" -eq 0 ] && quiet && has "Cancelled, or never given a runner; not failures:" \
+    && has '`Workflow 7` / `suite`' && has '`Workflow 7` / `queued`'; then
+    pass "push failures: cancelled macOS jobs are named apart and file nothing"
+else
+    fail "push failures, cancelled (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 cancelled
+job 101 suite cancelled "$TIMED_OUT"
+pass_over
+if [ "$RC" -eq 0 ] && did created && grep -qF '/ `suite` [hit its time limit]' "$CASE/created"; then
+    pass "push failures: a job that hit its time limit is a failure, though GitHub ends it as cancelled"
+else
+    fail "push failures, time limit (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 suite failure
+pass_over
+keep
+push 102 6 7 failure
+job 102 suite cancelled "$CANCELLED"
+job 102 other failure
+job 102 lost failure norunner
+pass_over
+if [ "$RC" -eq 0 ] && did commented && [ "$(entries patched)" = 2 ] \
+    && [ "$(sed -n '/^Cancelled, or never/,$p' "$CASE/commented" | grep -c '^- ')" = 2 ] \
+    && [ "$(sed '/^Cancelled, or never/,$d' "$CASE/commented" | grep -c '^- ')" = 1 ]; then
+    pass "push failures: a comment lists the cancelled job, and one that never got a runner, apart from the failed one"
+else
+    fail "push failures, cancelled beside failed (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 suite failure
+pass_over
+keep closed
+pass_over
+if [ "$RC" -eq 0 ] && quiet; then
+    pass "push failures: a failure on an issue someone closed isn't filed again"
+else
+    fail "push failures, closed by hand (rc=$RC): $OUT"
+fi
+push 102 2 7 failure
+job 102 suite failure
+pass_over
+if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 1 ] && grep -qF "runs/102" "$CASE/created"; then
+    pass "push failures: a later failure opens a new issue, without the closed one's entries"
+else
+    fail "push failures, new after closed (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 'a --> b' failure
+pass_over
+keep
+pass_over
+if [ "$RC" -eq 0 ] && quiet && has "1 open"; then
+    pass "push failures: a job name holding --> doesn't cut the record short"
+else
+    fail "push failures, job name (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 5 7 failure
+job 101 suite failure
+pass_over WATCHDOG_DRY_RUN=1
+if [ "$RC" -eq 0 ] && quiet && ! posted && has "Dry run: would write" && has '/ `suite` [failed]'; then
+    pass "push failures: a dry run prints the issue and writes nothing"
+else
+    fail "push failures, dry run (rc=$RC): $OUT"
+fi
+
+for call in push-list issues create; do
+    fresh
+    push 101 5 7 failure
+    job 101 suite failure
+    : >"$CASE/fail-$call"
+    pass_over
+    if [ "$RC" -eq 1 ] && quiet; then
+        pass "push failures: a refused $call call exits 1"
+    else
+        fail "push failures, $call refused (rc=$RC): $OUT"
+    fi
+done
+
+for call in jobs annotations; do
+    fresh
+    push 101 5 7 cancelled
+    job 101 suite cancelled "$TIMED_OUT"
+    : >"$CASE/fail-$call"
+    pass_over
+    first=$RC
+    if quiet && has "::warning::could not read the jobs of run 101"; then first="$first quiet"; fi
+    rm "$CASE/fail-$call"
+    pass_over
+    if [ "$first" = "0 quiet" ] && did created; then
+        pass "push failures: a run whose $call can't be read is a warning, and the next pass reports it"
+    else
+        fail "push failures, $call refused (first: $first, rc=$RC): $OUT"
+    fi
+done
+
+fresh
+push 101 9 7 failure
+job 101 suite failure
+pass_over
+keep
+push 102 6 7 success
+job 102 suite success
+: >"$CASE/fail-workflow-runs"
+pass_over
+if [ "$RC" -eq 0 ] && quiet && has "its entries stay as they are"; then
+    pass "push failures: entries stay when the workflow's runs can't be listed"
+else
+    fail "push failures, workflow runs refused (rc=$RC): $OUT"
+fi
+
+fresh
+RC=0
+OUT=$(env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo bash "$SCRIPT" --bogus 2>&1) || RC=$?
+if [ "$RC" -eq 2 ] && [ ! -f "$CASE/calls" ]; then
+    pass "an unknown argument exits 2 before any API call"
+else
+    fail "unknown argument (rc=$RC): $OUT"
+fi
+
 # --- The workflow that runs it -------------------------------------------
 
 WORKFLOW="$SCRIPT_DIR/../.github/workflows/macos-floor-watchdog.yml"
@@ -810,6 +1239,15 @@ if [ "$events" = "schedule:push:workflow_dispatch:pull_request:" ] \
     pass "the workflow keeps its four events, its job permissions (checks: read for the folded job's annotations) and its concurrency block"
 else
     fail "the workflow's events ($events), permissions ($perms) or concurrency block changed"
+fi
+
+if [ "$(grep -cE '^        run: scripts/macos-floor-watchdog\.sh( --push-failures)?$' "$WORKFLOW")" = 2 ] \
+    && [ "$(grep -cF "WATCHDOG_DRY_RUN: \${{ github.event_name == 'pull_request' && '1' || '0' }}" "$WORKFLOW")" = 2 ] \
+    && grep -A1 -F "name: Report the macOS jobs that failed on a push to main" "$WORKFLOW" \
+        | grep -qxF "        if: \${{ !cancelled() }}"; then
+    pass "the workflow runs both checks, each as a dry run on a pull request, and the second whatever the first did"
+else
+    fail "the workflow's two steps changed"
 fi
 
 echo ""
