@@ -114,6 +114,10 @@ skill-paths-helpers | pr | skills/*/scripts/**,scripts/lib/**,scripts/ci/skill-p
 # reads every workflow, the map and the suite lists, so any path can change
 # its result. Its suite skips without mikefarah yq, which this job installs.
 check-ci-coverage | pr | * | - | bash scripts/check-ci-coverage.sh && CHECK_CI_COVERAGE_REQUIRE_YQ=1 bash scripts/check-ci-coverage_test.sh
+# The verification map's entry for workflows and CI scripts, through the
+# gate's own selector: what it selects, what still gets the default list, and
+# that every path in it matches a tracked file, which any rename can change.
+map-entry | pr | * | - | bash scripts/ci/map-entry_test.sh
 # The hosted use of local sign-offs: the status reader, the check that decides
 # which entries a job may skip, and the start-of-job decision, against a stub
 # gh and scratch repositories.
