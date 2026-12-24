@@ -463,6 +463,9 @@ limit_case fails "a matrix taken from another job's output" '${{ matrix.os }}' "
 limit_case fails "a runner taken from a repository variable" '${{ vars.RUNNER }}'
 limit_case fails "a runner taken from a variable in brackets" "\${{ vars['RUNNER'] }}"
 limit_case fails "a runner group with no labels" '{group: big}'
+limit_case fails "a runner group with no labels in a matrix" '${{ matrix.r }}' "" 'r: [{group: big}]'
+limit_case fails "a label list that names no system" '[self-hosted, arm64]'
+limit_case passes "a label list that names Linux" '[self-hosted, linux, arm64]'
 limit_case passes "a runner group with a Linux label" '{group: big, labels: ubuntu-latest}'
 limit_case fails "GitHub's own default written out" macos-latest 360
 limit_case fails "a limit of 0" macos-latest 0

@@ -93,10 +93,13 @@
 #     input that does: an input's default, its options, or what a workflow
 #     here passes for it, also through an input of its own. A `runs-on` read
 #     from a job output, a variable or another value this file doesn't show
-#     counts too, and so does a runner group with no labels, since nothing here
-#     says it isn't macOS. A job that calls a workflow has no runner and takes no
-#     limit; the called workflow's jobs are held to the rule. GitHub ends a
-#     job at its limit as `cancelled`, not as failed.
+#     counts too, and so does a runner that names no system, such as a group
+#     with no labels, since nothing here says it isn't macOS. A job that calls a workflow has no runner and takes no
+#     limit; the called workflow's jobs are held to the rule. Set a limit well
+#     above the slowest passing run, on Linux too when the matrix has it: the
+#     macOS runners vary a lot, and a limit that is too low fails a healthy
+#     job. GitHub ends a job at its limit as `cancelled`, not as failed, which
+#     some scripts here overlook (shirabe#3211).
 #
 # Rules on the whole tree, which read the suite lists (scripts/ci/*.list, in
 # the format scripts/lib/suite-run.sh defines and through its parser, so a
@@ -567,7 +570,9 @@ def check_unique_names(workflows):
 # GitHub's own limit for a job that sets none, in minutes.
 DEFAULT_LIMIT = 360
 # Where an expression can take a value this check can't read in the file.
-UNREAD_VALUE = re.compile(r"\b(?:needs|vars|env|secrets|steps|client_payload)\s*[.\[]|\binputs\s*\[")
+UNREAD_VALUE = re.compile(r"\b(?:needs|vars|client_payload)\s*[.\[]|\binputs\s*\[")
+# A runner that is another system says so in one of its labels.
+OTHER_SYSTEM = re.compile(r"ubuntu|windows|linux", re.I)
 # An input an expression reads by name.
 INPUT_NAME = re.compile(r"\binputs\.([\w-]+)")
 
@@ -619,11 +624,12 @@ def macos_reason(workflows, name, wf, job):
         given = input_text(workflows, name, wf, wanted, set())
         if "macos" in given.lower():
             return f"can run on macOS through the input {wanted}"
+        # What an input is given can itself be a value this file doesn't show.
         text += given
     runs_on = job.get("runs-on")
     group_only = isinstance(runs_on, dict) and not runs_on.get("labels")
-    if group_only or UNREAD_VALUE.search(text):
-        return "takes its runner from a value this check can't read, so it may run on macOS,"
+    if group_only or UNREAD_VALUE.search(text) or not OTHER_SYSTEM.search(text):
+        return "may run on macOS (nothing here says its runner is another system)"
     return None
 
 
