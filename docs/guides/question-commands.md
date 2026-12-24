@@ -472,7 +472,9 @@ null.
 
 `incomplete` lists a question whose `escalate` carries a `packet` with no
 content behind it, content that doesn't hash to it, or content this release
-can't read, with the `koto` command that withdraws it. `answered` lists, with
+can't read, with the `koto` command that withdraws it. Content this release
+can't read may come from a newer one, so read **The stored content** before
+withdrawing it. `answered` lists, with
 koto's answer entry unchanged (`text`, `decider`, `session`, `reading`), each answer to a question this
 session raised and each owner answer given at or below it or to a question
 raised at or below it, until a decision in its run cites the answer. `unseen`
@@ -729,7 +731,8 @@ carries `unanswerable`, as in `pending`: it is not put to the person.
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content
 missing, content that doesn't hash to its `packet`, or content this release
-can't read), with its `identity` and `reason`, as `pending` lists them. It always has `in` (the position
+can't read), as `pending` lists them: its `identity`, its `reason` and, where
+the stored content can't be used, the `withdraw` command. It always has `in` (the position
 read), `listed`, `listing`, `unread`, `unread_questions`, `derived_headers`,
 `tree_unread`, `tree_unread_words`, `tree_error` and `questions_error`, the
 last three null when their part was read.
@@ -1455,7 +1458,7 @@ or from standard input, as keys question content doesn't take.
 
 | Key | What it says | Value |
 |-----|--------------|-------|
-| `asks` | the step the question asks for | `review`, `merge`, `close`, `leave-open`, `order`, `assign` or `none` |
+| `asks` | the step the question asks for | `review`, `merge`, `close`, `leave-open`, `order`, `assign`, or `none` when it asks for no step |
 | `matter` | why the addressee has to answer it, not the raiser | `kind`: `credential`, `denied-step`, `earlier-answer`, `outward-facing`, `outside-lane` or `own-review`; `states`: the reason in words; `refusal`, optional: the refusal a denied step met, quoted |
 | `checks` | whether the raiser read the checks of what it asks about | `read` or `not-read` |
 | `unit` | the unit of work the question is about | the unit's topic: a letter or digit, then letters, digits, `.`, `_` or `-` |
@@ -1466,9 +1469,9 @@ another order reads as unreadable.
 A shirabe release from before these keys can't read a question that has one.
 Its `render <identity>` fails with `content_unreadable`, and the question
 stays open with no answer recorded. Its `pending` and `render --person owner`
-list the question under `incomplete`, `pending` with a command that withdraws
-it. Don't run that command: nothing is wrong with the question. Answer it from
-a release that reads the keys.
+both list the question under `incomplete`, each with a `withdraw` command.
+Don't run that command: nothing is wrong with the question. Answer it from a
+release that reads the keys.
 
 A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
 another way` when it gave none, filled in at raise so koto can check the

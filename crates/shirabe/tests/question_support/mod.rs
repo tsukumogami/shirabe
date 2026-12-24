@@ -244,7 +244,7 @@ pub const DECLARED_KEYS: [(&str, &str); 4] = [
     ("asks", r#""merge""#),
     (
         "matter",
-        r#"{"kind":"denied-step","states":"The host refused the merge.","refusal":"merge denied: *owner* only"}"#,
+        r#"{"kind":"denied-step","states":"The *host* refused the merge.","refusal":"merge denied: *owner* only"}"#,
     ),
     ("checks", r#""read""#),
     ("unit", r#""cache-store""#),

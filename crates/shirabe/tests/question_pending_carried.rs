@@ -263,6 +263,7 @@ fn declares_and_nothing_else(plain: &[u8], waits_on: &str, group: &str) {
             // Free text is made safe to print and named as data, by its path;
             // a value from a closed list isn't.
             if *key == "matter" {
+                value["states"] = json!("The \\*host\\* refused the merge.");
                 value["refusal"] = json!("merge denied: \\*owner\\* only");
                 named.push(json!("declares.matter.states"));
                 named.push(json!("declares.matter.refusal"));

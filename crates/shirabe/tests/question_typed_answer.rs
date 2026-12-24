@@ -634,8 +634,8 @@ fn a_test_account_home_naming_no_usable_directory_is_ignored() {
 }
 
 /// With no `--call`, `answer` finds the prompt by the words of the stored
-/// content, so this fails when the content can't be read. The stand-in gives
-/// no prompt header, the other way to find it.
+/// content, so this fails when the content can't be read. The other way to find
+/// it is by koto's prompt header, so the call's header here matches none.
 #[test]
 fn a_prompt_for_a_question_that_says_what_it_asks_for_is_found_by_its_words() {
     let of = |stored: &[u8]| {
