@@ -555,10 +555,11 @@ the earlier run has no record, a replacing `/execute` run records what is there
 as it opens, and for the other two every leftover counts. A `/work-on` run opened
 fresh after an earlier one on the same issue takes no record from it, so a
 stray file or uncommitted change the earlier run left counts as there before. Its
-commits that were never pushed do too, but only until the new run commits. A run
-that was opened before this existed keeps its own template and ends as it did.
-When HEAD isn't the head the remote branch had as the run reached its end, the run goes back to
-its CI state rather than end on an unchecked commit.
+commits that were never pushed do too, but only while HEAD is still the commit
+the new run opened at. A run that was opened before this existed keeps its own
+template and ends as it did. When HEAD isn't the head the remote branch had as
+the run reached its end, the run goes back to its CI state rather than end on an
+unchecked commit.
 
 No reviewer sees a commit made at the check, so only a leftover that changes no
 behaviour is committed there. Anything else ends the run as blocked. A pull

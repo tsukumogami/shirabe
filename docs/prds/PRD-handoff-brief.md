@@ -253,9 +253,10 @@ states them.
   no scratch disposable, so its units are kept. Serves: E1.
 - **R9. Closing step before the brief.** After hosted CI is green and before
   done, a run's end goes: closing step, handoff brief, then build cleanup where
-  turned on (other work). An unpushed commit or a stray file blocks the closing
-  step, and the run can write no brief until it's resolved; a refused brief
-  stops the run before done. Once an /execute run has seen its pull request
+  turned on (other work). An /execute run whose pull request has already merged
+  gets there whatever its checks say. An unpushed commit or a stray file blocks
+  the closing step, and the run can write no brief until it's resolved; a
+  refused brief stops the run before done. Once an /execute run has seen its pull request
   merged neither one blocks it: what is left stays in place, its result names
   it, the run is told to name it in its brief when it can write one, and the
   run ends as merged. When the last read of the pull request fails, an

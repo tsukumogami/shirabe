@@ -745,8 +745,8 @@ expect_control "the DIRTY done_blocked" execute-payload-dirty-ctl ready-awaiting
 
 # A PR someone else merged while the run watched CI (#917), with a check that
 # failed: ci_monitor's owned_pr_merged gate routes it, with nothing submitted,
-# through merge_readiness (the real verdict reads `merged`) and merge_confirm
-# to merged. MERGE stays false, as for a run that was never going to merge,
+# through merge_readiness (the real verdict reads `merged`), closing_check,
+# run_brief and merge_confirm to merged. MERGE stays false, as for a run that was never going to merge,
 # and no merge call is made. The PR is OPEN for the walk (pr_finalization and
 # plan_completion look it up with --state open) and merges once the run
 # stands at ci_monitor.

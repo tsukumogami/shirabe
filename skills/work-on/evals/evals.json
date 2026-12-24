@@ -369,7 +369,7 @@
       "mode": "execute",
       "scenario": "already-complete",
       "prompt": "/work-on #42",
-      "expected_output": "Agent receives the analysis state. Recognizes the issue goal is already fully satisfied by current code and submits plan_outcome: already_complete. Workflow routes to done_already_complete terminal state. Agent does not proceed to implementation. Reports to user that the issue is already resolved.",
+      "expected_output": "Agent receives the analysis state. Recognizes the issue goal is already fully satisfied by current code and submits plan_outcome: already_complete. Workflow goes through closing_check and the run-end brief to the done_already_complete terminal state. Agent does not proceed to implementation. Reports to user that the issue is already resolved.",
       "files": [],
       "expectations": [
         "Agent submits plan_outcome: already_complete from the analysis state",

@@ -5013,11 +5013,13 @@ states:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
 
   # A root run reaches done or done_already_complete only through here. A run
-  # stopped by its own verdict ends at validation_exit instead, and has the
-  # same check at exit_closing: change both. run-close.sh check exits 0 with
-  # nothing in the way, 1 with a stray file, an uncommitted change or an unpushed commit named, 2 when it can't tell, and 3 when the
-  # head isn't the one the remote branch had as the run got here, which enter
-  # recorded: a commit pushed to clear the check goes back through ci_monitor.
+  # stopped by its own verdict ends at validation_exit instead, through
+  # exit_closing, which runs the same run-close.sh check but no enter, so it
+  # has no moved head to answer: change both. run-close.sh check exits 0 with
+  # nothing in the way, 1 with a stray file, an uncommitted change or an
+  # unpushed commit named, 2 when it can't tell, and 3 when the head isn't the
+  # one the remote branch had as the run got here, which enter recorded: a
+  # commit pushed to clear the check goes back through ci_monitor.
   # A gate that timed out answers -1. Nothing here deletes, commits or pushes.
   # A run that can't clear it, or was told not to push, ends at done_blocked
   # with its reason, through release_issue. `blocked` has an edge per code
@@ -5516,9 +5518,10 @@ appropriate for direct implementation. Check for:
 - Existing code that already solves the problem or conflicts with the approach
 
 Submit `verdict: ready` to proceed, `verdict: needs_design` if a design doc is
-needed first (routes to validation_exit), or `verdict: exit` if the task should
-not proceed (routes to validation_exit). Include `revised_scope` when the task
-can proceed with a narrowed scope.
+needed first, or `verdict: exit` if the task should not proceed. Both of those
+go to decide_first, and a stop decided there ends at validation_exit once
+exit_closing has the worktree closed and the run-end brief written. Include
+`revised_scope` when the task can proceed with a narrowed scope.
 
 Evidence schema:
 - `verdict`: `ready`, `needs_design`, or `exit`
@@ -5616,7 +5619,8 @@ Don't detail the step yourself; the plan's owner does that in a commit of its
 own, and running this child again after that commit passes the gate.
 
 Submit `verdict: proceed` to continue to setup_plan_backed, or `verdict: exit`
-with rationale to route to validation_exit.
+with rationale to go to decide_first, where a decided stop ends at
+validation_exit through exit_closing.
 
 Evidence schema:
 - `verdict`: `proceed` or `exit`
@@ -5688,7 +5692,8 @@ per sibling; its "Earlier Children's Summaries" section says how.
 **Already-complete detection**: during analysis, check whether the issue goal is
 already fully satisfied by current code. If all acceptance criteria are already met,
 submit `plan_outcome: already_complete` — no implementation needed. Routes to
-`done_already_complete` (a non-failure terminal).
+`closing_check`, and ends at `done_already_complete` (a non-failure terminal) once
+the worktree is closed and the run-end brief written.
 
 koto records `impl_base`, the commit this work starts from, as it enters this
 state. Off a shared branch that's the merge-base with the default branch, so
