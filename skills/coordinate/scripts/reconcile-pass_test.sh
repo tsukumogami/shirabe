@@ -1049,8 +1049,9 @@ record "[$(hold with-pr "$PR12")]"
 # stand-in plants it, and the plant notes that the pass had not launched the
 # read yet. Planted from a re-check's stand-in, it raced the read it imitates,
 # and one landing between that read's result and the pass's collect was taken
-# (#2155). The read's own stand-in then looks for the plant: finding it means
-# the launch cleared nothing.
+# (#2155). The pr re-check's stand-in then looks for the plant: finding it
+# means the launch cleared nothing. The plant knows the launch by the line the
+# pass prints for it on stderr, so the case also needs that line to be there.
 cat > "$CASE/plant" <<'PLANT'
 for d in "${TMPDIR:-/tmp}"/reconcile-pass.*/reads; do
     [ -d "$d" ] || continue
@@ -1065,9 +1066,9 @@ done
 LOOK
 : > "$CASE/plant-on.read"; : > "$CASE/look-on.pr"
 pass
-[ -s "$CASE/planted-first" ] && [ ! -s "$CASE/not-cleared" ] && ctx reconcile/report.json | jq -e '.holdings[0].state == "open"' >/dev/null
+[ -s "$CASE/planted-first" ] && grep -q 'launch h0\.pr ' "$CASE/stderr" && [ ! -s "$CASE/not-cleared" ] && ctx reconcile/report.json | jq -e '.holdings[0].state == "open"' >/dev/null
 check "a result planted in the pass's own reads directory is not taken for a read" $? \
-    "planted before the launch: $([ -s "$CASE/planted-first" ] && echo yes || echo no); still there after the launch: $([ -s "$CASE/not-cleared" ] && echo yes || echo no)
+    "launches seen: $(grep -c 'launch h0\.pr ' "$CASE/stderr"); planted, and before the launch: $([ -s "$CASE/planted-first" ] && echo yes || echo no); still there after the launch: $([ -s "$CASE/not-cleared" ] && echo yes || echo no)
 taken for h0.pr (the plant's head is \"planted\"): $(jq -c '.facts["h0.pr"]' "$SDIR/coordinate-reconcile/visit.json" 2>&1)
 $(ctx reconcile/report.json | jq -c .holdings)"
 
