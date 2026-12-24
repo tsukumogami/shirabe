@@ -10,6 +10,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - 'scripts/check-macos-floor-setup.sh'
       - 'scripts/check-macos-suites.sh'
       - 'scripts/check-macos-suites_test.sh'
       - 'scripts/check-template-directives.allow'
@@ -23,6 +24,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'scripts/check-macos-floor-setup.sh'
       - 'scripts/check-macos-suites.sh'
       - 'scripts/check-macos-suites_test.sh'
       - 'scripts/check-template-directives.allow'

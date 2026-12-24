@@ -6,7 +6,10 @@ name: Cancel a closed pull request's macOS runs
 # the closed PR's unfinished runs of the macOS floor workflows, merged PRs
 # included. A merged PR's own macOS result is given up on purpose:
 # macos-floor.yml, run on main daily and on the commit a release is cut from,
-# is the post-merge macOS check of every suite. Most floor workflows also run
+# is the post-merge macOS check of every suite but those of the lists it leaves
+# out (NOT_DAILY in scripts/check-macos-floor-setup.sh). Their check is their
+# own workflow, which the push to main starts when the merge changed their
+# files. Most floor workflows also run
 # on the push a merge makes to main when the merge touches their paths, so
 # their suites get the merge commit's own floor run too (all but
 # check-execute-scripts.yml, and the floor-only suites

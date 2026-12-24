@@ -3,7 +3,8 @@
 # same as each suite's own workflow, check that every floor suite runs in
 # exactly one of its jobs, and list the suites it runs.
 #
-# macos-floor.yml runs every macOS floor suite on main once a day, and on any
+# macos-floor.yml runs the macOS floor suites, all but the lists in NOT_DAILY
+# ("Some lists are left out" below), on main once a day, and on any
 # ref when dispatched, because pull requests merge without waiting for their
 # macOS legs (shirabe#940). It has to give each suite the setup its own
 # workflow's macOS leg gives it: the preflight suite needs a shirabe build,
@@ -208,7 +209,8 @@ python3 - "$MODE" "$T/json" "$T/action.json" "${CHECK_MACOS_FLOOR_SETUP_LISTS:-$
 import json, os, re, sys
 
 mode, json_dir, action_file, lists_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-# The safety net: the one workflow that runs every floor suite after merge.
+# The safety net: the one workflow that runs the floor suites after merge
+# whatever the merge changed, all but the NOT_DAILY lists.
 NET = "macos-floor.yml"
 # The composite action macos-floor.yml sets up through, as a step names it.
 SETUP_SUITES = "./.github/actions/setup-suites"
@@ -230,7 +232,8 @@ if override is not None:
     NET_SUITES = tuple(override.split())
 # The lists a macOS job runs that NET leaves out, each with its reason. The rules
 # are in the header, under "Some lists are left out". Adding a row takes a list
-# out of the daily run and out of what a release waits for.
+# out of the daily run and out of what a release waits for. The weekly figures
+# count 19 runs a week, scheduled and dispatched, as in December 2026.
 NOT_DAILY = (
     ("shipped-scripts", "runs on ready pull requests and on main when its own files change; "
                         "at 9.0 minutes a run, daily would add about 170 macOS minutes a week"),
