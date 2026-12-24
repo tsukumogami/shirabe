@@ -1124,6 +1124,9 @@ Repeat:
    rm <scratch>/evidence.json
    ```
    Provide the fields listed in `expects`. Check `expects.options` for valid values.
+   `unit_ended` is listed there too. It's never yours to choose, or to reach with
+   `--to`: only `${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside,
+   ends a run there.
 4. If `action: "done"` — report the outcome and stop.
 
 **Evidence goes in a file, never inline.** Every command in this workflow that

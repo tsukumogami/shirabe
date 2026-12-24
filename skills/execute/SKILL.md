@@ -354,6 +354,11 @@ worktree-isolation check refuses a quoted JSON argument after a
 token-stripping prefix such as `env -u GH_TOKEN`, and the file form gives it
 nothing to misread.
 
+koto lists `unit_ended` among a state's options, on a coordinated run too. It's
+never yours to choose, or to reach with `--to`: only
+`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside, ends a run
+there.
+
 Without it, the tick that reaches a success terminal disposes of the session
 and every context key it holds. At `paused_for_review` that costs what a resume reads, which is
 the worst loss, since the pause is solicited; at `merged`,

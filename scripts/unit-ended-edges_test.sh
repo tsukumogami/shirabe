@@ -23,6 +23,9 @@
 #   - a request leg: the promoted result is a failure that says
 #     `outcome: unit-ended`.
 #
+# koto lists the edge among a state's options, so the SKILL.md of each skill
+# that drives one of these templates has to tell its agent to leave it alone.
+#
 # The script that writes the edges, scripts/add-unit-ended-edges.py, runs on a
 # small template with comments and a fallback, and once more on every template,
 # where it must change nothing.
@@ -122,7 +125,7 @@ end_every_state() {
             continue
         fi
         koto next "$name-$s" --no-cleanup --to unit_ended >"$dir/out" 2>"$dir/err"
-        ended "$dir/out" || echo "$name: $s: no way to unit_ended: $(why "$dir/out" "$dir/err")"
+        ended "$dir/out" || echo "$name: $s: no way to unit_ended (scripts/add-unit-ended-edges.py adds a missing edge): $(why "$dir/out" "$dir/err")"
     done
     echo "$n" >"$dir/count"
 }
@@ -340,6 +343,14 @@ for f in "$T/small.md" $TEMPLATES; do
 done
 eq "a rerun changes nothing, on that and on the five templates" "" "$again"
 
+# --- what the agent is told ---------------------------------------------------
+
+echo "== the agent is told to leave it alone =="
+for skill in work-on scope execute deliver; do
+    told=$(tr -s ' \n' ' ' <"$REPO/skills/$skill/SKILL.md" | grep -o "unit_ended. [^.]*\. It's never yours to choose, or to reach with .--to." | wc -l | tr -d ' ')
+    eq "$skill: its SKILL.md says unit_ended is never the agent's to choose or to reach with --to" 1 "$told"
+done
+
 # --- controls ----------------------------------------------------------------
 
 echo "== controls =="
@@ -352,8 +363,10 @@ awk '
     { skip = 0 }
     (state == "confirm:" || state == "open_request:") && $0 == "      - target: unit_ended" { skip = 1; next }
     { print }' "$REPO/skills/deliver/koto-templates/deliver.md" >"$T/control/no-edge.md"
-got=$(end_every_state "$T/control/no-edge.md" no-edge "$T/no-edge" | cut -d: -f1,2 | sort | tr '\n' ';')
-eq "control: a state without the edge is named with its template" "no-edge: confirm;no-edge: open_request;" "$got"
+got=$(end_every_state "$T/control/no-edge.md" no-edge "$T/no-edge" | cut -d: -f1,2,3 | sort | tr '\n' ';')
+says="no way to unit_ended (scripts/add-unit-ended-edges.py adds a missing edge)"
+eq "control: a state without the edge is named with its template, and so is what adds it" \
+    "no-edge: confirm: $says;no-edge: open_request: $says;" "$got"
 
 # koto's compiler refuses most ways to write a loose edge, so this one is made
 # in the compiled form: a way into unit_ended on evidence a run submits, and an
