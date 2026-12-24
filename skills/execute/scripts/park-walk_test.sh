@@ -838,7 +838,7 @@ as worker koto decisions readdress --in="$R" --to=anchor:anchor-worker --by=sess
     || fail "anchor-worker's answer to r: $(cat "$T/readdress.err" "$T/ans.out" "$T/ans.err")"
 as worker park clear "$RUN" r
 if [ "$PARK_RC" -eq 1 ] && grep -q "raises the question again" "$T/park.err" "$T/park.out" \
-    && grep -q "doesn't count for $RUN; who can still answer: a verified person, or the dispatcher the run had when it raised the question, with an answer koto stamps with its agent session" "$T/park.err"; then
+    && grep -q "doesn't count for $RUN; who can still answer: a verified person, or the dispatcher the run had when it raised the question, with an answer stamped by an agent session koto connects to it" "$T/park.err"; then
     pass "park.sh clear refuses the run's own answer to r's deferral, says to raise it again, and who can answer"
 else
     fail "park.sh clear r: exit $PARK_RC: $(cat "$T/park.out" "$T/park.err")"

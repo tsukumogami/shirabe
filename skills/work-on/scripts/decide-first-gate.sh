@@ -137,9 +137,12 @@
 # to the anchor it was given in, or to one that holds the workflow it was given
 # in, is refused too: somebody else gave it. An answer with no harness id on it
 # never counts in an anchor, which is an agent session's own and whose answers
-# koto stamps, and counts in a workflow only where above_by_link names that
-# workflow, the one rule there was before anchors were read. The stamp only
-# refuses. A raise or an attempt with none leaves the other rules as they are.
+# koto stamps. In a workflow an answer counts only where above_by_link names
+# that workflow, the one rule there was before anchors were read, or where its
+# harness id is that of the agent session whose anchor was the first to hold
+# the workflow, before the question was raised: one that worked in it later
+# may be anybody. The stamp only refuses. A raise or an attempt with none leaves the
+# other rules as they are.
 # koto passes no harness id to a gate command, so none is read from the
 # environment.
 # An agent and the subagents it starts share one id, so neither can approve the
@@ -168,7 +171,8 @@
 # dispatcher koto held no session of when an anchor, or a session above the
 # run, was linked to it; and the anchor a coordinator has after it is reopened
 # or cleared, which is not the one the link names. So is a session that took the
-# dispatcher over: koto's origin of the run still names the one it replaced.
+# dispatcher over: koto's origin of the run still names the one it replaced,
+# and its anchor isn't the first that held the dispatching workflow.
 # The refusal says who can still answer. Refused because the record is
 # incomplete: any session's answer to a deferral once koto no longer holds an
 # anchor that held the run or the workflow the answer was given in, or one such
@@ -182,9 +186,12 @@
 # workflow counts that workflow and the dispatcher above it. Nor does koto
 # check the harness id on an entry, which is the one the calling process gave:
 # an answer under a made-up or borrowed id reads as that agent session's. A
-# session no anchor holds, an answer with no stamp in a workflow the run's own
-# link names, and an anchor only a stamp names once koto no longer holds it,
-# show nothing of the agent behind them.
+# workflow opened with no anchor is first held by the first agent session that
+# works in it, whoever that is, and koto's record doesn't tell the two apart.
+# In a workflow the run's own link names, an answer with no stamp, or
+# any answer when no anchor holds the workflow, shows nothing of the agent
+# behind it and counts, as it did before anchors were read. Nor does an anchor
+# only a stamp names, once koto no longer holds it.
 #
 # --resume runs at resume_waiting, which entry routes to only when
 # decide_question is in context (a run continuing one that stopped to wait),
@@ -859,7 +866,7 @@ agent_of() {
 # anchor that held the workflow, or one that any of these continues, so the
 # record can't tell. 7 when it was given in an anchor with no harness id on
 # it. 3 when a chain is longer than the walk. A workflow no anchor holds is
-# judged by the stamp alone.
+# judged by the stamp alone here, and by dispatcher_gave after it.
 by_another() {
     local mine by at there typist="" p
     mine=$(askers "$3" "$4") || exit 2
@@ -890,6 +897,58 @@ $typist" && return 6
     typist=$(agent_of "${by%%$'\n'*}") || return $?
     meet "$typist" "$there" || return 5
     return 0
+}
+
+# first_holder <workflow>: the anchor whose held-by link was the first koto
+# wrote in the workflow, by the position in its log. Nothing when no anchor
+# holds it, or when a link's position is missing or another link has it too.
+first_holder() {
+    local p a n low="" name=""
+    p=$(peers "$1" held-by) || exit 2
+    for a in $p; do
+        n=$(link_first "$1" "held-by/$a" seq) || exit 2
+        case "$n" in ''|*[!0-9]*) return 0 ;; esac
+        if [ -z "$low" ] || [ "$n" -lt "$low" ]; then
+            low=$n name=$a
+        elif [ "$n" -eq "$low" ]; then
+            name=""
+        fi
+    done
+    printf '%s\n' "$name"
+}
+
+# dispatcher_gave <answer> <session> <question history> <identity>: whether a
+# deferral's answer, given in one of the sessions above the run and by another
+# agent session than the asking one, was the dispatcher's to give. There are
+# two ways to a yes, the two `return 0` lines below, and anything
+# else is refused, so a case nobody thought of ends refused:
+#   1. koto connects the answer's harness id to the anchor it was given in, or
+#      to the first one that held the workflow it was given in, before the
+#      raise;
+#   2. above_by_link names that workflow, the one rule there was before
+#      anchors were read.
+# 7 when the answer has no harness id, 9 when koto doesn't connect it to that
+# anchor, 3 when a chain is longer than the walk.
+dispatcher_gave() {
+    local by t up first theirs typist
+    by=$(harness_of "$1") || exit 2
+    t=$(printf '%s\n' "$3" | jq -r '[.entries[]? | select(.entry == "raise")][0].time // empty') \
+        || unreadable "could not read when $4 was raised"
+    if is_anchor "$2"; then
+        first=$2
+    else
+        first=$(first_holder "$2") || exit 2
+        [ -z "$first" ] || linked_before "$2" "held-by/$first" "$t" || first=""
+    fi
+    if [ -n "$by" ] && [ -n "$first" ]; then
+        theirs=$(agent_of "$first") || return $?
+        typist=$(agent_of "anchor-$by") || return $?
+        meet "$typist" "$theirs" && return 0
+    fi
+    up=$(above_by_link "$4") || exit 2
+    in_lines "$2" "$up" && return 0
+    [ -n "$by" ] || return 7
+    return 9
 }
 
 # questions <arrival>: the identities of the questions for the arrival, one
@@ -945,8 +1004,8 @@ is_deferral() {
 
 # authoritative_answer <identity>: the question's answer in effect as
 # <session>:<id>, when it carries authority over this run; nothing otherwise.
-# For a deferral's answer that doesn't, 3 to 7 for the reasons refusal() names
-# and 8 for any other; an ordinary question's returns 0 either way.
+# For a deferral's answer that doesn't, 3 to 7 and 9 for the reasons refusal()
+# names and 8 for any other; an ordinary question's returns 0 either way.
 authoritative_answer() {
     local h s id kind outcome shown b bs up own sid lin deferral="" no=0 rc=0
     h=$(history "$1") || exit 2
@@ -989,11 +1048,9 @@ authoritative_answer() {
             up=$(above_at_raise "$1") || exit 2
             sid=$(printf '%s\n' "$shown" | jq -r '.decision.session.id // empty')
             if in_lines "$s -" "$up" || { [ -n "$sid" ] && in_lines "$s $sid" "$up"; }; then
-                # With no harness id nothing shows who answered: it counts
-                # only where the sessions' own links name that workflow.
-                if [ -n "$deferral" ] && [ -z "$(harness_of "$shown")" ]; then
-                    up=$(above_by_link "$1") || exit 2
-                    in_lines "$s" "$up" || return 7
+                if [ -n "$deferral" ]; then
+                    dispatcher_gave "$shown" "$s" "$h" "$1" || rc=$?
+                    case "$rc" in 0) ;; 3|7|9) return "$rc" ;; *) exit 2 ;; esac
                 fi
                 printf '%s:%s\n' "$s" "$id"
                 return 0
@@ -1015,7 +1072,7 @@ authoritative_answer() {
 }
 
 # Who can still answer a deferral, for a refusal's text.
-WHO="who can still answer: a verified person, or the dispatcher the run had when it raised the question, with an answer koto stamps with its agent session; a session that took that dispatcher over doesn't count"
+WHO="who can still answer: a verified person, or the dispatcher the run had when it raised the question, with an answer stamped by an agent session koto connects to it; a session that took that dispatcher over doesn't count"
 
 # refusal <code> <identity>: why the question's answer doesn't count, for the
 # codes authoritative_answer returns, and that the question has to be raised
@@ -1027,6 +1084,7 @@ refusal() {
         5) echo "koto recorded nothing that connects the agent session that answered $2 to the session it answered in, so nothing shows the dispatcher gave that answer: raise the question again; $WHO" ;;
         6) echo "koto no longer holds an anchor its record names for the run or for the session that answered, so it can't show that another agent session answered $2: raise the question again, since it needs a verified person's answer" ;;
         7) echo "the answer to $2 was given in an anchor, or in a workflow the run's own links don't name, and koto recorded no agent session on it, so nothing shows the dispatcher gave it: raise the question again; $WHO" ;;
+        9) echo "koto's record doesn't show that the agent session that answered $2 was the first to hold the workflow it answered in, before the question was raised, and the run's own links don't name that workflow, so nothing shows the dispatcher gave that answer: raise the question again; $WHO" ;;
     esac
 }
 
@@ -1039,7 +1097,7 @@ answer_of() {
     ANSWER=$(authoritative_answer "$1") || rc=$?
     case "$rc" in
         0) ;;
-        3|4|5|6|7) ANSWER="" DEFERRAL=yes WHY=$(refusal "$rc" "$1") ;;
+        3|4|5|6|7|9) ANSWER="" DEFERRAL=yes WHY=$(refusal "$rc" "$1") ;;
         8) ANSWER="" DEFERRAL=yes ;;
         *) exit 2 ;;
     esac

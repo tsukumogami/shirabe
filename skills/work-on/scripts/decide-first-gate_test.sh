@@ -315,8 +315,15 @@ finding_says() {
 
 # What a deferral's refusal says of who can still answer, whoever the run's
 # dispatcher is.
-WHO="who can still answer: a verified person, or the dispatcher the run had when it raised the question, with an answer koto stamps with its agent session; a session that took that dispatcher over doesn't count"
+WHO="who can still answer: a verified person, or the dispatcher the run had when it raised the question, with an answer stamped by an agent session koto connects to it; a session that took that dispatcher over doesn't count"
 answers_next() { finding_says "$1, who can still answer" "$WHO"; }
+# An ordinary question's refusal says nothing of it, on stdout or stderr.
+says_no_more() {
+    case "$G$(cat "$T/gate.err")" in
+        *"who can still answer"*) fail "$1: an ordinary question's refusal says who can still answer: [$G] $(cat "$T/gate.err")" ;;
+        *) pass "$1: an ordinary question's refusal says nothing of who can still answer" ;;
+    esac
+}
 
 # attempt <session> <args...> -> the attempt's id in $A, exit in $RC
 attempt() {
@@ -1855,6 +1862,76 @@ for c in "unw1::none:1:the holding anchor's dispatcher, not stamped" \
     as_agent crew9 anchor-crew9 judged "an answer in ${c#*:}" "${c%%:*}" "$s" steer8
     [ "${c%%:*}" = 0 ] || finding_says "an answer in ${c#*:}" "koto recorded no agent session on it"
 done
+
+# A stamped answer in a workflow counts for a deferral only from the agent
+# session whose anchor held that workflow first, before the raise, or where the
+# run's own link names the workflow. bare9 is held by no anchor; steer8 by
+# boss's, and later by other9's too, which only then works in it.
+anchor other9 --dispatched-by anchor-boss
+open bare9 --dispatched-by anchor-boss
+[ -z "$(koto context list bare9 --prefix koto/links/held-by/ | jq -r '.[]')" ] \
+    && pass "no anchor holds bare9" || fail "bare9 is held: $(koto context list bare9 --prefix koto/links/held-by/)"
+anchor crewb --dispatched-by bare9
+as_agent crewb anchor-crewb open flowb
+as_agent crewb anchor-crewb open parb
+UNHELD="was the first to hold the workflow it answered in"
+# unheld <run> <by> <want> <label>: <run>'s deferral, answered in bare9.
+unheld() {
+    as_agent "$OWNER" "anchor-$OWNER" defers "$1" --to session:bare9
+    as_agent "$2" "anchor-$2" answers bare9 "$1" "$Q"
+    stamped bare9 "$2"
+    as_agent "$OWNER" "anchor-$OWNER" judged "$4" "$3" "$1" bare9
+    [ "$3" = 0 ] || finding_says "$4" "$UNHELD"
+    [ "$3" = 0 ] || prints "$4, --answer" "$1" "$Q" ""
+}
+OWNER=crewb
+as_agent crewb anchor-crewb open unh1
+origin_is unh1 bare9 anchor
+unheld unh1 other9 1 "another worker's answer in a dispatching workflow no anchor holds"
+as_agent crewb anchor-crewb open unh2
+unheld unh2 nosuch 1 "an answer in that workflow by an agent session koto holds no anchor for"
+as_agent crewb anchor-crewb open unh3
+unheld unh3 boss 1 "the answer in that workflow of the agent session above it"
+as_agent crewb anchor-crewb open parb.step --parent parb
+unheld parb.step other9 1 "another worker's answer there to a step's deferral"
+as_agent crewb anchor-crewb open unh4 --dispatched-by bare9
+unheld unh4 other9 0 "another worker's answer there when the run's own link names that workflow"
+OWNER=own
+as_agent own anchor-own open unh5 --dispatched-by flowb
+unheld unh5 other9 1 "another worker's answer in an unheld workflow above the dispatcher"
+
+as_agent crew9 anchor-crew9 open unh6
+as_agent crew9 anchor-crew9 defers unh6 --to session:steer8
+as_agent other9 anchor-other9 joins steer8 anchor-other9
+as_agent other9 anchor-other9 answers steer8 unh6 "$Q"
+stamped steer8 other9
+as_agent crew9 anchor-crew9 judged "an agent session that worked in the dispatching workflow only after the raise" 1 unh6 steer8
+finding_says "an agent session that worked in the dispatching workflow only after the raise" "$UNHELD"
+as_agent crew9 anchor-crew9 attempt unh6 --result undecided --state deferral_approval:1
+as_agent crew9 anchor-crew9 raise unh6 --content "$T/q.json" --attempt "$A" --state deferral_approval:1 --to session:steer8
+as_agent boss anchor-boss answers steer8 unh6 "$Q"
+as_agent crew9 anchor-crew9 judged "raised again, the answer of the agent session that held it first" 0 unh6 steer8
+
+# other9 now holds steer8 since before the raise, and still isn't its first.
+as_agent crew9 anchor-crew9 open unh7
+as_agent crew9 anchor-crew9 defers unh7 --to session:steer8
+as_agent other9 anchor-other9 answers steer8 unh7 "$Q"
+stamped steer8 other9
+as_agent crew9 anchor-crew9 judged "an agent session that worked in the dispatching workflow before the raise, but not first" 1 unh7 steer8
+finding_says "an agent session that worked in the dispatching workflow before the raise, but not first" "$UNHELD"
+prints "the same, --answer" unh7 "$Q" ""
+
+# The first to hold it, answered after a recorded /clear, is the same agent.
+anchor turn9 --dispatched-by anchor-boss --process "$PROCESS2.90"
+as_agent turn9 anchor-turn9 open steer9
+anchor crewd --dispatched-by steer9
+as_agent crewd anchor-crewd open unh8
+as_agent crewd anchor-crewd defers unh8 --to session:steer9
+clears turn9b "$PROCESS2.90"
+as_agent turn9b anchor-turn9b answers steer9 unh8 "$Q"
+stamped steer9 turn9b
+as_agent crewd anchor-crewd judged "the first holder's answer after a recorded /clear" 0 unh8 steer9
+
 # Asked an ordinary question, the same answer counts, as one always did.
 as_agent crew9 anchor-crew9 open unw5 --dispatched-by steer8
 at unw5 implementation implementation:1
@@ -1972,6 +2049,14 @@ koto session link ord8 --dispatched-by manager > "$T/link.out" 2>"$T/link.err" |
 readdress ord8 "$Q" session:manager
 answers manager ord8 "$Q"
 prints "a dispatcher linked after an ordinary question was raised" ord8 "$Q" ""
+says_no_more "--answer on it"
+put ord8 decide_question "$Q"
+gate ord8
+expect "the check on it" 1
+says_no_more "the check on it"
+gate --resume ord8
+expect "--resume on it" 1
+says_no_more "--resume on it"
 
 # --- a deferral the run answered itself ------------------------------------------------
 
