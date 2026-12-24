@@ -875,7 +875,7 @@ koto_stub() {
         printf '  "context exists --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "context remove --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         # /execute's decide_first, parked steps and continued waiting runs.
-        printf '  "context list --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "context list --help") printf "Options:\\n      --prefix <PREFIX>  Prefix\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "rewind --help") printf "Options:\\n      --rationale <RATIONALE>  Why\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "session origin --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "session hierarchy --help") printf "Options:\\n      --json  JSON\\n  -h, --help  Print help\\n" ;;\n'

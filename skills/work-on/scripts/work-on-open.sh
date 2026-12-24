@@ -280,9 +280,9 @@
 #     different dispatcher (or to one when the waiting run had none). Otherwise
 #     the script prints `refused=dispatcher_differs`, `dispatcher=<the waiting
 #     session's, or none>` and `session=<newest>`, and exits 2 with no koto
-#     init. decide-first-gate.sh counts an answer from a dispatcher only
-#     across a lineage that names one dispatcher, so the refusal keeps a
-#     continuation from changing whose answer counts.
+#     init. decide-first-gate.sh stops counting a dispatcher's answer once
+#     a newer session names one the waiting run wasn't tied to, so the
+#     refusal keeps a continuation from changing whose answer counts.
 #
 # --continue-waiting with --koto-leg continues a run that answered an earlier
 # leg and ended at done_waiting. koto's succession can't be combined with
@@ -777,8 +777,9 @@ if [ "$CONTINUE" -eq 1 ]; then
         [ "$ARC" -eq 0 ] \
             || { printf 'failed=question_unreadable\n'; echo "$PROG: could not read whose answer closed $QID (decide-first-gate.sh exit $ARC)" >&2; finish_continue 2; }
         if [ -z "$ANSWER" ]; then
+            # Who can answer: the same words as WHO in decide-first-gate.sh.
             printf 'refused=answer_without_authority\nquestion=%s\nsession=%s\n' "$QID" "$HEAD"
-            echo "$PROG: the answer that closed $QID carries no authority over $HEAD (its own, or from a session that is not its dispatcher linked before the raise): raise the question again" >&2
+            echo "$PROG: the answer that closed $QID carries no authority over $HEAD (its own, or from a session that is not its dispatcher linked before the raise): raise the question again; a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's) or a session above that one, unless it is the run's own agent session, but not a session that took that dispatcher over; when none of these can, a dispatcher starts a new worker on a fresh run, without --continues and under another session name, and answers that one, and this run stays unapproved and isn't carried on" >&2
             finish_continue 2
         fi
         RW=$("$KOTO" rewind "$HEAD" --rationale "continued under the leg $LEG on the answer $ANSWER to $QID")

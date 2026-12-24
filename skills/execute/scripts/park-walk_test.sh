@@ -38,6 +38,12 @@
 #                   question up to it; koto records that dispatcher's
 #                   answer, and park.sh list names it unauthorized, clear
 #                   refuses it, cited answers 1 and the batch holds.
+#   an anchor's run a run held by one agent session's anchor and dispatched by
+#                   another's, both opened with `koto session anchor open`.
+#                   The dispatching anchor answers p: park.sh list gives the
+#                   answer authority, p resumes on citing it and clear takes
+#                   it up. The holding anchor answers q: list names it
+#                   unauthorized and clear refuses it.
 #   no covered exit execute.md's states from worktree_discipline_check to
 #                   pr_finalization, cut from the template before decide_first
 #                   was added and from the branch's, each driven the same way
@@ -705,6 +711,64 @@ fi
 park cited "$RUN"
 eq "park.sh cited finds no answer with authority" 1 "$PARK_RC"
 eq "the batch holds on an answer without authority" spawn_and_await "$(state "$RUN")"
+
+# --- a run an anchor dispatched ---------------------------------------------------------
+
+# The run is held by the anchor of the agent session that opened it (worker),
+# and that anchor names the coordinator's (lead) as its dispatcher. Step p's
+# question goes to lead by default and lead answers; q's is passed to worker,
+# which holds the run, and answered there.
+koto session anchor open --harness-session lead --source startup > "$T/anchor.out" 2> "$T/anchor.err" \
+    && koto session anchor open --harness-session worker --source startup --dispatched-by anchor-lead > "$T/anchor.out" 2> "$T/anchor.err" \
+    || { fail "koto session anchor open: $(cat "$T/anchor.out" "$T/anchor.err")"; finish; }
+RUN=execute-anchored
+printf '%s\n' '[{"name":"p","waits_on":[]},{"name":"q","waits_on":[]}]' > "$T/PLAN-anchored.md.tasks"
+: > "$T/PLAN-anchored.md"
+jq -n --slurpfile t "$T/PLAN-anchored.md.tasks" '{tasks: $t[0]}' > "$T/anchored-tasks.json"
+export KOTO_ANCHOR=anchor-worker
+koto init "$RUN" --template "$T/execute.md" --var "PLAN_DOC=$T/PLAN-anchored.md" --var PLAN_SLUG=anchored --var "PLUGIN_ROOT=$P" > "$T/init.out" 2> "$T/init.err" \
+    || { fail "koto init $RUN: $(cat "$T/init.out" "$T/init.err")"; finish; }
+eq "koto records the run's dispatcher as an anchor" "anchor-lead anchor" "$(koto session origin "$RUN" | jq -r '.origin | "\(.dispatcher) \(.dispatcher_kind)"')"
+tick "$RUN" "$T/anchored-tasks.json"
+for s in p q; do
+    tick "$RUN.$s"
+    ask "$RUN.$s"
+    eval "Q_$s=\$Q"
+    park mark "$RUN" --child "$RUN.$s"
+done
+tick "$RUN"
+eq "with p and q parked, the anchored run ends at done_waiting" done_waiting "$(state "$RUN")"
+KOTO_ANCHOR=anchor-lead koto decisions answer --in=anchor-lead --text=SQLite --by=session -- "$RUN.p" "${Q_p##*/}" > "$T/ans.out" 2> "$T/ans.err" \
+    || fail "anchor-lead's answer to p: $(cat "$T/ans.out" "$T/ans.err")"
+LEAD_ANS="anchor-lead:$(jq -r '.decision.id // .id // empty' "$T/ans.out")"
+koto decisions readdress --in="$RUN.q" --to=anchor:anchor-worker --by=session --reason "it decides" -- "$RUN.q" "${Q_q##*/}" > "$T/readdress.out" 2> "$T/readdress.err" \
+    && koto decisions answer --in=anchor-worker --text=SQLite --by=session -- "$RUN.q" "${Q_q##*/}" > "$T/ans.out" 2> "$T/ans.err" \
+    || fail "anchor-worker's answer to q: $(cat "$T/readdress.err" "$T/ans.out" "$T/ans.err")"
+koto rewind "$RUN" > "$T/rewind.out" 2> "$T/rewind.err" || fail "koto rewind $RUN: $(cat "$T/rewind.out" "$T/rewind.err")"
+tick "$RUN"
+park list "$RUN"
+eq "park.sh list names p's answer, by the anchor that dispatched the run, with authority" "p $Q_p answered $LEAD_ANS" "$(grep '^p ' "$T/park.out")"
+grep -q "^q .* unauthorized anchor-worker:" "$T/park.out" && pass "park.sh list names q's answer, by the anchor that holds the run, unauthorized" \
+    || fail "park.sh list, q: $(cat "$T/park.out" "$T/park.err")"
+jq -n '{retry_failed: {children: ["p"], include_skipped: true}}' > "$T/retry.json"
+tick "$RUN" "$T/retry.json"
+tick "$RUN" "$T/anchored-tasks.json"
+tick "$RUN.p"
+eq "p holds at resume_waiting until its attempt cites the anchor's answer" resume_waiting "$(state "$RUN.p")"
+"$SHIRABE" question attempt --in "$RUN.p" --what "cache store" --result decided --chosen SQLite --basis "$LEAD_ANS" --state implementation:1 > "$T/att.out" 2> "$T/att.err" \
+    || fail "p's deciding attempt: $(cat "$T/att.out" "$T/att.err")"
+tick "$RUN.p"
+eq "once cited, p goes back to implementation" implementation "$(state "$RUN.p")"
+park clear "$RUN" p
+eq "park.sh clear takes p up on the dispatching anchor's answer" 0 "$PARK_RC"
+park clear "$RUN" q
+if [ "$PARK_RC" -eq 1 ] && grep -q "carries no authority" "$T/park.err" "$T/park.out"; then
+    pass "park.sh clear refuses q's answer: no authority"
+else
+    fail "park.sh clear q: exit $PARK_RC: $(cat "$T/park.out" "$T/park.err")"
+fi
+
+unset KOTO_ANCHOR
 
 # A history that reads neither open nor closed keeps the step parked: koto,
 # wrapped, answers x's history with no `open` field.

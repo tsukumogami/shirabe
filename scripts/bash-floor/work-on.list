@@ -213,6 +213,7 @@ cost: skills/work-on/scripts/closing-keyword-gate_test.sh 25
 cost: skills/work-on/scripts/clean-build-output_test.sh 25
 cost: skills/work-on/scripts/scrutiny-decider-routes_test.sh 24
 cost: skills/work-on/scripts/record-changed-paths_test.sh 23
+cost: skills/work-on/scripts/decide-first-gate_test.sh 22
 cost: skills/work-on/scripts/has-commits_test.sh 19
 cost: skills/work-on/scripts/check-branch-output_test.sh 19
 cost: skills/work-on/scripts/panel-retry-budget_test.sh 18
@@ -221,7 +222,6 @@ cost: skills/work-on/scripts/verification-pool_test.sh 25
 cost: skills/work-on/scripts/red-first-routes_test.sh 15
 cost: skills/work-on/scripts/red-first_test.sh 11
 cost: skills/work-on/scripts/pr-checks_test.sh 11
-cost: skills/work-on/scripts/decide-first-gate_test.sh 10
 cost: skills/work-on/scripts/verification-hosted-coverage_test.sh 9
 cost: skills/work-on/scripts/pre-pr-evidence_test.sh 8
 cost: skills/work-on/scripts/probe-routes_test.sh 6

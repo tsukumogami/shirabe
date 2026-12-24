@@ -30,10 +30,11 @@
 #       decide-first-gate.sh --answer) and a decision in the run, or in the
 #       step's child run, names that answer in its basis. Exit 1, with the key
 #       kept, before that, and when the answer carries no authority: the
-#       run's own, or a session's that is not the run's dispatcher linked
-#       before the raise. A question withdrawn with no answer clears at once
-#       and prints `withdrawn`: the withdrawal and its reason are the
-#       decision, and the step runs as the PLAN states it.
+#       run's own, one given in an anchor that holds the run, or a session's
+#       that is not the run's dispatcher linked before the raise. A question
+#       withdrawn with no answer clears at once and prints `withdrawn`: the
+#       withdrawal and its reason are the decision, and the step runs as the
+#       PLAN states it.
 #   park.sh list <run>
 #       One line per parked step: `<step> <identity> open`,
 #       `<step> <identity> answered <session>:<id>` for an answer with
