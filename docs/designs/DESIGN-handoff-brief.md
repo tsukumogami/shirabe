@@ -668,8 +668,9 @@ it; the design records that as a change to that role's cost.
 - **A fixed 70K between window and hard stop for every role.** Rejected: it
   holds for workers but shrinks relative to larger windows, where one step is
   the same size.
-- **Three boundaries within 60 turns.** Rejected: no transcript on hand falls
-  between 30 and 60, so the change buys nothing.
+- **Three boundaries within 60 turns.** Rejected: the only span seen between 30
+  and 60 belongs to a session of #3054 that its compactions left small, so the
+  change would add advice and no stop.
 - **Pace alone, over recent turns only.** Rejected: the status would recover,
   but a session whose compaction works would still be stopped in the meantime,
   for a replacement with no more room.

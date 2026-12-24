@@ -122,7 +122,10 @@ fi
 # One pass over the transcript. The program emits integers and two words only:
 # the newest figure after the latest boundary (or null when there is none), the
 # boundary count, the turns, each boundary's turn, then what each of the latest
-# five boundaries left (or noturn).
+# five boundaries left (or noturn). Five is LONG in thrash-check.sh, which
+# refuses a report with any other number of them.
+# `first` is the message the latest boundary's size comes from. `stale` says it
+# began before that boundary, so the first message that didn't takes its place.
 # shellcheck disable=SC2016
 PROGRAM='
 def whole: type == "number" and . >= 0 and . == floor and . < 1e15;

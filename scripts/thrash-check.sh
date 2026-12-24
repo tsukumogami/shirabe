@@ -75,7 +75,8 @@ PROG=thrash-check.sh
 MAX_BYTES=65536
 # Three compactions within SPAN turns are a fast refill, and nothing counts
 # once the newest is more than SPAN turns old. LONG compactions within
-# LONG_SPAN turns are the longer stretch.
+# LONG_SPAN turns are the longer stretch. context-size.sh reports the sizes of
+# the latest five boundaries at most, so a change to LONG changes it there too.
 SPAN=30
 LONG=5
 LONG_SPAN=240
