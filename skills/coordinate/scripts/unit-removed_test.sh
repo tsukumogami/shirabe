@@ -289,6 +289,20 @@ eq "the first unit's MANIFEST lists its link" "claude-projects/$ENC/a-link" "$(s
 eq "  ... and the second's, swept after it, lists none" "yes|" "$([ -s "$A2/MANIFEST" ] && echo yes)|$(sed -n 's/^link [^ ]* //p' "$A2/MANIFEST" 2>&1)"
 eq "  ... each MANIFEST line of the second matching its file" ok "$(manifest_ok "$A2")"
 
+echo "== a second sweep the same day whose copy stops halfway =="
+# It copies over the archive the first sweep left. cp is an exported function
+# that fails on one session file and runs the real command otherwise.
+rm -rf "$R"
+mkdir -p "$R" && chmod 700 "$R"
+newrec dsp-feat-y.8 "$SID2" "$IP2"
+eq "the first sweep's archive has its digest" yes "$([ -s "$A2/MANIFEST.sha256" ] && echo yes)"
+(cp() { case "${2:-}" in */koto-deliver-y.state.jsonl) return 1 ;; esac; command cp "$@"; }
+ export -f cp
+ bash "$UR" sweep >"$T/half.out")
+eq "the sweep says the read failed" "dsp-feat-y.8: read failed" "$(cat "$T/half.out")"
+eq "  ... and the digest is gone, so nothing takes the mix for whole" "yes|" \
+    "$([ -s "$A2/MANIFEST" ] && echo yes)|$([ -e "$A2/MANIFEST.sha256" ] && echo there)"
+
 echo "== a request with no leg key: no coordinator =="
 seed
 koto context remove "$S" legs/r_dispatch_x/deliver

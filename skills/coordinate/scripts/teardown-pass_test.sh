@@ -342,10 +342,11 @@ case "$1 $2 $3" in
 esac
 EOF
 cp "$HERE/teardown-questions.sh" "$P2/"
-# cp and rm as exported functions, which the pass's own bash takes over the
-# commands: the real command each time, then a change to the source tree at a
+# cp and rm as exported functions, so the pass's bash runs them in place of the
+# commands. Each runs the real command, then changes the source tree at a
 # point a case picks. They are functions, not files on PATH, so `command`
-# never finds them again. After cp copies the file $ST/moves names, it logs
+# never finds them again. cp fails, copying nothing, on the file $ST/cp-fails
+# names. After cp copies the file $ST/moves names, it logs
 # the copy and, while $ST/moves.left is above 0, counts it down and writes to
 # the source, so the copy no longer matches; after it copies the file
 # $ST/drops names, it removes that source. After rm removes an archived
@@ -353,6 +354,7 @@ cp "$HERE/teardown-questions.sh" "$P2/"
 # beside it.
 cp() {
     local f n
+    if [ -f "$ST/cp-fails" ] && read -r f <"$ST/cp-fails" && [ "${2:-}" = "$f" ]; then return 1; fi
     command cp "$@" || return
     [ "$#" = 3 ] || return 0
     if [ -f "$ST/moves" ] && read -r f <"$ST/moves" && [ "$2" = "$f" ]; then
@@ -1435,6 +1437,40 @@ rm -f "$ST/moves"
 run_pass
 done_whole "  ... a later pass writes the digest again and is done"
 eq_ "  ... and that file is in the archive moved aside" kept "$(cat "$ARCHD.partial-1/koto/issue_7/old" 2>&1)"
+
+echo "== a copy that stops halfway over an archive an earlier pass left =="
+# The job's timeline changes and keeps its size, so the sizes the archive check
+# reads can't tell the mix from the whole archive. It is copied over the older
+# one, a later copy fails, and the timeline then goes from the job.
+TL="$TEARDOWN_CLAUDE_HOME/jobs/$JID/timeline.jsonl"
+first_pass
+[ ! -e "$ARCHD/job/timeline.jsonl" ] || bad "the first pass had no timeline" "$(ls "$ARCHD/job")"
+printf '{"at":1}\n' >"$TL"
+echo short >"$ST/destroy-mode"
+run_pass
+[ "$(manifest_ok "$ARCHD")" = ok ] && [ -f "$ARCHD/job/timeline.jsonl" ] || bad "the second pass archived the timeline" "exit $RC: $OUT $ERR"
+rm -f "$ST/destroy-mode"
+: >"$ST/log"
+printf '{"at":2}\n' >"$TL"
+printf '%s\n' "$SYNC" >"$ST/cp-fails"
+run_pass
+eq_ "the pass refuses, naming the file" "1|teardown-pass: refused: cannot copy $SYNC" "$RC|$LAST"
+nothing_removed
+eq_ "  ... with the older archive partly copied over" '{"at":2}' "$(cat "$ARCHD/job/timeline.jsonl" 2>&1)"
+[ ! -e "$ARCHD/MANIFEST.sha256" ] && ok "  ... and its digest gone, so nothing takes the mix for whole" \
+    || bad "  ... and its digest gone, so nothing takes the mix for whole" "$(ls "$ARCHD")"
+rm -f "$ST/cp-fails" "$TL"
+run_pass
+done_whole "  ... a later pass is done"
+eq_ "  ... and the mix is moved aside, its files kept" '{"at":2}|kept' \
+    "$(cat "$ARCHD.partial-1/job/timeline.jsonl" 2>&1)|$(cat "$ARCHD.partial-1/koto/issue_7/old" 2>&1)"
+# A pass that refuses before it copies anything leaves the older archive whole.
+first_pass
+mv "$TR" "$TR.away"
+run_pass
+[ "$RC" = 1 ] && [ "$(manifest_ok "$ARCHD")" = ok ] && ok "one that refuses before its first copy leaves the archive whole" \
+    || bad "one that refuses before its first copy leaves the archive whole" "exit $RC: $OUT $(manifest_ok "$ARCHD")"
+mv "$TR.away" "$TR"
 
 # ---------------------------------------------------------------------------
 # A removed teardown with no handoff comment (shirabe#1529): the verdict says

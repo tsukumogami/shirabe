@@ -16,7 +16,9 @@
 # come from there):
 #   ac_copy_file <arch> <s> <src> <rel>
 #       One file into <arch>/<rel>, listed in <s>/copies (`<rel>\t<src>`)
-#       for ac_manifest's check.
+#       for ac_manifest's check. The first removes the MANIFEST.sha256 an
+#       earlier pass left, so a copy that stops halfway, or is refused, never
+#       leaves an archive that passes for a whole one.
 #   ac_copy_tree <arch> <s> <src dir> <rel dir>
 #       Every regular file under <src dir>, found with `find -type f`.
 #   ac_projects <arch> <s> <claude home> <instance path>
@@ -36,13 +38,14 @@
 #   ac_koto_copy <arch> <s>
 #       Each directory ac_koto_find listed, into koto/<name>/; AC_NK the count.
 #   ac_manifest <arch> <s>
-#       Each copy in <s>/copies checked against its source's hash. koto can
+#       Each copy in <s>/copies checked against its source's hash; the caller
+#       empties that list once per archive, and a copy under koto/ is read
+#       only for a session in <s>/koto.dirs (ac_koto_find's list). koto can
 #       write to a session (its sync bookkeeping, say) after the copy, so a
 #       difference under koto/<name>/ copies that session again and checks all
 #       of it, AC_KOTO_TRIES copies in all; any other difference, or a session
-#       file gone from its source, is a refusal at once. The MANIFEST.sha256 an
-#       earlier pass left goes first, so an archive refused here never passes
-#       for a whole one. Then
+#       file already gone from its source when the retry starts, is a refusal
+#       at once. Then
 #       MANIFEST (`<sha256> <bytes> <path>` per file, and `link <sha256 of the
 #       link's text> <path>` per symbolic link in <s>/linkrec, which the
 #       collection functions fill and the caller empties once per archive) and
@@ -107,6 +110,12 @@ ac_sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' 
 # Collection.
 
 ac_copy_file() {
+    # An earlier pass's digest goes before the first file is copied over: a
+    # copy that stops halfway leaves a mix, and the readers of an archive check
+    # the MANIFEST's digest and each file's size, never a file's content.
+    if [ -e "$1/MANIFEST.sha256" ]; then
+        rm -f "$1/MANIFEST.sha256" || { AC_WHY="cannot replace the MANIFEST's digest"; return 1; }
+    fi
     # -f: a rerun over a reused archive copies onto a file a read-only source
     # left read-only there.
     mkdir -p "$1/$(dirname "$4")" && cp -pf "$3" "$1/$4" || { AC_WHY="cannot copy $3"; return 1; }
@@ -287,7 +296,6 @@ ac_koto_again() {
 # digest would then vouch for a MANIFEST that leaves files out.
 ac_manifest() {
     local rel src h d try
-    rm -f "$1/MANIFEST.sha256" || { AC_WHY="cannot replace the MANIFEST's digest"; return 1; }
     ac_not_under koto "$2/copies" >"$2/one" || { AC_WHY="cannot list the copies"; return 1; }
     ac_match "$1" "$2/one" "$1/MANIFEST.new" || return 1
     while IFS= read -r d; do

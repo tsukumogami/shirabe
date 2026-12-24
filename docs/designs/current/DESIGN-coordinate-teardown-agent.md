@@ -331,10 +331,12 @@ out of the coordinator's context.
 > it refuses. Every file the last try copied is removed first; a file only an
 > earlier pass's archive holds stays. A file that differs anywhere else is
 > still refused at once. So is a session file found gone from its source when
-> the retry starts, because the archive may hold the only copy. The archive's
-> `MANIFEST.sha256` goes before the comparison and is written again once every
-> copy has matched, so an archive refused there never passes for a whole one:
-> the next pass moves it aside and builds a fresh one.
+> the retry starts, because the archive may hold the only copy. A reused
+> archive's `MANIFEST.sha256` goes before the first file is copied over it and
+> is written again once every copy has matched. The check of an existing
+> archive reads the digest and each file's size, not its content, so a copy
+> that stopped halfway could otherwise pass for a whole archive. Now the next
+> pass moves it aside and builds a fresh one.
 
 Exit 0 is `done`; 1 is `refused`, before anything was removed; 2 is
 `incomplete`, naming the step that failed; 3 is `live`, 4 is `kept` and 5 is
