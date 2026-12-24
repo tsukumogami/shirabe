@@ -105,7 +105,9 @@
 #     session's own koto session). The raiser's dispatched-by link must sit
 #     earlier in its log than the question's escalate entry; a raiser with no
 #     such link is tied to its dispatcher through the anchor that holds it,
-#     and that tie, like each one above, must be older than the raise. A
+#     and that tie, like each one above, must be older than the raise. One
+#     set by `koto session anchor correct` counts whenever that was: koto
+#     gives it no time, and it says who started the session. A
 #     session that continues another keeps the ties that one had. Every
 #     session of the lineage newer than the raiser names that dispatcher, one
 #     the raiser was tied to by then as well, or none.
@@ -319,8 +321,9 @@ derive() {
     fi
 }
 
-# dispatcher_of <session>: the session koto's recorded origin names as its
-# dispatcher, or nothing (none recorded, or no such session).
+# dispatcher_of <session> [<cause>]: the session koto's recorded origin names as
+# its dispatcher, or nothing (none recorded, or no such session); with a cause,
+# only one koto recorded by a change of that cause.
 dispatcher_of() {
     local out rc=0
     out=$(koto session origin "$1") || rc=$?
@@ -329,7 +332,7 @@ dispatcher_of() {
         2) return 0 ;;
         *) unreadable "koto session origin $1 failed with exit $rc" ;;
     esac
-    printf '%s\n' "$out" | jq -r 'select(.origin.state == "dispatched") | .origin.dispatcher // empty' \
+    printf '%s\n' "$out" | jq -r --arg c "${2:-}" '.origin | select(.state == "dispatched" and ($c == "" or .changed_by == $c)) | .dispatcher // empty' \
         || unreadable "could not read the origin of $1"
 }
 
@@ -357,17 +360,22 @@ peers() {
 
 # tied_before <session> <dispatcher> <time>: koto's record ties the session, or
 # one it continues, to the dispatcher before then: by its own dispatched-by
-# link, or by that of an anchor that already held it.
+# link, or through an anchor that already held it, by that one's dispatched-by
+# or adopted-by link, or a correction, which has no link and no time.
 tied_before() {
-    local lin s held a up
+    local lin s held a up k
     lin=$(lineage "$1") || exit 2
     for s in $lin; do
         linked_before "$s" "dispatched-by/$2" "$3" && return 0
         held=$(peers "$s" held-by) || exit 2
         for a in $held; do
-            up=$(peers "$a" dispatched-by) || exit 2
-            in_lines "$2" "$up" || continue
-            linked_before "$s" "held-by/$a" "$3" && linked_before "$a" "dispatched-by/$2" "$3" && return 0
+            linked_before "$s" "held-by/$a" "$3" || continue
+            for k in dispatched-by adopted-by; do
+                up=$(peers "$a" "$k") || exit 2
+                in_lines "$2" "$up" && linked_before "$a" "$k/$2" "$3" && return 0
+            done
+            up=$(dispatcher_of "$a" correction) || exit 2
+            [ "$up" != "$2" ] || return 0
         done
     done
     return 1
@@ -439,9 +447,11 @@ above_at_raise() {
 # itself, one per line: this session, the raiser and the runs it is a batch
 # child of, each with the sessions it continues, and every anchor that holds
 # one of them. An anchor opened after a /clear links to the agent session's
-# earlier one beside its dispatcher, so that one is the run's own too.
+# earlier one beside its dispatcher, so that one is the run's own too. A
+# changed anchor links to its first dispatcher the same way, which stays out
+# when it is the present one's dispatcher.
 own_sessions() {
-    local runs s p a d next i=0
+    local runs s p a b d next i=0
     runs=$(lineage) || exit 2
     s=$1
     while [ -n "$s" ] && [ "$i" -lt 20 ]; do
@@ -457,10 +467,12 @@ $p"
         for a in $p; do
             i=0
             while [ -n "$a" ] && [ "$i" -lt 20 ]; do
-                printf '%s\n' "$a"
-                d=$(dispatcher_of "$a") || exit 2
-                next=$(peers "$a" dispatched-by) || exit 2
-                a=$(printf '%s\n' "$next" | grep -Fvx -- "$d" | head -n 1)
+                b=${a%%$'\n'*}
+                printf '%s\n' "$b"
+                d=$(dispatcher_of "$b") || exit 2
+                next=$(peers "$b" dispatched-by) || exit 2
+                [ -z "$d" ] || b=$(dispatcher_of "$d") || exit 2
+                a=$(printf '%s\n' "$a" | sed 1d; printf '%s\n' "$next" | grep -Fvx -e "$d" -e "$b")
                 i=$((i + 1))
             done
         done

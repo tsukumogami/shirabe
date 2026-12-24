@@ -1147,6 +1147,66 @@ koto decisions readdress --in=lead4 --to=anchor:anchor-top --by=session --reason
 answers anchor-top anu4 "$Q"
 judged "an anchor the run's dispatcher was linked to after the raise" 1 anu4 anchor-top
 
+# A worker's dispatcher changes, which koto records with no dispatched-by link to
+# the new one: a launcher corrects it, or another anchor adopts the worker. The
+# first dispatcher counts while it stands above the present one.
+changed() {
+    if [ "$1" = correct ]; then
+        koto session anchor correct --anchor "$2" --old "$3" --new "$4"
+    else
+        koto session link "$2" --adopted-by "$4"
+    fi > "$T/link.out" 2>"$T/link.err" || fail "$1 $2: $(cat "$T/link.out" "$T/link.err")"
+    origin_is "$2" "$4" anchor
+}
+# passed_up <by> <answerer> <raiser>: $Q, passed on by its present addressee.
+passed_up() {
+    koto decisions readdress --in="$1" --to="anchor:$2" --by=session --reason "it decides" -- "$3" "${Q##*/}" > "$T/readdress.out" 2>"$T/readdress.err" \
+        || fail "$1 passes $Q on: $(cat "$T/readdress.out" "$T/readdress.err")"
+    answers "$2" "$3" "$Q"
+}
+for how in correct adopt; do
+    anchor "$how" --dispatched-by anchor-top
+    changed "$how" "anchor-$how" anchor-top anchor-boss
+    KOTO_ANCHOR="anchor-$how" open "$how.new"
+    defers "$how.new"
+    answers anchor-boss "$how.new" "$Q"
+    judged "a worker's new dispatcher ($how)" 0 "$how.new" anchor-boss
+    KOTO_ANCHOR="anchor-$how" open "$how.up"
+    defers "$how.up"
+    passed_up anchor-boss anchor-top "$how.up"
+    judged "a worker's first dispatcher, above the new one ($how)" 0 "$how.up" anchor-top
+    anchor "$how-aside" --dispatched-by anchor-rival
+    changed "$how" "anchor-$how-aside" anchor-rival anchor-boss
+    KOTO_ANCHOR="anchor-$how-aside" open "$how.aside"
+    defers "$how.aside"
+    passed_to anchor-rival "$how.aside"
+    judged "a worker's first dispatcher, not above the new one ($how)" 1 "$how.aside" anchor-rival
+done
+anchor late --dispatched-by anchor-top
+KOTO_ANCHOR=anchor-late open adopt.late
+defers adopt.late
+changed adopt anchor-late anchor-top anchor-boss
+passed_up anchor-top anchor-boss adopt.late
+judged "an anchor that adopted the worker after the raise" 1 adopt.late anchor-boss
+# After a /clear, the earlier anchor stays the run's own, whichever name sorts
+# first among the links of an anchor that was corrected too.
+n=1
+for first in anchor-top anchor-rival; do
+    for id in a z; do
+        n=$((n + 1))
+        PROCESS="$(uname -n):$$:$n"
+        anchor "$id-$first" --dispatched-by anchor-boss --process "$PROCESS"
+        koto session anchor open --harness-session "$id-$first-now" --source clear --dispatched-by "$first" --process "$PROCESS" > "$T/anchor.out" 2>"$T/anchor.err" \
+            || fail "koto session anchor open after a clear: $(cat "$T/anchor.out" "$T/anchor.err")"
+        koto context exists "anchor-$id-$first-now" "koto/links/dispatched-by/anchor-$id-$first" > /dev/null || fail "anchor-$id-$first-now holds no link to anchor-$id-$first"
+        changed correct "anchor-$id-$first-now" "$first" anchor-boss
+        KOTO_ANCHOR="anchor-$id-$first-now" open "$id.$first" --dispatched-by "anchor-$id-$first"
+        defers "$id.$first"
+        answers "anchor-$id-$first" "$id.$first" "$Q"
+        judged "the anchor before a clear, the one after it corrected from $first ($id)" 1 "$id.$first" "anchor-$id-$first"
+    done
+done
+
 # A coordinator is replaced and the runs it dispatched go on. koto still names
 # the replaced one as the run's dispatcher, though it passes the open question to
 # the successor, so the refusal says who can answer.
