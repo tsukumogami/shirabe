@@ -131,7 +131,11 @@
 # Each suite's launch prints `check-skill: started bash <suite> (<n> of <m>)`,
 # and a TERM or INT first prints `check-skill: stopped with <k> of <m> suites
 # done; still running: <suites>`, so a check stopped at a time limit says
-# where it stood.
+# where it stood. A suite's output is in a temporary file until the suite is
+# reported, so the stop then prints `FAIL: bash <suite> (<how>; had failed
+# before the stop)` and the failure lines for each suite that had failed and
+# was not reported yet: one that had ended, or one still running whose output
+# already has a failure line (suite_run_failure_lines). The summary lists both under failed.
 #
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
 # `#` comments, and has five kinds of row:
@@ -200,14 +204,20 @@
 #                      {"passed": [...], "failed": [...], "self_skipped": [...],
 #                      "running": [...], "not_started": [...]}, each list the
 #                      suites in that state by the names --changed --list
-#                      prints, every selected suite in exactly one list. A
+#                      prints, every selected suite in exactly one list.
+#                      From the first of the checks that follow the suites
+#                      until the last ends, the lists hold those checks too
+#                      (CHECKS). A
 #                      suite that skipped itself is in self_skipped, unless CI
 #                      is set and no declaration covers it, which puts it in
 #                      failed. It is written once the
 #                      selection is known, at each launch, as each suite ends,
 #                      at the end and first thing on TERM or INT, each time to
 #                      a temporary file renamed over the last, so a KILL leaves
-#                      the last whole summary. The variable is unset before any
+#                      the last whole summary. On TERM or INT it is written
+#                      again once the running suites' output has been read: one
+#                      that had already printed a failure line moves from
+#                      running to failed. The variable is unset before any
 #                      check runs, so no suite can write the summary itself.
 #                      Unset, nothing is written and nothing else changes.
 #   GITHUB_STEP_SUMMARY
@@ -408,8 +418,17 @@ our_processes() {
 }
 stop_suites() {
     local first p alive n=0
-    first=$(our_processes)
-    [ -n "$first" ] || return 0
+    # The list always holds the ps that made it, so an empty one is a failed
+    # read, never "nothing is running": read it again, three times at most.
+    while first=$(our_processes); [ -z "$first" ]; do
+        n=$((n + 1))
+        if [ "$n" -ge 3 ]; then
+            echo "check-skill: cannot list the processes to stop; suites may still be running" >&2
+            return 0
+        fi
+        sleep 0.1
+    done
+    n=0
     # shellcheck disable=SC2086 # a list of pids
     kill -TERM $first 2>/dev/null
     while [ "$n" -lt 20 ]; do
@@ -421,13 +440,14 @@ stop_suites() {
         sleep 0.1
         n=$((n + 1))
     done
+    report_failing late
     # shellcheck disable=SC2086,SC2046 # lists of pids
     kill -KILL $first $(our_processes) 2>/dev/null
 }
 # report_stopped: once suites have launched, says how many finished and which
-# are still running (a log but no status yet). It runs first in the traps,
-# before stop_suites, because the verification gate sends KILL a second after
-# TERM and a KILL runs no trap; the launch lines are what's left then.
+# are still running (a log but no status yet). on_stop runs it early, because
+# the verification gate sends KILL a second after TERM; when a KILL comes with
+# no trap run, the launch lines are what's left.
 LAUNCHED=0
 report_stopped() {
     local i=0 finished=0 running=""
@@ -442,19 +462,105 @@ report_stopped() {
     done
     echo "check-skill: stopped with $finished of ${#suites[@]} suites done; still running: ${running:-none}"
 }
+# The checks that follow the suites, in the order they run, and the one running
+# now (empty before the first and after the last), and those that failed, each
+# between bars. A stop there has every suite done, so without these the record
+# would say nothing was cut off.
+CHECKS=("eval shape" "script cases" "pipe readers" "mktemp guards")
+CHECK_NOW=""
+CHECK_FAILED="|"
+CHECKS_OVER=0
+# report_stopped_check: on a stop during one of those checks, say which it was
+# and which never started; on a stop before them, say that none started. The
+# summary lists them only once the first has begun.
+# It also prints the script cases that had failed: the case runner writes each
+# to $LOG as it ends, and $LOG goes when this script exits. The other checks
+# print their own failure as they end.
+report_stopped_check() {
+    local c later="" past=0 lines=""
+    if [ -z "$CHECK_NOW" ]; then
+        if [ "$CHECKS_OVER" = 1 ] || ! run_part checks; then return 0; fi
+        for c in "${CHECKS[@]}"; do later="$later${later:+, }$c"; done
+        echo "check-skill: stopped before the checks that follow the suites; never started: $later"
+        return 0
+    fi
+    for c in "${CHECKS[@]}"; do
+        [ "$past" = 0 ] || later="$later${later:+, }$c"
+        [ "$c" != "$CHECK_NOW" ] || past=1
+    done
+    echo "check-skill: stopped while running the check: $CHECK_NOW; never started: ${later:-none}"
+    [ "$CHECK_NOW" = "script cases" ] || return 0
+    lines=$(LC_ALL=C awk '
+        /^== / { skill = substr($0, 4) }
+        /^FAIL / { print "      FAIL: script case: " skill " " substr($0, 6) }' "$LOG" 2>/dev/null)
+    [ -n "$lines" ] || return 0
+    CHECK_FAILED="$CHECK_FAILED$CHECK_NOW|"
+    echo "FAIL: script cases (still running; had failed before the stop)"
+    printf '%s\n' "$lines"
+    write_summary
+}
+# report_failing [late]: print each suite that had failed and was not reported before
+# the stop (see the header), once, and put the running ones among them in
+# FAILING (indexes between spaces), which write_summary lists as failed; then
+# write the summary again. NEXT is the first suite report_ready had not
+# printed yet. A signal's exit status is the stop's, not a failure. With
+# `late`, once the suites have had a TERM, a running suite counts only by a
+# nested runner's own report (suite_run_failed_before_stop): any other failure
+# line that came since may be the stop's own doing.
+FAILING=" "
+SAID=" "
+NEXT=0
+report_failing() {
+    local i=$NEXT kind how lines rc new=0
+    [ "$LAUNCHED" -gt 0 ] || return 0
+    while [ "$i" -lt "${#suites[@]}" ]; do
+        how="" lines="" rc=""
+        case "$SAID" in *" $i "*) i=$((i + 1)); continue ;; esac
+        if [ -f "$RUNS/$i.rc" ]; then
+            kind=failed
+            [ ! -f "$RUNS/$i.verdict" ] || read -r kind _ < "$RUNS/$i.verdict"
+            read -r rc < "$RUNS/$i.rc"
+            case "$kind:$rc" in
+                failed:129|failed:130|failed:137|failed:143) ;;
+                failed:*)
+                    how="exited $rc"
+                    lines=$(suite_run_failure_lines "$RUNS/$i.log") ;;
+            esac
+        elif [ -f "$RUNS/$i.log" ]; then
+            if [ "${1:-}" != late ] || suite_run_failed_before_stop "$RUNS/$i.log"; then
+                lines=$(suite_run_failure_lines "$RUNS/$i.log")
+            fi
+            if [ -n "$lines" ]; then
+                how="still running"
+                FAILING="$FAILING$i "
+                new=1
+            fi
+        fi
+        if [ -n "$how" ]; then
+            SAID="$SAID$i "
+            echo "FAIL: bash ${suites[$i]} ($how; had failed before the stop)"
+            [ -z "$lines" ] || printf '%s\n' "$lines" | sed 's/^/      /'
+        fi
+        i=$((i + 1))
+    done
+    [ "$new" = 0 ] || write_summary
+}
 # write_summary [final]: the suite summary, when one is asked for (see the
 # header), from each suite's files under $RUNS: a status file, finished (passed
-# on 0, failed otherwise); a log and no status, running, or failed once every
+# on 0, failed otherwise); a log and no status, running, or failed when
+# report_failing found a failure in it or once every
 # job has ended (`final`), which report_ready reports as no exit status
 # recorded; neither, not started. Builtins only but the rename, since the TERM
 # trap runs it with the verification gate's KILL a second away. QSUITES holds
 # the suites' names already quoted for JSON, and SUMMARY_READY says they are
-# known: a TERM before that has no selection to report.
+# known: a TERM before that has no selection to report. During a check that
+# follows the suites (CHECK_NOW), the checks are listed too: the ones before it
+# as passed or failed, it as running or failed, the ones after as not started.
 SUMMARY_READY=0
 SUMMARY_SEEN=""
 write_summary() {
     [ -n "$SUMMARY" ] && [ "$SUMMARY_READY" = 1 ] || return 0
-    local i=0 rc kind q p="" f="" s="" r="" n="" tmp="$SUMMARY.$$.tmp"
+    local i=0 rc kind q p="" f="" s="" r="" n="" past=0 tmp="$SUMMARY.$$.tmp"
     while [ "$i" -lt "${#suites[@]}" ]; do
         q=${QSUITES[$i]}
         if [ -f "$RUNS/$i.rc" ]; then
@@ -466,12 +572,31 @@ write_summary() {
                 *) f="$f${f:+,}$q" ;;
             esac
         elif [ -f "$RUNS/$i.log" ]; then
-            if [ "${1:-}" = final ]; then f="$f${f:+,}$q"; else r="$r${r:+,}$q"; fi
+            kind=running
+            [ "${1:-}" != final ] || kind=failed
+            case "$FAILING" in *" $i "*) kind=failed ;; esac
+            if [ "$kind" = failed ]; then f="$f${f:+,}$q"; else r="$r${r:+,}$q"; fi
         else
             n="$n${n:+,}$q"
         fi
         i=$((i + 1))
     done
+    if [ -n "$CHECK_NOW" ]; then
+        for q in "${CHECKS[@]}"; do
+            if [ "$past" = 1 ]; then
+                n="$n${n:+,}\"$q\""
+                continue
+            fi
+            kind=passed
+            [ "$q" != "$CHECK_NOW" ] || { past=1; kind=running; }
+            case "$CHECK_FAILED" in *"|$q|"*) kind=failed ;; esac
+            case "$kind" in
+                passed) p="$p${p:+,}\"$q\"" ;;
+                running) r="$r${r:+,}\"$q\"" ;;
+                *) f="$f${f:+,}\"$q\"" ;;
+            esac
+        done
+    fi
     if printf '{"passed":[%s],"failed":[%s],"self_skipped":[%s],"running":[%s],"not_started":[%s]}\n' \
             "$p" "$f" "$s" "$r" "$n" > "$tmp" 2>/dev/null; then
         mv -f "$tmp" "$SUMMARY" 2>/dev/null || rm -f "$tmp"
@@ -493,13 +618,41 @@ summary_tick() {
     SUMMARY_SEEN="$LAUNCHED:$ended"
     write_summary
 }
-trap 'write_summary; report_stopped; stop_suites; exit 143' TERM
-trap 'write_summary; report_stopped; stop_suites; exit 130' INT
+# on_stop: the summary first, since it needs no other program, then what had
+# failed. A suite that starts through a runner (run-suites.sh, run-tests.sh)
+# has its output in the runner's own temporary file until it ends, and the
+# runner prints its failures only when a TERM reaches it. The verification
+# gate's TERM goes to the whole process group, so the runner has it by now:
+# give it a moment and read again before stop_suites sends another. All of it
+# fits in the second before that gate's KILL.
+#
+# It runs once, in the main shell. bash 3.2 copies a signal that is pending as
+# it forks into the child, and a command substitution keeps this trap, so the
+# child would run all of this too: its TERM makes the suites print a last line,
+# which the main shell then reads as a failure from before the stop. There the
+# trap's own exit is all that's left to do. BASH_SUBSHELL tells the two apart
+# (3.2 has no BASHPID). Further signals are ignored, and so they are by every
+# program started here: a second one to the whole process group would otherwise
+# end the ps or awk that lists what to stop, and the suites would run on.
+on_stop() {
+    [ "$BASH_SUBSHELL" = 0 ] || return 0
+    trap '' TERM INT
+    write_summary
+    report_stopped
+    report_failing
+    report_stopped_check
+    [ "$LAUNCHED" -eq 0 ] || sleep 0.4
+    report_failing late
+    stop_suites
+}
+trap 'on_stop; exit 143' TERM
+trap 'on_stop; exit 130' INT
 
 FAILURES=""
 fail() {
     FAILURES="$FAILURES
   $1"
+    [ -z "$CHECK_NOW" ] || CHECK_FAILED="$CHECK_FAILED$CHECK_NOW|"
     echo "FAIL: $1"
 }
 
@@ -1301,8 +1454,8 @@ fi # the checks part, steps 2 and 3
 # They launch in ORDER, the costliest first, so the longest suites don't start
 # last and set the tail. Results print in the glob's order, each as soon as it
 # and every suite before it are done, so the output reads as it did when the
-# suites ran one after another.
-NEXT=0
+# suites ran one after another. NEXT, the first suite not printed yet, starts
+# at 0 beside report_failing.
 # suite_verdict <i> <rc>: one line, `<kind><TAB><disabled><TAB><reason>`, for
 # suite i that exited rc: kind is passed, failed, skipped (it skipped itself),
 # declared (a row of scripts/ci/declared-skips.tsv for check-skill:$SKILL
@@ -1358,10 +1511,31 @@ report_ready() {
         NEXT=$((NEXT + 1))
     done
 }
+# count_running: set RUNNING to how many suites are running. It counts in the
+# main shell, through a file, and forks nothing: on bash 3.2 a stop that arrives
+# as a command substitution forks runs in the child too, and its text became
+# the count (shirabe#3149). Each write has its own redirection, since a stop
+# between two in one group would send its report to the file. A file that can't
+# be written, or lacks its last line, is never "none running": then every suite
+# started so far is waited for, so no more than JOBS run and nothing loops
+# forever.
+RUNNING=0
+count_running() {
+    local pid n=0
+    if jobs -rp > "$RUNS/running" && echo end >> "$RUNS/running"; then
+        while read -r pid; do
+            [ "$pid" != end ] || { RUNNING=$n; return 0; }
+            n=$((n + 1))
+        done < "$RUNS/running"
+    fi
+    echo "check-skill: cannot count the running suites; waiting for those started to end" >&2
+    wait
+    RUNNING=0
+}
 for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     # Slots are counted from live jobs, not from .rc files: a job whose wrapper
     # died writes none, and counting files would wait for it forever.
-    while [ "$(jobs -r | wc -l | tr -d ' ')" -ge "$JOBS" ]; do
+    while count_running; [ "$RUNNING" -ge "$JOBS" ]; do
         report_ready
         summary_tick
         sleep 0.2
@@ -1393,7 +1567,7 @@ done
 # With a summary asked for, the last suites are polled rather than waited on,
 # so the summary records each as it ends; without one, the plain wait as before.
 if [ -n "$SUMMARY" ]; then
-    while [ "$(jobs -r | wc -l | tr -d ' ')" -gt 0 ]; do
+    while count_running; [ "$RUNNING" -gt 0 ]; do
         report_ready
         summary_tick
         sleep 0.2
@@ -1458,6 +1632,7 @@ fi
 
 if run_part checks; then
 # 5. The shape of the eval scenarios.
+CHECK_NOW="eval shape"
 evals_json="$SKILL_DIR/evals/evals.json"
 if python3 "$SHAPE_CHECK" "$evals_json" "$SKILL_DIR/SKILL.md" >"$LOG" 2>&1; then
     echo "ok: eval shape ($evals_json)"
@@ -1517,6 +1692,7 @@ EOF
     show_log
     fail "script cases: the runner exited $rc ($CASE_RUNNER --for $SKILL)"
 }
+CHECK_NOW="script cases"
 if [ ! -f "$CASE_RUNNER" ]; then
     fail "script cases: no runner at $CASE_RUNNER"
 else
@@ -1527,6 +1703,7 @@ fi
 
 # 7. No shell value piped into a reader that stops early (grep -q, head):
 #    under pipefail the writer can be cut off and a match read as no match.
+CHECK_NOW="pipe readers"
 if bash "$SCRIPT_DIR/check-pipe-readers.sh" "$SKILL_DIR" >"$LOG" 2>&1; then
     echo "ok: pipe readers ($SKILL_DIR)"
 else
@@ -1536,12 +1713,15 @@ fi
 
 # 8. No unchecked mktemp feeding a cd, rm, mv or git: a failed mktemp leaves
 #    the value empty, and `cd ""` stays in the caller's directory.
+CHECK_NOW="mktemp guards"
 if bash "$SCRIPT_DIR/check-mktemp-guards.sh" "$SKILL_DIR" >"$LOG" 2>&1; then
     echo "ok: mktemp guards ($SKILL_DIR)"
 else
     show_log
     fail "mktemp guards: $SKILL_DIR (scripts/check-mktemp-guards.sh)"
 fi
+CHECK_NOW=""
+CHECKS_OVER=1
 fi # the checks part, steps 5 to 8
 
 if [ -n "$FAILURES" ]; then

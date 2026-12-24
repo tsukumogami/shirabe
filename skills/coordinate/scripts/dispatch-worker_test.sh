@@ -847,6 +847,10 @@ eq  "successor, gained: one niwa authority check" 1 "$(auth_calls)"
 has "successor, gained: the read is recorded from its detail" "$(cat "$ST/refresh.log")" "--session coord --from-detail"
 eq  "successor, gained: ... the detail niwa's bound answer" "answered bound" "$(jq -r '.grant_check | "\(.lookup) \(.state)"' "$ST/recorded.json")"
 has "successor, gained: the brief names its grant" "$(named)" "Named authority: you hold close-issue, merge-pr and nothing else."
+has "successor, gained: ... and says the live reading replaces only the grant" "$(named)" "its answer replaces the grant named here and nothing else"
+has "successor, gained: ... and that a narrowing line still decides" "$(named)" "a line of this brief that narrows the grant, or the coordinator's word, still decides"
+has "successor, gained: ... and that its lane's decisions are its own" "$(named)" "you decide for that lane whether a pull request or an issue is reviewed, merged, closed or left open"
+lacks "successor, gained: ... and waits for no clearing message on a pull request it didn't write" "$(named)" "clears that pull request"
 WCHECK=$(niwa authority check --json --session 0 -C "$W/inst" --point merge-pr)
 eq  "successor, gained: the worker's own check in the double shows merge-pr held" "bound merge-pr" \
     "$(jq -r '"\(.state) \([.grant[].authority | select(. == "merge-pr")] | join(","))"' <<<"$WCHECK")"
@@ -869,6 +873,7 @@ run >/dev/null 2>"$T/err"; RC=$?
 eq  "successor, root: exit 0" 0 "$RC"
 lacks "successor, root: no --grant" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--grant]"
 has "successor, root: the brief says it holds none" "$(named)" "Named authority: you hold no named authority."
+has "successor, root: ... and hands a step up with its decision made" "$(named)" "hand the step up to the coordinator in a report with your decision made"
 has "successor, root: says why" "$(cat "$T/err")" "shows no bound grant"
 # A read that times out refuses `own` before launch, naming the failed read,
 # and the read is recorded as a failed lookup (authority-refresh.sh appends

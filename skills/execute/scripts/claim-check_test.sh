@@ -24,7 +24,12 @@
 #   spawn with no exec/claims.json exits 3; usage errors exit 64
 #
 # Usage: bash skills/execute/scripts/claim-check_test.sh
-# Needs jq; no network, no koto.
+# Needs jq; no network, no koto. The `plan outline --plan` case also needs a
+# shirabe binary, where plan-to-tasks.sh looks for one ($SHIRABE_BIN, PATH,
+# then target/). Without one the case is skipped, on a SKIP line and in the
+# last line's count; with CLAIM_CHECK_REQUIRE_SHIRABE=1, which the claim-check
+# entry of scripts/ci/build-and-test.list sets, that is a failure. Any other
+# failure of plan-to-tasks.sh on the fixture fails the suite everywhere.
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
@@ -36,6 +41,7 @@ CC="$HERE/claim-check.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
+SKIP_COUNT=0
 ok() { PASS_COUNT=$((PASS_COUNT + 1)); echo "PASS: $1"; }
 bad() { FAIL_COUNT=$((FAIL_COUNT + 1)); echo "FAIL: $1"; }
 eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: want [$2], got [$3]"; fi; }
@@ -170,7 +176,7 @@ bash "$CC" spawn --session "$S" --tasks "$T/outline.json" > "$T/kept" 2> "$T/lef
 eq "plan outline: spawn keeps every task as it was" "$(jq -cS . "$T/outline.json")" "$(jq -cS . "$T/kept")"
 
 # The same through --plan, which runs plan-to-tasks.sh on the PLAN. Its
-# outline path needs a shirabe binary; without one this case is skipped.
+# outline path needs a shirabe binary; only a missing one skips this case.
 PLAN="$ROOT/skills/execute/evals/fixtures/plans/PLAN-diamond-test.md"
 if bash "$ROOT/skills/plan/scripts/plan-to-tasks.sh" "$PLAN" > "$T/diamond.json" 2> "$T/p2t.err"; then
     echo '"stale"' > "$T/ctx/$S/exec_claims.json"
@@ -179,8 +185,15 @@ if bash "$ROOT/skills/plan/scripts/plan-to-tasks.sh" "$PLAN" > "$T/diamond.json"
     eq "plan outline --plan: read exits 0" 0 "$?"
     eq "plan outline --plan: no claim read" "" "$(cat "$GHD/calls.log")"
     eq "plan outline --plan: exec/claims.json is []" "[]" "$(claims | jq -c .)"
+elif grep -qF "shirabe binary not found" "$T/p2t.err"; then
+    if [ "${CLAIM_CHECK_REQUIRE_SHIRABE:-}" = 1 ]; then
+        bad "plan outline --plan: this run must have a shirabe binary: $(tail -1 "$T/p2t.err")"
+    else
+        SKIP_COUNT=$((SKIP_COUNT + 1))
+        echo "SKIP: plan outline --plan: $(tail -1 "$T/p2t.err")"
+    fi
 else
-    echo "SKIP: plan outline --plan: plan-to-tasks.sh could not read the fixture: $(tail -1 "$T/p2t.err")"
+    bad "plan outline --plan: plan-to-tasks.sh could not read the fixture: $(cat "$T/p2t.err")"
 fi
 bash "$CC" read --session "$S" --plan "$T/no-such-PLAN.md" > /dev/null 2> "$T/err"
 eq "a PLAN plan-to-tasks.sh can't read is exit 3, never a pass" 3 "$?"
@@ -197,5 +210,5 @@ bash "$CC" > /dev/null 2>&1
 eq "no mode is usage" 64 "$?"
 
 echo
-echo "claim-check_test: $PASS_COUNT passed, $FAIL_COUNT failed"
+echo "claim-check_test: $PASS_COUNT passed, $FAIL_COUNT failed, $SKIP_COUNT skipped"
 [ "$FAIL_COUNT" -eq 0 ]

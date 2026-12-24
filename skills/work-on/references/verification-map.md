@@ -87,7 +87,7 @@ Each value under `commands` is an object with these fields:
 | `network` | boolean | `false` | Whether the command reaches the network. A command that does must say so. |
 | `unattended` | boolean | `true` when `network` is `false`; none when `network` is `true` | Whether the command may be started with no person present. A command marked `network: true` must set `unattended` explicitly; a map that omits it there does not parse. A command marked `unattended: false` is never started by the gate on its own; the run stops for a person instead. |
 | `max_procs` | integer | `256` | The most processes the command's process group may hold at once. A command that grows past it is killed and counts as not passed. |
-| `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. See [Command records](#command-records). |
+| `timeout_form` | string (regular expression) | absent | How a timeout inside the command reads, for a command that can time out inside itself (a test that gives up waiting under load) rather than at `timeout_secs`. A nonzero exit is recorded as `timed-out-inside` only when the command's log reports at least one failure line and every failure line matches this expression; otherwise it is `failed`. When the command is stopped at `timeout_secs`, a failure line that matches is passed over, and any other makes it `failed`; a coverage unit stopped inside the local runner is judged without the form. See [Command records](#command-records). |
 | `signoff_only` | boolean | `false` | The command exists only so its coverage unit can be signed off on this machine: the hosted pull-request job already runs it, so a local run is worth its time only when it saves that hosted run. The runner reads it only for a command whose id is a unit of [`coverage`](#coverage), which the gate runs through `scripts/local-ci.sh`. When the runner reports such a unit not run here, for any reason about this host (a platform the unit's class doesn't cover, a tool off its pin, no container runtime), a command without the flag falls back to running in the working tree, and a `signoff_only` command is skipped instead: it runs nothing, its record's `outcome` is `skipped-no-signoff`, and the supervisor's log gets one line naming the runner's reason. A runner that is missing, refuses the call or leaves no readable record still falls back, flag or not, since then nobody knows whether this host could sign the unit off. See [Command records](#command-records). Placement reads the flag on every row: `--plan` keeps a `signoff_only` command `local_only` even when a pull-request job runs it (see [Placement](#placement)). |
 | `hosted` | array of objects | absent | The hosted CI jobs that run this command's suites, for a command whose run can be settled by hosted CI instead. Each entry has three non-empty strings: `workflow`, the workflow file, a path under `.github/workflows/`; `job`, the job's name as GitHub reports it, matrix leg included (`skill-gate (ubuntu-latest)`, not `skill-gate`); and `runs`, the line of the job's plan that runs this command, with `{skill}` standing for the last component of the `each` directory the invocation runs for. Each invocation carries the row's validated `hosted` (`[]` when the row declares none). The hosted-of-record route reads it: when this row's check times out, `verification-route.sh` reads the declaration from the merge-base's map and settles the check on these jobs (see [The hosted-of-record route](#the-hosted-of-record-route)). A row without `hosted` keeps the route closed for its check. Under `VERIFICATION=auto` the entry is also the command's twin: a run whose every started command has one verifies on hosted CI instead of here (see [Hosted CI as the build of record](#hosted-ci-as-the-build-of-record)). |
 | `units` | array of strings | absent | The [`coverage`](#coverage) units this command runs, by `id`. Placement reads it: the command is placed as those units, on its declared twin, or else on a pull-request job that runs every one of the units' `run` argvs. Without it, a command whose `run` is exactly a unit's `run` is that unit. Every id must name a unit of `coverage`. |
@@ -637,7 +637,10 @@ Eligible means a failed command, a command stopped at its timeout or one that ti
 out inside itself, a stop at the run's total budget that left no command unstarted, or
 a failed command beside a timed-out one, with no runaway or not-started command. A
 runaway, a command that could not start, a budget stop that left commands unstarted, a
-pass and every other status are not.
+pass and every other status are not. A command skipped as `skipped-no-signoff` counts
+neither way: beside a failure or a timeout the result is as eligible as without it, and
+the fresh suite asks the local runner about it again. A result in which nothing failed or
+timed out and something was skipped is `ineligible skipped-no-signoff`.
 
 Archiving appends one line to the `verification_attempts` context key, a JSON Lines
 ledger, then moves `result.json` and `run.json` into `attempts/<n>/` next to that
@@ -703,7 +706,7 @@ Each ledger line becomes one re-run line in the PR body's Verification section (
 or `###` heading named Verification):
 
 ```text
-Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 The head is 7 or more of its hex characters. The ids are the attempt's `commands`
@@ -716,8 +719,10 @@ The next attempt's result, the line's last part, comes from the ledger line for 
 n+1 at the same head and merge-base. For the last archived attempt there, it comes from
 `verification_results.json` when its head and merge-base match and its logs are not the
 archived attempt's own. It reads `passed` when the status is `done` and every command
-exited 0, `timed out` when a command timed out, and `failed` otherwise. When neither
-source holds, the line needs only the ids and the reason.
+that wasn't skipped exited 0, `timed out` when a command timed out, and `failed`
+otherwise. After `passed`, the line names each command whose `outcome` in that result is
+`skipped-no-signoff`, as `` `<id>` skipped ``, so a check that didn't run never reads as
+one that passed. When neither source holds, the line needs only the ids and the reason.
 
 `check-pr-output.sh --rerun-record --session <session>` is the check, and
 `pr_creation`'s `verification_rerun_recorded` gate runs it. It reads the ledger first:
@@ -787,22 +792,54 @@ before it.
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1 or 13, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and its suite summary lists no finished-failed suite, or it wrote no summary. `timed_out` is `true`. |
+  | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
-  | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a finished-failed suite, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
+  | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
 
-  A failure line is one that, after optional leading space and a terminal colour code,
+  For `timed-out-inside`, a failure line is one that, after optional leading space and a terminal colour code,
   starts with `FAIL` or `not ok` followed by anything but a letter: the same lines
   `scripts/check-skill.sh` collects from a failed suite. A log with no failure line never
   reads as a timeout, whatever the form, so a row without `timeout_form` records every
   nonzero exit as `failed`, even one whose log prints a line that looks like a timeout.
+
+  A command stopped at its limit has no exit status to go by, so more lines count there:
+  the ones above, `go test`'s `--- FAIL:` (indented for a subtest) and its `-json` form,
+  `cargo test`'s `test <name> ... FAILED`, `test result: FAILED` and build errors, and the
+  `::error title=` line a suite runner prints for a failed suite. A line the row's
+  `timeout_form` matches is passed over. A test that passes while printing such a line as
+  data makes a stopped check `failed`: read the log it names.
+  The log is read once the command is gone, so a failure line it printed because it was
+  being stopped counts too. The suite runners leave out most such lines for the suites
+  they run, but one a suite prints before its runner first reads the log is counted. The supervisor can't tell them apart in a plain command's log, and counts them
+  rather than miss a real failure.
+
+  A coverage unit whose local runner was stopped is read from the runner's log. It is
+  `failed` when the runner had failed it, or was running it and its output already showed a
+  failure; otherwise it is `timed-out-limit`, and `local_ci.reason` says whether the runner
+  had passed it, was running it or never started it.
+  A finding of the runner's drift check, which it makes before any unit, fails every unit,
+  as it does in a run that ends with no unit failed. A unit whose definition the commit
+  changes is never started, and is recorded so.
+
+- `progress` — on a record whose `timed_out` is `true`: how far the check got, as `known`,
+  the lists `passed`, `failed`, `cut_off` and `not_started` (and `self_skipped` when the
+  summary has it), and a `note`. The lists come from the suite summary, or for a coverage
+  unit from the runner's log. Without either, `known` is `false` and the lists are `null`:
+  the record can't tell. Whichever it is, no failure found doesn't mean nothing failed. A
+  failure in what was cut off may never have reached the log. `go test` over several
+  packages is the common case: it prints a package's output only once the package ends, so
+  a row that should keep such failures runs `go test -json`, which prints each result as it
+  comes. `cargo test` prints a failed test's name as it fails.
 
 - `suites` — the suite summary the command left, or `null` when it left none (or left
   something that isn't one). The supervisor sets `SHIRABE_SUITE_SUMMARY` in each command's
   environment to `<head dir>/<index>-<id>.suites.json`, removing any file already there
   first, so a summary from an earlier run is never copied into a new record. A command that
   writes one writes a JSON object of four arrays of suite names, `passed`, `failed`,
-  `running` and `not_started`, each suite in exactly one. `scripts/check-skill.sh` writes
+  `running` and `not_started`, each suite in exactly one. A suite still running at a stop
+  whose output already has a failure line is in `failed`. When `scripts/check-skill.sh` is
+  stopped in one of the checks that follow its suites, those checks are listed too, by name
+  (`script cases`). `scripts/check-skill.sh` writes
   it, by the names `--changed --list` prints, when the suite set is known, at each launch,
   as each suite ends and when it is stopped by TERM, each time to a temporary file renamed
   into place, so a command killed outright still leaves the last whole summary. It unsets
@@ -814,7 +851,7 @@ before it.
   and `runaway` false, and `pgid`, `log` and `suites` null.
 
 The verdict reads `outcome`. A `carried` record counts as `passed`. A `skipped-no-signoff` record is neither a failure nor a pass: it adds no finding, and a fix round never carries it, since nothing tested the change. A `failed` record exits 1, a stop at the limit with a
-finished-failed suite included, since that suite says the change broke something. A
+failure before it included, since that failure says the change broke something. A
 `timed-out-limit` or `timed-out-inside` record exits 5 when the hosted-of-record route is
 open and 4 when it isn't. A record without `outcome` (a result written before outcomes
 existed) ranks by its flags, and the route stays closed for it.
@@ -832,7 +869,7 @@ for the current head. A settled result is also recorded in koto context as
 | 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one | `verification_go` there |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` | none |
-| 1 | a check failed (`outcome: failed`), including a stop at its limit with a finished-failed suite | `verification/command-failed` |
+| 1 | a check failed (`outcome: failed`), including a stop at its limit with a failure before it | `verification/command-failed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |
 | 3 | a map that does not parse | `verification/bad-map` |
 | 4 | a selected command is `unattended: false`; nothing was started | `verification/needs-person` |
@@ -878,7 +915,10 @@ commands after it are not started.
 ## The hosted-of-record route
 
 A check that timed out locally, with no check failed, may be settled by the hosted jobs its
-row declares in `hosted`, run at the same head on the pull request. At exit 5 the work-on
+row declares in `hosted`, run at the same head on the pull request. What was cut off or
+never started here then rests on those hosted checks alone: the local run says nothing
+about it, and no failure found in its log doesn't mean nothing failed (`progress`, above).
+At exit 5 the work-on
 run holds in `verification` and may run the suite again (`verification_status: rerun`,
 with a reason in `detail`; see **Re-running an attempt**), take the route
 (`verification_status: hosted_of_record`, with a reason in `detail`), go back to
@@ -908,6 +948,20 @@ refuses and the new head is verified afresh.
 
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.
+
+The run that took the route reads those jobs, once every five minutes, and nothing else
+should poll them. One
+read lists the head's runs once and each run's jobs once, however many recorded jobs share
+them, and leaves the key `hosted_read_wait` (`hosted_read_wait/<node>` for a node's record).
+A tick within four minutes of a read that found a job pending answers from that key, at the
+same head only; it never passes or fails a job. When GitHub refuses a call because a quota is
+used up, the next call waits until the time the reply names (`retry-after`, or
+`x-ratelimit-reset` when the hourly quota is gone), or, when it names none, 5 minutes, then
+10, 20 and 30 for each refusal in a row. The refusal is a wait, not a refused check, until the
+120 minutes are over: then the read exits 3 and says GitHub was still refusing. Once every
+job has settled, that limit runs from the first refusal in a row instead of `taken_at`, so a
+refusal late in a run doesn't end one whose jobs passed. Marking the
+pull request ready and `--settled` always read afresh, and refuse while such a wait is on.
 
 A child of `/execute` takes the route like any run, and still ends with `pr_status: shared`:
 the pull request it would have read is `/execute`'s. `/execute` writes its own record for the

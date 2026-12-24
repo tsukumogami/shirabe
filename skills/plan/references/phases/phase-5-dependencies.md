@@ -10,7 +10,7 @@ If key `work/dependencies.md` exists in `plan-<topic>`, read it and skip to Phas
 
 Read:
 - Key `work/decomposition.md` - Issue outlines with initial dependencies
-- Key `work/manifest.json` - Generated issue bodies (keys `work/issue_<id>_body.md`) and complexity levels
+- Key `work/manifest.json` - Generated issue bodies (keys `work/issue_<id>_body.md`) and complexity levels. Phase 4 writes it, and a review loop-back to this phase keeps it; this phase only corrects its `dependencies` fields (step 5.5a)
 
 ## Goal
 
@@ -89,6 +89,23 @@ Check for problems:
 - [ ] All blockers are in the issue list
 - [ ] Critical path is reasonable (not too long)
 - [ ] Some issues can start immediately (no "first issue" bottleneck)
+
+### 5.5a Correct the Manifest's Dependencies
+
+In key `work/manifest.json`, an entry may have a `dependencies` field: the
+internal IDs the issue is blocked by. Phase 4 writes the field for roadmap input,
+from the outlines as they stood before this phase. `create-issues-batch.sh` orders
+the issues it creates by it, so an edge this phase adds, drops or changes has to be
+corrected there too, or the issues are filed in the old order. No other phase does
+it.
+
+For each entry that has the field, compare it with the issue's blockers in the
+graph from step 5.2. Where they differ, set the field to those blockers (get the
+key, edit, add it back). Change no other field, and don't add `dependencies` to an
+entry that has none.
+
+Do this before step 5.6: once key `work/dependencies.md` exists, a resume skips
+this phase.
 
 ### 5.6 Write Artifact
 

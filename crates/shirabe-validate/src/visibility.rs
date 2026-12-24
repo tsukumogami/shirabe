@@ -206,6 +206,7 @@ mod tests {
 
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn vocabulary_from_dir_starts_at_the_directory_and_stops_at_its_repo() {
@@ -229,12 +230,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A fresh, empty directory under the temp dir, one per call: the process
+    /// id keeps two test runs on one machine apart, and the counter keeps the
+    /// tests of one run apart even when two of them pass the same `tag`. The
+    /// name differs on every run, so the caller removes the directory.
     fn unique_dir(tag: &str) -> PathBuf {
-        // Derive a per-test directory name without Date/Random (unavailable in
-        // this crate's test sandbox is not a concern here, but a stable name
-        // keeps parallel test runs isolated by tag).
-        let base = std::env::temp_dir();
-        let dir = base.join(format!("shirabe-visibility-test-{tag}"));
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "shirabe-visibility-test-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -306,6 +312,7 @@ mod tests {
         let doc = docs.join("STRATEGY-x.md");
         fs::write(&doc, "body").unwrap();
         assert_eq!(resolve_doc_visibility(&doc), "private");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -323,6 +330,7 @@ mod tests {
         fs::write(&doc, "body").unwrap();
         // CLAUDE.local.md is consulted first in each directory.
         assert_eq!(resolve_doc_visibility(&doc), "private");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -339,6 +347,7 @@ mod tests {
         let doc = repo.join("STRATEGY-x.md");
         fs::write(&doc, "body").unwrap();
         assert_eq!(resolve_doc_visibility(&doc), "public");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -351,5 +360,6 @@ mod tests {
         // No header anywhere up the tree, no public/private path component:
         // the safe default is Private.
         assert_eq!(resolve_doc_visibility(&doc), "private");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

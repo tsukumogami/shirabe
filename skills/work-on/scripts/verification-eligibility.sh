@@ -28,26 +28,33 @@
 #                 prints exactly one line, below
 #   verification_gate_exit <result-file>
 #                 prints the gate exit an eligible result came through: 1 when
-#                 any command failed, 5 when every command that did not pass
-#                 timed out (the timed-out hold). Returns 1, printing nothing,
-#                 when jq can't read the file
+#                 any command failed, 5 when none failed (the timed-out hold:
+#                 a command timed out, whatever was skipped beside it). Returns
+#                 1, printing nothing, when jq can't read the file
 #
-# A command record is one of three kinds, read the way check-verification.sh
+# A command record is one of four kinds, read the way check-verification.sh
 # ranks it. A record with `outcome` timed out when the outcome is
 # timed-out-limit or timed-out-inside; one without timed out when timed_out
-# is true. A failure is any other record that did not pass, did not grow past
-# max_procs, did start, and has a numeric exit_status (a stop at the limit
-# whose suite summary lists a finished-failed suite is `outcome: failed`, so a
-# failure). A pass exits 0 with every flag false.
+# is true. A failure is any other record that did not pass, was not skipped,
+# did not grow past max_procs, did start, and has a numeric exit_status (a stop
+# at the limit whose suite summary lists a failed suite, or whose log has a
+# failure line, is `outcome: failed`, so a failure). A pass exits 0 with every
+# flag false.
+#
+# The fourth kind is a skipped command: `outcome:
+# skipped-no-signoff`, a sign-off-only command the local runner couldn't run on
+# this host. It is neither a pass, a failure nor a timeout, so it counts
+# neither for nor against a re-run: eligibility is judged on the commands that
+# ran, and the fresh suite asks the runner about the skipped one again.
 #
 # verification_eligibility's line:
 #
 #   eligible             the result's status is `done` or `timed-out` (a stop at
-#                        the run's total budget), at least one command did not
-#                        pass (or the status is `timed-out`), every command
-#                        that did not pass is a failure or a timeout, no
-#                        command grew past max_procs or failed to start, a
-#                        budget stop left no command unstarted, and fewer than
+#                        the run's total budget), at least one command failed
+#                        or timed out (or the status is `timed-out`), every
+#                        other command passed or was skipped, no command grew
+#                        past max_procs or failed to start, a budget stop
+#                        left no command unstarted, and fewer than
 #                        VE_CAP ledger lines are at the result's head and
 #                        merge-base. A failed command beside a timed-out one is
 #                        eligible too
@@ -57,6 +64,10 @@
 #                          no-result    there is no result file (a suite still
 #                                       running, or none started)
 #                          passed       every command passed
+#                          skipped-no-signoff
+#                                       nothing failed or timed out, and at
+#                                       least one command was skipped: there is
+#                                       no failure to run again
 #                          <status>     the status of a result that is neither
 #                                       `done` nor `timed-out`: attended,
 #                                       dirty-tree, no-map, bad-map,
@@ -120,12 +131,13 @@ def clean: tostring
 # verification_gate_exit.
 VE_RECORD_JQ='
 def flag($k): .[$k] == true;
-def passed: (.exit_status == 0) and (flag("timed_out") | not)
+def skipped_rec: .outcome == "skipped-no-signoff" and (flag("runaway") | not) and (flag("not_started") | not);
+def passed: (skipped_rec | not) and (.exit_status == 0) and (flag("timed_out") | not)
             and (flag("runaway") | not) and (flag("not_started") | not);
 def timed_out_rec: if has("outcome")
                    then (.outcome == "timed-out-limit" or .outcome == "timed-out-inside")
                    else flag("timed_out") end;
-def failed_rec: (passed | not) and (flag("runaway") | not) and (flag("not_started") | not)
+def failed_rec: (passed | not) and (skipped_rec | not) and (flag("runaway") | not) and (flag("not_started") | not)
                 and (timed_out_rec | not) and ((.exit_status | type) == "number");
 '
 
@@ -170,13 +182,15 @@ verification_eligibility() {
           elif (.commands | type) != "array" then "ineligible unreadable"
           elif (.commands | all(type == "object") | not) then "ineligible unreadable"
           else [.commands[] | select(passed | not)] as $bad
+          | [$bad[] | select(skipped_rec | not)] as $ran
           | if any($bad[]; flag("runaway")) then "ineligible runaway"
             elif any($bad[]; flag("not_started")) then "ineligible not-started"
             elif .status == "timed-out" and $inv == "bad" then "ineligible unreadable"
             elif .status == "timed-out" and $inv != "" and (.commands | length) < ($inv | tonumber)
             then "ineligible not-started"
             elif ($bad | length) == 0 and .status == "done" then "ineligible passed"
-            elif all($bad[]; failed_rec or timed_out_rec) then "eligible"
+            elif ($ran | length) == 0 and .status == "done" then "ineligible skipped-no-signoff"
+            elif all($ran[]; failed_rec or timed_out_rec) then "eligible"
             else "ineligible unreadable" end
           end
         end

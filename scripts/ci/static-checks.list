@@ -53,6 +53,8 @@ check-skill-injection | pr | skills/**/SKILL.md,scripts/check-skill-injection.sh
 check-inline-evidence | pr | skills/**/*.md,references/**/*.md,koto-templates/**/*.md,scripts/check-inline-evidence.sh,scripts/check-inline-evidence_test.sh,.github/workflows/check-inline-evidence.yml | - | bash scripts/check-inline-evidence_test.sh
 check-mktemp-guards | pr | **/*.sh,scripts/check-mktemp-guards.cases,.github/workflows/check-mktemp-guards.yml | - | bash scripts/check-mktemp-guards_test.sh && bash scripts/mktemp-failure_test.sh
 check-pipe-readers | pr | **/*.sh,scripts/check-pipe-readers.cases,.github/workflows/check-pipe-readers.yml | - | bash scripts/check-pipe-readers_test.sh
+check-bash32-quotes | pr | * | - | bash scripts/check-bash32-quotes.sh --added "${CI_BASE_SHA:-origin/main}" "${CI_HEAD_SHA:-HEAD}"
+check-bash32-quotes@test | pr | scripts/check-bash32-quotes*,scripts/bash-floor/bash32-quotes.list | - | bash scripts/check-bash32-quotes_test.sh
 check-tick-launches | pr | koto-templates/**,skills/*/koto-templates/**,**/*.sh,**/*.py,scripts/check-tick-launches.allow,.github/workflows/check-tick-launches.yml | - | bash scripts/check-tick-launches_test.sh
 check-directive-invocations | pr | skills/**/*.md,references/**,.claude/shirabe-extensions/**,CLAUDE.md,AGENTS.md,.gitattributes,skills/*/scripts/**,skills/*/references/scripts/**,scripts/**,.github/workflows/check-directive-invocations.yml | - | bash scripts/check-directive-invocations_test.sh && bash scripts/check-directive-invocations.sh
 check-no-duplicate-rule-list | pr | skills/**,crates/**,scripts/check-no-duplicate-rule-list.sh | - | scripts/check-no-duplicate-rule-list.sh
@@ -193,7 +195,7 @@ test-rule-registry@rule-dispute | pr | references/**,skills/**,scripts/**,script
 
 # -- the bash 3.2 floor in docker, and the floor runner's own suite -----------
 runner | pr | scripts/**,skills/*/koto-templates/**,.github/workflows/check-bash-floor.yml | - | bash scripts/check-bash-floor_test.sh
-floor | pr | scripts/**,skills/*/koto-templates/**,.github/workflows/check-bash-floor.yml | alone | scripts/check-bash-floor.sh --backend docker templates template-consistency
+floor | pr | scripts/**,skills/*/koto-templates/**,.github/workflows/check-bash-floor.yml | alone | scripts/check-bash-floor.sh --backend docker templates template-consistency bash32-quotes
 bash-floor | pr,push | skills/coordinate/scripts/reconcile-*,skills/coordinate/scripts/state-*,skills/coordinate/scripts/coord-log.sh,skills/coordinate/scripts/coord-verdict.sh,skills/execute/scripts/coord-common.sh,scripts/lib/session-name.sh,scripts/check-bash-floor.sh,scripts/bash-floor/coordinate-reconcile.list,.github/workflows/check-coordinate-reconcile-scripts.yml | alone | scripts/check-bash-floor.sh --backend docker coordinate-reconcile
 
 # -- what the per-skill workflows ran beside their skills' suites -------------

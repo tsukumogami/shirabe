@@ -1171,6 +1171,78 @@ expect_rule "stopped at the limit with a finished-failed suite" verification/com
 expect_record "stopped at the limit with a finished-failed suite" s-sumfailed chk \
     '.timed_out == true and .outcome == "failed" and .suites.failed == ["s/x_test.sh"]'
 
+# A stopped command's log can hold a failure its summary doesn't: a command
+# that writes no summary, or a suite that failed and was still running. The
+# failure decides, and a stop with none stays a timeout whose record says how
+# far the command got, or that it can't tell.
+#   stoplog.sh <kind>  prints a failure line in one runner's form (shell, go,
+#                      cargo), a line the row's timeout_form matches (inner)
+#                      or no failure (clean), leaves a summary with no failed
+#                      suite when the kind is summary, then sleeps past its
+#                      limit.
+echo "--- outcome: stopped at the limit, with a failure in the log"
+STOP_CMDS=$(jq -cn --arg form "$FORM" '{
+    shell: {run: ["bin/stoplog.sh", "shell"], timeout_secs: 3},
+    summary: {run: ["bin/stoplog.sh", "summary"], timeout_secs: 3},
+    go: {run: ["bin/stoplog.sh", "go"], timeout_secs: 3},
+    cargo: {run: ["bin/stoplog.sh", "cargo"], timeout_secs: 3},
+    inner: {run: ["bin/stoplog.sh", "inner"], timeout_secs: 3, timeout_form: $form},
+    clean: {run: ["bin/stoplog.sh", "clean"], timeout_secs: 3}}')
+add_stoplog() {
+    cat > bin/stoplog.sh <<'EOF'
+#!/bin/sh
+echo "ok 1 - setup"
+case "$1" in
+    shell) echo "FAIL: case b: expected 3, got 4" ;;
+    summary)
+        echo "FAIL: case b: expected 3, got 4"
+        printf '{"passed":["s/a_test.sh"],"failed":[],"running":["s/b_test.sh"],"not_started":[]}\n' > "$SHIRABE_SUITE_SUMMARY" ;;
+    go) printf '=== RUN   TestA/sub\n    --- FAIL: TestA/sub (0.00s)\n' ;;
+    cargo) echo "test parse::empty ... FAILED" ;;
+    inner) echo "FAIL: case b: timed out after 30s" ;;
+    clean) echo "0 failed so far; no test FAILED yet" ;;
+esac
+sleep 30
+EOF
+    chmod +x bin/stoplog.sh
+}
+mkrepo stoplog "$(map "$STOP_CMDS" '[]' '["shell", "summary", "go", "cargo", "inner", "clean"]')"
+add_stoplog
+change top.txt
+start s-stoplog
+settle s-stoplog
+expect_rc "stopped at the limit, failures in the logs" 1
+expect_rule "stopped at the limit, failures in the logs" verification/command-failed
+case "$OUT" in
+    *'command shell '*'its log has a failure line'*) pass "the verdict says the log has the failure" ;;
+    *) fail "the verdict doesn't say where the failure is: [$OUT]" ;;
+esac
+expect_record "a shell suite's failure, no summary" s-stoplog shell '.timed_out == true and .outcome == "failed"'
+expect_record "a failure beside a summary that lists none" s-stoplog summary \
+    '.timed_out == true and .outcome == "failed" and .suites.failed == []'
+expect_record "a failure line go test indents" s-stoplog go '.timed_out == true and .outcome == "failed"'
+expect_record "a cargo test failure" s-stoplog cargo '.timed_out == true and .outcome == "failed"'
+expect_record "a failure the row's timeout_form declares a timeout" s-stoplog inner \
+    '.timed_out == true and .outcome == "timed-out-limit"'
+expect_record "a stop with no failure" s-stoplog clean \
+    '.timed_out == true and .outcome == "timed-out-limit" and .progress.known == false
+     and (.progress.note | contains("may be missing"))'
+
+# With a summary, the record says how far the check got.
+mkrepo sumfar "$(map '{"chk": {"run": ["bin/sumslow.sh", "clean"], "timeout_secs": 3}}' '[]' '["chk"]')"
+add_outcome_fixtures
+change top.txt
+start s-sumfar
+settle s-sumfar
+expect_record "a stop with a summary says how far it got" s-sumfar chk \
+    '.outcome == "timed-out-limit" and .progress.known == true
+     and .progress.passed == ["s/a_test.sh"] and .progress.failed == []
+     and .progress.cut_off == ["s/b_test.sh"] and .progress.not_started == ["s/c_test.sh"]'
+case "$OUT" in
+    *'cut off: s/b_test.sh'*'never started: s/c_test.sh'*) pass "the verdict says what was cut off and what never started" ;;
+    *) fail "the verdict doesn't say what was cut off or never started: [$OUT]" ;;
+esac
+
 echo "--- outcome: timeout_form"
 CMDS=$(jq -cn --arg form "$FORM" '{
     inside: {run: ["bin/inner.sh", "match"], timeout_form: $form},
@@ -3250,6 +3322,89 @@ expect_rc "lci no runner" 0
     || fail "lci no runner: the unit did not run"
 expect_record "lci no runner" s-lci-none cov '(.local_ci.fallback | type) == "string"'
 
+echo "--- coverage units: the runner is stopped at its bound"
+# A stopped runner leaves no record, and its log says how each unit stood. The
+# stand-in prints what the real runner prints, then sleeps past the budget.
+# The failed unit's tail holds a line that reads as another unit's failure.
+LCI_STOP="$WORKDIR/bin/local-ci-stop.sh"
+cat > "$LCI_STOP" <<'EOF'
+#!/bin/sh
+trap '[ "$LCI_STOP_LAST" = none ] || echo "local-ci: stopped while running ur: its output $LCI_STOP_LAST" >&2; exit 143' TERM
+echo "local-ci: running up" >&2
+printf 'unit %-32s %-12s %-11s %6s\n' up neutral passed 1s
+echo "local-ci: running uf@linux" >&2
+printf 'unit %-32s %-12s %-11s %6s  %s\n' uf@linux per-platform failed 1s "exit status 1"
+echo "--- uf@linux: the last 40 lines of its output" >&2
+printf 'unit %-32s %-12s %-11s %6s\n' un neutral failed 1s
+echo "--- uf@linux: end of output" >&2
+echo "local-ci: running ur" >&2
+sleep 30 &
+wait
+EOF
+chmod +x "$LCI_STOP"
+mkrepo lcistop "$(jq -cn '
+    [("up", "uf", "ur", "un") | {id: ., run: ["bin/rec.sh", "/dev/null", .], class: "neutral"}] as $units
+    | {schema: "shirabe-verification-map/v1", entries: [], default: [$units[].id],
+       commands: ([$units[] | {key: .id, value: {run: .run}}] | from_entries), coverage: $units}')"
+for lci_last in "shows no failure so far" "already shows a failure" none; do
+    lci_s="s-lcistop-$(printf '%s' "$lci_last" | cut -d' ' -f1)"
+    change top.txt
+    SHIRABE_LOCAL_CI_RUNNER=$LCI_STOP LCI_STOP_LAST=$lci_last SHIRABE_VERIFICATION_BUDGET_SECS=4 start "$lci_s"
+    settle "$lci_s"
+    expect_rc "runner stopped, $lci_last" 1
+    expect_record "runner stopped, $lci_last: a unit it had failed" "$lci_s" uf \
+        '.timed_out == true and .outcome == "failed" and .progress.failed == ["uf"]'
+    expect_record "runner stopped, $lci_last: a unit it had passed" "$lci_s" up \
+        '.outcome == "timed-out-limit" and .progress.known == true and .progress.passed == ["up"]'
+    expect_record "runner stopped, $lci_last: a unit it never started" "$lci_s" un \
+        '.outcome == "timed-out-limit" and .progress.not_started == ["un"]'
+    if [ "$lci_last" = "already shows a failure" ]; then
+        expect_record "runner stopped while a unit that had failed was running" "$lci_s" ur \
+            '.outcome == "failed" and .progress.failed == ["ur"]'
+    else
+        expect_record "runner stopped, $lci_last: the unit it was running" "$lci_s" ur \
+            '.outcome == "timed-out-limit" and .progress.cut_off == ["ur"] and (.progress.note | contains("may be missing"))'
+    fi
+done
+
+# A quoted log with no final newline runs into its end line, and the units
+# after it still count. A unit with one leg not run hasn't passed, and one the
+# runner says nothing about is not said to show no failure.
+LCI_CUT="$WORKDIR/bin/local-ci-cut.sh"
+cat > "$LCI_CUT" <<'EOF'
+#!/bin/sh
+[ "$LCI_CUT_DRIFT" != yes ] || echo "local-ci: drift check: 1 finding(s): the hosted workflows of the merged tree and its map disagree, so a hosted run starts something this run does not"
+echo "local-ci: running the setup of up@linux: ci/setup.sh" >&2
+printf 'unit %-32s %-12s %-11s %6s  %s\n' up@linux per-platform not-run - "its setup failed"
+echo "--- up@linux: the last 40 lines its setup printed" >&2
+printf 'local-ci: drift check: 1 finding(s): quoted--- up@linux: end of output\n' >&2
+printf 'unit %-32s %-12s %-11s %6s\n' up@any per-platform passed 1s
+echo "local-ci: running uf" >&2
+printf 'unit %-32s %-12s %-11s %6s  %s\n' uf neutral failed 1s "exit status 1"
+echo "local-ci: running ur" >&2
+sleep 30
+EOF
+chmod +x "$LCI_CUT"
+for lci_drift in no yes; do
+    lci_s="s-lcicut-$lci_drift"
+    change top.txt
+    SHIRABE_LOCAL_CI_RUNNER=$LCI_CUT LCI_CUT_DRIFT=$lci_drift SHIRABE_VERIFICATION_BUDGET_SECS=4 start "$lci_s"
+    settle "$lci_s"
+    expect_record "runner stopped after a log with no final newline, drift $lci_drift: a later failed unit" "$lci_s" uf \
+        '.outcome == "failed" and .progress.failed == ["uf"]'
+    if [ "$lci_drift" = yes ]; then
+        expect_record "runner stopped after a drift finding: a unit it never started" "$lci_s" un \
+            '.outcome == "failed" and (.local_ci.reason | contains("drift check"))'
+    else
+        expect_record "runner stopped: a unit with one leg not run" "$lci_s" up \
+            '.outcome == "timed-out-limit" and .progress.passed == []'
+        expect_record "runner stopped: a unit it said nothing about" "$lci_s" ur \
+            '.outcome == "timed-out-limit" and .progress.cut_off == ["ur"] and (.local_ci.reason | contains("did not say"))'
+        expect_record "runner stopped with no drift finding: a unit it never started" "$lci_s" un \
+            '.outcome == "timed-out-limit" and .progress.not_started == ["un"]'
+    fi
+done
+
 # A sign-off-only command (`signoff_only: true`) exists only so its unit can
 # be signed off on this host. When the runner says it can't run the unit here,
 # for any host reason, the command is skipped with outcome skipped-no-signoff
@@ -3315,6 +3470,54 @@ expect_rc "sig no runner" 0
 expect_record "sig no runner" s-sig-none sig '.outcome == "passed" and (.local_ci.fallback | type) == "string"'
 [ -s "$WORKDIR/sig.rec" ] && pass "sig no runner: a missing runner still falls back for a sign-off-only command" \
     || fail "sig no runner: the sign-off-only command did not run"
+echo "--- coverage units: a re-run beside a skipped sign-off-only command"
+# A skipped command is neither a pass nor a failure, so it doesn't keep a
+# failure beside it from being run again, and the fresh suite asks the runner
+# about it again: it is skipped again, never carried over as a pass. A result
+# where nothing failed and something was skipped has nothing to run again.
+lci_case s-sig-only 13 '[{"id":"sig","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"},{"id":"cov","outcome":"passed","reason":null}]'
+expect_archive_refused "a result whose only command that did not pass was skipped" s-sig-only "flaky" "ineligible skipped-no-signoff"
+SIG_MODE="$WORKDIR/sigrr.mode"
+mkrepo sigrr "$(jq -cn --arg s "$WORKDIR/sig.rec" --arg m "$SIG_MODE" --arg f "$WORKDIR/sigrr.rec" '{
+    schema: "shirabe-verification-map/v1",
+    commands: {sig: {run: ["bin/rec.sh", $s, "sig"], signoff_only: true}, flaky: {run: ["bin/flaky.sh", $m, $f]}},
+    entries: [], default: ["sig", "flaky"],
+    coverage: [{id: "sig", run: ["bin/rec.sh", $s, "sig"], class: "linux-bound"}]}')"
+printf '#!/bin/sh\necho flaky >> "$2"\n[ "$(cat "$1")" = pass ]\n' > bin/flaky.sh
+chmod +x bin/flaky.sh
+echo fail > "$SIG_MODE"
+lci_case s-sig-rerun 13 '[{"id":"sig","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"}]'
+expect_rc "sig rerun: the first attempt" 1
+sig_skipped "sig rerun: the first attempt" s-sig-rerun "pinned 1.7"
+HD=$(head_dir s-sig-rerun)
+SIG_HEAD=$(git rev-parse HEAD)
+SIG_REQ="$KOTO_STUB_STORE/s-sig-rerun/verification_rerun_request"
+SIG_LEDGER="$KOTO_STUB_STORE/s-sig-rerun/verification_attempts"
+mkdir -p "$KOTO_STUB_STORE/s-sig-rerun"
+printf 'flaky once\n' > "$SIG_REQ"
+echo pass > "$SIG_MODE"
+SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB "$START" --start --session s-sig-rerun >"$WORKDIR/rr.out" 2>"$WORKDIR/rr.err"
+RC=$?
+if [ "$RC" -eq 0 ] && [ ! -e "$SIG_REQ" ] && [ -f "$HD/attempts/1/result.json" ] \
+    && jq -se 'length == 1 and .[0].attempt == 1
+        and ([.[0].commands[] | select(.id == "sig")] | length == 1 and .[0].exit_status == null)' "$SIG_LEDGER" >/dev/null 2>&1; then
+    pass "sig rerun: the request archives the failed attempt, the skipped command recorded with no exit status"
+else
+    fail "sig rerun: --start exit $RC, stderr $(cat "$WORKDIR/rr.err"), ledger $(cat "$SIG_LEDGER" 2>&1), head dir $(ls -R "$HD" 2>&1 | tr '\n' ' ')"
+fi
+settle s-sig-rerun
+expect_rc "sig rerun: the second attempt" 0
+expect_record "sig rerun: the second attempt" s-sig-rerun flaky '.outcome == "passed" and .exit_status == 0'
+expect_record "sig rerun: the second attempt" s-sig-rerun sig '.outcome == "skipped-no-signoff" and .exit_status == null and .not_started == false'
+[ ! -e "$WORKDIR/sig.rec" ] && pass "sig rerun: the sign-off-only command ran in the working tree in neither attempt" \
+    || fail "sig rerun: the sign-off-only command ran in the working tree"
+# Both attempts at a head append to one supervisor log.
+[ "$(grep -c 'sig skipped: sign-off only' "$HD/supervisor.log" 2>/dev/null)" = 2 ] \
+    && pass "sig rerun: the log has one skip line for each attempt" \
+    || fail "sig rerun: the skip lines after two attempts: $(head -c 600 "$HD/supervisor.log" 2>&1)"
+[ "$(git rev-parse HEAD)" = "$SIG_HEAD" ] && [ "$(grep -c . "$WORKDIR/sigrr.rec")" = 2 ] && [ "$(grep -c . "$LCI_STUB_CALLS")" = 2 ] \
+    && pass "sig rerun: the failed command and the runner each ran twice at one head" \
+    || fail "sig rerun: the command ran $(grep -c . "$WORKDIR/sigrr.rec") times, the runner $(grep -c . "$LCI_STUB_CALLS")"
 unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS
 
 # --- a real koto ---------------------------------------------------------------------------

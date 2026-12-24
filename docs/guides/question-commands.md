@@ -438,7 +438,11 @@ was raised), `waiting_on`, `waiting_on_now` (who stands for the recipient now:
 `session:<successor>` for a superseded run or a taken-over anchor), `kind` (`open`,
 `carried` or `settled-on-intent`), `raiser_ended` (the session that raised it
 has finished; `answer` and `settle` don't refuse because of it), `key` and
-`links`. A question raised on another machine has no record on this one: it
+`links`. A question whose stored content says what it asks for also carries
+`declares`, holding each of `asks`, `matter`, `checks` and `unit` that it has
+(see **The stored content**); a question with none of them has no `declares`.
+A need's own `asks`, beside its `check`, is a different field: what that check
+looks at. A question raised on another machine has no record on this one: it
 is still listed, from what the combined read says of it, with `stored` false
 and the reason in `history_error`. The order is most waiting work items
 first, then oldest, then identity compared as bytes. A question whose
@@ -449,8 +453,11 @@ first, then oldest, then identity compared as bytes. A question whose
 `waiting_on`, `waiting_on_now`, `key`, `links` and `history_error`) is made safe to print: control characters are
 written out as `\u{..}`, Markdown and HTML markup is escaped with a backslash,
 and each field is cut at 500 characters with ` [truncated]` after. Each
-element names those fields in `untrusted`. Escaping can't take an
-instruction out of text, so a reader treats every one of them as data.
+element names those fields in `untrusted`. The text inside `declares` is
+treated the same way and named by its path: `declares.matter.states`,
+`declares.matter.refusal` and `declares.unit`, each when the question has it.
+Escaping can't take an instruction out of text, so a reader treats every one
+of them as data.
 
 `addressee_standing` says whether the session or anchor a question waits on
 can still answer it: `live`; `stopped`, an anchor that has closed (koto holds
@@ -464,9 +471,11 @@ optional reads share, and a failed read leaves only that question's standing
 null.
 
 `incomplete` lists a question whose `escalate` carries a `packet` with no
-content behind it, or content that doesn't hash to it, with the `koto` command
-that withdraws it. `answered` lists, with koto's answer entry unchanged
-(`text`, `decider`, `session`, `reading`), each answer to a question this
+content behind it, content that doesn't hash to it, or content this release
+can't read, with the `koto` command that withdraws it. Content this release
+can't read may come from a newer one, so read **The stored content** before
+withdrawing it. `answered` lists, with
+koto's answer entry unchanged (`text`, `decider`, `session`, `reading`), each answer to a question this
 session raised and each owner answer given at or below it or to a question
 raised at or below it, until a decision in its run cites the answer. `unseen`
 lists the owner answers alone, the ones given at or below the session or to a
@@ -721,8 +730,9 @@ carries `unanswerable`, as in `pending`: it is not put to the person.
 
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content
-missing, or content that doesn't hash to its `packet`), with its `identity`
-and `reason`, as `pending` lists them. It always has `in` (the position
+missing, content that doesn't hash to its `packet`, or content this release
+can't read), as `pending` lists them: its `identity`, its `reason` and, where
+the stored content can't be used, the `withdraw` command. It always has `in` (the position
 read), `listed`, `listing`, `unread`, `unread_questions`, `derived_headers`,
 `tree_unread`, `tree_unread_words`, `tree_error` and `questions_error`, the
 last three null when their part was read.
@@ -1119,12 +1129,32 @@ costs one `koto decisions show`, eight at a time. When a ground turns up that
 wasn't recorded at or below the settling session, that session's own chain is
 walked once, and each session above it that recorded one costs up to three more
 reads, once: its
-`koto session chain`, `koto session hierarchy` and `koto context list`. An entry
-that can't be read stops the settle and is named, since it may hold a ground,
-and so does one koto answers for as `unreadable`, with no decision, or with a
-decision whose session id isn't the one the history lists: a finished session's
-name can pass to a new run, whose decisions count from the same first id. So does
-running out of the read budget: nothing is settled on the entries read by then.
+`koto session chain`, `koto session hierarchy` and `koto context list`.
+
+A finished session's name can pass to a new run, whose decisions count from the
+same first id: `koto init --replace-terminal` moves the old run to another name.
+The entry's name then shows the new run's decision, or none with that id, or
+nothing once the new run is removed too. When that happens, `settle` finds the
+old run in `koto session list` by the session id the history holds, and reads
+the entry under the name koto gives it there. What it reads counts only when it
+has the entry's session id and decision id. A reserved ground on it refuses the
+settle as any other does, even when a session of that name stands above the
+settling one, since that is the new run. The refusal's `recorded_by` keeps the
+name in the history, and `readable_as` gives the entry under the name that shows
+it now, `<name>:<id>`. With no such ground the settle goes ahead. The list is
+read once, and only when an entry wasn't shown under its own name.
+
+An entry that can't be read stops the settle and is named, since it may hold a
+ground, and so does one koto answers for as `unreadable`, or with no decision.
+So does an entry of an old run that koto doesn't list (it may have been removed,
+or be on another machine), one whose run it lists twice, and one it doesn't show
+under the new name either; the refusal says which. The question stays open: the
+session it waits on, or one that continues it, passes it up, and any other
+session leaves it there. Don't pass it up on `outside-scope`, which reserves
+nothing. For a question that waits on an anchor, the run that took the anchor
+over, or that it drives, passes it up with `--in <anchor>`. Running out of the
+read budget stops the settle too: nothing is settled on the entries read by
+then.
 
 The limits: only a ground koto lists for the question can be found.
 
@@ -1177,15 +1207,19 @@ Refusals:
   by any session but one koto shows above this one, still running and not taken
   over (field `ground`, with `moot_command` unless `--moot` would be refused
   before koto is asked, or the question waits on an anchor and the caller isn't
-  that anchor), a history entry koto can't be asked about or doesn't
-  show the decision of, or a history with no list of entries (field `ground`);
+  that anchor, and with `readable_as` when the entry's run has another name
+  now), a history entry koto can't be asked about, one it answers for without
+  showing the decision, unless the lookup by session id finds it, or a history
+  with no list of entries (field `ground`);
   `--owner-note` on a question waiting on a person; `--what` with an
   identity, or a claim with no identity missing `--what` or `--owner-note`;
   `--moot` with no `--owner-note` (field `owner_note`), on a question waiting
   on a person, or from the question's raiser (field `moot`);
 - exit 2: `--moot` with `--chosen` or `--what`, or with no identity;
 - exit 4 when koto refuses: a session that is neither the addressee nor the
-  raiser, a raiser settling a need, and a settle with no basis koto accepts;
+  raiser, a raiser settling a need, a settle with no basis koto accepts, and
+  the read of a history entry by its name, when the lookup by session id doesn't
+  find the entry either (the code is the one koto gave that read);
 - exit 10 when a read before the write stops on time: nothing is recorded,
   and `retry` records the settle from any process
   ([When a read is slow](#when-a-read-is-slow)).
@@ -1438,8 +1472,30 @@ One JSON document, compact, keys in this order:
 context, problem, ask, question, standing?,
 options[{label, reason, rule?, standing?}]   (a decision question)
   | need, needed, options[{label, reason}]?  (a need)
-ground, waiting, label, depends_on?
+ground, waiting, label, depends_on?,
+asks?, matter{kind, states, refusal?}?, checks?, unit?
 ```
+
+The last four keys say what the question asks for. Every command reads a
+question that has any of them. `raise` refuses all four for now, from a file
+or from standard input, as keys question content doesn't take.
+
+| Key | What it says | Value |
+|-----|--------------|-------|
+| `asks` | the step the question asks for | `review`, `merge`, `close`, `leave-open`, `order`, `assign`, or `none` when it asks for none of these |
+| `matter` | why the addressee has to answer it, not the raiser | `kind`: `credential`, `denied-step`, `earlier-answer`, `outward-facing`, `outside-lane` or `own-review`; `states`: the reason in words; `refusal`, optional: the refusal a denied step met, quoted |
+| `checks` | whether the raiser read the checks of what it asks about | `read` or `not-read` |
+| `unit` | the unit of work the question is about | the unit's topic: a letter or digit, then letters, digits, `.`, `_` or `-` |
+
+A copy with any other value, another key inside `matter`, or the keys in
+another order reads as unreadable.
+
+A shirabe release from before these keys can't read a question that has one.
+Its `render <identity>` fails with `content_unreadable`, and the question
+stays open with no answer recorded. Its `pending` and `render --person owner`
+both list the question under `incomplete`, each with a `withdraw` command.
+Don't run that command: nothing is wrong with the question. Answer it from a
+release that reads the keys.
 
 A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
 another way` when it gave none, filled in at raise so koto can check the
@@ -1450,9 +1506,9 @@ never rendered as a prompt.
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto
 compares the composed text and the labels with the prompt when it records the
-owner's answer. The input takes the same keys, with `question` holding the
-bare question and no `ask`, in any order and indentation; the same content
-always stores the same bytes.
+owner's answer. The input takes the same keys except the last four, with
+`question` holding the bare question and no `ask`, in any order and
+indentation; the same content always stores the same bytes.
 
 The committed golden fixtures under `crates/shirabe/tests/fixtures/question/`
 (`golden-input.json`, `golden-stored.json`, `golden-packet.txt`,
