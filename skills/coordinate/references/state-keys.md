@@ -1311,15 +1311,19 @@ each only when it matches its pattern in dispatch-common.sh; a launch with no
 `Dispatched session` line is reported and keeps no harness id. When the same
 worker moves to a new leg (a re-leg, a re-leg after an import, a re-brief, an
 execution sent), the new
-key gets both ids copied from the old one; a dispatch to a new worker writes
-that worker's own. Neither id goes into the brief, the holding or the record,
-and no niwa caller key, nor a hash of one, is ever written to a leg key.
+key gets both ids copied from the old one, or, under `--releg --live`, from
+the identity kept beside the holding, since a leg opened by hand has no key; a
+dispatch to a new worker writes that worker's own. Neither id goes into the
+brief, the holding or the record, and no niwa caller key, nor a hash of one, is
+ever written to a leg key.
 
 `wait_leg` compares them with koto's stamps on the leg before a promoted
 result lands (`leg-origin.sh`, shirabe#2682): `promoted_by`, and on a leg the
 worker attached itself `bound_by`, must carry the kept `harness_id`, and koto
 must not mark a different driver. A confirmed result goes to `take_report`.
-One that is unchecked (the key kept no id), not confirmed, or unreadable goes
+For a key that keeps no `harness_id`, the one kept beside the holding stands in,
+while that holding is `dispatched` on the same leg.
+One that is unchecked (neither keeps an id), not confirmed, or unreadable goes
 to `origin_hold`, which writes the context key `origin_hold` (`{topic,
 request, leg, status, reason, phrase, answer}`, once per leg) and one record
 entry naming the topic and the phrase, "not confirmed as the delegate's" or

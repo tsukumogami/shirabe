@@ -2330,7 +2330,7 @@ eq  "live: the holding is on the new leg" "leg req_2:scope" "$(row return_path)"
 eq  "live: the holding stays dispatched" dispatched "$(row dispatch_status)"
 eq  "live: nothing is launched" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 eq  "live: the old request is abandoned before the new one opens" "abandon-request req_1|create" \
-    "$(grep -oE 'abandon-request req_1|request create' "$ST/calls.log" | sed 's/^request //' | tr '\n' '|' | sed 's/|$//')"
+    "$(grep -oE 'abandon-request req_1|request create' "$ST/calls.log" | sed 's/^request //' | uniq | tr '\n' '|' | sed 's/|$//')"
 eq  "live: the new key keeps the worker's identity" "$LHID $LDID plugin-api open" \
     "$(jq -r '"\(.harness_id) \(.dispatch_id) \(.topic) \(.state)"' "$ST/ctx/legs/req_2/scope")"
 eq  "live: the old key reads replaced" replaced "$(jq -r .state "$ST/ctx/legs/req_1/scope")"

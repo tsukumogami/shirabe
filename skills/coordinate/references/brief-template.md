@@ -110,6 +110,13 @@ the verdicts its run was given. The new leg's request names the worker's run
 as `owner_run`, and `fix-round.sh` refuses a round of any other run onto it.
 An input's own value is deleted.
 
+`moved_leg` is never given by hand either. `dispatch-worker.sh --releg --live`
+sets it to `true` when it replaces a live worker's open leg. On a leg it adds a
+few lines after the invocation: finish on this leg, cancel the old run, run
+again when the old run has already ended (its result didn't arrive, and a
+message doesn't stand in for it), and keep the same branch and pull request.
+An input's own value is deleted.
+
 `report_only` is the coordinator's, on a re-brief only: `true` when the
 re-brief asks the worker for a report and no change, such as naming its pull
 request or sending its ready report again after a pause. `dispatch-worker.sh

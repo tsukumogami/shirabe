@@ -1020,6 +1020,25 @@ a stranded holding closes that holding's open leg the same way before its
 own leg opens, so a result the stranded worker promotes later never passes
 the wait.
 
+A live worker sometimes needs a fresh run of the same unit while its leg is
+still open: a setting its run was opened with is wrong and can't be changed,
+say. Put its brief input in context as `brief_input.json`, with the holding's
+topic and unit, and run `dispatch-worker.sh --session <run> --releg --live`. It
+closes the open leg, opens a new one whose key keeps the worker's identity from
+the holding, and prints `brief=`, `leg=` and `session=`; message that session
+the brief. The order is the new leg first, then the old
+run: don't have the worker cancel its run before the brief reaches it. A worker
+whose run ends at that moment sees `leg_abandoned` on its last tick, its result
+didn't arrive, and the brief tells it to run again and report on the new leg,
+on the same branch and pull request. Exit 9 means nothing was replaced, and
+the message says why; when a result is on the old leg, go back to the wait and
+read it.
+
+Don't open a leg by hand with `koto request create`. Its key keeps no identity,
+so its result is confirmed only when the holding is `dispatched` on that leg
+and keeps the worker's identity. Otherwise it reads "origin unchecked" and
+waits for the owner at `origin_hold`.
+
 Message each worker you hold whose brief carries a context-size line that
 size lines in their briefs no longer apply: it compacts in place and hands
 over only for a reason above.
