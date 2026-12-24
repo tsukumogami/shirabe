@@ -441,6 +441,57 @@ fn a_url_ends_where_its_number_does() {
     }
 }
 
+/// What touches a topic decides whether it's the unit's name or part of
+/// another one, such as a repository's: `alpha#13` is issue 13 of a repository
+/// called `alpha`, and says nothing about the unit.
+#[test]
+fn a_topic_joined_to_something_else_is_not_the_units_name() {
+    for text in [
+        "alpha is over",
+        "alpha: over",
+        "**alpha:** over",
+        "over (alpha)",
+        "\"alpha\", over",
+        "alpha's over",
+        "alpha,beta are over",
+        "that's over, alpha.",
+        "alpha #13 is over",
+        "acme/alpha#13 is over, so alpha is too",
+    ] {
+        let c = Case::new(text);
+        c.recorded(&c.rule());
+    }
+    for text in [
+        "close alpha#13",
+        "close alpha#99",
+        "close acme/alpha",
+        "close acme/alpha#99",
+        "close alpha/42",
+        "close alpha@v1",
+        "close me@alpha",
+        "close @alpha",
+        "close alpha:72",
+        "run tools:alpha",
+        "close alpha+2",
+        "set unit=alpha",
+        "set alpha=1",
+        "close alpha\u{2011}2",
+        "see github.com/acme/alpha",
+        "see https://github.com/acme/alpha",
+        "see https://github.com/acme/alpha/issues/99",
+        "see https://alpha.example.com/x",
+        "see src/alpha/main.rs",
+        "see ~/alpha",
+        "see alpha.rs",
+        "see C:\\alpha\\x",
+    ] {
+        let c = Case::new(text);
+        let out = c.rule();
+        assert_eq!(out.status.code(), Some(9), "{text}");
+        c.refused(&out, "names-no-unit");
+    }
+}
+
 #[test]
 fn an_issue_several_units_share_names_none_of_them() {
     let mut rows = default_rows();

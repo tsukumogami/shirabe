@@ -624,12 +624,32 @@ fn mentions(text: &str) -> Mentions {
     Mentions { names, words }
 }
 
-/// Whether `word` stands alone somewhere in `text`.
+/// Whether `word`, a topic, stands alone somewhere in `text`.
 fn has_word(text: &str, word: &str) -> bool {
     !word.is_empty()
-        && text
-            .match_indices(word)
-            .any(|(i, _)| stands_alone(text, i, i + word.len()))
+        && text.match_indices(word).any(|(i, _)| {
+            let end = i + word.len();
+            stands_alone(text, i, end) && !part_of_a_name(&text[..i], &text[end..])
+        })
+}
+
+/// Whether the topic between `before` and `after` is part of another name. A
+/// unit's topic can also be a repository's name, and `app#72`, `app@v1` and
+/// `tools:app` name something of that repository, never the unit. A colon
+/// that ends the topic, as in `app: done`, doesn't join it to anything.
+fn part_of_a_name(before: &str, after: &str) -> bool {
+    let joins = |c: char| {
+        matches!(
+            c,
+            '#' | '@' | '+' | '=' | '~' | '&' | '\\' | '\u{2010}' | '\u{2011}'
+        )
+    };
+    let after = after.trim_start_matches('.');
+    before.ends_with(|c| joins(c) || c == ':')
+        || after.starts_with(joins)
+        || after
+            .strip_prefix(':')
+            .is_some_and(|rest| rest.starts_with(|c| joins(c) || joins_word(c) || c == '/'))
 }
 
 /// Whether `text[start..end]` is a whole word. A topic holds `.`, `_` and

@@ -1281,10 +1281,13 @@ It records only when all of this holds:
 2. The turn names the unit as a whole word: its topic, or the URL,
    `<owner>/<repo>#<n>` or `#<n>` of its issue or pull request. One turn may
    name several units, and counts for each. A topic is matched in the case the
-   table writes it, so `Alpha` doesn't name `alpha`. A `-`, `.`, `_`, `/` or
-   `#` directly before a topic joins it into another word, so `-alpha` doesn't
-   name `alpha` and `- alpha` does. A `-`, `_` or `/` directly after it joins
-   too, so `alpha/beta` names neither. A URL starts with `https://github.com/`.
+   table writes it, so `Alpha` doesn't name `alpha`. A topic joined to
+   something else by a `-`, `_`, `/`, `\`, `#`, `@`, `:`, `+`, `=`, `~` or `&`
+   on either side, with no space, is part of another name: `alpha#72`,
+   `alpha@v1`, `alpha:72`, `acme/alpha` and `-alpha` don't name `alpha`, and
+   `alpha/beta` names neither, while `- alpha` and `alpha: done` name it. So is
+   one in a file's name (`alpha.md`, `.alpha`), a path or a URL. A URL that
+   names the unit starts with `https://github.com/`.
 3. The turn was typed after the unit's latest dispatch, so the message that
    asked for the work isn't taken for the word on what became of it. That time
    is the latest evidence at the session's `dispatch` state naming the topic. A
