@@ -484,12 +484,26 @@ export STUB_LOG="$T/stub.log"
 export STUB_PIDS="$T/stub.pids"
 : >"$STUB_PIDS"
 
+# stub_running <pid> -- true unless the process is gone, or is a zombie: dead,
+# and only waiting for its parent to reap it. `kill -0` answers for a zombie
+# too, so the state decides (#2986). A state ps doesn't give counts as running
+# for as long as `kill -0` answers. ps rather than /proc, which macOS lacks.
+stub_running() {
+    local state
+    kill -0 "$1" 2>/dev/null || return 1
+    state="$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')"
+    case "$state" in
+        Z*) return 1 ;;
+        "") kill -0 "$1" 2>/dev/null ;;
+        *) return 0 ;;
+    esac
+}
 # stubs_gone <label> -- no recorded stub process is still running.
 stubs_gone() {
     local p left=""
     [ -s "$STUB_PIDS" ] || { ok "$1: no stub process left (none started)"; return; }
     while read -r p; do
-        kill -0 "$p" 2>/dev/null && left="$left $p"
+        stub_running "$p" && left="$left $p"
     done <"$STUB_PIDS"
     if [ -z "$left" ]; then ok "$1: no stub process left"; else bad "$1: no stub process left" "still running:$left"; fi
     : >"$STUB_PIDS"
@@ -532,6 +546,23 @@ else
 fi
 echo "$DEAD" >"$STUB_PIDS"
 stubs_gone "a dead stub nobody has reaped"
+# A stub that is alive must still fail its case, and so must one whose state
+# can't be read. Each verdict is taken in a subshell, so the FAIL it should
+# print isn't counted as this suite's own. KEEPER is the live one.
+still_fails() {
+    case "$2" in
+        "FAIL a stand-in: no stub process left"*"still running: $3") ok "$1" ;;
+        *) bad "$1" "$2" ;;
+    esac
+}
+echo "$KEEPER" >"$STUB_PIDS"
+still_fails "a stub that is still alive fails its case" "$(stubs_gone "a stand-in")" "$KEEPER"
+echo "$KEEPER" >"$STUB_PIDS"
+still_fails "a live stub whose state can't be read fails its case" \
+    "$(ps() { return 1; }; stubs_gone "a stand-in")" "$KEEPER"
+echo "$DEAD" >"$STUB_PIDS"
+still_fails "a dead stub whose state can't be read fails its case" \
+    "$(ps() { return 1; }; stubs_gone "a stand-in")" "$DEAD"
 kill "$KEEPER"
 wait "$KEEPER" 2>/dev/null
 
