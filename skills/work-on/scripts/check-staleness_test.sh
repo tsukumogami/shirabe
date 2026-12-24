@@ -411,8 +411,9 @@ else
         printf '%s\n' "$session" >> "$SESSIONS_FILE"
         koto_step next "$session" || { echo "next-failed"; return; }
         if [ -n "$data" ]; then
-            # Exit 2 is koto refusing the evidence, which some cases expect: it
-            # leaves no state to read. Any other failure is never expected.
+            # Exit 2 is koto refusing the call, which the cases with a value the
+            # state no longer accepts expect: it leaves no state to read. Any
+            # other failure is never expected.
             koto_step next "$session" --with-data "$data"
             rc=$?
             case "$rc" in 0|2) ;; *) echo "next-failed"; return ;; esac
