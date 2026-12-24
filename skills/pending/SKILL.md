@@ -31,9 +31,11 @@ otherwise: the command resolves the session for this harness session, and its
 output says where it recorded (`recorded_in`). To list and to render, name
 the run: a listing at a run reads the anchors that hold it too, so it gives
 what hangs off either, once. A question that waits on one of those anchors is
-settled or passed up from that anchor (step 2). `answer` never takes `--in`: koto
-records an answer beside the session that raised the question, never in it,
-and the command picks that place itself.
+settled or passed up from that anchor (step 2). Leave `--in` off `answer`: it
+finds this session's own place to record the answer. Outside its `--relayed`
+form, which names the root, it takes `--in` only as the session the prompt
+was opened from, never the one that raised the question, since koto never
+records an answer there.
 
 ## 1. List
 
@@ -332,23 +334,30 @@ the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again. Exit 10
 (`not_recorded`) means a koto read was too slow and nothing was written: the
-answer is owed, not done. Tell the person their answer is kept and not yet
-recorded, keep the printed `retry_command`, and run it once from this same
-session before the pass ends, or at the next pass; never ask the person
-again for an answer you hold. A `settle` in step 2 that exits 10 is owed the
-same way and is retried with its `retry_command`. While the pass goes on,
-run `render --person owner` again before the next prompt, since an answer can
-free a question `held` behind it and another session may have closed one.
-When it prints no prompt, move on to the needs, unless the Order rule above
-ends an unscoped pass in a looping session here; end the pass sooner when the
-stop above says so.
+answer is owed, not done. Tell the person it isn't
+recorded yet, and run the printed `retry_command` once, as printed, from this
+same session and in this same turn, since an answer can't be recorded once its
+turn ends. Allow the call the seconds the message names: 370 for a default
+retry, longer than a two-minute call, and never more than 590. If the retry
+doesn't record it either, tell the person their answer couldn't be recorded,
+that the question stays open and that a later pass asks it again; don't put it to them
+again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't
+tied to the turn: keep its `retry_command` and run it before the pass ends or
+at the next pass. While the pass goes on, run `render --person owner` again
+before the next prompt, since an answer can free a question `held` behind it
+and another session may have closed one. When it prints no prompt, move on to
+the needs, unless the Order rule above ends an unscoped pass in a looping
+session here; end the pass sooner when the stop above says so.
 
 `answer` refuses (exit 1, field `key`) a pick for a question raised on
 another machine when this machine has no enrolled owner key, since nothing
 there could verify it: tell the person which machine raised it, as the
 message names it, and that they can answer on that machine or enrol this one
 with `koto owner trust`. Nothing was recorded and the question stays waiting.
-A question raised on this machine needs no key.
+A question raised on this machine needs no key. The same refusal comes when
+koto's reads can't say which machine raised the question (part of the tree
+went unread, say): there is no retry, so tell the person their answer isn't
+recorded and that a later pass asks the question again.
 
 Then, while the pass goes on, take each entry under `needs` in turn: check
 it is still open and not already met, as above, render its own prompt, whose

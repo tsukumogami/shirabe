@@ -443,25 +443,27 @@ person's ruling (`settle --moot`, step 2).
 After the owner chose in the prompt:
 
 ```bash
-shirabe question answer <identity> --in <session>
+shirabe question answer <identity>
 ```
 
-`--in` is the session the prompt was opened from, never the one that raised
-the question: koto records an answer where it was given. Left off, or naming
-the raiser, the command records it in this harness session's anchor and says
-so (`redirected_from` names the raiser it stepped around), so a person in
-the raising session answers there too. It finds the
-question-tool call in this harness session's record that carried
-the question's text and options and hands koto the pointer; koto checks the call against
-the stored question and records `person:owner` only if it matches. Nothing
-else can record the owner's answer: the command takes no answer text, and it
-records only a pick made in the session's latest turn, where `render` would
-have printed the prompt, and only while a person is attending, by the same
-rule as step 5. In a run it can tell is unattended, from
-`KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0` (a background
-session reads that way even while a person is attached), any pick is refused
-when the record can't be read. It doesn't read koto's recorded run mode, and it can't see a skill's own
-non-interactive flag (`--auto`), so a session run that way doesn't call
+Leave `--in` off: the command finds this harness session's own place to
+record the answer and says so (`recorded_in`). Outside its `--relayed` form,
+`answer` takes `--in` as the session the prompt was opened from, never the
+one that raised the question: koto records an answer where it was given.
+Naming the raiser records it in this harness session's anchor instead
+(`redirected_from` names the raiser it stepped around), so a person in the
+raising session answers there too. It finds the question-tool call in this
+harness session's record that carried the question's text and options and
+hands koto the pointer; koto checks the call against the stored question and
+records `person:owner` only if it matches. Nothing else can record the
+owner's answer: the command takes no answer text, and it records only a pick
+made in the session's latest turn, where `render` would have printed the
+prompt, and only while a person is attending, by the same rule as step 5. In
+a run it can tell is unattended, from `KOTO_RUN_MODE=unattended` or
+`CLAUDE_CODE_SESSION_ATTENDED=0` (a background session reads that way even
+while a person is attached), any pick is refused when the record can't be
+read. It doesn't read koto's recorded run mode, and it can't see a skill's
+own non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
@@ -487,10 +489,16 @@ that doesn't drive the root: run it from the root's own session.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never
-done: tell the person their answer is kept and not yet recorded, keep the
-printed `retry_command`, and run it once koto answers, from the same session
-for `answer` (`retry_from: harness_session`). Don't ask the person again and
-don't treat the question as answered until a retry exits 0. Exit 6 from the
+done, and the question isn't answered until a retry exits 0. For `answer`, tell
+the person it isn't recorded yet and run the printed `retry_command` once, at
+once, from the same session and in the same turn, allowing the call the seconds
+its message names (up to 590): a reply can't be recorded once its turn ends. If
+that doesn't record it either, tell them the question has to be asked again,
+and present it again in a later turn. An `answer` refused with exit 1 and field
+`key` because the raising machine can't be told (koto left part of its tree
+unread, say) isn't owed and has no retry: tell them the same, and present the
+question again in a later turn. For `settle`, keep the command and run it once
+koto answers. Exit 6 from the
 write itself is different: whether it landed is unknown, so read the
 question's history before anything else.
 
@@ -507,8 +515,8 @@ same message, and record a reply only for the questions that message named. Reco
 turn they typed it, before anything else starts a new turn:
 
 ```bash
-shirabe question answer <identity> --in <session> --typed --option <label>
-shirabe question answer <identity> --in <session> --typed --words
+shirabe question answer <identity> --typed --option <label>
+shirabe question answer <identity> --typed --words
 ```
 
 Map a reply to an option with `--option` only when:
