@@ -160,7 +160,7 @@ signal.
 koto knows nothing about GitHub, so something has to read the checks. The
 question is who reads them and how a finish becomes the watcher's exit.
 
-#### Chosen: the watcher reads GitHub itself, one batched query a minute
+#### Chosen: the watcher reads GitHub itself, between koto slices
 
 Between koto slices, `wait-watch.sh` runs one GraphQL query that covers
 every in-flight holding's pull request: its state (open, merged, closed),
@@ -205,7 +205,7 @@ any setting of a minute or more, but for one early read after each checks
 or checks-error line. Only the GitHub read is slower. A ring, a
 takeover, a hand-over's deadline and the bound come from koto and the clock,
 so they still end the wait at once. The pace now holds across armings too:
-the time of the last good read is kept in a small file under the host's
+the time of the last read is kept in a small file under the host's
 shirabe state directory, so a watcher armed again after a wake doesn't read
 at once. It isn't in the run's context, because it is about this host's
 reads and nothing in the record rests on it.
@@ -215,7 +215,7 @@ place for the watcher and `checks_facts`, `checks-read.sh`'s `cr_quota`: the
 watcher reads nothing until the time GitHub's reply names, and when it names
 none the wait doubles with each refusal in a row, up to half an hour. That is
 kept across armings as well. A refused read is no result: it is said on
-standard error with the age of the last good read, and a merge rests on
+standard error with the time of the last good read, and a merge rests on
 `merge-exec.sh`'s own read of the checks at the exact head it merges.
 
 #### Alternatives Considered

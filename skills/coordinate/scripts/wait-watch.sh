@@ -77,8 +77,8 @@
 # the interval, if that is longer). A good read goes back to the paced
 # interval but doesn't end the row: that takes half an hour with no refusal
 # after the last wait ended. Standard error says until when nothing is read
-# and how long ago the last good read was; the refused read is no result for
-# any pull request.
+# and at what time the last good read was, one that read at least one pull
+# request's checks; the refused read is no result for any pull request.
 #
 # The two caps are there because GitHub's quota is hourly: a time further off
 # than two hours is taken for a wrong one, and half an hour is often enough to
@@ -87,18 +87,20 @@
 # Either kind of failed read, lasting to the bound, ends the wait with
 # cause=bound.
 #
-# What one arming leaves the next. The time of the last good read, the
-# refusals in a row and the time nothing is read before are kept in
-# wait-watch/<session>.json under this host's shirabe state directory
-# (SHIRABE_STATE_DIR, else ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe), so
-# a watcher armed again after a wake keeps to the pace and to a refusal. A
-# read that ends the wait with a line isn't kept: the next watcher reads at
-# once, so another pull request's finish isn't held back. A file that is
-# missing, can't be read or names a time that can't be right is passed over,
-# which costs one early read; one that can't be written is a message on
-# standard error. The longer interval after a 5xx or a network failure isn't
-# kept: the next watcher starts from the paced one. Nothing removes the file
-# when the run ends: it is one short line a run, and safe to delete.
+# What one arming leaves the next. The time of the last read, failed or not
+# (a used-up quota's sets the time nothing is read before instead, never
+# sooner than the pace), that of the last good one, the refusals in a row and
+# the time nothing is read before are kept in wait-watch/<session>.json under this host's shirabe
+# state directory (SHIRABE_STATE_DIR, else
+# ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe), so a watcher armed again
+# after a wake keeps to the pace and to a refusal. A read that ends the wait
+# with a line isn't kept: the next watcher reads at once, so another pull
+# request's finish isn't held back. A file that is missing, can't be read or
+# names a time that can't be right is passed over, which costs one early read;
+# one that can't be written is a message on standard error. The longer
+# interval after a 5xx or a network failure isn't kept: the next watcher reads
+# one paced interval after the failed read. Nothing removes the file when the
+# run ends: it is one short line a run, and safe to delete.
 #
 # A refusal of the token (HTTP 401, 404, a 403 that is no used-up quota, any
 # other 4xx) won't clear by waiting, so it is never silent: the watcher exits
@@ -126,7 +128,8 @@
 #   armed=yes pid=<pid>            one watcher on the run
 #   armed=no                       none; the next line is `arm: <command>`, the
 #                                  arming command (add --since <cursor> from
-#                                  the last wake line when there was one)
+#                                  the last wake line when there was one),
+#                                  carrying WAIT_WATCH_READ_SECS when it is set
 #   armed=extra pids=<p1>,<p2>...  more than one, oldest first; the next line
 #                                  is `stop: <command>`, the --stop-extra call
 #   armed=not-needed               no holding in flight, and no hand-over
@@ -155,11 +158,14 @@
 #   wait-watch.sh --check --session S
 #   wait-watch.sh --stop-extra --session S
 #
+# WAIT_WATCH_READ_SECS sets the pace: the GitHub read interval, a whole number
+# of seconds, 300 when it isn't set. Each arming reads it from its own
+# environment, so it has to be there every time.
+#
 # --bound-secs exists for tests and defaults to 7200. So do these, each a
 # whole number of seconds: WAIT_WATCH_SLICE_SECS (a koto slice, 60),
-# WAIT_WATCH_READ_SECS (the GitHub read interval, 300: the setting for another
-# pace), WAIT_WATCH_READ_MAX_SECS (its ceiling after server errors, 900),
-# WAIT_WATCH_REREAD_SECS (the Holdings re-read, 600).
+# WAIT_WATCH_READ_MAX_SECS (the read interval's ceiling after server errors,
+# 900), WAIT_WATCH_REREAD_SECS (the Holdings re-read, 600).
 #
 # Exit codes: 0 a line was printed; 2 a koto or record read failed, or koto
 # refused the watch for a reason other than a takeover; 3 a field failed its
@@ -348,7 +354,7 @@ if [ "$MODE" = check ]; then
     PIDS=$(watcher_pids "$SESSION")
     COUNT=$(printf '%s' "$PIDS" | grep -c . || true)
     case "$COUNT" in
-        0) echo "armed=no"; echo "arm: bash $SELF --session $SESSION" ;;
+        0) echo "armed=no"; echo "arm: ${WAIT_WATCH_READ_SECS:+WAIT_WATCH_READ_SECS=$READ_BASE }bash $SELF --session $SESSION" ;;
         1) echo "armed=yes pid=$PIDS" ;;
         *) echo "armed=extra pids=$(printf '%s\n' "$PIDS" | tr '\n' ',' | sed 's/,$//')"
            echo "stop: bash $SELF --stop-extra --session $SESSION" ;;
@@ -424,20 +430,23 @@ seen() {
 STATE_DIR="${SHIRABE_STATE_DIR:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/shirabe}/wait-watch"
 REFUSAL_WAIT_MAX=1800  # the longest wait after a refusal that names no time
 NAMED_WAIT_MAX=7200    # the longest one that names a time is believed for
-READ_AT=0 REFUSALS=0 UNTIL=0
+READ_AT=0 GOOD_AT=0 REFUSALS=0 UNTIL=0
 
-# recall: what an earlier watcher on the run kept, into READ_AT (0 for no good
-# read), REFUSALS and UNTIL. A time that can't be right is 0.
+# recall: what an earlier watcher on the run kept, into READ_AT (the last read,
+# which the pace goes by), GOOD_AT (the last good one; 0 for none), REFUSALS
+# and UNTIL. A time that can't be right is 0.
 recall() {
     local now
     [ -f "$STATE_DIR/$SESSION.json" ] || return 0
     now=$(date +%s)
-    read -r READ_AT REFUSALS UNTIL < <(jq -r --argjson now "$now" --argjson max "$NAMED_WAIT_MAX" '
+    read -r READ_AT GOOD_AT REFUSALS UNTIL < <(jq -r --argjson now "$now" --argjson max "$NAMED_WAIT_MAX" '
         def n: if type == "number" and . >= 0 then floor else 0 end;
-        [(.read_at | n | if . > $now then 0 else . end), ([(.refusals | n), 99] | min),
+        def past: n | if . > $now then 0 else . end;
+        [(.read_at | past), (.good_at | past), ([(.refusals | n), 99] | min),
          (.until | n | if . > $now + $max then 0 else . end)] | map(tostring) | join(" ")' \
         "$STATE_DIR/$SESSION.json" 2> /dev/null)
-    [[ "$READ_AT $REFUSALS $UNTIL" =~ ^[0-9]+\ [0-9]+\ [0-9]+$ ]] || READ_AT=0 REFUSALS=0 UNTIL=0
+    [[ "$READ_AT $GOOD_AT $REFUSALS $UNTIL" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]] \
+        || READ_AT=0 GOOD_AT=0 REFUSALS=0 UNTIL=0
 }
 
 # keep: leave them for the next watcher. The file is replaced whole, so a
@@ -445,7 +454,8 @@ recall() {
 keep() {
     local f="$STATE_DIR/$SESSION.json"
     { mkdir -p "$STATE_DIR" \
-        && printf '{"read_at": %s, "refusals": %s, "until": %s}\n' "$READ_AT" "$REFUSALS" "$UNTIL" > "$f.$$" \
+        && printf '{"read_at": %s, "good_at": %s, "refusals": %s, "until": %s}\n' \
+            "$READ_AT" "$GOOD_AT" "$REFUSALS" "$UNTIL" > "$f.$$" \
         && mv "$f.$$" "$f"; } 2> /dev/null \
         || echo "$PROG: could not keep the time of this read in $STATE_DIR; the next watcher may read early" >&2
 }
@@ -468,19 +478,22 @@ refused() {
     UNTIL=$((now + wait))
 }
 
-# say_refused: until when nothing is read, and how old the last good read is.
+# say_refused: until when nothing is read, and when the last good read was. Both
+# are clock times, since the line is read long after it is printed.
+clock() { jq -nr --argjson t "$1" '$t | todate'; }
 say_refused() {
-    local age="no good read yet"
-    [ "$READ_AT" -eq 0 ] || age="the last good read was $((($(date +%s) - READ_AT) / 60)) minutes ago"
-    echo "$PROG: GitHub's quota used up${1:+ ($1)}: nothing is read before $(jq -nr --argjson t "$UNTIL" '$t | todate'); $age" >&2
+    local good="no good read yet"
+    [ "$GOOD_AT" -eq 0 ] || good="the last good read was at $(clock "$GOOD_AT")"
+    echo "$PROG: GitHub's quota used up${1:+ ($1)}: nothing is read before $(clock "$UNTIL"); $good" >&2
 }
 
 # read_checks: one read over the tracked pull requests (checks-read.sh's
 # cr_read for each). Returns 1 on a failure a later read may get past (the
 # caller backs off) and 3 on a used-up quota, which it has counted and kept;
-# emits a new finish, or else a new refusal; else returns 0.
+# emits a new finish, or else a new refusal; else returns 0, setting GOOD_AT
+# when it read any pull request: one that only met refusals isn't a good read.
 read_checks() {
-    local topic repo num state head fin result latest sig rc err=
+    local topic repo num state head fin result latest sig rc err= good=
     # wait/checks_seen is read again for each GitHub read, never carried from
     # an earlier one: checks_facts may record a finish while this watcher runs
     # (a re-armed watcher racing the manager's tick), and a stale copy would
@@ -490,7 +503,7 @@ read_checks() {
         [ -n "$topic" ] || continue
         cr_read "$repo" "$num" "$T"; rc=$?
         case $rc in
-            0) ;;
+            0) good=1 ;;
             2) echo "$PROG: GitHub refused the read of $repo#$num's checks ($CR_DETAIL)" >&2
                sig="$repo#$num ${CR_HEAD:-none} error refused"
                seen "$sig" && continue
@@ -519,6 +532,7 @@ $err
 EOF
         emit checks-error "$topic" "https://github.com/$repo/pull/$num" "$head" "$CR_DETAIL"
     fi
+    [ -z "$good" ] || GOOD_AT=$(date +%s)
     return 0
 }
 
@@ -564,13 +578,14 @@ while :; do
         PACE=$(paced)
         read_checks
         case $? in
-            0) INTERVAL=$PACE; READ_AT=$(date +%s); keep ;;
+            0) INTERVAL=$PACE ;;
             3) INTERVAL=$PACE; NEXT_READ=$UNTIL; continue ;;
             *) INTERVAL=$((INTERVAL * 2))
                [ "$INTERVAL" -gt "$READ_MAX" ] && INTERVAL=$READ_MAX ;;
         esac
         # The pace is a floor the backoff's ceiling never undercuts.
         [ "$INTERVAL" -ge "$PACE" ] || INTERVAL=$PACE
-        NEXT_READ=$(($(date +%s) + INTERVAL))
+        READ_AT=$(date +%s); keep
+        NEXT_READ=$((READ_AT + INTERVAL))
     fi
 done

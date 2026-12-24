@@ -651,14 +651,18 @@ runs and its head's combined status), the same read `checks_facts` makes.
 That is three requests a pull request, read once every five minutes for up
 to ten pull requests and five minutes more per further ten: at most 360
 requests an hour, plus one early read after each checks or checks-error line,
-since the next watcher reads at once. `WAIT_WATCH_READ_SECS` sets another
-pace. Only GitHub waits for it; a ring is heard at once. Two sessions read a
+since the next watcher reads at once; one armed after any other line keeps
+the pace of the one before. A pull request linked while a watcher runs is
+found at its ten-minute re-read of Holdings, so its first read can take about
+15 minutes. `WAIT_WATCH_READ_SECS`, in seconds and in the environment of every
+arming, sets another pace; the `arm:` line carries it when it is set.
+Only GitHub waits for it; a ring is heard at once. Two sessions read a
 pull request's checks: its worker, at `/work-on`'s own pace, while it brings
 them to green, and this one watcher for the run, never a second poll of
 yours. A merge rests on neither: `merge-exec.sh` reads the checks again at
 the exact head it merges. When GitHub's quota is used up the watcher waits
 until the time the reply names, or longer after each refusal that names none,
-and says on stderr how old its last good read is; that is never a failed or a
+and says on stderr when its last good read was; that is never a failed or a
 passed check, so there is nothing to tick.
 It prints one line and exits on the first of a ring (a
 leg result, a question raised to the run, a takeover), a checks finish not
