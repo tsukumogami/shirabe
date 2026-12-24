@@ -127,7 +127,7 @@ merge_verdict() {
     in_inst bash "$PRD" --session "$S" --no-seal --detail "$T/d.json" > /dev/null 2>&1
     jq -r '"\(.steps.merge.verdict) \(.steps.merge.source)"' "$T/d.json" 2>/dev/null
 }
-rules() { in_inst env RS_SESSION="$S" bash "$RS" --scope roadmap --name plugin-system --repo "$REPO" --skip-session-checks --rules 2>/dev/null; }
+rules() { in_inst env RS_SESSION="$S" bash "$RS" --scope roadmap --name plugin-system --repo "$REPO" --skip-session-checks --rules "$@" 2>/dev/null; }
 # refused <label> <msg> <args...>: exits 65 naming msg, the record unchanged.
 refused() {
     local label=$1 msg=$2 snap rc
@@ -146,6 +146,8 @@ eq "a lift from the parent's address writes a parent-word row" "0 parent-word li
     "$? $(live | jq -r '.standing[-1] | "\(.kind) \(.on) \(.source)"')"
 eq "  ... quoting the message" "Go ahead and merge your own pull requests." "$(live | jq -r '.standing[-1].what')"
 eq "  ... --rules reads the lifted row lifted, by the new row" "lifted s3" "$(rules | jq -r 'select(.standing == "s1") | "\(.status) \(.lifted_by)"')"
+eq "  ... --rules --kind narrowing, the read the posture makes, prints both narrowing rows as --rules does" \
+    "$(rules | jq -c 'select(.kind == "narrowing")')" "$(rules --kind narrowing)"
 eq "  ... and a fresh posture read lets the merge go ahead" "permit grant" "$(merge_verdict)"
 eq "  ... while the close row still holds" "in-force" "$(rules | jq -r 'select(.standing == "s2") | .status')"
 pw --parent-word lift --id s1 --from lead-coord --what "Go ahead and merge your own pull requests." --by coord

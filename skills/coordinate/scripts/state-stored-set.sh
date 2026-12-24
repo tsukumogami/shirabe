@@ -515,8 +515,9 @@
 # --rules prints for it, and no Run object. It reads the same two sections
 # and refuses the same records (65), but no entry, no cited decision and no
 # grant, so its time doesn't grow with the record's entries: a narrowing
-# row's Source is always `pinned`, so nothing outside the row says anything
-# about it. posture-read.sh reads the rows this way under a time bound
+# row's Source is always `pinned`, so nothing outside the Standing section
+# says anything about it; a row a parent-word row lifted reads `lifted` here
+# too. posture-read.sh reads the rows this way under a time bound
 # (shirabe#2987). --kind takes no other kind here, and neither --id nor
 # --counts goes with it (64).
 #
@@ -1060,7 +1061,11 @@ rules_cited() {
 }
 # --kind narrowing leaves the other rows out here, once the record has passed
 # the schema whole and before anything is read for a row: no row left is
-# relayed or cites a decision, so no entry and no decision is read below.
+# relayed or cites a decision, so no entry and no decision is read below. The
+# parent's words are read first, from every row: a lift is a parent-word row.
+if [ "$MODE" = rules ]; then
+    jq -c -L "$HERE" 'include "state-schema"; parent_word_effects(.standing // [])' "$WD/parsed.json" > "$WD/effects.json" || lib_die2 "jq failed"
+fi
 if [ "$MODE" = rules ] && [ "$KIND" = narrowing ]; then
     jq '.standing = [(.standing // [])[] | select(.kind == "narrowing")]' "$WD/parsed.json" > "$WD/narrowing.json" \
         && mv "$WD/narrowing.json" "$WD/parsed.json" || lib_die2 "jq failed"
@@ -1088,9 +1093,9 @@ if [ "$MODE" = rules ]; then
             bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$WD/entries.json" 2> "$WD/list.err"
         fi || lib_die2 "cannot read the record's entries: $(lib_scrub < "$WD/list.err")"
     fi
-    jq -c -L "$HERE" --arg s "${RS_SESSION:-$SESSION}" --slurpfile e "$WD/entries.json" --slurpfile ids "$WD/ids.json" \
+    jq -c -L "$HERE" --arg s "${RS_SESSION:-$SESSION}" --slurpfile f "$WD/effects.json" --slurpfile e "$WD/entries.json" --slurpfile ids "$WD/ids.json" \
         --slurpfile c "$WD/cited.json" 'include "state-schema";
-        (.standing // []) as $all | parent_word_effects($all) as $pw
+        (.standing // []) as $all | $f[0] as $pw
         | $all[] | select(($ids[0] | length) == 0 or (.standing as $i | $ids[0] | index($i)) != null)
         | rule_cite($c[0]) | rule_view($s; $e[0]) | rule_lifted($pw)' "$WD/parsed.json" > "$WD/views.json" || lib_die2 "jq failed"
     # The anchor's two repositories: the one the installed plugin's manifest
