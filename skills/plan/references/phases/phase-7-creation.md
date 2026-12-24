@@ -190,11 +190,9 @@ a resume comes back to this step. An entry is one of these:
 
 Then take the one case that fits the whole stop:
 
-- **In a step plan, an edge makes a step wait on a later one**: change nothing. The steps
-  are in the wrong order, which this phase can't settle. Stop, report the edge and every
-  other entry, and say how a fresh run starts, as "When the work can't be added" does.
-- **There is missing work that can't be added**: change nothing, and go to "When the work
-  can't be added" below.
+- **There is missing work that can't be added, or, in a step plan, an edge that makes a
+  step wait on a later one**: change nothing, and go to "When the work can't be added"
+  below.
 - **There is missing work**: go to "Adding missing work" below, which settles the other
   entries too.
 - **There is none**:
@@ -248,11 +246,14 @@ nothing:
 **When the work can't be added.** That is so when rows of `Phase 7, round 2` exist, when
 the plan's source is a roadmap, which has one issue per roadmap item, or when the work
 has a row in `work/added_work.md` and its outline, but the bodies written from that
-outline still don't cover it. Stop, and name the missing work, every other real entry of
-this stop and every row in `work/added_work.md`, since a new run doesn't see that key.
-All of it belongs in the source document, and the plan is made again from there. Tell
-the author that a fresh run starts once the source document has it and the session is
-closed, with
+outline still don't cover it. An edge that makes a step wait on a later one stops here
+too: the steps are in the wrong order, which this phase can't settle.
+
+Stop, and name the missing work, every other real entry of this stop, such an edge
+included, and every row in `work/added_work.md`, since a new run doesn't see that key.
+All of it belongs in the source document, the order of the two steps included, and the
+plan is made again from there. Tell the author that a fresh run starts once the source
+document has it and the session is closed, with
 `"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close plan-<topic> abandoned`, and
 leave the closing to them. Until then a resume stops here again. Under a parent, report
 the stop to the parent instead: it closes the session at its own exit.
