@@ -73,12 +73,14 @@ graph does is not a finding by itself.
 It can still point to one. When a body names a blocker the graph doesn't have, ask
 whether the issue could be built correctly without that blocker done first. If it
 couldn't, the graph lacks a real edge: raise a dependency ordering error on the
-graph, naming both issues, or quoting a blocker that is no issue of the plan. If it
-could, raise nothing. Without this check the edge
-would be dropped in Phase 7 with nobody having judged it.
+graph, naming both issues. If the blocker is no issue of the plan but work the plan
+has to contain, an edge can't mend it: raise a structural deferral that quotes it,
+since Phase 3 has to add the issue. If the issue could be built without it, or the
+blocker is work outside the plan, raise nothing. Without this check the edge would
+be dropped in Phase 7 with nobody having judged it.
 
 **Distinguish from structural deferral**: a structural deferral is about QA priority
-classification; a dependency ordering error is about a missing or incorrect dependency
+classification, or about needed work no issue covers; a dependency ordering error is about a missing or incorrect dependency
 edge in the graph.
 
 ### 3. Findings Already Answered
@@ -105,6 +107,7 @@ Produce a `critical_finding` with `category: "D"` when:
 - A QA or integration issue has no dependency relationship with the issues it validates
 - A QA issue is classified `simple` and it is the only integration validation in the plan
   where a `critical` or `testable` classification is warranted
+- A body names a blocker that is work this plan has to contain and no issue covers
 
 **Dependency ordering errors** (routes to Phase 5):
 - An issue's ACs reference behavior from another issue with no dependency in the graph

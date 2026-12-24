@@ -148,15 +148,22 @@ an entry that can't be matched: a blocker with no id (`Blocked by the auth work`
 or a blocker or dependent whose id is no entry in the manifest. Quote it, name the
 issue, and file and write nothing. Don't drop the entry. It may be a real blocker
 that has to go into the graph first. Text about dependents that gives no id is not
-an entry: leave it as it is.
+an entry: leave it as it is, a line about all refinement issues included.
 
 Say how to go on, too, since a resume comes back to this step:
 
-- **It isn't a blocker in this plan**: take it out of the section in key
+- **The edge isn't real**: take the entry out of the section in key
   `work/issue_<id>_body.md`, and run this phase again.
-- **It is one**: name it by its id in that key and in the issue's outline in
-  `work/decomposition.md`, then remove `work/review.md` and `work/dependencies.md`,
-  so that Phases 5 and 6 run again with the edge.
+- **It is, and an issue of the plan is meant**: write that issue's id in the
+  section, and add the edge to the outline of the issue that is blocked, in
+  `work/decomposition.md`. For a blocker that is this issue; for a dependent it is
+  the dependent. Then remove `work/review.md` and `work/dependencies.md`, so that
+  Phases 5 and 6 run again with the edge.
+- **It is, and no issue covers it**: for work outside the plan, move the entry to
+  the body's `## Context` and run this phase again. For work the plan has to
+  contain, add it to the components in `work/analysis.md`, which Phase 3 reads.
+  Then remove `work/review.md`, `work/dependencies.md`, `work/manifest.json`, every
+  body key and `work/decomposition.md`, so that Phase 3 cuts the issues again.
 
 Read only the sections that will be filed or written. In a PLAN that carries
 outlines the downstream section is not written, so nothing in it stops the phase or
@@ -171,8 +178,7 @@ Then, for each issue:
    issues in the `Blocks` column. Keep the text about a dependent that stays. Take
    out a dependent the graph doesn't have, and its line when the line names no
    other. For one the section doesn't name by id, add `- Required by <<ISSUE:5>>:
-   <its title>`. A line about every refinement issue names them all. With no
-   dependents and no other text left, write `None`.
+   <its title>`. With no dependents and no other text left, write `None`.
 3. **Say what was dropped.** For every blocker or dependent the body named and the
    graph doesn't have, print a line, and repeat the lines in the 7.7 report:
 

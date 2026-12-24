@@ -104,7 +104,7 @@ This phase runs after Phase 3 (Decomposition) and before Phase 5 (Dependencies).
 
 **Note on IDs**: Issues don't have GitHub numbers yet. Each outline has an internal `id` (e.g., `1`, `2`, `3`) assigned during Phase 3 decomposition. Dependencies reference these internal IDs, not GitHub issue numbers. Phase 7 will map internal IDs to GitHub numbers when creating issues.
 
-**Note on Complexity**: Agents determine the validation complexity for each issue based on scope and risk. The complexity hint from Phase 3 is advisory - agents finalize it.
+**Note on Complexity**: Agents determine the validation complexity for each issue based on scope and risk. The complexity hint from Phase 3 is advisory - agents finalize it. One the outline marks `(minimum)` is not: a review found the issue classed too low. Tell that issue's agent in `{{REVIEW_CORRECTION_HINTS}}`, also when the review left no hint: "Complexity: at least <level>".
 
 ## Goal
 
@@ -364,6 +364,7 @@ For each result with status=PASS:
 **Front matter validation**:
 - [ ] File starts with `---` (YAML front matter delimiter)
 - [ ] Contains `complexity:` field with value `simple`, `testable`, or `critical`
+- [ ] `complexity:` is not lower than a level the issue's outline marks `(minimum)`
 - [ ] Contains `complexity_rationale:` field (non-empty)
 - [ ] Front matter ends with `---`
 
