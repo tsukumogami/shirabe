@@ -1,8 +1,8 @@
 //! `shirabe question pending` and `render --person owner` when a koto read
 //! does not come back: what was read is still listed, each part not read is
 //! null with its own error, and `listing` says the listing is partial. A
-//! combined read stopped at its cap leaves the tree unread; one koto refuses
-//! still fails the command. Driven against the koto stand-in, whose `sleep`
+//! combined read stopped at its cap or refused leaves the tree unread, and
+//! this machine's store is read for what waits on the owner. Driven against the koto stand-in, whose `sleep`
 //! file stalls a command and whose `slow` file delays one.
 
 mod question_support;
@@ -185,16 +185,19 @@ fn pending_lists_the_rest_when_the_combined_read_stalls() {
         .get_output()
         .clone();
     // The cap set is the one kept: stopped at 2 seconds, not the default 25.
+    // The store's read then stops at its own 10.
     assert!(
-        t.elapsed() < std::time::Duration::from_secs(15),
+        t.elapsed() < std::time::Duration::from_secs(22),
         "{:?}",
         t.elapsed()
     );
     let p = json(&out.stdout);
     assert_eq!(p["listing"], json!("partial"), "{p}");
-    assert_eq!(p["unread"], json!(["tree"]), "{p}");
+    // Every `decisions open` stalls, this machine's store read with it.
+    assert_eq!(p["unread"], json!(["tree", "store"]), "{p}");
+    assert_eq!(p["store_error"]["code"], json!("koto_timeout"), "{p}");
     assert_stopped_at_cap(&p["tree_error"], 2);
-    // What the combined read lists is unknown, never empty.
+    // What the two reads list is unknown, never empty.
     for part in [
         "groups",
         "questions",
@@ -231,13 +234,14 @@ fn render_person_owner_presents_nothing_and_says_why_when_the_combined_read_stal
     let r = json(&out.stdout);
     assert_eq!(r["prompts"], json!([]), "{r}");
     assert_eq!(r["listing"], json!("partial"), "{r}");
-    assert_eq!(r["unread"], json!(["tree"]), "{r}");
+    assert_eq!(r["unread"], json!(["tree", "store"]), "{r}");
+    assert_eq!(r["store_error"]["code"], json!("koto_timeout"), "{r}");
     assert_stopped_at_cap(&r["tree_error"], 2);
     assert_eq!(r["tree_unread_words"], r["tree_error"]["message"], "{r}");
     for part in ["listed", "incomplete", "unread_questions", "tree_unread"] {
         assert_eq!(r[part], Value::Null, "{part}: {r}");
     }
-    // Nothing past the combined read is asked of koto.
+    // Nothing past the two listing reads is asked of koto.
     assert!(
         !s.log()
             .iter()
@@ -389,4 +393,318 @@ fn pending_stops_the_reads_past_the_combined_read_at_one_deadline() {
         assert!(msg.contains("deadline"), "{part}: {msg}");
     }
     assert_eq!(p["questions"].as_array().unwrap().len(), 1, "{p}");
+}
+
+// When the combined read is partial, stopped or refused, this machine's
+// store (`koto decisions open --person owner`) is read too, and what waits
+// on the owner there is listed, marked `store_only` when only that read
+// found it.
+
+/// The stall that stops the combined read and not the store's.
+const TREE_ONLY: &str = "decisions open --person owner --at\n";
+
+/// The message a failed listing assertion prints.
+const EXPECTED: &str =
+    "expected every question and need in this machine's store that waits on the owner, each once";
+
+/// Serve this machine's store read: the open questions `identities`, each
+/// waiting on the owner, in the shape koto prints.
+fn store(s: &Standin, identities: &[&str]) {
+    let questions: Vec<Value> = identities
+        .iter()
+        .map(|identity| {
+            let (sid, id) = identity.split_once('/').unwrap();
+            json!({
+                "identity": identity, "id": id, "session": sid.trim_start_matches("sid-"),
+                "text": "Which store?", "question": "q", "need": "decision",
+                "addressee": {"handle": "owner", "kind": "person", "typed": true},
+                "time": "2026-11-27T09:00:00Z",
+            })
+        })
+        .collect();
+    s.write(
+        "open-person.json",
+        json!({"v": 1, "person": "owner", "questions": questions}).to_string(),
+    );
+}
+
+fn need() -> Value {
+    let mut v = good();
+    let o = v.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("credential"));
+    o.insert(
+        "needed".into(),
+        json!("A deploy token for the staging registry."),
+    );
+    v
+}
+
+fn unread_part() -> Value {
+    json!({"machine": "host-b", "part": "session leaf-b", "reason": "the subtree's read passed its 10 s deadline"})
+}
+
+fn run(s: &Standin, args: &[&str]) -> Value {
+    let out = s
+        .cmd(args)
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .env(CAP_VAR, "2")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    json(&out.stdout)
+}
+
+/// (identity, store_only) of each element of one list, in order.
+fn marks(p: &Value, list: &str) -> Vec<(String, bool)> {
+    p[list]
+        .as_array()
+        .unwrap_or_else(|| panic!("{EXPECTED}; `{list}` is not a list: {p}"))
+        .iter()
+        .map(|q| {
+            (
+                q["identity"].as_str().unwrap().to_string(),
+                q.get("store_only") == Some(&json!(true)),
+            )
+        })
+        .collect()
+}
+
+fn store_reads(s: &Standin) -> usize {
+    s.log()
+        .iter()
+        .filter(|l| l.starts_with("decisions open --person") && !l.contains("--at"))
+        .count()
+}
+
+/// A question the tree read lists, one only the store holds, and a need
+/// only the store holds.
+fn tree_and_store(s: &Standin) -> (String, String, String) {
+    let tree = owner_question(s);
+    let far = s.serve("elsewhere", "000000000002", &stored_of(&good()), "");
+    let need = s.serve("elsewhere", "000000000003", &stored_of(&need()), "");
+    store(s, &[&tree, &far, &need]);
+    (tree, far, need)
+}
+
+#[test]
+fn store_questions_are_listed_once_beside_a_partial_tree() {
+    let s = Standin::new();
+    let (tree, far, need) = tree_and_store(&s);
+    s.fleet(
+        None,
+        &[item(&tree, "worker", "this-host", "person:owner")],
+        &[unread_part()],
+    );
+    let p = run(&s, &["pending"]);
+    let mut qs = marks(&p, "questions");
+    qs.sort();
+    let mut want = vec![(tree, false), (far.clone(), true)];
+    want.sort();
+    assert_eq!(qs, want, "{EXPECTED}: {p}");
+    assert_eq!(
+        marks(&p, "needs"),
+        [(need.clone(), true)],
+        "{EXPECTED}: {p}"
+    );
+    // Both wait on the owner, wherever they were raised.
+    let owner = p["groups"][0]["items"].as_array().unwrap();
+    assert!(
+        owner.contains(&json!(far)) && owner.contains(&json!(need)),
+        "{p}"
+    );
+    // The store says nothing of where in the tree a question sits.
+    let q = p["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["identity"] == json!(far))
+        .unwrap();
+    assert_eq!(q["raised_by"], json!("elsewhere"), "{p}");
+    assert!(q["age_seconds"].as_i64().unwrap() > 0, "{p}");
+    assert_ne!(q["below"], json!(true), "{p}");
+    // What the tree's read left out is still unknown.
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["unread"], json!(["tree"]), "{p}");
+    assert_eq!(p["tree_unread"], json!([unread_part()]), "{p}");
+    let msg = p["tree_error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("host-b") && msg.contains("unknown, not none") && msg.contains("store_only"),
+        "{msg}"
+    );
+    assert!(p.get("store_error").is_none(), "{p}");
+    assert!(s.writes().is_empty());
+}
+
+#[test]
+fn store_questions_are_listed_when_the_tree_read_times_out() {
+    let s = Standin::new();
+    let (tree, far, need) = tree_and_store(&s);
+    s.write("sleep", TREE_ONLY);
+    let p = run(&s, &["pending"]);
+    let mut qs = marks(&p, "questions");
+    qs.sort();
+    let mut want = vec![(tree, true), (far, true)];
+    want.sort();
+    assert_eq!(qs, want, "{EXPECTED}: {p}");
+    assert_eq!(marks(&p, "needs"), [(need, true)], "{EXPECTED}: {p}");
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["unread"], json!(["tree"]), "{p}");
+    assert_stopped_at_cap(&p["tree_error"], 2);
+    // What only the tree's read could say stays unknown, never empty.
+    for part in ["tree_unread", "settled_on_intent"] {
+        assert_eq!(p[part], Value::Null, "{part}: {p}");
+    }
+}
+
+#[test]
+fn store_questions_are_listed_when_koto_refuses_the_tree_read() {
+    let s = Standin::new();
+    let (_, far, _) = tree_and_store(&s);
+    s.write(
+        "fail",
+        "decisions open --person owner --at|store_locked|the store is locked by another process\n",
+    );
+    let p = run(&s, &["pending"]);
+    assert!(marks(&p, "questions").contains(&(far, true)), "{p}");
+    assert_eq!(p["listing"], json!("partial"), "{p}");
+    assert_eq!(p["tree_error"]["code"], json!("store_locked"), "{p}");
+}
+
+#[test]
+fn store_questions_are_not_read_for_a_position_koto_does_not_hold() {
+    let s = Standin::new();
+    tree_and_store(&s);
+    // The code decides, not the words.
+    s.write(
+        "fail",
+        "decisions open --person owner --at|unknown_session|anything at all\n",
+    );
+    for args in [&["pending"][..], &["render", "--person", "owner"][..]] {
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .code(4)
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["code"], json!("unknown_session"), "{j}");
+    }
+    assert_eq!(store_reads(&s), 0, "{:?}", s.log());
+}
+
+#[test]
+fn a_store_read_that_fails_is_named_and_the_tree_is_still_listed() {
+    let s = Standin::new();
+    let (tree, _, _) = tree_and_store(&s);
+    s.fleet(
+        None,
+        &[item(&tree, "worker", "this-host", "person:owner")],
+        &[unread_part()],
+    );
+    s.write("open-person.json", "not the listing koto prints");
+    for args in [&["pending"][..], &["render", "--person", "owner"][..]] {
+        let p = run(&s, args);
+        assert_eq!(p["listing"], json!("partial"), "{p}");
+        assert_eq!(p["unread"], json!(["tree", "store"]), "{p}");
+        let msg = p["store_error"]["message"].as_str().unwrap();
+        assert!(msg.contains("unknown, not none"), "{msg}");
+        let words = p["tree_error"]["message"].as_str().unwrap();
+        assert!(!words.contains("store_only"), "{words}");
+    }
+    let p = run(&s, &["pending"]);
+    assert_eq!(marks(&p, "questions"), [(tree, false)], "{p}");
+}
+
+#[test]
+fn a_store_question_whose_record_is_closed_is_not_listed() {
+    let s = Standin::new();
+    let (_, far, need) = tree_and_store(&s);
+    // Answered between the store's read and the question's own.
+    let path = format!("history/{}", far.replace('/', "_"));
+    let mut h: Value = serde_json::from_slice(&std::fs::read(s.data.join(&path)).unwrap()).unwrap();
+    h["open"] = json!(false);
+    s.write(&path, h.to_string());
+    s.write("sleep", TREE_ONLY);
+    let p = run(&s, &["pending"]);
+    assert!(!p.to_string().contains(&far), "{p}");
+    assert_eq!(marks(&p, "needs"), [(need, true)], "{p}");
+}
+
+#[test]
+fn a_store_question_with_no_stored_content_is_marked_among_the_incomplete() {
+    let s = Standin::new();
+    let (_, far, _) = tree_and_store(&s);
+    std::fs::remove_file(s.data.join("content").join(far.replace('/', "_"))).unwrap();
+    s.write("sleep", TREE_ONLY);
+    let p = run(&s, &["pending"]);
+    assert_eq!(marks(&p, "incomplete"), [(far, true)], "{p}");
+}
+
+#[test]
+fn a_tree_read_whole_makes_no_store_read() {
+    let s = Standin::new();
+    let (tree, _, _) = tree_and_store(&s);
+    for args in [&["pending"][..], &["render", "--person", "owner"][..]] {
+        let p = run(&s, args);
+        assert_eq!(p["listing"], json!("complete"), "{p}");
+        assert!(!p.to_string().contains("store_"), "{p}");
+        let list = if args[0] == "pending" {
+            "questions"
+        } else {
+            "listed"
+        };
+        assert_eq!(marks(&p, list), [(tree.clone(), false)], "{p}");
+    }
+    assert_eq!(store_reads(&s), 0, "{:?}", s.log());
+}
+
+#[test]
+fn render_presents_store_questions_and_answer_records_the_reply() {
+    let s = Standin::new();
+    let (tree, far, _) = tree_and_store(&s);
+    s.write("sleep", TREE_ONLY);
+    let r = run(&s, &["render", "--person", "owner"]);
+    let presented: Vec<&Value> = r["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p["identities"].as_array().unwrap())
+        .collect();
+    assert!(
+        presented.contains(&&json!(tree)) && presented.contains(&&json!(far)),
+        "{EXPECTED}: {r}"
+    );
+    assert!(marks(&r, "listed").contains(&(far.clone(), true)), "{r}");
+    assert_eq!(r["listing"], json!("partial"), "{r}");
+    assert_eq!(r["tree_unread"], Value::Null, "{r}");
+    assert_eq!(r["tree_unread_words"], r["tree_error"]["message"], "{r}");
+    assert_stopped_at_cap(&r["tree_error"], 2);
+    let words = r["tree_unread_words"].as_str().unwrap();
+    assert!(words.contains("store_only"), "{words}");
+
+    s.write(
+        "show-answer.json",
+        r#"{"v":1,"id":"000000000009","session":"manager","reading":"verified","decision":{"text":"Postgres"}}"#,
+    );
+    s.cmd(&[
+        "answer",
+        &far,
+        "--in",
+        "manager",
+        "--call",
+        "toolu_1",
+        "--position",
+        "1",
+    ])
+    .env("CLAUDE_CODE_SESSION_ID", HID)
+    .assert()
+    .success();
+    let w = s.writes();
+    assert!(
+        w.len() == 1 && w[0].starts_with("decisions answer elsewhere 000000000002"),
+        "{w:?}"
+    );
 }
