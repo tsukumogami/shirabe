@@ -693,9 +693,11 @@ On exit 5, and on exit 1 when a command failed in this attempt, when the ledger 
 the result's head and merge-base, the gate's message gives this attempt's number and log folder and lists each earlier
 attempt, oldest first, with its failed or timed-out command ids and its reason, marked
 as data from earlier runs. On exit 1, when the cap is spent, it also names the two ways
-out; a failed command beside a timed-out one gets that line as a plain failure does. On
-exit 5 it offers `rerun` beside `hosted_of_record`, `fix` and `blocked` while the cap
-isn't spent, and says a re-run after a whole-budget stop can take up to two more hours;
+out; a failed command beside a timed-out one gets that line as a plain failure does. For a
+held skip with nothing failed (exit 1), it offers `verification_rerun` when a check timed
+out in this attempt and the cap isn't spent, and otherwise says why a re-run is refused. On
+exit 5 it offers `rerun` beside `hosted_of_record`, `fix` and `blocked` while a check
+timed out in this attempt and the cap isn't spent, and says a re-run after a whole-budget stop can take up to two more hours;
 once it is spent it says so and offers only the other three. A ledger that doesn't parse
 keeps the exit and says the earlier attempts can't be listed, so no re-run is offered.
 The gate reads the ledger only for a result with a failed command at the `block` stage,
@@ -977,8 +979,9 @@ attempt skipped after an earlier attempt ran it without passing (a held skip,
 never started here then rests on those hosted checks alone: the local run says nothing
 about it, and no failure found in its log doesn't mean nothing failed (`progress`, above).
 At exit 5 the work-on
-run holds in `verification` and may run the suite again (`verification_status: rerun`,
-with a reason in `detail`; see **Re-running an attempt**), take the route
+run holds in `verification` and may run the suite again when a check timed out in this
+attempt (`verification_status: rerun`, with a reason in `detail`; see **Re-running an
+attempt**), take the route
 (`verification_status: hosted_of_record`, with a reason in `detail`), go back to
 implementation (`fix`), or stop (`blocked`). `skills/work-on/scripts/verification-route.sh` makes every decision the route
 needs.
@@ -1032,9 +1035,11 @@ same head only; it never passes or fails a job. When GitHub refuses a call becau
 used up, the next call waits until the time the reply names (`retry-after`, or
 `x-ratelimit-reset` when the hourly quota is gone), or, when it names none, 5 minutes, then
 10, 20 and 30 for each refusal in a row. The refusal is a wait, not a refused check, until the
-120 minutes are over: then the read exits 3 and says GitHub was still refusing. Once every
-job has settled, that limit runs from the first refusal in a row instead of `taken_at`, so a
-refusal late in a run doesn't end one whose jobs passed. Marking the
+120 minutes are over: then the read exits 3 and says GitHub was still refusing. Once a
+read has filled every run id, that limit runs from the first refusal in a row instead of
+`taken_at`, so a refusal late in a run doesn't end one whose jobs passed. A refusal before
+that is timed from `taken_at` even when every job is green, one of the sign-off lookup
+included. Marking the
 pull request ready and `--settled` always read afresh, and refuse while such a wait is on.
 
 A child of `/execute` takes the route like any run, and still ends with `pr_status: shared`:

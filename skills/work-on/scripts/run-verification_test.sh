@@ -3612,7 +3612,9 @@ write_history() {
                 else .outcome = $o | .exit_status = $was[$o][0] | .timed_out = $was[$o][1] end]' \
             "$res" > "$hd/attempts/$n/result.json" || fail "$s: could not write attempt $n"
         jq -c --argjson n "$n" '{attempt: $n, folder: $n, head, merge_base, status, reason: "again",
-            exit: (if any(.commands[]; (.outcome // "") | startswith("timed-out")) then 5 else 1 end),
+            exit: (.commands | map(select(.exit_status != null and .exit_status != 0)
+                                   | (.outcome // "") | startswith("timed-out"))
+                   | if length > 0 and all then 5 else 1 end),
             archived_at: "2026-01-01T00:00:00Z",
             commands: [.commands[] | {id, exit_status, timed_out, duration_secs, log: null}]}' \
             "$hd/attempts/$n/result.json" >> "$WORKDIR/history.ledger"
@@ -3804,7 +3806,7 @@ timed_out s-arcto sig
     || fail "a timed-out sign-off-only check: --archive refused it: $(cat "$WORKDIR/archive.err")"
 lci_again s-arcto 13 "$SIG_OFF"
 expect_rc "timed out and archived, then skipped" 4
-err_has "timed out and archived, then skipped" "sig"
+finding_says "timed out and archived, then skipped" verification/timed-out "command sig" "attempt 1"
 # The second attempt skipped sig beside a timeout, so it can be archived too,
 # and says nothing about sig: the first attempt still decides.
 timed_out s-arcto cov
@@ -3814,7 +3816,7 @@ timed_out s-arcto cov
     || fail "archived attempts: $(ls "$(head_dir s-arcto)/attempts")"
 lci_again s-arcto 13 "$SIG_OFF"
 expect_rc "timed out and archived, then skipped twice" 4
-err_has "timed out and archived, then skipped twice" "sig"
+finding_says "timed out and archived, then skipped twice" verification/timed-out "command sig" "attempt 1"
 
 echo "--- a sign-off-only failure, and the supervisor stopped before it wrote its result"
 # The runner answers for sig first, then slow runs. The supervisor is stopped
@@ -4086,9 +4088,24 @@ finding_says "both rows declare a hosted job" verification/command-failed "comma
 finding_says "both rows declare a hosted job" verification/timed-out "cov"
 mixed_case "only the timed-out row declares one" 1 '.commands.cov.hosted = $h'
 # The timed-out check makes this result eligible for a re-run, so the message
-# may refuse one only for an attempt in which nothing timed out either.
+# offers one, until two attempts are archived.
 err_has "only the timed-out row declares one" "sig, which did not pass when last run"
-err_has "only the timed-out row declares one" "in which nothing failed or timed out."
+err_has "only the timed-out row declares one" "implementation_status: verification_rerun"
+err_lacks "only the timed-out row declares one" "request is refused"
+write_history "s-mix$MIXED" failed failed
+verdict "s-mix$MIXED"
+expect_rc "only the timed-out row declares one, the cap spent" 1
+err_has "only the timed-out row declares one, the cap spent" "the re-run cap is spent: 2 attempts"
+err_has "only the timed-out row declares one, the cap spent" "implementation_status: blocked"
+err_lacks "only the timed-out row declares one, the cap spent" "verification_rerun"
+# With nothing timed out either, a re-run is refused whatever the count.
+jq '.commands |= map(if .id == "cov" then .outcome = "passed" | .timed_out = false | .exit_status = 0 else . end)' \
+    "$(result_of "s-mix$MIXED")" > "$WORKDIR/mixed.json" && cp "$WORKDIR/mixed.json" "$(result_of "s-mix$MIXED")"
+write_history "s-mix$MIXED" failed
+verdict "s-mix$MIXED"
+expect_rc "a held skip and nothing timed out" 1
+err_has "a held skip and nothing timed out" "nothing failed or timed out in this attempt, so a re-run request is refused"
+err_lacks "a held skip and nothing timed out" "verification_rerun"
 mixed_case "only the held row declares one" 4 '.commands.sig.hosted = $h'
 rm -f "$KOTO_STUB_STORE/sessions.json"
 unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS

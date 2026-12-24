@@ -150,7 +150,8 @@
 #     retry-after or x-ratelimit-reset, else VR_BACKOFF_SECS, doubled for each
 #     refusal in a row up to VR_BACKOFF_MAX.
 #   - refusals end too, in 3. While a job is unsettled that is 120 minutes
-#     after taken_at, as for a pending job. Once every job has settled, or
+#     after taken_at, as for a pending job, and so is one met before a read
+#     has filled every run id, the sign-off lookup's included. After that, or
 #     where --parent-read meets one before it knows the head (its own pull
 #     request read, or a saved refusal), it is 120 minutes after `since`:
 #     a refusal late in a run doesn't undo jobs that passed. Refusals are in a

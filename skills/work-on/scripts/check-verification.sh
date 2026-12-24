@@ -172,7 +172,10 @@
 # `over-cap` adds a line naming the two ways out: a real fix, committed as a
 # new head, or implementation_status: blocked. A failed command beside a
 # timed-out one is eligible like a plain failure, so it gets that line too. On
-# exit 5, `eligible` offers verification_status: rerun beside
+# exit 1 for a held skip with nothing failed, the ledger is read again for the
+# message alone: `eligible` (a check timed out beside the skip) names
+# implementation_status: verification_rerun first, and `over-cap` says the cap
+# is spent. On exit 5, `eligible` offers verification_status: rerun beside
 # hosted_of_record, fix and blocked, and for a stop at the total budget says a
 # re-run can take up to two more hours; `over-cap` says the cap is spent and
 # offers only the other three. A ledger that reads but doesn't parse keeps the
@@ -305,13 +308,34 @@ cv_held_names() {
 
 # cv_held_message: exit 1's line for held skips when nothing failed in this
 # attempt. A check may still have timed out beside them, and such a result is
-# eligible for a re-run, so the line refuses one only when nothing did.
+# eligible for a re-run until the cap is spent. vr_held has already read this
+# ledger for the verdict, so a read that fails here leaves the exit alone and
+# only offers no re-run.
 cv_held_message() {
-    echo "check-verification: this attempt skipped $(cv_held_names), which did not pass when last run at this head and" \
-        "merge-base, so the skip is no pass. A re-run request is refused for an attempt in which nothing failed" \
-        "or timed out." \
-        "The ways out are a real fix, committed as a new head, or implementation_status: blocked with the reason" \
-        "in rationale." >&2
+    local elig="" lead ways
+    lead="check-verification: this attempt skipped $(cv_held_names), which did not pass when last run at this head and"
+    lead="$lead merge-base, so the skip is no pass."
+    ways="a real fix, committed as a new head, or implementation_status: blocked with the reason in rationale."
+    if cv_ledger_read; then
+        elig=$(verification_eligibility "$RESULT" "$LEDGER_FILE")
+    fi
+    case "$elig" in
+        eligible)
+            echo "$lead A check timed out in this attempt, so implementation_status: verification_rerun with the" \
+                "reason in rationale runs the suite again at this head (at most $VE_CAP re-runs per head and" \
+                "merge-base). The other ways out are $ways" >&2
+            ;;
+        over-cap)
+            echo "$lead A re-run request is refused, since the re-run cap is spent:" \
+                "$(verification_attempts_at "$LEDGER_FILE" "$HEAD_SHA" "$MB") attempts are already archived at this" \
+                "head and merge-base. The ways out are $ways" >&2
+            ;;
+        "ineligible skipped-no-signoff")
+            echo "$lead And nothing failed or timed out in this attempt, so a re-run request is refused. The ways" \
+                "out are $ways" >&2
+            ;;
+        *) echo "$lead The ways out are $ways" >&2 ;;
+    esac
 }
 
 # cv_held_closed_message: exit 4's line when a held skip's timeout is what the
