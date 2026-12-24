@@ -63,6 +63,7 @@ koto	next	--with-data,--no-cleanup	always
 koto	status	-	always
 koto	session	-	always
 koto	context	-	always
+koto	context list	--prefix	always
 shirabe	slug-prefix-detect	--docs-root	always
 shirabe	validate	--format,--visibility,--check	always
 git	-	-	always

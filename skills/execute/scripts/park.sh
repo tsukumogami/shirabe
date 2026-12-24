@@ -199,7 +199,7 @@ clear)
     answer=$(pk_answer "$RUN" "$q") || unreadable "could not read the answer to $q"
     raw=$(pk_raw_answer "$h") || unreadable "could not read the history of $q"
     if [ -z "$answer" ] && [ -n "$raw" ]; then
-        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until its child raises the question again (koto rewind the child from done_waiting) and park.sh mark --child parks it on the new one"
+        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until the run that asked raises the question again: a child after koto rewind takes it back from done_waiting, and park.sh mark --child then parks the step on the new one; this run at decide_first, and park.sh mark --own parks it"
     fi
     if [ -z "$answer" ]; then
         # Withdrawn with no answer: the withdrawal, recorded with its reason,

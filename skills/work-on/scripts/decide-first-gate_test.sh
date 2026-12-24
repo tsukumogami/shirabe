@@ -890,6 +890,47 @@ gate late
 expect "the check in a session whose question a late-linked dispatcher answered" 1
 finding_says "the check in a session whose question a late-linked dispatcher answered" "carries no authority"
 
+# --resume goes on from the question the run waited on, or one raised for the
+# same arrival in its place: not from another of its questions, nor from
+# another run's, answered and cited as they are.
+open wr1 --dispatched-by manager
+at wr1 analysis analysis:1
+attempt wr1 --result undecided --state analysis:1
+raise wr1 --content "$T/q.json" --attempt "$A" --state analysis:1
+Q_WR_OTHER=$Q
+manager_answers wr1 "$Q_WR_OTHER"
+ANS_WR_OTHER=$ANS
+arrive wr1 implementation
+gate --arrive wr1
+[ "$RC:$G" = "0:implementation:2" ] || fail "at wr1: --arrive printed [$G], exit $RC"
+attempt wr1 --result undecided --state implementation:2
+raise wr1 --content "$T/q.json" --attempt "$A" --state implementation:2
+Q_WR=$Q
+manager_answers wr1 "$Q_WR"
+ANS_WR=$ANS
+put wr1 decide_question "$Q_WR"
+open wr2 --continues wr1 --supersede --dispatched-by manager
+attempt wr2 --result decided --chosen SQLite --basis "manager:$ANS_WR_OTHER" --basis "manager:$ANS_WR" --basis "manager:$ANS4"
+put wr2 decide_question "$Q_WR_OTHER"
+gate --resume wr2
+expect "--resume on another question of the same run" 1
+finding_says "--resume on another question of the same run" "isn't the one this run waited on"
+put wr2 decide_question "$Q4"
+gate --resume wr2
+expect "--resume on another run's question" 1
+finding_says "--resume on another run's question" "another run's"
+put wr2 decide_question "$Q_WR"
+gate --resume wr2
+expect "--resume on the question the run waited on" 11
+attempt wr2 --result undecided --state implementation:2
+raise wr2 --content "$T/q.json" --attempt "$A" --state implementation:2
+Q_WR_NEW=$Q
+manager_answers wr2 "$Q_WR_NEW"
+put wr2 decide_question "$Q_WR_NEW"
+attempt wr2 --result decided --chosen SQLite --basis "manager:$ANS"
+gate --resume wr2
+expect "--resume on a question raised again for the same arrival" 11
+
 # --- --answer: the rule /execute's park.sh calls --------------------------------------
 
 gate --answer worker4 "$Q4"
@@ -1272,6 +1313,7 @@ as_agent agent "" defers ags3
 as_agent agent "" answers anchor-second ags3 "$Q"
 stamped anchor-second agent
 judged "a second anchor the asking agent session opened itself" 1 ags3 anchor-second
+finding_says "a second anchor the asking agent session opened itself" "given by the agent session that asked"
 
 # The one from before a /clear, which the anchor after it names as its
 # dispatcher: koto then keeps one link for both, so only the stamp tells.
@@ -1307,6 +1349,7 @@ as_agent cleared4 "" open ags7 --dispatched-by anchor-later4
 as_agent cleared4 "" defers ags7
 as_agent fresh4 "" answers anchor-later4 ags7 "$Q"
 as_agent fresh4 "" judged "an answer by the agent session that cites it, under an id the raise doesn't carry" 1 ags7 anchor-later4
+finding_says "an answer by the agent session that cites it, under an id the raise doesn't carry" "given by the agent session that asked"
 
 # The same, read before any attempt carries the new id, as --answer reads it
 # for a waiting run: the anchor after the /clear names the one before it.
@@ -1323,6 +1366,7 @@ clears fresh5 "$PROCESS2.5"
 as_agent fresh5 anchor-fresh5 answers anchor-other5 ags10 "$Q"
 stamped anchor-other5 fresh5
 prints "a second anchor the agent opened, answered after a clear" ags10 "$Q" ""
+grep "given by the agent session that asked" "$T/gate.err" > /dev/null && pass "and it says why" || fail "it says [$(cat "$T/gate.err")]"
 
 # The second one opened under the agent's own process, so the /clear continues
 # that one: only the process connects them to the one that asked.
@@ -1365,6 +1409,7 @@ as_agent own anchor-own defers ags6
 as_agent own anchor-own answers anchor-boss ags6 "$Q"
 stamped anchor-boss own
 as_agent own anchor-own judged "an answer in the dispatching anchor, given by the asking agent session" 1 ags6 anchor-boss
+finding_says "an answer in the dispatching anchor, given by the asking agent session" "given by the agent session that asked"
 
 # The real dispatcher, stamped: its own id is not the run's.
 as_agent own anchor-own open ags8
@@ -1434,6 +1479,7 @@ as_agent own anchor-own open agc6 --dispatched-by bosswork
 as_agent own anchor-own defers agc6 --to session:bosswork
 as_agent own anchor-own answers bosswork agc6 "$Q"
 as_agent own anchor-own judged "an answer in the dispatching workflow, given by the asking agent session" 1 agc6 bosswork
+finding_says "an answer in the dispatching workflow, given by the asking agent session" "given by the agent session that asked"
 as_agent own anchor-own open agc7 --dispatched-by bosswork
 as_agent own anchor-own defers agc7 --to session:bosswork
 as_agent stray "" answers bosswork agc7 "$Q"
@@ -1446,6 +1492,178 @@ as_agent cleared9 anchor-cleared9 defers agc8 --to session:agp8
 clears fresh9 "$PROCESS2.9"
 as_agent fresh9 anchor-fresh9 answers agp8 agc8 "$Q"
 prints "a workflow it opened, answered after a clear" agc8 "$Q" ""
+
+# The same agent session's workflow, its answer not stamped, once an anchor
+# that would show it is gone: the record can no longer tell, so it approves
+# nothing. gone <anchor>: koto removes it.
+gone() {
+    koto session cleanup "$1" > "$T/clean.out" 2>"$T/clean.err" || fail "cleanup $1: $(cat "$T/clean.out" "$T/clean.err")"
+    koto session origin "$1" > "$T/origin.out" 2>&1 && fail "$1 is still held after its cleanup"
+}
+# The one that held the run, opened after a /clear.
+anchor cleared10 --dispatched-by anchor-boss --process "$PROCESS2.10"
+as_agent cleared10 anchor-cleared10 open agp9
+clears fresh10 "$PROCESS2.10"
+as_agent fresh10 anchor-fresh10 open agc9 --dispatched-by agp9
+as_agent fresh10 anchor-fresh10 defers agc9 --to session:agp9
+answers agp9 agc9 "$Q"
+prints "a workflow it opened before a clear, while the anchor after it is there" agc9 "$Q" ""
+gone anchor-fresh10
+judged "a workflow it opened before a clear, once the anchor that held the run was removed" 1 agc9 agp9
+finding_says "a workflow it opened before a clear, once the anchor that held the run was removed" "needs a verified person's answer"
+# The one that held the run, the workflow held by a second one of the same
+# process.
+anchor twin11 --dispatched-by anchor-boss --process "$PROCESS2.11"
+anchor twin12 --dispatched-by anchor-boss --process "$PROCESS2.11"
+as_agent twin12 anchor-twin12 open agp10
+as_agent twin11 anchor-twin11 open agc10 --dispatched-by agp10
+as_agent twin11 anchor-twin11 defers agc10 --to session:agp10
+answers agp10 agc10 "$Q"
+prints "a workflow a second anchor of its process holds, while both are there" agc10 "$Q" ""
+gone anchor-twin11
+prints "a workflow a second anchor of its process holds, once the run's was removed" agc10 "$Q" ""
+# The one that held the workflow.
+anchor twin13 --dispatched-by anchor-boss --process "$PROCESS2.13"
+anchor twin14 --dispatched-by anchor-boss --process "$PROCESS2.13"
+as_agent twin14 anchor-twin14 open agp11
+as_agent twin13 anchor-twin13 open agc11 --dispatched-by agp11
+as_agent twin13 anchor-twin13 defers agc11 --to session:agp11
+answers agp11 agc11 "$Q"
+gone anchor-twin14
+prints "a workflow a second anchor of its process held, once that one was removed" agc11 "$Q" ""
+# One the workflow's anchor continues, resumed by another process.
+anchor twin15 --dispatched-by anchor-boss --process "$PROCESS2.15" --transcript-path "$T/twin15.jsonl"
+anchor twin16 --dispatched-by anchor-boss --process "$PROCESS2.15"
+koto session anchor open --harness-session twin17 --source resume --dispatched-by anchor-boss --process "$PROCESS2.17" --transcript-path "$T/twin15.jsonl" > "$T/anchor.out" 2>"$T/anchor.err" \
+    || fail "koto session anchor open twin17: $(cat "$T/anchor.out" "$T/anchor.err")"
+koto context exists anchor-twin17 koto/links/dispatched-by/anchor-twin15 > /dev/null || fail "anchor-twin17 doesn't continue anchor-twin15"
+as_agent twin17 anchor-twin17 open agp12
+as_agent twin16 anchor-twin16 open agc12 --dispatched-by agp12
+as_agent twin16 anchor-twin16 defers agc12 --to session:agp12
+answers agp12 agc12 "$Q"
+prints "a workflow an anchor that continues one of its process holds" agc12 "$Q" ""
+gone anchor-twin15
+prints "the same, once the one it continues was removed" agc12 "$Q" ""
+# A coordinator's workflow still counts beside an anchor koto removed that has
+# nothing to do with either.
+anchor bystander --dispatched-by anchor-boss
+gone anchor-bystander
+as_agent own anchor-own open agc13 --dispatched-by bosswork
+as_agent own anchor-own defers agc13 --to session:bosswork
+as_agent boss anchor-boss answers bosswork agc13 "$Q"
+as_agent own anchor-own judged "a workflow dispatcher's answer, an unrelated anchor removed" 0 agc13 bosswork
+
+# The asking agent session in the anchor above the dispatcher, which counts
+# when that anchor's own agent session answers there (anu2).
+as_agent boss anchor-boss open toplead
+as_agent own anchor-own open agu --dispatched-by toplead
+as_agent own anchor-own defers agu --to anchor:anchor-top
+as_agent own anchor-own answers anchor-top agu "$Q"
+stamped anchor-top own
+as_agent own anchor-own judged "an answer in the anchor above the dispatcher, given by the asking agent session" 1 agu anchor-top
+as_agent own anchor-own open agu2 --dispatched-by toplead
+as_agent own anchor-own defers agu2 --to anchor:anchor-top
+as_agent top anchor-top answers anchor-top agu2 "$Q"
+as_agent own anchor-own judged "the anchor above the dispatcher, given by its own agent session" 0 agu2 anchor-top
+
+# A handed-over run keeps that refusal: the first agent session's answer, and
+# the one that continues it, in the dispatching anchor.
+as_agent own anchor-own open agh1
+as_agent own anchor-own defers agh1
+as_agent own anchor-own answers anchor-boss agh1 "$Q"
+as_agent heir anchor-heir open agh2 --continues agh1 --supersede
+origin_is agh2 anchor-boss anchor continues
+as_agent heir anchor-heir judged "a handed-over run, answered by the agent session that asked" 1 agh2 anchor-boss
+as_agent own anchor-own open agh3
+as_agent own anchor-own defers agh3
+as_agent heir anchor-heir open agh4 --continues agh3 --supersede
+as_agent heir anchor-heir answers anchor-boss agh3 "$Q"
+as_agent heir anchor-heir judged "a handed-over run, answered by the agent session that continues it" 1 agh4 anchor-boss
+
+# What an ordinary removal leaves. niwa's reap closes a finished agent
+# session's anchor with a record of its own, and a prune, even with no
+# retention, keeps it while a run linked to it lives: a closed anchor is not a
+# gone one. shuts <harness id>: the reap's close, then the prune.
+koto config set --user retention.keep 1s > "$T/config.out" 2>&1 || fail "retention.keep: $(cat "$T/config.out")"
+shuts() {
+    koto session anchor close --key="key-$1" --harness-session="$1" > "$T/close.out" 2>"$T/close.err" || fail "close $1: $(cat "$T/close.out" "$T/close.err")"
+    grep '^closed=1$' "$T/close.out" > /dev/null || fail "closing anchor-$1 printed $(cat "$T/close.out")"
+    sleep 2
+    koto session prune --all --apply > "$T/prune.out" 2>"$T/prune.err" || fail "prune: $(cat "$T/prune.err")"
+    koto session origin "anchor-$1" > "$T/origin.out" 2>&1 || fail "the prune took anchor-$1"
+}
+# A coordinator's answer, its session finished since.
+anchor lead1 --observed-key key-lead1
+anchor crew1 --dispatched-by anchor-lead1
+as_agent crew1 anchor-crew1 open end1
+as_agent crew1 anchor-crew1 defers end1
+as_agent lead1 anchor-lead1 answers anchor-lead1 end1 "$Q"
+shuts lead1
+as_agent crew1 anchor-crew1 judged "the dispatching anchor's answer, its session closed and pruned since" 0 end1 anchor-lead1
+# A coordinator that handed over to another agent session, and finished: the
+# successor's answer to a run the successor's workflow dispatched.
+anchor lead2 --observed-key key-lead2
+as_agent lead2 anchor-lead2 open steer1
+anchor lead3
+as_agent lead3 anchor-lead3 open steer2 --continues steer1 --supersede
+shuts lead2
+anchor crew2 --dispatched-by anchor-lead3
+as_agent crew2 anchor-crew2 open end2 --dispatched-by steer2
+as_agent crew2 anchor-crew2 defers end2 --to session:steer2
+as_agent lead3 anchor-lead3 answers steer2 end2 "$Q"
+as_agent crew2 anchor-crew2 judged "a successor's answer to a run it dispatched, its predecessor closed and pruned" 0 end2 steer2
+# The worker that asked finished, and another continues the run.
+anchor crew3 --dispatched-by anchor-lead3 --observed-key key-crew3
+as_agent crew3 anchor-crew3 open end3
+as_agent crew3 anchor-crew3 defers end3
+Q_END3=$Q
+as_agent lead3 anchor-lead3 answers anchor-lead3 end3 "$Q_END3"
+anchor crew4 --dispatched-by anchor-lead3
+as_agent crew4 anchor-crew4 open end4 --continues end3 --supersede
+shuts crew3
+prints "the dispatching anchor's answer, the worker that asked closed and pruned" end4 "$Q_END3" "anchor-lead3:$ANS"
+koto config unset --user retention.keep > "$T/config.out" 2>&1 || fail "retention.keep: $(cat "$T/config.out")"
+
+# An anchor that's there but can't be read holds the gate, and prints nothing.
+anchor blur --dispatched-by anchor-boss
+as_agent blur anchor-blur open blurred --dispatched-by bosswork
+as_agent blur anchor-blur defers blurred --to session:bosswork
+as_agent boss anchor-boss answers bosswork blurred "$Q"
+prints "a workflow dispatcher's answer, the run's anchor readable" blurred "$Q" "bosswork:$ANS"
+BLUR_LOG="$(koto session dir anchor-blur)/koto-anchor-blur.state.jsonl"
+cp "$BLUR_LOG" "$T/blur.log"
+printf 'not a log\n' > "$BLUR_LOG"
+gate --answer blurred "$Q"
+expect "the same, the anchor's log damaged" 2
+[ -z "$G" ] && pass "and no answer is printed for a damaged anchor" || fail "a damaged anchor printed [$G]"
+cp "$T/blur.log" "$BLUR_LOG"
+
+# A workflow opened under an anchor koto never held: the asking agent
+# session's answer there approves nothing, stamped or not.
+as_agent own anchor-ghost open ghostwork
+koto session link ghostwork --dispatched-by anchor-boss > "$T/link.out" 2>"$T/link.err" || fail "link ghostwork: $(cat "$T/link.out" "$T/link.err")"
+koto context exists ghostwork koto/links/held-by/anchor-ghost > /dev/null || fail "ghostwork holds no link to anchor-ghost"
+as_agent own anchor-own open ghosted --dispatched-by ghostwork
+as_agent own anchor-own defers ghosted --to session:ghostwork
+as_agent own anchor-own answers ghostwork ghosted "$Q"
+prints "a workflow opened under an anchor koto never held, answered by the asking agent session" ghosted "$Q" ""
+as_agent own anchor-own open ghosted2 --dispatched-by ghostwork
+as_agent own anchor-own defers ghosted2 --to session:ghostwork
+answers ghostwork ghosted2 "$Q"
+prints "the same, the answer not stamped" ghosted2 "$Q" ""
+
+# An approval already given is read again later in the run: once the anchor of
+# the workflow that gave it is gone, it no longer passes.
+anchor lead7 --dispatched-by anchor-boss
+as_agent lead7 anchor-lead7 open steer7
+as_agent own anchor-own open again7 --dispatched-by steer7
+as_agent own anchor-own defers again7 --to session:steer7
+as_agent lead7 anchor-lead7 answers steer7 again7 "$Q"
+as_agent own anchor-own judged "a workflow dispatcher's approval, first read" 0 again7 steer7
+gone anchor-lead7
+gate --approval again7
+expect "the same approval read again, its anchor removed by hand" 1
+finding_says "the same approval read again, its anchor removed by hand" "no longer holds an anchor"
 
 # A refused answer to one question doesn't hide the good one to another.
 as_agent own anchor-own open agtwo
