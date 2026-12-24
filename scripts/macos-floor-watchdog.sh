@@ -181,8 +181,9 @@ macos_jobs() {
 
 # judge_run <run id> <attempt>: the run's macOS jobs that failed, in $T/judged
 # as {name, url, how, attempt}, and the ones that ended without a result, in
-# $T/no-result as {name, url}. A job that ran in an earlier attempt already
-# judged is left out. A cancelled job costs one more read, for its annotations.
+# $T/no-result as {name, url}. A job already judged is left out: one
+# whose own attempt, or a later one that listed it again, is on record. A
+# cancelled job costs one more read, for its annotations.
 judge_run() {
     local job ran
     : >"$T/judged"
@@ -190,7 +191,10 @@ judge_run() {
     macos_jobs "$1" || return 1
     while IFS= read -r job; do
         ran=$(jq -r .attempt <<<"$job")
-        [ "$ran" != "$2" ] && grep -qxF -- "$1:$ran" "$T/seen" && continue
+        while [ "$ran" -lt "$2" ]; do
+            grep -qxF -- "$1:$ran" "$T/seen" && continue 2
+            ran=$((ran + 1))
+        done
         case "$(jq -r '"\(.conclusion):\(if .runner == "" then "none" else "ran" end)"' <<<"$job")" in
             failure:ran) jq -c '{name, url, attempt, how: "failed"}' <<<"$job" >>"$T/judged" ;;
             timed_out:*) jq -c '{name, url, attempt, how: "hit its time limit"}' <<<"$job" >>"$T/judged" ;;

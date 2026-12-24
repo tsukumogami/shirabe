@@ -1016,6 +1016,27 @@ if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 1 ] && grep -qF "j
 else
     fail "push failures, first read after a re-run (rc=$RC): $OUT"
 fi
+keep
+push 101 5 7 failure 3
+job 101 suite failure attempt=3 ran=1
+pass_over
+if [ "$RC" -eq 0 ] && none created commented closed && has "0 new failure(s), 1 open"; then
+    pass "push failures: and the next such re-run doesn't report it again"
+else
+    fail "push failures, second read after a re-run (rc=$RC): $OUT"
+fi
+keep_from=$CASE
+fresh
+cp "$keep_from/issues" "$CASE/issues"
+push 101 5 7 failure 3
+job 101 suite failure
+job 101 suite failure attempt=3
+pass_over
+if [ "$RC" -eq 0 ] && did commented && grep -qF "attempt 3" "$CASE/patched"; then
+    pass "push failures: a job the re-run did run, and that failed again, is a new failure"
+else
+    fail "push failures, failed again (rc=$RC): $OUT"
+fi
 
 fresh
 push 101 9 7 failure
