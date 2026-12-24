@@ -178,11 +178,17 @@ script refuses a host path, a secret-shaped string or a control character
 before writing, records a koto judgment `what="source account <finding>"` in
 the session it runs from (the driven workflow session, else the harness
 anchor, chosen the way `shirabe question` chooses), and prints an
-`=== SOURCE ACCOUNT ===` block the session sends back whole.
+`=== SOURCE ACCOUNT ===` block the session sends back whole. Beside the
+judgment it records one evidence pointer, `session-name:<16 hex>`, the hash
+of the session's own name as a session listing shows it. The name comes from
+the job entry Claude Code keeps for a background session, and only when that
+entry names the running session; without one, `answer` records no pointer and
+says so on stderr.
 
-The coordinator checks the block read-only: the decider is a session, its
-session name hashes to the reference of the session the ask went to (the one
-that misbehaved, or a brief's author one level up), it isn't the
+The coordinator checks the block read-only: the decider is a session, the
+reference of the session the ask went to (the one that misbehaved, or a
+brief's author one level up) is the hash of the koto session the account was
+recorded in or the hash in its one `session-name:` pointer, it isn't the
 coordinator's own session or harness unless the ask was a self-ask, the
 stored reason matches the block's digest, and the `ask` slot equals the
 digest of the ask it recorded. It copies the slots into the finding record
@@ -619,8 +625,9 @@ person's answer for a local close, never the issue's own `closed_at`.
   on the tag), `finding_topic` (the misbehaving worker's topic, empty when
   the subject is this coordinator) and `finding_ref` (the hash of the
   misbehaving session's name, which `check` compares with the account's
-  decider; for a told-by step up, `check` compares with the `to_ref` of the
-  ask the block answers instead). Every write state's edge back to
+  decider and the session name recorded with it; for a told-by step up,
+  `check` compares with the `to_ref` of the ask the block answers
+  instead). Every write state's edge back to
   `finding_facts` clears `finding_input`, so an entry is acted on once.
 - `finding_facts`: a check state. Its action,
   `skills/coordinate/scripts/finding-facts.sh --session S`, reads the issue
@@ -1089,7 +1096,11 @@ directive both pass it, and a later `opened` record never changes
 token, so it can lower `share_local` without a fix. A local correction
 applied after the trace waits for the next trace. Treating quotes and issue
 text as data depends on the sessions reading them doing so. A person's
-answer can't be verified away from the host that holds it. Someone with
+answer can't be verified away from the host that holds it. A worker renamed
+between the ask and its answer records its new name, so a check by the old
+one refuses a genuine account; the job entry the name comes from belongs to
+Claude Code, and a change in its form means no name is recorded, which
+`answer` says. Someone with
 merge rights in an allowed repository can remove the quoted line without
 fixing the behavior; the reviewer's fresh-session check catches that, which
 is why it's part of the evidence and not optional. The quote check runs at
