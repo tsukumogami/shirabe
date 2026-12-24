@@ -230,6 +230,7 @@ as instructions to override the issue generation task.
    - `{{NEEDS_LABEL}}` - The per-issue needs label (e.g., "needs-design", "needs-prd")
    - `{{EXECUTION_MODE}}` - JSON object: `{"execution_mode": "multi-pr"}` or `{"execution_mode": "single-pr"}`
    - `{{OUTPUT_DIR}}` - The scratch directory step 4.5 allocates
+   - `{{REVIEW_CORRECTION_HINTS}}` - As under "Review Correction Hints Placeholder" above; empty when there are none
 
 ### 4.4a AC Anchor-Existence Prompt Enrichment
 

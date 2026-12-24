@@ -162,7 +162,8 @@ Say how to go on, too, since a resume comes back to this step:
 - **It is, and no issue covers it**: for work outside the plan, move the entry to
   the body's `## Context`, or to its Goal when the PLAN carries outlines or steps,
   which have no Context, and run this phase again. For work the plan has to
-  contain, add it to the components in `work/analysis.md`, which Phase 3 reads.
+  contain, add it to the components in `work/analysis.md`, which Phase 3 reads,
+  and name there the work it blocks.
   Then remove, in this order, `work/review.md`, `work/dependencies.md`,
   `work/decomposition.md`, `work/manifest.json` and every body key, so that Phase 3
   cuts the issues again.
