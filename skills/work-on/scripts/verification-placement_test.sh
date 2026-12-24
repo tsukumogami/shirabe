@@ -882,7 +882,7 @@ git checkout -q -B twins origin/main
 change a/x.txt
 plan twins
 eq "twins: the run resolves hosted-ci, nothing here" 0 "$RC"
-# The job reported and passed: its id is `t`, whatever the placement names.
+# The job the placement names reported and passed.
 twin_gh_init "$WORKDIR/twin-gh" || exit 2
 twin_gh_reset
 twin_gh_run 1 .github/workflows/ci.yml
@@ -890,7 +890,7 @@ JOB=$(recq '.placements[0].job')
 twin_gh_job 1 "${JOB#.github/workflows/ci.yml/}"
 PATH="$WORKDIR/twin-gh/bin:$PATH" "$RV" --twins --session twins >/dev/null 2>"$WORKDIR/twins.err"
 eq "twins: the default branch still runs check-a and its job passed: exit 0" 0 "$?"
-# The same record with the job still running holds.
+# The same record holds while the workflow runs and hasn't listed the job yet.
 twin_gh_reset
 twin_gh_run 1 .github/workflows/ci.yml in_progress
 PATH="$WORKDIR/twin-gh/bin:$PATH" "$RV" --twins --session twins >/dev/null 2>"$WORKDIR/twins.err"

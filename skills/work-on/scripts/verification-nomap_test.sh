@@ -17,10 +17,12 @@
 #   - a workflow whose on: block reaches the change resolves to hosted-ci
 #     (exit 0) and records the workflow; the trigger forms it reads (a list,
 #     a flow list, types, branches, branches-ignore, paths, paths-ignore, a
-#     `!` pattern, a quoted "on") each reach or don't as GitHub would; a shape
-#     it can't follow never reaches, since its filters may leave the change
-#     out, and neither does pull_request_target, since its run usually checks
-#     out the base branch;
+#     `!` pattern, a quoted "on") each reach or don't as GitHub would, but a
+#     types filter reaches only when it lists both opened and synchronize, and
+#     a paths filter never does past 3,000 changed files; a shape it can't
+#     follow never reaches, since its filters may leave the change out, and
+#     neither does pull_request_target, since its run usually checks out the
+#     base branch;
 #   - with no workflow that reaches it, the entry point resolves to local
 #     (exit 1), in the order Makefile test target, scripts/test.sh, go.mod,
 #     Cargo.toml, package.json test script; npm's placeholder and a Makefile
@@ -40,7 +42,11 @@
 #     default branch has no map, since neither started a command with a twin;
 #   - --zero-checks reads no checks only where it could route, starts the
 #     window on the first empty read at a head, and past it exits 3 for a
-#     hosted plan, 5 for none or a local plan that ran here, and 0 otherwise.
+#     hosted plan with no zero_checks, 5 for none, or for a local plan made
+#     after zero_checks, from the repository's own entry point, or with a row
+#     whose named job it couldn't be left to (3 instead when that plan was made
+#     for another head, or a local one has no result at this head; 0 when a
+#     sign-off check was skipped here), and 0 otherwise.
 #
 # Usage: verification-nomap_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -236,7 +242,8 @@ wfcase paths-miss none "on:\n  pull_request:\n    paths: ['src/**']   # code onl
 wfcase paths-ignore-all none "on:\n  pull_request:\n    paths-ignore: ['docs/**', '*.txt']\n" top.txt docs/d.md
 wfcase paths-ignore-some hosted-ci "on:\n  pull_request:\n    paths-ignore: ['docs/**']\n" top.txt docs/d.md
 # A trigger the reader can't parse doesn't count, even one that would start: its
-# filters may leave the change out, so the checks run here instead.
+# filters may leave the change out. These repositories have no test entry point
+# to run instead, so the plan resolves none.
 wfcase flow-mapping none 'on: {pull_request: {branches: [nope]}}\n' top.txt
 wfcase target-mapping none 'on: {pull_request_target: {}}\n' top.txt
 wfcase target-mapping-lines none 'on: {\n  push: {},\n  pull_request_target: {}\n  }\njobs:\n  a:\n    if: github.event_name == '"'pull_request'"'\n' top.txt

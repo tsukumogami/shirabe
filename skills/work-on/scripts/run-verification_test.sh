@@ -1853,9 +1853,8 @@ expect_check "a fix round touching only skills/a" s-skillonly chk:b \
     ".outcome == \"carried\" and .carried_from == {session: \"s-shared\", head: \"$SKILL_BASE\"}"
 
 echo "--- fix round: shared code in a list of paths too long for one argument"
-# 2,500 paths of about 75 characters, past the 128 KiB Linux allows one
-# argument, all but one in skills/a: the one outside it still means nothing is
-# carried.
+# 2,500 paths of about 80 characters in skills/a, past the 128 KiB Linux allows
+# one argument, and one path outside it, which still means nothing is carried.
 rm -f "$CR"
 LONG_BASE=$(git rev-parse HEAD)
 fix_round s-long s-skillonly 1 "$LONG_BASE"

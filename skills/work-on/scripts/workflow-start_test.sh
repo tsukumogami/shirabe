@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
 # workflow-start_test.sh -- does ci-argv-jobs.sh say a pull request starts a
-# job exactly when GitHub starts it, for a job a verification map row names
-# (`twins`) and for one found by its command (`jobs`)?
+# job only when GitHub is known to start it, for a job a verification map row
+# names (`twins`) and for one found by its command (`jobs`)?
 # Part of the work-on skill
 #
-# Two throwaway repositories under $TMPDIR, one workflow file per case, read
-# with the coverage reader. Nothing here reaches the network or starts a
-# command, and no koto or gh is called.
+# Three throwaway repositories under $TMPDIR: two are read with the coverage
+# reader, and one without a map is planned by run-verification.sh, with a koto
+# stand-in that keeps context keys as files. Nothing here reaches the network
+# or starts a workflow's command, and no real koto or gh is called.
 #
 # Cases:
 #   - the pattern tables of GitHub's workflow syntax page, "Patterns to match
 #     file paths" and "Patterns to match branches and tags", row by row, with
-#     the `!` and paths-ignore rules of the same page: each expected answer is
-#     the page's;
-#   - the same rows read by the no-map route's filter (run-verification.sh
-#     --plan in a repository without a map), for a root file under `**/`, and
-#     for a change whose list of paths is too long for one argument;
+#     the `!` and paths-ignore rules of the same page: each expected answer
+#     follows from that page;
+#   - the no-map route (run-verification.sh --plan in a repository without a
+#     map): a `**/` pattern matches a root file there too, and a change whose
+#     list of paths is too long for one argument is still read;
 #   - a change of more than 3,000 files: GitHub compares a path filter with
 #     the first 3,000 only, so no job behind one is said to start, and a job
 #     behind none still is;
@@ -199,10 +200,10 @@ EOF
 done < "$WORKDIR/changes"
 
 echo "--- a change of more files than GitHub compares with a path filter"
-# main's filter `**` matches every path; only the count differs.
+# Each of these two filters admits every file big lists; only the count differs.
 EVERY=w$(grep -nxF 'paths|**' "$WORKDIR/filters" | cut -d: -f1)
 IGNORE=w$(grep -nxF 'paths-ignore|docs/**' "$WORKDIR/filters" | cut -d: -f1)
-big() { # <count>: that many changed files, in a file, since it can be long
+big() { # <count>: that many changed files, as a JSON array
     jq -cn --argjson n "$1" '[range($n) | "f\(.)"]'
 }
 pick='[.[$a], .[$b], .open] | map(unique) | tojson'
@@ -327,7 +328,8 @@ job typed j true -
 job opened-only j false "\`types\` filter"
 
 echo "--- a job found by its command, in a workflow pull_request_target starts"
-# Every job here runs `true`, so the lookup lists each one a pull request runs.
+# Every job with steps here runs `true`, so the lookup lists each of those that
+# is known to run in a workflow pull_request itself starts.
 FOUND=$("$CIAJ" jobs "$WORKDIR/jobs.m" '[{"key": "k", "argvs": [["true"]]}]' '["a.txt"]' main \
     | jq -c '[.[0].jobs[].workflow | ltrimstr(".github/workflows/")] | unique')
 eq "only pull_request_target starts it: not found" false "$(jq 'any(.[]; . == "target.yml")' <<<"$FOUND")"

@@ -31,10 +31,10 @@
 #   - a step on a shared branch, and a session holding verification_twin_gone,
 #     resolve to local;
 #   - --resolved reads hosted-ci back, and local once the gone key is there;
-#   - --twins passes while the twin is on the default branch, fails naming the
-#     check once the remote's map drops it (after a fetch: the local
-#     remote-tracking ref is stale until then), fails when the workflow file is
-#     gone, and passes for a run that resolved local.
+#   - --twins passes while the twin is on the default branch and its job passed
+#     at the head, fails naming the check once the remote's map drops it (after
+#     a fetch: the local remote-tracking ref is stale until then), fails when
+#     the workflow file is gone, and passes for a run that resolved local.
 #
 # Usage: verification-plan_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -370,8 +370,8 @@ git checkout -q -B twins origin/main
 change skills/a/f.txt
 plan t-run
 eq "twins: the run resolves to hosted-ci" 0 "$RC"
-# The job the run left its checks to reported at the head and passed. No other
-# call of this suite reaches gh.
+# The job the run left its checks to reported at the head and passed. In this
+# suite only --twins reads gh.
 twin_gh_init "$WORKDIR/twin-gh" || exit 2
 export PATH="$WORKDIR/twin-gh/bin:$PATH"
 twin_gh_reset
