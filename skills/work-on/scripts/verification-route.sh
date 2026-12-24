@@ -50,19 +50,23 @@
 #       declared name in a completed run, an unreadable response, the pull
 #       request's head is not the record's, a cross-repository pull request,
 #       an invalid record), one stderr line per refusing job naming check, job
-#       and commit. 75 a job is pending, queued or absent and 120 minutes have
-#       not passed since taken_at. 3 the same past 120 minutes: failure_reason
-#       is written to koto context naming the jobs and the commit. 2 the key
-#       can't be read, or a write failed. The wait is measured from taken_at,
-#       so it is not charged to the 7,200 s run budget.
+#       and commit. 75 a job is pending, queued or absent, or GitHub refused a
+#       call because a quota is used up, and 120 minutes have not passed since
+#       taken_at. 3 the same past 120 minutes: failure_reason is written to
+#       koto context naming the jobs, or the refusal, and the commit. 2 the
+#       key can't be read, or a write failed. The wait is measured from
+#       taken_at, so it is not charged to the 7,200 s run budget.
+#       The head's runs are listed once and each run's jobs once, however many
+#       recorded jobs share them. "The wait between reads" below says when a
+#       75 is answered with no call at all.
 #   --settled [--head <sha>]
 #       0 no key; 0 the key validates, every run_id is filled, and each filled
 #       run, re-read from the API, is the declared workflow's pull_request run
 #       for this pull request at the record's head, at the recorded attempt,
 #       holding exactly one job of the declared name concluded success. 1 any
 #       of that fails (a hand-filled key fails here, which sends the run to
-#       the read). 2 the key or the pull request can't be read. Draft or not
-#       doesn't matter.
+#       the read), or GitHub refused a call because a quota is used up. 2 the
+#       key or the pull request can't be read. Draft or not doesn't matter.
 #   --ready [--head <sha>]
 #       0 --settled holds for an existing key, the pull request is no longer a
 #       draft and every body line carries its run links; 1 otherwise (no key
@@ -117,6 +121,38 @@
 # stored result. run_id, conclusion and attempt are null until --read fills
 # them.
 #
+# The wait between reads. A read that ends in 75 leaves the key
+# hosted_read_wait (hosted_read_wait/<node> beside a node's record):
+#   {"head", "read_at", "pending", "refusals", "since", "refused_at", "until",
+#    "write"}
+# read_at and pending are the last read that got its answers, refusals counts
+# the refused ones after it, `since` is the first of those, and `write` is
+# `edit` or `ready` when the call refused was gh pr edit or gh pr ready. It
+# only ever answers "wait", never a pass or a failure:
+#   - a pending read less than VR_READ_SECS old is used again, at its own head
+#     only and never past the 120 minutes. koto runs a gate on every tick, so
+#     its poll interval alone doesn't space the reads.
+#   - after a refusal --read, --parent-read, --settled, --ready and
+#     --mark-ready make no call before `until`: the time the reply named in
+#     retry-after or x-ratelimit-reset, else VR_BACKOFF_SECS, doubled for each
+#     refusal in a row up to VR_BACKOFF_MAX.
+#   - refusals end too, in 3. While a job is unsettled that is 120 minutes
+#     after taken_at, as for a pending job. Once every job has settled, or
+#     where --parent-read meets one before it knows the head (its own pull
+#     request read, or a saved refusal), it is 120 minutes after `since`:
+#     a refusal late in a run doesn't undo jobs that passed. Refusals are in a
+#     row while each call comes within VR_BACKOFF_MAX of the last one's
+#     `until`; after a longer gap the count and `since` start again. Good reads
+#     that find the jobs settled end a row too, but not one with a `write`:
+#     such reads go through between two tries of the write, so there only the
+#     write going through does. A job found pending or failed ends any row.
+# --parent-read reads the pull request on every call, for its current head, so
+# there a saved pending read spares the runs and jobs, not that one call.
+# A refusal is one for quota only: a 429, or a 403 with x-ratelimit-remaining
+# 0, a retry-after header or GitHub's rate limit message (vr_api). Any other
+# failed call is unreadable, as before. --settled, --ready and --mark-ready
+# never use a saved read. --dry-run heeds the key and doesn't write it.
+#
 # Functions (the contract for check-verification.sh, check-pr-output.sh and
 # /execute parity): vr_now, vr_locate, vr_map_at, vr_timed_out_checks,
 # vr_closing_paths, vr_diff_check, vr_open_check, vr_sanitize_reason,
@@ -144,6 +180,12 @@ VR_KEY=hosted_of_record
 VR_REASON_KEY=hosted_route_reason
 # The hosted wait, from taken_at: past it a pending job ends the run (exit 3).
 VR_WAIT_SECS=7200
+# How old a pending read may be and still stand for a new one. A little under
+# the hosted_read gate's 300 s poll interval, so a poll is never skipped.
+VR_READ_SECS=240
+# The wait after a refusal that names no time, doubled for each in a row.
+VR_BACKOFF_SECS=300
+VR_BACKOFF_MAX=1800
 VR_REASON_MAX=300
 VR_LINE_PREFIX='Hosted of record: '
 # The paths that decide what the hosted job runs, besides the libraries and
@@ -167,6 +209,11 @@ VR_PR_OPT=""
 VR_BASE_OPT=""
 VR_DRY=0
 VR_ABSENT_OK=0
+# The saved wait (vr_wait_load), and the runs listing this process holds.
+VR_WAIT=""
+VR_RUNS_FOR=""
+VR_RUNS_RC=1
+VR_RUNS_ERR=""
 
 # vr_root: the top of the work tree the git reads run in.
 vr_root() {
@@ -705,14 +752,183 @@ EOF
 
 # --- GitHub -------------------------------------------------------------------------------
 
+# vr_api <path>: one `gh api` read. Sets VR_BODY to the reply's body; returns
+# 1 when the call failed, with VR_QUOTA 1 when GitHub refused it because a
+# quota is used up, and VR_QUOTA_UNTIL then the epoch second the reply says to
+# wait for, empty when it names none. gh prints the headers of a refused reply
+# too; a reply without a status line is all body, and is never a quota refusal.
+vr_api() {
+    local rc line="" status="" retry="" remaining="" reset="" has_retry=0 k v now
+    VR_BODY=""; VR_QUOTA=0; VR_QUOTA_UNTIL=""
+    vr_tmp || return 1
+    gh api "$1" --hostname "$VR_HOST" --include > "$VR_TMP/reply"
+    rc=$?
+    IFS= read -r line < "$VR_TMP/reply" || true
+    case "$line" in
+        HTTP/*) VR_BODY=$(awk 'body { print; next } { sub(/\r$/, "") } $0 == "" { body = 1 }' "$VR_TMP/reply") ;;
+        *) VR_BODY=$(cat "$VR_TMP/reply"); return "$((rc != 0))" ;;
+    esac
+    [ "$rc" -ne 0 ] || return 0
+    status=${line#* }
+    status=${status%%[!0-9]*}
+    while IFS=' ' read -r k v; do
+        case "$k" in
+            retry-after) has_retry=1; retry=$v ;;
+            x-ratelimit-remaining) remaining=$v ;;
+            x-ratelimit-reset) reset=$v ;;
+        esac
+    done <<EOF
+$(awk 'NR == 1 { next } { sub(/\r$/, "") } $0 == "" { exit }
+       { i = index($0, ":"); v = substr($0, i + 1); gsub(/[ \t]/, "", v); print tolower(substr($0, 1, i - 1)), v }' "$VR_TMP/reply")
+EOF
+    case "$status" in
+        429) VR_QUOTA=1 ;;
+        403) if [ "$remaining" = 0 ] || [ "$has_retry" -eq 1 ] || grep -qi 'rate limit' <<<"$VR_BODY"; then VR_QUOTA=1; fi ;;
+    esac
+    [ "$VR_QUOTA" -eq 1 ] || return 1
+    now=$(vr_now)
+    if grep -Eq '^[0-9]{1,10}$' <<<"$retry"; then
+        VR_QUOTA_UNTIL=$((now + 10#$retry))
+    elif [ "$remaining" = 0 ] && grep -Eq '^[0-9]{1,10}$' <<<"$reset"; then
+        VR_QUOTA_UNTIL=$((10#$reset))
+    fi
+    return 1
+}
+
+# vr_gh_pr <arguments>...: `gh pr <arguments>`, its output in VR_BODY. It shows
+# no headers, so a quota refusal is known by gh's message and names no time.
+vr_gh_pr() {
+    VR_BODY=""; VR_QUOTA=0; VR_QUOTA_UNTIL=""
+    vr_tmp || return 1
+    if VR_BODY=$(gh pr "$@" 2> "$VR_TMP/pr.err"); then
+        cat "$VR_TMP/pr.err" >&2
+        return 0
+    fi
+    cat "$VR_TMP/pr.err" >&2
+    if grep -qi 'rate limit' "$VR_TMP/pr.err"; then VR_QUOTA=1; fi
+    return 1
+}
+
+# --- the wait between reads (see the header)
+
+vr_wait_key() {
+    case "$VR_KEY" in
+        run/hosted/*) printf 'hosted_read_wait/%s\n' "${VR_KEY#run/hosted/}" ;;
+        *) printf 'hosted_read_wait\n' ;;
+    esac
+}
+
+# vr_wait_load <session>: sets VR_WAIT to the saved wait, empty when there is
+# none or it isn't one. 2 when koto failed.
+vr_wait_load() {
+    local key rc raw
+    VR_WAIT=""
+    key=$(vr_wait_key)
+    koto context exists "$1" "$key"
+    rc=$?
+    case "$rc" in
+        0) ;;
+        1) return 0 ;;
+        *) vr_say "koto context exists $1 $key exited $rc"; return 2 ;;
+    esac
+    raw=$(koto context get "$1" "$key") || { vr_say "could not read the $key key of $1"; return 2; }
+    VR_WAIT=$(jq -c 'def when: . == null or type == "number";
+        select(type == "object" and (.head | type) == "string" and (.pending | type) == "string"
+               and (.refusals | type) == "number" and (.read_at | when) and (.refused_at | when)
+               and (.write == null or .write == "edit" or .write == "ready")
+               and (.until | when) and (.since | when) and (.until == null or .since != null))' <<<"$raw") \
+        || { vr_say "the $key key of $1 is not a saved wait; reading afresh"; VR_WAIT=""; }
+}
+
+vr_wait_save() {
+    [ "$VR_DRY" -eq 0 ] || return 0
+    printf '%s\n' "$VR_WAIT" | koto context add "$1" "$(vr_wait_key)" \
+        || { vr_say "could not write the $(vr_wait_key) key"; return 2; }
+}
+
+vr_wait_clear() {
+    [ -n "$VR_WAIT" ] && [ "$VR_DRY" -eq 0 ] || return 0
+    VR_WAIT=""
+    koto context remove "$1" "$(vr_wait_key)" \
+        || { vr_say "could not remove the $(vr_wait_key) key"; return 2; }
+}
+
+# vr_wait_refused: whether a refusal still forbids a call now.
+vr_wait_refused() {
+    [ -n "$VR_WAIT" ] && jq -e --argjson now "$(vr_now)" '.until != null and .until > $now' <<<"$VR_WAIT" >/dev/null
+}
+
+# vr_refused_text: what the saved refusal says, for a message.
+vr_refused_text() {
+    jq -r --argjson now "$(vr_now)" '
+        "GitHub refused the call, its quota used up; no call before \(.until | todate)"
+        + (if .read_at == null then "; no good read yet"
+           else "; the last good read was \((($now - .read_at) / 60) | floor) minutes ago" end)' <<<"$VR_WAIT"
+}
+
+# vr_refuse <session> <head> [edit|ready]: save the refusal vr_api or vr_gh_pr
+# just met into the wait, with the write it refused, if it was one. The wait is
+# at least a minute, for a named time already past, and at most the 120 minutes
+# after which refusals end the wait anyway. 2 when it can't be written.
+vr_refuse() {
+    VR_WAIT=$(jq -cn --argjson old "${VR_WAIT:-null}" --arg head "$2" --argjson now "$(vr_now)" \
+        --argjson until "${VR_QUOTA_UNTIL:-null}" --argjson step "$VR_BACKOFF_SECS" --argjson most "$VR_BACKOFF_MAX" \
+        --argjson wait "$VR_WAIT_SECS" --arg write "${3:-}" '
+        (if $old.until != null and $now - $old.until <= $most then $old else null end) as $row
+        | (($row.refusals // 0) + 1) as $n
+        | (if $old != null and $old.head == $head then $old else {} end) as $good
+        | (if $until == null then $now + ([$step * pow(2; [$n - 1, 10] | min), $most] | min)
+           else [[$until, $now + 60] | max, $now + $wait] | min end) as $u
+        | {head: $head, read_at: $good.read_at, pending: ($good.pending // ""),
+           refusals: $n, since: ($row.since // $now), refused_at: $now, until: $u,
+           write: (if $write != "" then $write else $row.write end)}') || return 2
+    vr_wait_save "$1"
+}
+
+# vr_wait_end <where> <from, epoch> <state> <what> <waiting text> [<event>]:
+# how a read that can't settle yet ends: 75 with <waiting text>, or 3 once 120
+# minutes have passed since <from>, the time of <event> (the route taken),
+# saying <state> and <what> it waited on. <where> is for the message only: the
+# head, or the pull request's URL where --parent-read doesn't know it yet.
+vr_wait_end() {
+    local now event=${6:-the route was taken}
+    now=$(vr_now)
+    if [ $((now - $2)) -gt "$VR_WAIT_SECS" ]; then
+        # failure_reason is the session's own: written for its own key (a
+        # /work-on run's, or a single-pr parent's), never on a dry run or for
+        # a node's key, whose caller reports it as an error line.
+        if [ "$VR_DRY" -eq 0 ] && [ "$VR_KEY" = hosted_of_record ]; then
+            printf 'hosted_record: %s %s minutes after %s: %s at %s\n' "$3" "$((VR_WAIT_SECS / 60))" "$event" "$4" "$1" \
+                | koto context add "$VR_S" failure_reason \
+                || { vr_say "could not write failure_reason"; return 2; }
+        fi
+        vr_say "hosted_record: $3 $((VR_WAIT_SECS / 60)) minutes after $event: $4 at $1"
+        return 3
+    fi
+    vr_say "hosted_record: $5 at $1 ($(( (now - $2) / 60 )) of $((VR_WAIT_SECS / 60)) minutes)"
+    return 75
+}
+
+# vr_refused_end <where> [<taken_at>]: vr_wait_end for the refusal in VR_WAIT,
+# from <taken_at>, or from the first refusal in a row when none is given.
+vr_refused_end() {
+    local from=${2:-} event="the route was taken"
+    if [ -z "$from" ]; then
+        from=$(jq -r '.since | floor' <<<"$VR_WAIT") || return 2
+        event="its first refusal"
+    fi
+    vr_wait_end "$1" "$from" "GitHub was still refusing calls" "the hosted jobs of record" "$(vr_refused_text)" "$event"
+}
+
 # vr_pr_object <session>: sets VR_PR (number, url, headRefOid, isDraft,
 # isCrossRepository, body), VR_PR_URL, VR_HOST, VR_REPO and VR_PR_NUMBER;
-# returns 1 with VR_PR_ERR. The pull request is the one context's pr_url
+# returns 1 with VR_PR_ERR, and VR_QUOTA 1 when GitHub refused the read for
+# quota. The pull request is the one context's pr_url
 # names when it is set, else the checked-out branch's; the repository and
 # number come from the object's own URL, never from the branch name.
 vr_pr_object() {
     local url="" out rc num
-    VR_PR=""; VR_PR_URL=""; VR_HOST=""; VR_REPO=""; VR_PR_NUMBER=""; VR_PR_ERR=""
+    VR_PR=""; VR_PR_URL=""; VR_HOST=""; VR_REPO=""; VR_PR_NUMBER=""; VR_PR_ERR=""; VR_QUOTA=0
     vr_pr_url_lib || { VR_PR_ERR="pr-url.sh is missing"; return 1; }
     # --pr names it: a parent run's shared or node pull request, which
     # neither pr_url nor the checked-out branch names.
@@ -726,13 +942,14 @@ vr_pr_object() {
     case "$rc" in
         given) ;;
         0) url=$(koto context get "$1" pr_url) || { VR_PR_ERR="could not read pr_url from koto context"; return 1; } ;;
-        1) out=$(gh pr view --json url) || { VR_PR_ERR="gh pr view could not find the branch's pull request"; return 1; }
-           url=$(jq -r '.url // ""' <<<"$out") || { VR_PR_ERR="gh pr view did not return a URL"; return 1; } ;;
+        1) vr_gh_pr view --json url || { VR_PR_ERR="gh pr view could not find the branch's pull request"; return 1; }
+           url=$(jq -r '.url // ""' <<<"$VR_BODY") || { VR_PR_ERR="gh pr view did not return a URL"; return 1; } ;;
         *) VR_PR_ERR="koto context exists $1 pr_url exited $rc"; return 1 ;;
     esac
     pr_url_parse "$url" || { VR_PR_ERR="[$url] is not a pull request URL"; return 1; }
-    out=$(gh pr view "$url" --json number,url,headRefOid,isDraft,isCrossRepository,body) \
+    vr_gh_pr view "$url" --json number,url,headRefOid,isDraft,isCrossRepository,body \
         || { VR_PR_ERR="gh pr view $url failed"; return 1; }
+    out=$VR_BODY
     jq -e 'type == "object" and (.url | type) == "string" and (.number | type) == "number"
            and (.headRefOid | type) == "string" and (.isDraft | type) == "boolean"
            and (.isCrossRepository | type) == "boolean" and (.body | type) == "string"' <<<"$out" >/dev/null \
@@ -759,61 +976,95 @@ vr_max_pages() {
 # vr_runs <repo> <head> <workflow> <pr number>: sets VR_RUN to the newest run
 # (by run_number, then created_at) of <workflow> for the pull_request event on
 # pull request <pr number> at <head>, from <repo> with a head repository equal
-# to it; `null` when there is none. Pages until a page holds fewer than 100
-# runs; returns 1 with VR_GH_ERR for a failed or unreadable page, or when
-# SHIRABE_ROUTE_MAX_PAGES pages were full.
+# to it; `null` when there is none. The head's runs are listed once in this
+# process, a failed listing included, and every workflow is picked from that.
+# Returns 1 with VR_GH_ERR when they can't be read.
 vr_runs() {
-    local page=1 max all="[]" body count
     VR_RUN=null; VR_GH_ERR=""
+    if [ "$VR_RUNS_FOR" != "$1 $2 $4" ]; then
+        VR_RUNS_FOR="$1 $2 $4"
+        vr_runs_list "$1" "$2" "$4"
+        VR_RUNS_RC=$?
+        VR_RUNS_ERR=$VR_GH_ERR
+    fi
+    [ "$VR_RUNS_RC" -eq 0 ] || { VR_GH_ERR=$VR_RUNS_ERR; return 1; }
+    VR_RUN=$(jq -sc --arg wf "$3" 'map(select(.workflow == $wf)) | if length == 0 then null else max_by([.run_number, .created_at]) end' \
+        "$VR_TMP/runs.jsonl") || { VR_GH_ERR="the runs at $2 could not be read"; return 1; }
+}
+
+# vr_runs_list <repo> <head> <pr number>: the listing behind vr_runs, one run
+# per line in $VR_TMP/runs.jsonl, with the fields the read uses. Pages until a
+# page holds fewer than 100 runs; returns 1 with VR_GH_ERR for a failed or
+# unreadable page, or when SHIRABE_ROUTE_MAX_PAGES pages were full.
+vr_runs_list() {
+    local page=1 max count
     max=$(vr_max_pages)
+    vr_tmp && : > "$VR_TMP/runs.jsonl" || { VR_GH_ERR="no scratch directory"; return 1; }
     while :; do
         if [ "$page" -gt "$max" ]; then
             VR_GH_ERR="more than $max full pages of runs at $2"
             return 1
         fi
-        body=$(gh api "repos/$1/actions/runs?head_sha=$2&event=pull_request&per_page=100&page=$page" --hostname "$VR_HOST") \
+        vr_api "repos/$1/actions/runs?head_sha=$2&event=pull_request&per_page=100&page=$page" \
             || { VR_GH_ERR="gh api could not read page $page of the runs at $2"; return 1; }
-        count=$(jq -e 'if type == "object" and (.workflow_runs | type) == "array" then .workflow_runs | length else error("not a runs page") end' <<<"$body") \
+        count=$(jq -e 'if type == "object" and (.workflow_runs | type) == "array" then .workflow_runs | length else error("not a runs page") end' <<<"$VR_BODY") \
             || { VR_GH_ERR="page $page of the runs at $2 is not a runs listing"; return 1; }
-        all=$(jq -c --argjson all "$all" --arg repo "$1" --arg head "$2" --arg wf "$3" --argjson pr "$4" '
+        jq -c --arg repo "$1" --arg head "$2" --argjson pr "$3" '
             ($repo | ascii_downcase) as $r
-            | $all + [.workflow_runs[] | select(type == "object"
-                and ((.path // "") | split("@")[0]) == $wf
+            | .workflow_runs[] | select(type == "object"
                 and .event == "pull_request"
                 and .head_sha == $head
                 and ((.repository.full_name // "") | ascii_downcase) == $r
                 and ((.head_repository.full_name // "") | ascii_downcase) == $r
-                and any((.pull_requests // [])[]; .number == $pr))]' <<<"$body") \
+                and any((.pull_requests // [])[]; .number == $pr))
+            | {id, run_number, run_attempt, status, created_at, workflow: ((.path // "") | split("@")[0])}' \
+            <<<"$VR_BODY" >> "$VR_TMP/runs.jsonl" \
             || { VR_GH_ERR="page $page of the runs at $2 could not be read"; return 1; }
         [ "$count" -lt 100 ] && break
         page=$((page + 1))
     done
-    VR_RUN=$(jq -c 'if length == 0 then null else max_by([.run_number, .created_at]) end' <<<"$all") \
-        || { VR_GH_ERR="the runs at $2 could not be read"; return 1; }
 }
 
 # vr_job <repo> <run id> <attempt> <job name>: sets VR_JOBS to the array of
 # that attempt's jobs named exactly <job name>; returns 1 with VR_GH_ERR when
-# a page can't be read.
+# they can't be read. An attempt's jobs are listed once in this process, a
+# failed listing included.
 vr_job() {
-    local page=1 max all="[]" body count
+    local list
     VR_JOBS="[]"; VR_GH_ERR=""
+    vr_tmp || { VR_GH_ERR="no scratch directory"; return 1; }
+    list="$VR_TMP/jobs-$2-$3"
+    if [ ! -f "$list.jsonl" ]; then
+        vr_jobs_list "$1" "$2" "$3" "$list.jsonl" || printf '%s\n' "$VR_GH_ERR" > "$list.err"
+    fi
+    if [ -f "$list.err" ]; then
+        VR_GH_ERR=$(cat "$list.err")
+        return 1
+    fi
+    VR_JOBS=$(jq -sc --arg name "$4" 'map(select(.name == $name))' "$list.jsonl") \
+        || { VR_JOBS="[]"; VR_GH_ERR="the jobs of run $2 could not be read"; return 1; }
+}
+
+# vr_jobs_list <repo> <run id> <attempt> <file>: the listing behind vr_job,
+# one job per line in <file>.
+vr_jobs_list() {
+    local page=1 max count
     max=$(vr_max_pages)
+    : > "$4" || { VR_GH_ERR="could not write $4"; return 1; }
     while :; do
         if [ "$page" -gt "$max" ]; then
             VR_GH_ERR="more than $max full pages of jobs for run $2"
             return 1
         fi
-        body=$(gh api "repos/$1/actions/runs/$2/attempts/$3/jobs?per_page=100&page=$page" --hostname "$VR_HOST") \
+        vr_api "repos/$1/actions/runs/$2/attempts/$3/jobs?per_page=100&page=$page" \
             || { VR_GH_ERR="gh api could not read the jobs of run $2, attempt $3"; return 1; }
-        count=$(jq -e 'if type == "object" and (.jobs | type) == "array" then .jobs | length else error("not a jobs page") end' <<<"$body") \
+        count=$(jq -e 'if type == "object" and (.jobs | type) == "array" then .jobs | length else error("not a jobs page") end' <<<"$VR_BODY") \
             || { VR_GH_ERR="the jobs of run $2, attempt $3 are not a jobs listing"; return 1; }
-        all=$(jq -c --argjson all "$all" --arg name "$4" '$all + [.jobs[] | select(type == "object" and .name == $name)]' <<<"$body") \
+        jq -c '.jobs[] | select(type == "object") | {name, status, conclusion}' <<<"$VR_BODY" >> "$4" \
             || { VR_GH_ERR="the jobs of run $2 could not be read"; return 1; }
         [ "$count" -lt 100 ] && break
         page=$((page + 1))
     done
-    VR_JOBS=$all
 }
 
 # --- the modes ------------------------------------------------------------------------------
@@ -966,7 +1217,7 @@ vr_cmd_check_record() {
 # vr_cmd_read: see --read in the header.
 vr_cmd_read() {
     local head rc rhead n m i j check job wf run attempt status matches jconc
-    local fills="[]" refused=0 pending="" taken now new body newbody lines id line
+    local fills="[]" refused=0 quota=0 pending="" taken limit now new body newbody lines id line
     head=$(vr_want_head) || { vr_say "HEAD does not name a commit"; return 2; }
     vr_key_read "$VR_S"
     rc=$?
@@ -976,7 +1227,29 @@ vr_cmd_read() {
         return 1
     fi
     rhead=$(jq -r .head <<<"$VR_REC")
+    taken=$(jq -r '.taken_at | fromdateiso8601 | floor' <<<"$VR_REC") || return 2
+    now=$(vr_now)
+    # The jobs already settled: a refusal has only its own 120 minutes.
+    limit=$taken
+    if jq -e 'all(.checks[].jobs[]; .run_id != null)' <<<"$VR_REC" >/dev/null; then limit=""; fi
+    vr_wait_load "$VR_S" || return 2
+    if vr_wait_refused; then
+        vr_refused_end "$rhead" "$limit"
+        return "$?"
+    fi
+    if [ -n "$VR_WAIT" ] && [ $((now - taken)) -le "$VR_WAIT_SECS" ] \
+        && jq -e --arg h "$rhead" --argjson now "$now" --argjson secs "$VR_READ_SECS" \
+            '.head == $h and .refusals == 0 and .read_at != null and .read_at <= $now and $now - .read_at < $secs' <<<"$VR_WAIT" >/dev/null; then
+        vr_wait_end "$rhead" "$taken" "still pending" "$(jq -r .pending <<<"$VR_WAIT")" \
+            "waiting on $(jq -r --argjson now "$now" '"\(.pending), read \((($now - .read_at) / 60) | floor) minutes ago,"' <<<"$VR_WAIT")"
+        return "$?"
+    fi
     if ! vr_pr_object "$VR_S"; then
+        if [ "$VR_QUOTA" -eq 1 ]; then
+            vr_refuse "$VR_S" "$rhead" || return 2
+            vr_refused_end "$rhead" "$limit"
+            return "$?"
+        fi
         vr_say "hosted_record: $VR_PR_ERR, at $rhead"
         return 1
     fi
@@ -991,7 +1264,9 @@ vr_cmd_read() {
 
     n=$(jq '.checks | length' <<<"$VR_REC")
     i=0
-    while [ "$i" -lt "$n" ]; do
+    # A quota refusal ends the read at once: every later call would be
+    # refused too.
+    while [ "$i" -lt "$n" ] && [ "$quota" -eq 0 ]; do
         check=$(jq -r --argjson i "$i" '.checks[$i].id' <<<"$VR_REC")
         m=$(jq --argjson i "$i" '.checks[$i].jobs | length' <<<"$VR_REC")
         j=0
@@ -1000,6 +1275,7 @@ vr_cmd_read() {
             job=$(jq -r --argjson i "$i" --argjson j "$j" '.checks[$i].jobs[$j].job' <<<"$VR_REC")
             j=$((j + 1))
             if ! vr_runs "$VR_REPO" "$rhead" "$wf" "$VR_PR_NUMBER"; then
+                [ "$VR_QUOTA" -eq 0 ] || { quota=1; break; }
                 vr_say "hosted_record: check $check, job $job, commit $rhead: refused, unreadable: $VR_GH_ERR"
                 refused=$((refused + 1)); continue
             fi
@@ -1015,6 +1291,7 @@ vr_cmd_read() {
                 refused=$((refused + 1)); continue ;;
             esac
             if ! vr_job "$VR_REPO" "$run" "$attempt" "$job"; then
+                [ "$VR_QUOTA" -eq 0 ] || { quota=1; break; }
                 vr_say "hosted_record: check $check, job $job, commit $rhead: refused, unreadable: $VR_GH_ERR"
                 refused=$((refused + 1)); continue
             fi
@@ -1047,24 +1324,23 @@ vr_cmd_read() {
         i=$((i + 1))
     done
 
-    [ "$refused" -eq 0 ] || return 1
+    # A job already seen to refuse decides, whatever GitHub refused after it.
+    if [ "$quota" -eq 1 ]; then
+        vr_refuse "$VR_S" "$rhead" || return 2
+        [ "$refused" -eq 0 ] || return 1
+        vr_refused_end "$rhead" "$limit"
+        return "$?"
+    fi
+    if [ "$refused" -ne 0 ]; then
+        vr_wait_clear "$VR_S" || return 2
+        return 1
+    fi
     if [ -n "$pending" ]; then
-        taken=$(jq -r '.taken_at | fromdateiso8601' <<<"$VR_REC") || return 2
-        now=$(vr_now)
-        if [ $((now - taken)) -gt "$VR_WAIT_SECS" ]; then
-            # failure_reason is the session's own: written for its own key
-            # (a /work-on run's, or a single-pr parent's), never on a dry run
-            # or for a node's key, whose caller reports it as an error line.
-            if [ "$VR_DRY" -eq 0 ] && [ "$VR_KEY" = hosted_of_record ]; then
-                printf 'hosted_record: still pending %s minutes after the route was taken: %s at %s\n' \
-                    "$((VR_WAIT_SECS / 60))" "$pending" "$rhead" | koto context add "$VR_S" failure_reason \
-                    || { vr_say "could not write failure_reason"; return 2; }
-            fi
-            vr_say "hosted_record: still pending $((VR_WAIT_SECS / 60)) minutes after the route was taken: $pending at $rhead"
-            return 3
-        fi
-        vr_say "hosted_record: waiting on $pending at $rhead ($(( (now - taken) / 60 )) of $((VR_WAIT_SECS / 60)) minutes)"
-        return 75
+        VR_WAIT=$(jq -cn --arg h "$rhead" --arg p "$pending" --argjson now "$now" \
+            '{head: $h, read_at: $now, pending: $p, refusals: 0, since: null, refused_at: null, until: null}') || return 2
+        vr_wait_save "$VR_S" || return 2
+        vr_wait_end "$rhead" "$taken" "still pending" "$pending" "waiting on $pending"
+        return "$?"
     fi
 
     if [ "$VR_DRY" -eq 1 ]; then
@@ -1095,9 +1371,19 @@ vr_cmd_read() {
         | if ($missing | length) == 0 then $new | join("\n")
           else ($new | join("\n") | sub("\n+$"; "")) + "\n\n" + ($missing | join("\n")) + "\n" end' > "$newbody" || return 2
     if ! cmp -s "$body" "$newbody"; then
-        gh pr edit "$VR_PR_URL" --body-file "$newbody" \
-            || { vr_say "gh pr edit $VR_PR_URL failed"; return 2; }
+        if ! vr_gh_pr edit "$VR_PR_URL" --body-file "$newbody"; then
+            if [ "$VR_QUOTA" -eq 1 ]; then
+                vr_refuse "$VR_S" "$rhead" edit || return 2
+                vr_refused_end "$rhead"
+                return "$?"
+            fi
+            vr_say "gh pr edit $VR_PR_URL failed"
+            return 2
+        fi
     fi
+    # Only now: a body edit refused again and again is refusals in a row. A
+    # refused gh pr ready keeps its row until --mark-ready gets it through.
+    [ "$(jq -r '.write // ""' <<<"${VR_WAIT:-null}")" = ready ] || vr_wait_clear "$VR_S" || return 2
     vr_say "hosted_record: every hosted job of record concluded success at $rhead"
     return 0
 }
@@ -1118,7 +1404,16 @@ vr_settled_core() {
         vr_say "not settled: the hosted jobs of record have not been read at $rhead: $(jq -r '[.checks[] | .id as $c | .jobs[] | select(.run_id == null) | "\($c)/\(.job)"] | join(", ")' <<<"$VR_REC")"
         return 1
     fi
-    vr_pr_object "$VR_S" || { vr_say "$VR_PR_ERR"; return 2; }
+    vr_wait_load "$VR_S" || return 2
+    if vr_wait_refused; then
+        vr_say "not settled: $(vr_refused_text)"
+        return 1
+    fi
+    if ! vr_pr_object "$VR_S"; then
+        [ "$VR_QUOTA" -eq 0 ] || { vr_settled_refused "$rhead"; return "$?"; }
+        vr_say "$VR_PR_ERR"
+        return 2
+    fi
     if [ "$(jq -r .headRefOid <<<"$VR_PR")" != "$rhead" ]; then
         vr_say "not settled: the pull request's head is $(jq -r .headRefOid <<<"$VR_PR"), the record is for $rhead"
         return 1
@@ -1135,12 +1430,18 @@ vr_settled_core() {
             run=$(jq -r --argjson i "$i" --argjson j "$j" '.checks[$i].jobs[$j].run_id' <<<"$VR_REC")
             attempt=$(jq -r --argjson i "$i" --argjson j "$j" '.checks[$i].jobs[$j].attempt' <<<"$VR_REC")
             j=$((j + 1))
-            # Every filled run is read again, so a key filled by hand settles
-            # nothing.
-            if ! rjson=$(gh api "repos/$VR_REPO/actions/runs/$run" --hostname "$VR_HOST"); then
-                vr_say "not settled: check $check, job $job: run $run could not be read"
-                return 1
+            # Every filled run is read again, once for all its jobs, so a key
+            # filled by hand settles nothing.
+            vr_tmp || return 2
+            if [ ! -f "$VR_TMP/run-$run.json" ]; then
+                if ! vr_api "repos/$VR_REPO/actions/runs/$run"; then
+                    [ "$VR_QUOTA" -eq 0 ] || { vr_settled_refused "$rhead"; return "$?"; }
+                    vr_say "not settled: check $check, job $job: run $run could not be read"
+                    return 1
+                fi
+                printf '%s\n' "$VR_BODY" > "$VR_TMP/run-$run.json" || return 2
             fi
+            rjson=$(cat "$VR_TMP/run-$run.json") || return 2
             if ! jq -e --arg wf "$wf" --arg head "$rhead" --arg repo "$VR_REPO" --argjson pr "$VR_PR_NUMBER" --argjson a "$attempt" '
                     ($repo | ascii_downcase) as $r
                     | type == "object"
@@ -1155,6 +1456,7 @@ vr_settled_core() {
                 return 1
             fi
             if ! vr_job "$VR_REPO" "$run" "$attempt" "$job"; then
+                [ "$VR_QUOTA" -eq 0 ] || { vr_settled_refused "$rhead"; return "$?"; }
                 vr_say "not settled: check $check, job $job: $VR_GH_ERR"
                 return 1
             fi
@@ -1165,7 +1467,20 @@ vr_settled_core() {
         done
         i=$((i + 1))
     done
+    # Every read was answered: a later refusal starts its wait afresh, unless
+    # it is a write that was refused.
+    if [ -n "$VR_WAIT" ] && jq -e '.refusals > 0 and .write == null' <<<"$VR_WAIT" >/dev/null; then
+        vr_wait_clear "$VR_S" || return 2
+    fi
     return 0
+}
+
+# vr_settled_refused <head>: a quota refusal inside --settled. Nothing is
+# settled, and the next call waits. 2 when the wait can't be written.
+vr_settled_refused() {
+    vr_refuse "$VR_S" "$1" || return 2
+    vr_say "not settled: $(vr_refused_text)"
+    return 1
 }
 
 vr_cmd_settled() {
@@ -1249,10 +1564,19 @@ vr_cmd_mark_ready() {
     fi
     if [ "$(jq -r .isDraft <<<"$VR_PR")" != true ]; then
         vr_say "$VR_PR_URL is already out of draft"
-        return 0
+        vr_wait_clear "$VR_S"
+        return "$?"
     fi
-    gh pr ready "$VR_PR_URL" || { vr_say "gh pr ready $VR_PR_URL failed"; return 2; }
-    return 0
+    if ! vr_gh_pr ready "$VR_PR_URL"; then
+        if [ "$VR_QUOTA" -eq 1 ]; then
+            vr_refuse "$VR_S" "$head" ready || return 2
+            vr_say "gh pr ready $VR_PR_URL: $(vr_refused_text)"
+            return 2
+        fi
+        vr_say "gh pr ready $VR_PR_URL failed"
+        return 2
+    fi
+    vr_wait_clear "$VR_S"
 }
 
 vr_cmd_lines() {
@@ -1420,7 +1744,23 @@ vr_cmd_parent_read() {
         1) vr_say "no child took the hosted-of-record route; nothing to read"; return 0 ;;
         *) return 2 ;;
     esac
-    vr_pr_object "$VR_S" || { vr_say "$VR_PR_ERR"; return 2; }
+    vr_wait_load "$VR_S" || return 2
+    # The head isn't known until the pull request is read, so this run's record
+    # may be for an older one: these refusals, whichever call met them, run on
+    # their own 120 minutes.
+    if vr_wait_refused; then
+        vr_refused_end "$VR_PR_OPT"
+        return "$?"
+    fi
+    if ! vr_pr_object "$VR_S"; then
+        if [ "$VR_QUOTA" -eq 1 ]; then
+            vr_refuse "$VR_S" "$(jq -r '.head // ""' <<<"${VR_WAIT:-null}")" || return 2
+            vr_refused_end "$VR_PR_OPT"
+            return "$?"
+        fi
+        vr_say "$VR_PR_ERR"
+        return 2
+    fi
     head=$(jq -r .headRefOid <<<"$VR_PR")
     grep -Eq "$VR_SHA_RE" <<<"$head" || { vr_say "the pull request's head [$head] is not a commit id"; return 2; }
     vr_cmd_collect "$head"

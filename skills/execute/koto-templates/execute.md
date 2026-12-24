@@ -1496,11 +1496,17 @@ states:
       #       success
       #   1   refused: a job concluded anything else, a closing path in the
       #       PR's diff, a child part that doesn't validate  done_blocked
-      #   3   a job still pending 120 minutes after this run's own taken_at;
+      #   3   a job still pending 120 minutes after this run's own taken_at,
+      #       or GitHub still refusing calls for quota when the wait ended;
       #       the script wrote failure_reason                 done_blocked
-      #   75  pending, and before the cascade's verdict (the head the read
+      #   75  pending, a call refused for quota, and before the cascade's verdict (the head the read
       #       is for is the cascade's), so nothing is read    holds
       #   2   could not read or write                         holds
+      # Only the route script's own calls are waited out on 75. The owned-PR
+      # lookup isn't: ready_owned_pr makes it on every tick, and a refusal
+      # there is its exit 2, which ends the run. The same lookup inside --pr,
+      # refused, hands --pr held-own.sh's next= line, which is no pull request
+      # URL: the script's 2.
       # shared_hosted_ready is --ready --absent-ok: 0 with no record, or a
       # settled record on a PR out of draft whose lines carry their run
       # links. The ci_monitor edges need both at 0, so the PR is never
@@ -2488,9 +2494,9 @@ The CI workflow re-runs on the `ready_for_review` event with strict mode set, an
 **A child that took the hosted-of-record route.** A child whose verification timed out with no check failed may have settled it by the hosted jobs its map row declares, and what was cut off or never started locally rests on those hosted checks alone: it recorded `hosted_of_record` and ended with `pr_status: shared`, so the read is this run's, for the shared PR. Make the ready call in step 2 through the route script instead of `gh pr ready`: `[ -n "$PR" ] && "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --mark-ready --absent-ok --session {{SESSION_NAME}} --pr "$PR"`. With no child on the route it runs `gh pr ready "$PR"` itself, so the run goes on exactly as before. With one, it marks nothing ready until the hosted read has settled, and says so. koto does the read: once the cascade's verdict is recorded, the `shared_hosted_read` gate (`verification-route.sh --parent-read`) writes this session's own `hosted_of_record` for the shared PR's head (every child's recorded checks, each part naming its child; one reason built from the children's; its own `taken_at`), after checking the PR's whole diff from its merge-base the way `--open` checks a child's (a closing path in another child's commit refuses the route for all of them), and then reads each declared job's latest attempt at that head:
 
 - **exit 0**: every job concluded success, and the body's `Hosted of record:` lines now carry the run links. Run the `--mark-ready` line above again and tick: `shared_hosted_ready` passes once the PR is out of draft at the record's head with every line linked, and the run goes on to `ci_monitor`.
-- **exit 75**: a job is pending, or the cascade's verdict isn't recorded yet. Tick again with nothing submitted; the wait is measured from this run's `taken_at`, not the children's.
+- **exit 75**: a job is pending, GitHub refused one of the route script's own calls because the account's quota is used up, or the cascade's verdict isn't recorded yet. Tick again with nothing submitted, five minutes apart: a sooner tick doesn't read the jobs again; the wait is measured from this run's `taken_at`, not the children's. A quota refusal is waited out only there. Every tick also looks up the owned PR (`ready_owned_pr`), and a refusal of that lookup ends the run at `done_blocked` with `step=execute:status-read`, whatever the jobs did. So when the gate's output, or `--mark-ready`'s, says GitHub refused the call, don't tick before the time it names.
 - **exit 1**: refused. A job concluded anything but success at the shared head, a child's part doesn't validate against that child's result and map, or the PR's diff touches a path that decides what the hosted job runs. The gate's stderr names each job and the head; the run ends at `done_blocked` with `step=execute:ci`.
-- **exit 3**: a job was still pending 120 minutes after this run took the route. The run ends at `done_blocked`; `failure_reason` names the jobs and the head.
+- **exit 3**: a job was still pending, or GitHub was still refusing calls, 120 minutes after this run took the route (for a refusal once the jobs settled, 120 minutes after the first one). The run ends at `done_blocked`; `failure_reason` names the jobs or the refusal, and the head.
 
 Never mark the PR ready by hand while a child's route is unsettled, and never edit the record's run ids: the ready gate re-reads every run it names.
 

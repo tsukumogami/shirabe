@@ -611,9 +611,11 @@ OPEN_OUT=$(cd "$WD" && bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/arg
 S=$(printf '%s\n' "$OPEN_OUT" | sed -n 's/^session=//p')
 R7=
 # The rotation opens as the agent opens it: state-open.sh writes its window in
-# record/rotation, which pick_facts reads. The holding is seeded after it.
+# record/rotation, which pick_facts reads. The window ends tomorrow, so a run
+# that crosses midnight UTC here is still inside it. The holding is seeded after.
+WINDOW7=$(jq -rn 'now | [., . + 86400] | map(strftime("%Y-%m-%d")) | join(" ")')
 if [ -n "$S" ] && [ "$(at)" = record_open ] \
-    && (cd "$WD" && bash "$PS/state-open.sh" --session "$S" --role manager --start "$(date -u +%Y-%m-%d)" --end "$(date -u +%Y-%m-%d)") >/dev/null 2>>"$T/open.err" \
+    && (cd "$WD" && bash "$PS/state-open.sh" --session "$S" --role manager --start "${WINDOW7% *}" --end "${WINDOW7#* }") >/dev/null 2>>"$T/open.err" \
     && (cd "$WD" && session_seed "$S" "$(cat "$T/seed-cut-rota.json")") && set_driver "$P_ID"; then
     rm -f "$T/seed-cut-rota.json"
     R7=$(settle --with-data '{"opened":"opened"}')

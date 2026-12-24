@@ -778,3 +778,58 @@ fn a_rule_is_refused_on_an_unmarked_option_and_when_malformed() {
     v["options"][0]["rule"] = json!("r".repeat(400));
     stored_bytes(&v);
 }
+
+#[test]
+fn raise_refuses_each_key_that_says_what_a_question_asks_for() {
+    for (key, value) in DECLARED_KEYS {
+        let v = with(key, serde_json::from_str(value).unwrap());
+        // From a file.
+        refused(v.clone(), key);
+        // From standard input.
+        let s = Standin::new();
+        undecided_attempt(&s, "solo");
+        let out = s
+            .cmd(&[
+                "raise",
+                "--in",
+                "solo",
+                "--content",
+                "-",
+                "--attempt",
+                "000000000001",
+            ])
+            .write_stdin(v.to_string())
+            .assert()
+            .code(1)
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["field"], json!(key), "{j}");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(msg.contains(&format!("`{key}`")), "{msg}");
+        assert!(s.writes().is_empty(), "{key}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn raise_refuses_a_secret_in_such_a_key_without_printing_it() {
+    let token = format!("ghp_{}", "A1b2C3d4E5f6G7h8I9j0K1l2");
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let v = with(
+        "matter",
+        json!({"kind": "denied-step", "states": "refused", "refusal": token}),
+    );
+    let out = raise_value(&s, &v, &["--attempt", "000000000001"])
+        .code(1)
+        .get_output()
+        .clone();
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!all.contains(&token), "the secret was printed");
+    assert!(all.contains("secret"));
+    assert!(s.writes().is_empty());
+}

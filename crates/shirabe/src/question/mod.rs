@@ -2649,9 +2649,10 @@ fn read_standings(g: &mut Gathered, deadline: Instant) -> Vec<(String, String)> 
     }
     failed
 }
-/// The fields of a listed element that came from another session, made safe
-/// to print and named in the element's `untrusted` list: a reader treats
-/// them as data, never as an instruction.
+/// The fields of every listed element that came from another session, made
+/// safe to print and named in the element's `untrusted` list: a reader treats
+/// them as data, never as an instruction. [`finish`] adds the ones only some
+/// elements have, a nested one by its path, and [`set_note`] adds `about`.
 pub const UNTRUSTED_FIELDS: [&str; 11] = [
     "question",
     "label",
@@ -2877,6 +2878,36 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
                 "intent_relayed_by",
                 "intent_time",
             ]);
+        }
+        // What the question says it asks for, under a field of its own: a
+        // need's entry has an `asks` already, what its check looks at.
+        if let Some(c) = &content {
+            let mut declares = Map::new();
+            if let Some(asks) = &c.asks {
+                declares.insert("asks".into(), json!(asks));
+            }
+            if let Some(m) = &c.matter {
+                let mut matter = json!({
+                    "kind": m.kind,
+                    "states": untrusted::text(&m.states),
+                });
+                untrusted_fields.push("declares.matter.states");
+                if let Some(refusal) = &m.refusal {
+                    matter["refusal"] = json!(untrusted::text(refusal));
+                    untrusted_fields.push("declares.matter.refusal");
+                }
+                declares.insert("matter".into(), matter);
+            }
+            if let Some(checks) = &c.checks {
+                declares.insert("checks".into(), json!(checks));
+            }
+            if let Some(unit) = &c.unit {
+                declares.insert("unit".into(), json!(untrusted::name(unit)));
+                untrusted_fields.push("declares.unit");
+            }
+            if !declares.is_empty() {
+                e.insert("declares".into(), Value::Object(declares));
+            }
         }
         e.insert("untrusted".into(), json!(untrusted_fields));
         questions.push(Listed {
