@@ -11,6 +11,8 @@
 # one call, and gives up by itself after MAX_TRIES bad runs in one visit.
 #
 # Expects PROG, HERE and SESSION, and state-common.sh sourced.
+#
+# coordinate.md's directives and references/loop.md say this number in words.
 MAX_TRIES=3
 
 # bg_hold <state> <at-most> <process pattern>: wait for the run koto started in
@@ -35,7 +37,7 @@ bg_hold() {
         # A runner that is gone with no result is a lost run, and the tick says
         # so, but only once nothing it started is left.
         { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; } || bg_alive "$pattern" \
-            || { [ -f "$run/result.json" ] || echo "the run's runner is gone: tick"; exit 0; }
+            || { [ -f "$run/result.json" ] && break; echo "the run's runner is gone: tick"; exit 0; }
         [ "$SECONDS" -lt "$end" ] || { echo "still running after $at_most seconds: tick"; exit 0; }
         sleep 1
     done

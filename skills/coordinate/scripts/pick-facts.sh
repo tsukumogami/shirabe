@@ -290,8 +290,8 @@ done
 . "$HERE/background-lib.sh"
 case "$AT_MOST" in '' | *[!0-9]*) usage ;; esac
 [ "$HOLD$GIVE_UP" = 00 ] || [ -n "$SESSION" ] || usage
-# The script itself, or an entry it was writing.
-[ "$HOLD" = 0 ] || bg_hold pick_facts "$AT_MOST" 'pick-facts[.]sh|state-entry[.]sh .*--kind entry'
+# The script itself, or a write to the record it had started.
+[ "$HOLD" = 0 ] || bg_hold pick_facts "$AT_MOST" 'pick-facts[.]sh|state-entry[.]sh .*--kind entry|state-holding[.]sh .*--(identity|row-file)'
 if [ "$GIVE_UP" = 1 ]; then
     bg_tries pick_facts
     if [ "$SPENT" = 1 ]; then
@@ -350,6 +350,7 @@ while IFS= read -r line; do
         > /dev/null 2> "$T/store.err" \
         || printf '%s: the identity niwa lists for %s was not kept: %s\n' "$PROG" "$w" "$(head -1 "$T/store.err" | lib_scrub)" >&2
 done < "$T/counted.json.store"
+[ ! -s "$T/counted.json.store" ] || reading pull-requests-and-workers
 # Each holding's session name, {worker: name}: the kept identity's, or the
 # one this visit stored for a holding paired by its topic. The progress table
 # shows it, and the manager resolves a report's sender with it
@@ -418,8 +419,8 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
     # Read once, and only when a holding is merged outside. A key that is
     # missing, can't be read or isn't such an array tells of no entry.
     if ! grep -q '"verdict":"merged-outside"' "$T/drift.lines" \
-        || ! "$KOTO" context get "$DRIFT_SESSION" coord/merged_told.json < /dev/null 2> /dev/null \
-            | jq -ce 'select(type == "array" and all(.[]; type == "object"))' > "$T/told.json" 2> /dev/null; then
+        || ! "$KOTO" context get "$DRIFT_SESSION" coord/merged_told.json < /dev/null 2>/dev/null \
+            | jq -ce 'select(type == "array" and all(.[]; type == "object"))' > "$T/told.json" 2>/dev/null; then
         echo '[]' > "$T/told.json"
     fi
     reading the-writes-about-holdings
@@ -847,7 +848,7 @@ fi
 jq -c -L "$HERE" 'include "pick-slice"; pick_slice' "$T/pick.json" > "$T/pick_slice.json" || lib_die2 "jq failed"
 if [ "$NO_SEAL" != 1 ] && [ -n "$SESSION" ]; then
     reading the-writes-of-the-facts
-    "$KOTO" context get "$SESSION" coord/pick_slice.json < /dev/null 2> /dev/null | cmp -s - "$T/pick_slice.json" \
+    "$KOTO" context get "$SESSION" coord/pick_slice.json < /dev/null 2>/dev/null | cmp -s - "$T/pick_slice.json" \
         || "$KOTO" context add "$SESSION" coord/pick_slice.json --from-file "$T/pick_slice.json" >/dev/null \
         || lib_die2 "koto context add coord/pick_slice.json failed"
 fi

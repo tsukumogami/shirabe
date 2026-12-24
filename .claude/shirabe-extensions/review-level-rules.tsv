@@ -19,6 +19,7 @@ class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
 class	engine	scripts/skill-session.sh
 class	engine	skills/coordinate/scripts/authority-refresh.sh
+class	engine	skills/coordinate/scripts/background-lib.sh
 class	engine	skills/coordinate/scripts/board-record.sh
 class	engine	skills/coordinate/scripts/checks-facts.sh
 class	engine	skills/coordinate/scripts/checks-read.sh

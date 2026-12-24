@@ -905,7 +905,7 @@ free block is 150:
 | State | Words and codes |
 |---|---|
 | `dispatch_check` | `decision-owed` 45 |
-| `pick_facts` | `decisions` 136, the code `roadmap_close` already routes |
+| `pick_facts` | `decisions` 136, the code `roadmap_close` already routes; `pick-unread` 35 (shirabe#3041) |
 | `decision_next` | `carry` 150, `unrecorded-open` 151, `unrecorded-answer` 152, `unrecorded-evidence` 153, `unrecorded-raise` 154, `withdraw` 155, `reply` 156, `redirect` 157, `escalate` 158, `take` 159, `verdict` 160, `clear` 161, `clear-report` 162, `record-full` 163 |
 | `report_questions` | `questions` 170, `overflow` 171, `unreadable` 172, `none` 11 |
 | the render states | `message` 180, `refused` 62 |
@@ -928,6 +928,7 @@ global and each state has its own arms. `rendered` is already `predecessor_hando
 | `escalate`, `decision_withdraw`, `decision_reply`, `decision_redirect` | check | `decision-render.sh --kind escalation`, `withdrawal`, `reply` or `redirect` | the matching `*_send` on `message`; `record_conflict` on `refused` |
 | `escalate_send`, `decision_withdraw_send`, `decision_reply_send`, `decision_redirect_send` | agent | send the rendered text, then `--sent`; for a person target, `escalate_send` asks with AskUserQuestion when the person is in conversation (see "Asking a person") | `decision_next` on `sent`; `escalate_send` also `decision_answer` on `answered` |
 | `report_questions` | check | `report-questions.sh` | `decision_open` on `questions`; on `none`, `classify_report` after a holding and `wait` otherwise; `rebrief` on `overflow`; `surface` on `unreadable` |
+| `pick_unread` | agent | says that three reads at `pick_facts` ended badly, so what is free is unknown | `wait` on `go: wait` |
 | `decision_open` | agent | `--open-from-report` | `decision_next` |
 | `decision_raise` | agent | `--open` | `decision_next` |
 | `decision_answer` | agent | `--answer` | `decision_next`; `decision_apply` when the answer reverses or extends a supplied decision |
@@ -935,7 +936,8 @@ global and each state has its own arms. `rendered` is already `predecessor_hando
 | `surface_check` | check | `need-check.sh` | `wait` on `accepted`; `surface` on `refused` |
 
 Changed edges: `wait` gains the events `answer`, `evidence` and `raise` and the fields
-`decision` and `round`; `pick_facts` gains `decisions` to `decision_next`; `roadmap_close`
+`decision` and `round`; `pick_facts` gains `decisions` to `decision_next` and `pick-unread`
+to `pick_unread`; `roadmap_close`
 gains its `decisions` stage to `roadmap_blocked`, as its other four blockers go, whose `noted`
 returns to `wait`, where an answer arrives; `report_facts`' three arms go to `report_questions`;
 `failure: escalate` goes to `decision_raise`, since escalating a failure asks the dispatcher to

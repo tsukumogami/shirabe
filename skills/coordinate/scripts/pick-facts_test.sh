@@ -918,7 +918,13 @@ told_run() {
     session "$(roadmap_vars plugin-system)" roadmap-plugin-system
     only_live "$S"
     i=0
-    while [ "$i" -lt "$1" ]; do i=$((i + 1)); mt_entry "$i" "Note $i."; done
+    # Written straight to the store, a process for each being slow at 325.
+    mkdir -p "$KOTO_STORE/context/$S/record/entries"
+    while [ "$i" -lt "$1" ]; do
+        i=$((i + 1))
+        printf '{"n":%d,"stamp":"2026-09-26T08:00Z","kind":"entry","text":"Note %d."}' "$i" "$i" \
+            > "$KOTO_STORE/context/$S/record/entries/$(printf %06d "$i")"
+    done
 }
 # visit [args...]: one visit of $S; its koto calls go to $T/mt.calls.
 visit() {
@@ -931,10 +937,10 @@ entries_like() { bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null |
 entry_reads() { grep -c "^context get $S record/entries/" "$T/mt.calls"; }
 entry_lists() { grep -c '^context list .*record/entries/' "$T/mt.calls"; }
 adds() { sed -n "s|^context add $S \([^ ]*\).*|\1|p" "$T/mt.calls" | tr '\n' ' ' | sed 's/ $//'; }
-told_run 30
+told_run 325
 visit
 eq "told: the first visit writes the entry, then the key that points at it" "0 1 $MT_TOLD" "$RC $(told) $(MT_KEY)"
-eq "  ... in that order, before the facts" "record/entries/000031 coord/merged_told.json coord/pick_slice.json coord/pick.json" "$(adds)"
+eq "  ... in that order, before the facts" "record/entries/000326 coord/merged_told.json coord/pick_slice.json coord/pick.json" "$(adds)"
 UNCUT=$(facts | jq -cS .)
 visit
 eq "told: the next visit reads and lists no entry" "0 0 0" "$RC $(entry_reads) $(entry_lists)"

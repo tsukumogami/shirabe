@@ -497,10 +497,11 @@ states:
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/pick-facts.sh" --session "{{SESSION_NAME}}" --give-up'
       capture_stdout_as: PICK
-      # In the background for report_questions' reason, with its limit: one
-      # koto write or read on a shared store takes seconds, and the script
-      # makes several, so a foreground action's 30 seconds can stop it on
-      # every tick (shirabe#3041).
+      # In the background for report_questions' reason: one koto write or
+      # read on a shared store takes seconds, and the script makes several,
+      # so a foreground action's 30 seconds can stop it on every tick
+      # (shirabe#3041, whose slowest visit took 61). 300 is that state's
+      # limit too, so a coordinator waits for both in the same way.
       background: true
       timeout_secs: 300
       fallback: >-
@@ -582,8 +583,9 @@ states:
     # Run section's `cap` and `parked-bound` rows, when it has them, over the
     # CAP and PARKED_BOUND variables), so neither variable is a separate input:
     # one would show the decider a bound the row has replaced.
-    # pick_facts stores the slice and the facts before it seals its verdict, so
-    # a sealed verdict means both are this visit's; its pick_slice_input and
+    # pick_facts stores the facts, and the slice when it changed, before it
+    # seals its verdict, so a sealed `pick` means both hold what this visit
+    # read (`pick-unread` writes neither); its pick_slice_input and
     # pick_input gates only say each exists. The directive reads the full
     # coord/pick.json. Fixtures:
     # coordinate.pick.choice.decider.jsonl; declarations:
@@ -4288,7 +4290,9 @@ tick `resume` to read again ({{PICK}}).
 
 This is not "nothing free": units may well be free, so don't report the scope
 as held or idle. The words in brackets are the verdict, with the number of bad
-runs and the part the last one stopped at. What the last one said is in koto's
+runs and the part the last one stopped at. `uncounted` in place of the number
+means koto's log couldn't be read for it: fewer than three may have ended badly,
+and `resume` may lead straight back here. What the last one said is in koto's
 log, printed by
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-log.sh" action-runs --session {{SESSION_NAME}} --state pick_facts`.
 A cause you can mend (a `gh` login, a roadmap path) is mended before the

@@ -301,7 +301,9 @@ it back to `wait`. That isn't "nothing free": what is free is unknown. Take
 the reports waiting there, then tick `resume`, which counts the tries from
 none and reads again. `report_questions` waits and counts the same way, and
 after three opens a decision instead, since a report's questions can't be left
-for later. Both scripts share `scripts/background-lib.sh`.
+for later. Both scripts share `scripts/background-lib.sh`. A run opened with an
+older template keeps it: there the read still has koto's 30 seconds, every tick
+tries again, and there is no `pick_unread`.
 
 Between `dispatch_check` and `dispatch`, `take_milestone` reads the one issue
 again, fresh, with the roadmap's issue as its parent, for the unit you submit
