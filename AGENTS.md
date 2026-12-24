@@ -122,6 +122,25 @@ that is enforced by your editor and most of it is invisible on a modern Linux
 box: bash 5 accepts constructs bash 3.2 either rejects or, worse, accepts and
 handles differently.
 
+One such form is refused on every pull request, on Linux, by
+`scripts/check-bash32-quotes.sh --added`: a brace list in a string inside
+`"$(...)"`.
+
+```bash
+eq "claim" "$(pick "{\"a\":1,\"b\":2}")"     # bash 3.2 runs pick twice
+facts="{\"a\":1,\"b\":2}"
+eq "claim" "$(pick "$facts")"                # the fix: a variable first
+```
+
+bash 3.2 takes the inner string's opening quote for the end of the outer one, so
+the braces read as unquoted and it expands them at the comma: `pick` runs once
+per piece and never sees the object. Nothing is printed, so a test can pass on
+macOS without testing anything. An apostrophe in an earlier argument does the
+same to a single-quoted object after it. The comma (or a `{1..3}` range) is what
+breaks: escaped quotes with no brace list, such as `"$(pick "{\"a\":1}")"`, are
+read correctly, and so is any object outside a command substitution. The check
+reads only the lines a branch adds.
+
 Before pushing a change to any of them, run the suite that covers it on the
 floor:
 

@@ -1,75 +1,89 @@
+# Cases for check-bash32-quotes_test.sh, tab-separated; <NL> is a newline.
+# prelude <text>: put before each case's text. Then <kind> <label> <text>
+# <output>, the output being what bash 4 and later print. A `refused` text
+# prints something else on bash 3.2; a `fine` one prints the same on both.
 prelude	show() { printf "%s" "$#"; printf " <%s>" "$@"; echo; }
 prelude	ESC='{r: 1}' X=v L=1
 prelude	probs() { show "$@"; }
 prelude	entry() { shift 2; printf "%s" "$1"; }
-probe	issue 2268's example	eq() { show "$@"; }; eq "x" true "$(probs "$(entry 1 v "$ESC + {k: \"x\"}")" | cat)"	3 <x> <true> <1 <{r: 1} + {k: "x"}>>
-probe	issue 2268's example with a second field	show true "$(probs "$(entry 1 v "$ESC + {k: \"x\", j: \"\"}")" | cat)"	2 <true> <1 <{r: 1} + {k: "x", j: ""}>>
-probe	depth 2 single field	show "$(entry 1 v "$ESC + {k: \"x\"}")"	1 <{r: 1} + {k: "x"}>
-probe	depth 2 escaped, no brace	show "$(show "a \"b\" c")"	1 <1 <a "b" c>>
-probe	depth 3 escaped, no brace	show "$(show "$(show "a \"b\" c")")"	1 <1 <1 <a "b" c>>>
-probe	depth 4 escaped, no brace	show "$(show "$(show "$(show "a \"b\" c")")")"	1 <1 <1 <1 <a "b" c>>>>
-probe	depth 3 escaped, no space	show "$(show "$(show "\"$L\"" "$X")")"	1 <1 <2 <"1"> <v>>>
-probe	depth 2 one escaped quote	show "$(show "a \" b")"	1 <1 <a " b>>
-probe	depth 3 one escaped quote	show "$(show "$(show "a \" b")")"	1 <1 <1 <a " b>>>
-probe	depth 2 escaped quote then paren	show "$(show "a \") b")"	1 <1 <a ") b>>
-probe	depth 2 escaped quotes round a paren	show "$(show "a \"(b)\" c")"	1 <1 <a "(b)" c>>
-probe	depth 2 escaped with a pipe after	show "$(show "a \"b\" c" | cat)"	1 <1 <a "b" c>>
-probe	depth 2 escaped with a hash	show "$(show "a \" # b")"	1 <1 <a " # b>>
-probe	depth 2 escaped semicolon	show "$(show "a \"; b")"	1 <1 <a "; b>>
-probe	depth 2 escaped backslash quote	show "$(show "a \\\"b\\\" c")"	1 <1 <a \"b\" c>>
-probe	depth 2 escaped in assignment	A="$(show "a \"b\" c")"; show "$A"	1 <1 <a "b" c>>
-probe	depth 2 escaped mid-word	show "x$(show "a \"b\" c")y"	1 <x1 <a "b" c>y>
-probe	unquoted sub escaped	A=$(show "a \"b\" c"); show "$A"	1 <1 <a "b" c>>
-probe	unquoted sub escaped apostrophe	A=$(show "a's \"b\" c"); show "$A"	1 <1 <a's "b" c>>
-probe	apostrophe depth 2	show "$(show "a request's b")"	1 <1 <a request's b>>
-probe	apostrophe depth 2 with escaped	show "$(show "a request's b; add \"Closes $X.\"")"	1 <1 <a request's b; add "Closes v.">>
-probe	apostrophe depth 2 then single-quoted arg	show "$(show "a request's b" '{c: 1}')"	1 <2 <a request's b> <{c: 1}>>
-probe	apostrophe depth 2 escaped then single-quoted	show "$(show "a request's \"b\"" '{c: 1}')"	1 <2 <a request's "b"> <{c: 1}>>
-probe	two apostrophes depth 2	show "$(show "a request's b's")"	1 <1 <a request's b's>>
-probe	apostrophe depth 2 assignment	A="$(show "a request's b")"; show "$A"	1 <1 <a request's b>>
-probe	apostrophe depth 3	show "$(show "$(show "a request's b")")"	1 <1 <1 <a request's b>>>
-probe	apostrophe depth 2 unquoted sub	show $(show "a request's b")	4 <1> <<a> <request's> <b>>
-probe	escaped in unquoted inner sub	show "$(show $(show "a \"b\" c"))"	1 <4 <1> <<a> <"b"> <c>>>
-probe	brace plain words	show "$(show "{a,b}")"	1 <1 <{a,b}>>
-probe	brace json	show "$(show "{\"a\":1,\"b\":2}")"	1 <1 <{"a":1,"b":2}>>
-probe	brace spaces	show "$(show "x: {a, b}")"	1 <1 <x: {a, b}>>
-probe	brace padded	show "$(show "{ a, b }")"	1 <1 <{ a, b }>>
-probe	brace range	show "$(show "{1..3}")"	1 <1 <{1..3}>>
-probe	brace word range	show "$(show "{a..bc}")"	1 <1 <{a..bc}>>
-probe	brace nested field	show "$(show "{\"a\":{\"b\":1},\"c\":2}")"	1 <1 <{"a":{"b":1},"c":2}>>
-probe	brace array of objects	show "$(show "[{\"a\":1},{\"b\":2}]")"	1 <1 <[{"a":1},{"b":2}]>>
-probe	brace comma from a sub	show "$(show "{\"a\":[$(show x,y)]}")"	1 <1 <{"a":[1 <x,y>]}>>
-probe	brace single-quoted	show "$(show '{"a":1,"b":2}')"	1 <1 <{"a":1,"b":2}>>
-probe	brace awk double	show "$(printf 'p q\n' | awk "{print \$1, \$2}")"	1 <p q>
-probe	brace awk single	show "$(printf 'p q\n' | awk '{print $1, $2}')"	1 <p q>
-probe	brace awk single after a string	show "$(printf 'p q\n' | awk -v k="1" '{print $1, $2}')"	1 <p q>
-probe	brace assignment	A="$(show "{a,b}")"; show "$A"	1 <1 <{a,b}>>
-probe	brace assignment unquoted	A=$(show "{a,b}"); show "$A"	1 <1 <{a,b}>>
-probe	brace local	f() { local A="$(show "{a,b}")"; show "$A"; }; f	1 <1 <{a,b}>>
-probe	brace export	export A="$(show "{a,b}")"; show "$A"	1 <1 <{a,b}>>
-probe	brace array	A=("$(show "{a,b}")"); show "${A[@]}"	1 <1 <{a,b}>>
-probe	brace test	if [[ "$(show "{a,b}")" = "1 <{a,b}>" ]]; then show same; else show other; fi	1 <same>
-probe	brace single bracket	if [ "$(show "{a,b}")" = "1 <{a,b}>" ]; then show same; else show other; fi	1 <same>
-probe	brace case	case "$(show "{a,b}")" in "1 <{a,b}>") show same ;; *) show other ;; esac	1 <same>
-probe	brace herestring	cat <<<"$(show "{a,b}")"	1 <{a,b}>
-probe	brace for	for w in "$(show "{a,b}")"; do show "$w"; done	1 <1 <{a,b}>>
-probe	brace unquoted arg	show $(show "{a,b}")	2 <1> <<{a,b}>>
-probe	brace nested in assignment	A="$(show "$(show "{a,b}")")"; show "$A"	1 <1 <1 <{a,b}>>>
-probe	brace nested in unquoted	A=$(show "$(show "{a,b}")"); show "$A"	1 <1 <1 <{a,b}>>>
-probe	brace param default	show "${NONE:-{a,b}}"	1 <{a,b}>
-probe	brace param default inner	show "$(show "${NONE:-{a,b}}")"	1 <1 <{a,b}>>
-probe	brace plus param	show "$(show "${X}{a,b}")"	1 <1 <v{a,b}>>
-probe	brace backtick	show "`show "{a,b}"`"	2 <1 <a>> <1 <b>>
-probe	brace apostrophe before	show "$(show "it's {a,b}")"	1 <1 <it's {a,b}>>
-probe	brace outer string	show "{a,b} $(show c)"	1 <{a,b} 1 <c>>
-probe	brace outer after	show "$(show "c") {a,b}"	1 <1 <c> {a,b}>
-probe	brace heredoc	cat <<E<NL>$(show "$(show "{a,b}")")<NL>E	1 <1 <{a,b}>>
-probe	brace redirect	show x 2> "/dev/$(printf 'null%s' "{,}" | tr -d '{},')"	1 <x>
-probe	brace split over lines	show "$(show "{\"a\":1,<NL>\"b\":2}")"	1 <1 <{"a":1,<NL>"b":2}>>
-probe	brace later sub	show "$(show "a")" "$(show "{a,b}")"	2 <1 <a>> <1 <{a,b}>>
-probe	brace after inner string	show "$(show "$X" "{a,b}")"	1 <2 <v> <{a,b}>>
-probe	brace escaped braces	show "$(show "\{a,b\}")"	1 <1 <\{a,b\}>>
-probe	heredoc quote in sub	show "$(cat <<E<NL>a "b c<NL>E<NL>)"	1 <a "b c>
-probe	heredoc apostrophe in sub	show "$(cat <<'E'<NL>it's<NL>E<NL>)"	1 <it's>
-probe	case pattern in sub	show "$(case a in a) show b ;; esac)"	1 <1 <b>>
-probe	comment apostrophe in sub	show "$(show a # it's<NL>)"	1 <1 <a>>
+prelude	pick() { show "$@"; }; rreason() { show "$@"; }; result() { show "$@"; }; eq() { show "$@"; }
+prelude	pr() { printf '{"by":"%s"}' "$1"; }
+prelude	H=abc bad=/w ISSUE=7 REF='#7'
+refused	shirabe#2981, claim-state_test.sh, one	show "$(pick "{\"closing\":[$(pr bob MEMBER MERGED true)],\"assignees\":[\"me\"]}" '.claim, .claim_via')"	1 <2 <{"closing":[{"by":"bob"}],"assignees":["me"]}> <.claim, .claim_via>>
+refused	shirabe#2981, claim-state_test.sh, two	show "$(pick "{\"assignees\":[\"me\"],\"closing\":[$(pr bob NONE)]}" '.claim, .claim_via, .pr_open')"	1 <2 <{"assignees":["me"],"closing":[{"by":"bob"}]}> <.claim, .claim_via, .pr_open>>
+refused	shirabe#2981, claim-state_test.sh, three	show "$(pick "{\"closing\":[$(pr bob MEMBER)],\"parent\":{\"state\":\"OPEN\",\"assignees\":[\"me\"]}}" '.claim, (.holders | join(",")), .claim_via')"	1 <2 <{"closing":[{"by":"bob"}],"parent":{"state":"OPEN","assignees":["me"]}}> <.claim, (.holders | join(",")), .claim_via>>
+refused	shirabe#3048, panel-evidence_test.sh, one	eq "seats not an array: shape" "malformed shape 0" "$(rreason "{\"reviewed_head\":\"$H\",\"seats\":{}}")"	3 <seats not an array: shape> <malformed shape 0> <1 <{"reviewed_head":"abc","seats":{}}>>
+refused	shirabe#3048, panel-evidence_test.sh, two	eq "a seat field not a string: shape" "malformed shape 0" "$(rreason "{\"reviewed_head\":\"$H\",\"seats\":[{\"seat\":\"a\",\"model\":\"m\",\"run\":\"agent-1\",\"verdict\":true}]}")"	3 <a seat field not a string: shape> <malformed shape 0> <1 <{"reviewed_head":"abc","seats":[{"seat":"a","model":"m","run":"agent-1","verdict":true}]}>>
+refused	shirabe#3048, print-exit_test.sh	show "$(result success "{outcome: \"paused-awaiting-merges\", repos: \"o/r,o/s\", resume: \"$bad\", waiting: \"https://github.com/o/s/pull/9:predecessor\"}")"	1 <2 <success> <{outcome: "paused-awaiting-merges", repos: "o/r,o/s", resume: "/w", waiting: "https://github.com/o/s/pull/9:predecessor"}>>
+refused	shirabe#2940, held-body.sh: an apostrophe before a single-quoted object	show "$(show "the pull request's body has no line closing $ISSUE; add \"Closes $REF.\"" \<NL>    '{rule_id: "pr-body/held-closing-line", level: "error", message: $m}')"	1 <2 <the pull request's body has no line closing 7; add "Closes #7."> <{rule_id: "pr-body/held-closing-line", level: "error", message: $m}>>
+refused	an apostrophe, then a single-quoted list	show "$(show "it's" '{a,b}')"	1 <2 <it's> <{a,b}>>
+fine	the fix: the object in a variable	facts="{\"a\":1,\"b\":2}"; show "$(pick "$facts")"	1 <1 <{"a":1,"b":2}>>
+fine	the fix: shirabe#3048's object in a variable	body="{\"reviewed_head\":\"$H\",\"seats\":{}}"; eq "shape" "$(rreason "$body")"	2 <shape> <1 <{"reviewed_head":"abc","seats":{}}>>
+fine	an escaped quote outside a command substitution	show "{\"a\":1,\"b\":2}"	1 <{"a":1,"b":2}>
+fine	issue 2268's example	eq() { show "$@"; }; eq "x" true "$(probs "$(entry 1 v "$ESC + {k: \"x\"}")" | cat)"	3 <x> <true> <1 <{r: 1} + {k: "x"}>>
+refused	issue 2268's example with a second field	show true "$(probs "$(entry 1 v "$ESC + {k: \"x\", j: \"\"}")" | cat)"	2 <true> <1 <{r: 1} + {k: "x", j: ""}>>
+fine	depth 2 single field	show "$(entry 1 v "$ESC + {k: \"x\"}")"	1 <{r: 1} + {k: "x"}>
+fine	depth 2 escaped, no brace	show "$(show "a \"b\" c")"	1 <1 <a "b" c>>
+fine	depth 3 escaped, no brace	show "$(show "$(show "a \"b\" c")")"	1 <1 <1 <a "b" c>>>
+fine	depth 4 escaped, no brace	show "$(show "$(show "$(show "a \"b\" c")")")"	1 <1 <1 <1 <a "b" c>>>>
+fine	depth 3 escaped, no space	show "$(show "$(show "\"$L\"" "$X")")"	1 <1 <2 <"1"> <v>>>
+fine	depth 2 one escaped quote	show "$(show "a \" b")"	1 <1 <a " b>>
+fine	depth 3 one escaped quote	show "$(show "$(show "a \" b")")"	1 <1 <1 <a " b>>>
+fine	depth 2 escaped quote then paren	show "$(show "a \") b")"	1 <1 <a ") b>>
+fine	depth 2 escaped quotes round a paren	show "$(show "a \"(b)\" c")"	1 <1 <a "(b)" c>>
+fine	depth 2 escaped with a pipe after	show "$(show "a \"b\" c" | cat)"	1 <1 <a "b" c>>
+fine	depth 2 escaped with a hash	show "$(show "a \" # b")"	1 <1 <a " # b>>
+fine	depth 2 escaped semicolon	show "$(show "a \"; b")"	1 <1 <a "; b>>
+fine	depth 2 escaped backslash quote	show "$(show "a \\\"b\\\" c")"	1 <1 <a \"b\" c>>
+fine	depth 2 escaped in assignment	A="$(show "a \"b\" c")"; show "$A"	1 <1 <a "b" c>>
+fine	depth 2 escaped mid-word	show "x$(show "a \"b\" c")y"	1 <x1 <a "b" c>y>
+fine	unquoted sub escaped	A=$(show "a \"b\" c"); show "$A"	1 <1 <a "b" c>>
+fine	unquoted sub escaped apostrophe	A=$(show "a's \"b\" c"); show "$A"	1 <1 <a's "b" c>>
+fine	apostrophe depth 2	show "$(show "a request's b")"	1 <1 <a request's b>>
+fine	apostrophe depth 2 with escaped	show "$(show "a request's b; add \"Closes $X.\"")"	1 <1 <a request's b; add "Closes v.">>
+fine	apostrophe depth 2 then single-quoted arg	show "$(show "a request's b" '{c: 1}')"	1 <2 <a request's b> <{c: 1}>>
+fine	apostrophe depth 2 escaped then single-quoted	show "$(show "a request's \"b\"" '{c: 1}')"	1 <2 <a request's "b"> <{c: 1}>>
+fine	two apostrophes depth 2	show "$(show "a request's b's")"	1 <1 <a request's b's>>
+fine	apostrophe depth 2 assignment	A="$(show "a request's b")"; show "$A"	1 <1 <a request's b>>
+fine	apostrophe depth 3	show "$(show "$(show "a request's b")")"	1 <1 <1 <a request's b>>>
+fine	apostrophe depth 2 unquoted sub	show $(show "a request's b")	4 <1> <<a> <request's> <b>>
+fine	escaped in unquoted inner sub	show "$(show $(show "a \"b\" c"))"	1 <4 <1> <<a> <"b"> <c>>>
+refused	brace plain words	show "$(show "{a,b}")"	1 <1 <{a,b}>>
+refused	brace json	show "$(show "{\"a\":1,\"b\":2}")"	1 <1 <{"a":1,"b":2}>>
+refused	brace spaces	show "$(show "x: {a, b}")"	1 <1 <x: {a, b}>>
+refused	brace padded	show "$(show "{ a, b }")"	1 <1 <{ a, b }>>
+refused	brace range	show "$(show "{1..3}")"	1 <1 <{1..3}>>
+fine	brace word range	show "$(show "{a..bc}")"	1 <1 <{a..bc}>>
+refused	brace nested field	show "$(show "{\"a\":{\"b\":1},\"c\":2}")"	1 <1 <{"a":{"b":1},"c":2}>>
+fine	brace array of objects	show "$(show "[{\"a\":1},{\"b\":2}]")"	1 <1 <[{"a":1},{"b":2}]>>
+fine	brace comma from a sub	show "$(show "{\"a\":[$(show x,y)]}")"	1 <1 <{"a":[1 <x,y>]}>>
+fine	brace single-quoted	show "$(show '{"a":1,"b":2}')"	1 <1 <{"a":1,"b":2}>>
+refused	brace awk double	show "$(printf 'p q\n' | awk "{print \$1, \$2}")"	1 <p q>
+fine	brace awk single	show "$(printf 'p q\n' | awk '{print $1, $2}')"	1 <p q>
+fine	brace awk single after a string	show "$(printf 'p q\n' | awk -v k="1" '{print $1, $2}')"	1 <p q>
+fine	brace assignment	A="$(show "{a,b}")"; show "$A"	1 <1 <{a,b}>>
+fine	brace assignment unquoted	A=$(show "{a,b}"); show "$A"	1 <1 <{a,b}>>
+refused	brace local	f() { local A="$(show "{a,b}")"; show "$A"; }; f	1 <1 <{a,b}>>
+refused	brace export	export A="$(show "{a,b}")"; show "$A"	1 <1 <{a,b}>>
+refused	brace array	A=("$(show "{a,b}")"); show "${A[@]}"	1 <1 <{a,b}>>
+fine	brace test	if [[ "$(show "{a,b}")" = "1 <{a,b}>" ]]; then show same; else show other; fi	1 <same>
+refused	brace single bracket	if [ "$(show "{a,b}")" = "1 <{a,b}>" ]; then show same; else show other; fi	1 <same>
+fine	brace case	case "$(show "{a,b}")" in "1 <{a,b}>") show same ;; *) show other ;; esac	1 <same>
+fine	brace herestring	cat <<<"$(show "{a,b}")"	1 <{a,b}>
+refused	brace for	for w in "$(show "{a,b}")"; do show "$w"; done	1 <1 <{a,b}>>
+fine	brace unquoted arg	show $(show "{a,b}")	2 <1> <<{a,b}>>
+refused	brace nested in assignment	A="$(show "$(show "{a,b}")")"; show "$A"	1 <1 <1 <{a,b}>>>
+refused	brace nested in unquoted	A=$(show "$(show "{a,b}")"); show "$A"	1 <1 <1 <{a,b}>>>
+fine	brace param default	show "${NONE:-{a,b}}"	1 <{a,b}>
+fine	brace param default inner	show "$(show "${NONE:-{a,b}}")"	1 <1 <{a,b}>>
+refused	brace plus param	show "$(show "${X}{a,b}")"	1 <1 <v{a,b}>>
+fine	brace backtick	show "`show "{a,b}"`"	2 <1 <a>> <1 <b>>
+fine	brace apostrophe before	show "$(show "it's {a,b}")"	1 <1 <it's {a,b}>>
+fine	brace outer string	show "{a,b} $(show c)"	1 <{a,b} 1 <c>>
+fine	brace outer after	show "$(show "c") {a,b}"	1 <1 <c> {a,b}>
+refused	brace heredoc	cat <<E<NL>$(show "$(show "{a,b}")")<NL>E	1 <1 <{a,b}>>
+refused	brace redirect	show x 2> "/dev/$(printf 'null%s' "{,}" | tr -d '{},')"	1 <x>
+refused	brace split over lines	show "$(show "{\"a\":1,<NL>\"b\":2}")"	1 <1 <{"a":1,<NL>"b":2}>>
+refused	brace later sub	show "$(show "a")" "$(show "{a,b}")"	2 <1 <a>> <1 <{a,b}>>
+refused	brace after inner string	show "$(show "$X" "{a,b}")"	1 <2 <v> <{a,b}>>
+fine	brace escaped braces	show "$(show "\{a,b\}")"	1 <1 <\{a,b\}>>
