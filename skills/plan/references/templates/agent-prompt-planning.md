@@ -69,6 +69,12 @@ Phase 7 will substitute these placeholders with actual GitHub issue numbers (e.g
 - Produce the full planning issue body with all sections
 - Complexity is always `simple` for planning issues
 
+## Corrections from the Last Review
+
+Empty unless the plan was sent back.
+
+{{REVIEW_CORRECTION_HINTS}}
+
 ## Complexity
 
 Planning issues are always classified as `simple`. They produce artifacts (documents), not code. No validation scripts or security checklists are needed.

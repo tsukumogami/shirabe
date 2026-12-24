@@ -182,6 +182,10 @@ For each issue in `issue_outlines`:
 
 `{{REVIEW_CORRECTION_HINTS}}` is populated differently depending on the round:
 
+**In every round**, when the issue's outline marks its complexity `(minimum)`, the
+text holds the line `Complexity: at least <level>`, whether or not there are hints.
+"Empty string" below then means that line alone.
+
 **First round** (no loopback file exists): substitute with an empty string `""`.
 
 **Loop-back round** (key `work/review_loopback.md` exists in `plan-<topic>`):

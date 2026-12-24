@@ -160,10 +160,12 @@ Say how to go on, too, since a resume comes back to this step:
   the dependent. Then remove `work/review.md` and `work/dependencies.md`, so that
   Phases 5 and 6 run again with the edge.
 - **It is, and no issue covers it**: for work outside the plan, move the entry to
-  the body's `## Context` and run this phase again. For work the plan has to
+  the body's `## Context`, or to its Goal when the PLAN carries outlines or steps,
+  which have no Context, and run this phase again. For work the plan has to
   contain, add it to the components in `work/analysis.md`, which Phase 3 reads.
-  Then remove `work/review.md`, `work/dependencies.md`, `work/manifest.json`, every
-  body key and `work/decomposition.md`, so that Phase 3 cuts the issues again.
+  Then remove, in this order, `work/review.md`, `work/dependencies.md`,
+  `work/decomposition.md`, `work/manifest.json` and every body key, so that Phase 3
+  cuts the issues again.
 
 Read only the sections that will be filed or written. In a PLAN that carries
 outlines the downstream section is not written, so nothing in it stops the phase or

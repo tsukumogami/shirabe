@@ -108,7 +108,7 @@ Phase 3 does not re-run Phase 1 (Analysis) or Phase 2 (Milestones). The loopback
 is present at this point; a Category E finding's hint (a layer-shaped cut, a first
 step that is not a walking skeleton, steps past the horizon) reaches Phase 3 here,
 because Phase 3 is where the cut is made again. So does the `description` of a
-Category D structural deferral, which has no hint.
+Category A finding and of a Category D structural deferral, which have no hint.
 
 ### loop_target: 4 (re-enter at Phase 4 — Agent Generation)
 
