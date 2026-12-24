@@ -19,12 +19,16 @@
 //! issue client and inject a stub visibility resolver, so the
 //! draft-notice-vs-ready-block contract is locked without touching `gh`.
 
+mod gh_support;
+
 use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
 
 fn shirabe() -> Command {
-    Command::cargo_bin("shirabe").expect("binary `shirabe` builds")
+    let mut cmd = Command::cargo_bin("shirabe").expect("binary `shirabe` builds");
+    cmd.env("PATH", gh_support::stand_in_path());
+    cmd
 }
 
 #[test]
