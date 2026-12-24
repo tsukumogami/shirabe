@@ -408,14 +408,16 @@ When that anchor has stopped, with no session still running that resumed it or
 took it over, nobody is left to act in its name, so the question's raiser
 acts, or a session that continues the raiser. It withdraws the question (step
 5) and, if an answer is still needed, raises it again on an undecided attempt
-of its own that gives the same `--ground`, with `--to`: `session:<name>` or
-`anchor:<name>` for what dispatched the anchor (`koto session origin
-<anchor>`), or `person:owner` when nothing did. Left off, `--to` defaults to
-the raiser's dispatcher, which can be the stopped anchor again.
-`docs/guides/question-commands.md`, under `shirabe question settle`, has the
-commands that show whether the anchor stopped, whether its session resumed and
-whether another run took its work over. A session that resumed or took over
-acts, and then the raiser doesn't. Step 3 still says whose question it is.
+of its own, with the same reserved `--ground` if it had one, and with `--to`:
+`session:<name>` or `anchor:<name>` for what dispatched the anchor (`koto
+session origin <anchor>`) when that still runs, or `person:owner` when nothing
+dispatched it. Left off, `--to` defaults to the raiser's dispatcher, which can
+be the stopped anchor again. `docs/guides/question-commands.md`, under `shirabe
+question settle`, has the commands that show whether the anchor stopped,
+whether a session still running resumed it or took it over, and whom to name
+when the dispatcher has stopped too. A session that resumed or took over, and
+is still running, acts, and then the raiser doesn't. Step 3 still says whose
+question it is.
 When the raiser is gone too, `/shirabe:pending`, step 2, says who else may
 close it.
 

@@ -1145,7 +1145,12 @@ fn a_session_that_took_over_an_anchor_is_told_to_act_as_the_anchor() {
             )),
             "the refusal doesn't say how: {msg}"
         );
-        assert!(msg.contains("a session that resumed or took over"), "{msg}");
+        // The moot close names a session that resumed the anchor too, so this
+        // pins the sentence that introduces the pass-up.
+        assert!(
+            msg.contains("so what follows is only for a session that resumed or took over that anchor, or for the run that anchor drives"),
+            "{msg}"
+        );
         assert!(
             msg.contains("recorded with --in anchor-h1 --basis w2:000000000005"),
             "{msg}"

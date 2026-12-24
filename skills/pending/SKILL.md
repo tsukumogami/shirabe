@@ -148,11 +148,13 @@ says when), the list is the whole of it.
 ## 2. Settle or pass up what is addressed to this session
 
 For each question listed under `passed_up`, the procedure's steps 3 and 4
-decide between the two records. When `waiting_on` names an anchor (the name
-`at` or `also_at` gives, or one this session resumed or took over),
-`<session>` below is that anchor, given even where `--in` was left off for the
-listing: koto refuses the run's name, since the question isn't addressed to
-the run. Otherwise it's this session:
+decide between the two records. A question that waits on an anchor this session
+resumed or took over is this session's to act on too, though the listing can
+put it under `below`; leave the rest of `below` where it is. When `waiting_on`
+names an anchor (the name `at` or `also_at` gives, or one this session resumed
+or took over), `<session>` below is that anchor, given even where `--in` was
+left off for the listing: koto can refuse the run's name, since the question
+isn't addressed to the run. Otherwise it's this session:
 
 ```bash
 shirabe question settle <identity> --in <session> --chosen <choice> --reason <why>
