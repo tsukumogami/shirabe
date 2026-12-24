@@ -882,7 +882,7 @@ line by `print-exit.sh`:
   run-end brief come first. A run that saw its merge can still end with
   something left in its checkout, or with no brief: read the result's `left`
   and `no_brief`. The `merged` terminal is reached only with
-  `--merge` and only through a confirm read that sees the PR `MERGED`; for
+  `--merge` and only once this run has read the PR as `MERGED`; for
   coordinated that is the coordination PR, whose merge comes **last** and is gated
   on `shirabe validate --merge-gate --mode=ready`. `exit: full-run` on its own
   never says a PR is `MERGED`; a caller reads `outcome=`.
@@ -1055,7 +1055,8 @@ against its chain shape:
      fixed at start), `home_pr` (only from `held-own.sh`'s output), `waiting`,
      `expected_head` (only after a successful push), `cascade_result.json`
      (only `run-cascade.sh --session`'s own verdict), `merge_verdict`,
-     `confirm_verdict`, `reason`, and `step`; on coordinated, `home_repo`,
+     `seen_merged` (the PR the verdict read as MERGED), `confirm_verdict`,
+     `reason`, and `step`; on coordinated, `home_repo`,
      `coord_branch`, `plan_abs` (fixed at setup, except that the opener
      re-roots it on a moved attach: when this checkout is on `coord_branch`
      with `home_repo` as its origin and the recorded PLAN is gone, or the old

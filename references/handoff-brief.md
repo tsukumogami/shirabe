@@ -582,9 +582,10 @@ does.
 A pull request can be merged before `/execute` reaches its end, as on a
 coordinated run whose `--merge` landed: its loop merges the coordination pull
 request before the check. An `/execute` run that has seen its merge never ends as blocked: it ends
-as `merged`. When its last read of the pull request fails, it ends at
-`ready_awaiting_merge` if it saw the merge before `closing_check`, and still as
-`merged` if it first saw it after. The agent moves its own scratch away and
+as `merged`, also when its last read of the pull request gets no answer. A run
+that saw the merge before `closing_check` ends at `ready_awaiting_merge` only
+when GitHub then says the pull request is open or closed, or when the step that
+reads it keeps failing. The agent moves its own scratch away and
 commits and pushes nothing. Anything else stays where it is: the result's `left`
 names it, and the directive has the brief name it too, though no gate reads the
 brief for that. `run-close.sh write` refuses while

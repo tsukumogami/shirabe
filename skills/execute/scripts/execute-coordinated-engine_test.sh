@@ -323,6 +323,25 @@ else
     fail "the confirm read's lookups: $(ct_calls | grep 'pr list')"
 fi
 
+# The coordination PR is read as MERGED at the verdict, and the confirm read
+# after it fails. `--json state` with nothing after it is that read alone.
+ct_case merged-unreadable
+fixture munread two-repo
+CT_COORD_STATE=MERGED
+ct_write_db
+if open_run munread true; then
+    export GH_SHIM_FAIL='^pr view 10 .*--json state$'
+    finish munread "done:merged"
+    unset GH_SHIM_FAIL
+fi
+expect_terminal munread merged outcome=merged "pr=$COORD_URL"
+if ct_calls | grep -Eq '^pr view 10 .*--json state$' \
+    && grep -q 'seen MERGED at the verdict.*the confirming read failed' "$(k session dir execute-munread)"/*.state.jsonl 2>/dev/null; then
+    pass "the confirm read was made and failed, and the session's log says the merge was seen at the verdict"
+else
+    fail "munread: the confirm read or its record is missing: $(ct_calls | grep 'pr view 10')"
+fi
+
 # The coordination PR in acme/repo-a over a PLAN whose nodes are all in
 # acme/repo-b: coord_setup's gates pass, and the verdict reads the run whole.
 ct_case home-outside
@@ -506,6 +525,32 @@ elif grep -q '^note=the PR may still be queued' <<<"$OUT"; then
     pass "no outcome=merged anywhere, and the may-still-be-queued line is printed"
 else
     fail "the exit lines lack the may-still-be-queued note: [$OUT]"
+fi
+
+# The same called merge, and the confirm read fails: this run never read the
+# coordination PR as MERGED, so it doesn't end at merged.
+ct_case coord-called-unreadable
+fixture cunread
+ct_pr "$CT_REPO" 11 "impl/cunread-$CT_CORE" 'state="MERGED"'
+ct_pr "$CT_REPO" 12 "impl/cunread-$CT_CLI" 'state="MERGED"'
+CT_COORD_DRAFT=false
+CT_COORD_MERGE=stays-open
+ct_write_db
+if open_run cunread true; then
+    record cunread ct_record_node "$CT_CORE" "$CT_REPO" 11
+    record cunread ct_record_node "$CT_CLI" "$CT_REPO" 12
+    record cunread ct_record_cascade pushed "$CT_HEAD"
+    (cd "$REPO" && git rm -q "docs/plans/PLAN-cunread.md" && git commit -q -m "chore: cascade")
+    printf '%s' "coordination:merge-not-observed" | k context add execute-cunread merge_attempts
+    export GH_SHIM_FAIL='^pr view 10 .*--json state$'
+    finish cunread "done:ready-awaiting-merge"
+    unset GH_SHIM_FAIL
+fi
+expect_terminal cunread ready_awaiting_merge outcome=ready-awaiting-merge reason=merge-not-observed "pr=$COORD_URL" waiting=+
+if grep -q '"coord_merge_confirm"' "$(k session dir execute-cunread)"/*.state.jsonl 2>/dev/null; then
+    pass "a coordination merge called and never seen went through the confirm read that failed"
+else
+    fail "cunread did not pass through coord_merge_confirm"
 fi
 
 # The same merge call, with a file left in the coordination checkout. The

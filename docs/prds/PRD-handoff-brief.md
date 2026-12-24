@@ -262,10 +262,8 @@ states them.
   A child run is stopped by neither (R24). Once an /execute run has seen its pull request
   merged neither one blocks it: what is left stays in place, its result names
   it, the run is told to name it in its brief when it can write one, and the
-  run ends as merged. When the last read of the pull request fails, an
-  /execute run that saw the merge before its closing step ends as ready and
-  awaiting its merge instead (#3070); one that first saw it after that step
-  still ends as merged. A merge that was called and not seen doesn't count. If
+  run ends as merged, also when the last read of the pull request gets no
+  answer. A merge that was called and not seen doesn't count. If
   one more read can't confirm it, a run with something left, or whose brief
   couldn't be written or checked, ends blocked and says the pull request may
   still be open; a run with nothing left and its brief written ends as ready and
