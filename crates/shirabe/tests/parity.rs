@@ -14,6 +14,8 @@
 //! There is one `#[test]` per corpus file (the design's "one #[test] per
 //! corpus file" requirement) so a failure names the exact diverging file.
 
+mod gh_support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,6 +40,7 @@ fn assert_parity(rel: &str) {
     let bin = env!("CARGO_BIN_EXE_shirabe");
     let output = Command::new(bin)
         .current_dir(&corpus_dir)
+        .env("PATH", gh_support::stand_in_path())
         // Clear FC09's env-var surface so the parity baselines remain
         // deterministic regardless of whether the test runs locally or
         // in GitHub Actions. With these unset, FC09 emits exactly the

@@ -2,22 +2,24 @@
 # coordinated-next.sh — for /execute: print the one next action of a
 # coordinated run.
 #
-# The coordinated loop's decisions live here, not in prose. The script is
-# stateless and read-only: it reads the PLAN's nodes (through
-# plan-to-tasks.sh), the run record in the session (run-record-lib.sh: the
-# coordination PR's number, the sealed node list, each node's recorded PR and
-# pushed head, the cascade's verdict), each open node's work-item children's
-# `verification_deferral` keys when its record holds no `deferrals` (and
-# `verification_attempts` keys when it holds no `reruns`), read where koto
-# says each child is bound (`koto session list`, then
-# shared-deferral-record.sh or shared-rerun-record.sh --child-dir), and live
-# `gh` (each recorded PR checked against the ownership filter, an open node
-# PR's body when its children deferred or re-ran, and the hosted jobs of
-# record of a node whose children took the hosted-of-record route, through
-# work-on's verification-route.sh --read --dry-run and --ready), writes
-# nothing anywhere, and prints exactly
-# one line. The agent performs that action and runs the script again, until it
-# prints `done:<outcome>`, `pause`, or `error:<step>`.
+# The coordinated loop's decisions live here, not in prose. The script decides
+# and never acts: it reads the PLAN's nodes (through plan-to-tasks.sh), the
+# run record in the session (run-record-lib.sh: the coordination PR's number,
+# the sealed node list, each node's recorded PR and pushed head, the cascade's
+# verdict), each open node's work-item children's `verification_deferral` keys
+# when its record holds no `deferrals` (and `verification_attempts` keys when
+# it holds no `reruns`), read where koto says each child is bound (`koto
+# session list`, then shared-deferral-record.sh or shared-rerun-record.sh
+# --child-dir), and live `gh` (each recorded PR checked against the ownership
+# filter, an open node PR's body when its children deferred or re-ran, and the
+# hosted jobs of record of a node whose children took the hosted-of-record
+# route, through work-on's verification-route.sh --read --dry-run and
+# --ready), and prints exactly one line. It writes nothing to GitHub, the PLAN
+# or the run record. The one thing it can write is a node's saved wait in the
+# session, `hosted_read_wait/<node>`, which --ready saves when GitHub refuses
+# it a call and removes once its reads are answered, unless the call refused
+# was a write (cc_hosted_record). The agent performs that action and runs the
+# script again, until it prints `done:<outcome>`, `pause`, or `error:<step>`.
 #
 # Usage:
 #   coordinated-next.sh --session <koto-session> --plan <path> --slug <slug>
@@ -87,8 +89,10 @@
 #                             open node PR whose work items took the
 #                             hosted-of-record route and whose hosted jobs
 #                             of record refused, or stayed pending past 120
-#                             minutes, at the node's head (execute:ci; stderr
-#                             names each job and the head), or a verdict error
+#                             minutes, or GitHub was still refusing the read
+#                             when that wait ended, at the node's head
+#                             (execute:ci; stderr names each job or the
+#                             refusal, and the head), or a verdict error
 #   done:merged               the coordination PR is MERGED
 #   merge:<node>              a node PR whose verdict is mergeable at the head
 #                             the run record holds (only with --merge true);

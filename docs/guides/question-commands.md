@@ -1129,12 +1129,32 @@ costs one `koto decisions show`, eight at a time. When a ground turns up that
 wasn't recorded at or below the settling session, that session's own chain is
 walked once, and each session above it that recorded one costs up to three more
 reads, once: its
-`koto session chain`, `koto session hierarchy` and `koto context list`. An entry
-that can't be read stops the settle and is named, since it may hold a ground,
-and so does one koto answers for as `unreadable`, with no decision, or with a
-decision whose session id isn't the one the history lists: a finished session's
-name can pass to a new run, whose decisions count from the same first id. So does
-running out of the read budget: nothing is settled on the entries read by then.
+`koto session chain`, `koto session hierarchy` and `koto context list`.
+
+A finished session's name can pass to a new run, whose decisions count from the
+same first id: `koto init --replace-terminal` moves the old run to another name.
+The entry's name then shows the new run's decision, or none with that id, or
+nothing once the new run is removed too. When that happens, `settle` finds the
+old run in `koto session list` by the session id the history holds, and reads
+the entry under the name koto gives it there. What it reads counts only when it
+has the entry's session id and decision id. A reserved ground on it refuses the
+settle as any other does, even when a session of that name stands above the
+settling one, since that is the new run. The refusal's `recorded_by` keeps the
+name in the history, and `readable_as` gives the entry under the name that shows
+it now, `<name>:<id>`. With no such ground the settle goes ahead. The list is
+read once, and only when an entry wasn't shown under its own name.
+
+An entry that can't be read stops the settle and is named, since it may hold a
+ground, and so does one koto answers for as `unreadable`, or with no decision.
+So does an entry of an old run that koto doesn't list (it may have been removed,
+or be on another machine), one whose run it lists twice, and one it doesn't show
+under the new name either; the refusal says which. The question stays open: the
+session it waits on, or one that continues it, passes it up, and any other
+session leaves it there. Don't pass it up on `outside-scope`, which reserves
+nothing. For a question that waits on an anchor, the run that took the anchor
+over, or that it drives, passes it up with `--in <anchor>`. Running out of the
+read budget stops the settle too: nothing is settled on the entries read by
+then.
 
 The limits: only a ground koto lists for the question can be found.
 
@@ -1187,15 +1207,19 @@ Refusals:
   by any session but one koto shows above this one, still running and not taken
   over (field `ground`, with `moot_command` unless `--moot` would be refused
   before koto is asked, or the question waits on an anchor and the caller isn't
-  that anchor), a history entry koto can't be asked about or doesn't
-  show the decision of, or a history with no list of entries (field `ground`);
+  that anchor, and with `readable_as` when the entry's run has another name
+  now), a history entry koto can't be asked about, one it answers for without
+  showing the decision, unless the lookup by session id finds it, or a history
+  with no list of entries (field `ground`);
   `--owner-note` on a question waiting on a person; `--what` with an
   identity, or a claim with no identity missing `--what` or `--owner-note`;
   `--moot` with no `--owner-note` (field `owner_note`), on a question waiting
   on a person, or from the question's raiser (field `moot`);
 - exit 2: `--moot` with `--chosen` or `--what`, or with no identity;
 - exit 4 when koto refuses: a session that is neither the addressee nor the
-  raiser, a raiser settling a need, and a settle with no basis koto accepts;
+  raiser, a raiser settling a need, a settle with no basis koto accepts, and
+  the read of a history entry by its name, when the lookup by session id doesn't
+  find the entry either (the code is the one koto gave that read);
 - exit 10 when a read before the write stops on time: nothing is recorded,
   and `retry` records the settle from any process
   ([When a read is slow](#when-a-read-is-slow)).

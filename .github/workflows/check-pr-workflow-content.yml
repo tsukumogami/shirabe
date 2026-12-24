@@ -35,6 +35,11 @@ on:
       - 'scripts/lib/suite-run.sh'
       - 'scripts/lib/suite-run_test.sh'
       - 'scripts/run-suites.sh'
+      # cargo's test runner, which that suite also drives, the config that
+      # names it, and the stand-in gh the suite runs.
+      - 'scripts/lib/cargo-test-runner.sh'
+      - '.cargo/config.toml'
+      - 'scripts/lib/stand-in-gh/gh'
       # Paths the two guards now in static-checks.list read. This job
       # started on them while those guards ran in this workflow, and the
       # lines stay so it starts on the changes it always started on.
