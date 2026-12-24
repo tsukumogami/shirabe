@@ -939,8 +939,8 @@ job 101 other failure attempt=2
 pass_over
 if [ "$RC" -eq 0 ] && did patched && none closed && [ "$(entries patched)" = 1 ] \
     && grep -qF '/ `other` [failed]' "$CASE/patched" && grep -qF "attempt 2" "$CASE/patched" \
-    && has '`suite` passed on a re-run'; then
-    pass "push failures: a job a re-run turned green comes off, and one that failed again stays"
+    && did commented && grep -qE '`suite` passed on a re-run: \[the job that passed\]\(.*runs/101/job/' "$CASE/commented"; then
+    pass "push failures: a job a re-run turned green comes off with a link to the pass, and one that failed again stays"
 else
     fail "push failures, partial re-run (rc=$RC): $OUT"
 fi
@@ -1044,7 +1044,8 @@ keep
 push 102 6 7 success
 job 102 suite success
 pass_over
-if [ "$RC" -eq 0 ] && did closed && has '`suite` passed on commit `ccccccccc`'; then
+if [ "$RC" -eq 0 ] && did closed && has '`suite` passed on commit `ccccccccc`' \
+    && grep -qE '`ccccccccc`: \[the job that passed\]\(.*runs/102/job/' "$CASE/commented"; then
     pass "push failures: an entry comes off when the job passes at a newer commit, with no re-run"
 else
     fail "push failures, newer commit (rc=$RC): $OUT"
@@ -1146,7 +1147,8 @@ job 103 first success
 job 103 late success
 pass_over
 if [ "$RC" -eq 0 ] && did commented && none closed && [ "$(entries patched)" = 1 ] \
-    && grep -qF '/ `late` [failed]' "$CASE/patched" && has '`first` passed on commit'; then
+    && grep -qF '/ `late` [failed]' "$CASE/patched" && has '`first` passed on commit' \
+    && grep -qE '`first` passed on commit .*runs/103/job/' "$CASE/commented"; then
     pass "push failures: a new failure stays listed for the pass that reports it, beside an entry that comes off"
 else
     fail "push failures, new beside cleared (rc=$RC): $OUT"

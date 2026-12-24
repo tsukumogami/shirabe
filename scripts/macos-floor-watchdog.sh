@@ -74,10 +74,11 @@
 #     comments on the open one.
 #   - An entry comes off when the job passed on a re-run of that run, or in a
 #     push run of the same workflow at a newer commit. Age alone never takes
-#     one off. The issue is closed when no entry is left. A pass reads only
-#     the workflow's PUSH_NEWER_RUNS newest runs for this, so a job that passed
-#     and was then left out of that many runs before the next pass keeps its
-#     entry until it passes again.
+#     one off. A comment links the job that passed, since a green run may have
+#     run less than the failed one did. The issue is closed when no entry is
+#     left. A pass reads only the workflow's PUSH_NEWER_RUNS newest runs for
+#     this, so a job that passed and was then left out of that many runs before
+#     the next pass keeps its entry until it passes again.
 #   - What it recorded is one JSON comment in the issue's body. Only issues
 #     github-actions[bot] opened are read, and a closed one's record still
 #     counts, so a failure isn't filed again after someone closes the issue.
@@ -251,15 +252,15 @@ clear_passed() {
         jq -c -n --argjson w "$wid" --argjson id "$id" --slurpfile open "$T/open" --slurpfile since "$T/since" \
             --slurpfile jobs "$T/macos-$id" '
             ([$since[] | select(.id == $id)][0]) as $r
-            | [$jobs[] | select(.conclusion == "success") | .name] as $passed
+            | ([$jobs[] | select(.conclusion == "success") | {key: .name, value: .url}] | from_entries) as $passed
             | $open[0] | map(. as $e | . + {by: (
-                if $e.fresh or $e.wid != $w or ($passed | index($e.job)) == null then null
+                if $e.fresh or $e.wid != $w or $passed[$e.job] == null then null
                 elif $e.run == $r.id and $e.attempt < $r.attempt then "a re-run"
                 elif $e.created < $r.created then "commit `\($r.sha[0:9])`"
-                else null end)})
-            | {open: map(select(.by == null) | del(.by)), cleared: map(select(.by != null))}' >"$T/split" \
+                else null end), passed: $passed[$e.job]})
+            | {open: map(select(.by == null) | del(.by, .passed)), cleared: map(select(.by != null))}' >"$T/split" \
             || fail "could not read the jobs of run $id"
-        jq -r '.cleared[] | "- `\(.workflow)` / `\(.job)` passed on \(.by)"' "$T/split" >>"$T/cleared"
+        jq -r '.cleared[] | "- `\(.workflow)` / `\(.job)` passed on \(.by): [the job that passed](\(.passed))"' "$T/split" >>"$T/cleared"
         jq -c '.open' "$T/split" >"$T/open"
         jq -e --argjson w "$wid" 'any(.[]; .wid == $w and (.fresh | not))' "$T/open" >/dev/null || break
     done <"$T/candidates"
@@ -358,9 +359,16 @@ push_failures() {
             printf 'macOS jobs that failed on a push to `main`:\n\n'
             entry_lines <"$T/new"
         fi
+        if [ -s "$T/cleared" ]; then
+            printf '\nPassed since, and no longer listed:\n\n'
+            cat "$T/cleared"
+        fi
         if [ -s "$T/apart" ]; then
             printf '\nCancelled, or never given a runner, and not counted as failures:\n\n'
             cat "$T/apart"
+        fi
+        if [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
+            printf '\nNo entry is left. Closing; a new failure opens a new issue.\n'
         fi
     } >"$T/comment"
 
@@ -376,13 +384,11 @@ push_failures() {
     fi
     # The comment first: if the update after it fails, the next pass comments
     # again, where the other order would lose the notification.
-    if [ "$new_count" -gt 0 ]; then
+    if [ "$new_count" -gt 0 ] || [ -s "$T/cleared" ]; then
         gh api -X POST "repos/$R/issues/$number/comments" -F body=@"$T/comment" >/dev/null \
             || fail "could not comment on #$number"
-    elif [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
-        { cat "$T/cleared"; printf '\nNo entry is left. Closing; a new failure opens a new issue.\n'; } >"$T/comment"
-        gh api -X POST "repos/$R/issues/$number/comments" -F body=@"$T/comment" >/dev/null \
-            || fail "could not comment on #$number"
+    fi
+    if [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
         gh api -X PATCH "repos/$R/issues/$number" -F body=@"$T/body" -f state=closed -f state_reason=completed >/dev/null \
             || fail "could not close #$number"
         echo "Closed #$number."
