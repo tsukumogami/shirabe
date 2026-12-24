@@ -1801,13 +1801,13 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
     s.write("slow", "decisions open --person|4\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let line = e["retry_command"].as_str().unwrap();
-    assert!(line.ends_with("--read-timeout 8"), "{e}");
+    assert!(line.ends_with("--call-timeout 10 --read-timeout 8"), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(
         msg.contains("2-second cap")
             && msg.contains(line)
             && msg.contains("8 seconds instead of 2")
-            && msg.contains("Allow the command 58 seconds"),
+            && msg.contains("Allow the command 128 seconds"),
         "{msg}"
     );
     // One combined read per run, never a second.
@@ -1827,7 +1827,7 @@ fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
     c.env("SHIRABE_KOTO_CALL_TIMEOUT", "20");
     s.write("slow", "decisions open --person|4\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
-    // The retry's 8 for the combined read, 80 for the reads that share a
+    // The retry's 8 for the combined read, 180 for the reads that share a
     // limit, and three calls of 20. It carries the 20, so it takes as long
     // from a shell without the variable.
     let line = e["retry_command"].as_str().unwrap();
@@ -1836,7 +1836,7 @@ fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
         "{line}"
     );
     let msg = e["message"].as_str().unwrap();
-    assert!(msg.contains("Allow the command 148 seconds. "), "{msg}");
+    assert!(msg.contains("Allow the command 248 seconds. "), "{msg}");
 }
 
 #[test]
@@ -1850,9 +1850,9 @@ fn the_seconds_to_allow_are_the_longer_ones_the_retry_carries() {
     assert!(msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 "), "{msg}");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--call-timeout 6"), "{line}");
-    // 80 for the combined read, 24 for the reads that share a limit, and
+    // 80 for the combined read, 54 for the reads that share a limit, and
     // three calls of 6.
-    assert!(msg.contains("Allow the command 122 seconds. "), "{msg}");
+    assert!(msg.contains("Allow the command 152 seconds. "), "{msg}");
 }
 
 #[test]
@@ -1898,7 +1898,7 @@ fn no_printed_retry_can_outlast_ten_minutes() {
     let line = e["retry_command"].as_str().unwrap();
     // The longer calls come out of the combined read's 540.
     assert!(
-        line.ends_with("--call-timeout 30 --read-timeout 380"),
+        line.ends_with("--call-timeout 30 --read-timeout 230"),
         "{e}"
     );
     let msg = e["message"].as_str().unwrap();

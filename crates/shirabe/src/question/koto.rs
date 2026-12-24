@@ -751,11 +751,6 @@ pub fn longer_call_timeout() -> Option<Duration> {
     longer_value(call_timeout().as_secs()).map(Duration::from_secs)
 }
 
-/// Whether the limit in force is the default, so a retry needn't carry it.
-pub fn call_timeout_is_default() -> bool {
-    call_timeout() == CALL_TIMEOUT
-}
-
 /// What to do after `args`, a call of `kind`, was stopped. `wrote` says an earlier call of this
 /// command wrote, or may have. A stopped write is never answered with the
 /// longer limit alone: the record is read first.

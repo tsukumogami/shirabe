@@ -261,7 +261,7 @@ fn an_answer_stopped_before_its_write_is_owed_and_its_retry_records_it() {
     // 80 for the combined read, 120 for the reads that share a limit, and
     // three calls of 30: the time the retry itself may take.
     assert!(
-        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 290 seconds."),
+        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 440 seconds."),
         "{msg}"
     );
 
@@ -956,6 +956,81 @@ fn an_answers_printed_retry_records_it_though_koto_is_no_quicker() {
         "{:?}",
         s.writes()
     );
+}
+
+/// `answer <identity>` alone, as a person's pick is recorded, makes the most
+/// koto calls before its write: it looks for the call in the session's record,
+/// where two with the same words need the prompt's header to tell them apart,
+/// and it lists, walks and opens the session to record in.
+#[test]
+fn a_printed_retry_records_it_with_neither_in_nor_call_though_every_call_is_slow() {
+    const HID: &str = "shirabe-slow-retry-test";
+    let s = answer_store();
+    s.write(
+        "session-list.json",
+        format!(r#"[{{"id":"anchor-{HID}","kind":"anchor"}}]"#),
+    );
+    let account = s.root.join("account");
+    let dir = account.join(".claude/projects/made-up");
+    std::fs::create_dir_all(&dir).unwrap();
+    let shown = json(&stored_of(&good()));
+    let header = format!(
+        "#{}",
+        &packet(ANSWER[1].as_bytes())["sha256:".len()..][..11]
+    );
+    let call = |id: &str, header: &str| {
+        json!({"type": "assistant", "message": {"content": [{
+            "type": "tool_use", "id": id, "name": "AskUserQuestion",
+            "input": {"questions": [{
+                "header": header,
+                "question": shown["question"],
+                "options": shown["options"],
+            }]},
+        }]}})
+    };
+    std::fs::write(
+        dir.join(format!("{HID}.jsonl")),
+        format!(
+            "{}\n{}\n",
+            call("toolu_1", &header),
+            call("toolu_2", "#another")
+        ),
+    )
+    .unwrap();
+    let in_session = |args: &[&str]| {
+        let mut c = s.cmd(args);
+        c.env("KOTO_TEST_ACCOUNT_HOME", &account)
+            .env("CLAUDE_CODE_SESSION_ID", HID);
+        c
+    };
+
+    // Every call but the flag check, the write included: 14.4 seconds before
+    // it, each call inside the retry's 3.
+    s.write(
+        "slow",
+        "version|1.8\nsession|1.8\nowner|1.8\ndecisions|1.8\n",
+    );
+    let (out, _) = limited(in_session(&ANSWER[..2]), "1");
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    let line = e["retry_command"].as_str().unwrap();
+    assert_eq!(
+        line,
+        format!("shirabe question answer {} --call-timeout 3", ANSWER[1])
+    );
+
+    let before = s.log().len();
+    let words: Vec<&str> = line.split(' ').collect();
+    let (out, _) = limited(in_session(&words[2..]), "1");
+    assert!(out.status.success(), "{out:?}");
+    let calls = s.log().split_off(before);
+    let write = calls
+        .iter()
+        .position(|l| l.starts_with("decisions answer"))
+        .unwrap_or_else(|| panic!("{calls:?}"));
+    assert!(calls[write].contains("toolu_1"), "{calls:?}");
+    // What the limit those calls share is counted for.
+    assert_eq!(write, 9, "{calls:?}");
 }
 
 #[test]
