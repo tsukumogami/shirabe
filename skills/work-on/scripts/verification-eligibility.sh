@@ -31,6 +31,26 @@
 #                 any command failed, 5 when every command that did not pass
 #                 timed out (the timed-out hold). Returns 1, printing nothing,
 #                 when jq can't read the file
+#   verification_held_skips <result-file> <ledger-file>
+#                 the checks this result skipped (skipped-no-signoff) that an
+#                 earlier attempt at the same head and merge-base ran without
+#                 passing, below. Sets VE_HELD and returns 0, or sets VE_WHY
+#                 and returns 1 when the history can't be read
+#
+# verification_held_skips compares each skipped check with the earlier
+# attempts, newest first, passing over the ones that ran nothing for it either
+# (skipped, or carried); the newest attempt that ran it decides. VE_HELD is a
+# JSON array of {id, check, last, attempt}, `last` being "failed" or "timed
+# out", one per check whose deciding attempt did not pass; a check that passed
+# there, or that no attempt ran, is not in it. The outcomes come from each
+# attempt's stored result (attempts/<folder>/result.json beside <result-file>),
+# since a ledger line has none. The history can't be read when the ledger
+# doesn't parse or its lines at the pair aren't numbered as --archive numbers
+# them, when the stored results at the pair aren't the ones the ledger names,
+# when one doesn't parse or gives a command other facts than its line, and
+# when the deciding attempt has no record of the check or an unknown outcome
+# for it. None of those is ever a clean history. A result that skipped nothing
+# reads no history and holds nothing.
 #
 # A command record is one of three kinds, read the way check-verification.sh
 # ranks it. A record with `outcome` timed out when the outcome is
@@ -210,5 +230,115 @@ verification_gate_exit() {
     case "$out" in
         1|5) printf '%s\n' "$out" ;;
         *) return 1 ;;
+    esac
+}
+
+# What an earlier record says about its command, for verification_held_skips:
+# `none` when nothing ran it there (skipped, or carried from an earlier head).
+# shellcheck disable=SC2016 # a jq program
+VE_KIND_JQ='
+def kind:
+    if flag("runaway") or flag("not_started") then "failed"
+    elif has("outcome") | not then
+        (if flag("timed_out") then "timed out" elif .exit_status == 0 then "passed" else "failed" end)
+    elif .outcome == "skipped-no-signoff" or .outcome == "carried" then "none"
+    elif .outcome == "passed" then (if passed then "passed" else "failed" end)
+    elif .outcome == "failed" then "failed"
+    elif timed_out_rec then "timed out"
+    else "unknown" end;
+'
+
+# shellcheck disable=SC2034 # both are read by the scripts that source this one
+VE_HELD="[]"
+VE_WHY=""
+
+# shellcheck disable=SC2034 # as above
+verification_held_skips() {
+    local result=${1-} ledger=${2-} hd skips names head mb lines count f n at_pair disk=0 out
+    local -a files
+    files=()
+    VE_HELD="[]"
+    VE_WHY=""
+    skips=$(jq -c '[.commands[] | select(type == "object" and .outcome == "skipped-no-signoff")
+                    | {id, check: (.check // .id)}] | unique' "$result") \
+        || { VE_WHY="the result $result could not be read"; return 1; }
+    [ "$skips" != "[]" ] || return 0
+    names=$(jq -rn --argjson s "$skips" "$VE_CLEAN_JQ"' [$s[].check | clean] | join(", ")')
+    head=$(jq -r .head "$result")
+    mb=$(jq -r .merge_base "$result")
+    hd=$(dirname "$result")
+
+    # The ledger's lines at this pair, oldest first, numbered 1, 2, ... as
+    # --archive numbers them.
+    if ! verification_attempts_at "$ledger" "$head" "$mb" >/dev/null \
+        || ! lines=$(jq -cnR --arg head "$head" --arg mb "$mb" '
+            [inputs | select(length > 0) | fromjson | select(.head == $head and .merge_base == $mb)]
+            | if all(.[]; (.folder | type) == "number" and .folder == (.folder | floor)
+                          and .folder >= 1 and .folder <= 999999999
+                          and (.commands | type) == "array"
+                          and all(.commands[]; type == "object"))
+                 and map(.attempt) == [range(1; length + 1)]
+                 and (map(.folder) | unique | length) == length
+              then . else error("not the lines --archive writes") end' "$ledger"); then
+        VE_WHY="the ledger of earlier attempts does not parse or lacks a line, and this attempt skipped $names"
+        return 1
+    fi
+    count=$(jq length <<<"$lines")
+
+    # The archived results at this pair are the ledger's, no more and no
+    # fewer. One that doesn't parse could be at this pair, so it counts as a
+    # history that can't be read.
+    for f in "$hd"/attempts/*/result.json; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        n=${f%/result.json}
+        case "${n##*/}" in ''|*[!0-9]*) continue ;; esac
+        if ! at_pair=$(jq -rs --arg head "$head" --arg mb "$mb" '
+                if length == 1 and (.[0] | type) == "object" and (.[0].commands | type) == "array"
+                then .[0] | .head == $head and .merge_base == $mb
+                else error("not one result") end' "$f"); then
+            VE_WHY="the earlier attempt's result $f can't be read, and this attempt skipped $names"
+            return 1
+        fi
+        [ "$at_pair" = false ] || disk=$((disk + 1))
+    done
+    if [ "$disk" -ne "$count" ]; then
+        VE_WHY="the ledger has $count earlier attempt(s) at this head and merge-base and $disk result(s) are on disk, and this attempt skipped $names"
+        return 1
+    fi
+    [ "$count" -gt 0 ] || return 0
+    for n in $(jq -r '.[].folder' <<<"$lines"); do
+        files+=("$hd/attempts/$n/result.json")
+    done
+
+    # Newest first, the first attempt that ran the command decides. jq prints
+    # {held: [...]}, or a string saying why the history can't be used.
+    out=$(jq -cn --argjson lines "$lines" --argjson skips "$skips" --arg head "$head" --arg mb "$mb" \
+        "$VE_CLEAN_JQ$VE_RECORD_JQ$VE_KIND_JQ"'
+        def facts: [.commands[] | {id: (.id | if type == "string" then clean else null end), exit_status, timed_out}];
+        [inputs] as $was
+        | ([range($lines | length)] | reverse) as $newest
+        | [$skips[] | . as $s | . + (
+              first($newest[] as $i
+                  | $lines[$i].attempt as $n
+                  | [$was[$i].commands[] | select(.id == $s.id) | kind] as $k
+                  | if ($k | length) == 0 then {why: "earlier attempt \($n) has no record of \($s.check | clean), which this attempt skipped"}
+                    elif $k | index(["unknown"]) then {why: "earlier attempt \($n) gives \($s.check | clean), which this attempt skipped, an outcome this script does not know"}
+                    elif $k | index(["failed"]) then {last: "failed", attempt: $n}
+                    elif $k | index(["timed out"]) then {last: "timed out", attempt: $n}
+                    elif $k | index(["passed"]) then {last: "passed"}
+                    else empty end)
+              // {last: "none"})] as $said
+        | first($newest[] as $i
+              | select($was[$i].head != $head or $was[$i].merge_base != $mb
+                       or ($was[$i] | facts) != ($lines[$i] | facts))
+              | "earlier attempt \($lines[$i].attempt) differs between the ledger and its stored result, and this attempt skipped \([$skips[].check | clean] | join(", "))")
+          // first($said[] | .why // empty)
+          // {held: [$said[] | select(.last == "failed" or .last == "timed out") | {id, check, last, attempt}]}
+        ' "${files[@]}") \
+        || { VE_WHY="the earlier attempts could not be compared, and this attempt skipped $names"; return 1; }
+    case "$out" in
+        '{"held":'*) VE_HELD=$(jq -c .held <<<"$out") || { VE_HELD="[]"; VE_WHY="the earlier attempts could not be compared"; return 1; } ;;
+        *) VE_WHY=$(jq -r 'if type == "string" then . else "the earlier attempts could not be compared" end' <<<"$out")
+           return 1 ;;
     esac
 }

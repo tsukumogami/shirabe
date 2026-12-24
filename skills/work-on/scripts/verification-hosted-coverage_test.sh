@@ -37,6 +37,22 @@
 #      `check-skill.sh --list <skill>` without --changed. coordinate's full set
 #      is every coordinate suite on disk.
 #
+# A sign-off-only row (`signoff_only: true`) runs one entry of a suite list,
+# and its hosted job runs the whole list. It has no each, no matrix and no path
+# filter, so checks 1 to 5 don't fit it; it gets these instead:
+#
+#   6. The declaration. `runs` is `run-suites` with the row's own arguments; the
+#      workflow runs on every pull request, with no path filter; it has the
+#      declared job, with no `name:`, no matrix and no job-level `if:`, so the
+#      name GitHub reports is the job's id; and that job has a step that runs
+#      the row's list, whole.
+#   7. The entry. The list has one entry of the name the row passes to --only,
+#      for pull requests, on every path. `check-rustfmt` is one of these: its
+#      entry is named without the `build-and-test@` prefix the others have.
+#
+# What such a job can still leave out is an entry signed off locally; that is
+# checked when the job is read (verification-route.sh's vr_signed_off).
+#
 # Each check is a function, and each has a negative case: an altered copy (a
 # job the workflow doesn't have, `skills/**` dropped from the pull_request
 # paths, a plan missing one skill's line, a coordinate set missing one suite, a
@@ -157,6 +173,37 @@ job_ok() {
     return 0
 }
 
+# list_twin_ok <workflow> <declared job name> <runs> <argv json> <root>: checks
+# 6 and 7 for a sign-off-only row.
+list_twin_ok() {
+    local wf="$1" job="$2" runs="$3" argv="$4" root="$5" want list entry block n
+    [ -f "$wf" ] || { echo "the workflow $wf does not exist"; return 1; }
+    jq -e 'length == 5 and .[0] == "scripts/run-suites.sh" and .[1] == "--list" and .[3] == "--only"' <<<"$argv" >/dev/null \
+        || { echo "the row runs $argv, not one entry of a suite list"; return 1; }
+    want="run-suites $(jq -r '.[1:] | join(" ")' <<<"$argv")"
+    [ "$runs" = "$want" ] || { echo "runs is [$runs], not [$want]"; return 1; }
+    list=$(jq -r '.[2]' <<<"$argv")
+    entry=$(jq -r '.[4]' <<<"$argv")
+    awk '/^[^ #]/ { top = $0 }
+         top ~ /^on:/ && /^  [A-Za-z_]+:/ { inpr = ($0 ~ /^  pull_request:/); if (inpr) seen = 1; next }
+         top ~ /^on:/ && inpr && /^    (paths|paths-ignore|types|branches|branches-ignore):/ { bad = 1 }
+         END { exit !(seen && !bad) }' "$wf" \
+        || { echo "$wf doesn't run on every pull request"; return 1; }
+    case "$job" in *[!A-Za-z0-9_-]*) echo "job [$job] is not a job id"; return 1 ;; esac
+    block=$(job_block "$wf" "$job")
+    [ -n "$block" ] || { echo "$wf has no job $job"; return 1; }
+    if grep -Eq '^    (name|strategy|if):' <<<"$block"; then
+        echo "job $job sets a name:, a matrix or an if:, so [$job] may not be what a pull request reports"; return 1
+    fi
+    grep -Fxq "        run: bash scripts/run-suites.sh --list $list" <<<"$block" \
+        || { echo "job $job has no step that runs the whole of $list"; return 1; }
+    n=$(awk -F' [|] ' -v e="$entry" '$1 == e' "$root/$list" | grep -c .)
+    [ "$n" -eq 1 ] || { echo "$list has $n entries named $entry, not one"; return 1; }
+    awk -F' [|] ' -v e="$entry" '$1 == e { n = split($2, ev, ","); for (i = 1; i <= n; i++) if (ev[i] == "pr") pr = 1
+                                           if (pr && $3 == "*") ok = 1 } END { exit !ok }' "$root/$list" \
+        || { echo "the entry $entry of $list isn't run on every pull request, whatever changed"; return 1; }
+}
+
 # pr_paths <workflow>: the pull_request: paths list, one glob per line.
 pr_paths() {
     awk -v q="'" '
@@ -260,7 +307,54 @@ else
     fail "the committed map declares no hosted job on any row"
 fi
 
+# The sign-off-only rows, each declared or not, so one that loses its hosted
+# entry fails here.
+LIST_ROWS=$(jq -r '.commands | to_entries[] | select(.value.signoff_only == true) | .key' "$MAP")
+LIST_COUNT=0
+for row in $LIST_ROWS; do
+    LIST_COUNT=$((LIST_COUNT + 1))
+    wf=$(jq -r --arg id "$row" '.commands[$id].hosted[0].workflow // empty' "$MAP")
+    job=$(jq -r --arg id "$row" '.commands[$id].hosted[0].job // empty' "$MAP")
+    runs=$(jq -r --arg id "$row" '.commands[$id].hosted[0].runs // empty' "$MAP")
+    argv=$(jq -c --arg id "$row" '.commands[$id].run' "$MAP")
+    expect_ok "$row: $wf's job [$job] runs its list entry on every pull request" \
+        list_twin_ok "$ROOT/$wf" "$job" "$runs" "$argv" "$ROOT"
+done
+if [ "$LIST_COUNT" -eq 7 ]; then
+    pass "all seven sign-off-only rows are checked"
+else
+    fail "$LIST_COUNT sign-off-only rows are checked, not 7"
+fi
+
+L_WF="$ROOT/.github/workflows/build-and-test.yml"
+L_LIST=scripts/ci/build-and-test.list
+L_ARGV='["scripts/run-suites.sh","--list","scripts/ci/build-and-test.list","--only","check-rustfmt"]'
+L_RUNS="run-suites --list $L_LIST --only check-rustfmt"
+expect_refused "negative: a sign-off-only row whose runs names another entry fails" "runs is [" \
+    list_twin_ok "$L_WF" build-and-test "run-suites --list $L_LIST --only build-and-test@pending" "$L_ARGV" "$ROOT"
+expect_refused "negative: the job that runs the other list fails" "has no step that runs the whole of" \
+    list_twin_ok "$L_WF" build-and-test-hosted "$L_RUNS" "$L_ARGV" "$ROOT"
+expect_refused "negative: a job the workflow doesn't have fails for a list row" "has no job" \
+    list_twin_ok "$L_WF" build-and-tes "$L_RUNS" "$L_ARGV" "$ROOT"
+expect_refused "negative: an entry the list doesn't have fails" "has 0 entries named" \
+    list_twin_ok "$L_WF" build-and-test "run-suites --list $L_LIST --only build-and-test@check-rustfmt" \
+    "$(jq -c '.[4] = "build-and-test@check-rustfmt"' <<<"$L_ARGV")" "$ROOT"
+awk '{ print } $0 == "  build-and-test:" { print "    name: Build" }' "$L_WF" > "$WORKDIR/named.yml"
+expect_refused "negative: a list job with its own name fails" "sets a name:" \
+    list_twin_ok "$WORKDIR/named.yml" build-and-test "$L_RUNS" "$L_ARGV" "$ROOT"
+awk '{ print } $0 == "  pull_request:" { print "    paths:"; print "      - docs/**" }' "$L_WF" > "$WORKDIR/filtered.yml"
+expect_refused "negative: a list workflow with a path filter fails" "doesn't run on every pull request" \
+    list_twin_ok "$WORKDIR/filtered.yml" build-and-test "$L_RUNS" "$L_ARGV" "$ROOT"
+mkdir -p "$WORKDIR/lists/scripts/ci" || exit 2
+sed 's/^check-rustfmt | pr,push | [*] |/check-rustfmt | pr,push | crates\/** |/' "$ROOT/$L_LIST" > "$WORKDIR/lists/$L_LIST"
+expect_refused "negative: a list entry limited to some paths fails" "isn't run on every pull request" \
+    list_twin_ok "$L_WF" build-and-test "$L_RUNS" "$L_ARGV" "$WORKDIR/lists"
+sed 's/^check-rustfmt | pr,push |/check-rustfmt | push |/' "$ROOT/$L_LIST" > "$WORKDIR/lists/$L_LIST"
+expect_refused "negative: a list entry for pushes alone fails" "isn't run on every pull request" \
+    list_twin_ok "$L_WF" build-and-test "$L_RUNS" "$L_ARGV" "$WORKDIR/lists"
+
 for row in $ROWS; do
+    grep -Fxq -- "$row" <<<"$LIST_ROWS" && continue
     n=$(jq -r --arg id "$row" '.commands[$id].hosted | length' "$MAP")
     i=0
     while [ "$i" -lt "$n" ]; do

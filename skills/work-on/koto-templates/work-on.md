@@ -2625,20 +2625,26 @@ states:
     #
     # The verdict routes:
     #   0  every selected command passed          pass_counting
-    #   1  a command failed                       implementation
+    #   1  a command failed, or one this attempt skipped failed when last
+    #      run at this head and merge-base, with the route closed
+    #                                             implementation
     #   3  no map, a map that does not parse, or one that selects nothing
     #                                             done_blocked (fail closed)
     #   4  a command needs a person, grew past max_procs, could not start,
-    #      or the tree was dirty; or a check timed out and the
-    #      hosted-of-record route is closed       done_blocked
-    #   5  a check timed out, none failed, and the route is open
+    #      or the tree was dirty; or a check timed out, now or when last
+    #      run before this attempt skipped it, and the hosted-of-record
+    #      route is closed                        done_blocked
+    #   5  a check timed out, or was skipped after an attempt that ran it
+    #      without passing; none failed in this attempt; the route is open
     #                                             holds (the timed-out hold)
     #   75 no result yet, its run in flight       waits
     #   6  no result and no run in flight         verification_ready
     #   7  the same, the third try in a row with no supervisor launched
     #                                             holds (blocked ends it)
-    #   2  the result could not be read, or the supervisor stopped before
-    #      every command ran                      holds
+    #   2  the result could not be read, the supervisor stopped before
+    #      every command ran, a record's outcome isn't one the verdict
+    #      knows, or a check was skipped and its earlier attempts can't be
+    #      read                                   holds
     # A stopped supervisor (a memory guard or a person killed it) is a hold,
     # not exit 4: its result says nothing about the change, and routing it
     # would end the run at a failure terminal inside the tick that read it,
@@ -6037,17 +6043,24 @@ has no pools: it starts the suite at once and answers with the exits below.
 The first tick after the suite ends reads the verdict:
 
 - **exit 0**: every selected command ran and passed. The run goes to `pass_counting`.
-- **exit 1**: a command ran and did not pass. The run returns to `implementation`
+- **exit 1**: a command ran and did not pass, or this attempt skipped one that
+  failed when last run at this head and merge-base and the hosted-of-record route
+  is closed. The run returns to `implementation`
   to fix the failure, and koto clears the panel results and `summary.md` as it
-  enters there, so the panels judge the fixed code.
+  enters there, so the panels judge the fixed code. A skip is never a pass for a
+  check that failed: stderr names the check and the attempt. When nothing failed in
+  this attempt a re-run request is refused, so the ways out are a fix or
+  `implementation_status: blocked`.
 - **exit 3**: no verification map at the merge-base, a map that does not parse, or
   a map that selects nothing for this change. Fails closed at `done_blocked`.
 - **exit 4**: a command needs a person (`unattended: false`), grew past its
   `max_procs`, could not start, or tracked files had uncommitted changes; or a
-  check timed out and the hosted-of-record route is closed (stderr names each
+  check timed out, now or when last run before this attempt skipped it, and the
+  hosted-of-record route is closed (stderr names each
   cause). Fails closed at `done_blocked`.
-- **exit 5**: a check timed out, no check failed, and the hosted-of-record route is
-  open. This is the timed-out hold: no tick moves the run until you submit one of
+- **exit 5**: a check timed out, or this attempt skipped one that didn't pass when
+  last run at this head and merge-base; no check failed in this attempt; and the
+  hosted-of-record route is open. This is the timed-out hold: no tick moves the run until you submit one of
   four values, described below. A failed check beside a timed-out one is exit 1,
   never 5, and can be re-run from `implementation` like any failure.
 - **exit 6**: no result for this head and no run in flight for it, as when the head
@@ -6080,6 +6093,10 @@ The first tick after the suite ends reads the verdict:
   launcher starts a fresh run. To
   stop instead, submit `verification_status: blocked` with the reason in `detail`.
   Ticking again without moving it holds again and starts nothing.
+  Two other causes hold here: a record whose outcome the verdict doesn't know, and
+  a skipped check whose earlier attempts at this head and merge-base can't be read.
+  Moving the result aside doesn't answer either, and it drops the record of what an
+  attempt found: commit a fix as a new head, or submit `blocked`.
 - **exit -1**: koto killed the check at its own per-run timeout or could not start
   it. The state holds; tick again, and submit `verification_status: blocked` if it
   keeps happening.
@@ -6110,7 +6127,9 @@ A check that ran out of time locally, with nothing failed, may be settled by the
 hosted job its map row declares, run at this head on the pull request: the
 hosted-of-record route. What was cut off or never started then rests on the hosted
 checks alone. Each timed-out record's `progress` names it or says it can't tell, and
-no failure found there doesn't mean nothing failed. `rerun`, `fix` and `hosted_of_record` are accepted here,
+no failure found there doesn't mean nothing failed. A check this attempt skipped, after
+an earlier attempt at this head and merge-base ran it without passing, holds here too:
+the skip shows nothing, so it needs its hosted job, a fix, or a stop. `rerun`, `fix` and `hosted_of_record` are accepted here,
 at exit 5; of the three, only `rerun` is also accepted at exit 75, after you've
 archived the attempt yourself (see the end of the first item):
 

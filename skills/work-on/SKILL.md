@@ -185,13 +185,18 @@ that selects nothing, with no test entry point to run in its place (or a map tha
 not parse) and 4 a command that needs a person, timed
 out with the hosted-of-record route closed, grew past its process bound, could not
 start, or a dirty tree — both of the last two cannot-verify, ending at `done_blocked`.
+A check this attempt skipped, after an earlier attempt at the same head and
+merge-base ran it without passing, is never a pass: it exits 5 with the route open,
+else 1 or 4 as it last ended.
 Exit 6 is a head with no result and no run in flight, as after the head moved while
 an older head's finished run sat unread: the run goes back to `verification_ready`,
 and the go there starts the run for the current head, so the gate never waits on a
 head nothing is verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
-Exit 5 is the timed-out hold: a check timed out, none failed, and the route is open, so
+Exit 5 is the timed-out hold: a check timed out, or this attempt skipped one that didn't
+pass when last run at the same head and merge-base, none failed in this attempt, and the
+route is open, so
 the run may run the suite again at the same head (`rerun`, with a reason), settle the
 timed-out checks on the hosted jobs their map rows declare (`hosted_of_record`, with a
 public reason), return to fix them, or stop. On the hosted route, what was cut off or
