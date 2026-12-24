@@ -165,9 +165,9 @@ Say how to go on, too, since a resume comes back to this step:
   contain, add it to the components in `work/analysis.md`, which Phase 3 reads,
   and name there the work it blocks.
   Then remove, in this order, `work/review.md`, `work/dependencies.md`,
-  `work/decomposition.md`, `work/manifest.json` and every body key, so that Phase 3
-  cuts the issues again. The order matters: a resume starts after the latest key it
-  finds, so an interruption must not leave a later phase's key behind.
+  `work/manifest.json`, every body key and `work/decomposition.md`, so that Phase 3
+  cuts the issues again. The outlines go last: a resume that finds the manifest
+  without them would enter Phase 5 with nothing to read.
 
 Read only the sections that will be filed or written. In a PLAN that carries
 outlines the downstream section is not written, so nothing in it stops the phase or
