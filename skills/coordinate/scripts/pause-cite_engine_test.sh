@@ -558,7 +558,8 @@ crit "11. the read exits 2 for a file it can't read and for a condition read out
 
 # ---- 3 and 2: the run --------------------------------------------------------
 S=
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | tee "$T/tick.out" | jq -r '.state // empty'; }
 pick_json() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }
 check_json() { (cd "$WD" && koto context get "$S" coord/dispatch_check.json 2>/dev/null); }
