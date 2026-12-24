@@ -55,6 +55,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 # verification's launcher is a koto background action: one tick starts it and
 # a later one reads it. The cases here ask where a tick leads, so koto next
 # settles a running action before it answers (the guard's header).
@@ -131,6 +132,9 @@ echo "--- the declarations"
 
 COMPILED=$(koto template compile "$TEMPLATE" 2>"$WORKDIR/compile.err" | tail -n 1)
 [ -f "$COMPILED" ] && pass "work-on.md compiles" || { fail "work-on.md does not compile: $(cat "$WORKDIR/compile.err")"; COMPILED=/dev/null; }
+# The checks below read it without its edges to unit_ended.
+unit_ended_view "$COMPILED" > "$WORKDIR/view.json" || fail "work-on.md has no view without its unit_ended edges"
+COMPILED="$WORKDIR/view.json"
 q() { jq -r "$1" "$COMPILED" 2>/dev/null; }
 [ "$(q '"\(.variables.UNIT_KIND.rebind)|\(.variables.UNIT_KIND.pattern)"')" = 'true|^(change|fix)?$' ] \
     && pass "UNIT_KIND is rebindable, change or fix" || fail "UNIT_KIND is [$(q '.variables.UNIT_KIND')]"

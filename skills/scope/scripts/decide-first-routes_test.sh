@@ -81,6 +81,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID
 unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -105,6 +106,9 @@ if [ -z "$JSON" ] || [ ! -f "$JSON" ]; then
     echo "FAIL: scope.md does not compile: $JSON $(tail -3 "$WORK/compile.err")"
     exit 1
 fi
+# The checks below read it without its edges to unit_ended.
+unit_ended_view "$JSON" > "$WORK/view.json" || fail "scope.md has no view without its unit_ended edges"
+JSON="$WORK/view.json"
 holds() { if jq -e "$2" "$JSON" > /dev/null; then pass "$1"; else fail "$1"; fi; }
 
 # --- the table ------------------------------------------------------------------

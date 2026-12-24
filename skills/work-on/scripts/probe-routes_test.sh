@@ -44,6 +44,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -88,8 +89,9 @@ extract_var() {
 section() {
     awk -v want="## $1" '$0 == want { on = 1; next } on && /^## / { exit } on { print }' "$TEMPLATE"
 }
-# targets_of <state>: every transition target, one per line.
-targets_of() { extract_state "$1" | awk '/^      - target:/ { print $3 }'; }
+# targets_of <state>: every transition target but unit_ended, which every
+# state has (scripts/unit-ended-edges_test.sh), one per line.
+targets_of() { extract_state "$1" | awk '/^      - target:/ && $3 != "unit_ended" { print $3 }'; }
 
 # --- 1. static ------------------------------------------------------------------
 
@@ -107,7 +109,8 @@ check "offload_canary's edges all go to probe_draw" \
 check "probe_draw routes to the three markers or fix_determination" \
     "$(targets_of probe_draw | tr '\n' ' ')" "probe_arm_near probe_arm_far probe_arm_far_redeliver fix_determination "
 for m in probe_arm_near probe_arm_far probe_arm_far_redeliver; do
-    check "$m passes through to fix_determination" "$(extract_state $m | sed 1d | tr -d ' \n')" "transitions:-target:fix_determination"
+    check "$m passes through to fix_determination" "$(extract_state $m | sed 1d | tr -d ' \n')" \
+        "transitions:-target:fix_determinationwhen:vars.UNIT_ENDED:is_set:false-target:unit_endedwhen:vars.UNIT_ENDED:is_set:true"
 done
 PD=$(extract_state probe_draw)
 grep -q 'probe.sh" draw "{{PROBE}}" "{{SHARED_BRANCH}}" "{{SESSION_DIR}}" "{{PLUGIN_ROOT}}"' <<<"$PD" \
@@ -275,7 +278,7 @@ build() {
 " ;;
         esac
     done
-    for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ { print $3 }' | sort -u); do
+    for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ && $3 != "unit_ended" { print $3 }' | sort -u); do
         case " $SHIPPED $PASSING " in *" $t "*) ;; *) stubs="$stubs $t" ;; esac
     done
     {
@@ -312,6 +315,8 @@ build() {
         for t in $PASSING; do printf '%s\n' '' "## $t" '' 'Passes on.'; done
         for t in $stubs; do printf '%s\n' '' "## $t" '' 'Stub.'; done
     } > "$file"
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$file"
 }
 FIX="$T/fixture.md"; build "$FIX" yes
 NOPROBE="$T/noprobe.md"; build "$NOPROBE" no

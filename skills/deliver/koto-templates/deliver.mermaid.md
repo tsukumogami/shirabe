@@ -20,7 +20,6 @@ stateDiagram-v2
     execute_run --> done_stopped : gates.exec_leg.disposition: resolved, gates.exec_leg.payload.outcome: waiting, gates.exec_leg.source: promoted, gates.exec_leg.valid: true, vars.UNIT_ENDED: {"is_set":false}
     execute_run --> done_error : gates.exec_leg.disposition: resolved, gates.exec_leg.payload.outcome: error, gates.exec_leg.source: promoted, gates.exec_leg.valid: true, vars.UNIT_ENDED: {"is_set":false}
     execute_run --> done_error : gates.exec_leg.disposition: resolved, gates.exec_leg.source: promoted, gates.exec_leg.valid: false, vars.UNIT_ENDED: {"is_set":false}
-    execute_run --> done_error : gates.exec_leg.disposition: resolved, gates.exec_leg.payload.outcome: unit-ended, gates.exec_leg.source: promoted, gates.exec_leg.valid: true, vars.UNIT_ENDED: {"is_set":false}
     execute_run --> execute_lost : gates.exec_leg.disposition: resolved, gates.exec_leg.source: refused, vars.UNIT_ENDED: {"is_set":false}
     execute_run --> done_error : gates.exec_leg.disposition: resolved, gates.exec_leg.source: explicit, vars.UNIT_ENDED: {"is_set":false}
     execute_run --> done_error : gates.exec_leg.disposition: abandoned, vars.UNIT_ENDED: {"is_set":false}
@@ -60,7 +59,6 @@ stateDiagram-v2
     scope_run --> done_error : gates.scope_intent.valid: true, gates.scope_leg.disposition: resolved, gates.scope_leg.payload.outcome: refused, gates.scope_leg.source: promoted, gates.scope_leg.valid: true, vars.UNIT_ENDED: {"is_set":false}
     scope_run --> done_error : gates.scope_intent.valid: false, gates.scope_leg.disposition: resolved, gates.scope_leg.payload.outcome: refused, gates.scope_leg.source: promoted, gates.scope_leg.valid: true, vars.UNIT_ENDED: {"is_set":false}
     scope_run --> done_error : gates.scope_leg.disposition: resolved, gates.scope_leg.source: promoted, gates.scope_leg.valid: false, vars.UNIT_ENDED: {"is_set":false}
-    scope_run --> done_error : gates.scope_leg.disposition: resolved, gates.scope_leg.payload.outcome: unit-ended, gates.scope_leg.source: promoted, gates.scope_leg.valid: true, vars.UNIT_ENDED: {"is_set":false}
     scope_run --> done_error : gates.scope_intent.valid: true, gates.scope_leg.disposition: resolved, gates.scope_leg.source: refused, vars.UNIT_ENDED: {"is_set":false}
     scope_run --> done_error : gates.scope_intent.valid: false, gates.scope_leg.disposition: resolved, gates.scope_leg.source: refused, vars.UNIT_ENDED: {"is_set":false}
     scope_run --> done_error : gates.scope_leg.disposition: resolved, gates.scope_leg.source: explicit, vars.UNIT_ENDED: {"is_set":false}

@@ -42,7 +42,9 @@ A session is kept when any of these holds:
   `scope-open.sh` continues it in place with two `koto rewind`s, back to
   `decide_first`, instead of replacing it. `/deliver` adds no terminal: it
   forwards either child's wait through `done_stopped`, which its
-  `--no-cleanup` ticks keep as they keep its other stops;
+  `--no-cleanup` ticks keep as they keep its other stops. `unit_ended`, in all
+  five worker templates, is one too: `scripts/end-unit-run.sh` ends a run there
+  when its unit is over, and the run's record stays;
 - a hierarchy still holds the session, with or without `--no-cleanup`: it has a
   live dispatcher or parent, a `chain/parent` link, or another session names
   it (koto 0.23.0 and later; on 0.22.x this case doesn't exist, and such a

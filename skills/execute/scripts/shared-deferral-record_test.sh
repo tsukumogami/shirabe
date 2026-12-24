@@ -58,6 +58,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -675,6 +676,8 @@ DEFERRED_BLOCK=$(extract states verification_deferred)
         '    failure: true' '    accepts:' '      failure_reason:' '        type: string' '---' '' '## start' '' 'Start.' '' '## verification_deferred' '' 'Stub.' \
         '' '## finalization' '' 'Stub.' '' '## pass_counting' '' 'Stub.' '' '## release_issue' '' 'Stub.'
 } > "$WORKDIR/child.md"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$WORK_ON_TEMPLATE" "$WORKDIR/child.md" || exit 2
 printf '%s\n' '---' 'name: shared-deferral-parent' 'version: "1.0"' \
     'description: The execute session the children belong to.' 'initial_state: wait' 'states:' \
     '  wait:' '    accepts:' '      go:' '        type: enum' '        values: [now]' '        required: true' \

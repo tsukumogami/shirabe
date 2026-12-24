@@ -34,6 +34,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 TEMPLATE="$SCRIPT_DIR/../koto-templates/work-on.md"
@@ -218,6 +219,9 @@ COMPILED=$(koto template compile "$TEMPLATE" 2>/dev/null | tail -1)
 if [ -z "$COMPILED" ] || [ ! -f "$COMPILED" ]; then
     fail "(e) could not compile $TEMPLATE; baseline_exists edges not checked"
 else
+    # The checks below read it without its edges to unit_ended.
+    unit_ended_view "$COMPILED" > "$WORKDIR/view.json" || fail "work-on.md has no view without its unit_ended edges"
+    COMPILED="$WORKDIR/view.json"
     n=$(jq -r '.states.setup_plan_backed.transitions | length' "$COMPILED" 2>/dev/null)
     if [ -z "$n" ] || [ "$n" = null ] || [ "$n" -eq 0 ]; then
         fail "(e) setup_plan_backed has no transitions in the compiled template [$n]; baseline_exists edges not checked"

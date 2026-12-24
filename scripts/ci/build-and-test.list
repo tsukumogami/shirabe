@@ -131,6 +131,10 @@ check-template-compat | pr,push | skills/coordinate/**,scripts/koto-open.sh,scri
 # It needs `koto wait` (0.56.0); this job's koto is the newest release, checked
 # against the floor, so the suite runs here rather than skipping.
 template-waits-engine | pr,push | skills/scope/koto-templates/scope.md,skills/coordinate/koto-templates/coordinate.md,references/template-waits.tsv,scripts/template-waits_engine_test.sh,skills/scope/scripts/**,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/lib/session-name.sh | - | bash scripts/template-waits_engine_test.sh
+# Every worker template's states end at unit_ended on one directed transition,
+# the script that ends a run and the runs below it, and the two helpers other
+# suites read the templates through.
+unit-ended | pr,push | skills/*/koto-templates/**,scripts/add-unit-ended-edges.py,scripts/end-unit-run.sh,scripts/end-unit-run_test.sh,scripts/unit-ended-edges_test.sh,scripts/lib/unit-ended-fixture.sh,scripts/lib/unit-ended-fixture_test.sh,scripts/lib/unit-ended-view.sh,scripts/lib/unit-ended-view_test.sh,scripts/skill-session.sh,koto-templates/skill-session.md,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,.tsuku.toml,scripts/assert-koto-floor.sh | - | bash scripts/run-suites.sh scripts/unit-ended-edges_test.sh scripts/end-unit-run_test.sh scripts/lib/unit-ended-view_test.sh scripts/lib/unit-ended-fixture_test.sh
 
 # -- the koto-open and skill-session suites -----------------------------------
 test-koto-open@open | pr,push | scripts/koto-open.sh,scripts/koto-open_test.sh,scripts/lib/koto-legacy-env.sh,scripts/lib/koto-legacy-env_test.sh,scripts/assert-koto-floor.sh,scripts/assert-koto-floor_test.sh,scripts/koto-minimum-consistency_test.sh,scripts/check-koto-release.sh,scripts/check-koto-release_test.sh,scripts/check-bash-floor.sh,scripts/bash-floor/koto-open.list,.tsuku.toml,.github/workflows/check-koto-open.yml | - | bash scripts/lib/koto-legacy-env_test.sh && bash scripts/assert-koto-floor_test.sh && bash scripts/koto-open_test.sh

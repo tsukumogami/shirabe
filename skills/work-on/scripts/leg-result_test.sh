@@ -55,6 +55,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -225,7 +226,7 @@ build() {
         blocks="$blocks$(stub_block "$(extract_state "$s")" "$@")
 "
     done
-    for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ { print $3 }' | sort -u); do
+    for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ && $3 != "unit_ended" { print $3 }' | sort -u); do
         case " $shipped " in *" $t "*) ;; *) stubs="$stubs $t" ;; esac
     done
     {
@@ -261,6 +262,8 @@ build() {
             printf '%s\n' '' "## $s" '' 'Stub.'
         done
     } > "$dir/work-on.md"
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$dir/work-on.md"
 }
 
 N=0

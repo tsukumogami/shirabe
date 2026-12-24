@@ -37,6 +37,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -110,7 +111,7 @@ VER=$(extract_state verification | short_poll)
 [ -n "$VER" ] || { echo "verification not found in $TEMPLATE" >&2; exit 2; }
 READY=$(extract_state verification_ready)
 [ -n "$READY" ] || { echo "verification_ready not found in $TEMPLATE" >&2; exit 2; }
-TARGETS=$(printf '%s\n%s\n' "$VER" "$READY" | awk '/^      - target:/ { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
+TARGETS=$(printf '%s\n%s\n' "$VER" "$READY" | awk '/^      - target:/ && $3 != "unit_ended" { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
 {
     printf '%s\n' '---' 'name: verification-stale-run-fixture' 'version: "1.0"' \
         'description: Fixture driving the shipped verification state.' 'initial_state: start' \
@@ -145,6 +146,8 @@ TARGETS=$(printf '%s\n%s\n' "$VER" "$READY" | awk '/^      - target:/ { print $3
         printf '%s\n' '' "## $t" '' 'Stub.'
     done
 } > "$FIX"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$TEMPLATE" "$FIX" || exit 2
 
 # The repository: main carries the map and a command that passes at once;
 # feature/x changes a path the map selects. No origin remote: the launcher

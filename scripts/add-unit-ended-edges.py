@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Give every non-terminal state of a worker template an edge to unit_ended.
 
-usage: add_edges.py <template.md>...   (rewrites in place; a rerun is a no-op)
+Run it after adding a state to one of them, or after a merge brought states in;
+scripts/unit-ended-edges_test.sh names a state that has no edge.
+
+usage: python3 scripts/add-unit-ended-edges.py <template.md>...
+
+Rewrites each file in place, and a rerun changes nothing. Export the template's
+diagram afterwards.
 """
 import re
 import sys

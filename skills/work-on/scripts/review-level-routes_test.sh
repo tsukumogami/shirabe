@@ -83,6 +83,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -187,6 +188,9 @@ else
     fail "work-on.md does not compile: $(cat "$WORKDIR/compile.err")"
     COMPILED=/dev/null
 fi
+# The checks below read it without its edges to unit_ended.
+unit_ended_view "$COMPILED" > "$WORKDIR/view.json" || fail "work-on.md has no view without its unit_ended edges"
+COMPILED="$WORKDIR/view.json"
 for v in REVIEW_LEVEL REVIEW_FLOOR REVIEW_CEILING; do
     GOT=$(jq -r --arg v "$v" '.variables[$v] | "\(.required // false)|\(.pattern // "")"' "$COMPILED" 2>/dev/null)
     [ "$GOT" = 'false|^(light|standard|full)?$' ] && pass "$v is optional with the level pattern" \

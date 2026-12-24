@@ -19,6 +19,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 CHECK="$SCRIPT_DIR/check-staleness.sh"
@@ -370,6 +371,8 @@ else
                 '## start' 'Start.' '## staleness_check' 'Submit staleness_signal.' \
                 '## analysis' 'Analysis.' '## introspection' 'Introspection.' '## release_issue' 'Hand-back.' '## done_blocked' 'Blocked.'
         } > "$dir/fixture.md"
+        # The cut-out states name unit_ended: its shipped declarations.
+        unit_ended_fixture "$TEMPLATE" "$dir/fixture.md"
         koto init "$session" --template "$dir/fixture.md" --var ISSUE_NUMBER=7 >/dev/null 2>&1 || { echo "init-failed"; return; }
         printf '%s\n' "$session" >> "$SESSIONS_FILE"
         if [ -z "$data" ]; then

@@ -81,6 +81,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 SG="$SCRIPT_DIR/step-group.sh"
@@ -955,6 +956,8 @@ cp "$TPL/child.md" "$GATE/child.md"
         printf '%s\n' '' "## $st" '' 'Stub.'
     done
 } > "$GATE/fixture.md"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$TEMPLATE" "$GATE/fixture.md" || exit 1
 mkdir -p "$GATE/repo"
 git -C "$GATE/repo" init -q -b "$SHARED" .
 

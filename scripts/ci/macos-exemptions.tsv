@@ -64,12 +64,15 @@ scripts/closing-step_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/context-size_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/coordination-gate-refs_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/emit-event_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/end-unit-run_test.sh	waits for a macOS floor list (shirabe#3015); needs koto, and skips itself without it
 scripts/eval-workflows_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
 scripts/handoff-brief_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/lib/case-disabled_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/lib/claim-state_test.sh	waits for shirabe#2981: three of its cases fail on macOS's bash 3.2; then for a macOS floor list (shirabe#3015)
 scripts/lib/koto-gates_test.sh	on template-consistency.list, which no macOS job runs yet; waits for one (shirabe#3015)
 scripts/lib/suite-slice_test.sh	waits for a macOS floor list (shirabe#3015)
+scripts/lib/unit-ended-fixture_test.sh	waits for a macOS floor list (shirabe#3015); needs koto, and skips itself without it
+scripts/lib/unit-ended-view_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/lifecycle-merge-gate-detect_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/lifecycle-posture-mode_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/macos-floor-verdict_test.sh	waits for a macOS floor list (shirabe#3015)
@@ -92,6 +95,7 @@ scripts/suite-select_test.sh	waits for a macOS floor list (shirabe#3015); needs 
 scripts/template-waits_engine_test.sh	waits for a macOS floor list (shirabe#3015); needs koto, and skips itself without it
 scripts/thrash-check_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/unit-claim_test.sh	waits for shirabe#2981, which puts it on macOS together with claim-state_test.sh (also shirabe#3015)
+scripts/unit-ended-edges_test.sh	waits for a macOS floor list (shirabe#3015); needs koto, and skips itself without it
 scripts/validate-docs-run_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/validate-template-mermaid_test.sh	on template-consistency.list, which no macOS job runs yet; waits for one (shirabe#3015)
 scripts/verified-once_test.sh	waits for a macOS floor list (shirabe#3015)

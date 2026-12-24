@@ -58,6 +58,11 @@ on:
       # reads.
       - 'scripts/check-template-waits.sh'
       - 'scripts/check-template-waits_test.sh'
+      # The suites that end a run of every worker template, and the script
+      # they drive.
+      - 'scripts/end-unit-run.sh'
+      - 'scripts/end-unit-run_test.sh'
+      - 'scripts/unit-ended-edges_test.sh'
       - 'koto-templates/**'
       - 'references/**'
       - 'scripts/lib/**'

@@ -30,7 +30,10 @@
 #     assigned only as literals; no assignment reads ${context. or
 #     ${gates.<g>.<path>} (there is no command gate whose output could hold a
 #     script's)
-#   every terminal declares the result map (outcome, step, reason, pr, repos,
+#   unit_ended is a failure terminal with three fixed result keys; the other
+#     checks read the template without the edges into it
+#     (scripts/lib/unit-ended-view.sh)
+#   every other terminal declares the result map (outcome, step, reason, pr, repos,
 #     resume, waiting, body, recovered), step, reason, body and recovered
 #     read from context
 #   PLAN_DOC's pattern admits a path with `+` and refuses `..`, spaces and `$(`
@@ -106,6 +109,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(CDPATH='' cd "$SCRIPT_DIR/.." && pwd)
@@ -364,7 +368,7 @@ compile() { koto template compile "$@" 2>/dev/null | tail -1; }
 holds() { jq -e "$2" "$1" >/dev/null 2>&1; }
 
 CHECKS=(
-"the states are exactly the envelope's nine|.states | keys == [\"coord_loop\",\"coord_merge_confirm\",\"coord_setup\",\"coord_verdict\",\"done_blocked\",\"done_error\",\"merged\",\"paused_awaiting_merges\",\"ready_awaiting_merge\"]"
+"the states are exactly the envelope's ten|.states | keys == [\"coord_loop\",\"coord_merge_confirm\",\"coord_setup\",\"coord_verdict\",\"done_blocked\",\"done_error\",\"merged\",\"paused_awaiting_merges\",\"ready_awaiting_merge\",\"unit_ended\"]"
 "coord_setup is the initial state|.initial_state == \"coord_setup\""
 "no done_refused state is declared|.states | has(\"done_refused\") | not"
 "merged, ready_awaiting_merge, and paused_awaiting_merges are non-failure terminals|[.states.merged, .states.ready_awaiting_merge, .states.paused_awaiting_merges] | all(. != null and .terminal == true and ((.failure // false) == false))"
@@ -385,10 +389,11 @@ CHECKS=(
 "every edge into a terminal assigns a literal outcome|[.states as \$all | .states[] | (.transitions // [])[] | select(\$all[.target].terminal == true) | ((.context_assignments.outcome // \"\") | (length > 0 and (contains(\"\${\") | not) and (contains(\"{{\") | not)))] | length > 0 and all"
 "step and reason are assigned only as literals|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | to_entries[] | select(.key == \"step\" or .key == \"reason\") | .value | (contains(\"\${\") or contains(\"{{\"))] | any | not"
 "no assignment reads \${context. or \${gates.|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | .[] | (contains(\"\${context.\") or contains(\"\${gates.\"))] | any | not"
-"every terminal declares the full result map|[.states[] | select(.terminal == true) | (.result // {}) | keys == [\"body\",\"outcome\",\"pr\",\"reason\",\"recovered\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length == 5 and all"
-"every terminal reads step and reason from context|[.states[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
-"every terminal reads body from context|[.states[] | select(.terminal == true) | .result.body == \"\${context.body}\"] | all"
-"every terminal reads recovered from context|[.states[] | select(.terminal == true) | .result.recovered == \"\${context.recovered}\"] | length == 5 and all"
+"unit_ended is a failure terminal with its three fixed result keys|.states.unit_ended | (.terminal == true and .failure == true and .result == {\"outcome\": \"unit-ended\", \"step\": \"unit_ended\", \"reason\": \"the unit this run was working on is over\"})"
+"every terminal but unit_ended declares the full result map|[.states | del(.unit_ended)[] | select(.terminal == true) | (.result // {}) | keys == [\"body\",\"outcome\",\"pr\",\"reason\",\"recovered\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length == 5 and all"
+"every terminal but unit_ended reads step and reason from context|[.states | del(.unit_ended)[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
+"every terminal but unit_ended reads body from context|[.states | del(.unit_ended)[] | select(.terminal == true) | .result.body == \"\${context.body}\"] | all"
+"every terminal but unit_ended reads recovered from context|[.states | del(.unit_ended)[] | select(.terminal == true) | .result.recovered == \"\${context.recovered}\"] | length == 5 and all"
 "no default_action command holds \${context.|[.states[] | (.default_action.command // \"\") | contains(\"\${context.\")] | any | not"
 "MERGE is values [true, false], default false, rebind|.variables.MERGE | (.values == [\"true\",\"false\"] and .default == \"false\" and .rebind == true)"
 "REVIEW_FLOOR and REVIEW_CEILING are optional, the level pattern, rebind|[.variables.REVIEW_FLOOR, .variables.REVIEW_CEILING] | all((.required // false) == false and .pattern == \"^(light|standard|full)?\$\" and .rebind == true)"
@@ -412,7 +417,10 @@ CHECKS=(
 )
 
 run_checks() { # run_checks <compiled json> -> prints the labels that fail
-    local json="$1" entry label filter
+    local json="$WORK/view.json" entry label filter
+    # The checks read the template without its edges to unit_ended. An empty
+    # view fails every one of them.
+    unit_ended_view "$1" > "$WORK/view.json" || : > "$WORK/view.json"
     for entry in "${CHECKS[@]}"; do
         label="${entry%%|*}"
         filter="${entry#*|}"

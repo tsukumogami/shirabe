@@ -37,6 +37,7 @@
 
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 TEMPLATE="$SCRIPT_DIR/../koto-templates/work-on.md"
@@ -192,6 +193,8 @@ Hand-back.
 ## done_blocked
 Blocked.
 FIXTURE
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$dir/fixture.md"
 }
 
 tick_from_start() {

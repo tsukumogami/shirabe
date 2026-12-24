@@ -519,6 +519,14 @@ if section "scope" "/scope's other outcomes"; then
     tick
     expect "an outcome /deliver doesn't recognise" done_error outcome=error step=deliver:child-outcome
 
+    # A child ended because its unit is over reads as any outcome /deliver
+    # doesn't route on: /deliver stops and says which step.
+    fixture scope-ended single-pr
+    start auto
+    child scope '{"outcome":"unit-ended","step":"unit_ended"}'
+    tick
+    expect "/scope ended with its unit" done_error outcome=error step=deliver:child-outcome
+
     fixture multi multi-pr
     start auto
     child scope "{\"outcome\":\"handed-off-multi-pr\",\"intent\":\"continue\",\"pr\":\"$URL\",\"startable\":\"#101 First\\n#102 Second\",\"next\":\"/work-on #101\"}"
@@ -573,6 +581,12 @@ if section "execute" "/execute's other outcomes"; then
     child execute '{"outcome":"refused"}'
     tick
     expect "a promoted outcome outside /execute's set" done_error outcome=error step=deliver:child-outcome
+
+    fixture exec-ended single-pr
+    start auto && to_execute_run
+    child execute '{"outcome":"unit-ended","step":"unit_ended"}'
+    tick
+    expect "/execute ended with its unit" done_error outcome=error step=deliver:child-outcome
 fi
 
 if section "scope" "the request abandoned under the run"; then

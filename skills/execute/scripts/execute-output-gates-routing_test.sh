@@ -55,6 +55,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -323,7 +324,7 @@ build() {
     local dir="$1" state="$2"; shift 2
     local block targets t
     block=$(stub_block "$(extract_state "$state")" "$@")
-    targets=$(printf '%s\n' "$block" | awk '/^      - target:/ { print $3 }' | sort -u)
+    targets=$(printf '%s\n' "$block" | awk '/^      - target:/ && $3 != "unit_ended" { print $3 }' | sort -u)
     {
         printf '%s\n' '---' 'name: execute-output-gates-routing-fixture' 'version: "1.0"' \
             'description: Fixture driving one shipped execute state.' 'initial_state: start' \
@@ -351,6 +352,8 @@ build() {
             printf '%s\n' '' "## $t" '' 'Stub.'
         done
     } > "$dir/fixture.md"
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$dir/fixture.md"
 }
 
 # seed <session> <key=value>...: context keys written between the two ticks.

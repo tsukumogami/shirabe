@@ -106,6 +106,8 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID
 unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
 
@@ -314,6 +316,9 @@ echo "--- the table"
 
 COMPILED=$(koto template compile "$TEMPLATE" 2>"$WORKDIR/compile.err" | tail -n 1)
 [ -f "$COMPILED" ] && pass "work-on.md compiles" || { fail "work-on.md does not compile: $(cat "$WORKDIR/compile.err")"; finish; }
+# The checks below read it without its edges to unit_ended.
+unit_ended_view "$COMPILED" > "$WORKDIR/view.json" || fail "work-on.md has no view without its unit_ended edges"
+COMPILED="$WORKDIR/view.json"
 q() { jq -r "$1" "$COMPILED"; }
 
 want=$(jq -r '[.[] | "\(.origin)|\(.field)=\(.value)|\(.origin)"] | sort | join(",")' "$FIX/exits.json")
@@ -1194,6 +1199,8 @@ printf '%s\n' '[{"name":"a","waits_on":[]},{"name":"b","waits_on":["a"]}]' > "$W
         printf '%s\n' '' "## $st" '' 'Stopped.'
     done
 } > "$WORKDIR/parent.md"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$EXEC" "$WORKDIR/parent.md" || fail "the parent fixture"
 git checkout -q main
 git checkout -q -b case-parent
 if grep -q 'failure_policy: skip_dependents' "$WORKDIR/parent.md" \

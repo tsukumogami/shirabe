@@ -86,6 +86,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 # verification's launcher is a koto background action: one tick starts it and
 # a later one reads it. The cases here ask where a tick leads, so koto next
 # settles a running action before it answers (the guard's header).
@@ -611,7 +612,7 @@ build() {
         blocks="$blocks$(stub_block "$(extract_state "$s")" "$@")
 "
     done
-    for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ { print $3 }' | sort -u); do
+    for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ && $3 != "unit_ended" { print $3 }' | sort -u); do
         case " $shipped " in *" $t "*) ;; *) stubs="$stubs $t" ;; esac
     done
     # release_issue, the hand-back, passes straight to done_blocked, so a
@@ -672,6 +673,8 @@ build() {
             printf '%s\n' '' "## $s" '' 'Stub.'
         done
     } > "$file"
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$file"
 }
 
 N=0

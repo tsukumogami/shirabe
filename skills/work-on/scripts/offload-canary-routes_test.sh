@@ -30,6 +30,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -304,6 +305,8 @@ FIX="$T/fixture.md"
     echo
     echo "## done"; echo; echo "Done."
 } > "$FIX"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$TEMPLATE" "$FIX" || exit 1
 if ! koto template compile "$FIX" >/dev/null 2>"$T/compile.err"; then
     fail "the fixture built from the shipped states does not compile: $(cat "$T/compile.err")"
     finish

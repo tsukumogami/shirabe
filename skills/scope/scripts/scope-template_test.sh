@@ -35,6 +35,7 @@
 # are skipped with a message without them; the text cases need only bash and awk.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TEMPLATE="$HERE/../koto-templates/scope.md"
@@ -118,7 +119,8 @@ fi
 
 OUT=$(koto template compile "$TEMPLATE" 2>/dev/null) || { bad "koto template compile passes" "$(koto template compile "$TEMPLATE" 2>&1 | tail -3)"; echo "passed: $PASS   failed: $FAIL"; exit 1; }
 ok "koto template compile passes"
-J=$(cat "$OUT")
+# The cases read the template without its edges to unit_ended.
+J=$(unit_ended_view "$OUT") || { bad "the compiled template has a view without the unit_ended edges" "$OUT"; echo "passed: $PASS   failed: $FAIL"; exit 1; }
 q() { printf '%s' "$J" | jq -c "$1"; }
 
 eq "intake is the initial state" '"intake"' "$(q '.initial_state')"
@@ -157,8 +159,11 @@ eq "done_error's result carries the coordinator's keys" \
 
 # --- terminals and their results -----------------------------------------------------
 
-TERMINALS='["done_abandonment","done_cancelled","done_error","done_executed","done_full_run","done_re_evaluation","done_refused","done_republished","done_waiting"]'
-eq "the nine terminals" "$TERMINALS" "$(q '[.states | to_entries[] | select(.value.terminal == true) | .key] | sort')"
+TERMINALS='["done_abandonment","done_cancelled","done_error","done_executed","done_full_run","done_re_evaluation","done_refused","done_republished","done_waiting","unit_ended"]'
+eq "the ten terminals" "$TERMINALS" "$(q '[.states | to_entries[] | select(.value.terminal == true) | .key] | sort')"
+eq "unit_ended is a failure terminal with its three fixed result keys" \
+    '[true,true,{"outcome":"unit-ended","reason":"the unit this run was working on is over","step":"unit_ended"}]' \
+    "$(q '.states.unit_ended | [.terminal, .failure, .result]' | jq -cS .)"
 eq "every terminal declares a result with outcome" '[]' \
     "$(q '[.states | to_entries[] | select(.value.terminal == true) | select((.value.result.outcome // "") == "") | .key]')"
 eq "every result key is drawn from the documented set" '[]' \

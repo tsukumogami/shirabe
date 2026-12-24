@@ -68,6 +68,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 SRC_ROOT=$(cd "$SKILL_DIR/../.." && pwd)
@@ -180,6 +181,9 @@ if [ -n "$REAL_KOTO" ]; then
     if [ -z "$JSON" ] || [ ! -f "$JSON" ]; then
         fail "execute.md does not compile: $(tail -3 "$WORK/compile.err")"
     else
+        # The checks below read it without its edges to unit_ended.
+        unit_ended_view "$JSON" > "$WORK/view.json" || fail "execute.md has no view without its unit_ended edges"
+        JSON="$WORK/view.json"
         holds() { if jq -e "$2" "$JSON" > /dev/null; then pass "$1"; else fail "$1"; fi; }
         # The table: exactly the committed covered exits enter decide_first.
         got=$(jq -c '[.states | to_entries[] | .key as $s | .value.transitions[]? | select(.target == "decide_first")

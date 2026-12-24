@@ -15,7 +15,10 @@
 # Over the compiled JSON:
 #   - a state for each step of the run (request, scope, re-check, isolation
 #     check, mode route, confirm, execute, merged re-check, report
-#     terminals), and no others
+#     terminals) and unit_ended, and no others
+#   - unit_ended is a failure terminal with three fixed result keys, and the
+#     other checks read the template without the edges into it
+#     (scripts/lib/unit-ended-view.sh)
 #   - scoped_check's pass reaches isolation_check, the only way into
 #     mode_route; isolation_check runs worktree-isolation.sh with this
 #     session, routes on two non-overridable context-matches gates over
@@ -65,7 +68,7 @@
 #   - outcome=merged is assigned only by merged_check and executed_check, on
 #     an arm requiring both the verdict and a non-empty checked_pr; every
 #     other merged_check arm ends ready-awaiting-merge
-#   - the three terminals declare the same fifteen-key result map (the ten
+#   - the other three terminals declare the same fifteen-key result map (the ten
 #     report keys, checked_pr, execute_state, worktree_repo, other_repos and question), each read
 #     as ${context.<key>};
 #     done_error is a failure
@@ -78,6 +81,7 @@
 #             1 a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$HERE/.." && pwd)
@@ -174,7 +178,7 @@ for v in TOPIC PLUGIN_ROOT COORDINATION UPSTREAM MAX_ROUNDS; do
 done
 
 CHECKS=(
-"the states are exactly the run's|.states | keys == [\"confirm\",\"done\",\"done_error\",\"done_stopped\",\"execute_absent\",\"execute_lost\",\"execute_returned\",\"execute_run\",\"executed_check\",\"isolation_check\",\"merged_check\",\"mode_route\",\"open_request\",\"scope_absent\",\"scope_run\",\"scoped_check\"]"
+"the states are exactly the run's|.states | keys == [\"confirm\",\"done\",\"done_error\",\"done_stopped\",\"execute_absent\",\"execute_lost\",\"execute_returned\",\"execute_run\",\"executed_check\",\"isolation_check\",\"merged_check\",\"mode_route\",\"open_request\",\"scope_absent\",\"scope_run\",\"scoped_check\",\"unit_ended\"]"
 "open_request is the initial state|.initial_state == \"open_request\""
 "MODE is auto or interactive, default interactive|.variables.MODE | (.values == [\"auto\",\"interactive\"] and .default == \"interactive\")"
 "MERGE is true or false, default false|.variables.MERGE | (.values == [\"true\",\"false\"] and .default == \"false\")"
@@ -220,8 +224,9 @@ CHECKS=(
 "isolation_check: pass to mode_route, isolated to done_error as deliver:worktree-isolated|[.states.isolation_check.transitions[] | [.target, (.context_assignments.step // \"\"), (.context_assignments.reason // \"\")]] == [[\"mode_route\",\"\",\"\"],[\"done_error\",\"deliver:worktree-isolated\",\"worktree-isolated\"]] and .states.isolation_check.gates.isolation_pass.pattern == \"^pass\$\" and .states.isolation_check.gates.isolation_isolated.pattern == \"^isolated\$\""
 "mode_route: 0 and 10 to confirm, 20 to done_stopped as handed-off-multi-pr, 4 to an error|[.states.mode_route.transitions[] | [.when[\"gates.plan_mode.exit_code\"], .target, (.context_assignments.outcome // \"\")]] == [[0,\"confirm\",\"\"],[10,\"confirm\",\"\"],[20,\"done_stopped\",\"handed-off-multi-pr\"],[4,\"done_error\",\"error\"]]"
 "confirm: auto goes on without evidence; stop ends scoped with next=/deliver <topic>|(.states.confirm.transitions[0] | .target == \"execute_run\" and .when == {\"gates.mode_auto.exit_code\": 0}) and ([.states.confirm.transitions[] | select(.target == \"done_stopped\") | .context_assignments] == [{\"outcome\":\"scoped\",\"next\":\"/deliver {{TOPIC}}\"}])"
-"the three terminals declare the fifteen-key result map read from context|[.states[] | select(.terminal == true) | .result | (keys == ([\"outcome\",\"step\",\"reason\",\"pr\",\"checked_pr\",\"pr_state\",\"repos\",\"resume\",\"waiting\",\"next\",\"startable\",\"execute_state\",\"worktree_repo\",\"other_repos\",\"question\"] | sort) and (to_entries | all(.value == (\"\${context.\" + .key + \"}\"))))] | length == 3 and all"
-"the three terminals' result maps are equal|[.states[] | select(.terminal == true) | .result] | (length == 3 and (unique | length) == 1)"
+"unit_ended is a failure terminal with its three fixed result keys|.states.unit_ended | (.terminal == true and .failure == true and .result == {\"outcome\": \"unit-ended\", \"step\": \"unit_ended\", \"reason\": \"the unit this run was working on is over\"})"
+"the three terminals other than unit_ended declare the fifteen-key result map read from context|[.states | del(.unit_ended)[] | select(.terminal == true) | .result | (keys == ([\"outcome\",\"step\",\"reason\",\"pr\",\"checked_pr\",\"pr_state\",\"repos\",\"resume\",\"waiting\",\"next\",\"startable\",\"execute_state\",\"worktree_repo\",\"other_repos\",\"question\"] | sort) and (to_entries | all(.value == (\"\${context.\" + .key + \"}\"))))] | length == 3 and all"
+"the three terminals' result maps are equal|[.states | del(.unit_ended)[] | select(.terminal == true) | .result] | (length == 3 and (unique | length) == 1)"
 "done_error is a failure; done and done_stopped are not|.states.done_error.failure == true and ((.states.done.failure // false) == false) and ((.states.done_stopped.failure // false) == false)"
 "scope_run's directive runs /scope --intent=continue on the scope leg|.states.scope_run.directive | (contains(\"--intent=continue\") and contains(\"--koto-leg={{REQ}}:scope\"))"
 "execute_run's directive runs /execute on the PLAN and the execute leg|.states.execute_run.directive | (contains(\"docs/plans/PLAN-{{TOPIC}}.md\") and contains(\"--koto-leg={{REQ}}:execute\") and contains(\"{{MERGE}}\"))"
@@ -231,8 +236,11 @@ CHECKS=(
 
 run_checks() { # run_checks <json> -> the labels that fail
     local entry
+    # The checks read the template without its edges to unit_ended. An empty
+    # view fails every one of them.
+    unit_ended_view "$1" > "$WORK/view.json" || : > "$WORK/view.json"
     for entry in "${CHECKS[@]}"; do
-        holds "$1" "${entry#*|}" || printf '%s\n' "${entry%%|*}"
+        holds "$WORK/view.json" "${entry#*|}" || printf '%s\n' "${entry%%|*}"
     done
 }
 FAILED=$(run_checks "$JSON")
@@ -267,16 +275,16 @@ mutate "an explicit arm that copies the forged pr" \
     's/(step: "deliver:child-absent"\n[^\n]*\n          pr: )""/${1}"\${gates.exec_leg.payload.pr}"/'
 mutate "a merged arm on the leg's word alone" \
     "outcome merged is assigned only by merged_check and executed_check" \
-    's/(          gates\.exec_leg\.payload\.outcome: merged\n        context_assignments:\n)/${1}          outcome: merged\n/'
+    's/(          gates\.exec_leg\.payload\.outcome: merged\n          vars\.UNIT_ENDED:\n            is_set: false\n        context_assignments:\n)/${1}          outcome: merged\n/'
 mutate "a merged_check arm upgrading without checked_pr" \
     "merged_check's merged arm requires the verdict and a non-empty checked_pr" \
-    's/(          gates\.merged_confirmed\.matches: true\n          gates\.merged_pr\.matches: false\n        context_assignments:\n          outcome: )ready-awaiting-merge/${1}merged/'
+    's/(          gates\.merged_confirmed\.matches: true\n          gates\.merged_pr\.matches: false\n          vars\.UNIT_ENDED:\n            is_set: false\n        context_assignments:\n          outcome: )ready-awaiting-merge/${1}merged/'
 mutate "a refused execute leg ending execute:refused again" \
     "execute_run's refused and missing arms reach execute_lost with deliver:child-absent and an execute-leg-lost reason" \
     's/(      - target: )execute_lost(\n        when:\n          gates\.exec_leg\.disposition: resolved\n          gates\.exec_leg\.source: refused\n)/${1}done_error$2/'
 mutate "a missing request ending deliver:request-abandoned again" \
     "execute_run's refused and missing arms reach execute_lost with deliver:child-absent and an execute-leg-lost reason" \
-    's/(          gates\.exec_leg\.disposition: missing\n        context_assignments:\n          outcome: error\n          step: )"deliver:child-absent"/${1}"deliver:request-abandoned"/'
+    's/(          gates\.exec_leg\.disposition: missing\n          vars\.UNIT_ENDED:\n            is_set: false\n        context_assignments:\n          outcome: error\n          step: )"deliver:child-absent"/${1}"deliver:request-abandoned"/'
 mutate "a scope_run arm that copies pr but not intent" \
     "every scope_run arm that copies the leg's pr also copies its intent as scope_intent" \
     's/(          gates\.scope_leg\.payload\.outcome: scoped\n(?:[^\n]*\n)*?          pr: "\$\{gates\.scope_leg\.payload\.pr\}"\n)          scope_intent: [^\n]*\n/$1/'

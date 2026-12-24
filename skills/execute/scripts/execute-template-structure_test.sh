@@ -31,7 +31,10 @@
 #   no default_action command holds `${context.` (koto never substitutes it)
 #   every edge into a terminal assigns `outcome` as a literal, no assignment
 #     reads `${context.`, and a `step` or `reason` assignment is a literal
-#   every terminal declares the result map, with step and reason read from
+#   unit_ended is a failure terminal with three fixed result keys; the other
+#     checks read the template without the edges into it
+#     (scripts/lib/unit-ended-view.sh)
+#   every other terminal declares the result map, with step and reason read from
 #     context; done_waiting's adds question, the open identities, and nothing
 #     else
 #   a child at the waiting terminal routes the batch (parked_state 3) through
@@ -87,6 +90,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 
 ROUTE=${HANDOFF_ROUTE:-}
 case "$ROUTE" in
@@ -152,10 +156,11 @@ CHECKS=(
 "every edge into a terminal assigns a literal outcome|[.states as \$all | .states[] | (.transitions // [])[] | select(\$all[.target].terminal == true) | ((.context_assignments.outcome // \"\") | (length > 0 and (contains(\"\${\") | not) and (contains(\"{{\") | not)))] | length > 0 and all"
 "no assignment reads \${context.|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | .[] | contains(\"\${context.\")] | any | not"
 "step and reason are assigned only as literals|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | to_entries[] | select(.key == \"step\" or .key == \"reason\") | .value | (contains(\"\${\") or contains(\"{{\"))] | any | not"
-"every terminal declares the full result map|[.states | to_entries[] | select(.value.terminal == true) | (if .key == \"done_waiting\" then (.value.result // {} | del(.question)) else (.value.result // {}) end) | keys == [\"outcome\",\"pr\",\"reason\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length >= 5 and all"
+"unit_ended is a failure terminal with its three fixed result keys|.states.unit_ended | (.terminal == true and .failure == true and .result == {\"outcome\": \"unit-ended\", \"step\": \"unit_ended\", \"reason\": \"the unit this run was working on is over\"})"
+"every terminal but unit_ended declares the full result map|[.states | del(.unit_ended) | to_entries[] | select(.value.terminal == true) | (if .key == \"done_waiting\" then (.value.result // {} | del(.question)) else (.value.result // {}) end) | keys == [\"outcome\",\"pr\",\"reason\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length >= 5 and all"
 "done_waiting's result adds only question, the open identities|.states.done_waiting.result.question == \"\${context.waiting_questions}\" and (.states.done_waiting.result | keys | length) == 8"
 "a waiting child routes the batch to done_waiting through waiting_record, a blocked one to escalate|([.states.spawn_and_await.transitions[] | select(.when[\"gates.parked_state.exit_code\"] == 3) | .target] == [\"waiting_record\"]) and ([.states.waiting_record.transitions[] | select(.target == \"done_waiting\")] | length == 1) and ([.states.spawn_and_await.transitions[] | select(.target == \"escalate\") | .when[\"gates.parked_state.exit_code\"]] == [0])"
-"every terminal reads step and reason from context|[.states[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
+"every terminal but unit_ended reads step and reason from context|[.states | del(.unit_ended)[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
 "the legacy done terminal's outcome is ready-awaiting-merge|.states.done.result.outcome == \"ready-awaiting-merge\""
 "only the merged and ready_awaiting_merge directives run build-output-end.sh|[.states | to_entries[] | select([.value.directive, .value.details, .value.default_action.command, ((.value.gates // {})[] | .command)] | map(. // \"\") | join(\"\\n\") | contains(\"build-output-end.sh\")) | .key] | sort == [\"merged\", \"ready_awaiting_merge\"]"
 "MERGE is values [true, false], default false, rebind|.variables.MERGE | (.values == [\"true\",\"false\"] and .default == \"false\" and .rebind == true)"
@@ -185,7 +190,10 @@ CHECKS=(
 )
 
 run_checks() { # run_checks <compiled json> -> prints the labels that fail
-    local json="$1" entry label filter
+    local json="$WORK/view.json" entry label filter
+    # The checks read the template without its edges to unit_ended. An empty
+    # view fails every one of them.
+    unit_ended_view "$1" > "$WORK/view.json" || : > "$WORK/view.json"
     for entry in "${CHECKS[@]}"; do
         label="${entry%%|*}"
         filter="${entry#*|}"
@@ -314,7 +322,7 @@ if runs ""; then
 
     mutate "an assignment writing home_pr from evidence" \
         "no context_assignments block writes home_pr" \
-        's/(          merge_exec: refused\n        context_assignments:\n)/$1          home_pr: "\${evidence.merge_line}"\n/'
+        's/(          merge_exec: refused\n          vars\.UNIT_ENDED:\n            is_set: false\n        context_assignments:\n)/$1          home_pr: "\${evidence.merge_line}"\n/'
     mutate "an overridable merge_intent gate" \
         "merge_attempt carries the non-overridable merge_intent gate" \
         's/(command: .test "\{\{MERGE\}\}" = true.\n        overridable: )false/${1}true/'
