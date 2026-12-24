@@ -12,11 +12,9 @@
 #
 # The stub also records each re-run asked for, and serves each failure run's
 # jobs and attempt to scripts/macos-floor-verdict.sh, which the watchdog runs
-# for real. The last two cases read macos-floor-watchdog.yml back.
-#
-# The --push-failures cases run several passes over one stub directory, each
-# reading the issue the pass before it wrote. The case after the
-# two named above reads the workflow's two steps back.
+# for real. The --push-failures cases run several passes over one stub
+# directory, each reading the issue the pass before it wrote. The last three
+# cases read macos-floor-watchdog.yml back.
 #
 # Exit codes:
 #   0 -- all cases pass

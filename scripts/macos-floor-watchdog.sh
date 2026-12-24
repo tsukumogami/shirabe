@@ -83,7 +83,8 @@
 #     counts, so a failure isn't filed again after someone closes the issue.
 #     With no open issue and no new failure, nothing is written or recorded:
 #     the next pass reads the same failed and cancelled runs again, one call
-#     each and one more for each cancelled macOS job. An open issue whose record can't be read is never closed.
+#     each and one more for each cancelled macOS job that had a runner. An
+#     open issue whose record can't be read is never closed.
 #
 # Usage: scripts/macos-floor-watchdog.sh [--push-failures]
 #
