@@ -77,7 +77,8 @@ made.
 - **R7.** A pick or a text the person gives on the host's question card is
   recorded as theirs, also when the session reads as unattended.
 - **R8.** The result of a question the person skipped, dismissed or replied to in
-  chat, or that the host refused, is never recorded as their answer. This holds in
+  chat, that closed by itself after a wait, or that the host refused, is never
+  recorded as their answer. This holds in
   a terminal too. A host marks such a question as unanswered; one that can't
   refuses it, because a note sent in the answer's place with no mark can't be told
   from an answer. A reply typed in chat still counts under R5.
@@ -87,8 +88,8 @@ made.
 
 - **R10.** A session no program hosts behaves as it did before, apart from R8.
 - **R11.** The changes to koto, to shirabe and to a host can each be released
-  alone, in that order. No step records as a person's anything the finished
-  feature would refuse.
+  alone, in that order. No step records as a person's anything that
+  is refused both today and in the finished feature.
 
 ## Acceptance Criteria
 
@@ -111,10 +112,11 @@ made.
   started from inside it (R6, R10).
 - [ ] An option picked, and a text typed, on the host's card are each recorded as
   the person's answer, whether the session reads as attended or not (R7).
-- [ ] An answer marked as skipped, dismissed or replied to in chat records
-  nothing, and so does a question the host refused (R8).
-- [ ] In the host's own tests, a question is refused when nobody has the
-  conversation open, and when it can't be marked as unanswered (R6, R8).
+- [ ] An answer marked as skipped, dismissed, replied to in chat or closed after a
+  wait records nothing, and so does a question the host refused (R8).
+- [ ] In the host's own tests, a message a person sent carries the statement and
+  one a program composed doesn't; a question is refused when nobody has the
+  conversation open, and when it can't be marked as unanswered (R1, R6, R8).
 - [ ] A subagent's question is denied in a hosted session (R9).
 - [ ] The tests that cover sessions no program hosts pass unchanged (R10).
 - [ ] With koto's change alone, and with koto's and shirabe's, a message with no
