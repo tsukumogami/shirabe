@@ -22,9 +22,9 @@
 #            with a runner_name and at least 90 minutes between started_at
 #            and completed_at. GitHub can end a job it never gave a runner as
 #            failure, so a failure with an empty runner_name is not run.
-#            90 minutes is the floor job's own timeout-minutes in
-#            macos-floor.yml, so a job GitHub stopped at the timeout ran at
-#            least that long; change the two together.
+#            90 minutes is the lowest timeout-minutes a floor job has in
+#            macos-floor.yml (coordinate has 120), so a job GitHub stopped at
+#            its timeout ran at least that long; change the two together.
 #   not run  anything else: never given a runner, cancelled before the
 #            timeout, skipped or unfinished
 #
