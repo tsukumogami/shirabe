@@ -1424,7 +1424,7 @@ already run `gh pr ready`):
 | 2 | `state == CLOSED` | `error:execute:pr-closed` | `error` |
 | 3 | `isDraft` | `error:execute:ready` | `error` |
 | 4 | `mergeStateStatus == DIRTY` | `awaiting:merge-state:DIRTY` | `ready-awaiting-merge` |
-| 5 | any check failed, or cancelled with no newer check of its name and no passing or running newest later run of its workflow for the same event | `error:execute:ci` | `error` |
+| 5 | any check failed, or cancelled with no newer check of its name and workflow and no passing or running newest later run of its workflow for the same event | `error:execute:ci` | `error` |
 | 6 | any check pending, a required check (from the base's rules) not yet reported, or no checks yet within a 120 s grace window | `pending:checks` | wait; past the per-head-commit deadline (1800 s, `EXECUTE_CI_WAIT_LIMIT_SECS`, bounded integer), `error:execute:ci-timeout` |
 | 7 | merge not requested for this invocation | `awaiting:merge-not-requested` | `ready-awaiting-merge` (no protection or method reads happen on this path) |
 | 8 | `headRefOid` differs from the commit this run recorded as pushed, or no pushed commit is recorded | `awaiting:head-moved` | `ready-awaiting-merge` |

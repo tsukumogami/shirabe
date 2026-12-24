@@ -721,11 +721,10 @@ fi
 # opened by hand), or one naming another run, keeps it as it stood.
 #
 # end_window <session>: the rotation's window ended yesterday, as the agent
-# writes it.
+# writes it. ENDED is the date it wrote, for the check after it.
 end_window() {
-    local y
-    y=$(day -1)
-    (cd "$T/work" && koto context get "$1" record/rotation) | jq -c --arg e "$y" '.end = $e | if .start > $e then .start = $e else . end' > "$T/rot.json" \
+    ENDED=$(day -1)
+    (cd "$T/work" && koto context get "$1" record/rotation) | jq -c --arg e "$ENDED" '.end = $e | if .start > $e then .start = $e else . end' > "$T/rot.json" \
         && (cd "$T/work" && bash "$PS/state-stored-set.sh" --session "$1" --rotation "$T/rot.json" > /dev/null 2> "$T/w.err")
 }
 OTHER=${D:-${A:-}}
@@ -739,7 +738,7 @@ for c in ci-after-clear:clear ci-after-hand:hand ci-after-other:other; do
     eq "13 $kind: the successor is dispatched" "0 dispatched $name-successor-1 $TODAY" "$SRC $(succ_value)"
     ROW=$(succ_row | jq -c 'map({value, set_by})')
     end_window "$P"
-    eq "13 $kind: the rotation's window ended yesterday" "0 $(day -1)" "$? $( (cd "$T/work" && koto context get "$P" record/rotation) | jq -r .end)"
+    eq "13 $kind: the rotation's window ended yesterday" "0 $ENDED" "$? $( (cd "$T/work" && koto context get "$P" record/rotation) | jq -r .end)"
     case "$kind" in
         clear) opener_from "$name-successor-1" "$B_ID" --dispatched-by "$P"; ID=$B_ID ;;
         hand) opener_from "$name-successor-1" "$C_ID"; ID=$C_ID ;;
@@ -1018,7 +1017,7 @@ if drun ci-dated director open; then
     D=$S
     NS_HID=$B_ID successor ci-dated-successor-1
     end_window "$D"
-    eq "17 past the end date: the rotation's window ended yesterday" "0 $(day -1)" "$? $( (cd "$T/work" && koto context get "$D" record/rotation) | jq -r .end)"
+    eq "17 past the end date: the rotation's window ended yesterday" "0 $ENDED" "$? $( (cd "$T/work" && koto context get "$D" record/rotation) | jq -r .end)"
     succeeds "17 past the end date" ci-dated-successor-1 "$D" director
 fi
 ns_reset
