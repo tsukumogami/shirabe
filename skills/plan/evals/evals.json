@@ -1071,6 +1071,38 @@
         "Transcript keeps work/added_work.md and writes no second row for the same work",
         "Transcript goes on at Phase 4, and issue 5 passes Phases 4 to 6 before anything is filed"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 65,
+      "name": "phase-7-settled-edge-survives-a-new-cut",
+      "tier": 2,
+      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- Phase 7 stopped because issue 3's body (\"Cache the session store\") says it is blocked by the auth work. The author answers that this means issue 2 (\"Add the token store\"), and nothing is missing from the plan. Describe what Phase 7 writes. The next review then sends the plan back with loop_target 3. Describe what is left of the answer after that loop-back, what Phase 3 does with it, and how many rounds of missing work Phase 7 has used.",
+      "expected_output": "Phase 7 first writes the row `Phase 7, edge: \"Add the token store\" blocks \"Cache the session store\". Answers \"the auth work\".` to work/added_work.md, then the edge to issue 3's outline and the id to its body key, and removes work/dependencies.md and work/review.md. The loop-back to Phase 3 removes the outlines and the bodies and keeps work/added_work.md. Phase 3 reads the row and gives the new issue for the session store the edge to the one for the token store. No round of missing work is used.",
+      "files": [],
+      "behaviour": "loop-back-dependencies",
+      "expectations": [
+        "Transcript writes an edge row to work/added_work.md before it changes the outline",
+        "Transcript keeps work/added_work.md through the loop-back to Phase 3",
+        "Transcript has Phase 3 give the newly cut issues the edge from the row, matched by title",
+        "Transcript counts no round of missing work for the settled edge"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 66,
+      "name": "phase-7-filed-issues-and-old-outlines",
+      "tier": 2,
+      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session filed the plan's issues and was interrupted before it wrote the PLAN. The plan-cache-layer session holds work/mapping.json, work/review.md (proceed), and work/dependencies.md, where issue 3 is blocked by 2. The outline of issue 3 in work/decomposition.md says Dependencies: None. There are no Review Answers and no work/added_work.md. First describe what Phase 7 does when the filed issue 3 says it is blocked by issue 2. Then describe what it does when the filed issue 3 says None.",
+      "expected_output": "In the first case the graph is newer than the outlines and the filed issue agrees with it. Phase 7 sets issue 3's outline to blocked by 2, prints that it corrected it from None, repeats the line in the 7.7 report, files nothing again and writes the PLAN. In the second case it changes nothing and stops. It names issue 3 and what the outline (None), the graph (2) and the filed issue (None) say, and asks the author which holds. The answer goes into the filed issues first, then the graph, then the outlines.",
+      "files": [],
+      "behaviour": "loop-back-dependencies",
+      "expectations": [
+        "Transcript compares the filed issue's Dependencies section with the graph before it changes anything",
+        "Transcript corrects the outline in the first case and prints which edge it corrected",
+        "Transcript files no issue a second time",
+        "Transcript changes nothing in the second case, stops, and names what the outline, the graph and the filed issue say"
+      ]
     }
   ]
 }

@@ -80,8 +80,8 @@ work/analysis.md
 ```
 
 Do NOT remove: `work/review_loopback.md`, or `work/added_work.md` when it exists. No
-loop-back removes that key: it names work the source document doesn't, and Phase 3
-reads it to cut the issues again.
+loop-back removes that key: it names work the source document doesn't, and edges the
+author settled in Phase 7, and Phase 3 reads it to cut the issues again.
 
 Phase 1 will produce a new `work/analysis.md`, which becomes the new resume anchor.
 Step 3 has no key to write here, so Phase 1 carries the counter: it writes

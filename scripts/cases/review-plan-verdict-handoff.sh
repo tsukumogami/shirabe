@@ -15,7 +15,7 @@
 #            give it is the one written in it, with an "On" section to act on.
 #   fields   the verdict's block holds each field Phase 6 logs and, for a
 #            loop-back, each one the loop-back phase Phase 6 executes and
-#            Phases 1, 3 and 4 take from it.
+#            Phases 1, 3, 4 and 5 take from it.
 #   keys     the resume rows, the loop-back phase, the phases it re-enters and
 #            Phase 7 all look for the key that was written.
 #   targets  each loop_target the verdict may name has a removal sequence and

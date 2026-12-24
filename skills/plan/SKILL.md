@@ -444,7 +444,7 @@ files. `adopt` exiting 3 is the two-parents case below.
 | `work/manifest.json` | Phase 4 | the issue manifest; each entry's `file` names its body key's last component (`issue_<id>_body.md`). Phase 5 corrects its `dependencies` fields |
 | `work/dependencies.md` | Phase 5 | the dependency graph. Phase 7 sets the dependency sections of what it files or writes from it |
 | `work/review.md`, `work/review_loopback.md` | Phase 6, by `/review-plan` | the review verdict (proceed or loop-back) |
-| `work/added_work.md` | Phase 7 | work the plan has to contain that its cut missed, one row each. Phase 3 adds rows for review findings and gives every row an issue. Phase 5 corrects a row whose edge it drops. No loop-back removes it |
+| `work/added_work.md` | Phase 7 | work the plan has to contain that its cut missed, and the edges and notes settled in Phase 7, one row each. Phase 3 adds rows for review findings and carries out every row. Phase 5 corrects a row whose edge it drops. No loop-back removes it |
 | `work/mapping.json` | Phase 7 | internal IDs to GitHub issue numbers, once issues are filed |
 
 Keys are read and written with koto against `plan-<topic>`: `koto context

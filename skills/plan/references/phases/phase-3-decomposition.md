@@ -56,7 +56,8 @@ Read:
     `- Review round <N>: "<work>". Blocks "<title>".` (or `Waits on`), unless it has
     one: a later loop-back replaces the findings, and this phase would cut without it.
 - Key `work/added_work.md`, when it exists - Work the source document doesn't name and
-  the plan has to contain, added here or in Phase 7. Give every row an issue or step
+  the plan has to contain, added here or in Phase 7, and the edges and notes Phase 7
+  settled. Give every row an issue or step
   that covers it (in a roadmap plan, widen one), and the edge the row names. A row
   marked `edge` gets the edge alone, and one marked `outside the plan` a note in the
   outline's Goal. Match a title to the new issues by what it says; when that issue is

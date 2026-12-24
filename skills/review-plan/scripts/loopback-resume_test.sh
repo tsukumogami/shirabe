@@ -41,6 +41,15 @@
 #      check that the keys agree finishes the rest, and after the last it enters
 #      the phase the sentence says to go back to, if it names one. And no
 #      loop-back removes work/added_work.md
+#  11. an edge settled at a Phase 7 stop without missing work survives a
+#      loop-back to Phase 3 and one to Phase 1: it gets a row in
+#      work/added_work.md before the outline changes, the loop-back keeps that
+#      key, the rebuild passes through Phase 3, and Phase 3 reads the key and
+#      the row's mark. The row doesn't count as a round of missing work
+#  12. with the issues already filed, Phase 7 corrects outlines that differ from
+#      the graph and says so when the filed issues agree with the graph. When
+#      they don't, it changes nothing, stops and asks, and carries the answer
+#      out with the outlines last. The check that the keys agree leads there
 #
 # Check 8 takes its facts from the skills' text, so it relies on how they are
 # written, and fails rather than passes when it can't find one of these:
@@ -73,6 +82,10 @@
 # removal written any other way, or what the phase's check compares. For the
 # steps under "Adding missing work" it compares the order of the keys that the
 # first line of each numbered step names.
+#
+# Checks 11 and 12 read the wording of Phase 7's two passages, so a reworded
+# passage fails them until they are read again. Check 11 tries the example rows
+# against the words that count the rounds.
 #
 # Its limits: it matches line patterns and doesn't understand the text. A
 # condition written after "Resume at Phase N", text on a ``` line itself and a
@@ -471,6 +484,109 @@ if [ "$order" = 'work/added_work.md work/manifest.json work/dependencies.md work
     pass "$PLAN_CREATION: missing work is recorded, the old keys go, the outline is added, and work/review.md goes last"
 else
     fail "$PLAN_CREATION: the steps that add missing work touch the keys in another order: ${order:-none found}"
+fi
+
+# --- 11. a settled edge survives a new cut ----------------------------------
+
+# one_line <text>: the text on one line, with single spaces.
+one_line() {
+    tr '\n' ' ' <<<"$1" | tr -s ' '
+}
+
+# has_text <needle> <text>: the text contains the words.
+has_text() {
+    grep -qF -e "$1" <<<"$2"
+}
+
+label="$PLAN_CREATION, a stop without missing work"
+settled=$(sed -n '/^- \*\*There is none\*\*:/,/^\*\*Adding missing work/p' "$REPO_ROOT/$PLAN_CREATION")
+steps=$(grep -E '^  [0-9]+\. ' <<<"$settled" | grep -oE "$KEY_RE" | sed -n '1,2p' | tr '\n' ' ')
+edge_row=$(sed -nE 's/^ *(- Phase 7, edge: .*)/\1/p' <<<"$settled")
+if [ "$steps" = 'work/added_work.md work/decomposition.md ' ] && [ -n "$edge_row" ]; then
+    pass "$label records the edge in work/added_work.md before the outline"
+else
+    fail "$label doesn't record a settled edge in work/added_work.md first: steps touch [$steps], row [$edge_row]"
+fi
+
+# The limit reads "rows of `Phase 7, round 2` exist". A missing-work row of that
+# round has to match those words, and a settled edge's row must not.
+limit=$(sed -n '/^\*\*When the work can.t be added\.\*\*/,/^$/p' "$REPO_ROOT/$PLAN_CREATION" |
+    grep -oE '`Phase 7, round [0-9]+`' | tr -d '`')
+work_row=$(sed -nE 's/^ *(- Phase 7, round )1(: .*)/\12\2/p' "$REPO_ROOT/$PLAN_CREATION")
+if [ -z "$limit" ] || ! has_text "$limit" "$work_row"; then
+    fail "$label: the limit on rounds of missing work wasn't found: limit [$limit], row [$work_row]"
+elif [ -z "$edge_row" ] || has_text 'Phase 7, round' "$edge_row"; then
+    fail "$label: the row of a settled edge counts as a round of missing work: [$edge_row]"
+else
+    pass "$label uses up no round of missing work"
+fi
+
+phase3=$(sed -nE 's#.*Read: `(references/phases/phase-3-[^`]+)`.*#\1#p' "$REPO_ROOT/$PLAN_SKILL")
+reads=""
+if [ -n "$phase3" ] && [ -f "$REPO_ROOT/skills/plan/$phase3" ]; then
+    reads=$(one_line "$(sed -n '/^- Key `work\/added_work.md`/,/^$/p' "$REPO_ROOT/skills/plan/$phase3")")
+fi
+for target in 3 1; do
+    label="a settled edge and loop_target $target"
+    removed=$(plan_keys <<<"$(fenced_lines "$REVIEW_LOOPBACK" "^### loop_target: $target ")")
+    if [ -z "$removed" ]; then
+        fail "$label: found no keys the loop-back removes"
+    elif ! has_line 'work/decomposition.md' "$removed"; then
+        fail "$label: the loop-back keeps the outlines, so Phase 3 doesn't cut again"
+    elif has_line 'work/added_work.md' "$removed"; then
+        fail "$label: the loop-back removes the edge's row"
+    elif ! has_text 'A row marked `edge` gets the edge' "$reads"; then
+        fail "$label: Phase 3 doesn't give the new issues the edge of a row marked \`edge\`"
+    elif [ -z "$edge_row" ]; then
+        fail "$label: no row to survive"
+    else
+        pass "$label: the row stays, and Phase 3 cuts with it"
+    fi
+done
+
+# --- 12. issues filed from outlines that differ from the graph --------------
+label="$PLAN_CREATION, issues already filed"
+filed=$(sed -n '/^\*\*When the issues are already filed\.\*\*/,/^Read `plan_version`/p' "$REPO_ROOT/$PLAN_CREATION")
+route=$(one_line "$(sed -n '/^Remove in the order given/,/^$/p' "$REPO_ROOT/$PLAN_CREATION")")
+order=$(sed -n '/^- \*\*One of them/,/^  Then go on/p' <<<"$filed" | grep -E '^  [0-9]+\. ')
+if has_text 'go to "When the issues are already filed" below' "$route"; then
+    pass "$label: the check that the keys agree leads to the passage"
+else
+    fail "$label: the check that the keys agree doesn't lead to the passage: $route"
+fi
+if has_text '1. The filed issues' "$order" && has_text '2. Key `work/dependencies.md`' "$order" &&
+    has_text '3. The outlines, always last' "$order"; then
+    pass "$label: the author's answer reaches the filed issues, then the graph, and the outlines last"
+else
+    fail "$label: an interruption could leave outline and graph equal and the filed issue wrong: [$order]"
+fi
+# With two issues, one answered as the graph has it and one not, the second has
+# to be edited first: after the other edit alone, both filed issues would agree
+# with the graph, and a resume would correct the outline against the answer.
+edits=$(one_line "$(sed -n '/^  1\. The filed issues/,/^  2\. /p' <<<"$filed")")
+case "$edits" in
+    *'First the Downstream Dependencies'*'Then the Dependencies section of every issue whose answer differs from the graph'*'after those'*'of the rest'*)
+        pass "$label: the filed issues whose answer differs from the graph are edited before the rest" ;;
+    *) fail "$label: with two issues, an interruption could overrule one answer: $edits" ;;
+esac
+agree=$(one_line "$(sed -n '/^- \*\*Both are true\*\*/,/^- \*\*One of them/p' <<<"$filed" | sed '$d')")
+differ=$(one_line "$(sed -n '/^- \*\*One of them/,/^$/p' <<<"$filed")")
+filed=$(one_line "$filed")
+if ! has_text 'The graph holds when both of these are true' "$filed" ||
+    ! has_text 'It is newer than the outlines' "$filed" || ! has_text 'The filed issues agree with it' "$filed"; then
+    fail "$label: the graph isn't held to being newer and to agreeing with the filed issues"
+elif has_text 'set the `**Dependencies**` of those outlines to the graph' "$agree" &&
+    has_text 'Print a line for each' "$agree" && has_text 'outline corrected from' "$agree" &&
+    has_text 'none is filed again' "$agree"; then
+    pass "$label and agreeing with the graph: the outlines are corrected, and each correction is named"
+else
+    fail "$label and agreeing with the graph: the outlines aren't corrected and named: $agree"
+fi
+if has_text 'change nothing and stop' "$differ" && has_text 'Ask the author' "$differ" &&
+    has_text 'the blockers its outline, the graph and the filed issue have' "$differ"; then
+    pass "$label and differing from the graph: nothing changes, and the stop names the difference"
+else
+    fail "$label and differing from the graph: no stop that names the difference: $differ"
 fi
 
 echo ""

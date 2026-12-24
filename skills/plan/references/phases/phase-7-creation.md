@@ -45,7 +45,7 @@ Read the keys in `plan-<topic>` (`koto context get plan-<topic> <key>`):
 - `work/manifest.json` -- generated issue bodies (keys `work/issue_<id>_body.md`) and their names
 - `work/dependencies.md` -- dependency graph
 - `work/review.md` -- review approval
-- `work/added_work.md`, when it exists -- work the plan has to contain that its first cut missed
+- `work/added_work.md`, when it exists -- work the plan has to contain that its first cut missed, and edges and notes settled here
 
 ### Check that the Keys Agree
 
@@ -67,7 +67,48 @@ that fails:
 Remove in the order given, and `work/review.md` always last: while it exists, a resume
 comes back to this check, which finishes what is left. A key already gone counts as
 removed. Say which check failed and where the run goes back to. If issues of this plan
-are already filed, remove nothing: stop and report what doesn't agree.
+are already filed, remove nothing. When only the third check fails, and key
+`work/dependencies.md` exists, go to "When the issues are already filed" below.
+Otherwise stop and report what doesn't agree.
+
+**When the issues are already filed.** Phase 5 once left the outlines as Phase 3 wrote
+them, so a run from that time can have filed its issues and still have outlines that
+differ from the graph. For every outline that differs, read the filed issue
+(`gh issue view <number>`). Key `work/mapping.json` gives its number, and turns the
+numbers in its text back into the plan's ids. The graph holds when both of these are true:
+
+- **It is newer than the outlines.** Phase 5 writes the outlines first and the graph after
+  them, so the graph is the older one only when an edge was settled since: a row under
+  "Review Answers", or an `edge` row in key `work/added_work.md`, says something else
+  about the edge than the graph does.
+- **The filed issues agree with it.** The Dependencies section of each one names exactly
+  the blockers the graph has.
+
+Then take one of two ways:
+
+- **Both are true**: in one write to `work/decomposition.md`, set the `**Dependencies**` of
+  those outlines to the graph's blockers. Print a line for each, repeat the lines in the
+  7.7 report, and go on. The issues stay as they are, and none is filed again:
+
+  ```
+  Issue 3: outline corrected from "None" to "blocked by 2" (the plan's graph, and the filed issue)
+  ```
+- **One of them isn't, or `work/mapping.json` has no number for one of the issues**: change
+  nothing and stop, under `--auto` too. Name each issue with the blockers its outline, the
+  graph and the filed issue have, since the keys can't tell which of them holds. Ask the
+  author, and carry out the answer in this order, so that an interruption leaves a
+  difference this check finds again:
+  1. The filed issues, with `gh issue edit`. First the Downstream Dependencies section of
+     each blocker added or taken out. Then the Dependencies section of every issue whose
+     answer differs from the graph, and after those the Dependencies section of the rest.
+     When `work/mapping.json` is missing, ask for the numbers of the filed issues at the
+     stop, and store them under that key only now, after these edits.
+  2. Key `work/dependencies.md`, both columns, in one write.
+  3. The outlines, always last, in one write to `work/decomposition.md`. Correct a row
+     under "Review Answers" that says otherwise.
+
+  Then go on. File no issue a second time: create only those without a number in the
+  mapping, one by one with `create-issue.sh --map`, since the batch script files them all.
 
 Read `plan_version` from the decomposition artifact's YAML frontmatter first. When it is `v2`, skip "Resolve the Tracking Level first", "Filing approval" and the three mode sections, and go to [plan/v2 Step Plan](#planv2-step-plan), then the common steps. Otherwise (`v1`, or no `plan_version` field) read the `execution_mode` from the same frontmatter, then branch to the appropriate section below. Carry its `split_mode_source` (and, on a split, `split_rationale`) into the PLAN's frontmatter next to `execution_mode`: they are the record that lets a caller re-run `scripts/resolve-split-mode.sh` over the PLAN's split and compare.
 
@@ -178,7 +219,9 @@ which may write the bodies anew, and an entry still open in a body would go with
 Ask the author what each entry is, and wait for the answer. Under `--auto`, decide from
 the source document and the outlines, and record a decision block per entry in the run's
 decisions file. A run that ends before all of them are decided has changed nothing, and
-a resume comes back to this step. An entry is one of these:
+a resume comes back to this step. An entry that a row of key `work/added_work.md` marked
+`edge` or `outside the plan` already answers is decided: use the row and don't ask again.
+An entry is one of these:
 
 - **Not real**: the edge doesn't hold. In a step plan that includes work the step's own
   body already covers.
@@ -196,17 +239,26 @@ Then take the one case that fits the whole stop:
 - **There is missing work**: go to "Adding missing work" below, which settles the other
   entries too.
 - **There is none**:
-  1. In one write to `work/decomposition.md`, add each edge to an issue of the plan to the
-     outline of the issue that is blocked: this issue for a blocker, the dependent for a
-     dependent. Correct a row under "Review Answers" that says otherwise. Put a note on
+  1. In one write to key `work/added_work.md`, add a row for each edge to an issue of the
+     plan and each note on work outside it, unless it has one. A later loop-back to Phase 1
+     or 3 removes the outlines and the bodies, and Phase 3 cuts again from these rows. They
+     name no round, so they don't count toward the two rounds of missing work. End each
+     with the words of the entry it answers:
+
+     ```markdown
+     - Phase 7, edge: "Add the schema" blocks "Write the importer". Answers "the schema work".
+     - Phase 7, outside the plan: "vendor contract". Note for "Write the importer". Answers "the contract".
+     ```
+  2. In one write to `work/decomposition.md`, add each edge to the outline of the issue
+     that is blocked: this issue for a blocker, the dependent for a dependent. Correct a row under "Review Answers" that says otherwise. Put a note on
      work outside the plan into the outline's Goal.
-  2. In the body keys (`work/issue_<id>_body.md`), take out each entry that isn't real,
+  3. In the body keys (`work/issue_<id>_body.md`), take out each entry that isn't real,
      write the id of each issue that is meant, and move work outside the plan to
      `## Context`, or to the Goal when the PLAN carries outlines or steps, which have no
      Context. Read each key with `skill-session.sh get`, edit the copy, and store it with
      `skill-session.sh put`: this phase reads the bodies from the keys, so an edit to a
      copy alone would be lost, and the phase would stop on the same entry again.
-  3. When an edge was added, remove `work/dependencies.md` and then `work/review.md`, so
+  4. When an edge was added, remove `work/dependencies.md` and then `work/review.md`, so
      that Phases 5 and 6 run again with it. Otherwise run this phase again.
 
 **Adding missing work.** Keep this order, so that an interruption at any point loses
@@ -223,7 +275,8 @@ nothing:
    ```
 
    Write `Waits on` in place of `Blocks` for work that needs the issue first. The rows of
-   one stop are one round, one higher than the last `Phase 7` round.
+   one stop are one round, one higher than the last `Phase 7` round. Rows that name no
+   round aren't one.
 2. Remove `work/manifest.json`, every body key and `work/dependencies.md`.
 3. In one write to `work/decomposition.md`, carry out the rows. Every row of missing
    work that no outline covers, whatever its round, gets an outline, ahead of "Review
@@ -237,7 +290,8 @@ nothing:
    add no issue either, since it has one per roadmap item: widen the one that needs the
    work. When a row names no issue any more, choose the step, or the `Group`, by what
    the work is. Then the `edge` and `outside the plan` rows of the last round, if that
-   round's missing work was added just now: an edge goes into the outline of the blocked
+   round's missing work was added just now, and every such row without a round that the
+   outlines don't show yet: an edge goes into the outline of the blocked
    issue, with a "Review Answers" row that says otherwise corrected, and a note into the
    outline's Goal, which Phase 4 gives to the agent that writes the body.
 4. Remove `work/review.md`. The run goes on at Phase 4, and Phases 4 to 6 treat the new
@@ -905,7 +959,8 @@ failure -- a live session is what the next run resumes from.
 
 Summarize what was created. When "Set the Dependency Sections from the Graph"
 dropped anything, list its lines under a `### Dropped Dependencies` heading, in
-every mode:
+every mode. List the outlines corrected at "Check that the Keys Agree" the same way,
+under `### Corrected Outlines`:
 
 **multi-pr:**
 ```markdown
