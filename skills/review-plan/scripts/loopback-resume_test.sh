@@ -31,6 +31,27 @@
 #      phase rebuilding the plan under it
 #   7. review-plan Phase 6's opening says the loop-back sets the counter to
 #      the verdict's round, not that it increments it
+#   8. for every loop target, the loop-back removes no key that the target
+#      phase reads and doesn't write, and /plan's Resume Logic then enters
+#      that phase
+#
+# Check 8 takes its facts from the skills' text, so it relies on how they are
+# written, and fails rather than passes when it can't find one of these:
+#   - the loop targets: the "→ loop_target: N" lines of
+#     review-result-schema.md, each with a "### loop_target: N " section in
+#     phase-6-loop-back.md
+#   - the keys a loop-back removes: the first fenced block of that section, one
+#     key at the start of each line
+#   - the phase files: the "Read: `references/phases/phase-N-...`" lines of
+#     plan's SKILL.md
+#   - the keys a phase reads: every work/ key its file names. That counts a key
+#     named for any other reason too, so the check can only be too strict
+#   - the keys a phase writes: those the key table in plan's SKILL.md gives to
+#     "Phase N" and the phase file itself adds (koto context add, or ingest for
+#     the issue bodies). Both are needed, because a phase may also update a key
+#     that another phase writes
+#   - the phase a resume enters: the "if key work/... exists -> Resume at Phase
+#     N" rows of plan's Resume Logic, in order
 #
 # Usage (from the repository root, as check-skill.sh runs it):
 #   bash skills/review-plan/scripts/loopback-resume_test.sh
@@ -50,8 +71,9 @@ PLAN_REVIEW="skills/plan/references/phases/phase-6-review.md"
 PLAN_ANALYSIS="skills/plan/references/phases/phase-1-analysis.md"
 REVIEW_SKILL="skills/review-plan/SKILL.md"
 REVIEW_LOOPBACK="skills/review-plan/references/phases/phase-6-loop-back.md"
+REVIEW_SCHEMA="skills/review-plan/references/templates/review-result-schema.md"
 
-for f in "$PLAN_SKILL" "$PLAN_REVIEW" "$PLAN_ANALYSIS" "$REVIEW_SKILL" "$REVIEW_LOOPBACK"; do
+for f in "$PLAN_SKILL" "$PLAN_REVIEW" "$PLAN_ANALYSIS" "$REVIEW_SKILL" "$REVIEW_LOOPBACK" "$REVIEW_SCHEMA"; do
     if [ ! -f "$REPO_ROOT/$f" ]; then
         echo "ERROR: missing $REPO_ROOT/$f" >&2
         exit 2
@@ -233,6 +255,100 @@ if require_section "$label" "$text"; then
         pass "$label does not say the loop-back increments the counter"
     fi
 fi
+
+# --- 8. a loop-back leaves its target phase what it reads -------------------
+
+# plan_keys: the work/ keys named on stdin, one per line, every issue body key
+# written as work/issue_<id>_body.md.
+plan_keys() {
+    grep -oE 'work/[A-Za-z0-9_<>-]+\.(md|json)' |
+        sed 's#^work/issue_.*_body\.md$#work/issue_<id>_body.md#' | sort -u
+}
+
+# has_line <line> <text>: the text has exactly this line.
+has_line() {
+    grep -qxF -e "$1" <<<"$2"
+}
+
+# removed_keys <target>: the first fenced block of the target's section.
+removed_keys() {
+    section "$REPO_ROOT/$REVIEW_LOOPBACK" "^### loop_target: $1 " '^(##+ |---)' |
+        sed 's/^[0-9]*://' |
+        awk '/^```/ { if (on) exit; on = 1; next } on { print $1 }' | plan_keys
+}
+
+# written_keys <phase> <phase file>: the keys the key table gives the phase and
+# the phase file adds.
+written_keys() {
+    local key
+    while IFS= read -r key; do
+        if grep -qF "koto context add plan-<topic> $key" "$2" ||
+            { [ "$key" = 'work/issue_<id>_body.md' ] && grep -qF 'ingest plan-<topic> work ' "$2"; }; then
+            printf '%s\n' "$key"
+        fi
+    done <<<"$(sed -n "s/^$1 //p" <<<"$key_table")"
+}
+
+# "<phase> <key>" per key that Phases 1 to 5 write, from plan's key table
+key_table=$(sed -nE 's/^\| `(work\/[^`]+)` \| Phase ([1-5]) \|.*/\2 \1/p' "$REPO_ROOT/$PLAN_SKILL")
+# "<phase> <key>" per key row of plan's Resume Logic, in order
+resume_rows=$(section "$REPO_ROOT/$PLAN_SKILL" '^### Resume Logic' '^##+ ' |
+    sed -nE 's/^[0-9]+:if key (work\/[^ ]+) exists +-> Resume at Phase ([0-9]+).*/\2 \1/p')
+targets=$(sed -nE 's/^(el)?if .*→ loop_target: ([0-9]+)[[:space:]]*$/\2/p' "$REPO_ROOT/$REVIEW_SCHEMA" | sort -u)
+sections=$(sed -nE 's/^### loop_target: ([0-9]+) .*/\1/p' "$REPO_ROOT/$REVIEW_LOOPBACK" | sort -u)
+
+[ -n "$key_table" ] || fail "$PLAN_SKILL: no key table rows found"
+[ -n "$resume_rows" ] || fail "$PLAN_SKILL: no Resume Logic key rows found"
+[ -n "$targets" ] || fail "$REVIEW_SCHEMA: no loop targets found"
+if [ "$targets" != "$sections" ]; then
+    fail "loop targets differ: schema [$(tr '\n' ' ' <<<"$targets")], sections in $REVIEW_LOOPBACK [$(tr '\n' ' ' <<<"$sections")]"
+fi
+
+for target in $targets; do
+    label="loop_target $target"
+    phase_file=$(sed -nE "s#.*Read: \`(references/phases/phase-$target-[^\`]+)\`.*#\1#p" "$REPO_ROOT/$PLAN_SKILL")
+    if [ -z "$phase_file" ] || [ ! -f "$REPO_ROOT/skills/plan/$phase_file" ]; then
+        fail "$label: Phase $target's file not found ($PLAN_SKILL names '$phase_file')"
+        continue
+    fi
+    phase_file="$REPO_ROOT/skills/plan/$phase_file"
+    removed=$(removed_keys "$target")
+    named=$(plan_keys <"$phase_file")
+    written=$(written_keys "$target" "$phase_file")
+    [ -n "$removed" ] || fail "$label: found no keys the loop-back removes"
+    [ -n "$named" ] || fail "$label: found no keys Phase $target reads"
+    [ -n "$written" ] || fail "$label: found no keys Phase $target writes"
+    if [ -z "$removed" ] || [ -z "$named" ] || [ -z "$written" ]; then
+        continue
+    fi
+
+    missing=""
+    while IFS= read -r key; do
+        if has_line "$key" "$named" && ! has_line "$key" "$written"; then
+            missing="$missing $key"
+        fi
+    done <<<"$removed"
+    if [ -n "$missing" ]; then
+        fail "$label removes what Phase $target reads and doesn't write:$missing"
+    else
+        pass "$label leaves Phase $target every key it reads and doesn't write"
+    fi
+
+    # The plan under review holds every key in the table. The loop-back takes
+    # its list away, and the first row whose key is left decides.
+    entered=1
+    while read -r phase key; do
+        if grep -qE "^[1-5] $key\$" <<<"$key_table" && ! has_line "$key" "$removed"; then
+            entered=$phase
+            break
+        fi
+    done <<<"$resume_rows"
+    if [ "$entered" = "$target" ]; then
+        pass "$label: a resume enters Phase $target"
+    else
+        fail "$label: a resume enters Phase $entered, not Phase $target"
+    fi
+done
 
 echo ""
 echo "loopback-resume_test: $PASS_COUNT passed, $FAIL_COUNT failed"
