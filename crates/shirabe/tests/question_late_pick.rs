@@ -1,0 +1,393 @@
+//! `shirabe question answer` for a pick the owner made in an earlier turn of
+//! the same session, against the koto stand-in.
+//!
+//! The pick stands until the owner may have changed their mind: it is stored
+//! when they have typed nothing since, stored with a flag once the caller has
+//! read what they typed, and refused when the record leaves a doubt or a
+//! later prompt put the same question.
+//!
+//! The record is read where koto reads it, under the account's home, which
+//! `KOTO_TEST_ACCOUNT_HOME` points at a directory under the stand-in's root,
+//! so no test writes into the real `~/.claude/projects`.
+
+mod guard_records;
+mod question_support;
+
+use std::process::Output;
+
+use guard_records::{now_ms, queued_command, stamp};
+use question_support::{good, header, json, stored_of, Standin};
+use serde_json::{json, Value};
+
+const QUESTION: &str = "sid-solo/000000000001";
+const HID: &str = "shirabe-late-pick-test";
+const CALL: &str = "toolu_pick";
+const KEY: &str = "question/typed-since/solo/000000000001/toolu_pick-1.json";
+/// How long ago the pick was made: past the guard's patience, so a pick
+/// judged by when the retry runs would find nobody attending.
+const AGO_MS: i64 = 3 * 3600 * 1000;
+
+fn user(turn: &str, index: u64, id: &str, content: Value, labels: Value) -> Value {
+    let mut e = json!({
+        "type": "user", "isSidechain": false, "promptId": turn, "turnPromptId": turn,
+        "turnPosition": {"promptIndex": index, "turnIndex": index},
+        "timestamp": stamp(now_ms() - AGO_MS), "uuid": id,
+        "message": {"role": "user", "content": content},
+    });
+    for (k, v) in labels.as_object().unwrap() {
+        e[k] = v.clone();
+    }
+    e
+}
+
+fn typed(turn: &str, index: u64, id: &str, text: &str) -> Value {
+    user(
+        turn,
+        index,
+        id,
+        json!(text),
+        json!({"turnOrigin": "human", "origin": {"kind": "human"}, "promptSource": "typed"}),
+    )
+}
+
+fn notice(turn: &str, index: u64) -> Value {
+    user(
+        turn,
+        index,
+        &format!("notice-{turn}"),
+        json!("a background task finished"),
+        json!({"turnOrigin": "task_notification", "origin": {"kind": "task-notification"}, "promptSource": "system"}),
+    )
+}
+
+fn peer(turn: &str, index: u64) -> Value {
+    user(
+        turn,
+        index,
+        &format!("peer-{turn}"),
+        json!("a message from another session"),
+        json!({"turnOrigin": "peer", "origin": {"kind": "peer"}, "promptSource": "system"}),
+    )
+}
+
+/// A message typed while a turn was running.
+fn queued(id: &str, text: &str, origin: Value) -> Value {
+    let mut a = json!({"prompt": text});
+    if !origin.is_null() {
+        a["origin"] = origin;
+    }
+    let mut e: Value = serde_json::from_str(&queued_command(a, &stamp(now_ms() - AGO_MS))).unwrap();
+    e["uuid"] = json!(id);
+    e
+}
+
+fn ask(call: &str, identity: &str) -> Value {
+    json!({"type": "assistant", "isSidechain": false, "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": call, "name": "AskUserQuestion", "input": {"questions": [
+            {"header": header(identity), "question": "Which one?", "options": []}
+        ]}}
+    ]}})
+}
+
+fn picked(turn: &str, index: u64, call: &str) -> Value {
+    user(
+        turn,
+        index,
+        &format!("picked-{call}"),
+        json!([{"type": "tool_result", "tool_use_id": call, "content": "answered"}]),
+        json!({"toolUseResult": {"questions": [], "answers": {}}}),
+    )
+}
+
+/// The owner typed in turn P2 and picked an answer there; `after` follows.
+fn session(after: &[Value]) -> Standin {
+    let s = Standin::new();
+    s.serve("solo", "000000000001", &stored_of(&good()), "");
+    s.write(
+        "show-answer.json",
+        r#"{"v":1,"id":"000000000009","session":"manager","reading":"verified","decision":{"text":"Postgres"}}"#,
+    );
+    record(&s, after);
+    s
+}
+
+fn record(s: &Standin, after: &[Value]) {
+    let mut rows = vec![
+        typed("P1", 1, "m1", "start"),
+        typed("P2", 2, "m2", "what is pending?"),
+        ask(CALL, QUESTION),
+        picked("P2", 2, CALL),
+    ];
+    rows.extend_from_slice(after);
+    let dir = s.root.join("account/.claude/projects/late-pick");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(dir.join(format!("{HID}.jsonl")), text).unwrap();
+}
+
+fn answer(s: &Standin, attended: &str, more: &[&str]) -> Output {
+    let mut args = vec!["answer", QUESTION, "--in", "manager"];
+    args.extend(["--call", CALL, "--position", "1"]);
+    args.extend_from_slice(more);
+    s.cmd(&args)
+        .env("KOTO_TEST_ACCOUNT_HOME", s.root.join("account"))
+        .env("SHIRABE_PRE_ACTION_HOOK", "off")
+        .env("CLAUDE_CODE_SESSION_ATTENDED", attended)
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .output()
+        .unwrap()
+}
+
+fn answers(s: &Standin) -> Vec<String> {
+    s.log()
+        .into_iter()
+        .filter(|l| l.starts_with("decisions answer") && !l.contains("--help"))
+        .collect()
+}
+
+/// The command stored the pick: its output.
+#[track_caller]
+fn stored(s: &Standin, out: &Output) -> Value {
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "the pick was refused: {said}");
+    let calls = answers(s);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let prompt = format!("--prompt {HID}/{CALL}/1");
+    assert!(calls[0].contains(&prompt), "{calls:?}");
+    json(&out.stdout)
+}
+
+/// The command refused the pick and wrote nothing: its error.
+#[track_caller]
+fn refused(s: &Standin, out: &Output) -> Value {
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("refused"), "{e}");
+    assert_eq!(e["field"], json!("turn"), "{e}");
+    assert_eq!(e["identity"], json!(QUESTION), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    assert!(!s.data.join("context/manager").exists());
+    e
+}
+
+/// The ids in `typed_since`, each with whether it is new.
+fn listed(e: &Value) -> Vec<(String, bool)> {
+    e["typed_since"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no typed_since: {e}"))
+        .iter()
+        .map(|m| {
+            (
+                m["id"].as_str().unwrap().to_string(),
+                m["new"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn ids(want: &[(&str, bool)]) -> Vec<(String, bool)> {
+    want.iter().map(|(i, n)| (i.to_string(), *n)).collect()
+}
+
+/// tsukumogami/shirabe#2601: a turn the owner didn't start ended the pick's
+/// turn, and the command refused the pick for good.
+#[test]
+fn a_pick_is_stored_in_a_later_turn_the_owner_did_not_start() {
+    let s = session(&[notice("P3", 3), peer("P4", 4)]);
+    for attended in ["1", "0"] {
+        let _ = std::fs::remove_file(s.data.join("log"));
+        let out = stored(&s, &answer(&s, attended, &[]));
+        assert_eq!(out["reading"], json!("verified"), "{out}");
+        // Nothing was typed, so nothing is kept beside it.
+        assert!(out.get("typed_since_kept").is_none(), "{out}");
+        assert!(!answers(&s)[0].contains("--reason"));
+    }
+}
+
+#[test]
+fn what_the_owner_typed_since_is_printed_and_nothing_is_written() {
+    let s = session(&[
+        queued("m3", "while you work", json!({"kind": "human"})),
+        typed("P3", 3, "m4", "thanks"),
+    ]);
+    for attended in ["1", "0"] {
+        let e = refused(&s, &answer(&s, attended, &[]));
+        assert_eq!(listed(&e), ids(&[("m3", true), ("m4", true)]));
+        assert_eq!(e["typed_since"][0]["text"], json!("while you work"));
+        assert_eq!(e["typed_since"][1]["text"], json!("thanks"));
+        // Both ways on: the flag, and asking again.
+        let retry = format!("shirabe question answer {QUESTION} --in manager --call {CALL} --position 1 --unrelated-through m4");
+        assert_eq!(e["retry_command"], json!(retry), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains(&retry), "{msg}");
+        assert!(msg.contains("put the question to the owner again"), "{msg}");
+    }
+}
+
+#[test]
+fn a_message_typed_while_the_picks_own_turn_ran_counts() {
+    // It started no turn of its own; a notice ended the pick's turn.
+    let s = session(&[
+        queued("m3", "wait", json!({"kind": "human"})),
+        notice("P3", 3),
+    ]);
+    let e = refused(&s, &answer(&s, "1", &[]));
+    assert_eq!(listed(&e), ids(&[("m3", true)]));
+}
+
+#[test]
+fn the_flag_stores_the_pick_and_the_later_words_beside_it() {
+    let s = session(&[
+        typed("P3", 3, "m3", "thanks"),
+        typed("P4", 4, "m4", "run the tests"),
+    ]);
+    let out = stored(&s, &answer(&s, "1", &["--unrelated-through", "m4"]));
+    let kept = &out["typed_since_kept"];
+    assert_eq!(
+        kept,
+        &json!({"kept": true, "session": "manager", "key": KEY}),
+        "{out}"
+    );
+    let words = std::fs::read(s.data.join("context/manager").join(KEY)).unwrap();
+    let words: Value = serde_json::from_slice(&words).unwrap();
+    assert_eq!(words["identity"], json!(QUESTION));
+    assert_eq!(words["ids"], json!(["m3", "m4"]));
+    assert_eq!(words["messages"][0]["text"], json!("thanks"));
+    assert_eq!(words["messages"][1]["text"], json!("run the tests"));
+    // The answer names the messages. Their words are on no command line.
+    assert!(answers(&s)[0].contains("m3, m4"), "{:?}", answers(&s));
+    let lines = s.rawlog().join("\n");
+    assert!(!lines.contains("thanks") && !lines.contains("run the tests"));
+}
+
+#[test]
+fn the_flag_is_refused_again_when_more_was_typed() {
+    let s = session(&[typed("P3", 3, "m3", "thanks")]);
+    let e = refused(&s, &answer(&s, "1", &[]));
+    assert_eq!(listed(&e), ids(&[("m3", true)]));
+    record(
+        &s,
+        &[
+            typed("P3", 3, "m3", "thanks"),
+            typed("P4", 4, "m4", "use the other one"),
+        ],
+    );
+    let e = refused(&s, &answer(&s, "1", &["--unrelated-through", "m3"]));
+    assert_eq!(listed(&e), ids(&[("m3", false), ("m4", true)]));
+    assert_eq!(e["typed_since"][1]["text"], json!("use the other one"));
+    // An id that names none of them clears none of them.
+    let e = refused(&s, &answer(&s, "1", &["--unrelated-through", "other"]));
+    assert_eq!(listed(&e), ids(&[("m3", true), ("m4", true)]));
+}
+
+/// Refused with and without the flag, and nothing typed is printed.
+#[track_caller]
+fn doubtful(after: &[Value], says: &str, never: &str) {
+    let s = session(after);
+    for more in [&[][..], &["--unrelated-through", "m3"][..]] {
+        let out = answer(&s, "1", more);
+        let e = refused(&s, &out);
+        assert!(e["message"].as_str().unwrap().contains(says), "{e}");
+        assert!(e.get("typed_since").is_none(), "{e}");
+        assert!(e.get("retry_command").is_none(), "{e}");
+        for stream in [&out.stdout, &out.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains(never));
+        }
+    }
+}
+
+#[test]
+fn a_later_turn_nothing_says_who_started_is_refused_flag_or_not() {
+    let unlabelled = user("P3", 3, "m3", json!("SOMEONES-WORDS"), json!({}));
+    let says = "doesn't say who started a later turn";
+    doubtful(&[unlabelled], says, "SOMEONES-WORDS");
+    let sent = queued("m3", "SOMEONES-WORDS", Value::Null);
+    doubtful(&[sent, notice("P3", 3)], says, "SOMEONES-WORDS");
+}
+
+#[test]
+fn a_later_message_shaped_like_a_secret_is_refused_and_never_shown() {
+    let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
+    doubtful(
+        &[typed("P3", 3, "m3", &format!("use {key}"))],
+        "has the shape of a secret",
+        &key,
+    );
+}
+
+#[test]
+fn a_later_prompt_for_the_same_question_replaces_the_pick() {
+    // Whether or not it was answered.
+    let says = "a later prompt put sid-solo/000000000001 to the owner again";
+    let again = ask("toolu_again", QUESTION);
+    doubtful(&[notice("P3", 3), again.clone()], says, "typed_since");
+    doubtful(
+        &[notice("P3", 3), again, picked("P3", 3, "toolu_again")],
+        says,
+        "typed_since",
+    );
+}
+
+#[test]
+fn a_pick_in_a_prompt_for_another_question_is_not_typing() {
+    let s = session(&[
+        notice("P3", 3),
+        ask("toolu_other", "sid-solo/000000000002"),
+        picked("P3", 3, "toolu_other"),
+    ]);
+    stored(&s, &answer(&s, "1", &[]));
+}
+
+#[test]
+fn a_pick_made_with_nobody_there_is_refused_whoever_types_later() {
+    let s = session(&[]);
+    let dir = s.root.join("account/.claude/projects/late-pick");
+    let rows = [
+        notice("P1", 1),
+        notice("P2", 2),
+        ask(CALL, QUESTION),
+        picked("P2", 2, CALL),
+        typed("P3", 3, "m3", "thanks"),
+    ];
+    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(dir.join(format!("{HID}.jsonl")), text).unwrap();
+    let out = answer(&s, "0", &["--unrelated-through", "m3"]);
+    assert_eq!(out.status.code(), Some(9), "{out:?}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_pick_stays_stored_when_the_later_words_cant_be_kept() {
+    let s = session(&[typed("P3", 3, "m3", "thanks")]);
+    s.write("fail", "context add|no_space|the store is full\n");
+    let out = stored(&s, &answer(&s, "1", &["--unrelated-through", "m3"]));
+    let kept = &out["typed_since_kept"];
+    assert_eq!(kept["kept"], json!(false), "{out}");
+    let why = kept["message"].as_str().unwrap();
+    assert!(
+        why.contains("is recorded") && why.contains("the store is full"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_answer_that_cant_be_read_back_still_says_where_the_words_are() {
+    let s = session(&[typed("P3", 3, "m3", "thanks")]);
+    s.write("fail", "decisions show|broken|not now\n");
+    let out = answer(&s, "1", &["--unrelated-through", "m3"]);
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["typed_since_kept"]["kept"], json!(true), "{e}");
+}
+
+#[test]
+fn the_flag_goes_with_no_typed_or_relayed_answer() {
+    for other in [&["--typed", "--words"][..], &["--relayed", "--in", "m"]] {
+        let s = Standin::new();
+        let mut args = vec!["answer", QUESTION, "--unrelated-through", "m3"];
+        args.extend_from_slice(other);
+        s.cmd(&args).assert().code(2);
+        assert!(s.log().is_empty(), "{:?}", s.log());
+    }
+}
