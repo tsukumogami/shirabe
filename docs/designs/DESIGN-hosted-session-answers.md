@@ -117,8 +117,9 @@ statement off it, so it never counts as a reply.
 - A message from another session, a wake-up, a background notice, a hook's text or
   a subagent's text never counts, whatever it carries.
 - Text that isn't an answer is never recorded as one.
-- Sessions no program hosts behave as now, except that a question that ended without
-  an answer is no longer recorded there either.
+- Sessions no program hosts behave as now, with two exceptions: a question that ended
+  without an answer is no longer recorded there either, and an answer kept earlier is
+  no longer relayed once its record is gone.
 - Each repository releases alone. No step may record what is refused both today and
   in the finished feature.
 - This prevents mistakes. It doesn't try to prove who typed, or stop a program that
@@ -350,15 +351,17 @@ reader of the same labels, answers another need and stays as it is.
 - `person_can_answer`, which `question render` and `question answer` share with the
   guard, reads the same variable. A question the guard lets open is then one whose
   answer is recorded. The check that the call sits in the latest turn stays, and a
-  call whose turn can't be read is refused even when the variable matches.
+  call with no turn id in the record is refused even when the variable matches. A
+  turn with a label the tools don't accept, such as a composed first message's `sdk`,
+  has an id and isn't refused for it.
 - `question answer`: reads the card's result before it hands koto the card. A card
   with no result, a denied card, an unanswered question, or one with a source other
   than `user_temporary` is refused with its own message, nothing is kept, and the
   question stays open. A typed reply afterwards can then be recorded. These tests come
   first, so an error result is never kept.
-- A result with no `permissionDecision` is kept as today only where today's rule
-  would have allowed the question. Where only the variable allowed it, nothing is
-  kept, since nothing says a person answered. No answer is ever kept without text.
+- A result with no `permissionDecision` is kept as today, unless the variable matches:
+  then nothing is kept, since nothing says a person answered. No answer is ever kept
+  without text.
 - Answers an older shirabe kept go through the same tests, against the record of the
   session they came from. One that fails is dropped. One whose record is gone or
   can't be read is neither relayed nor deleted: the command says so, it no longer
@@ -423,7 +426,7 @@ Used only if M1 shows that `origin` is lost and M2 that `uuid` is kept.
 | | `1` or unset | Typed replies need no exception. The variable is still needed after a background notice. The exception does no harm. |
 | M4 answer label | `accept` and `user_temporary` | As described. |
 | | Another source | Refused, as now, and the question stays open until both tools' lists gain that exact value. |
-| | No `permissionDecision` | koto refuses it, shirabe keeps nothing, and the question stays open. Step 4 waits, since answers on the card wouldn't count. A host can record an option pick with `--program` meanwhile. |
+| | No `permissionDecision` | koto refuses it, shirabe keeps nothing where the variable matches, and the question stays open. Step 4 waits, since answers on the card wouldn't count. A host can record an option pick with `--program` meanwhile. |
 | A message sent mid-turn | Not measured | A host that follows this design sends it without `origin`, so it never counts as a reply. The SDK reference doesn't say this, so another host may state such a message. koto's other checks are then the only guard. |
 
 ## Implementation Approach

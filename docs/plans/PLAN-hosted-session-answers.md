@@ -34,7 +34,9 @@ and the `uuid` sent on a message, and which labels it gets. The result picks a r
 the design's table "What each result changes". If `origin` is lost, steps 1 to 3 build
 the fallback record instead of the field, in the same order. If it is kept with
 `turnOrigin: sdk`, steps 1 and 2 accept that pair as well. If `origin` and `uuid` are
-both lost, only the answers on a card are built.
+both lost, only the answers on a card are built. If a later turn has no
+`turnPosition` past the first, steps 1 and 2 also find the opening turn by its place in
+the record.
 
 ## Decomposition Strategy
 
@@ -101,20 +103,22 @@ is kept from a card that ended without an answer.
   the verdict it gives today in each of those turns. A stated later message allows
   asking without the variable, as a typed one does.
 - [ ] `shirabe question answer` records a pick and a typed text from a card in such a
-  session, and a stated typed reply with or without the variable.
+  session, in a first turn whose message isn't stated and in one a notice started too.
+  It records a stated typed reply with or without the variable.
 - [ ] Every message row of step 1's tests gets the same verdict from shirabe as from
   koto.
 - [ ] After a denied card, a marked one, one with this question left out, one a
-  program answered, or one with no result in the record, `question answer` keeps
+  program answered, or one with no result in the record (even when the variable matches), `question answer` keeps
   nothing, says the question is still open, and a typed reply that follows is recorded.
-- [ ] A result with text and no `permissionDecision` is still kept where the guard
-  would allow the question today, and isn't where only the variable allows it.
+- [ ] A result with text and no `permissionDecision` is kept as before when the
+  variable doesn't match, and isn't when it does.
 - [ ] An answer an older version kept from such a card, or whose record can't be read,
   no longer blocks its question and can't be relayed.
 - [ ] `question adopt` accepts a stated later message in a session that reads as
   unattended, and refuses the same message without the statement.
 - [ ] Existing tests for sessions no program hosts pass unchanged, apart from cards
-  that ended without an answer.
+  that ended without an answer. A test that expects a pick to be kept may need its
+  record to gain the card's result.
 - [ ] A stated message that niwa's ledger would claim after a resume still counts as
   the person's.
 - [ ] The guide for hosts and the question procedure tell a reader what to send, when
@@ -130,7 +134,7 @@ still open and `shirabe question pending` still lists it.
 
 **Dependencies**: Step 1
 
-**Files**: `crates/shirabe/src/question_guard.rs`, `crates/shirabe/src/question/session.rs`, `crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/kept.rs`, `crates/shirabe/src/question/answer.rs`, `references/question-procedure.md`, `skills/work-on/SKILL.md`, `skills/pending/SKILL.md`, `README.md`, `docs/guides/`
+**Files**: `crates/shirabe/src/question_guard.rs`, `crates/shirabe/src/question/session.rs`, `crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/kept.rs`, `crates/shirabe/src/question/answer.rs`, `crates/shirabe/src/question/koto.rs`, `references/question-procedure.md`, `skills/work-on/SKILL.md`, `skills/pending/SKILL.md`, `README.md`, `docs/guides/`
 
 ### Step 3: a reply typed in bunki's window counts as the person's
 
