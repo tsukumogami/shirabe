@@ -213,11 +213,13 @@ opener_from() {
 line() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
 
 
-# ---- the discipline, roadmap and both-scopes suites ----------------------------------------
+# ---- helpers for the four suites -----------------------------------------------------------
 #
-# has_line, day and the readers of a brief serve all of them. drun is for a
-# discipline scope, whose successor has --discipline <name> --host <owner/repo>
-# from coord-log.sh run-facts, with --role after the four tokens.
+# No suite calls all of these, so before changing one, search the
+# successor-handover*_engine_test.sh files for the suites that call it, and
+# this file for the helpers that do. drun is for a discipline scope, whose
+# successor has --discipline <name> --host <owner/repo> from coord-log.sh
+# run-facts, with --role after the four tokens.
 
 has_line() { if grep -Fq -- "$3" <<< "$2"; then ok "$1"; else bad "$1" "missing [$3] in [$2]"; fi; }
 day() { jq -rn --argjson n "$1" 'now + ($n * 86400) | strftime("%Y-%m-%d")'; }
@@ -315,4 +317,4 @@ end_window() {
         && (cd "$T/work" && bash "$PS/state-stored-set.sh" --session "$1" --rotation "$T/rot.json" > /dev/null 2> "$T/w.err")
 }
 # entries_with <text>: how many of the run's entries hold <text>.
-entries_with() { (cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list 2>/dev/null) | jq --arg t "$1" '[.[] | select(.text | contains($t))] | length'; }
+entries_with() { (cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list) | jq --arg t "$1" '[.[] | select(.text | contains($t))] | length'; }

@@ -31,6 +31,9 @@ unset SHIRABE_BIN
 # sets them for its own run must not reach these cases, which set them where
 # they test them.
 unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS
+# An author who shares a machine may export CHECK_SKILL_JOBS; the cases where
+# the host decides need it unset, and the others set their own.
+unset CHECK_SKILL_JOBS
 # A suite that skips itself fails under a non-empty CI; a case that wants CI
 # names it.
 unset CI
@@ -564,6 +567,17 @@ expect "a host whose figures can't be read runs the floor" 0 \
     "check-skill: up to 4 at once (processors: unknown, MiB of memory: unknown)"
 CHECK_SKILL_JOBS=3 run_check
 expect "CHECK_SKILL_JOBS wins over the host" 0 "check-skill: up to 3 at once (CHECK_SKILL_JOBS)"
+
+# An exported CHECK_SKILL_JOBS must not reach this suite's cases. This runs the
+# lines above SCRIPT_DIR, the ones that clear the environment, with it exported.
+preamble=$(sed '/^SCRIPT_DIR=/,$d' "$SCRIPT_DIR/check-skill_test.sh")
+left=$(CHECK_SKILL_JOBS=7 "$BASH_BIN" -c "$preamble
+echo \"jobs=\${CHECK_SKILL_JOBS-unset}\"" "$SCRIPT_DIR/check-skill_test.sh" 2>&1)
+if [ "$left" = "jobs=unset" ]; then
+    pass "an exported CHECK_SKILL_JOBS doesn't reach the suite's cases"
+else
+    fail "an exported CHECK_SKILL_JOBS doesn't reach the suite's cases: got [$left]"
+fi
 
 # Each suite's verdict and time print as it ends, not when its turn in the
 # glob's order comes.
