@@ -124,7 +124,7 @@ retrieve `correction_hint` values for affected issues.
 
 ### loop_target: 5 (re-enter at Phase 5 — Dependencies)
 
-Remove what Phase 5 writes:
+Remove Phase 5's own output:
 
 ```
 work/dependencies.md

@@ -44,8 +44,9 @@
 #     key at the start of each line
 #   - the phase files: the "Read: `references/phases/phase-N-...`" lines of
 #     plan's SKILL.md
-#   - the keys a phase reads: every work/ key its file names. That counts a key
-#     named for any other reason too, so the check can only be too strict
+#   - the keys a phase reads: every work/<name>.md or .json its file names,
+#     whatever the reason. A key the phase reads only through another file or a
+#     script isn't seen, so name each key in the phase file
 #   - the keys a phase writes: those the key table in plan's SKILL.md gives to
 #     "Phase N" and the phase file itself adds (koto context add, or ingest for
 #     the issue bodies). Both are needed, because a phase may also update a key
