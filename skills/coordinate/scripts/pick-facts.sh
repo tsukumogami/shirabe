@@ -341,6 +341,7 @@ lib_parked "$T/holdings.json" "$T/counted.json" "$T/rec.json.identity" || lib_di
 # identity from now on (lib_parked's <out>.store), so the next read pairs it
 # by dispatch id rather than by a topic a sibling may share. A write that
 # fails is said on stderr and changes nothing this visit reports.
+[ ! -s "$T/counted.json.store" ] || reading the-writes-about-holdings
 while IFS= read -r line; do
     [ -n "$line" ] || continue
     w=$(printf '%s' "$line" | jq -r '.worker')
@@ -421,6 +422,7 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
             | jq -ce 'select(type == "array" and all(.[]; type == "object"))' > "$T/told.json" 2> /dev/null; then
         echo '[]' > "$T/told.json"
     fi
+    reading the-writes-about-holdings
     while IFS= read -r line; do
         w=$(printf '%s' "$line" | jq -r '.worker')
         vd=$(printf '%s' "$line" | jq -r '.refresh.verdict')
@@ -437,6 +439,7 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
                 reading the-entries
                 bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --list > "$T/entries.json" 2> /dev/null || echo null > "$T/entries.json"
                 HAVE_ENTRIES=1
+                reading the-writes-about-holdings
             fi
             # By the unit and the pull request, whichever worker held it then.
             if jq -e --arg x " (unit $unit): Pull request $old merged on GitHub outside the run; " \
@@ -843,7 +846,7 @@ if [ "$VERDICT" = pick ] && [ "$SCOPE" = roadmap ]; then
 fi
 jq -c -L "$HERE" 'include "pick-slice"; pick_slice' "$T/pick.json" > "$T/pick_slice.json" || lib_die2 "jq failed"
 if [ "$NO_SEAL" != 1 ] && [ -n "$SESSION" ]; then
-    reading the-stored-slice
+    reading the-writes-of-the-facts
     "$KOTO" context get "$SESSION" coord/pick_slice.json < /dev/null 2> /dev/null | cmp -s - "$T/pick_slice.json" \
         || "$KOTO" context add "$SESSION" coord/pick_slice.json --from-file "$T/pick_slice.json" >/dev/null \
         || lib_die2 "koto context add coord/pick_slice.json failed"

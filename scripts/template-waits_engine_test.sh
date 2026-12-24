@@ -100,13 +100,14 @@ wait_in_effect() {
 
 # tick <session> [<evidence file>]: one `koto next`, its JSON in $T/out, its
 # stderr in $T/err (koto warns there about an unresolved wait target), its
-# exit status in TICK_RC.
+# exit status in TICK_RC. It ticks on while /coordinate's pick_facts runs in the
+# background, since the walk asks where a tick leads.
 TICK_RC=0
 tick() {
     if [ $# -gt 1 ]; then
-        koto next "$1" --no-cleanup --with-data "@$2" >"$T/out" 2>"$T/err"
+        (ktg_settle_background; koto next "$1" --no-cleanup --with-data "@$2") >"$T/out" 2>"$T/err"
     else
-        koto next "$1" --no-cleanup >"$T/out" 2>"$T/err"
+        (ktg_settle_background; koto next "$1" --no-cleanup) >"$T/out" 2>"$T/err"
     fi
     TICK_RC=$?
 }

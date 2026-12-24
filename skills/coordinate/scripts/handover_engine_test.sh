@@ -131,7 +131,8 @@ done
 WS_A=$(host_ws a)
 
 ON=a
-tick() { host_on "$ON" koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"; }
+# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; host_on "$ON" koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 run() { # run <script> <args...>: a coordinate script on session $S, on host $ON
     local s=$1; shift

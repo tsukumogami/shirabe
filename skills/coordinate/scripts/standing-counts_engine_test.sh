@@ -177,7 +177,8 @@ report() {
 stop() { bad "$1" "${2-}"; done_tests standing-counts-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
-tick() { local s=$1; shift; (cd "$WD" && koto next "$s" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { local s=$1; shift; (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$s" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }

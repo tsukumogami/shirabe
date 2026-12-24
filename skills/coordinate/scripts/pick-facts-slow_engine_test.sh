@@ -98,18 +98,18 @@ if empty_run stuckpick; then
         case "$(why)" in *"unknown, not nothing"*"Tick again with nothing submitted"*) ok "2: run $n: the answer says what to do next" ;;
             *) bad "2: run $n: the answer says what to do next" "$(why)" ;; esac
     done
-    eq "2: the three stopped runs count, the last at the part it was in" "3 pick-facts: reading the-stored-slice" \
+    eq "2: the three stopped runs count, the last at the part it was in" "3 pick-facts: reading the-writes-of-the-facts" \
         "$(runs | jq -r '"\(.failed) \(.stderr | split("\n") | map(select(startswith("pick-facts: reading"))) | last)"')"
     eq "2: they changed nothing in the record" "$BEFORE" "$(record)"
     : > "$T/write.calls"
     settle
     eq "2: the next tick leaves pick_facts for the state that says so" pick_unread "$(state)"
     eq "2: writing nothing" 0 "$(wc -l < "$T/write.calls" | tr -d ' ')"
-    eq "2: its verdict is not nothing-free" "pick-unread 3 the-stored-slice" "$(sealed)"
+    eq "2: its verdict is not nothing-free" "pick-unread 3 the-writes-of-the-facts" "$(sealed)"
     # One sentence: what happened, and what the coordinator does next.
     SAYS=$(printf '%s' "$OUT" | jq -r '.directive' | tr '\n' ' ' | sed 's/  */ /g')
     for want in "Three reads of what pick needs ended badly" "unknown and nothing was picked" "submit \`go: wait\`" \
-        "tick \`resume\` to read again" "pick-unread 3 the-stored-slice"; do
+        "tick \`resume\` to read again" "pick-unread 3 the-writes-of-the-facts"; do
         case "$SAYS" in *"$want"*) ok "2: the directive says: $want" ;; *) bad "2: the directive says: $want" "$SAYS" ;; esac
     done
     raw --with-data '{"go":"wait"}'
