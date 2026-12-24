@@ -1318,29 +1318,21 @@ each only when it matches its pattern in dispatch-common.sh; a launch with no
 `Dispatched session` line is reported and keeps no harness id. When the same
 worker moves to a new leg (a re-leg, a re-leg after an import, a re-brief, an
 execution sent), the new
-key gets both ids copied from the old one, or, under `--releg --live`, from
-the identity kept beside the holding, since a leg opened by hand has no key; a
-dispatch to a new worker writes that worker's own. Neither id goes into the
-brief, the holding's row or the record document, and no niwa caller key, nor a
-hash of one, is ever written to a leg key.
+key gets both ids copied from the old one; a dispatch to a new worker writes
+that worker's own. Neither id goes into the brief, the holding's row or the
+record document, and no niwa caller key, nor a hash of one, is ever written to a leg key.
 
-`replaced_id` marks a leg that came after a superseded one. Plain `--releg`
-gives the replacement of a superseded leg no identity, but the holding still
-keeps the replaced session's id, so the new key holds that id as
-`replaced_id`, and every later leg of the holding takes it over. While it
-equals the id the holding keeps, `--releg --live` refuses the leg with exit 9,
-since it would write that id into a new key and the replaced session's result
-would be confirmed. A leg key that can't be read counts as marked. A new
-dispatch or a handover changes the id the holding keeps, which ends the mark.
+A leg is trusted only through the identity in its own key. The key of a leg
+that replaced a superseded session's holds none, nor does that of a leg opened
+by hand, and the identity kept beside the holding never stands in for it, since
+it may still be the superseded session's. `--releg --live` refuses such a leg
+with exit 9.
 
 `wait_leg` compares them with koto's stamps on the leg before a promoted
 result lands (`leg-origin.sh`, shirabe#2682): `promoted_by`, and on a leg the
 worker attached itself `bound_by`, must carry the kept `harness_id`, and koto
 must not mark a different driver. A confirmed result goes to `take_report`.
-For a leg opened by hand, whose key has no `harness_id` and no `templates`, the
-id kept beside the holding stands in, while that holding is `dispatched` on the
-same leg. A key `dispatch-worker.sh` wrote without an id stays unchecked.
-A result that is unchecked, not confirmed, or unreadable goes
+One that is unchecked (the key kept no id), not confirmed, or unreadable goes
 to `origin_hold`, which writes the context key `origin_hold` (`{topic,
 request, leg, status, reason, phrase, answer}`, once per leg) and one record
 entry naming the topic and the phrase, "not confirmed as the delegate's" or

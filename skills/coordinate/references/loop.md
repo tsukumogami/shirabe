@@ -1016,9 +1016,7 @@ A parent whose nested coordinator was superseded by a session nobody
 dispatched sees the leg `superseded` (koto's `bound_superseded`, which every
 koto at shirabe's floor reports): `--releg` closes the request with the
 rationale `superseded` and opens a new leg whose key holds no identity, so its
-result waits for the owner at `origin_hold`. `--releg --live` refuses that leg
-and every later one, until a new dispatch: finish with the replaced session on
-the leg it has, or dispatch a new worker. A new dispatch that `continues`
+result waits for the owner at `origin_hold`. A new dispatch that `continues`
 a stranded holding closes that holding's open leg the same way before its
 own leg opens, so a result the stranded worker promotes later never passes
 the wait.
@@ -1028,7 +1026,7 @@ still open: a setting its run was opened with is wrong and can't be changed,
 say. Put its brief input in context as `brief_input.json`, with the holding's
 topic and unit, and run `dispatch-worker.sh --session <run> --releg --live`. It
 closes the open leg, opens a new one whose key keeps the worker's identity from
-the holding, and prints `brief=`, `leg=` and `session=`; message that session
+the old leg's, and prints `brief=`, `leg=` and `session=`; message that session
 the brief. The order is the new leg first, then the old
 run: don't have the worker cancel its run before the brief reaches it. The brief
 has it cancel the old run and only then start the new one, since some skills
@@ -1042,10 +1040,14 @@ stopped part way. This covers a fresh run of the holding's own unit only, not a
 follow-up on another issue: `--releg --live` refuses a brief input that names
 another unit than the holding's.
 
-Don't open a leg by hand with `koto request create`. Its key keeps no identity,
-so its result is confirmed only when the holding is `dispatched` on that leg
-and keeps the worker's identity. Otherwise it reads "origin unchecked" and
-waits for the owner at `origin_hold`.
+A result is confirmed only against the identity in its leg's own key, never
+against the holding's. So don't open a leg by hand with `koto request create`:
+its key keeps no identity, and its result always reads "origin unchecked" and
+waits for the owner at `origin_hold`. No command changes that once the worker is
+on such a leg, and `--releg --live` refuses it, as it does a leg that replaced a
+superseded session's and any leg while the holding keeps no identity to check
+the key's against. Run `--releg --live` while the worker is still on the leg
+its dispatch opened.
 
 Message each worker you hold whose brief carries a context-size line that
 size lines in their briefs no longer apply: it compacts in place and hands
