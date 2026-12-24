@@ -582,11 +582,18 @@ elif has_text 'set the `**Dependencies**` of those outlines to the graph' "$agre
 else
     fail "$label and agreeing with the graph: the outlines aren't corrected and named: $agree"
 fi
-if has_text 'change nothing and stop' "$differ" && has_text 'Ask the author' "$differ" &&
+if has_text 'change nothing and stop' "$differ" && has_text 'ask the author' "$differ" &&
     has_text 'the blockers its outline, the graph and the filed issue have' "$differ"; then
     pass "$label and differing from the graph: nothing changes, and the stop names the difference"
 else
     fail "$label and differing from the graph: no stop that names the difference: $differ"
+fi
+if has_text 'Under `--auto` nobody is there to answer, so end the run with that message' "$differ" &&
+    has_text 'start `/plan` again without `--auto` and answer' "$differ" &&
+    has_text 'correct the Dependencies sections of the named filed issues' "$differ"; then
+    pass "$label and differing from the graph: an unattended run ends, and says how it goes on"
+else
+    fail "$label and differing from the graph: an unattended run could wait for an answer: $differ"
 fi
 
 echo ""

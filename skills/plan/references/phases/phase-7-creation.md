@@ -95,9 +95,13 @@ Then take one of two ways:
   ```
 - **One of them isn't, or `work/mapping.json` has no number for one of the issues**: change
   nothing and stop, under `--auto` too. Name each issue with the blockers its outline, the
-  graph and the filed issue have, since the keys can't tell which of them holds. Ask the
-  author, and carry out the answer in this order, so that an interruption leaves a
-  difference this check finds again:
+  graph and the filed issue have, since the keys can't tell which of them holds. Under
+  `--auto` nobody is there to answer, so end the run with that message. Say in it how the
+  run goes on: start `/plan` again without `--auto` and answer. When the graph is right and
+  newer than the outlines, and every number is known, it's enough to correct the Dependencies
+  sections of the named filed issues to the graph's blockers: the next start then corrects
+  the outlines itself. Otherwise ask the author, and carry out the answer in this order, so
+  that an interruption leaves a difference this check finds again:
   1. The filed issues, with `gh issue edit`. First the Downstream Dependencies section of
      each blocker added or taken out. Then the Dependencies section of every issue whose
      answer differs from the graph, and after those the Dependencies section of the rest.
