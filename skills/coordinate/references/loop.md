@@ -1053,6 +1053,11 @@ whose run ends at that moment sees `leg_abandoned` on its last tick, its result
 didn't arrive, and the brief tells it to run again and report on the new leg,
 on the same branch and pull request.
 
+Run it from `wait`. If you ran it at `wait_leg` on the old leg, the run goes
+on to `leg_spent`, since that leg is closed. The leg is already replaced, so
+once the worker has its brief submit `move: replaced` with its `topic` there:
+don't run `--releg` again, and don't surface it.
+
 Exit 9 means no leg was replaced, and the message says why; when a result is on
 the old leg, go back to the wait and read it. After exit 2 or 8, run the same
 command again once: it finishes a run that stopped part way. If the same message
