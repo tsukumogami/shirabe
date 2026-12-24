@@ -6201,7 +6201,8 @@ route is recorded.
 On entry koto runs `verification-route.sh --record`, which writes the koto key
 `hosted_of_record`: this head, when the route was taken, the reason from
 `hosted_route_reason` (cleaned of control characters and backticks and capped in
-length), and one part per timed-out check naming the hosted jobs the merge-base's
+length), and one part per timed-out check, or check skipped after an attempt that ran
+it without passing, naming the hosted jobs the merge-base's
 verification map declares for its row, with no run ids yet. A check that passed
 locally stays local and isn't in the record. The `hosted_record_valid` gate then
 runs `verification-route.sh --check-record`:

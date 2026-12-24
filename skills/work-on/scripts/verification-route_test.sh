@@ -17,7 +17,8 @@
 #   - koto: a stand-in on PATH over $KOTO_STUB_STORE/<session>/<key>
 #     (context add, get, exists, remove), `session list` printing
 #     $KOTO_STUB_STORE/sessions.json; KOTO_STUB_FAIL=<subcommand> makes that
-#     subcommand exit 7.
+#     subcommand exit 7, and KOTO_STUB_BOUND=<session> with KOTO_STUB_BOUND_DIR
+#     refuses that session (exit 2) from any other directory.
 #   - gh: a stand-in on PATH over $FAKE_GH: `pr view` prints pr.json,
 #     `pr edit --body-file` stores the body (edited-body) and sets it in
 #     pr.json, `pr ready` clears isDraft, `api <path>` prints
@@ -63,6 +64,10 @@ cat > "$WORKDIR/bin/koto" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$KOTO_STUB_STORE/calls"
 [ -n "${KOTO_STUB_FAIL-}" ] && [ "${2-}" = "$KOTO_STUB_FAIL" ] && exit 7
+if [ -n "${KOTO_STUB_BOUND-}" ] && [ "${3-}" = "$KOTO_STUB_BOUND" ] && [ "$(pwd -P)" != "$KOTO_STUB_BOUND_DIR" ]; then
+    echo '{"error":"session_bound_elsewhere"}'
+    exit 2
+fi
 case "$1 ${2-}" in
     "context add")
         mkdir -p "$(dirname "$KOTO_STUB_STORE/$3/$4")"
@@ -1170,6 +1175,28 @@ printf 'not json\n' >> "$KOTO_STUB_STORE/s-held/verification_attempts"
 route --check-record --session s-held
 expect "--check-record: a ledger that doesn't parse (1)" 1 "the earlier attempts can't be read"
 archived s-held "[$UNIT_FAIL, $PLAN_OK]"
+
+# A coordinated node's child answers koto only in the node's worktree, and
+# /execute reads the node's record from its own checkout with no --child-dir.
+git worktree add -q --detach "$WORKDIR/nodewt" HEAD
+NODEWT=$(cd "$WORKDIR/nodewt" && pwd -P)
+export KOTO_STUB_BOUND=c-bound KOTO_STUB_BOUND_DIR="$NODEWT"
+bound_case() {
+    put_result c-bound "$2"
+    archived c-bound ${3+"$3"}
+    KOTO_STUB_BOUND="" route --record --session c-bound --reason "$REASON"
+    route --collect --session p-bound --key run/hosted/nb --head "$HELD_SHA" --base main \
+        --work-tree "$NODEWT" --child-dir "$NODEWT" --child c-bound
+    expect "--collect in the node's worktree: $1: 0" 0
+    route --check-record --session p-bound --key run/hosted/nb --head "$HELD_SHA"
+    expect "--check-record from another checkout: $1: 0" 0
+}
+bound_case "a child that also skipped a check" "[$UNIT_TO, $(cmd_rec plain skipped-no-signoff '{"exit_status": null}')]"
+bound_case "a child with a held skip" "[$UNIT_SKIP, $PLAN_OK]" "[$UNIT_FAIL, $PLAN_OK]"
+git worktree remove --force "$NODEWT"
+route --check-record --session p-bound --key run/hosted/nb --head "$HELD_SHA"
+expect "--check-record once the node's worktree is gone: refused, never read as clean (1)" 1 "the earlier attempts can't be read"
+unset KOTO_STUB_BOUND KOTO_STUB_BOUND_DIR
 
 n=0
 for p in "$LWF" scripts/run-suites.sh scripts/lib/suite-run.sh scripts/lib/suite-slice.sh scripts/lib/suite-skip.sh \

@@ -3688,6 +3688,15 @@ done
 edited "$COV_FAILED"' | .commands |= map(if .id == "other" then .outcome = "odd" else . end)'
 verdict s-skh
 expect_rc "an unknown outcome beside a failed check" 1
+edited "$COV_FAILED"' | .status = "supervisor-error"'
+verdict s-skh
+expect_rc "a stopped supervisor whose result holds a failure" 2
+err_has "a stopped supervisor whose result holds a failure" "Don't move it aside"
+err_lacks "a stopped supervisor whose result holds a failure" "move that file aside and tick"
+edited '.status = "supervisor-error"'
+verdict s-skh
+expect_rc "a stopped supervisor whose result holds none" 2
+err_has "a stopped supervisor whose result holds none" "move that file aside and tick"
 cp "$WORKDIR/skh.json" "$(result_of s-skh)"
 
 echo "--- the way out: the held check's row declares a hosted job"

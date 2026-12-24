@@ -90,8 +90,9 @@
 # nothing about the change, so it is not a verdict: reading it as a failure
 # would end the run at a failure terminal over a killed process, with no moment
 # to decide otherwise. The gate holds on it instead, records nothing, and says
-# how to go on: move the result aside and tick to run the suite again, or
-# submit `verification_status: blocked` to stop. The launcher keeps the result
+# how to go on: move the result aside and tick to run the suite again (unless
+# it already holds a command that failed or timed out, which moving it would
+# leave no record of), or submit `verification_status: blocked` to stop. The launcher keeps the result
 # on disk until then, so a held tick never starts a new suite by itself.
 #
 # A `removal-running` result is held the same way, and for the same reason:
@@ -153,7 +154,7 @@
 # `block` are timeouts and the hosted-of-record route is open, which is why
 # the route's open check runs before anything is recorded. A pass and exits 3
 # and 4 (a timed-out check with the route closed included) never read it, so a
-# koto failure can't change them. A failed read holds the gate (exit 2) before anything is
+# koto failure can't change them, unless the result skipped a check (below). A failed read holds the gate (exit 2) before anything is
 # recorded; a missing key is an empty ledger and lists no earlier attempt. A
 # result with a skipped check reads it too, whatever its route, through
 # verification-route.sh's vr_held; a failed read there leaves the script unsure,
@@ -433,6 +434,14 @@ jq -e --arg schema "$RESULT_SCHEMA" '.schema == $schema and (.commands | type) =
 
 # A stopped supervisor is no verdict (see the header): hold, record nothing.
 if [ "$(jq -r .status "$RESULT")" = supervisor-error ]; then
+    if jq -e 'any(.commands[]?; type == "object"
+            and (.outcome == "failed" or .timed_out == true or ((.exit_status // 0) != 0)))' "$RESULT" >/dev/null; then
+        undecided "the verification run for $HEAD_SHA stopped before every command ran" \
+            "($(jq -r '.commands | length' "$RESULT") finished), and a command that finished failed or timed out." \
+            "The result is $RESULT. Don't move it aside: that leaves no record of the command, and a later attempt" \
+            "that skips it would pass. The ways out are a real fix, committed as a new head, or" \
+            "verification_status: blocked with the reason in detail."
+    fi
     undecided "the verification run for $HEAD_SHA stopped before every command ran" \
         "($(jq -r '.commands | length' "$RESULT") finished), so there is no verdict to route on." \
         "The result is $RESULT. To run the suite again, move that file aside and tick;" \
@@ -578,7 +587,7 @@ cv_route() {
 # A result whose only block-stage causes are timeouts and held skips holds at
 # 5 exactly when the route is open, so the open check runs here, before the
 # record, and the ranking reuses its answer: a timed-out check with the route
-# closed (exit 4) never reads the ledger.
+# closed (exit 4) reads no ledger here (vr_held has, if a check was skipped).
 CV_ROUTE=""
 if [ "$CV_FAIL" -eq 0 ] && [ "$CV_OUT" -eq 0 ] && [ $((CV_TIME + CV_SKIP)) -gt 0 ]; then
     cv_route "$CV_TIME"

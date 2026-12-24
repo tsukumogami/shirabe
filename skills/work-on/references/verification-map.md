@@ -972,7 +972,7 @@ left commands unstarted; a diff from the merge-base that touches a path under `.
 helper either runs (read from the merge-base's copies, so a helper the diff adds and edits
 still closes it), this map, or `skills/work-on/scripts/verification-hosted-coverage_test.sh`;
 and a `check-skill.tsv` edited other than by added rows. When a recorded check's row is
-`signoff_only`, its hosted job runs a suite list, so the route is also closed by a diff that
+`signoff_only` or its id is a coverage unit, its hosted job runs a suite list, so the route is also closed by a diff that
 touches that list, the suite runner (`scripts/run-suites.sh` and the libraries it runs the
 list with), `scripts/ci/entry-floor.list`, `scripts/ci/declared-skips.tsv`, or a script that
 decides whether a hosted job may skip a signed-off unit (`scripts/signoff-decide.sh`,

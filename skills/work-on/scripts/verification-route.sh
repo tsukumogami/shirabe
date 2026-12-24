@@ -107,7 +107,8 @@
 # worktree; --collect stores it in the key as work_tree, and a later read of
 # the key uses it when no --work-tree is given); --child-dir <dir> runs the
 # children's koto reads there (a coordinated node's worktree, where its work
-# items' sessions were opened). --read --dry-run decides as --read does and
+# items' sessions were opened), and without it a read of the key uses its
+# work_tree for them too. --read --dry-run decides as --read does and
 # writes nothing (no key, no body edit, no failure_reason). --ready
 # --absent-ok answers 0 when there is no key. --mark-ready --absent-ok --pr
 # <url>, with no key, runs `gh pr ready <url>` when no child (as --collect
@@ -169,7 +170,9 @@ scripts/check-skill.sh
 skills/work-on/scripts/verification-hosted-coverage_test.sh'
 # The same for a check that is a coverage unit: its hosted job runs a suite
 # list and may skip an entry signed off locally, so what runs the list, the
-# list, and what reads the sign-offs decide too.
+# list, and what reads the sign-offs decide too. Written by hand: a library
+# one of these scripts starts to source, or a second suite list a map row
+# names, is added here.
 VR_CLOSING_UNITS='scripts/run-suites.sh
 scripts/lib/suite-run.sh
 scripts/lib/suite-slice.sh
@@ -208,7 +211,7 @@ vr_root() {
 }
 
 # vr_child_koto <koto arguments>...: a koto call for a child's session, run
-# in --child-dir when one was given.
+# in --child-dir, or the record's work_tree (vr_key_read), when there is one.
 vr_child_koto() {
     if [ -n "$VR_CHILD_DIR" ]; then
         (CDPATH='' cd -- "$VR_CHILD_DIR" && exec koto "$@")
@@ -428,13 +431,17 @@ EOF
 # skips it works them out (vr_held), and a history that can't be read and an
 # outcome this script doesn't know are causes. check-verification.sh passes the
 # held skips, and holds on both of those itself (exit 2), so here they don't
-# close the route for it.
+# close the route for it. A caller that reads VR_HELD afterwards (vr_cmd_record)
+# leaves the sixth argument out: only then does this call set it.
+# The known outcomes are listed here, in vr_validate_record, in
+# verification-eligibility.sh (VE_KIND_JQ) and in check-verification.sh's
+# ranking. Each refuses one it doesn't know, so a new outcome goes in all four.
 vr_open_check() {
-    local head=$2 mb=$3 result=$4 root="" inv=null runf facts checks dirty c units=0 held="[]" known=false
+    local head=$2 mb=$3 result=$4 root="" inv=null runf facts checks dirty c units=0 held="[]" caller_holds=false
     VR_CAUSES=""
     if [ $# -ge 6 ]; then
         held=$6
-        known=true
+        caller_holds=true
     elif [ -f "$result" ]; then
         if vr_held "$1" "$result"; then held=$VR_HELD
         else vr_cause "the earlier attempts can't be read: $VR_HELD_WHY"; fi
@@ -449,7 +456,7 @@ vr_open_check() {
             inv=$(jq '.invocations | length' "$runf") || inv=null
         fi
         if facts=$(jq -r --arg schema "$VR_RESULT_SCHEMA" --arg head "$head" --arg mb "$mb" --argjson inv "$inv" --argjson held "$held" \
-                --argjson known "$known" '
+                --argjson caller_holds "$caller_holds" '
             def tout: .outcome == "timed-out-limit" or .outcome == "timed-out-inside";
             if type != "object" or .schema != $schema or (.commands | type) != "array" then
                 "the result is not a \($schema) object"
@@ -467,7 +474,7 @@ vr_open_check() {
                 (.commands[] | select(.runaway == true) | "command \(.check // .id) grew past its max_procs"),
                 (.commands[] | select(.outcome == "failed" and .not_started != true and .runaway != true)
                  | "check \(.check // .id) failed"),
-                (.commands[] | select($known | not) | select((.outcome | type) == "string")
+                (.commands[] | select($caller_holds | not) | select((.outcome | type) == "string")
                  | select(.outcome as $o | ["passed", "failed", "carried", "timed-out-limit", "timed-out-inside",
                                             "skipped-no-signoff"] | index([$o]) | not)
                  | "check \(.check // .id) has an outcome this script does not know"),
@@ -946,7 +953,6 @@ vr_signed_off() {
     [ -n "$unit" ] || return 0
     if [ -z "$VR_STATUSES" ]; then
         max=$(vr_max_pages)
-        body="[]"
         while :; do
             if [ "$page" -gt "$max" ]; then
                 VR_STATUSES=""
@@ -983,11 +989,16 @@ vr_key_read() {
         *) vr_say "koto context exists $1 $VR_KEY exited $rc"; return 2 ;;
     esac
     VR_REC=$(koto context get "$1" "$VR_KEY") || { vr_say "could not read the $VR_KEY key of $1"; VR_REC=""; return 2; }
-    # A node's record names the worktree its git reads ran in; it is used
-    # when this call names none and the directory is still there.
-    if [ -z "$VR_WT" ]; then
+    # A node's record names the worktree its git reads ran in, which is also
+    # where its children's sessions were opened, and koto may answer them
+    # nowhere else. Each is used when this call names none and the directory is
+    # still there: /execute reads a node's record from its own checkout.
+    if [ -z "$VR_WT" ] || [ -z "$VR_CHILD_DIR" ]; then
         wt=$(jq -r 'if type == "object" and (.work_tree | type) == "string" then .work_tree else "" end' <<<"$VR_REC") || wt=""
-        [ -n "$wt" ] && [ -d "$wt" ] && VR_WT=$wt
+        if [ -n "$wt" ] && [ -d "$wt" ]; then
+            [ -n "$VR_WT" ] || VR_WT=$wt
+            [ -n "$VR_CHILD_DIR" ] || VR_CHILD_DIR=$wt
+        fi
     fi
     return 0
 }
@@ -1699,6 +1710,8 @@ vr_main() {
         vr_say "--parent-read needs --pr, the shared or node pull request"
         return 2
     fi
+    # --open needs koto only for a result that skipped a check, and vr_held
+    # closes the route when it can't be run.
     tools="git jq"
     [ "$mode" = --open ] || tools="$tools koto"
     case "$mode" in
