@@ -14,6 +14,7 @@
 #   teardown-waiting.sh note --session <s> --instance <n> [--topic <t>]
 #                            [--out-of-time <word>]
 #       niwa didn't reach the instance: start its clock, or keep it running.
+#       Without --topic, `clear --topic` (a retired row) can't find the entry.
 #   teardown-waiting.sh clear --session <s> (--instance <n> | --topic <t>)
 #       It was checked, is gone, or its row was retired: drop its entry.
 #       Nothing is written when there is none.

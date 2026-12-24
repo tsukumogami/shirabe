@@ -199,8 +199,9 @@ instance still counts as could-not-check.
 How long an instance has waited is measured, not counted: `teardown-waiting.sh` keeps the time of the first unreached
 answer in `coord/teardown_waiting.json`, and an answer that reaches the instance, one saying it is gone, or the retiring
 of its unit drops it. An unreadable answer leaves it running. After 24 hours the progress view and the reconcile report
-name the instance, as a notice that points at no cleanup. A run that takes over keeps the time. If a write is lost, the
-24 hours start again and nothing else changes.
+name the instance, as a notice that points at no cleanup. A run that takes over keeps the time. If the
+write that starts the time is lost, the next unreached answer starts it and nothing else changes. If the drop at
+retiring fails, the coordinator says so and the notice stays until someone clears it.
 
 A defect is written once per unit and cause: the entry carries a stable key of unit and niwa's reason, and a later pass
 that finds the same defect already recorded appends nothing and does not re-ask a unit whose defect row stands unless

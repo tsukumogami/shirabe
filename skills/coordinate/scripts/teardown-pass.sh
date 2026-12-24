@@ -1083,8 +1083,9 @@ cleanup_ask() {
     fi
     case $ARC in
         0) unchecked_reset ;;
-        # Could-not-check, not yet a third in a row: the unit is left live and
-        # asked again on a later pass, so it has an exit of its own (5).
+        # Could-not-check, not yet a third in a row, or an instance niwa didn't
+        # reach or found already gone, however many times: the unit is left live
+        # and asked again on a later pass, so it has an exit of its own (5).
         11) incomplete_as 5 incomplete "${ASKLINE:-niwa could not check the instance}" ;;
         10 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;
         *) incomplete "the ask could not run (status $ARC): $(tail -n 1 "$T/ask.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)" ;;
