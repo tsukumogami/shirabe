@@ -13,6 +13,11 @@
 # digest was changed. Last, it records a brief stopgap as a finding's only
 # change and runs close --product --dry-run on it.
 #
+# A worker answers to two names, its session name and its workflow session's,
+# and the ask's ref may hash either: the cases in between check an account by
+# both, from a workflow session, from an anchor and from another worker, and
+# with no session name recorded.
+#
 # Nothing reaches the caller's koto store or a real GitHub repository: the
 # koto test guard moves HOME and clears every KOTO_* variable and
 # CLAUDE_CODE_SESSION_ID before koto runs, and gh is the stub from
@@ -169,6 +174,150 @@ case "$rc $out" in
     "3 mark=unchecked "*) ok "check: mark=unchecked, exit 3, for a session this host can't read" ;;
     *) bad "check: expected mark=unchecked" "rc=$rc $out" ;;
 esac
+
+# ---- a worker known by two names: its session name and its workflow session ------
+#
+# The ask's ref may be the hash of either. The worker's session name comes from
+# its own job entry, so each case writes one: a state.json with the session's id
+# and name.
+
+WORKER=harness-worker
+cat >"$T/unit.md" <<'EOF'
+---
+name: unit
+version: "1.0"
+initial_state: work
+states:
+  work:
+    accepts:
+      step:
+        type: string
+        required: false
+  done:
+    terminal: true
+---
+
+## work
+
+Do the work.
+
+## done
+
+Done.
+EOF
+
+# job <dir> <session id> <name>: a job entry.
+job() {
+    mkdir -p "$T/$1" || exit 2
+    jq -n --arg s "$2" --arg n "$3" '{sessionId: $s, name: $n}' >"$T/$1/state.json"
+}
+
+# checked_with <block> <ref>: the mark the asking session gives the block.
+checked_with() { as "$ASKER" "$SCRIPT" check --session "$S_ASK" --block "$1" --ref "$2" 2>&1; }
+
+expect_mark() {
+    case "$3" in "$2"*) ok "$1" ;; *) bad "$1" "expected $2; got $3" ;; esac
+}
+REFUSED_REF="mark=refused ref the account's session isn't the one the ask went to"
+NO_NAME="misbehavior.sh: no session name is recorded with this account"
+
+# The worker's anchor holds one live workflow session, issue_7, and its session
+# name is worker-one: the name the finding was opened with.
+S_WORK=$(anchor_of "$WORKER")
+as "$WORKER" env KOTO_ANCHOR="$S_WORK" koto init issue_7 --template "$T/unit.md" >"$T/init.out" 2>&1 \
+    || bad "setup: the worker's workflow session" "$(cat "$T/init.out")"
+job job-worker "$WORKER" worker-one
+REF_NAME=$(mbt_hash16 worker-one)
+as "$WORKER" env CLAUDE_JOB_DIR="$T/job-worker" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
+    --slots "$T/slots.json" >"$T/two.txt" 2>"$T/two.err"
+grep -qx 'session=issue_7' "$T/two.txt" && ok "answer: with no --in, records in the worker's workflow session" \
+    || bad "answer: the worker's workflow session" "$(cat "$T/two.txt" "$T/two.err")"
+[ ! -s "$T/two.err" ] && ok "answer: says nothing on stderr when the session name is recorded" \
+    || bad "answer: stderr with a session name" "$(cat "$T/two.err")"
+expect_mark "check: a ref from the worker's session name is checked on its workflow session's account" \
+    "mark=checked" "$(checked_with "$T/two.txt" "$REF_NAME")"
+expect_mark "check: a ref from the workflow session is checked too" \
+    "mark=checked" "$(checked_with "$T/two.txt" "$(mbt_hash16 issue_7)")"
+expect_mark "check: a ref from neither name is refused" \
+    "$REFUSED_REF" "$(checked_with "$T/two.txt" "$(mbt_hash16 worker-two)")"
+if grep -q "worker-one\|$REF_NAME" "$T/two.txt"; then
+    bad "answer: the block holds the session name or its hash" "$(cat "$T/two.txt")"
+else
+    ok "answer: the block holds neither the session name nor its hash"
+fi
+
+# The hash typed into the block around the recorded account changes nothing.
+sed "s/^id=.*/&\\
+name=$REF_NAME/" "$T/block.txt" >"$T/typed.txt"
+expect_mark "check: a name typed into the block is refused as malformed" \
+    "mark=refused malformed block" "$(checked_with "$T/typed.txt" "$REF_NAME")"
+
+# Both names the same.
+job job-same "$WORKER" issue_7
+as "$WORKER" env CLAUDE_JOB_DIR="$T/job-same" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
+    --slots "$T/slots.json" >"$T/same.txt" 2>&1
+expect_mark "check: a worker whose two names are the same is checked" \
+    "mark=checked" "$(checked_with "$T/same.txt" "$(mbt_hash16 issue_7)")"
+
+# From the anchor, for a session that drives no workflow.
+job job-anchor "$ANSWERER" worker-three
+as "$ANSWERER" env CLAUDE_JOB_DIR="$T/job-anchor" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
+    --slots "$T/slots.json" >"$T/anchor.txt" 2>&1
+grep -qx "session=$S_ANS" "$T/anchor.txt" && ok "answer: a session with no workflow records in its anchor" \
+    || bad "answer: from the anchor" "$(cat "$T/anchor.txt")"
+expect_mark "check: an account from the anchor is checked by the session name" \
+    "mark=checked" "$(checked_with "$T/anchor.txt" "$(mbt_hash16 worker-three)")"
+expect_mark "check: an account from the anchor is checked by the anchor's name" \
+    "mark=checked" "$(checked_with "$T/anchor.txt" "$REF_ANS")"
+
+# Another worker answers an ask that went to worker-one: from its own session,
+# and into worker-one's workflow session.
+job job-other "$OTHER" worker-two
+as "$OTHER" env CLAUDE_JOB_DIR="$T/job-other" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
+    --slots "$T/slots.json" >"$T/another.txt" 2>&1
+expect_mark "check: another worker's account is refused with the ref reason" \
+    "$REFUSED_REF" "$(checked_with "$T/another.txt" "$REF_NAME")"
+as "$OTHER" env CLAUDE_JOB_DIR="$T/job-other" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
+    --slots "$T/slots.json" --in issue_7 >"$T/into.txt" 2>&1
+expect_mark "check: another worker's account in worker-one's workflow session is refused by worker-one's name" \
+    "$REFUSED_REF" "$(checked_with "$T/into.txt" "$REF_NAME")"
+
+# No session name to record: no job entry, and a job entry of another session.
+# answer says so, and the marks are those of an account recorded without one.
+as "$WORKER" env -u CLAUDE_JOB_DIR "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
+    --slots "$T/slots.json" >"$T/nojob.txt" 2>"$T/nojob.err"
+job job-stale harness-before-resume worker-one
+as "$WORKER" env CLAUDE_JOB_DIR="$T/job-stale" "$SCRIPT" answer --finding "$FID" --ask "$ASK" \
+    --slots "$T/slots.json" >"$T/stale.txt" 2>"$T/stale.err"
+for c in nojob stale; do
+    if [ "$(wc -l <"$T/$c.err" | tr -d ' ')" = 1 ] && grep -qF "$NO_NAME" "$T/$c.err"; then
+        ok "answer: $c: one stderr line says no session name is recorded"
+    else
+        bad "answer: $c: the stderr line" "$(cat "$T/$c.err")"
+    fi
+    expect_mark "check: $c: a ref from the session name is refused" "$REFUSED_REF" "$(checked_with "$T/$c.txt" "$REF_NAME")"
+    expect_mark "check: $c: a ref from the workflow session is checked" "mark=checked" \
+        "$(checked_with "$T/$c.txt" "$(mbt_hash16 issue_7)")"
+done
+
+# Evidence that isn't exactly one well-formed session name counts as none.
+# evidence_case <what> <evidence...>: record the account in the worker's
+# workflow session with that evidence, and check it against both names.
+evidence_case() {
+    local what=$1 id e
+    shift
+    sed -n 's/^account=//p' "$T/two.txt" | tr -d '\n' >"$T/ev.json"
+    set -- $(for e in "$@"; do printf -- '--evidence %s ' "$e"; done)
+    id=$(as "$WORKER" koto decisions record issue_7 --kind judgment --outcome settled --by session \
+        --subject "what=source account $FID" "$@" --reason "$(cat "$T/ev.json")" | jq -r '.id // empty')
+    sed "s/^id=.*/id=$id/" "$T/two.txt" >"$T/ev.txt"
+    expect_mark "check: $what: a ref from the session name is refused" "$REFUSED_REF" "$(checked_with "$T/ev.txt" "$REF_NAME")"
+    expect_mark "check: $what: a ref from the workflow session is checked" "mark=checked" \
+        "$(checked_with "$T/ev.txt" "$(mbt_hash16 issue_7)")"
+}
+evidence_case "evidence with no session name" "context:notes.md"
+evidence_case "a malformed session name" "session-name:${REF_NAME}00"
+evidence_case "two session names" "session-name:$REF_NAME" "session-name:$(mbt_hash16 worker-two)"
 
 # ---- a self-ask: the asking session may answer itself ---------------------------
 
