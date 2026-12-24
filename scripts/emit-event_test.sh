@@ -586,6 +586,8 @@ rm -f "$SINK" "$KOTO_CALLED"
 ( export KOTO_STUB_MODE=hang; run "$AFTER" event --scope unit-cost --kind session_opened --koto-dir "$T" unit.koto_session=issue_7 ) &
 wait $!
 [ -e "$KOTO_CALLED" ] && bad "with no sender koto is never read" || ok "with no sender koto is never read"
+# The sender is back, so only the date gate can keep koto from being read.
+new_home
 rm -f "$KOTO_CALLED"
 ( export KOTO_STUB_MODE=hang; run $((CUT - 1)) event --scope unit-cost --kind session_opened --koto-dir "$T" unit.koto_session=issue_7 )
 [ -e "$KOTO_CALLED" ] && bad "before the cutoff koto is never read" || ok "before the cutoff koto is never read"

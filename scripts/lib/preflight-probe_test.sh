@@ -487,7 +487,7 @@ while [ "$I" -lt 4 ]; do
 done
 LEFT=$(own_sleeps "$WATCHDOG_SECS" | grep -c .)
 assert_eq "preflight_probe_leaves_no_sleep: the probes were usable" "ok" "$PREFLIGHT_PROBE_OUTCOME"
-assert_eq "preflight_probe_leaves_no_sleep: the watchdogs ran this run's own sleep" "$OWN_SLEEP" "$PREFLIGHT_PROBE_SLEEP"
+assert_eq "preflight_probe_leaves_no_sleep: the probes kept this run's own sleep for their watchdogs" "$OWN_SLEEP" "$PREFLIGHT_PROBE_SLEEP"
 if [ "$LEFT" -eq 0 ]; then
     pass "preflight_probe_leaves_no_sleep: four bounded probes left no watchdog sleep running"
 else
