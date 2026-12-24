@@ -1117,6 +1117,46 @@ if [ "$RC" -eq 0 ] && did closed; then
 else
     fail "push failures, cleared next pass (rc=$RC): $OUT"
 fi
+keep open
+pass_over
+if [ "$RC" -eq 0 ] && did closed && did commented && grep -qF "No entry is left. Closing" "$CASE/commented"; then
+    pass "push failures: an issue reopened with no entry left is closed again with a comment saying why"
+else
+    fail "push failures, reopened (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 first failure
+job 101 second failure
+pass_over
+keep
+push 102 6 7 success
+job 102 first success
+pass_over
+if [ "$RC" -eq 0 ] && did commented && none created closed && [ "$(entries patched)" = 1 ] \
+    && [ "$(entries commented)" = 1 ] && grep -qE '`first` passed on commit .*runs/102/job/1021\)' "$CASE/commented"; then
+    pass "push failures: with nothing new, an entry that comes off is commented with its link, and the other stays"
+else
+    fail "push failures, one of two cleared (rc=$RC): $OUT"
+fi
+
+fresh
+push 102 6 7 failure
+job 102 suite failure
+pass_over
+keep
+push 101 9 7 failure
+job 101 suite failure
+push 103 3 7 success
+job 103 suite success
+pass_over
+if [ "$RC" -eq 0 ] && did closed && grep -qF "[failed](https://github.com/owner/repo/actions/runs/101/job/" "$CASE/commented" \
+    && grep -qE '`suite` passed on commit .*runs/103/job/' "$CASE/commented"; then
+    pass "push failures: an older commit's late failure is commented beside the newer pass that closes the issue"
+else
+    fail "push failures, late and already passed (rc=$RC): $OUT"
+fi
 
 fresh
 push 101 9 7 failure

@@ -267,7 +267,7 @@ clear_passed() {
 }
 
 push_failures() {
-    local since conclusion run key wid number new_count
+    local since conclusion run key wid number new_count left
     since=$(jq -n -r --argjson s $((NOW - PUSH_HOURS * 3600)) '$s | todate')
     : >"$T/ended"
     for conclusion in failure cancelled; do
@@ -384,11 +384,14 @@ push_failures() {
     fi
     # The comment first: if the update after it fails, the next pass comments
     # again, where the other order would lose the notification.
-    if [ "$new_count" -gt 0 ] || [ -s "$T/cleared" ]; then
+    # An issue someone reopened has no entry to clear, and still gets a comment
+    # that says why it closes.
+    left=$(jq '.open | length' "$T/after")
+    if [ "$new_count" -gt 0 ] || [ -s "$T/cleared" ] || [ "$left" -eq 0 ]; then
         gh api -X POST "repos/$R/issues/$number/comments" -F body=@"$T/comment" >/dev/null \
             || fail "could not comment on #$number"
     fi
-    if [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
+    if [ "$left" -eq 0 ]; then
         gh api -X PATCH "repos/$R/issues/$number" -F body=@"$T/body" -f state=closed -f state_reason=completed >/dev/null \
             || fail "could not close #$number"
         echo "Closed #$number."
