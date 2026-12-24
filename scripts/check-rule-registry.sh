@@ -207,8 +207,11 @@ repo_git() {
 # entry out, never pass one rule-registry.sh would refuse, so it takes the
 # plainest form alone: one JSON document of objects, an id used once, no field
 # it doesn't know, string anchors with no control character, a path with no
-# symlink anywhere in it. The awk finds a range as rule-registry.sh's range()
-# does. Whatever goes wrong in here clears nothing.
+# symlink anywhere in it. No field but the last may be empty: `read` would take
+# the next one in its place. The awk finds a range as rule-registry.sh's range()
+# does. It is here and not in rule-registry.sh because only this check looks up
+# every entry; hooks and skills run that script for one id at a time. Whatever
+# goes wrong in here clears nothing.
 clear_plain() {
     local id p first last rest dir
     jq -s -r --arg shape "$ID_SHAPE" '
@@ -223,7 +226,7 @@ clear_plain() {
               "withhold"] == [])
         | .id as $id | .text
         | select(type == "object" and keys - ["first","last","path"] == [])
-        | select((.path | plain) and (.first | plain and . != ""))
+        | select((.path | plain and . != "") and (.first | plain and . != ""))
         | select((has("last") | not) or (.last | plain))
         | [$id, .path, .first, .last // ""] | join("\t")' "$REG" > "$TMP/plain" 2>/dev/null || return 0
     : > "$TMP/plain-specs"

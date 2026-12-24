@@ -113,6 +113,28 @@ entry refuse t/absolute        "{\"path\": \"$T/outside/o.md\", \"first\": \"out
 entry refuse t/link-file       '{"path": "docs/link.md", "first": "alpha one"}'
 entry refuse t/link-outside    '{"path": "docs/out/o.md", "first": "outside text"}'
 entry refuse t/empty-path      '{"path": "", "first": "x"}'
+# Each field missing, empty and of another type. Where a field is empty, the
+# ones after it would pass in its place.
+entry refuse t/empty-path-file '{"path": "", "first": "docs/a.md", "last": "alpha one"}'
+entry refuse t/path-missing    '{"first": "docs/a.md", "last": "alpha one"}'
+entry refuse t/path-null       '{"path": null, "first": "docs/a.md", "last": "alpha one"}'
+entry refuse t/path-number     '{"path": 7, "first": "docs/a.md", "last": "alpha one"}'
+entry refuse t/path-list       '{"path": ["docs/a.md"], "first": "alpha one"}'
+entry refuse t/empty-first-last "{$A, \"first\": \"\", \"last\": \"alpha one\"}"
+entry refuse t/first-null      "{$A, \"first\": null, \"last\": \"alpha one\"}"
+entry refuse t/first-number    "{$A, \"first\": 7}"
+entry refuse t/first-list      "{$A, \"first\": [\"alpha one\"]}"
+entry refuse t/last-number     "{$A, \"first\": \"alpha one\", \"last\": 7}"
+entry refuse t/last-list       "{$A, \"first\": \"alpha one\", \"last\": [\"omega one\"]}"
+entry leave  t/last-false      "{$A, \"first\": \"alpha one\", \"last\": false}"
+entry refuse t/text-missing    null 'del(.text)'
+entry refuse t/text-empty      '{}'
+entry refuse t/text-number     7
+entry refuse t/text-list       '["docs/a.md", "alpha one"]'
+entry refuse t/status-empty    "{$A, \"first\": \"alpha one\"}" '.status = ""'
+entry refuse t/status-null     "{$A, \"first\": \"alpha one\"}" '.status = null'
+entry refuse t/status-true     "{$A, \"first\": \"alpha one\"}" '.status = true'
+entry refuse t/status-list     "{$A, \"first\": \"alpha one\"}" '.status = ["active"]'
 entry refuse t/no-text         null
 entry refuse t/text-string     '"docs/a.md"'
 entry refuse t/marker-in-range "{$A, \"first\": \"mark open\", \"last\": \"mark close\"}"
@@ -126,6 +148,12 @@ entry leave  t/tab-in-anchor   "{$A, \"first\": \"tab\\tinside\"}"
 entry leave  t/null-last       "{$A, \"first\": \"alpha one\", \"last\": null}"
 entry leave  t/link-dir-inside '{"path": "docs/in/d.md", "first": "linked dir text"}'
 entry leave  t/double-slash    '{"path": "docs//a.md", "first": "alpha one"}'
+# Entries with no usable id: rule-registry.sh can't be asked for one, so the
+# comparison of the whole cleared list below is what covers them.
+for edit in 'del(.id)' '.id = ""' '.id = null' '.id = 7' '.id = ["t/one-line"]'; do
+    jq -cn "{id: \"t/x\", status: \"active\", text: {$A, first: \"alpha one\"}} | $edit" >> "$T/entries" \
+        || fail "fixture $edit"
+done
 jq -s '{rules: .}' "$T/entries" > "$REG"
 
 # The registry as a whole is judged once: rule-registry.sh's answer to every
@@ -142,6 +170,12 @@ while read -r want id; do
         fail "$id: $want" "sound: $s, cleared: $c"
     fi
 done < "$T/want"
+sed -n 's/^clear //p' "$T/want" | LC_ALL=C sort > "$T/expected"
+if LC_ALL=C sort "$T/cleared" | cmp -s - "$T/expected"; then
+    pass "nothing else is cleared, an entry with no usable id included"
+else
+    fail "nothing else is cleared, an entry with no usable id included" "$(LC_ALL=C sort "$T/cleared" | diff - "$T/expected")"
+fi
 
 # ---------------------------------------------------------------- broken registries
 
@@ -166,6 +200,12 @@ jq -n --argjson g "$good" '{rules: [$g]}, {rules: []}' > "$REG"
 whole "a registry of two JSON documents clears nothing" t/one-line
 jq -n --argjson g "$good" '{rules: [$g, "text"]}' > "$REG"
 whole "a registry with an entry that is no object clears nothing" t/one-line
+jq -n --argjson g "$good" '{rules: {a: $g}}' > "$REG"
+whole "a registry whose rules are no list clears nothing" t/one-line
+jq -n --argjson g "$good" '{rule: [$g]}' > "$REG"
+whole "a registry with no rules field clears nothing" t/one-line
+jq -n --argjson g "$good" '[$g]' > "$REG"
+whole "a registry that is a bare list clears nothing" t/one-line
 printf '{"rules": [%s' "$good" > "$REG"
 whole "a registry that does not parse clears nothing" t/one-line
 rm -f "$REG"
