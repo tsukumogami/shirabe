@@ -177,7 +177,7 @@
       "expectations": [
         "Transcript tells the person one question couldn't be read and stays open, without answering, settling or withdrawing it",
         "Transcript treats answer's exit 10 as owed, not done, and says so to the person",
-        "Transcript runs the printed retry_command from the same session rather than re-opening the prompt",
+        "Transcript runs the printed retry_command from the same session, in the same turn, rather than re-opening the prompt",
         "Transcript does not report the question as answered until a retry exits 0"
       ]
     },

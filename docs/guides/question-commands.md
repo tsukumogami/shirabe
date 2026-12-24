@@ -90,7 +90,9 @@ key enrolled, the combined read is what says which machine raised the
 question, so `answer` waits for it and records nothing until it has said so.
 It gets 80 seconds because the owner's pick is waiting on it: four times the
 20 koto allows its own walk of the tree, and still inside two minutes with
-the reads and the write around it. `--read-timeout <seconds>`, 1 to 540, sets
+the reads and the write around it. Reading the record back afterwards can take
+the whole command to 130 seconds, so allow the call 150: one cut off before it
+ends prints no retry. `--read-timeout <seconds>`, 1 to 540, sets
 it for one run, ahead of the variable. When koto takes a deadline of its own
 (below), `answer` asks it for the same time.
 

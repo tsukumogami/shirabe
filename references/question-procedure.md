@@ -446,6 +446,11 @@ After the owner chose in the prompt:
 shirabe question answer <identity>
 ```
 
+Allow the call 150 seconds, longer than a two-minute call: on a machine with
+no owner key its reads can take up to 130, and a call cut off before it ends
+prints no retry. Where `SHIRABE_KOTO_READ_TIMEOUT` is set above 80, allow that
+many seconds and 60 more.
+
 Leave `--in` off: the command finds this harness session's own place to
 record the answer and says so (`recorded_in`). Outside its `--relayed` form,
 `answer` takes `--in` as the session the prompt was opened from, never the

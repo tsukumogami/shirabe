@@ -303,6 +303,9 @@ answered:
 shirabe question answer <identity>
 ```
 
+Allow that call 150 seconds, or 60 more than `SHIRABE_KOTO_READ_TIMEOUT` when
+that is set above 80: cut off early, it prints no retry.
+
 A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. A reply the owner types in chat instead is their answer too, but
 only to a question you put to them in the message they replied to, and that
