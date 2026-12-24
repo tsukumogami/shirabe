@@ -51,7 +51,6 @@ on:
       - 'scripts/skill-session.sh'
       - 'scripts/check-handoff.sh'
       - 'scripts/check-template-compat.sh'
-      - 'scripts/session-role.sh'
       - 'scripts/doc-shadow-check.sh'
       - 'scripts/review-events.sh'
       # The template-waits check, and the one template outside skills/ it

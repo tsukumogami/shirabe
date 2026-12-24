@@ -31,6 +31,9 @@ unset SHIRABE_BIN
 # sets them for its own run must not reach these cases, which set them where
 # they test them.
 unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS
+# An author who shares a machine may export CHECK_SKILL_JOBS; the cases where
+# the host decides need it unset, and the others set their own.
+unset CHECK_SKILL_JOBS
 # A suite that skips itself fails under a non-empty CI; a case that wants CI
 # names it.
 unset CI
@@ -535,6 +538,68 @@ for bad in 0 abc 100 "2 3" -1; do
     expect "CHECK_SKILL_JOBS=$bad is a usage error" 2 "CHECK_SKILL_JOBS must be a whole number from 1 to 99"
 done
 
+# With CHECK_SKILL_JOBS unset the host decides: half its processors, from 4 to
+# 14 for suites and from 1 to 14 for script cases, then no more than one per GiB
+# of memory available. A fake nproc and a fake meminfo stand in for hosts of
+# other sizes.
+HOSTBIN="$WORK/hostbin"
+mkdir -p "$HOSTBIN"
+printf '#!/bin/sh\necho "$FAKE_CPUS"\n' > "$HOSTBIN/nproc"
+chmod +x "$HOSTBIN/nproc"
+new_tree
+mkdir -p "$ROOT/skills/demo/scripts"
+printf 'exit 0\n' > "$ROOT/skills/demo/scripts/a_test.sh"
+# <processors> <MiB available> <suites> <script cases> <what it shows>
+while read -r cpus mib want cases why; do
+    printf 'MemTotal: 999999999 kB\nMemAvailable: %s kB\n' $((mib * 1024)) > "$WORK/meminfo"
+    FAKE_CPUS="$cpus" CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
+    expect "$cpus processors and $mib MiB available run $want suites and $cases script cases at once: $why" 0 \
+        "check-skill: suites at once: up to $want, script cases at once: up to $cases (processors: $cpus, MiB of memory: $mib)"
+done <<'EOF'
+32 120000 14 14 the ceiling
+12 30000 6 6 half the processors
+4 15000 4 2 the floor holds for suites alone, as on a Linux CI runner
+3 7168 4 1 the floor holds for suites alone, as on a macOS CI runner
+1 15000 4 1 one processor still runs a case
+32 6200 6 6 memory lowers both
+4 2100 2 2 memory lowers suites below their floor
+32 300 1 1 never none
+EOF
+FAKE_CPUS=junk CHECK_SKILL_MEMINFO=/dev/null run_check "$HOSTBIN:$STUBS:$PATH"
+expect "a host whose figures can't be read runs the floors" 0 \
+    "check-skill: suites at once: up to 4, script cases at once: up to 1 (processors: unknown, MiB of memory: unknown)"
+CHECK_SKILL_JOBS=3 run_check
+expect "CHECK_SKILL_JOBS wins over the host for both" 0 \
+    "check-skill: suites at once: up to 3, script cases at once: up to 3 (CHECK_SKILL_JOBS)"
+
+# An exported CHECK_SKILL_JOBS must not reach this suite's cases. This runs the
+# lines above SCRIPT_DIR, the ones that clear the environment, with it exported.
+preamble=$(sed '/^SCRIPT_DIR=/,$d' "$SCRIPT_DIR/check-skill_test.sh")
+left=$(CHECK_SKILL_JOBS=7 "$BASH_BIN" -c "$preamble
+echo \"jobs=\${CHECK_SKILL_JOBS-unset}\"" "$SCRIPT_DIR/check-skill_test.sh" 2>&1)
+if [ "$left" = "jobs=unset" ]; then
+    pass "an exported CHECK_SKILL_JOBS doesn't reach the suite's cases"
+else
+    fail "an exported CHECK_SKILL_JOBS doesn't reach the suite's cases: got [$left]"
+fi
+
+# Each suite's verdict and time print as it ends, not when its turn in the
+# glob's order comes.
+new_tree
+mkdir -p "$ROOT/skills/demo/scripts"
+printf 'sleep 2\nexit 0\n' > "$ROOT/skills/demo/scripts/a_test.sh"
+printf 'exit 1\n' > "$ROOT/skills/demo/scripts/b_test.sh"
+printf 'echo "SUITE-SKIPPED: no tool"\nexit 87\n' > "$ROOT/skills/demo/scripts/c_test.sh"
+run_check
+ended=$(printf '%s\n' "$OUT" | sed -n 's/^check-skill: ended bash skills\/demo\/scripts\///p')
+if [ "$(printf '%s\n' "$ended" | grep -cE '^(b_test\.sh: failed|c_test\.sh: skipped itself) in [01] s$')" = 2 ] \
+    && [ "$(printf '%s\n' "$ended" | tail -n 1 | grep -cE '^a_test\.sh: passed in [234] s$')" = 1 ]; then
+    pass "the check prints how long each suite took, as it ends"
+else
+    fail "the check prints how long each suite took, as it ends: got [$ended]"
+fi
+expect "  ... and the suites' whole time closes the step" 1 "check-skill: suites took "
+
 # A suite whose wrapper dies before writing its status (here the suite kills
 # its own parent) fails the check by name; the suites after it still report.
 new_tree
@@ -695,6 +760,13 @@ then
 else
     fail "a stopped check doesn't say where it stood"
     printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+
+# The suite that had ended left its time in that log.
+if grep -qE '^check-skill: ended bash skills/demo/scripts/fast_test\.sh: passed in [0-9]+ s$' "$WORK/stopped.out"; then
+    pass "a stopped check has printed the time of each suite that ended"
+else
+    fail "a stopped check lost the time of a suite that ended"
 fi
 
 # -- Selecting suites by changed path (--changed) ---------------------------------
@@ -1485,6 +1557,71 @@ else
     pass "  ... and no summary is written"
 fi
 
+for c in \
+    "--for demo --jobs 0|--jobs" \
+    "--for demo --jobs 100|--jobs" \
+    "--for demo --times-fd x|--times-fd" \
+    "demo --jobs 2|--for only" \
+    "--all --times-fd 3|--for only"; do
+    args=${c%%|*}
+    # shellcheck disable=SC2086 # the arguments are words
+    OUT=$(python3 "$RUNNER" $args 2>&1); RC=$?
+    expect "script-cases.py $args is a usage error" 2 "${c#*|}"
+done
+
+# The cases run at once, up to the check's number for them. meet.sh passes only when
+# two copies of it are running: each leaves a mark and waits for the other's.
+case_repo
+cat > "$ROOT/scripts/cases/meet.sh" <<'EOF'
+#!/bin/sh
+: > "met.$1"
+n=0
+while [ ! -f "met.$2" ]; do
+    n=$((n + 1))
+    [ "$n" -lt 50 ] || { echo "$1 ran alone"; exit 1; }
+    sleep 0.1
+done
+EOF
+chmod +x "$ROOT/scripts/cases/meet.sh"
+(cd "$ROOT" && git add -A) >/dev/null 2>&1
+set_case demo 2 run "scripts/cases/meet.sh a b"
+set_case caller 7 run "scripts/cases/meet.sh b a"
+CHECK_SKILL_JOBS=2 run_check
+expect "two script cases run at once under CHECK_SKILL_JOBS=2" 0 "ok: script cases (2 of 2 passed)"
+if [ "$(printf '%s\n' "$OUT" | grep -cE '^script case ended: (demo 2 own-check|caller 7 handoff-demo): pass, [0-9]+\.[0-9] s$')" = 2 ]; then
+    pass "each script case's verdict and seconds print as it ends"
+else
+    fail "each script case's verdict and seconds print as it ends"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+rm -f "$ROOT"/met.*
+CHECK_SKILL_JOBS=1 run_check
+expect "one script case runs at a time under CHECK_SKILL_JOBS=1" 1 \
+    "FAIL: script case: demo 2 own-check" "a ran alone"
+# With it unset the cases take their own number, not the suites' floor of 4.
+printf 'MemAvailable: 15728640 kB\n' > "$WORK/meminfo"
+rm -f "$ROOT"/met.*
+FAKE_CPUS=3 CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
+expect "a host with 3 processors runs one script case at a time" 1 \
+    "FAIL: script case: demo 2 own-check" "a ran alone"
+rm -f "$ROOT"/met.*
+FAKE_CPUS=4 CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
+expect "a host with 4 processors runs two script cases at once" 0 "ok: script cases (2 of 2 passed)"
+
+# However the cases finish, their results print in the listed order.
+rm -f "$ROOT"/met.*
+printf '#!/bin/sh\nsleep 1\n' > "$ROOT/scripts/cases/meet.sh"
+OUT=$(python3 "$ROOT/scripts/lib/script-cases.py" --for demo --jobs 2 2>&1); RC=$?
+if [ "$RC" = 0 ] && [ "$OUT" = "== demo
+PASS 2 own-check
+== caller
+PASS 7 handoff-demo
+script cases: 2 of 2 passed" ]; then
+    pass "script-cases.py --for --jobs 2 prints what one at a time prints"
+else
+    fail "script-cases.py --for --jobs 2: exit $RC, got [$OUT]"
+fi
+
 # <skill> and --all keep their output and summary.
 case_repo
 RUNNER="$ROOT/scripts/lib/script-cases.py"
@@ -1562,6 +1699,42 @@ if [ "$RC" = 143 ] && [ -s "$ROOT/child.pid" ] && [ -z "$alive" ]; then
     pass "TERM to the runner alone kills the running case's group before it exits"
 else
     fail "TERM to the runner alone: exit $RC, still alive:${alive:- none}"
+    for p in $alive; do kill -KILL "$p" 2>/dev/null; done
+fi
+
+# With several cases running, a TERM kills each one's group and starts none of
+# those still waiting. many.sh leaves its pid in pid.<name>.
+case_repo
+printf '#!/bin/sh\necho $$ > "pid.$1"\nsleep 300\n' > "$ROOT/scripts/cases/many.sh"
+chmod +x "$ROOT/scripts/cases/many.sh"
+cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
+{"skill_name": "demo", "evals": [
+  {"id": 1, "name": "one", "grader": "script", "run": "scripts/cases/many.sh one"},
+  {"id": 2, "name": "two", "grader": "script", "run": "scripts/cases/many.sh two"},
+  {"id": 3, "name": "three", "grader": "script", "run": "scripts/cases/many.sh three"}
+]}
+EOF
+(cd "$ROOT" && git add -A) >/dev/null 2>&1
+mkdir "$WORK/many-tmp"
+TMPDIR="$WORK/many-tmp" python3 "$ROOT/scripts/lib/script-cases.py" --for demo --jobs 2 >/dev/null 2>&1 &
+CHECKER=$!
+n=0
+while { [ ! -s "$ROOT/pid.one" ] || [ ! -s "$ROOT/pid.two" ]; } && [ "$n" -lt 600 ]; do
+    sleep 0.1; n=$((n + 1))
+done
+kill -TERM "$CHECKER"
+wait "$CHECKER"
+RC=$?
+sleep 0.5
+alive=""
+for p in "$ROOT"/pid.*; do
+    [ -s "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null && alive="$alive $(cat "$p")"
+done
+if [ "$RC" = 143 ] && [ -s "$ROOT/pid.two" ] && [ ! -e "$ROOT/pid.three" ] && [ -z "$alive" ] \
+    && [ -z "$(ls "$WORK/many-tmp")" ]; then
+    pass "TERM with two cases running kills both, starts no third and leaves no scratch directory"
+else
+    fail "TERM with two cases running: exit $RC, alive:${alive:- none}, left [$(ls "$WORK/many-tmp")], $(ls "$ROOT" | grep pid | tr '\n' ' ')"
     for p in $alive; do kill -KILL "$p" 2>/dev/null; done
 fi
 
@@ -1695,12 +1868,30 @@ coord_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scri
 # under a unit suite's name, its rows renamed with it: there only a walk row
 # can select them, and each must still be selected for every changed file its
 # walk reads.
+# copy_files <dir> [pathspec...]: the work tree's files, tracked and not, into
+# <dir>. The archive goes to a file and is read back from it: piped straight
+# into a second tar, the first can take a broken pipe when the reader stops at
+# the end-of-archive marker, and pipefail then fails a copy that is whole.
+# COPY_STEP names the step that failed; each caller sets it before preparing
+# its directory.
+COPY_STEP=""
+copy_files() {
+    local dir="$1" archive="$WORK/copy-files.tar"
+    shift
+    COPY_STEP="archiving the files"
+    (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z -- "$@" | tar -cf - --null -T -) \
+        > "$archive" || return 1
+    COPY_STEP="extracting the archive"
+    tar -xf "$archive" -C "$dir" || return 1
+    COPY_STEP=""
+    rm -f "$archive"
+}
 WALK_COPY="$WORK/walk-copy"
 rm -rf "$WALK_COPY"
+COPY_STEP="preparing the directory"
 if mkdir -p "$WALK_COPY/scripts/lib" \
     && cp "$SCRIPT_DIR/lib/script-cases.py" "$WALK_COPY/scripts/lib/" \
-    && (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z -- "$CS" | tar -cf - --null -T -) \
-        | tar -xf - -C "$WALK_COPY"; then
+    && copy_files "$WALK_COPY" "$CS"; then
     for w in $WALK3; do
         printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$WALK_COPY/$CS/scripts/$w"
     done
@@ -1735,7 +1926,7 @@ if mkdir -p "$WALK_COPY/scripts/lib" \
     copy_walks "quiet-check.sh (a plain script)" "$WALKED" $CS/scripts/quiet-check.sh
     copy_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scripts/teardown-pass_test.sh
 else
-    fail "coordinate, walkers naming nothing: could not copy the skill"
+    fail "coordinate, walkers naming nothing: could not copy the skill${COPY_STEP:+: $COPY_STEP failed}"
 fi
 rm -rf "$WALK_COPY"
 
@@ -1802,13 +1993,12 @@ run_copy() {
     RC=$?
 }
 COPY="$WORK/real-copy"
+COPY_STEP="preparing the directory"
 EXEC_TPL="skills/execute/koto-templates/execute.md"
 if ! PATH="$NOKOTO:$PATH" command -v koto >/dev/null; then
     fail "real-tree copy: merged renamed to landed: no koto on PATH, which case 34 needs"
-elif ! { mkdir -p "$COPY" \
-    && (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z | tar -cf - --null -T -) \
-        | tar -xf - -C "$COPY"; }; then
-    fail "real-tree copy: merged renamed to landed: could not copy the tree"
+elif ! { mkdir -p "$COPY" && copy_files "$COPY"; }; then
+    fail "real-tree copy: merged renamed to landed: could not copy the tree${COPY_STEP:+: $COPY_STEP failed}"
 else
     for s in $(awk -F '\t' '$0 !~ /^#/ && NF >= 3 { print $3 }' "$COPY/scripts/check-handoff.routes.tsv") \
         "$COPY"/skills/execute/scripts/*_test.sh "$COPY"/skills/execute/scripts/held/*_test.sh \
@@ -1881,7 +2071,7 @@ summary_tree() {
 # background; CHECKER is its pid.
 start_summarized() {
     cd "$WORK" || exit 1
-    CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SUM_CHANGED" CHECK_SKILL_JOBS=1 \
+    CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SUM_CHANGED" CHECK_SKILL_JOBS="${SUM_JOBS:-1}" \
         SHIRABE_SUITE_SUMMARY="$SUMF" "$BASH_BIN" "$CHECK_SH" --changed demo >"$WORK/summary.out" 2>&1 &
     CHECKER=$!
     cd - >/dev/null || exit 1
@@ -2221,29 +2411,64 @@ bad_count "$PLACED" "is empty"
 # Stopped after the suites, while the script cases run: a case that had failed
 # is in the log and the summary, and either way the summary says which check
 # was cut off and which never started.
-stopping_cases() { # stopping_cases <script of the case that runs first>
+# stopping_cases <script of the first case> <of the second> <pattern> [<file>]:
+# the two cases run at once, one of them hang.sh. The stop is sent once hang.sh
+# is running and <file>, the check's own output by default, has a line that
+# matches <pattern>. When that hasn't happened after 30 seconds, it fails the
+# case by saying so, ends the check and returns 1, so no stop is judged.
+stopping_cases() {
+    local n=0 seen=0 file="${4:-$WORK/summary.out}"
     case_repo
     rm -f "$SUMF"
     set_case demo 2 run "scripts/cases/$1"
-    set_case caller 7 run scripts/cases/hang.sh
-    SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
-    local n=0
-    while [ ! -s "$ROOT/case.pid" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
-    kill -TERM "$CHECKER"
+    set_case caller 7 run "scripts/cases/$2"
+    SUM_JOBS=2 SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
+    while [ "$n" -lt 300 ]; do
+        if [ -s "$ROOT/case.pid" ] && grep -q "$3" "$file" 2>/dev/null; then
+            seen=1
+            break
+        fi
+        sleep 0.1
+        n=$((n + 1))
+    done
+    kill -TERM "$CHECKER" 2>/dev/null
     wait "$CHECKER" 2>/dev/null
+    if [ "$seen" = 0 ]; then
+        fail "script cases $1 and $2: hang.sh running and a line matching [$3] not both seen in 30 seconds, so the stop wasn't tested"
+        sed 's/^/    /' "$WORK/summary.out"
+        return 1
+    fi
     read_summary "$SUMF"
 }
-stopping_cases broken.sh
-if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+# The failed case's own FAIL line, the one with the reason, is only in the
+# check's log, so this runs a copy of the script whose log is a file to wait on.
+STOP_LOG="$WORK/stop.log"
+placed_copy log-in-reach -e "s|^LOG=\"\\\$(mktemp)\"|LOG=\"$STOP_LOG\"|"
+if ! CHECK_SH="$PLACED" stopping_cases broken.sh hang.sh '^FAIL 2 own-check: exited 1$' "$STOP_LOG"; then
+    : # stopping_cases has said why
+elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
     && grep -q '^FAIL: script cases (still running; had failed before the stop)$' "$WORK/summary.out" \
-    && grep -q '^ .*FAIL: script case: demo 2 own-check: ' "$WORK/summary.out"; then
-    pass "a script case that had failed when the check is stopped is in the summary and the log"
+    && grep -q '^ .*FAIL: script case: demo 2 own-check: exited 1$' "$WORK/summary.out"; then
+    pass "a script case that had failed when the check is stopped is in the summary and the log, with its reason"
 else
-    fail "a script case's failure is lost at a stop: lists [$SUM_LISTS]"
+    fail "a script case's failure or its reason is lost at a stop: lists [$SUM_LISTS]"
     sed 's/^/    /' "$WORK/summary.out"
 fi
-stopping_cases ok.sh
-if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
+# The failed case's own FAIL line waits here for the case before it, which is
+# still running, so the line that says it ended stands in for it.
+if ! stopping_cases hang.sh broken.sh '^script case ended: caller 7 handoff-demo: fail, '; then
+    : # stopping_cases has said why
+elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+    && [ "$(grep -c '^ .*FAIL: script case: ' "$WORK/summary.out")" = 1 ] \
+    && grep -q '^ .*FAIL: script case: caller 7 handoff-demo: fail, ' "$WORK/summary.out"; then
+    pass "a script case that had failed behind one still running is in the summary and the log at a stop"
+else
+    fail "a script case's failure behind a running one is lost at a stop: lists [$SUM_LISTS]"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+if ! stopping_cases ok.sh hang.sh '^script case ended: demo 2 own-check: pass, '; then
+    : # stopping_cases has said why
+elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
     && ! grep -q '^ *FAIL' "$WORK/summary.out"; then
     pass "a stop while the script cases run, none failed, says what was cut off and what never started"
 else

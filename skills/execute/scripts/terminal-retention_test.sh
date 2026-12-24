@@ -758,6 +758,28 @@ else
     fail "a PR merged elsewhere: merge_verdict [$(k context get execute-payload-merged-elsewhere merge_verdict 2>/dev/null)]"
 fi
 
+# The same merge, but the confirm read after it fails for its whole window. The
+# run has already read this PR as MERGED, and a failed read doesn't take that
+# back. The confirm step's own output says which read the answer rests on.
+gh_fixture merged-then-unreadable
+echo '[{"name":"build","bucket":"pass"},{"name":"test (macos-latest)","bucket":"fail"}]' > "$GH_FIX/checks.out"
+at_ci_monitor merged-then-unreadable
+jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "MERGED", isCrossRepository: false,
+    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
+jq -nc --arg head "$HEAD_SHA" '{state: "MERGED", isDraft: false, mergeStateStatus: "UNKNOWN",
+    reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 1,
+    commits: [{oid: $head, committedDate: ((now - 600) | todate)}]}' > "$GH_FIX/view.out"
+echo 'MERGED' > "$GH_FIX/state.out"
+rm -f "$GH_FIX/confirm.out"
+echo 1 > "$GH_FIX/confirm.rc"
+decide_plain execute-merged-then-unreadable --no-cleanup
+expect_payload "a PR seen merged, then a confirm read that fails" execute-merged-then-unreadable merged merged "" ""
+if grep -q 'seen MERGED at the verdict.*the confirming read failed' "$(k session dir execute-merged-then-unreadable)"/*.state.jsonl 2>/dev/null; then
+    pass "the session's log says the merge was seen at the verdict and the confirming read failed"
+else
+    fail "the session's log doesn't say which read the merge rests on"
+fi
+
 # The open-PR control for the same checks: owned_pr_merged reads OPEN, so the
 # run holds at ci_monitor for evidence on the failed check, as before #917.
 gh_fixture open-red
@@ -891,6 +913,16 @@ at_ci_monitor stays-open true
 k next execute-stays-open --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
 k next execute-stays-open --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1
 expect_payload "merge called, PR still OPEN" execute-stays-open ready_awaiting_merge ready-awaiting-merge "" "merge-not-observed"
+
+# The same call, and every confirm read fails: nothing ever read this PR as
+# MERGED, so an unreadable confirm still doesn't end at merged.
+gh_fixture called-unreadable
+rm -f "$GH_FIX/confirm.out"
+echo 1 > "$GH_FIX/confirm.rc"
+at_ci_monitor called-unreadable true
+k next execute-called-unreadable --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+k next execute-called-unreadable --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1
+expect_payload "merge called, confirm read failing" execute-called-unreadable ready_awaiting_merge ready-awaiting-merge "" "merge-not-observed"
 
 # A squash message merge-message.sh refused to build (an empty Part 1, a title
 # spanning lines, an attribution line): no merge call was made, and the run

@@ -36,9 +36,9 @@
 # Both are explicit arguments here in both modes.
 #
 # Verdict mode (no --confirm), in order:
-#   1. clear merge_verdict, home_pr, reason, step, and waiting, so an action
-#      that fails or times out part-way leaves no value from an earlier entry
-#      for the gates to read as current;
+#   1. clear seen_merged, merge_verdict, home_pr, reason, step, and waiting, so
+#      an action that fails or times out part-way leaves no value from an
+#      earlier entry for the gates, or confirm mode, to read as current;
 #   2. read expected_head from context; anything but a 40-character sha is
 #      passed on as `none`, which makes merge-verdict.sh's row 8 fire;
 #   3. resolve the PR with `held/held-own.sh --state all` (so a PR that
@@ -57,26 +57,39 @@
 #      ^execute:(pr-closed|ready|ci|ci-timeout|status-read)$);
 #   6. only when every check passed, write home_pr (the owned PR's URL),
 #      waiting (`<url>:human` unless the verdict is `merged`), reason or step,
-#      and merge_verdict last, with `koto context add`.
+#      seen_merged when the verdict is `merged`, and merge_verdict last, with
+#      `koto context add`.
 #   A verdict or derived value that fails its pattern writes nothing.
+#
+# seen_merged is `<url> <branch>`: the PR this visit read as MERGED and its
+# head branch. A write of it that fails is only reported, since confirm mode
+# without it does what it does for a merge nobody saw. The coordinated run's
+# comes from record-coordination-verdict.sh.
 #
 # Confirm mode (--confirm): clear confirm_verdict, re-resolve the PR the same
 # way (never from agent evidence), run `merge-verdict.sh --confirm` on it, and
-# write confirm_verdict only when the line matches
-# ^(merged|not-merged:merge-not-observed)$. Nothing else is read or written.
+# write confirm_verdict, `merged` or `not-merged:merge-not-observed`. A line of
+# `not-merged:confirm-unreadable` (GitHub gave no answer) is `merged` when
+# seen_merged names this PR and branch, since a merge once read isn't undone by
+# a read that failed, and `not-merged:merge-not-observed` otherwise. When the
+# lookup itself fails and seen_merged names a PR in --repo on this branch, that
+# PR is read once instead, with a window of 0 so the step stays inside koto's
+# 30-second action limit. stderr says so whenever `merged` rests on the
+# verdict's read. An answer of OPEN or CLOSED always wins over seen_merged.
 #
 # Exit codes:
 #   0   recorded (in verdict mode this includes the lookup failures of step 3,
 #       which are recorded as error verdicts)
 #   1   merge-verdict.sh failed, printed something outside its grammar, or a
 #       derived value failed its pattern; or, in confirm mode, the lookup
-#       failed. Nothing was written after the clear.
+#       failed with no seen_merged to go by, or found no single owned PR.
+#       Nothing was written after the clear.
 #   64  usage error: a missing or invalid argument or session. Nothing was
 #       read or written, and no gh or koto call was made.
-#   70  a koto context read, clear, or write failed
+#   70  a koto context read, clear, or write failed (seen_merged's write aside)
 #
 # Environment: EXECUTE_CI_WAIT_LIMIT_SECS and MERGE_CONFIRM_WAIT_SECS reach
-# merge-verdict.sh unchanged.
+# merge-verdict.sh unchanged, but for the window of 0 above.
 #
 # Requires: bash 3.2+, jq (through held-own.sh), gh, koto.
 set -uo pipefail
@@ -98,6 +111,8 @@ RE_V_AWAITING='^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotec
 RE_V_AWAITING_STATE='^awaiting:merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?$'
 RE_V_ERROR='^error:execute:(pr-closed|ready|ci|ci-timeout|status-read)$'
 RE_V_NOT_MERGED='^not-merged:(merge-call-failed|merge-not-observed)$'
+# Confirm mode only: no read in the window was answered.
+V_UNREADABLE='not-merged:confirm-unreadable'
 
 # The decision table's closed condition set, and the verdict steps.
 RE_REASON='^(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?|merge-call-failed|merge-not-observed)$'
@@ -159,14 +174,17 @@ SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || {
 OWN="$SELF_DIR/held/held-own.sh"
 VERDICT_SCRIPT="$SELF_DIR/merge-verdict.sh"
 
+# Every key is tried before a failure ends the step, so one that can't be
+# cleared leaves no other key from an earlier entry for a gate to route on.
 ctx_clear() {
-    local k
+    local k failed=0
     for k in "$@"; do
         koto context remove "$SESSION" "$k" >/dev/null || {
             echo "$PROG: could not clear context key $k in session $SESSION" >&2
-            exit 70
+            failed=1
         }
     done
+    [ "$failed" -eq 0 ] || exit 70
 }
 
 ctx_write() { # ctx_write <key> <value>
@@ -184,8 +202,21 @@ EXPECTED=$(koto context get "$SESSION" expected_head) || EXPECTED=""
 if [ "$CONFIRM" -eq 1 ]; then
     ctx_clear confirm_verdict
 else
-    ctx_clear merge_verdict home_pr reason step waiting
+    ctx_clear seen_merged merge_verdict home_pr reason step waiting
 fi
+
+# seen_url -- the PR seen_merged names, when it is one in --repo (GitHub names
+# compare without case) on --head-branch; otherwise nothing, and exit 1.
+seen_url() {
+    local v url slug
+    v=$(koto context get "$SESSION" seen_merged) || return 1
+    url=${v%% *}
+    [ "$v" = "$url $BRANCH" ] && [[ $url =~ $RE_URL ]] || return 1
+    slug=${url#https://*/}
+    slug=${slug%/pull/*}
+    [ "$(tr '[:upper:]' '[:lower:]' <<<"$slug")" = "$(tr '[:upper:]' '[:lower:]' <<<"$REPO")" ] || return 1
+    printf '%s\n' "$url"
+}
 
 # Resolve the owned PR. Run by this interpreter from this directory, never from
 # PATH.
@@ -205,7 +236,11 @@ lookup_failed() { # lookup_failed <step>
 
 case "$LOOKUP_RC" in
     0) [ -n "$URL" ] || lookup_failed pr-adopt ;;
-    2) lookup_failed status-read ;;
+    2)
+        [ "$CONFIRM" -eq 1 ] && URL=$(seen_url) || lookup_failed status-read
+        echo "$PROG: the lookup failed; reading $URL, which the verdict saw, once" >&2
+        export MERGE_CONFIRM_WAIT_SECS=0
+        ;;
     3|5) lookup_failed pr-adopt ;;
     *)
         echo "$PROG: held-own.sh exited $LOOKUP_RC" >&2
@@ -225,6 +260,14 @@ if [ "$CONFIRM" -eq 1 ]; then
     if [ "$RC" -ne 0 ]; then
         echo "$PROG: merge-verdict.sh --confirm exited $RC; confirm_verdict not written" >&2
         exit 1
+    fi
+    if [ "$LINE" = "$V_UNREADABLE" ]; then
+        if [ "$(seen_url)" = "$URL" ]; then
+            LINE=merged
+            echo "$PROG: $URL was seen MERGED at the verdict; the confirming read failed, so confirm_verdict=merged rests on the earlier read" >&2
+        else
+            LINE="not-merged:merge-not-observed"
+        fi
     fi
     if ! [[ $LINE =~ $RE_CONFIRM ]]; then
         echo "$PROG: merge-verdict.sh --confirm printed [$LINE], outside ^(merged|not-merged:merge-not-observed)\$" >&2
@@ -271,6 +314,10 @@ if [ "$LINE" != "merged" ]; then
 fi
 [ -n "$REASON" ] && ctx_write reason "$REASON"
 [ -n "$STEP" ] && ctx_write step "$STEP"
+if [ "$LINE" = "merged" ]; then
+    printf '%s' "$URL $BRANCH" | koto context add "$SESSION" seen_merged >/dev/null \
+        || echo "$PROG: could not write context key seen_merged in session $SESSION; the merge will need its confirm read" >&2
+fi
 # Last, so a gate never sees a verdict whose companion keys are missing.
 ctx_write merge_verdict "$LINE"
 exit 0

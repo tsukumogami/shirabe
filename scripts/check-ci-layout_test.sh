@@ -1201,6 +1201,8 @@ PLAN_GLOBS='skills/plan/**,scripts/lib/**'
 gated() {
     local root=$1
     tree "$root"
+    mkdir -p "$root/scripts/lib"
+    touch "$root/scripts/lib/plan.sh"
     row check-plan-scripts.yml test-plan pr,push "$PLAN_GLOBS" = - >>"$root/scripts/ci/former-filters.tsv"
     printf '# skill\trunner\tjobs\tpaths\n%s\t%s\t%s\t%s\n' "${5:-plan}" "${4:--}" \
         "${3:-check-plan-scripts/test-plan}" "${2:-$PLAN_GLOBS}" >"$root/scripts/ci/skill-paths.tsv"
@@ -1381,6 +1383,170 @@ if one_line_refusal "skill-paths.tsv:3: not a row of 4 tab-separated fields"; th
     pass "a table row with a missing field exits 2 with one line"
 else
     fail "malformed table row (rc=$RC): $OUT"
+fi
+
+# --- Path filters (rules filter-matches and filter-directory) ----------------
+#
+# filtered <root> <trigger> <key> <filter>...: the good tree, a few more files
+# and gate.yml with that one filter list. The files under tools/ are a script
+# beside a directory whose name starts the same way.
+filtered() {
+    local root=$1 on="on:
+  $2:
+    $3:" glob
+    shift 3
+    for glob in "$@"; do
+        on="$on
+      - '$glob'"
+    done
+    tree "$root"
+    mkdir -p "$root/tools/held" "$root/docs/guides"
+    touch "$root/README.md" "$root/page.js" "$root/docs/README.md" "$root/docs/guides/a.md" \
+        "$root/tools/held-plan.sh" "$root/tools/held/take.sh" "$root/tools/held/drop.sh"
+    gate_workflow "$root" "$on"
+    tree_guard "$root"
+}
+exemption() { # <root> <workflow> <filter>
+    printf '%s\t%s\ta reason\n' "$2" "$3" >>"$1/scripts/ci/filter-exemptions.tsv"
+}
+
+filtered "$T/filter-dead" pull_request paths 'tools/**' 'scripts/session-role.sh'
+if [ "$RC" -eq 1 ] && has 'gate.yml: filter-matches: the pull_request `paths` filter `scripts/session-role.sh` matches no tracked file' \
+    && has "correct the path or remove the filter" && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "a filter naming a file that doesn't exist fails, naming the workflow, the filter and what to do"
+else
+    fail "dead filter (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-ignore" push paths-ignore 'gone/**' 'tools/held*' '!README.md'
+if [ "$RC" -eq 1 ] && has 'gate.yml: filter-matches: the push `paths-ignore` filter `gone/**` matches no tracked file' \
+    && has 'gate.yml: filter-directory: the push `paths-ignore` filter `tools/held*`' && has "filter \`!README.md\` can't be judged" \
+    && has "name the files one by one if the directory isn't to be ignored" && [ "$(count ': filter-')" -eq 3 ]; then
+    pass "both rules read paths-ignore, and any trigger; a ! there can't be judged"
+else
+    fail "paths-ignore (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-only-out" pull_request paths '!README.md'
+if [ "$RC" -eq 1 ] && has 'the pull_request `paths` list has only `!` filters' && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "a paths list of ! filters alone starts nothing, and fails"
+else
+    fail "only ! filters (rc=$RC): $OUT"
+fi
+
+# GitHub's syntax: each of these matches a file only when it is read right.
+filtered "$T/filter-syntax" pull_request paths '**/README.md' 'docs/**/*.md' '*.jsx?' 'pag+e.js' \
+    'page.[a-j]s' '**.js'
+if [ "$RC" -eq 0 ]; then
+    pass "**/ matches no directory too, ? and + repeat the character before them, and [] is a set"
+else
+    fail "filter syntax (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-slash" pull_request paths 'docs/*/README.md' 'tools*.sh' 'page?js' 'page.j[a-c]'
+if [ "$RC" -eq 1 ] && [ "$(count ': filter-matches: ')" -eq 4 ]; then
+    pass "a * that would have to cross / and a ? read as any character match nothing"
+else
+    fail "filters that match nothing by GitHub's rules (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-unread" pull_request paths 'tools/**' '[!p]age.js' 'page***' '**?' 'page.[z-a]s' 'page.[js]+' 'README\.md'
+exemption "$T/filter-unread" gate.yml '**?'
+tree_guard "$T/filter-unread"
+if [ "$RC" -eq 1 ] && has "filter \`[!p]age.js\` can't be judged" && [ "$(count "\` can't be judged: ")" -eq 6 ]; then
+    pass "a filter written in a way GitHub doesn't document fails, with a row or without"
+else
+    fail "filters that can't be judged (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-negated" pull_request paths 'docs/guides/a.md' 'tools/**' '!docs/**' '!gone/**'
+NEGATED_RC=$RC
+NEGATED_OUT=$OUT
+filtered "$T/filter-negated-back" pull_request paths 'docs/**' '!docs/guides/**' 'docs/guides/a.md'
+if [ "$NEGATED_RC" -eq 1 ] && grep -qF 'filter `docs/guides/a.md` matches only files that a later `!` filter takes out again' <<<"$NEGATED_OUT" \
+    && grep -qF 'filter `!gone/**` matches no tracked file, so it takes nothing out' <<<"$NEGATED_OUT" \
+    && [ "$(grep -c ': filter-' <<<"$NEGATED_OUT")" -eq 2 ] && [ "$RC" -eq 0 ]; then
+    pass "a filter whose files a later ! takes out fails, and so does a dead ! filter; one that takes a file in again passes"
+else
+    fail "negated filters (rc=$NEGATED_RC: $NEGATED_OUT; back rc=$RC: $OUT)"
+fi
+
+# The last filter that matches a file decides it, whatever overlaps before.
+filtered "$T/filter-out-last" pull_request paths 'docs/guides/a.md' 'docs/**' '!docs/guides/**'
+if [ "$RC" -eq 1 ] && has 'filter `docs/guides/a.md` matches only files that a later `!` filter takes out again' \
+    && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "a wider filter before the ! doesn't save one whose files the ! takes out"
+else
+    fail "a ! after a wider filter (rc=$RC): $OUT"
+fi
+filtered "$T/filter-back-last" pull_request paths 'docs/guides/a.md' '!docs/guides/**' 'docs/guides/**'
+if [ "$RC" -eq 0 ]; then
+    pass "a filter whose files the last filter takes in again passes"
+else
+    fail "a filter taken in again (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-held" pull_request paths 'tools/held*'
+if [ "$RC" -eq 1 ] && has 'gate.yml: filter-directory: the pull_request `paths` filter `tools/held*` also matches the directory tools/held/' \
+    && has 'no filter of the list matches tools/held/drop.sh; add `tools/held/**`' && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "held* beside a directory held/ fails, naming the directory, a file it misses and what to add"
+else
+    fail "filter that stops at a directory (rc=$RC): $OUT"
+fi
+
+# One file of the directory named is not the directory covered.
+filtered "$T/filter-held-part" pull_request paths 'tools/held*' 'tools/held/drop.sh'
+PART_RC=$RC
+PART_OUT=$OUT
+filtered "$T/filter-held-covered" pull_request paths 'tools/held*' 'tools/held/**'
+COVERED_RC=$RC
+filtered "$T/filter-held-out-only" pull_request paths 'page.js' '!tools/held*'
+OUT_ONLY_RC=$RC
+filtered "$T/filter-held-left-out" pull_request paths 'tools/held*' '!tools/held/**'
+if [ "$PART_RC" -eq 1 ] && grep -qF 'no filter of the list matches tools/held/take.sh' <<<"$PART_OUT" \
+    && [ "$COVERED_RC" -eq 0 ] && [ "$OUT_ONLY_RC" -eq 0 ] && [ "$RC" -eq 0 ]; then
+    pass "held* passes once a filter takes the directory in with ** or out with !, and not when one of its files is named"
+else
+    fail "covered directory (part rc=$PART_RC: $PART_OUT; ** rc=$COVERED_RC; ! alone rc=$OUT_ONLY_RC; ! rc=$RC: $OUT)"
+fi
+
+filtered "$T/filter-exempt" pull_request paths 'tools/**' 'gone/a.sh'
+exemption "$T/filter-exempt" gate.yml 'gone/a.sh'
+tree_guard "$T/filter-exempt"
+EXEMPT_RC=$RC
+exemption "$T/filter-exempt" gate.yml 'tools/**'
+exemption "$T/filter-exempt" pr.yml 'gone/a.sh'
+tree_guard "$T/filter-exempt"
+if [ "$EXEMPT_RC" -eq 0 ] && [ "$RC" -eq 1 ] && [ "$(count ': filter-matches: ')" -eq 2 ] \
+    && has 'scripts/ci/filter-exemptions.tsv: filter-matches: the row of gate.yml `tools/**` exempts nothing' \
+    && has 'the row of pr.yml `gone/a.sh` exempts nothing'; then
+    pass "a row exempts a filter that matches nothing, and a row no filter needs fails"
+else
+    fail "exemption rows (rc=$EXEMPT_RC, then rc=$RC): $OUT"
+fi
+
+printf 'gate.yml\tgone/b.sh\n' >>"$T/filter-exempt/scripts/ci/filter-exemptions.tsv"
+tree_guard "$T/filter-exempt"
+if one_line_refusal "filter-exemptions.tsv:4: not a row of 3 tab-separated fields"; then
+    pass "an exemption row with no reason exits 2 with one line"
+else
+    fail "exemption row with no reason (rc=$RC): $OUT"
+fi
+
+# In a git repository a file counts once git tracks it.
+filtered "$T/filter-tracked" pull_request paths 'tools/**' 'later/out.txt'
+git init -q "$T/filter-tracked" && git -C "$T/filter-tracked" add -A
+mkdir "$T/filter-tracked/later"
+touch "$T/filter-tracked/later/out.txt"
+tree_guard "$T/filter-tracked"
+TRACKED_RC=$RC
+TRACKED_OUT=$OUT
+git -C "$T/filter-tracked" add later/out.txt
+tree_guard "$T/filter-tracked"
+if [ "$TRACKED_RC" -eq 1 ] && grep -qF 'filter `later/out.txt` matches no tracked file' <<<"$TRACKED_OUT" && [ "$RC" -eq 0 ]; then
+    pass "a file on disk that git doesn't track keeps no filter alive"
+else
+    fail "untracked file (rc=$TRACKED_RC: $TRACKED_OUT; tracked rc=$RC: $OUT)"
 fi
 
 guard --root

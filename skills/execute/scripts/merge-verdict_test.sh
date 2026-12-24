@@ -15,7 +15,7 @@
 #   the bounded environment knobs                 (limit and confirm cases)
 #   rows 1-16 of the decision table               (row cases)
 #   bounded retries on a failing read             (retry cases)
-#   confirm mode, rows 17 and 19                  (confirm cases)
+#   confirm mode, rows 17, 19 and 20              (confirm cases)
 #   no stdin, no workflow-engine dependency       (isolation cases)
 #   every verdict produced matches the grammar in the script's header
 #
@@ -865,6 +865,51 @@ EXTRA_ENV=""
 
 CONFIRM_ARGS=(--repo o/r --pr 7 --merge true --expected-head "$HEAD" --confirm)
 
+# The confirm window is counted in bash's SECONDS, which ticks on whole seconds,
+# so a one-second window can end right after the first read when that read
+# crosses a tick. The cases that need a later read run on a clock of their own:
+# bash reads the file BASH_ENV names before it runs the script. `unset SECONDS`
+# turns off bash's own counting and leaves an ordinary variable, which only the
+# script's own `sleep` moves, so a read takes no time however slow it is and the
+# number of reads is exact. The file unsets BASH_ENV, so the clock stays in the
+# script under test and never reaches the gh stub. It leaves a `clock` file in
+# the case's directory only when SECONDS really is an ordinary variable.
+#
+# "OPEN, OPEN, then MERGED" and "OPEN throughout" stay on bash's own SECONDS and
+# the real sleep on purpose, so those stay tested. Neither depends on where in a
+# second it starts: the first has a ten-second window for two sleeps, and the
+# second gives the same answer after any number of reads.
+CLOCK="$WORK/clock.sh"
+cat > "$CLOCK" <<'CLOCK_FILE'
+unset BASH_ENV
+unset SECONDS
+SECONDS=stopped
+[ "$SECONDS" = stopped ] && : > "$GH_FIX/clock"
+SECONDS=0
+sleep() {
+    SECONDS=$((SECONDS + $1))
+    [ "$SECONDS" -le 60 ] && return 0
+    echo "test clock: still reading after 60 seconds" >&2
+    exit 1
+}
+CLOCK_FILE
+
+# expect_clocked <reads> <label> <verdict> [args...] — expect on the test's
+# clock, with exactly that many reads. A run the clock didn't reach fails by
+# name instead of falling back to bash's own seconds.
+expect_clocked() {
+    local reads="$1" label="$2"
+    shift
+    BASH_ENV="$CLOCK" expect "$@"
+    if [ ! -f "$CASE/clock" ]; then
+        fail "$label: merge-verdict.sh didn't run on the test's clock (BASH_ENV not read, or SECONDS still bash's own)"
+    elif [ "$(calls '^pr view')" -eq "$reads" ]; then
+        pass "$label: made $reads reads"
+    else
+        fail "$label: made $(calls '^pr view') reads, want $reads"
+    fi
+}
+
 new_case confirm-late
 echo '{"state":"OPEN"}' > "$CASE/confirm.out.1"
 echo '{"state":"OPEN"}' > "$CASE/confirm.out.2"
@@ -890,6 +935,36 @@ EXTRA_ENV="MERGE_CONFIRM_WAIT_SECS=0"
 expect "confirm: window 0 reads once" "not-merged:merge-not-observed" "${CONFIRM_ARGS[@]}"
 [ "$(calls '^pr view')" -eq 1 ] && pass "confirm window 0 made one read" \
     || fail "confirm window 0 made $(calls '^pr view') reads"
+
+# No answer is not the same as an answer other than MERGED: a window in which
+# every read failed says so, and one OPEN or CLOSED in it, in any order, is an
+# answer that a failed read doesn't take back.
+new_case confirm-unreadable; failing confirm
+EXTRA_ENV="MERGE_CONFIRM_WAIT_SECS=1"
+expect_clocked 2 "confirm: every read fails" "not-merged:confirm-unreadable" "${CONFIRM_ARGS[@]}"
+
+# A window of 2 has room for a second failed read after the answer, so a script
+# that stops at its first failed read comes up one short.
+EXTRA_ENV="MERGE_CONFIRM_WAIT_SECS=2"
+for state in OPEN CLOSED; do
+    new_case "confirm-$state-then-unreadable"; failing confirm
+    echo "{\"state\":\"$state\"}" > "$CASE/confirm.out.1"; echo 0 > "$CASE/confirm.rc.1"
+    expect_clocked 3 "confirm: $state, then failed reads" "not-merged:merge-not-observed" "${CONFIRM_ARGS[@]}"
+
+    new_case "confirm-unreadable-then-$state"; fixture confirm "{\"state\":\"$state\"}"
+    echo 1 > "$CASE/confirm.rc.1"; : > "$CASE/confirm.out.1"
+    expect_clocked 3 "confirm: a failed read, then $state" "not-merged:merge-not-observed" "${CONFIRM_ARGS[@]}"
+done
+
+new_case confirm-unreadable-then-merged
+echo 1 > "$CASE/confirm.rc.1"; : > "$CASE/confirm.out.1"
+expect_clocked 2 "confirm: a failed read, then MERGED" "merged" "${CONFIRM_ARGS[@]}"
+
+EXTRA_ENV="MERGE_CONFIRM_WAIT_SECS=0"
+new_case confirm-garbled; fixture confirm '{"state":"SOMETHING"}'
+expect "confirm: a state GitHub doesn't have is no answer" "not-merged:confirm-unreadable" "${CONFIRM_ARGS[@]}"
+new_case confirm-not-json; fixture confirm '<html>'
+expect "confirm: a read that isn't JSON is no answer" "not-merged:confirm-unreadable" "${CONFIRM_ARGS[@]}"
 
 new_case confirm-first
 EXTRA_ENV=""
