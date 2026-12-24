@@ -35,8 +35,8 @@
 # Before `script-cases --all` it finds the tree's shirabe, building it when it
 # has to, and hands it to the cases as SHIRABE_BIN (resolve_tree_shirabe,
 # below), since the cases that run `shirabe question` need the tree's build
-# and check-skill.sh, which builds it too, may not have run. A failed build
-# is said and the cases still run.
+# and check-skill.sh, which builds it too, may not have run. When that build
+# can't be had, the script cases fail without running.
 #
 # In the suites part, with no shirabe on PATH, it first builds the tree's and
 # puts it there (put_shirabe_on_path, below), since suites such as scope's

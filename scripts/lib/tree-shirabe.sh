@@ -12,10 +12,12 @@
 # Used by scripts/check-skill.sh, scripts/skill-gate.sh and
 # scripts/check-bash-floor.sh. scripts/lib/script-cases.py is Python and is
 # copied alone into fixture trees, so its resolve_shirabe has code of its own. It
-# never uses the installed release either, but it judges an existing build by
-# file times, and looks only at target/release/shirabe: when cargo builds
-# elsewhere it stops and asks for SHIRABE_BIN. That variable, which every caller
-# reads first, is the caller's to handle.
+# never uses the installed release either, but it looks only at
+# target/release/shirabe and judges it by file times. A file there that no
+# source is newer than is used without asking cargo, even when cargo builds
+# elsewhere. Otherwise it builds, and stops and asks for SHIRABE_BIN when the
+# build went elsewhere. That variable, which every caller reads first, is the
+# caller's to handle.
 #
 # Both functions set, and print nothing on stdout:
 #   TREE_SHIRABE_BIN    the binary's absolute path, empty when there is none
