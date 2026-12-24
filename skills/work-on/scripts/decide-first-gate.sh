@@ -135,11 +135,13 @@
 # the other (after a /clear or a resume), or the same process opened both, as
 # their logs record. An answer stamped by an agent session koto doesn't connect
 # to the anchor it was given in, or to one that holds the workflow it was given
-# in, is refused too: somebody else gave it. So is an answer given in an anchor
-# with no harness id on it: an anchor is an agent session's own, whose answers
-# koto stamps. The stamp only refuses. Any other entry with none, an answer
-# given in a workflow among them, leaves the other rules as they are. koto
-# passes no harness id to a gate command, so none is read from the environment.
+# in, is refused too: somebody else gave it. An answer with no harness id on it
+# never counts in an anchor, which is an agent session's own and whose answers
+# koto stamps, and counts in a workflow only where above_by_link names that
+# workflow, the one rule there was before anchors were read. The stamp only
+# refuses. A raise or an attempt with none leaves the other rules as they are.
+# koto passes no harness id to a gate command, so none is read from the
+# environment.
 # An agent and the subagents it starts share one id, so neither can approve the
 # other's deferral: a coordinated /execute run passes a step's deferral up to its own
 # dispatcher or to a person, and doesn't answer it.
@@ -166,8 +168,8 @@
 # dispatcher koto held no session of when an anchor, or a session above the
 # run, was linked to it; and the anchor a coordinator has after it is reopened
 # or cleared, which is not the one the link names. So is a session that took the
-# dispatcher over: koto's origin of the run still names the one it replaced, and
-# the refusal says who can still answer. Refused because the record is
+# dispatcher over: koto's origin of the run still names the one it replaced.
+# The refusal says who can still answer. Refused because the record is
 # incomplete: any session's answer to a deferral once koto no longer holds an
 # anchor that held the run or the workflow the answer was given in, or one such
 # an anchor continues, or when a chain is too long to walk (WALK_CAP), each with
@@ -176,10 +178,13 @@
 #
 # What the gate can't prove: a dispatched-by link is a claim a session
 # records, and koto records which session a link names, not whether that
-# session has authority over the work, nor which agent typed an answer beyond
-# the stamp the answering process gave itself. A session no anchor holds, an
-# answer in a workflow with no stamp, and an anchor only a stamp names once koto
-# no longer holds it, show nothing of the agent behind them.
+# session has authority over the work: a run linked to another worker's
+# workflow counts that workflow and the dispatcher above it. Nor does koto
+# check the harness id on an entry, which is the one the calling process gave:
+# an answer under a made-up or borrowed id reads as that agent session's. A
+# session no anchor holds, an answer with no stamp in a workflow the run's own
+# link names, and an anchor only a stamp names once koto no longer holds it,
+# show nothing of the agent behind them.
 #
 # --resume runs at resume_waiting, which entry routes to only when
 # decide_question is in context (a run continuing one that stopped to wait),
@@ -188,7 +193,7 @@
 # the question's answer in its basis, and 1, with a finding, while the
 # question is open, after it was withdrawn, when its answer carries no
 # authority over the run (as --answer reads it), before the answer is cited,
-# or when decide_question names a question of another run, or one raised for
+# or when decide_question names a deferral of another run, or one raised for
 # another arrival than the one the run waited at; 2 when the record cannot be
 # read. Run directly in a session with no
 # decide_question, it exits 0 and calls nothing.
@@ -198,8 +203,9 @@
 # verified person's answer, a session answer from the raiser's dispatcher
 # linked before the raise, or a settle whose basis holds a verified person's
 # answer), and nothing otherwise; it exits 0 either way, and 2 when the record
-# cannot be read. When there is an answer and it doesn't count, stderr says why
-# where the rules above name a reason, and otherwise who can still answer. An
+# cannot be read. When a deferral's answer doesn't count, stderr says why where
+# the rules above name a reason, and otherwise who can still answer; for an
+# ordinary question's it says nothing. An
 # answer from <session>'s own lineage never counts, nor, for a deferral, does
 # one from its own agent session in any session (see --approval).
 # <session> is the run the answer has to carry authority over: the raiser, or
@@ -775,6 +781,12 @@ meet() {
 STAMP='def v: (.value? // "") | select(type == "string" and . != "" and . != "unknown");
     .decider | ((.harness | v | "anchor-" + .), (.anchor | v))'
 
+# harness_of <answer>: the harness id koto stamped on it, or nothing.
+harness_of() {
+    printf '%s\n' "$1" | jq -r '.decision.decider.harness.value? // "" | strings | select(. != "unknown")' \
+        || unreadable "could not read who gave the answer"
+}
+
 # askers <question history> <raiser>: the agent sessions that asked, as STAMP
 # prints them: those that made the raise and the raiser's attempts, and this
 # session's.
@@ -869,8 +881,7 @@ $typist" && return 6
     done
     # The name of the anchor alone won't do: it is the caller's.
     if is_anchor "$2"; then
-        by=$(printf '%s\n' "$1" | jq -r '.decision.decider.harness.value? // "" | strings | select(. != "unknown")') \
-            || unreadable "could not read who gave the answer in $2"
+        by=$(harness_of "$1") || exit 2
         [ -n "$by" ] || return 7
         by="anchor-$by"
     fi
@@ -934,16 +945,18 @@ is_deferral() {
 
 # authoritative_answer <identity>: the question's answer in effect as
 # <session>:<id>, when it carries authority over this run; nothing otherwise.
-# 3 to 7 when it doesn't for one of the reasons refusal() names.
+# For a deferral's answer that doesn't, 3 to 7 for the reasons refusal() names
+# and 8 for any other; an ordinary question's returns 0 either way.
 authoritative_answer() {
-    local h s id kind outcome shown b bs up own sid lin deferral=yes rc=0
+    local h s id kind outcome shown b bs up own sid lin deferral="" no=0 rc=0
     h=$(history "$1") || exit 2
     s=$(printf '%s\n' "$h" | jq -r '.answer.session // empty')
     id=$(printf '%s\n' "$h" | jq -r '.answer.id // empty')
     outcome=$(printf '%s\n' "$h" | jq -r '.answer.outcome // empty')
     [ -n "$s" ] && [ -n "$id" ] || return 0
+    is_deferral "$h" && deferral=yes no=8
     shown=$(show "$s" "$id") || exit 2
-    printf '%s\n' "$shown" | jq -e '.status == null or .status == "in-effect"' > /dev/null || return 0
+    printf '%s\n' "$shown" | jq -e '.status == null or .status == "in-effect"' > /dev/null || return "$no"
     case "$outcome" in
         answered)
             if person_answer "$s" "$id"; then
@@ -951,9 +964,8 @@ authoritative_answer() {
                 return 0
             fi
             kind=$(printf '%s\n' "$shown" | jq -r '.decision.decider.kind // empty')
-            [ "$kind" = session ] || return 0
-            if ! is_deferral "$h"; then
-                deferral=""
+            [ "$kind" = session ] || return "$no"
+            if [ -z "$deferral" ]; then
                 lin=$(lineage) || exit 2
                 in_lines "$s" "$lin" && return 0
                 up=$(above_by_link "$1") || exit 2
@@ -964,11 +976,11 @@ authoritative_answer() {
             fi
             b=$(printf '%s\n' "$h" | jq -r '.raiser.name // empty')
             own=$(own_sessions "$b") || rc=$?
-            case "$rc" in 0) ;; 3) return 3 ;; *) exit 2 ;; esac
+            case "$rc" in 0) ;; 3) [ -z "$deferral" ] || return 3; return 0 ;; *) exit 2 ;; esac
             # By its name and by its family: a workflow may be named as koto
             # names an anchor opened again.
-            in_lines "$s" "$own" && return 0
-            in_lines "$(family "$s")" "$own" && return 0
+            in_lines "$s" "$own" && return "$no"
+            in_lines "$(family "$s")" "$own" && return "$no"
             if [ -n "$deferral" ]; then
                 in_lines "! removed" "$own" && return 6
                 by_another "$shown" "$s" "$h" "$b" "$own" || rc=$?
@@ -977,10 +989,16 @@ authoritative_answer() {
             up=$(above_at_raise "$1") || exit 2
             sid=$(printf '%s\n' "$shown" | jq -r '.decision.session.id // empty')
             if in_lines "$s -" "$up" || { [ -n "$sid" ] && in_lines "$s $sid" "$up"; }; then
+                # With no harness id nothing shows who answered: it counts
+                # only where the sessions' own links name that workflow.
+                if [ -n "$deferral" ] && [ -z "$(harness_of "$shown")" ]; then
+                    up=$(above_by_link "$1") || exit 2
+                    in_lines "$s" "$up" || return 7
+                fi
                 printf '%s:%s\n' "$s" "$id"
-            elif in_lines "! too-long" "$up"; then
-                return 3
+                return 0
             fi
+            [ -z "$deferral" ] || ! in_lines "! too-long" "$up" || return 3
             ;;
         settled)
             bs=$(printf '%s\n' "$shown" | jq -r '.decision.basis[]? | "\(.session):\(.id)"') \
@@ -993,56 +1011,11 @@ authoritative_answer() {
             done
             ;;
     esac
-    return 0
+    return "$no"
 }
 
-# can_answer <session> <state>: who can still answer the session's question for
-# that state once it's raised again, for a refusal's text: a run whose
-# coordinator was replaced has to know the new one's answer isn't enough. It
-# names a dispatcher only where above_at_raise would count one linked by now: a
-# step's is its parent run's, one that is the run's own session, or for a
-# deferral a workflow of its own anchor's, gives way to the one above it, and one koto no longer holds can't answer. With nobody to
-# name it says so.
-can_answer() {
-    local o d via by p up own mine a i=0 name="" rc=0 deferral="" now=9999-12-31T23:59:59.999Z
-    o=$(dispatcher_of "$1") || exit 2
-    read -r d via by <<< "$o"
-    p=""
-    if [ -z "$d" ] || [ "$via" != - ] || [ "$by" = unrecorded ]; then
-        p=$(parent_of "$1") || exit 2
-    fi
-    d=${p:-$1}
-    own=$(own_sessions "$1") || rc=$?
-    case "$rc" in 0) ;; 3) d="" ;; *) exit 2 ;; esac
-    is_deferral "$(jq -cn --arg s "$2" '{question: {state: $s}}')" && deferral=yes
-    [ -z "$deferral" ] || ! in_lines "! removed" "$own" || d=""
-    while [ -n "$d" ] && [ "$i" -lt "$WALK_CAP" ]; do
-        if [ "$i" -eq 0 ]; then
-            up=$(dispatcher_at "$d" "$now" "" named) || exit 2
-        else
-            up=$(dispatcher_at "$d" "$now") || exit 2
-        fi
-        d=""
-        [ -n "$up" ] && [ "$up" != "! too-long" ] || break
-        d=${up%% *}
-        held "$d" || break
-        mine=""
-        if [ -n "$deferral" ]; then
-            p=$(peers "$d" held-by) || exit 2
-            for a in $p; do in_lines "$a" "$own" && mine=yes; done
-        fi
-        if [ -z "$mine" ] && ! in_lines "$d" "$own" && ! in_lines "$(family "$d")" "$own"; then
-            name=$d
-            break
-        fi
-        i=$((i + 1))
-    done
-    if [ -n "$name" ]; then
-        echo "who can still answer: a verified person, or the run's own dispatcher ($name); a session that took the dispatcher over counts only when koto records it as this run's dispatcher"
-    else
-        echo "who can still answer: a verified person; koto's record shows no dispatcher of this run whose answer would count"
-    fi
-}
+# Who can still answer a deferral, for a refusal's text.
+WHO="who can still answer: a verified person, or the dispatcher the run had when it raised the question, with an answer koto stamps with its agent session; a session that took that dispatcher over doesn't count"
 
 # refusal <code> <identity>: why the question's answer doesn't count, for the
 # codes authoritative_answer returns, and that the question has to be raised
@@ -1051,26 +1024,23 @@ refusal() {
     case "$1" in
         3) echo "the chain of sessions behind $2 is too long to walk (more than $WALK_CAP), so no session's answer to it counts: raise the question again, since it needs a verified person's answer" ;;
         4) echo "koto records the answer to $2 as given by the agent session that asked, or in a session of its own, so it approves nothing: raise the question again, since it needs the answer of the run's dispatcher, or, when that is this same agent session's, of the dispatcher above it, or of a verified person" ;;
-        5) echo "koto recorded nothing that connects the agent session that answered $2 to the session it answered in, so nothing shows the dispatcher gave that answer: raise the question again, since it needs a verified person's answer" ;;
+        5) echo "koto recorded nothing that connects the agent session that answered $2 to the session it answered in, so nothing shows the dispatcher gave that answer: raise the question again; $WHO" ;;
         6) echo "koto no longer holds an anchor its record names for the run or for the session that answered, so it can't show that another agent session answered $2: raise the question again, since it needs a verified person's answer" ;;
-        7) echo "the answer to $2 was given in an anchor and koto recorded no agent session on it, so nothing shows the dispatcher gave it: raise the question again, since it needs an answer koto records the agent session of" ;;
+        7) echo "the answer to $2 was given in an anchor, or in a workflow the run's own links don't name, and koto recorded no agent session on it, so nothing shows the dispatcher gave it: raise the question again; $WHO" ;;
     esac
 }
 
-# answer_of <identity>: authoritative_answer in $ANSWER, and in $WHY the reason
-# it doesn't count, where there is one to give.
+# answer_of <identity>: authoritative_answer in $ANSWER; when a deferral's
+# answer doesn't count, $DEFERRAL is set, and $WHY to the reason, where there
+# is one to give. An ordinary question's sets neither.
 answer_of() {
     local rc=0
-    WHY=""
+    WHY="" DEFERRAL=""
     ANSWER=$(authoritative_answer "$1") || rc=$?
     case "$rc" in
         0) ;;
-        3|4|5|6) ANSWER="" WHY=$(refusal "$rc" "$1") ;;
-        7)
-            ANSWER=""
-            WHY=$(can_answer "$WF" deferral_approval) || exit 2
-            WHY="$(refusal 7 "$1"); $WHY"
-            ;;
+        3|4|5|6|7) ANSWER="" DEFERRAL=yes WHY=$(refusal "$rc" "$1") ;;
+        8) ANSWER="" DEFERRAL=yes ;;
         *) exit 2 ;;
     esac
 }
@@ -1127,14 +1097,8 @@ answer)
     answer_of "$IDENTITY"
     if [ -n "$WHY" ]; then
         echo "decide-first-gate: $WHY" >&2
-    elif [ -z "$ANSWER" ]; then
-        h=$(history "$IDENTITY") || exit 2
-        state=$(printf '%s\n' "$h" | jq -r 'select(.answer != null) | .question.state // "unknown"') \
-            || unreadable "could not read the history of $IDENTITY"
-        if [ -n "$state" ]; then
-            who=$(can_answer "$WF" "$state") || exit 2
-            echo "decide-first-gate: the answer to $IDENTITY doesn't count for $WF; $who" >&2
-        fi
+    elif [ -n "$DEFERRAL" ]; then
+        echo "decide-first-gate: the answer to $IDENTITY doesn't count for $WF; $WHO" >&2
     fi
     [ -z "$ANSWER" ] || printf '%s\n' "$ANSWER"
     exit 0
@@ -1227,8 +1191,7 @@ check|record-question|recorded)
                     || unreadable "could not read the history of $question"
                 if [ -z "$answer" ] && [ -n "$raw" ]; then
                     [ -z "$WHY" ] || finding "$WHY (for $arrival)"
-                    who=$(can_answer "$WF" "$arrival") || exit 2
-                    finding "the answer $raw to $question carries no authority over this run (its own, or from a session that is not its dispatcher linked before the raise): raise the question again for $arrival; $who"
+                    finding "the answer $raw to $question carries no authority over this run (its own, or from a session that is not its dispatcher linked before the raise): raise the question again for $arrival${DEFERRAL:+; $WHO}"
                 fi
             fi
             if [ -n "$answer" ]; then
@@ -1267,8 +1230,7 @@ approval)
         finding "the answer $ans to $q is not cited yet: record shirabe question attempt --in $WF --state $arrival --result decided --basis $ans"
     done
     [ -z "$why" ] || finding "$why (submit approval_decision: needs_answer, and raise it at decide_first)"
-    who=$(can_answer "$WF" "$arrival") || exit 2
-    finding "no question raised for $arrival has an answer from a verified person, or from the dispatcher the run had when it raised the question: an answer given by this run, a session it continues, an anchor that holds it, its own agent session in any session, a session it did not name as its dispatcher before raising, or a lineage whose dispatcher changed approves nothing: submit approval_decision: needs_answer and raise the question again at decide_first; $who"
+    finding "no question raised for $arrival has an answer from a verified person, or from the dispatcher the run had when it raised the question: an answer given by this run, a session it continues, an anchor that holds it, its own agent session in any session, a session it did not name as its dispatcher before raising, or a lineage whose dispatcher changed approves nothing: submit approval_decision: needs_answer and raise the question again at decide_first; $WHO"
     ;;
 resume)
     h=$(history "$question") || exit 2
@@ -1276,16 +1238,20 @@ resume)
     c=$(code_of "${state%%:*}") || unreadable "the question's state '$state' names no covered state"
     # The key may be written by hand, to go on from a question raised again:
     # that one is this run's too, and for the arrival the run waited at, which
-    # the session it continues still names.
-    raiser=$(printf '%s\n' "$h" | jq -r '.raiser.name // empty') || unreadable "could not read the history of $question"
-    before=$(predecessor_of "$WF") || exit 2
+    # the session it continues still names. Asked of a deferral only.
+    raiser="" before="" waited=""
+    if is_deferral "$h"; then
+        raiser=$(printf '%s\n' "$h" | jq -r '.raiser.name // empty') || unreadable "could not read the history of $question"
+        before=$(predecessor_of "$WF") || exit 2
+        [ -z "$before" ] || waited=$(WF=$before; ctx decide_question) || exit 2
+    else
+        raiser=$WF
+    fi
     if [ -z "$raiser" ] || { [ "$raiser" != "$WF" ] && [ "$raiser" != "$before" ]; }; then
         lin=$(lineage) || exit 2
         in_lines "$raiser" "$lin" \
             || finding "the question $question is another run's: decide_question names the question this run waited on, or the one raised again for the same arrival"
     fi
-    waited=""
-    [ -z "$before" ] || waited=$(WF=$before; ctx decide_question) || exit 2
     if [ -n "$waited" ] && [ "$waited" != "$question" ]; then
         was=$(history "$waited") || exit 2
         was=$(printf '%s\n' "$was" | jq -r '.question.state // ""') || unreadable "could not read the history of $waited"
@@ -1302,8 +1268,7 @@ resume)
     answer=$ANSWER
     again="record shirabe question attempt --in $WF --state $state --result undecided, raise it with that attempt's id as --attempt and --state $state, then write its identity to this session's decide_question"
     [ -n "$answer" ] || [ -z "$WHY" ] || finding "$WHY ($again)"
-    [ -n "$answer" ] || who=$(can_answer "$WF" "$state") || exit 2
-    [ -n "$answer" ] || finding "the answer $raw to $question carries no authority over this run (its own, or from a session that is not its dispatcher linked before the raise): raise the question again ($again); $who"
+    [ -n "$answer" ] || finding "the answer $raw to $question carries no authority over this run (its own, or from a session that is not its dispatcher linked before the raise): raise the question again${DEFERRAL:+ ($again); $WHO}"
     cited "$answer" && exit "$c"
     finding "the answer $answer is not cited yet: record shirabe question attempt --in $WF --result decided --basis $answer before going back to ${state%%:*}"
     ;;

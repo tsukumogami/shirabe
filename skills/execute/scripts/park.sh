@@ -200,7 +200,7 @@ clear)
     answer=$(pk_answer "$RUN" "$q") || unreadable "could not read the answer to $q"
     raw=$(pk_raw_answer "$h") || unreadable "could not read the history of $q"
     if [ -z "$answer" ] && [ -n "$raw" ]; then
-        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until the run that asked raises the question again: this run at decide_first, where park.sh mark --own parks it, or a child, where park.sh mark --child parks the step on the new one (first take the child back from done_waiting with koto rewind). The decide-first-gate line above says whose answer is needed"
+        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until the run that asked raises the question again: this run at decide_first, where park.sh mark --own parks it, or a child, where park.sh mark --child parks the step on the new one (first take the child back from done_waiting with koto rewind)"
     fi
     if [ -z "$answer" ]; then
         # Withdrawn with no answer: the withdrawal, recorded with its reason,

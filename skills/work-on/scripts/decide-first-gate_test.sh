@@ -68,7 +68,9 @@
 #     answered but not cited, and withdrawn (1 each); cited by a deciding
 #     attempt (11, the code of the state the question names); cited, but
 #     answered by a dispatcher linked after the raise (1); and the check in a
-#     session whose decide_question that dispatcher answered (1)
+#     session whose decide_question that dispatcher answered (1); an ordinary
+#     question of another arrival or another run (its own code), and a
+#     deferral of either (1)
 #   a dispatcher koto records as an anchor, in anchor-<id> sessions this suite
 #     opens with `koto session anchor open`:
 #     passes: a single run the anchor dispatched; a step whose parent run it
@@ -105,6 +107,8 @@
 #       and not, held by no anchor, and answered after a /clear; that workflow
 #       answered by an agent session koto connects to neither; a coordinator
 #       whose /clear koto recorded nothing for
+#     not stamped: refused in an anchor, and in a workflow only the anchor
+#       that holds the run links to; counted in a workflow the run links to
 #   ordinary questions, raised from any covered state but deferral_approval:
 #     passes: a run's answer to its own node's, the node then carrying on; an
 #       anchor the asking agent session opened, linked as the dispatcher; a
@@ -308,6 +312,11 @@ finding_says() {
         *) fail "$1: finding [$G]" ;;
     esac
 }
+
+# What a deferral's refusal says of who can still answer, whoever the run's
+# dispatcher is.
+WHO="who can still answer: a verified person, or the dispatcher the run had when it raised the question, with an answer koto stamps with its agent session; a session that took that dispatcher over doesn't count"
+answers_next() { finding_says "$1, who can still answer" "$WHO"; }
 
 # attempt <session> <args...> -> the attempt's id in $A, exit in $RC
 attempt() {
@@ -890,18 +899,17 @@ attempt lateb --result decided --chosen "defer it" --basis "manager:$ANS_LATE" -
 gate --resume lateb
 expect "--resume on an answer from a dispatcher linked after the raise" 1
 finding_says "--resume on an answer from a dispatcher linked after the raise" "carries no authority"
-finding_says "--resume in a run koto shows no dispatcher of, who can still answer" "a verified person; koto's record shows no dispatcher"
+finding_says "--resume on it, who can still answer" "$WHO"
 
 # The rewound session's check: its decide_question answered by a session with
 # no authority over it holds the gate, whatever it cites.
 gate late
 expect "the check in a session whose question a late-linked dispatcher answered" 1
 finding_says "the check in a session whose question a late-linked dispatcher answered" "carries no authority"
-finding_says "the check, who can answer once it's raised again" "the run's own dispatcher (manager)"
+finding_says "the check, who can answer once it's raised again" "$WHO"
 
-# --resume goes on from the question the run waited on, or one raised for the
-# same arrival in its place: not from another of its questions, nor from
-# another run's, answered and cited as they are.
+# --resume of an ordinary question asks only for its answer, cited: one raised
+# for another arrival, or by another run, takes the run on as well.
 open wr1 --dispatched-by manager
 at wr1 analysis analysis:1
 attempt wr1 --result undecided --state analysis:1
@@ -922,12 +930,10 @@ open wr2 --continues wr1 --supersede --dispatched-by manager
 attempt wr2 --result decided --chosen SQLite --basis "manager:$ANS_WR_OTHER" --basis "manager:$ANS_WR" --basis "manager:$ANS4"
 put wr2 decide_question "$Q_WR_OTHER"
 gate --resume wr2
-expect "--resume on another question of the same run" 1
-finding_says "--resume on another question of the same run" "isn't the one this run waited on"
+expect "--resume on another ordinary question of the same run" 10
 put wr2 decide_question "$Q4"
 gate --resume wr2
-expect "--resume on another run's question" 1
-finding_says "--resume on another run's question" "another run's"
+expect "--resume on another run's ordinary question" 11
 put wr2 decide_question "$Q_WR"
 gate --resume wr2
 expect "--resume on the question the run waited on" 11
@@ -939,6 +945,45 @@ put wr2 decide_question "$Q_WR_NEW"
 attempt wr2 --result decided --chosen SQLite --basis "manager:$ANS"
 gate --resume wr2
 expect "--resume on a question raised again for the same arrival" 11
+
+# A deferral takes the run on only when it is the one the run waited on, or one
+# raised for the same arrival in its place: not another of its deferrals, nor
+# another run's, answered and cited as they are.
+open wd0 --dispatched-by manager
+at wd0 deferral_approval deferral_approval:1
+attempt wd0 --result undecided --state deferral_approval:1
+raise wd0 --content "$T/q.json" --attempt "$A" --state deferral_approval:1
+Q_WD_THEIRS=$Q
+manager_answers wd0 "$Q_WD_THEIRS"
+ANS_WD_THEIRS=$ANS
+open wd1 --dispatched-by manager
+at wd1 deferral_approval deferral_approval:1
+attempt wd1 --result undecided --state deferral_approval:1
+raise wd1 --content "$T/q.json" --attempt "$A" --state deferral_approval:1
+Q_WD_OTHER=$Q
+manager_answers wd1 "$Q_WD_OTHER"
+ANS_WD_OTHER=$ANS
+arrive wd1 deferral_approval
+gate --arrive wd1
+[ "$RC:$G" = "0:deferral_approval:2" ] || fail "at wd1: --arrive printed [$G], exit $RC"
+attempt wd1 --result undecided --state deferral_approval:2
+raise wd1 --content "$T/q.json" --attempt "$A" --state deferral_approval:2
+Q_WD=$Q
+manager_answers wd1 "$Q_WD"
+put wd1 decide_question "$Q_WD"
+open wd2 --continues wd1 --supersede --dispatched-by manager
+attempt wd2 --result decided --chosen "defer it" --basis "manager:$ANS_WD_OTHER" --basis "manager:$ANS" --basis "manager:$ANS_WD_THEIRS"
+put wd2 decide_question "$Q_WD_OTHER"
+gate --resume wd2
+expect "--resume on another deferral of the same run" 1
+finding_says "--resume on another deferral of the same run" "isn't the one this run waited on"
+put wd2 decide_question "$Q_WD_THEIRS"
+gate --resume wd2
+expect "--resume on another run's deferral" 1
+finding_says "--resume on another run's deferral" "another run's"
+put wd2 decide_question "$Q_WD"
+gate --resume wd2
+expect "--resume on the deferral the run waited on" 16
 
 # --- --answer: the rule /execute's park.sh calls --------------------------------------
 
@@ -1000,16 +1045,6 @@ judged() {
     gate --approval "$3"
     expect "$1" "$2"
 }
-# answers_next <label> <dispatcher>: the finding names <dispatcher> as the one
-# who can still answer; with none, that only a verified person can.
-NOBODY="who can still answer: a verified person; koto's record shows no dispatcher of this run whose answer would count"
-answers_next() {
-    if [ -n "$2" ]; then
-        finding_says "$1, who can still answer" "a verified person, or the run's own dispatcher ($2); a session that took the dispatcher over counts only when"
-    else
-        finding_says "$1, who can still answer" "$NOBODY"
-    fi
-}
 # prints <label> <raiser> <identity> <want>: --answer exits 0 printing <want>.
 prints() {
     gate --answer "$2" "$3"
@@ -1059,9 +1094,9 @@ defers anp.own
 readdress anp.own "$Q" anchor:anchor-own
 answers anchor-own anp.own "$Q"
 judged "a step answered by the anchor that holds its run" 1 anp.own anchor-own
-answers_next "a step answered by the anchor that holds its run" anchor-boss
+answers_next "a step answered by the anchor that holds its run"
 prints "--answer prints nothing for a step answered by the anchor that holds its run" anp "$Q" ""
-grep -F "the run's own dispatcher (anchor-boss)" "$T/gate.err" > /dev/null \
+grep -F "$WHO" "$T/gate.err" > /dev/null \
     && pass "and its stderr says who can still answer" || fail "--answer's stderr: $(cat "$T/gate.err")"
 KOTO_ANCHOR=anchor-own open anp.up --parent anp
 defers anp.up
@@ -1085,7 +1120,7 @@ origin_is anside.step anchor-boss9 anchor
 defers anside.step
 answers anchor-boss9 anside.step "$Q"
 judged "a step answered by its worker's coordinator, its parent run linked to another" 1 anside.step anchor-boss9
-answers_next "a step whose parent run is linked to another dispatcher" sidework
+answers_next "a step whose parent run is linked to another dispatcher"
 attempt anside.step --result undecided --state deferral_approval:1
 raise anside.step --content "$T/q.json" --attempt "$A" --state deferral_approval:1 --to session:sidework
 answers sidework anside.step "$Q"
@@ -1097,7 +1132,7 @@ origin_is anp.hand anp anchor
 defers anp.hand
 answers anp anp.hand "$Q"
 judged "a step answered by its parent run, which dispatched the step's worker" 1 anp.hand anp
-answers_next "a step whose worker its parent run dispatched" anchor-boss
+answers_next "a step whose worker its parent run dispatched"
 
 # The run continued in the same agent session (--resume): koto marks the
 # anchor's origin changed_by continues, with the same dispatcher.
@@ -1154,7 +1189,7 @@ origin_is anh9 anchor-boss anchor continues
 defers anh9
 answers anchor-boss anh9 "$Q"
 judged "a fresh run of a worker whose dispatcher changed by a takeover" 1 anh9 anchor-boss
-answers_next "a fresh run of a worker whose dispatcher changed by a takeover" ""
+answers_next "a fresh run of a worker whose dispatcher changed by a takeover"
 
 # The run's own anchor.
 KOTO_ANCHOR=anchor-own open ano1
@@ -1168,12 +1203,12 @@ defers ano2
 answers anchor-own ano2 "$Q"
 judged "the run's own anchor, linked as its dispatcher" 1 ano2 anchor-own
 finding_says "the run's own anchor, linked as its dispatcher" "approves nothing"
-answers_next "the run's own anchor, linked as its dispatcher" ""
+answers_next "the run's own anchor, linked as its dispatcher"
 open alone
 defers alone
 gate --approval alone
 expect "a run with no dispatcher" 1
-answers_next "a run with no dispatcher" ""
+answers_next "a run with no dispatcher"
 KOTO_ANCHOR=anchor-own open ano3 --dispatched-by anchor-heir
 defers ano3
 answers anchor-heir ano3 "$Q"
@@ -1364,6 +1399,7 @@ UNSTAMPED=1
 answers anchor-agent ags2 "$Q"
 UNSTAMPED=""
 judged "the asking agent session's first anchor, the answer not stamped" 1 ags2 anchor-agent
+finding_says "the asking agent session's first anchor, the answer not stamped" "given by the agent session that asked"
 
 # A second one it opened itself, which its name doesn't tell.
 anchor second --dispatched-by anchor-boss
@@ -1493,7 +1529,8 @@ as_agent hand8 anchor-hand8 defers ags15
 clears chief9 ""
 as_agent chief9 anchor-chief9 answers anchor-chief8 ags15 "$Q"
 as_agent hand8 anchor-hand8 judged "the dispatching anchor's answer, its agent session cleared with nothing recorded" 1 ags15 anchor-chief8
-finding_says "a coordinator koto doesn't connect to its anchor" "needs a verified person's answer"
+finding_says "a coordinator koto doesn't connect to its anchor" "koto recorded nothing that connects"
+answers_next "a coordinator koto doesn't connect to its anchor"
 
 # --- a workflow the asking agent session opened ----------------------------------------
 
@@ -1657,10 +1694,10 @@ as_agent lead6 anchor-lead6 open steer6 --continues steer5 --supersede
 Q=$(koto decisions list taken1 --format v1 --kind escalate | jq -r '.decisions[0] | "\(.decision.session.id)/\(.id)"')
 as_agent lead6 anchor-lead6 answers steer6 taken1 "$Q"
 as_agent crew5 anchor-crew5 judged "a coordinator that took the run's dispatcher over" 1 taken1 steer6
-finding_says "a coordinator that took the run's dispatcher over" "a verified person, or the run's own dispatcher (steer5); a session that took the dispatcher over counts only when"
+finding_says "a coordinator that took the run's dispatcher over" "$WHO"
 as_agent lead6 anchor-lead6 answers anchor-lead6 taken2 "$Q_TAKEN2"
 as_agent crew5 anchor-crew5 judged "a coordinator's new anchor, the run dispatched by the old one" 1 taken2 anchor-lead6
-finding_says "a coordinator's new anchor, the run dispatched by the old one" "the run's own dispatcher (anchor-lead5)"
+finding_says "a coordinator's new anchor, the run dispatched by the old one" "$WHO"
 koto session link taken3 --dispatched-by steer6 > "$T/link.out" 2>"$T/link.err" || fail "link taken3: $(cat "$T/link.out" "$T/link.err")"
 origin_is taken3 steer6 workflow
 as_agent crew5 anchor-crew5 defers taken3 --to session:steer6
@@ -1765,7 +1802,7 @@ UNSTAMPED=""
 stamped anchor-boss ""
 as_agent own anchor-own judged "an answer in the dispatching anchor with no agent session on it" 1 uns1 anchor-boss
 finding_says "an answer in the dispatching anchor with no agent session on it" "koto recorded no agent session on it"
-answers_next "an answer in the dispatching anchor with no agent session on it" anchor-boss
+answers_next "an answer in the dispatching anchor with no agent session on it"
 prints "--answer prints nothing for it" uns1 "$Q" ""
 # Raised again, the dispatcher's own answer takes the run on.
 as_agent own anchor-own attempt uns1 --result undecided --state deferral_approval:1
@@ -1790,6 +1827,41 @@ UNSTAMPED=1
 answers anchor-boss uns3 "$Q"
 UNSTAMPED=""
 prints "an ordinary question's answer in the dispatching anchor with no agent session on it" uns3 "$Q" "anchor-boss:$ANS"
+
+# An answer in a workflow with no agent session recorded on it counts only
+# where the run's own link names that workflow, not where only the anchor that
+# holds the run does.
+as_agent boss anchor-boss open steer8
+anchor crew9 --dispatched-by steer8
+for c in "unw1::none:1:the holding anchor's dispatcher, not stamped" \
+    "unw2::name:1:the holding anchor's dispatcher, stamped with an anchor's name alone" \
+    "unw3::boss:0:the holding anchor's dispatcher, stamped by its agent session" \
+    "unw4:steer8:none:0:the run's own dispatcher too, not stamped"; do
+    s=${c%%:*} c=${c#*:}
+    by=${c%%:*} c=${c#*:}
+    how=${c%%:*} c=${c#*:}
+    if [ -n "$by" ]; then
+        as_agent crew9 anchor-crew9 open "$s" --dispatched-by "$by"
+    else
+        as_agent crew9 anchor-crew9 open "$s"
+    fi
+    if [ -n "$by" ]; then origin_is "$s" steer8 workflow; else origin_is "$s" steer8 anchor; fi
+    as_agent crew9 anchor-crew9 defers "$s" --to session:steer8
+    case "$how" in
+        none) answers steer8 "$s" "$Q"; stamped steer8 "" ;;
+        name) KOTO_ANCHOR=anchor-boss answers steer8 "$s" "$Q"; stamped steer8 "" ;;
+        boss) as_agent boss anchor-boss answers steer8 "$s" "$Q"; stamped steer8 boss ;;
+    esac
+    as_agent crew9 anchor-crew9 judged "an answer in ${c#*:}" "${c%%:*}" "$s" steer8
+    [ "${c%%:*}" = 0 ] || finding_says "an answer in ${c#*:}" "koto recorded no agent session on it"
+done
+# Asked an ordinary question, the same answer counts, as one always did.
+as_agent crew9 anchor-crew9 open unw5 --dispatched-by steer8
+at unw5 implementation implementation:1
+as_agent crew9 anchor-crew9 attempt unw5 --result undecided --state implementation:1
+as_agent crew9 anchor-crew9 raise unw5 --content "$T/q.json" --attempt "$A" --state implementation:1 --to session:steer8
+answers steer8 unw5 "$Q"
+prints "an ordinary question's answer in the dispatching workflow, not stamped" unw5 "$Q" "steer8:$ANS"
 
 # A run linked by hand to another worker's workflow: the anchor above that
 # worker counts, which is a stated limit, but only by its own agent session's

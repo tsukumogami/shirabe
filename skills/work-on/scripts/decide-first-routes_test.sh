@@ -913,9 +913,9 @@ else
         newreq
         cont_leg "$S" "$REQ" manager
         [ "$RC" = 2 ] && grep -qx refused=answer_without_authority "$WORKDIR/cont.out" && [ "$(cur "$S")" = done_waiting ] \
-            && grep -q "who can still answer: a verified person, or the run's own dispatcher (manager)" "$WORKDIR/cont.err" \
+            && grep -q "carries no authority over $S .*: raise the question again" "$WORKDIR/cont.err" \
             && [ "$(legof "$REQ" '"\(.disposition)|\(.bound_child)"')" = "open|null" ] \
-            && pass "under a leg, an answer without authority is refused with nothing rewound, saying who can answer" \
+            && pass "under a leg, an answer without authority is refused with nothing rewound, saying to raise it again" \
             || fail "--continue-waiting on an answer from a dispatcher linked after the raise exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
     else
         fail "$S: work-on-open.sh with no dispatcher failed: $(cat "$WORKDIR/open.out" "$WORKDIR/open.err")"
