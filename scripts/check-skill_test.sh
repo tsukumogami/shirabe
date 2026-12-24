@@ -550,7 +550,7 @@ while read -r cpus mib want why; do
     printf 'MemTotal: 999999999 kB\nMemAvailable: %s kB\n' $((mib * 1024)) > "$WORK/meminfo"
     FAKE_CPUS="$cpus" CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
     expect "$cpus processors and $mib MiB available run $want at once: $why" 0 \
-        "check-skill: up to $want at once (processors: $cpus, MiB of memory available: $mib)"
+        "check-skill: up to $want at once (processors: $cpus, MiB of memory: $mib)"
 done <<'EOF'
 32 120000 16 the ceiling
 12 30000 6 half the processors
@@ -561,7 +561,7 @@ done <<'EOF'
 EOF
 FAKE_CPUS=junk CHECK_SKILL_MEMINFO=/dev/null run_check "$HOSTBIN:$STUBS:$PATH"
 expect "a host whose figures can't be read runs the floor" 0 \
-    "check-skill: up to 4 at once (processors: unknown, MiB of memory available: unknown)"
+    "check-skill: up to 4 at once (processors: unknown, MiB of memory: unknown)"
 CHECK_SKILL_JOBS=3 run_check
 expect "CHECK_SKILL_JOBS wins over the host" 0 "check-skill: up to 3 at once (CHECK_SKILL_JOBS)"
 

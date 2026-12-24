@@ -195,7 +195,8 @@
 #                      another. Anything else is a usage error (exit 2). Unset
 #                      or empty, the host decides (default_jobs): half its
 #                      processors, no fewer than 4 and no more than 16, and
-#                      then no more than one per GiB of memory available. The
+#                      then no more than one per GiB of memory available
+#                      (on macOS, of all its memory). The
 #                      run says the number and what it came from.
 #   CHECK_SKILL_MEMINFO
 #                      TEST-ONLY. A file to read in place of /proc/meminfo.
@@ -402,7 +403,8 @@ default_jobs() {
     if [ -r "$info" ]; then
         mib=$(awk '$1 == "MemAvailable:" { print int($2 / 1024); exit }' "$info")
     else
-        # macOS says how much there is, not how much is free.
+        # macOS says how much there is, not how much is free, which is why
+        # JOBS_FROM below says only "memory".
         mib=$(sysctl -n hw.memsize 2>/dev/null | awk '{ print int($1 / 1048576) }')
     fi
     case "$mib" in ''|*[!0-9]*) mib=0 ;; esac
@@ -415,7 +417,7 @@ default_jobs() {
     fi
     [ "$cpus" -gt 0 ] || cpus=unknown
     [ "$mib" -gt 0 ] || mib=unknown
-    JOBS_FROM="processors: $cpus, MiB of memory available: $mib"
+    JOBS_FROM="processors: $cpus, MiB of memory: $mib"
 }
 JOBS="${CHECK_SKILL_JOBS:-}"
 JOBS_FROM="CHECK_SKILL_JOBS"

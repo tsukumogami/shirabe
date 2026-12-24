@@ -213,10 +213,11 @@ opener_from() {
 line() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
 
 
-# ---- discipline scope ----------------------------------------------------------------------
+# ---- the discipline, roadmap and both-scopes suites ----------------------------------------
 #
-# A discipline run's successor: its scope --discipline <name> --host
-# <owner/repo> from coord-log.sh run-facts, --role after the four tokens.
+# has_line, day and the readers of a brief serve all of them. drun is for a
+# discipline scope, whose successor has --discipline <name> --host <owner/repo>
+# from coord-log.sh run-facts, with --role after the four tokens.
 
 has_line() { if grep -Fq -- "$3" <<< "$2"; then ok "$1"; else bad "$1" "missing [$3] in [$2]"; fi; }
 day() { jq -rn --argjson n "$1" 'now + ($n * 86400) | strftime("%Y-%m-%d")'; }
