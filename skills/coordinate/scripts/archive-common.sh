@@ -16,7 +16,9 @@
 # come from there):
 #   ac_copy_file <arch> <s> <src> <rel>
 #       One file into <arch>/<rel>, listed in <s>/copies (`<rel>\t<src>`)
-#       for ac_manifest's check.
+#       for ac_manifest's check. The first removes the MANIFEST.sha256 an
+#       earlier pass left, so a copy that stops halfway, or is refused, never
+#       leaves an archive that passes for a whole one.
 #   ac_copy_tree <arch> <s> <src dir> <rel dir>
 #       Every regular file under <src dir>, found with `find -type f`.
 #   ac_projects <arch> <s> <claude home> <instance path>
@@ -36,7 +38,14 @@
 #   ac_koto_copy <arch> <s>
 #       Each directory ac_koto_find listed, into koto/<name>/; AC_NK the count.
 #   ac_manifest <arch> <s>
-#       Each copy in <s>/copies checked against its source's hash, then
+#       Each copy in <s>/copies checked against its source's hash; the caller
+#       empties that list once per archive, and a copy under koto/ is read
+#       only for a session in <s>/koto.dirs (ac_koto_find's list). koto can
+#       write to a session (its sync bookkeeping, say) after the copy, so a
+#       difference under koto/<name>/ copies that session again and checks all
+#       of it, AC_KOTO_TRIES copies in all; any other difference, or a session
+#       file already gone from its source when the retry starts, is a refusal
+#       at once. Then
 #       MANIFEST (`<sha256> <bytes> <path>` per file, and `link <sha256 of the
 #       link's text> <path>` per symbolic link in <s>/linkrec, which the
 #       collection functions fill and the caller empties once per archive) and
@@ -92,6 +101,8 @@ AC_RE_REAP='^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
 AC_RE_SID='^[0-9a-f][0-9a-f-]{7,63}$'
 # A coordinator run's session name: coordinate-<scope slug>-<UTC stamp>.
 AC_RE_COORD='^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$'
+# How many copies of a koto session ac_manifest checks before it refuses.
+AC_KOTO_TRIES=3
 
 ac_sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 
@@ -99,6 +110,12 @@ ac_sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' 
 # Collection.
 
 ac_copy_file() {
+    # An earlier pass's digest goes before the first file is copied over: a
+    # copy that stops halfway leaves a mix, and the readers of an archive check
+    # the MANIFEST's digest and each file's size, never a file's content.
+    if [ -e "$1/MANIFEST.sha256" ]; then
+        rm -f "$1/MANIFEST.sha256" || { AC_WHY="cannot replace the MANIFEST's digest"; return 1; }
+    fi
     # -f: a rerun over a reused archive copies onto a file a read-only source
     # left read-only there.
     mkdir -p "$1/$(dirname "$4")" && cp -pf "$3" "$1/$4" || { AC_WHY="cannot copy $3"; return 1; }
@@ -234,22 +251,78 @@ ac_koto_copy() {
     done <"$2/koto.dirs"
 }
 
-ac_manifest() {
+# ac_under <rel dir> <list>: the list's lines whose path is under the
+# directory; ac_not_under: the others. The directory goes through the
+# environment, so awk reads no escape in it.
+ac_under() { AC_DIR="$1/" awk 'index($0, ENVIRON["AC_DIR"]) == 1' "$2"; }
+ac_not_under() { AC_DIR="$1/" awk 'index($0, ENVIRON["AC_DIR"]) != 1' "$2"; }
+
+# ac_match <arch> <list> <out>: a MANIFEST line in <out> for each of the
+# list's copies; 2 at the first that doesn't match its source, 1 when a copy
+# can't be hashed.
+ac_match() {
     local rel src h
-    : >"$1/MANIFEST.new"
+    : >"$3" || { AC_WHY="cannot write the MANIFEST"; return 1; }
     while IFS='	' read -r rel src; do
         h=$(ac_sha256 <"$1/$rel") || { AC_WHY="cannot hash $rel"; return 1; }
-        [ "$(ac_sha256 <"$src")" = "$h" ] || { AC_WHY="$rel doesn't match its source"; return 1; }
-        printf '%s %s %s\n' "$h" "$(wc -c <"$1/$rel" | tr -d ' ')" "$rel" >>"$1/MANIFEST.new"
-    done <"$2/copies"
+        [ "$(ac_sha256 <"$src")" = "$h" ] || { AC_WHY="$rel doesn't match its source"; return 2; }
+        printf '%s %s %s\n' "$h" "$(wc -c <"$1/$rel" | tr -d ' ')" "$rel" >>"$3" \
+            || { AC_WHY="cannot write the MANIFEST"; return 1; }
+    done <"$2"
+}
+
+# ac_koto_again <arch> <s> <session dir>: its files, listed in <s>/one, copied
+# again. Every file the last try copied goes first, and its lines in
+# <s>/copies and <s>/linkrec with it. A file an earlier pass copied, which the
+# session no longer has, stays: the archive holds the only copy. So does the
+# last try's copy of a file gone from the session since, which is a refusal.
+ac_koto_again() {
+    local rel src l to
+    to="koto/$(basename "$3")"
+    while IFS='	' read -r rel src; do
+        [ -f "$src" ] || { AC_WHY="$rel doesn't match its source"; return 1; }
+    done <"$2/one"
+    while IFS='	' read -r rel src; do
+        rm -f "$1/$rel" || { AC_WHY="cannot replace $rel"; return 1; }
+    done <"$2/one"
+    for l in copies linkrec; do
+        [ -f "$2/$l" ] || continue
+        ac_not_under "$to" "$2/$l" >"$2/kept" && mv "$2/kept" "$2/$l" || { AC_WHY="cannot list $to again"; return 1; }
+    done
+    ac_copy_tree "$1" "$2" "$3" "$to"
+}
+
+# Every list and write below is checked: a list cut short would match, and the
+# digest would then vouch for a MANIFEST that leaves files out.
+ac_manifest() {
+    local rel src h d try
+    ac_not_under koto "$2/copies" >"$2/one" || { AC_WHY="cannot list the copies"; return 1; }
+    ac_match "$1" "$2/one" "$1/MANIFEST.new" || return 1
+    while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        try=1
+        while :; do
+            ac_under "koto/$(basename "$d")" "$2/copies" >"$2/one" || { AC_WHY="cannot list the copies"; return 1; }
+            ac_match "$1" "$2/one" "$2/matched"
+            case $? in
+                0) break ;;
+                2) [ "$try" -lt "$AC_KOTO_TRIES" ] || return 1 ;;
+                *) return 1 ;;
+            esac
+            try=$((try + 1))
+            ac_koto_again "$1" "$2" "$d" || return 1
+        done
+        cat "$2/matched" >>"$1/MANIFEST.new" || { AC_WHY="cannot write the MANIFEST"; return 1; }
+    done <"$2/koto.dirs"
     # A symbolic link is recorded as `link <sha256 of its text> <path>`, never
     # read through: no file is hashed or copied for it.
     if [ -s "$2/linkrec" ]; then
         while IFS='	' read -r rel src; do
-            printf 'link %s %s\n' "$(printf '%s' "$src" | ac_sha256)" "$rel" >>"$1/MANIFEST.new"
+            printf 'link %s %s\n' "$(printf '%s' "$src" | ac_sha256)" "$rel" >>"$1/MANIFEST.new" \
+                || { AC_WHY="cannot write the MANIFEST"; return 1; }
         done <"$2/linkrec"
     fi
-    mv "$1/MANIFEST.new" "$1/MANIFEST"
+    mv "$1/MANIFEST.new" "$1/MANIFEST" || { AC_WHY="cannot write the MANIFEST"; return 1; }
     # Its digest, recorded once every copy matched: the pass's confirm reads
     # it in place of hashing the archive again.
     h=$(ac_sha256 <"$1/MANIFEST") && printf '%s  MANIFEST\n' "$h" >"$1/MANIFEST.sha256" \

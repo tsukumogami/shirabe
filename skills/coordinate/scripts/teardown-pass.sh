@@ -35,7 +35,10 @@
 #            path}, job: {id, session}, removed, niwa: {dispatch_id,
 #            reason}}`, written from the verdict, the dispatch id from its
 #            `dispatch` line, reason `no source` or `invalid input` when
-#            there is no id); each copy checked against its source's hash, a
+#            there is no id); each copy checked against its source's hash (a
+#            koto session written to since its copy is copied again, three
+#            copies in all, before the pass refuses; a changed file anywhere
+#            else refuses at once), a
 #            MANIFEST (`<sha256> <bytes> <path>` per file), MANIFEST.sha256
 #            (the MANIFEST's own digest, `<sha256>  MANIFEST`) and a README;
 #            the job's tmp/ is copied without its build trees (below);
@@ -97,7 +100,9 @@
 #       digest are rewritten, and an entry for a file the instance no longer
 #       holds stays. One that doesn't check is moved to `<name>.partial-<n>`
 #       (the lowest n not taken), nothing in it deleted, and a fresh archive is
-#       built beside it. An archive an older pass named with the UTC date in
+#       built beside it. A reused archive loses its MANIFEST.sha256 before the
+#       first file is copied over and gets it back once every copy matched, so
+#       after a pass that stopped in between the next one finds it unfinished. An archive an older pass named with the UTC date in
 #       front (`<date>-<topic>-<job id>`) is found and reused the same way,
 #       keeping its name. The README says the day the archive was first taken
 #       and the job id. `confirm` finds the one archive of the topic and job,
