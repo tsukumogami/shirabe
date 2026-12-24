@@ -461,7 +461,7 @@ impl NotNamed {
         no_ruling(
             "unit_not_named",
             case,
-            format!("{why}, so no decision on {unit} is recorded: ask the owner to name it by its topic, `{unit}`{url}"),
+            format!("{why}, so no decision on {unit} is recorded: ask the owner to name it in a new message by its topic, `{unit}`, with a space on each side{url}"),
         )
     }
 }

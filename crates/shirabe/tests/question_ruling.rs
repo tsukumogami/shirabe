@@ -580,12 +580,34 @@ fn a_number_joined_to_something_else_names_nothing() {
     }
     let mut rows = default_rows();
     rows[0]["worker"] = json!("71");
-    for (text, code) in [("71 is over", 0), ("71,000 rows", 9), ("3,71 rows", 9)] {
+    for (text, named) in [
+        ("71 is over", true),
+        ("71,000 rows", false),
+        ("3,71 rows", false),
+    ] {
         let c = Case::new(text);
         c.rows(&rows);
         c.log(c.at - 120 * MINUTE, &[c.sent("71", 90)]);
         let out = c.run(&["--in", "manager", "--unit", "71"], &[]);
-        assert_eq!(out.status.code(), Some(code), "{text}");
+        if named {
+            c.recorded(&out);
+        } else {
+            c.refused(&out, "names-no-unit");
+        }
+    }
+}
+
+#[test]
+fn a_refused_name_comes_with_how_to_write_it() {
+    for text in ["alpha#72 is over", "see the note(below\nalpha is over"] {
+        let c = Case::new(text);
+        let message = c.refused(&c.rule(), "names-no-unit");
+        assert!(
+            message.contains(
+                "to name it in a new message by its topic, `alpha`, with a space on each side"
+            ),
+            "{message}"
+        );
     }
 }
 
@@ -646,7 +668,10 @@ fn a_refusal_advises_only_a_url_that_would_name_the_unit() {
     assert!(m.ends_with("the URL of its issue"), "{m}");
     merged[1]["unit"] = json!("Feature 1: the first");
     let m = advice(&merged);
-    assert!(m.ends_with("by its topic, `alpha`"), "{m}");
+    assert!(
+        m.ends_with("by its topic, `alpha`, with a space on each side"),
+        "{m}"
+    );
 }
 
 #[test]

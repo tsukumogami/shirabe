@@ -1282,17 +1282,14 @@ It records only when all of this holds:
    `<owner>/<repo>#<n>` or `#<n>` of its issue or pull request. One turn may
    name several units, and counts for each. A topic is matched in the case the
    table writes it, so `Alpha` doesn't name `alpha`. A topic or a
-   number counts only when it stands by itself: between spaces, commas,
-   semicolons, `|` or em dashes, with nothing else against it but quotes,
-   brackets, `**`, a final `'s`, and the `.`, `:`, `!`, `?` or ellipsis that
-   ends it. So `alpha: done`, `(alpha)`, `alpha's` and `**close alpha**` name
-   `alpha`. Anything else makes it part of another name: `alpha#72`,
-   `alpha@v1`, `alpha:72`, `acme/alpha`, `alpha/42`, `alpha.md`, `-alpha`,
-   `_alpha_`, a single `*` as in `alpha*`, brackets that touch a word or a `/`
-   on either side as in `feat(beta,alpha)` and `{beta,alpha}.md`, on one line
-   or several, or a place inside a URL or a path. A bracket that follows a word
-   and never closes takes in the rest of the turn. A comma between two digits
-   doesn't separate them. A URL that names the unit starts with
+   number counts only when it stands by itself, so put a space on each side of
+   it. Commas, semicolons, `|`, em dashes, quotes, brackets, `**`, a final `'s`
+   and closing punctuation may touch it too: `alpha: done`, `(alpha)` and
+   `**close alpha**` name `alpha`. Joined to anything else it's part of another
+   name: `alpha#72`, `alpha@v1`, `acme/alpha`, `alpha.md`, `-alpha`, `alpha*`.
+   So is one in brackets that touch a word or a `/`, as in `feat(beta,alpha)`
+   and `{beta,alpha}.md`. A bracket that opens against a word and never closes
+   runs to the end of the turn. A URL that names the unit starts with
    `https://github.com/`.
 3. The turn was typed after the unit's latest dispatch, so the message that
    asked for the work isn't taken for the word on what became of it. That time
