@@ -452,8 +452,9 @@ states:
 
   coord_verdict:
     # The verdict, recorded by koto, not by the agent.
-    # record-coordination-verdict.sh clears coord_verdict, pr, waiting, resume,
-    # reason, step, and body; runs coordination-verdict.sh; and writes each
+    # record-coordination-verdict.sh clears seen_merged, coord_verdict, pr,
+    # waiting, resume, reason, step, and body; runs coordination-verdict.sh;
+    # writes seen_merged when that read the PR as MERGED; and writes each
     # field only when every one matches its closed pattern. It reads GitHub,
     # writes koto context, and posts the coordination PR's rendered body: a
     # failed cascade goes to run/cascade through run-record.sh, then

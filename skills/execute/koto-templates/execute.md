@@ -1603,12 +1603,14 @@ states:
 
   merge_readiness:
     # The verdict, recorded by koto, not by the agent. record-merge-verdict.sh
-    # clears merge_verdict, home_pr, reason, step, and waiting; resolves the PR
-    # through held/held-own.sh --state all on the recorded repository and settled
-    # branch; runs merge-verdict.sh with this invocation's MERGE and the
-    # recorded expected head (or `none`); and writes the verdict line, plus its
-    # condition as `reason` or its step as `step`, only when each matches its
-    # pattern. It reads GitHub and writes koto context, nothing else.
+    # clears seen_merged, merge_verdict, home_pr, reason, step, and waiting;
+    # resolves the PR through held/held-own.sh --state all on the recorded
+    # repository and settled branch; runs merge-verdict.sh with this
+    # invocation's MERGE and the recorded expected head (or `none`); and writes
+    # the verdict line, plus its condition as `reason` or its step as `step`,
+    # only when each matches its pattern. A PR it read as MERGED is also
+    # recorded as seen_merged. It reads GitHub and writes koto context, nothing
+    # else.
     #
     # koto substitutes declared variables into a default_action command, never
     # context keys, so the repository and branch are read inside the command
