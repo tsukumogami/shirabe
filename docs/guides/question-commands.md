@@ -1194,7 +1194,7 @@ withdrawn:
   waits on it in its own tree and the carried run's, and a raiser the stopped
   anchor dispatched is in neither, so it shows neither the old question nor the
   new one. When the raiser can't reach that session, it withdraws the new
-  question too, and raises it with `--to person:owner`.
+  question too, and raises it on the same attempt with `--to person:owner`.
 
   When an anchor holds the raiser, koto takes the new run's name only if its
   dispatchers and the raiser's lead up to the same session. A carry adds no such
@@ -1223,6 +1223,12 @@ withdrawn:
   `session:<name>`, when one took it over or a carry made it. When neither holds,
   or koto doesn't hold the dispatcher, check what dispatched it the same way, and
   so on up. Name `person:owner` when nobody above still runs.
+
+  When an anchor holds the raiser, koto can refuse the new anchor's name with
+  `recipient_outside_tree`. The raiser then raises the question on the same
+  attempt with the dispatcher's old anchor name. koto takes it, and the resumed
+  session's `pending` lists the question. That session acts on it with `--in`
+  naming the old anchor.
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to
