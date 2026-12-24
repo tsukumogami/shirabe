@@ -23,8 +23,8 @@
 #     pr.json, `pr ready` clears isDraft, `api <path>` prints
 #     api/<path with / ? & = as _>.json (missing: HTTP 404, exit 1; a .fail
 #     twin: exit 1; a .reply twin: that text, headers and body as GitHub sent
-#     them, exit 1). With --include a good answer carries its headers, as gh's
-#     does. pr.fail refuses `pr view` with its text. Every call is logged to
+#     them, exit 1). An answer or a refusal carries its headers only with
+#     --include, as gh's does. pr.fail refuses `pr view` with its text. Every call is logged to
 #     $FAKE_GH/calls.
 #   - clock: SHIRABE_ROUTE_NOW on each call.
 #
@@ -99,7 +99,13 @@ case "${1-} ${2-}" in
     api\ *)
         name=$(printf '%s' "$2" | tr '/?&=' '____')
         [ ! -e "$FAKE_GH/api/$name.fail" ] || { echo "gh: HTTP 502" >&2; exit 1; }
-        [ ! -e "$FAKE_GH/api/$name.reply" ] || { cat "$FAKE_GH/api/$name.reply"; echo "gh: refused" >&2; exit 1; }
+        if [ -e "$FAKE_GH/api/$name.reply" ]; then
+            case " $* " in
+                *" --include "*) cat "$FAKE_GH/api/$name.reply" ;;
+                *) awk 'body { print; next } { sub(/\r$/, "") } $0 == "" { body = 1 }' "$FAKE_GH/api/$name.reply" ;;
+            esac
+            echo "gh: refused" >&2; exit 1
+        fi
         [ -f "$FAKE_GH/api/$name.json" ] || { echo "gh: HTTP 404: Not Found ($2)" >&2; exit 1; }
         case " $* " in *" --include "*) printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\nX-Ratelimit-Remaining: 4000\r\n\r\n' ;; esac
         cat "$FAKE_GH/api/$name.json" ;;
@@ -1394,6 +1400,29 @@ runs_page "$HS" 1 "[]"
 SHIRABE_ROUTE_NOW=$((T0 + 121 * 60)) route --read --dry-run --session p-node --key run/hosted/n1 --pr "$SURL" --head "$HS"
 [ "$RC" -eq 3 ] && [ ! -e "$KOTO_STUB_STORE/p-node/failure_reason" ] \
     && pass "--read --dry-run past 120 minutes: 3, and no failure_reason written" || fail "--read --dry-run at 121 minutes: rc $RC"
+
+echo "--- two nodes' saved waits"
+rm -rf "$KOTO_STUB_STORE/p-node/hosted_read_wait"
+printf '%s\n' "$NODE_BEFORE" > "$KOTO_STUB_STORE/p-node/run/hosted/n2"
+runs_page "$HS" 1 "[$(RUN_HEAD=$HS run_obj 560 9 1 completed success)]"
+refuse "$(runs_path "$HS" 1)" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 55 * 60))"
+node_at() { SHIRABE_ROUTE_NOW=$((T0 + $1 * 60)) route --read --session p-node --key "run/hosted/$2" --pr "$SURL" --head "$HS"; }
+node_at 30 n1
+expect "--read on node n1, refused for quota: a wait (75)" 75 "GitHub refused the call"
+if [ -f "$KOTO_STUB_STORE/p-node/hosted_read_wait/n1" ] && [ ! -e "$KOTO_STUB_STORE/p-node/hosted_read_wait/n2" ]; then
+    pass "--read on node n1: the wait is saved under n1's own key"
+else
+    fail "--read on node n1: the saved waits are $(find "$KOTO_STUB_STORE/p-node" -path '*hosted_read_wait*')"
+fi
+rm -f "$FAKE_GH/api/$(api_name "$(runs_path "$HS" 1)").reply"
+clear_calls
+node_at 31 n2
+expect "--read on node n2: n1's refusal doesn't hold it, and its jobs settle (0)" 0
+clear_calls
+node_at 32 n1
+expect "--read on node n1: n2's good read doesn't end n1's wait (75)" 75 "GitHub refused the call"
+calls_are "--read on node n1: still waiting, it makes no call" . 0
+
 route --read --session p-node --key bad/key --pr "$SURL"
 expect "--key outside hosted_of_record and run/hosted/<node> is a usage error (2)" 2
 route --read --session p-node --pr "not-a-url"

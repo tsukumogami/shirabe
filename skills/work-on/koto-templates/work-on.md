@@ -4309,9 +4309,11 @@ states:
       # declared workflow's pull_request run at the record's head, for this
       # pull request, at the recorded attempt, with the declared job
       # concluded success; 1 anything else (an unread record, a hand-filled
-      # one, a head that moved), whether or not the pull request is still a
-      # draft, which sends a green run to hosted_record for the read; 2 the
-      # key or the pull request can't be read, and the green path holds.
+      # one, a head that moved, a call GitHub refused because a quota is used
+      # up), whether or not the pull request is still a draft, which sends a
+      # green run to hosted_record for the read; 2 the key can't be read, or
+      # the pull request can't for a reason other than quota, and the green
+      # path holds.
       hosted_settled:
         type: command
         command: 'koto context exists "{{SESSION_NAME}}" hosted_of_record; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --settled --session "{{SESSION_NAME}}"'
