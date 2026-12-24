@@ -22,7 +22,10 @@
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store
 # asserted under the scratch directory. Every watch is armed on a session
 # this suite opened in that store, and each is waited for or killed before
-# the suite ends. Needs koto, jq and git; skips itself (exit 87) without one, which
+# the suite ends. The scope names, and so the session names, carry this run's
+# process id: coordinate-open.sh looks through every process on the host for a
+# watch on the session it takes over, and a session is named by its scope and
+# the second it opened, which another copy of this suite could share. Needs koto, jq and git; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure. On a koto without --supersede
 # every case is left out.
 set -uo pipefail
@@ -46,6 +49,7 @@ mkdir -p "$T/work2/.niwa" "$T/work2/.claude"
 (cd "$T/work2" && git init -q && git remote add origin https://github.com/acme/widgets.git)
 cp "$T/work/.niwa/instance.json" "$T/work2/.niwa/"; cp "$T/work/.claude/settings.json" "$T/work2/.claude/"
 
+scope() { printf '%s-%s' "$1" "$$"; } # scope <name>: the case's scope, this run's own
 opener() { # opener <name> <workdir>: coordinate-open.sh as the agent runs it, as a manager; OUT its stdout, ORC its exit
     printf '["docs/roadmaps/ROADMAP-%s.md","--role","manager"]' "$1" > "$T/args.json"
     OUT=$(cd "$2" && bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err"); ORC=$?
@@ -53,18 +57,18 @@ opener() { # opener <name> <workdir>: coordinate-open.sh as the agent runs it, a
 line() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
 run_a() { # run_a <name>: a run of its own scope, opened and at reconcile as A's Claude session; sets A
     export CLAUDE_CODE_SESSION_ID=$A_ID
-    three_features "$1"; seed_record "$1"
+    three_features "$(scope "$1")"; seed_record "$(scope "$1")"
     A=
-    if open_run "$1" && [ "$(at)" = reconcile ]; then A=$S; return 0; fi
+    if open_run "$(scope "$1")" && [ "$(at)" = reconcile ]; then A=$S; return 0; fi
     bad "$1: A opens and reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
     return 1
 }
-take_over() { export CLAUDE_CODE_SESSION_ID=$B_ID; opener "$1" "$T/work2"; } # take_over <name>: B's opener
-watching() { # watching <session>: a watch on it shows in ps within 2 seconds
-    local i=0 procs
+take_over() { export CLAUDE_CODE_SESSION_ID=$B_ID; opener "$(scope "$1")" "$T/work2"; } # take_over <name>: B's opener
+watching() { # watching <pid> <session>: that process, and no other, is a watch on the session within 2 seconds
+    local i=0 args
     while [ $i -lt 20 ]; do
-        procs=$(ps -A -o args=)
-        case "$procs" in *"request watch --session $1 "*) return 0 ;; esac
+        args=$(ps -ww -o args= -p "$1")
+        case "$args" in *"request watch --session $2 "*) return 0 ;; esac
         sleep 0.1; i=$((i + 1))
     done
     return 1
@@ -81,7 +85,7 @@ if [ "${KMA:-0}" -gt 0 ] || [ "${KMI:-0}" -ge 31 ]; then WANT_WAKE=supported; el
 if run_a watch-stopped; then
     koto request watch --session "$A" --timeout-secs 60 > "$T/wa.out" 2>&1 &
     WA=$!
-    watching "$A" && ok "1: the watch on A is armed" || bad "1: the watch on A is armed" "$(cat "$T/wa.out")"
+    watching "$WA" "$A" && ok "1: the watch on A is armed" || bad "1: the watch on A is armed" "$(cat "$T/wa.out")"
     take_over watch-stopped
     eq "1: the takeover continues A" "0 continued $A" "$ORC $(line outcome) $(line predecessor)"
     B1=$(line session)
@@ -130,14 +134,14 @@ if [ "$WANT_WAKE" = unsupported ]; then
     echo "left out 5: this koto ($KMA.$KMI) doesn't follow supersede events when it rings"
 elif run_a watch-leg; then
     REQ=$(koto request create --role deliver --template deliver.md --inputs '{"TOPIC":"leg"}' \
-        --requested-by "$A" --coordinator-of-record coordinate-watch-leg | jq -r .request_id)
+        --requested-by "$A" --coordinator-of-record "coordinate-$(scope watch-leg)" | jq -r .request_id)
     [ -n "$REQ" ] && ok "5: A opens a leg" || bad "5: A opens a leg" "$REQ"
     take_over watch-leg
     B5=$(line session)
     eq "5: the takeover continues A" "0 continued" "$ORC $(line outcome)"
     koto request watch --session "$B5" --timeout-secs 30 > "$T/wb.out" 2>&1 &
     WB=$!
-    watching "$B5" && ok "5: the watch on session= is armed" || bad "5: the watch on session= is armed" "$(cat "$T/wb.out")"
+    watching "$WB" "$B5" && ok "5: the watch on session= is armed" || bad "5: the watch on session= is armed" "$(cat "$T/wb.out")"
     T0=$(date +%s)
     koto request resolve "$REQ" deliver --with-data '{"status":"success","summary":"done","payload":{}}' > /dev/null 2>"$T/res.err" \
         || bad "5: the leg resolves" "$(cat "$T/res.err")"

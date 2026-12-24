@@ -178,19 +178,49 @@ dc_with_deadline 1 sleep 20; RC=$?
 eq  "deadline: a command past it is 124" 124 "$RC"
 if [ $(( $(date +%s) - START )) -lt 10 ]; then ok "deadline: returns at the deadline"; else bad "deadline: returns at the deadline" ""; fi
 # No watcher sleep outlives a quick command: its sleep length is unique to
-# this run, so any process still running it afterwards is this run's leak.
+# this run, so any process still running it afterwards is this run's leak. The
+# fraction holds the whole process id, padded to a fixed width, which no other
+# running copy has, and then the start second, for a sleep an earlier run with
+# a reused id left behind (it would run for 11 hours).
+# The length is what marks the sleep, not a link to sleep in this run's own
+# directory as in scripts/lib/preflight-probe_test.sh: the watcher runs plain
+# `sleep`, so a link would need a `sleep` function that execs it, and exec
+# would hide a watcher that runs its sleep in the foreground, since the TERM
+# that stops the watcher would then stop the sleep too.
 # The check runs the moment the call returns, with no pause: the watcher
 # waits on its sleep before it exits, so a sleep still listed here is a leak,
-# not a slow exit. A zombie lists as <defunct> or [sleep] <defunct>, and
-# this grep's own line has grep after its pid, so neither matches.
-LEN=$(( 40000 + $$ % 10000 ))
-# no_watcher_left <case>: the check, run right after a call. grep reads all
-# of ps's output: with grep -q and pipefail, a ps longer than the pipe buffer
-# dies of SIGPIPE at the first match and the match would read as none.
+# not a slow exit.
+LEN="40000.$(printf '%07d' "$$")$(date +%s)"
+# own_sleeps: the ids of the processes running that sleep. The command line is
+# compared whole and as plain text, so a zombie (<defunct> or [sleep]
+# <defunct>) and this search's own processes don't match. awk reads all of
+# ps's output, so ps never dies of SIGPIPE under pipefail.
+own_sleeps() {
+    ps -A -ww -o pid= -o args= | OWN="sleep $LEN" awk '{
+        pid = $1
+        sub(/^[ \t]*[0-9]+[ \t]+/, "")
+        if ($0 == ENVIRON["OWN"]) print pid
+    }'
+}
+# no_watcher_left <case>: the check, run right after a call. A sleep it finds
+# is reported, then stopped by its id, so it neither outlives the suite nor
+# counts again in the next case. An id can be reused between the search and
+# the kill, so the command line is read again just before it.
 no_watcher_left() {
-    local left
-    left=$(ps -eo pid,args | grep -E "^ *[0-9]+ sleep $LEN\$")
-    if [ -n "$left" ]; then bad "$1" "$left"; else ok "$1"; fi
+    local left p
+    left=$(own_sleeps)
+    if [ -z "$left" ]; then ok "$1"; return; fi
+    bad "$1" "still running sleep $LEN: $left"
+    for p in $left; do
+        [ "$(ps -ww -o args= -p "$p")" = "sleep $LEN" ] && kill -KILL "$p" 2>/dev/null
+    done
+}
+# watcher_sleeping: waits up to five seconds for the watcher's sleep to run;
+# 1 when it never does. The same search as no_watcher_left, so a search that
+# finds nothing fails here rather than passing there.
+watcher_sleeping() {
+    local i=0
+    until [ -n "$(own_sleeps)" ]; do [ "$i" -ge 50 ] && return 1; sleep 0.1; i=$((i + 1)); done
 }
 # ps isn't on run-tests.sh's PATH, so the check takes the system's and puts it
 # on PATH for this block alone, keeping it out of the cases that read
@@ -212,7 +242,7 @@ else
     # running, so the watcher has to stop it from its trap. The command fails
     # if it never sees the sleep, so the case can't pass without testing it.
     sleep() { if [ "$1" = "$LEN" ]; then trap '' TERM; exec sleep "$@"; fi; command sleep "$@"; }
-    dc_with_deadline "$LEN" sh -c 'i=0; until ps -eo args | grep -q "^sleep $1\$"; do [ "$i" -ge 50 ] && exit 1; sleep 0.1; i=$((i + 1)); done' _ "$LEN"
+    dc_with_deadline "$LEN" watcher_sleeping
     RC=$?
     unset -f sleep
     if [ "$RC" -ne 0 ]; then

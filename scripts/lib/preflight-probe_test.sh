@@ -424,6 +424,18 @@ while [ "$I" -lt 20 ] && [ -z "$(own_sleeps "$HANG_SECS")" ]; do
 done
 assert_eq "the search for leftovers finds a sleep the suite started, by its id" "$CONTROL" "$(own_sleeps "$HANG_SECS")"
 stop_own_sleeps "$HANG_SECS"
+# Whether the stop worked is read from the sleep itself, by its own id, so a
+# broken search can't answer for it. Only then is the sleep killed by that id:
+# without the kill, a search or a stop that does nothing would leave the wait
+# below to last as long as the sleep.
+I=0
+while [ "$I" -lt 20 ] && [ "$(ps -ww -o args= -p "$CONTROL" 2>/dev/null)" = "$OWN_SLEEP $HANG_SECS" ]; do
+    sleep 0.1
+    I=$(( I + 1 ))
+done
+assert_eq "and stops it through that search" "stopped" \
+    "$([ "$(ps -ww -o args= -p "$CONTROL" 2>/dev/null)" = "$OWN_SLEEP $HANG_SECS" ] && echo running || echo stopped)"
+kill -KILL "$CONTROL" 2>/dev/null
 wait "$CONTROL" 2>/dev/null
 assert_eq "and nothing once that sleep is stopped" "" "$(own_sleeps "$HANG_SECS")"
 
