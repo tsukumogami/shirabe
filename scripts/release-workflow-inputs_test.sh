@@ -11,8 +11,8 @@
 # step's `run:` text and `env:` values by plain text substitution, then runs
 # the script with `bash -e`. This harness does the same thing: it pulls each
 # step out of the workflow with yq, substitutes the expressions it knows
-# (inputs, github.repository, github.token, secrets.token, step outputs),
-# and runs the result with `bash -e` in a scratch directory. gh, git and sleep
+# (inputs, github.repository, github.token, secrets.token, step outputs, and
+# `secrets.token || github.token` spelled exactly so), and runs the result with `bash -e` in a scratch directory. gh, git and sleep
 # are stubbed on PATH so the scripts run to completion offline. An expression
 # the harness doesn't know makes the run VOID rather than guessing.
 #
@@ -36,8 +36,8 @@
 #               can't detect anything and the suite is VOID.
 #   static      no `run:` text may contain an expression that uses inputs,
 #               steps, secrets, github.event or github.token, wherever in the
-#               expression it stands. A planted fixture proves the check flags
-#               each of them.
+#               expression it stands, across lines and in any letter case. A
+#               planted fixture proves the check flags each of them.
 #   token-source
 #               no token field (env GH_TOKEN or GITHUB_TOKEN, or an action's
 #               `token` input) may read a step output. A planted fixture proves
@@ -427,13 +427,15 @@ fi
 
 # static_hits <extracted-dir>: sets HITS to the names of run steps whose text
 # contains an expression using inputs, steps, secrets, github.event or
-# github.token, at any position in the expression.
+# github.token, at any position in the expression. -z reads the script as one
+# line, since an expression may span several; -i because context names are not
+# case-sensitive.
 static_hits() {
     local d
     HITS=""
     for d in "$1"/steps/*; do
         [ -f "$d/run" ] || continue
-        if grep -qE '\$\{\{(([^}]|\}[^}])*[^A-Za-z0-9_.-])?(inputs|steps|secrets|github\.event|github\.token)([^A-Za-z0-9_-]|$)' "$d/run"; then
+        if grep -qziE '\$\{\{(([^}]|\}[^}])*[^A-Za-z0-9_.-])?(inputs|steps|secrets|github\.event|github\.token)([^A-Za-z0-9_-]|$)' "$d/run"; then
             HITS="$HITS '$(cat "$d/name")'"
         fi
     done
@@ -503,7 +505,9 @@ expected_token_values() {
     esac
 }
 
-# Control: the static check must flag each kind of expression it looks for.
+# Control: the static check must flag each kind of expression it looks for (the
+# `planted` steps), and the token-source check each kind of token field that
+# reads a step output (the `token` steps).
 STATIC_CONTROL="$WORK/static-control.yml"
 cat > "$STATIC_CONTROL" <<'EOF'
 on:
@@ -524,8 +528,16 @@ jobs:
         run: echo "${{ github.token }}"
       - name: planted later operand
         run: echo "${{ format('{0}', job.status) || secrets.token }}"
+      - name: planted across lines
+        run: |
+          echo "${{
+            secrets.token }}"
+      - name: planted upper case
+        run: echo "${{ SECRETS.token }}"
       - name: clean
-        run: echo "$TAG ${{ github.event_name }} secrets.token"
+        run: |
+          echo "$TAG ${{ github.event_name }} secrets.token"
+          echo "inputs.tag"
       - name: token env GH_TOKEN
         env:
           GH_TOKEN: ${{ steps.x.outputs.y }}
@@ -547,10 +559,10 @@ EOF
 mkdir -p "$WORK/ex-static-control"
 extract "$STATIC_CONTROL" "$WORK/ex-static-control" >/dev/null || { void "static control: extraction failed"; exit 2; }
 static_hits "$WORK/ex-static-control"
-if [ "$HITS" = " 'planted inputs' 'planted steps' 'planted github.event' 'planted secrets' 'planted github.token' 'planted later operand'" ]; then
+if [ "$HITS" = " 'planted inputs' 'planted steps' 'planted github.event' 'planted secrets' 'planted github.token' 'planted later operand' 'planted across lines' 'planted upper case'" ]; then
     pass "static control: flags planted inputs, steps, github.event, secrets and github.token and nothing else"
 else
-    void "static control: expected the six planted steps, got:$HITS"
+    void "static control: expected the eight planted steps, got:$HITS"
     exit 2
 fi
 token_source_hits "$WORK/ex-static-control"
