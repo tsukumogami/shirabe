@@ -1493,6 +1493,52 @@ fn a_kept_answers_root_is_looked_for_only_in_the_listings_time() {
     }
 }
 
+/// The notes on what each question is about are what a listing can do
+/// without, so a kept answer's root is read before them.
+#[test]
+fn a_kept_answers_root_is_read_before_the_notes() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let open = s.serve("other", "000000000004", &stored_of(&good()), "");
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[
+            item(&identity, "solo", "this-host", "person:owner"),
+            item(&open, "other", "this-host", "person:owner"),
+        ],
+        &[],
+    );
+    let commands: [&[&str]; 2] = [
+        &["pending", "--in", "solo"],
+        &["render", "--person", "owner", "--in", "solo"],
+    ];
+    for args in commands {
+        let before = s.log().len();
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["kept"][0]["root"], json!("solo"), "{j}");
+        let log = s.log()[before..].to_vec();
+        let root = log
+            .iter()
+            .rposition(|l| l.starts_with("session origin solo"))
+            .unwrap_or_else(|| panic!("{args:?} read no origin: {log:#?}"));
+        let note = log
+            .iter()
+            .rposition(|l| l.starts_with("decisions list other"))
+            .unwrap_or_else(|| panic!("{args:?} read no note: {log:#?}"));
+        assert!(root < note, "{args:?}: {log:#?}");
+    }
+}
+
 #[test]
 fn only_the_root_of_the_tree_relays_a_kept_answer() {
     let s = Standin::new();

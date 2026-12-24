@@ -3841,6 +3841,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
             .and_then(Value::as_str)
             == Some("met")
     });
+    let kept_listed = with_relay(kept_listed, deadline);
     // Last, so that a slow read here costs only the notes.
     add_notes(&mut [&mut ready, &mut needs, &mut met, &mut held], deadline);
     let elements = |v: Vec<Listed>| {
@@ -3867,7 +3868,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
                 "needs": needs,
                 "met": met,
                 "held": held,
-                "kept": with_relay(kept_listed, deadline),
+                "kept": kept_listed,
                 "incomplete": p.incomplete,
                 "unread_questions": unread_questions,
             }),
@@ -3890,7 +3891,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         out.insert("met".into(), json!(met));
         out.insert("held".into(), json!(held));
         out.insert("settled_on_intent".into(), json!(settled));
-        out.insert("kept".into(), json!(with_relay(kept_listed, deadline)));
+        out.insert("kept".into(), json!(kept_listed));
         out.insert("incomplete".into(), json!(p.incomplete));
         out.insert("tree_unread".into(), json!(tree_unread));
         out.insert("unread_questions".into(), json!(unread_questions));
