@@ -117,3 +117,4 @@ the combination works.]
 - Mentions specific technical details (field names, exit codes, retry counts)
 - Explains how components interact, not just what they are individually
 - Covers edge cases and error handling, not just the happy path
+
