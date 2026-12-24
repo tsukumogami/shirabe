@@ -78,13 +78,14 @@ and **fails closed** (never reads as "verified").
   maintainer confirms it. `scripts/run-evals.sh <skill>` runs a skill's script cases on an
   author's host.
 
-- **Workflows and CI files -> five checks**: `check-ci-layout`, `check-ci-coverage`,
-  `check-macos-floor-legs`, `check-suite-slices` and `release-required-checks`, each run as
-  its row of `scripts/ci/static-checks.list`. They read every workflow, and they run the
+- **Workflows and CI files -> six checks**: `check-ci-layout`, `check-ci-coverage`,
+  `check-macos-floor-legs`, `check-macos-suites`, `check-suite-slices` and
+  `release-required-checks`, each run as its row of `scripts/ci/static-checks.list`. They
+  read every workflow, and they run the
   suites of the CI scripts the entry names. The default list tests none of that. A change
   that also touches a file outside the entries still adds the whole default list.
 
-  The entry names its scripts one by one. Add a file only when at least one of the five
+  The entry names its scripts one by one. Add a file only when at least one of the six
   checks tests it. Leave out:
   - a script that skills or the release check rely on, even though the default list doesn't
     run its suite either: a mistake there breaks runs, so it gets the wider list
@@ -94,14 +95,13 @@ and **fails closed** (never reads as "verified").
     `check-macos-floor-legs` runs its suite and no default check runs it or its caller;
   - a file the default list's own checks run through (`build-and-test.list`,
     `run-suites.sh`, and `scripts/lib/suite-run.sh` with what it sources);
-  - a file whose own suite none of the five runs (`retry-download.sh`, `skill-paths.tsv`,
+  - a file whose own suite none of the six runs (`retry-download.sh`, `skill-paths.tsv`,
     `check-bash-floor.sh`).
 
-  `check-macos-suites` isn't among the five because it takes more than five minutes. So a
-  workflow or `scripts/bash-floor/` edit that stops a suite from reaching macOS may show up
-  only in hosted CI, which runs that check. The five need mikefarah yq v4 and python3.
+  `check-macos-suites` catches a workflow or `scripts/bash-floor/` edit that stops a suite
+  from reaching macOS. The six need mikefarah yq v4 and python3.
   `scripts/ci/map-entry_test.sh` holds the entry: what it selects, that every path in it
-  still matches a tracked file, and that one of the five runs the suite of each script it
+  still matches a tracked file, and that one of the six runs the suite of each script it
   names.
 
 - **Default** (no entry matches) — every one of `cargo test --workspace -- --skip host_shell_`

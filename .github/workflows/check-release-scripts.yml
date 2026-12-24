@@ -37,6 +37,10 @@ name: Check release scripts
 # test-release-scripts@release-floor-check entry, and the review-level rules
 # check's its test-release-scripts@release-review-rules entry, and the
 # plugin check's its test-release-scripts@release-plugin-pin-check entry.
+# The engine cases run on macOS in check-skill-gate.yml's skill-gate-suites job,
+# which has koto: on a ready pull request that changes skills/** and selects
+# /release, and on a push to main that selects it. koto is left out here because
+# installing it on every run would repeat that job's work.
 
 on:
   # The two paths lists below must match; edit both together.

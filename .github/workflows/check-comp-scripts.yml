@@ -11,6 +11,10 @@ name: Check comp scripts
 # gate (the skill-gate-suites job of check-skill-gate.yml), which selects
 # /comp on the paths below (scripts/ci/skill-paths.tsv), with koto installed
 # and checked against the floor, so the engine cases run there.
+# The engine cases run on macOS in check-skill-gate.yml's skill-gate-suites job,
+# which has koto: on a ready pull request that changes skills/** and selects
+# /comp, and on a push to main that selects it. koto is left out here because
+# installing it on every run would repeat that job's work.
 
 on:
   # The two paths lists below must match; edit both together.
