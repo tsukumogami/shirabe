@@ -385,6 +385,13 @@ question, as bunki does now. The first turn's present rule stays: without the
 variable it can ask only in a session that doesn't read as unattended or one niwa
 marked as interactive.
 
+Two open issues stay as easy to fix as now.
+[2601](https://github.com/tsukumogami/shirabe/issues/2601) wants an answer accepted
+after its turn has ended: the new tests read the card's result by its call, whatever
+turn the session is in. [3191](https://github.com/tsukumogami/shirabe/issues/3191) is
+about a session that has only its anchor and asked the question itself: the rule on
+which session records an answer doesn't change.
+
 ### If the variable's session id is wrong
 
 `/clear` starts a session with a new id, and a host could ask for a fork. The

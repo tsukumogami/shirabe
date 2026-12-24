@@ -108,8 +108,9 @@ is kept from a card that ended without an answer.
 - [ ] Every message row of step 1's tests gets the same verdict from shirabe as from
   koto.
 - [ ] After a denied card, a marked one, one with this question left out, one a
-  program answered, or one with no result in the record (even when the variable matches), `question answer` keeps
-  nothing, says the question is still open, and a typed reply that follows is recorded.
+  program answered, or one with no result or no turn id in the record,
+  `question answer` keeps nothing, says the question is still open, and a typed reply
+  that follows is recorded. All of this holds when the variable matches.
 - [ ] A result with text and no `permissionDecision` is kept as before when the
   variable doesn't match, and isn't when it does.
 - [ ] An answer an older version kept from such a card, or whose record can't be read,
