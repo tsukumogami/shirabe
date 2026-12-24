@@ -438,7 +438,9 @@ was raised), `waiting_on`, `waiting_on_now` (who stands for the recipient now:
 `session:<successor>` for a superseded run or a taken-over anchor), `kind` (`open`,
 `carried` or `settled-on-intent`), `raiser_ended` (the session that raised it
 has finished; `answer` and `settle` don't refuse because of it), `key` and
-`links`. A question raised on another machine has no record on this one: it
+`links`. A question whose stored content says what it asks for also carries
+each of `asks`, `matter`, `checks` and `unit` that it has (see **The stored
+content**). A question raised on another machine has no record on this one: it
 is still listed, from what the combined read says of it, with `stored` false
 and the reason in `history_error`. The order is most waiting work items
 first, then oldest, then identity compared as bytes. A question whose
@@ -449,7 +451,8 @@ first, then oldest, then identity compared as bytes. A question whose
 `waiting_on`, `waiting_on_now`, `key`, `links` and `history_error`) is made safe to print: control characters are
 written out as `\u{..}`, Markdown and HTML markup is escaped with a backslash,
 and each field is cut at 500 characters with ` [truncated]` after. Each
-element names those fields in `untrusted`. Escaping can't take an
+element names those fields in `untrusted`. `matter` and `unit`, on a question
+that has them, are treated and named the same way. Escaping can't take an
 instruction out of text, so a reader treats every one of them as data.
 
 `addressee_standing` says whether the session or anchor a question waits on
@@ -1438,8 +1441,27 @@ One JSON document, compact, keys in this order:
 context, problem, ask, question, standing?,
 options[{label, reason, rule?, standing?}]   (a decision question)
   | need, needed, options[{label, reason}]?  (a need)
-ground, waiting, label, depends_on?
+ground, waiting, label, depends_on?,
+asks?, matter{kind, states, refusal?}?, checks?, unit?
 ```
+
+The last four keys say what the question asks for. Every command reads a
+question that has any of them. `raise` refuses all four for now, from a file
+or from standard input, as keys question content doesn't take.
+
+| Key | Value |
+|-----|-------|
+| `asks` | `review`, `merge`, `close`, `leave-open`, `order`, `assign` or `none` |
+| `matter` | `kind`: `credential`, `denied-step`, `earlier-answer`, `outward-facing`, `outside-lane` or `own-review`; `states`: text; `refusal`, optional: the refusal, quoted |
+| `checks` | `read` or `not-read` |
+| `unit` | the unit's topic: a letter or digit, then letters, digits, `.`, `_` or `-` |
+
+A copy with any other value, another key inside `matter`, or the keys in
+another order reads as unreadable.
+
+A shirabe release from before these keys can't read a question that has one.
+Its `render` fails with `content_unreadable`, and the question stays open with
+no answer recorded. Answer it from a release that reads the keys.
 
 A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
 another way` when it gave none, filled in at raise so koto can check the

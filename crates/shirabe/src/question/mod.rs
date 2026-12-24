@@ -2878,6 +2878,32 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
                 "intent_time",
             ]);
         }
+        // What the question says it asks for: each key it has, and nothing
+        // for one it lacks. `asks` and `checks` come from closed lists; the
+        // other two are the raiser's own text.
+        if let Some(c) = &content {
+            if let Some(asks) = &c.asks {
+                e.insert("asks".into(), json!(asks));
+            }
+            if let Some(m) = &c.matter {
+                let mut matter = json!({
+                    "kind": m.kind,
+                    "states": untrusted::text(&m.states),
+                });
+                if let Some(refusal) = &m.refusal {
+                    matter["refusal"] = json!(untrusted::text(refusal));
+                }
+                e.insert("matter".into(), matter);
+                untrusted_fields.push("matter");
+            }
+            if let Some(checks) = &c.checks {
+                e.insert("checks".into(), json!(checks));
+            }
+            if let Some(unit) = &c.unit {
+                e.insert("unit".into(), json!(untrusted::name(unit)));
+                untrusted_fields.push("unit");
+            }
+        }
         e.insert("untrusted".into(), json!(untrusted_fields));
         questions.push(Listed {
             identity,

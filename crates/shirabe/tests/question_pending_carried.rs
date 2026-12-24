@@ -230,3 +230,48 @@ fn a_takeover_of_a_carried_run_reads_the_nearest_three_and_names_the_rest() {
         "{p}"
     );
 }
+
+#[test]
+fn a_question_that_says_what_it_asks_for_is_listed_in_the_same_group_with_its_keys() {
+    let plain = stored_of(&good());
+    let of = |stored: &[u8], waits_on: &str| {
+        let s = Standin::new();
+        s.fleet_koto();
+        let q = s.serve("worker", "000000000001", stored, "");
+        s.fleet(None, &[element(&q, "worker", waits_on)], &[]);
+        let p = pending(&s, "manager");
+        let entry = p["questions"][0].as_object().unwrap().clone();
+        (p["groups"].clone(), entry)
+    };
+    for waits_on in ["person:owner", "session:manager", "session:other"] {
+        let (groups, bare) = of(&plain, waits_on);
+        for (key, _) in DECLARED_KEYS {
+            assert!(!bare.contains_key(key), "{key} on a question without it");
+        }
+        let mut cases: Vec<Vec<(&str, &str)>> = vec![DECLARED_KEYS.to_vec()];
+        cases.extend(DECLARED_KEYS.iter().map(|k| vec![*k]));
+        for keys in cases {
+            let (g, mut entry) = of(&stored_with(&plain, &keys), waits_on);
+            assert_eq!(g, groups);
+            let untrusted = entry.remove("untrusted").unwrap();
+            for (key, value) in &keys {
+                let mut want: Value = serde_json::from_str(value).unwrap();
+                if *key == "matter" {
+                    // Another session's text, made safe to print.
+                    want["refusal"] = json!("merge denied: \\*owner\\* only");
+                }
+                assert_eq!(entry.remove(*key), Some(want), "{key}");
+                // Free text is named as data; a value from a closed list isn't.
+                assert_eq!(
+                    untrusted.as_array().unwrap().contains(&json!(key)),
+                    ["matter", "unit"].contains(key),
+                    "{key}: {untrusted}"
+                );
+            }
+            // Nothing else differs, and no key the question lacks shows.
+            let mut rest = bare.clone();
+            rest.remove("untrusted");
+            assert_eq!(entry, rest);
+        }
+    }
+}

@@ -61,6 +61,44 @@ const INPUT_KEYS: [&str; 11] = [
     "depends_on",
 ];
 
+/// The keys that say what a question asks for, in the stored order. Stored
+/// content may hold any of them; a caller's content may hold none yet, so
+/// `raise` refuses each as a key it doesn't take.
+const DECLARED_KEYS: [&str; 4] = ["asks", "matter", "checks", "unit"];
+
+/// What a question may say it asks for (`asks`).
+pub const ASKS: [&str; 7] = [
+    "review",
+    "merge",
+    "close",
+    "leave-open",
+    "order",
+    "assign",
+    "none",
+];
+
+/// The kinds of matter a question may name (`matter.kind`).
+pub const MATTER_KINDS: [&str; 6] = [
+    "credential",
+    "denied-step",
+    "earlier-answer",
+    "outward-facing",
+    "outside-lane",
+    "own-review",
+];
+
+/// Whether the raiser read the checks of what it asks about (`checks`).
+pub const CHECKS: [&str; 2] = ["read", "not-read"];
+
+/// Why a question is one its addressee has to answer: the kind, what makes
+/// it so, and the refusal quoted when a step was refused.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Matter {
+    pub kind: String,
+    pub states: String,
+    pub refusal: Option<String>,
+}
+
 /// One option of a decision question. The first is the recommendation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Opt {
@@ -140,6 +178,13 @@ pub struct Content {
     pub waiting: Vec<String>,
     pub label: String,
     pub depends_on: Option<String>,
+    /// What the question asks for, one of [`ASKS`].
+    pub asks: Option<String>,
+    pub matter: Option<Matter>,
+    /// One of [`CHECKS`].
+    pub checks: Option<String>,
+    /// The topic of the unit of work the question is about.
+    pub unit: Option<String>,
 }
 
 /// A refusal of the content: the part that fails and why.
@@ -208,6 +253,14 @@ pub fn is_identity(s: &str) -> bool {
     identity_re().is_match(s)
 }
 
+/// A unit's topic: the name a coordinator's record gives the unit
+/// (`RE_TOPIC` in skills/coordinate/scripts/state-common.sh).
+fn is_topic(s: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").unwrap())
+        .is_match(s)
+}
+
 fn has_control(s: &str) -> bool {
     s.chars().any(char::is_control)
 }
@@ -245,17 +298,66 @@ fn standing_mark(obj: &Map<String, Value>, path: &str) -> Result<bool, Refusal> 
     }
 }
 
+/// The text at `key`, which must be one of `values`.
+fn listed(
+    obj: &Map<String, Value>,
+    key: &str,
+    path: &str,
+    values: &[&str],
+) -> Result<String, Refusal> {
+    let s = text_field(obj, key, path)?;
+    if !values.contains(&s.as_str()) {
+        return Err(refuse(
+            path,
+            format!("`{path}` must be one of {}", values.join(", ")),
+        ));
+    }
+    Ok(s)
+}
+
+fn parse_matter(v: &Value) -> Result<Matter, Refusal> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| refuse("matter", "`matter` must be an object"))?;
+    if let Some(key) = obj
+        .keys()
+        .find(|k| !["kind", "states", "refusal"].contains(&k.as_str()))
+    {
+        return Err(refuse(
+            "matter",
+            format!("`{key}` is not a key `matter` takes"),
+        ));
+    }
+    Ok(Matter {
+        kind: listed(obj, "kind", "matter.kind", &MATTER_KINDS)?,
+        states: text_field(obj, "states", "matter.states")?,
+        refusal: obj
+            .contains_key("refusal")
+            .then(|| text_field(obj, "refusal", "matter.refusal"))
+            .transpose()?,
+    })
+}
+
+/// Whose content is being parsed.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    /// A caller's, given to `raise`: a need with no options takes the
+    /// default ones, and the keys of [`DECLARED_KEYS`] are refused.
+    Input,
+    /// A stored copy: nothing is filled in, so a need stored before needs
+    /// carried options reads back as the bytes it was stored as.
+    Stored,
+}
+
 /// Parse and validate a caller's content. Every required part must be
 /// there; the one part filled in is a need's options, which a need raised
 /// with none takes from [`DEFAULT_NEED_OPTIONS`].
 pub fn parse_input(bytes: &[u8]) -> Result<Content, Refusal> {
-    parse(bytes, true)
+    parse(bytes, Source::Input)
 }
 
-/// [`parse_input`], with `fill` saying whether a need with no options takes
-/// the default ones. A stored need is read without filling, so a need stored
-/// before needs carried options reads back as the bytes it was stored as.
-fn parse(bytes: &[u8], fill: bool) -> Result<Content, Refusal> {
+/// [`parse_input`], for content from `source`.
+fn parse(bytes: &[u8], source: Source) -> Result<Content, Refusal> {
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|e| refuse("content", format!("the content is not JSON: {e}")))?;
     let obj = value
@@ -265,7 +367,10 @@ fn parse(bytes: &[u8], fill: bool) -> Result<Content, Refusal> {
     // refusal never prints text the scan would flag.
     scan_secrets(&value)?;
     for key in obj.keys() {
-        if !INPUT_KEYS.contains(&key.as_str()) {
+        let key = key.as_str();
+        let known =
+            INPUT_KEYS.contains(&key) || (source == Source::Stored && DECLARED_KEYS.contains(&key));
+        if !known {
             return Err(refuse(
                 key,
                 format!("`{key}` is not a key question content takes"),
@@ -363,7 +468,7 @@ fn parse(bytes: &[u8], fill: bool) -> Result<Content, Refusal> {
                     }
                 }
                 opts
-            } else if fill {
+            } else if source == Source::Input {
                 default_need_options()
             } else {
                 Vec::new()
@@ -373,6 +478,26 @@ fn parse(bytes: &[u8], fill: bool) -> Result<Content, Refusal> {
                 needed,
                 options,
             }
+        }
+    };
+
+    // Only a stored copy gets here with any of these.
+    let value_of = |key: &str, values: &[&str]| {
+        obj.contains_key(key)
+            .then(|| listed(obj, key, key, values))
+            .transpose()
+    };
+    let asks = value_of("asks", &ASKS)?;
+    let matter = obj.get("matter").map(parse_matter).transpose()?;
+    let checks = value_of("checks", &CHECKS)?;
+    let unit = match obj.get("unit") {
+        None => None,
+        Some(Value::String(s)) if is_topic(s) => Some(s.clone()),
+        Some(_) => {
+            return Err(refuse(
+                "unit",
+                "`unit` must be a unit's topic: a letter or digit, then letters, digits, `.`, `_` or `-`",
+            ))
         }
     };
 
@@ -386,6 +511,10 @@ fn parse(bytes: &[u8], fill: bool) -> Result<Content, Refusal> {
         waiting,
         label,
         depends_on,
+        asks,
+        matter,
+        checks,
+        unit,
     };
     check_prompt_limits(&content)?;
     let stored = content.stored();
@@ -706,6 +835,26 @@ impl Content {
         if let Some(d) = &self.depends_on {
             out.push_str(&format!(",\"depends_on\":{}", s(d)));
         }
+        if let Some(a) = &self.asks {
+            out.push_str(&format!(",\"asks\":{}", s(a)));
+        }
+        if let Some(m) = &self.matter {
+            out.push_str(&format!(
+                ",\"matter\":{{\"kind\":{},\"states\":{}",
+                s(&m.kind),
+                s(&m.states)
+            ));
+            if let Some(r) = &m.refusal {
+                out.push_str(&format!(",\"refusal\":{}", s(r)));
+            }
+            out.push('}');
+        }
+        if let Some(c) = &self.checks {
+            out.push_str(&format!(",\"checks\":{}", s(c)));
+        }
+        if let Some(u) = &self.unit {
+            out.push_str(&format!(",\"unit\":{}", s(u)));
+        }
         out.push('}');
         out.into_bytes()
     }
@@ -733,7 +882,7 @@ impl Content {
             obj.insert("question".into(), a);
         }
         let input = serde_json::to_vec(&Value::Object(obj)).expect("an object serializes");
-        let content = parse(&input, false)?;
+        let content = parse(&input, Source::Stored)?;
         if content.question_text() != composed || content.stored() != bytes {
             return Err(refuse(
                 "content",
@@ -855,5 +1004,182 @@ mod tests {
         let v: Value = serde_json::from_slice(&c.stored()).unwrap();
         let pretty = serde_json::to_vec_pretty(&v).unwrap();
         assert!(Content::from_stored(&pretty).is_err());
+    }
+
+    const ASKS: &str = r#""asks":"merge""#;
+    const MATTER: &str = r#""matter":{"kind":"denied-step","states":"The host said no.","refusal":"denied:\nowner only"}"#;
+    const CHECKS: &str = r#""checks":"not-read""#;
+    const UNIT: &str = r#""unit":"cache-store""#;
+
+    /// The stored bytes of `v` with `keys` after every key they have.
+    fn stored_with(v: &Value, keys: &[&str]) -> Vec<u8> {
+        let mut out = parse_input(v.to_string().as_bytes()).unwrap().stored();
+        assert_eq!(out.pop(), Some(b'}'));
+        for k in keys {
+            out.push(b',');
+            out.extend_from_slice(k.as_bytes());
+        }
+        out.push(b'}');
+        out
+    }
+
+    fn reads_back(bytes: &[u8]) {
+        let c =
+            Content::from_stored(bytes).unwrap_or_else(|r| panic!("{} bytes: {r:?}", bytes.len()));
+        assert_eq!(c.stored(), bytes);
+        assert_eq!(packet(&c.stored()), packet(bytes));
+    }
+
+    #[test]
+    fn stored_content_that_says_what_it_asks_for_reads_back_as_the_same_bytes() {
+        let mut dependent = good();
+        dependent["depends_on"] = serde_json::json!("sid-solo/000000000001");
+        for v in [good(), need(), dependent] {
+            reads_back(&stored_with(&v, &[ASKS, MATTER, CHECKS, UNIT]));
+            for key in [ASKS, MATTER, CHECKS, UNIT] {
+                reads_back(&stored_with(&v, &[key]));
+            }
+        }
+    }
+
+    #[test]
+    fn each_listed_value_is_read() {
+        for a in [
+            "review",
+            "merge",
+            "close",
+            "leave-open",
+            "order",
+            "assign",
+            "none",
+        ] {
+            reads_back(&stored_with(&good(), &[&format!(r#""asks":"{a}""#)]));
+        }
+        for c in ["read", "not-read"] {
+            reads_back(&stored_with(&good(), &[&format!(r#""checks":"{c}""#)]));
+        }
+        for k in [
+            "credential",
+            "denied-step",
+            "earlier-answer",
+            "outward-facing",
+            "outside-lane",
+            "own-review",
+        ] {
+            let m = format!(r#""matter":{{"kind":"{k}","states":"Why."}}"#);
+            reads_back(&stored_with(&good(), &[&m]));
+        }
+        for u in ["a", "cache-store", "Cache_store.v2"] {
+            reads_back(&stored_with(&good(), &[&format!(r#""unit":"{u}""#)]));
+        }
+    }
+
+    #[test]
+    fn a_malformed_copy_is_unreadable() {
+        for (why, keys) in [
+            ("an unlisted asks", vec![r#""asks":"approve""#]),
+            ("an empty asks", vec![r#""asks":"""#]),
+            ("a null asks", vec![r#""asks":null"#]),
+            ("an unlisted checks", vec![r#""checks":"green""#]),
+            ("a boolean checks", vec![r#""checks":true"#]),
+            (
+                "a matter that is no object",
+                vec![r#""matter":"credential""#],
+            ),
+            (
+                "an unlisted kind",
+                vec![r#""matter":{"kind":"other","states":"Why."}"#],
+            ),
+            ("no kind", vec![r#""matter":{"states":"Why."}"#]),
+            ("no states", vec![r#""matter":{"kind":"credential"}"#]),
+            (
+                "an empty states",
+                vec![r#""matter":{"kind":"credential","states":" "}"#],
+            ),
+            (
+                "an empty refusal",
+                vec![r#""matter":{"kind":"denied-step","states":"Why.","refusal":""}"#],
+            ),
+            (
+                "an extra key in matter",
+                vec![r#""matter":{"kind":"credential","states":"Why.","by":"me"}"#],
+            ),
+            (
+                "matter's keys in another order",
+                vec![r#""matter":{"states":"Why.","kind":"credential"}"#],
+            ),
+            ("an empty unit", vec![r#""unit":"""#]),
+            ("a path as the unit", vec![r#""unit":"a/b""#]),
+            ("a unit with a space", vec![r#""unit":"cache store""#]),
+            ("a unit starting with a dash", vec![r#""unit":"-cache""#]),
+            ("a unit ending in a line break", vec![r#""unit":"cache\n""#]),
+            ("a number as the unit", vec![r#""unit":3094"#]),
+            ("a fifth key", vec![ASKS, r#""by":"me""#]),
+            ("a repeated key", vec![ASKS, ASKS]),
+            ("asks after matter", vec![MATTER, ASKS]),
+            ("matter after checks", vec![CHECKS, MATTER]),
+            ("checks after unit", vec![UNIT, CHECKS]),
+        ] {
+            assert!(
+                Content::from_stored(&stored_with(&good(), &keys)).is_err(),
+                "{why} was read"
+            );
+        }
+        // Before a key stored today.
+        let plain = String::from_utf8(stored_with(&good(), &[])).unwrap();
+        let early = plain.replacen(",\"ground\"", &format!(",{ASKS},\"ground\""), 1);
+        assert_ne!(early, plain);
+        assert!(Content::from_stored(early.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_callers_content_may_hold_none_of_the_four() {
+        for (key, value) in [
+            ("asks", serde_json::json!("merge")),
+            (
+                "matter",
+                serde_json::json!({"kind": "credential", "states": "Why."}),
+            ),
+            ("checks", serde_json::json!("read")),
+            ("unit", serde_json::json!("cache-store")),
+        ] {
+            let mut v = good();
+            v[key] = value;
+            let r = parse_input(v.to_string().as_bytes()).unwrap_err();
+            assert_eq!(r.field, key);
+            assert!(r.message.contains(key), "{}", r.message);
+        }
+    }
+
+    #[test]
+    fn the_size_bound_counts_the_four() {
+        let sized = |n: usize| {
+            let m = format!(
+                r#""matter":{{"kind":"credential","states":"{}"}}"#,
+                "x".repeat(n)
+            );
+            stored_with(&good(), &[ASKS, &m])
+        };
+        let room = MAX_STORED - sized(1).len() + 1;
+        assert_eq!(sized(room).len(), MAX_STORED);
+        reads_back(&sized(room));
+        let r = Content::from_stored(&sized(room + 1)).unwrap_err();
+        assert!(r.message.contains("16 KiB"), "{}", r.message);
+    }
+
+    #[test]
+    fn a_secret_in_one_of_the_four_is_refused_and_not_named() {
+        let token = format!("ghp_{}", "A1b2C3d4E5f6G7h8I9j0K1l2");
+        for key in [
+            format!(r#""asks":"{token}""#),
+            format!(r#""matter":{{"kind":"credential","states":"{token}"}}"#),
+            format!(r#""matter":{{"kind":"denied-step","states":"Why.","refusal":"{token}"}}"#),
+            format!(r#""checks":"{token}""#),
+            format!(r#""unit":"{token}""#),
+        ] {
+            let r = Content::from_stored(&stored_with(&good(), &[&key])).unwrap_err();
+            assert!(r.message.contains("secret"), "{}", r.message);
+            assert!(!format!("{r:?}").contains(&token), "the secret was printed");
+        }
     }
 }

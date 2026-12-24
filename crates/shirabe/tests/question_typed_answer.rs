@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 use guard_records::{now_ms, stamp};
 use question_support::{good, json, stored_of, Standin};
+use question_support::{stored_with, DECLARED_KEYS};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -629,5 +630,38 @@ fn a_test_account_home_naming_no_usable_directory_is_ignored() {
             String::from_utf8_lossy(&out.stdout)
         );
         assert!(answers(&s).is_empty(), "{value:?}: {:?}", s.log());
+    }
+}
+
+#[test]
+fn a_question_that_says_what_it_asks_for_takes_an_answer_as_any_other() {
+    // An answer the owner typed, then one from a prompt.
+    for typed in [true, false] {
+        let of = |stored: &[u8]| {
+            let s = Standin::new();
+            typed_koto(&s);
+            s.attach_content(QUESTION, stored);
+            let (out, hid) = if typed {
+                let dir = harness(&s, Some("typed-later-turn"));
+                let flag = ["--option", "Postgres"];
+                (answer_typed(&s, &dir, &flag, &ATTENDED), dir.hid.clone())
+            } else {
+                let mut c = s.cmd(&["answer", QUESTION, "--in", "manager"]);
+                c.args(["--call", "toolu_1", "--position", "1"])
+                    .env("CLAUDE_CODE_SESSION_ID", "harness-1");
+                (c.output().unwrap(), "harness-1".to_string())
+            };
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            assert_eq!(out.status.code(), Some(0), "{stdout}");
+            // The harness session's name is the test's own, new each time.
+            (
+                stdout.replace(&hid, "HID"),
+                answers(&s).join("\n").replace(&hid, "HID"),
+            )
+        };
+        let plain = stored_of(&good());
+        let want = of(&plain);
+        assert!(want.1.starts_with("decisions answer"), "{}", want.1);
+        assert_eq!(of(&stored_with(&plain, &DECLARED_KEYS)), want);
     }
 }
