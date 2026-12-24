@@ -3,8 +3,8 @@
 # the same head?
 # Part of the work-on skill
 #
-# Sourced, not run. run-verification.sh and check-verification.sh both load it
-# by a path built from their own directory, so the launcher that archives an
+# Sourced, not run. run-verification.sh, check-verification.sh and
+# verification-route.sh load it by a path built from their own directory, so the launcher that archives an
 # attempt and the gate that reports on it count re-runs the same way. It
 # defines:
 #
@@ -27,10 +27,40 @@
 #   verification_eligibility <result-file> <ledger-file>
 #                 prints exactly one line, below
 #   verification_gate_exit <result-file>
-#                 prints the gate exit an eligible result came through: 1 when
-#                 any command failed, 5 when none failed (the timed-out hold:
-#                 a command timed out, whatever was skipped beside it). Returns
-#                 1, printing nothing, when jq can't read the file
+#                 prints whether any command failed in an eligible result, as
+#                 the gate exit that stands for it: 1 when one did, 5 when none
+#                 did and one timed out. The verdict itself can differ on a 5: a
+#                 skip held after a failure routes to 1 with the route closed.
+#                 Returns 1, printing nothing, when jq can't read the file
+#   verification_held_skips <result-file> <ledger-file>
+#                 the checks this result skipped (skipped-no-signoff) that an
+#                 earlier attempt at the same head and merge-base ran without
+#                 passing, below. Sets VE_HELD and returns 0, or sets VE_WHY
+#                 and returns 1 when the history can't be read
+#   unit_stood, drift_found
+#                 how one unit, and the drift check, ended in a local runner's
+#                 log; each function's own comment has its arguments
+#
+# verification_held_skips compares each skipped check with the earlier
+# attempts, newest first, passing over the ones that ran nothing for it either
+# (skipped, or carried); the newest attempt that ran it decides. VE_HELD is a
+# JSON array of {id, check, last, attempt}, `last` being "failed" or "timed
+# out", one per check whose deciding attempt did not pass; a check that passed
+# there, or that no attempt ran, is not in it. The outcomes come from each
+# attempt's stored result (attempts/<folder>/result.json beside <result-file>),
+# since a ledger line has none. An attempt folder with no result, other than the
+# one run.json names as this attempt's, is an attempt that was stopped, or
+# whose result was moved aside: the note its supervisor left
+# (attempts/<folder>/units.json, run-verification.sh) has to say that nothing
+# had run, or that each check skipped now was skipped or passed there, or that
+# it was for another head or merge-base. Such an attempt never decides a check;
+# it only has to leave nothing open. The history can't be read when the ledger
+# doesn't parse or its lines at the pair aren't numbered as --archive numbers
+# them, when the stored results at the pair aren't the ones the ledger names,
+# when one doesn't parse or gives a command other facts than its line, when an
+# attempt with no result has no such note, and when the deciding attempt has no record of the check or an unknown outcome
+# for it. None of those is ever a clean history. A result that skipped nothing
+# reads no history and holds nothing.
 #
 # A command record is one of four kinds, read the way check-verification.sh
 # ranks it. A record with `outcome` timed out when the outcome is
@@ -224,5 +254,215 @@ verification_gate_exit() {
     case "$out" in
         1|5) printf '%s\n' "$out" ;;
         *) return 1 ;;
+    esac
+}
+
+# What an earlier record says about its command, for verification_held_skips:
+# `none` when nothing ran it there (skipped, or carried from an earlier head).
+# shellcheck disable=SC2016 # a jq program
+VE_KIND_JQ='
+def kind:
+    if flag("runaway") or flag("not_started") then "failed"
+    elif has("outcome") | not then
+        (if flag("timed_out") then "timed out" elif .exit_status == 0 then "passed" else "failed" end)
+    elif .outcome == "skipped-no-signoff" or .outcome == "carried" then "none"
+    elif .outcome == "passed" then (if passed then "passed" else "failed" end)
+    elif .outcome == "failed" then "failed"
+    elif timed_out_rec then "timed out"
+    else "unknown" end;
+'
+
+# unit_stood <id> <log> [ended]: how a coverage unit stood when the local runner was stopped,
+# from the runner's log: failed, cut_off, unread (cut off, with no word from the runner
+# on its output), passed or not_started. The runner prints
+# `local-ci: running <unit>` as it starts a unit, the unit's result line as it
+# ends, and when it is stopped `local-ci: stopped while running <unit>: ...`,
+# where <unit> is the id, with @<platform> for a per-platform one. The output
+# of a unit it quotes, between `--- <unit>: ...` lines, is passed over, so
+# nothing a unit prints reads as a result; its last line is looked for at the
+# end of a line, since output with no final newline runs into it. A
+# per-platform unit with a leg that was not run hasn't passed. With `ended` the
+# caller didn't see the runner stop, so not_started has to be shown: it is
+# `unknown` instead when the log ends inside a quote, which may hide the unit's
+# lines, or has the runner's record and no result line for the unit.
+# The END block is if/else because macOS's awk refuses an unparenthesised `!=` in a
+# print expression, which a nested `? :` there had.
+unit_stood() {
+    LC_ALL=C awk -v id="$1" -v ended="${3-}" '
+        function ours(s) { if (s == id) return 1; sub(/@[^@]*$/, "", s); return s == id }
+        quoted != "" {
+            if (length($0) >= length(quoted) && substr($0, length($0) - length(quoted) + 1) == quoted) quoted = ""
+            next
+        }
+        /^--- .*: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/ {
+            quoted = $0
+            sub(/: (the last [0-9]+ lines (of its output|its setup printed)|its failure lines)$/, "", quoted)
+            quoted = quoted ": end of output"
+            next
+        }
+        /^local-ci: running / { if (ours(substr($0, 19))) running = 1; next }
+        /^local-ci: stopped while running .*: its output already shows a failure$/ {
+            s = substr($0, 33)
+            sub(/: its output already shows a failure$/, "", s)
+            if (ours(s)) failed = 1
+            next
+        }
+        /^local-ci: stopped while running .*: its output shows no failure so far$/ { told = 1; next }
+        /^local-ci: record / { finished = 1; next }
+        $1 == "unit" && ours($2) {
+            running = 0; answered = 1
+            if ($4 == "failed") failed = 1
+            if ($4 == "passed") passed = 1
+            if ($4 == "not-run") missed = 1
+        }
+        END {
+            if (failed) print "failed"
+            else if (running && told) print "cut_off"
+            else if (running) print "unread"
+            else if (passed && !missed) print "passed"
+            else if (ended != "" && (quoted != "" || (finished && !answered))) print "unknown"
+            else print "not_started"
+        }' "$2"
+}
+
+# drift_found <log>: 0 when the runner's drift check, which it makes before it starts
+# any unit, had a finding. It fails every unit of a run that ends with no unit
+# failed (exit 17), so it fails every unit of a stopped one, whose other units
+# nobody saw end. A unit whose definition the commit changes (exit 16) isn't
+# read here: the runner never starts it, and its record says so.
+drift_found() {
+    LC_ALL=C awk '
+        /^local-ci: running / { exit }
+        /^local-ci: drift check: [0-9]+ finding\(s\): / { found = 1; exit }
+        END { exit !found }' "$1"
+}
+
+# shellcheck disable=SC2034 # both are read by the scripts that source this one
+VE_HELD="[]"
+VE_WHY=""
+
+# shellcheck disable=SC2034 # as above
+verification_held_skips() {
+    local result=${1-} ledger=${2-} hd skips names head mb lines count f n cur at_pair disk=0 out
+    local -a files
+    files=()
+    VE_HELD="[]"
+    VE_WHY=""
+    skips=$(jq -c '[.commands[] | select(type == "object" and .outcome == "skipped-no-signoff")
+                    | {id, check: (.check // .id)}] | unique' "$result") \
+        || { VE_WHY="the result $result could not be read"; return 1; }
+    [ "$skips" != "[]" ] || return 0
+    names=$(jq -rn --argjson s "$skips" "$VE_CLEAN_JQ"' [$s[].check | clean] | join(", ")')
+    head=$(jq -r .head "$result")
+    mb=$(jq -r .merge_base "$result")
+    hd=$(dirname "$result")
+
+    # The ledger's lines at this pair, oldest first, numbered 1, 2, ... as
+    # --archive numbers them.
+    if ! verification_attempts_at "$ledger" "$head" "$mb" >/dev/null \
+        || ! lines=$(jq -cnR --arg head "$head" --arg mb "$mb" '
+            [inputs | select(length > 0) | fromjson | select(.head == $head and .merge_base == $mb)]
+            | if all(.[]; (.folder | type) == "number" and .folder == (.folder | floor)
+                          and .folder >= 1 and .folder <= 999999999
+                          and (.commands | type) == "array"
+                          and all(.commands[]; type == "object"))
+                 and map(.attempt) == [range(1; length + 1)]
+                 and (map(.folder) | unique | length) == length
+              then . else error("not the lines --archive writes") end' "$ledger"); then
+        VE_WHY="the ledger of earlier attempts does not parse or lacks a line, and this attempt skipped $names"
+        return 1
+    fi
+    count=$(jq length <<<"$lines")
+
+    # The archived results at this pair are the ledger's, no more and no
+    # fewer. One that doesn't parse could be at this pair, so it counts as a
+    # history that can't be read.
+    for f in "$hd"/attempts/*/result.json; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        n=${f%/result.json}
+        case "${n##*/}" in ''|*[!0-9]*) continue ;; esac
+        if ! at_pair=$(jq -rs --arg head "$head" --arg mb "$mb" '
+                if length == 1 and (.[0] | type) == "object" and (.[0].commands | type) == "array"
+                then .[0] | .head == $head and .merge_base == $mb
+                else error("not one result") end' "$f"); then
+            VE_WHY="the earlier attempt's result $f can't be read, and this attempt skipped $names"
+            return 1
+        fi
+        [ "$at_pair" = false ] || disk=$((disk + 1))
+    done
+    if [ "$disk" -ne "$count" ]; then
+        VE_WHY="the ledger has $count earlier attempt(s) at this head and merge-base and $disk result(s) are on disk, and this attempt skipped $names"
+        return 1
+    fi
+
+    # An attempt with no result: only its note can say it left nothing open.
+    cur=$(jq -r '.attempt // empty' "$hd/run.json") || cur=""
+    for f in "$hd"/attempts/*; do
+        n=${f##*/}
+        case "$n" in ''|*[!0-9]*) continue ;; esac
+        [ -d "$f" ] && [ ! -e "$f/result.json" ] && [ "$n" != "$cur" ] || continue
+        at_pair=$([ ! -f "$f/units.json" ] || jq -rs --arg head "$head" --arg mb "$mb" --argjson skips "$skips" \
+            "$VE_RECORD_JQ$VE_KIND_JQ"'
+            if length != 1 or (.[0] | (.head | type) != "string" or (.merge_base | type) != "string") then "open"
+            else .[0]
+                | if .head != $head or .merge_base != $mb or .state == "waiting" then "clear"
+                  elif .state == "running" then "running"
+                  elif .state == "answered" and (.commands as $c | all($skips[]; . as $s
+                       | [$c[] | select(.id == $s.id) | kind] | length > 0 and all(.[]; . == "none" or . == "passed"))) then "clear"
+                  else "open" end
+            end' "$f/units.json")
+        # Stopped before the runner had answered: its log says how far it got.
+        # It names a unit before it starts it, so one the log doesn't name as
+        # started never ran. A killed supervisor doesn't stop the runner, so
+        # the log can also be of one that finished.
+        if [ "$at_pair" = running ] && [ -f "$f/local-ci.log" ] && [ -r "$f/local-ci.log" ] \
+            && ! drift_found "$f/local-ci.log"; then
+            at_pair=clear
+            while IFS= read -r n; do
+                case "$(unit_stood "$n" "$f/local-ci.log" ended)" in
+                    passed|not_started) ;;
+                    *) at_pair=open ;;
+                esac
+            done < <(jq -r '.[].id' <<<"$skips")
+        fi
+        [ "$at_pair" != clear ] || continue
+        VE_WHY="an earlier attempt was stopped or its result moved, and what it left in $f doesn't show that it skipped or passed $names, which this attempt skipped"
+        return 1
+    done
+    [ "$count" -gt 0 ] || return 0
+    for n in $(jq -r '.[].folder' <<<"$lines"); do
+        files+=("$hd/attempts/$n/result.json")
+    done
+
+    # Newest first, the first attempt that ran the command decides. jq prints
+    # {held: [...]}, or a string saying why the history can't be used.
+    out=$(jq -cn --argjson lines "$lines" --argjson skips "$skips" --arg head "$head" --arg mb "$mb" \
+        "$VE_CLEAN_JQ$VE_RECORD_JQ$VE_KIND_JQ"'
+        def facts: [.commands[] | {id: (.id | if type == "string" then clean else null end), exit_status, timed_out}];
+        [inputs] as $was
+        | ([range($lines | length)] | reverse) as $newest
+        | [$skips[] | . as $s | . + (
+              first($newest[] as $i
+                  | $lines[$i].attempt as $n
+                  | [$was[$i].commands[] | select(.id == $s.id) | kind] as $k
+                  | if ($k | length) == 0 then {why: "earlier attempt \($n) has no record of \($s.check | clean), which this attempt skipped"}
+                    elif $k | index(["unknown"]) then {why: "earlier attempt \($n) gives \($s.check | clean), which this attempt skipped, an outcome this script does not know"}
+                    elif $k | index(["failed"]) then {last: "failed", attempt: $n}
+                    elif $k | index(["timed out"]) then {last: "timed out", attempt: $n}
+                    elif $k | index(["passed"]) then {last: "passed"}
+                    else empty end)
+              // {last: "none"})] as $said
+        | first($newest[] as $i
+              | select($was[$i].head != $head or $was[$i].merge_base != $mb
+                       or ($was[$i] | facts) != ($lines[$i] | facts))
+              | "earlier attempt \($lines[$i].attempt) differs between the ledger and its stored result, and this attempt skipped \([$skips[].check | clean] | join(", "))")
+          // first($said[] | .why // empty)
+          // {held: [$said[] | select(.last == "failed" or .last == "timed out") | {id, check, last, attempt}]}
+        ' "${files[@]}") \
+        || { VE_WHY="the earlier attempts could not be compared, and this attempt skipped $names"; return 1; }
+    case "$out" in
+        '{"held":'*) VE_HELD=$(jq -c .held <<<"$out") || { VE_HELD="[]"; VE_WHY="the earlier attempts could not be compared"; return 1; } ;;
+        *) VE_WHY=$(jq -r 'if type == "string" then . else "the earlier attempts could not be compared" end' <<<"$out")
+           return 1 ;;
     esac
 }

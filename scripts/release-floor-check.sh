@@ -7,6 +7,13 @@
 # release's own read of it, declared as a release check in
 # .claude/shirabe-extensions/release.md.
 #
+# The floor run leaves some suite lists out, so a green floor says nothing
+# about those. They run on macOS in their own workflows, on the pushes to main
+# that touch their files and, for most of them, on ready pull requests.
+# NOT_DAILY in scripts/check-macos-floor-setup.sh names each one, when it runs
+# and why it's left out. This check neither reads nor waits for them, and
+# "every suite" below means every suite of the floor run.
+#
 # The commit is RELEASE_COMMIT when /release was given --commit, else HEAD,
 # the commit /release cuts the release from, by its full sha. The release
 # workflow's required-checks gate reads the floor jobs' results on that exact

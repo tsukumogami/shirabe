@@ -78,6 +78,32 @@ and **fails closed** (never reads as "verified").
   maintainer confirms it. `scripts/run-evals.sh <skill>` runs a skill's script cases on an
   author's host.
 
+- **Workflows and CI files -> five checks**: `check-ci-layout`, `check-ci-coverage`,
+  `check-macos-floor-legs`, `check-suite-slices` and `release-required-checks`, each run as
+  its row of `scripts/ci/static-checks.list`. They read every workflow, and they run the
+  suites of the CI scripts the entry names. The default list tests none of that. A change
+  that also touches a file outside the entries still adds the whole default list.
+
+  The entry names its scripts one by one. Add a file only when at least one of the five
+  checks tests it. Leave out:
+  - a script that skills or the release check rely on, even though the default list doesn't
+    run its suite either: a mistake there breaks runs, so it gets the wider list
+    (`check-ci-coverage.sh`, `ci-coverage-lib.sh`, `macos-floor-verdict.sh`,
+    `release-floor-check.sh`, `signoff-read.sh`, `pr-workflow-content.sh`).
+    `check-macos-floor-setup.sh` is the one exception: a work-on script calls it, but
+    `check-macos-floor-legs` runs its suite and no default check runs it or its caller;
+  - a file the default list's own checks run through (`build-and-test.list`,
+    `run-suites.sh`, and `scripts/lib/suite-run.sh` with what it sources);
+  - a file whose own suite none of the five runs (`retry-download.sh`, `skill-paths.tsv`,
+    `check-bash-floor.sh`).
+
+  `check-macos-suites` isn't among the five because it takes more than five minutes. So a
+  workflow or `scripts/bash-floor/` edit that stops a suite from reaching macOS may show up
+  only in hosted CI, which runs that check. The five need mikefarah yq v4 and python3.
+  `scripts/ci/map-entry_test.sh` holds the entry: what it selects, that every path in it
+  still matches a tracked file, and that one of the five runs the suite of each script it
+  names.
+
 - **Default** (no entry matches) — every one of `cargo test --workspace -- --skip host_shell_`
   and `cargo test --workspace -- host_shell_` (each with a 1200-second deadline; the second
   runs the tests that depend on the host's shell, the first everything else),
@@ -170,7 +196,14 @@ almost every chain reaches `scripts/testdata/test-lib.sh`, which most suites nam
 paths still select about 119 to 121 of the 127 suites. A plain script selects far fewer,
 the walking suites among them. Measured with the `cost` rows: the CPU seconds summed, and
 the shortest wall time those rows allow at four suites at a time (the sum over four, or the
-costliest suite when that's longer). A loaded host takes far longer than that.
+costliest suite when that's longer). A loaded host takes far longer than that. The table was
+taken at 127 suites; the skill has more now, so read it for the proportions.
+
+`check-skill.sh` picks how many suites run at once from the host: half the processors, at
+least 4 and at most 14, and no more than one per GiB of memory. Script cases follow the same
+rule with a minimum of 1 instead of 4, since each has its own 300-second limit. On a machine
+you share, set `CHECK_SKILL_JOBS` to lower both for a run you start yourself. A run that a
+koto gate starts doesn't see it: koto clears the environment for its gates and actions.
 
 | Changed path | Suites | CPU seconds | At 4 jobs |
 |--------------|--------|-------------|-----------|
