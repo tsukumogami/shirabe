@@ -1040,7 +1040,8 @@ used up, the next call waits until the time the reply names (`retry-after`, or
 read has filled every run id, that limit runs from the first refusal in a row instead of
 `taken_at`, so a refusal late in a run doesn't end one whose jobs passed. A refusal before
 that is timed from `taken_at` even when every job is green, one of the sign-off lookup
-included. Marking the
+included. The exception is `/execute`'s read refused before it knows the pull request's head,
+or one that finds such a wait saved: that limit runs from the first refusal too. Marking the
 pull request ready and `--settled` always read afresh, and refuse while such a wait is on.
 
 A child of `/execute` takes the route like any run, and still ends with `pr_status: shared`:

@@ -815,6 +815,7 @@ calls_are "--settled: two jobs in one workflow cost one read of the run" 'action
 calls_are "--settled: two jobs in one workflow cost one listing of its jobs" 'runs/540/attempts/1/jobs' 1
 clear_calls
 route --settled --session s-read2
+expect "--settled: a second call settles too (0)" 0
 calls_are "--settled: a second call reads the run again rather than trusting the first" 'actions/runs/540 ' 1
 
 echo "--- the pace of the wait"
@@ -1448,7 +1449,8 @@ LWF=.github/workflows/build-and-test.yml
 mkfix held ok
 git checkout -q main
 jq -c --arg wf "$LWF" '.commands.unit = {run: ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", "unit"],
-        signoff_only: true, hosted: [{workflow: $wf, job: "build-and-test", runs: "run-suites --list scripts/ci/build-and-test.list --only unit"}]}' \
+        signoff_only: true, hosted: [{workflow: $wf, job: "build-and-test", runs: "run-suites --list scripts/ci/build-and-test.list --only unit"}]}
+    | .commands["unit-two"] = (.commands.unit | .run[4] = "unit-two" | .hosted[0].runs = "run-suites --list scripts/ci/build-and-test.list --only unit-two")' \
     .claude/shirabe-extensions/verification-map.json > "$WORKDIR/m" && cat "$WORKDIR/m" > .claude/shirabe-extensions/verification-map.json
 echo 'name: Build and Test' > "$LWF"
 git add -A && git commit -q -m "a sign-off-only row"
@@ -1688,6 +1690,26 @@ for c in failure success; do
     if [ "$c" = success ]; then expect "--read: a timed-out sign-off-only check settles on its green job (0)" 0
     else expect "--read: a timed-out sign-off-only check doesn't settle on a red job (1)" 1 "concluded failure"; fi
 done
+
+# Two checks on one job ask about the same commit's sign-offs, which are
+# listed once per command.
+put_result s-units "[$UNIT_TO, $(cmd_rec unit-two timed-out-limit), $PLAN_OK]"
+route --record --session s-units --reason "$REASON"
+expect "--record: two sign-off-only checks that timed out (0)" 0
+RECORD=$(key_of s-units)
+gh_reset s-units "$HELD_SHA"
+RUN_HEAD=$HELD_SHA WF=$LWF runs_page "$HELD_SHA" 1 "[$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 603 7 1 completed success)]"
+jobs_at 603 1 "[$(job_obj completed success build-and-test)]"
+run_file "$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 603 7 1 completed success)"
+statuses_page 1 "[]"
+clear_calls
+read_at 30 s-units
+expect "--read: two sign-off-only checks settle on one green job (0)" 0
+calls_are "--read: two sign-off-only checks cost one listing of the statuses" "commits/$HELD_SHA/statuses" 1
+clear_calls
+route --settled --session s-units
+expect "--settled: two sign-off-only checks on one green job (0)" 0
+calls_are "--settled: two sign-off-only checks cost one listing of the statuses" "commits/$HELD_SHA/statuses" 1
 
 # A child of /execute: its ledger is read from the child's own session.
 put_result s-hchild "[$UNIT_SKIP, $PLAN_OK]"

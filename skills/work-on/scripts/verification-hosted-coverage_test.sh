@@ -342,6 +342,12 @@ expect_refused "negative: an entry the list doesn't have fails" "has 0 entries n
 awk '{ print } $0 == "  build-and-test:" { print "    name: Build" }' "$L_WF" > "$WORKDIR/named.yml"
 expect_refused "negative: a list job with its own name fails" "sets a name:" \
     list_twin_ok "$WORKDIR/named.yml" build-and-test "$L_RUNS" "$L_ARGV" "$ROOT"
+awk '{ print } $0 == "  build-and-test:" { print "    strategy:"; print "      matrix:"; print "        leg: [1, 2]" }' "$L_WF" > "$WORKDIR/matrix.yml"
+expect_refused "negative: a list job with a matrix fails" "sets a name:, a matrix or an if:" \
+    list_twin_ok "$WORKDIR/matrix.yml" build-and-test "$L_RUNS" "$L_ARGV" "$ROOT"
+awk '{ print } $0 == "  build-and-test:" { print "    if: github.actor != \047x\047" }' "$L_WF" > "$WORKDIR/jobif.yml"
+expect_refused "negative: a list job with an if: fails" "sets a name:, a matrix or an if:" \
+    list_twin_ok "$WORKDIR/jobif.yml" build-and-test "$L_RUNS" "$L_ARGV" "$ROOT"
 awk '{ print } $0 == "  pull_request:" { print "    paths:"; print "      - docs/**" }' "$L_WF" > "$WORKDIR/filtered.yml"
 expect_refused "negative: a list workflow with a path filter fails" "doesn't run on every pull request" \
     list_twin_ok "$WORKDIR/filtered.yml" build-and-test "$L_RUNS" "$L_ARGV" "$ROOT"

@@ -85,13 +85,17 @@ git config --global init.defaultBranch main
 # KOTO_STUB_LOCK=<path> also logs each call to $KOTO_STUB_STORE/lockcalls as
 # `lock[<the path's symlink target>] <args>`, so a case can see which process
 # held a lock at each call; KOTO_STUB_FAIL_KEY=<key> makes any `context` call
-# on that key exit 7.
+# on that key exit 7, after the first KOTO_STUB_FAIL_AFTER of them when that is
+# set (they are counted in $KOTO_STUB_STORE/keycalls, which the case removes).
 cat > "$WORKDIR/bin/koto" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$KOTO_STUB_STORE/calls"
 [ -n "${KOTO_STUB_FAIL-}" ] && [ "${2-}" = "$KOTO_STUB_FAIL" ] && exit 7
 [ -n "${KOTO_STUB_LOCK-}" ] && printf 'lock[%s] %s\n' "$(readlink "$KOTO_STUB_LOCK" 2>/dev/null)" "$*" >> "$KOTO_STUB_STORE/lockcalls"
-[ -n "${KOTO_STUB_FAIL_KEY-}" ] && [ "${1-}" = context ] && [ "${4-}" = "$KOTO_STUB_FAIL_KEY" ] && exit 7
+if [ -n "${KOTO_STUB_FAIL_KEY-}" ] && [ "${1-}" = context ] && [ "${4-}" = "$KOTO_STUB_FAIL_KEY" ]; then
+    echo x >> "$KOTO_STUB_STORE/keycalls"
+    [ "$(grep -c x "$KOTO_STUB_STORE/keycalls")" -le "${KOTO_STUB_FAIL_AFTER:-0}" ] || exit 7
+fi
 case "$1 ${2-}" in
     "context add")
         mkdir -p "$KOTO_STUB_STORE/$3"
@@ -3928,6 +3932,13 @@ expect_rc "TERM after a skip, the result moved aside, then skipped" 0
 stop_slow s-stop-run KILL 1 "$SIG_ONLY_FAILS"
 lci_again s-stop-run 0 '[{"id":"sig","outcome":"passed","reason":null}]'
 expect_rc "KILL after the unit failed, then passed" 0
+# Stopped attempts aren't ranked by order, so the failure still holds a skip
+# after the attempt that passed.
+mv "$(result_of s-stop-run)" "$WORKDIR/stop-run.json"
+next_skips s-stop-run
+not_a_pass "KILL after the unit failed, then passed, then skipped"
+expect_rc "KILL after the unit failed, then passed, then skipped" 2
+err_has "KILL after the unit failed, then passed, then skipped" "attempts/1"
 # A killed run's records are never the next run's: here the runner answers
 # nothing the second time, so sig runs in the working tree.
 stop_slow s-stop-stale KILL 1 "$SIG_ONLY_FAILS"
@@ -4092,6 +4103,19 @@ mixed_case "only the timed-out row declares one" 1 '.commands.cov.hosted = $h'
 err_has "only the timed-out row declares one" "sig, which did not pass when last run"
 err_has "only the timed-out row declares one" "implementation_status: verification_rerun"
 err_lacks "only the timed-out row declares one" "request is refused"
+# The verdict's own read of the ledger is one `exists` and one `get`. When only
+# the message's read after it fails, the exit stands and the offer above goes.
+rm -f "$KOTO_STUB_STORE/keycalls"
+export KOTO_STUB_FAIL_KEY=verification_attempts KOTO_STUB_FAIL_AFTER=2
+verdict "s-mix$MIXED"
+unset KOTO_STUB_FAIL_KEY KOTO_STUB_FAIL_AFTER
+expect_rc "a held skip, the ledger unreadable for the message" 1
+[ "$(grep -c x "$KOTO_STUB_STORE/keycalls")" -eq 3 ] \
+    && pass "a held skip, the ledger unreadable for the message: the third call is the one refused" \
+    || fail "the ledger was asked for $(grep -c x "$KOTO_STUB_STORE/keycalls") times, expected 3"
+err_has "a held skip, the ledger unreadable for the message" "so the skip is no pass. The ways out are a real fix"
+err_lacks "a held skip, the ledger unreadable for the message" "verification_rerun"
+err_lacks "a held skip, the ledger unreadable for the message" "request is refused"
 write_history "s-mix$MIXED" failed failed
 verdict "s-mix$MIXED"
 expect_rc "only the timed-out row declares one, the cap spent" 1

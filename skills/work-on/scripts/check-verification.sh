@@ -109,10 +109,10 @@
 # (verification-eligibility.sh's verification_held_skips): when the newest one
 # that ran the check failed or timed out, the skip is held, and it prints the
 # finding that attempt earned. A held skip takes the hosted-of-record route as
-# a timeout does. With the route closed it is a failure (1) or a timeout (4),
-# as it last was. A failure in the current attempt outranks it, and closes the
-# route. Timeouts of this attempt whose own route is closed stay at 4 whatever
-# else is held.
+# a timed-out check does. With the route closed it exits as the check last
+# ended: 1 for a failure, 4 for a timeout. A failure in the current attempt
+# outranks it, and closes the route. Timeouts of this attempt whose own route is
+# closed stay at 4 whatever else is held.
 #
 # Two things leave the script unsure: an outcome it doesn't know, and a
 # skipped check whose earlier attempts can't be read. Neither is ever a pass.
@@ -270,7 +270,7 @@ cv_attempts_listing() {
         [inputs | select(length > 0) | fromjson | select(.head == $head and .merge_base == $mb)]
         | sort_by(.attempt) | .[]
         # Exit 5 is an attempt in which nothing failed, so a non-zero status
-        # there is a timeout inside the command.
+        # there is a command that timed out inside.
         | (.exit == 5) as $allt
         | ([.commands[]? | objects
             | select(.timed_out == true or ((.exit_status | type) == "number" and .exit_status != 0))
@@ -338,8 +338,8 @@ cv_held_message() {
     esac
 }
 
-# cv_held_closed_message: exit 4's line when a held skip's timeout is what the
-# closed route leaves unanswered.
+# cv_held_closed_message: exit 4's line when the closed route leaves a held
+# skip of a timed-out check unanswered.
 cv_held_closed_message() {
     echo "check-verification: this attempt skipped $(cv_held_names), which did not pass when last run at this head and" \
         "merge-base, so the skip is no pass, and the run ends here. A fix committed as a new head is verified with" \
