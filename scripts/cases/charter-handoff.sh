@@ -273,6 +273,7 @@ check_strategy_arguments() {
 
 DISPATCH_SHAPES=references/fixes/sub-agent-dispatch.md
 VISION_SCOPE=skills/vision/references/phases/phase-1-scope.md
+VISION_DRAFT=skills/vision/references/phases/phase-3-draft.md
 
 # phrase <file> <start regex> <end regex> <sed regex>: the one group of the
 # regex in that section's prose, whose lines are joined first.
@@ -370,19 +371,23 @@ check_topic_argument() {
 }
 
 # check_vision_path: /charter looks for the VISION where /vision writes it.
+# /charter passes only the topic, so the path is how both skills turn that
+# topic into the same document: if it moves on one side, /charter starts
+# /vision again for a VISION that is already Accepted.
 check_vision_path() {
     local looks
     only "the path it inspects for a VISION" "$CHAIN" \
         "$(section "$CHAIN" '^## /vision Invocation Rule' '^## ' | spans | grep -E '^docs/.*<topic>\.md$')"
     looks=$ONLY
-    only "the path of a VISION" "$CHILD_SKILL" \
-        "$(section "$CHILD_SKILL" '^## File Location' '^## ' | spans | grep -E '^docs/.*<topic>\.md$')"
+    only "the path of a VISION" "$CHILD_SKILL with $VISION_DRAFT" \
+        "$({ section "$CHILD_SKILL" '^## File Location' '^## '; cat "$ROOT/$VISION_DRAFT"; } | spans | grep -E '^docs/.*<topic>\.md$')"
     [ "$ONLY" = "$looks" ] && ok "both skills keep the VISION at $looks" \
         || bad "/charter looks for the VISION at $looks ($CHAIN), and /vision writes it to $ONLY ($CHILD_SKILL)"
 }
 
 # check_has_work: the resume row that sends /charter back into /vision fires
-# on what /vision's Phase 1 stores, and not before.
+# on what /vision's Phase 1 stores, and not before. It is part of the hand-off
+# because it decides whether an interrupted /vision is handed its topic again.
 check_has_work() {
     local has write key
     only "the has-work check of its /vision row" "$CHARTER_RESUME" \
