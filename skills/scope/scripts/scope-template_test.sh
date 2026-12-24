@@ -30,7 +30,8 @@
 #   - the child-dispatch reference keeps a child's verdict and lists the
 #     publishing and routing steps a child skips under the dispatch key.
 #   - the /brief and /plan hops give whole invocations, with --upstream's path
-#     right after the flag, and /charter sends /strategy's nowhere else.
+#     right after the flag, and neither they nor /charter's /strategy hand-off
+#     go back to the wording that put the path after `--`.
 #
 # Usage: bash skills/scope/scripts/scope-template_test.sh
 # Exit 0 when every case holds. The compiled-template cases need koto and jq and
@@ -446,11 +447,12 @@ else
     bad "Phase 2 cites the dispatch reference's keep-and-skip section" ""
 fi
 
-# A child takes the token after `--upstream` as the path and rejects one that
-# starts with `--` (/brief's and /strategy's Phase 0, /plan's `--upstream`
-# contract), so `--upstream -- <path>` is refused. Each hop that passes the flag
-# gives its whole invocation in a form the child accepts, the one Phase 2 gives,
-# and no text sends the flag's path after `--`.
+# A child takes the token after `--upstream` as the path. /brief and /strategy
+# reject one that starts with `--` (their Phase 0), and /plan rejects a flag
+# with no path, so no child accepts `--upstream -- <path>`. Each hop that passes
+# the flag gives its whole invocation in a form the child accepts, the one
+# Phase 2 gives. The "keeps --upstream's path" cases are regression checks: they
+# match the old wording that read as that form, not every way to say it.
 section_text() { awk -v h="## $1" '$0 == h { on = 1; next } on && /^## / { exit } on' "$TEMPLATE" | tr '\n' ' ' | tr -s ' '; }
 # calls <child>: the whole invocations of a child among the code spans on stdin.
 calls() { grep -oE '`[^`]*`' | tr -d '`' | grep -E "^/$1 " || true; }
@@ -459,14 +461,14 @@ for child in brief plan; do
     sec=$(section_text "hop_$child")
     case "$sec" in
         *'pass it after `--`'*) bad "hop_$child keeps --upstream's path right after the flag" \
-            "\"pass it after \`--\`\" reads as \`--upstream -- <path>\`, which /$child rejects" ;;
+            "\"pass it after \`--\`\" reads as \`--upstream -- <path>\`, which /$child doesn't accept" ;;
         *) ok "hop_$child keeps --upstream's path right after the flag" ;;
     esac
     WITH=$(printf '%s\n' "$sec" | calls "$child" | grep -E -- ' --upstream( |$)' || true)
     if [ -z "$WITH" ]; then
         bad "hop_$child gives the whole /$child invocation with --upstream" "no code span starts \"/$child \" and passes it"
     elif grep -qE -- ' --upstream( --|$)' <<<"$WITH"; then
-        bad "hop_$child gives the whole /$child invocation with --upstream" "/$child rejects [$WITH]"
+        bad "hop_$child gives the whole /$child invocation with --upstream" "/$child doesn't accept [$WITH]"
     else
         ok "hop_$child gives the whole /$child invocation with --upstream"
     fi
