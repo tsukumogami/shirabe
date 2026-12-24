@@ -922,10 +922,12 @@ leg, since one leg answers one session.
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
 - `scripts/checks-superseded.sh --repo <r> --head <sha>`: filters a
-  `pr-checks.sh` list on stdin, dropping each cancelled check a newer run
-  answers for: by name, then, for a matrix job cancelled before it expanded,
-  by the newest later run of the same workflow at the head. Whatever it can't
-  settle stays cancelled. `/execute`'s merge-verdict.sh and `/coordinate`'s
+  `pr-checks.sh` list on stdin. A cancelled check is dropped when a newer check
+  of its name exists. One left over is judged by the newest later run of the
+  same workflow, for the same event, at the head: dropped when that run passed,
+  rewritten to `pending` from that run's start while it is still going, and
+  kept otherwise. Whatever it can't settle stays cancelled. `/execute`'s
+  merge-verdict.sh and `/coordinate`'s
   roadmap-held.sh read through it, and `merge-verdict_test.sh` holds its cases.
 - `scripts/ci-relevant.sh --session <s> [--ci-wait <all|>] [<pr>]` — run by
   koto, never by the agent, as `ci_passing`'s first read (see **Waiting Only on

@@ -333,8 +333,8 @@ no issue, is a pass-through for every subcommand (`held=off`, exit 0).
   pull request is printed first as a `failing=` line and named in `next=`,
   since no person can merge past a required one (`pr-checks.sh`; a read that
   fails adds nothing). A cancelled run is neither failing nor a refusal, here
-  or in the merge verdict, once a newer run of the same workflow passed or is
-  still going, whatever names the two runs' jobs have
+  or in the merge verdict, once the newest later run of the same workflow, for
+  the same event, passed or is still going, whatever names the two runs' jobs have
   (`skills/work-on/scripts/checks-superseded.sh`). A
   pull request already merged with the roadmap reading Done on the default
   branch is the merge a person made: it is marked merged and reads

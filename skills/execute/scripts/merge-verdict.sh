@@ -71,10 +71,11 @@
 #   3  isDraft                                       error:execute:ready
 #   4  mergeStateStatus DIRTY                        awaiting:merge-state:DIRTY
 #   5  a check in the fail, cancel or unreadable     error:execute:ci
-#      bucket (a cancelled run is dropped once a
-#      newer run of its workflow passed, and reads
-#      pending while that run is still going:
-#      work-on's checks-superseded.sh)
+#      bucket (a cancelled run is dropped once the
+#      newest later run of its workflow, for the
+#      same event, passed, and reads pending while
+#      that run is still going: work-on's
+#      checks-superseded.sh)
 #   6  a check pending (any bucket but pass,         pending:checks, or
 #      skipping, fail, cancel, unreadable), a check  error:execute:ci-timeout
 #      the base's rules require not yet reported     once a pending check
@@ -142,8 +143,8 @@
 #   check neither answers in the bucket `unreadable`, counted pending here:
 #     gh pr checks <pr> --repo <repo> --json name,bucket,startedAt,workflow,link
 #   Runs at the head, only when a cancelled check is left that no newer check of
-#   its name answers and that links to a run (work-on's checks-superseded.sh; a
-#   read that fails keeps the check cancelled):
+#   its name answers and that links to a run (work-on's checks-superseded.sh,
+#   which retries only a 5xx; a read that fails keeps the check cancelled):
 #     gh api repos/<repo>/actions/runs?head_sha=<headRefOid>&per_page=100 --paginate
 #   Base protection, only with --merge true (after row 5):
 #     gh api repos/<repo>/branches/<baseRefName>

@@ -90,9 +90,10 @@
 #              is failing on it. A refusal that is only a wait (a pending
 #              verdict: a check still running) exits 11
 #              (held=refresh-pending) instead, and the next close-out merges.
-#              A cancelled run is neither failing nor a refusal once a newer
-#              run of its workflow passed or is still going (work-on's
-#              checks-superseded.sh). A pull request already merged with the
+#              A cancelled run is neither failing nor a refusal once the
+#              newest later run of its workflow, for the same event, passed
+#              or is still going (work-on's checks-superseded.sh). A pull
+#              request already merged with the
 #              roadmap Done on the default branch is a person's merge: it is
 #              marked merged and reads held=merged; merged with the roadmap
 #              not Done is 7. check's reads can decline it (3).
@@ -150,8 +151,11 @@
 # with expected_head_sha; the roadmap's contents at a ref and, for the Done
 # move, PUT repos/R/contents/<path> (hl_contents_commit); GET
 # repos/R/issues/N/sub_issues; gh pr ready and gh pr ready --undo; and what
-# the held scripts, skills/execute/scripts/merge-exec.sh and
-# skills/work-on/scripts/pr-checks.sh call. hand-back calls none of them.
+# the held scripts, skills/execute/scripts/merge-exec.sh,
+# skills/work-on/scripts/pr-checks.sh and
+# skills/work-on/scripts/checks-superseded.sh (GET repos/R/actions/runs at the
+# head, only for a cancelled check no newer check of its name answers) call.
+# hand-back calls none of them.
 #
 # Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
 # held-read.sh, held-check.sh and held-mark.sh; ROADMAP_HELD_POSTURE_BIN

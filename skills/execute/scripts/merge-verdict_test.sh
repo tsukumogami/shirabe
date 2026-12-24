@@ -304,7 +304,7 @@ wf_run() { # <id> <workflow id> <event> <status> <conclusion|null> <created> [st
     jq -nc --argjson id "$1" --argjson w "$2" --arg e "$3" --arg s "$4" --arg c "$5" --arg at "$6" \
         --arg st "${7:-$6}" --arg h "${8:-$HEAD}" \
         '{id: $id, workflow_id: $w, event: $e, status: $s, conclusion: (if $c == "null" then null else $c end),
-          created_at: $at, run_started_at: $st, head_sha: $h}'
+          created_at: $at, run_started_at: $st, head_sha: $h, run_attempt: 1}'
 }
 # matrix_case <name> <run>...: the cancelled check of run 71 beside the green
 # checks, and the runs GitHub lists at the head.
@@ -331,6 +331,13 @@ matrix_case r5-matrix-alone "$OLD"
 expect "row 5 shirabe#2972: a cancelled run with no newer run still fails" "error:execute:ci"
 matrix_case r5-matrix-older "$OLD" "$(wf_run 70 9 pull_request completed success 2026-12-23T06:30:00Z)"
 expect "row 5 shirabe#2972: an older passing run answers nothing" "error:execute:ci"
+matrix_case r5-matrix-older-rerun "$OLD" "$(wf_run 70 9 pull_request completed success 2026-12-23T06:30:00Z 2026-12-23T06:40:00Z)"
+expect "row 5 shirabe#2972: nor does an older run re-run after the cancelled one" "error:execute:ci"
+matrix_case r5-matrix-same-second "$OLD" "$(wf_run 72 9 pull_request completed success 2026-12-23T06:31:42Z)"
+expect "row 5 shirabe#2972: two runs created in one second: the higher id is newer" "mergeable:squash:$HEAD"
+matrix_case r5-matrix-pages "$OLD" "$NEW"
+fixture runs "$(jq -c '.workflow_runs[] as $r | .workflow_runs = [$r]' "$CASE/runs.out")"
+expect "row 5 shirabe#2972: the two runs on different pages: mergeable" "mergeable:squash:$HEAD"
 for c in failure cancelled timed_out neutral; do
     matrix_case "r5-matrix-$c" "$OLD" "$(wf_run 72 9 pull_request completed "$c" 2026-12-23T06:33:13Z)"
     expect "row 5 shirabe#2972: a newer run that ended $c answers nothing" "error:execute:ci"
@@ -363,10 +370,12 @@ for a in 1 2; do
 done
 matrix_case r5-matrix-unlisted "$NEW"
 expect "row 5 shirabe#2972: a cancelled run GitHub doesn't list still fails" "error:execute:ci"
-matrix_case r5-matrix-no-event "$OLD" "$(jq -c 'del(.event)' <<<"$NEW")"
-expect "row 5 shirabe#2972: a run without its event can't be keyed: still fails" "error:execute:ci"
-matrix_case r5-matrix-no-head "$OLD" "$NEW" "$(wf_run 73 9 pull_request completed failure 2026-12-23T06:40:00Z | jq -c '.head_sha = null')"
-expect "row 5 shirabe#2972: a newest run without its head isn't passed over: still fails" "error:execute:ci"
+for f in event created_at workflow_id status head_sha; do
+    matrix_case "r5-matrix-no-$f" "$OLD" "$NEW" "$(wf_run 73 9 pull_request completed failure 2026-12-23T06:40:00Z | jq -c --arg f "$f" '.[$f] = null')"
+    expect "row 5 shirabe#2972: a newest failed run without its $f isn't passed over: still fails" "error:execute:ci"
+done
+matrix_case r5-matrix-no-start "$(jq -c '.run_started_at = null' <<<"$OLD")" "$NEW"
+expect "row 5 shirabe#2972: a cancelled run without its start can't be ordered: still fails" "error:execute:ci"
 matrix_case r5-matrix-twice "$OLD" "$NEW" "$NEW"
 expect "row 5 shirabe#2972: a run listed twice may hide another: still fails" "error:execute:ci"
 matrix_case r5-matrix-other-repo "$OLD" "$NEW"
@@ -375,8 +384,12 @@ expect "row 5 shirabe#2972: a cancelled check linking another repository's run s
 matrix_case r5-matrix-short "$OLD" "$NEW"
 fixture runs "$(jq -c '.total_count = 3' "$CASE/runs.out")"
 expect "row 5 shirabe#2972: a runs listing short of its count settles nothing" "error:execute:ci"
-matrix_case r5-matrix-unread "$OLD" "$NEW"; rm "$CASE/runs.out"
+matrix_case r5-matrix-unread "$OLD" "$NEW"; failing runs
 expect "row 5 shirabe#2972: runs that can't be read settle nothing" "error:execute:ci"
+[ "$(calls 'actions/runs')" -eq 3 ] && pass "row 5 shirabe#2972: ... a 5xx is tried three times" || fail "row 5 shirabe#2972: ... a 5xx read $(calls 'actions/runs') times"
+matrix_case r5-matrix-limited "$OLD" "$NEW"; failing runs 'gh: API rate limit exceeded (HTTP 403)'
+expect "row 5 shirabe#2972: a rate-limited read settles nothing" "error:execute:ci"
+[ "$(calls 'actions/runs')" -eq 1 ] && pass "row 5 shirabe#2972: ... and isn't tried again" || fail "row 5 shirabe#2972: ... a refusal read $(calls 'actions/runs') times"
 matrix_case r5-matrix-no-link "$OLD" "$NEW"
 fixture checks "$(jq -c 'map(del(.link))' "$CASE/checks.out")"
 expect "row 5 shirabe#2972: a cancelled check that names no run still fails" "error:execute:ci"

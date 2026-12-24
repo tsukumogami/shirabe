@@ -29,13 +29,17 @@
 # board-verdict.sh order them. A check's own startedAt can't stand in: a
 # cancelled check can start after the run that replaced it was created. A
 # cancelled run that was re-run after the newer run started, or in the same
-# second, has no settled order, so its check stays.
+# second, has no settled order, so its check stays. The board differs twice:
+# it reads each run's own jobs, so any later completed run replaces a cancelled
+# one, where this needs the later run to have passed; and it keeps a re-run in
+# its run's place, where this refuses.
 #
 # Only a `cancel` entry is ever changed. When the runs can't be read, are
 # short of their count, list a run twice (another may be missing) or lack a
 # field the rule needs, or the check's run isn't among them or is another
 # repository's, the cancelled check stays, with a line on stderr for a failed
-# read: the caller then refuses, as it would for a real failure.
+# read: the caller then refuses, as it would for a real failure. Only a 5xx is
+# tried again (three tries); a refused or rate-limited read is not.
 #
 # Exit codes: 0 the list is on stdout; 1 the input isn't a list of checks;
 # 2 usage.
@@ -78,7 +82,9 @@ trap 'rm -rf "$TMPD"' EXIT
 TRY=1
 until gh api "repos/$REPO/actions/runs?head_sha=$HEAD&per_page=100" --paginate \
     </dev/null >"$TMPD/raw" 2>"$TMPD/err"; do
-    [ "$TRY" -lt 3 ] || keep "the runs at $HEAD could not be read: $(head -n 1 "$TMPD/err")"
+    if [ "$TRY" -ge 3 ] || ! grep -Eq 'HTTP 5[0-9][0-9]' "$TMPD/err"; then
+        keep "the runs at $HEAD could not be read: $(head -n 1 "$TMPD/err")"
+    fi
     sleep "$TRY"
     TRY=$((TRY + 1))
 done

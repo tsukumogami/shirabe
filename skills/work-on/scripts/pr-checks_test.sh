@@ -775,7 +775,8 @@ expect_list "shirabe#3103: refused: a job that never ran in the latest attempt s
 fixture; refuse
 run_ 100 CI completed failure
 never 100 1001 gate; job_ 100 1011 "gate (ubuntu-latest)" completed failure
-attempt 100 2 1011
+job_ 100 1012 "build (ubuntu-latest)" completed success
+attempt 100 2 1011 1012
 pc 7 --json name,bucket
 expect_list "shirabe#3103: refused: a re-run that failed answers for nothing" 'any(.[]; .name == "gate" and .bucket == "cancel")'
 
