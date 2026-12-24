@@ -410,6 +410,7 @@ branch_tree() { # branch_tree [stale]
     [ "${1:-}" = stale ] && touch "$ROOT/crates/shirabe/src/main.rs"
     printf 'STUB-REJECT\n' > "$ROOT/skills/demo/references/v2.md"
 }
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_TARGET
 branch_tree
 run_check "$STUBS:$TOOLBIN:/usr/bin:/bin"
 expect "the tree's fresh build validates what the installed release rejects" 0 \
@@ -418,6 +419,19 @@ branch_tree stale
 run_check "$STUBS:$TOOLBIN:/usr/bin:/bin"
 expect "a stale build with no cargo stops the run rather than use the installed shirabe" 2 \
     "no shirabe from this tree: the build at $ROOT/target/release/shirabe is older than the sources" "SHIRABE_BIN"
+# CARGO_BUILD_TARGET puts a build in a folder of its own, so the one in
+# target/release isn't the one cargo would name.
+branch_tree
+export CARGO_BUILD_TARGET=some-triple
+run_check "$STUBS:$TOOLBIN:/usr/bin:/bin"
+expect "with CARGO_BUILD_TARGET and no cargo, target/release isn't taken for the build" 2 \
+    "no shirabe from this tree: there is no build at $ROOT/target/some-triple/release/shirabe"
+mkdir -p "$ROOT/target/some-triple"
+mv "$ROOT/target/release" "$ROOT/target/some-triple/release"
+run_check "$STUBS:$TOOLBIN:/usr/bin:/bin"
+expect "  ... and the triple's own build validates" 0 \
+    "validating with $ROOT/target/some-triple/release/shirabe (the tree's build)"
+unset CARGO_BUILD_TARGET
 branch_tree stale
 OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" SHIRABE_BIN="$ROOT/target/release/shirabe" PATH="$STUBS:$TOOLBIN:/usr/bin:/bin" \
     "$BASH_BIN" "$CHECK_SH" demo 2>&1); RC=$?
@@ -448,7 +462,6 @@ esac
 EOF
 chmod +x "$CARGO_STUBS/cargo"
 export CARGO_LOG
-unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
 CARGO_PATH="$CARGO_STUBS:$STUBS:$TOOLBIN:/usr/bin:/bin"
 # judged_by <label> <word>: the validate step ran the <word> validator only.
 judged_by() {

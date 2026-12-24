@@ -833,7 +833,8 @@ EOF
     args=("${args[@]}" --tmpfs "$FLOOR_HOME:rw,exec,mode=1777" -e "HOME=$FLOOR_HOME" -e TMPDIR=/tmp)
 
     # The one writable mount: the record of the harnesses' gh calls, which
-    # this script reads on the host.
+    # this script reads on the host. bind_ro writes the mount; taking its
+    # `readonly` off the end makes it writable.
     make_floor_gh
     if [ -n "$FLOOR_GH_DIR" ]; then
         bind_ro "$FLOOR_GH_DIR" "$INJECT_DIR/gh"

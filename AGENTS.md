@@ -322,8 +322,9 @@ The guard is in `scripts/lib/suite-run.sh` and
 
 - A suite or a test program you start directly. Use
   `scripts/run-suites.sh <suite>` or `cargo test`.
-- A script case that `scripts/run-evals.sh` or `scripts/skill-gate.sh` starts.
-  The case doesn't get the GitHub tokens, but nothing records its `gh` calls.
+- A script case that `scripts/run-evals.sh` starts, or `scripts/skill-gate.sh`
+  in its own run of `script-cases.py --all`. The case doesn't get the GitHub
+  tokens, but nothing records its `gh` calls.
 - `cargo test --manifest-path <path>` run from outside the checkout, where cargo
   doesn't read `.cargo/config.toml`.
 - A `gh` that isn't found through the PATH the test was given: one named by its

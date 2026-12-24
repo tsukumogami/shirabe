@@ -89,6 +89,7 @@ tree_shirabe() {
     fi
     TREE_SHIRABE_BIN="" TREE_SHIRABE_FRESH=0 TREE_SHIRABE_WHY=""
     dir=${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-target}}
+    triple=${triple:-${CARGO_BUILD_TARGET:-}}
     case "$dir" in /*) ;; *) dir="$root/$dir" ;; esac
     bin="$dir${triple:+/$triple}/release/shirabe"
     if [ ! -f "$bin" ] || [ ! -x "$bin" ]; then

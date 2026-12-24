@@ -559,7 +559,7 @@ run_gate_cargo() {
 
 BUILD="cargo build --release --locked -p shirabe --message-format=json-render-diagnostics"
 SKILL_GATE_BASE=$BASE STUB_FAIL=""
-unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_TARGET
 MOVED="$T/moved-target"
 
 commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
