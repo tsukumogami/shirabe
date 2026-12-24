@@ -82,8 +82,8 @@ Then print the open questions under three headings, in this order, from
 1. **Waiting on the owner** (`owner`): the questions first, then the `needs`.
 2. **Passed up to this session** (`passed_up`): questions waiting on this
    session, wherever they were raised.
-3. **Below this session** (`below`): questions waiting on a session or anchor
-   further down the tree.
+3. **Below this session** (`below`): questions waiting on any other session or
+   anchor in the tree, mostly further down it.
 
 Each group's `items` are identities from `questions`, `needs` and `held`.
 Show each question with its age (`age_seconds`), the `machine` it was raised
