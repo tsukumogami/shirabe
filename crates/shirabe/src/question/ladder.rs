@@ -755,7 +755,7 @@ fn read_moved(due: &[Entry], shown: &[Result<Value, Refused>]) -> Vec<Moved> {
 /// another settle, even when what failed may pass: koto stops listing the
 /// entries of a run that was removed, so a second one could go past a ground.
 /// Only a read that ran out of time leaves it out, since it has its own retry.
-const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>; when that anchor has stopped, its session has not resumed and no session took it over, the raiser withdraws it. Any other session leaves it there";
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the session that resumed or took over that anchor, or the run the anchor drives, does so, with --in <anchor>; when the anchor has stopped, with no session that resumed it or took it over, the raiser, or a session that continues the raiser, withdraws it. Any other session leaves it there";
 
 /// A ground that reserves `h`'s question for the owner: the `ground: <g>`
 /// part of the reason of an attempt tied to the question or of a pass-up of
@@ -1132,7 +1132,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             // raised the question itself, the session that would withdraw it
             // is the one that stopped, so nothing is added.
             let stopped = match anchor_in(&addressee) {
-                Some(a) if !waits_on_it && a != raiser => format!(". If {a} has stopped, its session has not resumed and no session took it over (docs/guides/question-commands.md, under settle, says how to check each), nobody there will answer it: its raiser {raiser} withdraws it (shirabe question withdraw {identity} --in {raiser} --reason <why>), or a session that continues {raiser} does with its own name, and, if it still needs an answer, raises it again on an undecided attempt with --to naming the session that dispatched {a} (koto session origin {a}), or person:owner when none did"),
+                Some(a) if !waits_on_it && a != raiser => format!(". If {a} has stopped, with no session that resumed it or took it over (docs/guides/question-commands.md, under settle, says how to check each), nobody there will answer it: its raiser {raiser} withdraws it (shirabe question withdraw {identity} --in {raiser} --reason <why>), or a session that continues {raiser} does with its own name, and, if it still needs an answer, raises it again on an undecided attempt with --to session:<name> or anchor:<name> for whatever dispatched {a} (koto session origin {a}), or person:owner when nothing did"),
                 _ => String::new(),
             };
             let next = if leave {
@@ -1142,7 +1142,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             } else {
                 let holds = match anchor {
                     _ if waits_on_it => String::new(),
-                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that took over that anchor, or for the run that anchor drives, and either one acts in the anchor's name with --in {a}. Any other session leaves it there. "),
+                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that resumed or took over that anchor, or for the run that anchor drives, and any of them acts in the anchor's name with --in {a}. Any other session leaves it there. "),
                     None => format!("It waits on {addressee}, so what follows is only for a session that continues that one; otherwise leave it there. "),
                 };
                 let attempt = match anchor {
@@ -1159,7 +1159,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             };
             let moot = (!leave && acts_as != raiser).then(|| moot_command(identity, acts_as));
             let close = match (&moot, anchor) {
-                (Some(m), Some(a)) => format!("If the person ruled the question moot, a session that took over {a} or the run it drives, and no other, closes it choosing no option: {m}"),
+                (Some(m), Some(a)) => format!("If the person ruled the question moot, a session that resumed or took over {a} or the run it drives, and no other, closes it choosing no option: {m}"),
                 (Some(m), None) => format!("If the person ruled the question moot, close it choosing no option: {m}"),
                 (None, _) => format!("If it no longer needs an answer, its raiser withdraws it: shirabe question withdraw {identity} --in {raiser} --reason <why>"),
             };

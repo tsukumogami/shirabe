@@ -1058,11 +1058,11 @@ one session and another that isn't its raiser tries to settle it, the refusal
 says these commands are only for a session that continues that one.
 `outside-scope` reserves nothing.
 
-A question that waits on an anchor is passed up in the anchor's name. koto takes
-the name of a run that took the anchor over in some cases only, never when it
-lists the recipient as `session:anchor-<id>`, and it takes the anchor's name
-every time. So a session that took the anchor over, or the run the anchor
-drives, acts with `--in <anchor>`:
+A question that waits on an anchor is passed up in the anchor's name. koto
+takes the name of a run that took the anchor over in some cases only, never
+when it lists the recipient as `session:anchor-<id>`, and it takes the
+anchor's name every time. So a session that resumed or took over the anchor,
+or the run the anchor drives, acts with `--in <anchor>`:
 
 ```bash
 shirabe question attempt --in <anchor> --what <question> --result undecided --basis <raiser>:<question id>
@@ -1079,31 +1079,38 @@ so the session has to. For the same reason the refusal carries no
 `moot_command` unless the caller is the anchor itself: the close is only in the
 message, with who may run it.
 
-When the anchor has stopped, its session has not resumed and no session took
-it over, nobody is left to act in its name, and the raiser acts instead. The
-raiser, or a session that continues it, withdraws the question. If it still
-needs an answer, the raiser raises it again, on an undecided attempt of its
-own, with `--to`. Without `--to` it goes to the raiser's dispatcher, which is
-often the stopped anchor again. The refusal says this to every caller but the
-anchor itself, and to none when the anchor raised the question.
+When the anchor has stopped, with no session that resumed it or took it over,
+nobody is left to act in its name, and the raiser acts instead. The raiser, or
+a session that continues it, withdraws the question. If it still needs an
+answer, the raiser raises it again, on an undecided attempt of its own, with
+`--to`. Without `--to` it goes to the raiser's dispatcher, which is often the
+stopped anchor again. The refusal says this to every caller but the anchor
+itself, and to none when the anchor raised the question.
 
 koto shows what the raiser needs:
 
 - Whether the anchor has stopped: `koto session hierarchy <anchor>` lists it
   under `members` as `alive` or `stopped`. `pending`'s `addressee_standing`
-  alone doesn't settle it.
-- Whether its session resumed: koto then opens a new anchor, the same name with
-  `-s2`, `-s3` and so on, and `koto session hierarchy <anchor>` lists it too.
-  When one is `alive`, that session acts on the question with `--in <anchor>`,
-  and the raiser leaves it there.
+  alone doesn't settle it: it can read `live` for an anchor that has closed.
+- Whether its session resumed: koto then opens a new anchor, `<anchor>-s2`,
+  `-s3` and so on, or, after a `/clear` or under a new session id, one with
+  another name. `koto session hierarchy <anchor>` lists it with "its
+  dispatched-by link names" the anchor before it. The anchors of sessions that
+  `<anchor>` dispatched read the same there, but only theirs give it as the
+  dispatcher in `koto session origin`. When a resumed one is `alive`, its
+  session acts on the question with `--in <anchor>`, and the raiser leaves it
+  there.
 - Whether a session took it over: `koto session workflows --harness-session
   <id>` lists the runs the anchor held, the id being the anchor's name without
   `anchor-` and without a trailing `-s<n>`, and `koto session chain <run>` lists
   the runs that continue one of them, the newest marked `newest`. When another
   run does, it does the stopped session's work now, and it acts on the question
   with `--in <anchor>`.
-- Whom `--to` names when none does: the session that dispatched the anchor
-  (`koto session origin <anchor>`), or `person:owner` when none did.
+- Whom `--to` names when no session resumed the anchor or took it over: what
+  dispatched the anchor, as `session:<name>` or `anchor:<name>` (`koto session
+  origin <anchor>`), or `person:owner` when nothing did. The origin of an anchor
+  that a resume opened can be `none` when the one before it was dispatched, so
+  read that one's too.
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to
@@ -1168,11 +1175,12 @@ removed, or be on another machine), one whose run it lists twice, and one it
 doesn't show under the new name either; the refusal says which. The question
 stays open: the session it waits on, or one that continues it, passes it up,
 and any other session leaves it there. Don't pass it up on `outside-scope`,
-which reserves nothing. For a question that waits on an anchor, the run that
-took the anchor over, or that it drives, passes it up with `--in <anchor>`,
-and when the anchor has stopped, its session has not resumed and no session
-took it over, the raiser withdraws it. Running out of the read budget stops
-the settle too: nothing is settled on the entries read by then.
+which reserves nothing. For a question that waits on an anchor, the session
+that resumed or took over the anchor, or the run it drives, passes it up with
+`--in <anchor>`, and when the anchor has stopped, with no session that resumed
+it or took it over, the raiser, or a session that continues the raiser,
+withdraws it. Running out of the read budget stops the settle too: nothing is
+settled on the entries read by then.
 
 The limits: only a ground koto lists for the question can be found.
 
