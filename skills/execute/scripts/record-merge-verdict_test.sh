@@ -479,19 +479,13 @@ fi
 
 new_case seen-clear-fails
 ctx_set seen_merged "$SEEN"
+ctx_set merge_verdict merged
 KOTO_FAIL_REMOVE=seen_merged VERDICT_LINE="mergeable:squash:$HEAD" run_stub
-if [ "$RC" -eq 70 ] && ! grep -q '^context add' "$CASE/calls.log" && [ ! -s "$CASE/verdict-args.log" ]; then
-    pass "a seen_merged that can't be cleared stops the step: exit 70, nothing read or written"
+if [ "$RC" -eq 70 ] && ! grep -q '^context add' "$CASE/calls.log" && [ ! -s "$CASE/verdict-args.log" ] \
+    && ! has merge_verdict; then
+    pass "a seen_merged that can't be cleared stops the step: exit 70, nothing written, the old verdict gone"
 else
     fail "seen-clear-fails: exit $RC, verdict [$(ctx merge_verdict)]"
-fi
-
-new_case seen-clear-order
-KOTO_FAIL_REMOVE=merge_verdict VERDICT_LINE=merged run_stub
-if [ "$RC" -eq 70 ] && [ "$(grep '^context remove' "$CASE/calls.log" | head -1)" = "context remove $S seen_merged" ]; then
-    pass "seen_merged is cleared before any other key"
-else
-    fail "seen-clear-order: exit $RC, first [$(grep '^context remove' "$CASE/calls.log" | head -1)]"
 fi
 
 new_case seen-write-fails

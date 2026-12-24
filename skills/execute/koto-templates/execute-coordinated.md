@@ -580,7 +580,9 @@ states:
     # branch (never from evidence or an index entry), and writes the confirm
     # line only when it matches ^(merged|not-merged:merge-not-observed)$. The
     # repository is home_repo, a single owner/repo, never the comma-joined
-    # repos write set. This is the only state with an edge into `merged`.
+    # repos write set. This is the only state with an edge into `merged`. When
+    # the confirm read gets no answer, the script goes by seen_merged, the
+    # MERGED read coord_verdict's action recorded.
     default_action:
       command: '{{PLUGIN_ROOT}}/skills/execute/scripts/record-merge-verdict.sh --confirm --session "execute-{{PLAN_SLUG}}" --merge "{{MERGE}}" --repo "$(koto context get execute-{{PLAN_SLUG}} home_repo)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} coord_branch)"'
       fallback: >-
@@ -620,7 +622,7 @@ states:
           reason: merge-not-observed
 
   merged:
-    # Reached only from coord_merge_confirm, on a live read of MERGED.
+    # Reached only from coord_merge_confirm, on a read of MERGED this run made.
     terminal: true
     result:
       outcome: "${context.outcome}"
@@ -750,7 +752,7 @@ Recording where the coordinated run ended. koto runs the record script itself on
 
 <!-- details -->
 
-The command is `record-coordination-verdict.sh`. It clears `coord_verdict`, `pr`, `waiting`, `resume`, `reason`, `step`, and `body`; runs `coordination-verdict.sh`, which recomputes the run's position from the session's run record and live `gh`; and writes the verdict and its fields only when every one matches its pattern. When the loop stopped with the cascade still to run, it also records the failed cascade in the run record (`run/cascade`), so the next invocation runs it again. Then it renders the coordination PR's body (`coord-render.sh`), recording any merged head it sees first, and posts it only when it differs; a merged coordination PR gets no post. It records the render's token as `body` (`posted`, `unchanged`, `stale`, `full`); a render refused for a private repository under a public coordination PR records an error verdict with `step=execute:visibility`. A recorded `merged` goes to `coord_merge_confirm`; `ready` to `ready_awaiting_merge`; `paused` to `paused_awaiting_merges`; `dirty` and `error` to `done_blocked`; a key that holds no verdict from that set to `done_blocked` with `step=execute:status-read`.
+The command is `record-coordination-verdict.sh`. It clears `seen_merged`, `coord_verdict`, `pr`, `waiting`, `resume`, `reason`, `step`, and `body`; runs `coordination-verdict.sh`, which recomputes the run's position from the session's run record and live `gh`; and writes the verdict and its fields only when every one matches its pattern. When the loop stopped with the cascade still to run, it also records the failed cascade in the run record (`run/cascade`), so the next invocation runs it again. Then it renders the coordination PR's body (`coord-render.sh`), recording any merged head it sees first, and posts it only when it differs; a merged coordination PR gets no post. It records the render's token as `body` (`posted`, `unchanged`, `stale`, `full`); a render refused for a private repository under a public coordination PR records an error verdict with `step=execute:visibility`. A recorded `merged` goes to `coord_merge_confirm`; `ready` to `ready_awaiting_merge`; `paused` to `paused_awaiting_merges`; `dirty` and `error` to `done_blocked`; a key that holds no verdict from that set to `done_blocked` with `step=execute:status-read`.
 
 You are here because the script failed; the response above carries its exit code and stderr. Fix the cause and tick again to re-run it. There is no evidence to submit and no override: only a verdict the script records moves the run on.
 
@@ -760,7 +762,7 @@ Confirming the coordination PR's merge. koto runs the confirm read itself on ent
 
 <!-- details -->
 
-The command is `record-merge-verdict.sh --confirm` on the recorded `home_repo` and coordination branch. It finds the coordination PR itself through the ownership filter, re-reads it for up to 20 seconds, and records `merged` or `not-merged:merge-not-observed`. Only a recorded `merged` reaches `merged`; anything else ends `ready_awaiting_merge` with `reason=merge-not-observed`.
+The command is `record-merge-verdict.sh --confirm` on the recorded `home_repo` and coordination branch. It finds the coordination PR itself through the ownership filter, re-reads it for up to 20 seconds, and records `merged` or `not-merged:merge-not-observed`. When GitHub gives it no answer and `coord_verdict` had read this same PR as MERGED (`seen_merged`, which only the scripts write), it records `merged` and says so on stderr. Only a recorded `merged` reaches `merged`; anything else ends `ready_awaiting_merge` with `reason=merge-not-observed`.
 
 You are here because the script failed; the response above carries its exit code and stderr. Tick again to re-run it. If it keeps failing, submit `confirm_status: unreadable`, which re-evaluates the gate on the cleared key and ends the run ready-awaiting-merge naming merge-not-observed, never merged.
 
@@ -769,7 +771,7 @@ Evidence schema (optional; the passing path submits nothing):
 
 ## merged
 
-The coordination PR merged, last, and a live read confirmed it. Render the exit lines from the terminal result; don't compose them yourself:
+The coordination PR merged, last: this run read it as MERGED on GitHub. Render the exit lines from the terminal result; don't compose them yourself:
 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh

@@ -15,7 +15,7 @@
 #   the bounded environment knobs                 (limit and confirm cases)
 #   rows 1-16 of the decision table               (row cases)
 #   bounded retries on a failing read             (retry cases)
-#   confirm mode, rows 17 and 19                  (confirm cases)
+#   confirm mode, rows 17, 19 and 20              (confirm cases)
 #   no stdin, no workflow-engine dependency       (isolation cases)
 #   every verdict produced matches the grammar in the script's header
 #

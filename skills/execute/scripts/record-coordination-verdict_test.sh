@@ -267,10 +267,12 @@ fi
 
 setup_case seen-clear-fails
 ctx seen_merged "$SEEN"
+ctx coord_verdict merged
 export VERDICT_OUT="$(good merged "$COORD_URL:human" "" "" "")"
 KOTO_FAIL_REMOVE=seen_merged run_stub
-if [ "$RC" -eq 70 ] && ! grep -q '^context add' "$CASE/koto-calls.log" && [ ! -s "$VERDICT_ARGS_LOG" ]; then
-    pass "a seen_merged that can't be cleared stops the step: exit 70, nothing read or written"
+if [ "$RC" -eq 70 ] && ! grep -q '^context add' "$CASE/koto-calls.log" && [ ! -s "$VERDICT_ARGS_LOG" ] \
+    && ! ctx_has coord_verdict; then
+    pass "a seen_merged that can't be cleared stops the step: exit 70, nothing written, the old verdict gone"
 else
     fail "seen-clear-fails: rc=$RC verdict=[$(ctx_val coord_verdict)]"
 fi
