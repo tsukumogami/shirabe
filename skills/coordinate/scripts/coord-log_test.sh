@@ -7,7 +7,8 @@
 # Covers: seal and check (latest visit, --any-visit, an edited hash, another
 # state's or session's seal, an unsealed token), seal --file and check --key,
 # capture with and without --for and --state, directed-since, run-facts (the
-# found tokens it accepts, no record number, and no run-store subcommand),
+# found tokens it accepts, no record number, no run-store subcommand, and a
+# failed read told from a missing record: koto, jq and the hash tool),
 # run-start, vars, entered, entry, evidence (--where, --has), captures,
 # keys-before, unit (the message and leg paths), count, slug, live-session --all, live-runs, wakes,
 # wake-record (each cause, a ring resolved to report or question, causes naming a
@@ -578,5 +579,87 @@ xlr --execution-dir /x/none; eq "live-runs --execution-dir with no run there exi
 eq "  ... after one koto call" "session list --execution-dir /x/none" "$(cat "$XS/calls")"
 KOTO_NO_EXEC_DIR=1 xlr --execution-dir /x/inst; eq "a koto that refuses --execution-dir: exit 4" 4 $?
 KOTO_STORE="$XS" bash "$CL" live-runs --execution-dir >/dev/null 2>&1; eq "--execution-dir with no value: usage" 64 $?
+
+echo "== run-facts tells a failed read from a missing record (shirabe#2998) =="
+# A run whose own find hasn't run looks its record up in koto. Exit 1 is only
+# ever koto's answer that there is no record; a read that failed is exit 2,
+# naming the read.
+LS=coordinate-lookup-20260926T080000Z
+FK="$T/failing-koto"
+# lookup_run [<marker key> <marker value>]: a run before its own find, holding
+# a record and, when given, the marker of how it was carried in.
+lookup_run() {
+    rm -rf "$KOTO_STORE/sessions/$LS" "$KOTO_STORE/context/$LS"
+    log_new "$LS" "$(roadmap_vars lookup)"
+    log_to "$LS" start_posture record_find
+    seed_session "$LS" "$(record_json roadmap lookup)" || bad "the record of $LS is seeded"
+    [ $# -eq 0 ] || printf '%s' "$2" | koto context add "$LS" "$1"
+}
+# rf_rc: run-facts' exit status, its stderr in $T/err.
+rf_rc() { bash "$CL" run-facts --session "$LS" > /dev/null 2> "$T/err"; echo $?; }
+# failed_read <label> <what the message names>
+failed_read() {
+    eq "$1: a failed read, never a missing record" 2 "$(rf_rc)"
+    grep -qF -- "$2" "$T/err" && ok "  ... naming $2" || bad "  ... naming $2" "$(cat "$T/err")"
+}
+CARRIED=koto/superseded-carry-complete
+IMPORTED=coord/source.json
+lookup_run "$CARRIED" true
+eq "a carried record is found when koto answers" 0 "$(rf_rc)"
+koto_failing "$FK" record/meta
+KOTO_BIN=$FK failed_read "koto can't read record/meta" record/meta
+koto_failing "$FK" "$CARRIED"
+KOTO_BIN=$FK failed_read "koto can't read the takeover's marker" "$CARRIED"
+lookup_run "$IMPORTED" '{"imported":true}'
+eq "an imported record is found when koto answers" 0 "$(rf_rc)"
+koto_failing "$FK" "$IMPORTED"
+KOTO_BIN=$FK failed_read "koto can't read the import's marker" "$IMPORTED"
+koto_failing "$FK" "$IMPORTED" get
+KOTO_BIN=$FK failed_read "koto lists the import's marker and can't get it" "$IMPORTED"
+tool_killed "$T/killed-imported" jq .imported
+PATH="$T/killed-imported:$PATH" failed_read "a jq killed on the import's marker" "$IMPORTED"
+lookup_run "$IMPORTED" 'not json'
+failed_read "an import marker that isn't JSON" "$IMPORTED"
+printf '#!/bin/sh\n[ "$1 $2" = "context list" ] && exit 0\nexec "%s" "$@"\n' "$(command -v koto)" > "$FK"
+KOTO_BIN=$FK failed_read "a koto whose listing prints nothing" record/meta
+lookup_run
+eq "a record with no marker of a carry is no found record" 1 "$(rf_rc)"
+rm -rf "$KOTO_STORE/context/$LS"
+eq "a session that holds no record has no found record" 1 "$(rf_rc)"
+koto_failing "$FK" "$CARRIED"
+eq "  ... whatever the markers' reads would answer" 1 "$(KOTO_BIN=$FK rf_rc)"
+
+# The run's own capture and its seal come first. A check that couldn't be made
+# is no answer either: the lookup behind it finds no carry marker on such a run.
+rm -rf "$KOTO_STORE/sessions/$LS"
+found_session "$LS" "$(roadmap_vars lookup)"
+seed_session "$LS" "$(record_json roadmap lookup)" || bad "the record of $LS is seeded"
+eq "a run whose own find is sealed has found its record" 0 "$(rf_rc)"
+tool_killed "$T/killed-capture" jq variable_captured
+PATH="$T/killed-capture:$PATH" failed_read "a jq killed reading the find's capture" RECORD_FIND
+tool_killed "$T/killed-entry" jq 'select(.seq =='
+PATH="$T/killed-entry:$PATH" failed_read "a jq killed checking the seal's visit" record_find
+for h in sha256sum shasum; do tool_killed "$T/killed-hash" "$h" ''; done
+PATH="$T/killed-hash:$PATH" failed_read "a hash killed checking the seal" seal
+LCAP=$(bash "$CL" capture --session "$LS" --name RECORD_FIND)
+PATH="$T/killed-capture:$PATH" bash "$CL" capture --session "$LS" --name RECORD_FIND > /dev/null 2>&1
+eq "capture: a killed jq is a read failure, not an absent capture" 2 $?
+PATH="$T/killed-hash:$PATH" bash "$CL" capture --session "$LS" --name RECORD_FIND --state record_find > /dev/null 2>&1
+eq "  ... and so is a killed hash under --state" 2 $?
+PATH="$T/killed-hash:$PATH" bash "$CL" check --session "$LS" --state record_find --sealed "$LCAP" > /dev/null 2>&1
+eq "check: a killed hash is a read failure, not a mismatch" 2 $?
+tool_killed "$T/killed-latest" jq '| .seq'
+PATH="$T/killed-latest:$PATH" bash "$CL" check --session "$LS" --state record_find --sealed "$LCAP" > /dev/null 2>&1
+eq "  ... and so is a jq killed finding the latest visit" 2 $?
+log_capture "$LS" RECORD_FIND "found sealed:3:$(printf '%064d' 0)"
+eq "a capture whose seal doesn't match is still no found record" 1 "$(rf_rc)"
+# A rotation's `first` counts at discipline scope alone, so its scope is read.
+rm -rf "$KOTO_STORE/sessions/$LS" "$KOTO_STORE/context/$LS"
+log_new "$LS" "$(discipline_vars ci)"
+log_to "$LS" record_open record_find
+log_capture "$LS" RECORD_FIND "$(bash "$CL" seal --session "$LS" --state record_find --token first)"
+eq "a rotation that opened its record has found it" 0 "$(rf_rc)"
+tool_killed "$T/killed-scope" jq '.SCOPE // ""'
+PATH="$T/killed-scope:$PATH" failed_read "a jq killed reading the run's scope" scope
 
 done_tests coord-log

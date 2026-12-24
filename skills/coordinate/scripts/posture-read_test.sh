@@ -629,7 +629,7 @@ eq "  ... saying why" "the run record's narrowing rows couldn't be read" "$(jq -
 in_settings "$(perm deny 'Bash(gh pr merge:*)')"
 eq "  ... while a deny rule stays deny" "unread merge:deny close:unread teardown:confirm release:unread" "$(read_s "$NM")"
 # The record lookup runs under the rows' time bound: a session with no found
-# record whose lookup outlasts it (a koto that answers `context exists` late)
+# record whose lookup outlasts it (a koto that answers the lookup's reads late)
 # leaves the rows unread, never read as none.
 gate_fixture default
 answer "$(bound_doc "$ALL3" autonomous)"
@@ -637,7 +637,7 @@ NF=coordinate-plugin-system-20260926T091600Z
 log_new "$NF" "$(roadmap_vars plugin-system)"
 eq "a session with no found record has no rows: the grant decides" \
     "readable merge:permit close:permit teardown:confirm release:permit" "$(read_s "$NF")"
-printf '#!/bin/sh\n[ "$1 $2" = "context exists" ] && sleep 4\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/slow-koto"
+printf '#!/bin/sh\ncase "$1 $2" in "context exists"|"context list") sleep 4 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/slow-koto"
 chmod +x "$T/slow-koto"
 eq "  ... while a record lookup past POSTURE_RULES_SECONDS leaves those steps unread" \
     "unread merge:unread close:unread teardown:confirm release:unread" "$(KOTO_BIN="$T/slow-koto" POSTURE_RULES_SECONDS=1 read_s "$NF")"
@@ -855,6 +855,48 @@ eq "teardown: under a non-bound answer the reading is today's" "confirm" \
     "$(read_s "$OWN" --teardown-of dsp-own | sed 's/.*teardown:\([a-z]*\).*/\1/')"
 bash "$PRD" --session "$OWN" --no-seal --teardown-of '-x;y' >/dev/null 2>&1
 eq "a malformed --teardown-of is a usage error" 64 "$?"
+
+echo "== a record lookup koto can't answer (shirabe#2998) =="
+# A run whose record was carried in, before its own find has run: its rows are
+# in force, and its lookup asks koto. A read that fails leaves the rows unread,
+# never read as none.
+LOOK=coordinate-plugin-system-20260926T092400Z
+MROW="[$(nrow s1 merge "Do not merge.")]"
+# carried_run <marker key> <marker value>
+carried_run() {
+    rm -rf "$KOTO_STORE/sessions/$LOOK" "$KOTO_STORE/context/$LOOK"
+    run_with "$LOOK" "$MROW"
+    log_new "$LOOK" "$(roadmap_vars plugin-system)"
+    log_to "$LOOK" start_posture record_find
+    printf '%s' "$2" | koto context add "$LOOK" "$1"
+    leg "$LOOK" dsp-own; handoff "$LOOK" dsp-own
+}
+HELD_D="readable merge:deny close:permit teardown:permit release:permit"
+UNREAD_D="unread merge:unread close:unread teardown:unread release:unread"
+gate_fixture default; answer "$(bound_doc "$ALL3" autonomous)"
+in_local "$(perm allow 'Bash(gh pr merge:*)')"
+carried_run koto/superseded-carry-complete true
+eq "a carried record's row holds the merge when koto answers" "$HELD_D" "$(read_s "$LOOK" --teardown-of dsp-own)"
+for key in record/meta koto/superseded-carry-complete; do
+    koto_failing "$T/failing-koto" "$key"
+    eq "a koto that can't read $key leaves merge, close, release and teardown unread" "$UNREAD_D" \
+        "$(KOTO_BIN="$T/failing-koto" read_s "$LOOK" --teardown-of dsp-own)"
+done
+carried_run coord/source.json '{"imported":true}'
+eq "an imported record's row holds the merge when koto answers" "$HELD_D" "$(read_s "$LOOK" --teardown-of dsp-own)"
+koto_failing "$T/failing-koto" coord/source.json
+eq "a koto that can't read coord/source.json leaves merge, close, release and teardown unread" "$UNREAD_D" \
+    "$(KOTO_BIN="$T/failing-koto" read_s "$LOOK" --teardown-of dsp-own)"
+rm -rf "$KOTO_STORE/context/$LOOK/record" "$KOTO_STORE/context/$LOOK/coord"
+eq "a session that really has no record still has no rows" \
+    "readable merge:permit close:permit teardown:permit release:permit" "$(read_s "$LOOK" --teardown-of dsp-own)"
+# The run's own sealed find, its check killed under it.
+run_with "$LOOK" "$MROW"; leg "$LOOK" dsp-own; handoff "$LOOK" dsp-own
+eq "a found record's row holds the merge" "$HELD_D" "$(read_s "$LOOK" --teardown-of dsp-own)"
+tool_killed "$T/killed-entry" jq 'select(.seq =='
+eq "a jq killed in the find's seal check leaves merge, close, release and teardown unread" "$UNREAD_D" \
+    "$(PATH="$T/killed-entry:$PATH" read_s "$LOOK" --teardown-of dsp-own)"
+rm -f "$IN/.claude/settings.local.json"
 
 echo "== the launch's permission mode =="
 # A session launched with --permission-mode bypassPermissions carries no

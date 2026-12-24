@@ -199,6 +199,38 @@ log_capture() { # log_capture <session> <key> <value> [timestamp]
         log_ev "$1" variable_captured "$(jq -nc --arg k "$2" --arg v "$3" '{key: $k, value: $v}')" "${4:-2026-09-26T10:00:00.000Z}"
     fi
 }
+# koto_failing <file> <key> [<command>]: a koto at <file> that can't read <key>
+# from the store and answers everything else as the koto on PATH does. It
+# fails as koto 0.59.1, the oldest the skill supports, fails: `context exists`
+# exits 1, the exit a missing key has too, and `context get` and `context
+# list` exit 3. With <command> (exists, get or list) only that one fails.
+koto_failing() {
+    cat > "$1" <<EOF
+#!/bin/sh
+case "\$1 \$2" in "context ${3:-exists}"|"context ${3:-get}"|"context ${3:-list}")
+    for a in "\$@"; do
+        [ "\$a" = "$2" ] || continue
+        echo "the stand-in koto can't read $2" >&2
+        [ "\$2" = exists ] && exit 1
+        exit 3
+    done ;;
+esac
+exec "$(command -v koto)" "\$@"
+EOF
+    chmod +x "$1"
+}
+# tool_killed <dir> <tool> <text>: a <tool> in <dir> that is killed when its
+# arguments hold <text> (always, for an empty one), and is the real one
+# otherwise.
+tool_killed() {
+    mkdir -p "$1"
+    cat > "$1/$2" <<EOF
+#!/bin/sh
+case "\$*" in *'$3'*) kill -9 \$\$ ;; esac
+exec "$(command -v "$2")" "\$@"
+EOF
+    chmod +x "$1/$2"
+}
 # Verdict tokens. koto refuses to capture a value holding = , + # ( [ | or ;
 # so a token may use only letters, digits, spaces and : / _ . - @. A test
 # records every token it sees with `seen`; tokens_ok checks them all.
