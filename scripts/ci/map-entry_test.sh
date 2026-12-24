@@ -116,7 +116,7 @@ rule_left_out() {
         scripts/pr-workflow-content.sh scripts/ci/build-and-test.list scripts/run-suites.sh \
         scripts/lib/suite-run.sh scripts/lib/suite-slice.sh scripts/lib/suite-skip.sh \
         scripts/ci/declared-skips.tsv scripts/ci/skill-paths.tsv scripts/check-bash-floor.sh \
-        scripts/ci/macos-exemptions.tsv .github/actions/setup-suites/retry-download.sh \
+        .github/actions/setup-suites/retry-download.sh \
         .claude/shirabe-extensions/release.md; do
         grep -Fqx -- "$f" "$T/tracked" || { echo "$f is not a tracked file"; return 1; }
         got=$(selected "$1" "$f")
