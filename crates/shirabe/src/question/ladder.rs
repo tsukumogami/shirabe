@@ -1132,7 +1132,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             // raised the question itself, the session that would withdraw it
             // is the one that stopped, so nothing is added.
             let stopped = match anchor {
-                Some(a) if a != raiser => format!(". If {a} has stopped, with no session still running that resumed it or took it over (docs/guides/question-commands.md, under settle, says how to check each), nobody there will answer it: its raiser {raiser} withdraws it (shirabe question withdraw {identity} --in {raiser} --reason <why>), or a session that continues {raiser} does with its own name, and, if it still needs an answer, raises it again on an undecided attempt that gives --ground {ground} too, with --to session:<name> or anchor:<name> for whatever dispatched {a} (koto session origin {a}), or person:owner when nothing did"),
+                Some(a) if a != raiser => format!(". If {a} has stopped, with no session still running that resumed it or took it over (docs/guides/question-commands.md, under settle, says how to check each), nobody there will answer it: its raiser {raiser} withdraws it (shirabe question withdraw {identity} --in {raiser} --reason <why>), or a session that continues {raiser} does with its own name, and, if it still needs an answer, raises it again on an undecided attempt that gives --ground {ground} too, with --to session:<name> or anchor:<name> for whatever dispatched {a} (koto session origin {a}) when that still runs, or person:owner when nothing did"),
                 _ => String::new(),
             };
             let next = if leave {
