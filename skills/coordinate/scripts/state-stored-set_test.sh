@@ -778,6 +778,36 @@ eq "--rules --counts prints each class's count, in the fixed order, zeros includ
 bash "$RS" "${RM[@]}" --rules --counts --id s1 > "$T/counts.out" 2>/dev/null; rc=$?
 eq "--rules --counts --id is a usage error, printing nothing on stdout" "64 0" "$rc $(wc -c < "$T/counts.out" | tr -d ' ')"
 bash "$RS" "${RM[@]}" --list --counts > /dev/null 2>&1; eq "  ... and --counts belongs to --rules alone" 64 $?
+# --rules --kind narrowing: the narrowing rows as --rules prints them, from a
+# record that also holds relayed, inferred, skill, pinned and decision rows,
+# with no read of an entry, a decision or the grant (shirabe#2987).
+jq -c '. + [("merge", "teardown") | {standing: (if . == "merge" then "s10" else "s11" end), kind: "narrowing", on: ., until: "",
+    what: "Keep \(.) for the dispatcher.", owner: "", relayed_by: "", set: "2026-10-20T09:04Z", source: ("pinned worker sha256:" + ("3" * 64))}]' \
+    "$T/with-rules.json" > "$T/with-narrowing.json"
+put_standing "$T/with-narrowing.json"
+bash "$RS" "${RM[@]}" --rules > "$T/all.out" 2>"$T/err"
+rm -f "$T/niwa.calls"; : > "$KOTO_STORE/calls"
+(cd "$T/inst/repo" && CLAUDE_CODE_SESSION_ID=$GSID bash "$RS" "${RM[@]}" --rules --kind narrowing) > "$T/narrowing.out" 2>"$T/err"; rc=$?
+eq "--rules --kind narrowing prints the narrowing rows alone" "0 s10 s11" "$rc $(jq -r .standing "$T/narrowing.out" | tr '\n' ' ' | sed 's/ $//')"
+eq "  ... each exactly as --rules prints it" "$(jq -c 'select(.kind == "narrowing")' "$T/all.out")" "$(cat "$T/narrowing.out")"
+eq "  ... from no read of an entry, a decision or the grant" "0 0 " \
+    "$(grep -c 'record/entries' "$KOTO_STORE/calls") $(grep -c '^decisions' "$KOTO_STORE/calls") $(cat "$T/niwa.calls" 2>/dev/null)"
+bash "$RS" "${W[@]}" --end s10 --by "the human" > /dev/null 2>"$T/err"
+eq "  ... and an ended one is gone" "s11" "$(bash "$RS" "${RM[@]}" --rules --kind narrowing 2>/dev/null | jq -r .standing)"
+for f in '(.[] | select(.kind == "narrowing")).source = ""' '(.[] | select(.standing == "s7")).source = ""'; do
+    jq -c "$f" "$T/with-narrowing.json" > "$T/broken.json"
+    put_standing "$T/broken.json"
+    bash "$RS" "${RM[@]}" --rules > /dev/null 2> "$T/full.err"; rc=$?
+    bash "$RS" "${RM[@]}" --rules --kind narrowing > "$T/narrowing.out" 2> "$T/err"; rc2=$?
+    eq "--rules --kind narrowing refuses a broken row as --rules does ($f)" "65 65 0 $(cat "$T/full.err")" \
+        "$rc $rc2 $(wc -c < "$T/narrowing.out" | tr -d ' ') $(cat "$T/err")"
+done
+put_standing "$T/with-rules.json"
+eq "a record with no narrowing row prints nothing, exit 0" "0 " "$(bash "$RS" "${RM[@]}" --rules --kind narrowing 2>/dev/null; echo "$? ")"
+for a in "--kind pause" "--kind narrowing --id s1" "--kind narrowing --counts"; do
+    # shellcheck disable=SC2086
+    bash "$RS" "${RM[@]}" --rules $a > /dev/null 2>&1; eq "--rules $a is a usage error" 64 $?
+done
 # A rule row whose What reads like a pause holds nothing.
 jq '{standing: .}' "$SK" > "$T/st.json"; printf '["Feature 2", "Feature 3"]' > "$T/units.json"
 bash "$HERE/pause-read.sh" --standing "$T/st.json" --units "$T/units.json" > "$T/pauses.json" 2>"$T/err"
