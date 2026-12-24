@@ -60,7 +60,7 @@
 #   ^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved)$
 #   ^awaiting:merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?$
 #   ^error:execute:(pr-closed|ready|ci|ci-timeout|status-read)$
-#   ^not-merged:(merge-call-failed|merge-not-observed)$
+#   ^not-merged:(merge-call-failed|merge-not-observed|confirm-unreadable)$
 #
 # This script prints every one of those except `not-merged:merge-call-failed`,
 # which belongs to merge-exec.sh and is listed so callers have one grammar.
@@ -102,7 +102,10 @@
 #   15 no allowed merge method readable              awaiting:merge-method-unresolved
 #   16 otherwise                                     mergeable:<method>:<headRefOid>
 #   17 --confirm, a read reports MERGED              merged
-#   19 --confirm, no MERGED within the window        not-merged:merge-not-observed
+#   19 --confirm, no MERGED within the window, and   not-merged:merge-not-observed
+#      at least one read said OPEN or CLOSED
+#   20 --confirm, no read in the window said         not-merged:confirm-unreadable
+#      MERGED, OPEN or CLOSED
 #
 # A read that fails on every attempt, or returns a value outside its expected
 # shape, is error:execute:status-read, except the two protection reads of rows
@@ -359,17 +362,19 @@ is_json_array() {
 }
 
 # ---------------------------------------------------------------------------
-# Confirm mode (rows 17 and 19)
+# Confirm mode (rows 17, 19 and 20)
 # ---------------------------------------------------------------------------
 
 if [ "$CONFIRM" = true ]; then
     START=$SECONDS
+    ANSWERED=false
     while :; do
         STATE_OUT=$(gh pr view "$PR" --repo "$REPO" --json state </dev/null 2>"$TMPD/err")
         RC=$?
         if [ "$RC" -eq 0 ]; then
             CONFIRM_STATE=$(jq -r '.state // ""' <<<"$STATE_OUT")
             [ "$CONFIRM_STATE" = MERGED ] && verdict "merged"
+            case "$CONFIRM_STATE" in OPEN|CLOSED) ANSWERED=true ;; esac
             echo "$PROG: confirm poll reports state [$CONFIRM_STATE]" >&2
         else
             echo "$PROG: confirm poll failed (exit $RC)" >&2
@@ -378,6 +383,7 @@ if [ "$CONFIRM" = true ]; then
         [ $((SECONDS - START)) -ge "$CONFIRM_WINDOW" ] && break
         sleep 1
     done
+    [ "$ANSWERED" = true ] || verdict "not-merged:confirm-unreadable"
     verdict "not-merged:merge-not-observed"
 fi
 
