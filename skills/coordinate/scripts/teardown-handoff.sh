@@ -43,6 +43,13 @@
 #   dispatch <id>|-|invalid        niwa's dispatch_id on the matched listing
 #                                  row: `-` when the row has none, `invalid`
 #                                  when it isn't ^[A-Za-z0-9._:-]{1,128}$
+#   outcome done|blocked|needs_fix the coordinator's last classification of
+#                                  this unit's report (coord-log.sh
+#                                  classified), in a ready verdict of either
+#                                  mode. There is no such line when there is
+#                                  no classification to name, or the look-up
+#                                  fails or isn't done in OUTCOME_SECS; the
+#                                  verdict is ready all the same
 #
 # A unit that ends with no pull request (shirabe#1075): a report-only spike, a
 # worker stopped before it pushed anything, one whose open failed. When no
@@ -245,11 +252,25 @@ trap 'rm -rf "$T"' EXIT
 : >"$T/lines"
 line() { printf '%s\n' "$*" >>"$T/lines"; }
 
+# outcome_line: the verdict's outcome line, or nothing. The look-up may walk
+# back through the runs this one continues, so it has OUTCOME_SECS in all and
+# runs as a process group whose output goes to a file: nothing it does, and
+# nothing it leaves running, holds up or refuses the seal.
+OUTCOME_SECS=3
+outcome_line() {
+    local word
+    dc_with_deadline "$OUTCOME_SECS" dc_tree bash "$DC_COORD_LOG" classified --session "$SESSION" --unit "$TOPIC" \
+        </dev/null >"$T/outcome" 2>/dev/null || return 0
+    word=$(cat "$T/outcome")
+    case "$word" in done | blocked | needs_fix) line "outcome $word" ;; esac
+}
+
 emit() {
     # emit ready|refused [reason]: seal the verdict file under the key, then
     # the token under the state.
     local word=$1 reason=${2-} ks
     if [ "$word" = ready ]; then
+        outcome_line
         { printf 'ready\n'; cat "$T/lines"; } >"$T/verdict"
     else
         reason=$(printf '%s' "$reason" | tr '\n\r' '  ' | cut -c1-300)

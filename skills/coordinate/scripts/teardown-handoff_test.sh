@@ -97,6 +97,7 @@ cmd="$1"; shift
 A_file="" A_key="" A_token="" A_state="" A_after=""
 while [ $# -gt 0 ]; do
     case "$1" in
+        --unit) A_unit=$2; shift 2 ;;
         --session|--name|--where) shift 2 ;;
         --key) A_key=$2; shift 2 ;;
         --state) A_state=$2; shift 2 ;;
@@ -120,6 +121,16 @@ case "$cmd" in
     evidence)
         [ "$A_state" = teardown ] && [ "$A_after" = 4 ] || exit 64
         printf '{"seq":5,"timestamp":"t","fields":%s}\n' "$(cat "$ST/teardown-ev")" ;;
+    classified)
+        [ -f "$ST/classified" ] || exit 1
+        printf '%s\n' "$A_unit" >"$ST/classified-for"
+        cat "$ST/classified"
+        if [ -f "$ST/classified-hangs" ]; then
+            sleep 60 &
+            echo $! >"$ST/hang.pid"
+            wait
+        fi
+        exit "$(cat "$ST/classified-rc" 2>/dev/null || echo 0)" ;;
     *) exit 64 ;;
 esac
 EOF
@@ -230,6 +241,55 @@ eq  "ready: the verdict names the topic, instance, job, transcript, pull request
     "ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR|pr acme/widgets#600 $MERGE|handoff $URL|dispatch dsp-01" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 eq  "ready: nothing else ran" "" "$(cat "$ST/calls")"
+
+# --- the outcome line: the unit's last classification (shirabe#1424) ---------------------------
+#
+# The control's verdict above has no such line, its unit having no
+# classification. Every way the look-up has no answer gives that same
+# verdict, ready.
+PLAIN=$(verdict)
+for w in done blocked needs_fix; do
+    fixture
+    echo "$w" >"$ST/classified"
+    OUT=$(seal); RC=$?
+    case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a unit last classified $w is ready" ;; *) bad "a unit last classified $w is ready" "$OUT $(cat "$T/seal.err")" ;; esac
+    eq "  ... and its verdict gains the outcome line alone" "$PLAIN
+outcome $w" "$(verdict)"
+    eq "  ... looked up for this unit" w5 "$(cat "$ST/classified-for" 2>/dev/null)"
+done
+# no_outcome <label>: the seal is ready on the plain verdict.
+no_outcome() {
+    local out rc
+    out=$(seal); rc=$?
+    case "$rc $out" in "0 handoff-ready keyseal:7:"*) ok "$1: ready" ;; *) bad "$1: ready" "$out $(cat "$T/seal.err")" ;; esac
+    eq "$1: no outcome line" "$PLAIN" "$(verdict)"
+}
+for w in removed '' 'done blocked' "done
+blocked"; do
+    fixture
+    printf '%s\n' "$w" >"$ST/classified"
+    no_outcome "a look-up answering [$(printf '%s' "$w" | tr '\n' '/')]"
+done
+for c in 1 2 64 127; do
+    fixture
+    echo done >"$ST/classified"
+    echo "$c" >"$ST/classified-rc"
+    no_outcome "a look-up that exits $c"
+done
+fixture
+echo done >"$ST/classified"
+: >"$ST/classified-hangs"
+SECONDS=0
+no_outcome "a look-up that hangs"
+[ "$SECONDS" -lt 20 ] && ok "  ... and the seal didn't wait for it" || bad "  ... and the seal didn't wait for it" "$SECONDS s"
+HUNG=$(cat "$ST/hang.pid" 2>/dev/null)
+for i in 1 2 3 4 5; do kill -0 "$HUNG" 2>/dev/null || break; sleep 1; done
+[ -n "$HUNG" ] && ! kill -0 "$HUNG" 2>/dev/null && ok "  ... and nothing of it is left running" || bad "  ... and nothing of it is left running" "pid [$HUNG]"
+fixture
+echo done >"$ST/classified"
+printf '{"teardown":"stopped"}' >"$ST/teardown-ev"
+refused "a refused verdict, whatever the classification" "no handoff link"
+case "$(verdict)" in *$'\noutcome '*) bad "  ... has no outcome line" "$(verdict)" ;; *) ok "  ... has no outcome line" ;; esac
 
 # --- refusals --------------------------------------------------------------------------------
 
