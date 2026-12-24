@@ -88,13 +88,15 @@
 #      run created late, or a job listed only once the jobs it `needs:`
 #      finished, has a read in which to appear;
 #   3  at --deadline seconds (default 10200) with something still waited on;
-#   2  after three reads in a row failed.
+#   2  after three reads in a row ended in 2, a job cancelled for an unknown
+#      reason included, or when the last read before the deadline did.
 # It waits only on the non-macOS jobs of a run that has a macOS job, and on a
 # run with no job listed yet or whose listed jobs all finished while the run
 # hasn't (a job that `needs:` others is listed late). A run with no macOS leg
 # concludes on its own, and a queued macOS leg is the wait this exists to not
-# make, so neither is waited on. A macOS job is one whose runner labels
-# include one starting `macos`.
+# make, so neither is waited on. A job of either that hits its time limit after
+# the watch has ended leaves its run cancelled, not red, and only a later read
+# finds it. A macOS job is one whose runner labels include one starting `macos`.
 #
 # Needs gh and jq. bash 3.2 floor: no associative arrays, no namerefs, no
 # mapfile.
@@ -356,7 +358,7 @@ while :; do
     if [ "$rc" -eq 2 ]; then
         errors=$((errors + 1))
         if [ "$errors" -ge 3 ]; then
-            echo "head-ci: watch: three reads in a row failed; giving up" >&2
+            echo "head-ci: watch: three reads in a row failed or found a job cancelled for an unknown reason; giving up" >&2
             exit 2
         fi
     else
@@ -378,6 +380,11 @@ while :; do
         fi
     fi
     if [ "$elapsed" -ge "$DEADLINE" ]; then
+        # 3 says nothing failed, which a read that ended in 2 can't.
+        if [ "$rc" -eq 2 ]; then
+            echo "head-ci: watch: the last read before the deadline of ${DEADLINE}s could not be judged" >&2
+            exit 2
+        fi
         [ -f "$TMPD/report" ] && cat "$TMPD/report"
         echo "head-ci: watch: still waiting after ${DEADLINE}s" >&2
         exit 3

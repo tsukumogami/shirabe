@@ -37,7 +37,8 @@ name: Main job watch
 # the standard concurrency block scripts/check-ci-layout.sh holds.
 #
 # On a pull request that changes it, it reads main's current head once, as a
-# dry run, prints what it found, and fails only when the read itself fails.
+# dry run, prints what it found, and fails only when the read itself fails or a
+# job there was cancelled for a reason the script doesn't know.
 
 on:
   push:
@@ -98,5 +99,5 @@ jobs:
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           rc=0
           bash skills/release/scripts/head-ci.sh --repo "$GITHUB_REPOSITORY" "$sha" || rc=$?
-          echo "head-ci exited $rc on main's head $sha; a dry run fails only on exit 2, a failed read"
+          echo "head-ci exited $rc on main's head $sha; a dry run fails only on exit 2, a failed read or a job cancelled for an unknown reason"
           [ "$rc" -ne 2 ]

@@ -611,6 +611,23 @@ hc $R --watch --interval 1 --settle 0 --deadline 1 "$SHA"
 expect_rc 3 "watch: a Linux leg still queued at the deadline"
 case "$ERR" in *"still waiting after 1s"*) pass "watch: the deadline is named on stderr" ;; *) fail "watch: stderr: $ERR" ;; esac
 
+# The caller turns 3 into a passing run, so a read that was refused at the
+# deadline must not end in it.
+newcase
+runs_file "$FIX/runs.json" "$(run 279 'validate' in_progress null)"
+jobs_file "$FIX/jobs-279.json" "$(cjob 2791 'Tests' ubuntu-latest)"
+notes "$FIX/notes-2791.json" failure "$GENERIC"
+hc $R --watch --interval 1 --settle 0 --deadline 0 "$SHA"
+expect_rc 2 "watch: a job cancelled for an unknown reason at the deadline"
+case "$ERR" in *"validate / Tests"*) pass "watch: the deadline read names the job" ;; *) fail "watch: stderr: $ERR" ;; esac
+
+newcase
+runs_file "$FIX/runs.json" "$(run 280 'validate' in_progress null)"
+jobs_file "$FIX/jobs-280.json" "$(cjob 2801 'Tests' ubuntu-latest)"
+echo 'HTTP 403' >"$FIX/notes-2801.fail"
+hc $R --watch --interval 1 --settle 0 --deadline 0 "$SHA"
+expect_rc 2 "watch: annotations that can't be read at the deadline"
+
 # A macOS leg already cancelled at the first read, a Linux leg still running
 # for two more: the leg's annotations are read once, not on every poll.
 newcase
