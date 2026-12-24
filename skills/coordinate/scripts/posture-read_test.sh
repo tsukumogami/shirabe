@@ -647,9 +647,9 @@ eq "  ... its why saying it ran out of time" "reading the run record's narrowing
 echo "== the narrowing rows of a long record (shirabe#2987) =="
 # A record of 300 entries holding relayed rows (an approval and a pause) and
 # a rule citing a decision beside its narrowing row. Each stand-in koto
-# context call takes KOTO_CALL_DELAY, so listing the entries alone would
-# take 30 s against the default bound of 10; the call log shows on any
-# machine whether an entry or a decision was read.
+# context call takes KOTO_CALL_DELAY. The call log, not the time taken, shows
+# that no entry and no decision was read: a listing reads several entries at
+# once, so it could fit inside the default bound.
 gate_fixture default
 answer "$(bound_doc "$ALL3" autonomous)"
 rrow() { # rrow <id> <kind> <on> <until>: a relayed row, its Source empty
