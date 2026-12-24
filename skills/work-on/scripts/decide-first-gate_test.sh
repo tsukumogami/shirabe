@@ -353,8 +353,14 @@ raise() {
     [ "$RC" -eq 0 ] && [ -n "$Q" ] || fail "shirabe question raise --in $s $*: exit $RC: $(cat "$T/raise.out" "$T/raise.err")"
 }
 # answers <answerer> <raiser> <identity> -> the answer's id in $ANS
+# An answer in an anchor is stamped by that anchor's agent session, as a real
+# one is, unless the caller names another or sets UNSTAMPED.
 answers() {
-    ANS=$(koto decisions answer --in="$1" --text=SQLite --by=session -- "$2" "${3##*/}" 2>"$T/ans.err" \
+    local id=${CLAUDE_CODE_SESSION_ID:-}
+    if [ -z "$id" ] && [ -z "${UNSTAMPED:-}" ]; then
+        case "$1" in anchor-*) id=$(printf '%s\n' "${1#anchor-}" | sed 's/-s[0-9][0-9]*$//') ;; esac
+    fi
+    ANS=$(CLAUDE_CODE_SESSION_ID="$id" koto decisions answer --in="$1" --text=SQLite --by=session -- "$2" "${3##*/}" 2>"$T/ans.err" \
         | jq -r '.decision.id // .id // empty')
     [ -n "$ANS" ] || fail "$1 could not answer $3: $(cat "$T/ans.err")"
 }
@@ -884,12 +890,14 @@ attempt lateb --result decided --chosen "defer it" --basis "manager:$ANS_LATE" -
 gate --resume lateb
 expect "--resume on an answer from a dispatcher linked after the raise" 1
 finding_says "--resume on an answer from a dispatcher linked after the raise" "carries no authority"
+finding_says "--resume in a run koto shows no dispatcher of, who can still answer" "a verified person; koto's record shows no dispatcher"
 
 # The rewound session's check: its decide_question answered by a session with
 # no authority over it holds the gate, whatever it cites.
 gate late
 expect "the check in a session whose question a late-linked dispatcher answered" 1
 finding_says "the check in a session whose question a late-linked dispatcher answered" "carries no authority"
+finding_says "the check, who can answer once it's raised again" "the run's own dispatcher (manager)"
 
 # --resume goes on from the question the run waited on, or one raised for the
 # same arrival in its place: not from another of its questions, nor from
@@ -992,6 +1000,16 @@ judged() {
     gate --approval "$3"
     expect "$1" "$2"
 }
+# answers_next <label> <dispatcher>: the finding names <dispatcher> as the one
+# who can still answer; with none, that only a verified person can.
+NOBODY="who can still answer: a verified person; koto's record shows no dispatcher of this run whose answer would count"
+answers_next() {
+    if [ -n "$2" ]; then
+        finding_says "$1, who can still answer" "a verified person, or the run's own dispatcher ($2); a session that took the dispatcher over counts only when"
+    else
+        finding_says "$1, who can still answer" "$NOBODY"
+    fi
+}
 # prints <label> <raiser> <identity> <want>: --answer exits 0 printing <want>.
 prints() {
     gate --answer "$2" "$3"
@@ -1041,7 +1059,10 @@ defers anp.own
 readdress anp.own "$Q" anchor:anchor-own
 answers anchor-own anp.own "$Q"
 judged "a step answered by the anchor that holds its run" 1 anp.own anchor-own
+answers_next "a step answered by the anchor that holds its run" anchor-boss
 prints "--answer prints nothing for a step answered by the anchor that holds its run" anp "$Q" ""
+grep -F "the run's own dispatcher (anchor-boss)" "$T/gate.err" > /dev/null \
+    && pass "and its stderr says who can still answer" || fail "--answer's stderr: $(cat "$T/gate.err")"
 KOTO_ANCHOR=anchor-own open anp.up --parent anp
 defers anp.up
 readdress anp.up "$Q" session:anp
@@ -1051,6 +1072,32 @@ KOTO_ANCHOR=anchor-own open anp.lk --parent anp --dispatched-by anp
 defers anp.lk
 answers anp anp.lk "$Q"
 judged "a step answered by its parent run, linked as its dispatcher" 1 anp.lk anp
+# The refusal never names a session whose answer the gate would refuse. koto
+# reads a step's origin through the anchor that holds it, but the step counts
+# its parent run's dispatcher: another one here, and below the parent itself.
+anchor top9
+anchor boss9 --dispatched-by anchor-top9
+anchor own9 --dispatched-by anchor-boss9
+open sidework --dispatched-by anchor-top9
+KOTO_ANCHOR=anchor-own9 open anside --dispatched-by sidework
+KOTO_ANCHOR=anchor-own9 open anside.step --parent anside
+origin_is anside.step anchor-boss9 anchor
+defers anside.step
+answers anchor-boss9 anside.step "$Q"
+judged "a step answered by its worker's coordinator, its parent run linked to another" 1 anside.step anchor-boss9
+answers_next "a step whose parent run is linked to another dispatcher" sidework
+attempt anside.step --result undecided --state deferral_approval:1
+raise anside.step --content "$T/q.json" --attempt "$A" --state deferral_approval:1 --to session:sidework
+answers sidework anside.step "$Q"
+gate --answer anside "$Q"
+[ "$RC:$G" = "0:sidework:$ANS" ] && pass "and the one it names counts, once the step raises again" || fail "sidework's answer to anside.step: [$G], exit $RC: $(cat "$T/gate.err")"
+anchor hand --dispatched-by anp
+KOTO_ANCHOR=anchor-hand open anp.hand --parent anp
+origin_is anp.hand anp anchor
+defers anp.hand
+answers anp anp.hand "$Q"
+judged "a step answered by its parent run, which dispatched the step's worker" 1 anp.hand anp
+answers_next "a step whose worker its parent run dispatched" anchor-boss
 
 # The run continued in the same agent session (--resume): koto marks the
 # anchor's origin changed_by continues, with the same dispatcher.
@@ -1107,6 +1154,7 @@ origin_is anh9 anchor-boss anchor continues
 defers anh9
 answers anchor-boss anh9 "$Q"
 judged "a fresh run of a worker whose dispatcher changed by a takeover" 1 anh9 anchor-boss
+answers_next "a fresh run of a worker whose dispatcher changed by a takeover" ""
 
 # The run's own anchor.
 KOTO_ANCHOR=anchor-own open ano1
@@ -1120,6 +1168,12 @@ defers ano2
 answers anchor-own ano2 "$Q"
 judged "the run's own anchor, linked as its dispatcher" 1 ano2 anchor-own
 finding_says "the run's own anchor, linked as its dispatcher" "approves nothing"
+answers_next "the run's own anchor, linked as its dispatcher" ""
+open alone
+defers alone
+gate --approval alone
+expect "a run with no dispatcher" 1
+answers_next "a run with no dispatcher" ""
 KOTO_ANCHOR=anchor-own open ano3 --dispatched-by anchor-heir
 defers ano3
 answers anchor-heir ano3 "$Q"
@@ -1306,7 +1360,9 @@ judged "the asking agent session's first anchor, holding nothing" 1 ags1 anchor-
 # The same with no stamp on the answer: the anchor's name still tells.
 as_agent agent "" open ags2 --dispatched-by anchor-agent
 as_agent agent "" defers ags2
+UNSTAMPED=1
 answers anchor-agent ags2 "$Q"
+UNSTAMPED=""
 judged "the asking agent session's first anchor, the answer not stamped" 1 ags2 anchor-agent
 
 # A second one it opened itself, which its name doesn't tell.
@@ -1667,7 +1723,13 @@ printf 'not a log\n' > "$BLUR_LOG"
 gate --answer blurred "$Q"
 expect "the same, the anchor's log damaged" 2
 [ -z "$G" ] && pass "and no answer is printed for a damaged anchor" || fail "a damaged anchor printed [$G]"
+# The same with only its last line cut off, which koto itself reads past.
+head -c "$(($(wc -c < "$T/blur.log") - 5))" "$T/blur.log" > "$BLUR_LOG"
+gate --answer blurred "$Q"
+expect "the same, the last line of the anchor's log cut off" 2
+[ -z "$G" ] && pass "and no answer is printed for a cut-off record" || fail "a cut-off record printed [$G]"
 cp "$T/blur.log" "$BLUR_LOG"
+prints "the same, the anchor's log whole again" blurred "$Q" "bosswork:$ANS"
 
 # A workflow opened under an anchor koto never held: koto writes no link to
 # one, so nothing holds it, and the asking agent session's stamp tells.
@@ -1692,6 +1754,60 @@ gone anchor-lead7
 gate --approval again7
 expect "the same approval read again, its anchor removed by hand" 1
 finding_says "the same approval read again, its anchor removed by hand" "no longer holds an anchor"
+
+# An answer in the dispatching anchor with no agent session recorded on it: the
+# asking one could have given it, so it approves nothing.
+as_agent own anchor-own open uns1
+as_agent own anchor-own defers uns1
+UNSTAMPED=1
+answers anchor-boss uns1 "$Q"
+UNSTAMPED=""
+stamped anchor-boss null
+as_agent own anchor-own judged "an answer in the dispatching anchor with no agent session on it" 1 uns1 anchor-boss
+finding_says "an answer in the dispatching anchor with no agent session on it" "koto recorded no agent session on it"
+answers_next "an answer in the dispatching anchor with no agent session on it" anchor-boss
+prints "--answer prints nothing for it" uns1 "$Q" ""
+# Raised again, the dispatcher's own answer takes the run on.
+as_agent own anchor-own attempt uns1 --result undecided --state deferral_approval:1
+as_agent own anchor-own raise uns1 --content "$T/q.json" --attempt "$A" --state deferral_approval:1
+as_agent boss anchor-boss answers anchor-boss uns1 "$Q"
+stamped anchor-boss boss
+as_agent own anchor-own judged "raised again, the dispatching anchor's answer stamped by its agent session" 0 uns1 anchor-boss
+# The anchor's name alone is no agent session.
+as_agent own anchor-own open uns2
+as_agent own anchor-own defers uns2
+UNSTAMPED=1
+KOTO_ANCHOR=anchor-boss answers anchor-boss uns2 "$Q"
+UNSTAMPED=""
+as_agent own anchor-own judged "an answer in the dispatching anchor stamped with that anchor's name alone" 1 uns2 anchor-boss
+finding_says "an answer in the dispatching anchor stamped with that anchor's name alone" "koto recorded no agent session on it"
+# An ordinary question asks for no stamp.
+as_agent own anchor-own open uns3
+at uns3 implementation implementation:1
+as_agent own anchor-own attempt uns3 --result undecided --state implementation:1
+as_agent own anchor-own raise uns3 --content "$T/q.json" --attempt "$A" --state implementation:1
+UNSTAMPED=1
+answers anchor-boss uns3 "$Q"
+UNSTAMPED=""
+prints "an ordinary question's answer in the dispatching anchor with no agent session on it" uns3 "$Q" "anchor-boss:$ANS"
+
+# A run linked by hand to another worker's workflow: the anchor above that
+# worker counts, which is a stated limit, but only by its own agent session's
+# answer.
+anchor boss8 --dispatched-by anchor-top9
+anchor crew8 --dispatched-by anchor-boss8
+as_agent crew8 anchor-crew8 open work8
+for c in "uns4:1:with no agent session on it" "uns5:1:given by the asking agent session" "uns6:0:given by its own agent session"; do
+    s=${c%%:*} want=${c#*:} want=${want%%:*} label=${c##*:}
+    as_agent own9 anchor-own9 open "$s" --dispatched-by work8
+    as_agent own9 anchor-own9 defers "$s" --to anchor:anchor-boss8
+    case "$s" in
+        uns4) UNSTAMPED=1; answers anchor-boss8 "$s" "$Q"; UNSTAMPED="" ;;
+        uns5) as_agent own9 anchor-own9 answers anchor-boss8 "$s" "$Q" ;;
+        uns6) as_agent boss8 anchor-boss8 answers anchor-boss8 "$s" "$Q" ;;
+    esac
+    as_agent own9 anchor-own9 judged "the anchor above another worker's workflow, $label" "$want" "$s" anchor-boss8
+done
 
 # A refused answer to one question doesn't hide the good one to another.
 as_agent own anchor-own open agtwo

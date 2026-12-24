@@ -837,8 +837,9 @@ as worker koto decisions readdress --in="$R" --to=anchor:anchor-worker --by=sess
     && as worker koto decisions answer --in=anchor-worker --text=SQLite --by=session -- "$R" "${Q_r##*/}" > "$T/ans.out" 2> "$T/ans.err" \
     || fail "anchor-worker's answer to r: $(cat "$T/readdress.err" "$T/ans.out" "$T/ans.err")"
 as worker park clear "$RUN" r
-if [ "$PARK_RC" -eq 1 ] && grep -q "raises the question again" "$T/park.err" "$T/park.out"; then
-    pass "park.sh clear refuses the run's own answer to r's deferral, and says to raise it again"
+if [ "$PARK_RC" -eq 1 ] && grep -q "raises the question again" "$T/park.err" "$T/park.out" \
+    && grep -q "a verified person, or the run's own dispatcher (anchor-lead)" "$T/park.err"; then
+    pass "park.sh clear refuses the run's own answer to r's deferral, says to raise it again, and who can answer"
 else
     fail "park.sh clear r: exit $PARK_RC: $(cat "$T/park.out" "$T/park.err")"
 fi

@@ -779,7 +779,7 @@ if [ "$CONTINUE" -eq 1 ]; then
             || { printf 'failed=question_unreadable\n'; echo "$PROG: could not read whose answer closed $QID (decide-first-gate.sh exit $ARC)" >&2; finish_continue 2; }
         if [ -z "$ANSWER" ]; then
             printf 'refused=answer_without_authority\nquestion=%s\nsession=%s\n' "$QID" "$HEAD"
-            echo "$PROG: the answer that closed $QID carries no authority over $HEAD (its own, or from a session that is not its dispatcher linked before the raise): raise the question again; who can still answer: a verified person, or the run's own dispatcher; a session that took the dispatcher over counts only when koto records it as this run's dispatcher" >&2
+            echo "$PROG: the answer that closed $QID carries no authority over $HEAD (its own, or from a session that is not its dispatcher linked before the raise): raise the question again; the decide-first-gate line above says whose answer is needed" >&2
             finish_continue 2
         fi
         RW=$("$KOTO" rewind "$HEAD" --rationale "continued under the leg $LEG on the answer $ANSWER to $QID")
