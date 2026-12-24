@@ -14,6 +14,8 @@
 //! pinned per-defect assertions live in the unit-level tests in
 //! `shirabe-validate/src/checks.rs`.
 
+mod gh_support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -66,7 +68,8 @@ fn fc07_corpus_self_check_committed_plans_and_roadmaps() {
 
     let bin = env!("CARGO_BIN_EXE_shirabe");
     let mut cmd = Command::new(bin);
-    cmd.current_dir(&root);
+    cmd.current_dir(&root)
+        .env("PATH", gh_support::stand_in_path());
     cmd.arg("validate").arg("--visibility=public");
     for t in &targets {
         cmd.arg(t);

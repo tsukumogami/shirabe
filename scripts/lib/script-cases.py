@@ -4,7 +4,7 @@
 Usage:
   scripts/lib/script-cases.py <skill> [--scenario <a,b,...>] [--summary-out <file>]
   scripts/lib/script-cases.py --all [--summary-out <file>]
-  scripts/lib/script-cases.py --for <skill> [--list]
+  scripts/lib/script-cases.py --for <skill> [--list] [--jobs <n>] [--times-fd <fd>]
   scripts/lib/script-cases.py --coverage <skill>
 
 Reads skills/<skill>/evals/evals.json (or every skill's, with --all) and runs
@@ -31,6 +31,18 @@ git's index is read only when a case is about to run, so a tree with no
 script case to run needs no repository. --for takes neither --scenario nor
 --summary-out. With --list it prints each case it would run as
 `<skill> <id> <name>` and runs none.
+
+--jobs <n> (1 to 99, default 1) runs up to n of --for's cases at once. The
+results print in the order a one-at-a-time run prints them, each once it and
+every case before it are done. --times-fd <fd> writes one line to that open
+file descriptor as each case ends, in the order they end, so a caller that is
+stopped partway still has the times of the cases that finished:
+
+  script case ended: <skill> <id> <name>: pass, 14.6 s
+
+With it, a failing case's line goes to standard output too, at once: its FAIL
+line waits for every case before it, and a caller stopped in between would lose
+the failure. A case cut off by a stop has no such line. Both go with --for only.
 
 The repository is the directory two levels above this file, so a copied tree
 runs its own cases against its own scripts.
@@ -72,8 +84,8 @@ RUNNER_ variable, and no CI, reaches a case.
 Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
 seconds, or a shorter `timeout` (in seconds) the case sets. A TERM or INT to
-the runner kills the running case's group the same way before the runner
-exits (143 or 130): a caller that keeps the runner in its own process group,
+the runner kills every running case's group the same way, and starts no other
+case, before the runner exits (143 or 130): a caller that keeps the runner in its own process group,
 as scripts/check-skill.sh does, signals the runner, never the case's group.
 
 A failing case's reason is a status line (exited N, timed out, refused) and
@@ -168,6 +180,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 
 SCHEMA = "script-cases-summary/v1"
 DEFAULT_TIMEOUT = 300
@@ -482,19 +495,30 @@ def kill_group(pgid):
         pass
 
 
-# The process group of the case running now, or None between cases.
-RUNNING = [None]
+# The process groups of the cases running now. LOCK is held while a case
+# starts, so a stop never misses a group that is just being made; it is
+# reentrant because the signal handler can interrupt the thread holding it.
+RUNNING = set()
+LOCK = threading.RLock()
+STOPPING = threading.Event()
+# Held to print one case's lines, so two threads' lines never mix.
+PRINTING = threading.Lock()
+
+
+class Stopped(Exception):
+    """The runner was signalled before this case started."""
 
 
 def stop_on_signal(signum, _frame):
-    """TERM or INT: kill the running case's group, then exit 128+signal.
+    """TERM or INT: kill every running case's group, then exit 128+signal.
 
-    SystemExit unwinds through execute()'s finally, so the case's scratch
-    directory is removed too.
+    SystemExit unwinds through execute()'s finally, or waits for the threads
+    running it, so each case's scratch directory is removed too.
     """
-    pgid = RUNNING[0]
-    if pgid is not None:
-        kill_group(pgid)
+    with LOCK:
+        STOPPING.set()
+        for pgid in list(RUNNING):
+            kill_group(pgid)
     sys.stdout.flush()
     raise SystemExit(128 + signum)
 
@@ -505,12 +529,15 @@ def execute(argv, timeout):
     try:
         env = closed_environment(scratch)
         try:
-            proc = subprocess.Popen(argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    start_new_session=True)
+            with LOCK:
+                if STOPPING.is_set():
+                    raise Stopped()
+                proc = subprocess.Popen(argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        start_new_session=True)
+                RUNNING.add(proc.pid)
         except OSError as exc:
             return False, "could not start: %s" % exc.strerror, ""
-        RUNNING[0] = proc.pid
         buf = bytearray()
 
         def reader():
@@ -539,8 +566,9 @@ def execute(argv, timeout):
             if thread.is_alive():
                 timed_out = lingering = True
         kill_group(proc.pid)
+        with LOCK:
+            RUNNING.discard(proc.pid)
         proc.wait()
-        RUNNING[0] = None
         thread.join(5)
         proc.stdout.close()
         text = strip_controls(bytes(buf[-OUTPUT_KEEP:]).decode("utf-8", "replace"))
@@ -694,8 +722,8 @@ def print_coverage(skill, state, detail):
     return state != "uncovered"
 
 
-def run_case(case, index):
-    """Run one script case; print its lines; return its summary result."""
+def judge_case(case, index):
+    """Run one script case; return its summary result and the lines to print."""
     cid, name = case.get("id"), case.get("name")
     result = {"id": cid, "name": name}
     argv, problem = containment(case.get("run"), index)
@@ -708,16 +736,41 @@ def run_case(case, index):
         passed, status, text = execute(argv, timeout)
     if passed:
         result["verdict"] = "pass"
-        print("PASS %s %s" % (label(cid), label(name)))
+        lines = ["PASS %s %s" % (label(cid), label(name))]
     else:
         output = tail_lines(text)
         result["verdict"] = "fail"
         result["reason"] = "\n".join([status] + output)
-        print("FAIL %s %s: %s" % (label(cid), label(name), status))
-        for line in output:
-            print("    " + line)
+        lines = ["FAIL %s %s: %s" % (label(cid), label(name), status)]
+        lines.extend("    " + line for line in output)
+    return result, lines
+
+
+def run_case(case, index):
+    """Run one script case; print its lines; return its summary result."""
+    result, lines = judge_case(case, index)
+    print("\n".join(lines))
     sys.stdout.flush()
     return result
+
+
+def timed_case(skill, case, index, times_fd):
+    """judge_case, with the case's time written to times_fd as it ends."""
+    started = time.monotonic()
+    result, lines = judge_case(case, index)
+    if times_fd is not None and not STOPPING.is_set():
+        line = "script case ended: %s %s %s: %s, %.1f s\n" % (
+            skill, label(case.get("id")), label(case.get("name")), result["verdict"],
+            time.monotonic() - started)
+        try:
+            os.write(times_fd, line.encode("utf-8", "replace"))
+        except OSError:
+            pass  # The times are a report; a closed reader fails no case.
+        if result["verdict"] == "fail":
+            with PRINTING:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+    return result, lines
 
 
 def is_script_case(case):
@@ -749,7 +802,7 @@ def select_for(skill):
     return selected
 
 
-def run_for(skill, listing):
+def run_for(skill, listing, jobs=1, times_fd=None):
     """--for <skill>, run or listed; returns the exit code."""
     try:
         if not os.path.isdir(os.path.join(ROOT, "skills", skill)):
@@ -785,13 +838,23 @@ def run_for(skill, listing):
         print("script cases: no case touches %s" % skill)
         return 0 if print_coverage(skill, state, detail) else 1
     passed = run = 0
-    for name, cases in selected:
-        print("== %s" % name)
-        sys.stdout.flush()
-        for case in cases:
-            run += 1
-            if run_case(case, index)["verdict"] == "pass":
-                passed += 1
+    # Leaving the block waits for the threads. On a stop the running cases'
+    # groups are already killed and execute() starts no other, so that is short.
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        started = [(name, [pool.submit(timed_case, name, case, index, times_fd) for case in cases])
+                   for name, cases in selected]
+        for name, futures in started:
+            with PRINTING:
+                print("== %s" % name)
+                sys.stdout.flush()
+            for future in futures:
+                result, lines = future.result()
+                with PRINTING:
+                    print("\n".join(lines))
+                    sys.stdout.flush()
+                run += 1
+                if result["verdict"] == "pass":
+                    passed += 1
     covered = print_coverage(skill, state, detail)
     print("script cases: %d of %d passed" % (passed, run))
     return 0 if passed == run and covered else 1
@@ -874,17 +937,19 @@ def no_case_why(selected, described, narrowed):
 
 
 def parse(argv):
-    """Returns (target, summary, scenario, for_skill, listing); --coverage
-    <skill> has "--coverage" as its target and the skill as for_skill."""
+    """Returns (target, summary, scenario, for_skill, listing, jobs, times_fd);
+    --coverage <skill> has "--coverage" as its target and the skill as
+    for_skill."""
     if argv[:1] == ["--coverage"]:
         if len(argv) != 2 or not ARG.fullmatch(argv[1]):
             raise UsageError("--coverage takes one skill name and nothing else")
-        return "--coverage", None, None, argv[1], False
+        return "--coverage", None, None, argv[1], False, 1, None
     target, summary, scenario, for_skill, listing = None, None, None, None, False
+    jobs, times_fd = None, None
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("--summary-out", "--scenario", "--for"):
+        if arg in ("--summary-out", "--scenario", "--for", "--jobs", "--times-fd"):
             if i + 1 >= len(argv) or argv[i + 1] == "":
                 raise UsageError("%s needs a value" % arg)
             value = argv[i + 1]
@@ -911,6 +976,14 @@ def parse(argv):
             raise UsageError("unknown option %r" % arg)
         if arg == "--summary-out":
             summary = value
+        elif arg == "--jobs":
+            if not re.fullmatch(r"[1-9][0-9]?", value):
+                raise UsageError("--jobs must be a whole number from 1 to 99")
+            jobs = int(value)
+        elif arg == "--times-fd":
+            if not re.fullmatch(r"[0-9]{1,3}", value):
+                raise UsageError("--times-fd must be the number of an open file descriptor")
+            times_fd = int(value)
         elif arg == "--for":
             if for_skill is not None:
                 raise UsageError("--for names one skill; give it once")
@@ -926,27 +999,29 @@ def parse(argv):
             raise UsageError("--for writes no summary; it takes no --summary-out")
         if not ARG.fullmatch(for_skill):
             raise UsageError("skill name %r does not match [A-Za-z0-9][A-Za-z0-9._-]*" % for_skill)
-        return None, None, None, for_skill, listing
+        return None, None, None, for_skill, listing, jobs or 1, times_fd
     if listing:
         raise UsageError("--list lists what --for selects; use it with --for")
+    if jobs is not None or times_fd is not None:
+        raise UsageError("--jobs and --times-fd go with --for only")
     if target is None:
         raise UsageError("name one skill, or --all")
     if target == "--all" and scenario is not None:
         raise UsageError("--scenario names cases in one skill; use it with a skill name, not --all")
     if target != "--all" and not ARG.fullmatch(target):
         raise UsageError("skill name %r does not match [A-Za-z0-9][A-Za-z0-9._-]*" % target)
-    return target, summary, scenario, None, False
+    return target, summary, scenario, None, False, 1, None
 
 
 USAGE = ("usage: script-cases.py <skill> [--scenario <a,b,...>] [--summary-out <file>]\n"
          "       script-cases.py --all [--summary-out <file>]\n"
-         "       script-cases.py --for <skill> [--list]\n"
+         "       script-cases.py --for <skill> [--list] [--jobs <n>] [--times-fd <fd>]\n"
          "       script-cases.py --coverage <skill>\n")
 
 
 def main(argv):
     try:
-        target, summary_path, scenario, for_skill, listing = parse(argv[1:])
+        target, summary_path, scenario, for_skill, listing, jobs, times_fd = parse(argv[1:])
     except UsageError as exc:
         if exc.args[0]:
             sys.stderr.write("script-cases: %s\n" % exc.args[0])
@@ -957,7 +1032,7 @@ def main(argv):
     if target == "--coverage":
         return run_coverage(for_skill)
     if for_skill is not None:
-        return run_for(for_skill, listing)
+        return run_for(for_skill, listing, jobs, times_fd)
     if shutil.which("git") is None:
         sys.stderr.write("script-cases: git not found; it is needed to check that a case's "
                          "script is tracked\n")

@@ -1,0 +1,45 @@
+name: Check hand-off checker
+
+# The suite of scripts/check-handoff.sh, about 23 minutes, so no pull request waits for it.
+# This workflow runs it on the bash 3.2 floor, on macOS. On Linux it runs
+# from the lists in scripts/ci/. macos-floor.yml leaves this
+# list out on purpose (NOT_DAILY in scripts/check-macos-floor-setup.sh) and doesn't run it.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/check-handoff.results.tsv'
+      - 'scripts/check-handoff.routes.tsv'
+      - 'scripts/check-handoff.sh'
+      - 'scripts/check-handoff_test.sh'
+      - 'scripts/lib/check-handoff.py'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/suite-skip.sh'
+      - 'skills/deliver/scripts/deliver-execute-leg.sh'
+      - 'skills/deliver/scripts/deliver-open-request.sh'
+      - 'skills/execute/scripts/assert-child-template_test.sh'
+      - 'scripts/bash-floor/handoff.list'
+      - '.github/workflows/check-handoff.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-check-handoff-macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up the suites' tools
+        uses: ./.github/actions/setup-suites
+        with:
+          koto: 'true'
+
+      - name: Run the suites on the bash 3.2 floor (macOS, system bash)
+        run: scripts/check-bash-floor.sh --backend system handoff

@@ -142,8 +142,9 @@ pub const FLEET_READ_TIMEOUT: Duration = Duration::from_secs(25);
 /// koto's combined read, `decisions open --person <person> --at <position>
 /// --format v1`: the open questions in the position's tree across machines,
 /// with every part it couldn't read. Held to `cap` (from
-/// [`fleet_read_timeout`]) rather than [`CALL_TIMEOUT`], and never given the read-deadline flag, since koto
-/// keeps its own deadlines for this read.
+/// [`fleet_read_timeout`]) rather than [`CALL_TIMEOUT`]. A listing leaves the
+/// read-deadline flag off and takes koto's own deadlines; `answer`, which
+/// can't go on without the read, passes it through [`fleet_read_within`].
 pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, Refused> {
     let person_arg = format!("--person={person}");
     let at_arg = format!("--at={position}");
@@ -159,14 +160,53 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
         ExecError::TimedOut(_) => fleet_timed_out(&args, started.elapsed(), cap),
         e => not_run(&args, e),
     })?;
+    fleet_json(&args, &out)
+}
+
+/// The combined read as `answer` makes it: [`fleet_read`] that also asks
+/// koto itself for as long as `cap`, with [`DEADLINE_FLAG`] when the
+/// installed koto offers it. koto stops the command at 120 seconds when it
+/// isn't asked for longer. Its walk of the tree keeps limits of its own that
+/// the flag doesn't reach today (tsukumogami/koto#1038), so a read can still
+/// come back early naming what it left `unread`.
+pub fn fleet_read_within(person: &str, position: &str, cap: Duration) -> Result<Value, Refused> {
+    if !deadline_offered() {
+        return fleet_read(person, position, cap);
+    }
+    let person_arg = format!("--person={person}");
+    let at_arg = format!("--at={position}");
+    let secs = cap.as_secs().to_string();
+    let args = [
+        "decisions",
+        "open",
+        person_arg.as_str(),
+        at_arg.as_str(),
+        "--format=v1",
+        DEADLINE_FLAG,
+        secs.as_str(),
+    ];
+    let started = Instant::now();
+    let stopped = |wall| fleet_timed_out(&args, wall, cap);
+    let out = exec_for(&args, cap + DEADLINE_BACKSTOP, None).map_err(|e| match e {
+        ExecError::TimedOut(_) => stopped(started.elapsed()),
+        e => not_run(&args, e),
+    })?;
+    if !out.ok && refusal(&args, &out).code == DEADLINE_CODE {
+        return Err(stopped(started.elapsed()));
+    }
+    fleet_json(&args, &out)
+}
+
+/// The combined read's JSON, checked for its two lists.
+fn fleet_json(args: &[&str], out: &Output) -> Result<Value, Refused> {
     if !out.ok {
-        return Err(refusal(&args, &out));
+        return Err(refusal(args, out));
     }
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| Refused {
         code: "koto_output".into(),
         field: None,
         check: None,
-        error: format!("{} printed something that is not JSON", command_line(&args)),
+        error: format!("{} printed something that is not JSON", command_line(args)),
     })?;
     if !v.get("items").is_some_and(Value::is_array) || !v.get("unread").is_some_and(Value::is_array)
     {
@@ -176,7 +216,7 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
             check: None,
             error: format!(
                 "{} printed no `items` and `unread` lists; this koto doesn't give the combined read",
-                command_line(&args)
+                command_line(args)
             ),
         });
     }
@@ -197,24 +237,26 @@ pub const FLEET_READ_TIMEOUT_MAX_SECS: u64 = 3600;
 /// rather than replaced by the default, so a typo never leaves a host on a
 /// cap it didn't ask for.
 pub fn fleet_read_timeout() -> Result<Duration, Failure> {
+    Ok(fleet_read_timeout_set()?.unwrap_or(FLEET_READ_TIMEOUT))
+}
+
+/// The cap [`FLEET_READ_TIMEOUT_VAR`] sets, `None` when it isn't set, with
+/// the same refusal of a value it can't take.
+pub fn fleet_read_timeout_set() -> Result<Option<Duration>, Failure> {
     match std::env::var(FLEET_READ_TIMEOUT_VAR) {
-        Ok(v) => cap_from(Some(&v)),
-        Err(std::env::VarError::NotPresent) => cap_from(None),
+        Ok(v) => cap_from(&v).map(Some),
+        Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(v)) => Err(bad_cap(&format!("{v:?}"))),
     }
 }
 
 fn bad_cap(shown: &str) -> Failure {
     Failure::usage(format!(
-        "{FLEET_READ_TIMEOUT_VAR} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS} (the default is {})",
-        FLEET_READ_TIMEOUT.as_secs()
+        "{FLEET_READ_TIMEOUT_VAR} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS}, or unset it for the default"
     ))
 }
 
-fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
-    let Some(v) = value else {
-        return Ok(FLEET_READ_TIMEOUT);
-    };
+fn cap_from(v: &str) -> Result<Duration, Failure> {
     match v.trim().parse::<u64>() {
         Ok(secs) if (1..=FLEET_READ_TIMEOUT_MAX_SECS).contains(&secs) => {
             Ok(Duration::from_secs(secs))
@@ -224,7 +266,8 @@ fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
 }
 
 /// The combined read stopped at its cap: the wall time it ran against the
-/// cap, what that means for the owner, and how to widen the cap.
+/// cap, and how to widen the cap. What that means for the owner is the
+/// caller's to say, since it may have read something else.
 /// The command is printed whole, since the message asks the reader to run
 /// it by hand.
 fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
@@ -233,7 +276,7 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
         field: None,
         check: None,
         error: format!(
-            "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. What waits on the owner in this tree can't be listed, and the owner's answers can't be taken, until this read succeeds. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {} and run the command again",
+            "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {}",
             args.join(" "),
             wall.as_secs_f64(),
             cap.as_secs(),
@@ -273,7 +316,8 @@ static OFFERED: OnceLock<bool> = OnceLock::new();
 /// reads: asked once per process, from `koto decisions show --help`, and
 /// only of a koto newer than [`DEADLINE_UNOFFERED_THROUGH`]. The ask is
 /// held to the same bound as any other call (`bound_now`), so under [`by`]
-/// it spends the shared budget rather than adding to it. A koto whose
+/// it spends the shared budget rather than adding to it, unless a combined
+/// read run [`outside`] that budget is the first to ask. A koto whose
 /// version was not read, or whose help can't be read in time, is taken not
 /// to.
 fn deadline_offered() -> bool {
@@ -337,6 +381,18 @@ impl Drop for Restore {
 pub fn by<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
     let _restore = Restore(DEADLINE.with(|d| d.replace(Some(deadline))));
     f()
+}
+
+/// Run `f`, a read with a cap of its own ([`fleet_read`]), without charging
+/// its time to the deadline [`by`] set: that deadline moves out by as long as
+/// `f` took, so the calls after it have the time they had before it. The
+/// deadline still holds them. With no deadline set this only runs `f`.
+pub fn outside<T>(f: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let r = f();
+    let took = started.elapsed();
+    DEADLINE.with(|d| d.set(d.get().map(|at| at + took)));
+    r
 }
 
 /// How many koto reads [`pooled`] runs at once. koto's reads take a shared
@@ -649,17 +705,24 @@ fn check_of(error: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// koto's refusal from a call that exited non-zero.
+/// koto's refusal from a call that exited non-zero. koto prints
+/// `{"code", "error", "field"}`, and from the combined read
+/// `{"error": {"code", "message"}, "v": 1}`.
 fn refusal(args: &[&str], out: &Output) -> Refused {
     let parsed: Option<Value> = serde_json::from_slice(&out.stdout).ok();
+    let nested = parsed
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .filter(|e| e.is_object());
     let get = |k: &str| {
-        parsed
-            .as_ref()
+        nested
+            .or(parsed.as_ref())
             .and_then(|v| v.get(k))
             .and_then(Value::as_str)
             .map(str::to_string)
     };
-    let error = get("error").unwrap_or_else(|| {
+    let message = if nested.is_some() { "message" } else { "error" };
+    let error = get(message).unwrap_or_else(|| {
         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if e.is_empty() {
             format!("{} exited {}", command_line(args), out.code.unwrap_or(-1))
@@ -703,6 +766,30 @@ pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
     } else {
         Err(refusal(args, &out))
     }
+}
+
+/// The name and session id of every session `koto session list` prints one
+/// for. A session held only on another machine is listed with no id, so it
+/// is left out.
+pub fn session_ids() -> Result<Vec<(String, String)>, Refused> {
+    let list = ["session", "list"];
+    let rows = run(&list)?;
+    let Some(rows) = rows.as_array() else {
+        return Err(Refused {
+            code: "koto_output".into(),
+            field: None,
+            check: None,
+            error: format!(
+                "{} printed something that is not a list",
+                command_line(&list)
+            ),
+        });
+    };
+    let of = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
+    Ok(rows
+        .iter()
+        .filter_map(|row| Some((of(row, "id")?, of(row, "session_id")?)))
+        .collect())
 }
 
 /// The runs before and after `session` in its succession chain (`koto
@@ -925,19 +1012,19 @@ pub fn carried_to(session: &str) -> Option<String> {
 /// [`carried_to`], with a read that fails an error rather than no carry. A
 /// key naming a run koto answers it doesn't hold still names no successor.
 pub fn carried_to_read(session: &str) -> Result<Option<String>, Refused> {
-    let Some(to) = context_name(session, CARRIED_BY)? else {
+    let Some(to) = context_text(session, CARRIED_BY)? else {
         return Ok(None);
     };
-    let back = match context_name(&to, "coord/predecessor") {
+    let back = match context_text(&to, "coord/predecessor") {
         Err(r) if r.not_found() => None,
         read => read?,
     };
     Ok((back.as_deref() == Some(session)).then_some(to))
 }
 
-/// The name `session`'s context key `key` holds; `None` when koto lists no
-/// such key, or it is empty.
-fn context_name(session: &str, key: &str) -> Result<Option<String>, Refused> {
+/// The text `session`'s context key `key` holds, trimmed; `None` when koto
+/// lists no such key, or it is empty.
+pub fn context_text(session: &str, key: &str) -> Result<Option<String>, Refused> {
     let list = ["context", "list", "--", session];
     let keys = run(&list)?;
     let Some(keys) = keys
@@ -955,8 +1042,8 @@ fn context_name(session: &str, key: &str) -> Result<Option<String>, Refused> {
         return Ok(None);
     }
     let raw = run_raw(&["context", "get", "--", session, key])?;
-    let name = String::from_utf8_lossy(&raw).trim().to_string();
-    Ok((!name.is_empty()).then_some(name))
+    let text = String::from_utf8_lossy(&raw).trim().to_string();
+    Ok((!text.is_empty()).then_some(text))
 }
 
 /// The run `session` was carried from: the run its `coord/predecessor` key
@@ -1135,6 +1222,15 @@ mod tests {
     }
 
     #[test]
+    fn the_combined_reads_nested_refusal_keeps_its_code_and_message() {
+        let r = refused_from(
+            r#"{"error":{"code":"no_anchor","message":"no anchor named 'a' in the local store"},"v":1}"#,
+        );
+        assert_eq!(r.code, "no_anchor");
+        assert_eq!(r.error, "no anchor named 'a' in the local store");
+    }
+
+    #[test]
     fn not_found_follows_the_code_not_the_message() {
         // The code says not found: the message doesn't matter.
         for obj in [
@@ -1241,14 +1337,13 @@ mod tests {
     #[test]
     fn the_combined_read_cap_defaults_to_25_seconds() {
         assert_eq!(FLEET_READ_TIMEOUT, Duration::from_secs(25));
-        assert_eq!(cap_from(None).unwrap(), FLEET_READ_TIMEOUT);
     }
 
     #[test]
     fn the_combined_read_cap_takes_whole_seconds_above_zero() {
-        assert_eq!(cap_from(Some("90")).unwrap(), Duration::from_secs(90));
-        assert_eq!(cap_from(Some(" 3 ")).unwrap(), Duration::from_secs(3));
-        assert_eq!(cap_from(Some("3600")).unwrap(), Duration::from_secs(3600));
+        assert_eq!(cap_from("90").unwrap(), Duration::from_secs(90));
+        assert_eq!(cap_from(" 3 ").unwrap(), Duration::from_secs(3));
+        assert_eq!(cap_from("3600").unwrap(), Duration::from_secs(3600));
         for bad in [
             "0",
             "-5",
@@ -1260,7 +1355,7 @@ mod tests {
             "18446744073709551615",
             "99999999999999999999999",
         ] {
-            let f = cap_from(Some(bad)).unwrap_err();
+            let f = cap_from(bad).unwrap_err();
             assert_eq!(f.code, "usage", "{bad}");
             assert!(f.message.contains(FLEET_READ_TIMEOUT_VAR), "{}", f.message);
             assert!(f.message.contains("above zero"), "{}", f.message);
@@ -1288,12 +1383,8 @@ mod tests {
             r.error
         );
         assert!(r.error.contains("25-second cap"), "{}", r.error);
-        assert!(
-            r.error
-                .contains("the owner's answers can't be taken, until this read succeeds"),
-            "{}",
-            r.error
-        );
+        // Whether answers must wait depends on what else the caller read.
+        assert!(!r.error.contains("answers can't be taken"), "{}", r.error);
         assert!(r.error.contains(FLEET_READ_TIMEOUT_VAR), "{}", r.error);
     }
 }

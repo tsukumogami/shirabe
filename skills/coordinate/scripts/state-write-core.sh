@@ -735,6 +735,58 @@ core_koto_why() {
     lib_scrub < "$1"
 }
 
+# core_carry_check <dir>: check that the values core_carry read are JSON, in one
+# jq start however many there are, and collect the Standing ids the entries
+# name. <dir>/checked has a line a key, in the order they were read: the file
+# in <dir> holding its value, a space and the key. Marker n, <dir>/m.<n>, is the
+# string `<mark> <n> <1 when the n-th key is an entry, else 0>`. jq reads files
+# given together as one stream, so a value cut short could be completed by the
+# next file's. The markers stop that: one goes before each value and one after
+# the last, each on its own line, and a value passes only when the next marker
+# in order follows it at the top level. A value that runs on swallows or breaks
+# that marker, one jq can't parse ends the stream, and one that is empty or
+# ends in null or false has the marker turned down, so the last marker accepted
+# names the first bad value, and the rest go unread. What passes
+# is what `jq -e .` passes on the file alone: one or more JSON values, the last
+# of them neither null nor false. xargs starts as many `cat`s as a long list of
+# files needs to fit the command line. Returns 0 with the ids on stdout, one a
+# line; 1 with the bad key on stdout; 2 when a command failed.
+core_carry_check() {
+    local d=$1 n=0 f k e mark rc at
+    # mktemp's random suffix, so no value in the record can hold a marker.
+    mark="carry-mark-${d##*.}"
+    : > "$d/files"
+    while IFS=' ' read -r f k; do
+        n=$((n + 1)) e=0
+        case "$k" in record/entries/*) e=1 ;; esac
+        printf '\n"%s %d %d"\n' "$mark" "$n" "$e" > "$d/m.$n" || return 2
+        printf 'm.%d\n%s\n' "$n" "$f" >> "$d/files" || return 2
+    done < "$d/checked"
+    printf '\n"%s %d 0"\n' "$mark" "$((n + 1))" > "$d/m.$((n + 1))" || return 2
+    printf 'm.%d\n' "$((n + 1))" >> "$d/files" || return 2
+    (cd "$d" && xargs cat < files > stream) || return 2
+    jq -rn --arg mark "$mark " 'label $done
+        | foreach inputs as $v ({n: 0, ok: true, entry: false};
+            if ($v | type == "string" and startswith($mark)) then
+                ($v[($mark | length):] | split(" ")) as $m
+                | if .ok and $m[0] == "\(.n + 1)" then {n: (.n + 1), ok: false, entry: ($m[1] == "1"), at: true}
+                  else {stop: true} end
+            else .at = false | .ok = ($v != null and $v != false) end;
+            if .stop then break $done
+            elif .at then "at \(.n)"
+            elif .entry then $v | .text? // empty | strings | scan("^(s[1-9][0-9]*)") | "id " + .[0][1:]
+            else empty end)' "$d/stream" > "$d/marks" 2> /dev/null
+    rc=$?
+    at=$(sed -n 's/^at //p' "$d/marks" | tail -n 1)
+    # jq exits 5 on input it can't parse. Any other failure, a full disk among
+    # them, says nothing about a value.
+    case $rc in 0|5) ;; *) return 2 ;; esac
+    [ -n "$at" ] || return 2
+    [ "$at" -eq "$((n + 1))" ] || { sed -n "${at}s/^[^ ]* //p" "$d/checked" || return 2; return 1; }
+    [ "$rc" -eq 0 ] || return 2
+    sed -n 's/^id //p' "$d/marks" || return 2
+}
+
 # core_carry <from> <to> [<carrier>] [<chain>]: copy a record, its state and its
 # account, from run <from> into the new run <to> on this host: every record/
 # and legs/ key (PRD R12; Decision 6), and what an earlier takeover set aside
@@ -754,9 +806,13 @@ core_koto_why() {
 # and checked before any is written: its name against the session store's
 # names and its value (JSON, or for record/posted/<n> a comment URL on an issue
 # or pull request, the item an outward entry was posted on), so a refusal or a
-# failed read writes nothing into the new run. Each key is then copied from the
-# file its read left, one get and one add per key: koto has no multi-key
-# context read (koto#512) or write. Outside a tick, koto's cloud backend pushes
+# failed read writes nothing into the new run. The JSON check is one jq over
+# all those values (core_carry_check) but record/run's, which has its own, so a long
+# record starts no more of them than a short one (shirabe#3022); a key the loop
+# stops at is reported only once the values read before it have passed, so the
+# first key at fault is the one named. Each key is then copied from the file
+# its read left, one get and one add per key: koto has no multi-key context
+# read (koto#512) or write. Outside a tick, koto's cloud backend pushes
 # the key, the manifest and the state file on every add, which is where a long
 # record's carry spent its time (shirabe#1337), so on a koto with `koto session
 # flush` (0.31.0 and later; requires.tsv's mode:carry record), read once from
@@ -776,7 +832,7 @@ core_koto_why() {
 # source holds no record; 12 it was being written; 65 refused (the reason on
 # stderr); 11 a write failed; 2 a read failed.
 core_carry() {
-    local from=$1 to=$2 carrier=${3:-} chain=${4:-'{}'} d k n rc secs help win= crow=
+    local from=$1 to=$2 carrier=${3:-} chain=${4:-'{}'} d k n f b rc secs help win= crow= why= whyrc=65
     jq -e 'type == "object"' <<< "$chain" > /dev/null 2>&1 || chain='{}'
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-carry.XXXXXX") || lib_die2 "mktemp failed"
     rs_session_read "$d/rec" "$from" "$SCOPE" "$NAME"; rc=$?
@@ -796,10 +852,10 @@ core_carry() {
     rs_list "$from" record/ "$d/rk" && rs_list "$from" legs/ "$d/lk" && rs_list "$from" coord/set-aside.json "$d/ak" || { rm -rf "$d"; lib_die2 "cannot list session $from's keys"; }
     secs=" $(for p in $RS_SECTIONS; do printf 'record/%s ' "${p#*:}"; done)"
     jq -r '.[]' "$d/rk" "$d/lk" "$d/ak" > "$d/keys" || { rm -rf "$d"; lib_die2 "jq failed"; }
-    # standing_used for the new run, from the entries the carry reads anyway:
-    # each one's leading Standing id is collected as it is checked. Key n's
-    # value is kept in $d/v.n until the writes below.
-    : > "$d/used"
+    # Key n's value is kept in $d/v.n until the writes below, and listed in
+    # $d/checked for the one JSON check after the loop. A key the loop itself
+    # refuses or can't read ends it, with the reason kept in $why.
+    : > "$d/checked"
     n=0
     while IFS= read -r k; do
         case "$k" in
@@ -807,31 +863,47 @@ core_carry() {
             # A rotation's window and its reasoning go with it on a restart,
             # and so do the entries of what the run held and since when.
             record/host|record/rotation|record/reasoning|record/authority.jsonl) ;;
-            record/entries/*|record/posted/*|record/archive/*) [[ $k =~ ^record/(entries|posted|archive)/[0-9]{6}$ ]] || { rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k" >&2; exit 65; } ;;
-            record/*) case "$secs" in *" $k "*) ;; *) rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k, not one of the session store's" >&2; exit 65 ;; esac ;;
-            legs/*) [[ $k =~ ^legs/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || { rm -rf "$d"; echo "$PROG: refused: session $from holds a key named $k" >&2; exit 65; } ;;
+            record/entries/*|record/posted/*|record/archive/*) [[ $k =~ ^record/(entries|posted|archive)/[0-9]{6}$ ]] || { why="refused: session $from holds a key named $k"; break; } ;;
+            record/*) case "$secs" in *" $k "*) ;; *) why="refused: session $from holds a key named $k, not one of the session store's"; break ;; esac ;;
+            legs/*) [[ $k =~ ^legs/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || { why="refused: session $from holds a key named $k"; break; } ;;
         esac
         n=$((n + 1))
-        "$KOTO" context get "$from" "$k" < /dev/null > "$d/v.$n" 2> "$d/k.err" || { rm -rf "$d"; lib_die2 "cannot read $k: $(lib_scrub < "$d/k.err")"; }
+        "$KOTO" context get "$from" "$k" < /dev/null > "$d/v.$n" 2> "$d/k.err" || { why="cannot read $k: $(lib_scrub < "$d/k.err")" whyrc=2; break; }
         case "$k" in
             record/posted/*)
                 [[ $(cat "$d/v.$n") =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(issues|pull)/[1-9][0-9]*#issuecomment-[0-9]+$ ]] \
-                    || { rm -rf "$d"; echo "$PROG: refused: $k isn't a comment URL on an issue or a pull request" >&2; exit 65; } ;;
-            *) jq -e . "$d/v.$n" > /dev/null 2>&1 || { rm -rf "$d"; echo "$PROG: refused: $k isn't JSON" >&2; exit 65; } ;;
-        esac
-        case "$k" in
+                    || { why="refused: $k isn't a comment URL on an issue or a pull request"; break; } ;;
+            # The one key the carry may rewrite, so it is checked here, as it
+            # was read, before the carrier's row goes in.
             record/run)
+                jq -e . "$d/v.$n" > /dev/null 2>&1 || { why="refused: $k isn't JSON"; break; }
                 lib_carrier_row "$d/v.$n" "$d/v.$n.carrier" "$carrier" "$(date -u +%Y-%m-%dT%H:%MZ)"
                 case $? in
-                    0) mv "$d/v.$n.carrier" "$d/v.$n" || { rm -rf "$d"; lib_die2 "cannot keep the carrier's row"; }
+                    0) mv "$d/v.$n.carrier" "$d/v.$n" || { why="cannot keep the carrier's row" whyrc=2; break; }
                        crow=$carrier ;;
                     1) ;;
-                    *) rm -rf "$d"; echo "$PROG: refused: $k isn't a JSON array" >&2; exit 65 ;;
+                    *) why="refused: $k isn't a JSON array"; break ;;
                 esac ;;
-            record/entries/*) jq -r '.text? // empty | strings | scan("^(s[1-9][0-9]*)") | .[0][1:]' "$d/v.$n" >> "$d/used" \
-                || { rm -rf "$d"; lib_die2 "jq failed"; } ;;
+            *)
+                # jq skips a byte order mark at the start of its input only, so
+                # a value that begins with one is checked without it.
+                f=v.$n b=
+                IFS= read -r -n 3 b < "$d/v.$n"
+                case "$b" in $'\xef\xbb\xbf'*) f=c.$n; tail -c +4 "$d/v.$n" > "$d/$f" || { rm -rf "$d"; lib_die2 "cannot keep $k"; } ;; esac
+                printf '%s %s\n' "$f" "$k" >> "$d/checked" || { rm -rf "$d"; lib_die2 "cannot keep $k"; } ;;
         esac
     done < "$d/keys"
+    # The ids the entries name go to standing_used below.
+    core_carry_check "$d" > "$d/used"
+    case $? in
+        0) ;;
+        1) k=$(cat "$d/used"); rm -rf "$d"; echo "$PROG: refused: $k isn't JSON" >&2; exit 65 ;;
+        *) rm -rf "$d"; lib_die2 "cannot check session $from's values" ;;
+    esac
+    [ -z "$why" ] || { rm -rf "$d"; echo "$PROG: $why" >&2; exit "$whyrc"; }
+    # The JSON check is done, the entries' ids are collected and nothing is
+    # written yet, so rows a copy is to leave behind can be dropped here, from
+    # the key's $d/v.n: earlier, the check would judge the rewritten value.
     # Every key passed: copy them in the order they were read, in a write
     # window when this koto has one.
     help=$("$KOTO" session flush --help < /dev/null 2> /dev/null) || help=

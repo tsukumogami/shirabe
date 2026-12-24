@@ -467,6 +467,8 @@ fn a_reserved_ground_recorded_below_refuses_the_settle_and_says_pass_it_up() {
     let j = refused(&out, "ground");
     assert_eq!(j["error"]["ground"], json!("changes-scope"));
     assert_eq!(j["error"]["recorded_by"], json!("w2:000000000004"));
+    // Only an entry whose run was moved is read under another name.
+    assert!(j["error"].get("readable_as").is_none(), "{j}");
     let msg = j["error"]["message"].as_str().unwrap();
     assert!(msg.contains("shirabe question pass-up"), "{msg}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
@@ -1260,6 +1262,7 @@ fn a_history_with_no_session_id_or_no_entries_stops_the_settle() {
         let out = plain_settle(&s).output().unwrap();
         let msg = refused(&out, "ground")["error"]["message"].to_string();
         assert!(msg.contains("no list of entries"), "{entries}: {msg}");
+        assert!(msg.contains(UNREAD_NEXT), "{entries}: {msg}");
         assert!(s.writes().is_empty(), "{:?}", s.writes());
     }
 }
@@ -1404,7 +1407,355 @@ fn an_entry_that_cannot_be_read_for_a_ground_stops_the_settle_and_is_named() {
     let out = plain_settle(&s).assert().code(1).get_output().clone();
     let msg = refused(&out, "ground")["error"]["message"].to_string();
     assert!(msg.contains("-sibling"), "{msg}");
+    assert!(msg.contains(UNREAD_NEXT), "{msg}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+// ---------------------------------------------------------------------------
+// An entry of a run whose name passed to a new one
+
+/// The id of the entry `lead` left in the question's history.
+const LEFT: &str = "000000000004";
+
+/// `koto decisions show <name> LEFT` answering with the decision `lead`
+/// recorded as session `sid`. koto prints a moved run's decision under the
+/// name it was recorded in, not the one it was read by.
+fn show_lead(s: &Standin, name: &str, sid: &str, reason: &str) {
+    s.write(
+        &format!("show/{name}_{LEFT}"),
+        format!(
+            r#"{{"v":1,"id":"{LEFT}","session":"lead","status":"in-effect","decision":{{"id":"{LEFT}","session":{{"name":"lead","id":"{sid}"}},"kind":"judgment","outcome":"settled","reason":"{reason}"}}}}"#
+        ),
+    );
+}
+
+/// What `koto session list` prints for `rows`, each a name and a session id.
+fn sessions(rows: &[(&str, &str)]) -> String {
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|(name, sid)| json!({"id": name, "session_id": sid}))
+        .collect();
+    json!(rows).to_string()
+}
+
+/// `w2`'s question, with an entry `lead` left in its history before `koto
+/// init lead --replace-terminal` moved it to `lead_r1`. The new `lead` holds
+/// a decision of its own with the same id, and the old one's reason is
+/// `reason`.
+fn reused(kind: &str, reason: &str) -> Standin {
+    let s = setup_with("session:manager", &entry(kind, "lead", LEFT));
+    show_lead(&s, "lead", "sid-lead-later", "r");
+    show_lead(&s, "lead_r1", "sid-lead", reason);
+    s.write(
+        "session-list.json",
+        sessions(&[("lead", "sid-lead-later"), ("lead_r1", "sid-lead")]),
+    );
+    s
+}
+
+/// The new `lead` holds no decision with the entry's id, so koto refuses the
+/// read by its name.
+const NOT_HELD: &str =
+    "decisions show lead 000000000004|decision_not_found|'lead' holds no decision 000000000004\n";
+
+/// How a refusal over an entry koto can't show ends.
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>. Any other session leaves it there";
+
+fn listings(s: &Standin) -> usize {
+    s.log()
+        .iter()
+        .filter(|l| l.starts_with("session list"))
+        .count()
+}
+
+#[test]
+fn a_reused_name_whose_run_recorded_no_reserved_ground_is_settled() {
+    for kind in ["attempt", "pass-up"] {
+        for reason in ["r", "undo: cheap; ground: outside-scope"] {
+            for new_run_holds_the_id in [true, false] {
+                let s = reused(kind, reason);
+                if !new_run_holds_the_id {
+                    s.write("fail", NOT_HELD);
+                }
+                plain_settle(&s).assert().success();
+                assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reused_name_is_looked_up_when_the_run_that_took_it_is_gone_too() {
+    // koto answers a read by a name nothing holds with no code.
+    for (reason, settles) in [("r", true), ("ground: outward-facing", false)] {
+        let s = reused("attempt", reason);
+        s.write(
+            "fail",
+            "decisions show lead 000000000004|koto_failed|no state file found for workflow 'lead'\n",
+        );
+        s.write("session-list.json", sessions(&[("lead_r1", "sid-lead")]));
+        let out = plain_settle(&s).output().unwrap();
+        if settles {
+            assert_eq!(out.status.code(), Some(0), "{:?}", json(&out.stdout));
+        } else {
+            let e = refused(&out, "ground")["error"].clone();
+            assert_eq!(e["ground"], json!("outward-facing"), "{e}");
+        }
+        assert_eq!(s.writes().len(), usize::from(settles), "{:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_reused_name_whose_run_recorded_a_reserved_ground_refuses_the_settle() {
+    for kind in ["attempt", "pass-up"] {
+        for new_run_holds_the_id in [true, false] {
+            let s = reused(kind, "undo: cheap; ground: outward-facing");
+            if !new_run_holds_the_id {
+                s.write("fail", NOT_HELD);
+            }
+            let out = plain_settle(&s).output().unwrap();
+            assert_eq!(out.status.code(), Some(1));
+            let e = refused(&out, "ground")["error"].clone();
+            assert_eq!(e["ground"], json!("outward-facing"), "{e}");
+            assert_eq!(e["recorded_by"], json!("lead:000000000004"), "{e}");
+            let msg = e["message"].as_str().unwrap();
+            // The recorded name shows the new run's decision, so the refusal
+            // gives the one that shows this entry too.
+            assert_eq!(e["readable_as"], json!("lead_r1:000000000004"), "{e}");
+            assert!(
+                msg.contains("recorded by lead:000000000004 (its run has another name now, so read the entry with koto decisions show lead_r1 000000000004) in a session koto doesn't show above manager and still running in its own place: that ground reserves the question for the owner"),
+                "{msg}"
+            );
+            assert!(s.writes().is_empty(), "{:?}", s.writes());
+        }
+    }
+}
+
+#[test]
+fn a_name_reused_twice_is_read_from_the_run_with_the_entrys_session_id() {
+    // lead_r1 is the older run, and the entry is its. lead_r2 and the newest
+    // lead each hold a decision with the same id. Only the older one's
+    // ground counts, whichever way round the listing puts them.
+    for newest_first in [true, false] {
+        for (older, newer, settles) in [
+            ("r", "ground: outward-facing", true),
+            ("ground: outward-facing", "r", false),
+        ] {
+            let s = reused("attempt", older);
+            show_lead(&s, "lead_r2", "sid-lead-second", newer);
+            let mut rows = vec![
+                ("lead", "sid-lead-later"),
+                ("lead_r1", "sid-lead"),
+                ("lead_r2", "sid-lead-second"),
+            ];
+            if newest_first {
+                rows.reverse();
+            }
+            s.write("session-list.json", sessions(&rows));
+            let out = plain_settle(&s).output().unwrap();
+            if settles {
+                assert_eq!(out.status.code(), Some(0), "{:?}", json(&out.stdout));
+                assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+            } else {
+                let e = refused(&out, "ground")["error"].clone();
+                assert_eq!(e["recorded_by"], json!("lead:000000000004"), "{e}");
+                assert!(s.writes().is_empty(), "{:?}", s.writes());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reused_names_ground_gets_no_exception_from_the_run_that_holds_the_name_now() {
+    // director stands above manager, so a ground it recorded leaves the
+    // settle to koto. The ground here is an earlier director's, and the new
+    // one's place says nothing about it.
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "director", "000000000007"),
+    );
+    show_reason(&s, "director", "000000000007", "ground: changes-scope");
+    plain_settle(&s).assert().success();
+    let before = s.writes().len();
+    let shown = std::fs::read_to_string(s.data.join("show/director_000000000007")).unwrap();
+    s.write("show/director_r1_000000000007", &shown);
+    s.write(
+        "show/director_000000000007",
+        shown
+            .replace("sid-director", "sid-director-later")
+            .replace("ground: changes-scope", "r"),
+    );
+    s.write(
+        "session-list.json",
+        sessions(&[
+            ("director", "sid-director-later"),
+            ("director_r1", "sid-director"),
+        ]),
+    );
+    let out = plain_settle(&s).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let e = refused(&out, "ground")["error"].clone();
+    assert_eq!(e["recorded_by"], json!("director:000000000007"), "{e}");
+    assert_eq!(s.writes().len(), before, "{:?}", s.writes());
+}
+
+#[test]
+fn a_reused_name_whose_entry_cannot_be_read_refuses_the_settle_and_says_why() {
+    // Each case spoils one thing in a history that settles without it.
+    let listed = |rows: &[(&str, &str)]| ("session-list.json", sessions(rows));
+    let moved = "show/lead_r1_000000000004";
+    let cases = [
+        (
+            "the old run was removed",
+            listed(&[("lead", "sid-lead-later")]),
+            "lists no run with the session id sid-lead",
+        ),
+        (
+            "the old run is only on another machine, so koto lists no id for it",
+            (
+                "session-list.json",
+                r#"[{"id":"lead","session_id":"sid-lead-later"},{"id":"lead_r1","session_id":null}]"#
+                    .to_string(),
+            ),
+            "another machine",
+        ),
+        (
+            "two runs have the id",
+            listed(&[("lead_r1", "sid-lead"), ("lead_r2", "sid-lead")]),
+            "lists 2 runs with the session id sid-lead",
+        ),
+        (
+            "the name isn't one koto can be asked about",
+            listed(&[("-lead", "sid-lead")]),
+            "can't be asked about",
+        ),
+        (
+            "the listing fails",
+            (
+                "fail",
+                "session list|bucket_unreachable|the bucket could not be reached\n".to_string(),
+            ),
+            "the bucket could not be reached",
+        ),
+        (
+            "the listing is cut short",
+            (
+                "session-list.json",
+                r#"[{"id":"lead_r1","session_id":"sid-lead"},{"id":"#.to_string(),
+            ),
+            "not JSON",
+        ),
+        (
+            "the listing isn't a list",
+            ("session-list.json", r#"{"sessions":[]}"#.to_string()),
+            "not a list",
+        ),
+        (
+            "the read under the new name fails",
+            (
+                "fail",
+                "decisions show lead_r1|bucket_unreachable|the bucket could not be reached\n"
+                    .to_string(),
+            ),
+            "the bucket could not be reached",
+        ),
+        (
+            "koto can't read the entry under the new name",
+            (
+                moved,
+                r#"{"v":1,"session":"lead","id":"000000000004","status":"unreadable","detail":"its file is damaged"}"#
+                    .to_string(),
+            ),
+            "its file is damaged",
+        ),
+        (
+            "the new name shows another session's decision",
+            (
+                moved,
+                r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"lead","id":"sid-other"},"reason":"r"}}"#
+                    .to_string(),
+            ),
+            "lead_r1 now, and doesn't show the decision there either: what it shows is another decision",
+        ),
+        (
+            "the new name shows another decision",
+            (
+                moved,
+                r#"{"v":1,"decision":{"id":"000000000005","session":{"name":"lead","id":"sid-lead"},"reason":"r"}}"#
+                    .to_string(),
+            ),
+            "lead_r1 now, and doesn't show the decision there either: what it shows is another decision",
+        ),
+    ];
+    for (case, (file, served), says) in cases {
+        let s = reused("attempt", "r");
+        plain_settle(&s).assert().success();
+        let before = s.writes().len();
+        s.write(file, served);
+        let out = plain_settle(&s).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{case}");
+        let e = refused(&out, "ground")["error"].clone();
+        assert_eq!(e["entry"], json!("lead:000000000004"), "{case}: {e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("lead:000000000004"), "{case}: {msg}");
+        assert!(msg.contains(says), "{case}: {msg}");
+        assert!(msg.ends_with(UNREAD_NEXT), "{case}: {msg}");
+        assert_eq!(s.writes().len(), before, "{case}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn an_entry_koto_will_not_show_keeps_its_refusal_when_the_lookup_finds_no_other_name() {
+    // The read by name is refused and the run still holds its name, or is
+    // gone: koto's refusal stands, with its code and exit.
+    for (rows, says) in [
+        // The lookup adds nothing to what koto said.
+        (
+            vec![("lead", "sid-lead")],
+            "'lead' holds no decision 000000000004 (reading lead:000000000004, an entry of the question's history that may hold a ground reserved for the owner). ",
+        ),
+        (vec![], "lists no run with the session id sid-lead"),
+    ] {
+        let s = reused("attempt", "r");
+        s.write("fail", NOT_HELD);
+        s.write("session-list.json", sessions(&rows));
+        let out = plain_settle(&s).output().unwrap();
+        assert_eq!(out.status.code(), Some(4));
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(e["code"], json!("decision_not_found"), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(
+            msg.contains("lead:000000000004") && msg.contains(says),
+            "{msg}"
+        );
+        assert!(msg.ends_with(UNREAD_NEXT), "{msg}");
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+    }
+}
+
+#[test]
+fn the_session_listing_is_read_once_and_only_when_an_entry_is_not_shown() {
+    // Every entry shown: no listing, whatever they hold.
+    let s = setup_with(
+        "session:manager",
+        &[
+            entry("attempt", "w2", "000000000003"),
+            entry("pass-up", "lead", LEFT),
+        ]
+        .join(","),
+    );
+    plain_settle(&s).assert().success();
+    assert_eq!(listings(&s), 0, "{:?}", s.log());
+
+    // Two entries of the moved run, one listing.
+    let s = reused("attempt", "r");
+    let file = "history/sid-w2_000000000005";
+    let one = std::fs::read_to_string(s.data.join(file)).unwrap();
+    let left = entry("attempt", "lead", LEFT);
+    let both = format!("{left},{}", entry("pass-up", "lead", LEFT));
+    s.write(file, one.replace(&left, &both));
+    plain_settle(&s).assert().success();
+    assert_eq!(listings(&s), 1, "{:?}", s.log());
 }
 
 #[test]
@@ -1467,4 +1818,27 @@ fn moot_with_chosen_or_without_an_identity_is_a_usage_error() {
     .assert()
     .code(2);
     assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_question_that_says_what_it_asks_for_is_settled_as_any_other() {
+    let chosen = ["--chosen", "SQLite", "--reason", "one file, no server"];
+    let moot = ["--moot", "--owner-note", RULING, "--reason", "ruled moot"];
+    // The session it waits on, the raiser, and a moot close.
+    for (session, rest) in [
+        ("manager", &chosen[..]),
+        ("w2", &chosen[..]),
+        ("manager", &moot[..]),
+    ] {
+        same_with_declared_keys(|stored| {
+            let s = setup("session:manager");
+            s.attach_content(Q, stored);
+            let mut rest = rest.to_vec();
+            if session == "w2" {
+                rest.extend(["--basis", "w1:000000000001"]);
+            }
+            let out = settle(&s, session, &rest).output().unwrap();
+            (out, s.writes())
+        });
+    }
 }

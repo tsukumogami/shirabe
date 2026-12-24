@@ -16,9 +16,11 @@ name: macOS floor
 # the matrix). Two more, hooks and smoke, have no macOS job anywhere else:
 # no pull request starts one, and this run is their macOS read, with koto
 # installed.
-# This runs every macOS floor suite against main once a day, and against any ref
+# This runs the macOS floor suites against main once a day, and against any ref
 # when dispatched; the release procedure dispatches it on the commit a release
-# is cut from (.claude/shirabe-extensions/release.md). A run with a failed
+# is cut from (.claude/shirabe-extensions/release.md). The lists that NOT_DAILY
+# in scripts/check-macos-floor-setup.sh names are left out: only their own
+# workflows run them, so a green run here says nothing about them. A run with a failed
 # suite files an issue, or comments on the open one, so nobody has to watch
 # Actions to see it; a run that only lost jobs to missing runners writes
 # nothing.
@@ -28,8 +30,9 @@ name: macOS floor
 #
 # The suite list comes from the workflows themselves: every
 # scripts/check-bash-floor.sh --backend system <suite> call in a job that can
-# run on macOS (scripts/check-macos-floor-setup.sh --suites), so a new floor
-# workflow joins this run without an edit here. Each suite gets the setup its
+# run on macOS, less the NOT_DAILY lists
+# (scripts/check-macos-floor-setup.sh --suites), so a new floor workflow with
+# no NOT_DAILY row joins this run without an edit here. Each suite gets the setup its
 # own workflow's macOS leg gives it, through .github/actions/setup-suites: an
 # input of that action stands for the tool's steps in the suite's own job
 # (jq, the Rust toolchain, the cargo cache, the shirabe build, tsuku, and
@@ -76,7 +79,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Branch, tag or commit to run every macOS floor suite on; empty runs the commit dispatched on'
+        description: 'Branch, tag or commit to run the daily macOS floor suites on; empty runs the commit dispatched on'
         required: false
         default: ''
       inject-download-failure:
@@ -187,11 +190,12 @@ jobs:
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.alone) }}
     runs-on: macos-latest
-    # The slowest suite takes 57 minutes at worst; without this a hung suite
-    # would hold a runner for the 360-minute default. A suite stopped here
-    # counts as failed: scripts/macos-floor-verdict.sh reads the same 90
-    # minutes, so change the two together.
-    timeout-minutes: 90
+    # Without this a hung suite would hold a runner for the 360-minute default.
+    # coordinate has taken up to 88 minutes, so it gets 120 until #3207
+    # replaces this with slices. A suite stopped here counts as failed:
+    # scripts/macos-floor-verdict.sh reads the lower limit, 90 minutes, for
+    # every suite, so change the two together.
+    timeout-minutes: ${{ matrix.suite == 'coordinate' && 120 || 90 }}
     steps:
       # Full history for every suite: rule-registry's own checkout asks for it.
       - uses: actions/checkout@v4
@@ -258,7 +262,7 @@ jobs:
     if: needs.suites.outputs.folded != ''
     name: 'macOS floor (folded)'
     runs-on: macos-latest
-    # The same 90 minutes as the floor job's, which
+    # The same 90 minutes as the floor job's lower limit, which
     # scripts/macos-floor-verdict.sh reads for a job stopped at its timeout.
     timeout-minutes: 90
     steps:

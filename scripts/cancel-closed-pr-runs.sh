@@ -7,8 +7,10 @@
 # groups (shirabe#941) never reach its runs: their queued macOS jobs keep their
 # place in the hosted queue (shirabe#944). cancel-closed-pr-macos-runs.yml runs
 # this when a pull request closes, merged or not. A merged PR's macOS result is
-# given up on purpose: macos-floor.yml, run daily and on the commit a release is
-# cut from, is the post-merge macOS check.
+# given up on purpose, because main gets a macOS check of its own: macos-floor.yml,
+# run daily and on the commit a release is cut from, and, for the lists it leaves
+# out (NOT_DAILY in scripts/check-macos-floor-setup.sh), their own workflows, which
+# the push to main starts when the merge changed their files.
 #
 # The workflows it covers are the floor workflows
 # scripts/check-macos-floor-setup.sh --workflows lists, the same parse that

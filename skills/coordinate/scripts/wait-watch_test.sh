@@ -42,7 +42,7 @@ export WW="$T/ww" TESTDATA="$HERE/testdata"
 mkdir -p "$WW" "$T/bin" "$T/psbin" "$T/fake"
 
 # koto stand-in: `request watch` served from $WW/rings (a count; the cursor is
-# w1:<count>:), $WW/superseded (koto's takeover refusal), $WW/kotofail (any
+# w1:<count>:; $WW/ring_at holds the number of a slice that rings), $WW/superseded (koto's takeover refusal), $WW/kotofail (any
 # other failure) and $WW/badcursor (a cursor outside koto's alphabet); every
 # other call goes to testdata/koto.
 cat > "$T/bin/koto" <<'EOF'
@@ -54,6 +54,7 @@ while [ $# -gt 0 ]; do
     case "$1" in --timeout-secs) to=$2; shift 2 ;; --since) since=$2; shift 2 ;; *) shift ;; esac
 done
 echo slice >> "$WW/slices"
+[ -e "$WW/ring_at" ] && [ "$(grep -c . "$WW/slices")" -ge "$(cat "$WW/ring_at")" ] && echo 1 > "$WW/rings"
 [ -e "$WW/superseded" ] && { echo '{"error":{"code":"session_superseded","message":"superseded by a newer session"}}'; exit 1; }
 [ -e "$WW/kotofail" ] && { echo "koto stub: watch failed" >&2; exit 5; }
 rings() { cat "$WW/rings" 2>/dev/null || echo 0; }
@@ -322,15 +323,18 @@ NPACED=$(wc -l < "$WW/gh.calls" | tr -d ' ')
 [ "$RC" = 0 ] && [ "$NPACED" -ge 30 ] && [ "$NPACED" -le 60 ] \
     && ok "  ... at most two reads in eight one-second intervals ($NPACED calls)" \
     || bad "  ... at most two reads in eight one-second intervals" "rc $RC, $NPACED calls"
-# Two tracked keep the one-second base: up to five six-call reads in five
-# seconds. At least three (18 calls) rules out an interval of two seconds or
-# more (two reads at most), with one read of slack for a slow host.
+# Two tracked keep the one-second base, counted in slices and not in seconds.
+# The stand-in's one-second slice ends only once the clock's second has
+# changed, so at a one-second interval a read is due after every slice, however
+# slow the host: a ring on the sixth slice comes after five six-call reads (30
+# calls). A longer interval passes slices by with no read, and makes fewer. The
+# bound only stops a watcher that never hears the ring.
 fresh "$TWO"
 pr "acme/widgets#11" OPEN "$SHA_HEAD" "$RUNNING"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
-watch --bound-secs 5
-NTWO=$(wc -l < "$WW/gh.calls" | tr -d ' ')
-[ "$NTWO" -ge 18 ] && ok "  ... while two pull requests keep the base interval ($NTWO calls in 5s)" \
-    || bad "  ... while two pull requests keep the base interval" "$NTWO calls"
+echo 6 > "$WW/ring_at"
+watch --bound-secs 300
+eq "  ... while two pull requests keep the base interval: a read after each of five slices" \
+    "0 cause=ring cursor=w1:1: 30 calls" "$RC $OUT $(wc -l < "$WW/gh.calls" | tr -d ' ') calls"
 
 echo "== check runs over several pages =="
 fresh "$ONE"; touch "$WW/paged"
