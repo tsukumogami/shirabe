@@ -1036,13 +1036,35 @@ one session and another that isn't its raiser tries to settle it, the refusal
 says these commands are only for a session that continues that one.
 `outside-scope` reserves nothing.
 
+A question that waits on an anchor is passed up in the anchor's name. koto takes
+the name of a run that took the anchor over in some cases only, never when it
+lists the recipient as `session:anchor-<id>`, and it takes the anchor's name
+every time. So a session that took the anchor over, or the run the anchor
+drives, acts with `--in <anchor>`:
+
+```bash
+shirabe question attempt --in <anchor> --what <question> --result undecided --basis <raiser>:<question id>
+shirabe question pass-up <identity> --in <anchor> --ground <ground> --attempt <attempt id>
+```
+
+In a session that reads as unattended, the attempt also needs `--undo` and
+`--undo-reason`. koto may list the anchor as `anchor:<name>` or as
+`session:anchor-<id>`.
+
+The refusal says who may act, and puts the anchor in its pass-up and its moot
+close. Any other session leaves the question where it is. Nothing checks this,
+so the session has to. For the same reason the refusal carries no
+`moot_command` unless the caller is the anchor itself: the close is only in the
+message, with who may run it.
+
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to
 the new one (`koto session chain` links the two coordinators after a fenced
 takeover, not the raiser); the refusal then says koto doesn't show the entry's
 session above the settling one and still running in its own place. While the
 question still waits on the old coordinator, it also says its commands are only
-for a session that continues that one. The rest is the refusal the old
+for a session that continues that one, or, when it waits on that coordinator's
+anchor, that they take `--in <anchor>`. The rest is the refusal the old
 coordinator gets.
 
 One ground doesn't stop the settle: one recorded by a session above the
@@ -1063,8 +1085,13 @@ recorded it, since the raiser's origin doesn't name that one.
 
 The question's chains are the dispatch chains of its raiser, its addressee
 and each session that passed it up, followed up with `koto session origin` as
-far as the settling session, each session read once. They tell whether an
-entry was recorded at or below the settling session. No other entry's chain is
+far as the settling session, each session read once. A settle that gets as far
+as looking for a ground makes this walk, whether or not one turns up: one
+`koto session origin` for each session read, and a read that fails stops the
+settle. A `--moot` or `--on-intent` close looks for no ground, so neither makes
+this walk; `--on-intent` follows only the raiser's own dispatch chain, to find
+its root. The chains tell whether an entry was recorded at or below the
+settling session. No other entry's chain is
 walked: a long-running run collects dozens of anchors, and one walk per entry
 used to run out of the read budget before the settle could record. An entry
 costs one `koto decisions show`, eight at a time. When a ground turns up that
@@ -1128,7 +1155,8 @@ Refusals:
   `verified` (with koto's `reading`); a ground reserved for the owner, recorded
   by any session but one koto shows above this one, still running and not taken
   over (field `ground`, with `moot_command` unless `--moot` would be refused
-  before koto is asked), a history entry koto can't be asked about or doesn't
+  before koto is asked, or the question waits on an anchor and the caller isn't
+  that anchor), a history entry koto can't be asked about or doesn't
   show the decision of, or a history with no list of entries (field `ground`);
   `--owner-note` on a question waiting on a person; `--what` with an
   identity, or a claim with no identity missing `--what` or `--owner-note`;

@@ -351,6 +351,17 @@ pub fn relayed_text(chosen: &str, note: &str) -> String {
     format!("{chosen} (relayed, not the owner's answer: {note})")
 }
 
+/// The anchor `addressee` names, when the question waits on one: koto names it
+/// `anchor:<name>`, or `session:anchor-<id>` when a dispatch link did, since
+/// `koto session anchor open` gives every anchor that name.
+fn anchor_in(addressee: &str) -> Option<&str> {
+    addressee.strip_prefix("anchor:").or_else(|| {
+        addressee
+            .strip_prefix("session:")
+            .filter(|name| name.starts_with("anchor-"))
+    })
+}
+
 /// What a moot close records as the answer's text: it starts `moot`, names
 /// no option, and carries the person's ruling marked as relayed, so no
 /// reader takes it for an option the owner picked.
@@ -647,9 +658,9 @@ fn shows_decision(shown: &Value, session: &str, session_id: &str, id: &str) -> b
 /// and none costs a walk: the settling session's own chain is walked once,
 /// and only when a ground was found that isn't at or below it on the
 /// question's chains. Each session above whose ground was found then costs
-/// `koto::in_place`'s reads, at most three, once. An entry that can't be read stops the settle, named, since it
-/// may hold a ground; so does one koto answers for without its decision
-/// (`shows_decision`).
+/// `koto::in_place`'s reads, at most three, once. An entry that can't be read
+/// stops the settle, named, since it may hold a ground; so does one koto
+/// answers for without its decision (`shows_decision`).
 fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failure> {
     if !h.raw.get("entries").is_some_and(Value::is_array) {
         return Err(Failure::refused(
@@ -716,6 +727,9 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
         let Some(ground) = ground_in(&shown) else {
             continue;
         };
+        // `dispatch_chain` lists `session` itself first, so this guard is what
+        // keeps a ground `session` recorded away from the exception: the walk
+        // of the question's chains always holds `session` as below.
         let below = chains.get(es) == Some(&true);
         if !below {
             // A read that fails shows nothing, so the ground stands, and the
@@ -942,30 +956,55 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
                     e.trim_end()
                 ),
             };
-            // A question waiting on a person is where the ground sends it, and
-            // a pass-up could move it back down. koto would take a pass-up from
-            // the raiser even after the question moved up, so none is offered:
-            // the session it waits on is the one to pass it on. A moot close is refused for both
-            // (`moot_checks`), and for every raiser. Any other session has both
-            // taken only when the question waits on it, by name or as an
-            // anchor, or on a run it continues.
+            // Two kinds of caller are told to leave the question. When it
+            // waits on a person, it is where the ground sends it, and a
+            // pass-up could move it back down. When it waits on another
+            // session, its raiser leaves it for that session to pass on,
+            // though koto would take a pass-up from the raiser.
+            //
+            // Every other caller is given the pass-up and the moot close.
+            // koto takes both from the session the question waits on, by name
+            // or as an anchor, and from a run continuing that one. When it
+            // waits on an anchor, koto takes the name of a run that took the
+            // anchor over in some cases only, never when the recipient is
+            // typed as a session. It takes the anchor's own name every time,
+            // so the commands give that one. A moot close is refused for a
+            // raiser (`moot_checks`), so none is given one.
+            //
+            // koto takes the anchor's name from any caller, so nothing but
+            // the message keeps an unrelated session from acting on it. The
+            // `moot_command` field carries no condition, so it is left out
+            // there, and the message says who may run the close.
             let waits_on_it = addressee == format!("session:{}", i.session)
                 || addressee == format!("anchor:{}", i.session);
             let leave = addressee.starts_with("person:") || (i.session == raiser && !waits_on_it);
+            let anchor = anchor_in(&addressee).filter(|_| !waits_on_it);
+            let acts_as = anchor.unwrap_or(i.session);
             let next = if leave {
                 format!("It already waits on {addressee}: leave it there until it is answered")
             } else {
-                let holds = if waits_on_it {
-                    String::new()
-                } else {
-                    format!("It waits on {addressee}, so what follows is only for a session that continues that one; otherwise leave it there. ")
+                let holds = match anchor {
+                    _ if waits_on_it => String::new(),
+                    Some(a) => format!("It waits on the anchor {a}, so what follows is only for a session that took over that anchor, or for the run that anchor drives, and either one acts in the anchor's name with --in {a}. Any other session leaves it there. "),
+                    None => format!("It waits on {addressee}, so what follows is only for a session that continues that one; otherwise leave it there. "),
                 };
-                format!("{holds}Pass it up (shirabe question pass-up {identity} --in {} --ground {ground} --attempt <its own undecided attempt>)", i.session)
+                let attempt = match anchor {
+                    // `pass-up` takes only an attempt whose basis names the
+                    // question, and the anchor has none until the reader
+                    // records it, so the basis is given here.
+                    Some(a) => {
+                        let id = identity.split_once('/').map_or(identity, |(_, id)| id);
+                        format!("<the anchor's own undecided attempt, recorded with --in {a} --basis {raiser}:{id}>")
+                    }
+                    None => "<its own undecided attempt>".to_string(),
+                };
+                format!("{holds}Pass it up (shirabe question pass-up {identity} --in {acts_as} --ground {ground} --attempt {attempt})")
             };
-            let moot = (!leave && i.session != raiser).then(|| moot_command(identity, i.session));
-            let close = match &moot {
-                Some(m) => format!("If the person ruled the question moot, close it choosing no option: {m}"),
-                None => format!("If it no longer needs an answer, its raiser withdraws it: shirabe question withdraw {identity} --in {raiser} --reason <why>"),
+            let moot = (!leave && acts_as != raiser).then(|| moot_command(identity, acts_as));
+            let close = match (&moot, anchor) {
+                (Some(m), Some(a)) => format!("If the person ruled the question moot, a session that took over {a} or the run it drives, and no other, closes it choosing no option: {m}"),
+                (Some(m), None) => format!("If the person ruled the question moot, close it choosing no option: {m}"),
+                (None, _) => format!("If it no longer needs an answer, its raiser withdraws it: shirabe question withdraw {identity} --in {raiser} --reason <why>"),
             };
             let f = Failure::refused(
                 "ground",
@@ -973,7 +1012,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             )
             .with("ground", json!(ground))
             .with("recorded_by", json!(by));
-            return Err(match moot {
+            return Err(match moot.filter(|_| anchor.is_none()) {
                 Some(m) => f.with("moot_command", json!(m)),
                 None => f,
             });
