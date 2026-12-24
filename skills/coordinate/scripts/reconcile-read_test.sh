@@ -159,6 +159,10 @@ jq -nc '{source_workspace: "ws-old", source_session: "coordinate-roadmap-plugin-
 read_rec --session "$S"
 expect "an imported record carries its host facts as its import" \
     '.record.import == {source_workspace: "ws-old", source_session: "coordinate-roadmap-plugin-system-20260901T000000Z", template_hash: "abc123"}'
+tool_killed "$T/killed-capture" jq variable_captured
+PATH="$T/killed-capture:$PATH" read_rec --session "$S"
+expect "run-facts that can't be read are a failed read that says which read" \
+    '.status == "failed" and (.reason | test("^the run.s facts could not be read: cannot read the capture RECORD_FIND"))' 5
 printf '{"host":"this one"}' | koto context add "$S" record/host
 read_rec --session "$S"
 expect "host facts with no source session are no import" '.status == "found" and .record.import == null'

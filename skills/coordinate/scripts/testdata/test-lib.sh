@@ -225,14 +225,16 @@ EOF
 # koto_failing <file> <key> [<command>]: a koto at <file> that can't read <key>
 # from the store and answers everything else as the koto on PATH does. It
 # fails with koto's own exits: `context exists` exits 1, the exit a missing key
-# has too, and `context get` and `context list` exit 3. With <command> (exists, get or list) only that one fails.
+# has too, and `context get` and `context list` exit 3. With <command> (exists,
+# get or list) only that one fails. Its own message never names <key>, so a test
+# that looks for the key in the output finds only what the script said.
 koto_failing() {
     cat > "$1" <<EOF
 #!/bin/sh
 case "\$1 \$2" in "context ${3:-exists}"|"context ${3:-get}"|"context ${3:-list}")
     for a in "\$@"; do
         [ "\$a" = "$2" ] || continue
-        echo "the stand-in koto can't read $2" >&2
+        echo "the stand-in koto failed this read" >&2
         [ "\$2" = exists ] && exit 1
         exit 3
     done ;;

@@ -597,10 +597,11 @@ lookup_run() {
 }
 # rf_rc: run-facts' exit status, its stderr in $T/err.
 rf_rc() { bash "$CL" run-facts --session "$LS" > /dev/null 2> "$T/err"; echo $?; }
-# failed_read <label> <what the message names>
+# failed_read <label> <what the message names>: exit 2, and one of coord-log.sh's
+# own lines naming it. A stand-in's or the shell's words don't count.
 failed_read() {
     eq "$1: a failed read, never a missing record" 2 "$(rf_rc)"
-    grep -qF -- "$2" "$T/err" && ok "  ... naming $2" || bad "  ... naming $2" "$(cat "$T/err")"
+    grep '^coord-log: ' "$T/err" | grep -F -- "$2" > /dev/null && ok "  ... naming $2" || bad "  ... naming $2" "$(cat "$T/err")"
 }
 CARRIED=koto/superseded-carry-complete
 IMPORTED=coord/source.json
@@ -639,20 +640,23 @@ eq "  ... whatever the markers' reads would answer" 1 "$(KOTO_BIN=$FK rf_rc)"
 
 # The run's log says which keys were added. A listing that lacks one of them is
 # read once more, and a log and a listing that still disagree are a failed read.
+UK="$T/unlisting-koto"
 lookup_run "$CARRIED" true
 log_key "$LS" added record/meta; log_key "$LS" added "$CARRIED"
 eq "a carried record is found when the log and the listing agree" 0 "$(rf_rc)"
 for key in record/meta "$CARRIED"; do
-    koto_unlisting "$FK" "$key"
-    KOTO_BIN=$FK failed_read "the log and the listing disagree about $key" "$key"
-    eq "  ... after two listings, no more" 2 "$(grep -c x "$FK.count")"
-    koto_unlisting "$FK" "$key" 1
-    eq "  ... while a second listing that shows the key settles it" 0 "$(KOTO_BIN=$FK rf_rc)"
+    koto_unlisting "$UK" "$key"
+    KOTO_BIN=$UK failed_read "the log and the listing disagree about $key" "$key"
+    eq "  ... after two listings, no more" 2 "$(grep -c x "$UK.count")"
+    grep '^coord-log: ' "$T/err" | grep -F "Run this again; if it says the same, stop and ask a person" > /dev/null \
+        && ok "  ... saying what to do next" || bad "  ... saying what to do next" "$(cat "$T/err")"
+    koto_unlisting "$UK" "$key" 1
+    eq "  ... while a second listing that shows the key settles it" 0 "$(KOTO_BIN=$UK rf_rc)"
 done
 lookup_run "$IMPORTED" '{"imported":true}'
 log_key "$LS" added "$IMPORTED"
-koto_unlisting "$FK" "$IMPORTED"
-KOTO_BIN=$FK failed_read "the log and the listing disagree about $IMPORTED" "$IMPORTED"
+koto_unlisting "$UK" "$IMPORTED"
+KOTO_BIN=$UK failed_read "the log and the listing disagree about $IMPORTED" "$IMPORTED"
 # A log that never names the key, or last names its removal, agrees with a
 # listing that lacks it; so does one that names another key.
 lookup_run
@@ -681,6 +685,8 @@ seed_session "$LS" "$(record_json roadmap lookup)" || bad "the record of $LS is 
 eq "a run whose own find is sealed has found its record" 0 "$(rf_rc)"
 tool_killed "$T/killed-capture" jq variable_captured
 PATH="$T/killed-capture:$PATH" failed_read "a jq killed reading the find's capture" RECORD_FIND
+tool_killed "$T/killed-facts" jq 'repo: .HOST_REPO'
+PATH="$T/killed-facts:$PATH" failed_read "a jq killed printing the facts" "the run's variables"
 tool_killed "$T/killed-entry" jq 'select(.seq =='
 PATH="$T/killed-entry:$PATH" failed_read "a jq killed checking the seal's visit" record_find
 for h in sha256sum shasum; do tool_killed "$T/killed-hash" "$h" ''; done
@@ -692,6 +698,12 @@ PATH="$T/killed-hash:$PATH" bash "$CL" capture --session "$LS" --name RECORD_FIN
 eq "  ... and so is a killed hash under --state" 2 $?
 PATH="$T/killed-hash:$PATH" bash "$CL" check --session "$LS" --state record_find --sealed "$LCAP" > /dev/null 2>&1
 eq "check: a killed hash is a read failure, not a mismatch" 2 $?
+printf 'kept' > "$T/kept"
+KSEAL=$(bash "$CL" seal --session "$LS" --state record_find --file "$T/kept" --key coord/kept)
+eq "check --key: a kept value passes its seal" kept "$(bash "$CL" check --session "$LS" --state record_find --sealed "$KSEAL" --key coord/kept)"
+PATH="$T/killed-hash:$PATH" bash "$CL" check --session "$LS" --state record_find --sealed "$KSEAL" --key coord/kept > "$T/out" 2> "$T/err"
+eq "  ... and a killed hash is a read failure, not a mismatch, printing nothing" "2 " "$? $(cat "$T/out")"
+grep '^coord-log: ' "$T/err" | grep -F coord/kept > /dev/null && ok "  ... naming the key" || bad "  ... naming the key" "$(cat "$T/err")"
 tool_killed "$T/killed-latest" jq '| .seq'
 PATH="$T/killed-latest:$PATH" bash "$CL" check --session "$LS" --state record_find --sealed "$LCAP" > /dev/null 2>&1
 eq "  ... and so is a jq killed finding the latest visit" 2 $?

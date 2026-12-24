@@ -1075,6 +1075,8 @@ for run in op_run mv_run; do
     eq "$run: the entries' write times can't be read: a failed read, no entry read" "exit 2:" "$(C=$NOKB/skills/coordinate/scripts/state-confirm.sh reads)"
     printf '{"seq":\n' >> "$KOTO_STORE/sessions/$S/koto-$S.state.jsonl"
     eq "$run: a broken log: a failed read, no entry read" "exit 2:" "$(reads)"
+    grep -F "cannot read the run's facts: cannot read the capture RECORD_FIND" "$T/err" > /dev/null \
+        && ok "$run:   ... saying which read failed" || bad "$run:   ... saying which read failed" "$(cat "$T/err")"
 done
 # The milestone's directive writes the entry before it submits `recorded`, so
 # both the log's time and the stamp are compared with the moment the step

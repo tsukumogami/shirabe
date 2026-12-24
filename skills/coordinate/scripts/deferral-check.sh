@@ -363,7 +363,7 @@ if [ "$OVERRIDE" != 1 ]; then
     case $JOB_RC in
         0) ;;
         1) REASON="the run has no found record"; finish record-changed ;;
-        *) lib_die2 "cannot read the run's facts" ;;
+        *) lib_die2 "cannot read the run's facts: $(lib_facts_why < "$T/found.err")" ;;
     esac
 fi
 # The record, through the seam (state-read.sh): only the sections the verdicts

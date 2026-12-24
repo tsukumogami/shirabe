@@ -113,12 +113,16 @@ if [ -n "$SCOPE$NAME$REPO" ]; then
 else
     [ -n "$SESSION" ] || usage
     stage "the run's facts"
-    FACTS=$(rd_deadline "$DEADLINE" "$RD_COORD_LOG" run-facts --session "$SESSION" 2>/dev/null)
+    FACTS=$(rd_deadline "$DEADLINE" "$RD_COORD_LOG" run-facts --session "$SESSION" 2>"$T/facts.err")
     case $? in
         0) ;;
         1) refuse 3 none "the run has no found record" ;;
         124) refuse 5 failed "reading the run's facts timed out" ;;
-        *) refuse 5 failed "the run's facts could not be read" ;;
+        *)
+            # coord-log.sh's own last line: a koto or a jq that failed may have
+            # printed its own lines first.
+            WHY=$(sed -n 's/^coord-log: //p' "$T/facts.err" | tail -1)
+            refuse 5 failed "the run's facts could not be read: ${WHY:-coord-log.sh run-facts gave no reason}" ;;
     esac
     SCOPE=$(printf '%s' "$FACTS" | jq -r '.scope // empty' 2>/dev/null)
     NAME=$(printf '%s' "$FACTS" | jq -r '.name // empty' 2>/dev/null)

@@ -60,8 +60,8 @@
 #       took a run over (koto init --supersede), or coord/source.json with
 #       `imported: true` for a run the legacy importer read a record into,
 #       until its find's first tick overwrites it. 2 read failure, naming the
-#       read: 1 is only ever the answer that there is no record, so a koto, a
-#       jq or a hash that failed on the way is never read as none. Nor is a
+#       read: 1 is only ever the answer that there is no found record, so a koto,
+#       a jq or a hash that failed on the way is never read as none. Nor is a
 #       listing that lacks a key the run's own log says was added and not
 #       removed since: the listing is read once more, and if the two still
 #       disagree it is a read failure.
@@ -785,12 +785,13 @@ logged() {
 # holds_key <key>: 0 when the session holds the key, 1 when it doesn't: the
 # listing lacks it and the log doesn't say it was added. When the log and the
 # listing disagree, the listing is read again, and if they still do the process
-# ends with 2: a run whose log says it holds a record isn't one with none.
+# ends with 2: neither one settles whether the key is there, so there is no
+# answer to give.
 holds_key() {
     listed "$1" && return 0
     logged "$1" || return 1
     listed "$1" && return 0
-    die "cannot read whether $SESSION holds $1: its log and the listing disagree"
+    die "cannot read whether $SESSION holds $1: its log and the listing still disagree after a second listing. Run this again; if it says the same, stop and ask a person, and don't take the key as missing"
 }
 
 # own_find <scope>: 0 when the run's own find captured a record and its seal
@@ -816,7 +817,7 @@ carried_in() {
     holds_key coord/source.json || return 1
     source=$("$KOTO" context get "$SESSION" coord/source.json </dev/null) || die "cannot read coord/source.json: koto context get failed"
     printf '%s' "$source" | jq -e '.imported == true' >/dev/null
-    case $? in 0) return 0 ;; 1) return 1 ;; *) die "cannot read coord/source.json: not the JSON the find writes" ;; esac
+    case $? in 0) return 0 ;; 1) return 1 ;; *) die "cannot read coord/source.json: jq failed on it, or it isn't a JSON object" ;; esac
 }
 
 case "$CMD" in

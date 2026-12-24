@@ -755,6 +755,11 @@ elif [ "$took" -lt $((CALLS * SLOW / 2)) ]; then
 else
     bad "  ... its koto reads run together" "took ${took} s for $CALLS calls of ${SLOW} s each, over the bound of half their sum, $((CALLS * SLOW / 2)) s: reads made one after another, which on a loaded host run past koto's 30-second action limit"
 fi
+tool_killed "$T/killed-capture" jq variable_captured
+OUT=$(PATH="$T/killed-capture:$PATH" bash "$DC" --session "$S" 2> "$T/err")
+eq "a check that can't read the run's facts is a read failure, no verdict" "2 " "$? $OUT"
+grep -F "cannot read the run's facts: cannot read the capture RECORD_FIND" "$T/err" > /dev/null \
+    && ok "  ... saying which read failed" || bad "  ... saying which read failed" "$(cat "$T/err")"
 # A check killed while its reads are out (koto's action timeout, say) stops
 # them and still removes its temporary directory.
 PT="$T/check-tmp"

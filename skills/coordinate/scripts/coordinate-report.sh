@@ -63,8 +63,12 @@ done
 if [ -n "$LINE" ]; then
     [ -n "$SESSION" ] && [ "$INPUT" = - ] || { echo "coordinate-report: --record-line takes --session S and nothing else" >&2; exit 64; }
     [[ $SESSION =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || { echo "coordinate-report: $SESSION is not a session name" >&2; exit 64; }
-    FACTS=$(bash "$HERE/coord-log.sh" run-facts --session "$SESSION") \
-        || { echo "coordinate-report: the record of $SESSION can't be read: its run holds no found record, or its log can't be read" >&2; exit 65; }
+    FACTS=$(bash "$HERE/coord-log.sh" run-facts --session "$SESSION")
+    case $? in
+        0) ;;
+        1) echo "coordinate-report: the record of $SESSION can't be read: its run holds no found record" >&2; exit 65 ;;
+        *) echo "coordinate-report: the record of $SESSION can't be read: a read of its run's facts failed, as coord-log.sh says above" >&2; exit 65 ;;
+    esac
     RUN=$(bash "$HERE/state-read.sh" --session "$SESSION" --run) \
         || { echo "coordinate-report: the Run section of $SESSION's record can't be read" >&2; exit 65; }
     VALUES=$(jq -nc --arg s "$SESSION" --argjson f "$FACTS" --argjson r "$RUN" '

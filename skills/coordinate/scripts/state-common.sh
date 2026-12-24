@@ -433,16 +433,27 @@ lib_unit() {
     [[ $UNIT =~ $RE_TOPIC ]] || { UNIT=; return 3; }
 }
 
+# lib_facts_why: why run-facts failed, from its stderr on stdin: the last line
+# coord-log.sh wrote itself, since a koto or a jq that failed may have printed
+# its own lines first.
+lib_facts_why() {
+    local why
+    why=$(sed -n 's/^coord-log: //p' | tail -1 | lib_scrub)
+    printf '%s' "${why:-coord-log.sh run-facts gave no reason}"
+}
+
 # lib_run_found: 0 when the run has a found record, its find's sealed token
 # (coord-log.sh run-facts), or when the facts came from the test override
-# flags. Returns 1 when the run has no found record; exits 2 on a read failure.
+# flags. Returns 1 when the run has no found record; exits 2 on a read failure,
+# saying which read failed.
 lib_run_found() {
+    local err
     [ "$OVERRIDE" = 1 ] && return 0
-    bash "$HERE/coord-log.sh" run-facts --session "$SESSION" > /dev/null 2>&1
+    err=$(bash "$HERE/coord-log.sh" run-facts --session "$SESSION" 2>&1 > /dev/null)
     case $? in
         0) return 0 ;;
         1) return 1 ;;
-        *) lib_die2 "cannot read the run's facts" ;;
+        *) lib_die2 "cannot read the run's facts: $(printf '%s\n' "$err" | lib_facts_why)" ;;
     esac
 }
 

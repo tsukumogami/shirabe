@@ -891,9 +891,9 @@ printf '#!/bin/sh\ncase "$*" in "context list "*" record/meta") echo "[\\"record
 eq "a koto whose listing isn't valid JSON leaves merge, close, release and teardown unread" "$UNREAD_D" \
     "$(KOTO_BIN="$T/failing-koto" read_s "$LOOK" --teardown-of dsp-own)"
 log_key "$LOOK" added record/meta
-koto_unlisting "$T/failing-koto" record/meta
+koto_unlisting "$T/unlisting-koto" record/meta
 eq "a log and a listing that disagree leave merge, close, release and teardown unread" "$UNREAD_D" \
-    "$(KOTO_BIN="$T/failing-koto" read_s "$LOOK" --teardown-of dsp-own)"
+    "$(KOTO_BIN="$T/unlisting-koto" read_s "$LOOK" --teardown-of dsp-own)"
 rm -rf "$KOTO_STORE/context/$LOOK/record" "$KOTO_STORE/context/$LOOK/coord"
 log_key "$LOOK" removed record/meta
 eq "a session that really has no record still has no rows" \
